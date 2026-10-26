@@ -159,7 +159,8 @@ def _source_corners(shape, ids, face):
             continue
         for perm in ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)):
             picks = [t[p] for p in perm]
-            if all(owner[o] == v and _uv_equal(nif_uvs[o], uv)
+            if all(owner[o] == v
+                   and _uv_equal(nif_uvs[o] if o < len(nif_uvs) else None, uv)
                    for o, (v, uv) in zip(picks, face)):
                 for k, o in enumerate(picks):
                     out[k].add(o)
@@ -671,7 +672,9 @@ class _AddedVertices:
         return len(self.items) - 1
 
     def local(self, i):
-        return frames.apply(self.inv, self.items[i][0])
+        """Shape-local position the LOADER gives added vertex `i`: records()
+        snaps it onto an original within POS_TOL."""
+        return _resolved_local(self.index, self.inv, self.shape["block"], self.items[i][0])
 
     def records(self):
         block, pts = self.shape["block"], self.shape["vertices"]
@@ -685,6 +688,15 @@ class _AddedVertices:
                         "uv0": self.index.uv_ref(uv, pos_ref, block, model) or uv,
                         "attr_src": attr})
         return out
+
+
+def _resolved_local(index, inv, block, model):
+    """Shape-local position mesh_fix.cc resolves model-space `model` to: the
+    original position_ref snaps it onto (POS_TOL), else `model` itself."""
+    ref = index.position_ref(model, block)
+    if ref is not None:
+        model = index.shapes[ref.block]["vertices"][ref.vertex]
+    return frames.apply(inv, model)
 
 
 def _delta_ref(block, orig, inv, orig_model, model):
@@ -743,6 +755,12 @@ def _added_triangles(block, shape, ids, edit, added_faces, final_local, uv_edits
         w = [p2[k] - p0[k] for k in range(3)]
         n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
         if sum(c * c for c in n) ** 0.5 <= 1e-10:      # mesh_fix.cc's rule
+            if any(all(abs(a - b) <= 1e-9 for a, b in zip(p, q))
+                   for p, q in ((p0, p1), (p1, p2), (p0, p2))):
+                # Two corners welded by POS_TOL snapping (an unwelded
+                # duplicate in Blender): no area, renders nothing -- drop it,
+                # as ear_clip drops a face whose corners coincide exactly.
+                continue
             raise ShapeDiffError(
                 f"block {block}: added triangle {tuple(tri)} has zero area")
         out.append(tuple(tri))
@@ -890,7 +908,7 @@ def diff_shape(shape: dict, base, edit, texture_dirs=None, index=None,
     remove = _removed_triangles(block, shape, ids, removed_sets)
     final_local = [frames.apply(inv, p) for p in shape["vertices"]]
     for orig, p in moved.items():
-        final_local[orig] = frames.apply(inv, p)
+        final_local[orig] = _resolved_local(index, inv, block, p)
     added = _AddedVertices(shape, index, inv)
     pos_of = {keys[e]: p for e, p in enumerate(edit.positions)}
     add = _added_triangles(block, shape, ids, edit, added_faces, final_local, uvs,

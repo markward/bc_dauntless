@@ -142,6 +142,22 @@ def test_write_then_read_welds_by_position_and_keeps_uvs(tmp_path):
     assert "usemtl Map_1.tga" in obj.read_text(encoding="utf-8")
 
 
+def test_shape_without_uvs_writes_faces_with_no_uv_index(tmp_path):
+    # EBridge's b0089/b0102/b0158/b0225 carry no UV set: a `v/vt` face there
+    # named UVs never written, the reader refused the whole file and Blender
+    # dropped the faces on import.
+    obj, mtl = tmp_path / "s.obj", tmp_path / "s.mtl"
+    bare = _shape(block=10, parent="Normal")
+    bare["uvs"] = []
+    obj_io.write_obj([bare, _shape(block=11, offset=(5.0, 0.0, 0.0))], obj, mtl,
+                     lambda name: None)
+    objs = obj_io.read_objects(obj)
+    assert [uv for f in objs["b0010_Normal"].faces for _, uv in f] == [None] * 6
+    uvs = {tuple(round(c, 6) for c in uv)
+           for f in objs["b0011_wall_side_pnls_01"].faces for _, uv in f}
+    assert (0.5, 1.0) in uvs
+
+
 def test_read_objects_ignores_colours_normals_and_groups(tmp_path):
     p = tmp_path / "b.obj"
     (tmp_path / "b.mtl").write_text("newmtl m\n")
@@ -877,6 +893,27 @@ def test_added_zero_area_triangle_is_refused(tmp_path):
         match.diff_shape(s, base, edit)
 
 
+def test_added_sliver_that_collapses_once_snapped_is_dropped(tmp_path):
+    # EBridge b0265: a new vertex within POS_TOL of an original is stored as
+    # a reference to it, so the loader puts it exactly there. A face on it and
+    # that original had area in the OBJ but none in the fix; mesh_fix.cc
+    # refused the whole fix. It renders nothing either way, so it is dropped.
+    s, base = _sliver_base(tmp_path)
+    edit = _copy(base)
+    edit.positions.append((2.00005, 0.0, 0.0))        # within POS_TOL of orig 7
+    n = len(edit.positions) - 1
+    edit.faces.append([_corner(base, (2, 0, 0), (0.2, 0.0)),
+                       _corner(base, (2, 1, 0), (0.2, 1.0)),
+                       (n, (0.2, 0.0))])               # the sliver
+    edit.faces.append([(n, (0.2, 0.0)),
+                       _corner(base, (5, 0, 0), (0.5, 0.0)),
+                       _corner(base, (2, 1, 0), (0.2, 1.0))])
+    e = match.diff_shape(s, base, edit)
+    n_orig = len(s["vertices"])
+    assert e["add_triangles"] == [(n_orig, 2, 8)]
+    assert e["add_vertices"][0]["pos"] == payload.Ref(s["block"], 7)
+
+
 def test_flipped_winding_on_an_existing_face_is_refused(tmp_path):
     s, base = _sliver_base(tmp_path)
     edit = _copy(base)
@@ -1061,6 +1098,16 @@ def test_same_texture_under_a_renamed_material_is_no_op(tmp_path):
     base, edit = _tex_pair(tmp_path, [s],
                            "newmtl Map_1.tga.001\nmap_Kd D:\\other\\tree\\Map 1.tga\n")
     assert match.diff([s], base, edit, texture_dirs=_tex_dirs(tmp_path)) == []
+
+
+def test_unedited_shape_without_uvs_is_no_op(tmp_path):
+    # EBridge b0089: the triangle-source lookup indexed the shape's empty UV list.
+    s = _shape()
+    s["uvs"] = []
+    base_obj = tmp_path / "base.obj"
+    obj_io.write_obj([s], base_obj, tmp_path / "base.mtl", lambda n: None)
+    base = obj_io.read_objects(base_obj)
+    assert match.diff([s], base, obj_io.read_objects(base_obj)) == []
 
 
 def test_object_without_map_kd_records_no_texture_op(tmp_path):

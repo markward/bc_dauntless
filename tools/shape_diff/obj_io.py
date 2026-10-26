@@ -65,8 +65,11 @@ def write_obj(shapes, obj_path: Path, mtl_path: Path, texture_path_for) -> None:
             w = [welded_of[k] for k in t]
             if len(set(w)) < 3:
                 continue
-            lines.append("f " + " ".join(f"{v_base + w[j] + 1}/{vt_base + t[j] + 1}"
-                                         for j in range(3)))
+            if s["uvs"]:
+                lines.append("f " + " ".join(f"{v_base + w[j] + 1}/{vt_base + t[j] + 1}"
+                                             for j in range(3)))
+            else:  # no UV set (EBridge b0089): a `/vt` would name UVs never written
+                lines.append("f " + " ".join(f"{v_base + w[j] + 1}" for j in range(3)))
         v_base += len(order)
         vt_base += len(s["uvs"])
     obj_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
