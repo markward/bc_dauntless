@@ -131,7 +131,7 @@ def summarise(data: dict) -> list:
     return sorted(rows.values(), key=lambda r: -r["changes_per_tick"])
 
 
-def calls_per_tick(data: dict, owners=("sdk", "mod")) -> list:
+def calls_per_tick(data: dict, owners=OWNERS[:2]) -> list:
     """(per tick, owner, class, name) for the App surface `owners` fetch,
     most first."""
     ticks = max(data.get("ticks", 0), 1)
