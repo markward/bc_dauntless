@@ -115,12 +115,29 @@ def summarise(data: dict) -> list:
     # A change between two snapshots one frame apart spans that frame's
     # ticks; `pair_ticks` is their sum over all pairs.
     pair_ticks = max(data.get("pair_ticks", 0), 1)
+    pairs = max(data.get("pairs", 0), 1)
+    changed = {}
     for cls, name, n in data.get("changes", []):
         row(cls, name)["changes_per_tick"] = n / pair_ticks
+        changed[(cls, name)] = n
     instances = data.get("instances", {})
     for r in rows.values():
         r["instances"] = instances.get(r["cls"], 0)
+        # Share of instances that changed between two frames: the clearer
+        # measure for a field that changes every tick, since changes per
+        # tick cannot exceed instances / ticks-per-frame.
+        r["changed_share"] = (changed.get((r["cls"], r["field"]), 0)
+                              / (pairs * r["instances"]) if r["instances"] else 0.0)
     return sorted(rows.values(), key=lambda r: -r["changes_per_tick"])
+
+
+def calls_per_tick(data: dict, owners=("sdk", "mod")) -> list:
+    """(per tick, owner, class, name) for the App surface `owners` fetch,
+    most first."""
+    ticks = max(data.get("ticks", 0), 1)
+    out = [(n / ticks, owner, cls, name)
+           for cls, name, owner, n in data.get("calls", []) if owner in owners]
+    return sorted(out, reverse=True)
 
 
 # ── the in-game census ───────────────────────────────────────────────────────
@@ -311,15 +328,32 @@ def main(argv=None) -> int:
     data = json.load(open(argv[0]))
     limit = int(argv[1]) if len(argv) > 1 else 80
     rows = summarise(data)
+    ticks = max(data["ticks"], 1)
     print("ticks %d, snapshot pairs %d (%d ticks)" % (
         data["ticks"], data["pairs"], data["pair_ticks"]))
-    print("%-22s %-36s %5s %8s  %-30s %s" % (
-        "class", "field", "inst", "chg/tick", "reads/tick by owner", "py writes/tick"))
+    totals = {o: 0.0 for o in OWNERS}
+    fetches = {o: 0.0 for o in OWNERS}
+    for _c, _n, owner, _s, n in data["reads"]:
+        totals[owner] += n / ticks
+    for _c, _n, owner, n in data["calls"]:
+        fetches[owner] += n / ticks
+    print("field reads per tick by owner:   " + " ".join(
+        "%s %.0f" % (o, totals[o]) for o in OWNERS))
+    print("method/attr fetches per tick:    " + " ".join(
+        "%s %.0f" % (o, fetches[o]) for o in OWNERS))
+    print("\n%-20s %-34s %5s %6s %8s  %-22s %-14s %s" % (
+        "class", "field", "inst", "chg%", "chg/tick", "reads/tick by owner",
+        "py writes/tick", "top read stages"))
     for r in rows[:limit]:
         w = " ".join("%s %.1f" % (o, r["writes"][o]) for o in OWNERS if r["writes"][o] >= 0.05)
-        print("%-22s %-36s %5d %8.2f  %-30s %s" % (
-            r["cls"][:22], r["field"][:36], r["instances"], r["changes_per_tick"],
-            _fmt_reads(r), w))
+        stages = sorted(r["read_stages"].items(), key=lambda kv: -kv[1])[:3]
+        s = ", ".join("%s %.1f" % (k.split(":", 1)[1], v) for k, v in stages if v >= 0.05)
+        print("%-20s %-34s %5d %5.0f%% %8.2f  %-22s %-14s %s" % (
+            r["cls"][:20], r["field"][:34], r["instances"], 100 * r["changed_share"],
+            r["changes_per_tick"], _fmt_reads(r), w, s))
+    print("\nApp surface fetched by SDK and mod scripts, per tick:")
+    for n, owner, cls, name in calls_per_tick(data)[:limit // 2]:
+        print("  %7.1f  %-4s %s.%s" % (n, owner, cls, name))
     return 0
 
 

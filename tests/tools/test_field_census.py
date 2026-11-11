@@ -54,6 +54,16 @@ def test_summarise_per_tick():
     assert speed["read_stages"]["ours:motion.prep"] == 2.0
     assert speed["changes_per_tick"] == 64.0
     assert speed["instances"] == 64
+    # 640 changes over 10 snapshot pairs of 64 ships: every ship, every pair.
+    assert speed["changed_share"] == 1.0
     assert rows["_target"]["writes"]["ours"] == 0.3
     # Most-changed first.
     assert fc.summarise(data)[0]["field"] == "_current_speed"
+
+
+def test_calls_per_tick_keeps_only_the_asked_owners():
+    data = {"ticks": 10, "calls": [["ShipClass", "GetObjID", "sdk", 50],
+                                   ["ShipClass", "GetObjID", "ours", 500],
+                                   ["ShipClass", "IsDead", "mod", 5]]}
+    assert fc.calls_per_tick(data) == [(5.0, "sdk", "ShipClass", "GetObjID"),
+                                       (0.5, "mod", "ShipClass", "IsDead")]
