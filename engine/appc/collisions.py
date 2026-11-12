@@ -12,6 +12,7 @@ Spec: docs/superpowers/specs/2026-06-11-collision-response-design.md
 import math
 from dataclasses import dataclass, replace
 
+from engine.appc import collision_state
 from engine.appc.math import TGPoint3
 from engine.systems.frames import shifted as _shifted
 from engine.appc.warp_state import is_ship_warping
@@ -237,7 +238,7 @@ def _overlay_vec(obj):
     TGObject.__getattr__ returns a truthy _Stub for any unknown attribute,
     which would prevent the None sentinel from ever being returned.
     """
-    return obj.__dict__.get("_collision_velocity")
+    return collision_state.overlay(obj)
 
 
 def _collisions_enabled(obj):
@@ -259,7 +260,7 @@ def _collisions_enabled(obj):
        warp_state.is_ship_warping is isinstance(ShipClass)-guarded: do not
        inline it as a getattr probe, or every planet becomes non-collidable.
     """
-    if not obj.__dict__.get("_collisions_on", True):
+    if not collision_state.collisions_on(obj):
         return False
     return not is_ship_warping(obj)
 
@@ -271,16 +272,7 @@ def _collision_disabled_ids(obj):
     """The set of peer ObjIDs this object has disabled collisions with via
     DamageableObject.EnableCollisionsWith, or an empty set. obj.__dict__ lookup
     (not getattr) to dodge TGObject.__getattr__'s truthy _Stub."""
-    return obj.__dict__.get("_collision_disabled_ids", _EMPTY_DISABLED)
-
-
-def _ensure_overlay(obj):
-    """Get-or-create the mutable overlay vector (called only on impulse inject)."""
-    cv = obj.__dict__.get("_collision_velocity")
-    if cv is None:
-        cv = TGPoint3(0.0, 0.0, 0.0)
-        obj._collision_velocity = cv
-    return cv
+    return collision_state.disabled_ids(obj)
 
 
 def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":
@@ -816,15 +808,13 @@ def _respond_pair(a: "_Body", b: "_Body", ship_instances=None, dt: float = 0.0,
     # Mass-weighted impulse magnitude.
     j = -(1.0 + COLLISION_RESTITUTION) * v_rel / inv_sum
     if a.is_movable:
-        cva = _ensure_overlay(a.obj)
-        cva.x -= j * a.inv_mass * nx
-        cva.y -= j * a.inv_mass * ny
-        cva.z -= j * a.inv_mass * nz
+        collision_state.add_overlay(a.obj, -(j * a.inv_mass * nx),
+                                    -(j * a.inv_mass * ny),
+                                    -(j * a.inv_mass * nz))
     if b.is_movable:
-        cvb = _ensure_overlay(b.obj)
-        cvb.x += j * b.inv_mass * nx
-        cvb.y += j * b.inv_mass * ny
-        cvb.z += j * b.inv_mass * nz
+        collision_state.add_overlay(b.obj, j * b.inv_mass * nx,
+                                    j * b.inv_mass * ny,
+                                    j * b.inv_mass * nz)
 
     # Positional de-penetration, split by inverse mass.
     if a.is_movable:
@@ -1031,9 +1021,8 @@ def _apply_overlay_all(objects, dt: float) -> None:
             continue
         p = o.GetTranslate()
         o.SetTranslateXYZ(p.x + cv.x * dt, p.y + cv.y * dt, p.z + cv.z * dt)
-        cv.x *= decay
-        cv.y *= decay
-        cv.z *= decay
+        collision_state.set_overlay(
+            o, TGPoint3(cv.x * decay, cv.y * decay, cv.z * decay))
 
 
 def _candidate_pairs(positions, radii, sets):

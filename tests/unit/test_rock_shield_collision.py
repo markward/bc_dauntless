@@ -13,6 +13,7 @@ radius 0.8 x 3.2 = 2.56 -- the bubble is FURTHER out than the hull sphere
 forward and NEARER in dorsally, so both axes discriminate.
 """
 import math
+from engine.appc import collision_state
 
 import App
 import pytest
@@ -87,7 +88,7 @@ def test_bubble_contact_point_normal_and_bounce(order):
     assert contact.x == pytest.approx(0.0, abs=1e-6)
     assert contact.y == pytest.approx(SEMI[1], abs=1e-6)
     assert contact.z == pytest.approx(0.0, abs=1e-6)
-    cv = rock.__dict__["_collision_velocity"]
+    cv = collision_state.overlay(rock)
     assert cv.y > 0.0
     assert abs(cv.x) < 1e-9 and abs(cv.z) < 1e-9
     # De-penetrated to rest on the bubble.
@@ -128,7 +129,7 @@ def test_oblique_contact_normal_is_the_ellipsoid_normal():
     c = hits[0][2]
     assert c.y == pytest.approx(py, abs=1e-6)
     assert c.z == pytest.approx(pz, abs=1e-6)
-    cv = rock.__dict__["_collision_velocity"]
+    cv = collision_state.overlay(rock)
     n = math.hypot(cv.y, cv.z)
     assert cv.y / n == pytest.approx(ny, abs=1e-6)
     assert cv.z / n == pytest.approx(nz, abs=1e-6)
@@ -221,7 +222,7 @@ def test_shields_dropping_mid_contact_falls_back_to_the_hull():
     assert collisions.resolve_collisions([ship, rock])
     ship.SetAlertLevel(ShipClass.GREEN_ALERT)
     rock.SetVelocity(TGPoint3(0.0, 0.0, -1.0))
-    rock._collision_velocity = TGPoint3(0.0, 0.0, 0.0)
+    collision_state.set_overlay(rock, TGPoint3(0.0, 0.0, 0.0))
     hull_before = ship.GetHull().GetCondition()
     assert collisions.resolve_collisions([ship, rock])
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R

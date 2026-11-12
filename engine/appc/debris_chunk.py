@@ -19,6 +19,7 @@ import random
 import weakref
 
 import engine.dev_mode as dev_mode
+from engine.appc import collision_state
 from engine.appc.math import TGPoint3, TGMatrix3
 
 # -- Tuning (Python: turnable live without a rebuild) ------------------------
@@ -63,12 +64,13 @@ class DebrisChunk:
         self._current_angular_velocity = angular
         self._obj_id = obj_id
         # Symmetric pair mask collisions.resolve_collisions reads
-        # (obj.__dict__["_collision_disabled_ids"]). The chunk is born INSIDE
+        # (engine.appc.collision_state.disabled_ids). The chunk is born INSIDE
         # its parent's sphere and recedes at kChunkSeparationSpeed, so
         # without this the grind channel abrades the parent for the ~20 s it
         # takes to clear. Emptied by tick() once the pair is clear, so a
         # later re-contact counts.
-        self._collision_disabled_ids = frozenset()
+        collision_state.register_chunk(self)
+        collision_state.set_disabled_ids(self, frozenset())
         # The set the piece's coordinates are expressed in: its parent's, at
         # the moment of severance. Collision pairing is gated on FRAME
         # (engine.systems.frames), so a chunk with no set would strike
@@ -105,11 +107,11 @@ class DebrisChunk:
         return TGPoint3(self._loc.x - off.x, self._loc.y - off.y, self._loc.z - off.z)
 
     def _release_parent_mask_if_clear(self):
-        if not self._collision_disabled_ids:
+        if not collision_state.disabled_ids(self):
             return
         parent = self._origin_ref()
         if parent is None:
-            self._collision_disabled_ids = frozenset()
+            collision_state.set_disabled_ids(self, frozenset())
             return
         from engine.appc.collisions import COLLISION_RADIUS_SCALE, contact_radius
         p = parent.GetWorldLocation()
@@ -118,7 +120,7 @@ class DebrisChunk:
         # tests it: the parent's radius follows its GetScale().
         reach = self.radius * COLLISION_RADIUS_SCALE + contact_radius(parent)
         if dx * dx + dy * dy + dz * dz >= reach * reach:
-            self._collision_disabled_ids = frozenset()
+            collision_state.set_disabled_ids(self, frozenset())
 
 
 def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
@@ -165,7 +167,8 @@ def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
     # truthy _Stub for any unknown name, and a fake parent in a test may
     # carry no ObjID at all.
     if getattr(type(origin_ship), "GetObjID", None) is not None:
-        chunk._collision_disabled_ids = frozenset((origin_ship.GetObjID(),))
+        collision_state.set_disabled_ids(
+            chunk, frozenset((origin_ship.GetObjID(),)))
     from engine.core.ids import implements
     if implements(origin_ship, "GetContainingSet"):
         chunk._containing_set = origin_ship.GetContainingSet()
@@ -253,6 +256,7 @@ def push_transform(c, renderer, view=None):
 
 
 def _destroy(chunk, renderer):
+    collision_state.release_chunk(chunk)
     try:
         renderer.destroy_instance(chunk.iid)
     except Exception as _e:
@@ -266,4 +270,7 @@ def clear(renderer):
     if renderer is not None:
         for c in _live:
             _destroy(c, renderer)
+    else:
+        for c in _live:
+            collision_state.release_chunk(c)
     _live.clear()

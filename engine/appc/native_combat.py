@@ -211,6 +211,10 @@ _REQUIRED_BINDINGS = (
     # native only).
     "combat_subsys_skips", "combat_subsys_skip_counts",
     "combat_subsys_skip_counts_reset", "combat_subsys_repair_complete",
+    # Collision-owned state in C++ (native App layer, Stage 1).
+    "combat_coll_get", "combat_coll_set_overlay", "combat_coll_add_overlay",
+    "combat_coll_set_on", "combat_coll_set_disabled", "combat_coll_chunk_add",
+    "combat_coll_forget", "combat_coll_clear",
 )
 
 

@@ -30,6 +30,7 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/k3_projectiles.cc
     src/damage.cc
     src/tractor_force.cc
+    src/collision_store.cc
     src/impulse.cc
     src/motion_step.cc
     src/published_poses.cc

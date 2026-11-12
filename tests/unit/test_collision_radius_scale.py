@@ -12,6 +12,7 @@ compensates for a SHIP hull sitting well inside its generous bounding sphere,
 while a rock's sphere is its surface.
 """
 import App
+from engine.appc import collision_state
 import pytest
 
 from engine.appc import collisions
@@ -190,12 +191,12 @@ def test_hull_chunk_parent_mask_holds_until_clear_of_the_scaled_parent():
     unscaled = (c.GetRadius() + parent.GetBaseRadius()) * collisions.COLLISION_RADIUS_SCALE
     c._loc = TGPoint3(p.x + unscaled + 0.01, p.y, p.z)   # clear only of the raw sphere
     dc.tick(0.0, r)
-    assert parent.GetObjID() in collisions._collision_disabled_ids(c)
+    assert parent.GetObjID() in collision_state.disabled_ids(c)
     clear = c.GetRadius() * collisions.COLLISION_RADIUS_SCALE \
         + collisions.contact_radius(parent)
     c._loc = TGPoint3(p.x + clear + 0.01, p.y, p.z)
     dc.tick(0.0, r)
-    assert collisions._collision_disabled_ids(c) == frozenset()
+    assert collision_state.disabled_ids(c) == frozenset()
 
 
 def test_radius_helpers_never_read_get_radius(monkeypatch):

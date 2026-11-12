@@ -192,7 +192,8 @@ def _world_velocity(obj) -> TGPoint3:
     else:
         # Planets/moons/suns/waypoints: fixed anchors, zero velocity.
         v = TGPoint3(0.0, 0.0, 0.0)
-    cv = obj.__dict__.get("_collision_velocity")
+    from engine.appc import collision_state
+    cv = collision_state.overlay(obj)
     if cv is not None:
         v = v + cv
     return v

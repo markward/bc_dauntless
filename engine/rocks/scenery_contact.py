@@ -24,6 +24,7 @@ player's containing set IS the viewed set. A player seen from another region
 Muted while dashing or in the "warp" set -- minor_contact._muted, the same
 rule as the minor-rock responses.
 """
+from engine.appc import collision_state
 from engine.appc.math import TGPoint3
 
 
@@ -108,10 +109,7 @@ def respond(player, contact: dict, ship_instances=None):
 
     k = -(1.0 + collisions.COLLISION_RESTITUTION) * v_rel
     impulse = (k * n[0], k * n[1], k * n[2])
-    cv = collisions._ensure_overlay(player)
-    cv.x += impulse[0]
-    cv.y += impulse[1]
-    cv.z += impulse[2]
+    collision_state.add_overlay(player, impulse[0], impulse[1], impulse[2])
     p = player.GetTranslate()
     player.SetTranslateXYZ(p.x + n[0] * pen, p.y + n[1] * pen, p.z + n[2] * pen)
 

@@ -52,6 +52,7 @@
 #include "dauntless/combat/published_poses.h"
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/tractor_force.h"
+#include "dauntless/combat/collision_store.h"
 #include "dauntless/combat/weapon_geometry.h"
 #include "dauntless/interp_buffer.h"
 #include "dauntless/transform_store.h"
@@ -17043,6 +17044,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // Its launch module first, so a throwing unregister (a
                   // freed or stale handle) cannot keep the reference.
                   k1_launch_module_release(h);
+                  cb::collision_store().forget(cb::kCollObject, h);
                   cb::mirror().unregister_row(h);
               });
         m.def("combat_set_f", [fld](std::int64_t h, int f, double v) {
@@ -17192,6 +17194,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::k2_kernel().clear();
                   cb::k3_kernel().clear();
                   cb::mirror().clear();
+                  cb::collision_store().clear();
                   k1_launch_modules_clear();
               },
               "Drop every row (tests only; rows normally live as long as their "
@@ -18661,6 +18664,60 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("ship_handles"), py::arg("dt"),
               "One tractor force step (motion.tractors).");
+        // ── Collision-owned state (collision_store.h) ────────────────────
+        m.def("combat_coll_get",
+              [](int kind, std::int64_t key) {
+                  const cb::CollisionState* s =
+                      cb::collision_store().find(kind, key);
+                  static const cb::CollisionState kDefault;
+                  if (!s) s = &kDefault;
+                  py::tuple ids(s->disabled.size());
+                  for (size_t i = 0; i < s->disabled.size(); ++i)
+                      ids[i] = py::int_(s->disabled[i]);
+                  return py::make_tuple(s->overlay_set, s->overlay[0],
+                                        s->overlay[1], s->overlay[2], s->on,
+                                        ids);
+              },
+              py::arg("kind"), py::arg("key"),
+              "(overlay_set, ox, oy, oz, on, disabled ids) -- the default "
+              "when nothing is stored.");
+        m.def("combat_coll_set_overlay",
+              [](int kind, std::int64_t key, bool set, double x, double y,
+                 double z) {
+                  cb::CollisionState& s = cb::collision_store().state(kind, key);
+                  s.overlay_set = set;
+                  s.overlay = set ? std::array<double, 3>{x, y, z}
+                                  : std::array<double, 3>{0.0, 0.0, 0.0};
+              });
+        m.def("combat_coll_add_overlay",
+              [](int kind, std::int64_t key, double dx, double dy, double dz) {
+                  cb::CollisionState& s = cb::collision_store().state(kind, key);
+                  if (!s.overlay_set) {
+                      s.overlay_set = true;
+                      s.overlay = {0.0, 0.0, 0.0};
+                  }
+                  s.overlay[0] = s.overlay[0] + dx;
+                  s.overlay[1] = s.overlay[1] + dy;
+                  s.overlay[2] = s.overlay[2] + dz;
+              });
+        m.def("combat_coll_set_on",
+              [](int kind, std::int64_t key, bool on) {
+                  cb::collision_store().state(kind, key).on = on;
+              });
+        m.def("combat_coll_set_disabled",
+              [](int kind, std::int64_t key, std::vector<std::int64_t> ids) {
+                  std::sort(ids.begin(), ids.end());
+                  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+                  cb::collision_store().state(kind, key).disabled =
+                      std::move(ids);
+              });
+        m.def("combat_coll_chunk_add",
+              [] { return cb::collision_store().add_chunk(); });
+        m.def("combat_coll_forget",
+              [](int kind, std::int64_t key) {
+                  cb::collision_store().forget(kind, key);
+              });
+        m.def("combat_coll_clear", [] { cb::collision_store().clear(); });
         m.def("combat_k0_reset_counts", [] {
             cb::k0_session().reset_counts();
             dauntless::host::k0_apply_stats() = {};

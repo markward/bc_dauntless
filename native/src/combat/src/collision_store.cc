@@ -1,0 +1,49 @@
+// Collision-owned state -- see collision_store.h.
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
+#include "dauntless/combat/collision_store.h"
+
+#include <stdexcept>
+
+namespace dauntless::combat {
+
+namespace {
+std::unordered_map<int64_t, CollisionState>& table_of(
+    std::unordered_map<int64_t, CollisionState>& o,
+    std::unordered_map<int64_t, CollisionState>& c, int kind) {
+    if (kind == kCollObject) return o;
+    if (kind == kCollChunk) return c;
+    throw std::invalid_argument("collision store: unknown kind");
+}
+}  // namespace
+
+CollisionState& CollisionStore::state(int kind, int64_t key) {
+    return table_of(objects_, chunks_, kind)[key];
+}
+
+const CollisionState* CollisionStore::find(int kind, int64_t key) const {
+    auto& self = const_cast<CollisionStore&>(*this);
+    auto& t = table_of(self.objects_, self.chunks_, kind);
+    auto it = t.find(key);
+    return it == t.end() ? nullptr : &it->second;
+}
+
+void CollisionStore::forget(int kind, int64_t key) {
+    table_of(objects_, chunks_, kind).erase(key);
+}
+
+int64_t CollisionStore::add_chunk() { return next_chunk_++; }
+
+void CollisionStore::clear() {
+    objects_.clear();
+    chunks_.clear();
+}
+
+CollisionStore& collision_store() {
+    static CollisionStore s;
+    return s;
+}
+
+}  // namespace dauntless::combat
