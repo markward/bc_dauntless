@@ -251,3 +251,56 @@ hides win, a visible change. Either:
 fix (visible = no hide source holds), its own unit tests, and Mark's live
 check in a Bird of Prey (bridge view and viewscreen; an NPC warping out).
 The oracle for item C is taken from the fixed code.
+
+## 8. As built: where the code differs from this design
+
+Short notes from Tasks 3-8 (2026-11-12). The design above is unchanged;
+these record what was built differently.
+
+- **Iids are `_dauntless_host.InstanceId` objects compared by identity, not
+  ints** (ruling R4). No binding takes an iid as a key. Cloak and running
+  lights key by row position. The C++ stores key by
+  `index << 32 | generation`. Every answer maps back to the caller's own
+  object. §3 A's "iid → mirror row table" is a list of `(handle, InstanceId)`
+  rows.
+- **Bindings return per-row fallback lists.** The shape is
+  `(answers, fallback row positions)`, never a flat output, so Python runs
+  only the rejected rows. Item E returns `(per_row, unregistered)` and
+  interleaves the Python rows in roster order, because the light budget
+  keeps a prefix.
+- **Registration is lazy (our design).** A glow controller and an emitter
+  list register on their first native frame, and again in four cases:
+  - after a path change;
+  - for a new controller or list object (the Ship Property Viewer's
+    refresh);
+  - when the part generation moves (emitters);
+  - when the native store dropped them.
+
+  Nothing is pushed from `_build_ship_emitter_cache` or the controller's
+  constructor. A glow controller's region classes are checked again
+  whenever any `_children` list is pushed (`native_combat._children_gen`).
+  The native walk reads an aggregate's live children.
+- **The glow update is its own binding** (`render_feed_glow_update`, ruling
+  R1). It is called right after `render_feed_ships`.
+- **§6 call 8, item A.** A ship whose native attempt resets it and is then
+  rejected by the binding stays `AWAITING`. It is not reset or counted again
+  until it is served natively.
+- **§6 call 10.** The cloak item does not take the Ship Property Viewer path
+  (ruling R3): it reads only mirrored cloak fields, which the viewer never
+  edits. The emitter item needs no rule, because the viewer freezes the sim
+  and the build runs only on sim frames. The forced glow preview sends the
+  whole emitter frame to Python.
+- **Item E keeps three cases on Python** (counted):
+  - a hull with a severed structure part (the labels stay Python);
+  - a rig until `resolve_part_slots` has pushed its pose table in
+    `posed_part_names` order (`native_combat._slot_names`);
+  - a detached part the table cannot show.
+- **Glow vs the radiation outage** (ruling R5): neither path dims a region
+  for it. The behaviour is the same as before the stage.
+- **The differential runs the native arm first** in every loop, so the
+  oracle's lazy pushes cannot repair the state it is judged on.
+- **The `combat_stress` lockstep drives the combat stage as the host does**
+  (`_advance_weapons`, `_advance_combat`, `_combat_tick_boundary`), with
+  every ship near death and its shields down. Without that, `GameLoop.tick`
+  alone lands no hit in 300 frames. Its step scan is also the boundary that
+  resolves a rig's part slots before the emitter build.

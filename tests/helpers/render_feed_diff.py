@@ -30,6 +30,7 @@ oracle first once hid a real table-order bug (Task 7).
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 
 import App
@@ -565,4 +566,117 @@ def run_emitters(scene, frames, expect_python=0, lights=None):
         if c["native_ships"] != with_lights - want:
             return "frame %d: %d native emitter ships, expected %d (%r)" % (
                 frame, c["native_ships"], with_lights - want, c)
+    return None
+
+
+# ── The whole-scene lockstep (Task 8) ───────────────────────────────────────
+#
+# ``run_lockstep(...)``: every item at once over a real fight (combat_stress
+# at 64 ships, tests/integration/test_native_render_feed_differential.py),
+# as Stage 1's collision lockstep. ONE world: per frame the beat runs one
+# host tick (the test's: GameLoop.tick, then the combat stage as the host
+# runs it), then every NATIVE arm at its real host-loop site
+# (ships + glow through _sync_instance_transforms, emitters through
+# native_combat.torpedo_feed, cloak + running lights through
+# _push_cloak_refraction / _push_running_lights), then every oracle arm,
+# each pair compared bitwise as the scenes above compare them. The items
+# only read the world, so the oracle arms leave nothing for the sim. Then
+# the counts: every item ran natively for every ship it served, none took
+# the Python path and no path changed.
+
+#: The latest run_lockstep's totals: frames, the roster at the end, the
+#: summed per-item counts, and what the scene did: the item A and B push
+#: kinds after frame 0 (a Counter) and the emitter lights each frame.
+LOCKSTEP = None
+
+
+class _LockSession:
+    """The session fields the cloak and running-light items read."""
+
+    def __init__(self, ship_instances, phases):
+        self.ship_instances = ship_instances
+        self.ship_running_lights = phases
+        self.ship_running_light_specs = {}
+        self.scope_hidden = set()
+
+
+def run_lockstep(ships, player, beat, frames, make_iid, regions_of,
+                 specs_of, t0=1.0):
+    """None, or the first difference. `ships` the fight's ships (each gets
+    a real model-0 render instance from `make_iid`), `player` the player
+    ship, `beat(frame)` one host tick, `regions_of(sub)` / `specs_of(sub)`
+    each ship's glow regions and emitter specs. A ship that leaves the
+    roster (no containing set: destroyed and removed) is forgotten as the
+    host loop forgets it (host_loop._forget_render_feed)."""
+    global LOCKSTEP
+    from engine import host_loop as hl
+    instances = {s: make_iid() for s in ships}
+    phases = {iid: 37.0 * k + 0.123
+              for k, iid in enumerate(instances.values())}
+    lock = Scene(_LockSession(instances, phases), player=player, t0=t0)
+    ship_scene = ShipScene(instances, player=player, t0=t0)
+    for s in ships:
+        add_glow(ship_scene, s, regions_of)
+    emitters = {instances[s]: hl._build_ship_emitter_cache(
+        s, specs_of=specs_of) for s in ships}
+    emit = EmitterScene(instances, emitters, player=player, t0=t0)
+    totals = {i: {k: 0 for k in native_render_feed._COUNT_KEYS}
+              for i in native_render_feed.ITEMS}
+    later = collections.Counter()
+    lights = []
+    for frame in range(frames):
+        beat(frame)
+        for s in [s for s in instances if s.GetContainingSet() is None]:
+            iid = instances.pop(s)
+            for sess in (ship_scene.nat, ship_scene.ref):
+                sess.ship_glow_controllers.pop(iid, None)
+            emitters.pop(iid, None)
+            phases.pop(iid, None)
+            hl._forget_render_feed(s, iid)
+        _label_iids(lock.session)
+        labels = {id(i): s.GetName() for s, i in instances.items()}
+        t = t0 + frame * DT
+        # Every native arm first (NATIVE FIRST, at the top of this file).
+        native_render_feed.reset_counts(keep_paths=True)
+        got_ships = _ship_arm(ship_scene, frame, native=True)
+        with _game_time(t):
+            got_emit = _emitter_native_arm(emit)
+            got_lock = _arm(lock, frame, native=True)
+        counts = native_render_feed.counts()
+        ref_ships = _ship_arm(ship_scene, frame, native=False)
+        with _game_time(t):
+            ref_emit = oracle.build_emitter_light_render_data(
+                instances, emitters, player)
+            ref_lock = _arm(lock, frame, native=False)
+        if ref_ships != got_ships:
+            for name, a, b in zip(("pushes", "hull reasons",
+                                   "warp_hidden_iids", "tracked"),
+                                  ref_ships, got_ships):
+                if a != b:
+                    return "frame %d: ships %s differ\n  ref %r\n  got %r" % (
+                        frame, name, a, b)
+        a = [_enc_light(d, labels) for d in ref_emit]
+        b = [_enc_light(d, labels) for d in got_emit]
+        if a != b:
+            return "frame %d: emitter lights differ (%d vs %d)\n  ref %r\n" \
+                "  got %r" % (frame, len(a), len(b), a, b)
+        if ref_lock != got_lock:
+            return _first_difference(frame, ref_lock, got_lock)
+        n = len(instances)
+        lit = sum(1 for i in instances.values() if emitters.get(i))
+        want = {"cloak": n, "running_lights": n, "ships": n, "glow": n,
+                "emitters": lit}
+        for item, c in counts.items():
+            if c != {"native_ships": want[item], "python_ships": 0,
+                     "path_changes": 0}:
+                return "frame %d: %s counts %r, expected %d native" % (
+                    frame, item, c, want[item])
+            for k, v in c.items():
+                totals[item][k] += v
+        if frame > 0:
+            later.update(op[0] for ops in got_ships[0].values()
+                         for op in ops)
+        lights.append(len(got_emit))
+    LOCKSTEP = {"frames": frames, "roster": len(instances),
+                "counts": totals, "later_ops": later, "lights": lights}
     return None

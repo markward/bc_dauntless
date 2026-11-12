@@ -1880,3 +1880,118 @@ def test_emitters_unrigged_ship_with_a_detached_part_runs_python(make_iid,
             part_severance.detached_parts(plain).add("somepart")
     scene.beat = beat
     _emit_ok(scene, 4, expect_python=lambda f: 1 if f >= 2 else 0)
+
+
+# ── The whole-scene lockstep (Task 8) ───────────────────────────────────────
+
+
+FRAMES = 300
+HULL_FRACTION = 0.05
+
+
+def test_combat_stress_64_lockstep(monkeypatch, tmp_path, make_iid):
+    """combat_stress at 64 AI ships, headless through the mission harness
+    (headless_mission.load), 300 frames: per frame one GameLoop tick (AI,
+    motion, subsystems, combat), then EVERY render-feed item at its real
+    host-loop site, native first, each compared bitwise with its frozen
+    oracle (render_feed_diff.run_lockstep). Every ship is in the cloak
+    item's roster and has running lights, glow regions (impulse engine,
+    warp nacelles, sensors, phasers) and emitter lights, so the fight's
+    damage and dying ships reach all five items. The combat stage runs as
+    the host runs it (k1_fight's _loop_arm: every ship near death, shields
+    down), so hits land within the run.
+
+    Asserted every frame: no difference; each item ran natively for every
+    ship it served (cloak, running lights, ships and glow: the whole roster;
+    emitters: every ship with lights), none on the Python path, no path
+    change. And that the fight reached the items (see the end)."""
+    from engine.appc.ship_iter import iter_ships
+    from engine.core import step_memo
+    from engine.core.loop import GameLoop
+    from tests.helpers import bc_assets, headless_mission
+    from tests.helpers.fight_audio import isolate_fight_audio
+    from tests.helpers.k1_fight import (
+        TICK_DELTA, _deterministic_loop, _seed_every_rng)
+    bc_assets.require_game_dir("data/Models/Ships/Galaxy")
+    monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
+    monkeypatch.setenv("OPEN_STBC_HOST_HEADLESS", "1")
+    monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "64")
+    _deterministic_loop(monkeypatch)
+    native_combat.reset()
+    native_combat.configure()
+    App.g_kTimerManager._time = 0.0
+    _seed_every_rng(1234)
+    isolate_fight_audio(monkeypatch)
+    headless_mission.load("engine.dev_missions.combat_stress")
+    host_loop._reset_sensor_state()
+    step_memo.forget()
+    loop = GameLoop()
+    ships = list(iter_ships())
+    assert len(ships) >= 64
+    player = App.Game_GetCurrentPlayer()
+    assert player in ships
+
+    def region_subs(ship):
+        out = [ship.GetImpulseEngineSubsystem(), ship.GetSensorSubsystem(),
+               ship.GetPhaserSystem()]
+        warp = ship.GetWarpEngineSubsystem()
+        if warp is not None:
+            out.extend(warp.GetChildSubsystem(i)
+                       for i in range(warp.GetNumChildSubsystems()))
+        return {id(s) for s in out if s is not None}
+    regions = {id(s): region_subs(s) for s in ships}
+    by_sub = {sid: sh for sh in ships for sid in regions[id(sh)]}
+
+    def regions_of(sub):
+        return [_SPHERE] if id(sub) in by_sub else []
+
+    def specs_of(sub):
+        ship = by_sub.get(id(sub))
+        if ship is None:
+            return []
+        if sub is ship.GetImpulseEngineSubsystem():
+            return [_spec("point", (0.0, -2.0, 0.1))]
+        if sub is ship.GetSensorSubsystem():
+            return [_spec("cone", (0.0, 2.5, 0.0), 1.25)]
+        if sub is ship.GetPhaserSystem():
+            return []
+        return [_spec("strip", (1.5, -1.0, 0.0))]
+
+    # k1_fight's host-way fight (_loop_arm): every ship near death with its
+    # shields down, so hits, subsystem damage, dying and deaths come within
+    # the run.
+    for ship in ships:
+        hull = ship.GetHull()
+        hull.SetCondition(hull.GetMaxCondition() * HULL_FRACTION)
+        shields = ship.GetShields()
+        if shields is not None:
+            for face in range(6):
+                shields.SetCurShields(face, 0.0)
+
+    def beat(_f):
+        # One host tick: GameLoop.tick (timers, AI, motion, subsystems),
+        # then the combat stage as the host runs it. Its step scan
+        # (cb.eligibility -> native_combat.step_scan) is the step boundary
+        # that resolves a rig's part slots before the emitter lights are
+        # built (without it a Bird of Prey's lights would wait on the
+        # Python path: native_render_feed._emit_split's table-order guard).
+        loop.tick()
+        live = list(iter_ships())
+        with host_loop._combat_effect_scope():
+            host_loop._advance_weapons(live, TICK_DELTA)
+            host_loop._advance_combat(live, TICK_DELTA, player=player,
+                                      push_render_data=False)
+        host_loop._combat_tick_boundary()
+    diff = rd.run_lockstep(ships, player, beat, FRAMES, make_iid,
+                           regions_of, specs_of)
+    assert diff is None, diff
+    got = rd.LOCKSTEP
+    for item, c in got["counts"].items():
+        assert c["native_ships"] > 0 and c["python_ships"] == 0 \
+            and c["path_changes"] == 0, (item, got["counts"])
+    # The fight reached the items after the first frame's full push: a
+    # damaged region dimmed (glow), a dying hull went dark (ships), and
+    # dying ships' emitter lights went out.
+    assert got["later_ops"]["glow_dim"] > 0, got["later_ops"]
+    assert got["later_ops"]["emissive"] > 0, got["later_ops"]
+    assert got["lights"][-1] < got["lights"][0], got["lights"][::30]
