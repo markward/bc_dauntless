@@ -40,6 +40,11 @@ def hidden_iids(exclude: tuple = ()) -> FrozenSet[int]:
                      if any(x not in exclude for x in rs))
 
 
+def hidden_for(reason: str) -> FrozenSet[int]:
+    """Ships with `reason` recorded this frame."""
+    return frozenset(iid for iid, rs in _reasons.items() if reason in rs)
+
+
 def flush(r, live_ship_iids: Iterable[int], scope_hidden) -> None:
     """Push each live hull's combined visibility, only when it differs from
     what this module last pushed for it; forget iids no longer live."""

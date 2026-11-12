@@ -24,11 +24,18 @@ from engine.appc import native_combat
 
 ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
 
-# Every method name an item's Python body calls on a ship or a subsystem.
-# Each later task fills in its own entry.
+# Every method name an item's Python body calls on a ship or a subsystem
+# (spec §6 call 9; pinned against the bodies by
+# tests/integration/test_native_render_feed_differential.py). Each later
+# task fills in its own entry.
 ITEM_GETTERS: dict = {
-    "cloak": ("GetTransitionFraction",),
-    "running_lights": (),       # Task 4 fills this
+    # host_loop._cloak_decision_python
+    "cloak": ("GetCloakingSubsystem", "GetTransitionFraction", "IsCloaked"),
+    # host_loop._running_level_python + running_lights.level_for +
+    # subsystem_glow.glow_state
+    "running_lights": ("GetCloakingSubsystem", "GetTransitionFraction",
+                       "IsDying", "IsDead", "GetPowerSubsystem",
+                       "IsDestroyed", "IsDisabled"),
     "ships": (),                # Task 5 fills this
     "glow": (),                 # Task 6 fills this
     "emitters": (),             # Task 7 fills this
@@ -38,7 +45,7 @@ ITEM_GETTERS: dict = {
 # a name here is a ship method returning the subsystem whose class is read.
 ITEM_SUBSYSTEM_READERS: dict = {
     "cloak": ("GetCloakingSubsystem",),
-    "running_lights": (),
+    "running_lights": ("GetCloakingSubsystem", "GetPowerSubsystem"),
     "ships": (),
     "glow": (),
     "emitters": (),
@@ -112,6 +119,15 @@ def note_path(ship, item: str, native: bool) -> bool:
     return True
 
 
+def forget(ship) -> None:
+    """`ship` left the render roster: drop its last paths, so an object
+    that later reuses its id() starts as a first sighting."""
+    k = id(ship)
+    for item in ITEMS:
+        _path.pop((k, item), None)
+        _logged.discard((k, item))
+
+
 def counts() -> dict:
     return {i: dict(c) for i, c in _counts.items()}
 
@@ -127,3 +143,101 @@ def reset_counts() -> None:
 def reset_seen() -> None:
     """Forget the classes first seen (test isolation)."""
     _seen.clear()
+
+
+# ── Items C and D: cloak visibility and running-light levels (Task 4) ───────
+#
+# Neither item keeps per-ship state across frames (the cloak hide is a
+# per-frame hull_visibility reason; a level is a pure read), so a path
+# change needs no reset: note_path only counts it (spec §6 call 8).
+
+
+def _live() -> bool:
+    """The mirror is live (native_combat._enabled: every row pushed) and
+    the bindings are current."""
+    return (native_combat._enabled and native_combat._h is not None
+            and hasattr(native_combat._h, "render_feed_cloak"))
+
+
+def _split(item, pairs, force_python=()):
+    """`pairs` [(ship, iid)] -> (rows [(handle, iid)], python [(ship, iid)]),
+    each in `pairs` order. Row-less ships, ships the getter gate sends to
+    Python and iids in `force_python` are Python."""
+    slot = native_combat.slot
+    rows, python, rowed = [], [], []
+    for ship, iid in pairs:
+        h = slot(ship) if iid not in force_python else None
+        if h is None:
+            python.append((ship, iid))
+        else:
+            rowed.append((ship, iid, h))
+    gated = python_ships(item, [s for s, _i, _h in rowed]) if rowed else ()
+    for ship, iid, h in rowed:
+        if ship in gated:
+            python.append((ship, iid))
+        else:
+            rows.append((h, iid))
+    return rows, python
+
+
+def cloak(pairs, player):
+    """Item C over `pairs` [(ship, iid)] (roster order, scope-hidden ships
+    already left out). Returns None when the native path is off (the caller
+    runs the Python body for every ship), else (decided, python): `decided`
+    {iid: (frac, pushed)} for every natively answered ship whose cloak is
+    engaged (frac > 0), and `python` the [(ship, iid)] the caller must run
+    the Python body for."""
+    if not enabled():
+        return None
+    if not _live():
+        for ship, _iid in pairs:
+            note_path(ship, "cloak", False)
+        return {}, list(pairs)
+    rows, python = _split("cloak", pairs)
+    ph = native_combat.slot(player) if player is not None else None
+    push, hide, fallback = native_combat._h.render_feed_cloak(
+        rows, -1 if ph is None else ph)
+    decided = {iid: (frac, True) for iid, frac in push}
+    for iid in hide:
+        if iid not in decided:
+            # Hidden and not pushed: a fully cloaked non-player, whose
+            # GetTransitionFraction is exactly 1.0 (CLOAKED).
+            decided[iid] = (1.0, False)
+    native = {iid for _h, iid in rows}
+    if fallback:
+        native.difference_update(fallback)
+        by_iid = {iid: ship for ship, iid in pairs}
+        python.extend((by_iid[i], i) for i in fallback)
+    for ship, iid in pairs:
+        note_path(ship, "cloak", iid in native)
+    return decided, python
+
+
+def running_levels(pending, cloak_fracs, now, force_python=()):
+    """Item D over `pending` [(ship, iid, phase)]. Returns None when the
+    native path is off, else (levels, python): `levels` {iid: level} for
+    the natively answered ships, `python` the [(ship, iid, phase)] the
+    caller must run the Python body for. Every ship runs Python when
+    `cloak_fracs` is None (the native item needs this frame's cloak item
+    fractions) or the dev-only forced glow preview is on (OUR design: that
+    preview is subsystem_glow.glow_state's, read in Python)."""
+    if not enabled():
+        return None
+    from engine import dev_light_preview
+    if (cloak_fracs is None or not _live()
+            or dev_light_preview.forced_glow_state() is not None):
+        for ship, _iid, _ph in pending:
+            note_path(ship, "running_lights", False)
+        return {}, list(pending)
+    phase_of = {iid: (ship, ph) for ship, iid, ph in pending}
+    rows, python = _split("running_lights",
+                          [(ship, iid) for ship, iid, _ph in pending],
+                          force_python)
+    levels, fallback = native_combat._h.render_feed_running_levels(
+        [(h, iid, phase_of[iid][1]) for h, iid in rows], cloak_fracs, now)
+    out = dict(levels)
+    py = [(ship, iid, phase_of[iid][1]) for ship, iid in python]
+    py.extend((phase_of[i][0], i, phase_of[i][1]) for i in fallback)
+    for ship, iid, _ph in pending:
+        note_path(ship, "running_lights", iid in out)
+    return out, py

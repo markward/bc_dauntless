@@ -44,6 +44,7 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/ai_avoid.cc
     src/ai_rating.cc
     src/ai_fire.cc
+    src/render_feed.cc
 )
 
 add_library(dauntless_combat STATIC ${DAUNTLESS_COMBAT_SOURCES})

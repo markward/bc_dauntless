@@ -912,7 +912,7 @@ def _resend_articulated_running_lights(r, session, ship, iid, phase) -> None:
         r.set_running_lights(iid, list(sent), phase)
 
 
-def _push_running_lights(r, session, preview_iids=()) -> None:
+def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
     """Per-frame running-light brightness + dials (spec §4.3). Level folds in
     death, power-plant state and the live cloak fraction; a vanished ship, or
     one whose hull the host loop hides, is sent 0. No lit ships => no calls.
@@ -931,17 +931,26 @@ def _push_running_lights(r, session, preview_iids=()) -> None:
     re-send is skipped, or the SPV's own pose forcing would overwrite the
     preview with the spawn lights. Closing the SPV restores them
     (`_restore_running_lights`). Empty outside the SPV.
+
+    `cloak_fracs` is this frame's {iid: GetTransitionFraction} from
+    `_push_cloak_refraction`. The native item D (engine/appc/
+    native_render_feed.py, native App layer Stage 2) reads the level from
+    the combat mirror and takes the fraction from it; without it (None)
+    every ship runs `_running_level_python`, as do gated, row-less and
+    SPV-previewed ships.
     """
     lit = getattr(session, "ship_running_lights", None)
     if not lit:
         return
     import App  # deferred, as elsewhere in this module (sound-manager init order)
-    from engine.appc import running_lights, running_light_dials
+    from engine.appc import running_light_dials
+    from engine.appc import native_render_feed as _nrf
     now = App.g_kUtopiaModule.GetGameTime()
     by_iid = {iid: ship for ship, iid in session.ship_instances.items()}
     hidden = (set(getattr(session, "scope_hidden", ()))
               | hull_visibility.hidden_iids(exclude=("cloak", "spv")))
     levels = []
+    pending = []
     for iid, phase in lit.items():
         ship = by_iid.get(iid)
         if ship is None or iid in hidden:
@@ -952,19 +961,45 @@ def _push_running_lights(r, session, preview_iids=()) -> None:
                 _resend_articulated_running_lights(r, session, ship, iid, phase)
             except Exception as _e:
                 dev_mode.log_swallowed("running light articulation", _e)
-        frac = 0.0
-        get_cloak = getattr(ship, "GetCloakingSubsystem", None)
-        cloak = get_cloak() if get_cloak is not None else None
-        if cloak is not None:
-            frac = float(cloak.GetTransitionFraction())
-        try:
-            levels.append((iid, running_lights.level_for(ship, frac, now, phase)))
-        except Exception as _e:
-            dev_mode.log_swallowed("running light level", _e)
-            levels.append((iid, 0.0))
+        levels.append(None)             # filled below, in roster order
+        pending.append((ship, iid, phase))
+    if pending:
+        # The Ship Property Viewer's previewed ship runs the Python body
+        # (spec §6 call 10, our design): its lights preview and live edits.
+        native = _nrf.running_levels(
+            pending, cloak_fracs, now,
+            force_python=set(preview_iids) | hull_visibility.hidden_for("spv"))
+        if native is None:
+            got, python = {}, pending
+        else:
+            got, python = native
+        for ship, iid, phase in python:
+            got[iid] = _running_level_python(ship, iid, phase, now)
+        it = iter(pending)
+        for i, v in enumerate(levels):
+            if v is None:
+                iid = next(it)[1]
+                levels[i] = (iid, got[iid])
     r.set_running_light_levels(levels)
     d = running_light_dials.current()
     r.set_running_light_dials(d["size_gu_per_radius"], d["min_px"], d["intensity"])
+
+
+def _running_level_python(ship, iid, phase, now) -> float:
+    """One ship's running-light level, in Python: the per-ship fallback of
+    the native item D (a gated, row-less or SPV-previewed ship) and, with
+    the native render feed off, every ship."""
+    from engine.appc import running_lights
+    frac = 0.0
+    get_cloak = getattr(ship, "GetCloakingSubsystem", None)
+    cloak = get_cloak() if get_cloak is not None else None
+    if cloak is not None:
+        frac = float(cloak.GetTransitionFraction())
+    try:
+        return running_lights.level_for(ship, frac, now, phase)
+    except Exception as _e:
+        dev_mode.log_swallowed("running light level", _e)
+        return 0.0
 
 
 def _push_cloak_refraction(r, session, player) -> None:
@@ -988,35 +1023,67 @@ def _push_cloak_refraction(r, session, player) -> None:
     The hide is a `hull_visibility` reason recomputed from the live cloak
     state every frame, so any decloak — including an InstantDecloak that skips
     the DECLOAKING state — drops it with no leaked bookkeeping, and a decloaked
-    ship is no longer re-shown over a warp / bridge / SPV hide."""
+    ship is no longer re-shown over a warp / bridge / SPV hide.
+
+    The decision per ship is native (item C, engine/appc/native_render_feed
+    .py, native App layer Stage 2: read from the combat mirror's cloak row);
+    `_cloak_decision_python` is the per-ship fallback (gated or row-less
+    ships) and, with the native render feed off, every ship's.
+
+    Returns {iid: frac} for every ship whose cloak is engaged this frame
+    (frac > 0), pushed or hidden: `_push_running_lights`'s cloak_fracs."""
     if session is None:
-        return
+        return {}
     ships = getattr(session, "ship_instances", None)
     if not ships:
         r.set_cloak_ships([])
-        return
-    cloak_list = []
+        return {}
+    from engine.appc import native_render_feed as _nrf
     scope_hidden = getattr(session, "scope_hidden", ())
-    for ship, iid in list(ships.items()):
-        if iid in scope_hidden:
-            continue          # hidden by the render scope: no hull, no shell
-        getter = getattr(ship, "GetCloakingSubsystem", None)
-        if getter is None:
-            continue
-        cloak = getter()
-        if cloak is None:
-            continue
-        frac = cloak.GetTransitionFraction()
-        if frac <= 0.0:
-            continue                          # fully decloaked: no shell
+    # Hidden by the render scope: no hull, no shell.
+    pairs = [(ship, iid) for ship, iid in list(ships.items())
+             if iid not in scope_hidden]
+    native = _nrf.cloak(pairs, player)
+    if native is None:
+        decided, python = {}, pairs
+    else:
+        decided, python = native
+    for ship, iid in python:
+        d = _cloak_decision_python(ship, player)
+        if d is not None:
+            decided[iid] = d
+    cloak_list = []
+    fracs = {}
+    for _ship, iid in pairs:
+        d = decided.get(iid)
+        if d is None:
+            continue                          # no cloak, or fully decloaked
+        frac, pushed = d
+        fracs[iid] = frac
         # Hull leaves the opaque pass as soon as cloaking begins; the cloak
         # shell renders it (translucent, fading) for the whole frac > 0 range.
         # A reason, not a write: hull_visibility.flush decides once a frame.
         hull_visibility.hide(iid, "cloak")
-        if bool(cloak.IsCloaked()) and ship is not player:
-            continue                          # fully-cloaked enemy: invisible
-        cloak_list.append((iid, frac))
+        if pushed:
+            cloak_list.append((iid, frac))
     r.set_cloak_ships(cloak_list)
+    return fracs
+
+
+def _cloak_decision_python(ship, player):
+    """One ship's cloak decision, in Python: None (no cloak, or fully
+    decloaked), else (frac, pushed) -- the hull is hidden, and pushed to the
+    cloak pass unless it is a fully cloaked non-player (BC stealth)."""
+    getter = getattr(ship, "GetCloakingSubsystem", None)
+    if getter is None:
+        return None
+    cloak = getter()
+    if cloak is None:
+        return None
+    frac = cloak.GetTransitionFraction()
+    if frac <= 0.0:
+        return None                           # fully decloaked: no shell
+    return (frac, not (bool(cloak.IsCloaked()) and ship is not player))
 
 
 def _advance_weapons(ships, dt: float) -> None:
@@ -7006,6 +7073,13 @@ def realize_set_objects(session, pSet, renderer, *, verbose: bool = False,
         session.planet_natural_scale[planet] = natural_scale
 
 
+def _forget_render_feed(ship) -> None:
+    """The ship left the render roster: the native render feed forgets its
+    per-ship paths (keyed by id(), which a later object may reuse)."""
+    from engine.appc import native_render_feed as _nrf
+    _nrf.forget(ship)
+
+
 def teardown_set_objects(session, pSet, renderer) -> None:
     """Destroy render instances for this set's REMAINING objects and forget them.
 
@@ -7032,6 +7106,7 @@ def teardown_set_objects(session, pSet, renderer) -> None:
             # The transform-slot binding died with the instance; drop the
             # re-bind guard so a re-realized object binds afresh.
             session.slot_bindings.pop(ship, None)
+            _forget_render_feed(ship)
     from engine.planets import atmosphere as _atmosphere
     from engine.planets import surface as _surface
     for planet in list(_iter_planets_in_set(pSet)):
@@ -7270,6 +7345,7 @@ def _reconcile_runtime_instances(session, renderer, *,
                 session.scope_hidden.discard(iid)
                 # The transform-slot binding died with the instance.
                 session.slot_bindings.pop(ship, None)
+                _forget_render_feed(ship)
 
     # PLAYER/CAMERA: detect a player identity change (covers RecreatePlayer).
     _sync_player_identity(session, on_player_change)
@@ -14055,10 +14131,11 @@ def run(mission_name: Optional[str] = None,
             suns, planets, lens_flares = _push_environment_feeds(
                 r, active_set, _warp_streaking, player=player)
 
-            _push_cloak_refraction(r, session, player)
+            _cloak_fracs = _push_cloak_refraction(r, session, player)
             _push_running_lights(r, session,
                 preview_iids=(ship_property_viewer.running_light_preview_iids()
-                          if _spv_open else ()))
+                          if _spv_open else ()),
+                cloak_fracs=_cloak_fracs)
 
             _pump_letterbox(r, _letterbox_anim, _player_dt)
 

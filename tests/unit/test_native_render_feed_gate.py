@@ -7,13 +7,23 @@ from engine.appc.subsystems import CloakingSubsystem
 
 
 class _Ship:
-    """Duck-typed ship whose cloak subsystem is `cloak`."""
+    """Duck-typed ship whose cloak subsystem is `cloak`. Its own
+    GetCloakingSubsystem is a test's method, so the gate (which checks the
+    ship's class too) sends it to Python."""
 
     def __init__(self, cloak):
         self._cloak = cloak
 
     def GetCloakingSubsystem(self):
         return self._cloak
+
+
+def _stock_ship(cloak):
+    """A real ShipClass (every getter the engine's own) carrying `cloak`."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass.__new__(ShipClass)
+    ship.__dict__["_cloaking_subsystem"] = cloak
+    return ship
 
 
 @pytest.fixture(autouse=True)
@@ -54,7 +64,28 @@ def test_frames_table_built_once_per_frame(monkeypatch):
 
 
 def test_stock_ship_is_native():
-    assert nrf.python_ships("cloak", [_Ship(_stock_cloak())]) == set()
+    assert nrf.python_ships("cloak", [_stock_ship(_stock_cloak())]) == set()
+
+
+def test_ship_class_overriding_the_cloak_getter_runs_python():
+    """The ship side of the gate: GetCloakingSubsystem itself (Task 3
+    review)."""
+    duck = _Ship(_stock_cloak())
+    assert nrf.python_ships("cloak", [duck]) == {duck}
+    assert nrf.python_ships("running_lights", [duck]) == {duck}
+
+
+def test_running_lights_gate_reads_the_power_plant(monkeypatch):
+    from engine.appc.subsystems import PowerSubsystem
+
+    class ModPlant(PowerSubsystem):
+        def IsDisabled(self):
+            return 1
+
+    ship = _stock_ship(None)
+    ship.__dict__["_power_subsystem"] = ModPlant.__new__(ModPlant)
+    assert nrf.python_ships("running_lights", [ship]) == {ship}
+    assert nrf.python_ships("cloak", [ship]) == set()
 
 
 def test_mod_override_runs_python():
@@ -62,13 +93,13 @@ def test_mod_override_runs_python():
         def GetTransitionFraction(self):
             return 0.5
 
-    mod = _Ship(ModCloak.__new__(ModCloak))
-    stock = _Ship(_stock_cloak())
+    mod = _stock_ship(ModCloak.__new__(ModCloak))
+    stock = _stock_ship(_stock_cloak())
     assert nrf.python_ships("cloak", [stock, mod]) == {mod}
 
 
 def test_patched_after_first_seen_runs_python(monkeypatch):
-    ship = _Ship(_stock_cloak())
+    ship = _stock_ship(_stock_cloak())
     assert nrf.python_ships("cloak", [ship]) == set()
     monkeypatch.setattr(CloakingSubsystem, "GetTransitionFraction",
                         lambda self: 1.0)

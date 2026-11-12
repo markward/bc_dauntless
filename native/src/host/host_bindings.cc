@@ -50,6 +50,7 @@
 #include "dauntless/combat/impulse.h"
 #include "dauntless/combat/motion_step.h"
 #include "dauntless/combat/published_poses.h"
+#include "dauntless/combat/render_feed.h"
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
@@ -19479,6 +19480,57 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "the torpedo table; returns (n_torpedoes, n_torpedo_lights, "
               "{skip reason: count}). A torpedo the table cannot answer is "
               "skipped and counted, never raised.");
+        // The native render feed (native App layer Stage 2, render_feed.h):
+        // glow_maps.is_dark's state, pushed by glow_maps on every change.
+        m.def("render_feed_set_dark",
+              [](std::int64_t handle, bool dark) {
+                  cb::dark_state().set(handle, dark);
+              },
+              py::arg("handle"), py::arg("dark"));
+        m.def("render_feed_set_dark_global",
+              [](bool dark) { cb::dark_state().set_global(dark); },
+              py::arg("dark"));
+        m.def("render_feed_clear_dark",
+              [] { cb::dark_state().clear_objects(); },
+              "Forget every per-object disable (glow_maps' epoch bump).");
+        // Item C: rows (ship handle, iid) in roster order; returns
+        // ([(iid, frac)] for set_cloak_ships, [iid] to hide for "cloak",
+        // [iid] the mirror could not answer: run the Python body).
+        m.def("render_feed_cloak",
+              [](const std::vector<std::pair<std::int64_t, std::int64_t>>&
+                     rows,
+                 std::int64_t player_handle) {
+                  std::vector<cb::CloakRow> in;
+                  in.reserve(rows.size());
+                  for (const auto& r : rows) in.push_back({r.first, r.second});
+                  cb::CloakOut out;
+                  cb::render_feed_cloak(cb::mirror(), in, player_handle, out);
+                  return py::make_tuple(out.push, out.hide, out.fallback);
+              },
+              py::arg("rows"), py::arg("player_handle"));
+        // Item D: rows (ship handle, iid, phase); cloak_fracs {iid: frac}
+        // from item C this frame. Returns ([(iid, level)], [iid] the mirror
+        // could not answer: run the Python body).
+        m.def("render_feed_running_levels",
+              [](const std::vector<std::tuple<std::int64_t, std::int64_t,
+                                              double>>& rows,
+                 const std::unordered_map<std::int64_t, double>& cloak_fracs,
+                 double now) {
+                  std::vector<cb::RunningRow> in;
+                  in.reserve(rows.size());
+                  for (const auto& r : rows)
+                      in.push_back({std::get<0>(r), std::get<1>(r),
+                                    std::get<2>(r)});
+                  std::vector<std::pair<std::int64_t, double>> levels;
+                  std::vector<std::int64_t> fallback;
+                  levels.reserve(in.size());
+                  cb::render_feed_running_levels(cb::mirror(),
+                                                 cb::dark_state(), in,
+                                                 cloak_fracs, now, levels,
+                                                 fallback);
+                  return py::make_tuple(levels, fallback);
+              },
+              py::arg("rows"), py::arg("cloak_fracs"), py::arg("now"));
         // The per-category light budget (torpedo_feed.h budget_lights) +
         // set_dynamic_lights, with the
         // torpedo group the lights the combat_torpedo_feed just before this
