@@ -688,6 +688,38 @@ def test_row_unregister_forgets_cache(monkeypatch, make_iid):
     assert nrf.counts()["ships"]["path_changes"] == 1
 
 
+def test_ships_row_the_binding_keeps_rejecting_resets_once(monkeypatch,
+                                                         make_iid,
+                                                         two_regions):
+    """A ship whose row render_feed_ships rejects every frame (here: its
+    set missing from the frames table, FramesUnanswerable). Its first
+    native attempt after a Python frame resets it once, counted (spec §6
+    call 8); every later rejected frame neither resets nor counts, so the
+    Python path pushes nothing on a steady frame."""
+    v, s, _view = two_regions
+    here, there = ShipClass_Create("Here"), ShipClass_Create("There")
+    v.AddObjectToSet(here, "Here")
+    s.AddObjectToSet(there, "There")
+    ih, it = make_iid(), make_iid()
+    scene = rd.ShipScene({here: ih, there: it}, player=here)
+    real = native_combat._beam_frames
+    lost = native_combat._slot_of(s)
+    monkeypatch.setattr(native_combat, "_beam_frames", lambda: {
+        k: f for k, f in real().items() if k != lost})
+    pushes = [rd.ship_pushes(scene, f) for f in range(6)]
+    # Frame 0: first sight, every value pushed once by the Python path.
+    assert [op[0] for op in pushes[0][rd._key(it)]][:2] == [
+        "emissive", "sim_source"]
+    # Frame 1: the one reset (the live default, then everything again).
+    assert [op[0] for op in pushes[1][rd._key(it)]] == [
+        "live", "emissive", "sim_source", "track"]
+    for f in range(2, 6):
+        assert rd._key(it) not in pushes[f], (f, pushes[f])
+    c = nrf.counts()["ships"]
+    assert c["path_changes"] == 1, c
+    assert c["python_ships"] == 6 and c["native_ships"] == 6, c
+
+
 def test_real_instance_ids_keep_identity():
     """Production iids are `_dauntless_host.InstanceId` objects compared by
     identity (hull_visibility, set_cloak_ships, the session dicts key on
@@ -1025,6 +1057,58 @@ def test_glow_phaser_system_aggregate(monkeypatch, make_iid):
                       if op[1] == sys_idx]
     assert dims(3) == [] and dims(6)[0][4] == (1.0).hex()
     assert dims(9)[0][4] == (0.0).hex() and ph.IsDestroyed()
+
+
+def test_glow_late_mod_child_under_an_aggregate_runs_python(monkeypatch,
+                                                            make_iid):
+    """A mod bank class overriding IsDisabled, added under a glow region's
+    phaser system AFTER the native item registered the region (a runtime
+    AddChildSubsystem). render_feed.cc walks the aggregate's live children
+    with the stock rule, so the controller must be class-checked again:
+    from then on that ship's glow is Python, and the mod's IsDisabled is
+    what dims the system (both stock banks disabled by condition, the mod
+    bank healthy by condition but disabled by its override)."""
+    class ModBank(_ws.PhaserBank):
+        def IsDisabled(self):
+            return 1
+
+    log = _NativeLog(monkeypatch)
+    s, other = _glow_ship("S", phasers=True), _glow_ship("O")
+    iid, io = make_iid(), make_iid()
+    scene = rd.ShipScene({s: iid, other: io}, player=s)
+    ctrl = _add_glow(scene, s)
+    _add_glow(scene, other)
+    ph = s.GetPhaserSystem()
+    _ships_ok(scene, 3)
+    assert ctrl._native_reg is True
+    ph.AddChildSubsystem(_healthy(ModBank("Mod Bank")))
+    assert native_combat._slot_of(ph.GetChildSubsystem(2)) is not None, \
+        "premise: the late child has a mirror row (else the walk falls back)"
+    counts = []
+    for f in range(3, 9):
+        if f == 5:
+            for i in range(2):
+                ph.GetChildSubsystem(i).SetCondition(40.0)
+        ref = rd._ship_arm(scene, f, native=False)
+        nrf.reset_counts(keep_paths=True)
+        got = rd._ship_arm(scene, f, native=True)
+        g = nrf.counts()["glow"]
+        counts.append((g["native_ships"], g["python_ships"],
+                       g["path_changes"]))
+        if f == 3:
+            # The one path change (spec §6 call 8): a fresh Python state,
+            # every region pushed once; the oracle pushes nothing.
+            assert len(_glow_ops(log, f, iid, "glow_dim")) == \
+                len(ctrl._regions)
+            continue
+        assert ref == got, "frame %d differs:\n  ref %r\n  got %r" % (
+            f, ref[0], got[0])
+    assert counts == [(1, 1, 1)] + [(1, 1, 0)] * 5, counts
+    assert ctrl._native_reg is False
+    sys_idx = _region_idx(ctrl, ph)
+    assert [op for op in _glow_ops(log, 5, iid, "glow_dim")
+            if op[1] == sys_idx][0][4] == (1.0).hex(), \
+        "the mod's IsDisabled dims the system"
 
 
 def test_glow_bare_weapon_system_runs_python(monkeypatch, make_iid):
@@ -1727,11 +1811,10 @@ def test_emitters_item_getters_cover_the_python_body():
             "IsDestroyed", "IsDisabled", "GetContainingSet"} <= body
 
 
-def test_emitters_wait_for_the_pose_table_in_their_order(make_iid, viewed):
-    """A ship posed BEFORE its leaf was known has its pose table pushed in
-    sorted(poses) order, not posed_part_names' (rig order, then the
-    extras): its lights take the Python path until a step boundary's
-    resolve_part_slots pushes the table in that order, then go native."""
+def _posed_before_leaf(make_iid, viewed):
+    """(scene, ship, iid): a Bird of Prey posed BEFORE its leaf was known
+    (its pose table pushed in sorted(poses) order, not posed_part_names'),
+    one cone light on its sensors at the starboard wing tip."""
     s = _glow_ship("BoP")
     viewed.AddObjectToSet(s, "BoP")
     s._articulation_poses = {"left wing": _wing_pose(10.0),
@@ -1744,7 +1827,15 @@ def test_emitters_wait_for_the_pose_table_in_their_order(make_iid, viewed):
     entries = host_loop._build_ship_emitter_cache(
         s, specs_of=lambda sub: specs if sub is sensors else [])
     iid = make_iid()
-    scene = rd.EmitterScene({s: iid}, {iid: entries})
+    return rd.EmitterScene({s: iid}, {iid: entries}), s, iid
+
+
+def test_emitters_wait_for_the_pose_table_in_their_order(make_iid, viewed):
+    """A ship posed BEFORE its leaf was known has its pose table pushed in
+    sorted(poses) order, not posed_part_names' (rig order, then the
+    extras): its lights take the Python path until a step boundary's
+    resolve_part_slots pushes the table in that order, then go native."""
+    scene, s, iid = _posed_before_leaf(make_iid, viewed)
     # The production arm FIRST: the oracle's is_detached would re-push the
     # table (detached_parts' first call), hiding the order.
     labels = {id(iid): "BoP"}
@@ -1759,6 +1850,22 @@ def test_emitters_wait_for_the_pose_table_in_their_order(make_iid, viewed):
     lights = []
     _emit_ok(scene, 2, lights=lights)
     assert _of(lights, 0, iid)[0]["position"] != STAR_TIP
+
+
+def test_run_emitters_runs_the_native_arm_first(monkeypatch, make_iid,
+                                               viewed):
+    """render_feed_diff.run_emitters runs the production arm BEFORE the
+    frozen oracle, so the oracle cannot repair the native state it is
+    compared against: its is_detached -> detached_parts() re-pushes the
+    pose table in posed_part_names order on its first call, which hid
+    Task 7's table-order bug. Here the guard is fooled on purpose (the
+    table claimed in order while it is still sorted(poses)): the native
+    item then reads the wrong part's pose, and run_emitters must say so."""
+    scene, s, _iid = _posed_before_leaf(make_iid, viewed)
+    monkeypatch.setitem(native_combat._slot_names, native_combat.slot(s),
+                        articulation.posed_part_names(s))
+    diff = rd.run_emitters(scene, 1)
+    assert diff is not None and "frame 0 light 0 differs" in diff, diff
 
 
 def test_emitters_unrigged_ship_with_a_detached_part_runs_python(make_iid,

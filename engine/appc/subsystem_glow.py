@@ -456,7 +456,8 @@ class ShipGlowController:
     the per-ship Python path (and the reference). `_native_reg` is None
     until the native item first sees the controller, True once its regions
     are registered there, False when they cannot be (that controller stays
-    Python).
+    Python for its lifetime, also when a child added under a region's weapon
+    aggregate later fails the class check).
     """
 
     def __init__(self, renderer, instance_id, ship, regions_of=None):
@@ -474,6 +475,8 @@ class ShipGlowController:
         self._native_reg = None
         self._native_regs = None
         self._native_classes = frozenset()
+        # native_combat._children_gen at the last class check.
+        self._native_cgen = None
         self._registered = set()  # id() of every subsystem already walked
         # Impulse ease (start at t0 -> target), evaluated in closed form by
         # eased_frac here and by the renderer at upload (glow_impulse.h).

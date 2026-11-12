@@ -72,7 +72,15 @@ ITEM_SUBSYSTEM_READERS: dict = {
 
 _COUNT_KEYS = ("native_ships", "python_ships", "path_changes")
 _counts: dict = {i: {k: 0 for k in _COUNT_KEYS} for i in ITEMS}
-_path: dict = {}            # (id(ship), item) -> last path was native
+# (id(ship), item) -> True (last path native), False (Python) or AWAITING.
+_path: dict = {}
+# Our design: "reset, awaiting native" (item A). The ship was on the Python
+# path, its native attempt reset it (counted), and the binding then fell
+# back. It is still on the Python path, but its next native attempt needs
+# no reset, and neither path flip from here is another change: the reset
+# was this transition's one (spec §6 call 8). Never truthy-tested: compare
+# by identity.
+AWAITING = object()
 _logged: set = set()
 _seen: dict = {}            # (item, cls) -> (foreign, resolution)
 
@@ -125,14 +133,15 @@ def note_path(ship, item: str, native: bool) -> bool:
     once per ship when a ship is on the Python path."""
     key = (id(ship), item)
     prev = _path.get(key)
-    _path[key] = native
+    # AWAITING stays until the ship is served natively (see AWAITING).
+    _path[key] = AWAITING if prev is AWAITING and not native else native
     c = _counts[item]
     c["native_ships" if native else "python_ships"] += 1
     if not native and key not in _logged:
         _logged.add(key)
         sys.stderr.write("[native-render-feed] %s: Python path for %r\n"
                          % (item, ship))
-    if prev is None or prev == native:
+    if prev is None or prev is AWAITING or prev == native:
         return False
     c["path_changes"] += 1
     return True
@@ -343,10 +352,15 @@ def ships(pairs, player_iid, player_interpolated, hd_boost, model_scale,
                 rowed = []
     covered = []
     if rowed:
-        # Python -> native: the reset runs before the binding pushes.
+        # Python -> native: the reset runs before the binding pushes, once
+        # and counted. A row the binding then rejects stays AWAITING, so a
+        # row it rejects every frame is not reset every frame.
         for ship, iid, _h in rowed:
-            if _path.get((id(ship), "ships")) is False:
+            key = (id(ship), "ships")
+            if _path.get(key) is False:
                 reset(ship, iid)
+                _path[key] = AWAITING
+                _counts["ships"]["path_changes"] += 1
         fallback = native_combat._h.render_feed_ships(
             [(h, iid) for _s, iid, h in rowed], native_combat._beam_frames(),
             player_iid, bool(player_interpolated), hd_boost, model_scale,
@@ -382,7 +396,7 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
         from engine import dev_light_preview
         path = (dev_light_preview.forced_glow_state() is None
                 and not python_ships("ships", (player,)))
-    if not path:
+    if path is not True:            # False or AWAITING: the Python cache
         return False
     native_combat._h.render_feed_interp_mode(h, iid, bool(live), _op_log)
     xform_buf.note_tracked((iid,))
@@ -534,6 +548,7 @@ def _glow_split(todo, force_python):
     regions read, and an iid that is not an InstanceId."""
     slot = native_combat.slot
     instance_id = native_combat._h.InstanceId
+    cgen = native_combat._children_gen
     python, rowed = [], []
     for ship, iid, ctrl in todo:
         # The binding steps real render instances only (a test's int iid
@@ -545,13 +560,20 @@ def _glow_split(todo, force_python):
             continue
         register = (ctrl._native_reg is None
                     or _path.get((id(ship), "glow")) is False)
-        if register:
+        # A _children list moved since this controller's last check (our
+        # design: the cheapest trigger the mirror already has): a child
+        # added under a region's weapon aggregate is walked by
+        # render_feed.cc with the stock rule, so its class is checked too.
+        # The region list itself is the regions' own subsystems, unchanged
+        # by a child; only the classes are refreshed.
+        if register or ctrl._native_cgen != cgen:
             got = _glow_regions(ctrl)
             if got is None:
                 ctrl._native_reg = False
                 python.append((ship, iid, ctrl))
                 continue
             ctrl._native_regs, ctrl._native_classes = got
+            ctrl._native_cgen = cgen
         rowed.append((ship, iid, ctrl, h, register))
     if not rowed:
         return rowed, python

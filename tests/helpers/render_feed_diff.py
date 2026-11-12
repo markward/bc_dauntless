@@ -6,12 +6,12 @@ superpowers/specs/2026-11-12-native-app-stage2-render-feed-design.md §4).
 world (their outputs are renderer calls and hull_visibility reasons), so
 per frame the scene's beat moves the world, then
 
-* the REFERENCE arm runs the frozen oracle
-  (tests/helpers/render_feed_oracle.push_cloak_refraction, then
-  push_running_lights), and
 * the NATIVE arm runs ``host_loop._push_cloak_refraction`` and
   ``_push_running_lights`` as the host frame calls them (the cloak item's
-  fractions handed to the running lights),
+  fractions handed to the running lights), then
+* the REFERENCE arm runs the frozen oracle
+  (tests/helpers/render_feed_oracle.push_cloak_refraction, then
+  push_running_lights),
 
 each on a fresh recording renderer and a fresh hull_visibility frame. It
 compares, bitwise (floats by ``float.hex``), every renderer call in order
@@ -21,6 +21,12 @@ difference as a string, or None.
 Each frame it also checks the native arm actually ran natively: every ship
 the native arm sent through an item is counted native
 (``native_render_feed.counts()``), unless the scene expects Python ships.
+
+NATIVE FIRST (every loop here: run, run_ships, run_emitters). The native
+arm runs before the oracle each frame, so nothing the oracle reads (a lazy
+push such as part_severance.detached_parts' first call, which re-pushes the
+pose table) can repair the native state it is compared against. Running the
+oracle first once hid a real table-order bug (Task 7).
 """
 from __future__ import annotations
 
@@ -142,9 +148,10 @@ def run(scene, frames, expect_python=0):
             scene.beat(frame)
         _label_iids(scene.session)
         with _game_time(scene.t0 + frame * DT):
-            ref = _arm(scene, frame, native=False)
+            # The production arm first (see NATIVE FIRST above).
             native_render_feed.reset_counts()
             got = _arm(scene, frame, native=True)
+            ref = _arm(scene, frame, native=False)
         if ref != got:
             return _first_difference(frame, ref, got)
         c = native_render_feed.counts()
@@ -179,11 +186,11 @@ def _first_difference(frame, ref, got):
 # ShipSessions over one ship_instances table) across the whole run, and the
 # native arm's native cache lives in C++. Per frame, after the scene's beat:
 #
+# * the NATIVE arm runs host_loop._set_player_interp_mode (the frame's
+#   pre-sync call) and host_loop._sync_instance_transforms; then
 # * the REFERENCE arm runs the oracle's pre-sync player mode
 #   (oracle.set_interp_mode, as the frame calls host_loop._set_interp_mode
-#   before the sync) and oracle.sync_instance_transforms;
-# * the NATIVE arm runs host_loop._set_player_interp_mode (the frame's
-#   pre-sync call) and host_loop._sync_instance_transforms.
+#   before the sync) and oracle.sync_instance_transforms.
 #
 # Glow controllers (item B, Task 6) ride along: `add_glow` gives the native
 # session a real ShipGlowController and the reference session the frozen
@@ -418,11 +425,12 @@ def run_ships(scene, frames, expect_python=0, glow_python=0):
     for frame in range(frames):
         if scene.beat is not None:
             scene.beat(frame)
-        ref = _ship_arm(scene, frame, native=False)
-        # The paths stay: the item's caches and the pre-sync player mode
-        # follow the ship's last path.
+        # The production arm first (see NATIVE FIRST at the top). The paths
+        # stay: the item's caches and the pre-sync player mode follow the
+        # ship's last path.
         native_render_feed.reset_counts(keep_paths=True)
         got = _ship_arm(scene, frame, native=True)
+        ref = _ship_arm(scene, frame, native=False)
         if ref != got:
             names = ("pushes", "hull reasons", "warp_hidden_iids",
                      "tracked")
@@ -458,12 +466,12 @@ def ship_pushes(scene, frame):
 # ``run_emitters(scene, frames)``: the item keeps no state across frames,
 # so per frame, after the scene's beat, at the frame's game time:
 #
-# * the REFERENCE arm runs the frozen oracle,
-#   oracle.build_emitter_light_render_data(ship_instances, ship_emitters,
-#   player);
 # * the NATIVE arm runs the production call site,
 #   native_combat.torpedo_feed(ship_instances, ship_emitters, player), and
-#   takes the emitter list it hands set_dynamic_lights_budgeted.
+#   takes the emitter list it hands set_dynamic_lights_budgeted;
+# * then the REFERENCE arm runs the frozen oracle,
+#   oracle.build_emitter_light_render_data(ship_instances, ship_emitters,
+#   player) (NATIVE FIRST, at the top).
 #
 # The two lists are compared bitwise and in order: each light's keys in
 # order, floats by float.hex, and its instance_id by identity (the scene's
@@ -530,10 +538,11 @@ def run_emitters(scene, frames, expect_python=0, lights=None):
         labels = {id(i): s.GetName()
                   for s, i in scene.ship_instances.items()}
         with _game_time(scene.t0 + frame * DT):
-            ref = oracle.build_emitter_light_render_data(
-                scene.ship_instances, scene.ship_emitters, scene.player)
+            # The production arm first (see NATIVE FIRST at the top).
             native_render_feed.reset_counts(keep_paths=True)
             got = _emitter_native_arm(scene)
+            ref = oracle.build_emitter_light_render_data(
+                scene.ship_instances, scene.ship_emitters, scene.player)
         if lights is not None:
             lights.append(got)
         a = [_enc_light(d, labels) for d in ref]

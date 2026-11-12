@@ -1024,11 +1024,21 @@ def _handle_of(value, target: str) -> int:
     return t
 
 
+# Bumped by every push of a ShipSubsystem._children list (an assignment,
+# push_field after an in-place append, a registration or resync). Our design:
+# native_render_feed's glow item re-checks a controller's region classes
+# when it moved since the controller's last check, because render_feed.cc
+# walks an aggregate's LIVE children with the stock IsDisabled/IsDestroyed
+# rule (native_render_feed._glow_split). Monotonic for the process.
+_children_gen = 0
+
+
 class NativeRefList(NativeField):
     """An ORDERED list of references to mirrored objects of kind `target`
     (WeaponSystem._target_list, ShipSubsystem._children). Each entry pushes
     its handle, or -2 for a referent the mirror cannot name. An in-place
-    ``append`` is invisible to a descriptor: the site calls ``push_field``."""
+    ``append`` is invisible to a descriptor: the site calls ``push_field``.
+    A ``_children`` push bumps ``_children_gen``."""
 
     def __init__(self, target: str) -> None:
         super().__init__(list)
@@ -1038,6 +1048,9 @@ class NativeRefList(NativeField):
         return [_handle_of(v, self._target) for v in value]
 
     def _push(self, obj, h, value) -> None:
+        if self._key == "_children":
+            global _children_gen
+            _children_gen += 1
         try:
             v = self._encode(value)
         except (TypeError, ValueError, OverflowError):
@@ -2835,7 +2848,14 @@ def push_posed_parts(ship) -> None:
 # never-resolved slot (stamp 0) is stale.
 
 _part_gen = 1
-# ship handle -> the posed_part_names its slots were last resolved against
+# ship handle -> the posed_part_names its slots were last resolved against.
+# ⚠️ Also read by native_render_feed._emit_split (the emitter-light guard):
+# a rig's lights run natively only while this entry EQUALS their
+# registration's posed_part_names, i.e. while the mirror's pose table is
+# known to be in that order. That relies on two rules here: the entry is
+# set only when resolve_part_slots pushes the table in that order, and any
+# later push in another order deletes it (and moves _part_gen). Change
+# either and change that guard (our design).
 _slot_names: dict = {}
 # ship handle -> the _part_gen its slots were last resolved at
 _resolved_gen: dict = {}
