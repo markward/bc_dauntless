@@ -1,11 +1,83 @@
-"""Python side of the native collision walk (native App layer, Stage 1).
+"""Python side of the native collision walk (native App layer, Stage 1;
+spec docs/superpowers/specs/2026-11-12-native-app-stage1-collisions-design.md).
 
-So far: the per-call set-frame table and the constants the native
-geometry reads; the driver arrives later.
+``collisions.tick_collisions`` calls ``tick`` while ``enabled()``: the A/B
+switch ``DAUNTLESS_NATIVE_COLLISIONS``, on unless ``=0`` (deleted with the
+Python loop when the stage closes).
+
+THE DRIVER (``tick``). The roster is ``collisions.iter_collidables()``,
+unchanged (design section 6 call 8), held in a list for the whole step so
+no object it names is freed mid-step. Each entry is a (kind, key) of the C++
+collision store: a mirror Object handle, or a debris chunk's key (its pose
+row pushed here first, so a chunk spawned after ``debris_chunk.tick`` has
+one). Then the native step (native/src/combat/src/collision_step.cc):
+
+* ``combat_coll_begin`` applies and decays every overlay, then snapshots
+  the bodies of the entries whose ``_collisions_enabled`` twin holds;
+* ``combat_coll_next`` walks every pair (i < k) in roster order and STOPS at
+  each contact with a record (design section 3). Python performs that
+  contact's side effects in ``_respond_pair``'s order and resumes the walk:
+    - IMPACT: ``_emit_planet_collision``; then ``_emit_cloaked_collision``
+      and ``_emit_object_collision``, both skipped when either party is a
+      ``DebrisChunk``; then ``_trace_own_hull`` + ``apply_hit`` for A, then
+      for B (section 4: SDK-forced events, all before the damage);
+    - GRIND: the trace + ``apply_hit`` per movable side, as
+      ``_grind_contact``; no event;
+    - ASK: a pair a geometry twin cannot decide. Python resolves it whole
+      (the mask, then ``collisions._respond_pair`` on ``_Body``s built from
+      the record's snapshot), as the Python loop does. Counted; one stderr
+      line per reason.
+  The native step has already applied the impulse and the de-penetration
+  when it returns IMPACT; it reads every later pair's live state (the
+  disabled ids, positions, shields), so a handler's change is seen exactly
+  as the Python loop sees it.
+* A chunk's moves are written back to ``chunk._loc`` (a new ``TGPoint3``,
+  as ``SetTranslateXYZ``) before each record's side effects and at the end.
+
+WHOLE-FRAME PYTHON (counted ``python_frames``): a roster entry with no key
+(a duck-typed double, the mirror not live) runs the frame's Python loop
+(``collisions._tick_python``); a body the native snapshot cannot take runs
+the frame's pairs in Python (``collisions.resolve_collisions``) after the
+native overlay step, so no overlay is applied twice.
 """
 from __future__ import annotations
 
+import os
+import sys
+
+from engine.appc import collision_state
 from engine.systems import frames
+
+IMPACT, GRIND, ASK = 1, 2, 3
+
+_COUNT_KEYS = ("native_frames", "python_frames", "impacts", "grinds", "asks")
+_counts: dict = {k: 0 for k in _COUNT_KEYS}
+_ask_reasons: dict = {}
+_logged: set = set()
+
+
+def enabled() -> bool:
+    """The A/B switch: native unless DAUNTLESS_NATIVE_COLLISIONS is "0"."""
+    return os.environ.get("DAUNTLESS_NATIVE_COLLISIONS") != "0"
+
+
+def counts() -> dict:
+    out = dict(_counts)
+    out["ask_reasons"] = dict(_ask_reasons)
+    return out
+
+
+def reset_counts() -> None:
+    for k in _COUNT_KEYS:
+        _counts[k] = 0
+    _ask_reasons.clear()
+
+
+def _log_once(key, message: str) -> None:
+    if key in _logged:
+        return
+    _logged.add(key)
+    sys.stderr.write("[native-collisions] %s\n" % message)
 
 
 def set_frames(sets) -> dict:
@@ -48,3 +120,234 @@ def constants() -> dict:
         "SHIELD_ELLIPSOID_AXIS_SCALE": SHIELD_ELLIPSOID_AXIS_SCALE,
         "SHIELD_SPLASH_REACH_PER_RADIUS": SHIELD_SPLASH_REACH_PER_RADIUS,
     }
+
+
+# ── The driver ───────────────────────────────────────────────────────────────
+
+class _Ref:
+    """What ``collisions._trace_own_hull`` reads of a ``_Body``: its obj."""
+    __slots__ = ("obj",)
+
+    def __init__(self, obj):
+        self.obj = obj
+
+
+def _write_chunks(h, chunks) -> None:
+    """The native step's chunk moves into ``chunk._loc``, as
+    ``DebrisChunk.SetTranslateXYZ`` writes them."""
+    from engine.appc.math import TGPoint3
+    for key, x, y, z in h.combat_coll_take_chunk_poses():
+        c = chunks.get(key)
+        if c is not None:
+            c._loc = TGPoint3(x, y, z)
+
+
+def tick(dt: float, ship_instances=None) -> list:
+    """The collision stage, natively: the same return value as the Python
+    loop (``(a, b, contact, v_rel)`` per impact). See the module
+    docstring."""
+    from engine.appc import collisions as C
+    from engine.appc import native_combat as nc
+    from engine.dev_combat_cheats import (disable_collisions_active,
+                                          disable_npc_shields_active)
+    h = nc._h
+    objects = list(C.iter_collidables())
+    kinds, keys = [], []
+    chunks: dict = {}
+    sets = list(_manager_sets())
+    for o in objects:
+        d = o.__dict__
+        ck = d.get("_ckey")
+        if ck is not None:
+            collision_state.push_chunk(o)
+            chunks[ck] = o
+            kinds.append(1)
+            keys.append(ck)
+            s = d.get("_containing_set")
+            if s is not None:
+                sets.append(s)
+            continue
+        slot = d.get("_nslot")
+        if slot is None:
+            _counts["python_frames"] += 1
+            _log_once(("no-key", type(o).__name__),
+                      "a %s with no mirror row or chunk key: this frame's "
+                      "collisions run in Python" % type(o).__name__)
+            return C._tick_python(objects, dt, ship_instances)
+        kinds.append(0)
+        keys.append(slot)
+    npc_off = bool(disable_npc_shields_active())
+    player = nc._k2_player_handle() if npc_off else nc.REF_NONE
+    failed = h.combat_coll_begin(
+        kinds, keys, set_frames(sets), constants(), float(dt),
+        not disable_collisions_active(), npc_off, player)
+    try:
+        if failed:
+            # A body the native snapshot cannot take: the overlays are
+            # applied; the pairs run in Python, on a fresh snapshot.
+            _write_chunks(h, chunks)
+            h.combat_coll_end()
+            _counts["python_frames"] += 1
+            for _i, why in failed:
+                _log_once(("snapshot", why),
+                          "a body the native snapshot cannot take (%s): "
+                          "this frame's pairs run in Python" % why)
+            return C.resolve_collisions(
+                [o for o in objects if C._collisions_enabled(o)],
+                ship_instances=ship_instances, dt=dt)
+        _counts["native_frames"] += 1
+        hits = []
+        while True:
+            r = h.combat_coll_next()
+            if r is None:
+                break
+            if chunks:
+                _write_chunks(h, chunks)
+            kind = r["kind"]
+            a, b = objects[r["i"]], objects[r["k"]]
+            if kind == IMPACT:
+                _counts["impacts"] += 1
+                hits.append(_impact(r, a, b, ship_instances))
+            elif kind == GRIND:
+                _counts["grinds"] += 1
+                _grind(r, a, b, ship_instances)
+            else:
+                hit = _ask(r, a, b, ship_instances, dt)
+                if hit is not None:
+                    hits.append(hit)
+        return hits
+    finally:
+        if chunks:
+            _write_chunks(h, chunks)
+
+
+def _manager_sets():
+    import App
+    return App.g_kSetManager._sets.values()
+
+
+def _points(r):
+    """The record's contact, boundary and shield points as
+    ``_respond_pair`` holds them, object identity included: in a bubble
+    contact the ship's boundary IS the bubble point (the contact and the
+    ship's shield point); B's shield point is ``shifted(bubble, -off)``."""
+    from engine.appc.math import TGPoint3
+    ba = TGPoint3(*r["boundary_a"])
+    bb = TGPoint3(*r["boundary_b"])
+    off = r["b_offset"]
+    if r["bubble"]:
+        if r["ship_is_a"]:
+            return ba, ba, bb, ba, None
+        return bb, ba, bb, None, frames.shifted(bb, off, -1.0)
+    return ba, ba, bb, None, None
+
+
+def _tangents(r):
+    from engine.appc.math import TGPoint3
+    ta = r["tan_a"]
+    if ta is None:
+        return None, None
+    return TGPoint3(*ta), TGPoint3(*r["tan_b"])
+
+
+def _impact(r, a, b, ship_instances):
+    """``_respond_pair``'s side effects after its impulse and
+    de-penetration (the native step's): the events, then the damage."""
+    from engine.appc import collisions as C
+    from engine.appc.debris_chunk import DebrisChunk
+    from engine.appc.math import TGPoint3
+    contact, boundary_a, boundary_b, spa, spb = _points(r)
+    off = r["b_offset"]
+    C._emit_planet_collision(a, b)
+    if not (isinstance(a, DebrisChunk) or isinstance(b, DebrisChunk)):
+        C._emit_cloaked_collision(a, b)
+        C._emit_object_collision(a, b, contact, abs(r["j"]), off)
+    from engine.appc.combat import apply_hit
+    damage = r["damage"]
+    flash_r = r["flash_r"]
+    scuff_r = r["scuff_r"]
+    reach = r["reach"]
+    nx, ny, nz = r["normal"]
+    tan_a, tan_b = _tangents(r)
+    n_ab = TGPoint3(nx, ny, nz)
+    n_ba = TGPoint3(-nx, -ny, -nz)
+    if r["movable_a"]:
+        pt_a, n_a = C._trace_own_hull(ship_instances, _Ref(a), boundary_a,
+                                      n_ab, reach)
+        apply_hit(a, damage, pt_a, source=b, normal=n_a,
+                  ship_instances=ship_instances, weapon_type="collision",
+                  hit_tangent=tan_a, decal_radius=scuff_r, decal_dent=1.0,
+                  bypass_shields=not r["shielded_a"], shield_point=spa,
+                  single_impact=True, shield_radius=flash_r)
+    if r["movable_b"]:
+        pt_b, n_b = C._trace_own_hull(ship_instances, _Ref(b),
+                                      frames.shifted(boundary_b, off, -1.0),
+                                      n_ba, reach)
+        apply_hit(b, damage, pt_b, source=a, normal=n_b,
+                  ship_instances=ship_instances, weapon_type="collision",
+                  hit_tangent=tan_b, decal_radius=scuff_r, decal_dent=1.0,
+                  bypass_shields=not r["shielded_b"], shield_point=spb,
+                  single_impact=True, shield_radius=flash_r)
+    return (a, b, contact, r["v_rel"])
+
+
+def _grind(r, a, b, ship_instances) -> None:
+    """``_grind_contact``'s side effects (its damage passed the rate)."""
+    from engine.appc import collisions as C
+    from engine.appc.math import TGPoint3
+    _contact, _ba, boundary_b, spa, spb = _points(r)
+    cx, cy, cz = r["boundary_a"]
+    nx, ny, nz = r["normal"]
+    off = r["b_offset"]
+    from engine.appc.combat import apply_hit
+    damage = r["damage"]
+    scuff_r = r["scuff_r"]
+    reach = r["reach"]
+    tan_a, tan_b = _tangents(r)
+    contact = TGPoint3(cx, cy, cz)
+    n_ab = TGPoint3(nx, ny, nz)
+    n_ba = TGPoint3(-nx, -ny, -nz)
+    if r["movable_a"]:
+        pt_a, n_a = C._trace_own_hull(ship_instances, _Ref(a), contact, n_ab,
+                                      reach)
+        apply_hit(a, damage, pt_a, source=b, normal=n_a,
+                  ship_instances=ship_instances, weapon_type="collision",
+                  hit_tangent=tan_a, decal_radius=scuff_r, decal_dent=0.0,
+                  bypass_shields=not r["shielded_a"], shield_point=spa)
+    if r["movable_b"]:
+        pt_b, n_b = C._trace_own_hull(ship_instances, _Ref(b),
+                                      frames.shifted(boundary_b, off, -1.0),
+                                      n_ba, reach)
+        apply_hit(b, damage, pt_b, source=a, normal=n_b,
+                  ship_instances=ship_instances, weapon_type="collision",
+                  hit_tangent=tan_b, decal_radius=scuff_r, decal_dent=0.0,
+                  bypass_shields=not r["shielded_b"], shield_point=spb)
+
+
+def _body(obj, row):
+    from engine.appc import collisions as C
+    from engine.appc.math import TGPoint3
+    center, radius, inv_mass, movable, vel, ang, shrink = row
+    return C._Body(obj, TGPoint3(*center), radius, inv_mass, movable,
+                   TGPoint3(*vel), TGPoint3(*ang), shrink)
+
+
+def _ask(r, a, b, ship_instances, dt):
+    """A pair the native geometry cannot decide: the Python loop's per-pair
+    body (the mask, then ``_respond_pair``) on the step's snapshot."""
+    from engine.appc import collisions as C
+    why = r["why"]
+    _counts["asks"] += 1
+    _ask_reasons[why] = _ask_reasons.get(why, 0) + 1
+    _log_once(("ask", why), "a pair resolved in Python (%s)" % why)
+    if (b.GetObjID() in C._collision_disabled_ids(a)
+            or a.GetObjID() in C._collision_disabled_ids(b)):
+        return None
+    hit = C._respond_pair(_body(a, r["body_a"]), _body(b, r["body_b"]),
+                          ship_instances, dt, b_offset=r["b_offset"])
+    # A chunk Python moved: its row must say so before the walk resumes.
+    from engine.appc.debris_chunk import DebrisChunk
+    for o in (a, b):
+        if isinstance(o, DebrisChunk):
+            collision_state.push_chunk(o)
+    return hit

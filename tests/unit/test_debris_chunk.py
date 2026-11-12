@@ -83,6 +83,22 @@ def test_tick_integrates_position_and_pushes_a_transform():
     assert c.iid in r.transforms
 
 
+def test_tick_pushes_the_chunk_pose_row_the_native_collision_step_reads():
+    """debris_chunk.tick pushes each live chunk's pose row (collision_state.
+    push_chunk) every frame, after it moved: the native collision step
+    (native App layer, Stage 1) reads the row, not the Python object."""
+    import _dauntless_host as _h
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    dc.tick(0.5, _FakeRenderer())
+    row = _h.combat_test_coll_chunk(c.__dict__["_ckey"])
+    assert row is not None
+    loc, rot, vel = row[0], row[1], row[2]
+    assert loc == (c._loc.x, c._loc.y, c._loc.z)
+    assert rot == tuple(c._rot.as_tuple())
+    assert vel == (c._vel.x, c._vel.y, c._vel.z)
+
+
 def test_tick_rotates_by_angular_velocity():
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)

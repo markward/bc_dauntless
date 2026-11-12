@@ -33,6 +33,7 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/collision_store.cc
     src/collision_frames.cc
     src/collision_geometry.cc
+    src/collision_step.cc
     src/impulse.cc
     src/motion_step.cc
     src/published_poses.cc

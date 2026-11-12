@@ -60,6 +60,11 @@ const ChunkRow* CollisionStore::chunk(int64_t key) const {
     return it == chunk_rows_.end() ? nullptr : &it->second;
 }
 
+ChunkRow* CollisionStore::chunk_mut(int64_t key) {
+    auto it = chunk_rows_.find(key);
+    return it == chunk_rows_.end() ? nullptr : &it->second;
+}
+
 int64_t CollisionStore::add_chunk() { return next_chunk_++; }
 
 void CollisionStore::clear() {

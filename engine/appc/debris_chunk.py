@@ -226,6 +226,11 @@ def tick(dt, renderer):
     for c in _live:
         c._release_parent_mask_if_clear()
         push_transform(c, renderer, view)
+        # The pose row the native collision step reads (collision_store.h
+        # ChunkRow). The step's driver pushes each chunk again as it builds
+        # the roster, for a chunk spawned after this tick (hull_breakup's
+        # drain runs between the two).
+        collision_state.push_chunk(c)
 
 
 def push_transform(c, renderer, view=None):

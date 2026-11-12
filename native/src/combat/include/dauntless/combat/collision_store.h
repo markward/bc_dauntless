@@ -74,6 +74,7 @@ public:
     void set_chunk(int64_t key, const ChunkRow& row);
     // nullptr when the chunk has no row.
     const ChunkRow* chunk(int64_t key) const;
+    ChunkRow* chunk_mut(int64_t key);
     void clear();
 
 private:

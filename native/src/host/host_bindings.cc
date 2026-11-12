@@ -54,6 +54,7 @@
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
 #include "dauntless/combat/collision_geometry.h"
+#include "dauntless/combat/collision_step.h"
 #include "dauntless/combat/collision_store.h"
 #include "dauntless/combat/weapon_geometry.h"
 #include "dauntless/interp_buffer.h"
@@ -18969,6 +18970,121 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("r_small"), py::arg("pen"), py::arg("consts"),
               "The twin of collisions.scuff_radius_gu.");
+        // ── The native collision step (collision_step.h) ────────────────
+        // One resumable session per frame, driven by
+        // engine/appc/native_collisions.tick. begin applies and decays
+        // every overlay and snapshots the enabled bodies, returning
+        // [(roster index, why)] for the bodies it could not take (the
+        // session is then over); next returns each stop as a dict, None
+        // when the walk is done. A roster entry's set is read here from its
+        // row: the object's _containing_set (a NativeRefField, what
+        // GetContainingSet returns), the chunk's pushed set.
+        m.def("combat_coll_begin",
+              [](const std::vector<int>& kinds,
+                 const std::vector<std::int64_t>& keys, const py::dict& table,
+                 const py::dict& consts, double dt, bool resolve_pairs,
+                 bool npc_shields_off, std::int64_t player) {
+                  if (kinds.size() != keys.size())
+                      throw py::value_error(
+                          "combat_coll_begin: kinds and keys differ in length");
+                  std::vector<cb::RosterEntry> roster;
+                  roster.reserve(keys.size());
+                  for (size_t i = 0; i < keys.size(); ++i) {
+                      cb::RosterEntry e;
+                      e.kind = kinds[i];
+                      e.key = keys[i];
+                      if (e.kind == cb::kCollChunk) {
+                          const cb::ChunkRow* r =
+                              cb::collision_store().chunk(e.key);
+                          e.set = r ? r->set : -1;
+                      } else {
+                          const cb::ObjectRow* o =
+                              e.key >= 0 ? cb::mirror().object(e.key)
+                                         : nullptr;
+                          e.set = o ? o->_containing_set : -1;
+                      }
+                      roster.push_back(e);
+                  }
+                  std::unordered_map<std::int64_t, cb::SetFrame> frames;
+                  for (auto kv : table) {
+                      py::tuple t = py::reinterpret_borrow<py::tuple>(kv.second);
+                      cb::SetFrame f;
+                      f.system = t[0].cast<std::int64_t>();
+                      f.anchor = {t[1].cast<double>(), t[2].cast<double>(),
+                                  t[3].cast<double>()};
+                      frames[kv.first.cast<std::int64_t>()] = f;
+                  }
+                  const auto failed = cb::collision_step().begin(
+                      std::move(roster), std::move(frames),
+                      coll_consts(consts), dt, resolve_pairs,
+                      npc_shields_off, player);
+                  py::list out;
+                  for (const cb::SnapshotFailure& f : failed)
+                      out.append(py::make_tuple(f.index, f.why));
+                  return out;
+              },
+              py::arg("kinds"), py::arg("keys"), py::arg("frames"),
+              py::arg("consts"), py::arg("dt"), py::arg("resolve_pairs"),
+              py::arg("npc_shields_off"), py::arg("player"),
+              "Begin a collision step: overlays applied, bodies snapshotted. "
+              "[(roster index, why)] for bodies the snapshot could not take.");
+        m.def("combat_coll_next",
+              []() -> py::object {
+                  const auto r = cb::collision_step().next();
+                  if (!r) return py::none();
+                  static const auto body = [](const cb::CollBody& b) {
+                      return py::make_tuple(coll_v3(b.center), b.radius,
+                                            b.inv_mass, b.movable,
+                                            coll_v3(b.velocity),
+                                            coll_v3(b.angular), b.shrink);
+                  };
+                  py::dict d;
+                  d["kind"] = r->kind;
+                  d["i"] = r->i;
+                  d["k"] = r->k;
+                  d["b_offset"] = coll_v3(r->b_offset);
+                  if (r->kind == cb::kCollAsk) {
+                      d["why"] = r->why;
+                      d["body_a"] = body(r->body_a);
+                      d["body_b"] = body(r->body_b);
+                      return std::move(d);
+                  }
+                  d["contact"] = coll_v3(r->contact);
+                  d["normal"] = coll_v3(r->normal);
+                  d["pen"] = r->pen;
+                  d["r_small"] = r->r_small;
+                  d["boundary_a"] = coll_v3(r->boundary_a);
+                  d["boundary_b"] = coll_v3(r->boundary_b);
+                  d["reach"] = r->reach;
+                  d["j"] = r->j;
+                  d["v_rel"] = r->v_rel;
+                  d["damage"] = r->damage;
+                  d["scuff_r"] = r->scuff_r;
+                  d["flash_r"] = r->flash_r;
+                  d["tan_a"] = r->has_tan ? py::object(coll_v3(r->tan_a))
+                                          : py::object(py::none());
+                  d["tan_b"] = r->has_tan ? py::object(coll_v3(r->tan_b))
+                                          : py::object(py::none());
+                  d["shielded_a"] = r->shielded_a;
+                  d["shielded_b"] = r->shielded_b;
+                  d["bubble"] = r->bubble;
+                  d["ship_is_a"] = r->ship_is_a;
+                  d["movable_a"] = r->movable_a;
+                  d["movable_b"] = r->movable_b;
+                  return std::move(d);
+              },
+              "The next stop of the collision step (a dict), or None.");
+        m.def("combat_coll_take_chunk_poses",
+              [] {
+                  py::list out;
+                  for (const cb::ChunkPose& p :
+                       cb::collision_step().take_chunk_poses())
+                      out.append(py::make_tuple(p.key, p.x, p.y, p.z));
+                  return out;
+              },
+              "[(chunk key, x, y, z)] the step moved since the last take.");
+        m.def("combat_coll_end", [] { cb::collision_step().end(); },
+              "Abandon the collision step's session.");
         m.def("combat_k0_reset_counts", [] {
             cb::k0_session().reset_counts();
             dauntless::host::k0_apply_stats() = {};

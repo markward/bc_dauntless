@@ -223,6 +223,9 @@ _REQUIRED_BINDINGS = (
     "combat_test_coll_closest_on_ellipsoid", "combat_test_coll_piece_overlap",
     "combat_test_coll_bubble_contact", "combat_test_coll_hull_contact",
     "combat_test_coll_shield_contact", "combat_test_coll_scuff_radius",
+    # The collision step (Task 5).
+    "combat_coll_begin", "combat_coll_next", "combat_coll_take_chunk_poses",
+    "combat_coll_end",
 )
 
 

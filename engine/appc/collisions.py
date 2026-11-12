@@ -1206,8 +1206,22 @@ def tick_collisions(dt: float, ship_instances=None):
     overlays still decay (above) but no new pair is detected or resolved, so
     impulse, de-penetration, and collision damage are all suppressed. An
     object with SetCollisionsOn(0) gets the same treatment individually: it is
-    excluded from pair resolution but its existing overlay still plays out."""
-    objects = list(iter_collidables())
+    excluded from pair resolution but its existing overlay still plays out.
+
+    Native unless DAUNTLESS_NATIVE_COLLISIONS=0 (engine/appc/
+    native_collisions.py, the native step; native App layer Stage 1). The
+    Python loop below is the A/B reference while the stage is open; its
+    frozen copy is tests/helpers/collision_oracle.py."""
+    from engine.appc import native_collisions
+    if native_collisions.enabled():
+        return native_collisions.tick(dt, ship_instances)
+    return _tick_python(list(iter_collidables()), dt, ship_instances)
+
+
+def _tick_python(objects, dt: float, ship_instances=None):
+    """The Python collision loop over `objects` (iter_collidables' list):
+    tick_collisions with the switch off, and the native driver's
+    whole-frame fallback."""
     _apply_overlay_all(objects, dt)
     from engine.dev_combat_cheats import disable_collisions_active
     if disable_collisions_active():
