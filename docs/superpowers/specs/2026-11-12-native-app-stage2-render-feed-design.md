@@ -167,7 +167,7 @@ the Python path for that item, counted.
 
 ## 5. Order
 
-0. **Measure first** (no code change): the Stage 0 Python stack sampler on
+0. **Cloak visibility fix** (§7, Python) and **measure first** (no other code change): the Stage 0 Python stack sampler on
    the SIG-230 scene, Release, splitting the three rows by function. If the
    per-ship loops are a small share, Mark decides whether the stage is
    still worth its size before Task 1.
@@ -229,7 +229,7 @@ is severed; warp nacelle glow on a cross-system warp.
     Articulated running-light re-sends keep their small Python loop over
     ships with posed parts only.
 
-## 7. Open question for Mark
+## 7. Answered by Mark 2026-11-12: fix the cloak visibility (a)
 
 **Cloak visibility overrides the other hides today.** `_push_cloak_refraction`
 runs after the warp-transit hide (`_sync_instance_transforms`), the
@@ -246,3 +246,8 @@ hides win, a visible change. Either:
   oracle starts from the fixed behaviour; or
 - (b) **keep it exactly**: the native item re-sends every frame, last
   writer wins, as today.
+
+**Mark chose (a).** It becomes the first task, before Task 1: the Python
+fix (visible = no hide source holds), its own unit tests, and Mark's live
+check in a Bird of Prey (bridge view and viewscreen; an NPC warping out).
+The oracle for item C is taken from the fixed code.
