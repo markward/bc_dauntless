@@ -6582,7 +6582,8 @@ def _count_skips(table, got, feed) -> None:
                   "the rest of the frame is drawn" % (feed, why))
 
 
-def beam_feed(ships, ship_instances, planet_instances=None) -> bool:
+def beam_feed(ships, ship_instances, planet_instances=None,
+              frames=None) -> bool:
     """This frame's phaser and tractor beam feeds, built natively from the
     mirror and pushed: True. False only when host_io has no native module
     (nothing is pushed). Part slots made stale since the last step boundary
@@ -6625,7 +6626,7 @@ def beam_feed(ships, ship_instances, planet_instances=None) -> bool:
         ctx["iids"] = _iids_table(ship_instances)
     ctx["view"] = vh
     ctx["origin"] = fr.render_origin()
-    ctx["frames"] = _beam_frames()
+    ctx["frames"] = _beam_frames() if frames is None else frames
     ctx["use_memo"] = _beam_step_memo.active()
     ctx["width_mutator"] = hl.PHASER_BEAM_WIDTH_MUTATOR
     ctx["phaser_brightness"] = hl.PHASER_BEAM_BRIGHTNESS
@@ -6692,11 +6693,12 @@ def reset_torpedo_feed_counts() -> None:
         _torp_skips[k] = 0
 
 
-def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
+def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     """This frame's torpedo descriptors and dynamic lights, built natively
     and pushed: True. False only when host_io has no native module (nothing
     is pushed). The explosion and emitter lights are still the Python
-    builders' (`ship_instances`, `ship_emitters`, `player` are theirs)."""
+    builders' (`ship_instances`, `ship_emitters`, `player` are theirs).
+    `frames` is the frame's _beam_frames() table when the caller built it."""
     global torpedo_feed_native
     hl = _feed_ready()
     if hl is None:
@@ -6722,7 +6724,8 @@ def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
         _n_t, _n_l, skipped = _h.combat_torpedo_feed({
             "view": vh,
             "origin": fr.render_origin(),
-            "frames": _beam_frames() if vh != -1 else {},
+            "frames": (_beam_frames() if frames is None else frames)
+            if vh != -1 else {},
             "brightness": hl.TORPEDO_BRIGHTNESS,
             "light_radius_scale": hl._TORPEDO_LIGHT_RADIUS_SCALE,
             "light_intensity": hl._TORPEDO_LIGHT_INTENSITY,

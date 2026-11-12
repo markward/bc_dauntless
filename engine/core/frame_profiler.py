@@ -689,6 +689,7 @@ def report_lines() -> list[str]:
     lines.extend(_torpedo_feed_lines())
     lines.extend(_ai_native_lines())
     lines.extend(_collisions_native_lines())
+    lines.extend(_render_feed_native_lines())
     return lines
 
 
@@ -763,6 +764,25 @@ def _collisions_native_lines() -> list[str]:
         if counted:
             line += " (%s)" % ", ".join(counted)
         return [line]
+    except Exception:
+        return []
+
+
+def _render_feed_native_lines() -> list[str]:
+    """`  render feed native: cloak 3/0 ...`: per item, ships on the native
+    path / on the Python path, and path changes when any
+    (engine.appc.native_render_feed.counts). Nothing when no item ran."""
+    try:
+        from engine.appc import native_render_feed
+        parts = []
+        for item, c in native_render_feed.counts().items():
+            if not (c["native_ships"] or c["python_ships"]):
+                continue
+            part = "%s %d/%d" % (item, c["native_ships"], c["python_ships"])
+            if c["path_changes"]:
+                part += " (%d changes)" % c["path_changes"]
+            parts.append(part)
+        return ["  render feed native: " + ", ".join(parts)] if parts else []
     except Exception:
         return []
 

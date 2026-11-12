@@ -1564,7 +1564,12 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
         # (native_combat.torpedo_feed). No Python fallback: an item the
         # table cannot answer is skipped and counted, and with no native
         # module there is nothing to draw into.
-        _native_combat.torpedo_feed(ship_instances, ship_emitters, player)
+        # One frames table a frame, shared by both feeds.
+        frames_table = (_native_combat._beam_frames()
+                        if _native_combat._feed_ready() is not None
+                        else None)
+        _native_combat.torpedo_feed(ship_instances, ship_emitters, player,
+                                    frames=frames_table)
         host_io.set_shockwaves(_build_shockwave_render_data())
         host_io.set_warp_in_flashes(_build_warp_in_flash_render_data())
         host_io.set_warp_in_flash_params(_warp_in_flash_params())
@@ -1574,7 +1579,8 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
         # beam_feed), as the torpedoes: no Python fallback. A phaser beam
         # ends on the first object in its path, where the damage lands.
         _native_combat.beam_feed(ships_list, ship_instances,
-                                 planet_instances=planet_instances)
+                                 planet_instances=planet_instances,
+                                 frames=frames_table)
 
 
 def _build_ship_emitter_cache(ship, specs_of=None):
@@ -7698,6 +7704,8 @@ def reset_mission_state(renderer=None) -> None:
     _collision_state.clear()
     from engine.appc import native_collisions as _native_collisions
     _native_collisions.reset_counts()
+    from engine.appc import native_render_feed as _native_render_feed
+    _native_render_feed.reset_counts()
     beam_blockers.end_step()
     # The first pump after a swap is a full contact rebuild.
     contact_refresh.reset()
