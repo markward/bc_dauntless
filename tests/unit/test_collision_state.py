@@ -70,6 +70,20 @@ def test_reset_mission_state_clears_collision_store():
     assert _h.combat_coll_get(*k) == (False, 0.0, 0.0, 0.0, True, ())
 
 
+def test_reset_mission_state_zeroes_native_collision_counts():
+    """The profiler's `collisions native:` line counts per mission, as
+    `ai native:` does: a swap starts it from zero."""
+    from engine import host_loop
+    from engine.appc import native_collisions
+    native_collisions._counts["python_frames"] = 3
+    native_collisions._counts["asks"] = 2
+    native_collisions._ask_reasons["test"] = 2
+    host_loop.reset_mission_state()
+    c = native_collisions.counts()
+    assert c["python_frames"] == 0 and c["asks"] == 0
+    assert c["ask_reasons"] == {}
+
+
 def test_unregistered_row_forgets_state():
     from engine.appc import native_combat as nc
     s = ShipClass()

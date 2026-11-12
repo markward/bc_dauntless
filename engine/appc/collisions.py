@@ -1203,20 +1203,18 @@ def tick_collisions(dt: float, ship_instances=None):
     object with SetCollisionsOn(0) gets the same treatment individually: it is
     excluded from pair resolution but its existing overlay still plays out.
 
-    Native unless DAUNTLESS_NATIVE_COLLISIONS=0 (engine/appc/
-    native_collisions.py, the native step; native App layer Stage 1). The
-    Python loop below is the A/B reference while the stage is open; its
-    frozen copy is tests/helpers/collision_oracle.py."""
+    Always the native step (engine/appc/native_collisions.py; native App
+    layer Stage 1, no switch). The Python loop below is only its
+    whole-frame fallback; the frozen reference copy is
+    tests/helpers/collision_oracle.py."""
     from engine.appc import native_collisions
-    if native_collisions.enabled():
-        return native_collisions.tick(dt, ship_instances)
-    return _tick_python(list(iter_collidables()), dt, ship_instances)
+    return native_collisions.tick(dt, ship_instances)
 
 
 def _tick_python(objects, dt: float, ship_instances=None):
     """The Python collision loop over `objects` (iter_collidables' list):
-    tick_collisions with the switch off, and the native driver's
-    whole-frame fallback."""
+    the native driver's whole-frame fallback, for a roster entry with no
+    mirror row or chunk key (native_collisions.tick)."""
     _apply_overlay_all(objects, dt)
     from engine.dev_combat_cheats import disable_collisions_active
     if disable_collisions_active():

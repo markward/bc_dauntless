@@ -151,6 +151,11 @@ or position in the sequence.
   ⚠️ A change to the native step changes the oracle in the same commit.
 - **A/B switch while the stage is open:** `DAUNTLESS_NATIVE_COLLISIONS`, on
   unless `=0`. It is deleted with the Python loop when the stage closes.
+  **Closed 2026-11-12:** the switch is deleted. The Python loop
+  (`collisions._tick_python`) is KEPT, as the whole-frame fallback of
+  call 13 (a roster entry with no mirror row or chunk key); deleting it
+  would leave such an object colliding with nothing. The counts reset per
+  mission. Perf: SIG-233.
 - **Tests.** 52 test files touch collisions; 6 reach into
   `__dict__["_collision_velocity"]`. They are rewritten to the getters in
   this branch (§5.3 of the programme).

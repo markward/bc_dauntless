@@ -7,9 +7,8 @@ runs ``frames`` frames of the collision stage in each arm:
 
 * the REFERENCE arm calls the frozen oracle
   (tests/helpers/collision_oracle.tick_collisions);
-* the NATIVE arm calls ``collisions.tick_collisions`` with
-  ``DAUNTLESS_NATIVE_COLLISIONS`` unset (the native step), and must actually
-  have run it: every frame counted as a native frame by
+* the NATIVE arm calls ``collisions.tick_collisions`` (always the native
+  step since the stage closed), and must actually have run it: every frame counted as a native frame by
   ``native_collisions.counts()``.
 
 Per frame it records, bitwise (floats by ``float.hex``):
@@ -38,7 +37,6 @@ step. See its docstring for what it cannot show.
 from __future__ import annotations
 
 import contextlib
-import os
 import random
 
 import App
@@ -133,23 +131,6 @@ def _patched(obj, name, value):
         setattr(obj, name, old)
 
 
-@contextlib.contextmanager
-def _env(native: bool):
-    key = "DAUNTLESS_NATIVE_COLLISIONS"
-    old = os.environ.get(key)
-    if native:
-        os.environ.pop(key, None)
-    else:
-        os.environ[key] = "0"
-    try:
-        yield
-    finally:
-        if old is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = old
-
-
 def fresh_world() -> None:
     """What one arm must not inherit from the other: sets, broadcast
     handlers, live chunks and everything else in flight, the collision
@@ -213,8 +194,7 @@ def _arm(build, frames, dt, native, fresh=True):
     scene = build(rng)
     native_collisions.reset_counts()
     rows = []
-    with _env(native), \
-            _patched(App.g_kEventManager, "AddEvent", add_event), \
+    with _patched(App.g_kEventManager, "AddEvent", add_event), \
             _patched(combat, "apply_hit", apply_hit):
         for f in range(frames):
             frame_no[0] = f
@@ -383,28 +363,27 @@ def run_lockstep(build, frames, dt=DT):
     native_collisions.reset_counts()
     si = scene.ship_instances
     contacts = 0
-    with _env(True):
-        for f in range(frames):
-            if scene.beat is not None:
-                scene.beat(f)
-            saved = _save_state()
-            ref = _stubbed(
-                lambda: collision_oracle.tick_collisions(dt, ship_instances=si),
-                label, f)
-            _restore_state(saved)
-            nat = _stubbed(
-                lambda: collisions.tick_collisions(dt, ship_instances=si),
-                label, f)
-            if ref != nat:
-                for kind, a, b in zip(("calls", "hits", "state"), ref, nat):
-                    if a != b:
-                        return ("frame %d %s differ:\n  oracle %r\n  native %r"
-                                % (f, kind, a, b))
-            contacts += sum(1 for row in ref[0] if row[0] == "apply_hit")
-            _restore_state(saved)
-            collisions.tick_collisions(dt, ship_instances=si)
-            if scene.boundary:
-                effect_queue.boundary()
+    for f in range(frames):
+        if scene.beat is not None:
+            scene.beat(f)
+        saved = _save_state()
+        ref = _stubbed(
+            lambda: collision_oracle.tick_collisions(dt, ship_instances=si),
+            label, f)
+        _restore_state(saved)
+        nat = _stubbed(
+            lambda: collisions.tick_collisions(dt, ship_instances=si),
+            label, f)
+        if ref != nat:
+            for kind, a, b in zip(("calls", "hits", "state"), ref, nat):
+                if a != b:
+                    return ("frame %d %s differ:\n  oracle %r\n  native %r"
+                            % (f, kind, a, b))
+        contacts += sum(1 for row in ref[0] if row[0] == "apply_hit")
+        _restore_state(saved)
+        collisions.tick_collisions(dt, ship_instances=si)
+        if scene.boundary:
+            effect_queue.boundary()
     counts = native_collisions.counts()
     LOCKSTEP = {"frames": frames, "contacts": contacts, "counts": counts}
     # Two native steps a frame (the compared one and the real one), every

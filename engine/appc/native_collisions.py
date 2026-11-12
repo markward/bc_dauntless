@@ -1,9 +1,12 @@
 """Python side of the native collision walk (native App layer, Stage 1;
 spec docs/superpowers/specs/2026-11-12-native-app-stage1-collisions-design.md).
 
-``collisions.tick_collisions`` calls ``tick`` while ``enabled()``: the A/B
-switch ``DAUNTLESS_NATIVE_COLLISIONS``, on unless ``=0`` (deleted with the
-Python loop when the stage closes).
+``collisions.tick_collisions`` always calls ``tick``. There is no switch:
+the A/B switch ``DAUNTLESS_NATIVE_COLLISIONS`` was deleted when the stage
+closed (live-verified and measured, SIG-233). The Python loop
+(``collisions._tick_python``) stays only as the whole-frame fallback below;
+its frozen reference copy is tests/helpers/collision_oracle.py. The counts
+reset per mission (``host_loop.reset_mission_state``).
 
 THE DRIVER (``tick``). The roster is ``collisions.iter_collidables()``,
 unchanged (design section 6 call 8), held in a list for the whole step so
@@ -42,7 +45,6 @@ native overlay step, so no overlay is applied twice.
 """
 from __future__ import annotations
 
-import os
 import sys
 
 from engine.appc import collision_state
@@ -54,11 +56,6 @@ _COUNT_KEYS = ("native_frames", "python_frames", "impacts", "grinds", "asks")
 _counts: dict = {k: 0 for k in _COUNT_KEYS}
 _ask_reasons: dict = {}
 _logged: set = set()
-
-
-def enabled() -> bool:
-    """The A/B switch: native unless DAUNTLESS_NATIVE_COLLISIONS is "0"."""
-    return os.environ.get("DAUNTLESS_NATIVE_COLLISIONS") != "0"
 
 
 def counts() -> dict:

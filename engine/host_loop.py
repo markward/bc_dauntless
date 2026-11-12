@@ -7696,6 +7696,8 @@ def reset_mission_state(renderer=None) -> None:
     ship_lifecycle.reset()
     from engine.appc import collision_state as _collision_state
     _collision_state.clear()
+    from engine.appc import native_collisions as _native_collisions
+    _native_collisions.reset_counts()
     beam_blockers.end_step()
     # The first pump after a swap is a full contact rebuild.
     contact_refresh.reset()
