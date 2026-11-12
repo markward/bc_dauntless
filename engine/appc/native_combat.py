@@ -666,6 +666,7 @@ def _drop(obj) -> None:
     _k2_drop_epoch += 1         # K2's cached ship -> iid table names handles
     if _enabled and (h >> _KIND_SHIFT) == _kind("Object"):
         _hand_latch_to_python(obj, h)
+    _hand_collision_state_to_python(obj)
     del obj.__dict__["_nslot"]
     if _registry.get(h) is obj:
         del _registry[h]
@@ -720,6 +721,25 @@ def _repush_referrers(dropped) -> None:
                         value.values() if isinstance(value, dict)
                         else value))):
                 field._push(other, h, value)
+
+
+def _hand_collision_state_to_python(obj) -> None:
+    """A dropped row's collision state (collision_store.h) is forgotten with
+    the row, but the object lives on: move any non-default value into the
+    `__dict__` names collision_state falls back to for a keyless object."""
+    from engine.appc import collision_state as cs
+    if cs.key_of(obj) is None:
+        return
+    ov = cs.overlay(obj)
+    on = cs.collisions_on(obj)
+    ids = cs.disabled_ids(obj)
+    d = obj.__dict__
+    if ov is not None:
+        d["_collision_velocity"] = ov
+    if not on:
+        d["_collisions_on"] = False
+    if ids:
+        d["_collision_disabled_ids"] = ids
 
 
 def _hand_latch_to_python(obj, h: int) -> None:
