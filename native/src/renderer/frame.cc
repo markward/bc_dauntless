@@ -1514,6 +1514,46 @@ void set_ambient_uniforms(Shader& s, const Lighting& lighting,
     s.set_float("u_ambient_gradient", lighting.ambient_gradient);
 }
 
+namespace {
+// GL state for blended draws (spec 2026-11-12 §6.2), shared by the space
+// pass's blended phase and the single-pass paths (submit_opaque,
+// submit_opaque_instance). Construction enables GL_BLEND and turns depth
+// writes off (blended shapes never write depth, whatever NiZBufferProperty
+// says; the depth test is left alone). Each mesh then sets its own factors
+// (apply_blend_state), so destruction puts the caller's factors back --
+// later passes enable GL_BLEND and rely on them -- then GL_BLEND off and
+// depth writes on.
+class BlendedDrawScope {
+public:
+    BlendedDrawScope() {
+        glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb_);
+        glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb_);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_a_);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_a_);
+        glEnable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+    }
+    ~BlendedDrawScope() {
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glBlendFuncSeparate(static_cast<GLenum>(src_rgb_), static_cast<GLenum>(dst_rgb_),
+                            static_cast<GLenum>(src_a_), static_cast<GLenum>(dst_a_));
+    }
+    BlendedDrawScope(const BlendedDrawScope&) = delete;
+    BlendedDrawScope& operator=(const BlendedDrawScope&) = delete;
+
+private:
+    GLint src_rgb_ = GL_ONE, dst_rgb_ = GL_ZERO, src_a_ = GL_ONE, dst_a_ = GL_ZERO;
+};
+
+// After blended draws: leave a program in solid output, so a later draw
+// outside draw_model (the plating mark) never inherits a blended mode.
+void set_solid_blend_output(Shader& s) {
+    s.use();
+    s.set_int("u_blend_output", 0);
+}
+}  // namespace
+
 void FrameSubmitter::submit_opaque(const scenegraph::World& world,
                                    const scenegraph::Camera& camera,
                                    Pipeline& pipeline,
@@ -1573,6 +1613,26 @@ void FrameSubmitter::submit_opaque(const scenegraph::World& world,
                           &inst.node_overrides,
                           instance_decal_override(inst.id),
                           geosphere_level_for(*m, inst.world, camera));
+        // Blended meshes right after the instance's solid ones (unsorted:
+        // spec §6.5 allows an imperfect look here, not a missing mesh). A
+        // solid-only model never reaches this.
+        if (m && assets::model_has_blended_material(*m)) {
+            {
+                BlendedDrawScope scope;
+                draw_model(*m, inst.world, shader, pipeline.skinned_shader(),
+                           white, black, rim_strength,
+                           inst.decals, inst.glow_regions, decal_time,
+                           inst.emissive_scale, palette,
+                           lights, light_count,
+                           &inst.node_overrides,
+                           instance_decal_override(inst.id),
+                           geosphere_level_for(*m, inst.world, camera),
+                           nullptr, glm::vec3(0.0f), nullptr, false, nullptr,
+                           nullptr, false, BlendSelect::Blended);
+            }
+            set_solid_blend_output(shader);
+            set_solid_blend_output(pipeline.skinned_shader());
+        }
     });
 }
 
@@ -1890,38 +1950,16 @@ void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
             draw_instance(inst, m);
         });
     } else {
-        // Blended shapes never write depth, whatever NiZBufferProperty says
-        // (spec §6.2); the depth test stays as the solid phase left it. Each
-        // mesh sets its own factors (apply_blend_state), so the caller's
-        // factors are put back after: later passes enable GL_BLEND and rely
-        // on them.
-        GLint saved_src_rgb = GL_ONE, saved_dst_rgb = GL_ZERO;
-        GLint saved_src_a = GL_ONE, saved_dst_a = GL_ZERO;
-        glGetIntegerv(GL_BLEND_SRC_RGB, &saved_src_rgb);
-        glGetIntegerv(GL_BLEND_DST_RGB, &saved_dst_rgb);
-        glGetIntegerv(GL_BLEND_SRC_ALPHA, &saved_src_a);
-        glGetIntegerv(GL_BLEND_DST_ALPHA, &saved_dst_a);
-        glEnable(GL_BLEND);
-        glDepthMask(GL_FALSE);
-        for (const scenegraph::Instance* inst : blended_order)
-            draw_instance(*inst, lookup(inst->model_handle));
-        glDisable(GL_BLEND);
-        glDepthMask(GL_TRUE);
-        glBlendFuncSeparate(static_cast<GLenum>(saved_src_rgb),
-                            static_cast<GLenum>(saved_dst_rgb),
-                            static_cast<GLenum>(saved_src_a),
-                            static_cast<GLenum>(saved_dst_a));
-        // Leave every program this phase drew through in solid output, so a
-        // later draw outside draw_model (the plating mark) never inherits a
-        // blended mode.
-        auto solid_output = [](Shader& s) {
-            s.use();
-            s.set_int("u_blend_output", 0);
-        };
-        solid_output(shader);
-        solid_output(pipeline.skinned_shader());
-        if (detail_target) solid_output(pipeline.planet_shader());
-        if (plating_configured) solid_output(pipeline.plating_shader());
+        {
+            BlendedDrawScope scope;   // GL_BLEND on, no depth writes, restored after
+            for (const scenegraph::Instance* inst : blended_order)
+                draw_instance(*inst, lookup(inst->model_handle));
+        }
+        // Every program this phase drew through back to solid output.
+        set_solid_blend_output(shader);
+        set_solid_blend_output(pipeline.skinned_shader());
+        if (detail_target) set_solid_blend_output(pipeline.planet_shader());
+        if (plating_configured) set_solid_blend_output(pipeline.plating_shader());
     }
     stats.mesh_draws += g_draw_model_mesh_draws - mesh_draws_before;
 }
@@ -2178,6 +2216,26 @@ void FrameSubmitter::submit_opaque_instance(const scenegraph::World& world,
                lights, light_count,
                &inst->node_overrides,
                instance_decal_override(inst->id));
+    // Blended meshes after the solid ones (spec §6.5: the SPV hull-texture
+    // view may look imperfect on them, never lose them). A solid-only model
+    // never reaches this.
+    if (assets::model_has_blended_material(*m)) {
+        {
+            BlendedDrawScope scope;
+            draw_model(*m, inst->world, shader, pipeline.skinned_shader(),
+                       white, black, rim_strength,
+                       inst->decals, inst->glow_regions, decal_time,
+                       inst->emissive_scale, palette,
+                       lights, light_count,
+                       &inst->node_overrides,
+                       instance_decal_override(inst->id),
+                       /*sphere_level=*/-1,
+                       nullptr, glm::vec3(0.0f), nullptr, false, nullptr,
+                       nullptr, false, BlendSelect::Blended);
+        }
+        set_solid_blend_output(shader);
+        set_solid_blend_output(pipeline.skinned_shader());
+    }
 }
 
 // ── Shadow depth pre-pass ──────────────────────────────────────────────────

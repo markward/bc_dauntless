@@ -414,6 +414,59 @@ TEST_F(AlphaBlendRenderTest, MaterialAlphaHalfBlends) {
     EXPECT_GT(half[2], 100) << "the background shows through at material alpha 0.5";
 }
 
+// Spec §5 / §6.5: the single-instance path (the SPV hull-texture view's only
+// hull render) must not lose blended meshes. Alpha 255 shows the texture
+// (the mesh is drawn), alpha 0 shows the background (it is blended), and the
+// GL state is back to solid defaults afterwards.
+TEST_F(AlphaBlendRenderTest, OpaqueInstanceDrawsBlendedMeshes) {
+    for (const unsigned char alpha : {static_cast<unsigned char>(255),
+                                      static_cast<unsigned char>(0)}) {
+        auto quad = make_quad(rgba(255, 255, 255, alpha), /*blended=*/true);
+        scenegraph::World world;
+        const auto iid = place(world, *quad, glm::vec3(0.0f));
+        renderer::FrameSubmitter s;
+        clear_blue();
+        s.submit_opaque_instance(world, iid, camera(), *p, lookup(), light());
+        ASSERT_EQ(glGetError(), GL_NO_ERROR);
+        const auto c = centre();
+        if (alpha == 255) {
+            EXPECT_GT(c[0], 200) << "alpha 255: the blended mesh must draw";
+        } else {
+            EXPECT_GT(c[2], 200) << "alpha 0: the blended mesh must blend";
+            EXPECT_LT(c[0], 30) << "alpha 0: the blended mesh must blend";
+        }
+        EXPECT_FALSE(glIsEnabled(GL_BLEND));
+        GLboolean depth_mask = GL_FALSE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+        EXPECT_TRUE(depth_mask == GL_TRUE);
+    }
+}
+
+// The same for submit_opaque, the test entry point.
+TEST_F(AlphaBlendRenderTest, SubmitOpaqueDrawsBlendedMeshes) {
+    for (const unsigned char alpha : {static_cast<unsigned char>(255),
+                                      static_cast<unsigned char>(0)}) {
+        auto quad = make_quad(rgba(255, 255, 255, alpha), /*blended=*/true);
+        scenegraph::World world;
+        place(world, *quad, glm::vec3(0.0f));
+        renderer::FrameSubmitter s;
+        clear_blue();
+        s.submit_opaque(world, camera(), *p, lookup(), light());
+        ASSERT_EQ(glGetError(), GL_NO_ERROR);
+        const auto c = centre();
+        if (alpha == 255) {
+            EXPECT_GT(c[0], 200) << "alpha 255: the blended mesh must draw";
+        } else {
+            EXPECT_GT(c[2], 200) << "alpha 0: the blended mesh must blend";
+            EXPECT_LT(c[0], 30) << "alpha 0: the blended mesh must blend";
+        }
+        EXPECT_FALSE(glIsEnabled(GL_BLEND));
+        GLboolean depth_mask = GL_FALSE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+        EXPECT_TRUE(depth_mask == GL_TRUE);
+    }
+}
+
 // The blended phase counts its own load and leaves the solid phase's alone.
 TEST_F(AlphaBlendRenderTest, BlendedPhaseCountsIntoItsOwnStats) {
     auto solid_quad = make_quad(rgba(255, 0, 0, 255), /*blended=*/false, 0.7f);
