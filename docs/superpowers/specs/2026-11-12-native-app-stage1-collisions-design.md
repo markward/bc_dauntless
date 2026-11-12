@@ -64,7 +64,7 @@ Missing; add each as a pushed field or row:
   `IsWarping`). There is no mirror field for it today.
 - set frames: the system key and anchor that `frames.frame_of` resolves.
   `SetRow` has an anchor but no system key.
-- planets: per-step rows, the same way K2's blocker gets them
+- planets: none needed; every ObjectClass already has a mirror row (§6 call 8).
   (`native_combat._k2_planet_rows`).
 - debris chunks: rows of their own. Their pose is pushed by
   `debris_chunk.tick` each frame (there are few of them). Their motion stays
@@ -185,3 +185,18 @@ or position in the sequence.
    than staying a Python side list, so the walk has a single roster.
 7. **Mission swap:** `reset_mission_state` clears the native collision store
    (overlays, flags, chunk rows).
+8. **The roster stays Python's `iter_collidables`** (made during planning):
+   the native set index orders entries per set but cannot reproduce the
+   ShipClass-or-Planet filter in `_objects` order without a merge it does
+   not expose, and the list is ~140 cheap iterations. The body snapshot,
+   which is the expensive part, is native. Planets need no per-step rows:
+   every ObjectClass already has a mirror row.
+9. **ASK** (made during planning): a pair whose geometry a shared native
+   helper cannot decide (it throws, as `beam_geometry::shields_block` does
+   for a target with no real `GetShields`) is resolved by Python's
+   `_respond_pair` from the record's snapshot bodies. So the per-pair Python
+   helpers stay when the stage closes; only the loop is deleted.
+10. **All pairs, no grid** (made during planning): the native walk tests every
+   `(i, k)` pair in index order. Python's grid is conservative, so the
+   contacts found and their order are the same; at ~140 objects that is
+   ~10k sphere tests, microseconds natively.
