@@ -60,9 +60,15 @@ public:
     const CollisionState* find(int kind, int64_t key) const;
     void forget(int kind, int64_t key);
     int64_t add_chunk();
-    // Hull pieces per mirror Object handle; an empty vector erases.
-    void set_pieces(int64_t handle, std::vector<HullPiece> pieces);
-    // nullptr when the object has none (has_hull_bounds false).
+    // Hull pieces per mirror Object handle. `has_bounds` is
+    // hull_bounds.has_hull_bounds (the cache is non-empty): false erases;
+    // true keeps the entry even when `pieces` is empty (every cached piece
+    // is on a severed part, so none is pushed -- a narrow-phase miss, not
+    // "no pieces").
+    void set_pieces(int64_t handle, std::vector<HullPiece> pieces,
+                    bool has_bounds);
+    // nullptr when the object has no hull bounds (has_hull_bounds false);
+    // possibly empty when it has bounds but every piece is severed.
     const std::vector<HullPiece>* pieces(int64_t handle) const;
     // Debris chunk pose rows, by chunk key; forget(kCollChunk) drops one.
     void set_chunk(int64_t key, const ChunkRow& row);

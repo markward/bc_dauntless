@@ -37,8 +37,9 @@ void CollisionStore::forget(int kind, int64_t key) {
     if (kind == kCollChunk) chunk_rows_.erase(key);
 }
 
-void CollisionStore::set_pieces(int64_t handle, std::vector<HullPiece> pieces) {
-    if (pieces.empty()) {
+void CollisionStore::set_pieces(int64_t handle, std::vector<HullPiece> pieces,
+                                bool has_bounds) {
+    if (!has_bounds) {
         pieces_.erase(handle);
         return;
     }

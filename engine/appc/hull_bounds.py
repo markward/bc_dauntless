@@ -129,7 +129,9 @@ def push_native_pieces(ship, table_names=None) -> None:
     (default: derived from has_posed_parts and native_combat._pose_names);
     () means the table is empty and every slot is -1. Otherwise a tagged
     piece's slot is its part's index in `table_names`, else -1. A ship with
-    no mirror row pushes nothing; no pieces clears."""
+    no mirror row pushes nothing; no cached pieces clears, while cached
+    pieces that are all severed leave an empty entry (has_hull_bounds is
+    still True)."""
     from engine.appc import native_combat as nc
     from engine.appc import part_severance
     h = ship.__dict__.get("_nslot")
@@ -148,7 +150,9 @@ def push_native_pieces(ship, table_names=None) -> None:
             and part in table_names else -1
         rows.append((c[0], c[1], c[2], r, slot))
     ship.__dict__[_PIECES_STATE] = table_names
-    h_mod.combat_coll_set_pieces(h, rows)
+    # has_hull_bounds reads the CACHE: a ship whose every piece is severed
+    # still has bounds (a narrow-phase miss), so its entry stays, empty.
+    h_mod.combat_coll_set_pieces(h, rows, bool(cached))
 
 
 def sync_native_pieces(ship, table_names) -> None:

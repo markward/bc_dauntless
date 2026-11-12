@@ -7,6 +7,7 @@ bitwise: floats by their bytes (so -0.0 != 0.0), NaN as NaN on both sides.
 A mismatch means the C++ operand order differs from the Python; never
 loosen a comparison here.
 """
+import gc
 import math
 import random
 import struct
@@ -37,8 +38,10 @@ ZERO = (0.0, 0.0, 0.0)
 @pytest.fixture(autouse=True)
 def _isolate():
     App.g_kSetManager._sets.clear()
+    nc.drain(boundary=True)
     yield
     App.g_kSetManager._sets.clear()
+    _settle()
 
 
 # ── Comparison ───────────────────────────────────────────────────────────────
@@ -143,6 +146,7 @@ def _maybe_overlay(rng, obj):
 
 
 def _ship(rng, pos=None, rock=False, immobile=False):
+    nc.drain(boundary=True)   # no tick runs here to apply the frees
     if rock:
         from engine.rocks.rock import RockClass_Create
         s = RockClass_Create(1.0, name="Rock", hull=1.0e9, mass=100.0)
@@ -168,6 +172,7 @@ def _ship(rng, pos=None, rock=False, immobile=False):
 
 
 def _planet(rng, pos=None):
+    nc.drain(boundary=True)   # no tick runs here to apply the frees
     p = Planet_Create(rng.uniform(1.0, 30.0), "")
     p.SetScale(_scale(rng))
     p.SetTranslateXYZ(*(pos if pos is not None else _r3(rng, -40.0, 40.0)))
@@ -180,6 +185,7 @@ _ORIGIN = []
 
 
 def _chunk(rng, pos=None):
+    nc.drain(boundary=True)   # no tick runs here to apply the frees
     if not _ORIGIN:
         _ORIGIN.append(ShipClass())
     loc = TGPoint3(*(pos if pos is not None else _r3(rng, -20.0, 20.0)))
@@ -197,6 +203,18 @@ def _pieces(rng, ship, n=None):
     hb.cache_hull_bound_spheres(
         ship, _nif([(*_r3(rng, -2.0, 2.0), rng.uniform(0.2, 1.5))
                     for _ in range(n)]))
+
+
+def _settle():
+    """Free this test's dead objects now and drain their mirror frees. The
+    events the shielded-ship builder posts keep every ship in the id
+    registry (tests/conftest.py clears it between tests), so without this
+    one clear frees ~13,000 rows with no drain and trips native_combat's
+    pending-frees warning. Nothing here looks objects up by id."""
+    from engine.core import ids
+    ids._registry.clear()
+    gc.collect()
+    nc.drain(boundary=True)
 
 
 def _offset(rng):
@@ -366,6 +384,8 @@ def test_bubble_contact_matches_all_branches():
     rng = random.Random(1234)
     seen = set()
     for i in range(N + 40):
+        if i % 25 == 0:
+            _settle()
         half = _r3(rng, 0.3, 3.0)
         ship = make_shielded_ship(half=half)
         ship.SetScale(_scale(rng) if rng.random() < 0.3 else 1.0)
@@ -420,9 +440,17 @@ def _any_body(rng, pos):
     return _chunk(rng, pos=pos)
 
 
-def test_hull_contact_matches():
+def test_hull_contact_matches(monkeypatch):
     rng = random.Random(1234)
     seen = set()
+    narrowed = {"none": 0, "miss": 0, "hit": 0}
+    real = C._deepest_piece_overlap
+
+    def _counted(*args):
+        r = real(*args)
+        narrowed["none" if r is None else "miss" if r == () else "hit"] += 1
+        return r
+    monkeypatch.setattr(C, "_deepest_piece_overlap", _counted)
     for i in range(N):
         a = _any_body(rng, _r3(rng, -2.0, 2.0))
         u = rng.random()
@@ -434,7 +462,8 @@ def test_hull_contact_matches():
             pos = _r3(rng, -6.0, 6.0)
         b = _any_body(rng, pos)
         if u < 0.06 and rng.random() < 0.5 and isinstance(b, ShipClass):
-            # Concentric pieces too (the narrowed ndist < 1e-9 branch).
+            # Concentric bodies return before the narrow phase (dist <
+            # 1e-9); the narrowed ndist < 1e-9 branch has its own test.
             hb.cache_hull_bound_spheres(b, _nif([(0.0, 0.0, 0.0, 1.0)]))
             if isinstance(a, ShipClass):
                 hb.cache_hull_bound_spheres(a, _nif([(0.0, 0.0, 0.0, 1.0)]))
@@ -445,6 +474,47 @@ def test_hull_contact_matches():
         assert _same(want, got), (i, want, got)
         seen.add(want is None)
     assert seen == {True, False}
+    assert all(narrowed.values()), narrowed
+
+
+def test_hull_contact_coincident_piece_centres():
+    """The narrowed `ndist < 1e-9` branch: the bodies overlap at a real
+    distance, but their deepest pieces share one centre."""
+    a = _plain_ship((0.0, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
+    b = _plain_ship((0.5, 0.0, 0.0), 2.0, [(-0.5, 0.0, 0.0, 1.0)])
+    over = C._deepest_piece_overlap(a, b, ZERO)
+    assert over and _p(over[0]) == _p(over[2])     # coincident centres
+    _check_overlap(a, b, ZERO, "coincident")
+    ba, bb = _bodies(a, b, ZERO)
+    want = _hull_answer(C._hull_contact(ba, bb, ZERO))
+    assert want is None
+    got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO, _k())
+    assert _same(want, got), got
+
+
+def test_all_pieces_severed_is_a_miss_not_broad_phase():
+    """Every piece on a severed part: Python still has hull bounds (the
+    cache keeps the pieces), so the narrow phase is a definitive miss, not a
+    fall back to the bounding spheres."""
+    from engine.appc import part_severance as ps
+    ship = ShipClass()
+    ship._articulation_leaf = "birdofprey"
+    ship.SetRadius(2.0)
+    hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
+    (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]
+    assert part == "left wing"
+    assert ps.sever(ship, None, part) == part
+    assert hb.has_hull_bounds(ship)
+    other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
+    for a, b in ((ship, other), (other, ship)):
+        assert C._deepest_piece_overlap(a, b, ZERO) == ()
+        _check_overlap(a, b, ZERO, "severed")
+        ba, bb = _bodies(a, b, ZERO)
+        want = _hull_answer(C._hull_contact(ba, bb, ZERO))
+        assert want is None
+        got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO,
+                                               _k())
+        assert _same(want, got), got
 
 
 def _shield_answer(ans):
@@ -461,6 +531,8 @@ def test_shield_contact_matches():
     rng = random.Random(1234)
     seen = set()
     for i in range(N):
+        if i % 25 == 0:
+            _settle()
         ship = make_shielded_ship(half=_r3(rng, 0.3, 3.0),
                                   shields_up=rng.random() < 0.8)
         ship.SetTranslateXYZ(*_r3(rng, -2.0, 2.0))

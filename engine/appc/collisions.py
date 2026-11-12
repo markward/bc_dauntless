@@ -443,7 +443,11 @@ def _closest_on_ellipsoid(e, y):
     lo = 0.0
     for _ in range(64):
         t = 0.5 * (lo + hi)
-        f = sum((e[i] * y[i] / (e[i] * e[i] + t)) ** 2 for i in range(3))
+        # Plain left-to-right adds from 0, not sum(): sum() is compensated
+        # (Neumaier) from Python 3.12, which the C++ twin does not emulate.
+        f = 0
+        for i in range(3):
+            f = f + (e[i] * y[i] / (e[i] * e[i] + t)) ** 2
         if f > 1.0:
             lo = t
         else:

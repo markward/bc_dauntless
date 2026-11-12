@@ -18747,7 +18747,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_coll_clear", [] { cb::collision_store().clear(); });
         m.def("combat_coll_set_pieces",
               [](std::int64_t h, const std::vector<std::tuple<double, double,
-                     double, double, std::int64_t>>& in) {
+                     double, double, std::int64_t>>& in, bool has_bounds) {
                   std::vector<cb::HullPiece> out;
                   out.reserve(in.size());
                   for (const auto& t : in) {
@@ -18758,10 +18758,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       p.part_slot = std::get<4>(t);
                       out.push_back(p);
                   }
-                  cb::collision_store().set_pieces(h, std::move(out));
+                  cb::collision_store().set_pieces(h, std::move(out),
+                                                   has_bounds);
               },
-              py::arg("handle"), py::arg("pieces"),
-              "Hull pieces [(cx, cy, cz, r, part_slot)]; empty clears.");
+              py::arg("handle"), py::arg("pieces"), py::arg("has_bounds"),
+              "Hull pieces [(cx, cy, cz, r, part_slot)]. has_bounds False "
+              "clears; True keeps the entry, empty when every piece is "
+              "severed.");
         m.def("combat_test_coll_pieces",
               [](std::int64_t h) -> py::object {
                   const auto* v = cb::collision_store().pieces(h);
