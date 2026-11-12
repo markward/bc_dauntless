@@ -1,11 +1,15 @@
-// The native render feed's cloak and running-light items -- see
-// render_feed.h. Each step names the Python it stands for.
+// The native render feed's items -- see render_feed.h. Each step names the
+// Python it stands for.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
 
 #include "dauntless/combat/render_feed.h"
 
+#include <cmath>
+#include <exception>
+
+#include "dauntless/combat/fire_gates.h"
 #include "dauntless/combat/py_math.h"
 #include "dauntless/combat/sensor_detect.h"
 #include "frames_internal.h"
@@ -303,6 +307,309 @@ void render_feed_ships(const Mirror& m, const DarkState& dark,
         // _set_interp_mode(session, xform_buf, iid,
         //                  iid == _player_iid and not player_is_interpolated)
         interp_mode_ops(e, i, is_player && !in.player_interpolated, ops);
+    }
+    cache.end_call();
+}
+
+// ── Item B: the subsystem glow controller ────────────────────────────────
+
+namespace {
+
+// subsystem_glow's module constants (TWINS: render_feed.h, item B).
+constexpr double kDamageFlickerSecsPerPercent = 1.0;
+constexpr double kImpulseEaseTau = 0.35;
+constexpr double kImpulseSettleEps = 1e-3;
+constexpr double kWarpGainMax = 1.8;
+constexpr double kWarpBurstGain = 10.0;
+constexpr double kWarpPulseFreqHz = 0.8;
+constexpr double kWarpPulseAmp = 0.05;
+constexpr double kAiGlowPollS = 0.05;
+constexpr Vec3 kImpulseAftAxis{0.0, -1.0, 0.0};
+constexpr Vec3 kWarpWholeAxis{0.0, 0.0, 0.0};
+constexpr double kPi = 3.141592653589793;  // math.pi
+// native_combat.SpeedSetpointField: [] is None, five floats the tuple,
+// anything else unrepresentable.
+constexpr size_t kSpeedSetpointLen = 5;
+
+// subsystem_glow._clamp01.
+double clamp01(double x) { return x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x); }
+
+// subsystem_glow.damage_flicker_secs.
+double damage_flicker_secs(double lost_frac) {
+    return py_max(0.0, lost_frac) * 100.0 * kDamageFlickerSecsPerPercent;
+}
+
+using GlowState = GlowCache::State;
+
+// subsystem_glow.glow_edge.
+double glow_edge(int8_t prev, int8_t cur, double prev_time, double now) {
+    if (cur == GlowCache::kHealthy) return -1.0;
+    if (cur != prev) return now;
+    return prev_time;
+}
+
+// subsystem_glow.dim_and_flicker: (dim_target, flicker).
+std::pair<double, double> dim_and_flicker(int8_t state) {
+    if (state == GlowCache::kDisabled) return {0.0, 1.0};
+    if (state == GlowCache::kDestroyed) return {0.0, 0.0};
+    return {1.0, 0.0};
+}
+
+}  // namespace
+
+double commanded_impulse_frac(const Mirror& m, const ObjectRow& ship,
+                              std::optional<double> throttle_override) {
+    if (throttle_override) return clamp01(*throttle_override);
+    // sp = ship.GetSpeedSetpoint(); `if not sp: return 0.0`
+    const std::vector<double>& sp = ship._speed_setpoint;
+    if (sp.empty()) return 0.0;
+    if (sp.size() != kSpeedSetpointLen)
+        throw RenderUnanswerable("speed setpoint is unrepresentable");
+    const double commanded = std::fabs(sp[0]);
+    // ies = ship.GetImpulseEngineSubsystem(); max_speed =
+    // float(ies.GetAuthoredMaxSpeed()) if ies is not None else 0.0
+    double max_speed = 0.0;
+    const int64_t ref = ship._impulse_engine_subsystem;
+    if (ref != -1) {
+        const SubsystemRow* ies =
+            (ref == kRefUnrepresentable) ? nullptr : m.subsystem(ref);
+        // Our design: only the stock class's GetAuthoredMaxSpeed is read
+        // here (kernel M's own flag, native_combat._MOTION_IES_NAMES).
+        if (!ies || !ies->motion_ies_stock)
+            throw RenderUnanswerable("impulse engine is not answerable");
+        max_speed = ies->_max_speed;
+    }
+    if (max_speed <= 0.0) return 0.0;
+    return clamp01(commanded / max_speed);
+}
+
+double glow_eased_frac(double start, double target, double t0, double now) {
+    double e;
+    if (now <= t0)
+        e = start;
+    else
+        e = target + (start - target) * std::exp(-(now - t0) / kImpulseEaseTau);
+    if (target == 0.0 && e < kImpulseSettleEps) return 0.0;
+    return e;
+}
+
+double glow_warp_gain(double drive, double burst, double now) {
+    drive = clamp01(drive);
+    burst = clamp01(burst);
+    const double base = 1.0 + (kWarpGainMax - 1.0) * drive;
+    const double amp = kWarpPulseAmp * drive;
+    const double gain =
+        base * (1.0 + amp * py_sin(2.0 * kPi * kWarpPulseFreqHz * now));
+    return gain + (kWarpBurstGain - gain) * burst;
+}
+
+GlowTwins glow_twins() {
+    return {kDamageFlickerSecsPerPercent, kImpulseEaseTau, kImpulseSettleEps,
+            kWarpGainMax, kWarpBurstGain, kWarpPulseFreqHz, kWarpPulseAmp,
+            kAiGlowPollS, kImpulseAftAxis, kWarpWholeAxis};
+}
+
+void GlowCache::register_ship(InstanceId id, int64_t ship,
+                              const std::vector<GlowRegionSpec>& regions,
+                              bool warp_unknown) {
+    Ship& s = entries_[key(id)];
+    s = Ship{};
+    s.seen = call_ + 1;
+    s.ship = ship;
+    s.stagger = id.index % 4;
+    s.regions.reserve(regions.size());
+    for (const GlowRegionSpec& spec : regions) {
+        Region g;
+        g.spec = spec;
+        g.wgain_known = !(warp_unknown && spec.warp && !spec.boost);
+        s.regions.push_back(g);
+    }
+}
+
+GlowCache::Ship* GlowCache::find(InstanceId id) {
+    auto it = entries_.find(key(id));
+    return it == entries_.end() ? nullptr : &it->second;
+}
+
+void GlowCache::end_call() {
+    ++call_;
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (it->second.seen != call_)
+            it = entries_.erase(it);
+        else
+            ++it;
+    }
+}
+
+void GlowCache::forget_handle(int64_t h) {
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        bool hit = it->second.ship == h;
+        for (const Region& g : it->second.regions) hit = hit || g.spec.sub == h;
+        if (hit)
+            it = entries_.erase(it);
+        else
+            ++it;
+    }
+}
+
+GlowCache& glow_cache() {
+    static GlowCache c;
+    return c;
+}
+
+// ShipGlowController.update, per row.
+void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
+                             const GlowInputs& in, GlowCache& cache,
+                             std::vector<GlowOp>& ops,
+                             std::vector<size_t>& fallback) {
+    struct Read {
+        int8_t state;
+        double cond;
+    };
+    std::vector<Read> reads;
+    const double now = in.now;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const GlowRow& r = rows[i];
+        GlowCache::Ship* s = cache.find(r.iid);
+        const ObjectRow* o = m.object(r.ship);
+        if (!s || s->ship != r.ship || !o || !o->is_ship_class) {
+            fallback.push_back(i);
+            continue;
+        }
+        const bool is_player = static_cast<int64_t>(i) == in.player_row;
+        const std::optional<std::pair<double, double>> warp_glow =
+            is_player ? in.player_warp : std::nullopt;
+
+        // The poll. Computed into locals: nothing is written before every
+        // read below has succeeded (a row either takes the update here or
+        // none of it).
+        const bool reset = !s->last_set || now < s->last_now;
+        double next_poll = s->next_poll;
+        if (reset) {
+            next_poll = now + kAiGlowPollS *
+                                  static_cast<double>(s->stagger + 1) / 4.0;
+        } else if (!(is_player || warp_glow || s->warp_live)) {
+            if (now < next_poll) {
+                s->last_now = now;  // self._last_now = now; return
+                cache.served(*s);
+                continue;
+            }
+            next_poll += kAiGlowPollS;
+            if (next_poll <= now) next_poll = now + kAiGlowPollS;
+        }
+
+        // Every read: commanded_impulse_frac, then per region glow_state
+        // (IsDestroyed, IsDisabled) and _condition_frac.
+        double target = 0.0;
+        reads.clear();
+        try {
+            target = commanded_impulse_frac(
+                m, *o, is_player ? in.player_throttle : std::nullopt);
+            for (const GlowCache::Region& g : s->regions) {
+                const SubsystemRow* sub =
+                    (g.spec.sub < 0) ? nullptr : m.subsystem(g.spec.sub);
+                if (!sub) throw RenderUnanswerable("region subsystem is gone");
+                Read rd;
+                if (subsystem_class_is_destroyed(m, *sub))
+                    rd.state = GlowCache::kDestroyed;
+                else if (subsystem_class_is_disabled(m, *sub))
+                    rd.state = GlowCache::kDisabled;
+                else
+                    rd.state = GlowCache::kHealthy;
+                rd.cond = condition_percentage(m, *sub);
+                reads.push_back(rd);
+            }
+        } catch (const std::exception&) {
+            fallback.push_back(i);
+            continue;
+        }
+
+        s->last_set = true;
+        s->last_now = now;
+        s->next_poll = next_poll;
+        if (reset) {
+            s->imp_start = s->imp_target = target;
+            s->imp_t0 = now;
+        } else if (target != s->imp_target) {
+            s->imp_start =
+                glow_eased_frac(s->imp_start, s->imp_target, s->imp_t0, now);
+            s->imp_target = target;
+            s->imp_t0 = now;
+        }
+
+        bool warp_live = false;
+        for (size_t k = 0; k < s->regions.size(); ++k) {
+            GlowCache::Region& g = s->regions[k];
+            int8_t state = reads[k].state;
+            const double cond = reads[k].cond;
+            if (g.cond_set && cond < g.cond) {
+                if (now >= g.dmg_until) g.dmg_start = g.dmg_until = now;
+                g.dmg_until += damage_flicker_secs(g.cond - cond);
+            }
+            g.cond_set = true;
+            g.cond = cond;
+            double etime;
+            std::pair<double, double> df;
+            if (state == GlowCache::kHealthy && now < g.dmg_until) {
+                state = GlowCache::kDamaged;
+                etime = g.dmg_start;
+                df = dim_and_flicker(GlowCache::kDisabled);
+            } else {
+                etime = glow_edge(g.prev, state, g.etime, now);
+                df = dim_and_flicker(state);
+            }
+            // (dim, etime, flick) != reg["pushed_dim"]
+            if (!g.dim_set || df.first != g.dim || etime != g.dim_etime ||
+                df.second != g.dim_flick) {
+                GlowOp op{GlowOpKind::Dim, i, g.spec.idx};
+                op.a = df.first;
+                op.b = etime;
+                op.c = df.second;
+                ops.push_back(op);
+                g.dim_set = true;
+                g.dim = df.first;
+                g.dim_etime = etime;
+                g.dim_flick = df.second;
+            }
+            g.prev = state;
+            g.etime = etime;
+            if (g.spec.boost) {
+                const bool healthy = state == GlowCache::kHealthy;
+                const double ks = healthy ? s->imp_start : 0.0;
+                const double kt = healthy ? s->imp_target : 0.0;
+                const double k0 = healthy ? s->imp_t0 : 0.0;
+                if (!g.imp_set || ks != g.imp_start || kt != g.imp_target ||
+                    k0 != g.imp_t0 || healthy != g.imp_powered) {
+                    GlowOp op{GlowOpKind::Impulse, i, g.spec.idx};
+                    op.a = ks;
+                    op.b = kt;
+                    op.c = k0;
+                    op.powered = healthy;
+                    ops.push_back(op);
+                    g.imp_set = true;
+                    g.imp_start = ks;
+                    g.imp_target = kt;
+                    g.imp_t0 = k0;
+                    g.imp_powered = healthy;
+                }
+            } else if (g.spec.warp) {
+                const double drive = warp_glow ? warp_glow->first : 0.0;
+                const double burst = warp_glow ? warp_glow->second : 0.0;
+                const double gain = (state == GlowCache::kHealthy)
+                                        ? glow_warp_gain(drive, burst, now)
+                                        : 1.0;
+                if (gain != 1.0 || !g.wgain_known || g.wgain != 1.0) {
+                    GlowOp op{GlowOpKind::Gain, i, g.spec.idx};
+                    op.a = gain;
+                    ops.push_back(op);
+                    g.wgain_known = true;
+                    g.wgain = gain;
+                    warp_live = warp_live || gain != 1.0;
+                }
+            }
+        }
+        s->warp_live = warp_live;
+        cache.served(*s);
     }
     cache.end_call();
 }

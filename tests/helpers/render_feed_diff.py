@@ -185,6 +185,11 @@ def _first_difference(frame, ref, got):
 # * the NATIVE arm runs host_loop._set_player_interp_mode (the frame's
 #   pre-sync call) and host_loop._sync_instance_transforms.
 #
+# Glow controllers (item B, Task 6) ride along: `add_glow` gives the native
+# session a real ShipGlowController and the reference session the frozen
+# oracle's over the same regions; their pushes are compared per instance in
+# a list of their own (_encode_ops).
+#
 # Every push is recorded per render instance, in order: the renderer's
 # set_emissive_scale and the host_io seams (set_instance_sim_source,
 # interp_snap, interp_track, interp_set_live) for Python-path ships, and the
@@ -219,12 +224,22 @@ class ShipScene:
     `interpolated(frame)` the frame's player_is_interpolated (None: never
     set, the manually flown player); `hd_boost` the hull-discharge boost
     (None: no driver); `python_iids` what the caller sends to Python (the
-    SPV's previewed player)."""
+    SPV's previewed player); `throttle(frame)` the player's impulse notch
+    (None: no player control); `t0` the game time of frame 0.
+
+    Glow controllers (item B, Task 6) are added with `add_glow`: a real
+    ShipGlowController in the native session, registered on the real
+    instance, and the frozen oracle's controller over the same regions in
+    the reference session."""
 
     def __init__(self, ship_instances, player=None, beat=None,
                  interpolated=None, hd_boost=None, model_scale=0.5,
-                 python_iids=()):
+                 python_iids=(), throttle=None, t0=1.0):
         self.ship_instances = ship_instances
+        # The player's impulse notch a frame (None: no player control) and
+        # the game time of frame 0 (the glow controller ages on it).
+        self.throttle = throttle
+        self.t0 = t0
         self.player = player
         self.beat = beat
         self.interpolated = interpolated
@@ -252,6 +267,18 @@ class _ShipRecorder(Recorder):
 
     def set_emissive_scale(self, iid, scale):
         self._log.append(("emissive", iid, scale))
+
+    # The glow controller's three pushes (engine.renderer's signatures).
+    def set_glow_region_dim(self, iid, idx, dim, etime, flick):
+        self._log.append(("glow_dim", iid, idx, dim, etime, flick))
+
+    def set_glow_region_impulse(self, iid, idx, start, target, t0, powered,
+                                axis=(0.0, 0.0, 0.0)):
+        self._log.append(("glow_impulse", iid, idx, start, target, t0,
+                          powered, tuple(axis)))
+
+    def set_glow_region_gain(self, iid, idx, gain, axis=(0.0, 0.0, 0.0)):
+        self._log.append(("glow_gain", iid, idx, gain, tuple(axis)))
 
 
 class _Boost:
@@ -292,7 +319,9 @@ def _seams(log):
 
 
 def _encode_ops(log):
-    """{iid key: [op, ...]} with floats as float.hex."""
+    """{iid key: [op, ...]} with floats as float.hex. The glow controller's
+    ops go to their own list, {(iid key, "glow"): [op, ...]}: the item runs
+    at its own point in the frame, so only its per-instance order counts."""
     out = {}
     for op in log:
         kind, iid = op[0], op[1]
@@ -306,8 +335,29 @@ def _encode_ops(log):
                 rest.append(tuple(x.hex() for x in v))
             else:
                 rest.append(v)
-        out.setdefault(_key(iid), []).append((kind,) + tuple(rest))
+        k = (_key(iid), "glow") if kind.startswith("glow_") else _key(iid)
+        out.setdefault(k, []).append((kind,) + tuple(rest))
     return out
+
+
+class _Control:
+    def __init__(self, level):
+        self.impulse_level = level
+
+
+def add_glow(scene, ship, regions_of):
+    """A glow controller for `ship`: the production ShipGlowController
+    (registered on the real instance through engine.renderer, its regions
+    from `regions_of(sub)`) in the native session, and the frozen oracle's
+    over the same regions in the reference session. Returns the live one."""
+    from engine import renderer
+    from engine.appc.subsystem_glow import ShipGlowController
+    from tests.helpers import render_feed_oracle as orc
+    iid = scene.ship_instances[ship]
+    live = ShipGlowController(renderer, iid, ship, regions_of=regions_of)
+    scene.nat.ship_glow_controllers[iid] = live
+    scene.ref.ship_glow_controllers[iid] = orc.GlowController.from_live(live)
+    return live
 
 
 def _ship_arm(scene, frame, native):
@@ -319,6 +369,12 @@ def _ship_arm(scene, frame, native):
     buf = scene.nat_buf if native else scene.ref_buf
     interp = (scene.interpolated(frame) if scene.interpolated is not None
               else None)
+    level = scene.throttle(frame) if scene.throttle is not None else None
+    control = _Control(level) if level is not None else None
+    game_time = scene.t0 + frame * DT
+    # Both arms' Python glow pushes reach this frame's recorder.
+    for ctrl in sess.ship_glow_controllers.values():
+        ctrl._r = r
     player = scene.player
     hull_visibility.begin_frame()
     old_boost = host_loop._hull_discharge
@@ -337,12 +393,14 @@ def _ship_arm(scene, frame, native):
                     orc.set_interp_mode(sess, buf, piid, not interp)
             if native:
                 host_loop._sync_instance_transforms(
-                    r, sess, player, buf, 0.5, 1.0, scene.model_scale,
+                    r, sess, player, buf, 0.5, game_time, scene.model_scale,
+                    player_control=control,
                     player_is_interpolated=interp,
                     python_iids=scene.python_iids)
             else:
                 orc.sync_instance_transforms(
-                    r, sess, player, buf, 0.5, 1.0, scene.model_scale,
+                    r, sess, player, buf, 0.5, game_time, scene.model_scale,
+                    player_control=control,
                     player_is_interpolated=interp)
     finally:
         host_loop._hull_discharge = old_boost
@@ -352,9 +410,11 @@ def _ship_arm(scene, frame, native):
             tuple(sorted(_key(i) for i in buf._tracked)))
 
 
-def run_ships(scene, frames, expect_python=0):
+def run_ships(scene, frames, expect_python=0, glow_python=0):
     """None, or the first difference. `expect_python`: how many ships a
-    frame the scene expects on the item's Python path."""
+    frame the scene expects on the item's Python path; `glow_python` the
+    same for the glow controller (item B), checked when the scene has
+    glow controllers."""
     for frame in range(frames):
         if scene.beat is not None:
             scene.beat(frame)
@@ -374,8 +434,17 @@ def run_ships(scene, frames, expect_python=0):
         if c["python_ships"] != expect_python:
             return "frame %d: %d Python ships, expected %d (%r)" % (
                 frame, c["python_ships"], expect_python, c)
-        if c["native_ships"] == 0:
+        if c["native_ships"] == 0 and expect_python < len(
+                scene.ship_instances):
             return "frame %d: no ship ran natively (%r)" % (frame, c)
+        if scene.nat.ship_glow_controllers:
+            g = native_render_feed.counts()["glow"]
+            if g["python_ships"] != glow_python:
+                return "frame %d: %d Python glow ships, expected %d (%r)" % (
+                    frame, g["python_ships"], glow_python, g)
+            if g["native_ships"] == 0 and glow_python < len(
+                    scene.nat.ship_glow_controllers):
+                return "frame %d: no glow ran natively (%r)" % (frame, g)
     return None
 
 

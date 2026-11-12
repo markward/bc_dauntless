@@ -227,12 +227,14 @@ _REQUIRED_BINDINGS = (
     "combat_coll_begin", "combat_coll_next", "combat_coll_take_chunk_poses",
     "combat_coll_end",
     # The native render feed (native App layer, Stage 2): glow_maps' dark
-    # state, items C and D (Task 4) and item A (Task 5).
+    # state, items C and D (Task 4), item A (Task 5) and item B (Task 6).
     "render_feed_set_dark", "render_feed_set_dark_global",
     "render_feed_clear_dark", "render_feed_cloak",
     "render_feed_running_levels", "render_feed_ships",
     "render_feed_interp_mode", "render_feed_forget",
-    "render_feed_ships_cached",
+    "render_feed_ships_cached", "render_feed_glow_register",
+    "render_feed_glow_update", "render_feed_glow_cached",
+    "render_feed_glow_constants", "render_feed_glow_forget",
 )
 
 

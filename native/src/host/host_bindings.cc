@@ -3131,6 +3131,117 @@ static dauntless::combat::FrameTable frame_table_from_py(py::handle frames) {
     return out;
 }
 
+// The bodies of the set_glow_region_dim / _gain / _impulse bindings, shared
+// with the native glow controller (render_feed_glow_update) so the two
+// cannot drift. A stale id, an out-of-range or inactive region: no-op.
+static scenegraph::Instance::GlowRegion* live_glow_region(scenegraph::InstanceId id,
+                                                     int region_index) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return nullptr;
+    if (region_index < 0 ||
+        region_index >= static_cast<int>(inst->glow_regions.size()))
+        return nullptr;
+    auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
+    return n.active ? &n : nullptr;
+}
+
+static glm::vec3 glow_gate_axis(float x, float y, float z) {
+    // Gate axis is a direction (model space) -- normalize, no scale.
+    const glm::vec3 a(x, y, z);
+    const float len = glm::length(a);
+    return (len > 1e-6f) ? (a / len) : glm::vec3(0.0f);
+}
+
+static void apply_glow_dim(scenegraph::InstanceId id, int region_index,
+                           float dim_target, float disable_time,
+                           float flicker) {
+    auto* n = live_glow_region(id, region_index);
+    if (n == nullptr) return;
+    n->dim_target = dim_target;
+    n->disable_time = disable_time;
+    n->flicker = flicker;
+}
+
+static void apply_glow_gain(scenegraph::InstanceId id, int region_index,
+                            float gain,
+                            std::tuple<float, float, float> gate_axis) {
+    auto* n = live_glow_region(id, region_index);
+    if (n == nullptr) return;
+    n->gain = gain;
+    n->impulse = false;   // a plain gain (warp regions) wins
+    n->gain_axis = glow_gate_axis(std::get<0>(gate_axis),
+                                  std::get<1>(gate_axis),
+                                  std::get<2>(gate_axis));
+}
+
+static void apply_glow_impulse(scenegraph::InstanceId id, int region_index,
+                               float start_frac, float target_frac, float t0,
+                               bool powered,
+                               std::tuple<float, float, float> gate_axis) {
+    auto* n = live_glow_region(id, region_index);
+    if (n == nullptr) return;
+    n->impulse = true;
+    n->imp_start = start_frac;
+    n->imp_target = target_frac;
+    n->imp_t0 = t0;
+    n->imp_powered = powered;
+    n->gain_axis = glow_gate_axis(std::get<0>(gate_axis),
+                                  std::get<1>(gate_axis),
+                                  std::get<2>(gate_axis));
+}
+
+// Apply the glow controller's ops (render_feed.h render_feed_glow_update)
+// through the bindings' own bodies, narrowing each double as pybind narrows
+// Python's float arguments. `log`, a list or None: one tuple per op, in
+// engine.renderer's argument order (the differential's record).
+static void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
+                           const std::vector<scenegraph::InstanceId>& ids,
+                           const std::vector<py::handle>& objs,
+                           const py::object& log) {
+    namespace cb = dauntless::combat;
+    const bool record = !log.is_none();
+    const cb::GlowTwins tw = cb::glow_twins();
+    const auto axis = [](const cb::Vec3& v) {
+        return std::make_tuple(static_cast<float>(v[0]),
+                               static_cast<float>(v[1]),
+                               static_cast<float>(v[2]));
+    };
+    const auto axis_py = [](const cb::Vec3& v) {
+        return py::make_tuple(v[0], v[1], v[2]);
+    };
+    for (const cb::GlowOp& op : ops) {
+        const scenegraph::InstanceId id = ids[op.row];
+        const py::handle obj = objs[op.row];
+        switch (op.kind) {
+        case cb::GlowOpKind::Dim:
+            apply_glow_dim(id, op.idx, static_cast<float>(op.a),
+                           static_cast<float>(op.b), static_cast<float>(op.c));
+            if (record)
+                log.attr("append")(py::make_tuple("glow_dim", obj, op.idx,
+                                                  op.a, op.b, op.c));
+            break;
+        case cb::GlowOpKind::Impulse:
+            apply_glow_impulse(id, op.idx, static_cast<float>(op.a),
+                               static_cast<float>(op.b),
+                               static_cast<float>(op.c), op.powered,
+                               axis(tw.impulse_aft_axis));
+            if (record)
+                log.attr("append")(py::make_tuple(
+                    "glow_impulse", obj, op.idx, op.a, op.b, op.c, op.powered,
+                    axis_py(tw.impulse_aft_axis)));
+            break;
+        case cb::GlowOpKind::Gain:
+            apply_glow_gain(id, op.idx, static_cast<float>(op.a),
+                            axis(tw.warp_whole_axis));
+            if (record)
+                log.attr("append")(py::make_tuple(
+                    "glow_gain", obj, op.idx, op.a,
+                    axis_py(tw.warp_whole_axis)));
+            break;
+        }
+    }
+}
+
 // Apply the ship render feed's ops (render_feed.h render_feed_ships /
 // render_feed_interp_mode) to the renderer, through the same bodies as the
 // set_emissive_scale / set_instance_sim_source / interp_snap / interp_track
@@ -15644,15 +15755,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_glow_region_dim",
           [](scenegraph::InstanceId id, int region_index,
              float dim_target, float disable_time, float flicker) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              if (region_index < 0 ||
-                  region_index >= static_cast<int>(inst->glow_regions.size())) return;
-              auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
-              if (!n.active) return;
-              n.dim_target = dim_target;
-              n.disable_time = disable_time;
-              n.flicker = flicker;
+              apply_glow_dim(id, region_index, dim_target, disable_time,
+                             flicker);
           },
           py::arg("instance_id"), py::arg("region_index"),
           py::arg("dim_target"), py::arg("disable_time"), py::arg("flicker"),
@@ -15663,19 +15767,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_glow_region_gain",
           [](scenegraph::InstanceId id, int region_index, float gain,
              std::tuple<float, float, float> gate_axis) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              if (region_index < 0 ||
-                  region_index >= static_cast<int>(inst->glow_regions.size())) return;
-              auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
-              if (!n.active) return;
-              n.gain = gain;
-              n.impulse = false;   // a plain gain (warp regions) wins
-              // Gate axis is a direction (model space) — normalize, no scale.
-              glm::vec3 a(std::get<0>(gate_axis), std::get<1>(gate_axis),
-                          std::get<2>(gate_axis));
-              const float len = glm::length(a);
-              n.gain_axis = (len > 1e-6f) ? (a / len) : glm::vec3(0.0f);
+              apply_glow_gain(id, region_index, gain, gate_axis);
           },
           py::arg("instance_id"), py::arg("region_index"), py::arg("gain"),
           py::arg("gate_axis") = std::make_tuple(0.0f, 0.0f, 0.0f),
@@ -15688,21 +15780,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](scenegraph::InstanceId id, int region_index, float start_frac,
              float target_frac, float t0, bool powered,
              std::tuple<float, float, float> gate_axis) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              if (region_index < 0 ||
-                  region_index >= static_cast<int>(inst->glow_regions.size())) return;
-              auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
-              if (!n.active) return;
-              n.impulse = true;
-              n.imp_start = start_frac;
-              n.imp_target = target_frac;
-              n.imp_t0 = t0;
-              n.imp_powered = powered;
-              glm::vec3 a(std::get<0>(gate_axis), std::get<1>(gate_axis),
-                          std::get<2>(gate_axis));
-              const float len = glm::length(a);
-              n.gain_axis = (len > 1e-6f) ? (a / len) : glm::vec3(0.0f);
+              apply_glow_impulse(id, region_index, start_frac, target_frac,
+                                 t0, powered, gate_axis);
           },
           py::arg("instance_id"), py::arg("region_index"), py::arg("start_frac"),
           py::arg("target_frac"), py::arg("t0"), py::arg("powered"),
@@ -17116,8 +17195,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   k1_launch_module_release(h);
                   cb::collision_store().forget(cb::kCollObject, h);
                   // The render feed's per-handle state (render_feed.h): the
-                  // ship cache's iids of this row and its dark flag.
+                  // ship cache's iids of this row, the glow states naming it
+                  // (as the ship or a region's subsystem) and its dark flag.
                   cb::ship_feed_cache().forget_handle(h);
+                  cb::glow_cache().forget_handle(h);
                   cb::dark_state().forget(h);
                   cb::mirror().unregister_row(h);
               });
@@ -17270,6 +17351,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::mirror().clear();
                   cb::collision_store().clear();
                   cb::ship_feed_cache().clear();
+                  cb::glow_cache().clear();
                   cb::dark_state().clear_objects();
                   k1_launch_modules_clear();
               },
@@ -19694,9 +19776,122 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       cb::InstanceId{id.index, id.generation});
               },
               py::arg("iid"));
+        // The same for the glow controller's state (item B): instance
+        // removal only (item A's path change must not reset it).
+        m.def("render_feed_glow_forget",
+              [](const py::object& iid) {
+                  if (!py::isinstance<scenegraph::InstanceId>(iid)) return;
+                  const auto id = iid.cast<scenegraph::InstanceId>();
+                  cb::glow_cache().forget(
+                      cb::InstanceId{id.index, id.generation});
+              },
+              py::arg("iid"));
         m.def("render_feed_ships_cached",
               [] { return cb::ship_feed_cache().size(); },
               "How many render instances the ship cache holds (tests).");
+        // Item B (render_feed.h GlowCache): the ship (Object handle) of one
+        // instance and its glow regions as ShipGlowController registered them, [(region index, Subsystem
+        // handle, boost, warp)], replacing any state it had with a fresh
+        // one; `warp_unknown` after a path change (each warp region sends
+        // its gain once). A non-InstanceId is a TypeError.
+        m.def("render_feed_glow_register",
+              [](std::int64_t handle, scenegraph::InstanceId id,
+                 const std::vector<std::tuple<int, std::int64_t, bool, bool>>&
+                     regions,
+                 bool warp_unknown) {
+                  std::vector<cb::GlowRegionSpec> specs;
+                  specs.reserve(regions.size());
+                  for (const auto& r : regions)
+                      specs.push_back({std::get<0>(r), std::get<1>(r),
+                                       std::get<2>(r), std::get<3>(r)});
+                  cb::glow_cache().register_ship(
+                      cb::InstanceId{id.index, id.generation}, handle, specs,
+                      warp_unknown);
+              },
+              py::arg("handle"), py::arg("iid"), py::arg("regions"),
+              py::arg("warp_unknown"));
+        // Item B (render_feed.h render_feed_glow_update): rows [(ship handle,
+        // iid)], the iid an InstanceId (anything else falls back);
+        // `player_row` the player's row index (-1 none, our design: by row,
+        // never by iid -- see CloakRow); `player_throttle` None or the
+        // notch fraction; `player_warp` None or (drive, burst). Applies each
+        // op to the renderer here. Returns the row indices the mirror could
+        // not answer (run ShipGlowController.update for those). `log` as
+        // render_feed_ships'.
+        m.def("render_feed_glow_update",
+              [](const py::list& rows, double now, std::int64_t player_row,
+                 std::optional<double> player_throttle,
+                 std::optional<std::pair<double, double>> player_warp,
+                 const py::object& log) {
+                  std::vector<cb::GlowRow> in;
+                  std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
+                  std::vector<std::size_t> fallback;
+                  in.reserve(rows.size());
+                  pos.reserve(rows.size());
+                  cb::GlowInputs args;
+                  args.now = now;
+                  args.player_throttle = player_throttle;
+                  args.player_warp = player_warp;
+                  for (std::size_t i = 0; i < rows.size(); ++i) {
+                      const py::tuple t = rows[i].cast<py::tuple>();
+                      const py::handle iid = t[1];
+                      if (!py::isinstance<scenegraph::InstanceId>(iid)) {
+                          fallback.push_back(i);
+                          continue;
+                      }
+                      const auto id = iid.cast<scenegraph::InstanceId>();
+                      if (static_cast<std::int64_t>(i) == player_row)
+                          args.player_row =
+                              static_cast<std::int64_t>(in.size());
+                      in.push_back({t[0].cast<std::int64_t>(),
+                                    cb::InstanceId{id.index, id.generation}});
+                      pos.push_back(i);
+                  }
+                  std::vector<cb::GlowOp> ops;
+                  std::vector<std::size_t> fb;
+                  cb::render_feed_glow_update(cb::mirror(), in, args,
+                                              cb::glow_cache(), ops, fb);
+                  for (std::size_t k : fb) fallback.push_back(pos[k]);
+                  std::vector<scenegraph::InstanceId> ids;
+                  std::vector<py::handle> objs;
+                  ids.reserve(in.size());
+                  objs.reserve(in.size());
+                  for (std::size_t k = 0; k < in.size(); ++k) {
+                      ids.push_back({in[k].iid.index, in[k].iid.generation});
+                      objs.push_back(rows[pos[k]].cast<py::tuple>()[1]);
+                  }
+                  apply_glow_ops(ops, ids, objs, log);
+                  std::sort(fallback.begin(), fallback.end());
+                  return fallback;
+              },
+              py::arg("rows"), py::arg("now"), py::arg("player_row"),
+              py::arg("player_throttle"), py::arg("player_warp"),
+              py::arg("log") = py::none());
+        m.def("render_feed_glow_cached",
+              [] { return cb::glow_cache().size(); },
+              "How many render instances the glow cache holds (tests).");
+        // The glow tunables render_feed.cc holds, by subsystem_glow's names
+        // (the twin test compares them with the Python module's).
+        m.def("render_feed_glow_constants", [] {
+            const cb::GlowTwins t = cb::glow_twins();
+            py::dict d;
+            d["DAMAGE_FLICKER_SECS_PER_PERCENT"] =
+                t.damage_flicker_secs_per_percent;
+            d["IMPULSE_EASE_TAU"] = t.impulse_ease_tau;
+            d["IMPULSE_SETTLE_EPS"] = t.impulse_settle_eps;
+            d["WARP_GAIN_MAX"] = t.warp_gain_max;
+            d["WARP_BURST_GAIN"] = t.warp_burst_gain;
+            d["WARP_PULSE_FREQ_HZ"] = t.warp_pulse_freq_hz;
+            d["WARP_PULSE_AMP"] = t.warp_pulse_amp;
+            d["AI_GLOW_POLL_S"] = t.ai_glow_poll_s;
+            d["IMPULSE_AFT_AXIS"] = py::make_tuple(
+                t.impulse_aft_axis[0], t.impulse_aft_axis[1],
+                t.impulse_aft_axis[2]);
+            d["WARP_WHOLE_AXIS"] = py::make_tuple(
+                t.warp_whole_axis[0], t.warp_whole_axis[1],
+                t.warp_whole_axis[2]);
+            return d;
+        });
         // The per-category light budget (torpedo_feed.h budget_lights) +
         // set_dynamic_lights, with the
         // torpedo group the lights the combat_torpedo_feed just before this

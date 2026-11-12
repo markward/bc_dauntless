@@ -513,3 +513,302 @@ TEST(render_feed, ShipFeedCallForgetsWhatItDidNotServe) {
                       cache, ops, fallback);
     EXPECT_EQ(cache.size(), 1u);
 }
+
+// ── Item B: the subsystem glow controller ───────────────────────────────
+
+namespace {
+
+// A ShipClass row with an impulse engine of authored max speed 6.0.
+struct GlowWorld {
+    World w;
+    int64_t ship = -1, ies = -1;
+
+    GlowWorld() {
+        ship = slotted_ship(w);
+        ies = w.sub(0);
+        w.m.set_i(ies, Field::motion_ies_stock, 1);
+        w.m.set_f(ies, Field::_max_speed, 6.0);
+        w.m.set_ref(ship, Field::_impulse_engine_subsystem, ies);
+    }
+    void speed(double v) {
+        w.m.set_floats(ship, Field::_speed_setpoint, {v, 0.0, 1.0, 0.0, 0.0});
+    }
+    int64_t pod() { return w.sub(0); }
+};
+
+std::vector<GlowOp> glow_frame(GlowWorld& g, GlowCache& cache, InstanceId id,
+                               double now, bool player = false,
+                               std::optional<double> throttle = std::nullopt,
+                               std::vector<size_t>* fallback = nullptr) {
+    GlowInputs in;
+    in.now = now;
+    in.player_row = player ? 0 : -1;
+    in.player_throttle = throttle;
+    std::vector<GlowOp> ops;
+    std::vector<size_t> fb;
+    render_feed_glow_update(g.w.m, {{g.ship, id}}, in, cache, ops, fb);
+    if (fallback) *fallback = fb;
+    return ops;
+}
+
+std::vector<GlowOpKind> glow_kinds(const std::vector<GlowOp>& ops) {
+    std::vector<GlowOpKind> out;
+    for (const GlowOp& o : ops) out.push_back(o.kind);
+    return out;
+}
+
+}  // namespace
+
+// subsystem_glow.commanded_impulse_frac, every branch.
+TEST(render_feed, GlowCommandedImpulseFrac) {
+    GlowWorld g;
+    const ObjectRow& o = *g.w.m.object(g.ship);
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, o, 1.5), 1.0);
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, o, -0.2), 0.0);
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, o, 4.0 / 9.0), 4.0 / 9.0);
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, o, std::nullopt), 0.0);  // None
+    g.speed(3.0);
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
+                                     std::nullopt),
+              0.5);
+    g.speed(-9.0);  // abs(), then clamped
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
+                                     std::nullopt),
+              1.0);
+    g.w.m.set_f(g.ies, Field::_max_speed, 0.0);
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
+                                     std::nullopt),
+              0.0);
+    g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem, -1);
+    EXPECT_EQ(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
+                                     std::nullopt),
+              0.0);
+    // An impulse engine whose class is not stock: Python's question.
+    g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem, g.ies);
+    g.w.m.set_f(g.ies, Field::_max_speed, 6.0);
+    g.w.m.set_i(g.ies, Field::motion_ies_stock, 0);
+    EXPECT_THROW(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
+                                        std::nullopt),
+                 RenderUnanswerable);
+    // SpeedSetpointField's unrepresentable encoding.
+    g.w.m.set_i(g.ies, Field::motion_ies_stock, 1);
+    g.w.m.set_floats(g.ship, Field::_speed_setpoint,
+                     {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+    EXPECT_THROW(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
+                                        std::nullopt),
+                 RenderUnanswerable);
+}
+
+// eased_frac and warp_gain, recorded from the Python (float.hex).
+TEST(render_feed, GlowEaseAndWarpGainMatchPython) {
+    struct Ease {
+        double start, target, t0, now, want;
+    };
+    const Ease eases[] = {
+        {0.0, 1.0, 2.0, 2.1, 0x1.fcf9791470b90p-3},
+        {0.25, 0.75, 10.0, 10.35, 0x1.21d2a7274c430p-1},
+        {1.0, 0.0, 3.0, 3.5, 0x1.eace299fc26b5p-3},
+        {1.0, 0.0, 3.0, 6.0, 0x0.0p+0},
+        {0.5, 0.2, 7.0, 6.9, 0x1.0000000000000p-1},
+        {0.1111111111111111, 0.5555555555555556, 41.0, 41.0166666,
+         0x1.0de22cc063618p-3},
+    };
+    for (const Ease& e : eases)
+        EXPECT_EQ(glow_eased_frac(e.start, e.target, e.t0, e.now), e.want);
+    struct Warp {
+        double drive, burst, now, want;
+    };
+    const Warp warps[] = {
+        {0.0, 0.0, 5.0, 0x1.0000000000000p+0},
+        {1.0, 0.0, 5.0, 0x1.ccccccccccccdp+0},
+        {0.5, 0.25, 12.345, 0x1.c40a0233bd3d6p+1},
+        {1.0, 1.0, 7.0, 0x1.4000000000000p+3},
+        {2.0, -1.0, 3.3, 0x1.bb0c20c2b3efdp+0},
+        {0.3, 0.0, 100.01666, 0x1.3dd6999c6032ap+0},
+    };
+    for (const Warp& w : warps)
+        EXPECT_EQ(glow_warp_gain(w.drive, w.burst, w.now), w.want);
+}
+
+// The first update pushes every region's dim and the boost region's
+// impulse; a warp region at gain 1.0 is never touched; a steady second
+// frame pushes nothing.
+TEST(render_feed, GlowFirstFramePushesThenOnlyChanges) {
+    GlowWorld g;
+    g.speed(3.0);
+    const int64_t warp = g.pod(), sensor = g.pod();
+    GlowCache cache;
+    cache.register_ship(iid(1), g.ship,
+                        {{0, g.ies, true, false},
+                         {1, warp, false, true},
+                         {2, sensor, false, false}},
+                        false);
+    auto ops = glow_frame(g, cache, iid(1), 10.0, true);
+    ASSERT_EQ(glow_kinds(ops),
+              (std::vector<GlowOpKind>{GlowOpKind::Dim, GlowOpKind::Impulse,
+                                       GlowOpKind::Dim, GlowOpKind::Dim}));
+    EXPECT_EQ(ops[0].idx, 0);
+    EXPECT_EQ(ops[0].a, 1.0);
+    EXPECT_EQ(ops[0].b, -1.0);
+    EXPECT_EQ(ops[0].c, 0.0);
+    EXPECT_EQ(ops[1].a, 0.5);  // start: the first frame snaps to the target
+    EXPECT_EQ(ops[1].b, 0.5);
+    EXPECT_EQ(ops[1].c, 10.0);
+    EXPECT_TRUE(ops[1].powered);
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 10.0 + 1.0 / 60.0, true).empty());
+    // A new setpoint re-bases the ease at the value it had reached.
+    g.speed(6.0);
+    ops = glow_frame(g, cache, iid(1), 10.5, true);
+    ASSERT_EQ(glow_kinds(ops), (std::vector<GlowOpKind>{GlowOpKind::Impulse}));
+    EXPECT_EQ(ops[0].a, glow_eased_frac(0.5, 0.5, 10.0, 10.5));
+    EXPECT_EQ(ops[0].b, 1.0);
+    EXPECT_EQ(ops[0].c, 10.5);
+    // The player's notch wins over the setpoint.
+    ops = glow_frame(g, cache, iid(1), 10.6, true, 2.0 / 9.0);
+    ASSERT_EQ(glow_kinds(ops), (std::vector<GlowOpKind>{GlowOpKind::Impulse}));
+    EXPECT_EQ(ops[0].b, 2.0 / 9.0);
+}
+
+// A condition drop starts the disabled flicker for 1 s per 1% lost; a
+// second hit inside the window extends it without restarting it; disabled
+// and destroyed take their own edges.
+TEST(render_feed, GlowDamageFlickerDisabledDestroyed) {
+    GlowWorld g;
+    const int64_t pod = g.pod();
+    GlowCache cache;
+    cache.register_ship(iid(1), g.ship, {{4, pod, false, false}}, false);
+    glow_frame(g, cache, iid(1), 1.0, true);
+    g.w.m.set_f(pod, Field::_condition, 98.0);  // 2% lost: a 2 s window
+    auto ops = glow_frame(g, cache, iid(1), 2.0, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].a, 0.0);
+    EXPECT_EQ(ops[0].b, 2.0);
+    EXPECT_EQ(ops[0].c, 1.0);
+    g.w.m.set_f(pod, Field::_condition, 97.0);  // +1 s, phase kept
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 3.0, true).empty());
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 4.9, true).empty());
+    // 2.0 + 2 + 1 s, give or take the rounding of 1.0 - 0.98 etc.
+    ops = glow_frame(g, cache, iid(1), 5.1, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].a, 1.0);
+    EXPECT_EQ(ops[0].b, -1.0);
+    g.w.m.set_f(pod, Field::_condition, 40.0);  // disabled (and a drop)
+    ops = glow_frame(g, cache, iid(1), 6.0, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].a, 0.0);
+    EXPECT_EQ(ops[0].b, 6.0);  // the disabled edge: now
+    EXPECT_EQ(ops[0].c, 1.0);
+    g.w.m.set_f(pod, Field::_condition, 0.0);  // destroyed
+    ops = glow_frame(g, cache, iid(1), 7.0, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].b, 7.0);
+    EXPECT_EQ(ops[0].c, 0.0);
+}
+
+// AI ships poll at 20 Hz, phased by the instance index (% 4): the first
+// interval is ((index % 4) + 1) / 4 of a poll.
+TEST(render_feed, GlowAiStagger) {
+    GlowWorld g;
+    const int64_t pod = g.pod();
+    GlowCache cache;
+    cache.register_ship(iid(6), g.ship, {{0, pod, false, false}}, false);
+    glow_frame(g, cache, iid(6), 1.0);  // slot 2: next poll at ~1.0375
+    g.w.m.set_f(pod, Field::_condition, 40.0);
+    EXPECT_TRUE(glow_frame(g, cache, iid(6), 1.03).empty());
+    EXPECT_EQ(glow_frame(g, cache, iid(6), 1.04).size(), 1u);
+    g.w.m.set_f(pod, Field::_condition, 0.0);  // next poll at ~1.0875
+    EXPECT_TRUE(glow_frame(g, cache, iid(6), 1.08).empty());
+    EXPECT_EQ(glow_frame(g, cache, iid(6), 1.09).size(), 1u);
+    // The clock going back is a reset: poll now.
+    g.w.m.set_f(pod, Field::_condition, 40.0);
+    EXPECT_EQ(glow_frame(g, cache, iid(6), 0.5).size(), 1u);
+}
+
+// A warp region takes the player's envelope while healthy and one trailing
+// 1.0 after it; registered after a path change it re-sends 1.0 once.
+TEST(render_feed, GlowWarpGain) {
+    GlowWorld g;
+    const int64_t pod = g.pod();
+    GlowCache cache;
+    cache.register_ship(iid(1), g.ship, {{3, pod, false, true}}, false);
+    GlowInputs in;
+    in.player_row = 0;
+    in.now = 4.0;
+    in.player_warp = std::make_pair(0.5, 0.25);
+    std::vector<GlowOp> ops;
+    std::vector<size_t> fb;
+    render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb);
+    ASSERT_EQ(glow_kinds(ops),
+              (std::vector<GlowOpKind>{GlowOpKind::Dim, GlowOpKind::Gain}));
+    EXPECT_EQ(ops[1].a, glow_warp_gain(0.5, 0.25, 4.0));
+    ops.clear();
+    in.player_warp.reset();
+    in.now = 4.1;
+    render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb);
+    ASSERT_EQ(glow_kinds(ops), (std::vector<GlowOpKind>{GlowOpKind::Gain}));
+    EXPECT_EQ(ops[0].a, 1.0);
+    ops.clear();
+    render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb);
+    EXPECT_TRUE(ops.empty());
+    cache.register_ship(iid(1), g.ship, {{3, pod, false, true}}, true);
+    render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb);
+    ASSERT_EQ(glow_kinds(ops),
+              (std::vector<GlowOpKind>{GlowOpKind::Dim, GlowOpKind::Gain}));
+    EXPECT_EQ(ops[1].a, 1.0);
+}
+
+// A row the mirror cannot answer falls back with no op and no state
+// change; one never registered too.
+TEST(render_feed, GlowFallsBack) {
+    GlowWorld g;
+    const int64_t pod = g.pod();
+    GlowCache cache;
+    std::vector<size_t> fb;
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 1.0, true, std::nullopt, &fb)
+                    .empty());
+    EXPECT_EQ(fb, (std::vector<size_t>{0}));
+    cache.register_ship(iid(1), g.ship, {{0, pod, false, false}}, false);
+    g.w.m.set_floats(g.ship, Field::_speed_setpoint,
+                     {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 1.0, true, std::nullopt, &fb)
+                    .empty());
+    EXPECT_EQ(fb, (std::vector<size_t>{0}));
+    g.speed(0.0);
+    // Still the first frame: everything is pushed.
+    EXPECT_EQ(glow_frame(g, cache, iid(1), 1.1, true, std::nullopt, &fb)
+                  .size(),
+              1u);
+    EXPECT_TRUE(fb.empty());
+    g.w.m.unregister_row(pod);
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 1.2, true, std::nullopt, &fb)
+                    .empty());
+    EXPECT_EQ(fb, (std::vector<size_t>{0}));
+}
+
+// The cache forgets an instance, a ship row, a region's subsystem row, and
+// whatever a call neither registered nor served.
+TEST(render_feed, GlowCacheForgets) {
+    GlowWorld g;
+    const int64_t pod = g.pod();
+    GlowCache cache;
+    cache.register_ship(iid(1), g.ship, {{0, pod, false, false}}, false);
+    cache.register_ship(iid(2), g.ship, {{0, pod, false, false}}, false);
+    cache.register_ship(iid(3), g.ship, {{0, g.ies, true, false}}, false);
+    EXPECT_EQ(cache.size(), 3u);
+    cache.forget(iid(1));
+    EXPECT_EQ(cache.size(), 2u);
+    cache.forget_handle(pod);
+    EXPECT_EQ(cache.size(), 1u);
+    cache.forget_handle(g.ship);
+    EXPECT_EQ(cache.size(), 0u);
+    cache.register_ship(iid(1), g.ship, {{0, pod, false, false}}, false);
+    cache.register_ship(iid(2), g.ship, {{0, pod, false, false}}, false);
+    glow_frame(g, cache, iid(1), 1.0, true);  // serves 1; 2 was registered
+    EXPECT_EQ(cache.size(), 2u);
+    glow_frame(g, cache, iid(1), 1.1, true);  // 2 neither registered nor served
+    EXPECT_EQ(cache.size(), 1u);
+    // A new generation on the same index is a new instance.
+    std::vector<size_t> fb;
+    glow_frame(g, cache, iid(1, 2), 1.2, true, std::nullopt, &fb);
+    EXPECT_EQ(fb, (std::vector<size_t>{0}));
+}

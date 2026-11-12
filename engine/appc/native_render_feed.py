@@ -39,7 +39,13 @@ ITEM_GETTERS: dict = {
     # host_loop._ship_render_python + _emissive_scale_for +
     # ship_death._out_of_action + frames.containing_set (_view_offset)
     "ships": ("GetScale", "IsDying", "IsDead", "GetContainingSet"),
-    "glow": (),                 # Task 6 fills this
+    # subsystem_glow.ShipGlowController.update + commanded_impulse_frac +
+    # glow_state + _condition_frac + ShipSubsystem.GetConditionPercentage,
+    # on the ship, its impulse engine and every region subsystem (and, for a
+    # weapon aggregate, its descendants: _glow_regions)
+    "glow": ("GetSpeedSetpoint", "GetImpulseEngineSubsystem",
+             "GetAuthoredMaxSpeed", "IsDestroyed", "IsDisabled",
+             "GetConditionPercentage", "GetMaxCondition"),
     "emitters": (),             # Task 7 fills this
 }
 
@@ -49,7 +55,8 @@ ITEM_SUBSYSTEM_READERS: dict = {
     "cloak": ("GetCloakingSubsystem",),
     "running_lights": ("GetCloakingSubsystem", "GetPowerSubsystem"),
     "ships": (),
-    "glow": (),
+    # The region subsystems' classes are gated per controller (glow()).
+    "glow": ("GetImpulseEngineSubsystem",),
     "emitters": (),
 }
 
@@ -367,8 +374,178 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
 
 
 def forget_iid(iid) -> None:
-    """The render instance left (or its item changed path): the native
-    cache forgets its "last pushed"."""
+    """The render instance left (or was realized afresh): every native item
+    forgets it (item A's "last pushed", item B's glow state)."""
+    forget_ships_iid(iid)
+    h = native_combat._h
+    if h is not None and hasattr(h, "render_feed_glow_forget"):
+        h.render_feed_glow_forget(iid)
+
+
+def forget_ships_iid(iid) -> None:
+    """Item A changed path for the instance: its native cache forgets its
+    "last pushed" (the glow item's state is its own)."""
     h = native_combat._h
     if h is not None and hasattr(h, "render_feed_forget"):
         h.render_feed_forget(iid)
+
+
+# ── Item B: the subsystem glow controller (Task 6) ──────────────────────────
+#
+# ShipGlowController.update stepped natively (render_feed.h GlowCache /
+# render_feed_glow_update). Registration stays Python: the controller walks
+# the SDK's hardpoint properties at spawn (SDK-forced input), and this
+# module hands its regions to C++ the first time the ship's glow runs
+# natively, and again after every path change (a fresh state: spec §6 call
+# 8). A controller rebuilt by the Ship Property Viewer (host_loop.
+# refresh_ship_glow) is a new object, so it registers afresh too. The
+# per-region state then lives in C++ only; ShipGlowController.update is the
+# per-ship Python path (the getter gate, a region the mirror cannot step,
+# the forced preview, the SPV's previewed player).
+
+
+def _glow_predicates_native(sub, classes, depth=0) -> bool:
+    """Our design: the region subsystem's IsDisabled / IsDestroyed /
+    GetConditionPercentage / GetMaxCondition are exactly the ones
+    render_feed.cc ports (fire_gates.h subsystem_class_is_disabled: the
+    WeaponSystem aggregate for weapon_kind 1-7, ShipSubsystem's rule
+    otherwise), recursing into an aggregate's children. Adds every class
+    read to `classes` (the per-frame getter gate)."""
+    from engine.appc.subsystems import ShipSubsystem
+    from engine.appc.weapon_subsystems import WeaponSystem
+    cls = type(sub)
+    classes.add(cls)
+    if (getattr(cls, "GetConditionPercentage", None)
+            is not ShipSubsystem.GetConditionPercentage
+            or getattr(cls, "GetMaxCondition", None)
+            is not ShipSubsystem.GetMaxCondition):
+        return False
+    dis = getattr(cls, "IsDisabled", None)
+    des = getattr(cls, "IsDestroyed", None)
+    if 1 <= native_combat._weapon_kind_of_class(cls) <= 7:
+        if dis is not WeaponSystem.IsDisabled or \
+                des is not WeaponSystem.IsDestroyed or depth > 32:
+            return False
+        return all(_glow_predicates_native(c, classes, depth + 1)
+                   for c in list(getattr(sub, "_children", ()) or ()))
+    return dis is ShipSubsystem.IsDisabled and des is ShipSubsystem.IsDestroyed
+
+
+def _glow_regions(ctrl):
+    """([(region idx, Subsystem handle, boost, warp)], classes read) for
+    `ctrl`'s regions, or None when one cannot be stepped natively (a
+    subsystem with no Subsystem row, or predicates render_feed.cc does not
+    port): that controller stays on the Python path."""
+    sub_kind = native_combat._kind("Subsystem")
+    regs, classes = [], set()
+    for reg in ctrl._regions:
+        sub = reg["sub"]
+        h = native_combat._slot_of(sub)
+        if type(h) is not int or (h >> native_combat._KIND_SHIFT) != sub_kind:
+            return None
+        if not _glow_predicates_native(sub, classes):
+            return None
+        regs.append((int(reg["idx"]), h, bool(reg["boost"]),
+                     bool(reg["warp"])))
+    return regs, frozenset(classes)
+
+
+def glow(pairs, controllers, player, now, player_throttle, player_warp,
+         force_python=()):
+    """Item B over `pairs` [(ship, iid)] (roster order) and `controllers`
+    {iid: ShipGlowController}. Returns None when the native path is off
+    (the caller updates every controller), else the [(ship, iid, ctrl)]
+    whose ShipGlowController.update the caller must run; the rest the
+    binding stepped and pushed already. `player_throttle` / `player_warp`
+    are the player's notch fraction and warp envelope (spec §6 call 5).
+    Every ship runs Python while the dev forced glow preview is on (OUR
+    design, spec §6 call 10: glow_state reads it), and `force_python` iids
+    (the SPV's previewed player). On a path change the new path starts
+    from a fresh state, once (spec §6 call 8)."""
+    if not enabled():
+        return None
+    todo = []
+    for ship, iid in pairs:
+        ctrl = controllers.get(iid)
+        if ctrl is not None:
+            todo.append((ship, iid, ctrl))
+    if not todo:
+        return []
+    from engine import dev_light_preview
+    rowed = []
+    if not _live() or dev_light_preview.forced_glow_state() is not None:
+        python = todo
+    else:
+        rowed, python = _glow_split(todo, force_python)
+    if rowed:
+        rows = []
+        player_row = -1
+        for k, (ship, iid, ctrl, h, register) in enumerate(rowed):
+            if register:
+                # First sight, a new controller or Python -> native: a fresh
+                # native state (the renderer may hold a warp gain the
+                # Python path pushed: warp_unknown).
+                native_combat._h.render_feed_glow_register(
+                    h, iid, ctrl._native_regs,
+                    _path.get((id(ship), "glow")) is False)
+                ctrl._native_reg = True
+            if ship is player:
+                player_row = k
+            rows.append((h, iid))
+        fallback = native_combat._h.render_feed_glow_update(
+            rows, now, player_row, player_throttle, player_warp, _op_log)
+        fb = set(fallback)
+        for k, (ship, iid, ctrl, _h, _r) in enumerate(rowed):
+            if k in fb:
+                python.append((ship, iid, ctrl))
+            else:
+                note_path(ship, "glow", True)
+    for ship, iid, ctrl in python:
+        if note_path(ship, "glow", False):
+            ctrl._reset_state()         # native -> Python: a fresh state
+    return python
+
+
+def _glow_split(todo, force_python):
+    """`todo` [(ship, iid, ctrl)] -> (rowed [(ship, iid, ctrl, handle,
+    register)], python [(ship, iid, ctrl)]). Python: a row-less ship, a
+    controller whose regions the mirror cannot step, `force_python`, and
+    the getter gate on the ship, its impulse engine and every class the
+    regions read, and an iid that is not an InstanceId."""
+    slot = native_combat.slot
+    instance_id = native_combat._h.InstanceId
+    python, rowed = [], []
+    for ship, iid, ctrl in todo:
+        # The binding steps real render instances only (a test's int iid
+        # takes the Python path).
+        h = (slot(ship) if iid not in force_python
+             and isinstance(iid, instance_id) else None)
+        if h is None or ctrl._native_reg is False:
+            python.append((ship, iid, ctrl))
+            continue
+        register = (ctrl._native_reg is None
+                    or _path.get((id(ship), "glow")) is False)
+        if register:
+            got = _glow_regions(ctrl)
+            if got is None:
+                ctrl._native_reg = False
+                python.append((ship, iid, ctrl))
+                continue
+            ctrl._native_regs, ctrl._native_classes = got
+        rowed.append((ship, iid, ctrl, h, register))
+    if not rowed:
+        return rowed, python
+    gated = python_ships("glow", [r[0] for r in rowed])
+    classes = set()
+    for r in rowed:
+        classes |= r[2]._native_classes
+    bad = {c for c in classes if _class_is_python("glow", c)}
+    if gated or bad:
+        keep = []
+        for r in rowed:
+            if r[0] in gated or not bad.isdisjoint(r[2]._native_classes):
+                python.append(r[:3])
+            else:
+                keep.append(r)
+        rowed = keep
+    return rowed, python

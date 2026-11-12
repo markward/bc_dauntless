@@ -41,6 +41,16 @@ bool ship_dead(const Mirror& m, int64_t ship);
 // `_is_offline`, sensor_detect.h).
 bool weapon_system_offline(const Mirror& m, int64_t sys);
 
+// sub.IsDisabled() / sub.IsDestroyed() as the subsystem's class answers:
+// WeaponSystem's aggregate over its children for a weapon system or energy
+// bank (weapon_kind 1-7), ShipSubsystem's condition rule for anything else.
+// Throws std::invalid_argument where the mirror cannot answer (a stale or
+// unnamed child, a chain deeper than Python could recurse). The caller
+// proves the class has one of those two methods (the glow item checks it
+// at registration: engine/appc/native_render_feed.py).
+bool subsystem_class_is_disabled(const Mirror& m, const SubsystemRow& s);
+bool subsystem_class_is_destroyed(const Mirror& m, const SubsystemRow& s);
+
 struct CanFireResult {
     bool ok = false;
     // Python's CanFire would have run `self._depleted = False` before

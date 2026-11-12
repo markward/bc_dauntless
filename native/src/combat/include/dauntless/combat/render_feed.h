@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -198,5 +199,154 @@ void render_feed_ships(const Mirror& m, const DarkState& dark,
 void render_feed_interp_mode(ShipFeedCache& cache, int64_t ship,
                              InstanceId iid, bool live,
                              std::vector<ShipOp>& ops);
+
+// ── Item B: the subsystem glow controller ────────────────────────────────
+// engine/appc/subsystem_glow.py ShipGlowController.update and its helpers,
+// stepped from the mirror. Region REGISTRATION stays Python (it walks the
+// SDK's hardpoint properties, SDK-forced input) and hands this the result:
+// per render instance, its regions as (region index, subsystem handle,
+// boost, warp). The per-region state (edge tracking, damage-flicker
+// windows, last pushed), the impulse ease and the 20 Hz staggered AI poll
+// live here (spec §6 call 4). The player's throttle notch and warp-glow
+// envelope stay Python and are passed in (spec §6 call 5); the dev forced
+// glow preview is the caller's (such a frame runs the Python update).
+//
+// The tunables are TWINS of subsystem_glow's module constants
+// (render_feed_glow_constants() returns them; tests/unit/
+// test_subsystem_glow_native_twin.py fails if the two drift): change both.
+
+// Where the mirror cannot answer a render item's question (an unrepresentable
+// setpoint, an impulse engine whose class is not the stock one): the caller
+// takes the Python path for that ship.
+struct RenderUnanswerable : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// subsystem_glow.commanded_impulse_frac(ship, throttle_override): the
+// override clamped to 0..1 when given, else |speed setpoint| over the impulse
+// engine's GetAuthoredMaxSpeed, 0.0 with no setpoint, no engine or no
+// usable max speed. Shared with the emitter lights (Task 7). Throws
+// RenderUnanswerable (see above).
+double commanded_impulse_frac(const Mirror& m, const ObjectRow& ship,
+                              std::optional<double> throttle_override);
+
+// subsystem_glow.eased_frac and warp_gain, bit for bit.
+double glow_eased_frac(double start, double target, double t0, double now);
+double glow_warp_gain(double drive, double burst, double now);
+
+struct GlowTwins {
+    double damage_flicker_secs_per_percent, impulse_ease_tau,
+        impulse_settle_eps, warp_gain_max, warp_burst_gain,
+        warp_pulse_freq_hz, warp_pulse_amp, ai_glow_poll_s;
+    Vec3 impulse_aft_axis, warp_whole_axis;
+};
+GlowTwins glow_twins();
+
+struct GlowRegionSpec {
+    int32_t idx;     // the renderer's region index
+    int64_t sub;     // Subsystem row handle
+    bool boost;      // an impulse region: the throttle gain
+    bool warp;       // a warp region: the warp-sequence gain
+};
+
+// The per-instance glow state. Keyed by the instance's index and
+// generation (a reused slot is a new key). register_ship replaces an
+// instance's state with a fresh one: ShipGlowController's constructor state,
+// except that `warp_unknown` (a path change, spec §6 call 8: the renderer
+// may hold a gain the new state never pushed) makes each warp region send
+// its gain once. forget() on instance removal; forget_handle() on a mirror
+// row unregister, the ship's or a region subsystem's. Each update call keeps
+// only the instances it registered or served since the last call (our
+// design, as ShipFeedCache).
+class GlowCache {
+public:
+    enum State : int8_t { kHealthy, kDisabled, kDestroyed, kDamaged };
+    struct Region {
+        GlowRegionSpec spec;
+        int8_t prev = kHealthy;
+        double etime = -1.0;
+        bool wgain_known = true;
+        double wgain = 1.0;
+        bool dim_set = false;  // pushed_dim is not None
+        double dim = 0.0, dim_etime = 0.0, dim_flick = 0.0;
+        bool imp_set = false;  // pushed_imp is not None
+        double imp_start = 0.0, imp_target = 0.0, imp_t0 = 0.0;
+        bool imp_powered = false;
+        bool cond_set = false;  // cond is not None
+        double cond = 0.0;
+        double dmg_start = -1.0, dmg_until = -1.0;
+    };
+    struct Ship {
+        uint64_t seen = 0;
+        int64_t ship = -1;
+        uint32_t stagger = 0;  // _stagger_slot: the instance index % 4
+        double imp_start = 0.0, imp_target = 0.0, imp_t0 = 0.0;
+        bool last_set = false;  // _last_now is not None
+        double last_now = 0.0, next_poll = 0.0;
+        bool warp_live = false;
+        std::vector<Region> regions;
+    };
+    void register_ship(InstanceId id, int64_t ship,
+                       const std::vector<GlowRegionSpec>& regions,
+                       bool warp_unknown);
+    // The instance's state, or nullptr; not stamped.
+    Ship* find(InstanceId id);
+    void served(Ship& s) { s.seen = call_ + 1; }
+    void end_call();
+    void forget(InstanceId id) { entries_.erase(key(id)); }
+    void forget_handle(int64_t h);
+    void clear() { entries_.clear(); }
+    size_t size() const { return entries_.size(); }
+
+private:
+    static uint64_t key(InstanceId id) {
+        return (static_cast<uint64_t>(id.index) << 32) | id.generation;
+    }
+    std::unordered_map<uint64_t, Ship> entries_;
+    uint64_t call_ = 0;
+};
+
+GlowCache& glow_cache();
+
+enum class GlowOpKind : uint8_t {
+    Dim,      // set_glow_region_dim(iid, idx, a=dim, b=etime, c=flicker)
+    Impulse,  // set_glow_region_impulse(iid, idx, a=start, b=target, c=t0,
+              //                         powered, IMPULSE_AFT_AXIS)
+    Gain,     // set_glow_region_gain(iid, idx, a=gain, WARP_WHOLE_AXIS)
+};
+
+struct GlowOp {
+    GlowOpKind kind;
+    size_t row;
+    int32_t idx;
+    double a = 0.0, b = 0.0, c = 0.0;
+    bool powered = false;
+};
+
+struct GlowRow {
+    int64_t ship;  // Object row handle
+    InstanceId iid;
+};
+
+struct GlowInputs {
+    double now = 0.0;          // game time
+    int64_t player_row = -1;   // the row of the player ship; -1 none
+    // The player's notch fraction (host loop), None: the AI setpoint.
+    std::optional<double> player_throttle;
+    // The player's (drive, burst) warp envelope, None: not warping.
+    std::optional<std::pair<double, double>> player_warp;
+};
+
+// ShipGlowController.update for each row, the player's with the player's
+// inputs. Appends each row's pushes to `ops` and the rows the mirror cannot
+// answer to `fallback` (their indices; no op and no state change for them):
+// no registered state for the instance (or one registered for another
+// ship), a ship that is not a ShipClass row, and on a poll frame an
+// unrepresentable setpoint or impulse engine, a gone region subsystem or
+// one whose condition or predicates the mirror cannot answer.
+void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
+                             const GlowInputs& in, GlowCache& cache,
+                             std::vector<GlowOp>& ops,
+                             std::vector<size_t>& fallback);
 
 }  // namespace dauntless::combat

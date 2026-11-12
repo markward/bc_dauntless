@@ -1,8 +1,10 @@
 """The native render feed's items are bit-exact with the frozen Python
 (native App layer, Stage 2; spec docs/superpowers/specs/
-2026-11-12-native-app-stage2-render-feed-design.md §3 A, C and D, §4): the
-cloak and running-light items (Task 4) and the ship render feed (Task 5,
-the "ships" scenes below, run by render_feed_diff.run_ships).
+2026-11-12-native-app-stage2-render-feed-design.md §3 A to D, §4): the
+cloak and running-light items (Task 4), the ship render feed (Task 5, the
+"ships" scenes below, run by render_feed_diff.run_ships) and the subsystem
+glow controller (Task 6, the "glow" scenes at the bottom, run_ships with
+glow controllers added by render_feed_diff.add_glow).
 
 Each test builds one scene and runs it in lockstep
 (tests/helpers/render_feed_diff.py): per frame the frozen oracle
@@ -421,8 +423,9 @@ class _NativeLog:
                 if op[0] == kind]
 
 
-def _ships_ok(scene, frames, expect_python=0):
-    diff = rd.run_ships(scene, frames, expect_python=expect_python)
+def _ships_ok(scene, frames, expect_python=0, glow_python=0):
+    diff = rd.run_ships(scene, frames, expect_python=expect_python,
+                        glow_python=glow_python)
     assert diff is None, diff
 
 
@@ -721,3 +724,577 @@ def test_real_instance_ids_keep_identity():
                           "path_changes": 0}
     assert c["running_lights"] == {"native_ships": 3, "python_ships": 0,
                                    "path_changes": 0}
+
+
+# ── Item B: the subsystem glow controller (Task 6) ──────────────────────────
+
+from engine import dev_light_preview  # noqa: E402
+from engine.appc import subsystem_glow  # noqa: E402
+from engine.appc import subsystems as _ss  # noqa: E402
+from engine.appc import weapon_subsystems as _ws  # noqa: E402
+from engine.appc.math import TGPoint3  # noqa: E402
+
+_SPHERE = {"shape": "Sphere", "position": (0.0, 0.0, 0.0), "radius": (0.5,)}
+
+
+def _healthy(sub):
+    sub.SetMaxCondition(100.0)
+    sub.SetCondition(100.0)
+    sub.SetDisabledPercentage(0.5)
+    return sub
+
+
+def _glow_ship(name, phasers=False):
+    """A ship with an impulse engine (a boost region), two warp nacelles
+    (warp regions) and a sensor array; `phasers` adds a phaser system with
+    two banks (regions on the system: WeaponSystem's aggregate IsDisabled,
+    and on one bank). Every region subsystem at 100 of 100, disabled at
+    50%."""
+    s = ShipClass_Create(name)
+    ies = _healthy(_ss.ImpulseEngineSubsystem("Impulse"))
+    ies.SetMaxSpeed(6.0)
+    s.SetImpulseEngineSubsystem(ies)
+    warp = _ss.WarpEngineSubsystem("Warp")
+    s.SetWarpEngineSubsystem(warp)
+    for n in ("Port Nacelle", "Star Nacelle"):
+        warp.AddChildSubsystem(_healthy(_ss.ShipSubsystem(n)))
+    s.SetSensorSubsystem(_healthy(_ss.SensorSubsystem("Sensors")))
+    if phasers:
+        ph = _healthy(_ws.PhaserSystem("Phasers"))
+        s.SetPhaserSystem(ph)
+        for n in ("Bank 1", "Bank 2"):
+            ph.AddChildSubsystem(_healthy(_ws.PhaserBank(n)))
+    return s
+
+
+def _region_subs(ship):
+    """{kind: subsystem} of `ship`'s glow regions."""
+    warp = ship.GetWarpEngineSubsystem()
+    out = {"impulse": ship.GetImpulseEngineSubsystem(),
+           "warp": warp.GetChildSubsystem(0),
+           "warp2": warp.GetChildSubsystem(1),
+           "sensors": ship.GetSensorSubsystem()}
+    ph = ship.GetPhaserSystem()
+    if ph is not None and ph.GetNumChildSubsystems():
+        out["phasers"] = ph
+        out["bank"] = ph.GetChildSubsystem(0)
+    return out
+
+
+def _add_glow(scene, ship):
+    """The ship's glow controller in both arms: one sphere region on each
+    of its region subsystems."""
+    subs = {id(s) for s in _region_subs(ship).values()}
+    return rd.add_glow(scene, ship,
+                       lambda sub: [_SPHERE] if id(sub) in subs else [])
+
+
+def _glow_ops(log, frame, iid, kind=None):
+    return [op for op in log.frames[frame].get((rd._key(iid), "glow"), ())
+            if kind is None or op[0] == kind]
+
+
+def _region_idx(ctrl, sub):
+    return [r["idx"] for r in ctrl._regions if r["sub"] is sub][0]
+
+
+@pytest.mark.parametrize("kind", ["impulse", "warp", "sensors"])
+def test_glow_damage_flicker_disabled_destroyed(monkeypatch, make_iid, kind):
+    """Each region kind, on the player and on an AI ship: healthy, a hit
+    (the damage flicker starts), a second hit inside the window (extends
+    it, phase kept), disabled, destroyed."""
+    log = _NativeLog(monkeypatch)
+    player, ai = _glow_ship("Player"), _glow_ship("AI")
+    ip, ia = make_iid(), make_iid()
+    scene = rd.ShipScene({player: ip, ai: ia}, player=player)
+    cp, ca = _add_glow(scene, player), _add_glow(scene, ai)
+    subs = [_region_subs(player)[kind], _region_subs(ai)[kind]]
+
+    def beat(f):
+        for sub in subs:
+            if f == 5:
+                sub.SetCondition(90.0)
+            if f == 8:
+                sub.SetCondition(85.0)
+            if f == 20:
+                sub.SetCondition(40.0)
+            if f == 30:
+                sub.SetCondition(0.0)
+    scene.beat = beat
+    _ships_ok(scene, 40)
+    idx = _region_idx(cp, subs[0])
+    t = lambda f: scene.t0 + f * rd.DT  # noqa: E731
+    dims = lambda f: [op for op in _glow_ops(log, f, ip, "glow_dim")  # noqa
+                      if op[1] == idx]
+    assert dims(5) == [("glow_dim", idx, (0.0).hex(), t(5).hex(),
+                        (1.0).hex())], "the hit starts the flicker"
+    assert dims(8) == [], "a second hit extends it, phase kept"
+    assert dims(20) == [("glow_dim", idx, (0.0).hex(), t(20).hex(),
+                         (1.0).hex())]
+    assert dims(30) == [("glow_dim", idx, (0.0).hex(), t(30).hex(),
+                         (0.0).hex())]
+    ai_frames = [f for f in range(40) if _glow_ops(log, f, ia, "glow_dim")]
+    assert ai_frames and ai_frames[0] == 0 and len(ai_frames) >= 4
+    assert subs[1].IsDestroyed()
+
+
+def test_glow_damage_window_extends_then_ends(monkeypatch, make_iid):
+    """Two small hits: the second ADDS its time to what is left, so the
+    flicker ends at first hit + both windows (not second hit + its own),
+    on the player and an AI ship, every region kind."""
+    log = _NativeLog(monkeypatch)
+    player, ai = _glow_ship("Player"), _glow_ship("AI")
+    ip, ia = make_iid(), make_iid()
+    scene = rd.ShipScene({player: ip, ai: ia}, player=player)
+    cp = _add_glow(scene, player)
+    _add_glow(scene, ai)
+    subs = [sub for ship in (player, ai)
+            for k, sub in _region_subs(ship).items() if k != "warp2"]
+
+    def beat(f):
+        for sub in subs:
+            if f == 5:
+                sub.SetCondition(99.5)      # 0.5%: 0.5 s
+            if f == 20:
+                sub.SetCondition(99.0)      # +0.5 s, from the window's end
+    scene.beat = beat
+    _ships_ok(scene, 80)
+    idx = _region_idx(cp, player.GetSensorSubsystem())
+    ends = [f for f in range(21, 80)
+            for op in _glow_ops(log, f, ip, "glow_dim") if op[1] == idx]
+    assert ends and ends[0] in (65, 66), ends
+    assert _glow_ops(log, ends[0], ip, "glow_dim")[0][2:] == (
+        (1.0).hex(), (-1.0).hex(), (0.0).hex())
+
+
+def test_glow_power_off_and_radiation_outage(monkeypatch, make_iid):
+    """Powered off, and out by a radiation outage (subsystems._is_offline):
+    glow_state reads only IsDestroyed and IsDisabled, so neither changes
+    the glow in the Python, nor natively."""
+    log = _NativeLog(monkeypatch)
+    player, ai = _glow_ship("Player"), _glow_ship("AI")
+    ip, ia = make_iid(), make_iid()
+    scene = rd.ShipScene({player: ip, ai: ia}, player=player)
+    _add_glow(scene, player)
+    _add_glow(scene, ai)
+    sensors = player.GetSensorSubsystem()
+    imp = ai.GetImpulseEngineSubsystem()
+    seen = []
+
+    def beat(f):
+        if f == 3:
+            sensors.TurnOff()
+            imp._radiation_out = True
+        if f == 6:
+            seen.append((sensors.IsOn(), _ss._is_offline(imp)))
+        if f == 9:
+            sensors.TurnOn()
+            imp._radiation_out = False
+    scene.beat = beat
+    _ships_ok(scene, 12)
+    assert seen == [(0, True)], "the scene took both out"
+    assert not any(_glow_ops(log, f, i) for f in range(1, 12)
+                   for i in (ip, ia))
+
+
+def test_glow_throttle_player_and_ai(monkeypatch, make_iid):
+    """The player's notch (passed in) and an AI setpoint (from the mirror)
+    re-base the impulse ease on each change; a full stop settles."""
+    log = _NativeLog(monkeypatch)
+    player, ai = _glow_ship("Player"), _glow_ship("AI")
+    ip, ia = make_iid(), make_iid()
+    levels = {0: 0, 4: 3, 10: 9, 20: -2, 30: 0}
+
+    def notch(f):
+        return [v for k, v in sorted(levels.items()) if k <= f][-1]
+    scene = rd.ShipScene({player: ip, ai: ia}, player=player, throttle=notch)
+    cp = _add_glow(scene, player)
+    _add_glow(scene, ai)
+    fwd = TGPoint3(0.0, 1.0, 0.0)
+
+    def beat(f):
+        if f == 2:
+            ai.SetSpeed(3.0, fwd, 0)
+        if f == 12:
+            ai.SetSpeed(-7.5, fwd, 0)
+        if f == 25:
+            ai._speed_setpoint = None
+    scene.beat = beat
+    _ships_ok(scene, 40)
+    idx = _region_idx(cp, player.GetImpulseEngineSubsystem())
+    imp = lambda f, i: _glow_ops(log, f, i, "glow_impulse")  # noqa: E731
+    assert imp(4, ip)[0][3] == (3.0 / 9.0).hex() and imp(4, ip)[0][1] == idx
+    assert imp(20, ip)[0][3] == (2.0 / 9.0).hex()
+    ai_targets = {op[3] for f in range(40) for op in imp(f, ia)}
+    assert {(0.5).hex(), (1.0).hex(), (0.0).hex()} <= ai_targets
+
+
+def test_glow_player_warp_envelope(monkeypatch, make_iid):
+    """A cross-system warp on the player: the nacelles take the envelope's
+    gain every frame, a blown nacelle drops out, one trailing 1.0 after."""
+    log = _NativeLog(monkeypatch)
+    player, ai = _glow_ship("Player"), _glow_ship("AI")
+    ip, ia = make_iid(), make_iid()
+    scene = rd.ShipScene({player: ip, ai: ia}, player=player)
+    cp = _add_glow(scene, player)
+    _add_glow(scene, ai)
+    frame = [0]
+
+    def envelope(ship):
+        f = frame[0]
+        if ship is not player or not 3 <= f < 15:
+            return None
+        return (min(1.0, (f - 3) / 6.0), 1.0 if f == 12 else 0.0)
+    monkeypatch.setattr(host_loop, "_warp_glow_envelope", envelope)
+    star = _region_subs(player)["warp2"]
+
+    def beat(f):
+        frame[0] = f
+        if f == 8:
+            star.SetCondition(0.0)
+    scene.beat = beat
+    _ships_ok(scene, 20)
+    port = _region_idx(cp, _region_subs(player)["warp"])
+    gains = lambda f: [op for op in _glow_ops(log, f, ip, "glow_gain")  # noqa
+                       if op[1] == port]
+    assert gains(3) == [], "drive 0, burst 0: neutral, nothing pushed"
+    assert all(gains(f) for f in range(4, 15))
+    assert abs(float.fromhex(gains(12)[0][2]) - 10.0) < 1e-9, \
+        "the burst reaches the ceiling"
+    assert gains(15) == [("glow_gain", port, (1.0).hex(),
+                          ((0.0).hex(),) * 3)], "one trailing 1.0"
+    assert not any(gains(f) for f in range(16, 20))
+    assert not any(_glow_ops(log, f, ia, "glow_gain") for f in range(20))
+
+
+def test_glow_ai_stagger_lands_on_the_oracles_frames(monkeypatch, make_iid):
+    """AI ships poll at 20 Hz staggered by instance index; with a condition
+    falling every frame the native pushes land on exactly the oracle's
+    frames (the differential), every ~3rd frame, at several phases."""
+    log = _NativeLog(monkeypatch)
+    ships = [_glow_ship("AI %d" % n) for n in range(4)]
+    ids = []
+    while len(ids) < 4:             # one instance per poll phase
+        i = make_iid()
+        if i.index % 4 not in {x.index % 4 for x in ids}:
+            ids.append(i)
+    scene = rd.ShipScene(dict(zip(ships, ids)))
+    for s in ships:
+        _add_glow(scene, s)
+    fwd = TGPoint3(0.0, 1.0, 0.0)
+
+    def beat(f):
+        # A new setpoint every frame: every poll re-bases the impulse ease.
+        for s in ships:
+            s.SetSpeed(0.1 * f, fwd, 0)
+    scene.beat = beat
+    _ships_ok(scene, 30)
+    phases = set()
+    for iid in ids:
+        frames = [f for f in range(1, 30) if _glow_ops(log, f, iid)]
+        assert 8 <= len(frames) <= 11, frames
+        phases.add(tuple(frames[:2]))
+    assert len(phases) > 1, "the ships poll at different phases"
+
+
+def test_glow_phaser_system_aggregate(monkeypatch, make_iid):
+    """A region on a phaser system (WeaponSystem's IsDisabled: every bank
+    disabled) and on one of its banks."""
+    log = _NativeLog(monkeypatch)
+    s = _glow_ship("Phasers", phasers=True)
+    iid = make_iid()
+    scene = rd.ShipScene({s: iid}, player=s)
+    ctrl = _add_glow(scene, s)
+    ph = s.GetPhaserSystem()
+    b1, b2 = ph.GetChildSubsystem(0), ph.GetChildSubsystem(1)
+
+    def beat(f):
+        if f == 3:
+            b1.SetCondition(40.0)
+        if f == 6:
+            b2.SetCondition(40.0)
+        if f == 9:
+            b1.SetCondition(0.0)
+            b2.SetCondition(0.0)
+    scene.beat = beat
+    _ships_ok(scene, 12)
+    sys_idx = _region_idx(ctrl, ph)
+    dims = lambda f: [op for op in _glow_ops(log, f, iid, "glow_dim")  # noqa
+                      if op[1] == sys_idx]
+    assert dims(3) == [] and dims(6)[0][4] == (1.0).hex()
+    assert dims(9)[0][4] == (0.0).hex() and ph.IsDestroyed()
+
+
+def test_glow_bare_weapon_system_runs_python(monkeypatch, make_iid):
+    """A region on a bare WeaponSystem (weapon_kind 0, yet WeaponSystem's
+    aggregate IsDisabled): render_feed.cc dispatches the aggregate on
+    weapon_kind, so the registration check keeps that controller on the
+    Python path, where all banks disabled disables it."""
+    log = _NativeLog(monkeypatch)
+    s, other = _glow_ship("S"), _glow_ship("O")
+    generic = _healthy(_ws.WeaponSystem("Generic"))
+    s.SetPhaserSystem(generic)
+    for n in ("Bank 1", "Bank 2"):
+        generic.AddChildSubsystem(_healthy(_ws.PhaserBank(n)))
+    iid = make_iid()
+    scene = rd.ShipScene({s: iid, other: make_iid()}, player=s)
+    ctrl = rd.add_glow(scene, s, lambda sub: [_SPHERE] if sub is generic
+                       else [])
+    _add_glow(scene, other)
+
+    def beat(f):
+        if f == 2:
+            for i in range(2):
+                generic.GetChildSubsystem(i).SetCondition(40.0)
+    scene.beat = beat
+    _ships_ok(scene, 4, glow_python=1)
+    assert ctrl._native_reg is False and generic.IsDisabled()
+    assert _glow_ops(log, 2, iid, "glow_dim")[0][4] == (1.0).hex()
+
+
+def test_glow_spv_refresh_reregisters(monkeypatch, make_iid):
+    """The Ship Property Viewer's Save: refresh_ship_glow clears the
+    instance's regions and builds a fresh controller; the native item
+    registers the new regions and pushes them on the next frame."""
+    log = _NativeLog(monkeypatch)
+    s, other = _glow_ship("S"), _glow_ship("O")
+    iid, io = make_iid(), make_iid()
+    scene = rd.ShipScene({s: iid, other: io}, player=s)
+    _add_glow(scene, s)
+    _add_glow(scene, other)
+    sensors = s.GetSensorSubsystem()
+    refreshed = []
+
+    def beat(f):
+        if f == 4:
+            sensors.SetCondition(40.0)
+        if f == 6:
+            # Only the sensor region, now two of them.
+            host_loop.refresh_ship_glow(
+                scene.nat, s, {id(sensors): [_SPHERE, _SPHERE]})
+            live = scene.nat.ship_glow_controllers[iid]
+            refreshed.append(live)
+            from tests.helpers import render_feed_oracle as orc
+            scene.ref.ship_glow_controllers[iid] = \
+                orc.GlowController.from_live(live)
+    scene.beat = beat
+    _ships_ok(scene, 10)
+    new = refreshed[0]
+    assert [r["sub"] for r in new._regions] == [sensors, sensors]
+    got = _glow_ops(log, 6, iid, "glow_dim")
+    assert [op[1] for op in got] == [r["idx"] for r in new._regions]
+    assert all(op[3] == (scene.t0 + 6 * rd.DT).hex() for op in got)
+    assert nrf.counts()["glow"]["path_changes"] == 0
+
+
+def test_forced_preview_runs_python(monkeypatch, make_iid):
+    """Spec §6 call 10: the dev forced glow preview sends every ship's glow
+    (and render feed) down the Python path while it is on; turning it off,
+    then on again, is one counted path change per ship each way, each
+    starting the new path from a fresh state."""
+    from engine import dev_mode
+    log = _NativeLog(monkeypatch)
+    player, ai = _glow_ship("Player"), _glow_ship("AI")
+    ip, ia = make_iid(), make_iid()
+    scene = rd.ShipScene({player: ip, ai: ia}, player=player)
+    _add_glow(scene, player)
+    _add_glow(scene, ai)
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)
+    try:
+        dev_light_preview.set_systems_damaged(True)
+        assert subsystem_glow.glow_state(None) == subsystem_glow.DISABLED
+        _ships_ok(scene, 3, expect_python=2, glow_python=2)
+        assert _glow_ops(log, 0, ip, "glow_dim")[0][4] == (1.0).hex(), \
+            "forced: the disabled flicker"
+    finally:
+        dev_light_preview.reset()
+    # Off: back to native, each ship's glow state reset once (fresh native
+    # state: every region pushed healthy) and counted once.
+    ctrl = scene.nat.ship_glow_controllers[ip]
+    for f in range(3, 6):
+        nrf.reset_counts(keep_paths=True)
+        got = rd.ship_pushes(scene, f)
+        c = nrf.counts()["glow"]
+        assert (c["native_ships"], c["python_ships"]) == (2, 0)
+        assert c["path_changes"] == (2 if f == 3 else 0)
+        dims = [op for op in got.get((rd._key(ip), "glow"), ())
+                if op[0] == "glow_dim"]
+        if f == 3:
+            assert len(dims) == len(ctrl._regions)
+            assert all(op[2:] == ((1.0).hex(), (-1.0).hex(), (0.0).hex())
+                       for op in dims)
+        else:
+            assert dims == []
+    # On again: native -> Python resets the Python state (it still holds
+    # frame 2's "disabled" as last pushed, which the renderer no longer
+    # shows): every region is pushed again, once.
+    try:
+        dev_light_preview.set_systems_damaged(True)
+        for f in range(6, 8):
+            nrf.reset_counts(keep_paths=True)
+            got = rd.ship_pushes(scene, f)
+            c = nrf.counts()["glow"]
+            assert (c["native_ships"], c["python_ships"]) == (0, 2)
+            assert c["path_changes"] == (2 if f == 6 else 0)
+            dims = [op for op in got.get((rd._key(ip), "glow"), ())
+                    if op[0] == "glow_dim"]
+            assert len(dims) == (len(ctrl._regions) if f == 6 else 0)
+    finally:
+        dev_light_preview.reset()
+
+
+def test_glow_getter_override_runs_python(make_iid):
+    """A ship whose sensor class overrides IsDisabled takes the glow's
+    Python path (the getter gate over the region subsystems)."""
+    class ModSensors(_ss.SensorSubsystem):
+        def IsDisabled(self):
+            return 1
+
+    mod, stock = _glow_ship("Mod"), _glow_ship("Stock")
+    mod.SetSensorSubsystem(_healthy(ModSensors("Mod Sensors")))
+    scene = rd.ShipScene({mod: make_iid(), stock: make_iid()}, player=stock)
+    _add_glow(scene, mod)
+    _add_glow(scene, stock)
+    _ships_ok(scene, 4, glow_python=1)
+
+
+def test_glow_region_class_patched_after_first_sight(monkeypatch,
+                                                     make_iid):
+    """A region subsystem's class patched after the native item registered
+    it (spec §6 call 8: "a class patched after first sight"): every ship
+    with such a region changes path once, to Python, and the patched method
+    is what decides its glow."""
+    log = _NativeLog(monkeypatch)
+    a, b = _glow_ship("A"), _glow_ship("B")
+    ia, ib = make_iid(), make_iid()
+    scene = rd.ShipScene({a: ia, b: ib}, player=a)
+    _add_glow(scene, a)
+    _add_glow(scene, b)
+    _ships_ok(scene, 3)
+    monkeypatch.setattr(_ss.SensorSubsystem, "IsDisabled",
+                        lambda self: 1)
+    for f in range(3, 6):
+        nrf.reset_counts(keep_paths=True)
+        got = rd.ship_pushes(scene, f)
+        c = nrf.counts()["glow"]
+        assert (c["native_ships"], c["python_ships"]) == (0, 2)
+        assert c["path_changes"] == (2 if f == 3 else 0)
+        if f == 3:
+            sensors = _region_idx(scene.nat.ship_glow_controllers[ia],
+                                  a.GetSensorSubsystem())
+            assert [op for op in got[(rd._key(ia), "glow")]
+                    if op[1] == sensors][0][2:5] == (
+                (0.0).hex(), (scene.t0 + 3 * rd.DT).hex(), (1.0).hex())
+
+
+def test_glow_row_unregister_resets_once(monkeypatch, make_iid):
+    """A region subsystem's mirror row dropped mid-life: the native state
+    forgets it, the ship's glow takes the Python path with a fresh
+    controller state (one counted path change, everything pushed once), and
+    no frame after resets it again."""
+    log = _NativeLog(monkeypatch)
+    s, other = _glow_ship("S"), _glow_ship("O")
+    iid, io = make_iid(), make_iid()
+    scene = rd.ShipScene({s: iid, other: io}, player=s)
+    ctrl = _add_glow(scene, s)
+    _add_glow(scene, other)
+    before = _h.render_feed_glow_cached()
+    for f in range(3):
+        rd.ship_pushes(scene, f)
+    assert _h.render_feed_glow_cached() == before + 2
+    native_combat._drop(s.GetSensorSubsystem())
+    assert _h.render_feed_glow_cached() == before + 1
+    got = rd.ship_pushes(scene, 3)
+    dims = [op for op in got[(rd._key(iid), "glow")] if op[0] == "glow_dim"]
+    assert len(dims) == len(ctrl._regions), "fresh state: every region"
+    assert (rd._key(io), "glow") not in got
+    for f in range(4, 8):
+        assert (rd._key(iid), "glow") not in rd.ship_pushes(scene, f)
+    c = nrf.counts()["glow"]
+    assert c["path_changes"] == 1
+
+
+def test_glow_switch_off_counts_nothing(monkeypatch, make_iid):
+    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
+    s = _glow_ship("S")
+    scene = rd.ShipScene({s: make_iid()}, player=s)
+    _add_glow(scene, s)
+    before = _h.render_feed_glow_cached()
+    ref = rd._ship_arm(scene, 0, native=False)
+    got = rd._ship_arm(scene, 0, native=True)
+    assert ref == got and ref[0]
+    assert all(v == 0 for v in nrf.counts()["glow"].values())
+    assert _h.render_feed_glow_cached() == before
+
+
+def test_glow_removed_instance_forgets(monkeypatch, make_iid):
+    """The production removal path forgets the instance's native glow
+    state (a reused slot must not inherit it)."""
+    pSet = SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "RfdGlowReuse")
+    try:
+        old = _glow_ship("Old")
+        pSet.AddObjectToSet(old, "Old")
+        i_old = _h.create_instance(0)
+        scene = rd.ShipScene({old: i_old}, player=old)
+        _add_glow(scene, old)
+        before = _h.render_feed_glow_cached()
+        rd.ship_pushes(scene, 0)
+        assert _h.render_feed_glow_cached() == before + 1
+        sess = scene.nat
+        for name in ("ship_articulation", "ship_emitters",
+                     "ship_running_lights", "ship_running_light_specs",
+                     "slot_bindings"):
+            setattr(sess, name, {})
+        sess.scope_hidden = set()
+        host_loop.teardown_set_objects(sess, pSet, _Renderer())
+        assert _h.render_feed_glow_cached() == before
+    finally:
+        App.g_kSetManager._sets.pop("RfdGlowReuse", None)
+
+
+def test_glow_item_getters_cover_the_python_body():
+    """Spec §6 call 9 for item B: every method the controller's update and
+    its helpers call, on the ship and on a subsystem, is in the list."""
+    import ast
+    import inspect
+
+    def called(fn):
+        tree = ast.parse(inspect.getsource(fn).lstrip())
+        out = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and \
+                    isinstance(node.func, ast.Attribute) and \
+                    node.func.attr[:1].isupper():
+                out.add(node.func.attr)
+            if isinstance(node, ast.Call) and \
+                    isinstance(node.func, ast.Name) and \
+                    node.func.id in ("getattr", "hasattr") and \
+                    isinstance(node.args[1], ast.Constant):
+                out.add(node.args[1].value)
+        return out
+
+    sg = subsystem_glow
+    glow = (called(sg.ShipGlowController.update)
+            | called(sg.commanded_impulse_frac) | called(sg.glow_state)
+            | called(sg._condition_frac)
+            | called(_ss.ShipSubsystem.GetConditionPercentage))
+    assert glow <= set(nrf.ITEM_GETTERS["glow"]), glow
+    assert {"GetSpeedSetpoint", "GetAuthoredMaxSpeed", "IsDisabled",
+            "GetConditionPercentage", "GetMaxCondition"} <= glow
+
+
+def test_glow_int_iid_takes_python():
+    """A ship whose iid is not an InstanceId (a test's int) takes the
+    glow's Python path rather than reaching the binding."""
+    class _Rec:
+        def add_sphere_region(self, iid, c, r):
+            return 0
+
+    s = _glow_ship("S")
+    ctrl = subsystem_glow.ShipGlowController(
+        _Rec(), 7, s, regions_of=lambda sub: [_SPHERE]
+        if sub is s.GetSensorSubsystem() else [])
+    assert nrf.glow([(s, 7)], {7: ctrl}, None, 1.0, None, None) == \
+        [(s, 7, ctrl)]
+    assert ctrl._native_reg is None

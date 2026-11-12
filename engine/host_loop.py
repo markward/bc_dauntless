@@ -7079,7 +7079,7 @@ def realize_set_objects(session, pSet, renderer, *, verbose: bool = False,
 def _forget_render_feed(ship, iid) -> None:
     """The ship left the render roster: the native render feed forgets its
     per-ship paths (keyed by id(), which a later object may reuse) and its
-    instance's "last pushed" (item A's native cache)."""
+    instance's native state (item A's "last pushed", item B's glow state)."""
     _nrf.forget(ship)
     _nrf.forget_iid(iid)
 
@@ -10238,7 +10238,7 @@ def _reset_ship_render(session, iid) -> None:
     session.emissive_scales.pop(iid, None)
     session.sim_sources.pop(iid, None)
     session.interp_modes.pop(iid, None)
-    _nrf.forget_iid(iid)
+    _nrf.forget_ships_iid(iid)
     host_io.interp_set_live(iid, False)
 
 
@@ -10301,8 +10301,9 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     App layer Stage 2): one native call decides and pushes them from the
     combat mirror for every ship it can; `_ship_render_python` runs the
     rest. `python_iids` are sent to Python whatever (the SPV's previewed
-    player, spec §6 call 10). The glow controller and the warp hide stay
-    Python here.
+    player, spec §6 call 10). The glow controllers are item B: one native
+    call steps every ship it can and `ShipGlowController.update` runs the
+    rest (the same `python_iids` rule). The warp hide stays Python here.
     """
     # player is always set when a session exists, so _player_iid is a
     # real iid (never None) at runtime.
@@ -10351,19 +10352,25 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     # volumes and cast light spool up and burst together.
     _player_warp_glow = _warp_glow_envelope(player)
     _pairs = list(session.ship_instances.items())
-    for ship, iid in _pairs:
-        _wg = session.ship_glow_controllers.get(iid)
-        if _wg is not None:
-            # The player polls its glow state every frame; AI ships at 20 Hz
-            # (subsystem_glow.AI_GLOW_POLL_S).
-            _wg.update(game_time,
-                       _player_throttle_frac if ship is player else None,
-                       _player_warp_glow if ship is player else None,
-                       is_player=ship is player)
     _native = _nrf.ships(
         _pairs, _player_iid, player_is_interpolated, _hd_boost, model_scale,
         lambda _s, _i: _reset_ship_render(session, _i),
         force_python=python_iids)
+    # The glow controllers (item B): one native call steps every ship it
+    # can; ShipGlowController.update runs the rest.
+    _glow = _nrf.glow(_pairs, session.ship_glow_controllers, player,
+                      game_time, _player_throttle_frac, _player_warp_glow,
+                      force_python=python_iids)
+    if _glow is None:
+        _glow = [(s, i, session.ship_glow_controllers[i]) for s, i in _pairs
+                 if i in session.ship_glow_controllers]
+    for ship, iid, _wg in _glow:
+        # The player polls its glow state every frame; AI ships at 20 Hz
+        # (subsystem_glow.AI_GLOW_POLL_S).
+        _wg.update(game_time,
+                   _player_throttle_frac if ship is player else None,
+                   _player_warp_glow if ship is player else None,
+                   is_player=ship is player)
     if _native is None:
         _python = _pairs
     else:

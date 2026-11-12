@@ -1,8 +1,9 @@
 """THE FROZEN ORACLE of the native render feed's items (native App layer,
 Stage 2; spec docs/superpowers/specs/
 2026-11-12-native-app-stage2-render-feed-design.md §3, §4): cloak and
-running lights (items C and D, Task 4) and the ship render feed (item A,
-Task 5: the bottom of this file).
+running lights (items C and D, Task 4), the ship render feed (item A,
+Task 5) and the subsystem glow controller (item B, Task 6: the bottom of
+this file).
 
 Verbatim copies, as they stood when the native items
 (native/src/combat/src/render_feed.cc, driven by
@@ -273,3 +274,200 @@ def sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     if _warp_apply_vis:
         for iid in session.celestial_instances.values():
             r.set_visible(iid, not _warp_hide)
+
+
+# ── Item B: the subsystem glow controller (Task 6) ──────────────────────────
+#
+# Verbatim copies, as they stood when render_feed.cc's render_feed_glow_update
+# replaced ``engine.appc.subsystem_glow.ShipGlowController.update`` on the
+# native path: the update and its helpers ``commanded_impulse_frac``,
+# ``eased_frac``, ``warp_gain``, ``dim_and_flicker``, ``glow_edge``,
+# ``damage_flicker_secs``, ``_condition_frac`` and ``_stagger_slot``, with
+# their constants (``glow_state`` is the copy above). Region REGISTRATION is
+# not part of the item (it stays Python, at spawn: SDK-forced input), so
+# ``GlowController.from_live`` takes the regions a real ShipGlowController
+# registered, each with its first-update state.
+
+DAMAGED = "damaged"
+DAMAGE_FLICKER_SECS_PER_PERCENT = 1.0
+IMPULSE_AFT_AXIS = (0.0, -1.0, 0.0)
+WARP_WHOLE_AXIS = (0.0, 0.0, 0.0)
+IMPULSE_EASE_TAU = 0.35
+IMPULSE_SETTLE_EPS = 1e-3
+WARP_GAIN_MAX = 1.8
+WARP_BURST_GAIN = 10.0
+WARP_PULSE_FREQ_HZ = 0.8
+WARP_PULSE_AMP = 0.05
+AI_GLOW_POLL_S = 0.05
+
+
+def _clamp01(x: float) -> float:
+    return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
+
+
+def commanded_impulse_frac(ship, throttle_override=None) -> float:
+    if throttle_override is not None:
+        return _clamp01(float(throttle_override))
+    sp = ship.GetSpeedSetpoint() if hasattr(ship, "GetSpeedSetpoint") else None
+    if not sp:
+        return 0.0
+    commanded = abs(float(sp[0]))
+    ies = (ship.GetImpulseEngineSubsystem()
+           if hasattr(ship, "GetImpulseEngineSubsystem") else None)
+    max_speed = float(ies.GetAuthoredMaxSpeed()) if ies is not None else 0.0
+    if max_speed <= 0.0:
+        return 0.0
+    return _clamp01(commanded / max_speed)
+
+
+def eased_frac(start: float, target: float, t0: float, now: float) -> float:
+    if now <= t0:
+        e = start
+    else:
+        e = target + (start - target) * math.exp(-(now - t0) / IMPULSE_EASE_TAU)
+    if target == 0.0 and e < IMPULSE_SETTLE_EPS:
+        return 0.0
+    return e
+
+
+def warp_gain(drive: float, burst: float, now: float) -> float:
+    drive = _clamp01(drive)
+    burst = _clamp01(burst)
+    base = 1.0 + (WARP_GAIN_MAX - 1.0) * drive
+    amp = WARP_PULSE_AMP * drive
+    gain = base * (1.0 + amp * math.sin(2.0 * math.pi * WARP_PULSE_FREQ_HZ * now))
+    return gain + (WARP_BURST_GAIN - gain) * burst
+
+
+def dim_and_flicker(state) -> tuple:
+    if state == DISABLED:
+        return (0.0, 1.0)
+    if state == DESTROYED:
+        return (0.0, 0.0)
+    return (1.0, 0.0)
+
+
+def glow_edge(prev_state, cur_state, prev_time, now) -> float:
+    if cur_state == HEALTHY:
+        return -1.0
+    if cur_state != prev_state:
+        return now
+    return prev_time
+
+
+def damage_flicker_secs(lost_frac: float) -> float:
+    return max(0.0, lost_frac) * 100.0 * DAMAGE_FLICKER_SECS_PER_PERCENT
+
+
+def _condition_frac(sub):
+    fn = getattr(sub, "GetConditionPercentage", None)
+    if fn is None:
+        return None
+    try:
+        return float(fn())
+    except Exception:  # noqa: BLE001 - glow is best-effort VFX
+        return None
+
+
+def _stagger_slot(instance_id) -> int:
+    idx = getattr(instance_id, "index", instance_id)
+    try:
+        return int(idx) % 4
+    except (TypeError, ValueError):
+        return 0
+
+
+class GlowController:
+    """ShipGlowController's per-frame half: its state and ``update``."""
+
+    @classmethod
+    def from_live(cls, live, renderer=None):
+        """The regions `live` (a ShipGlowController) registered, fresh."""
+        self = cls()
+        self._r = renderer
+        self._iid = live._iid
+        self._ship = live._ship
+        self._regions = []
+        for reg in live._regions:
+            self._regions.append(
+                {"sub": reg["sub"], "idx": reg["idx"], "prev": HEALTHY,
+                 "etime": -1.0, "boost": reg["boost"], "warp": reg["warp"],
+                 "wgain": 1.0, "pushed_dim": None, "pushed_imp": None,
+                 "cond": None, "dmg_start": -1.0, "dmg_until": -1.0})
+        self._imp_start = 0.0
+        self._imp_target = 0.0
+        self._imp_t0 = 0.0
+        self._last_now = None
+        self._next_poll = None
+        self._warp_live = False
+        return self
+
+    def eased_frac(self, now: float) -> float:
+        return eased_frac(self._imp_start, self._imp_target, self._imp_t0, now)
+
+    def update(self, now: float, throttle_frac=None, warp_glow=None, *,
+               is_player: bool = False) -> None:
+        reset = self._last_now is None or now < self._last_now
+        self._last_now = now
+        if reset:
+            self._next_poll = now + AI_GLOW_POLL_S * (
+                _stagger_slot(self._iid) + 1) / 4.0
+        elif not (is_player or warp_glow is not None or self._warp_live):
+            if now < self._next_poll:
+                return
+            self._next_poll += AI_GLOW_POLL_S
+            if self._next_poll <= now:
+                self._next_poll = now + AI_GLOW_POLL_S
+
+        target = commanded_impulse_frac(self._ship, throttle_frac)
+        if reset:
+            self._imp_start, self._imp_target, self._imp_t0 = target, target, now
+        elif target != self._imp_target:
+            self._imp_start = self.eased_frac(now)
+            self._imp_target, self._imp_t0 = target, now
+
+        warp_live = False
+        for reg in self._regions:
+            sub = reg["sub"]
+            state = glow_state(sub)
+            cond = _condition_frac(sub)
+            if cond is not None:
+                last = reg["cond"]
+                if last is not None and cond < last:
+                    if now >= reg["dmg_until"]:
+                        reg["dmg_start"] = reg["dmg_until"] = now
+                    reg["dmg_until"] += damage_flicker_secs(last - cond)
+                reg["cond"] = cond
+            if state == HEALTHY and now < reg["dmg_until"]:
+                state = DAMAGED
+                etime = reg["dmg_start"]
+                dim, flick = dim_and_flicker(DISABLED)
+            else:
+                etime = glow_edge(reg["prev"], state, reg["etime"], now)
+                dim, flick = dim_and_flicker(state)
+            if (dim, etime, flick) != reg["pushed_dim"]:
+                self._r.set_glow_region_dim(
+                    self._iid, reg["idx"], dim, etime, flick)
+                reg["pushed_dim"] = (dim, etime, flick)
+            reg["prev"] = state
+            reg["etime"] = etime
+            if reg["boost"]:
+                if state == HEALTHY:
+                    key = (self._imp_start, self._imp_target, self._imp_t0,
+                           True)
+                else:
+                    key = (0.0, 0.0, 0.0, False)
+                if key != reg["pushed_imp"]:
+                    self._r.set_glow_region_impulse(
+                        self._iid, reg["idx"], *key, IMPULSE_AFT_AXIS)
+                    reg["pushed_imp"] = key
+            elif reg["warp"]:
+                drive, burst = warp_glow if warp_glow else (0.0, 0.0)
+                gain = (warp_gain(drive, burst, now)
+                        if state == HEALTHY else 1.0)
+                if gain != 1.0 or reg["wgain"] != 1.0:
+                    self._r.set_glow_region_gain(self._iid, reg["idx"], gain,
+                                                 WARP_WHOLE_AXIS)
+                    reg["wgain"] = gain
+                    warp_live = warp_live or gain != 1.0
+        self._warp_live = warp_live
