@@ -455,6 +455,10 @@ ShieldContact coll_shield_contact(const CollCtx& c, const CollBody& a,
     return out;
 }
 
+double coll_bubble_bound_radius(const CollCtx& c, int64_t ship) {
+    return bubble_bound_radius(c, ship);
+}
+
 // ── collisions.py:78 scuff_radius_gu ────────────────────────────────────────
 
 double coll_scuff_radius(const CollConstants& k, double r_small, double pen) {

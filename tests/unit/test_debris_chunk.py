@@ -99,6 +99,22 @@ def test_tick_pushes_the_chunk_pose_row_the_native_collision_step_reads():
     assert vel == (c._vel.x, c._vel.y, c._vel.z)
 
 
+def test_ask_repush_skips_a_chunk_released_mid_step():
+    """The native collision driver re-pushes a chunk party's row after an
+    ASK (Python may have moved it). A chunk released meanwhile (evicted,
+    cleared: its row forgotten) must not get an orphan row back."""
+    import _dauntless_host as _h
+    from engine.appc import debris_chunk as dc
+    from engine.appc import native_collisions
+    live = _spawn(dc, iid=101)
+    gone = _spawn(dc, iid=102)
+    dc._live.remove(gone)
+    collision_state.release_chunk(gone)
+    native_collisions._repush_chunks((live, gone))
+    assert _h.combat_test_coll_chunk(live.__dict__["_ckey"]) is not None
+    assert _h.combat_test_coll_chunk(gone.__dict__["_ckey"]) is None
+
+
 def test_tick_rotates_by_angular_velocity():
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)

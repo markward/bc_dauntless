@@ -399,6 +399,14 @@ def run_lockstep(build, frames, dt=DT):
             collisions.tick_collisions(dt, ship_instances=si)
             if scene.boundary:
                 effect_queue.boundary()
-    LOCKSTEP = {"frames": frames, "contacts": contacts,
-                "counts": native_collisions.counts()}
+    counts = native_collisions.counts()
+    LOCKSTEP = {"frames": frames, "contacts": contacts, "counts": counts}
+    # Two native steps a frame (the compared one and the real one), every
+    # one native: without this the run could be the oracle against itself.
+    if counts.get("python_frames", 0) != 0 or \
+            counts.get("native_frames", 0) != 2 * frames:
+        return ("lockstep: the native step ran %r of %d times natively, "
+                "%r whole-frame Python fallbacks: %r" % (
+                    counts.get("native_frames"), 2 * frames,
+                    counts.get("python_frames"), counts))
     return None

@@ -219,6 +219,51 @@ def test_rock_vs_shielded_ship_scenes():
     assert shielded, "no hit cascaded through shields"
 
 
+def _shield_hits_on(name):
+    """The apply_hit calls on `name` that cascade through its shields, with
+    the shield point they were given."""
+    return [r for r in cd.calls("apply_hit")
+            if r[2][0][1] == name
+            and dict(r[3]).get("bypass_shields") is False]
+
+
+def test_rock_first_vs_shielded_ship():
+    """The rock is A, the shielded ship B (the rock joins the set first): a
+    bubble contact with the ship as B, whose shield point is the bubble
+    point (shifted back by the zero offset: the point itself)."""
+    def build(rng):
+        s = _set()
+        rock = _rock(s, "Rock", (0.0, 6.5, 0.0), (0.0, -4.0, 0.0))
+        ship = _ship(s, "Ship", (0.0, 0.0, 0.0), shields_up=True,
+                     half=(1.0, 3.0, 0.5), radius=2.0)
+        return cd.Scene([rock, ship], beat=_drive([rock, ship]))
+    _ok(build, 60)
+    hits = _shield_hits_on("obj:Ship")
+    assert hits, "the ship as B never met the rock at its bubble"
+    assert all(dict(r[3])["shield_point"] is not None for r in hits)
+
+
+def test_rock_first_vs_shielded_ship_cross_region():
+    """The same, across two regions of one system: the rock in Ona1 (A), the
+    ship in Ona2 (B). B's shield point is the bubble point shifted back into
+    Ona2 by -b_offset."""
+    from engine.systems import frames
+    from tests.helpers.mapped_regions import load_region
+
+    def build(rng):
+        ona1 = load_region("Ona", "Ona1")
+        ona2 = load_region("Ona", "Ona2")
+        off = frames.offset_between(ona1, ona2)
+        rock = _rock(ona1, "Rock", (0.0, 6.5, 0.0), (0.0, -4.0, 0.0))
+        ship = _ship(ona2, "Ship", (-off[0], -off[1], -off[2]),
+                     shields_up=True, half=(1.0, 3.0, 0.5), radius=2.0)
+        return cd.Scene([rock, ship], beat=_drive([rock, ship]))
+    _ok(build, 60)
+    hits = _shield_hits_on("obj:Ship")
+    assert hits, "the ship as B never met the rock at its bubble"
+    assert all(dict(r[3])["shield_point"] is not None for r in hits)
+
+
 def test_starbase_bay_concavity():
     """A ship parked in a starbase's docking bay, pieces cached on both: the
     root spheres overlap, no piece does, so nothing touches. HEADLESS
@@ -495,6 +540,25 @@ def test_ask_pair_is_resolved_in_python():
     assert cd.native_counts()["asks"] > 0, cd.native_counts()
     targets = {r[2][0][1] for r in cd.calls("apply_hit") if r[1] == 0}
     assert {"obj:A", "obj:Duck", "obj:Rock", "obj:D"} <= targets, targets
+
+
+def test_far_rock_never_reaches_the_shield_check():
+    """A rock and a ship that cannot touch are culled before shields_block
+    (the bubble bound plus the rock's contact radius, and the plain contact
+    sum): the duck-shielded ship, whose shields_block twin would fall back,
+    takes no ASK while the rock is far. A near pair still resolves."""
+    def build(rng):
+        s = _set()
+        duck = _ship(s, "Duck", (0.0, 0.0, 0.0), radius=2.0)
+        duck._shield_subsystem = _DuckShields()
+        rock = _rock(s, "Rock", (0.0, 30.0, 0.0), (0.0, -1.0, 0.0))
+        a = _ship(s, "A", (0.0, 60.0, 0.0), (2.0, 0.0, 0.0))
+        b = _ship(s, "B", (3.1, 60.0, 0.0), (-2.0, 0.0, 0.0))
+        objs = [duck, rock, a, b]
+        return cd.Scene(objs, beat=_drive(objs))
+    _ok(build, 30)
+    assert cd.native_counts()["asks"] == 0, cd.native_counts()
+    assert _impacts()
 
 
 def test_unrepresentable_body_runs_the_frame_in_python():

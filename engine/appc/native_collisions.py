@@ -345,9 +345,17 @@ def _ask(r, a, b, ship_instances, dt):
         return None
     hit = C._respond_pair(_body(a, r["body_a"]), _body(b, r["body_b"]),
                           ship_instances, dt, b_offset=r["b_offset"])
-    # A chunk Python moved: its row must say so before the walk resumes.
-    from engine.appc.debris_chunk import DebrisChunk
-    for o in (a, b):
-        if isinstance(o, DebrisChunk):
-            collision_state.push_chunk(o)
+    _repush_chunks((a, b))
     return hit
+
+
+def _repush_chunks(objs) -> None:
+    """A chunk Python moved (an ASK): its row must say so before the walk
+    resumes. Only a chunk still live: one released meanwhile (evicted,
+    cleared) has had its row forgotten, and a push would leave an orphan."""
+    from engine.appc import debris_chunk
+    from engine.appc.debris_chunk import DebrisChunk
+    for o in objs:
+        if (isinstance(o, DebrisChunk)
+                and any(c is o for c in debris_chunk._live)):
+            collision_state.push_chunk(o)

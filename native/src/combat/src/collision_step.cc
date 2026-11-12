@@ -43,6 +43,36 @@ Vec3 contact_point_velocity(const CollBody& b, double cx, double cy,
             v[2] + w[0] * ry - w[1] * rx};
 }
 
+// A rock and a non-rock that CANNOT touch, whatever their shields: their
+// centres (B shifted into A's frame) are `dist2` apart, at least the plain
+// contact sum AND the ship's bubble bound plus the rock's contact radius.
+// Then _respond_pair returns None with no effect in every branch -- no
+// shields: the hull sphere test fails; shields up, no box or the rock inside
+// the bubble: the same test; outside the bubble: |y| >= |d| - |c| >=
+// max(e) + r, a miss -- so skipping it keeps the contacts and their order,
+// and spares the far pair shields_block (and its fallback, an ASK). The
+// bound gets a 1e-6 relative margin over the rounding of the Python's own
+// sums. A bound the mirror cannot read, or a NaN anywhere: no cull.
+bool cull_rock_pair(const CollCtx& c, const CollBody& ship,
+                    const CollBody& rock, double sum_r, double dist2) {
+    double reach = sum_r;
+    if (ship.kind == kCollObject) {
+        const ObjectRow* o = c.m.object(ship.key);
+        if (!o) return false;
+        if (o->is_ship_class) {
+            double bound;
+            try {
+                bound = coll_bubble_bound_radius(c, ship.key) + rock.contact();
+            } catch (const std::invalid_argument&) {
+                return false;
+            }
+            if (!(bound <= reach)) reach = bound;   // NaN: reach is NaN
+        }
+    }
+    reach = reach * (1.0 + 1e-6);
+    return dist2 >= reach * reach;
+}
+
 }  // namespace
 
 // ── collisions.py tick_collisions: _apply_overlay_all, then the snapshot ───
@@ -247,15 +277,21 @@ std::optional<CollRecord> CollisionStep::next() {
         CollBody b = B.body;
         b.center = detail::shifted(b.center, off);
 
-        // Neither a rock nor... -- not exactly one rock: _shield_pair is
-        // None, so _hull_contact's sphere test is the pair's first answer.
-        if (A.rock == B.rock) {
+        const CollCtx c{m_, cs_, k_, npc_shields_off_, player_};
+        {
             const double dx = b.center[0] - a.center[0];
             const double dy = b.center[1] - a.center[1];
             const double dz = b.center[2] - a.center[2];
             const double dist2 = dx * dx + dy * dy + dz * dz;
             const double sum_r = a.contact() + b.contact();
-            if (dist2 >= sum_r * sum_r) continue;
+            if (A.rock == B.rock) {
+                // Not exactly one rock: _shield_pair is None, so
+                // _hull_contact's sphere test is the pair's first answer.
+                if (dist2 >= sum_r * sum_r) continue;
+            } else if (cull_rock_pair(c, A.rock ? b : a, A.rock ? a : b,
+                                      sum_r, dist2)) {
+                continue;
+            }
         }
 
         // The EnableCollisionsWith mask, live. A row gone since the
@@ -275,7 +311,6 @@ std::optional<CollRecord> CollisionStep::next() {
         r.body_b = B.body;
         r.movable_a = a.movable;
         r.movable_b = b.movable;
-        const CollCtx c{m_, cs_, k_, npc_shields_off_, player_};
         HullContact h;
         try {
             const ShieldContact sh = coll_shield_contact(c, a, b);

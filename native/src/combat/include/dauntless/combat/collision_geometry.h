@@ -129,6 +129,11 @@ struct ShieldContact {
 ShieldContact coll_shield_contact(const CollCtx& c, const CollBody& a,
                                   const CollBody& b);
 
+// combat.bubble_bound_radius(ship): a radius about the ship's centre that
+// bounds its shield bubble (and its own sphere). `ship` is a mirror Object
+// handle; throws (fall back) for a stale one.
+double coll_bubble_bound_radius(const CollCtx& c, int64_t ship);
+
 // collisions.scuff_radius_gu.
 double coll_scuff_radius(const CollConstants& k, double r_small, double pen);
 
