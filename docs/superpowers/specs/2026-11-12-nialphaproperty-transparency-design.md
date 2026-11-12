@@ -100,7 +100,7 @@ Selection is per material: `Material::blend_enabled` (bit 0). A model can mix so
 - **Depth test:** on.
 - **Depth write: off for every blended shape, whatever `NiZBufferProperty` says** (Mark, 2026-11-12: a see-through shape must not hide what is behind it; BC's capture shows the Sovereign through the cube). This is a deliberate departure from the cube's z-buffer property (write on). Solid shapes keep their authored depth write.
 - **Back-face culling:** unchanged. The screenshots gave no evidence that BC draws the far faces.
-- **Base alpha (my call):** NetImmerse's fixed-function product: texture alpha (the current flip frame's, when animated) × `NiMaterialProperty` alpha (`Material::alpha`, decoded today but unread) × vertex-colour alpha when the shape's `NiVertexColorProperty` sources colour from the vertices. The cube's material alpha is 1.0, so for the cube this reduces to texture alpha.
+- **Base alpha (my call):** texture alpha (the current flip frame's, when animated) × `NiMaterialProperty` alpha (`Material::alpha`, decoded today but unread). Vertex-colour alpha is left out: the space shader reads no vertex colour at all today, so honouring it is its own change. The cube's material alpha is 1.0, so for the cube this reduces to texture alpha.
 - **Colour:** the base colour (lit, with the flip frame substituted) is blended by the **base** alpha. The glow is added on top, weighted by the glow image's own alpha (the existing `_glow`-alpha rule), and is **not** multiplied by the base alpha. One shader with suitable factors, or a blended pass plus an additive glow pass, are both acceptable. Which one is the builder's call.
 
 ### 6.3 Shadows
