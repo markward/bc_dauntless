@@ -3025,10 +3025,11 @@ def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
         if prev is not None and prev != names:
             del _slot_names[h]
             bump_part_gen()
-        if flag:
-            from engine.appc import hull_bounds
-            hull_bounds.push_native_pieces(ship, names)
     _call(ship, _h.combat_set_part_poses, h, entries)
+    if "_nslot" in ship.__dict__:
+        from engine.appc import hull_bounds
+        # Hull pieces: re-pushed only if their slots would now differ.
+        hull_bounds.sync_native_pieces(ship, tuple(names) if flag else ())
     return True
 
 

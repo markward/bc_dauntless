@@ -449,6 +449,10 @@ def sever(ship, iid, part_name):
     # The native pose table's detached bit, synchronously: a mount on this
     # part reads its REST point on the very next query (MAP R6).
     native_combat.push_posed_parts(ship)
+    # ...and the severed part's hull pieces leave the native collision store
+    # (the table may be empty, with no detached bit to carry it).
+    from engine.appc import hull_bounds
+    hull_bounds.push_native_pieces(ship)
     _silence_emitters_on(ship, part_name,
                          _destroy_subsystems_on_part(ship, part_name, iid), iid)
     try:
@@ -561,4 +565,6 @@ def reset_ship(ship) -> None:
             setattr(ship, attr, None)
         except Exception:  # noqa: BLE001
             pass
+    from engine.appc import hull_bounds
+    hull_bounds.push_native_pieces(ship)        # severed pieces return
     native_combat.push_posed_parts(ship)        # the table's detached bits
