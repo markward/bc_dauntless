@@ -922,3 +922,19 @@ def test_the_report_says_whether_the_native_feeds_ran(monkeypatch):
     assert lines == [
         "  beam feed: native 118, skipped 5 (frames 2, part_stale 3)",
         "  torpedo feed: native 120, skipped 0"]
+
+
+def test_collisions_native_line_prints_with_the_report():
+    from engine.appc import native_collisions as nco
+    from engine.core import frame_profiler
+    nco.reset_counts()
+    nco._counts["native_frames"] = 5
+    nco._counts["python_frames"] = 2
+    nco._counts["asks"] = 3
+    nco._ask_reasons["blocker"] = 3
+    try:
+        (line,) = frame_profiler._collisions_native_lines()
+        assert line == ("  collisions native: frames native 5, python 2; "
+                        "asks 3 (blocker 3)")
+    finally:
+        nco.reset_counts()

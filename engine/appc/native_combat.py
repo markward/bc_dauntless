@@ -211,6 +211,21 @@ _REQUIRED_BINDINGS = (
     # native only).
     "combat_subsys_skips", "combat_subsys_skip_counts",
     "combat_subsys_skip_counts_reset", "combat_subsys_repair_complete",
+    # Collision-owned state in C++ (native App layer, Stage 1).
+    "combat_test_coll_is_warping", "combat_test_coll_offset",
+    "combat_coll_get", "combat_coll_set_overlay", "combat_coll_add_overlay",
+    "combat_coll_set_on", "combat_coll_set_disabled", "combat_coll_chunk_add",
+    "combat_coll_forget", "combat_coll_clear", "combat_coll_set_pieces",
+    "combat_test_coll_pieces",
+    # The contact geometry twins and the debris chunk pose row (Task 4).
+    "combat_coll_chunk_push", "combat_test_coll_chunk",
+    "combat_test_coll_snapshot", "combat_test_coll_world_radius",
+    "combat_test_coll_closest_on_ellipsoid", "combat_test_coll_piece_overlap",
+    "combat_test_coll_bubble_contact", "combat_test_coll_hull_contact",
+    "combat_test_coll_shield_contact", "combat_test_coll_scuff_radius",
+    # The collision step (Task 5).
+    "combat_coll_begin", "combat_coll_next", "combat_coll_take_chunk_poses",
+    "combat_coll_end",
 )
 
 
@@ -662,7 +677,9 @@ def _drop(obj) -> None:
     _k2_drop_epoch += 1         # K2's cached ship -> iid table names handles
     if _enabled and (h >> _KIND_SHIFT) == _kind("Object"):
         _hand_latch_to_python(obj, h)
+    _hand_collision_state_to_python(obj)
     del obj.__dict__["_nslot"]
+    obj.__dict__.pop("_native_pieces_state", None)   # hull_bounds' memo
     if _registry.get(h) is obj:
         del _registry[h]
     # Kernel entries naming the row and still queued would be skipped once
@@ -716,6 +733,25 @@ def _repush_referrers(dropped) -> None:
                         value.values() if isinstance(value, dict)
                         else value))):
                 field._push(other, h, value)
+
+
+def _hand_collision_state_to_python(obj) -> None:
+    """A dropped row's collision state (collision_store.h) is forgotten with
+    the row, but the object lives on: move any non-default value into the
+    `__dict__` names collision_state falls back to for a keyless object."""
+    from engine.appc import collision_state as cs
+    if cs.key_of(obj) is None:
+        return
+    ov = cs.overlay(obj)
+    on = cs.collisions_on(obj)
+    ids = cs.disabled_ids(obj)
+    d = obj.__dict__
+    if ov is not None:
+        d["_collision_velocity"] = ov
+    if not on:
+        d["_collisions_on"] = False
+    if ids:
+        d["_collision_disabled_ids"] = ids
 
 
 def _hand_latch_to_python(obj, h: int) -> None:
@@ -1657,16 +1693,6 @@ class MountSlotField:
             push_mount_order(obj)
 
 
-class WarpSlotField(MountSlotField):
-    """ShipClass._warp_engine_subsystem: a MountSlotField whose every write
-    also re-pushes the ship's `arriving` flag (Weapon.FireDumb's warp-in
-    hold reads the slot's slide; launch deferral)."""
-
-    def __set__(self, obj, value) -> None:
-        super().__set__(obj, value)
-        push_arriving(obj)
-
-
 class NativeMountRefField(NativeRefField):
     """A mirrored subsystem slot of the ship (`_hull`, `_phaser_system`,
     ...): pushes its ref, then the ship's mount order (MountSlotField)."""
@@ -1676,6 +1702,20 @@ class NativeMountRefField(NativeRefField):
         NativeRefField.__set__(self, obj, value)
         if _enabled and old is not value:
             push_mount_order(obj)
+
+
+class WarpSlotField(NativeMountRefField):
+    """ShipClass._warp_engine_subsystem: a NativeMountRefField (the ref is
+    what coll_is_warping reads) whose every write also re-pushes the ship's
+    `arriving` flag (Weapon.FireDumb's warp-in hold reads the slot's slide;
+    launch deferral)."""
+
+    def __init__(self) -> None:
+        super().__init__("Subsystem")
+
+    def __set__(self, obj, value) -> None:
+        super().__set__(obj, value)
+        push_arriving(obj)
 
 
 class PosedPartsField:
@@ -2252,6 +2292,7 @@ def forget_rows() -> None:
     (its class flags are pushed with the next row of it)."""
     for obj in list(_registry.values()):
         obj.__dict__.pop("_nslot", None)
+        obj.__dict__.pop("_native_pieces_state", None)
     _registry.clear()
     _discard_pending_rows()
     _forget_part_caches()
@@ -2996,6 +3037,10 @@ def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
             del _slot_names[h]
             bump_part_gen()
     _call(ship, _h.combat_set_part_poses, h, entries)
+    if "_nslot" in ship.__dict__:
+        from engine.appc import hull_bounds
+        # Hull pieces: re-pushed only if their slots would now differ.
+        hull_bounds.sync_native_pieces(ship, tuple(names) if flag else ())
     return True
 
 

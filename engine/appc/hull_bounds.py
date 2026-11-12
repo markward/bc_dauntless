@@ -116,6 +116,51 @@ def cache_hull_bound_spheres(ship, spheres, iid=None) -> None:
         out.append((c, r * s, part))
     ship.__dict__[_ATTR] = tuple(out)
     ship.__dict__.pop(_BOUND_R_ATTR, None)
+    push_native_pieces(ship)
+
+
+_PIECES_STATE = "_native_pieces_state"
+
+
+def push_native_pieces(ship, table_names=None) -> None:
+    """Mirror the cached pieces into the C++ collision store, exactly as
+    cached (body frame, GU at scale 1). Pieces of a detached part are not
+    pushed. `table_names` is the name tuple of the ship's mirror pose table
+    (default: derived from has_posed_parts and native_combat._pose_names);
+    () means the table is empty and every slot is -1. Otherwise a tagged
+    piece's slot is its part's index in `table_names`, else -1. A ship with
+    no mirror row pushes nothing; no cached pieces clears, while cached
+    pieces that are all severed leave an empty entry (has_hull_bounds is
+    still True)."""
+    from engine.appc import native_combat as nc
+    from engine.appc import part_severance
+    h = ship.__dict__.get("_nslot")
+    h_mod = nc._h
+    if h is None or h_mod is None or not hasattr(h_mod, "combat_coll_set_pieces"):
+        return
+    cached = ship.__dict__.get(_ATTR) or ()
+    if table_names is None:
+        table_names = nc._pose_names(ship) if (
+            cached and nc._posed_flag(ship)) else ()
+    rows = []
+    for c, r, part in cached:
+        if part is not None and part_severance.is_detached(ship, part):
+            continue
+        slot = table_names.index(part) if part is not None \
+            and part in table_names else -1
+        rows.append((c[0], c[1], c[2], r, slot))
+    ship.__dict__[_PIECES_STATE] = table_names
+    # has_hull_bounds reads the CACHE: a ship whose every piece is severed
+    # still has bounds (a narrow-phase miss), so its entry stays, empty.
+    h_mod.combat_coll_set_pieces(h, rows, bool(cached))
+
+
+def sync_native_pieces(ship, table_names) -> None:
+    """push_native_pieces, but only when `table_names` differs from what the
+    pieces were last pushed against (pose VALUES moving never re-pushes)."""
+    if ship.__dict__.get(_PIECES_STATE) == table_names:
+        return
+    push_native_pieces(ship, table_names)
 
 
 def hull_piece_count(ship) -> int:

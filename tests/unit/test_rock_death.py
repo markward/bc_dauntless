@@ -1,4 +1,5 @@
 import App
+from engine.appc import collision_state
 import pytest
 from engine.appc import effect_queue
 from engine.appc.math import TGPoint3
@@ -609,11 +610,11 @@ def test_planet_killer_is_ghosted_from_the_piece_side_only():
     death.begin(rock, killer=planet)
     pieces = _majors_of(pSet, "Asteroid 5b", 1.6)
     for p in pieces:
-        assert planet.GetObjID() in p._collision_disabled_ids
-    assert "_collision_disabled_ids" not in planet.__dict__
+        assert planet.GetObjID() in collision_state.disabled_ids(p)
+    assert collision_state.disabled_ids(planet) == frozenset()
     death.advance(1.0 / 60.0)                 # 60 GU off: already clear
     for p in pieces:
-        assert planet.GetObjID() not in p._collision_disabled_ids
+        assert planet.GetObjID() not in collision_state.disabled_ids(p)
 
 
 def _inward(vel, at, centre):

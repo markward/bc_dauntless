@@ -3,6 +3,7 @@ the world (a docked shuttle is in no set), and the Starbase 12 legs (undock,
 depart, warp out; approach, enter the bay, dock) and the Dry Docks legs
 (to a random dock, two circles, out to the lane, warp back)."""
 import math
+from engine.appc import collision_state
 import random
 
 import pytest
@@ -242,7 +243,7 @@ def test_a_launched_shuttle_is_given_the_undock_leg(world):
     assert s.phase is ss.Phase.UNDOCKING
     assert s.ship.GetAI() is not None
     sb = _home().GetObject("Starbase 12")
-    assert sb.GetObjID() in collisions._collision_disabled_ids(s.ship)
+    assert sb.GetObjID() in collision_state.disabled_ids(s.ship)
 
 
 # Two shuttles in one set never come closer than this (a shuttle's hull
@@ -449,7 +450,7 @@ def test_the_bay_legs_never_collide_with_the_starbase(world, monkeypatch):
         for a, b, *_rest in hits:
             if {a, b} == {ship, sb}:
                 bad.append((s.phase.name, a.GetName(), b.GetName()))
-        off = sb.GetObjID() in collisions._collision_disabled_ids(ship)
+        off = sb.GetObjID() in collision_state.disabled_ids(ship)
         mask.append((s.phase, off))
     # Leaving: launch -> undock -> depart, up to the warp.
     assert _sim(120.0, until=lambda: s.phase is ss.Phase.WARPING_OUT,
@@ -467,7 +468,7 @@ def test_the_bay_legs_never_collide_with_the_starbase(world, monkeypatch):
                                              ss.Phase.ENTERING)} == {True}
     assert {off for p, off in mask if p in (ss.Phase.DEPARTING,
                                              ss.Phase.APPROACHING)} == {False}
-    assert sb.GetObjID() not in collisions._collision_disabled_ids(s.ship)
+    assert sb.GetObjID() not in collision_state.disabled_ids(s.ship)
 
 
 def test_a_shuttle_warps_to_the_dry_docks_lane(world):
@@ -582,7 +583,7 @@ def _assert_holding(s):
     assert _dist(s.ship, approach) <= 15.0
     assert s.ship.GetVelocityTG().Length() < 0.5
     assert _starbase().GetObjID() not in \
-        collisions._collision_disabled_ids(s.ship)
+        collision_state.disabled_ids(s.ship)
 
 
 @pytest.fixture
@@ -1357,7 +1358,7 @@ def _entering(s):
     assert _sim(300.0, until=lambda: s.phase is ss.Phase.ENTERING) \
         is not None
     station = _starbase()
-    assert station.GetObjID() in collisions._collision_disabled_ids(s.ship)
+    assert station.GetObjID() in collision_state.disabled_ids(s.ship)
     return station
 
 
@@ -1369,7 +1370,7 @@ def test_a_region_rebuilt_mid_entering_docks_and_releases_the_mask(world):
     assert _starbase() is not old
     assert s.phase is ss.Phase.DOCKED
     assert s.bay_station is None
-    assert old.GetObjID() not in collisions._collision_disabled_ids(s.ship)
+    assert old.GetObjID() not in collision_state.disabled_ids(s.ship)
 
 
 def test_a_station_rebuilt_mid_entering_moves_the_mask(world):
@@ -1385,7 +1386,7 @@ def test_a_station_rebuilt_mid_entering_moves_the_mask(world):
     assert new.GetObjID() != old.GetObjID()
     _sim(DT)
     assert s.phase is ss.Phase.ENTERING
-    mask = collisions._collision_disabled_ids(s.ship)
+    mask = collision_state.disabled_ids(s.ship)
     assert new.GetObjID() in mask and old.GetObjID() not in mask
     assert s.bay_station is new
 
@@ -1511,7 +1512,7 @@ def test_a_shuttle_pushed_while_undocking_goes_on_its_way(world):
     # Clear of the station: collisions with it are back on.
     assert s.bay_station is None
     assert _starbase().GetObjID() not in \
-        collisions._collision_disabled_ids(s.ship)
+        collision_state.disabled_ids(s.ship)
     print("pushed undock: closest to the player %.1f GU" % closest[0])
 
 
@@ -1764,14 +1765,14 @@ def test_the_target_dock_is_out_of_avoidance_on_the_docks_legs(world):
 
     def watch(_h):
         masked.append((s.phase, dock.GetObjID() in
-                       collisions._collision_disabled_ids(s.ship)))
+                       collision_state.disabled_ids(s.ship)))
     assert _sim(120.0, until=lambda: s.phase is ss.Phase.CIRCLING,
                 each=watch) is not None
     _sim(10.0, each=watch)
     assert {m for p, m in masked if p in (ss.Phase.TO_DOCK,
                                            ss.Phase.CIRCLING)} == {True}
     ss._enter(s, ss.Phase.LEAVING_DOCKS)
-    assert dock.GetObjID() not in collisions._collision_disabled_ids(s.ship)
+    assert dock.GetObjID() not in collision_state.disabled_ids(s.ship)
     assert s.dock_mask is None
 
 

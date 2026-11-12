@@ -1901,6 +1901,9 @@ class _DewarpDrive:
 class WarpEngineSubsystem(PoweredSubsystem):
     # Warp-state constants from sdk/.../App.py:6700-6707.
     # SDK consumers: WarpSequence.py, mission scripts checking warp transitions.
+    # The collision step's twin of warp_state.is_ship_warping reads it.
+    _warp_state = NativeField(int)
+
     WES_NOT_WARPING       = 0
     WES_WARP_INITIATED    = 1
     WES_WARP_BEGINNING    = 2

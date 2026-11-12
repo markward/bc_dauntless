@@ -12,6 +12,7 @@ Spec: docs/superpowers/specs/2026-06-11-collision-response-design.md
 import math
 from dataclasses import dataclass, replace
 
+from engine.appc import collision_state
 from engine.appc.math import TGPoint3
 from engine.systems.frames import shifted as _shifted
 from engine.appc.warp_state import is_ship_warping
@@ -233,11 +234,11 @@ _NO_OFFSET = (0.0, 0.0, 0.0)
 def _overlay_vec(obj):
     """Read-only: the object's collision overlay, or None if never collided.
 
-    Must use obj.__dict__ lookup rather than getattr(obj, …, None) because
-    TGObject.__getattr__ returns a truthy _Stub for any unknown attribute,
-    which would prevent the None sentinel from ever being returned.
+    The overlay is owned by collision_state (a mirror-row field, or the
+    chunk's store entry); it is not an instance attribute, so a write to
+    __dict__ is never seen. Go through collision_state.
     """
-    return obj.__dict__.get("_collision_velocity")
+    return collision_state.overlay(obj)
 
 
 def _collisions_enabled(obj):
@@ -246,9 +247,8 @@ def _collisions_enabled(obj):
     Two independent gates, which COMPOSE (neither overrides the other):
 
     1. The SDK's per-object DamageableObject.SetCollisionsOn flag; default True.
-       Same obj.__dict__ pattern as _overlay_vec: the flag is only ever set as
-       an instance attribute, and getattr would hit TGObject.__getattr__'s
-       truthy _Stub on objects that never had it set (e.g. Planet).
+       Read through collision_state.collisions_on, which owns the flag
+       (default True, also for objects that never had it set, e.g. Planet).
 
     2. Engine warp suppression: a ship in warp is non-collidable. Our flythrough
        flies the ship through populated sets at 100x max speed, where a contact
@@ -259,28 +259,16 @@ def _collisions_enabled(obj):
        warp_state.is_ship_warping is isinstance(ShipClass)-guarded: do not
        inline it as a getattr probe, or every planet becomes non-collidable.
     """
-    if not obj.__dict__.get("_collisions_on", True):
+    if not collision_state.collisions_on(obj):
         return False
     return not is_ship_warping(obj)
 
 
-_EMPTY_DISABLED = frozenset()
-
-
 def _collision_disabled_ids(obj):
     """The set of peer ObjIDs this object has disabled collisions with via
-    DamageableObject.EnableCollisionsWith, or an empty set. obj.__dict__ lookup
-    (not getattr) to dodge TGObject.__getattr__'s truthy _Stub."""
-    return obj.__dict__.get("_collision_disabled_ids", _EMPTY_DISABLED)
-
-
-def _ensure_overlay(obj):
-    """Get-or-create the mutable overlay vector (called only on impulse inject)."""
-    cv = obj.__dict__.get("_collision_velocity")
-    if cv is None:
-        cv = TGPoint3(0.0, 0.0, 0.0)
-        obj._collision_velocity = cv
-    return cv
+    DamageableObject.EnableCollisionsWith, or an empty set. Owned by
+    collision_state."""
+    return collision_state.disabled_ids(obj)
 
 
 def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":
@@ -451,7 +439,11 @@ def _closest_on_ellipsoid(e, y):
     lo = 0.0
     for _ in range(64):
         t = 0.5 * (lo + hi)
-        f = sum((e[i] * y[i] / (e[i] * e[i] + t)) ** 2 for i in range(3))
+        # Plain left-to-right adds from 0, not sum(): sum() is compensated
+        # (Neumaier) from Python 3.12, which the C++ twin does not emulate.
+        f = 0
+        for i in range(3):
+            f = f + (e[i] * y[i] / (e[i] * e[i] + t)) ** 2
         if f > 1.0:
             lo = t
         else:
@@ -816,15 +808,13 @@ def _respond_pair(a: "_Body", b: "_Body", ship_instances=None, dt: float = 0.0,
     # Mass-weighted impulse magnitude.
     j = -(1.0 + COLLISION_RESTITUTION) * v_rel / inv_sum
     if a.is_movable:
-        cva = _ensure_overlay(a.obj)
-        cva.x -= j * a.inv_mass * nx
-        cva.y -= j * a.inv_mass * ny
-        cva.z -= j * a.inv_mass * nz
+        collision_state.add_overlay(a.obj, -(j * a.inv_mass * nx),
+                                    -(j * a.inv_mass * ny),
+                                    -(j * a.inv_mass * nz))
     if b.is_movable:
-        cvb = _ensure_overlay(b.obj)
-        cvb.x += j * b.inv_mass * nx
-        cvb.y += j * b.inv_mass * ny
-        cvb.z += j * b.inv_mass * nz
+        collision_state.add_overlay(b.obj, j * b.inv_mass * nx,
+                                    j * b.inv_mass * ny,
+                                    j * b.inv_mass * nz)
 
     # Positional de-penetration, split by inverse mass.
     if a.is_movable:
@@ -1019,11 +1009,10 @@ def _emit_cloaked_collision(obj_a, obj_b) -> None:
 def _apply_overlay_all(objects, dt: float) -> None:
     """Consume each object's collision overlay: displace by overlay*dt and
     decay the overlay toward zero. Objects that never collided have no
-    _collision_velocity attribute and are skipped (byte-identical).
+    overlay in collision_state and are skipped (byte-identical).
 
-    Reads the overlay via _overlay_vec (obj.__dict__ lookup) rather than
-    getattr(..., None): TGObject.__getattr__ returns a truthy stub for unknown
-    attributes, so getattr would never see the None sentinel."""
+    Reads the overlay via _overlay_vec, which goes through collision_state
+    (the overlay is not an instance attribute)."""
     decay = math.exp(-dt / COLLISION_DECAY_TAU)
     for o in objects:
         cv = _overlay_vec(o)
@@ -1031,9 +1020,8 @@ def _apply_overlay_all(objects, dt: float) -> None:
             continue
         p = o.GetTranslate()
         o.SetTranslateXYZ(p.x + cv.x * dt, p.y + cv.y * dt, p.z + cv.z * dt)
-        cv.x *= decay
-        cv.y *= decay
-        cv.z *= decay
+        collision_state.set_overlay(
+            o, TGPoint3(cv.x * decay, cv.y * decay, cv.z * decay))
 
 
 def _candidate_pairs(positions, radii, sets):
@@ -1213,8 +1201,20 @@ def tick_collisions(dt: float, ship_instances=None):
     overlays still decay (above) but no new pair is detected or resolved, so
     impulse, de-penetration, and collision damage are all suppressed. An
     object with SetCollisionsOn(0) gets the same treatment individually: it is
-    excluded from pair resolution but its existing overlay still plays out."""
-    objects = list(iter_collidables())
+    excluded from pair resolution but its existing overlay still plays out.
+
+    Always the native step (engine/appc/native_collisions.py; native App
+    layer Stage 1, no switch). The Python loop below is only its
+    whole-frame fallback; the frozen reference copy is
+    tests/helpers/collision_oracle.py."""
+    from engine.appc import native_collisions
+    return native_collisions.tick(dt, ship_instances)
+
+
+def _tick_python(objects, dt: float, ship_instances=None):
+    """The Python collision loop over `objects` (iter_collidables' list):
+    the native driver's whole-frame fallback, for a roster entry with no
+    mirror row or chunk key (native_collisions.tick)."""
     _apply_overlay_all(objects, dt)
     from engine.dev_combat_cheats import disable_collisions_active
     if disable_collisions_active():

@@ -11,6 +11,7 @@ import math
 import random
 import weakref
 
+from engine.appc import collision_state
 from engine.appc import native_combat
 from engine.appc import object_types as _object_types
 from engine.appc.events import TGEventHandlerObject
@@ -1178,12 +1179,12 @@ class DamageableObject(PhysicsObjectClass):
         Warp.py warp-out) and re-enable afterwards. Honoured by
         ``engine.appc.collisions.tick_collisions``.
         """
-        self._collisions_on = bool(bOn)
+        collision_state.set_collisions_on(self, bOn)
 
     def CanCollide(self) -> int:
         """SDK ``DamageableObject_CanCollide`` (App.py:5354): whether this
         object currently participates in collisions. Default TRUE."""
-        return 1 if self.__dict__.get("_collisions_on", True) else 0
+        return 1 if collision_state.collisions_on(self) else 0
 
     def EnableCollisionsWith(self, pOther, bOn) -> None:
         """SDK ``DamageableObject_EnableCollisionsWith`` (App.py:5355): toggle
@@ -1194,12 +1195,7 @@ class DamageableObject(PhysicsObjectClass):
         undock cutscene. Stores the peer's stable ObjID; honoured by
         ``engine.appc.collisions.resolve_collisions`` (symmetric skip).
         """
-        ids = self.__dict__.setdefault("_collision_disabled_ids", set())
-        oid = pOther.GetObjID()
-        if bOn:
-            ids.discard(oid)   # re-enable this pair
-        else:
-            ids.add(oid)       # disable this pair
+        collision_state.set_collision_with(self, pOther.GetObjID(), bOn)
 
     # ── Visible (geometry) damage ───────────────────────────────────────────────
     # BC's DamageTool authored hull wrecks as body-frame damage spheres. These

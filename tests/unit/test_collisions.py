@@ -1,4 +1,5 @@
 import App
+from engine.appc import collision_state
 import pytest
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
@@ -62,20 +63,20 @@ def test_overlay_vec_returns_none_for_fresh_ship():
     assert _overlay_vec(ShipClass()) is None
 
 
-def test_ensure_overlay_creates_zero_vector_and_reuses_it():
-    from engine.appc.collisions import _ensure_overlay
+def test_add_overlay_creates_zero_vector_then_accumulates():
     s = ShipClass()
-    cv = _ensure_overlay(s)
-    assert cv.x == 0.0
-    assert cv.y == 0.0
-    assert cv.z == 0.0
-    assert _ensure_overlay(s) is cv  # same object on second call, not a fresh one
+    collision_state.add_overlay(s, 0.0, 0.0, 0.0)
+    cv = collision_state.overlay(s)
+    assert (cv.x, cv.y, cv.z) == (0.0, 0.0, 0.0)
+    collision_state.add_overlay(s, 1.0, 2.0, 3.0)
+    cv = collision_state.overlay(s)
+    assert (cv.x, cv.y, cv.z) == (1.0, 2.0, 3.0)
 
 
 def test_resolve_body_includes_collision_overlay_in_velocity():
     from engine.appc.collisions import _resolve_body
     s = _ship(0.0, 1000.0, 2.0)
-    s._collision_velocity = TGPoint3(5.0, 0.0, 0.0)
+    collision_state.set_overlay(s, TGPoint3(5.0, 0.0, 0.0))
     b = _resolve_body(s)
     assert b.velocity.x == pytest.approx(7.0)  # 2.0 thrust + 5.0 overlay
 
@@ -96,9 +97,9 @@ def test_symmetric_head_on_equal_opposite_impulse():
     hit = _respond_pair(ba, bb)
     assert hit is not None
     # Equal masses -> equal & opposite overlays along +/-x.
-    assert a._collision_velocity.x == pytest.approx(-b._collision_velocity.x)
-    assert a._collision_velocity.x < 0.0   # A (left) pushed further left
-    assert b._collision_velocity.x > 0.0   # B (right) pushed further right
+    assert collision_state.overlay(a).x == pytest.approx(-collision_state.overlay(b).x)
+    assert collision_state.overlay(a).x < 0.0   # A (left) pushed further left
+    assert collision_state.overlay(b).x > 0.0   # B (right) pushed further right
 
 
 def test_mismatched_mass_light_ship_recoils_more():
@@ -106,7 +107,7 @@ def test_mismatched_mass_light_ship_recoils_more():
     light = _ship(0.0, 1000.0, +10.0)
     heavy = _ship(1.5, 5000.0, -10.0)
     _respond_pair(_resolve_body(light), _resolve_body(heavy))
-    assert abs(light._collision_velocity.x) > abs(heavy._collision_velocity.x)
+    assert abs(collision_state.overlay(light).x) > abs(collision_state.overlay(heavy).x)
 
 
 def test_ship_vs_immovable_planet_bounces_planet_fixed():
@@ -116,7 +117,7 @@ def test_ship_vs_immovable_planet_bounces_planet_fixed():
     planet.SetTranslateXYZ(2.3, 0.0, 0.0)  # dist 2.3 < 0.8*(1+2) = 2.4 scaled boundary
     pre = planet.GetTranslate().x
     _respond_pair(_resolve_body(ship), _resolve_body(planet))
-    assert ship._collision_velocity.x < 0.0          # ship recoils
+    assert collision_state.overlay(ship).x < 0.0          # ship recoils
     assert planet.GetTranslate().x == pytest.approx(pre)  # planet unmoved
     assert _overlay_vec(planet) is None              # planet got no impulse
 
@@ -203,11 +204,11 @@ def test_apply_overlay_moves_and_decays():
     from engine.appc.collisions import _apply_overlay_all, COLLISION_DECAY_TAU
     import math
     s = _ship(0.0, 1000.0, 0.0)
-    s._collision_velocity = TGPoint3(6.0, 0.0, 0.0)
+    collision_state.set_overlay(s, TGPoint3(6.0, 0.0, 0.0))
     dt = 1.0 / 60.0
     _apply_overlay_all([s], dt)
     assert s.GetTranslate().x == pytest.approx(6.0 * dt)
-    assert s._collision_velocity.x == pytest.approx(6.0 * math.exp(-dt / COLLISION_DECAY_TAU))
+    assert collision_state.overlay(s).x == pytest.approx(6.0 * math.exp(-dt / COLLISION_DECAY_TAU))
 
 
 def test_apply_overlay_skips_objects_without_overlay():
@@ -215,7 +216,7 @@ def test_apply_overlay_skips_objects_without_overlay():
     s = _ship(3.0, 1000.0, 0.0)
     _apply_overlay_all([s], 1.0 / 60.0)
     assert s.GetTranslate().x == pytest.approx(3.0)        # unmoved
-    assert s.__dict__.get("_collision_velocity") is None    # not created
+    assert collision_state.overlay(s) is None    # not created
 
 
 def test_resolve_collisions_returns_one_hit_per_overlapping_pair():
@@ -279,7 +280,7 @@ def test_tick_collisions_resolves_live_set_pair():
     pSet.AddObjectToSet(b, "B")
     hits = tick_collisions(1.0 / 60.0)
     assert len(hits) == 1
-    assert a._collision_velocity.x < 0.0 and b._collision_velocity.x > 0.0
+    assert collision_state.overlay(a).x < 0.0 and collision_state.overlay(b).x > 0.0
 
 
 def test_tick_collisions_disabled_flag_suppresses_all_effects():
@@ -330,8 +331,8 @@ def test_ship_vs_immobile_ship_bounces_mover_leaves_anchor_fixed():
     assert (ap.x, ap.y, ap.z) == pytest.approx(
         (anchor_pos_before.x, anchor_pos_before.y, anchor_pos_before.z))
     # Anchor gains no collision overlay; mover does.
-    assert anchor.__dict__.get("_collision_velocity") is None
-    assert mover.__dict__.get("_collision_velocity") is not None
+    assert collision_state.overlay(anchor) is None
+    assert collision_state.overlay(mover) is not None
 
 
 def _live_pair():
@@ -367,7 +368,7 @@ def test_set_collisions_on_true_restores_resolution():
     b.SetCollisionsOn(1)
     hits = tick_collisions(1.0 / 60.0)
     assert len(hits) == 1
-    assert a._collision_velocity.x < 0.0 and b._collision_velocity.x > 0.0
+    assert collision_state.overlay(a).x < 0.0 and collision_state.overlay(b).x > 0.0
 
 
 def test_can_collide_tracks_set_collisions_on():
@@ -393,7 +394,7 @@ def test_disabled_object_still_decays_existing_overlay():
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "test")
     a = _ship(0.0, 1000.0, 0.0)
-    a._collision_velocity = TGPoint3(5.0, 0.0, 0.0)
+    collision_state.set_overlay(a, TGPoint3(5.0, 0.0, 0.0))
     pSet.AddObjectToSet(a, "A")
     a.SetCollisionsOn(0)
     tick_collisions(1.0 / 60.0)
@@ -429,7 +430,7 @@ def test_tick_collisions_disabled_still_decays_existing_overlay():
         pSet = App.SetClass_Create()
         App.g_kSetManager.AddSet(pSet, "test")
         a = _ship(0.0, 1000.0, 0.0)
-        a._collision_velocity = TGPoint3(5.0, 0.0, 0.0)
+        collision_state.set_overlay(a, TGPoint3(5.0, 0.0, 0.0))
         pSet.AddObjectToSet(a, "A")
         tick_collisions(1.0 / 60.0, ship_instances=None)
         # Overlay path runs before the gate, so the existing overlay decays.
@@ -477,8 +478,8 @@ def test_resolve_collisions_skips_disabled_pair_either_direction():
     share_one_set(a, b)        # else the set gate, not the mask, skips them
     hits = resolve_collisions([a, b])
     assert hits == []
-    assert a.__dict__.get("_collision_velocity") is None
-    assert b.__dict__.get("_collision_velocity") is None
+    assert collision_state.overlay(a) is None
+    assert collision_state.overlay(b) is None
 
 
 def test_resolve_collisions_disabled_pair_leaves_other_pairs_colliding():
@@ -610,8 +611,8 @@ def test_overlapping_root_spheres_with_no_overlapping_pieces_do_not_collide():
     hit = _respond_pair(_resolve_body(a), _resolve_body(b))
 
     assert hit is None
-    assert a.__dict__.get("_collision_velocity") is None
-    assert b.__dict__.get("_collision_velocity") is None
+    assert collision_state.overlay(a) is None
+    assert collision_state.overlay(b) is None
 
 
 def test_overlapping_pieces_still_collide():
@@ -625,8 +626,8 @@ def test_overlapping_pieces_still_collide():
     hit = _respond_pair(_resolve_body(a), _resolve_body(b))
 
     assert hit is not None
-    assert a._collision_velocity.x < 0.0
-    assert b._collision_velocity.x > 0.0
+    assert collision_state.overlay(a).x < 0.0
+    assert collision_state.overlay(b).x > 0.0
 
 
 def test_an_offset_piece_is_what_decides_contact():

@@ -7,6 +7,7 @@ object touches them. See docs/superpowers/specs/2026-07-07-static-object-
 immobility-design.md.
 """
 import App
+from engine.appc import collision_state
 import pytest
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
@@ -67,7 +68,7 @@ def test_static_dock_does_not_move_under_setpoint_or_collision():
     assert _pos(dock) == pytest.approx(dock_pos)
     assert _rot_cols(dock) == pytest.approx(dock_rot)
     # The mover, by contrast, is affected (de-penetrated away from the anchor).
-    assert intruder.__dict__.get("_collision_velocity") is not None
+    assert collision_state.overlay(intruder) is not None
 
 
 def test_docked_player_is_not_shoved_out_of_its_drydock():
@@ -93,7 +94,7 @@ def test_docked_player_is_not_shoved_out_of_its_drydock():
 
     assert hits == []                         # pair skipped
     assert _pos(player) == pytest.approx(player_pos)   # not de-penetrated out
-    assert player.__dict__.get("_collision_velocity") is None
+    assert collision_state.overlay(player) is None
     assert _pos(drydock) == pytest.approx((0.2, 0.0, 0.0))
 
 

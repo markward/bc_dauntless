@@ -1,5 +1,6 @@
 """A detached hull chunk is a persistent, tumbling, colliding body."""
 import math
+from engine.appc import collision_state
 import pytest
 
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -82,6 +83,40 @@ def test_tick_integrates_position_and_pushes_a_transform():
     assert c.iid in r.transforms
 
 
+def test_tick_pushes_the_chunk_pose_row_the_native_collision_step_reads():
+    """debris_chunk.tick pushes each live chunk's pose row (collision_state.
+    push_chunk) every frame, after it moved: the native collision step
+    (native App layer, Stage 1) reads the row, not the Python object."""
+    import _dauntless_host as _h
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    dc.tick(0.5, _FakeRenderer())
+    row = _h.combat_test_coll_chunk(c.__dict__["_ckey"])
+    assert row is not None
+    loc, rot, vel = row[0], row[1], row[2]
+    assert loc == (c._loc.x, c._loc.y, c._loc.z)
+    assert rot == tuple(c._rot.as_tuple())
+    assert vel == (c._vel.x, c._vel.y, c._vel.z)
+
+
+def test_ask_repush_skips_a_chunk_released_mid_step():
+    """The native collision driver re-pushes a chunk party's row after an
+    ASK (Python may have moved it). A chunk released meanwhile (evicted,
+    cleared: its row forgotten) must not get an orphan row back."""
+    import _dauntless_host as _h
+    from engine.appc import debris_chunk as dc
+    from engine.appc import native_collisions
+    live = _spawn(dc, iid=101)
+    gone = _spawn(dc, iid=102)
+    gone_key = gone.__dict__["_ckey"]
+    dc._live.remove(gone)
+    collision_state.release_chunk(gone)
+    assert "_ckey" not in gone.__dict__     # released: the key goes too
+    native_collisions._repush_chunks((live, gone))
+    assert _h.combat_test_coll_chunk(live.__dict__["_ckey"]) is not None
+    assert _h.combat_test_coll_chunk(gone_key) is None
+
+
 def test_tick_rotates_by_angular_velocity():
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)
@@ -135,7 +170,7 @@ def test_chunks_are_collidable_and_take_impulses():
     ship.SetVelocity(TGPoint3(-2.0, 0.0, 0.0))
     hit = _respond_pair(_resolve_body(c), _resolve_body(ship))
     assert hit is not None
-    assert c.__dict__.get("_collision_velocity") is not None   # impulse landed
+    assert collision_state.overlay(c) is not None   # impulse landed
 
 
 def test_iter_collidables_yields_live_chunks():
@@ -232,7 +267,7 @@ def test_fresh_chunk_never_grinds_its_parent(monkeypatch):
     parent = _real_parent()
     c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
-    assert parent.GetObjID() in collisions._collision_disabled_ids(c)
+    assert parent.GetObjID() in collision_state.disabled_ids(c)
     for _ in range(120):
         collisions.resolve_collisions([parent, c], dt=1.0 / 60.0)
     assert hits == []
@@ -245,11 +280,11 @@ def test_mask_clears_once_the_chunk_is_clear_of_the_parent():
     c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     dc.tick(1.0 / 60.0, r)
-    assert parent.GetObjID() in collisions._collision_disabled_ids(c)   # still inside
+    assert parent.GetObjID() in collision_state.disabled_ids(c)   # still inside
     clear_dist = (c.GetRadius() + parent.GetRadius()) * collisions.COLLISION_RADIUS_SCALE
     c._loc = TGPoint3(clear_dist + 0.01, 0.0, 0.0)
     dc.tick(0.0, r)
-    assert collisions._collision_disabled_ids(c) == frozenset()
+    assert collision_state.disabled_ids(c) == frozenset()
 
 
 def test_mask_clears_when_the_parent_is_gone():
@@ -264,12 +299,12 @@ def test_mask_clears_when_the_parent_is_gone():
     c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     assert c.origin_ship is parent            # weakref, dereferenced
-    assert parent.GetObjID() in collisions._collision_disabled_ids(c)
+    assert parent.GetObjID() in collision_state.disabled_ids(c)
     del parent
     gc.collect()
     assert c.origin_ship is None
     dc.tick(0.0, r)
-    assert collisions._collision_disabled_ids(c) == frozenset()
+    assert collision_state.disabled_ids(c) == frozenset()
 
 
 def _impacting_ship_and_chunk(dc):

@@ -1,4 +1,5 @@
 import math
+from engine.appc import collision_state
 import random
 
 import App
@@ -127,7 +128,7 @@ def test_broadphase_resolved_state_matches_all_pairs(monkeypatch, seed):
     orig_locs_on = [(l.x, l.y, l.z) for l in (r.GetWorldLocation() for r in rocks_on)]
     hits_on = resolve_collisions(rocks_on, dt=1.0 / 60.0)
     locs_on = [r.GetWorldLocation() for r in rocks_on]
-    overlays_on = [r.__dict__.get("_collision_velocity") for r in rocks_on]
+    overlays_on = [collision_state.overlay(r) for r in rocks_on]
 
     monkeypatch.setattr(collisions_mod, "_BROADPHASE", False)
     pSet_off = App.SetClass_Create()
@@ -135,7 +136,7 @@ def test_broadphase_resolved_state_matches_all_pairs(monkeypatch, seed):
     idx_off = {id(r): i for i, r in enumerate(rocks_off)}
     hits_off = resolve_collisions(rocks_off, dt=1.0 / 60.0)
     locs_off = [r.GetWorldLocation() for r in rocks_off]
-    overlays_off = [r.__dict__.get("_collision_velocity") for r in rocks_off]
+    overlays_off = [collision_state.overlay(r) for r in rocks_off]
 
     # The whole point of this test: a real, non-empty result, and real
     # motion -- otherwise it would pass even if _candidate_pairs returned [].
