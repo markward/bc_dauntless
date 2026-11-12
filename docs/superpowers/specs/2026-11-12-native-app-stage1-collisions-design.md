@@ -157,7 +157,7 @@ or position in the sequence.
 - **Measure.** The SIG-230 scene (Release, `combat_stress` 128, exterior),
   `sim.collisions` per frame, before against after, recorded as a signal. A
   contact-heavy scene too: a Vesuvi rock field or E1M2's belt.
-- **Mark's live check:**
+- **Mark's live check** (passed 2026-11-12: every item below checked, no visible difference):
   - E1M2: an asteroid hits Haven (the mission-lost beat) and the Facility;
   - ramming a friendly ends the mission (friendly fire);
   - docking at a starbase without hull loss in the bay;
