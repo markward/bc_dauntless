@@ -116,6 +116,31 @@ def cache_hull_bound_spheres(ship, spheres, iid=None) -> None:
         out.append((c, r * s, part))
     ship.__dict__[_ATTR] = tuple(out)
     ship.__dict__.pop(_BOUND_R_ATTR, None)
+    push_native_pieces(ship)
+
+
+def push_native_pieces(ship, names=None) -> None:
+    """Mirror the cached pieces into the C++ collision store, exactly as
+    cached (body frame, GU at scale 1). A tagged piece's slot is its part's
+    index in the ship's mirror pose table (`names`, default
+    native_combat._pose_names), -1 when untagged or not in it. A ship with
+    no mirror row, or no pieces, pushes nothing / clears."""
+    from engine.appc import native_combat as nc
+    h = ship.__dict__.get("_nslot")
+    h_mod = nc._h
+    if h is None or h_mod is None or not hasattr(h_mod, "combat_coll_set_pieces"):
+        return
+    cached = ship.__dict__.get(_ATTR) or ()
+    if cached and names is None:
+        names = nc._pose_names(ship)
+    rows = []
+    for c, r, part in cached:
+        slot = names.index(part) if part is not None and part in names else -1
+        rows.append((c[0], c[1], c[2], r, slot))
+    try:
+        h_mod.combat_coll_set_pieces(h, rows)
+    except ValueError:
+        pass
 
 
 def hull_piece_count(ship) -> int:

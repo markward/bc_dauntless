@@ -215,7 +215,8 @@ _REQUIRED_BINDINGS = (
     "combat_test_coll_is_warping", "combat_test_coll_offset",
     "combat_coll_get", "combat_coll_set_overlay", "combat_coll_add_overlay",
     "combat_coll_set_on", "combat_coll_set_disabled", "combat_coll_chunk_add",
-    "combat_coll_forget", "combat_coll_clear",
+    "combat_coll_forget", "combat_coll_clear", "combat_coll_set_pieces",
+    "combat_test_coll_pieces",
 )
 
 
@@ -3024,6 +3025,9 @@ def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
         if prev is not None and prev != names:
             del _slot_names[h]
             bump_part_gen()
+        if flag:
+            from engine.appc import hull_bounds
+            hull_bounds.push_native_pieces(ship, names)
     _call(ship, _h.combat_set_part_poses, h, entries)
     return True
 

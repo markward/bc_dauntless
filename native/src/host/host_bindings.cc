@@ -18744,6 +18744,35 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::collision_store().forget(kind, key);
               });
         m.def("combat_coll_clear", [] { cb::collision_store().clear(); });
+        m.def("combat_coll_set_pieces",
+              [](std::int64_t h, const std::vector<std::tuple<double, double,
+                     double, double, std::int64_t>>& in) {
+                  std::vector<cb::HullPiece> out;
+                  out.reserve(in.size());
+                  for (const auto& t : in) {
+                      cb::HullPiece p;
+                      p.centre = {std::get<0>(t), std::get<1>(t),
+                                  std::get<2>(t)};
+                      p.radius = std::get<3>(t);
+                      p.part_slot = std::get<4>(t);
+                      out.push_back(p);
+                  }
+                  cb::collision_store().set_pieces(h, std::move(out));
+              },
+              py::arg("handle"), py::arg("pieces"),
+              "Hull pieces [(cx, cy, cz, r, part_slot)]; empty clears.");
+        m.def("combat_test_coll_pieces",
+              [](std::int64_t h) -> py::object {
+                  const auto* v = cb::collision_store().pieces(h);
+                  if (!v) return py::none();
+                  py::list out;
+                  for (const auto& p : *v)
+                      out.append(py::make_tuple(p.centre[0], p.centre[1],
+                                                p.centre[2], p.radius,
+                                                p.part_slot));
+                  return std::move(out);
+              },
+              py::arg("handle"), "The stored pieces, or None; tests only.");
         m.def("combat_k0_reset_counts", [] {
             cb::k0_session().reset_counts();
             dauntless::host::k0_apply_stats() = {};

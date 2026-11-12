@@ -6,6 +6,7 @@
 #include "dauntless/combat/collision_store.h"
 
 #include <stdexcept>
+#include <utility>
 
 namespace dauntless::combat {
 
@@ -32,6 +33,20 @@ const CollisionState* CollisionStore::find(int kind, int64_t key) const {
 
 void CollisionStore::forget(int kind, int64_t key) {
     table_of(objects_, chunks_, kind).erase(key);
+    if (kind == kCollObject) pieces_.erase(key);
+}
+
+void CollisionStore::set_pieces(int64_t handle, std::vector<HullPiece> pieces) {
+    if (pieces.empty()) {
+        pieces_.erase(handle);
+        return;
+    }
+    pieces_[handle] = std::move(pieces);
+}
+
+const std::vector<HullPiece>* CollisionStore::pieces(int64_t handle) const {
+    auto it = pieces_.find(handle);
+    return it == pieces_.end() ? nullptr : &it->second;
 }
 
 int64_t CollisionStore::add_chunk() { return next_chunk_++; }
@@ -39,6 +54,7 @@ int64_t CollisionStore::add_chunk() { return next_chunk_++; }
 void CollisionStore::clear() {
     objects_.clear();
     chunks_.clear();
+    pieces_.clear();
 }
 
 CollisionStore& collision_store() {
