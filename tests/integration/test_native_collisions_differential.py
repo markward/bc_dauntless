@@ -561,6 +561,23 @@ def test_far_rock_never_reaches_the_shield_check():
     assert _impacts()
 
 
+def test_nan_scale_shielded_ship_vs_rock():
+    """A shielded ship with a NaN GetScale(): its hull box scales to NaN
+    (NaN passes the scale guard), so Python's _bubble_contact returns a NaN
+    hit for a rock well clear of the ship -- NaN impulse, NaN damage. The
+    far-pair cull must not drop that pair: it refuses whenever a term it
+    relies on is not finite."""
+    def build(rng):
+        s = _set()
+        ship = _ship(s, "Ship", (0.0, 0.0, 0.0), shields_up=True,
+                     half=(1.0, 3.0, 0.5), radius=2.0)
+        ship.SetScale(float("nan"))
+        rock = _rock(s, "Rock", (0.0, 8.0, 0.0), (0.0, -1.0, 0.0))
+        return cd.Scene([ship, rock], beat=_drive([ship, rock]))
+    _ok(build, 10)
+    assert _impacts(), "no NaN bubble hit: the scene lost its point"
+
+
 def test_unrepresentable_body_runs_the_frame_in_python():
     """A body the native snapshot cannot take (here a spin that is not a
     TGPoint3, which Python reads by .x/.y/.z): the native step applies the

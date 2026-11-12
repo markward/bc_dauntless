@@ -43,6 +43,10 @@ Vec3 contact_point_velocity(const CollBody& b, double cx, double cy,
             v[2] + w[0] * ry - w[1] * rx};
 }
 
+bool all_finite(const Vec3& v) {
+    return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
 // A rock and a non-rock that CANNOT touch, whatever their shields: their
 // centres (B shifted into A's frame) are `dist2` apart, at least the plain
 // contact sum AND the ship's bubble bound plus the rock's contact radius.
@@ -52,21 +56,39 @@ Vec3 contact_point_velocity(const CollBody& b, double cx, double cy,
 // max(e) + r, a miss -- so skipping it keeps the contacts and their order,
 // and spares the far pair shields_block (and its fallback, an ASK). The
 // bound gets a 1e-6 relative margin over the rounding of the Python's own
-// sums. A bound the mirror cannot read, or a NaN anywhere: no cull.
+// sums.
+//
+// That argument holds only for FINITE quantities, so the cull is taken only
+// when every term it relies on is finite: the distance, the contact sum,
+// the bound, and for a ShipClass the inputs of its bubble -- the raw scale,
+// the cached hull box (centre and half extents) and the world rotation. A
+// NaN scale or box is not caught by the bound alone: _hull_box_for keeps a
+// NaN box ("NaN passes"), bubble_bound_radius's max(radius, NaN) returns the
+// finite radius, and Python's _bubble_contact then answers a NaN HIT for a
+// rock anywhere. A row or a transform the mirror cannot read: no cull.
 bool cull_rock_pair(const CollCtx& c, const CollBody& ship,
                     const CollBody& rock, double sum_r, double dist2) {
+    if (!std::isfinite(dist2) || !std::isfinite(sum_r)) return false;
     double reach = sum_r;
     if (ship.kind == kCollObject) {
         const ObjectRow* o = c.m.object(ship.key);
         if (!o) return false;
         if (o->is_ship_class) {
+            if (!std::isfinite(o->_scale)) return false;
+            if (o->hull_box_set && (!all_finite(o->_shield_hull_box_center) ||
+                                    !all_finite(o->_shield_hull_box_half)))
+                return false;
             double bound;
             try {
+                const double* R = detail::xform(c.m, *o).rot;
+                for (int i = 0; i < 9; ++i)
+                    if (!std::isfinite(R[i])) return false;
                 bound = coll_bubble_bound_radius(c, ship.key) + rock.contact();
             } catch (const std::invalid_argument&) {
                 return false;
             }
-            if (!(bound <= reach)) reach = bound;   // NaN: reach is NaN
+            if (!std::isfinite(bound)) return false;
+            if (bound > reach) reach = bound;
         }
     }
     reach = reach * (1.0 + 1e-6);
