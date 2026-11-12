@@ -135,6 +135,19 @@ phases 0-5a took about three days).
    family: C++ owns the fields, Python getters forward, write-back deleted,
    the ship list from the native set index, the patch checks deleted. This is
    the stage that lowers the per-tick cost.
+
+   ⚠️ **Stage 3 does not close until this is done (a debt left by Stage 1).**
+   Stage 1 kept the Python collision loop, `collisions._tick_python`, as a
+   whole-frame fallback for a collidable with no C++ record (a mirror row
+   dropped by `native_combat._drop`, or a class that never gets one; Stage 1
+   spec §6 call 13). Both causes exist only because the mirror still copies
+   Python-owned fields. When the last family is owned and `_drop` is deleted,
+   also delete `_tick_python`, the no-row branch in `native_collisions.tick`
+   that calls it, and the `python_frames` count it feeds. Keep the frozen
+   oracle `tests/helpers/collision_oracle.py` (the differential's
+   reference) and the per-pair helpers (ASK still uses them). If a
+   collidable can still lack a row by then, that is a Stage 3 bug to fix,
+   not a reason to keep the fallback.
 4. **SDK-called App methods** (`GetWorldLocation`, `GetShip`, property reads,
    ...) become thin reads of C++ state. The calls stay (SDK-forced); only
    their cost can go.

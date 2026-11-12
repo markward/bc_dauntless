@@ -661,7 +661,12 @@ def _drop(obj) -> None:
     effect -- every system holding or listing the dropped object no longer
     fires either (k1_no_fire stale_row each tick) until it lets it go. The
     other kernels take their Python paths for it. Counted as fire control's
-    no-fire "dropped" and logged once (fire control native only, R3)."""
+    no-fire "dropped" and logged once (fire control native only, R3).
+
+    ⚠️ When this function is deleted (native App layer Stage 3), delete
+    collisions._tick_python and its caller in native_collisions.tick too:
+    the collision fallback exists only for rows dropped here. Programme
+    spec §4, item 3."""
     h = obj.__dict__.get("_nslot")
     if h is None:
         return
