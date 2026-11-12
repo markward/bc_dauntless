@@ -1,6 +1,6 @@
 # NiAlphaProperty transparency — design
 
-Status: draft for review, 2026-11-12. Branch `feat/nialpha-transparency`.
+Status: implemented on branch feat/nialpha-transparency, 2026-11-12; awaiting Mark's live check (§8).
 
 ## 1. Intent
 
