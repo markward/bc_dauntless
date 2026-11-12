@@ -1,6 +1,8 @@
-"""The native render feed's cloak and running-light items are bit-exact with
-the frozen Python (native App layer, Stage 2, Task 4; spec docs/superpowers/
-specs/2026-11-12-native-app-stage2-render-feed-design.md §3 C and D, §4).
+"""The native render feed's items are bit-exact with the frozen Python
+(native App layer, Stage 2; spec docs/superpowers/specs/
+2026-11-12-native-app-stage2-render-feed-design.md §3 A, C and D, §4): the
+cloak and running-light items (Task 4) and the ship render feed (Task 5,
+the "ships" scenes below, run by render_feed_diff.run_ships).
 
 Each test builds one scene and runs it in lockstep
 (tests/helpers/render_feed_diff.py): per frame the frozen oracle
@@ -334,9 +336,322 @@ def test_item_getters_cover_the_python_bodies():
                 out.add(node.args[1].value)
         return out
 
+    from engine.appc import ship_death
+    from engine.systems import frames
+
+    ships = (called(host_loop._ship_render_python)
+             | called(host_loop._emissive_scale_for)
+             | called(ship_death._out_of_action)
+             | called(frames.containing_set))
+    assert ships <= set(nrf.ITEM_GETTERS["ships"]), ships
+    assert "GetScale" in ships and "GetContainingSet" in ships
     cloak = called(host_loop._cloak_decision_python)
     running = (called(host_loop._running_level_python)
                | called(running_lights.level_for)
                | called(subsystem_glow.glow_state))
     assert cloak <= set(nrf.ITEM_GETTERS["cloak"]), cloak
     assert running <= set(nrf.ITEM_GETTERS["running_lights"]), running
+
+
+# ── Item A: the ship render feed (Task 5) ───────────────────────────────────
+
+from engine.appc import native_combat  # noqa: E402
+from engine.appc.ships import ShipClass  # noqa: E402
+from engine.appc.sets import SetClass_Create  # noqa: E402
+from engine.systems import frames as _frames  # noqa: E402
+
+
+@pytest.fixture
+def make_iid():
+    """Real (model-0) render instances: the native arm applies to them."""
+    made = []
+
+    def make():
+        iid = _h.create_instance(0)
+        made.append(iid)
+        return iid
+    yield make
+    for iid in made:
+        _h.render_feed_forget(iid)
+        _h.destroy_instance(iid)
+
+
+class _NativeLog:
+    """The native arm's pushes, one {iid key: [op]} per frame."""
+
+    def __init__(self, monkeypatch):
+        self.frames = []
+        orig = rd._ship_arm
+
+        def spy(scene, frame, native):
+            got = orig(scene, frame, native)
+            if native:
+                self.frames.append(got[0])
+            return got
+        monkeypatch.setattr(rd, "_ship_arm", spy)
+
+    def ops(self, frame, iid, kind):
+        return [op for op in self.frames[frame].get(rd._key(iid), ())
+                if op[0] == kind]
+
+
+def _ships_ok(scene, frames, expect_python=0):
+    diff = rd.run_ships(scene, frames, expect_python=expect_python)
+    assert diff is None, diff
+
+
+def test_ships_set_scale_mid_run(monkeypatch, make_iid):
+    """E1M2's SetScale(3) rocks: a mid-mission scale shows (the sim source
+    is re-pushed with the new scale), the player's hull-discharge boost."""
+    log = _NativeLog(monkeypatch)
+    a, b = ShipClass_Create("A"), ShipClass_Create("B")
+    ia, ib = make_iid(), make_iid()
+    scene = rd.ShipScene({a: ia, b: ib}, player=a, hd_boost=1.37)
+
+    def beat(f):
+        if f == 5:
+            b.SetScale(3.0)
+        if f == 10:
+            a.SetScale(0.25)
+    scene.beat = beat
+    _ships_ok(scene, 14)
+    assert log.ops(0, ia, "emissive") == [("emissive", (1.37).hex())]
+    assert log.ops(5, ib, "sim_source")[0][3] == (0.5 * 3.0).hex()
+    assert log.ops(10, ia, "sim_source")[0][3] == (0.5 * 0.25).hex()
+    assert log.frames[7] == {}, "a steady frame pushes nothing"
+
+
+def test_ships_dying_and_dead(monkeypatch, make_iid):
+    log = _NativeLog(monkeypatch)
+    dying, dead, timed = (ShipClass_Create(n)
+                          for n in ("Dying", "Dead", "Timed"))
+    ids = [make_iid() for _ in range(3)]
+    scene = rd.ShipScene(dict(zip((dying, dead, timed), ids)))
+
+    def beat(f):
+        if f == 3:
+            dying.SetDying(1)
+        if f == 6:
+            dead.SetDead(1)
+        if f == 9:
+            timed.SetLifeTime(3.0)
+    scene.beat = beat
+    _ships_ok(scene, 12)
+    for frame, iid in ((3, ids[0]), (6, ids[1]), (9, ids[2])):
+        assert log.ops(frame, iid, "emissive") == [
+            ("emissive", (0.0).hex())]
+
+
+def test_ships_disable_glow_alpha_maps(monkeypatch, make_iid):
+    log = _NativeLog(monkeypatch)
+    a, b = ShipClass_Create("A"), ShipClass_Create("B")
+    ia, ib = make_iid(), make_iid()
+    scene = rd.ShipScene({a: ia, b: ib})
+
+    def beat(f):
+        if f == 2:
+            a.DisableGlowAlphaMaps()
+        if f == 4:
+            glow_maps.enable_object(a)
+        if f == 6:
+            App.g_kLODModelManager.SetGlowMapsEnabled(0)
+        if f == 8:
+            App.g_kLODModelManager.SetGlowMapsEnabled(1)
+    scene.beat = beat
+    try:
+        _ships_ok(scene, 10)
+    finally:
+        App.g_kLODModelManager.SetGlowMapsEnabled(1)
+    zero, one = ("emissive", (0.0).hex()), ("emissive", (1.0).hex())
+    assert log.ops(2, ia, "emissive") == [zero] and not log.ops(2, ib, "emissive")
+    assert log.ops(4, ia, "emissive") == [one]
+    assert log.ops(6, ib, "emissive") == [zero]
+    assert log.ops(8, ia, "emissive") == [one]
+
+
+@pytest.fixture
+def two_regions(monkeypatch):
+    """Two sets of one star system's frame (anchors 1000 GU apart), the
+    viewed one switchable: frames.frame_of and viewing_set patched (the
+    region maps are BC content)."""
+    v = SetClass_Create()
+    s = SetClass_Create()
+    App.g_kSetManager.AddSet(v, "RfdView")
+    App.g_kSetManager.AddSet(s, "RfdSibling")
+    anchors = {id(v): (100.0, 0.0, 0.0), id(s): (1100.0, -5.0, 2.5)}
+    real_frame_of = _frames.frame_of
+
+    def frame_of(pSet):
+        a = anchors.get(id(pSet))
+        if a is None:
+            return real_frame_of(pSet)
+        return _frames.Frame(("system", "Rfd"), a)
+    view = [v]
+    monkeypatch.setattr(_frames, "frame_of", frame_of)
+    monkeypatch.setattr(_frames, "viewing_set", lambda: view[0])
+    try:
+        yield v, s, view
+    finally:
+        App.g_kSetManager._sets.pop("RfdView", None)
+        App.g_kSetManager._sets.pop("RfdSibling", None)
+
+
+def test_ships_set_change_moves_the_view_offset(monkeypatch, make_iid,
+                                               two_regions):
+    log = _NativeLog(monkeypatch)
+    v, s, view = two_regions
+    here, there = ShipClass_Create("Here"), ShipClass_Create("There")
+    v.AddObjectToSet(here, "Here")
+    s.AddObjectToSet(there, "There")
+    ih, it = make_iid(), make_iid()
+    scene = rd.ShipScene({here: ih, there: it}, player=here)
+
+    def beat(f):
+        if f == 4:
+            s.RemoveObjectFromSet("There")
+            v.AddObjectToSet(there, "There")
+        if f == 8:
+            view[0] = s                     # the viewed set changes
+    scene.beat = beat
+    _ships_ok(scene, 12)
+    off = tuple(x.hex() for x in (1000.0, -5.0, 2.5))
+    zero = tuple(x.hex() for x in (0.0, 0.0, 0.0))
+    back = tuple(x.hex() for x in (-1000.0, 5.0, -2.5))
+    assert log.ops(0, it, "sim_source")[0][4] == off
+    assert log.ops(4, it, "sim_source")[0][4] == zero
+    assert log.ops(8, ih, "sim_source")[0][4] == back
+
+
+def test_ships_player_interpolation_toggles(monkeypatch, make_iid):
+    """Manually flown (live), a cutscene (interpolated), back, then a helm
+    order (GetAI: interpolated)."""
+    log = _NativeLog(monkeypatch)
+    player, other = ShipClass_Create("P"), ShipClass_Create("O")
+    ip, io = make_iid(), make_iid()
+
+    def interpolated(f):
+        if f < 3:
+            return None
+        return f < 6 or f >= 9
+    scene = rd.ShipScene({player: ip, other: io}, player=player,
+                         interpolated=interpolated)
+    _ships_ok(scene, 12)
+    assert log.ops(0, ip, "live") == [("live", True)]
+    assert log.ops(3, ip, "live") == [("live", False)]
+    assert log.ops(6, ip, "live") == [("live", True)]
+    assert log.ops(9, ip, "live") == [("live", False)]
+    assert not any(log.ops(f, io, "live") for f in range(12))
+
+
+def test_ships_warp_hide_stays(monkeypatch, make_iid):
+    """The warp-transit hide (Task 1) is still recorded for every ship but
+    the player in the viewed set."""
+    from engine import warp_vfx
+
+    class _Warp:
+        def is_active(self):
+            return True
+
+        def streak_intensity(self):
+            return 1.0
+    monkeypatch.setattr(warp_vfx, "get", lambda: _Warp())
+    player, other = ShipClass_Create("P"), ShipClass_Create("O")
+    ip, io = make_iid(), make_iid()
+    scene = rd.ShipScene({player: ip, other: io}, player=player)
+    _ships_ok(scene, 3)
+    assert scene.nat.warp_hidden_iids == {io}
+
+
+def test_ships_getter_overriding_class_runs_python(make_iid):
+    class ModShip(ShipClass):
+        def GetScale(self):
+            return 2.0
+
+    mod = ModShip()
+    stock = ShipClass_Create("Stock")
+    scene = rd.ShipScene({mod: make_iid(), stock: make_iid()})
+    _ships_ok(scene, 4, expect_python=1)
+
+
+def test_ships_spv_player_runs_python(make_iid):
+    """Spec §6 call 10: the SPV's previewed player takes the Python path."""
+    player, other = ShipClass_Create("P"), ShipClass_Create("O")
+    ip = make_iid()
+    scene = rd.ShipScene({player: ip, other: make_iid()}, player=player,
+                         python_iids=(ip,))
+    _ships_ok(scene, 4, expect_python=1)
+
+
+def test_ships_switch_off_runs_python_and_counts_nothing(monkeypatch,
+                                                        make_iid):
+    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
+    a = ShipClass_Create("A")
+    scene = rd.ShipScene({a: make_iid()}, player=a)
+    ref = rd._ship_arm(scene, 0, native=False)
+    got = rd._ship_arm(scene, 0, native=True)
+    assert ref == got
+    assert all(v == 0 for v in nrf.counts()["ships"].values())
+    assert _h.render_feed_ships_cached() == 0
+
+
+class _Renderer:
+    def destroy_instance(self, iid):
+        _h.destroy_instance(iid)
+
+
+def test_reused_iid_pushes_first_frame(monkeypatch, make_iid):
+    """A ship removed by the production path and a new ship realized on
+    the freed instance slot: its emissive scale and sim source are pushed
+    on its first frame, and the native cache keeps nothing of the old."""
+    log = _NativeLog(monkeypatch)
+    pSet = SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "RfdReuse")
+    try:
+        old = ShipClass_Create("Old")
+        pSet.AddObjectToSet(old, "Old")
+        i_old = _h.create_instance(0)
+        scene = rd.ShipScene({old: i_old})
+        rd.ship_pushes(scene, 0)
+        assert rd.ship_pushes(scene, 1) == {}
+        assert _h.render_feed_ships_cached() == 1
+        sess = scene.nat
+        sess.ship_glow_controllers = {}
+        for name in ("ship_articulation", "ship_emitters",
+                     "ship_running_lights", "ship_running_light_specs",
+                     "slot_bindings"):
+            setattr(sess, name, {})
+        sess.scope_hidden = set()
+        host_loop.teardown_set_objects(sess, pSet, _Renderer())
+        assert old not in scene.ship_instances
+        assert _h.render_feed_ships_cached() == 0
+        new = ShipClass_Create("New")
+        i_new = make_iid()
+        assert i_new.index == i_old.index, "premise: the slot is reused"
+        scene.ship_instances[new] = i_new
+        host_loop._mark_sim_source(sess, new, i_new, 0.5)
+        got = rd.ship_pushes(scene, 2)
+        ops = [op[0] for op in got[rd._key(i_new)]]
+        assert ops[:2] == ["emissive", "sim_source"], ops
+    finally:
+        App.g_kSetManager._sets.pop("RfdReuse", None)
+
+
+def test_row_unregister_forgets_cache(monkeypatch, make_iid):
+    """A mirror row dropped mid-life (native_combat._drop): the native
+    cache forgets its iid at the unregister, the ship takes the Python path
+    and, its path having changed, pushes afresh (spec §6 call 8)."""
+    log = _NativeLog(monkeypatch)
+    a, b = ShipClass_Create("A"), ShipClass_Create("B")
+    ia, ib = make_iid(), make_iid()
+    scene = rd.ShipScene({a: ia, b: ib})
+    rd.ship_pushes(scene, 0)
+    assert _h.render_feed_ships_cached() == 2
+    native_combat._drop(a)
+    assert _h.render_feed_ships_cached() == 1
+    got = rd.ship_pushes(scene, 1)
+    ops = [op[0] for op in got[rd._key(ia)]]
+    # The reset puts the live flag back to the native default; the Python
+    # path then pushes everything once.
+    assert ops == ["live", "emissive", "sim_source", "track"], ops
+    assert rd._key(ib) not in got
+    assert nrf.counts()["ships"]["path_changes"] == 1

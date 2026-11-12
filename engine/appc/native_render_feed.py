@@ -36,7 +36,9 @@ ITEM_GETTERS: dict = {
     "running_lights": ("GetCloakingSubsystem", "GetTransitionFraction",
                        "IsDying", "IsDead", "GetPowerSubsystem",
                        "IsDestroyed", "IsDisabled"),
-    "ships": (),                # Task 5 fills this
+    # host_loop._ship_render_python + _emissive_scale_for +
+    # ship_death._out_of_action + frames.containing_set (_view_offset)
+    "ships": ("GetScale", "IsDying", "IsDead", "GetContainingSet"),
     "glow": (),                 # Task 6 fills this
     "emitters": (),             # Task 7 fills this
 }
@@ -132,10 +134,14 @@ def counts() -> dict:
     return {i: dict(c) for i, c in _counts.items()}
 
 
-def reset_counts() -> None:
+def reset_counts(keep_paths: bool = False) -> None:
+    """Zero the counts and (unless `keep_paths`) forget every ship's last
+    path and log-once mark."""
     for c in _counts.values():
         for k in _COUNT_KEYS:
             c[k] = 0
+    if keep_paths:
+        return
     _path.clear()
     _logged.clear()
 
@@ -159,12 +165,12 @@ def _live() -> bool:
             and hasattr(native_combat._h, "render_feed_cloak"))
 
 
-def _split(item, pairs, force_python=()):
-    """`pairs` [(ship, iid)] -> (rows [(handle, iid)], python [(ship, iid)]),
-    each in `pairs` order. Row-less ships, ships the getter gate sends to
-    Python and iids in `force_python` are Python."""
+def _split_rowed(item, pairs, force_python=()):
+    """`pairs` [(ship, iid)] -> (rowed [(ship, iid, handle)], python
+    [(ship, iid)]), each in `pairs` order. Row-less ships, ships the getter
+    gate sends to Python and iids in `force_python` are Python."""
     slot = native_combat.slot
-    rows, python, rowed = [], [], []
+    python, rowed = [], []
     for ship, iid in pairs:
         h = slot(ship) if iid not in force_python else None
         if h is None:
@@ -172,12 +178,17 @@ def _split(item, pairs, force_python=()):
         else:
             rowed.append((ship, iid, h))
     gated = python_ships(item, [s for s, _i, _h in rowed]) if rowed else ()
-    for ship, iid, h in rowed:
-        if ship in gated:
-            python.append((ship, iid))
-        else:
-            rows.append((h, iid))
-    return rows, python
+    if gated:
+        python.extend((s, i) for s, i, _h in rowed if s in gated)
+        rowed = [r for r in rowed if r[0] not in gated]
+    return rowed, python
+
+
+def _split(item, pairs, force_python=()):
+    """`pairs` [(ship, iid)] -> (rows [(handle, iid)], python [(ship, iid)]),
+    as _split_rowed."""
+    rowed, python = _split_rowed(item, pairs, force_python)
+    return [(h, iid) for _s, iid, h in rowed], python
 
 
 def cloak(pairs, player):
@@ -241,3 +252,114 @@ def running_levels(pending, cloak_fracs, now, force_python=()):
     for ship, iid, _ph in pending:
         note_path(ship, "running_lights", iid in out)
     return out, py
+
+
+# ── Item A: the ship render feed (Task 5) ───────────────────────────────────
+#
+# Per ship: the emissive scale, the sim source (scale, view offset) and the
+# interpolation mode, each pushed on a change against a "last pushed" cache.
+# A Python-path ship keeps its cache in the session (emissive_scales,
+# sim_sources, interp_modes); a native one in C++ (render_feed.h
+# ShipFeedCache). On a path change the caller's `reset` clears both and
+# puts the instance's live flag back to the native default, so the new
+# path pushes everything once (spec §6 call 8).
+
+# The differential's record of what the binding applied (a list), None in
+# production (tests/helpers/render_feed_diff.py).
+_op_log = None
+# Nothing here lists what the native cache holds: each render_feed_ships
+# call keeps only the instances it served (render_feed.h ShipFeedCache), and
+# the removal sites and path changes forget the rest (forget_iid).
+
+
+def _view_handle():
+    """(ok, handle): the viewed set's Set handle, -1 for None; ok False
+    when a viewed set has no Set row (the table cannot place anything)."""
+    from engine.systems import frames
+    view = frames.viewing_set()
+    if view is None:
+        return True, -1
+    h = native_combat._slot_of(view)
+    if type(h) is not int or (h >> native_combat._KIND_SHIFT) != \
+            native_combat._kind("Set"):
+        return False, -1
+    return True, h
+
+
+def ships(pairs, player_iid, player_interpolated, hd_boost, model_scale,
+          reset, force_python=()):
+    """Item A over `pairs` [(ship, iid)] (roster order). Returns None when
+    the native path is off (the caller runs the Python body for every
+    ship), else (covered, python): `covered` the iids the binding served
+    (applied to the renderer already), `python` the [(ship, iid)] the
+    caller must run the Python body for. `reset(ship, iid)` is called for
+    every ship whose path changed, before its new path runs. Every ship runs
+    Python while the dev-only forced glow preview is on (OUR design, spec
+    §6 call 10), and `force_python` iids (the SPV's previewed player)."""
+    if not enabled():
+        return None
+    from engine import dev_light_preview
+    rowed = []
+    if not _live() or dev_light_preview.forced_glow_state() is not None:
+        python = list(pairs)
+    else:
+        rowed, python = _split_rowed("ships", pairs, force_python)
+        if rowed:
+            ok, view = _view_handle()
+            if not ok:
+                python.extend((s, i) for s, i, _h in rowed)
+                rowed = []
+    covered = []
+    if rowed:
+        # Python -> native: the reset runs before the binding pushes.
+        for ship, iid, _h in rowed:
+            if _path.get((id(ship), "ships")) is False:
+                reset(ship, iid)
+        fallback = native_combat._h.render_feed_ships(
+            [(h, iid) for _s, iid, h in rowed], native_combat._beam_frames(),
+            player_iid, bool(player_interpolated), hd_boost, model_scale,
+            view, _op_log)
+        fb = set(fallback)
+        for k, (ship, iid, _h) in enumerate(rowed):
+            if k in fb:
+                python.append((ship, iid))
+            else:
+                covered.append(iid)
+                note_path(ship, "ships", True)
+    # Native -> Python (a fallback included): reset before the Python body.
+    for ship, iid in python:
+        if note_path(ship, "ships", False):
+            reset(ship, iid)
+    return covered, python
+
+
+def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
+    """The frame's pre-sync player mode through the native cache when the
+    player's item runs natively (so the sync sends nothing twice); False
+    when the caller must run host_loop._set_interp_mode. The path is last
+    frame's, or on first sight the one ships() will take (the same split:
+    a row, the getter gate, the forced preview; a binding fallback cannot be
+    foreseen and costs one repeated push). `force_python` is the sync's."""
+    if not enabled() or not _live() or iid in force_python:
+        return False
+    h = native_combat.slot(player)
+    if h is None or not isinstance(iid, native_combat._h.InstanceId):
+        return False
+    path = _path.get((id(player), "ships"))
+    if path is None:
+        from engine import dev_light_preview
+        path = (dev_light_preview.forced_glow_state() is None
+                and not python_ships("ships", (player,)))
+    if not path:
+        return False
+    native_combat._h.render_feed_interp_mode(h, iid, bool(live), _op_log)
+    xform_buf.note_tracked((iid,))
+    return True
+
+
+def forget_iid(iid) -> None:
+    """The render instance left (or its item changed path): the native
+    cache forgets its "last pushed"."""
+    h = native_combat._h
+    if h is not None and hasattr(h, "render_feed_forget"):
+        h.render_feed_forget(iid)

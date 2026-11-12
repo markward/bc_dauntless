@@ -219,3 +219,297 @@ TEST(render_feed, DarkState) {
     d.set_global(true);
     EXPECT_TRUE(d.is_dark(6));
 }
+
+// ── Item A: the ship render feed ────────────────────────────────────────────
+
+namespace {
+
+// A ShipClass row with a transform slot (index 7, generation 3).
+int64_t feed_ship(World& w) {
+    const int64_t s = w.ship();
+    return s;
+}
+
+int64_t slotted_ship(World& w, int64_t index = 7, int64_t gen = 3) {
+    int64_t s = w.m.register_row(Kind::Object, index, gen, 1);
+    w.m.set_i(s, Field::is_ship_class, 1);
+    w.m.set_i(s, Field::has_real_is_dead, 1);
+    w.m.set_f(s, Field::_life_time, 1.0e9);
+    return s;
+}
+
+InstanceId iid(uint32_t index, uint32_t gen = 1) { return {index, gen}; }
+
+ShipFeedInputs inputs(const FrameTable& frames) {
+    ShipFeedInputs in;
+    in.frames = &frames;
+    in.model_scale = 0.5;
+    in.hd_boost = 1.75;
+    return in;
+}
+
+std::vector<ShipOpKind> kinds(const std::vector<ShipOp>& ops) {
+    std::vector<ShipOpKind> out;
+    for (const ShipOp& o : ops) out.push_back(o.kind);
+    return out;
+}
+
+}  // namespace
+
+// First sight: emissive, sim source, track (not live: the native default,
+// so no Live op), in the Python body's order; a second frame sends nothing.
+TEST(render_feed, ShipFeedFirstFramePushesThenOnlyChanges) {
+    World w;
+    const int64_t s = slotted_ship(w);
+    w.m.set_f(s, Field::_scale, 3.0);
+    FrameTable frames;
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(frames), cache, ops,
+                      fallback);
+    EXPECT_TRUE(fallback.empty());
+    ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{
+                              ShipOpKind::Emissive, ShipOpKind::SimSource,
+                              ShipOpKind::Track}));
+    EXPECT_EQ(ops[0].value, 1.0);
+    EXPECT_EQ(ops[1].index, 7);
+    EXPECT_EQ(ops[1].generation, 3);
+    EXPECT_EQ(ops[1].value, 0.5 * 3.0);
+    EXPECT_EQ(ops[1].off, (Vec3{0.0, 0.0, 0.0}));
+    ops.clear();
+    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(frames), cache, ops,
+                      fallback);
+    EXPECT_TRUE(ops.empty());
+    // SetScale mid-mission: only the sim source moves.
+    w.m.set_f(s, Field::_scale, 1.0);
+    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(frames), cache, ops,
+                      fallback);
+    ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::SimSource}));
+    EXPECT_EQ(ops[0].value, 0.5);
+}
+
+// _emissive_scale_for: dying / dead / dark -> 0, the player the boost.
+TEST(render_feed, ShipFeedEmissive) {
+    World w;
+    const int64_t plain = slotted_ship(w);
+    const int64_t player = slotted_ship(w);
+    const int64_t dying = slotted_ship(w);
+    w.m.set_i(dying, Field::_dying, 1);
+    const int64_t timed = slotted_ship(w);
+    w.m.set_f(timed, Field::_life_time, 3.0);
+    const int64_t dead = slotted_ship(w);
+    w.m.set_i(dead, Field::_dead, 1);
+    const int64_t dark = slotted_ship(w);
+    w.dark.set(dark, true);
+    FrameTable frames;
+    ShipFeedInputs in = inputs(frames);
+    in.player = iid(2);
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark,
+                      {{plain, iid(1)}, {player, iid(2)}, {dying, iid(3)},
+                       {timed, iid(4)}, {dead, iid(5)}, {dark, iid(6)}},
+                      in, cache, ops, fallback);
+    std::vector<double> es;
+    for (const ShipOp& o : ops)
+        if (o.kind == ShipOpKind::Emissive) es.push_back(o.value);
+    EXPECT_EQ(es, (std::vector<double>{1.0, 1.75, 0.0, 0.0, 0.0, 0.0}));
+}
+
+// The player drawn live: Track then Live(true); interpolated again: Live
+// (false); the snap rule on a new slot under a tracked iid.
+TEST(render_feed, ShipFeedInterpModeAndSnap) {
+    World w;
+    const int64_t a = slotted_ship(w, 7, 3);
+    const int64_t b = slotted_ship(w, 9, 4);
+    FrameTable frames;
+    ShipFeedInputs in = inputs(frames);
+    in.player = iid(1);
+    in.player_interpolated = false;
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}}, in, cache, ops, fallback);
+    ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{
+                              ShipOpKind::Emissive, ShipOpKind::SimSource,
+                              ShipOpKind::Track, ShipOpKind::Live}));
+    EXPECT_TRUE(ops[3].live);
+    ops.clear();
+    in.player_interpolated = true;
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}}, in, cache, ops, fallback);
+    ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Live}));
+    EXPECT_FALSE(ops[0].live);
+    ops.clear();
+    // Another object's slot under the same tracked iid: re-sourced, snapped.
+    render_feed_ships(w.m, w.dark, {{b, iid(1)}}, in, cache, ops, fallback);
+    ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::SimSource,
+                                                   ShipOpKind::Snap}));
+    EXPECT_EQ(ops[0].index, 9);
+}
+
+// The view offset from the frames table: zero in the viewed set (None),
+// the anchor difference in a sibling of the same frame.
+TEST(render_feed, ShipFeedViewOffset) {
+    World w;
+    const int64_t view = w.m.register_row(Kind::Set);
+    const int64_t sib = w.m.register_row(Kind::Set);
+    const int64_t here = slotted_ship(w);
+    w.m.set_ref(here, Field::_containing_set, view);
+    const int64_t there = slotted_ship(w);
+    w.m.set_ref(there, Field::_containing_set, sib);
+    FrameTable frames{{view, BeamFrame{0, {100.0, 0.0, 0.0}}},
+                      {sib, BeamFrame{0, {1100.0, -5.0, 2.5}}}};
+    ShipFeedInputs in = inputs(frames);
+    in.view = view;
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark, {{here, iid(1)}, {there, iid(2)}}, in,
+                      cache, ops, fallback);
+    EXPECT_TRUE(fallback.empty());
+    std::vector<Vec3> offs;
+    for (const ShipOp& o : ops)
+        if (o.kind == ShipOpKind::SimSource) offs.push_back(o.off);
+    EXPECT_EQ(offs, (std::vector<Vec3>{{0.0, 0.0, 0.0},
+                                       {1000.0, -5.0, 2.5}}));
+}
+
+// What the mirror cannot answer falls back per ship, with no op for it.
+TEST(render_feed, ShipFeedFallsBack) {
+    World w;
+    const int64_t view = w.m.register_row(Kind::Set);
+    const int64_t unlisted = w.m.register_row(Kind::Set);
+    const int64_t ok = slotted_ship(w);
+    const int64_t not_ship = slotted_ship(w);
+    w.m.set_i(not_ship, Field::is_ship_class, 0);
+    const int64_t stub_dead = slotted_ship(w);
+    w.m.set_i(stub_dead, Field::has_real_is_dead, 0);
+    const int64_t no_slot = feed_ship(w);           // xform_index -1
+    const int64_t odd_set = slotted_ship(w);
+    w.m.set_ref(odd_set, Field::_containing_set, kRefUnrepresentable);
+    const int64_t lost = slotted_ship(w);
+    w.m.set_ref(lost, Field::_containing_set, unlisted);
+    FrameTable frames{{view, BeamFrame{0, {0.0, 0.0, 0.0}}}};
+    ShipFeedInputs in = inputs(frames);
+    in.view = view;
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark,
+                      {{ok, iid(1)}, {not_ship, iid(2)}, {stub_dead, iid(3)},
+                       {no_slot, iid(4)}, {odd_set, iid(5)}, {lost, iid(6)},
+                       {int64_t(123456), iid(7)}},
+                      in, cache, ops, fallback);
+    EXPECT_EQ(fallback, (std::vector<size_t>{1, 2, 3, 4, 5, 6}));
+    for (const ShipOp& o : ops) EXPECT_EQ(o.row, 0u);
+    EXPECT_EQ(cache.size(), 1u);
+    // No viewed set: Python's _view_offset never resolves the ship's set.
+    in.view = -1;
+    fallback.clear();
+    ops.clear();
+    render_feed_ships(w.m, w.dark, {{odd_set, iid(5)}}, in, cache, ops,
+                      fallback);
+    EXPECT_TRUE(fallback.empty());
+}
+
+// forget(iid) and forget_handle(h) clear the "last pushed" cache: the next
+// frame pushes again.
+TEST(render_feed, ShipFeedCacheForgets) {
+    World w;
+    const int64_t a = slotted_ship(w);
+    const int64_t b = slotted_ship(w);
+    FrameTable frames;
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+                      cache, ops, fallback);
+    EXPECT_EQ(cache.size(), 2u);
+    cache.forget(iid(1));
+    EXPECT_EQ(cache.size(), 1u);
+    cache.forget_handle(b);
+    EXPECT_EQ(cache.size(), 0u);
+    ops.clear();
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}}, inputs(frames), cache, ops,
+                      fallback);
+    EXPECT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Emissive,
+                                                   ShipOpKind::SimSource,
+                                                   ShipOpKind::Track}));
+    // A reused slot index with a new generation is another key.
+    ops.clear();
+    render_feed_ships(w.m, w.dark, {{a, iid(1, 2)}}, inputs(frames), cache,
+                      ops, fallback);
+    EXPECT_EQ(ops.size(), 3u);
+}
+
+TEST(render_feed, DarkStateForgetsAnUnregisteredHandle) {
+    DarkState d;
+    d.set(5, true);
+    d.forget(5);
+    EXPECT_FALSE(d.is_dark(5));
+}
+
+// The frame's pre-sync player mode (host_loop._set_interp_mode before the
+// sync) against the same cache: the sync then sends nothing more for it.
+TEST(render_feed, ShipFeedPlayerInterpModeSharesTheCache) {
+    World w;
+    const int64_t p = slotted_ship(w);
+    FrameTable frames;
+    ShipFeedInputs in = inputs(frames);
+    in.player = iid(1);
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    render_feed_interp_mode(cache, p, iid(1), true, ops);
+    ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Track,
+                                                   ShipOpKind::Live}));
+    EXPECT_TRUE(ops[1].live);
+    ops.clear();
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark, {{p, iid(1)}}, in, cache, ops, fallback);
+    EXPECT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Emissive,
+                                                   ShipOpKind::SimSource}));
+    ops.clear();
+    render_feed_interp_mode(cache, p, iid(1), true, ops);
+    EXPECT_TRUE(ops.empty());
+    render_feed_interp_mode(cache, p, iid(1), false, ops);
+    ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Live}));
+    // Its handle is recorded: an unregister forgets it.
+    cache.forget_handle(p);
+    EXPECT_EQ(cache.size(), 0u);
+}
+
+// Each call keeps only the entries it served (and a pre-sync player mode
+// since the last call): an instance that left the native rows is forgotten
+// with no Python-side bookkeeping.
+TEST(render_feed, ShipFeedCallForgetsWhatItDidNotServe) {
+    World w;
+    const int64_t a = slotted_ship(w);
+    const int64_t b = slotted_ship(w);
+    FrameTable frames;
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+                      cache, ops, fallback);
+    EXPECT_EQ(cache.size(), 2u);
+    // The pre-sync mode of a third instance survives the next call that
+    // serves it.
+    render_feed_interp_mode(cache, b, iid(3), true, ops);
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(3)}}, inputs(frames),
+                      cache, ops, fallback);
+    EXPECT_EQ(cache.size(), 2u);
+    ops.clear();
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+                      cache, ops, fallback);
+    // iid(2) was dropped by the call before: it pushes afresh.
+    EXPECT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Emissive,
+                                                   ShipOpKind::SimSource,
+                                                   ShipOpKind::Track}));
+    // A fallback row is not served either.
+    w.m.set_i(b, Field::is_ship_class, 0);
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+                      cache, ops, fallback);
+    EXPECT_EQ(cache.size(), 1u);
+}

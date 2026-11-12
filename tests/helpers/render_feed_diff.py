@@ -152,3 +152,215 @@ def _first_difference(frame, ref, got):
                 frame, i, a, b)
     return "frame %d: call counts differ (%d vs %d)\n  ref %r\n  got %r" % (
         frame, len(rc), len(gc), rc, gc)
+
+
+# ── Item A: the ship render feed (Task 5) ───────────────────────────────────
+#
+# ``run_ships(scene, frames)``: the item keeps a "last pushed" cache per
+# render instance, so each arm keeps its OWN session caches (two
+# ShipSessions over one ship_instances table) across the whole run, and the
+# native arm's native cache lives in C++. Per frame, after the scene's beat:
+#
+# * the REFERENCE arm runs the oracle's pre-sync player mode
+#   (oracle.set_interp_mode, as the frame calls host_loop._set_interp_mode
+#   before the sync) and oracle.sync_instance_transforms;
+# * the NATIVE arm runs host_loop._set_player_interp_mode (the frame's
+#   pre-sync call) and host_loop._sync_instance_transforms.
+#
+# Every push is recorded per render instance, in order: the renderer's
+# set_emissive_scale and the host_io seams (set_instance_sim_source,
+# interp_snap, interp_track, interp_set_live) for Python-path ships, and the
+# native binding's own record of what it applied (native_render_feed's
+# _op_log) for native ships. The per-instance sequences, the warp hides,
+# session.warp_hidden_iids and the transform buffer's tracked set are
+# compared bitwise. The iids are real render instances (the native arm
+# applies to them); the reference arm only records.
+
+from engine import host_io  # noqa: E402
+from engine.core.native_transform_buffer import NativeTransformBuffer  # noqa: E402
+
+
+class ShipSession:
+    """The session fields _sync_instance_transforms reads and writes."""
+
+    def __init__(self, ship_instances):
+        self.ship_instances = ship_instances
+        self.ship_glow_controllers = {}
+        self.emissive_scales = {}
+        self.sim_sources = {}
+        self.interp_modes = {}
+        self.warp_hidden_iids = set()
+        self.planet_instances = {}
+        self.planet_natural_scale = {}
+        self.celestial_instances = {}
+
+
+class ShipScene:
+    """`ship_instances` {ship: InstanceId}; `player` the player ship or
+    None; `beat(frame)` moves the world before the frame;
+    `interpolated(frame)` the frame's player_is_interpolated (None: never
+    set, the manually flown player); `hd_boost` the hull-discharge boost
+    (None: no driver); `python_iids` what the caller sends to Python (the
+    SPV's previewed player)."""
+
+    def __init__(self, ship_instances, player=None, beat=None,
+                 interpolated=None, hd_boost=None, model_scale=0.5,
+                 python_iids=()):
+        self.ship_instances = ship_instances
+        self.player = player
+        self.beat = beat
+        self.interpolated = interpolated
+        self.hd_boost = hd_boost
+        self.model_scale = model_scale
+        self.python_iids = frozenset(python_iids)
+        self.ref = ShipSession(ship_instances)
+        self.nat = ShipSession(ship_instances)
+        self.ref_buf = NativeTransformBuffer()
+        self.nat_buf = NativeTransformBuffer()
+
+
+def _key(iid):
+    return (iid.index, iid.generation) if hasattr(iid, "generation") else iid
+
+
+class _ShipRecorder(Recorder):
+    def __init__(self, log, lightning):
+        super().__init__()
+        self._log = log
+        self._lightning = lightning
+
+    def nebula_lightning_enabled(self):
+        return self._lightning
+
+    def set_emissive_scale(self, iid, scale):
+        self._log.append(("emissive", iid, scale))
+
+
+class _Boost:
+    def __init__(self, v):
+        self._v = v
+
+    def emissive_boost(self):
+        return self._v
+
+
+@contextlib.contextmanager
+def _seams(log):
+    """Record the host_io seams the Python body calls into `log`."""
+    def sim_source(iid, i, g, s, off):
+        log.append(("sim_source", iid, i, g, s, tuple(off)))
+        return True
+
+    def track(iid, track_, compose):
+        log.append(("track", iid, bool(compose)) if track_
+                   else ("untrack", iid))
+
+    patch = {
+        "set_instance_sim_source": sim_source,
+        "interp_snap": lambda iid: log.append(("snap", iid)),
+        "interp_set_live": lambda iid, live: log.append(
+            ("live", iid, bool(live))),
+        "interp_track": track,
+        "interp_compose": lambda alpha: None,
+    }
+    old = {n: getattr(host_io, n) for n in patch}
+    for n, f in patch.items():
+        setattr(host_io, n, f)
+    try:
+        yield
+    finally:
+        for n, f in old.items():
+            setattr(host_io, n, f)
+
+
+def _encode_ops(log):
+    """{iid key: [op, ...]} with floats as float.hex."""
+    out = {}
+    for op in log:
+        kind, iid = op[0], op[1]
+        rest = []
+        for v in op[2:]:
+            if isinstance(v, bool):
+                rest.append(v)
+            elif isinstance(v, float):
+                rest.append(v.hex())
+            elif isinstance(v, tuple):
+                rest.append(tuple(x.hex() for x in v))
+            else:
+                rest.append(v)
+        out.setdefault(_key(iid), []).append((kind,) + tuple(rest))
+    return out
+
+
+def _ship_arm(scene, frame, native):
+    from engine import host_loop
+    from tests.helpers import render_feed_oracle as orc
+    log = []
+    r = _ShipRecorder(log, scene.hd_boost is not None)
+    sess = scene.nat if native else scene.ref
+    buf = scene.nat_buf if native else scene.ref_buf
+    interp = (scene.interpolated(frame) if scene.interpolated is not None
+              else None)
+    player = scene.player
+    hull_visibility.begin_frame()
+    old_boost = host_loop._hull_discharge
+    host_loop._hull_discharge = (_Boost(scene.hd_boost)
+                                 if scene.hd_boost is not None else None)
+    native_render_feed._op_log = log if native else None
+    try:
+        with _seams(log):
+            piid = sess.ship_instances.get(player)
+            if piid is not None:
+                if native:
+                    host_loop._set_player_interp_mode(
+                        sess, buf, player, piid, not interp,
+                        python_iids=scene.python_iids)
+                else:
+                    orc.set_interp_mode(sess, buf, piid, not interp)
+            if native:
+                host_loop._sync_instance_transforms(
+                    r, sess, player, buf, 0.5, 1.0, scene.model_scale,
+                    player_is_interpolated=interp,
+                    python_iids=scene.python_iids)
+            else:
+                orc.sync_instance_transforms(
+                    r, sess, player, buf, 0.5, 1.0, scene.model_scale,
+                    player_is_interpolated=interp)
+    finally:
+        host_loop._hull_discharge = old_boost
+        native_render_feed._op_log = None
+    return (_encode_ops(log), _reasons(),
+            tuple(sorted(_key(i) for i in sess.warp_hidden_iids)),
+            tuple(sorted(_key(i) for i in buf._tracked)))
+
+
+def run_ships(scene, frames, expect_python=0):
+    """None, or the first difference. `expect_python`: how many ships a
+    frame the scene expects on the item's Python path."""
+    for frame in range(frames):
+        if scene.beat is not None:
+            scene.beat(frame)
+        ref = _ship_arm(scene, frame, native=False)
+        # The paths stay: the item's caches and the pre-sync player mode
+        # follow the ship's last path.
+        native_render_feed.reset_counts(keep_paths=True)
+        got = _ship_arm(scene, frame, native=True)
+        if ref != got:
+            names = ("pushes", "hull reasons", "warp_hidden_iids",
+                     "tracked")
+            for name, a, b in zip(names, ref, got):
+                if a != b:
+                    return "frame %d: %s differ\n  ref %r\n  got %r" % (
+                        frame, name, a, b)
+        c = native_render_feed.counts()["ships"]
+        if c["python_ships"] != expect_python:
+            return "frame %d: %d Python ships, expected %d (%r)" % (
+                frame, c["python_ships"], expect_python, c)
+        if c["native_ships"] == 0:
+            return "frame %d: no ship ran natively (%r)" % (frame, c)
+    return None
+
+
+def ship_pushes(scene, frame):
+    """The native arm's pushes of one more frame (no comparison)."""
+    return _ship_arm(scene, frame, native=True)[0]

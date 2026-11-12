@@ -122,6 +122,7 @@ from engine.systems import frames as _frames
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.ships import ShipClass
 from engine.appc.ship_death import _out_of_action as _oa
+from engine.appc import native_render_feed as _nrf
 from engine.appc import glow_maps as _glow_maps
 from engine.appc import passive_state, passive_weapons
 from engine.appc.ship_motion import _effective_motion, _cap_keep, step_vector_velocity, law_step_vector, _no_thrust
@@ -6632,6 +6633,7 @@ class MissionSession:
         for iid in list(self.ship_instances.values()):
             renderer.destroy_instance(iid)
             _forget_part_labels(iid)
+            _nrf.forget_iid(iid)
         for iid in list(self.planet_instances.values()):
             renderer.destroy_instance(iid)
         for iid in list(self.celestial_instances.values()):
@@ -6784,6 +6786,7 @@ def _mark_sim_source(session, ship, iid, model_scale: float) -> None:
     already reads the sim pose. ONE helper for BOTH realize sites, right
     after _mark_rigged. Always pushes: a recycled iid must not look sourced."""
     session.sim_sources.pop(iid, None)
+    _nrf.forget_iid(iid)
     try:
         _ps = float(ship.GetScale())
     except Exception:
@@ -7073,11 +7076,12 @@ def realize_set_objects(session, pSet, renderer, *, verbose: bool = False,
         session.planet_natural_scale[planet] = natural_scale
 
 
-def _forget_render_feed(ship) -> None:
+def _forget_render_feed(ship, iid) -> None:
     """The ship left the render roster: the native render feed forgets its
-    per-ship paths (keyed by id(), which a later object may reuse)."""
-    from engine.appc import native_render_feed as _nrf
+    per-ship paths (keyed by id(), which a later object may reuse) and its
+    instance's "last pushed" (item A's native cache)."""
     _nrf.forget(ship)
+    _nrf.forget_iid(iid)
 
 
 def teardown_set_objects(session, pSet, renderer) -> None:
@@ -7106,7 +7110,7 @@ def teardown_set_objects(session, pSet, renderer) -> None:
             # The transform-slot binding died with the instance; drop the
             # re-bind guard so a re-realized object binds afresh.
             session.slot_bindings.pop(ship, None)
-            _forget_render_feed(ship)
+            _forget_render_feed(ship, iid)
     from engine.planets import atmosphere as _atmosphere
     from engine.planets import surface as _surface
     for planet in list(_iter_planets_in_set(pSet)):
@@ -7345,7 +7349,7 @@ def _reconcile_runtime_instances(session, renderer, *,
                 session.scope_hidden.discard(iid)
                 # The transform-slot binding died with the instance.
                 session.slot_bindings.pop(ship, None)
-                _forget_render_feed(ship)
+                _forget_render_feed(ship, iid)
 
     # PLAYER/CAMERA: detect a player identity change (covers RecreatePlayer).
     _sync_player_identity(session, on_player_change)
@@ -10195,9 +10199,65 @@ def _emissive_scale_for(ship, is_player: bool, hd_boost: float) -> float:
     return hd_boost if is_player else 1.0
 
 
+def _ship_render_python(r, session, xform_buf, ship, iid, is_player, live,
+                        hd_boost, model_scale, view_offset) -> None:
+    """One ship's render feed in Python: the emissive scale, the sim source
+    and the interpolation mode, each against the session's "last pushed".
+    The per-ship fallback of the native item A (engine/appc/
+    native_render_feed.py, native App layer Stage 2: a gated, row-less or
+    SPV-previewed ship, or every ship while the dev forced-glow preview is
+    on) and, with the native render feed off, every ship's.
+    `view_offset(ship)` is the sync's memoised _view_offset."""
+    # Destroyed (dying/dead) ships lose self-illumination —
+    # a dark hulk in space. Hull stays lit by external light.
+    _es = _emissive_scale_for(ship, is_player, hd_boost)
+    if session.emissive_scales.get(iid) != _es:
+        r.set_emissive_scale(iid, _es)
+        session.emissive_scales[iid] = _es
+    _off = view_offset(ship)
+    # NOTE: scale is read live, not interpolated — the buffer only
+    # stores loc+rot. Fine for steady scale; a mid-animation GetScale()
+    # change applies the current scale to the blended pose
+    # (imperceptible).
+    try:
+        _ps = float(ship.GetScale())
+    except Exception:
+        _ps = 1.0
+    # Every ship, the player included: gameplay point queries read this
+    # sim pose whatever is drawn (phase 3a), and the native compose draws
+    # from it (phase 3c).
+    _push_sim_source(session, ship, iid, model_scale * _ps, _off)
+    _set_interp_mode(session, xform_buf, iid, live)
+
+
+def _reset_ship_render(session, iid) -> None:
+    """The ship's render feed changed path (spec §6 call 8): both "last
+    pushed" caches forget it and its live flag goes back to the native
+    default, so the new path pushes everything once. No state moves
+    between the paths."""
+    session.emissive_scales.pop(iid, None)
+    session.sim_sources.pop(iid, None)
+    session.interp_modes.pop(iid, None)
+    _nrf.forget_iid(iid)
+    host_io.interp_set_live(iid, False)
+
+
+def _set_player_interp_mode(session, xform_buf, player, iid, live,
+                            python_iids=()) -> None:
+    """The frame's pre-sync player mode (before the camera samples the
+    drawn pose): through the cache that owns the player's render feed, the
+    native one while its item runs natively, else `_set_interp_mode`'s.
+    One owner per ship, so the sync that follows sends nothing twice (our
+    design). `python_iids` is what the sync is given."""
+    if not _nrf.player_interp_mode(player, iid, live, xform_buf,
+                                   force_python=python_iids):
+        _set_interp_mode(session, xform_buf, iid, live)
+
+
 def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
                               game_time, model_scale, player_control=None,
-                              player_is_interpolated=None) -> None:
+                              player_is_interpolated=None,
+                              python_iids=()) -> None:
     """Draw ship + planet world transforms for one frame.
 
     Ships (phase 3c): no matrix is built or pushed here. Every ship's render
@@ -10235,6 +10295,14 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     Articulation is NOT pushed here (phase 3a): the node overrides follow
     the sim pose per change, through `pose_sink` -> `_push_articulation`.
     `_sync_spv_articulation` is the SPV's unguarded per-frame sweep.
+
+    The emissive scale, the sim source and the interpolation mode are the
+    native render feed's item A (engine/appc/native_render_feed.py, native
+    App layer Stage 2): one native call decides and pushes them from the
+    combat mirror for every ship it can; `_ship_render_python` runs the
+    rest. `python_iids` are sent to Python whatever (the SPV's previewed
+    player, spec §6 call 10). The glow controller and the warp hide stay
+    Python here.
     """
     # player is always set when a session exists, so _player_iid is a
     # real iid (never None) at runtime.
@@ -10263,7 +10331,6 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     # The ships this frame's warp hide hides. A frozen frame skips this sync,
     # so it re-records the reason from here (`_run_frame_sim`).
     _warp_hid_iids = set()
-    _live_ship_iids = []
     # Hull-discharge emissive boost for the player: `_hull_discharge` is a
     # module global (HullDischargeDriver | None).  Returns exactly 1.0 when
     # idle / toggle-off / driver-None, so the hull is never left stuck bright.
@@ -10283,7 +10350,8 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     # regions are never touched at all. Same read the emitter lights make, so
     # volumes and cast light spool up and burst together.
     _player_warp_glow = _warp_glow_envelope(player)
-    for ship, iid in session.ship_instances.items():
+    _pairs = list(session.ship_instances.items())
+    for ship, iid in _pairs:
         _wg = session.ship_glow_controllers.get(iid)
         if _wg is not None:
             # The player polls its glow state every frame; AI ships at 20 Hz
@@ -10292,31 +10360,27 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
                        _player_throttle_frac if ship is player else None,
                        _player_warp_glow if ship is player else None,
                        is_player=ship is player)
-        # Destroyed (dying/dead) ships lose self-illumination —
-        # a dark hulk in space. Hull stays lit by external light.
-        _es = _emissive_scale_for(ship, ship is player, _hd_boost)
-        if session.emissive_scales.get(iid) != _es:
-            r.set_emissive_scale(iid, _es)
-            session.emissive_scales[iid] = _es
-        _off = _view_offset(ship)
-        # NOTE: scale is read live, not interpolated — the buffer only
-        # stores loc+rot. Fine for steady scale; a mid-animation GetScale()
-        # change applies the current scale to the blended pose
-        # (imperceptible).
-        try:
-            _ps = float(ship.GetScale())
-        except Exception:
-            _ps = 1.0
-        # Every ship, the player included: gameplay point queries read this
-        # sim pose whatever is drawn (phase 3a), and the native compose draws
-        # from it (phase 3c).
-        _push_sim_source(session, ship, iid, model_scale * _ps, _off)
-        _set_interp_mode(session, xform_buf, iid,
-                         iid == _player_iid and not player_is_interpolated)
-        _live_ship_iids.append(iid)
-        if iid == _player_iid and _off is None:
-            continue
-        if _warp_hide:
+    _native = _nrf.ships(
+        _pairs, _player_iid, player_is_interpolated, _hd_boost, model_scale,
+        lambda _s, _i: _reset_ship_render(session, _i),
+        force_python=python_iids)
+    if _native is None:
+        _python = _pairs
+    else:
+        _covered, _python = _native
+        if _covered:
+            xform_buf.note_tracked(_covered)
+    for ship, iid in _python:
+        _ship_render_python(
+            r, session, xform_buf, ship, iid, ship is player,
+            iid == _player_iid and not player_is_interpolated,
+            _hd_boost, model_scale, _view_offset)
+    _live_ship_iids = [iid for _s, iid in _pairs]
+    if _warp_hide:
+        for ship, iid in _pairs:
+            # The player stays drawn in its own (viewed) set.
+            if iid == _player_iid and _view_offset(ship) is None:
+                continue
             hull_visibility.hide(iid, "warp")
             _warp_hid_iids.add(iid)
     # One native call draws every tracked ship (contradiction 10: here, not
@@ -10859,6 +10923,9 @@ class FrameSimContext:
     # The last running frame's player interpolation flag (the motion
     # trace's; None until a running frame sets it).
     interp_player: Any = None
+    # The Ship Property Viewer panel (or _NULL_PICKER): while it is open the
+    # previewed player's render feed runs Python (spec §6 call 10).
+    spv_panel: Any = None
 
 
 class FrameSimResult(NamedTuple):
@@ -11595,9 +11662,18 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                 _interp_player = _player_render_interpolated(
                     player, sim_frozen=pause.sim_frozen,
                     cutscene_active=_active_cutscene_camera() is not None)
+                # The SPV's previewed player runs its render feed in
+                # Python (spec §6 call 10): here and in the sync below.
+                _spv = ctx.spv_panel
+                _spv_python = (
+                    (_player_iid_i,)
+                    if (_player_iid_i is not None and _spv is not None
+                        and dev_mode.is_enabled() and _spv.is_open())
+                    else ())
                 if _player_iid_i is not None:
-                    _set_interp_mode(session, _xform_buf,
-                                     _player_iid_i, not _interp_player)
+                    _set_player_interp_mode(session, _xform_buf, player,
+                                            _player_iid_i, not _interp_player,
+                                            python_iids=_spv_python)
                 # The frame-end publish: every tracked ship's current
                 # snapshot from the live store, after every per-frame
                 # pose writer and before the camera samples it.
@@ -11649,7 +11725,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                     r, session, player, _xform_buf, _interp_alpha,
                     App.g_kUtopiaModule.GetGameTime(), BC_MODEL_SCALE,
                     player_control=player_control,
-                    player_is_interpolated=_interp_player)
+                    player_is_interpolated=_interp_player,
+                    python_iids=_spv_python)
     else:
         # Frozen frame (pause, DevTools): no sim ran, so nothing
         # changed the view; reconcile as every frame always has, still
@@ -12966,6 +13043,7 @@ def run(mission_name: Optional[str] = None,
             crew_menu_panel=crew_menu_panel,
             perf_monitor_panel=perf_monitor_panel,
             configuration_panel=configuration_panel,
+            spv_panel=ship_property_viewer,
             collisions=collisions,
             verbose=verbose,
             tick_dt=TICK_DT,
