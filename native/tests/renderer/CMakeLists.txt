@@ -5,6 +5,7 @@ add_executable(renderer_tests
     pipeline_test.cc
     frame_test.cc
     alpha_blend_test.cc
+    alpha_blend_render_test.cc
     frame_timer_test.cc
     plating_damage_test.cc
     part_severance_check_test.cc

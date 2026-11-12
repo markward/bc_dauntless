@@ -1,5 +1,6 @@
 // native/src/renderer/frame.cc
 #include "renderer/frame.h"
+#include "renderer/alpha_blend.h"
 #include "renderer/lighting.h"
 #include "renderer/pipeline.h"
 #include "renderer/bone_palette.h"
@@ -820,6 +821,8 @@ static std::vector<glm::mat4> node_worlds_for(
 struct MeshFilter {
     const std::vector<plating::MeshRecordSubset>* subsets = nullptr;
     bool with_records = false;
+    // Which meshes by their material's blending (draw_model's `blend`).
+    BlendSelect blend = BlendSelect::Solid;
 };
 
 // Whether mesh `mesh_idx` of a plated draw needs the plating program: it has
@@ -1134,6 +1137,11 @@ static void draw_model_pass(const assets::Model& model,
                     filter.with_records)
                 continue;
             const auto& mesh = model.meshes[mesh_idx];
+            const auto& mat = assets::material_or_default(model, mesh.material_index());
+            // Solid draws the meshes whose material does not blend, Blended
+            // those that do (spec 2026-11-12 §6.1).
+            const bool blend_phase = filter.blend == BlendSelect::Blended;
+            if (mat.blend_enabled != blend_phase) continue;
             // Material, textures and decal mask still come from `mesh`; only
             // the geometry is substituted. EVERY draw sets u_sphere_map:
             // uniforms persist, so a skipped 0 would leak 1 onto the next ship.
@@ -1179,7 +1187,6 @@ static void draw_model_pass(const assets::Model& model,
             prog.set_mat4("u_node_rest_fix",
                           (!skinned && articulated) ? rest_fix[i] : glm::mat4(1.0f));
 
-            const auto& mat = assets::material_or_default(model, mesh.material_index());
             prog.set_vec3("u_diffuse_color", mat.diffuse);
             prog.set_vec3("u_emissive_color", mat.emissive);
             // Self-illumination scale (1 = normal, 0 = destroyed/dark hull).
@@ -1279,6 +1286,17 @@ static void draw_model_pass(const assets::Model& model,
             }
             prog.set_int("u_decal_enabled_mask", mesh_decals & decals_available);
 
+            // Blended output (opaque.frag u_blend_output): set on EVERY draw,
+            // 0 for a solid one, so a blended draw's mode never leaks.
+            if (blend_phase) {
+                const BlendState bs = blend_state_for(mat);
+                prog.set_int("u_blend_output", static_cast<int>(bs.output));
+                prog.set_float("u_material_alpha", mat.alpha);
+                apply_blend_state(bs);
+            } else {
+                prog.set_int("u_blend_output", 0);
+            }
+
             glBindVertexArray(draw_mesh.vao());
             glDrawElements(GL_TRIANGLES, draw_mesh.index_count(), GL_UNSIGNED_INT, nullptr);
             ++g_draw_model_mesh_draws;
@@ -1316,7 +1334,8 @@ void draw_model(const assets::Model& model,
                 bool plating_far,
                 const PlatingMeshRecords* plating_mesh_records,
                 Shader* stock_shader,
-                bool plating_rock) {
+                bool plating_rock,
+                BlendSelect blend) {
     // A plated draw with per-mesh subsets splits its meshes: the record-free
     // ones through the stock program first, then the rest through plating,
     // so the instance switches program at most once. No split for a skinned
@@ -1337,7 +1356,7 @@ void draw_model(const assets::Model& model,
                         plating_rock);
     };
     if (split == nullptr) {
-        pass(shader, plating, plating_mesh_records, MeshFilter{});
+        pass(shader, plating, plating_mesh_records, MeshFilter{nullptr, false, blend});
         return;
     }
     bool any_free = false, any_plated = false;
@@ -1348,8 +1367,8 @@ void draw_model(const assets::Model& model,
         }
     }
     // The stock half gets exactly a stock draw's uniforms: no plating list.
-    if (any_free) pass(*stock_shader, nullptr, nullptr, MeshFilter{split, false});
-    if (any_plated) pass(shader, plating, plating_mesh_records, MeshFilter{split, true});
+    if (any_free) pass(*stock_shader, nullptr, nullptr, MeshFilter{split, false, blend});
+    if (any_plated) pass(shader, plating, plating_mesh_records, MeshFilter{split, true, blend});
 }
 
 // SPIKE (damage redesign): the lean marking draw (submit_plating_interior).
@@ -1568,6 +1587,87 @@ void FrameSubmitter::submit_opaque_in_pass(const scenegraph::World& world,
                                            const std::vector<DynamicLightDescriptor>* dyn_lights,
                                            const std::vector<SunDescriptor>* suns,
                                            const planet_detail::PlanetDetailPass* detail) {
+    submit_in_pass_impl(world, camera, pipeline, lookup, lighting, pass, decal_time,
+                        ambient_scale, dyn_lights, suns, detail, BlendSelect::Solid);
+}
+
+void FrameSubmitter::submit_blended_in_pass(const scenegraph::World& world,
+                                            const scenegraph::Camera& camera,
+                                            Pipeline& pipeline,
+                                            const ModelLookup& lookup,
+                                            const Lighting& lighting,
+                                            scenegraph::Pass pass,
+                                            float decal_time,
+                                            float ambient_scale,
+                                            const std::vector<DynamicLightDescriptor>* dyn_lights,
+                                            const std::vector<SunDescriptor>* suns,
+                                            const planet_detail::PlanetDetailPass* detail) {
+    submit_in_pass_impl(world, camera, pipeline, lookup, lighting, pass, decal_time,
+                        ambient_scale, dyn_lights, suns, detail, BlendSelect::Blended);
+}
+
+// Whether every blended material of `m` sets NiAlphaProperty bit 13 ("no
+// sorter"): such an instance draws in world order, ahead of the sorted rest.
+static bool blended_materials_all_unsorted(const assets::Model& m) {
+    for (const auto& mat : m.materials)
+        if (mat.blend_enabled && !mat.no_sorter) return false;
+    return true;
+}
+
+void FrameSubmitter::submit_in_pass_impl(const scenegraph::World& world,
+                                         const scenegraph::Camera& camera,
+                                         Pipeline& pipeline,
+                                         const ModelLookup& lookup,
+                                         const Lighting& lighting,
+                                         scenegraph::Pass pass,
+                                         float decal_time,
+                                         float ambient_scale,
+                                         const std::vector<DynamicLightDescriptor>* dyn_lights,
+                                         const std::vector<SunDescriptor>* suns,
+                                         const planet_detail::PlanetDetailPass* detail,
+                                         BlendSelect blend) {
+    const bool blended = blend == BlendSelect::Blended;
+    // The solid phase counts into opaque_stats(), the blended into its own.
+    HullDrawStats& stats = blended ? blended_stats_ : opaque_stats_;
+    const bool cull = hull_cull_enabled();
+    const Frustum frustum(camera.proj_matrix() * camera.view_matrix());
+
+    // Blended phase (spec 2026-11-12 §6.2): the instances to draw and their
+    // order, decided before any GL work so a scene without a blended shape
+    // touches no state or program. Same far-tier skip and frustum cull as
+    // the solid phase. "No sorter" instances first, in world order; the rest
+    // far to near by camera distance to the bounds centre.
+    std::vector<const scenegraph::Instance*> blended_order;
+    if (blended) {
+        struct ByDistance {
+            const scenegraph::Instance* inst;
+            float dist;
+        };
+        std::vector<ByDistance> sorted;
+        const glm::vec3 eye = glm::vec3(glm::inverse(camera.view_matrix())[3]);
+        world.for_each_visible_in_pass(pass, [&](const scenegraph::Instance& inst) {
+            if (inst.far_fade >= 1.0f) return;
+            const assets::Model* m = lookup(inst.model_handle);
+            if (m == nullptr || !assets::model_has_blended_material(*m)) return;
+            const ModelBounds& b = model_bounds(inst.model_handle, *m);
+            if (cull && !hull_visible(frustum, inst.world, b.centre, b.radius,
+                                      hull_cullable(b, inst))) {
+                ++stats.culled;
+                return;
+            }
+            if (blended_materials_all_unsorted(*m)) {
+                blended_order.push_back(&inst);
+                return;
+            }
+            const glm::vec3 c = glm::vec3(inst.world * glm::vec4(b.centre, 1.0f));
+            sorted.push_back({&inst, glm::length(c - eye)});
+        });
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [](const ByDistance& a, const ByDistance& b) { return a.dist > b.dist; });
+        for (const ByDistance& s : sorted) blended_order.push_back(s.inst);
+        if (blended_order.empty()) return;
+    }
+
     // See submit_opaque: configure the common per-frame uniforms on BOTH the
     // static and skinned programs. The static-program set is unchanged.
     auto configure_common = [&](Shader& s) {
@@ -1606,11 +1706,15 @@ void FrameSubmitter::submit_opaque_in_pass(const scenegraph::World& world,
     // configured the first time a draw in this pass needs it, so an
     // undamaged scene never touches it.
     bool plating_configured = false;
-    plating_far_draws_last_frame_ = 0;
-    // Drop cached lists of instances no longer in the world.
-    for (auto it = plating_list_cache_.begin(); it != plating_list_cache_.end();) {
-        if (world.is_valid(it->first)) ++it;
-        else it = plating_list_cache_.erase(it);
+    // The plating caches belong to the solid phase: the blended phase runs
+    // after it in the same frame and must not reset or prune them.
+    if (!blended) {
+        plating_far_draws_last_frame_ = 0;
+        // Drop cached lists of instances no longer in the world.
+        for (auto it = plating_list_cache_.begin(); it != plating_list_cache_.end();) {
+            if (world.is_valid(it->first)) ++it;
+            else it = plating_list_cache_.erase(it);
+        }
     }
 
     const GLuint white = ensure_white_texture();
@@ -1618,25 +1722,10 @@ void FrameSubmitter::submit_opaque_in_pass(const scenegraph::World& world,
     static const std::vector<SunDescriptor> kNoSuns;
 
     const int mesh_draws_before = g_draw_model_mesh_draws;
-    const bool cull = hull_cull_enabled();
-    const Frustum frustum(camera.proj_matrix() * camera.view_matrix());
-    world.for_each_visible_in_pass(pass, [&](const scenegraph::Instance& inst) {
-        // Far tier (far-tier spec §3): a mesh fully handed to its impostor is
-        // not drawn at all.
-        if (inst.far_fade >= 1.0f) return;
-        const assets::Model* m = lookup(inst.model_handle);
-        // Phase 5a: a hull wholly outside THIS camera's frustum is skipped
-        // before any per-instance work (the viewscreen feed culls against its
-        // own camera, the main view against its).
-        if (cull && m) {
-            const ModelBounds& b = model_bounds(inst.model_handle, *m);
-            if (!hull_visible(frustum, inst.world, b.centre, b.radius,
-                              hull_cullable(b, inst))) {
-                ++opaque_stats_.culled;
-                return;
-            }
-        }
-        ++opaque_stats_.instances;
+    // One instance, after its far-tier skip and cull: identical in both
+    // phases except for which meshes draw_model takes (`blend`).
+    auto draw_instance = [&](const scenegraph::Instance& inst, const assets::Model* m) {
+        ++stats.instances;
         const float rim_strength =
             (dauntless_rim::enabled() && inst.rim_eligible)
                 ? inst.rim_strength * dauntless_rim::kStrengthScale : 0.0f;
@@ -1706,7 +1795,8 @@ void FrameSubmitter::submit_opaque_in_pass(const scenegraph::World& world,
             const ModelBounds& bounds = model_bounds(inst.model_handle, *m);
             plating_far = !interior_is_near(inst, bounds.centre, bounds.radius, camera,
                                             interior_policy_);
-            if (plating_far) ++plating_far_draws_last_frame_;
+            // Counted once a frame, by the solid phase.
+            if (plating_far && !blended) ++plating_far_draws_last_frame_;
         }
         // Far tier: a fading mesh screen-doors against its impostor. Set on
         // every program that may draw (draw_model picks one); reset only when
@@ -1763,7 +1853,7 @@ void FrameSubmitter::submit_opaque_in_pass(const scenegraph::World& world,
                           // force-program probe (params[26]) or part hiding:
                           // every mesh plating.
                           (force_plating || part_hiding) ? nullptr : &shader,
-                          inst.surface_is_rock);
+                          inst.surface_is_rock, blend);
         if (inst.far_fade != 0.0f) {
             shader.use();
             shader.set_float("u_dither_fade", 0.0f);
@@ -1778,8 +1868,62 @@ void FrameSubmitter::submit_opaque_in_pass(const scenegraph::World& world,
                 pipeline.plating_shader().set_float("u_dither_fade", 0.0f);
             }
         }
-    });
-    opaque_stats_.mesh_draws += g_draw_model_mesh_draws - mesh_draws_before;
+    };
+
+    if (!blended) {
+        world.for_each_visible_in_pass(pass, [&](const scenegraph::Instance& inst) {
+            // Far tier (far-tier spec §3): a mesh fully handed to its impostor is
+            // not drawn at all.
+            if (inst.far_fade >= 1.0f) return;
+            const assets::Model* m = lookup(inst.model_handle);
+            // Phase 5a: a hull wholly outside THIS camera's frustum is skipped
+            // before any per-instance work (the viewscreen feed culls against its
+            // own camera, the main view against its).
+            if (cull && m) {
+                const ModelBounds& b = model_bounds(inst.model_handle, *m);
+                if (!hull_visible(frustum, inst.world, b.centre, b.radius,
+                                  hull_cullable(b, inst))) {
+                    ++stats.culled;
+                    return;
+                }
+            }
+            draw_instance(inst, m);
+        });
+    } else {
+        // Blended shapes never write depth, whatever NiZBufferProperty says
+        // (spec §6.2); the depth test stays as the solid phase left it. Each
+        // mesh sets its own factors (apply_blend_state), so the caller's
+        // factors are put back after: later passes enable GL_BLEND and rely
+        // on them.
+        GLint saved_src_rgb = GL_ONE, saved_dst_rgb = GL_ZERO;
+        GLint saved_src_a = GL_ONE, saved_dst_a = GL_ZERO;
+        glGetIntegerv(GL_BLEND_SRC_RGB, &saved_src_rgb);
+        glGetIntegerv(GL_BLEND_DST_RGB, &saved_dst_rgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &saved_src_a);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &saved_dst_a);
+        glEnable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        for (const scenegraph::Instance* inst : blended_order)
+            draw_instance(*inst, lookup(inst->model_handle));
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glBlendFuncSeparate(static_cast<GLenum>(saved_src_rgb),
+                            static_cast<GLenum>(saved_dst_rgb),
+                            static_cast<GLenum>(saved_src_a),
+                            static_cast<GLenum>(saved_dst_a));
+        // Leave every program this phase drew through in solid output, so a
+        // later draw outside draw_model (the plating mark) never inherits a
+        // blended mode.
+        auto solid_output = [](Shader& s) {
+            s.use();
+            s.set_int("u_blend_output", 0);
+        };
+        solid_output(shader);
+        solid_output(pipeline.skinned_shader());
+        if (detail_target) solid_output(pipeline.planet_shader());
+        if (plating_configured) solid_output(pipeline.plating_shader());
+    }
+    stats.mesh_draws += g_draw_model_mesh_draws - mesh_draws_before;
 }
 
 FrameSubmitter::PlatingListCacheEntry& FrameSubmitter::plating_entry_for(

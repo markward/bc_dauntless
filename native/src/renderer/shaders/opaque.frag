@@ -21,6 +21,14 @@ uniform int u_impostor_blend;
 // pixel with any coverage and output the coverage as alpha. 0 = the
 // screen-noise coverage dissolve (single-sampled target). Set only by FarPass's solid impostor draw.
 uniform int u_alpha_to_coverage;
+// NiAlphaProperty blending (spec 2026-11-12 §6.2), set by draw_model on every
+// draw: 0 = solid (byte-identical); 1 = premultiplied, the base colour
+// weighted by a = base alpha * u_material_alpha with the glow added unweighted,
+// for ONE / ONE_MINUS_SRC_ALPHA; 2 = straight (colour, a) for any other
+// authored factor pair. u_material_alpha is NiMaterialProperty alpha, read
+// only when u_blend_output != 0.
+uniform int u_blend_output;
+uniform float u_material_alpha;
 
 uniform sampler2D u_base_color;
 uniform vec3 u_diffuse_color;
@@ -1662,6 +1670,9 @@ void main() {
         ? textureGrad(u_base_color, g_uv, sp_dx, sp_dy)
         : texture(u_base_color, v_uv);
 #endif
+    // The drawn base's own alpha, before the coverage cutout may force it:
+    // a blended draw's coverage (u_blend_output).
+    float g_blend_alpha = base.a;
 #ifdef PLANET_SURFACE
     if (pd_w > 0.0) {
         // Water mask (spec §6): the BC texel's linear distance from the
@@ -2170,6 +2181,9 @@ void main() {
     vec3 self_illum = u_emissive_scale *
         (u_emissive_color * base.rgb
          + glow_rgb * glow.a * gf * nac * region_gain * glow_alive);
+    // The glow-map term alone, for a blended draw: added on top of the
+    // alpha-weighted colour, never weighted by the base alpha itself.
+    vec3 blend_glow = u_emissive_scale * glow_rgb * glow.a * gf * nac * region_gain * glow_alive;
 
     // Emissive surfaces are light SOURCES, not mirrors. Suppress the reflective
     // diffuse + specular terms where the glow map emits, so a sunlit glow strip
@@ -2216,6 +2230,13 @@ void main() {
         if (code != 0) out_alpha = float(code);
     }
     frag_color = vec4(final_color, out_alpha);
+    if (u_blend_output != 0) {
+        float a = g_blend_alpha * u_material_alpha;
+        if (u_blend_output == 1)
+            frag_color = vec4((final_color - blend_glow) * a + blend_glow, a);
+        else
+            frag_color = vec4(final_color, a);
+    }
 #ifdef IMPOSTOR_VIEWS
     if (u_alpha_to_coverage != 0 && out_alpha == 1.0)   // sharpened coverage -> MSAA samples
         frag_color.a = clamp((g_imp_base.a - 0.5) * 3.0 + 0.5, 0.0, 1.0);

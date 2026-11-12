@@ -319,6 +319,12 @@ struct PlatingMeshRecords {
     const plating::RimList* rims = nullptr;
 };
 
+/// Which meshes a draw takes by their material's NiAlphaProperty blending
+/// (spec 2026-11-12 §6.1): Solid = blending off (every draw outside the
+/// space pass's blended phase), Blended = blending on, drawn through the
+/// material's blend state (renderer/alpha_blend.h).
+enum class BlendSelect { Solid, Blended };
+
 /// Draw a single model instance. Picks the skinned program when the model has
 /// a skeleton AND a non-empty bone palette is supplied; otherwise draws through
 /// the static `shader` byte-identically to the pre-skinning path. Declared here
@@ -395,7 +401,12 @@ void draw_model(const assets::Model& model,
                 // Plating draws only: a rock (Instance::surface_is_rock), as
                 // u_plating_rock. No panels, ribs or members; a cut where wear
                 // passes breach, and a far crater painted as darkened rock.
-                bool plating_rock = false);
+                bool plating_rock = false,
+                // Solid draws only the meshes whose material does not blend;
+                // Blended draws only those that do, each through its blend
+                // state (the caller enables GL_BLEND and turns depth writes
+                // off around the blended phase).
+                BlendSelect blend = BlendSelect::Solid);
 
 /// TEST counters, process-wide and monotonic (read deltas). Computations of
 /// a model's per-mesh plating record subsets (plating::mesh_record_subsets),
@@ -518,6 +529,27 @@ public:
                                // other draw (and nullptr) is exactly today's.
                                const planet_detail::PlanetDetailPass* detail = nullptr);
 
+    /// The blended phase (spec 2026-11-12 §6.2): after every solid draw of
+    /// the pass, the meshes whose NiAlphaProperty enables blending. Same
+    /// instances, cull and per-instance body as submit_opaque_in_pass;
+    /// instances whose blended materials all set "no sorter" draw first in
+    /// world order, the rest far to near by camera distance to their bounds
+    /// centre. GL_BLEND on and depth writes off for the phase, restored to
+    /// off / on after. Counts into blended_stats(), never opaque_stats(),
+    /// and leaves the plating caches alone. No blended instance: returns
+    /// before touching GL state or any program.
+    void submit_blended_in_pass(const scenegraph::World& world,
+                                const scenegraph::Camera& camera,
+                                Pipeline& pipeline,
+                                const ModelLookup& lookup,
+                                const Lighting& lighting,
+                                scenegraph::Pass pass,
+                                float decal_time = 0.0f,
+                                float ambient_scale = 1.0f,
+                                const std::vector<DynamicLightDescriptor>* dyn_lights = nullptr,
+                                const std::vector<SunDescriptor>* suns = nullptr,
+                                const planet_detail::PlanetDetailPass* detail = nullptr);
+
     /// Hull interior under the plating tear. For each visible Space instance
     /// with far_fade < 1, a model, wants_plating and torn_possible (world
     /// order), stamps stencil value 2 + k (k = ordinal; stops after 255)
@@ -593,6 +625,12 @@ public:
     const HullDrawStats& opaque_stats() const { return opaque_stats_; }
     void reset_opaque_stats() { opaque_stats_ = HullDrawStats{}; }
 
+    /// submit_blended_in_pass's load, summed like opaque_stats() since the
+    /// last reset_blended_stats() (the host resets both together).
+    /// `instances` / `culled` count only instances with a blended material.
+    const HullDrawStats& blended_stats() const { return blended_stats_; }
+    void reset_blended_stats() { blended_stats_ = HullDrawStats{}; }
+
     /// Draw a SINGLE instance (by id) through the full opaque lighting/texture
     /// path, ignoring its visibility flag. Used by the Ship Property Viewer's
     /// hull-texture mode to render just the inspected ship on the isolated
@@ -608,6 +646,21 @@ public:
                                 const std::vector<DynamicLightDescriptor>* dyn_lights = nullptr);
 
 private:
+    /// submit_opaque_in_pass (Solid) and submit_blended_in_pass (Blended):
+    /// one per-instance body for both phases.
+    void submit_in_pass_impl(const scenegraph::World& world,
+                             const scenegraph::Camera& camera,
+                             Pipeline& pipeline,
+                             const ModelLookup& lookup,
+                             const Lighting& lighting,
+                             scenegraph::Pass pass,
+                             float decal_time,
+                             float ambient_scale,
+                             const std::vector<DynamicLightDescriptor>* dyn_lights,
+                             const std::vector<SunDescriptor>* suns,
+                             const planet_detail::PlanetDetailPass* detail,
+                             BlendSelect blend);
+
     /// Lazily-allocated 1x1 white texture used as a fallback when a material
     /// has no Base-stage texture. Keeps the sampler bound to a valid object
     /// so the shader's texture(...) sample returns white instead of black
@@ -667,6 +720,7 @@ private:
     int plating_interiors_last_frame_ = 0;
     int plating_far_draws_last_frame_ = 0;
     HullDrawStats opaque_stats_;
+    HullDrawStats blended_stats_;
     InteriorPolicy interior_policy_;
     HullInteriorPass hull_interior_;
 };
