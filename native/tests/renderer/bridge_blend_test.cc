@@ -23,6 +23,7 @@
 #include <assets/material.h>
 #include <assets/mesh.h>
 #include <assets/model.h>
+#include <assets/skeleton.h>
 #include <assets/texture.h>
 
 #include <glm/glm.hpp>
@@ -86,6 +87,42 @@ void add_blended_quad(assets::Model& m, float y0, float y1, float z0, float z1,
     walk.insert(walk.begin(), static_cast<int>(m.meshes.size()) - 1);
 }
 
+// A one-bone skinned "officer" (sub-pass B draws any Pass::Bridge model with
+// a skeleton): one opaque quad in the plane x = `x`, facing the camera,
+// spanning y0..y1, z0..z1, with a 1x1 `rgb` Base. The bone is identity at
+// bind, so the palette leaves the quad where it is authored.
+std::unique_ptr<assets::Model> make_quad_officer(float x, float y0, float y1, float z0,
+                                                 float z1, glm::vec3 rgb) {
+    auto m = std::make_unique<assets::Model>();
+    const glm::vec3 c[4] = {{x, y0, z0}, {x, y1, z0}, {x, y1, z1}, {x, y0, z1}};
+    assets::MeshCpu cpu;
+    append_quad(cpu, c, {1, 0, 0}, glm::ivec2(1, 2));
+    for (auto& v : cpu.vertices) {
+        v.bone_indices = glm::u8vec4(0, 0, 0, 0);
+        v.bone_weights = glm::u8vec4(255, 0, 0, 0);
+    }
+    cpu.material_index = 0;
+    cpu.node_index = 0;
+    m->meshes.push_back(assets::upload_mesh(cpu));
+    m->meshes.back().set_cpu_data(cpu);
+    m->textures.push_back(solid_1x1(glm::vec4(rgb, 1.0f)));
+    assets::Material mat;
+    mat.stages[static_cast<std::size_t>(assets::Material::StageSlot::Base)].texture_index = 0;
+    m->materials.push_back(mat);
+    assets::Node root;
+    root.name = "root";
+    root.parent_index = -1;
+    root.local_transform = glm::mat4(1.0f);
+    root.meshes = {0};
+    m->nodes.push_back(std::move(root));
+    m->root_node = 0;
+    assets::Bone bone;
+    bone.name = "Bip01";
+    m->skeleton.bones.push_back(bone);
+    m->skeleton.root_bone_index = 0;
+    return m;
+}
+
 class BridgeBlend : public ::testing::Test {
 protected:
     std::unique_ptr<renderer::Window> w;
@@ -105,13 +142,21 @@ protected:
     }
 
     /// Renders `model` as the main bridge (Pass::Bridge, no set filter) and
-    /// returns the RGBA float pixels, bottom row first.
-    std::vector<float> render(const assets::Model& model) {
+    /// returns the RGBA float pixels, bottom row first. `officer` (a skinned
+    /// model, sub-pass B) is drawn beside it when given.
+    std::vector<float> render(const assets::Model& model,
+                              const assets::Model* officer = nullptr) {
         scenegraph::World world;
         auto iid = world.create_instance(
             reinterpret_cast<scenegraph::ModelHandle>(&model));
         world.set_world_transform(iid, glm::mat4(1.0f));
         world.set_pass(iid, scenegraph::Pass::Bridge);
+        if (officer != nullptr) {
+            auto oid = world.create_instance(
+                reinterpret_cast<scenegraph::ModelHandle>(officer));
+            world.set_world_transform(oid, glm::mat4(1.0f));
+            world.set_pass(oid, scenegraph::Pass::Bridge);
+        }
         // A bright set: a wall-facing (+X) white surface gets the downlight's
         // middle share, which at ambient 0.6 reads only ~0.37.
         renderer::Lighting lighting;
@@ -241,4 +286,31 @@ TEST_F(BridgeBlend, SortsFarToNearUnlessNoSorter) {
         // "No sorter": walk order, green (near) first, then blue over it.
         EXPECT_GT(c.b, c.g * 1.3f) << c.r << " " << c.g << " " << c.b;
     }
+}
+
+TEST_F(BridgeBlend, BlendedShapeDrawsOverOfficers) {
+    // A blue officer (x = 30) stands between the red wall and a half-
+    // transparent green set shape (x = 60), all over the view's centre. The
+    // officer writes depth; the blended shape must draw after it (after every
+    // solid writer, spec 2026-11-12 §6.4), so the centre is green over blue.
+    // Drawn before the officers, the shape would blend over the wall and the
+    // officer would then overwrite it: no green at all.
+    auto room = make_two_mesh_corner({0.6f, 0.6f, 0.6f}, {1.0f, 0.0f, 0.0f});
+    add_blended_quad(*room, -15.0f, 15.0f, 45.0f, 75.0f, {0.0f, 1.0f, 0.0f, 0.5f});
+    auto officer = make_quad_officer(30.0f, -20.0f, 20.0f, 40.0f, 80.0f, {0.0f, 0.0f, 1.0f});
+    const glm::vec3 c = centre_mean(render(*room, officer.get()));
+    EXPECT_GT(c.g, 0.1f) << c.r << " " << c.g << " " << c.b;
+    EXPECT_GT(c.b, 0.1f) << c.r << " " << c.g << " " << c.b;
+    EXPECT_LT(c.r, 0.1f * c.b) << c.r << " " << c.g << " " << c.b;
+}
+
+TEST_F(BridgeBlend, OfficerAloneCoversTheWall) {
+    // The control for the test above: the officer quad really draws, opaque
+    // and blue, over the wall at the view's centre.
+    auto room = make_two_mesh_corner({0.6f, 0.6f, 0.6f}, {1.0f, 0.0f, 0.0f});
+    auto officer = make_quad_officer(30.0f, -20.0f, 20.0f, 40.0f, 80.0f, {0.0f, 0.0f, 1.0f});
+    const glm::vec3 c = centre_mean(render(*room, officer.get()));
+    EXPECT_GT(c.b, 0.2f) << c.r << " " << c.g << " " << c.b;
+    EXPECT_LT(c.r, 0.1f * c.b) << c.r << " " << c.g << " " << c.b;
+    EXPECT_LT(c.g, 0.1f * c.b) << c.r << " " << c.g << " " << c.b;
 }

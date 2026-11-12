@@ -675,49 +675,11 @@ void BridgePass::render(const scenegraph::World& world,
                 blended.push_back({&m, &mesh, &mat, w, mh});
                 return;
             }
-            base_shader.set_int("u_blend_output", 0);
+            // u_blend_output stays 0 here: set_frame_uniforms set it, and the
+            // blended shapes draw after sub-pass B.
             draw_shell_body(m, mesh, mat, w, mh);
         };
     walk_bridge_meshes(world, lookup, pass, comm_set_id, draw_shell);
-    // The blended shapes, after every solid one. Never in the AO pre-pass or
-    // a probe capture. "No sorter" (flag bit 13) shapes first, in walk
-    // order; the rest far to near by the mesh's world box centre. Culling
-    // stays off, as for the solid shapes; no depth writes.
-    if (!blended.empty() && !normal_pass_ && !capture_pass_) {
-        auto sorted_begin = std::stable_partition(blended.begin(), blended.end(),
-            [](const BlendedShape& b) { return b.mat->no_sorter; });
-        std::vector<float> dist(blended.size(), 0.0f);
-        for (auto it = sorted_begin; it != blended.end(); ++it) {
-            glm::vec3 centre = glm::vec3(it->w[3]);
-            const Aabb& box = mesh_box(it->mh, *it->m,
-                static_cast<int>(it->mesh - it->m->meshes.data()));
-            if (box.valid) {
-                glm::vec3 lo, hi;
-                bridge_cull::transform_box(it->w, box.min, box.max, lo, hi);
-                centre = 0.5f * (lo + hi);
-            }
-            dist[static_cast<std::size_t>(it - blended.begin())] =
-                glm::length(centre - camera.eye);
-        }
-        std::vector<std::size_t> order(blended.size());
-        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-        const auto order_sorted =
-            order.begin() + (sorted_begin - blended.begin());
-        std::stable_sort(order_sorted, order.end(),
-            [&](std::size_t a, std::size_t b) { return dist[a] > dist[b]; });
-        {
-            BlendedDrawScope scope;   // GL_BLEND on, no depth writes, restored after
-            for (std::size_t i : order) {
-                const BlendedShape& b = blended[i];
-                const BlendState bs = blend_state_for(*b.mat);
-                apply_blend_state(bs);
-                base_shader.set_int("u_blend_output", static_cast<int>(bs.output));
-                base_shader.set_float("u_material_alpha", b.mat->alpha);
-                draw_shell_body(*b.m, *b.mesh, *b.mat, b.w, b.mh);
-            }
-        }
-        base_shader.set_int("u_blend_output", 0);
-    }
     base_shader.set_int("u_spot_skip", 0);
     base_shader.set_int("u_area_skip", 0);
 
@@ -781,6 +743,54 @@ void BridgePass::render(const scenegraph::World& world,
             });
     }
     sub_scope.reset();
+
+    // ── The blended set shapes, after every solid writer (the room AND the
+    // officers of sub-pass B, which write depth). Never in the AO pre-pass or
+    // a probe capture. "No sorter" (flag bit 13) shapes first, in walk
+    // order; the rest far to near by the mesh's world box centre. Culling
+    // stays off, as for the solid shapes; no depth writes.
+    if (!blended.empty() && !normal_pass_ && !capture_pass_) {
+        // Sub-pass B left the skinned program bound. The base program's
+        // uniforms persist from sub-pass A (set_frame_uniforms, per-shape
+        // ones are set again by draw_shell_body); culling is still off.
+        base_shader.use();
+        auto sorted_begin = std::stable_partition(blended.begin(), blended.end(),
+            [](const BlendedShape& b) { return b.mat->no_sorter; });
+        std::vector<float> dist(blended.size(), 0.0f);
+        for (auto it = sorted_begin; it != blended.end(); ++it) {
+            glm::vec3 centre = glm::vec3(it->w[3]);
+            const Aabb& box = mesh_box(it->mh, *it->m,
+                static_cast<int>(it->mesh - it->m->meshes.data()));
+            if (box.valid) {
+                glm::vec3 lo, hi;
+                bridge_cull::transform_box(it->w, box.min, box.max, lo, hi);
+                centre = 0.5f * (lo + hi);
+            }
+            dist[static_cast<std::size_t>(it - blended.begin())] =
+                glm::length(centre - camera.eye);
+        }
+        std::vector<std::size_t> order(blended.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        const auto order_sorted =
+            order.begin() + (sorted_begin - blended.begin());
+        std::stable_sort(order_sorted, order.end(),
+            [&](std::size_t a, std::size_t b) { return dist[a] > dist[b]; });
+        {
+            BlendedDrawScope scope;   // GL_BLEND on, no depth writes, restored after
+            for (std::size_t i : order) {
+                const BlendedShape& b = blended[i];
+                const BlendState bs = blend_state_for(*b.mat);
+                apply_blend_state(bs);
+                base_shader.set_int("u_blend_output", static_cast<int>(bs.output));
+                base_shader.set_float("u_material_alpha", b.mat->alpha);
+                draw_shell_body(*b.m, *b.mesh, *b.mat, b.w, b.mh);
+            }
+        }
+        // Still on the base program here (glUniform writes the bound one).
+        base_shader.set_int("u_blend_output", 0);
+        base_shader.set_int("u_spot_skip", 0);
+        base_shader.set_int("u_area_skip", 0);
+    }
 
     glBindVertexArray(0);
     // The PBR map units (bound per draw) never leak to the next pass.
