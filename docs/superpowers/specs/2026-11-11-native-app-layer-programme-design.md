@@ -1,0 +1,286 @@
+# Native App layer programme: C++ behind a thin Python App, as BC had it
+
+**Status:** Stage 0 (ground rules and measurement) on `ws/native-app-stage0`,
+off `project/native-app-layer`. Written 2026-11-11.
+
+## 1. Why
+
+Our `App` layer (`engine/appc`, about 76,600 lines of Python) is Python because
+the founding plan (`docs/gap_analysis.md`, Phase 1) chose a Python
+reimplementation of `Appc` to discover behaviour quickly. Phase 2 was defined
+as the renderer, audio and animation, so the logic layer never had a planned
+migration; pieces went native one profile row at a time (combat kernels,
+motion, the AI tree, proximity), each keeping Python as the owner and the
+reference. That produced the mirror, the write-back and the per-tick patch
+checks.
+
+Measured on current main (Release, `combat_stress`, 128 ships; perf register
+SIG-230..232):
+
+| Main-thread time | Share | Label |
+|---|---|---|
+| SDK script code itself | 0.7% | SDK-forced |
+| Our code answering SDK calls | 11.7% | the call is SDK-forced; its cost is our design |
+| Our code driven by our own engine | 55.2% | our design |
+| Native render | 29.9% | our design (main-thread parts: platform) |
+
+62.9% of the main thread is inside the Python interpreter. The sim costs
+9.3-10.2 ms a tick at 128 ships, about 56-61% of real time, so a CPU about
+1.7x slower than an M3 Pro falls into the catch-up spiral. No thread can fix
+that (the GIL serialises our Python with the SDK's); shrinking our Python can.
+
+BC's own layout is the template: its `App.py` was SWIG-generated Python
+classes whose every method is bound straight onto `Appc` C++ functions
+(`PhysicsObjectClass.SetVelocity = new.instancemethod(Appc.PhysicsObjectClass_SetVelocity, ...)`),
+with no SWIG directors, so BC's C++ never called back into Python overrides.
+Python time in BC was the SDK scripts.
+
+## 2. The boundary
+
+| Layer | Where it ends up | Label |
+|---|---|---|
+| SDK and mod scripts: missions, AI scripts, conditions, preprocessors, event handlers | Python, unchanged | SDK-forced |
+| The order events and timers reach Python handlers | Defined by the engine, delivered to Python | SDK-forced |
+| The `App` surface: names, signatures, behaviour | Thin Python classes forwarding to C++ | the surface is SDK-forced; the forwarding is our design |
+| Object state and engine stages (collisions, motion, weapons, subsystems, feeding the renderer) | C++, owned there | our design |
+| Rarely-called `App` surface (most of BC's 5,711 bound functions, 630 classes) | Stays Python; ported only when a profile shows it | our design |
+| CEF UI panels | Not this programme; a separate track | our design |
+
+## 3. Rules
+
+### 3.1 Ownership
+
+A field moves to C++ as a whole: C++ holds the only copy, Python reads it
+through a getter on the thin class, and there is no mirror, write-back or
+push for it any more. Until a field family moves, today's model (Python owns,
+C++ mirrors) stands for it unchanged.
+
+### 3.2 Patches (Mark, 2026-11-01, applied here)
+
+Engine internals are not patchable. Mods come in categories (ships, bridges,
+weapon packs, missions, campaigns); anything else is a feature request or a
+PR, and a drop-in mod gets a deliberate extension point when it needs one
+(`project_mod_categories_and_native_engine`). Concretely:
+
+- Patching an `App` method or class attribute changes what **Python callers**
+  get, exactly as in BC, and nothing else. Engine stages never check for
+  patches. The per-tick `_overridden` / stock-surface checks are deleted with
+  the stage that owns them.
+- Mods that replace **SDK Python** (scripts, AI preprocessors, conditions)
+  keep working: that code stays Python, and the existing gates that run a
+  native stand-in only while the SDK function is the stock one
+  (`ai_native.preprocessor_is_stock`, the AI tree's stock-identity gate) stay.
+  That part is SDK-forced.
+
+### 3.3 What the thin App classes must still allow (SDK-forced, Stage 0 audit)
+
+Found in the SDK's 1,234 scripts (§5.1):
+
+- Class attributes assigned from Python, dunders included: `FixApp.py` sets
+  `App.ObjectGroupWithInfo.__getitem__/__setitem__/__delitem__`.
+- `App` module attributes set by scripts: `App.iNumFires`, `App.globals.*`.
+- Arbitrary Python attributes on at least some instances: `DynamicMusic.py`
+  stores `pContainingInstance` on an `App.TGPythonInstanceWrapper`.
+- Settable fields on value types: `PowerDisplay.py` writes `.r/.g/.b/.a` on an
+  `App.NiColorA`.
+
+Not needed: the SDK never subclasses an `App` class, never patches an engine
+method, and never calls `Appc` directly.
+
+### 3.4 How each stage runs
+
+- One branch per stage off `project/native-app-layer`. A stage merges into
+  the project branch once Mark has live-checked it; there is no gate on that
+  merge (the gates run only before a merge into main). Main stays clear for
+  the 0.3 fix releases (Mark, 2026-11-12): main's fixes are merged into the
+  project branch as they land, and the project branch merges to main once,
+  at a point Mark chooses, with the merge gate then.
+- The Python implementation stays as the reference until the stage is proven
+  (bit-exact differential where the stage is deterministic, `tools/golden_ab.py`,
+  Mark's live check), then it is deleted, as with the combat kernels.
+- Each stage is measured against SIG-230 (same scene, Release, like with like).
+- The stage's tests are rewritten in the same stage (§5.3).
+
+## 4. Stages
+
+Costs from SIG-230 / SIG-231 at 128 ships. Sizes at our pace (native motion
+phases 0-5a took about three days).
+
+| # | Stage | Measured cost now | Depends on | Size |
+|---|---|---|---|---|
+| 0 | Ground rules and measurement (this document, the field census) | — | — | ~1 session |
+| 1 | Collisions | `sim.collisions` ≈ 1.0 ms a frame; 7-11% of the main thread | 0 | 2-3 sessions |
+| 2 | Renderer reads C++ state directly | `scene_push` 0.6 + `sim.render_xforms` 0.6 + `cb.render_data` 0.4 ≈ 1.6 ms a frame | 0 | 2-4 sessions |
+| 3 | Ship state ownership, one field family at a time | driver Python ≈ 2 ms a tick (derived) | 0; order from the census | 10-15 sessions |
+| 4 | The `App` methods SDK scripts call | 11.7% of the main thread | 3 | 2-3 sessions |
+| 5 | AI glue | our share of `gl.ai` ≈ 7.5% (sampled) | 4; re-measure first | 2-4 sessions |
+| 6 | The long tail, only when a profile shows it | — | — | — |
+
+1. **Collisions.** Entirely our code; no SDK code runs inside the loop. Its
+   output already has native destinations (the damage path, the ordered
+   effect queue). Proves the pattern the later stages reuse: a native stage
+   producing ordered events that Python handlers receive. Watch: E1M2's
+   planet collision posts before its exploding event; scuff decals; rock
+   contact.
+2. **Renderer reads C++ state.** Poses, glow, lights and the VFX lists read
+   from the native stores instead of Python pushing them every frame. No SDK
+   code involved. Also the precondition for any later render thread.
+3. **Ship state ownership** by field family. Order revised by the census
+   (§5.2), cheapest first, i.e. fields that change every frame and that no
+   Python reads: (a) power plant and shield charge; (b) weapon timers and
+   charge (phaser, pulse, torpedo tube); (c) motion (only `_velocity` has
+   readers, all through getters); (d) the AI tree's scheduling fields; then
+   (e) the rarely-changing, much-read state (conditions, current shields,
+   timers, set membership), each when its Python readers have moved. Per
+   family: C++ owns the fields, Python getters forward, write-back deleted,
+   the ship list from the native set index, the patch checks deleted. This is
+   the stage that lowers the per-tick cost.
+4. **SDK-called App methods** (`GetWorldLocation`, `GetShip`, property reads,
+   ...) become thin reads of C++ state. The calls stay (SDK-forced); only
+   their cost can go.
+5. **AI glue.** The tree walk is already native; what is left is the Python
+   node objects and the forwarders. Re-measure after stage 4 before
+   committing to it.
+6. **Long tail.** Sensors and contacts, warp, cameras and the rest move only
+   when a profile shows them.
+
+Upper bound (derived from SIG-230): stages 1-3 could take about 2 ms off each
+128-ship tick and about 2.5 ms off each frame; stages 4-5 are not yet sized.
+
+## 5. Stage 0 findings
+
+### 5.1 Audit: who patches, subclasses or decorates App objects
+
+| Code | Patches App classes | Subclasses App classes | Attributes on App objects | Calls `Appc` |
+|---|---|---|---|---|
+| SDK scripts (1,234 files) | `FixApp.py` (three dunders on `ObjectGroupWithInfo`); module attributes (`App.iNumFires`, `App.globals.*`) | none | `TGPythonInstanceWrapper.pContainingInstance` (`DynamicMusic.py`); `NiColorA` fields (`PowerDisplay.py`) | none |
+| Installed mods (DCMPv2, LB_Soveriegn, LC Intrepid Pack, Majestic Class, ussvalhalla) | none | none | none (their `__dict__` use is on Foundation's `ShipDef`, our Python layer) | none |
+| Our engine | three internal flags (`ExitedSet._unknown_labelled`, `TGSoundManager._instance`) | — | — | — |
+
+Method: text search for `App.X = `, `App.X.Y = `, `class X(App.Y)`,
+`setattr(`, `__dict__`, `Appc`, and `p`-prefixed objects given attributes,
+each hit read by hand. Limits: two LC Intrepid torpedo scripts exist only as
+`.pyc` and were not searched; only the five installed mods were checked, not
+the wider mod scene.
+
+### 5.2 Field census
+
+`tools/field_census.py`, armed by `tools/field_census_mission.py`, run once:
+`combat_stress`, 64 ships, exterior, 1280x720 headless, Debug,
+`ws/native-app-stage0` at `332e94565`, frames 300-900 after Initialize:
+1,263 sim ticks, 60 snapshot pairs over 208 ticks, combat under way (7-16
+projectiles in flight). Output `~/Documents/dauntless-perf/census-cs64-exterior-20261111-2247.{json,log}`.
+The hooks slow the run to about 2.1 sim ticks a frame, so per-frame readers
+(the HUD, feeding the renderer) are understated about 2x against a normal run;
+per-tick numbers are not affected. C++ reading `__dict__` is not seen.
+
+**SDK scripts never read an App object's field directly.** Field reads per
+tick: SDK 0, mods 0, our code 7,120. Every SDK access goes through a method:
+SDK scripts fetch about 209 App methods a tick, our code about 4,313. So who
+owns a field is invisible to SDK scripts as long as the getters stay; the
+SDK-forced part of stage 3 is the method surface, not the fields.
+
+**The SDK's hot surface is about 30 methods** (per tick at 64 ships):
+`TGEvent.GetDestination` 30.7, `TGPythonInstanceWrapper.CallNextHandler` 30.4,
+`GetObjID` 34 (ships 17.6, torpedoes 16.6), `GetWorldForwardTG` 16.8,
+`GetWorldLocation` 14.4 (ships 11.8, torpedoes 2.6), `GetCloakingSubsystem`
+8.5, `IsDead` 8.5, `IsDying` 8.5, `GetVelocityTG` 10.5, `GetRelativePositionInfo`
+4.7, `IsDoingInSystemWarp` 4.1, `IsCloaked` 3.4, `GetContainingSet` 3.3,
+`SetImpulse` 3.2, `GetWorldRotation` 2.9, `GetRadius` 2.5, then a tail under 2.
+That is stage 4's list.
+
+**Fields that change every frame are almost never read by Python** (share of
+instances changed between two frames; Python reads a tick):
+
+| Field | Changed | Python reads/tick | Read by |
+|---|---|---|---|
+| `ShipClass` motion: `_velocity` | 97% | 166.5 | `ai.avoid` 122 (getters the SDK's avoidance calls), `sim.collisions` 31, `gl.ai` 9 |
+| `ShipClass` motion: `_motion_vel`, `_turn_goal`, `_target_angular_velocity_setpoint`, `_current_speed`, `_current_angular_velocity`, `_acceleration` | 96-97% | 0 | — |
+| `ShieldSubsystem._charge_accum` | 97% | 0 | — |
+| `ShipClass._ai_next_walk_due` | 82% | 0 | — |
+| `PowerSubsystem` `_main_battery_power`, `_main_conduit_current`, `_interval_elapsed`, `_power_dispensed` | 78% | 0 | — |
+| `PulseWeapon._fire_timer` | 60% | 0 | — |
+| `PhaserBank._fire_timer` | 47% | 0 | — |
+| `TorpedoTube._reload_timers`, `_reload_advanced_at` | 36% | 0.7 | `gl.ai` |
+| `PhaserBank._charge_level` | 13% | 1.0 | `ui.weapons` |
+
+**The most-read fields barely change:** `TGTimer._next_fire` 135.7 reads a
+tick (`gl.timers.game`), `SetClass._objects` 83.3 (`scene_push`, `gl.ai`,
+`contacts.perceive`), `HullSubsystem._condition` 37.4 (`gl.cloak`, `gl.ai`,
+`ui.target`), `ShipClass._speed_setpoint` 36.7 (`cb.render_data`,
+`sim.render_xforms`), `CharacterClass._anim_current` 21.2,
+`ProximityCheck._check_objects` 19.9 (`gl.proximity`), `STTargetMenu._contacts`
+19.8 (`ui.sensors`), `PhaserBank._condition` 18.5 (`ui.ship-player`, `gl.ai`,
+`ui.weapons`), `ShieldSubsystem._current_shields` 11.5 (`gl.ai`, `ui.target`).
+All of them change in under 10% of frames.
+
+**Reading (inferred):** for the hot-written fields, today's write-back into
+`__dict__` is work no Python reader uses. Moving them costs almost nothing in
+reads; `_velocity`'s 166 reads become getters that build a `TGPoint3` in C++
+(about 200 ns each by SIG-198, ≈ 0.03 ms a tick). The hot-read fields are read
+by our own Python stages (cloak, AI glue, HUD, renderer feed), so they move
+when those readers move, not before.
+
+### 5.3 Test burden
+
+1,311 of the 1,826 test files import `engine.appc`; 112 reach into an
+object's `__dict__`; 51 patch an `App` class. Every stage rewrites the tests
+for what it moves, in the same branch.
+
+### 5.4 `TGPoint3` stays a Python value type (agreed 2026-11-12)
+
+BC's own getters return copies (SDK-forced semantics, SWIG tier): `App.py`'s
+`GetWorldLocation`, `GetTranslate`, `GetWorldRotation` and the point results
+of `Cross`/`UnitCross` all wrap the returned pointer with `thisown = 1`, so
+Python owns a fresh object and changing it never moves the ship. A Python
+value object built at the getter is therefore exactly BC's behaviour, not an
+approximation of it. In BC every `.x` read went through `Appc`
+(`TGPoint3_x_get`), so BC's points were the slow native kind; ours are faster.
+
+`TGPoint3` is a `__slots__` Python class. SIG-198 measured a native point
+type at about 135 ns a `.x` read against 10.7 ns for `__slots__` (13x), and
+building a `TGPoint3` from C++ (`bind_new_obj`) as the cheapest way to
+return one. So: points stay Python values, C++ builds them when a getter
+returns one (as the motion write-back already does), and they are never
+owned state. The same goes for `TGMatrix3` and `NiColorA` (value types;
+`NiColorA` fields must stay settable, §3.3).
+
+What it costs besides the duplicated math (Python methods for scripts, C++
+for the kernels, kept in step by the differential tests as today):
+
+- One small Python allocation per getter call (about 200 ns). At ~209 SDK
+  calls a tick that is noise; it only matters for our own Python readers,
+  which move to C++ over the programme anyway.
+- C++ can never hand back "the same" point object, only a new one. BC never
+  did either, so nothing in the SDK relies on it.
+- Points stay picklable as they are; a native type would need its own save
+  support.
+
+## 6. Questions for Mark — answered 2026-11-12
+
+1. Stage 3 order: accepted as revised.
+2. Collisions first (stage 1), then the renderer feed.
+3. Merging: stages merge into `project/native-app-layer`, not main; main is
+   kept clear for the 0.3 fixes (§3.4).
+4. Patch rule: no wider mod survey. BC's engine was C++, so no BC mod can
+   depend on patching our Python engine internals; the per-tick patch checks
+   go with their stages.
+5. `TGPoint3` stays a Python value type (§5.4).
+
+The original questions, for the record:
+
+1. **Stage 3 order.** The census puts power and shield charge first (they
+   change every frame and nothing in Python reads them) instead of motion.
+   Accept the revised order (§4, stage 3)?
+2. **Which first: collisions (stage 1) or the renderer feed (stage 2)?**
+   They are independent. Proposed: collisions, because it proves the
+   native-stage-to-ordered-events pattern the later stages reuse.
+3. **Merging.** Merge `project/native-app-layer` to main after each stage is
+   live-verified (with the merge gate each time), or once at the end?
+   Proposed: after each stage; the programme is long and main moves fast.
+4. **The patch rule in practice.** Applying the 2026-11-01 decision deletes
+   every per-tick check for patched App methods, so a mod that patches one
+   changes Python callers only, as in BC. The audit found no installed mod
+   that does this; only five mods were checked. Is that enough, or should
+   the wider mod scene be checked first?
+5. **`TGPoint3` stays a Python value type** (§5.4). Agree?
