@@ -36,6 +36,23 @@ struct HullPiece {
     int64_t part_slot = -1;
 };
 
+// A debris chunk's pose row (DebrisChunk, engine/appc/debris_chunk.py),
+// pushed by collision_state.push_chunk: GetWorldLocation (`_loc`),
+// GetWorldRotation (`_rot`, row-major m00..m22 as TGMatrix3 stores it),
+// GetVelocity (`_vel`), the body-frame `_current_angular_velocity`
+// (`ang_set` false for None), GetMass, GetRadius, GetScale, GetObjID and
+// its `_containing_set`'s mirror Set handle (-1 none).
+struct ChunkRow {
+    std::array<double, 3> loc{0.0, 0.0, 0.0};
+    double rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::array<double, 3> vel{0.0, 0.0, 0.0};
+    std::array<double, 3> ang{0.0, 0.0, 0.0};
+    bool ang_set = false;
+    double mass = 0.0, radius = 0.0, scale = 1.0;
+    int64_t obj_id = -1;
+    int64_t set = -1;
+};
+
 class CollisionStore {
 public:
     // The state under (kind, key), created default if absent.
@@ -47,12 +64,17 @@ public:
     void set_pieces(int64_t handle, std::vector<HullPiece> pieces);
     // nullptr when the object has none (has_hull_bounds false).
     const std::vector<HullPiece>* pieces(int64_t handle) const;
+    // Debris chunk pose rows, by chunk key; forget(kCollChunk) drops one.
+    void set_chunk(int64_t key, const ChunkRow& row);
+    // nullptr when the chunk has no row.
+    const ChunkRow* chunk(int64_t key) const;
     void clear();
 
 private:
     std::unordered_map<int64_t, CollisionState> objects_;
     std::unordered_map<int64_t, CollisionState> chunks_;
     std::unordered_map<int64_t, std::vector<HullPiece>> pieces_;
+    std::unordered_map<int64_t, ChunkRow> chunk_rows_;
     int64_t next_chunk_ = 1;
 };
 

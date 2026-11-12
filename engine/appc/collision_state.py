@@ -127,6 +127,25 @@ def register_chunk(chunk) -> None:
     chunk.__dict__["_ckey"] = _h().combat_coll_chunk_add()
 
 
+def push_chunk(chunk) -> None:
+    """Push `chunk`'s pose row (what the native collision step reads of a
+    DebrisChunk: GetWorldLocation, GetWorldRotation row-major, GetVelocity,
+    the body-frame _current_angular_velocity or None, GetMass, GetRadius,
+    GetScale, GetObjID and its set's mirror handle, -1 for none)."""
+    ck = chunk.__dict__.get("_ckey")
+    if ck is None:
+        return
+    loc, vel = chunk._loc, chunk._vel
+    cav = chunk.__dict__.get("_current_angular_velocity")
+    s = chunk.__dict__.get("_containing_set")
+    sh = s.__dict__.get("_nslot", -1) if s is not None else -1
+    _h().combat_coll_chunk_push(
+        ck, (loc.x, loc.y, loc.z), chunk._rot.as_tuple(),
+        (vel.x, vel.y, vel.z),
+        None if cav is None else (cav.x, cav.y, cav.z),
+        chunk.mass, chunk.radius, chunk.scale, chunk._obj_id, sh)
+
+
 def release_chunk(chunk) -> None:
     ck = chunk.__dict__.get("_ckey")
     if ck is not None:

@@ -217,6 +217,12 @@ _REQUIRED_BINDINGS = (
     "combat_coll_set_on", "combat_coll_set_disabled", "combat_coll_chunk_add",
     "combat_coll_forget", "combat_coll_clear", "combat_coll_set_pieces",
     "combat_test_coll_pieces",
+    # The contact geometry twins and the debris chunk pose row (Task 4).
+    "combat_coll_chunk_push", "combat_test_coll_chunk",
+    "combat_test_coll_snapshot", "combat_test_coll_world_radius",
+    "combat_test_coll_closest_on_ellipsoid", "combat_test_coll_piece_overlap",
+    "combat_test_coll_bubble_contact", "combat_test_coll_hull_contact",
+    "combat_test_coll_shield_contact", "combat_test_coll_scuff_radius",
 )
 
 

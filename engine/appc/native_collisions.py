@@ -1,6 +1,7 @@
 """Python side of the native collision walk (native App layer, Stage 1).
 
-This task adds only the per-call set-frame table; the driver arrives later.
+So far: the per-call set-frame table and the constants the native
+geometry reads; the driver arrives later.
 """
 from __future__ import annotations
 
@@ -26,3 +27,24 @@ def set_frames(sets) -> dict:
         ax, ay, az = f.anchor_gu
         table[h] = (sid, ax, ay, az)
     return table
+
+
+def constants() -> dict:
+    """The module constants the native collision code reads, by their Python
+    names, read from their one home each time (never typed twice)."""
+    from engine.appc import collisions as C
+    from engine.appc.combat import SHIELD_ELLIPSOID_AXIS_SCALE
+    from engine.appc.hit_feedback import SHIELD_SPLASH_REACH_PER_RADIUS
+    return {
+        "COLLISION_RESTITUTION": C.COLLISION_RESTITUTION,
+        "COLLISION_DAMAGE_COEFF": C.COLLISION_DAMAGE_COEFF,
+        "COLLISION_DECAY_TAU": C.COLLISION_DECAY_TAU,
+        "COLLISION_FALLBACK_MASS": C.COLLISION_FALLBACK_MASS,
+        "COLLISION_GRIND_COEFF": C.COLLISION_GRIND_COEFF,
+        "kGrindMinDamageRate": C.kGrindMinDamageRate,
+        "COLLISION_RADIUS_SCALE": C.COLLISION_RADIUS_SCALE,
+        "SCUFF_RADIUS_MIN_GU": C.SCUFF_RADIUS_MIN_GU,
+        "SCUFF_RADIUS_MAX_GU": C.SCUFF_RADIUS_MAX_GU,
+        "SHIELD_ELLIPSOID_AXIS_SCALE": SHIELD_ELLIPSOID_AXIS_SCALE,
+        "SHIELD_SPLASH_REACH_PER_RADIUS": SHIELD_SPLASH_REACH_PER_RADIUS,
+    }

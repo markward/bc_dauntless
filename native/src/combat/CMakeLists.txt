@@ -32,6 +32,7 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/tractor_force.cc
     src/collision_store.cc
     src/collision_frames.cc
+    src/collision_geometry.cc
     src/impulse.cc
     src/motion_step.cc
     src/published_poses.cc

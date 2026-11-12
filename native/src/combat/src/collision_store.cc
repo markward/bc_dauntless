@@ -34,6 +34,7 @@ const CollisionState* CollisionStore::find(int kind, int64_t key) const {
 void CollisionStore::forget(int kind, int64_t key) {
     table_of(objects_, chunks_, kind).erase(key);
     if (kind == kCollObject) pieces_.erase(key);
+    if (kind == kCollChunk) chunk_rows_.erase(key);
 }
 
 void CollisionStore::set_pieces(int64_t handle, std::vector<HullPiece> pieces) {
@@ -49,12 +50,22 @@ const std::vector<HullPiece>* CollisionStore::pieces(int64_t handle) const {
     return it == pieces_.end() ? nullptr : &it->second;
 }
 
+void CollisionStore::set_chunk(int64_t key, const ChunkRow& row) {
+    chunk_rows_[key] = row;
+}
+
+const ChunkRow* CollisionStore::chunk(int64_t key) const {
+    auto it = chunk_rows_.find(key);
+    return it == chunk_rows_.end() ? nullptr : &it->second;
+}
+
 int64_t CollisionStore::add_chunk() { return next_chunk_++; }
 
 void CollisionStore::clear() {
     objects_.clear();
     chunks_.clear();
     pieces_.clear();
+    chunk_rows_.clear();
 }
 
 CollisionStore& collision_store() {

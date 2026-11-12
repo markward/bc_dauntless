@@ -53,6 +53,7 @@
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
+#include "dauntless/combat/collision_geometry.h"
 #include "dauntless/combat/collision_store.h"
 #include "dauntless/combat/weapon_geometry.h"
 #include "dauntless/interp_buffer.h"
@@ -18773,6 +18774,198 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return std::move(out);
               },
               py::arg("handle"), "The stored pieces, or None; tests only.");
+        // ── Debris chunk pose rows (collision_store.h ChunkRow) ──────────
+        m.def("combat_coll_chunk_push",
+              [](std::int64_t key, const std::array<double, 3>& loc,
+                 const std::array<double, 9>& rot,
+                 const std::array<double, 3>& vel, const py::object& ang,
+                 double mass, double radius, double scale,
+                 std::int64_t obj_id, std::int64_t set) {
+                  cb::ChunkRow r;
+                  r.loc = loc;
+                  for (int i = 0; i < 9; ++i) r.rot[i] = rot[i];
+                  r.vel = vel;
+                  r.ang_set = !ang.is_none();
+                  if (r.ang_set) r.ang = ang.cast<std::array<double, 3>>();
+                  r.mass = mass;
+                  r.radius = radius;
+                  r.scale = scale;
+                  r.obj_id = obj_id;
+                  r.set = set;
+                  cb::collision_store().set_chunk(key, r);
+              },
+              py::arg("key"), py::arg("loc"), py::arg("rot"), py::arg("vel"),
+              py::arg("angular"), py::arg("mass"), py::arg("radius"),
+              py::arg("scale"), py::arg("obj_id"), py::arg("set_handle"),
+              "A debris chunk's pose row (collision_state.push_chunk).");
+        m.def("combat_test_coll_chunk",
+              [](std::int64_t key) -> py::object {
+                  const cb::ChunkRow* r = cb::collision_store().chunk(key);
+                  if (!r) return py::none();
+                  py::tuple rot(9);
+                  for (int i = 0; i < 9; ++i) rot[i] = py::float_(r->rot[i]);
+                  py::object ang = py::none();
+                  if (r->ang_set)
+                      ang = py::make_tuple(r->ang[0], r->ang[1], r->ang[2]);
+                  return py::make_tuple(
+                      py::make_tuple(r->loc[0], r->loc[1], r->loc[2]), rot,
+                      py::make_tuple(r->vel[0], r->vel[1], r->vel[2]), ang,
+                      r->mass, r->radius, r->scale, r->obj_id, r->set);
+              },
+              py::arg("key"), "A chunk's pose row, or None; tests only.");
+        // ── The contact geometry twins (collision_geometry.h); tests only.
+        // Roster entries are (kind, key); `consts` is
+        // native_collisions.constants(). A pair binding snapshots both
+        // bodies and shifts B's centre by `off` into A's frame, as
+        // _respond_pair does, then asks the twin.
+        static const auto coll_consts = [](const py::dict& d) {
+            cb::CollConstants k;
+            k.restitution = d["COLLISION_RESTITUTION"].cast<double>();
+            k.damage_coeff = d["COLLISION_DAMAGE_COEFF"].cast<double>();
+            k.decay_tau = d["COLLISION_DECAY_TAU"].cast<double>();
+            k.fallback_mass = d["COLLISION_FALLBACK_MASS"].cast<double>();
+            k.grind_coeff = d["COLLISION_GRIND_COEFF"].cast<double>();
+            k.grind_min_damage_rate = d["kGrindMinDamageRate"].cast<double>();
+            k.radius_scale = d["COLLISION_RADIUS_SCALE"].cast<double>();
+            k.scuff_min = d["SCUFF_RADIUS_MIN_GU"].cast<double>();
+            k.scuff_max = d["SCUFF_RADIUS_MAX_GU"].cast<double>();
+            k.shield_axis_scale =
+                d["SHIELD_ELLIPSOID_AXIS_SCALE"].cast<double>();
+            k.shield_splash_reach =
+                d["SHIELD_SPLASH_REACH_PER_RADIUS"].cast<double>();
+            return k;
+        };
+        static const auto coll_v3 = [](const cb::Vec3& v) {
+            return py::make_tuple(v[0], v[1], v[2]);
+        };
+        static const auto coll_pair =
+            [](const cb::CollCtx& c, int ka, std::int64_t kya, int kb,
+               std::int64_t kyb, const cb::Vec3& off) {
+                cb::CollBody a = cb::coll_snapshot(c, ka, kya);
+                cb::CollBody b = cb::coll_snapshot(c, kb, kyb);
+                if (!(off[0] == 0.0 && off[1] == 0.0 && off[2] == 0.0))
+                    b.center = {b.center[0] + 1.0 * off[0],
+                                b.center[1] + 1.0 * off[1],
+                                b.center[2] + 1.0 * off[2]};
+                return std::make_pair(a, b);
+            };
+        m.def("combat_test_coll_snapshot",
+              [](int kind, std::int64_t key, const py::dict& consts) {
+                  const cb::CollCtx c{cb::mirror(), cb::collision_store(),
+                                      coll_consts(consts)};
+                  const cb::CollBody b = cb::coll_snapshot(c, kind, key);
+                  return py::make_tuple(coll_v3(b.center), b.radius,
+                                        b.inv_mass, b.movable,
+                                        coll_v3(b.velocity),
+                                        coll_v3(b.angular), b.shrink);
+              },
+              py::arg("kind"), py::arg("key"), py::arg("consts"),
+              "The twin of collisions._resolve_body: (center, radius, "
+              "inv_mass, movable, velocity, angular, shrink).");
+        m.def("combat_test_coll_world_radius",
+              [](int kind, std::int64_t key) {
+                  const cb::CollCtx c{cb::mirror(), cb::collision_store(), {}};
+                  return cb::coll_world_radius(c, kind, key);
+              },
+              py::arg("kind"), py::arg("key"),
+              "The twin of collisions.world_radius.");
+        m.def("combat_test_coll_closest_on_ellipsoid",
+              [](const cb::Vec3& e, const cb::Vec3& y) {
+                  return coll_v3(cb::coll_closest_on_ellipsoid(e, y));
+              },
+              py::arg("e"), py::arg("y"),
+              "The twin of collisions._closest_on_ellipsoid.");
+        m.def("combat_test_coll_piece_overlap",
+              [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
+                 const cb::Vec3& off, const py::dict& consts) -> py::object {
+                  const cb::CollCtx c{cb::mirror(), cb::collision_store(),
+                                      coll_consts(consts)};
+                  const cb::PieceOverlap r =
+                      cb::coll_deepest_piece_overlap(c, ka, kya, kb, kyb, off);
+                  if (r.kind == cb::PieceOverlap::Kind::None)
+                      return py::none();
+                  if (r.kind == cb::PieceOverlap::Kind::Miss)
+                      return py::tuple();
+                  return py::make_tuple(coll_v3(r.ca), r.ra, coll_v3(r.cb),
+                                        r.rb);
+              },
+              py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
+              py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
+              "The twin of collisions._deepest_piece_overlap: None, () or "
+              "(ca, ra, cb, rb).");
+        m.def("combat_test_coll_bubble_contact",
+              [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
+                 const cb::Vec3& off, const py::dict& consts) -> py::object {
+                  const cb::CollCtx c{cb::mirror(), cb::collision_store(),
+                                      coll_consts(consts)};
+                  const auto ab = coll_pair(c, ka, kya, kb, kyb, off);
+                  const cb::BubbleResult r =
+                      cb::coll_bubble_contact(c, ab.first, ab.second);
+                  if (r.kind == cb::BubbleResult::Kind::UseHull)
+                      return py::none();
+                  if (r.kind == cb::BubbleResult::Kind::Miss)
+                      return py::str("miss");
+                  return py::make_tuple(coll_v3(r.point), coll_v3(r.normal),
+                                        r.pen);
+              },
+              py::arg("ship_kind"), py::arg("ship_key"), py::arg("rock_kind"),
+              py::arg("rock_key"), py::arg("rock_offset"), py::arg("consts"),
+              "The twin of collisions._bubble_contact: None, 'miss' or "
+              "(point, normal, pen).");
+        m.def("combat_test_coll_hull_contact",
+              [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
+                 const cb::Vec3& off, const py::dict& consts) -> py::object {
+                  const cb::CollCtx c{cb::mirror(), cb::collision_store(),
+                                      coll_consts(consts)};
+                  const auto ab = coll_pair(c, ka, kya, kb, kyb, off);
+                  const auto h =
+                      cb::coll_hull_contact(c, ab.first, ab.second, off);
+                  if (!h) return py::none();
+                  return py::make_tuple(coll_v3(h->normal), h->pen,
+                                        h->r_small, coll_v3(h->boundary_a),
+                                        coll_v3(h->boundary_b), h->reach);
+              },
+              py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
+              py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
+              "The twin of collisions._hull_contact.");
+        m.def("combat_test_coll_shield_contact",
+              [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
+                 const cb::Vec3& off, const py::dict& consts,
+                 bool npc_shields_off, std::int64_t player) -> py::object {
+                  const cb::CollCtx c{cb::mirror(), cb::collision_store(),
+                                      coll_consts(consts), npc_shields_off,
+                                      player};
+                  const auto ab = coll_pair(c, ka, kya, kb, kyb, off);
+                  const cb::ShieldContact r =
+                      cb::coll_shield_contact(c, ab.first, ab.second);
+                  switch (r.kind) {
+                  case cb::ShieldContact::Kind::None:
+                      return py::none();
+                  case cb::ShieldContact::Kind::Miss:
+                      return py::str("miss");
+                  case cb::ShieldContact::Kind::Flag:
+                      return py::bool_(r.ship_is_a);
+                  case cb::ShieldContact::Kind::Hit:
+                      break;
+                  }
+                  const cb::HullContact& h = r.hull;
+                  return py::make_tuple(coll_v3(h.normal), h.pen, h.r_small,
+                                        coll_v3(h.boundary_a),
+                                        coll_v3(h.boundary_b), h.reach,
+                                        coll_v3(r.point), r.ship_is_a);
+              },
+              py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
+              py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
+              py::arg("npc_shields_off"), py::arg("player"),
+              "The twin of collisions._shield_contact: None, 'miss', a bool "
+              "or the bubble contact tuple.");
+        m.def("combat_test_coll_scuff_radius",
+              [](double r_small, double pen, const py::dict& consts) {
+                  return cb::coll_scuff_radius(coll_consts(consts), r_small,
+                                               pen);
+              },
+              py::arg("r_small"), py::arg("pen"), py::arg("consts"),
+              "The twin of collisions.scuff_radius_gu.");
         m.def("combat_k0_reset_counts", [] {
             cb::k0_session().reset_counts();
             dauntless::host::k0_apply_stats() = {};
