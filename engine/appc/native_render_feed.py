@@ -184,13 +184,6 @@ def _split_rowed(item, pairs, force_python=()):
     return rowed, python
 
 
-def _split(item, pairs, force_python=()):
-    """`pairs` [(ship, iid)] -> (rows [(handle, iid)], python [(ship, iid)]),
-    as _split_rowed."""
-    rowed, python = _split_rowed(item, pairs, force_python)
-    return [(h, iid) for _s, iid, h in rowed], python
-
-
 def cloak(pairs, player):
     """Item C over `pairs` [(ship, iid)] (roster order, scope-hidden ships
     already left out). Returns None when the native path is off (the caller
@@ -204,23 +197,30 @@ def cloak(pairs, player):
         for ship, _iid in pairs:
             note_path(ship, "cloak", False)
         return {}, list(pairs)
-    rows, python = _split("cloak", pairs)
+    rowed, python = _split_rowed("cloak", pairs)
     ph = native_combat.slot(player) if player is not None else None
+    # The binding is keyed by row position, never by iid: production iids
+    # are InstanceId objects compared by identity (render_feed.h CloakRow),
+    # so every answer maps back to the caller's own object here.
     push, hide, fallback = native_combat._h.render_feed_cloak(
-        rows, -1 if ph is None else ph)
-    decided = {iid: (frac, True) for iid, frac in push}
-    for iid in hide:
+        [(h, k) for k, (_s, _i, h) in enumerate(rowed)],
+        -1 if ph is None else ph)
+    decided = {}
+    for k, frac in push:
+        decided[rowed[k][1]] = (frac, True)
+    for k in hide:
+        iid = rowed[k][1]
         if iid not in decided:
             # Hidden and not pushed: a fully cloaked non-player, whose
             # GetTransitionFraction is exactly 1.0 (CLOAKED).
             decided[iid] = (1.0, False)
-    native = {iid for _h, iid in rows}
-    if fallback:
-        native.difference_update(fallback)
-        by_iid = {iid: ship for ship, iid in pairs}
-        python.extend((by_iid[i], i) for i in fallback)
-    for ship, iid in pairs:
-        note_path(ship, "cloak", iid in native)
+    for ship, _iid in python:           # gated or row-less
+        note_path(ship, "cloak", False)
+    back = set(fallback)
+    for k, (ship, iid, _h) in enumerate(rowed):
+        if k in back:
+            python.append((ship, iid))
+        note_path(ship, "cloak", k not in back)
     return decided, python
 
 
@@ -240,15 +240,24 @@ def running_levels(pending, cloak_fracs, now, force_python=()):
         for ship, _iid, _ph in pending:
             note_path(ship, "running_lights", False)
         return {}, list(pending)
-    phase_of = {iid: (ship, ph) for ship, iid, ph in pending}
-    rows, python = _split("running_lights",
-                          [(ship, iid) for ship, iid, _ph in pending],
-                          force_python)
+    phase_of = {iid: ph for _ship, iid, ph in pending}
+    rowed, python = _split_rowed(
+        "running_lights", [(ship, iid) for ship, iid, _ph in pending],
+        force_python)
+    # Keyed by row position, as cloak(): the iids (and cloak_fracs' keys)
+    # are the caller's InstanceId objects and never cross the binding.
+    fracs = {}
+    for k, (_s, iid, _h) in enumerate(rowed):
+        f = cloak_fracs.get(iid)
+        if f is not None:
+            fracs[k] = f
     levels, fallback = native_combat._h.render_feed_running_levels(
-        [(h, iid, phase_of[iid][1]) for h, iid in rows], cloak_fracs, now)
-    out = dict(levels)
-    py = [(ship, iid, phase_of[iid][1]) for ship, iid in python]
-    py.extend((phase_of[i][0], i, phase_of[i][1]) for i in fallback)
+        [(h, k, phase_of[iid]) for k, (_s, iid, h) in enumerate(rowed)],
+        fracs, now)
+    out = {rowed[k][1]: lv for k, lv in levels}
+    py = [(ship, iid, phase_of[iid]) for ship, iid in python]
+    py.extend((rowed[k][0], rowed[k][1], phase_of[rowed[k][1]])
+              for k in fallback)
     for ship, iid, _ph in pending:
         note_path(ship, "running_lights", iid in out)
     return out, py

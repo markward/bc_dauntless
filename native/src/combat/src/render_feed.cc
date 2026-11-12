@@ -88,7 +88,7 @@ void render_feed_cloak(const Mirror& m, const std::vector<CloakRow>& rows,
     for (const CloakRow& r : rows) {
         const ObjectRow* o = ship_row(m, r.ship);
         if (!o) {
-            out.fallback.push_back(r.iid);
+            out.fallback.push_back(r.key);
             continue;
         }
         // cloak = ship.GetCloakingSubsystem(); None -> continue
@@ -97,15 +97,15 @@ void render_feed_cloak(const Mirror& m, const std::vector<CloakRow>& rows,
             sub_ref(m, o->_cloaking_subsystem, kPowerKindCloak, none);
         if (none) continue;
         if (!c) {
-            out.fallback.push_back(r.iid);
+            out.fallback.push_back(r.key);
             continue;
         }
         const double frac = cloak_transition_fraction(*c);
         if (frac <= 0.0) continue;              // fully decloaked: no shell
-        out.hide.push_back(r.iid);
+        out.hide.push_back(r.key);
         // bool(cloak.IsCloaked()) and ship is not player: invisible enemy
         if (c->_cloak_state == kCloakCloaked && r.ship != player) continue;
-        out.push.emplace_back(r.iid, frac);
+        out.push.emplace_back(r.key, frac);
     }
 }
 
@@ -118,7 +118,7 @@ void render_feed_running_levels(
     for (const RunningRow& r : rows) {
         const ObjectRow* o = ship_row(m, r.ship);
         if (!o) {
-            fallback.push_back(r.iid);
+            fallback.push_back(r.key);
             continue;
         }
         // The power plant is read first so a row the mirror cannot answer
@@ -127,18 +127,18 @@ void render_feed_running_levels(
         const SubsystemRow* p =
             sub_ref(m, o->_power_subsystem, kPowerKindPlant, none);
         if (!p && !none) {
-            fallback.push_back(r.iid);
+            fallback.push_back(r.key);
             continue;
         }
         // DamageableObject.IsDying / IsDead
         const bool dying =
             (o->_dying != 0) || (o->_life_time < kDyingThreshold);
         if (dying || o->_dead != 0) {
-            levels.emplace_back(r.iid, 0.0);
+            levels.emplace_back(r.key, 0.0);
             continue;
         }
         if (dark.is_dark(r.ship)) {
-            levels.emplace_back(r.iid, 0.0);
+            levels.emplace_back(r.key, 0.0);
             continue;
         }
         // subsystem_glow.glow_state: destroyed dominates disabled; None is
@@ -147,15 +147,15 @@ void render_feed_running_levels(
         double level = 1.0;
         if (p) {
             if (subsystem_is_destroyed(*p)) {
-                levels.emplace_back(r.iid, 0.0);
+                levels.emplace_back(r.key, 0.0);
                 continue;
             }
             if (subsystem_is_disabled(*p)) level = emitter_flicker(now, r.phase);
         }
-        auto it = cloak_fracs.find(r.iid);
+        auto it = cloak_fracs.find(r.key);
         const double cf = (it != cloak_fracs.end()) ? it->second : 0.0;
         const double frac = py_min(1.0, py_max(0.0, cf));
-        levels.emplace_back(r.iid, level * (1.0 - frac));
+        levels.emplace_back(r.key, level * (1.0 - frac));
     }
 }
 

@@ -65,7 +65,24 @@ class Recorder:
         raise AttributeError(name)
 
 
+# Iids by label, never by repr or order: production iids are
+# `_dauntless_host.InstanceId` objects compared by identity (no ordering,
+# and default-constructed ones share index and generation). run() names each
+# by its ship's GetName(); an object it cannot name encodes as "?".
+_iid_labels: dict = {}
+
+
+def _label_iids(session):
+    _iid_labels.clear()
+    for ship, iid in session.ship_instances.items():
+        if not isinstance(iid, int):
+            _iid_labels[id(iid)] = ship.GetName()
+
+
 def _enc(v):
+    if not isinstance(v, (bool, int, float, list, tuple, set, frozenset,
+                          str)) and v is not None:
+        return ("iid", _iid_labels.get(id(v), "?"))
     if isinstance(v, bool):
         return ("b", v)
     if isinstance(v, float):
@@ -95,7 +112,7 @@ def _game_time(t):
 
 
 def _reasons():
-    return tuple(sorted((iid, tuple(sorted(rs)))
+    return tuple(sorted((_enc(iid), tuple(sorted(rs)))
                         for iid, rs in hull_visibility._reasons.items()))
 
 
@@ -123,6 +140,7 @@ def run(scene, frames, expect_python=0):
     for frame in range(frames):
         if scene.beat is not None:
             scene.beat(frame)
+        _label_iids(scene.session)
         with _game_time(scene.t0 + frame * DT):
             ref = _arm(scene, frame, native=False)
             native_render_feed.reset_counts()

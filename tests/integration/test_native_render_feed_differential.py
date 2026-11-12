@@ -48,9 +48,31 @@ def _native_on(monkeypatch):
     monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "1")
     nrf.reset_counts()
     nrf.reset_seen()
+    _IIDS.clear()
     yield
     nrf.reset_counts()
     nrf.reset_seen()
+    _IIDS.clear()
+
+
+# Real render instance ids, as production hands the items (an InstanceId
+# object, compared by identity). Default-constructed: all share index and
+# generation, so only identity tells them apart. Scenes name them by an int
+# label; `_iid(label)` is the object, `_lab(iid)` the label back.
+_IIDS: dict = {}
+
+
+def _iid(label):
+    if label not in _IIDS:
+        _IIDS[label] = _h.InstanceId()
+    return _IIDS[label]
+
+
+def _lab(iid):
+    for label, obj in _IIDS.items():
+        if obj is iid:
+            return label
+    raise KeyError(iid)
 
 
 class _Session:
@@ -61,8 +83,9 @@ class _Session:
         self.scope_hidden = set()
 
 
-def _ship(session, name, iid, cloak=False, power=True, lit=True,
+def _ship(session, name, label, cloak=False, power=True, lit=True,
           phase=None):
+    iid = _iid(label)
     s = ShipClass_Create(name)
     if cloak:
         c = CloakingSubsystem("Cloak")
@@ -77,7 +100,7 @@ def _ship(session, name, iid, cloak=False, power=True, lit=True,
     session.ship_instances[s] = iid
     if lit:
         session.ship_running_lights[iid] = (
-            phase if phase is not None else 37.0 * iid + 0.123)
+            phase if phase is not None else 37.0 * label + 0.123)
     return s
 
 
@@ -102,7 +125,8 @@ def _ok(scene, frames, expect_python=0):
 class _Watch:
     """Records what the renderer received, to prove a scene exercised what
     it is for. Both arms call it (reference first): `levels` / `cloaks`
-    hold the native arm's, one entry per frame."""
+    hold the native arm's, one entry per frame, iids as their labels
+    (each entry checked to be the scene's own InstanceId object)."""
 
     def __init__(self, monkeypatch):
         self._levels = []
@@ -120,11 +144,11 @@ class _Watch:
 
     @property
     def levels(self):
-        return self._levels[1::2]
+        return [[(_lab(i), v) for i, v in row] for row in self._levels[1::2]]
 
     @property
     def cloaks(self):
-        return self._cloaks[1::2]
+        return [[(_lab(i), v) for i, v in row] for row in self._cloaks[1::2]]
 
 
 # ── Scenes ───────────────────────────────────────────────────────────────────
@@ -246,14 +270,14 @@ def test_other_hides_scope_and_spv(monkeypatch):
     _ship(s, "Bridge", 12)
     scoped = _ship(s, "Scoped", 13, cloak=True)
     spv = _ship(s, "Previewed", 14, cloak=True)
-    s.scope_hidden.add(13)
+    s.scope_hidden.add(_iid(13))
     for c in (warp, scoped, spv):
         c.GetCloakingSubsystem().StartCloaking()
 
     def hides(_f):
-        hull_visibility.hide(11, "warp")
-        hull_visibility.hide(12, "bridge")
-        hull_visibility.hide(14, "spv")
+        hull_visibility.hide(_iid(11), "warp")
+        hull_visibility.hide(_iid(12), "bridge")
+        hull_visibility.hide(_iid(14), "spv")
     _ok(rd.Scene(s, player=spv, hides=hides), 5, expect_python=1)
 
 
@@ -266,8 +290,8 @@ def test_getter_overriding_cloak_class_runs_python():
     mod = ShipClass_Create("Mod")
     c = ModCloak("Mod Cloak")
     mod.SetCloakingSubsystem(c)
-    s.ship_instances[mod] = 15
-    s.ship_running_lights[15] = 1.5
+    s.ship_instances[mod] = _iid(15)
+    s.ship_running_lights[_iid(15)] = 1.5
     _ship(s, "Stock", 16, cloak=True)
     # The mod ship: Python for both items; the stock ship native.
     _ok(rd.Scene(s), 4, expect_python=2)
@@ -288,8 +312,10 @@ def test_rowless_ship_runs_python():
             return 0
 
     s = _Session()
-    s.ship_instances[Duck()] = 17
-    s.ship_running_lights[17] = 2.0
+    duck = Duck()
+    duck.GetName = lambda: "Duck"
+    s.ship_instances[duck] = _iid(17)
+    s.ship_running_lights[_iid(17)] = 2.0
     _ship(s, "Stock", 18)
     _ok(rd.Scene(s), 3, expect_python=2)
 
@@ -655,3 +681,43 @@ def test_row_unregister_forgets_cache(monkeypatch, make_iid):
     assert ops == ["live", "emissive", "sim_source", "track"], ops
     assert rd._key(ib) not in got
     assert nrf.counts()["ships"]["path_changes"] == 1
+
+
+def test_real_instance_ids_keep_identity():
+    """Production iids are `_dauntless_host.InstanceId` objects compared by
+    identity (hull_visibility, set_cloak_ships, the session dicts key on
+    them). With the switch on, both items run natively and hand back the
+    caller's ORIGINAL objects. Default-constructed ids all share index and
+    generation, so only identity can tell them apart."""
+    s = _Session()
+    player = _ship(s, "Player", 0, cloak=True)
+    enemy = _ship(s, "Enemy", 1, cloak=True)
+    _ship(s, "Lit", 2)
+    ids = [_iid(0), _iid(1), _iid(2)]
+    assert ids[0] is not ids[1] and ids[0].index == ids[1].index
+    player.GetCloakingSubsystem().InstantCloak()
+    enemy.GetCloakingSubsystem().InstantCloak()
+    rec = rd.Recorder()
+    calls = {}
+    rec.set_cloak_ships = lambda cl: calls.__setitem__("cloak", list(cl))
+    rec.set_running_light_levels = \
+        lambda lv: calls.__setitem__("levels", list(lv))
+    rec.set_running_light_dials = lambda *a: None
+    hull_visibility.begin_frame()
+    with rd._game_time(5.0):
+        fracs = host_loop._push_cloak_refraction(rec, s, player)
+        host_loop._push_running_lights(rec, s, cloak_fracs=fracs)
+    assert len(calls["cloak"]) == 1 and calls["cloak"][0][0] is ids[0]
+    assert calls["cloak"][0][1] == 1.0
+    assert set(map(id, hull_visibility.hidden_for("cloak"))) == \
+        {id(ids[0]), id(ids[1])}
+    assert set(map(id, fracs)) == {id(ids[0]), id(ids[1])}
+    got = calls["levels"]
+    assert [i for i, _lv in got] == ids and all(
+        a is b for (a, _l), b in zip(got, ids))
+    assert [lv for _i, lv in got] == [0.0, 0.0, 1.0]
+    c = nrf.counts()
+    assert c["cloak"] == {"native_ships": 3, "python_ships": 0,
+                          "path_changes": 0}
+    assert c["running_lights"] == {"native_ships": 3, "python_ships": 0,
+                                   "path_changes": 0}

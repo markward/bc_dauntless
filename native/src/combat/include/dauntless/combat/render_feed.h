@@ -21,7 +21,7 @@
 // bitwise by tests/integration/test_native_render_feed_differential.py.
 //
 // Item C (cloak) and item D (running-light levels). A row the mirror cannot
-// answer is returned in `fallback` (its iid) and the caller runs the Python
+// answer is returned in `fallback` (its key) and the caller runs the Python
 // body for that ship (our design: per ship, never the whole frame, spec §6
 // call 6): a stale handle, a ship that is not a ShipClass row, an
 // unrepresentable or gone subsystem ref, a subsystem of an unexpected class.
@@ -56,15 +56,21 @@ double emitter_flicker(double now, double phase);
 double cloak_transition_fraction(const SubsystemRow& cloak);
 
 // ── Item C: cloak visibility ─────────────────────────────────────────────
+// Items C and D never see an instance id. Each row carries the caller's
+// `key` (native_render_feed passes the row's position) and every answer
+// names the row by it, so Python maps it back to its ORIGINAL InstanceId
+// object: hull_visibility, set_cloak_ships' callers and the session dicts
+// key on that object's identity (InstanceId binds no __eq__/__hash__, and
+// default-constructed ids share index and generation). Our design.
 struct CloakRow {
     int64_t ship;  // Object row handle
-    int64_t iid;
+    int64_t key;
 };
 
 struct CloakOut {
-    // (iid, frac) for set_cloak_ships, in row order.
+    // (key, frac) for set_cloak_ships, in row order.
     std::vector<std::pair<int64_t, double>> push;
-    // iids whose hull the cloak hides this frame (hull_visibility "cloak").
+    // keys whose hull the cloak hides this frame (hull_visibility "cloak").
     std::vector<int64_t> hide;
     std::vector<int64_t> fallback;
 };
@@ -77,13 +83,13 @@ void render_feed_cloak(const Mirror& m, const std::vector<CloakRow>& rows,
 // ── Item D: running-light levels ─────────────────────────────────────────
 struct RunningRow {
     int64_t ship;  // Object row handle
-    int64_t iid;
+    int64_t key;   // the caller's row key (see CloakRow)
     double phase;
 };
 
 // running_lights.level_for per row, with the cloak fraction taken from
-// `cloak_fracs` (iid -> this frame's GetTransitionFraction, as the cloak
-// item computed it; absent = 0.0). Appends (iid, level) to `levels`.
+// `cloak_fracs` (key -> this frame's GetTransitionFraction, as the cloak
+// item computed it; absent = 0.0). Appends (key, level) to `levels`.
 void render_feed_running_levels(
     const Mirror& m, const DarkState& dark, const std::vector<RunningRow>& rows,
     const std::unordered_map<int64_t, double>& cloak_fracs, double now,

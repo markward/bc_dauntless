@@ -19565,9 +19565,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("render_feed_clear_dark",
               [] { cb::dark_state().clear_objects(); },
               "Forget every per-object disable (glow_maps' epoch bump).");
-        // Item C: rows (ship handle, iid) in roster order; returns
-        // ([(iid, frac)] for set_cloak_ships, [iid] to hide for "cloak",
-        // [iid] the mirror could not answer: run the Python body).
+        // Item C: rows (ship handle, key) in roster order, the key the
+        // caller's row position (never an InstanceId: render_feed.h
+        // CloakRow); returns ([(key, frac)] for set_cloak_ships, [key] to
+        // hide for "cloak", [key] the mirror could not answer: run the
+        // Python body).
         m.def("render_feed_cloak",
               [](const std::vector<std::pair<std::int64_t, std::int64_t>>&
                      rows,
@@ -19580,8 +19582,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return py::make_tuple(out.push, out.hide, out.fallback);
               },
               py::arg("rows"), py::arg("player_handle"));
-        // Item D: rows (ship handle, iid, phase); cloak_fracs {iid: frac}
-        // from item C this frame. Returns ([(iid, level)], [iid] the mirror
+        // Item D: rows (ship handle, key, phase); cloak_fracs {key: frac}
+        // from item C this frame. Returns ([(key, level)], [key] the mirror
         // could not answer: run the Python body).
         m.def("render_feed_running_levels",
               [](const std::vector<std::tuple<std::int64_t, std::int64_t,
