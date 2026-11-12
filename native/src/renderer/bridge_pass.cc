@@ -1,5 +1,7 @@
 // native/src/renderer/bridge_pass.cc
 #include "renderer/bridge_pass.h"
+#include "renderer/alpha_blend.h"
+#include "renderer/blended_draw_scope.h"
 #include "renderer/bridge_light_cull.h"
 #include "renderer/bridge_lighting_tuning.h"
 #include "renderer/bridge_probe_schedule.h"
@@ -453,6 +455,10 @@ void BridgePass::render(const scenegraph::World& world,
         s.set_int("u_base_color", 0);
         s.set_int("u_face_b", 2);  // lip-sync second face texture
         s.set_float("u_alpha_test_threshold", 0.5f);
+        // NiAlphaProperty blending (spec 2026-11-12 §6.4): solid output
+        // unless sub-pass A's blended draws say otherwise.
+        s.set_int("u_blend_output", 0);
+        s.set_float("u_material_alpha", 1.0f);
         // AO: own units (an unset sampler shares unit 0). The AO may be
         // smaller than the view; the filter maps each fragment through the
         // view size.
@@ -569,7 +575,7 @@ void BridgePass::render(const scenegraph::World& world,
     // Per-draw light culling (renderer::bridge_cull): each mesh's world box
     // against every light, so the shader skips lights that light none of it.
     const bool cull_lights = !normal_pass_ && (spot_count > 0 || area_count > 0);
-    auto draw_shell = [&](const assets::Model& m, const assets::Mesh& mesh,
+    auto draw_shell_body = [&](const assets::Model& m, const assets::Mesh& mesh,
             const assets::Material& mat, const glm::mat4& w,
             unsigned long long mh) {
             const auto [ov, flip] = viewscreen_override(mh);
@@ -652,7 +658,66 @@ void BridgePass::render(const scenegraph::World& world,
                       glow_src, glow_rgb, glow_level, cap_glow_src, cap_glow_rgb,
                       live);
         };
+    // NiAlphaProperty blending (spec 2026-11-12 §6.4): a set shape whose
+    // material blends is left out of the solid walk and drawn after it.
+    struct BlendedShape {
+        const assets::Model* m;
+        const assets::Mesh* mesh;
+        const assets::Material* mat;
+        glm::mat4 w;
+        unsigned long long mh;
+    };
+    std::vector<BlendedShape> blended;
+    auto draw_shell = [&](const assets::Model& m, const assets::Mesh& mesh,
+            const assets::Material& mat, const glm::mat4& w,
+            unsigned long long mh) {
+            if (mat.blend_enabled) {
+                blended.push_back({&m, &mesh, &mat, w, mh});
+                return;
+            }
+            base_shader.set_int("u_blend_output", 0);
+            draw_shell_body(m, mesh, mat, w, mh);
+        };
     walk_bridge_meshes(world, lookup, pass, comm_set_id, draw_shell);
+    // The blended shapes, after every solid one. Never in the AO pre-pass or
+    // a probe capture. "No sorter" (flag bit 13) shapes first, in walk
+    // order; the rest far to near by the mesh's world box centre. Culling
+    // stays off, as for the solid shapes; no depth writes.
+    if (!blended.empty() && !normal_pass_ && !capture_pass_) {
+        auto sorted_begin = std::stable_partition(blended.begin(), blended.end(),
+            [](const BlendedShape& b) { return b.mat->no_sorter; });
+        std::vector<float> dist(blended.size(), 0.0f);
+        for (auto it = sorted_begin; it != blended.end(); ++it) {
+            glm::vec3 centre = glm::vec3(it->w[3]);
+            const Aabb& box = mesh_box(it->mh, *it->m,
+                static_cast<int>(it->mesh - it->m->meshes.data()));
+            if (box.valid) {
+                glm::vec3 lo, hi;
+                bridge_cull::transform_box(it->w, box.min, box.max, lo, hi);
+                centre = 0.5f * (lo + hi);
+            }
+            dist[static_cast<std::size_t>(it - blended.begin())] =
+                glm::length(centre - camera.eye);
+        }
+        std::vector<std::size_t> order(blended.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        const auto order_sorted =
+            order.begin() + (sorted_begin - blended.begin());
+        std::stable_sort(order_sorted, order.end(),
+            [&](std::size_t a, std::size_t b) { return dist[a] > dist[b]; });
+        {
+            BlendedDrawScope scope;   // GL_BLEND on, no depth writes, restored after
+            for (std::size_t i : order) {
+                const BlendedShape& b = blended[i];
+                const BlendState bs = blend_state_for(*b.mat);
+                apply_blend_state(bs);
+                base_shader.set_int("u_blend_output", static_cast<int>(bs.output));
+                base_shader.set_float("u_material_alpha", b.mat->alpha);
+                draw_shell_body(*b.m, *b.mesh, *b.mat, b.w, b.mh);
+            }
+        }
+        base_shader.set_int("u_blend_output", 0);
+    }
     base_shader.set_int("u_spot_skip", 0);
     base_shader.set_int("u_area_skip", 0);
 

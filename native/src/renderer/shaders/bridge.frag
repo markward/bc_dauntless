@@ -10,6 +10,14 @@ uniform vec3 u_ambient;
 // Sentinel < 0 disables the discard — see BridgePass::draw_mesh, which
 // sets this from Material::alpha_test_enabled / alpha_test_threshold.
 uniform float u_alpha_test_threshold;
+// NiAlphaProperty blending (spec 2026-11-12 §6.4; renderer::BlendOutput).
+// 0 = solid (every solid draw sets it); 1 = premultiplied: the colour weighted
+// by a = base alpha * u_material_alpha with the glow added unweighted, for
+// ONE / ONE_MINUS_SRC_ALPHA; 2 = straight (colour, a) for any other authored
+// factor pair. u_material_alpha is NiMaterialProperty alpha, read only when
+// u_blend_output != 0.
+uniform int u_blend_output;
+uniform float u_material_alpha;
 // Non-zero only for the viewscreen RTT feed: an FBO colour attachment is
 // bottom-up (GL origin bottom-left) whereas the NIF screen UVs are authored
 // top-down like every .tga, so the feed samples upside-down without this
@@ -728,6 +736,14 @@ void main() {
         vec3 col = (combine(diffuse, spec, u_diffuse_max, ao_post) + emissive_term(base_uv, base.rgb))
                  * u_viewscreen_brightness;
         col = mix(col, vec3(1.0), clamp(u_viewscreen_flash, 0.0, 1.0));
+        if (u_blend_output != 0) {
+            vec3 emit = emissive_term(base_uv, base.rgb) * u_viewscreen_brightness;
+            float a = base.a * u_material_alpha;
+            FragColor = u_blend_output == 1
+                ? vec4((apply_highlight(col) - emit) * a + emit, a)
+                : vec4(apply_highlight(col), a);
+            return;
+        }
         FragColor = vec4(apply_highlight(col), 1.0);
         return;
     }
@@ -737,5 +753,13 @@ void main() {
     vec3 col = (diffuse_ceiling(albedo * received) * ao_post + emissive_term(base_uv, base.rgb))
              * u_viewscreen_brightness;
     col = mix(col, vec3(1.0), clamp(u_viewscreen_flash, 0.0, 1.0));
+    if (u_blend_output != 0) {
+        vec3 emit = emissive_term(base_uv, base.rgb) * u_viewscreen_brightness;
+        float a = base.a * u_material_alpha;
+        FragColor = u_blend_output == 1
+            ? vec4((apply_highlight(col) - emit) * a + emit, a)
+            : vec4(apply_highlight(col), a);
+        return;
+    }
     FragColor = vec4(apply_highlight(col), 1.0);
 }

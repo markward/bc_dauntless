@@ -86,6 +86,7 @@ add_executable(renderer_tests
     bridge_ao_test.cc
     bridge_highlight_test.cc
     bridge_pbr_frame_test.cc
+    bridge_blend_test.cc
     bridge_probe_test.cc
     bridge_probe_array_test.cc
     bridge_probe_content_test.cc

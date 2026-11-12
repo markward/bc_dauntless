@@ -1,6 +1,7 @@
 // native/src/renderer/frame.cc
 #include "renderer/frame.h"
 #include "renderer/alpha_blend.h"
+#include "renderer/blended_draw_scope.h"
 #include "renderer/lighting.h"
 #include "renderer/pipeline.h"
 #include "renderer/bone_palette.h"
@@ -1515,36 +1516,8 @@ void set_ambient_uniforms(Shader& s, const Lighting& lighting,
 }
 
 namespace {
-// GL state for blended draws (spec 2026-11-12 §6.2), shared by the space
-// pass's blended phase and the single-pass paths (submit_opaque,
-// submit_opaque_instance). Construction enables GL_BLEND and turns depth
-// writes off (blended shapes never write depth, whatever NiZBufferProperty
-// says; the depth test is left alone). Each mesh then sets its own factors
-// (apply_blend_state), so destruction puts the caller's factors back --
-// later passes enable GL_BLEND and rely on them -- then GL_BLEND off and
-// depth writes on.
-class BlendedDrawScope {
-public:
-    BlendedDrawScope() {
-        glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb_);
-        glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb_);
-        glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_a_);
-        glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_a_);
-        glEnable(GL_BLEND);
-        glDepthMask(GL_FALSE);
-    }
-    ~BlendedDrawScope() {
-        glDisable(GL_BLEND);
-        glDepthMask(GL_TRUE);
-        glBlendFuncSeparate(static_cast<GLenum>(src_rgb_), static_cast<GLenum>(dst_rgb_),
-                            static_cast<GLenum>(src_a_), static_cast<GLenum>(dst_a_));
-    }
-    BlendedDrawScope(const BlendedDrawScope&) = delete;
-    BlendedDrawScope& operator=(const BlendedDrawScope&) = delete;
-
-private:
-    GLint src_rgb_ = GL_ONE, dst_rgb_ = GL_ZERO, src_a_ = GL_ONE, dst_a_ = GL_ZERO;
-};
+// GL state for blended draws: renderer::BlendedDrawScope
+// (renderer/blended_draw_scope.h), shared with the bridge pass.
 
 // After blended draws: leave a program in solid output, so a later draw
 // outside draw_model (the plating mark) never inherits a blended mode.
