@@ -1765,6 +1765,7 @@ void frame() {
         g_far_draw_calls = 0;
         g_shadow_hull_stats = renderer::HullDrawStats{};
         if (g_submitter) g_submitter->reset_opaque_stats();
+        if (g_submitter) g_submitter->reset_blended_stats();
         g_near_meshes = 0;
         g_near_billboards = 0;
         g_near_fading = 0;
@@ -2077,6 +2078,14 @@ void frame() {
             g_rock_specks_drawn += g_far_pass->rock_speck_count();
         }
         if (g_far_pass) g_far_draw_calls += g_far_pass->last_draw_calls();
+        {
+            // Blended (NiAlphaProperty) shapes, after every solid writer.
+            DAUNTLESS_FRAME_SCOPE("space.blended");
+            g_submitter->submit_blended_in_pass(
+                g_world, cam, *g_pipeline, lookup, g_lighting,
+                scenegraph::Pass::Space, g_decal_game_time,
+                ambient_scale, dyn_lights, &g_suns, g_planet_detail.get());
+        }
         if (g_shield_pass) {
             DAUNTLESS_FRAME_SCOPE("space.shield");
             g_shield_pass->submit(g_world, cam, *g_pipeline, now, lookup);

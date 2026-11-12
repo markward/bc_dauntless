@@ -489,3 +489,28 @@ TEST_F(AlphaBlendRenderTest, BlendedPhaseCountsIntoItsOwnStats) {
     EXPECT_EQ(s.blended_stats().instances, 0);
     EXPECT_EQ(s.blended_stats().mesh_draws, 0);
 }
+
+// A blended mesh casts no solid shadow: the shadow-depth pass skips it.
+TEST_F(AlphaBlendRenderTest, ShadowDepthSkipsBlendedMeshes) {
+    for (const bool second_blended : {true, false}) {
+        auto model = std::make_unique<assets::Model>();
+        add_mesh(*model, quad_cpu(-1.6f, -0.2f, -0.7f, 0.7f, 0));
+        add_mesh(*model, quad_cpu(0.2f, 1.6f, -0.7f, 0.7f, 1));
+        model->textures.push_back(assets::upload_image(rgba(255, 0, 0, 255), false));
+        model->textures.push_back(assets::upload_image(rgba(255, 255, 255, 128), false));
+        model->materials.push_back(material(0, false));
+        model->materials.push_back(material(1, second_blended));
+        single_node(*model, {0, 1});
+        scenegraph::World world;
+        const auto iid = place(world, *model, glm::vec3(0.0f));
+        world.set_rim_eligible(iid, true);
+        renderer::ShadowLight shadow_light;
+        shadow_light.view_proj = glm::ortho(-5.0f, 5.0f, -5.0f, 5.0f, -5.0f, 5.0f);
+        renderer::reset_model_radius_cache();
+        renderer::HullDrawStats stats;
+        renderer::submit_shadow_depth(world, shadow_light, *p, lookup(), &stats);
+        ASSERT_EQ(glGetError(), GL_NO_ERROR);
+        EXPECT_EQ(stats.instances, 1);
+        EXPECT_EQ(stats.mesh_draws, second_blended ? 1 : 2);
+    }
+}

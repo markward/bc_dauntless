@@ -2306,9 +2306,14 @@ void submit_shadow_depth(const scenegraph::World& world,
                 }
             }
             ++st.instances;
+            // A blended mesh casts no solid shadow: mask it out. Models
+            // with no blended material keep nullptr (draws unchanged).
+            std::vector<std::uint8_t> solid_mask;
+            if (assets::model_has_blended_material(*m)) solid_mask = assets::solid_mesh_mask(*m);
+            const std::vector<std::uint8_t>* mask = solid_mask.empty() ? nullptr : &solid_mask;
             if (inst.severed_parts == 0 && inst.shown_parts == 0) {
-                st.mesh_draws +=
-                    draw_model_positions_only(*m, inst.world, prog, &inst.node_overrides);
+                st.mesh_draws += draw_model_positions_only(*m, inst.world, prog,
+                                                           &inst.node_overrides, mask);
                 return;
             }
             // A hull that has lost a part casts no shadow from it, and a
@@ -2326,7 +2331,7 @@ void submit_shadow_depth(const scenegraph::World& world,
             parts_prog.set_mat4("u_ship_world_inv", glm::inverse(inst.world));
             st.mesh_draws +=
                 draw_model_positions_only(*m, inst.world, parts_prog, &inst.node_overrides,
-                                          /*mesh_mask=*/nullptr, /*rest_fix=*/true);
+                                          mask, /*rest_fix=*/true);
             prog.use();
         });
 
