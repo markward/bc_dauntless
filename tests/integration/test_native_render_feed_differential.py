@@ -2,9 +2,11 @@
 (native App layer, Stage 2; spec docs/superpowers/specs/
 2026-11-12-native-app-stage2-render-feed-design.md §3 A to D, §4): the
 cloak and running-light items (Task 4), the ship render feed (Task 5, the
-"ships" scenes below, run by render_feed_diff.run_ships) and the subsystem
-glow controller (Task 6, the "glow" scenes at the bottom, run_ships with
-glow controllers added by render_feed_diff.add_glow).
+"ships" scenes below, run by render_feed_diff.run_ships), the subsystem
+glow controller (Task 6, the "glow" scenes, run_ships with glow controllers
+added by render_feed_diff.add_glow) and the subsystem emitter lights
+(Task 7, the "emitters" scenes at the bottom, run by
+render_feed_diff.run_emitters through native_combat.torpedo_feed).
 
 Each test builds one scene and runs it in lockstep
 (tests/helpers/render_feed_diff.py): per frame the frozen oracle
@@ -1298,3 +1300,476 @@ def test_glow_int_iid_takes_python():
     assert nrf.glow([(s, 7)], {7: ctrl}, None, 1.0, None, None) == \
         [(s, 7, ctrl)]
     assert ctrl._native_reg is None
+
+
+
+# ── Item E: the subsystem emitter lights (Task 7) ───────────────────────────
+
+from engine import host_io  # noqa: E402
+from engine.appc import articulation, hull_breakup  # noqa: E402
+from engine.appc import light_emitters, part_pose  # noqa: E402
+from engine.appc import part_severance  # noqa: E402
+from tests.helpers.viewed_set import (  # noqa: E402
+    release_viewed_set, viewed_set)
+
+STAR_TIP = (1.0, 0.45, -0.67)   # on the Bird of Prey's 'left wing01', rest
+WING = "left wing01"
+
+
+@pytest.fixture
+def viewed():
+    pSet = viewed_set()
+    yield pSet
+    release_viewed_set()
+
+
+def _spec(kind, position, intensity=2.0):
+    s = light_emitters.default_emitter_spec(kind)
+    s["position"] = position
+    s["intensity"] = intensity
+    s["color"] = (0.25, 0.5, 1.0)
+    if kind == "strip":
+        s["length"] = 1.5
+        s["axis"] = (1.0, 0.0, 0.0)
+    if kind == "cone":
+        s["length"] = 3.0
+        s["radius_y"] = 0.5
+        s["up"] = (0.0, 0.3, 1.0)
+    return s
+
+
+def _emit_ship(name, pSet, specs_of=None):
+    """A _glow_ship in `pSet` with emitter lights on its impulse engine (a
+    point), its port nacelle (a strip and a cone: warp pods) and its
+    sensors (a cone), through the production _build_ship_emitter_cache.
+    Returns (ship, entries)."""
+    s = _glow_ship(name)
+    pSet.AddObjectToSet(s, name)
+    subs = _region_subs(s)
+    if specs_of is None:
+        specs = {id(subs["impulse"]): [_spec("point", (0.0, -2.0, 0.1))],
+                 id(subs["warp"]): [_spec("strip", (1.5, -1.0, 0.0)),
+                                    _spec("cone", (1.5, 0.5, 0.2), 3.0)],
+                 id(subs["sensors"]): [_spec("cone", (0.0, 2.5, 0.0),
+                                             1.25)]}
+        specs_of = lambda sub: specs.get(id(sub), [])  # noqa: E731
+    entries = host_loop._build_ship_emitter_cache(s, specs_of=specs_of)
+    return s, entries
+
+
+def _emit_scene(make_iid, viewed, names, player=0, **kw):
+    ships, emitters = {}, {}
+    for n in names:
+        s, entries = _emit_ship(n, viewed)
+        iid = make_iid()
+        ships[s] = iid
+        emitters[iid] = entries
+    first = list(ships)[player] if player is not None else None
+    return rd.EmitterScene(ships, emitters, player=first, **kw)
+
+
+def _emit_ok(scene, frames, expect_python=0, lights=None):
+    diff = rd.run_emitters(scene, frames, expect_python=expect_python,
+                           lights=lights)
+    assert diff is None, diff
+
+
+def _of(lights, frame, ship_iid):
+    return [d for d in lights[frame] if d["instance_id"] is ship_iid]
+
+
+def _at(lights, frame, ship_iid, position):
+    """The intensity of `ship_iid`'s light authored at `position` (a point
+    or a cone: its position is the spec's), None when it is not lit."""
+    got = [d["intensity"] for d in _of(lights, frame, ship_iid)
+           if d["position"] == position]
+    return got[0] if got else None
+
+
+def test_emitters_health_and_throttle(make_iid, viewed):
+    """Point, strip and cone lights on a player and an AI ship: impulse
+    brightening from the setpoint (no notch override, the player too), a
+    disabled parent's flicker and a destroyed parent's dark."""
+    scene = _emit_scene(make_iid, viewed, ("Player", "AI"))
+    player, ai = list(scene.ship_instances)
+    assert any(e[1] for e in scene.ship_emitters[scene.ship_instances[ai]])
+    assert any(e[2] for e in scene.ship_emitters[scene.ship_instances[ai]])
+    fwd = TGPoint3(0.0, 1.0, 0.0)
+    subs = _region_subs(ai)
+
+    def beat(f):
+        if f == 2:
+            ai.SetSpeed(3.0, fwd, 0)
+            player.SetSpeed(-6.0, fwd, 0)
+        if f == 10:
+            subs["warp"].SetCondition(10.0)       # disabled: flicker
+        if f == 20:
+            subs["impulse"].SetCondition(0.0)     # destroyed: dark
+    scene.beat = beat
+    lights = []
+    _emit_ok(scene, 30, lights=lights)
+    ia = scene.ship_instances[ai]
+    assert len(_of(lights, 0, ia)) == 4
+    assert {tuple(d) for d in _of(lights, 0, ia)} >= {
+        ("position", "color", "radius", "intensity", "position_b",
+         "instance_id"),
+        ("position", "color", "radius", "intensity", "direction", "up",
+         "spot_tan_x", "spot_tan_y", "instance_id")}
+    flick = {_of(lights, f, ia)[1]["intensity"] for f in range(10, 20)}
+    assert len(flick) > 3, "the disabled nacelle flickers"
+    assert len(_of(lights, 25, ia)) == 3, "the destroyed engine is dark"
+
+
+def test_emitters_cross_the_cull_edge(make_iid, viewed, monkeypatch):
+    """A ship flying out through the fade band and past the ~86 GU cull."""
+    scene = _emit_scene(make_iid, viewed, ("Far", "Near"))
+    far, near = list(scene.ship_instances)
+    monkeypatch.setattr(host_loop, "_last_camera_eye", (0.0, 0.0, 0.0))
+
+    def beat(f):
+        far.SetTranslateXYZ(70.0 + f * 1.0, 3.0, -2.0)
+    scene.beat = beat
+    lights = []
+    _emit_ok(scene, 25, lights=lights)
+    i_far = scene.ship_instances[far]
+    engine = (0.0, -2.0, 0.1)
+    assert _at(lights, 0, i_far, engine) == 2.0
+    banded = [_at(lights, f, i_far, engine) for f in range(6, 14)]
+    assert all(0.0 < v < 2.0 for v in banded), banded
+    assert _of(lights, 24, i_far) == []
+    assert len(_of(lights, 24, scene.ship_instances[near])) == 4
+
+
+def test_emitters_player_warp_envelope(make_iid, viewed, monkeypatch):
+    """The player's nacelle lights take the warp envelope; the AI's not."""
+    scene = _emit_scene(make_iid, viewed, ("Player", "AI"))
+    frame = [0]
+
+    def envelope(ship):
+        f = frame[0]
+        if ship is not scene.player or not 3 <= f < 12:
+            return None
+        return (min(1.0, (f - 3) / 6.0), 1.0 if f == 10 else 0.0)
+    monkeypatch.setattr(host_loop, "_warp_glow_envelope", envelope)
+    scene.beat = lambda f: frame.__setitem__(0, f)
+    lights = []
+    _emit_ok(scene, 14, lights=lights)
+    ip = scene.ship_instances[scene.player]
+    ia = [i for s, i in scene.ship_instances.items()
+          if s is not scene.player][0]
+    cone = (1.5, 0.5, 0.2)          # the port nacelle's cone, base 3.0
+    assert _at(lights, 10, ip, cone) > 10.0 * 3.0 * 0.9, "the burst"
+    assert _at(lights, 10, ia, cone) == 3.0
+    assert _at(lights, 2, ip, cone) == 3.0
+
+
+def _bop(name, pSet, iid_maker):
+    """A ship rigged as the stock Bird of Prey, with a cone light on the
+    starboard wingtip and a point light on the body, both on its (healthy)
+    sensors, after one step boundary."""
+    s = _glow_ship(name)
+    pSet.AddObjectToSet(s, name)
+    s._articulation_leaf = "birdofprey"
+    sensors = s.GetSensorSubsystem()
+    specs = [_spec("cone", STAR_TIP), _spec("point", (0.0, -0.33, 0.0))]
+    entries = host_loop._build_ship_emitter_cache(
+        s, specs_of=lambda sub: specs if sub is sensors else [])
+    iid = iid_maker()
+    assert part_severance.part_for_mount("birdofprey", STAR_TIP, iid) == WING
+    # A step boundary: the part slots resolved, the pose table pushed in
+    # posed_part_names' order (production runs this every step).
+    native_combat.resolve_stale_part_slots([s])
+    return s, iid, entries
+
+
+def _wing_pose(deg):
+    return part_pose.hinge_pose((0.3, 0.0, 0.0), (0.0, 1.0, 0.3), deg)
+
+
+def test_emitters_ride_a_moving_part(make_iid, viewed):
+    s, iid, entries = _bop("BoP", viewed, make_iid)
+    other, oi = _emit_ship("Other", viewed)[0], make_iid()
+    scene = rd.EmitterScene({s: iid, other: oi},
+                            {iid: entries,
+                             oi: _emit_ship("Other2", viewed)[1]})
+
+    def beat(f):
+        s._articulation_poses = ({WING: _wing_pose(3.0 * f)} if f
+                                 else {})
+    scene.beat = beat
+    lights = []
+    _emit_ok(scene, 12, lights=lights)
+    tip = [_of(lights, f, iid)[0]["position"] for f in range(12)]
+    assert tip[0] == STAR_TIP
+    assert len(set(tip)) == 12, "the light follows the swinging wing"
+    assert _of(lights, 11, iid)[0]["direction"] != (0.0, -1.0, 0.0)
+    assert _of(lights, 11, iid)[1]["position"] == (0.0, -0.33, 0.0)
+
+
+def test_emitters_part_severed(make_iid, viewed):
+    """The wing shot off while posed: its light goes (natively, the pose
+    table's detached bit); back at the NIF pose the mirror cannot see the
+    detached part, so that ship takes the Python path."""
+    s, iid, entries = _bop("BoP", viewed, make_iid)
+    scene = rd.EmitterScene({s: iid}, {iid: entries})
+
+    def beat(f):
+        if f == 0:
+            s._articulation_poses = {WING: _wing_pose(20.0)}
+        if f == 3:
+            part_severance.detached_parts(s).add(WING)
+            native_combat.push_posed_parts(s)
+        if f == 6:
+            s._articulation_poses = {}
+    scene.beat = beat
+    lights = []
+    _emit_ok(scene, 9, lights=lights,
+             expect_python=lambda f: 1 if f >= 6 else 0)
+    assert len(_of(lights, 2, iid)) == 2
+    assert len(_of(lights, 4, iid)) == 1, "the wing light is gone"
+    assert len(_of(lights, 7, iid)) == 1
+
+
+def test_emitters_structure_part_severed_runs_python(make_iid, viewed,
+                                                      monkeypatch):
+    """A structure part broken off an unrigged hull (the instance's severed
+    mask): that ship's lights take the Python path, which labels each
+    light's point; the lights on the lost part go out."""
+    scene = _emit_scene(make_iid, viewed, ("Hull", "Other"))
+    hull = list(scene.ship_instances)[0]
+    ih = scene.ship_instances[hull]
+
+    def part_at(iid, p):
+        return 2 if p[0] > 1.0 else 0
+    monkeypatch.setattr(host_io, "structure_part_at", part_at)
+
+    def beat(f):
+        if f == 3:
+            _h.render_feed_test_set_severed(ih, 1 << 2)
+    scene.beat = beat
+    lights = []
+    try:
+        _emit_ok(scene, 6, lights=lights,
+                 expect_python=lambda f: 1 if f >= 3 else 0)
+    finally:
+        hull_breakup.forget_instance(ih)
+    assert len(_of(lights, 2, ih)) == 4
+    assert len(_of(lights, 4, ih)) == 2, "the nacelle's two lights went"
+
+
+def test_emitters_dark_ship(make_iid, viewed):
+    scene = _emit_scene(make_iid, viewed, ("Dark", "Lit"))
+    dark = list(scene.ship_instances)[0]
+
+    def beat(f):
+        if f == 2:
+            glow_maps.disable_object(dark)
+        if f == 4:
+            glow_maps.enable_object(dark)
+    scene.beat = beat
+    lights = []
+    try:
+        _emit_ok(scene, 6, lights=lights)
+    finally:
+        glow_maps.enable_object(dark)
+    assert _of(lights, 3, scene.ship_instances[dark]) == []
+    assert len(_of(lights, 5, scene.ship_instances[dark])) == 4
+
+
+def test_emitters_getter_override_runs_python(make_iid, viewed):
+    class ModSensors(_ss.SensorSubsystem):
+        def IsDisabled(self):
+            return 1
+
+    class ModShip(ShipClass):
+        def GetWorldLocation(self):
+            return ShipClass.GetWorldLocation(self)
+
+    scene = _emit_scene(make_iid, viewed, ("Stock", "ModSub"))
+    mod_sub = list(scene.ship_instances)[1]
+    sensors = _healthy(ModSensors("Mod Sensors"))
+    mod_sub.SetSensorSubsystem(sensors)
+    iid = scene.ship_instances[mod_sub]
+    scene.ship_emitters[iid] = host_loop._build_ship_emitter_cache(
+        mod_sub, specs_of=lambda sub: [_spec("point", (0.0, 1.0, 0.0))]
+        if sub is sensors else [])
+    mod = ModShip()
+    viewed.AddObjectToSet(mod, "Mod")
+    ies = _healthy(_ss.ImpulseEngineSubsystem("Impulse"))
+    mod.SetImpulseEngineSubsystem(ies)
+    im = make_iid()
+    scene.ship_instances[mod] = im
+    scene.ship_emitters[im] = host_loop._build_ship_emitter_cache(
+        mod, specs_of=lambda sub: [_spec("point", (0.0, 0.0, 1.0))]
+        if sub is ies else [])
+    lights = []
+    _emit_ok(scene, 3, expect_python=2, lights=lights)
+    assert len(_of(lights, 0, iid)) == 1, "IsDisabled 1: a flicker, lit"
+
+
+def test_emitters_forced_preview_runs_python(make_iid, viewed, monkeypatch):
+    from engine import dev_mode
+    scene = _emit_scene(make_iid, viewed, ("A", "B"))
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)
+    try:
+        dev_light_preview.set_systems_damaged(True)
+        _emit_ok(scene, 2, expect_python=2)
+    finally:
+        dev_light_preview.reset()
+    _emit_ok(scene, 1)
+    assert nrf.counts()["emitters"]["path_changes"] == 2, "counted, once"
+    _emit_ok(scene, 1)
+    assert nrf.counts()["emitters"]["path_changes"] == 0
+
+
+def test_emitters_follow_a_new_list_and_a_dropped_row(make_iid, viewed):
+    """A new session list (the SPV's refresh_ship_emitters, any assignment)
+    registers afresh; a subsystem row dropped makes the store forget the
+    instance, which then registers again and, its subsystem row-less, runs
+    Python."""
+    scene = _emit_scene(make_iid, viewed, ("A", "B"))
+    a = list(scene.ship_instances)[0]
+    ia = scene.ship_instances[a]
+    base = _h.render_feed_emitters_cached()
+    _emit_ok(scene, 2)
+    assert _h.render_feed_emitters_cached() == base + 2
+    new = _spec("point", (0.0, 0.0, 2.0), 5.0)
+    sensors = a.GetSensorSubsystem()
+    host_loop.refresh_ship_emitters(
+        _EmitSession(scene), a, {id(sensors): [new]})
+    assert scene.ship_emitters[ia] is not None
+    lights = []
+    _emit_ok(scene, 2, lights=lights)
+    assert [d["intensity"] for d in _of(lights, 0, ia)] == [5.0]
+    native_combat._drop(sensors)
+    assert _h.render_feed_emitters_cached() == base + 1
+    _emit_ok(scene, 3, expect_python=1)
+
+
+class _EmitSession:
+    def __init__(self, scene):
+        self.ship_instances = scene.ship_instances
+        self.ship_emitters = scene.ship_emitters
+
+
+def test_emitters_part_generation_reresolves(make_iid, viewed):
+    """A part-map input changed (the generation moved): the next frame
+    re-resolves each light's part and stays native."""
+    s, iid, entries = _bop("BoP", viewed, make_iid)
+    scene = rd.EmitterScene({s: iid}, {iid: entries})
+    s._articulation_poses = {WING: _wing_pose(15.0)}
+    _emit_ok(scene, 2)
+    native_combat.bump_part_gen()
+    _emit_ok(scene, 2)
+
+
+def test_emitters_switch_off_counts_nothing(monkeypatch, make_iid, viewed):
+    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
+    scene = _emit_scene(make_iid, viewed, ("A",))
+    base = _h.render_feed_emitters_cached()
+    got = rd._emitter_native_arm(scene)
+    assert len(got) == 4
+    assert all(v == 0 for v in nrf.counts()["emitters"].values())
+    assert _h.render_feed_emitters_cached() == base
+
+
+def test_emitters_int_iid_takes_python(viewed):
+    s, entries = _emit_ship("S", viewed)
+    got = nrf.emitter_lights({s: 7}, {7: entries}, None)
+    assert len(got) == 4 and all(d["instance_id"] == 7 for d in got)
+    assert nrf.counts()["emitters"]["python_ships"] == 1
+
+
+def test_emitters_removed_instance_forgets(make_iid, viewed):
+    scene = _emit_scene(make_iid, viewed, ("A",))
+    base = _h.render_feed_emitters_cached()
+    _emit_ok(scene, 1)
+    assert _h.render_feed_emitters_cached() == base + 1
+    nrf.forget_iid(list(scene.ship_instances.values())[0])
+    assert _h.render_feed_emitters_cached() == base
+    assert not nrf._emit_reg
+
+
+def test_emitters_item_getters_cover_the_python_body():
+    """Spec §6 call 9 for item E: every method the emitter body and its
+    helpers call on a ship or a subsystem is in the list."""
+    import ast
+    import inspect
+
+    def called(fn):
+        tree = ast.parse(inspect.getsource(fn).lstrip())
+        out = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and \
+                    isinstance(node.func, ast.Attribute) and \
+                    node.func.attr[:1].isupper():
+                out.add(node.func.attr)
+            if isinstance(node, ast.Call) and \
+                    isinstance(node.func, ast.Name) and \
+                    node.func.id in ("getattr", "hasattr") and \
+                    isinstance(node.args[1], ast.Constant):
+                out.add(node.args[1].value)
+        return out
+
+    from engine.systems import frames
+    body = (called(host_loop._build_emitter_light_render_data)
+            | called(subsystem_glow.commanded_impulse_frac)
+            | called(subsystem_glow.glow_state)
+            | called(light_emitters.resolve_emitter_intensity)
+            | called(host_loop._articulate_emitter_light)
+            | called(host_loop._part_pose_at)
+            | called(hull_breakup._ship_scale)
+            | called(frames.containing_set))
+    # Not a ship's or a subsystem's: the game clock.
+    body -= {"GetGameTime"}
+    assert body <= set(nrf.ITEM_GETTERS["emitters"]), body
+    assert {"GetWorldLocation", "GetSpeedSetpoint", "GetAuthoredMaxSpeed",
+            "IsDestroyed", "IsDisabled", "GetContainingSet"} <= body
+
+
+def test_emitters_wait_for_the_pose_table_in_their_order(make_iid, viewed):
+    """A ship posed BEFORE its leaf was known has its pose table pushed in
+    sorted(poses) order, not posed_part_names' (rig order, then the
+    extras): its lights take the Python path until a step boundary's
+    resolve_part_slots pushes the table in that order, then go native."""
+    s = _glow_ship("BoP")
+    viewed.AddObjectToSet(s, "BoP")
+    s._articulation_poses = {"left wing": _wing_pose(10.0),
+                             WING: _wing_pose(25.0),
+                             "aaa": _wing_pose(40.0)}   # an SPV-forced name
+    s._articulation_leaf = "birdofprey"
+    assert articulation.posed_part_names(s) == ("left wing", WING, "aaa")
+    sensors = s.GetSensorSubsystem()
+    specs = [_spec("cone", STAR_TIP)]
+    entries = host_loop._build_ship_emitter_cache(
+        s, specs_of=lambda sub: specs if sub is sensors else [])
+    iid = make_iid()
+    scene = rd.EmitterScene({s: iid}, {iid: entries})
+    # The production arm FIRST: the oracle's is_detached would re-push the
+    # table (detached_parts' first call), hiding the order.
+    labels = {id(iid): "BoP"}
+    with rd._game_time(10.0):
+        got = rd._emitter_native_arm(scene)
+        ref = oracle.build_emitter_light_render_data(
+            scene.ship_instances, scene.ship_emitters, None)
+    assert [rd._enc_light(d, labels) for d in got] == \
+        [rd._enc_light(d, labels) for d in ref]
+    assert nrf.counts()["emitters"]["python_ships"] == 1
+    native_combat.resolve_stale_part_slots([s])
+    lights = []
+    _emit_ok(scene, 2, lights=lights)
+    assert _of(lights, 0, iid)[0]["position"] != STAR_TIP
+
+
+def test_emitters_unrigged_ship_with_a_detached_part_runs_python(make_iid,
+                                                                 viewed):
+    """A ship registered with no part names that later has a part shot off
+    (names it gained since, at the NIF pose: nothing the mirror shows)."""
+    scene = _emit_scene(make_iid, viewed, ("Plain", "Other"))
+    plain = list(scene.ship_instances)[0]
+
+    def beat(f):
+        if f == 2:
+            part_severance.detached_parts(plain).add("somepart")
+    scene.beat = beat
+    _emit_ok(scene, 4, expect_python=lambda f: 1 if f >= 2 else 0)

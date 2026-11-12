@@ -17195,10 +17195,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   k1_launch_module_release(h);
                   cb::collision_store().forget(cb::kCollObject, h);
                   // The render feed's per-handle state (render_feed.h): the
-                  // ship cache's iids of this row, the glow states naming it
-                  // (as the ship or a region's subsystem) and its dark flag.
+                  // ship cache's iids of this row, the glow states and the
+                  // emitter registrations naming it (as the ship or a
+                  // region's / an emitter's subsystem) and its dark flag.
                   cb::ship_feed_cache().forget_handle(h);
                   cb::glow_cache().forget_handle(h);
+                  cb::emitter_store().forget_handle(h);
                   cb::dark_state().forget(h);
                   cb::mirror().unregister_row(h);
               });
@@ -17352,6 +17354,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::collision_store().clear();
                   cb::ship_feed_cache().clear();
                   cb::glow_cache().clear();
+                  cb::emitter_store().clear();
                   cb::dark_state().clear_objects();
                   k1_launch_modules_clear();
               },
@@ -19890,8 +19893,175 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["WARP_WHOLE_AXIS"] = py::make_tuple(
                 t.warp_whole_axis[0], t.warp_whole_axis[1],
                 t.warp_whole_axis[2]);
+            d["GAIN_IDLE"] = t.gain_idle;
+            d["GAIN_MAX"] = t.gain_max;
+            d["PULSE_FREQ_HZ"] = t.pulse_freq_hz;
+            d["PULSE_AMP"] = t.pulse_amp;
             return d;
         });
+        // Item E (render_feed.h EmitterStore): one instance's emitter lights
+        // as host_loop._build_ship_emitter_cache made them, replacing any it
+        // had: the ship (Object handle), whether its part slots were
+        // resolved against posed part names (`rigged`) and at which part
+        // generation, and per emitter (Subsystem handle, is_impulse,
+        // is_warp, phase, base intensity, part slot, kind 0 point / 1
+        // strip / 2 cone, position, position_b, color, direction, up,
+        // radius, intensity, spot_tan_x, spot_tan_y), the struct's values.
+        m.def("render_feed_emitters_set",
+              [](std::int64_t handle, scenegraph::InstanceId id, bool rigged,
+                 std::uint64_t part_gen, const py::list& emitters) {
+                  using V = std::tuple<double, double, double>;
+                  auto vec = [](const py::handle& h) {
+                      const V v = h.cast<V>();
+                      return cb::Vec3{std::get<0>(v), std::get<1>(v),
+                                      std::get<2>(v)};
+                  };
+                  cb::EmitterShip reg;
+                  reg.ship = handle;
+                  reg.rigged = rigged;
+                  reg.part_gen = part_gen;
+                  reg.emitters.reserve(emitters.size());
+                  for (const py::handle& h : emitters) {
+                      const py::tuple t = h.cast<py::tuple>();
+                      if (t.size() != 16)
+                          throw py::value_error(
+                              "render_feed_emitters_set: an emitter is a "
+                              "16-tuple");
+                      cb::EmitterSpec e;
+                      e.sub = t[0].cast<std::int64_t>();
+                      e.is_impulse = t[1].cast<bool>();
+                      e.is_warp = t[2].cast<bool>();
+                      e.phase = t[3].cast<double>();
+                      e.base = t[4].cast<double>();
+                      e.slot = t[5].cast<std::int32_t>();
+                      const int kind = t[6].cast<int>();
+                      if (kind < 0 || kind > 2)
+                          throw py::value_error(
+                              "render_feed_emitters_set: kind is 0, 1 or 2");
+                      e.kind = static_cast<cb::EmitterSpec::Kind>(kind);
+                      e.position = vec(t[7]);
+                      e.position_b = vec(t[8]);
+                      e.color = vec(t[9]);
+                      e.direction = vec(t[10]);
+                      e.up = vec(t[11]);
+                      e.radius = t[12].cast<double>();
+                      e.intensity = t[13].cast<double>();
+                      e.spot_tan_x = t[14].cast<double>();
+                      e.spot_tan_y = t[15].cast<double>();
+                      reg.emitters.push_back(e);
+                  }
+                  cb::emitter_store().set(
+                      cb::InstanceId{id.index, id.generation}, std::move(reg));
+              },
+              py::arg("handle"), py::arg("iid"), py::arg("rigged"),
+              py::arg("part_gen"), py::arg("emitters"));
+        m.def("render_feed_emitters_forget",
+              [](const py::object& iid) {
+                  if (!py::isinstance<scenegraph::InstanceId>(iid)) return;
+                  const auto id = iid.cast<scenegraph::InstanceId>();
+                  cb::emitter_store().forget(
+                      cb::InstanceId{id.index, id.generation});
+              },
+              py::arg("iid"));
+        m.def("render_feed_emitters_clear",
+              [] { cb::emitter_store().clear(); });
+        m.def("render_feed_emitters_cached",
+              [] { return cb::emitter_store().size(); },
+              "How many render instances the emitter store holds (tests).");
+        // Item E (render_feed.h render_feed_emitter_lights): rows [(ship
+        // handle, iid, maybe_detached)], the iid an InstanceId; the
+        // severed structure-part mask is read here, per row, from the
+        // instance (instance_severed_parts' read). Returns (lights,
+        // unregistered): `lights` one entry per row, None where the row
+        // falls back (run the Python body for it) else the row's light
+        // dicts, each exactly _build_emitter_light_render_data's (keys in
+        // its order, `instance_id` the caller's own object); `unregistered`
+        // the fallback rows that had no registration.
+        m.def("render_feed_emitter_lights",
+              [](const py::list& rows, double now, std::int64_t player_row,
+                 std::optional<std::pair<double, double>> player_warp,
+                 std::int64_t view, const py::dict& frames,
+                 std::optional<std::tuple<double, double, double>> eye,
+                 double fade_start, double cull) {
+                  std::vector<cb::EmitterRow> in;
+                  in.reserve(rows.size());
+                  std::vector<py::handle> objs;
+                  objs.reserve(rows.size());
+                  for (const py::handle& h : rows) {
+                      const py::tuple t = h.cast<py::tuple>();
+                      const auto id = t[1].cast<scenegraph::InstanceId>();
+                      const auto* inst = g_world.get(id);
+                      in.push_back({t[0].cast<std::int64_t>(),
+                                    cb::InstanceId{id.index, id.generation},
+                                    t[2].cast<bool>(),
+                                    inst == nullptr ? 0u
+                                                    : inst->severed_parts});
+                      objs.push_back(t[1]);
+                  }
+                  const cb::FrameTable table = frame_table_from_py(frames);
+                  cb::EmitterInputs args;
+                  args.now = now;
+                  args.player_row = player_row;
+                  args.player_warp = player_warp;
+                  args.view = view;
+                  args.frames = &table;
+                  if (eye)
+                      args.eye = cb::Vec3{std::get<0>(*eye), std::get<1>(*eye),
+                                          std::get<2>(*eye)};
+                  args.fade_start = fade_start;
+                  args.cull = cull;
+                  std::vector<cb::EmitterLight> out;
+                  std::vector<std::pair<std::size_t, cb::EmitterFallback>> fb;
+                  cb::render_feed_emitter_lights(cb::mirror(), cb::dark_state(),
+                                                 cb::emitter_store(), in, args,
+                                                 out, fb);
+                  py::list per_row(in.size());
+                  for (std::size_t i = 0; i < in.size(); ++i)
+                      per_row[i] = py::list();
+                  py::list unregistered;
+                  for (const auto& [row, why] : fb) {
+                      per_row[row] = py::none();
+                      if (why == cb::EmitterFallback::Unregistered)
+                          unregistered.append(row);
+                  }
+                  auto tup = [](const cb::Vec3& v) {
+                      return py::make_tuple(v[0], v[1], v[2]);
+                  };
+                  for (const cb::EmitterLight& l : out) {
+                      // emitter_spec_to_struct's keys, in its order, then
+                      // the producer's intensity and instance_id.
+                      py::dict d;
+                      d["position"] = tup(l.position);
+                      d["color"] = tup(l.color);
+                      d["radius"] = l.radius;
+                      d["intensity"] = l.intensity;
+                      if (l.kind == cb::EmitterSpec::Strip)
+                          d["position_b"] = tup(l.position_b);
+                      if (l.kind == cb::EmitterSpec::Cone) {
+                          d["direction"] = tup(l.direction);
+                          d["up"] = tup(l.up);
+                          d["spot_tan_x"] = l.spot_tan_x;
+                          d["spot_tan_y"] = l.spot_tan_y;
+                      }
+                      d["instance_id"] = objs[l.row];
+                      per_row[l.row].cast<py::list>().append(std::move(d));
+                  }
+                  return py::make_tuple(per_row, unregistered);
+              },
+              py::arg("rows"), py::arg("now"), py::arg("player_row"),
+              py::arg("player_warp"), py::arg("view"), py::arg("frames"),
+              py::arg("eye"), py::arg("fade_start"), py::arg("cull"));
+        // Test only: set an instance's severed structure-part mask, as the
+        // renderer's part severance does (Instance::severed_parts).
+        m.def("render_feed_test_set_severed",
+              [](scenegraph::InstanceId id, std::uint32_t mask) {
+                  auto* inst = g_world.get(id);
+                  if (inst == nullptr)
+                      throw py::value_error("render_feed_test_set_severed: "
+                                            "no such instance");
+                  inst->severed_parts = mask;
+              },
+              py::arg("iid"), py::arg("mask"));
         // The per-category light budget (torpedo_feed.h budget_lights) +
         // set_dynamic_lights, with the
         // torpedo group the lights the combat_torpedo_feed just before this

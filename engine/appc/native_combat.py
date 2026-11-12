@@ -227,7 +227,8 @@ _REQUIRED_BINDINGS = (
     "combat_coll_begin", "combat_coll_next", "combat_coll_take_chunk_poses",
     "combat_coll_end",
     # The native render feed (native App layer, Stage 2): glow_maps' dark
-    # state, items C and D (Task 4), item A (Task 5) and item B (Task 6).
+    # state, items C and D (Task 4), item A (Task 5), item B (Task 6) and
+    # item E (Task 7).
     "render_feed_set_dark", "render_feed_set_dark_global",
     "render_feed_clear_dark", "render_feed_cloak",
     "render_feed_running_levels", "render_feed_ships",
@@ -235,6 +236,9 @@ _REQUIRED_BINDINGS = (
     "render_feed_ships_cached", "render_feed_glow_register",
     "render_feed_glow_update", "render_feed_glow_cached",
     "render_feed_glow_constants", "render_feed_glow_forget",
+    "render_feed_emitters_set", "render_feed_emitters_forget",
+    "render_feed_emitters_clear", "render_feed_emitters_cached",
+    "render_feed_emitter_lights",
 )
 
 
@@ -6705,9 +6709,10 @@ def reset_torpedo_feed_counts() -> None:
 def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     """This frame's torpedo descriptors and dynamic lights, built natively
     and pushed: True. False only when host_io has no native module (nothing
-    is pushed). The explosion and emitter lights are still the Python
-    builders' (`ship_instances`, `ship_emitters`, `player` are theirs).
-    `frames` is the frame's _beam_frames() table when the caller built it."""
+    is pushed). The explosion lights are the Python builder's; the emitter
+    lights the native render feed's (`ship_instances`, `ship_emitters`,
+    `player` are theirs). `frames` is the frame's _beam_frames() table when
+    the caller built it (built here otherwise, once, for both)."""
     global torpedo_feed_native
     hl = _feed_ready()
     if hl is None:
@@ -6729,12 +6734,13 @@ def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     fr = _frames()
     view, vh = _view_handle(fr, _torp_skips, "torpedo feed")
     eye = hl._last_camera_eye
+    if vh != -1 and frames is None:
+        frames = _beam_frames()         # one table, shared with the lights
     try:
         _n_t, _n_l, skipped = _h.combat_torpedo_feed({
             "view": vh,
             "origin": fr.render_origin(),
-            "frames": (_beam_frames() if frames is None else frames)
-            if vh != -1 else {},
+            "frames": frames if vh != -1 else {},
             "brightness": hl.TORPEDO_BRIGHTNESS,
             "light_radius_scale": hl._TORPEDO_LIGHT_RADIUS_SCALE,
             "light_intensity": hl._TORPEDO_LIGHT_INTENSITY,
@@ -6750,13 +6756,20 @@ def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
         skipped = dict(skipped, duplicate=repeats)
     if skipped:
         _count_skips(_torp_skips, skipped, "torpedo feed")
-    # The torpedo descriptors are pushed; the lights blend with the Python
-    # groups (an error in those is today's, raised as set_dynamic_lights
-    # raises it).
+    # The torpedo descriptors are pushed; the lights blend with the
+    # explosion lights (Python) and the emitter lights (the native render
+    # feed's item E, native_render_feed.emitter_lights: per ship, its Python
+    # body the fallback; the whole body while the switch is off). An error
+    # in those is today's, raised as set_dynamic_lights raises it.
+    from engine.appc import native_render_feed
+    emitters = native_render_feed.emitter_lights(
+        ship_instances, ship_emitters, player, frames=frames)
+    if emitters is None:
+        emitters = hl._build_emitter_light_render_data(
+            ship_instances, ship_emitters, player=player)
     _h.set_dynamic_lights_budgeted(
         hl._build_explosion_light_render_data(),
-        hl._build_emitter_light_render_data(ship_instances, ship_emitters,
-                                            player=player),
+        emitters,
         (hl._LIGHT_CAP, hl._LIGHT_BUDGET_EXPLOSIONS,
          hl._LIGHT_BUDGET_TORPEDOES, hl._LIGHT_BUDGET_EMITTERS))
     torpedo_feed_native += 1

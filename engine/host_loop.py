@@ -1676,6 +1676,12 @@ def _build_ship_emitter_cache(ship, specs_of=None):
     `refresh_ship_emitters` to rebuild the cache from SPV's in-memory
     effective specs (edited but not yet persisted) without a mission reload.
     Default (`None`) reproduces the property-read path unchanged.
+
+    The native render feed (item E, engine/appc/native_render_feed) hands
+    the list it returns to C++ the first time the ship's lights run
+    natively, and again whenever session.ship_emitters holds another list
+    for the instance, so a rebuild here (spawn, refresh_ship_emitters)
+    reaches the native store with no call of its own.
     """
     from engine.appc import light_emitters
     from engine.appc.subsystem_glow import impulse_engines, warp_pods
@@ -1991,7 +1997,16 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
 
     Best-effort VFX: any failure producing one ship's or one emitter's light
     is swallowed (logged under --developer) rather than dropping the whole
-    frame's lighting or, worse, raising out of the render tick."""
+    frame's lighting or, worse, raising out of the render tick.
+
+    The native render feed's item E (engine/appc/native_render_feed.
+    emitter_lights, native App layer Stage 2) builds these lights natively
+    for every ship it can and calls this for the rest, one ship at a time
+    (the getter gate, a ship the mirror cannot answer, a severed structure
+    part): this body is the per-ship Python path, and the whole frame's
+    while the forced glow preview is on or the switch is off. Its frozen
+    oracle is tests/helpers/render_feed_oracle.
+    build_emitter_light_render_data."""
     out = []
     if not ship_instances or not ship_emitters:
         return out
@@ -2355,9 +2370,10 @@ def _camera_distance_fade(position):
     lights actually inside the fade band, never for the common near or far
     cases.
 
-    Used here by the emitter lights. Its C++ twin is `camera_fade` in
-    native/src/combat/src/torpedo_feed.cc (the torpedo lights, same knobs
-    passed per frame): change both.
+    Used here by the emitter lights' Python path. Its C++ twin is
+    `dyn_light_camera_fade` in native/src/combat/src/torpedo_feed.cc (the
+    torpedo lights and the native emitter lights, the same knobs passed per
+    frame): change both.
     """
     eye = _last_camera_eye
     if eye is None:

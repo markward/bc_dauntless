@@ -13,6 +13,7 @@
 
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/render_feed.h"
+#include "dauntless/combat/torpedo_feed.h"
 #include "dauntless/transform_store.h"
 
 using namespace dauntless::combat;
@@ -811,4 +812,345 @@ TEST(render_feed, GlowCacheForgets) {
     std::vector<size_t> fb;
     glow_frame(g, cache, iid(1, 2), 1.2, true, std::nullopt, &fb);
     EXPECT_EQ(fb, (std::vector<size_t>{0}));
+}
+
+// ── Item E: emitter lights ───────────────────────────────────────────────
+
+namespace {
+
+// A ShipClass row with a REAL transform slot at `pos`, an impulse engine of
+// authored max speed 6.0, and one healthy subsystem per emitter.
+struct EmitWorld {
+    World w;
+    int64_t ship = -1, ies = -1, set = -1;
+    FrameTable frames;
+    InstanceId id{5, 1};
+
+    explicit EmitWorld(Vec3 pos = {0.0, 0.0, 0.0}) {
+        const auto slot = w.store.alloc();
+        w.store.set_position(slot.first, slot.second, pos[0], pos[1], pos[2]);
+        ship = w.m.register_row(Kind::Object, slot.first, slot.second, 1);
+        w.m.set_i(ship, Field::is_ship_class, 1);
+        w.m.set_i(ship, Field::has_real_is_dead, 1);
+        w.m.set_f(ship, Field::_life_time, 1.0e9);
+        ies = w.sub(0);
+        w.m.set_i(ies, Field::motion_ies_stock, 1);
+        w.m.set_f(ies, Field::_max_speed, 6.0);
+        w.m.set_ref(ship, Field::_impulse_engine_subsystem, ies);
+        set = w.m.register_row(Kind::Set);
+        w.m.set_ref(ship, Field::_containing_set, set);
+        frames = FrameTable{{set, BeamFrame{0, {0.0, 0.0, 0.0}}}};
+    }
+    EmitterSpec point(int64_t sub, double base = 2.0) {
+        EmitterSpec e;
+        e.sub = sub;
+        e.base = base;
+        e.kind = EmitterSpec::Point;
+        e.position = {1.0, 2.0, 3.0};
+        e.color = {1.0, 0.9, 0.7};
+        e.radius = 1.5;
+        e.intensity = base;
+        return e;
+    }
+    EmitterSpec cone(int64_t sub) {
+        EmitterSpec e = point(sub);
+        e.kind = EmitterSpec::Cone;
+        e.direction = {0.0, -1.0, 0.0};
+        e.up = {0.0, 0.0, 1.0};
+        e.spot_tan_x = 0.5;
+        e.spot_tan_y = 0.25;
+        e.radius = 2.0;
+        return e;
+    }
+    EmitterInputs inputs(double now = 3.5) const {
+        EmitterInputs in;
+        in.now = now;
+        in.view = set;
+        in.frames = &frames;
+        in.fade_start = 13.0 / 0.175;
+        in.cull = 15.0 / 0.175;
+        return in;
+    }
+    // One frame over this ship alone.
+    std::vector<EmitterLight> frame(
+        const EmitterStore& store, const EmitterInputs& in,
+        std::vector<std::pair<size_t, EmitterFallback>>* fb = nullptr,
+        bool detached_unseen = false, uint32_t severed = 0) {
+        std::vector<EmitterLight> out;
+        std::vector<std::pair<size_t, EmitterFallback>> f;
+        render_feed_emitter_lights(w.m, w.dark, store,
+                                   {{ship, id, detached_unseen, severed}}, in,
+                                   out, f);
+        if (fb) *fb = f;
+        return out;
+    }
+};
+
+}  // namespace
+
+// subsystem_glow.impulse_gain, recorded from the Python (float.hex).
+TEST(render_feed, EmitterImpulseGainMatchesPython) {
+    struct Case {
+        double frac, now, want;
+    };
+    const Case cases[] = {
+        {0.0, 0.0, 0x1.0000000000000p+0},
+        {0.5, 1.25, 0x1.0000000000000p+1},
+        {1.0, 647.6655, 0x1.97460d3ee1042p+1},
+        {0.25, 1071.764, 0x1.72281f0b9cedfp+0},
+        {2.0, 74.9913, 0x1.7ebd9b22a1068p+1},
+        {-1.0, 3.0, 0x1.0000000000000p+0},
+        {0.75, 139.7108, 0x1.2813de850b6d5p+1},
+    };
+    for (const Case& c : cases)
+        EXPECT_EQ(impulse_gain(c.frac, c.now, true), c.want)
+            << c.frac << " " << c.now;
+    EXPECT_EQ(impulse_gain(0.75, 139.7108, false), 1.0);
+}
+
+// The body-frame struct comes back as stored, tagged by row, with the
+// health-gated intensity; a dark ship casts nothing and is still served.
+TEST(render_feed, EmitterLightsShapesAndHealth) {
+    EmitWorld g;
+    const int64_t a = g.w.sub(0), b = g.w.sub(0), c = g.w.sub(0);
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.emitters = {g.point(a), g.cone(b), g.point(c, 3.0)};
+    reg.emitters[2].phase = 1.7;
+    store.set(g.id, reg);
+    std::vector<std::pair<size_t, EmitterFallback>> fb;
+    std::vector<EmitterLight> out = g.frame(store, g.inputs(), &fb);
+    EXPECT_TRUE(fb.empty());
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_EQ(out[0].kind, EmitterSpec::Point);
+    EXPECT_EQ(out[0].position, (Vec3{1.0, 2.0, 3.0}));
+    EXPECT_EQ(out[0].intensity, 2.0);  // no eye: fade 1.0
+    EXPECT_EQ(out[1].kind, EmitterSpec::Cone);
+    EXPECT_EQ(out[1].direction, (Vec3{0.0, -1.0, 0.0}));
+    EXPECT_EQ(out[1].spot_tan_y, 0.25);
+    // Disabled: base x flicker(now, phase). Destroyed: off.
+    g.w.m.set_f(c, Field::_condition, 10.0);
+    g.w.m.set_f(b, Field::_condition, 0.0);
+    g.w.m.set_i(b, Field::_destroyed, 1);
+    out = g.frame(store, g.inputs(), &fb);
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[1].intensity, 3.0 * emitter_flicker(3.5, 1.7));
+    // DisableGlowAlphaMaps: nothing, still answered here.
+    g.w.dark.set(g.ship, true);
+    out = g.frame(store, g.inputs(), &fb);
+    EXPECT_TRUE(out.empty());
+    EXPECT_TRUE(fb.empty());
+}
+
+// Impulse emitters brighten with the AI setpoint while healthy; warp
+// emitters take the player's envelope, and only the player's.
+TEST(render_feed, EmitterImpulseAndWarp) {
+    EmitWorld g;
+    const int64_t a = g.w.sub(0), b = g.w.sub(0);
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.emitters = {g.point(a), g.point(b)};
+    reg.emitters[0].is_impulse = true;
+    reg.emitters[1].is_warp = true;
+    store.set(g.id, reg);
+    g.w.m.set_floats(g.ship, Field::_speed_setpoint, {3.0, 0.0, 1.0, 0.0, 0.0});
+    EmitterInputs in = g.inputs();
+    in.player_warp = std::make_pair(0.5, 0.25);
+    std::vector<EmitterLight> out = g.frame(store, in);  // not the player
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].intensity, 2.0 * impulse_gain(0.5, 3.5, true));
+    EXPECT_EQ(out[1].intensity, 2.0);
+    in.player_row = 0;
+    out = g.frame(store, in);
+    EXPECT_EQ(out[1].intensity, 0x1.d71865879ca43p+3 /
+                                    impulse_gain(0.5, 3.5, true));
+    EXPECT_EQ(out[1].intensity, 2.0 * glow_warp_gain(0.5, 0.25, 3.5));
+    // A disabled impulse pod flickers without the throttle gain.
+    g.w.m.set_f(a, Field::_condition, 10.0);
+    out = g.frame(store, in);
+    EXPECT_EQ(out[0].intensity, 2.0 * emitter_flicker(3.5, 0.0) * 1.0);
+}
+
+// The camera-distance gate, per ship: full inside the fade start, a
+// smoothstep across the band, nothing past the cull.
+TEST(render_feed, EmitterCameraFade) {
+    EmitWorld g({80.0, 0.0, 0.0});
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.emitters = {g.point(g.w.sub(0))};
+    store.set(g.id, reg);
+    EmitterInputs in = g.inputs();
+    in.eye = Vec3{0.0, 0.0, 0.0};
+    std::vector<EmitterLight> out = g.frame(store, in);
+    ASSERT_EQ(out.size(), 1u);
+    const std::optional<double> fade =
+        dyn_light_camera_fade(in.eye, in.fade_start, in.cull, {80.0, 0, 0});
+    ASSERT_TRUE(fade.has_value());
+    EXPECT_GT(*fade, 0.0);
+    EXPECT_LT(*fade, 1.0);
+    EXPECT_EQ(out[0].intensity, 2.0 * *fade);
+    in.eye = Vec3{-10.0, 0.0, 0.0};  // 90 GU: culled
+    std::vector<std::pair<size_t, EmitterFallback>> fb;
+    EXPECT_TRUE(g.frame(store, in, &fb).empty());
+    EXPECT_TRUE(fb.empty());
+}
+
+// An emitter on an articulated part rides its published pose; a detached
+// part takes it off; an identity pose leaves it untouched.
+TEST(render_feed, EmitterArticulation) {
+    EmitWorld g;
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.rigged = true;
+    reg.part_gen = g.w.m.part_gen();
+    reg.emitters = {g.cone(g.w.sub(0)), g.point(g.w.sub(0))};
+    reg.emitters[0].slot = 1;
+    reg.emitters[1].slot = kEmitterNoPart;
+    store.set(g.id, reg);
+    PartPose ident;
+    PartPose swing;  // 90 degrees about Z, then up 0.5
+    const double r[9] = {0, -1, 0, 1, 0, 0, 0, 0, 1};
+    std::copy(r, r + 9, swing.r);
+    swing.t[2] = 0.5;
+    swing.identity = false;
+    g.w.m.set_part_poses(g.ship, {ident, swing});
+    g.w.m.set_i(g.ship, Field::has_posed_parts, 1);
+    std::vector<EmitterLight> out = g.frame(store, g.inputs());
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].position, (Vec3{-2.0, 1.0, 3.5}));
+    EXPECT_EQ(out[0].direction, (Vec3{1.0, 0.0, 0.0}));
+    EXPECT_EQ(out[0].up, (Vec3{0.0, 0.0, 1.0}));
+    EXPECT_EQ(out[1].position, (Vec3{1.0, 2.0, 3.0}));
+    // Unposed (flag 0): every part at its NIF pose.
+    g.w.m.set_i(g.ship, Field::has_posed_parts, 0);
+    out = g.frame(store, g.inputs());
+    EXPECT_EQ(out[0].position, (Vec3{1.0, 2.0, 3.0}));
+    // Detached: the light is gone.
+    swing.detached = true;
+    g.w.m.set_part_poses(g.ship, {ident, swing});
+    g.w.m.set_i(g.ship, Field::has_posed_parts, 1);
+    out = g.frame(store, g.inputs());
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_EQ(out[0].kind, EmitterSpec::Point);
+}
+
+// What the mirror cannot answer falls back per ship, whole: no light of it.
+TEST(render_feed, EmitterFallsBack) {
+    EmitWorld g;
+    const int64_t a = g.w.sub(0);
+    EmitterStore store;
+    std::vector<std::pair<size_t, EmitterFallback>> fb;
+    using F = EmitterFallback;
+    using P = std::pair<size_t, F>;
+    // Not registered, or registered for another ship.
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());
+    EXPECT_EQ(fb, (std::vector<P>{{0, F::Unregistered}}));
+    EmitterShip reg;
+    reg.ship = g.ship + 1;
+    reg.emitters = {g.point(a), g.point(g.w.sub(0))};
+    store.set(g.id, reg);
+    g.frame(store, g.inputs(), &fb);
+    EXPECT_EQ(fb, (std::vector<P>{{0, F::Unregistered}}));
+    reg.ship = g.ship;
+    store.set(g.id, reg);
+    // A severed structure part (labelled by Python), a gone subsystem, an
+    // unanswerable impulse engine, a ship outside the frames table.
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb, false, 4u).empty());
+    EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
+    g.w.m.set_i(g.ies, Field::motion_ies_stock, 0);
+    g.w.m.set_floats(g.ship, Field::_speed_setpoint, {1.0, 0.0, 1.0, 0.0, 0.0});
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());
+    EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
+    g.w.m.set_i(g.ies, Field::motion_ies_stock, 1);
+    g.w.m.unregister_row(a);
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());
+    EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
+    reg.emitters = {g.point(g.w.sub(0))};
+    store.set(g.id, reg);
+    // Viewed from a set the table does not hold (the ship's own set needs
+    // no table: `set_a is set_b`).
+    EmitterInputs in = g.inputs();
+    in.view = g.w.m.register_row(Kind::Set);
+    EXPECT_TRUE(g.frame(store, in, &fb).empty());
+    EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
+    // Another frame: nothing, answered.
+    FrameTable apart = g.frames;
+    apart[in.view] = BeamFrame{1, {0.0, 0.0, 0.0}};
+    in.frames = &apart;
+    EXPECT_TRUE(g.frame(store, in, &fb).empty());
+    EXPECT_TRUE(fb.empty());
+    EXPECT_EQ(g.frame(store, g.inputs(), &fb).size(), 1u);
+    EXPECT_TRUE(fb.empty());
+}
+
+// The articulation questions the mirror cannot answer: a stale part
+// generation, a detached part it cannot see (the caller's flag: unposed, or
+// a part outside the table), posed parts on a ship registered unrigged.
+TEST(render_feed, EmitterArticulationFallsBack) {
+    EmitWorld g;
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.rigged = true;
+    reg.part_gen = g.w.m.part_gen();
+    reg.emitters = {g.point(g.w.sub(0))};
+    reg.emitters[0].slot = 0;
+    store.set(g.id, reg);
+    std::vector<std::pair<size_t, EmitterFallback>> fb;
+    EXPECT_EQ(g.frame(store, g.inputs(), &fb).size(), 1u);
+    EXPECT_TRUE(fb.empty());
+    // A light's part detached where the table cannot show it.
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb, true).empty());
+    EXPECT_EQ(fb.size(), 1u);
+    // A named part outside the table: unchanged (not detached).
+    reg.emitters[0].slot = kEmitterUnlistedPart;
+    store.set(g.id, reg);
+    EXPECT_EQ(g.frame(store, g.inputs(), &fb).size(), 1u);
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb, true).empty());
+    EXPECT_EQ(fb.size(), 1u);
+    // A stale generation.
+    reg.emitters[0].slot = 0;
+    store.set(g.id, reg);
+    g.w.m.set_part_gen(g.w.m.part_gen() + 1);
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());
+    EXPECT_EQ(fb.size(), 1u);
+    // Registered unrigged, now posed: its names changed under it.
+    reg.rigged = false;
+    reg.emitters[0].slot = kEmitterNoPart;
+    store.set(g.id, reg);
+    EXPECT_EQ(g.frame(store, g.inputs(), &fb).size(), 1u);
+    g.w.m.set_i(g.ship, Field::has_posed_parts, 1);
+    EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());
+    EXPECT_EQ(fb.size(), 1u);
+}
+
+// The store forgets an instance, a ship row, an emitter's subsystem row.
+TEST(render_feed, EmitterStoreForgets) {
+    EmitWorld g;
+    const int64_t a = g.w.sub(0), b = g.w.sub(0);
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.emitters = {g.point(a)};
+    store.set({1, 1}, reg);
+    reg.emitters = {g.point(b)};
+    store.set({2, 1}, reg);
+    store.set({3, 1}, reg);
+    EXPECT_EQ(store.size(), 3u);
+    store.forget({1, 1});
+    EXPECT_EQ(store.size(), 2u);
+    EXPECT_EQ(store.find({1, 1}), nullptr);
+    EXPECT_EQ(store.find({2, 2}), nullptr);  // another generation
+    store.forget_handle(b);
+    EXPECT_EQ(store.size(), 0u);
+    store.set({1, 1}, reg);
+    store.forget_handle(g.ship);
+    EXPECT_EQ(store.size(), 0u);
+    store.set({1, 1}, reg);
+    store.clear();
+    EXPECT_EQ(store.size(), 0u);
 }

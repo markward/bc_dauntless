@@ -239,6 +239,8 @@ struct GlowTwins {
         impulse_settle_eps, warp_gain_max, warp_burst_gain,
         warp_pulse_freq_hz, warp_pulse_amp, ai_glow_poll_s;
     Vec3 impulse_aft_axis, warp_whole_axis;
+    // impulse_gain's (the emitter lights, item E).
+    double gain_idle, gain_max, pulse_freq_hz, pulse_amp;
 };
 GlowTwins glow_twins();
 
@@ -348,5 +350,130 @@ void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
                              const GlowInputs& in, GlowCache& cache,
                              std::vector<GlowOp>& ops,
                              std::vector<size_t>& fallback);
+
+// ── Item E: emitter lights ───────────────────────────────────────────────
+// host_loop._build_emitter_light_render_data's per-ship body: the body-frame
+// lights of the subsystem light emitters, health-gated
+// (light_emitters.resolve_emitter_intensity), impulse-brightened, faded by
+// the camera distance and carried by the articulated part each sits on
+// (_articulate_emitter_light / _part_pose_at), tagged by row for the caller
+// (who adds the instance_id: its own InstanceId object). They stay BODY
+// frame: the renderer resolves them through the hull's own inst->world in
+// frame() (resolve_attached_dynamic_lights). Python's frame-level gates
+// (light_emitters.enabled, no viewed set, the forced glow preview) are the
+// caller's.
+//
+// Registration stays Python (our design): host_loop._build_ship_emitter_cache
+// walks the SDK's hardpoint properties (SDK-forced input) and
+// native_render_feed hands this the result, with each emitter's part slot
+// resolved by Python's own rule (part_severance.part_for_mount on the
+// light's own position: emitter lights never read SetPhysicalParent) and
+// stamped with the part-map generation, as the subsystems' part slots are.
+//
+// The structure-part severed mask (hull_breakup) is read per row; a ship
+// with any structure part severed is the Python body's (its per-point part
+// labels are a renderer query, cached per mask in Python), as is an
+// articulated ship with a light on a detached part the mirror cannot see
+// (EmitterRow::detached_unseen).
+
+// subsystem_glow.impulse_gain(frac, now, powered), bit for bit.
+double impulse_gain(double frac, double now, bool powered);
+
+constexpr int32_t kEmitterNoPart = -1;        // no part, or an unrigged ship
+constexpr int32_t kEmitterUnlistedPart = -2;  // a part not in the names
+
+struct EmitterSpec {
+    int64_t sub = -1;  // the parent Subsystem row handle
+    bool is_impulse = false, is_warp = false;
+    double phase = 0.0;
+    double base = 0.0;  // float(spec["intensity"])
+    // The index of the part the light sits on in posed_part_names (the
+    // ship's pose table order), or kEmitterNoPart / kEmitterUnlistedPart.
+    int32_t slot = kEmitterNoPart;
+    // emitter_spec_to_struct's dict: its kind decides its keys.
+    enum Kind : uint8_t { Point, Strip, Cone } kind = Point;
+    Vec3 position{0, 0, 0}, position_b{0, 0, 0}, color{0, 0, 0},
+        direction{0, 0, 0}, up{0, 0, 0};
+    double radius = 0.0, intensity = 0.0, spot_tan_x = 0.0, spot_tan_y = 0.0;
+};
+
+struct EmitterShip {
+    int64_t ship = -1;  // Object row handle
+    // posed_part_names was non-empty when the slots were resolved.
+    bool rigged = false;
+    uint64_t part_gen = 0;  // the generation the slots were resolved at
+    std::vector<EmitterSpec> emitters;
+};
+
+// Per render instance (index and generation: a reused slot is a new key).
+// forget() on instance removal; forget_handle() on a mirror row unregister,
+// the ship's or an emitter's subsystem's.
+class EmitterStore {
+public:
+    void set(InstanceId id, EmitterShip ship) {
+        entries_[key(id)] = std::move(ship);
+    }
+    const EmitterShip* find(InstanceId id) const {
+        auto it = entries_.find(key(id));
+        return it == entries_.end() ? nullptr : &it->second;
+    }
+    void forget(InstanceId id) { entries_.erase(key(id)); }
+    void forget_handle(int64_t h);
+    void clear() { entries_.clear(); }
+    size_t size() const { return entries_.size(); }
+
+private:
+    static uint64_t key(InstanceId id) {
+        return (static_cast<uint64_t>(id.index) << 32) | id.generation;
+    }
+    std::unordered_map<uint64_t, EmitterShip> entries_;
+};
+
+EmitterStore& emitter_store();
+
+struct EmitterRow {
+    int64_t ship;  // Object row handle
+    InstanceId iid;
+    // A part one of the ship's lights sits on is detached where the pose
+    // table cannot show it (the ship unposed, or the part not in the
+    // table): the caller's read of `_parts_detached` against the
+    // registration (native_render_feed._emit_split).
+    bool detached_unseen = false;
+    // hull_breakup.severed_mask(iid) (Instance::severed_parts).
+    uint32_t severed = 0;
+};
+
+struct EmitterInputs {
+    double now = 0.0;          // game time
+    int64_t player_row = -1;   // the row of the player ship; -1 none
+    // host_loop._warp_glow_envelope(player): (drive, burst), None.
+    std::optional<std::pair<double, double>> player_warp;
+    int64_t view = -1;         // frames.viewing_set() Set handle
+    const FrameTable* frames = nullptr;
+    // host_loop._last_camera_eye and the DYN_LIGHT_* knobs.
+    std::optional<Vec3> eye;
+    double fade_start = 0.0, cull = 0.0;
+};
+
+struct EmitterLight {
+    size_t row;
+    EmitterSpec::Kind kind;
+    Vec3 position, position_b, color, direction, up;
+    double radius, intensity, spot_tan_x, spot_tan_y;
+};
+
+enum class EmitterFallback : uint8_t {
+    Unregistered,  // no registration for the instance, or another ship's
+    Unanswerable,  // a read the mirror cannot answer (see above)
+};
+
+// The lights of each row in row order, emitter order, appended to `out`;
+// the rows the mirror cannot answer to `fallback` (whole: no light of
+// theirs is appended).
+void render_feed_emitter_lights(
+    const Mirror& m, const DarkState& dark, const EmitterStore& store,
+    const std::vector<EmitterRow>& rows, const EmitterInputs& in,
+    std::vector<EmitterLight>& out,
+    std::vector<std::pair<size_t, EmitterFallback>>& fallback);
 
 }  // namespace dauntless::combat

@@ -471,3 +471,179 @@ class GlowController:
                     reg["wgain"] = gain
                     warp_live = warp_live or gain != 1.0
         self._warp_live = warp_live
+
+
+# ── Item E: the subsystem emitter lights (Task 7) ───────────────────────────
+#
+# Verbatim copies, as they stood when render_feed.cc's item E replaced
+# them: ``engine.host_loop._build_emitter_light_render_data``,
+# ``_articulate_emitter_light``, ``_part_pose_at`` and
+# ``_camera_distance_fade``, ``engine.appc.light_emitters.
+# resolve_emitter_intensity`` and ``engine.appc.subsystem_glow.
+# impulse_gain`` (commanded_impulse_frac, warp_gain, glow_state and
+# emitter_flicker are the copies above). Imported, not copied: the frame
+# helpers (engine.systems.frames), glow_maps.is_dark, light_emitters.
+# enabled, host_loop._warp_glow_envelope and the knobs it reads
+# (_last_camera_eye, DYN_LIGHT_*), and the part rules they call
+# (hull_breakup's severed mask and labels, articulation, part_severance,
+# part_pose): those are not part of the item.
+
+GAIN_IDLE = 1.0
+GAIN_MAX = 3.0
+PULSE_FREQ_HZ = 0.4
+PULSE_AMP = 0.15
+_PART_SEVERED = object()
+
+
+def impulse_gain(frac: float, now: float, powered: bool) -> float:
+    if not powered:
+        return 1.0
+    frac = _clamp01(frac)
+    base = GAIN_IDLE + (GAIN_MAX - GAIN_IDLE) * frac
+    amp = PULSE_AMP * frac
+    pulse = 1.0 + amp * math.sin(2.0 * math.pi * PULSE_FREQ_HZ * now)
+    return base * pulse
+
+
+def resolve_emitter_intensity(spec, sub, now, throttle_frac=0.0,
+                              is_impulse=False, powered=True, phase=0.0,
+                              is_warp=False, warp_glow=None):
+    base = float(spec["intensity"])
+    state = glow_state(sub)
+    if state == DESTROYED:
+        return None
+    out = base
+    if state == DISABLED:
+        out = base * emitter_flicker(now, phase)
+    if is_impulse:
+        out *= impulse_gain(
+            throttle_frac, now, powered and (state == HEALTHY))
+    if is_warp and warp_glow and state == HEALTHY:
+        out *= warp_gain(warp_glow[0], warp_glow[1], now)
+    if out <= 0.0:
+        return None
+    return out
+
+
+def camera_distance_fade(position):
+    from engine import host_loop
+    eye = host_loop._last_camera_eye
+    if eye is None:
+        return 1.0
+    dx = position[0] - eye[0]
+    dy = position[1] - eye[1]
+    dz = position[2] - eye[2]
+    d2 = dx * dx + dy * dy + dz * dz
+    cull = host_loop.DYN_LIGHT_CULL_GU
+    start = host_loop.DYN_LIGHT_FADE_START_GU
+    if d2 >= cull * cull:
+        return None
+    if d2 <= start * start:
+        return 1.0
+    t = ((math.sqrt(d2) - start)
+         / (cull - start))
+    return 1.0 - t * t * (3.0 - 2.0 * t)   # 1 - smoothstep(t)
+
+
+def part_pose_at(ship, iid, position, prop=None, severed_mask=None):
+    from engine.appc import articulation, hull_breakup
+    if hull_breakup.on_severed_part(ship, iid, position, severed_mask):
+        return _PART_SEVERED
+    names = articulation.posed_part_names(ship)
+    if not names:
+        return None
+    leaf = articulation.leaf_for(ship)
+    from engine.appc.part_severance import part_for_mount, is_detached
+    if prop is None:
+        name = part_for_mount(leaf, tuple(position), iid)
+    else:
+        from engine.appc import physical_parents
+        name = physical_parents.part_for_property(
+            leaf, prop, tuple(position), iid)
+    if name is None:
+        return None
+    if is_detached(ship, name):
+        return _PART_SEVERED
+    if name not in names:
+        return None
+    from engine.appc import part_pose
+    pose = articulation.pose_for_part(ship, name)
+    if part_pose.is_identity(pose):
+        return None
+    return pose
+
+
+def articulate_emitter_light(ship, iid, spec, d, severed_mask=None):
+    pose = part_pose_at(ship, iid, spec["position"],
+                        severed_mask=severed_mask)
+    if pose is _PART_SEVERED:
+        return None
+    if pose is None:
+        return d
+    from engine.appc import part_pose
+    for key in ("position", "position_b"):
+        if key in d:
+            d[key] = part_pose.apply(pose, d[key])
+    for key in ("direction", "up"):
+        if key in d:
+            d[key] = part_pose.apply_vector(pose, d[key])
+    return d
+
+
+def build_emitter_light_render_data(ship_instances, ship_emitters,
+                                    player=None):
+    from engine import dev_mode
+    from engine import host_loop
+    from engine.systems import frames as _frames
+    out = []
+    if not ship_instances or not ship_emitters:
+        return out
+    import App
+    from engine.appc import hull_breakup, light_emitters
+    if not light_emitters.enabled():
+        return out
+
+    view = _frames.viewing_set()
+    if view is None:
+        return out
+    now = App.g_kUtopiaModule.GetGameTime()
+    warp_glow = host_loop._warp_glow_envelope(player)
+    for ship, iid in ship_instances.items():
+        entries = ship_emitters.get(iid)
+        if not entries:
+            continue
+        if glow_maps.is_dark(ship):
+            continue
+        try:
+            loc = ship.GetWorldLocation()
+            frac = commanded_impulse_frac(ship)
+        except Exception as _e:
+            dev_mode.log_swallowed("emitter light ship loc/throttle", _e)
+            continue
+        hull = _frames.in_view(view, _frames.containing_set(ship),
+                               loc.x, loc.y, loc.z)
+        if hull is None:
+            continue
+        fade = camera_distance_fade(hull)
+        if fade is None:
+            continue
+        _wg = warp_glow if ship is player else None
+        severed = hull_breakup.severed_mask(iid)
+        for (sub, is_impulse, is_warp, phase, spec, struct) in entries:
+            try:
+                inten = resolve_emitter_intensity(
+                    spec, sub, now, throttle_frac=frac, is_impulse=is_impulse,
+                    powered=True, phase=phase, is_warp=is_warp, warp_glow=_wg)
+                if inten is None:
+                    continue
+                d = articulate_emitter_light(ship, iid, spec, dict(struct),
+                                             severed_mask=severed)
+                if d is None:
+                    continue
+                d["intensity"] = inten * fade
+                d["instance_id"] = iid
+                out.append(d)
+            except Exception as _e:
+                dev_mode.log_swallowed("emitter light produce", _e)
+                continue
+    return out

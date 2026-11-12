@@ -8,11 +8,15 @@
 
 #include <cmath>
 #include <exception>
+#include <limits>
 
 #include "dauntless/combat/fire_gates.h"
+#include "dauntless/combat/part_pose.h"
 #include "dauntless/combat/py_math.h"
 #include "dauntless/combat/sensor_detect.h"
+#include "dauntless/combat/torpedo_feed.h"
 #include "frames_internal.h"
+#include "geometry_internal.h"
 
 namespace dauntless::combat {
 
@@ -324,6 +328,12 @@ constexpr double kWarpBurstGain = 10.0;
 constexpr double kWarpPulseFreqHz = 0.8;
 constexpr double kWarpPulseAmp = 0.05;
 constexpr double kAiGlowPollS = 0.05;
+// impulse_gain's (subsystem_glow GAIN_IDLE, GAIN_MAX, PULSE_FREQ_HZ,
+// PULSE_AMP): the emitter lights' throttle brightening (item E).
+constexpr double kGainIdle = 1.0;
+constexpr double kGainMax = 3.0;
+constexpr double kPulseFreqHz = 0.4;
+constexpr double kPulseAmp = 0.15;
 constexpr Vec3 kImpulseAftAxis{0.0, -1.0, 0.0};
 constexpr Vec3 kWarpWholeAxis{0.0, 0.0, 0.0};
 constexpr double kPi = 3.141592653589793;  // math.pi
@@ -346,6 +356,15 @@ double glow_edge(int8_t prev, int8_t cur, double prev_time, double now) {
     if (cur == GlowCache::kHealthy) return -1.0;
     if (cur != prev) return now;
     return prev_time;
+}
+
+// subsystem_glow.glow_state(sub) for a subsystem row (the dev forced state
+// is the caller's: such a frame runs Python): destroyed dominates disabled,
+// each by the class's own rule (fire_gates.h).
+int8_t glow_state_of(const Mirror& m, const SubsystemRow& sub) {
+    if (subsystem_class_is_destroyed(m, sub)) return GlowCache::kDestroyed;
+    if (subsystem_class_is_disabled(m, sub)) return GlowCache::kDisabled;
+    return GlowCache::kHealthy;
 }
 
 // subsystem_glow.dim_and_flicker: (dim_target, flicker).
@@ -406,7 +425,8 @@ double glow_warp_gain(double drive, double burst, double now) {
 GlowTwins glow_twins() {
     return {kDamageFlickerSecsPerPercent, kImpulseEaseTau, kImpulseSettleEps,
             kWarpGainMax, kWarpBurstGain, kWarpPulseFreqHz, kWarpPulseAmp,
-            kAiGlowPollS, kImpulseAftAxis, kWarpWholeAxis};
+            kAiGlowPollS, kImpulseAftAxis, kWarpWholeAxis,
+            kGainIdle, kGainMax, kPulseFreqHz, kPulseAmp};
 }
 
 void GlowCache::register_ship(InstanceId id, int64_t ship,
@@ -510,12 +530,7 @@ void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
                     (g.spec.sub < 0) ? nullptr : m.subsystem(g.spec.sub);
                 if (!sub) throw RenderUnanswerable("region subsystem is gone");
                 Read rd;
-                if (subsystem_class_is_destroyed(m, *sub))
-                    rd.state = GlowCache::kDestroyed;
-                else if (subsystem_class_is_disabled(m, *sub))
-                    rd.state = GlowCache::kDisabled;
-                else
-                    rd.state = GlowCache::kHealthy;
+                rd.state = glow_state_of(m, *sub);
                 rd.cond = condition_percentage(m, *sub);
                 reads.push_back(rd);
             }
@@ -612,6 +627,196 @@ void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
         cache.served(*s);
     }
     cache.end_call();
+}
+
+// ── Item E: emitter lights ───────────────────────────────────────────────
+
+double impulse_gain(double frac, double now, bool powered) {
+    if (!powered) return 1.0;
+    frac = clamp01(frac);
+    const double base = kGainIdle + (kGainMax - kGainIdle) * frac;
+    const double amp = kPulseAmp * frac;
+    const double pulse =
+        1.0 + amp * py_sin(2.0 * kPi * kPulseFreqHz * now);
+    return base * pulse;
+}
+
+void EmitterStore::forget_handle(int64_t h) {
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        bool hit = it->second.ship == h;
+        for (const EmitterSpec& e : it->second.emitters)
+            hit = hit || e.sub == h;
+        if (hit)
+            it = entries_.erase(it);
+        else
+            ++it;
+    }
+}
+
+EmitterStore& emitter_store() {
+    static EmitterStore s;
+    return s;
+}
+
+namespace {
+
+// Thrown inside a row: the row falls back, whole.
+struct EmitterUnanswerable : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// light_emitters.resolve_emitter_intensity(spec, sub, now, throttle_frac=
+// frac, is_impulse, powered=True, phase, is_warp, warp_glow), with `state`
+// glow_state(sub). nullopt is Python's None (off).
+std::optional<double> emitter_intensity(
+    const EmitterSpec& e, int8_t state, double now, double frac,
+    const std::optional<std::pair<double, double>>& warp_glow) {
+    if (state == GlowCache::kDestroyed) return std::nullopt;
+    double out = e.base;
+    if (state == GlowCache::kDisabled)
+        out = e.base * emitter_flicker(now, e.phase);
+    if (e.is_impulse)
+        out *= impulse_gain(frac, now, state == GlowCache::kHealthy);
+    if (e.is_warp && warp_glow && state == GlowCache::kHealthy)
+        out *= glow_warp_gain(warp_glow->first, warp_glow->second, now);
+    if (out <= 0.0) return std::nullopt;
+    return out;
+}
+
+// host_loop._part_pose_at(ship, iid, spec["position"]) past its severed
+// structure-part test and with no detached part the table cannot show (both
+// the caller's): the pose the light rides, nullptr for none (the light
+// unchanged); `severed` for a detached part. Throws where the mirror cannot
+// answer.
+const PartPose* emitter_part_pose(const Mirror& m, const ObjectRow& o,
+                                  const EmitterShip& reg, const EmitterSpec& e,
+                                  bool& severed) {
+    severed = false;
+    // names = articulation.posed_part_names(ship); `if not names: None`.
+    if (!reg.rigged) {
+        // Registered with no names: posed parts now mean names it never saw.
+        if (o.has_posed_parts)
+            throw EmitterUnanswerable("posed parts on an unrigged ship");
+        return nullptr;
+    }
+    if (reg.part_gen != m.part_gen())
+        throw EmitterUnanswerable("emitter part slots are stale");
+    // name = part_for_mount(leaf, position, iid); None -> None. Then
+    // is_detached(name) -> severed (not here for a part outside the table:
+    // the caller's detached_unseen), `name not in names` -> None.
+    if (e.slot == kEmitterNoPart || e.slot == kEmitterUnlistedPart)
+        return nullptr;
+    // Unposed: every pose is the NIF pose (and no part detached: as above).
+    if (!o.has_posed_parts) return nullptr;
+    const auto i = static_cast<size_t>(e.slot);
+    if (i >= o.part_poses.size())
+        throw EmitterUnanswerable("emitter part slot past the pose table");
+    const PartPose& p = o.part_poses[i];
+    if (p.detached) {
+        severed = true;
+        return nullptr;
+    }
+    // part_pose.is_identity(pose) -> None.
+    if (p.identity) return nullptr;
+    return &p;
+}
+
+}  // namespace
+
+// host_loop._build_emitter_light_render_data, per ship.
+void render_feed_emitter_lights(
+    const Mirror& m, const DarkState& dark, const EmitterStore& store,
+    const std::vector<EmitterRow>& rows, const EmitterInputs& in,
+    std::vector<EmitterLight>& out,
+    std::vector<std::pair<size_t, EmitterFallback>>& fallback) {
+    static const FrameTable kNoFrames;
+    const FrameTable& frames = in.frames ? *in.frames : kNoFrames;
+    std::vector<EmitterLight> lights;  // one row's, appended once whole
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const EmitterRow& r = rows[i];
+        const EmitterShip* reg = store.find(r.iid);
+        if (!reg || reg->ship != r.ship) {
+            fallback.emplace_back(i, EmitterFallback::Unregistered);
+            continue;
+        }
+        const ObjectRow* o = m.object(r.ship);
+        if (!o || !o->is_ship_class) {
+            fallback.emplace_back(i, EmitterFallback::Unanswerable);
+            continue;
+        }
+        // _glow_maps.is_dark(ship): DisableGlowAlphaMaps / global glow off.
+        if (dark.is_dark(r.ship)) continue;
+        lights.clear();
+        try {
+            // loc = ship.GetWorldLocation(): the LIVE transform slot (the
+            // transform_point binding's read). An invalid one raises there
+            // (StaleHandleError: logged, the ship skipped): Python's.
+            if (o->xform_index < 0 || o->xform_gen < 0 ||
+                o->xform_index > std::numeric_limits<uint32_t>::max() ||
+                o->xform_gen > std::numeric_limits<uint32_t>::max())
+                throw EmitterUnanswerable("ship has no transform");
+            const auto xi = static_cast<uint32_t>(o->xform_index);
+            const auto xg = static_cast<uint32_t>(o->xform_gen);
+            if (!m.store().valid(xi, xg))
+                throw EmitterUnanswerable("ship transform is invalid");
+            const auto& t = m.store().at(xi);
+            const Vec3 loc{t.pos[0], t.pos[1], t.pos[2]};
+            // frac = commanded_impulse_frac(ship): no override, the player
+            // included (the Python body passes none).
+            const double frac = commanded_impulse_frac(m, *o, std::nullopt);
+            // hull = frames.in_view(view, containing_set(ship), loc)
+            const std::optional<Vec3> hull =
+                detail::in_view(m, frames, in.view, o->_containing_set, loc);
+            if (!hull) continue;
+            const std::optional<double> fade =
+                dyn_light_camera_fade(in.eye, in.fade_start, in.cull, *hull);
+            if (!fade) continue;
+            const std::optional<std::pair<double, double>> wg =
+                static_cast<int64_t>(i) == in.player_row ? in.player_warp
+                                                         : std::nullopt;
+            // severed = hull_breakup.severed_mask(iid): a structure part
+            // gone sends the ship to Python (its point labels).
+            if (r.severed != 0)
+                throw EmitterUnanswerable("a structure part is severed");
+            if (r.detached_unseen)
+                throw EmitterUnanswerable("a detached part the table hides");
+            for (const EmitterSpec& e : reg->emitters) {
+                const SubsystemRow* sub =
+                    (e.sub < 0) ? nullptr : m.subsystem(e.sub);
+                if (!sub) throw EmitterUnanswerable("subsystem is gone");
+                const std::optional<double> inten = emitter_intensity(
+                    e, glow_state_of(m, *sub), in.now, frac, wg);
+                if (!inten) continue;
+                bool severed = false;
+                const PartPose* pose =
+                    emitter_part_pose(m, *o, *reg, e, severed);
+                if (severed) continue;  // its part has been shot off
+                EmitterLight l{i,          e.kind,       e.position,
+                               e.position_b, e.color,    e.direction,
+                               e.up,       e.radius,     e.intensity,
+                               e.spot_tan_x, e.spot_tan_y};
+                if (pose) {
+                    // part_pose.apply on the points, apply_vector on the
+                    // directions, for the keys the kind has.
+                    l.position = apply_part_pose(*pose, l.position);
+                    if (e.kind == EmitterSpec::Strip)
+                        l.position_b = apply_part_pose(*pose, l.position_b);
+                    if (e.kind == EmitterSpec::Cone) {
+                        l.direction =
+                            detail::mult_matrix_left(pose->r, l.direction);
+                        l.up = detail::mult_matrix_left(pose->r, l.up);
+                    }
+                }
+                l.intensity = *inten * *fade;
+                lights.push_back(l);
+            }
+        } catch (const std::exception&) {
+            // EmitterUnanswerable, RenderUnanswerable, FramesUnanswerable
+            fallback.emplace_back(i, EmitterFallback::Unanswerable);
+            continue;
+        }
+        out.insert(out.end(), lights.begin(), lights.end());
+    }
 }
 
 }  // namespace dauntless::combat

@@ -69,7 +69,10 @@ WARP_WHOLE_AXIS = (0.0, 0.0, 0.0)
 # eased, pulsing gain itself (renderer/glow_impulse.h mirrors GAIN_IDLE,
 # GAIN_MAX, PULSE_FREQ_HZ, PULSE_AMP, IMPULSE_EASE_TAU and IMPULSE_SETTLE_EPS),
 # so retuning one of those means changing both and rebuilding;
-# tests/unit/test_glow_impulse_twin.py fails if they drift.
+# tests/unit/test_glow_impulse_twin.py fails if they drift. The four gain
+# constants are ALSO twins of the native emitter lights' impulse_gain
+# (native/src/combat/src/render_feed.cc, item E):
+# tests/unit/test_subsystem_glow_native_twin.py fails if those drift.
 GAIN_IDLE = 1.0      # powered but stopped -> base glow (matches legacy brightness)
 GAIN_MAX = 3.0       # full throttle -> 3x brighter (feeds HDR bloom)
 PULSE_FREQ_HZ = 0.4  # slow throb rate

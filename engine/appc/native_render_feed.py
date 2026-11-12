@@ -46,7 +46,15 @@ ITEM_GETTERS: dict = {
     "glow": ("GetSpeedSetpoint", "GetImpulseEngineSubsystem",
              "GetAuthoredMaxSpeed", "IsDestroyed", "IsDisabled",
              "GetConditionPercentage", "GetMaxCondition"),
-    "emitters": (),             # Task 7 fills this
+    # host_loop._build_emitter_light_render_data + commanded_impulse_frac +
+    # frames.containing_set + light_emitters.resolve_emitter_intensity +
+    # glow_state + _articulate_emitter_light / _part_pose_at (and
+    # hull_breakup's _ship_scale, read on a severed hull), on the ship, its
+    # impulse engine and every emitter's subsystem (_emit_split)
+    "emitters": ("GetWorldLocation", "GetSpeedSetpoint",
+                 "GetImpulseEngineSubsystem", "GetAuthoredMaxSpeed",
+                 "GetContainingSet", "IsDestroyed", "IsDisabled",
+                 "GetScale"),
 }
 
 # Our design: where an item's getters live. "ship" is the ship's own class;
@@ -57,7 +65,9 @@ ITEM_SUBSYSTEM_READERS: dict = {
     "ships": (),
     # The region subsystems' classes are gated per controller (glow()).
     "glow": ("GetImpulseEngineSubsystem",),
-    "emitters": (),
+    # The emitters' subsystem classes are gated per registration
+    # (_emit_split).
+    "emitters": ("GetImpulseEngineSubsystem",),
 }
 
 _COUNT_KEYS = ("native_ships", "python_ships", "path_changes")
@@ -151,6 +161,12 @@ def reset_counts(keep_paths: bool = False) -> None:
         return
     _path.clear()
     _logged.clear()
+    # The emitter registrations are mission-scoped too (reset_mission_state
+    # calls this): every ship registers afresh on its next native frame.
+    _emit_reg.clear()
+    h = native_combat._h
+    if h is not None and hasattr(h, "render_feed_emitters_clear"):
+        h.render_feed_emitters_clear()
 
 
 def reset_seen() -> None:
@@ -375,11 +391,15 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
 
 def forget_iid(iid) -> None:
     """The render instance left (or was realized afresh): every native item
-    forgets it (item A's "last pushed", item B's glow state)."""
+    forgets it (item A's "last pushed", item B's glow state, item E's
+    emitter registration)."""
     forget_ships_iid(iid)
+    _emit_reg.pop(iid, None)
     h = native_combat._h
     if h is not None and hasattr(h, "render_feed_glow_forget"):
         h.render_feed_glow_forget(iid)
+    if h is not None and hasattr(h, "render_feed_emitters_forget"):
+        h.render_feed_emitters_forget(iid)
 
 
 def forget_ships_iid(iid) -> None:
@@ -549,3 +569,313 @@ def _glow_split(todo, force_python):
                 keep.append(r)
         rowed = keep
     return rowed, python
+
+
+# ── Item E: the subsystem emitter lights (Task 7) ───────────────────────────
+#
+# host_loop._build_emitter_light_render_data built natively
+# (render_feed.h render_feed_emitter_lights), per ship. Registration stays
+# Python (our design): host_loop._build_ship_emitter_cache walks the SDK's
+# hardpoint properties at spawn (SDK-forced input) into session.
+# ship_emitters, and this module hands an instance's list to C++ the first
+# time the ship's lights run natively, again whenever session.ship_emitters
+# holds another list for it (spawn, the SPV's refresh_ship_emitters, any
+# assignment), whenever the part-map generation moved (each light's part
+# is re-resolved: Python's rule, part_severance.part_for_mount on the
+# light's own position) and whenever the native store dropped it (a row
+# unregistered). The item keeps no per-ship state across frames, so a path
+# change needs no reset: note_path only counts it (spec §6 call 8).
+#
+# The lights come back exactly as the Python body builds them, BODY frame,
+# tagged with the caller's own InstanceId object; the renderer resolves
+# them through the hull's own matrix in frame(). Python appends each
+# Python-path ship's lights in roster order, so the blend's budget (which
+# keeps a prefix) picks the same lights as before.
+
+_emit_reg: dict = {}        # InstanceId -> _EmitReg (its last registration)
+
+
+class _EmitReg:
+    """What was registered for an instance: the session list (by identity),
+    the ship's row, the part generation, whether it registered (`ok`
+    False: the list stays on the Python path until something above
+    changes), and for an ok one whether its slots resolved against posed
+    part names (`rigged`) and which (`names`, posed_part_names: the order
+    its slots index), the part names its lights sit on inside the pose
+    table (`listed`) and outside it (`unlisted`), and the classes its
+    subsystems' predicates read (the per-frame getter gate)."""
+
+    __slots__ = ("entries", "h", "gen", "ok", "rigged", "names", "listed",
+                 "unlisted", "classes")
+
+    def __init__(self, entries, h, gen):
+        self.entries = entries
+        self.h = h
+        self.gen = gen
+        self.ok = False
+        self.rigged = False
+        self.names = ()
+        self.listed = frozenset()
+        self.unlisted = frozenset()
+        self.classes = frozenset()
+
+
+_POINT_KEYS = ("position", "color", "radius", "intensity")
+_SHAPES = (
+    (_POINT_KEYS, 0),
+    (_POINT_KEYS + ("position_b",), 1),
+    (_POINT_KEYS + ("direction", "up", "spot_tan_x", "spot_tan_y"), 2),
+)
+_ZERO3 = (0.0, 0.0, 0.0)
+
+
+def _vec3(v) -> bool:
+    return (type(v) is tuple and len(v) == 3
+            and all(type(c) is float for c in v))
+
+
+def _struct_row(struct):
+    """(kind, position, position_b, color, direction, up, radius,
+    intensity, spot_tan_x, spot_tan_y) for an emitter_spec_to_struct dict
+    of exactly one kind's keys, in its order, every value a float or a
+    3-tuple of floats; None for anything else (the Python path: the native
+    dict could not be the same)."""
+    if type(struct) is not dict:
+        return None
+    keys = tuple(struct)
+    for want, kind in _SHAPES:
+        if keys == want:
+            break
+    else:
+        return None
+    for k in keys:
+        v = struct[k]
+        if k in ("radius", "intensity", "spot_tan_x", "spot_tan_y"):
+            if type(v) is not float:
+                return None
+        elif not _vec3(v):
+            return None
+    g = struct.get
+    return (kind, struct["position"], g("position_b", _ZERO3),
+            struct["color"], g("direction", _ZERO3), g("up", _ZERO3),
+            struct["radius"], struct["intensity"], g("spot_tan_x", 0.0),
+            g("spot_tan_y", 0.0))
+
+
+def _emit_specs(ship, iid, entries):
+    """(emitters for render_feed_emitters_set, names, listed, unlisted,
+    classes) for the
+    `_build_ship_emitter_cache` list `entries`, or None when one cannot be
+    built natively: a subsystem with no Subsystem row or predicates
+    render_feed.cc does not port, a struct of another shape, a non-number
+    intensity or phase."""
+    from engine.appc import articulation
+    from engine.appc.part_severance import part_for_mount
+    sub_kind = native_combat._kind("Subsystem")
+    # host_loop._part_pose_at's resolution, minus its severed structure-part
+    # test (the native item reads the mask per frame): no names -> no part;
+    # else part_for_mount on the LIGHT's own position (never its parent's
+    # SetPhysicalParent), indexed in posed_part_names.
+    names = articulation.posed_part_names(ship)
+    leaf = articulation.leaf_for(ship) if names else None
+    classes = set()
+    listed, unlisted = set(), set()
+    out = []
+    for (sub, is_impulse, is_warp, phase, spec, struct) in entries:
+        sh = native_combat._slot_of(sub)
+        if type(sh) is not int or (sh >> native_combat._KIND_SHIFT) \
+                != sub_kind:
+            return None
+        if not _glow_predicates_native(sub, classes):
+            return None
+        row = _struct_row(struct)
+        if row is None or type(phase) not in (int, float):
+            return None
+        base = spec["intensity"]
+        if type(base) not in (int, float):
+            return None
+        if not names:
+            slot = -1
+        else:
+            name = part_for_mount(leaf, tuple(spec["position"]), iid)
+            if name is None:
+                slot = -1
+            elif name in names:
+                slot = names.index(name)
+                listed.add(name)
+            else:
+                slot = -2
+                unlisted.add(name)
+        out.append((sh, bool(is_impulse), bool(is_warp), float(phase),
+                    float(base), slot) + row)
+    return (out, tuple(names), frozenset(listed), frozenset(unlisted),
+            frozenset(classes))
+
+
+def _emit_register(ship, iid, h, entries):
+    """Register `entries` natively for `iid`; returns its _EmitReg. The
+    resolution may itself move the part generation (part_for_mount learns
+    the leaf's model through the iid): it is then resolved again, so the
+    stamp names the generation the slots were resolved at."""
+    for _ in range(3):
+        gen = native_combat._part_gen
+        rec = _EmitReg(entries, h, gen)
+        try:
+            got = _emit_specs(ship, iid, entries)
+        except Exception as _e:   # noqa: BLE001 - the Python path answers
+            from engine import dev_mode
+            dev_mode.log_swallowed("native emitter registration", _e)
+            return rec
+        if got is None:
+            return rec
+        if native_combat._part_gen == gen:
+            break
+    else:
+        return rec
+    specs, rec.names, rec.listed, rec.unlisted, rec.classes = got
+    rec.rigged = bool(rec.names)
+    native_combat._h.render_feed_emitters_set(h, iid, rec.rigged, gen, specs)
+    rec.ok = True
+    return rec
+
+
+def _detached_unseen(ship, rec) -> bool:
+    """A part one of the ship's lights sits on is detached
+    (part_severance.is_detached) where the mirror's pose table cannot show
+    it: a part outside the table, or any while the ship is unposed (its
+    table is then empty). The binding falls back on it (render_feed.h).
+    A ship registered with no part names counts any detached part: names
+    can appear since (an SPV-forced pose) with no generation move, and a
+    posed one sends it to Python natively anyway. Costs a dict read for a
+    ship with no part shot off."""
+    det = ship.__dict__.get("_parts_detached")
+    if not det:
+        return False
+    if not rec.rigged:
+        return True
+    if not rec.unlisted.isdisjoint(det):
+        return True
+    return (not rec.listed.isdisjoint(det)
+            and not native_combat._posed_flag(ship))
+
+
+def _emit_split(pairs, ship_emitters):
+    """`pairs` [(ship, iid)] -> rowed [(pairs index, ship, iid, handle,
+    detached_unseen, registration)]: the ships whose lights the binding
+    may build. The
+    rest take the Python path: an iid that is not an InstanceId, a row-less
+    ship, a list that could not register, and the getter gate on the ship,
+    its impulse engine and every class its emitters' subsystems read."""
+    slot = native_combat.slot
+    instance_id = native_combat._h.InstanceId
+    gen = native_combat._part_gen
+    rowed = []
+    for k, (ship, iid) in enumerate(pairs):
+        if not isinstance(iid, instance_id):
+            continue
+        h = slot(ship)
+        if h is None:
+            continue
+        entries = ship_emitters[iid]
+        rec = _emit_reg.get(iid)
+        if (rec is None or rec.entries is not entries or rec.h != h
+                or rec.gen != gen):
+            rec = _emit_reg[iid] = _emit_register(ship, iid, h, entries)
+        if not rec.ok:
+            continue
+        # A rig's slots index posed_part_names; the mirror's pose table is
+        # in that order once resolve_part_slots has pushed it against those
+        # names (native_combat._slot_names; any later push in another
+        # order deletes the entry and moves the generation). Before that --
+        # a ship posed before its leaf was known has its table in
+        # sorted(poses) order until the next step boundary -- the Python
+        # path.
+        if rec.rigged and native_combat._slot_names.get(h) != rec.names:
+            continue
+        rowed.append((k, ship, iid, h, _detached_unseen(ship, rec), rec))
+    if not rowed:
+        return rowed
+    gated = python_ships("emitters", [r[1] for r in rowed])
+    classes = set()
+    for r in rowed:
+        classes |= r[5].classes
+    bad = {c for c in classes if _class_is_python("emitters", c)}
+    if gated or bad:
+        rowed = [r for r in rowed if r[1] not in gated
+                 and bad.isdisjoint(r[5].classes)]
+    return rowed
+
+
+def emitter_lights(ship_instances, ship_emitters, player, frames=None):
+    """Item E: this frame's emitter light dicts, every ship's, in roster
+    order -- exactly what host_loop._build_emitter_light_render_data
+    returns. None when the native path is off (the caller runs the Python
+    body). The frame-level gates are the Python body's own (no ships, no
+    lights, Cinematic Lighting off, nothing viewed). Every ship runs the
+    Python body while the dev forced glow preview is on (OUR design, spec
+    §6 call 10: glow_state reads it). `frames` is the frame's
+    _beam_frames() table when the caller built it."""
+    if not enabled():
+        return None
+    from engine import host_loop as hl
+    out = []
+    if not ship_instances or not ship_emitters:
+        return out
+    from engine.appc import light_emitters
+    if not light_emitters.enabled():
+        return out
+    from engine.systems import frames as _frames
+    if _frames.viewing_set() is None:
+        return out
+    pairs = [(s, i) for s, i in ship_instances.items()
+             if ship_emitters.get(i)]
+    if not pairs:
+        return out
+
+    def python(prs):
+        return hl._build_emitter_light_render_data(dict(prs), ship_emitters,
+                                                   player=player)
+    from engine import dev_light_preview
+    rowed = []
+    view = -1
+    if _live() and dev_light_preview.forced_glow_state() is None:
+        ok, view = _view_handle()
+        if ok:
+            rowed = _emit_split(pairs, ship_emitters)
+    if not rowed:
+        for ship, _iid in pairs:
+            note_path(ship, "emitters", False)
+        return python(pairs)
+    import App
+    player_row = -1
+    rows = []
+    for n, (_k, ship, iid, h, detached, _rec) in enumerate(rowed):
+        if ship is player:
+            player_row = n
+        rows.append((h, iid, detached))
+    # The player's warp envelope (spec §6 call 5): read as the Python body
+    # reads it; falsy is "not warping" there too.
+    warp = hl._warp_glow_envelope(player) if player_row != -1 else None
+    warp = (float(warp[0]), float(warp[1])) if warp else None
+    eye = hl._last_camera_eye
+    lights, unregistered = native_combat._h.render_feed_emitter_lights(
+        rows, App.g_kUtopiaModule.GetGameTime(), player_row, warp, view,
+        native_combat._beam_frames() if frames is None else frames,
+        None if eye is None else tuple(eye),
+        hl.DYN_LIGHT_FADE_START_GU, hl.DYN_LIGHT_CULL_GU)
+    for n in unregistered:
+        # The native store dropped it (a row unregistered, a clear): it
+        # registers again next frame.
+        _emit_reg.pop(rowed[n][2], None)
+    native = {}
+    for n, r in enumerate(rowed):
+        native[r[0]] = lights[n]
+    for k, (ship, iid) in enumerate(pairs):
+        got = native.get(k)
+        if got is not None:
+            note_path(ship, "emitters", True)
+            out.extend(got)
+        else:
+            note_path(ship, "emitters", False)
+            out.extend(python([(ship, iid)]))
+    return out

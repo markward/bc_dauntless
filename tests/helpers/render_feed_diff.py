@@ -451,3 +451,109 @@ def run_ships(scene, frames, expect_python=0, glow_python=0):
 def ship_pushes(scene, frame):
     """The native arm's pushes of one more frame (no comparison)."""
     return _ship_arm(scene, frame, native=True)[0]
+
+
+# ── Item E: the subsystem emitter lights (Task 7) ───────────────────────────
+#
+# ``run_emitters(scene, frames)``: the item keeps no state across frames,
+# so per frame, after the scene's beat, at the frame's game time:
+#
+# * the REFERENCE arm runs the frozen oracle,
+#   oracle.build_emitter_light_render_data(ship_instances, ship_emitters,
+#   player);
+# * the NATIVE arm runs the production call site,
+#   native_combat.torpedo_feed(ship_instances, ship_emitters, player), and
+#   takes the emitter list it hands set_dynamic_lights_budgeted.
+#
+# The two lists are compared bitwise and in order: each light's keys in
+# order, floats by float.hex, and its instance_id by identity (the scene's
+# own InstanceId object, named by its ship).
+
+
+class EmitterScene:
+    """`ship_instances` {ship: InstanceId}; `ship_emitters` {iid: the
+    _build_ship_emitter_cache list}; `player` the player ship or None;
+    `beat(frame)` moves the world before the frame; `t0` the game time of
+    frame 0."""
+
+    def __init__(self, ship_instances, ship_emitters, player=None,
+                 beat=None, t0=10.0):
+        self.ship_instances = ship_instances
+        self.ship_emitters = ship_emitters
+        self.player = player
+        self.beat = beat
+        self.t0 = t0
+
+
+def _enc_light(d, labels):
+    out = []
+    for k, v in d.items():
+        if k == "instance_id":
+            out.append((k, labels.get(id(v), "?")))
+        elif isinstance(v, float):
+            out.append((k, v.hex()))
+        elif isinstance(v, tuple):
+            out.append((k, tuple(x.hex() if isinstance(x, float)
+                                 else ("?", repr(x)) for x in v)))
+        else:
+            out.append((k, ("?", repr(v))))
+    return tuple(out)
+
+
+def _emitter_native_arm(scene):
+    from engine.appc import native_combat
+    got = []
+    h = native_combat._h
+    real = h.set_dynamic_lights_budgeted
+
+    def spy(explosions, emitters, caps):
+        got.append(list(emitters))
+        return real(explosions, emitters, caps)
+    h.set_dynamic_lights_budgeted = spy
+    try:
+        assert native_combat.torpedo_feed(scene.ship_instances,
+                                          scene.ship_emitters, scene.player)
+    finally:
+        h.set_dynamic_lights_budgeted = real
+    assert len(got) == 1
+    return got[0]
+
+
+def run_emitters(scene, frames, expect_python=0, lights=None):
+    """None, or the first difference. `expect_python`: how many ships a
+    frame (of those with emitters) the scene expects on the item's Python
+    path (an int, or a callable of the frame). `lights`, a list: each
+    frame's native list is appended to it."""
+    for frame in range(frames):
+        if scene.beat is not None:
+            scene.beat(frame)
+        labels = {id(i): s.GetName()
+                  for s, i in scene.ship_instances.items()}
+        with _game_time(scene.t0 + frame * DT):
+            ref = oracle.build_emitter_light_render_data(
+                scene.ship_instances, scene.ship_emitters, scene.player)
+            native_render_feed.reset_counts(keep_paths=True)
+            got = _emitter_native_arm(scene)
+        if lights is not None:
+            lights.append(got)
+        a = [_enc_light(d, labels) for d in ref]
+        b = [_enc_light(d, labels) for d in got]
+        if a != b:
+            for i, (x, y) in enumerate(zip(a, b)):
+                if x != y:
+                    return "frame %d light %d differs\n  ref %r\n  got %r" % (
+                        frame, i, x, y)
+            return "frame %d: %d lights vs %d\n  ref %r\n  got %r" % (
+                frame, len(a), len(b), a, b)
+        want = expect_python(frame) if callable(expect_python) \
+            else expect_python
+        c = native_render_feed.counts()["emitters"]
+        with_lights = sum(1 for i in scene.ship_instances.values()
+                          if scene.ship_emitters.get(i))
+        if c["python_ships"] != want:
+            return "frame %d: %d Python emitter ships, expected %d (%r)" % (
+                frame, c["python_ships"], want, c)
+        if c["native_ships"] != with_lights - want:
+            return "frame %d: %d native emitter ships, expected %d (%r)" % (
+                frame, c["native_ships"], with_lights - want, c)
+    return None
