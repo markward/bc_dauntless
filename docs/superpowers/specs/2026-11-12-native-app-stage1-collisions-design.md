@@ -200,3 +200,22 @@ or position in the sequence.
    `(i, k)` pair in index order. Python's grid is conservative, so the
    contacts found and their order are the same; at ~140 objects that is
    ~10k sphere tests, microseconds natively.
+11. **The chunk pose row moved into Task 4** (made during implementation):
+    the step needs it to walk debris chunks.
+12. **No sets argument** (made during implementation): `combat_coll_begin`
+    reads each object's set from the mirror's `_containing_set`.
+13. **A body that cannot be snapshotted** sends the whole frame to the Python
+    loop. The fallback is counted.
+14. **Far cull** (made during implementation): a conservative rock/ship cull
+    runs before `shields_block`. It refuses any non-finite term, so a NaN
+    or infinity is never culled.
+15. **`_closest_on_ellipsoid` adds left to right** in Python (made during
+    implementation). Python 3.12+'s `sum()` is compensated, so the
+    reference would otherwise differ by version.
+16. **A ship whose every piece is severed keeps "has bounds"**: it is a
+    narrow-phase miss, not a broad-phase one.
+17. **`combat_stress` proof** (made during implementation): a one-world
+    lockstep that asserts the native step ran. Two fresh loads diverge at
+    frame 62, before any collision, so a two-world compare cannot be used.
+18. **The starbase bay scene uses synthetic pieces headless.** The real bay
+    is on Mark's live check.
