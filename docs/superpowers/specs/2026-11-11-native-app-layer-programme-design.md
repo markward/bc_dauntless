@@ -89,8 +89,12 @@ method, and never calls `Appc` directly.
 
 ### 3.4 How each stage runs
 
-- One branch per stage off `project/native-app-layer`; the project branch
-  merges to main once, at a point Mark chooses.
+- One branch per stage off `project/native-app-layer`. A stage merges into
+  the project branch once Mark has live-checked it; there is no gate on that
+  merge (the gates run only before a merge into main). Main stays clear for
+  the 0.3 fix releases (Mark, 2026-11-12): main's fixes are merged into the
+  project branch as they land, and the project branch merges to main once,
+  at a point Mark chooses, with the merge gate then.
 - The Python implementation stays as the reference until the stage is proven
   (bit-exact differential where the stage is deterministic, `tools/golden_ab.py`,
   Mark's live check), then it is deleted, as with the combat kernels.
@@ -223,7 +227,15 @@ when those readers move, not before.
 object's `__dict__`; 51 patch an `App` class. Every stage rewrites the tests
 for what it moves, in the same branch.
 
-### 5.4 `TGPoint3` stays a Python value type (proposed)
+### 5.4 `TGPoint3` stays a Python value type (agreed 2026-11-12)
+
+BC's own getters return copies (SDK-forced semantics, SWIG tier): `App.py`'s
+`GetWorldLocation`, `GetTranslate`, `GetWorldRotation` and the point results
+of `Cross`/`UnitCross` all wrap the returned pointer with `thisown = 1`, so
+Python owns a fresh object and changing it never moves the ship. A Python
+value object built at the getter is therefore exactly BC's behaviour, not an
+approximation of it. In BC every `.x` read went through `Appc`
+(`TGPoint3_x_get`), so BC's points were the slow native kind; ours are faster.
 
 `TGPoint3` is a `__slots__` Python class. SIG-198 measured a native point
 type at about 135 ns a `.x` read against 10.7 ns for `__slots__` (13x), and
@@ -233,7 +245,29 @@ returns one (as the motion write-back already does), and they are never
 owned state. The same goes for `TGMatrix3` and `NiColorA` (value types;
 `NiColorA` fields must stay settable, §3.3).
 
-## 6. Open questions for Mark
+What it costs besides the duplicated math (Python methods for scripts, C++
+for the kernels, kept in step by the differential tests as today):
+
+- One small Python allocation per getter call (about 200 ns). At ~209 SDK
+  calls a tick that is noise; it only matters for our own Python readers,
+  which move to C++ over the programme anyway.
+- C++ can never hand back "the same" point object, only a new one. BC never
+  did either, so nothing in the SDK relies on it.
+- Points stay picklable as they are; a native type would need its own save
+  support.
+
+## 6. Questions for Mark — answered 2026-11-12
+
+1. Stage 3 order: accepted as revised.
+2. Collisions first (stage 1), then the renderer feed.
+3. Merging: stages merge into `project/native-app-layer`, not main; main is
+   kept clear for the 0.3 fixes (§3.4).
+4. Patch rule: no wider mod survey. BC's engine was C++, so no BC mod can
+   depend on patching our Python engine internals; the per-tick patch checks
+   go with their stages.
+5. `TGPoint3` stays a Python value type (§5.4).
+
+The original questions, for the record:
 
 1. **Stage 3 order.** The census puts power and shield charge first (they
    change every frame and nothing in Python reads them) instead of motion.
