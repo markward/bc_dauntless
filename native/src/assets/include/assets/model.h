@@ -245,4 +245,24 @@ inline const Material& material_or_default(const Model& model, int material_inde
         : kDefault;
 }
 
+/// True when any material of the model has alpha blending enabled.
+inline bool model_has_blended_material(const Model& model) {
+    for (const auto& m : model.materials) {
+        if (m.blend_enabled) return true;
+    }
+    return false;
+}
+
+/// One entry per model.meshes: 1 when the mesh's material has blending off
+/// (or no material), 0 when it is on.
+inline std::vector<std::uint8_t> solid_mesh_mask(const Model& model) {
+    std::vector<std::uint8_t> mask;
+    mask.reserve(model.meshes.size());
+    for (const auto& mesh : model.meshes) {
+        mask.push_back(material_or_default(model, mesh.material_index()).blend_enabled
+                           ? 0 : 1);
+    }
+    return mask;
+}
+
 }  // namespace assets

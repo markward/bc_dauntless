@@ -1256,6 +1256,59 @@ TEST(ModelBuildRealAssets, AnimateTestCubeFlipIsWiredWithAllFourFrames) {
     EXPECT_EQ(animated_materials, 1) << "the cube's one material must animate";
 }
 
+TEST(ModelBuildRealAssets, AnimateTestCubeMaterialIsBlended) {
+    const fs::path dir = test_support::project_root() / "native" / "tests" /
+                         "assets" / "fixtures" / "animate_test_cube";
+    const fs::path nif = dir / "AnimateTest.nif";
+    ASSERT_TRUE(fs::is_regular_file(nif)) << "committed fixture missing: " << nif;
+
+    nif::File f = nif::load(nif);
+    assets::PathResolver resolver;
+    assets::detail::ModelBuildContext ctx;
+    ctx.resolver = &resolver;
+    ctx.texture_search_paths = {dir};
+    ctx.texture_uploader = stub_texture;
+    ctx.mesh_uploader = stub_mesh;
+    auto model = assets::detail::build_model(f, ctx);
+
+    int found = 0;
+    for (const auto& m : model.materials) {
+        if (m.animation_index != 0) continue;
+        ++found;
+        EXPECT_TRUE(m.blend_enabled);
+        EXPECT_EQ(m.blend_src_factor, 6u);
+        EXPECT_EQ(m.blend_dst_factor, 7u);
+        EXPECT_FALSE(m.alpha_test_enabled);
+        EXPECT_FALSE(m.no_sorter);
+        EXPECT_FLOAT_EQ(m.alpha, 1.0f);
+    }
+    EXPECT_EQ(found, 1);
+    EXPECT_TRUE(assets::model_has_blended_material(model));
+    EXPECT_EQ(assets::solid_mesh_mask(model),
+              std::vector<std::uint8_t>(model.meshes.size(), 0));
+}
+
+TEST(ModelHelpers, SolidMeshMaskMarksOnlyBlendedMeshes) {
+    auto stub = [](int material_index) {
+        return assets::Mesh(/*vao=*/0, /*vbo=*/0, /*ebo=*/0, /*index_count=*/3,
+                            material_index, /*node_index=*/0);
+    };
+    assets::Model model;
+    model.materials.resize(2);
+    model.materials[1].blend_enabled = true;
+    model.meshes.push_back(stub(0));
+    model.meshes.push_back(stub(1));
+    model.meshes.push_back(stub(0));
+    EXPECT_EQ(assets::solid_mesh_mask(model),
+              (std::vector<std::uint8_t>{1, 0, 1}));
+    EXPECT_TRUE(assets::model_has_blended_material(model));
+
+    model.materials[1].blend_enabled = false;
+    EXPECT_EQ(assets::solid_mesh_mask(model),
+              (std::vector<std::uint8_t>{1, 1, 1}));
+    EXPECT_FALSE(assets::model_has_blended_material(model));
+}
+
 // A registry replacement that matches nothing (stock Fed hulls once the ID
 // patch is merged away, or any NIF with no "ID" texture at all) must warn
 // exactly ONCE per (source, old_substring), not once per build call — a

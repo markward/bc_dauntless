@@ -51,20 +51,20 @@ void apply_material_property(Material& m, const nif::NiMaterialProperty& src) {
 }
 
 void apply_alpha_property(Material& m, const nif::NiAlphaProperty& src) {
-    // Decode the legacy NiAlphaProperty bitfield (D3D7-era):
+    // Decode the NiAlphaProperty bitfield (NetImmerse names):
     //   bit 0     : alpha-blend enable
-    //   bits 1-4  : src blend factor (D3DBLEND_*)
-    //   bits 5-8  : dst blend factor (D3DBLEND_*)
+    //   bits 1-4  : src blend factor (NetImmerse blend factor table)
+    //   bits 5-8  : dst blend factor (NetImmerse blend factor table)
     //   bit 9     : alpha-test enable
-    //   bits 10-12: alpha-test func (D3DCMP_*)
-    //   bit 13    : zwrite-when-blended enable
+    //   bits 10-12: alpha-test func (NetImmerse test function)
+    //   bit 13    : no sorter (shape is not depth-sorted)
     auto f = src.flags;
     m.blend_enabled        = (f & 0x0001) != 0;
     m.blend_src_factor     = (f >> 1) & 0x0F;
     m.blend_dst_factor     = (f >> 5) & 0x0F;
     m.alpha_test_enabled   = (f & 0x0200) != 0;
     m.alpha_test_func      = (f >> 10) & 0x07;
-    m.zwrite_when_blended  = (f & 0x2000) != 0;
+    m.no_sorter            = (f & 0x2000) != 0;
     m.alpha_test_threshold = src.threshold;
 }
 
