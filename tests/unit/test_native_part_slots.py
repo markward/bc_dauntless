@@ -522,7 +522,11 @@ def test_switch_off_pushes_nothing(monkeypatch):
         galaxy.SetCloakingSubsystem(cloak)
         part_severance.sever(bop, None, "left wing01")
         part_severance.reset_ship(bop)
-        assert rec.names == []
+        # The collision piece mirror has no switch (our design: the native
+        # collision step is the only path since stage 1 closed), so its
+        # pushes are expected here; every other push must stay silent.
+        assert [n for n in rec.names
+                if not n.startswith("combat_coll_")] == []
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
 
