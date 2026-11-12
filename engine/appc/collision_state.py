@@ -150,6 +150,9 @@ def release_chunk(chunk) -> None:
     ck = chunk.__dict__.get("_ckey")
     if ck is not None:
         _h().combat_coll_forget(_CHUNK, ck)
+        # Drop the key too: a later ASK re-push (or an overlay write) must
+        # not recreate a store entry nothing will ever forget.
+        chunk.__dict__.pop("_ckey", None)
 
 
 def clear() -> None:

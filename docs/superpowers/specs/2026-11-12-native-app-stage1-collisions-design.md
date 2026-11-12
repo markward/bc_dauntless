@@ -29,7 +29,7 @@ resumes on live state.
 | Part | Today | After Stage 1 | Label |
 |---|---|---|---|
 | Overlay apply + decay (`_apply_overlay_all`) | Python, per frame | C++ | our design |
-| Roster (`iter_collidables`), body snapshot (`_resolve_body`) | Python | C++, from the mirror and the transform store | our design |
+| Roster (`iter_collidables`) stays Python (call 8); body snapshot (`_resolve_body`) | Python | C++, from the mirror and the transform store | our design |
 | Broad phase (`_candidate_pairs`), cross-set offsets (`frames.offset_between`) | Python | C++ | our design |
 | Narrow phase: hull pieces (`_deepest_piece_overlap`), shield bubble (`_bubble_contact`) | Python | C++ | our design |
 | Impulse into the overlay, de-penetration, impact vs grind decision, damage amounts, scuff sizes, tangents | Python | C++ | our design |
@@ -57,8 +57,9 @@ Already native: pose (transform store), `_velocity`,
 
 Missing; add each as a pushed field or row:
 - the hull piece spheres and each piece's part tag (`hull_bounds`,
-  `_hull_bound_spheres`). They are static after realize, so they are pushed
-  once at cache time and cleared with it. Their other Python readers stay
+  `_hull_bound_spheres`). They are re-pushed (`sync_native_pieces`) on a
+  pose-name change, on severance, on `reset_ship` and at row registration,
+  and cleared with the row. Their other Python readers stay
   Python.
 - the warping flag (`warp_state.is_ship_warping`, i.e. the warp engine's
   `IsWarping`). There is no mirror field for it today.
@@ -111,7 +112,7 @@ The pattern is kernel M's segments (`native_motion.py`). A raise from Python
 at a stop propagates, as it does today. A raise inside the native step
 follows kernel M's rule: no pair is resolved twice.
 
-## 4. Event delivery (SDK-forced, unchanged)
+## 4. Event delivery (events SDK-forced; their order is our design, unchanged)
 
 The SDK handlers are fixed: `MissionLib.FriendlyFireCollisionHandler`,
 `E1M2.PlanetCollision` / `ObjectCollision`,
@@ -178,8 +179,8 @@ or position in the sequence.
    change, so it is noted here and not done.
 4. **Cross-set pairs stay "always candidates"**, as `_candidate_pairs`
    does. Narrowing them is a later optimisation, outside a bit-exact port.
-5. **Hull pieces are mirrored, not moved.** They are pushed once at realize;
-   ownership moves when `collision_avoidance` and `point_is_inside_hull`
+5. **Hull pieces are mirrored, not moved.** They are re-pushed on pose-name change, severance, `reset_ship` and
+   row registration; ownership moves when `collision_avoidance` and `point_is_inside_hull`
    move.
 6. **Debris chunks get collision rows** with a per-frame pose push, rather
    than staying a Python side list, so the walk has a single roster.
@@ -202,10 +203,17 @@ or position in the sequence.
    ~10k sphere tests, microseconds natively.
 11. **The chunk pose row moved into Task 4** (made during implementation):
     the step needs it to walk debris chunks.
-12. **No sets argument** (made during implementation): `combat_coll_begin`
-    reads each object's set from the mirror's `_containing_set`.
+12. **Object sets from the mirror** (made during implementation):
+    `combat_coll_begin` reads each object's set from the mirror's
+    `_containing_set`; a per-set frames table is still passed.
 13. **A body that cannot be snapshotted** sends the whole frame to the Python
-    loop. The fallback is counted.
+    loop. The fallback is counted. The same holds for **a collidable with no
+    mirror row or chunk key** (a row dropped by `native_combat._drop`, or a
+    class with a hidden field that never gets one): every frame runs in
+    Python while that object lives, so the fallback can be permanent. Both
+    are reported in the frame profiler's `collisions native:` line (native
+    and Python frames, asks by reason). A per-object fallback is a possible
+    later refinement.
 14. **Far cull** (made during implementation): a conservative rock/ship cull
     runs before `shields_block`. It refuses any non-finite term, so a NaN
     or infinity is never culled.

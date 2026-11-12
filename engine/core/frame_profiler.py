@@ -688,6 +688,7 @@ def report_lines() -> list[str]:
     lines.extend(_beam_feed_lines())
     lines.extend(_torpedo_feed_lines())
     lines.extend(_ai_native_lines())
+    lines.extend(_collisions_native_lines())
     return lines
 
 
@@ -744,6 +745,24 @@ def _ai_native_lines() -> list[str]:
                 part += " [objects to python: %s]" % ", ".join(fallbacks)
             parts.append(part)
         return ["  ai native: " + "; ".join(parts)]
+    except Exception:
+        return []
+
+
+def _collisions_native_lines() -> list[str]:
+    """`  collisions native: frames native N, python M; asks K (reason k)`: the
+    frames the native collision step ran, the whole frames that fell back to
+    the Python loop (a collidable with no mirror row, an unsnapshottable
+    body) and the pairs handed back (engine.appc.native_collisions.counts)."""
+    try:
+        from engine.appc import native_collisions
+        c = native_collisions.counts()
+        line = ("  collisions native: frames native %d, python %d; asks %d"
+                % (c["native_frames"], c["python_frames"], c["asks"]))
+        counted = ["%s %d" % kv for kv in c["ask_reasons"].items() if kv[1]]
+        if counted:
+            line += " (%s)" % ", ".join(counted)
+        return [line]
     except Exception:
         return []
 

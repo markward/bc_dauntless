@@ -535,7 +535,7 @@ def test_ask_pair_is_resolved_in_python():
         c = _ship(s, "C", (0.0, 40.0, 0.0), (0.0, 2.0, 0.0))
         d = _ship(s, "D", (0.0, 43.1, 0.0), (0.0, -2.0, 0.0))
         objs = [a, b, duck, rock, c, d]
-        return cd.Scene(objs, beat=_drive(objs))
+        return cd.Scene(objs, beat=_drive(objs), expect_asks=30)
     _ok(build, 30)
     assert cd.native_counts()["asks"] > 0, cd.native_counts()
     targets = {r[2][0][1] for r in cd.calls("apply_hit") if r[1] == 0}

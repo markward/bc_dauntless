@@ -58,12 +58,13 @@ class Scene:
     frame does."""
 
     def __init__(self, objects=(), beat=None, ship_instances=None,
-                 boundary=True, expect_python_frames=0):
+                 boundary=True, expect_python_frames=0, expect_asks=0):
         self.objects = list(objects)
         self.beat = beat
         self.ship_instances = ship_instances
         self.boundary = boundary
         self.expect_python_frames = expect_python_frames
+        self.expect_asks = expect_asks
 
 
 # ── Encoding ─────────────────────────────────────────────────────────────────
@@ -280,6 +281,11 @@ def run(build, frames=60, dt=DT, fresh=True):
     if counts.get("native_frames", 0) != frames - expect_py:
         return "native arm ran the native step on %r of %d frames: %r" % (
             counts.get("native_frames"), frames, counts)
+    if counts.get("asks", 0) != nat[3].expect_asks:
+        return ("native arm handed back %r pairs to Python (expected %d): "
+                "an ASK resolves with the oracle's own code, so a scene "
+                "that asks unexpectedly compares Python with itself: %r" % (
+                    counts.get("asks"), nat[3].expect_asks, counts))
     return _first_difference(ref, nat)
 
 
@@ -403,6 +409,9 @@ def run_lockstep(build, frames, dt=DT):
     LOCKSTEP = {"frames": frames, "contacts": contacts, "counts": counts}
     # Two native steps a frame (the compared one and the real one), every
     # one native: without this the run could be the oracle against itself.
+    if counts.get("asks", 0) != 0:
+        return ("lockstep: %r pairs went back to Python (ASK): %r"
+                % (counts.get("asks"), counts))
     if counts.get("python_frames", 0) != 0 or \
             counts.get("native_frames", 0) != 2 * frames:
         return ("lockstep: the native step ran %r of %d times natively, "

@@ -110,3 +110,15 @@ def test_dropped_row_hands_state_back():
     assert cs.collisions_on(s) is False
     assert s.CanCollide() == 0
     assert cs.disabled_ids(s) == frozenset((peer.GetObjID(),))
+
+
+def test_release_chunk_drops_key():
+    from engine.appc import debris_chunk as dc
+    p = ShipClass()
+    p.SetRadius(3.0)
+    p.SetMass(120.0)
+    share_one_set(p)
+    c = dc.spawn(5, p, 200, (1.0, 0.0, 0.0), 0.5,
+                 parent_mass=120.0, parent_occupied_cells=1000)
+    cs.release_chunk(c)
+    assert "_ckey" not in c.__dict__

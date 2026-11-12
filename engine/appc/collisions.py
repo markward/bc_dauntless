@@ -234,9 +234,9 @@ _NO_OFFSET = (0.0, 0.0, 0.0)
 def _overlay_vec(obj):
     """Read-only: the object's collision overlay, or None if never collided.
 
-    Must use obj.__dict__ lookup rather than getattr(obj, …, None) because
-    TGObject.__getattr__ returns a truthy _Stub for any unknown attribute,
-    which would prevent the None sentinel from ever being returned.
+    The overlay is owned by collision_state (a mirror-row field, or the
+    chunk's store entry); it is not an instance attribute, so a write to
+    __dict__ is never seen. Go through collision_state.
     """
     return collision_state.overlay(obj)
 
@@ -247,9 +247,8 @@ def _collisions_enabled(obj):
     Two independent gates, which COMPOSE (neither overrides the other):
 
     1. The SDK's per-object DamageableObject.SetCollisionsOn flag; default True.
-       Same obj.__dict__ pattern as _overlay_vec: the flag is only ever set as
-       an instance attribute, and getattr would hit TGObject.__getattr__'s
-       truthy _Stub on objects that never had it set (e.g. Planet).
+       Read through collision_state.collisions_on, which owns the flag
+       (default True, also for objects that never had it set, e.g. Planet).
 
     2. Engine warp suppression: a ship in warp is non-collidable. Our flythrough
        flies the ship through populated sets at 100x max speed, where a contact
@@ -265,13 +264,10 @@ def _collisions_enabled(obj):
     return not is_ship_warping(obj)
 
 
-_EMPTY_DISABLED = frozenset()
-
-
 def _collision_disabled_ids(obj):
     """The set of peer ObjIDs this object has disabled collisions with via
-    DamageableObject.EnableCollisionsWith, or an empty set. obj.__dict__ lookup
-    (not getattr) to dodge TGObject.__getattr__'s truthy _Stub."""
+    DamageableObject.EnableCollisionsWith, or an empty set. Owned by
+    collision_state."""
     return collision_state.disabled_ids(obj)
 
 
@@ -1013,11 +1009,10 @@ def _emit_cloaked_collision(obj_a, obj_b) -> None:
 def _apply_overlay_all(objects, dt: float) -> None:
     """Consume each object's collision overlay: displace by overlay*dt and
     decay the overlay toward zero. Objects that never collided have no
-    _collision_velocity attribute and are skipped (byte-identical).
+    overlay in collision_state and are skipped (byte-identical).
 
-    Reads the overlay via _overlay_vec (obj.__dict__ lookup) rather than
-    getattr(..., None): TGObject.__getattr__ returns a truthy stub for unknown
-    attributes, so getattr would never see the None sentinel."""
+    Reads the overlay via _overlay_vec, which goes through collision_state
+    (the overlay is not an instance attribute)."""
     decay = math.exp(-dt / COLLISION_DECAY_TAU)
     for o in objects:
         cv = _overlay_vec(o)
