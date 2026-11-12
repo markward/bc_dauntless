@@ -212,6 +212,7 @@ _REQUIRED_BINDINGS = (
     "combat_subsys_skips", "combat_subsys_skip_counts",
     "combat_subsys_skip_counts_reset", "combat_subsys_repair_complete",
     # Collision-owned state in C++ (native App layer, Stage 1).
+    "combat_test_coll_is_warping", "combat_test_coll_offset",
     "combat_coll_get", "combat_coll_set_overlay", "combat_coll_add_overlay",
     "combat_coll_set_on", "combat_coll_set_disabled", "combat_coll_chunk_add",
     "combat_coll_forget", "combat_coll_clear",
@@ -1681,16 +1682,6 @@ class MountSlotField:
             push_mount_order(obj)
 
 
-class WarpSlotField(MountSlotField):
-    """ShipClass._warp_engine_subsystem: a MountSlotField whose every write
-    also re-pushes the ship's `arriving` flag (Weapon.FireDumb's warp-in
-    hold reads the slot's slide; launch deferral)."""
-
-    def __set__(self, obj, value) -> None:
-        super().__set__(obj, value)
-        push_arriving(obj)
-
-
 class NativeMountRefField(NativeRefField):
     """A mirrored subsystem slot of the ship (`_hull`, `_phaser_system`,
     ...): pushes its ref, then the ship's mount order (MountSlotField)."""
@@ -1700,6 +1691,20 @@ class NativeMountRefField(NativeRefField):
         NativeRefField.__set__(self, obj, value)
         if _enabled and old is not value:
             push_mount_order(obj)
+
+
+class WarpSlotField(NativeMountRefField):
+    """ShipClass._warp_engine_subsystem: a NativeMountRefField (the ref is
+    what coll_is_warping reads) whose every write also re-pushes the ship's
+    `arriving` flag (Weapon.FireDumb's warp-in hold reads the slot's slide;
+    launch deferral)."""
+
+    def __init__(self) -> None:
+        super().__init__("Subsystem")
+
+    def __set__(self, obj, value) -> None:
+        super().__set__(obj, value)
+        push_arriving(obj)
 
 
 class PosedPartsField:

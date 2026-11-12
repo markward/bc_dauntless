@@ -310,6 +310,10 @@ enum class Field : int32_t {
     // class, as native_combat._k2_unseen: caught while the new class is
     // unseen); a system's or bank's swap without reclassify is not caught.
     k2_stock,
+    // Stage 1 collisions (collision_frames.h). Object: ShipClass's
+    // _warp_engine_subsystem, a Subsystem ref (-1 none). Subsystem:
+    // WarpEngineSubsystem._warp_state, the WES_* int (0 not warping).
+    _warp_engine_subsystem, _warp_state,
     kCount
 };
 
@@ -385,6 +389,7 @@ struct ObjectRow {
     int64_t _angular_space = 1, _static = 0, _stationary = 0,
             _insystem_warp_transit = 0;
     int64_t _impulse_engine_subsystem = -1;
+    int64_t _warp_engine_subsystem = -1;
     int64_t motion_stock = 0;
     int64_t _velocity_state = 0;
     // The motion law's inputs (Field comment above).
@@ -498,6 +503,7 @@ struct SubsystemRow {
     double _power_percentage_wanted = 0.0, _max_speed = 0.0, _max_accel = 0.0,
            _max_angular_velocity = 0.0, _max_angular_accel = 0.0;
     int64_t motion_ies_stock = 0, motion_pod_stock = 0;
+    int64_t _warp_state = 0;
     // Posed parts: the index into the owning ship's part_poses of the part
     // Python resolved for this subsystem's own mount (detachment ignored;
     // -1 = no posable part), stamped with the global part_gen at

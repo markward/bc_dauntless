@@ -261,6 +261,8 @@ constexpr FieldInfo kInfo[] = {
     {"_turn_goal", Kind::Object, FieldType::FloatList},
     {"_acceleration", Kind::Object, FieldType::FloatList},
     {"k2_stock", Kind::Subsystem, FieldType::I},
+    {"_warp_engine_subsystem", Kind::Object, FieldType::Ref},
+    {"_warp_state", Kind::Subsystem, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -368,6 +370,7 @@ Kind ref_target_kind(Field f) {
         case Field::_shield_subsystem:
         case Field::_power_subsystem:
         case Field::_repair_subsystem:
+        case Field::_warp_engine_subsystem:
         case Field::_impulse_engine_subsystem: return Kind::Subsystem;
         case Field::_parent_ship:
         case Field::_held_target:
@@ -486,6 +489,8 @@ int64_t* rptr(ObjectRow& r, Field f) {
         case Field::_shield_subsystem: return &r._shield_subsystem;
         case Field::_impulse_engine_subsystem:
             return &r._impulse_engine_subsystem;
+        case Field::_warp_engine_subsystem:
+            return &r._warp_engine_subsystem;
         case Field::_power_subsystem: return &r._power_subsystem;
         case Field::_repair_subsystem: return &r._repair_subsystem;
         default: return nullptr;
@@ -643,6 +648,7 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::power_kind: return &r.power_kind;
         case Field::is_repair_bay: return &r.is_repair_bay;
         case Field::k2_stock: return &r.k2_stock;
+        case Field::_warp_state: return &r._warp_state;
         default: return nullptr;
     }
 }

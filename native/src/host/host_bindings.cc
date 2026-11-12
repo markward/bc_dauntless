@@ -52,6 +52,7 @@
 #include "dauntless/combat/published_poses.h"
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/tractor_force.h"
+#include "dauntless/combat/collision_frames.h"
 #include "dauntless/combat/collision_store.h"
 #include "dauntless/combat/weapon_geometry.h"
 #include "dauntless/interp_buffer.h"
@@ -18664,6 +18665,31 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("ship_handles"), py::arg("dt"),
               "One tractor force step (motion.tractors).");
+        // ── Collision inputs (collision_frames.h); tests only ────────────
+        m.def("combat_test_coll_is_warping",
+              [](std::int64_t h) {
+                  return cb::coll_is_warping(cb::mirror(), h);
+              },
+              py::arg("handle"),
+              "The native twin of warp_state.is_ship_warping.");
+        m.def("combat_test_coll_offset",
+              [](std::int64_t a, std::int64_t b, const py::dict& table)
+                  -> py::object {
+                  std::unordered_map<std::int64_t, cb::SetFrame> frames;
+                  for (auto kv : table) {
+                      py::tuple t = py::reinterpret_borrow<py::tuple>(kv.second);
+                      cb::SetFrame f;
+                      f.system = t[0].cast<std::int64_t>();
+                      f.anchor = {t[1].cast<double>(), t[2].cast<double>(),
+                                  t[3].cast<double>()};
+                      frames[kv.first.cast<std::int64_t>()] = f;
+                  }
+                  const auto off = cb::coll_offset_between(a, b, frames);
+                  if (!off) return py::none();
+                  return py::make_tuple((*off)[0], (*off)[1], (*off)[2]);
+              },
+              py::arg("set_a"), py::arg("set_b"), py::arg("frames"),
+              "The native twin of frames.offset_between (None for none).");
         // ── Collision-owned state (collision_store.h) ────────────────────
         m.def("combat_coll_get",
               [](int kind, std::int64_t key) {
