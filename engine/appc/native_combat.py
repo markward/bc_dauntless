@@ -670,6 +670,7 @@ def _drop(obj) -> None:
         _hand_latch_to_python(obj, h)
     _hand_collision_state_to_python(obj)
     del obj.__dict__["_nslot"]
+    obj.__dict__.pop("_native_pieces_state", None)   # hull_bounds' memo
     if _registry.get(h) is obj:
         del _registry[h]
     # Kernel entries naming the row and still queued would be skipped once
@@ -2282,6 +2283,7 @@ def forget_rows() -> None:
     (its class flags are pushed with the next row of it)."""
     for obj in list(_registry.values()):
         obj.__dict__.pop("_nslot", None)
+        obj.__dict__.pop("_native_pieces_state", None)
     _registry.clear()
     _discard_pending_rows()
     _forget_part_caches()

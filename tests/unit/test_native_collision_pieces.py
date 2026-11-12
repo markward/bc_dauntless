@@ -111,3 +111,14 @@ def test_pieces_cleared_at_mission_reset():
     assert _h.combat_test_coll_pieces(h) is not None
     _h.combat_clear()
     assert _h.combat_test_coll_pieces(h) is None
+
+
+def test_dropped_row_forgets_pieces_state():
+    ship, h = _rigged()
+    assert "_native_pieces_state" in ship.__dict__
+    nc._drop(ship)
+    assert "_native_pieces_state" not in ship.__dict__
+    nc.register(ship, "Object")
+    h2 = _handle(ship)
+    hb.sync_native_pieces(ship, ())
+    assert len(_h.combat_test_coll_pieces(h2)) == 2
