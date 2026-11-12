@@ -11,9 +11,20 @@ cloaked ship, while a fully-cloaked enemy is hidden and NOT pushed (invisible).
 """
 import App  # noqa: F401  (loads the engine shim)
 
+from engine import hull_visibility
 from engine.host_loop import _push_cloak_refraction
 from engine.appc.subsystems import CloakingSubsystem
 from tests.helpers.subsystem_stage import tick_subsystem
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fresh_hull_visibility():
+    hull_visibility.clear()
+    yield
+    hull_visibility.clear()
 
 
 class _FakeRenderer:
@@ -41,6 +52,14 @@ class _FakeSession:
         self.ship_instances = mapping
 
 
+def _push(r, session, player):
+    """The cloak push records its hide reason; the frame's one flush pushes
+    the combined visibility (engine/hull_visibility.py)."""
+    hull_visibility.begin_frame()
+    _push_cloak_refraction(r, session, player)
+    hull_visibility.flush(r, list((session.ship_instances or {}).values()), ())
+
+
 def _decloaked():
     return CloakingSubsystem("Cloak")
 
@@ -62,7 +81,7 @@ def test_decloaked_ship_visible_and_not_pushed():
     r = _FakeRenderer()
     ship = _FakeShip(_decloaked())
     session = _FakeSession({ship: 11})
-    _push_cloak_refraction(r, session, player=None)
+    _push(r, session, player=None)
     assert r.visible[11] is True
     assert r.cloak_ships == []
 
@@ -71,7 +90,7 @@ def test_cloaking_ship_hidden_and_pushed_with_frac():
     r = _FakeRenderer()
     ship = _FakeShip(_cloaking_half())
     session = _FakeSession({ship: 7})
-    _push_cloak_refraction(r, session, player=None)
+    _push(r, session, player=None)
     # Opaque hull leaves the render as soon as cloaking begins; the cloak shell
     # now draws the (fading) hull for the whole transition.
     assert r.visible[7] is False
@@ -85,7 +104,7 @@ def test_fully_cloaked_enemy_hidden_and_not_pushed():
     r = _FakeRenderer()
     enemy = _FakeShip(_fully_cloaked())
     session = _FakeSession({enemy: 5})
-    _push_cloak_refraction(r, session, player=object())  # player is someone else
+    _push(r, session, player=object())  # player is someone else
     assert r.visible[5] is False                 # hull hidden
     assert r.cloak_ships == []                    # truly invisible — no shell
 
@@ -94,7 +113,7 @@ def test_fully_cloaked_player_hidden_but_shimmer_pushed():
     r = _FakeRenderer()
     player = _FakeShip(_fully_cloaked())
     session = _FakeSession({player: 3})
-    _push_cloak_refraction(r, session, player=player)
+    _push(r, session, player=player)
     assert r.visible[3] is False                 # hull hidden
     assert r.cloak_ships == [(3, 1.0)]            # faint shimmer for the pilot
 
@@ -103,8 +122,9 @@ def test_ship_without_cloak_is_untouched():
     r = _FakeRenderer()
     plain = _FakeShip(None)
     session = _FakeSession({plain: 9})
-    _push_cloak_refraction(r, session, player=None)
-    assert 9 not in r.visible                     # visibility never touched
+    _push(r, session, player=None)
+    assert r.visible[9] is True                   # no cloak reason: shown
+    assert hull_visibility.hidden_iids() == frozenset()
     assert r.cloak_ships == []
 
 

@@ -2,7 +2,7 @@
 import pytest
 
 import App
-from engine import host_loop
+from engine import host_loop, hull_visibility
 from engine.appc import running_light_dials
 from engine.appc.math import TGPoint3
 from engine.appc.properties import TGModelPropertySet
@@ -165,10 +165,12 @@ def test_bridge_view_player_lights_are_dark():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    hidden = host_loop._apply_bridge_player_visibility(
+    hull_visibility.begin_frame()
+    host_loop._apply_bridge_player_visibility(
         r, 3, is_bridge=True, spv_open=False)
+    hull_visibility.flush(r, [3], s.scope_hidden)
     assert r.visible == {3: False}, "premise: bridge view hides the hull"
-    host_loop._push_running_lights(r, s, hidden_iids=hidden)
+    host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 0.0)]
 
 
@@ -177,9 +179,10 @@ def test_player_outside_bridge_view_keeps_its_lights():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    hidden = host_loop._apply_bridge_player_visibility(
+    hull_visibility.begin_frame()
+    host_loop._apply_bridge_player_visibility(
         r, 3, is_bridge=False, spv_open=False)
-    host_loop._push_running_lights(r, s, hidden_iids=hidden)
+    host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 1.0)]
 
 
@@ -190,9 +193,10 @@ def test_bridge_view_with_spv_open_does_not_darken_the_lights():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    hidden = host_loop._apply_bridge_player_visibility(
+    hull_visibility.begin_frame()
+    host_loop._apply_bridge_player_visibility(
         r, 3, is_bridge=True, spv_open=True)
-    host_loop._push_running_lights(r, s, hidden_iids=hidden)
+    host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 1.0)]
 
 
@@ -227,27 +231,30 @@ def test_warp_hidden_ship_lights_are_dark_until_the_hide_ends(monkeypatch):
     sess.ship_instances[ship] = 5
     host_loop._register_running_lights(r, sess, ship, 5)
 
+    hull_visibility.begin_frame()
     _sync_with_warp(monkeypatch, r, sess, streak=1.0)
+    hull_visibility.flush(r, [5], sess.scope_hidden)
     assert r.visible == {5: False}, "premise: the warp transit hid the hull"
     host_loop._push_running_lights(r, sess)
     assert r.levels == [(5, 0.0)]
 
     # Stop frame: the hide is lifted, so are the lights.
+    hull_visibility.begin_frame()
     _sync_with_warp(monkeypatch, r, sess, streak=0.0)
+    hull_visibility.flush(r, [5], sess.scope_hidden)
     assert r.visible == {5: True}
     host_loop._push_running_lights(r, sess)
     assert r.levels == [(5, 1.0)]
 
 
-def test_run_feeds_both_hull_hides_to_the_running_light_push():
+def test_run_records_both_hull_hides_before_the_running_light_push():
     """Source-order guard (run() is one monolithic loop; cf.
     tests/host/test_scene_reconcile_ordering.py): the bridge-view hide's
     result reaches _push_running_lights, and the warp hide (inside
     _sync_instance_transforms) has run before it."""
     src = host_frame_source.run_source()
-    push = src.find("_push_running_lights(r, session, "
-                    "hidden_iids=_bridge_hidden_iids,")
-    bridge = src.find("_bridge_hidden_iids = _apply_bridge_player_visibility(")
+    push = src.find("_push_running_lights(r, session,")
+    bridge = src.find("_apply_bridge_player_visibility(")
     warp = src.find("_sync_instance_transforms(")
     assert push >= 0, "run() must pass the bridge-view hide to the push"
     assert 0 <= bridge < push

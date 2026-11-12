@@ -16,6 +16,7 @@ import os as _os_mod
 
 from engine import renderer as r
 from engine import host_io
+from engine import hull_visibility
 from engine import paths as _paths
 from engine import mods as _mods
 from engine.appc.ship_iter import (
@@ -911,17 +912,19 @@ def _resend_articulated_running_lights(r, session, ship, iid, phase) -> None:
         r.set_running_lights(iid, list(sent), phase)
 
 
-def _push_running_lights(r, session, hidden_iids=(), preview_iids=()) -> None:
+def _push_running_lights(r, session, preview_iids=()) -> None:
     """Per-frame running-light brightness + dials (spec §4.3). Level folds in
     death, power-plant state and the live cloak fraction; a vanished ship, or
     one whose hull the host loop hides, is sent 0. No lit ships => no calls.
 
     The pass ignores the instance's visible flag on purpose (a cloaking hull
     is hidden while its lights fade), so every OTHER hull hide must be
-    mirrored here or the lights float on their own: `session.scope_hidden`,
-    the warp-transit hide (`session.warp_hidden_iids`, recorded by
-    `_sync_instance_transforms` where it hides them) and `hidden_iids` — the
-    bridge-view player hide, as returned by `_apply_bridge_player_visibility`.
+    mirrored here or the lights float on their own: `session.scope_hidden`
+    and every `engine.hull_visibility` reason except two. Cloak is left out
+    because the lights fade as 1 - frac instead (`running_lights.level_for`);
+    the Ship Property Viewer is left out because its hologram previews the
+    lights (OUR design). Everything else, warp transit and bridge view
+    included, darkens them.
 
     `preview_iids` are the instances the open Ship Property Viewer is
     previewing lights on (SPV running-lights spec §3.5): their articulated
@@ -937,8 +940,7 @@ def _push_running_lights(r, session, hidden_iids=(), preview_iids=()) -> None:
     now = App.g_kUtopiaModule.GetGameTime()
     by_iid = {iid: ship for ship, iid in session.ship_instances.items()}
     hidden = (set(getattr(session, "scope_hidden", ()))
-              | set(getattr(session, "warp_hidden_iids", ()))
-              | set(hidden_iids))
+              | hull_visibility.hidden_iids(exclude=("cloak", "spv")))
     levels = []
     for iid, phase in lit.items():
         ship = by_iid.get(iid)
@@ -983,9 +985,10 @@ def _push_cloak_refraction(r, session, player) -> None:
       * ``frac >= 1`` **enemy** — hidden and NOT pushed: truly invisible,
         preserving BC stealth gameplay.
 
-    Visibility is recomputed from the live cloak state every frame, so any
-    decloak — including an InstantDecloak that skips the DECLOAKING state —
-    restores the hull with no leaked bookkeeping."""
+    The hide is a `hull_visibility` reason recomputed from the live cloak
+    state every frame, so any decloak — including an InstantDecloak that skips
+    the DECLOAKING state — drops it with no leaked bookkeeping, and a decloaked
+    ship is no longer re-shown over a warp / bridge / SPV hide."""
     if session is None:
         return
     ships = getattr(session, "ship_instances", None)
@@ -1004,14 +1007,12 @@ def _push_cloak_refraction(r, session, player) -> None:
         if cloak is None:
             continue
         frac = cloak.GetTransitionFraction()
-        # Hull leaves the opaque pass as soon as cloaking begins; the cloak
-        # shell renders it (translucent, fading) for the whole frac > 0 range.
-        try:
-            r.set_visible(iid, frac <= 0.0)
-        except Exception as _e:
-            dev_mode.log_swallowed("cloak set_visible", _e)
         if frac <= 0.0:
             continue                          # fully decloaked: no shell
+        # Hull leaves the opaque pass as soon as cloaking begins; the cloak
+        # shell renders it (translucent, fading) for the whole frac > 0 range.
+        # A reason, not a write: hull_visibility.flush decides once a frame.
+        hull_visibility.hide(iid, "cloak")
         if bool(cloak.IsCloaked()) and ship is not player:
             continue                          # fully-cloaked enemy: invisible
         cloak_list.append((iid, frac))
@@ -7095,19 +7096,17 @@ def _cull_centre(view, player):
 
 def _set_scope_visible(session, renderer, ship, visible: bool) -> None:
     """Show or hide `ship`'s instance for the render scope, calling the
-    renderer only on a change. `session.scope_hidden` is the record the other
-    per-frame visibility writers (warp hide, cloak, bridge view) consult, so
-    none of them re-shows a ship the scope hides."""
+    renderer only on a change. `session.scope_hidden` is the record
+    `hull_visibility.flush` reads, so the hull is pushed there, with the other
+    reasons, never here."""
     iid = session.ship_instances.get(ship)
     if iid is None:
         return
     hidden = session.scope_hidden
     if visible and iid in hidden:
         hidden.discard(iid)
-        renderer.set_visible(iid, True)
     elif not visible and iid not in hidden:
         hidden.add(iid)
-        renderer.set_visible(iid, False)
 
 
 def _reconcile_runtime_instances(session, renderer, *,
@@ -7694,6 +7693,7 @@ def reset_mission_state(renderer=None) -> None:
     """
     from engine.appc import ship_lifecycle
     ship_lifecycle.reset()
+    hull_visibility.clear()
     from engine.appc import collision_state as _collision_state
     _collision_state.clear()
     from engine.appc import native_collisions as _native_collisions
@@ -9714,22 +9714,17 @@ def drive_viewscreen_static_and_brightness(r, controller, ramp, dt,
 
 
 def _apply_bridge_player_visibility(r, player_iid, *, is_bridge, spv_open,
-                                    scope_hidden=False) -> frozenset:
+                                    scope_hidden=False) -> None:
     """Hide the player ship while in bridge view so it doesn't appear on its
     own viewscreen feed (and the centre-mounted forward cam doesn't clip its
     hull). No-op while the Ship Property Viewer owns the frame (it manages
-    visibility itself). Idempotent — safe to call every frame.
-
-    `scope_hidden`: the render scope hides the player while a cutscene shows
-    another frame (_reconcile_runtime_instances); this must not re-show it.
-
-    Returns the iids it hid FOR BRIDGE VIEW (the player, or nothing), so the
-    running lights — which ignore the visible flag — go dark with the hull
-    (`_push_running_lights(hidden_iids=...)`)."""
-    if spv_open or player_iid is None:
-        return frozenset()
-    r.set_visible(player_iid, not is_bridge and not scope_hidden)
-    return frozenset((player_iid,)) if is_bridge else frozenset()
+    visibility itself). Records a "bridge" hull_visibility reason each frame;
+    the push happens in `hull_visibility.flush`, which also folds in the render
+    scope, so `scope_hidden` and `r` are kept only for the callers' signature.
+    The running lights go dark with the hull through the same reason."""
+    if spv_open or player_iid is None or not is_bridge:
+        return
+    hull_visibility.hide(player_iid, "bridge")
 
 
 def _ensure_target_menu() -> None:
@@ -10181,8 +10176,8 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     _warp_hide = _wh.is_active() and _wh.streak_intensity() > 0.0
     _warp_apply_vis = _warp_hide or _warp_hidden
     _warp_hidden = _warp_hide
-    # The ships this frame's warp hide hides: their running lights ignore the
-    # visible flag, so _push_running_lights reads this to darken them too.
+    # The ships this frame's warp hide hides. A frozen frame skips this sync,
+    # so it re-records the reason from here (`_run_frame_sim`).
     _warp_hid_iids = set()
     _live_ship_iids = []
     # Hull-discharge emissive boost for the player: `_hull_discharge` is a
@@ -10237,11 +10232,9 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
         _live_ship_iids.append(iid)
         if iid == _player_iid and _off is None:
             continue
-        if _warp_apply_vis:
-            r.set_visible(iid, not _warp_hide
-                          and iid not in session.scope_hidden)
-            if _warp_hide:
-                _warp_hid_iids.add(iid)
+        if _warp_hide:
+            hull_visibility.hide(iid, "warp")
+            _warp_hid_iids.add(iid)
     # One native call draws every tracked ship (contradiction 10: here, not
     # inside frame(), so every reader before frame() sees this frame's pose).
     host_io.interp_compose(interp_alpha)
@@ -10850,6 +10843,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
     _prev_drawn_player_pose = ctx.prev_drawn_player_pose
     _interp_player = ctx.interp_player
     _mx, _my, _cursor_in_panel = mx, my, cursor_in_panel
+    # Hull hide reasons are per frame (engine/hull_visibility.py).
+    hull_visibility.begin_frame()
 
     # --- frame sim: begin ---
     frame_profiler.mark("sim")
@@ -11580,6 +11575,10 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                 session, controller.renderer, nif_cache=controller,
                 on_player_change=_on_player_change, verbose=verbose)
             player = session.player if session is not None else None
+            # No sync ran, so the warp hide is not re-decided: re-record it.
+            for _wiid in (session.warp_hidden_iids
+                          if session is not None else ()):
+                hull_visibility.hide(_wiid, "warp")
             # Same catch-up as the live branch above -- a frozen frame
             # (e.g. the pause menu opened the same tick RecreatePlayer
             # ran) must not leave the cameras on an unknown radius.
@@ -13611,7 +13610,7 @@ def run(mission_name: Optional[str] = None,
                                    _spv_in_view(_cam.target), _cam.up(),
                                    _cam.fov_y_rad, _cam.near, _cam.far)
                 if _player_iid_spv is not None:
-                    r.set_visible(_player_iid_spv, False)
+                    hull_visibility.hide(_player_iid_spv, "spv")
                     r.set_hologram_ship(_player_iid_spv)
                 # Selection-scoped pins: only the selected subsystem's pin
                 # renders while one is selected; all render when deselected.
@@ -13695,8 +13694,7 @@ def run(mission_name: Optional[str] = None,
             else:
                 if _spv_was_open:
                     # open → closed: restore + clear once.
-                    if _spv_hidden_iid is not None:
-                        r.set_visible(_spv_hidden_iid, True)
+                    # (the hull returns through hull_visibility.flush)
                     r.clear_hologram_ship()
                     r.clear_subsystem_pins()
                     r.clear_spv_overlay_beams()
@@ -13877,7 +13875,7 @@ def run(mission_name: Optional[str] = None,
             # the player is on the bridge in state. Without this the hide-on-
             # bridge (so the ship doesn't show on its own viewscreen) leaves the
             # cutscene exterior empty — the ship you're watching is invisible.
-            _bridge_hidden_iids = _apply_bridge_player_visibility(
+            _apply_bridge_player_visibility(
                 r, _player_iid_vs,
                 is_bridge=view_mode.is_bridge and _cc is None, spv_open=_spv_open,
                 scope_hidden=(session is not None
@@ -14050,7 +14048,7 @@ def run(mission_name: Optional[str] = None,
                 r, active_set, _warp_streaking, player=player)
 
             _push_cloak_refraction(r, session, player)
-            _push_running_lights(r, session, hidden_iids=_bridge_hidden_iids,
+            _push_running_lights(r, session,
                 preview_iids=(ship_property_viewer.running_light_preview_iids()
                           if _spv_open else ()))
 
@@ -14068,6 +14066,10 @@ def run(mission_name: Optional[str] = None,
                 print(f"[host_loop] tick 0 lens flares: "
                       f"{len(lens_flares)} flare(s)", flush=True)
 
+            # One decision for every ship-hull hide this frame (spec §7).
+            hull_visibility.flush(
+                r, session.ship_instances.values() if session is not None else (),
+                session.scope_hidden if session is not None else ())
             frame_profiler.mark("r.frame")
             r.frame()
             if _notice_ended_at is not None:
