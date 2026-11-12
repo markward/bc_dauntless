@@ -1130,6 +1130,14 @@ static void draw_model_pass(const assets::Model& model,
         prog.set_float("u_decal_time", decal_time);
     }
 
+    // Solid draws the meshes whose material does not blend, Blended those
+    // that do (spec 2026-11-12 §6.1). Blended output (opaque.frag
+    // u_blend_output): a Solid pass sets 0 once here, since uniforms persist
+    // per program and a blended draw may have left its mode on this one; a
+    // Blended pass sets each mesh's mode below.
+    const bool blend_phase = filter.blend == BlendSelect::Blended;
+    if (!blend_phase) prog.set_int("u_blend_output", 0);
+
     for (std::size_t i = 0; i < model.nodes.size(); ++i) {
         const auto& node = model.nodes[i];
         for (int mesh_idx : node.meshes) {
@@ -1139,9 +1147,6 @@ static void draw_model_pass(const assets::Model& model,
                 continue;
             const auto& mesh = model.meshes[mesh_idx];
             const auto& mat = assets::material_or_default(model, mesh.material_index());
-            // Solid draws the meshes whose material does not blend, Blended
-            // those that do (spec 2026-11-12 §6.1).
-            const bool blend_phase = filter.blend == BlendSelect::Blended;
             if (mat.blend_enabled != blend_phase) continue;
             // Material, textures and decal mask still come from `mesh`; only
             // the geometry is substituted. EVERY draw sets u_sphere_map:
@@ -1287,15 +1292,13 @@ static void draw_model_pass(const assets::Model& model,
             }
             prog.set_int("u_decal_enabled_mask", mesh_decals & decals_available);
 
-            // Blended output (opaque.frag u_blend_output): set on EVERY draw,
-            // 0 for a solid one, so a blended draw's mode never leaks.
+            // A blended mesh's own output mode and blend state (the Solid
+            // pass set u_blend_output 0 before the loop).
             if (blend_phase) {
                 const BlendState bs = blend_state_for(mat);
                 prog.set_int("u_blend_output", static_cast<int>(bs.output));
                 prog.set_float("u_material_alpha", mat.alpha);
                 apply_blend_state(bs);
-            } else {
-                prog.set_int("u_blend_output", 0);
             }
 
             glBindVertexArray(draw_mesh.vao());
@@ -1393,12 +1396,16 @@ void draw_model(const assets::Model& model,
 // is empty is not drawn -- opaque.frag's PLATING main discards every fragment
 // of a mark with no record near it, so it could stamp nothing. Returns the
 // meshes drawn. `rock`: as upload_plating's (the rock hole rule).
+// `mesh_mask` (nullptr = every mesh): one entry per model.meshes; a mesh whose
+// entry is 0 is not drawn (an index past the end is drawn), as
+// draw_model_positions_only's. The caller drops blended meshes with it.
 static int draw_plating_mark(const assets::Model& model, const glm::mat4& world,
                              Shader& prog, const plating::DamageList& dl,
                              const float* params,
                              const std::unordered_map<int, glm::mat4>* node_overrides,
                              const PlatingMeshRecords& records, bool skip_record_free,
-                             bool rock) {
+                             bool rock,
+                             const std::vector<std::uint8_t>* mesh_mask = nullptr) {
     static const std::string kCutout = "u_coverage_cutout", kImpostorBlend = "u_impostor_blend",
         kShadowMap = "u_shadow_map", kModel = "u_model", kRestFix = "u_node_rest_fix";
     prog.use();
@@ -1425,7 +1432,10 @@ static int draw_plating_mark(const assets::Model& model, const glm::mat4& world,
     int drawn = 0;
     for (std::size_t i = 0; i < model.nodes.size(); ++i) {
         for (int mesh_idx : model.nodes[i].meshes) {
-            const auto& mesh = model.meshes[static_cast<std::size_t>(mesh_idx)];
+            const auto mi = static_cast<std::size_t>(mesh_idx);
+            if (mesh_mask != nullptr && mi < mesh_mask->size() && (*mesh_mask)[mi] == 0)
+                continue;
+            const auto& mesh = model.meshes[mi];
             if (uploader) {
                 const plating::MeshRecordSubset* subset =
                     subsets != nullptr ? plating_subset_for(*subsets, mesh_idx) : nullptr;
@@ -2077,10 +2087,16 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
             shader.set_float("u_dither_fade", inst.far_fade);
         }
         const PlatingMeshRecords records = plating_mesh_records_for(entry, inst, *m);
+        // Blended meshes (NiAlphaProperty, spec 2026-11-12) are see-through
+        // and write no depth: never marked, so no room paints through one.
+        // A model without one keeps exactly today's (null) mask.
+        std::vector<std::uint8_t> solid_mask;
+        if (assets::model_has_blended_material(*m)) solid_mask = assets::solid_mesh_mask(*m);
+        const std::vector<std::uint8_t>* mark_mask = solid_mask.empty() ? nullptr : &solid_mask;
         plating_mark_mesh_draws_ +=
             draw_plating_mark(*m, inst.world, shader, list, dauntless_plating::g_params,
                               &inst.node_overrides, records, plating_skip_record_free_,
-                              inst.surface_is_rock);
+                              inst.surface_is_rock, mark_mask);
         if (inst.far_fade != 0.0f) {
             shader.use();
             shader.set_float("u_dither_fade", 0.0f);
@@ -2096,6 +2112,16 @@ void FrameSubmitter::submit_plating_interior(const scenegraph::World& world,
             const std::vector<std::uint8_t>* mesh_mask =
                 plating_skip_record_free_ && records.subsets != nullptr
                     ? &entry.mesh_has_records : nullptr;
+            // Nor any blended mesh: AND the solid mask into it.
+            std::vector<std::uint8_t> interior_mask;
+            if (mark_mask != nullptr) {
+                interior_mask = solid_mask;
+                if (mesh_mask != nullptr)
+                    for (std::size_t k = 0; k < interior_mask.size(); ++k)
+                        if (k < mesh_mask->size() && (*mesh_mask)[k] == 0)
+                            interior_mask[k] = 0;
+                mesh_mask = &interior_mask;
+            }
             // The plate char edge takes a fresh tear's heat. A rock has no
             // rooms, so no char edge and no rims.
             const plating::RimList rims = inst.surface_is_rock

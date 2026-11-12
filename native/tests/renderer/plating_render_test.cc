@@ -586,6 +586,62 @@ TEST_F(PlatingRenderTest, SkinnedModelIsNeverMarked) {
     EXPECT_EQ(*std::max_element(r.stencil.begin(), r.stencil.end()), 0);
 }
 
+// A blended mesh (NiAlphaProperty, spec 2026-11-12) writes no depth and is
+// see-through: the mark must not stamp it, nor the interior draw paint rooms
+// through it (they would show through a torn glass shape). Same torn quad as
+// MarkingStampsOnlyTornPixels, with its one material blending.
+TEST_F(PlatingRenderTest, BlendedMeshIsNeverMarked) {
+    dauntless_plating::g_params[0] = 1.0f;
+    GLint sbits = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
+                                          GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &sbits);
+    ASSERT_GE(sbits, 8) << "test window has no stencil buffer";
+    auto quad = build_quad(150.0f, true);
+    quad->materials[0].blend_enabled = true;
+    quad->materials[0].blend_src_factor = 6;   // SRC_ALPHA
+    quad->materials[0].blend_dst_factor = 7;   // ONE_MINUS_SRC_ALPHA
+    const auto r = render_marked(*quad, internal_ring({0, 0, 0}, 30.0f, 10.0f), quad_cam());
+    EXPECT_EQ(r.mark_mesh_draws, 0);
+    EXPECT_EQ(r.interior_mesh_draws, 0);
+    EXPECT_EQ(*std::max_element(r.stencil.begin(), r.stencil.end()), 0);
+}
+
+// The control for the test above: a model with one solid and one blended
+// mesh still marks the solid one (the mask drops only blended meshes).
+TEST_F(PlatingRenderTest, SolidMeshOfBlendedModelIsStillMarked) {
+    dauntless_plating::g_params[0] = 1.0f;
+    GLint sbits = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
+                                          GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &sbits);
+    ASSERT_GE(sbits, 8) << "test window has no stencil buffer";
+    const auto cam = quad_cam();
+    auto quad = build_quad(150.0f, true);
+    // A second, blended, mesh far off the torn centre (and off screen-centre).
+    add_face(*quad, glm::vec3(400.0f, 0.0f, 0.0f), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0),
+             10.0f);
+    assets::Material glass = quad->materials[0];
+    glass.blend_enabled = true;
+    glass.blend_src_factor = 6;
+    glass.blend_dst_factor = 7;
+    quad->materials.push_back(glass);
+    {
+        // add_face gave the new mesh material 0: point it at the glass.
+        assets::MeshCpu cpu = *quad->meshes.back().cpu_data();
+        cpu.material_index = 1;
+        quad->meshes.back() = assets::upload_mesh(cpu);
+        quad->meshes.back().set_cpu_data(cpu);
+    }
+    ASSERT_TRUE(assets::model_has_blended_material(*quad));
+    const auto r = render_marked(*quad, internal_ring({0, 0, 0}, 30.0f, 10.0f), cam);
+    EXPECT_EQ(r.marks, 1);
+    EXPECT_EQ(r.mark_mesh_draws, 1) << "the solid mesh only";
+    EXPECT_EQ(r.stencil[static_cast<std::size_t>(to_pixel(cam, glm::vec3(0.0f)).y) * kSize +
+                        to_pixel(cam, glm::vec3(0.0f)).x],
+              2);
+}
+
 TEST_F(PlatingRenderTest, PlatingDrawsLeaveStockGlState) {
     dauntless_plating::g_params[0] = 1.0f;
     const auto cam = quad_cam();

@@ -514,3 +514,51 @@ TEST_F(AlphaBlendRenderTest, ShadowDepthSkipsBlendedMeshes) {
         EXPECT_EQ(stats.mesh_draws, second_blended ? 1 : 2);
     }
 }
+
+// A solid draw_model on the program a blended draw_model just used starts in
+// solid output (u_blend_output 0), with no reset between the two calls:
+// uniforms persist per program. The solid quad's texture carries alpha 128
+// (no NiAlphaProperty, so it is opaque): an inherited blended mode would
+// scale its colour by that alpha.
+TEST_F(AlphaBlendRenderTest, SolidDrawModelAfterBlendedDrawModelStartsSolid) {
+    auto solid_quad = make_quad(rgba(200, 120, 40, 128), /*blended=*/false, 0.7f);
+    auto blend_quad = make_quad(rgba(255, 255, 255, 128), /*blended=*/true, 0.7f);
+    blend_quad->materials[0].alpha = 0.5f;
+    renderer::Shader& prog = p->opaque_shader();
+    // One submitter frame configures the program's camera and lights.
+    {
+        renderer::FrameSubmitter s;
+        scenegraph::World world;
+        place(world, *solid_quad, glm::vec3(0.0f));
+        render(s, world, *p);
+        ASSERT_EQ(glGetError(), GL_NO_ERROR);
+    }
+    const assets::Texture white = assets::upload_image(rgba(255, 255, 255, 255), false);
+    const assets::Texture black = assets::upload_image(rgba(0, 0, 0, 255), false);
+    const scenegraph::DamageDecalRing decals;
+    const std::array<scenegraph::Instance::GlowRegion,
+                     scenegraph::Instance::kMaxGlowRegions> glow{};
+    auto draw = [&](const assets::Model& m, renderer::BlendSelect blend) {
+        renderer::draw_model(m, glm::mat4(1.0f), prog, p->skinned_shader(), white.id(),
+                             black.id(), 0.0f, decals, glow, 0.0f, 1.0f, {}, {}, 0,
+                             nullptr, nullptr, -1, nullptr, glm::vec3(0.0f), nullptr,
+                             false, nullptr, nullptr, false, blend);
+    };
+
+    clear_blue();
+    prog.use();
+    prog.set_int("u_blend_output", 0);
+    draw(*solid_quad, renderer::BlendSelect::Solid);
+    ASSERT_EQ(glGetError(), GL_NO_ERROR);
+    const auto alone = read_frame();
+
+    // The blended draw leaves its output mode on the program (GL_BLEND stays
+    // off: only the uniform matters here); the frame is cleared after it.
+    draw(*blend_quad, renderer::BlendSelect::Blended);
+    glBlendFunc(GL_ONE, GL_ZERO);
+    clear_blue();
+    draw(*solid_quad, renderer::BlendSelect::Solid);
+    ASSERT_EQ(glGetError(), GL_NO_ERROR);
+    EXPECT_TRUE(read_frame() == alone)
+        << "the solid draw inherited the blended draw's output mode";
+}
