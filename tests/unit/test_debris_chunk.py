@@ -108,11 +108,13 @@ def test_ask_repush_skips_a_chunk_released_mid_step():
     from engine.appc import native_collisions
     live = _spawn(dc, iid=101)
     gone = _spawn(dc, iid=102)
+    gone_key = gone.__dict__["_ckey"]
     dc._live.remove(gone)
     collision_state.release_chunk(gone)
+    assert "_ckey" not in gone.__dict__     # released: the key goes too
     native_collisions._repush_chunks((live, gone))
     assert _h.combat_test_coll_chunk(live.__dict__["_ckey"]) is not None
-    assert _h.combat_test_coll_chunk(gone.__dict__["_ckey"]) is None
+    assert _h.combat_test_coll_chunk(gone_key) is None
 
 
 def test_tick_rotates_by_angular_velocity():
