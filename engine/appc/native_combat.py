@@ -178,6 +178,8 @@ _REQUIRED_BINDINGS = (
     # Stage 3b Task 4: the scan leaves a ship out, counted (its counter
     # binding marks the build).
     "combat_step_counts",
+    # ... and can_detect skips a set member it cannot name, counted.
+    "combat_sensor_skip_counts",
     "combat_k4_eligible", "combat_k3_begin", "combat_set_part_poses",
     "combat_k0_begin", "combat_k0_apply_stats", "combat_effect_take",
     "combat_effect_rebind",
@@ -397,6 +399,7 @@ def reset() -> None:
     for k in _K4_PY_REFUSALS:
         _k4_refusals_py[k] = 0
     _k3_iids_sent[:] = [_K2_UNSENT, -1, -1]
+    _k3_view_skips[0] = 0
     _beam_iids_sent[:] = [_K2_UNSENT, -1, -1]
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
@@ -424,6 +427,7 @@ def reset() -> None:
         _h.combat_apply_reset_kinds()
         _h.combat_k4_reset_counts()
         _h.combat_step_reset_counts()
+        _h.combat_sensor_reset_skip_counts()
         if _h.combat_k3_open():
             _h.combat_k3_abandon()
         _h.combat_k3_reset_counts()
@@ -514,6 +518,11 @@ def counts() -> dict:
     name was freed or unregistered before the drain; the three sum to the
     drained contacts).
 
+    can_detect (sensor_detect.h SensorSkips): "sensor_skipped_members"
+    ({rock_members, concealment_nebulae, jammed_nebulae: n}): set-list
+    members the native can_detect skipped because the mirror cannot name
+    them (a row-less ship neither blocks, conceals nor jams).
+
     The step scan (`cb.eligibility`, shared by K4 and K3): "scan_excluded"
     ({ScanWhy name: n}, step_scan.h, zeros included: ships_list entries
     left out of a step's scan -- no_row, stale, is_dead, not_ship,
@@ -534,7 +543,9 @@ def counts() -> dict:
     steered natively), "k3_native_attributions", "k3_native_hits" (hits
     applied natively) and "k3_damage_batches" / "k3_damage_batch_writes"
     (the post-walk batches that applied the hits' writes, spec 2026-11-13
-    §3.2)}."""
+    §3.2)}, and the driver's "k3_view_offset_skips" (scan sets whose view
+    offset raised: omitted from the context, so a hit there with an
+    instance is the resolve_hit refusal)."""
     c = dict(_counts)
     c.update(_k2_steps)
     c["k0_python_step_reasons"] = dict(_k0_step_reasons)
@@ -555,7 +566,9 @@ def counts() -> dict:
             why[k] = why.get(k, 0) + n
         c.update(k4)
         c.update(_h.combat_k3_counts())
+        c["k3_view_offset_skips"] = _k3_view_skips[0]
         c.update(_h.combat_step_counts())
+        c["sensor_skipped_members"] = _h.combat_sensor_skip_counts()
     return c
 
 
@@ -7129,6 +7142,9 @@ def k4_update(player, ships) -> None:
 # K2's): as _k2_iids_sent.
 _k3_iids_sent = [_K2_UNSENT, -1, -1]
 _k3_proj = None
+# Sets whose view offset raised in _K3Context (omitted from the context),
+# counts()["k3_view_offset_skips"].
+_k3_view_skips = [0]
 
 #: What each K3 refusal means, for its one log line.
 _K3_REFUSAL_TEXT = {
@@ -7213,8 +7229,18 @@ class _K3Context(_K2Context):
         offsets = {REF_NONE: None}
         for h in self.scan.sets:
             pSet = _registry.get(h)
-            if pSet is not None:
+            if pSet is None:
+                continue
+            try:
                 offsets[h] = frames.view_offset(pSet)
+            except Exception:
+                # Omitted: a hit on a ship with an instance in this set is
+                # the resolve_hit refusal (the torpedo flies on). Counted.
+                _k3_view_skips[0] += 1
+                _log_once(("k3_view_offset", "skipped"),
+                          "torpedoes: a set's view offset raised -- hits "
+                          "there with an instance are refused "
+                          "(k3_view_offset_skips)")
         d["view_offsets"] = offsets
 
 

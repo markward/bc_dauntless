@@ -551,6 +551,22 @@ TEST(SensorDetect, OcclusionRockRulesFollowPython) {
     EXPECT_FALSE(occ_blocked(w.m, loose, t, 6.0));
 }
 
+// An unnamed member beside a real rock: skipped, and the rock still
+// occludes (the walk goes on past it).
+TEST(SensorDetect, AnUnnamedSetMemberIsSkippedNotABlocker) {
+    World w;
+    int64_t o = w.ship(0, 0, 0, 1000.0);
+    int64_t t = w.ship(100, 0, 0);
+    int64_t r = w.rock(50, 0, 0, 3.0);
+    int64_t s = w.set({o, t, r});
+    sensor_skips() = SensorSkips{};
+    w.m.set_ids(s, Field::ships, {o, kRefUnrepresentable, t, r});
+    EXPECT_TRUE(occ_blocked(w.m, o, t, 1.0));
+    EXPECT_EQ(sensor_skips().rock_members, 1);
+    EXPECT_TRUE(w.detect(o, r));  // can_detect answers, never throws
+    sensor_skips() = SensorSkips{};
+}
+
 TEST(SensorDetect, UnrepresentableRefsFallBack) {
     World w;
     int64_t o = w.ship(0, 0, 0, 100.0);
@@ -565,19 +581,25 @@ TEST(SensorDetect, UnrepresentableRefsFallBack) {
     w.m.set_ref(t, Field::_cloaking_subsystem, kRefUnrepresentable);
     EXPECT_THROW(is_hidden_by_cloak(w.m, t), std::invalid_argument);
     w.m.set_ref(t, Field::_cloaking_subsystem, -1);
-    // A -2 or freed entry in a set list is reached by the rock walk.
+    // A -2 or freed entry in a set list is SKIPPED by the rock walk (not a
+    // blocker), counted (SensorSkips) -- never a fall-back.
+    sensor_skips() = SensorSkips{};
     w.m.set_ids(s, Field::ships, {o, t, kRefUnrepresentable});
-    EXPECT_THROW(occ_blocked(w.m, o, t, 1.0), std::invalid_argument);
+    EXPECT_FALSE(occ_blocked(w.m, o, t, 1.0));
     int64_t gone = w.ship(0, 0, 0);
     w.m.unregister_row(gone);
     w.m.set_ids(s, Field::ships, {o, t, gone});
-    EXPECT_THROW(occ_blocked(w.m, o, t, 2.0), std::invalid_argument);
+    EXPECT_FALSE(occ_blocked(w.m, o, t, 2.0));
+    EXPECT_EQ(sensor_skips().rock_members, 2);
     w.m.set_ids(s, Field::ships, {o, t});
     EXPECT_FALSE(occ_blocked(w.m, o, t, 3.0));
-    // ...and the nebula walk.
+    // ...and the nebula walks: it neither conceals nor jams.
     w.m.set_ids(s, Field::nebulae, {kRefUnrepresentable});
-    EXPECT_THROW(concealment_at(w.m, t, 1.0), std::invalid_argument);
-    EXPECT_THROW(jammed(w.m, o, t), std::invalid_argument);
+    EXPECT_EQ(concealment_at(w.m, t, 1.0), 0.0);
+    EXPECT_FALSE(jammed(w.m, o, t));
+    EXPECT_EQ(sensor_skips().concealment_nebulae, 1);
+    EXPECT_EQ(sensor_skips().jammed_nebulae, 1);
+    sensor_skips() = SensorSkips{};
     // A plain Nebula would answer IsObjectInNebula with a stub: Python.
     int64_t plain = w.object(0, 0, 0);
     w.m.set_ids(s, Field::nebulae, {plain});

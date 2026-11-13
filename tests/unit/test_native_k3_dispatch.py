@@ -1320,15 +1320,16 @@ def test_an_unknown_mount_is_refused_steer_point(monkeypatch):
     assert nat.torps[0].__dict__.get("_mount_key") is None
 
 
-def test_a_non_ship_target_with_an_offset_is_refused_steer_point(
+def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
         monkeypatch):
     """A guided shot with an offset at a target that is not a ShipClass (a
-    hulk, outside the step scan): guided from its row (Stage 3b §4.3), but
-    its mount order is never pushed, so the kernel cannot attribute the
-    offset: the steer_point refusal, the torpedo flies on. (The
-    kernel-level refusal itself is the
-    ProjectileGeometry.GuideAttributesTheMountNatively gtest.) Native only:
-    the Python reference attributes None and steers."""
+    hulk, outside the step scan): guided from its row (Stage 3b §4.3), the
+    offset a plain body point (no mount order: kNoMount, as K1 and K2 aim
+    at one), steered natively every tick with no refusal and no
+    attribution (no `_mount_key` written). Equal to Python in flight; only
+    Python writes `_mount_key = (hulk, x, y, z, None)`. (The kernel-level
+    answer is the ProjectileGeometry.GuideAttributesTheMountNatively
+    gtest.)"""
     from engine.appc.objects import DamageableObject
 
     def setup(w, mp):
@@ -1344,11 +1345,28 @@ def test_a_non_ship_target_with_an_offset_is_refused_steer_point(
             w.fire(w.ships["Galaxy"], (-0.5, 4.0, 0.0), (-3.0, 59.5, 1.0),
                    target=w.ships["Hulk"], offset=TGPoint3(0.5, 0.25, 0.0))
 
-    nat, counts = _native_only(monkeypatch, script, 20, setup=setup)
-    assert counts["k3_refusals"]["steer_point"] == 20, counts
-    assert counts["k3_steer_reasons"]["unattributed"] == 20, counts
+    logs = {}
+    for native in (False, True):
+        with monkeypatch.context() as mp:
+            w = World(mp, native, GALAXY_VORCHA, "k3_hulk_%d" % native)
+            try:
+                setup(w, mp)
+                for t in range(20):
+                    w.tick(before=lambda w, t=t: script(w, t))
+                logs[native] = [[r[:7] for r in row if r[0] == "T1"]
+                                for row in w.log]
+                key = w.torps[0].__dict__.get("_mount_key")
+                if native:
+                    counts = nc.counts()
+                    assert key is None, key
+                else:
+                    assert key is not None and key[4] is None, key
+            finally:
+                w.close()
+    assert logs[True] == logs[False]
+    assert logs[True][-1][0][3] != _hx(TGPoint3(-3.0, 59.5, 1.0))  # turned
+    assert _refusals(counts) == {}, counts["k3_refusals"]
     assert counts["k3_native_attributions"] == 0, counts
-    assert nat.torps[0].__dict__.get("_mount_key") is None
 
 
 # ── THE HITS (native damage, Task 4) ────────────────────────────────────────

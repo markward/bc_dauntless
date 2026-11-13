@@ -440,10 +440,13 @@ def test_a_torpedo_uses_python(answered):
     assert answered["combat_jammed"] == 0
 
 
-def test_a_fallback_answer_matches_python(answered):
-    """A registered pair whose query reaches something the mirror cannot
-    name (here: a set list entry whose row was dropped) answers through the
-    Python body, with the same answer and latch."""
+def test_a_dropped_set_member_is_skipped_natively(answered):
+    """A set list entry whose row was dropped (it reads -2) is skipped by the
+    native occlusion walk -- not a blocker, counted -- so a pair in that set
+    is answered natively (Stage 3b Task 4 review; Python's occlusion treats
+    a failing member as not blocked), with Python's answer and latch."""
+    skipped = []
+
     def scenario():
         s = _set()
         _dense_nebula(s)
@@ -451,19 +454,20 @@ def test_a_fallback_answer_matches_python(answered):
         tgt = _bare(s, "tgt", 0.0)
         dropped = _bare(s, "dropped", 5000.0)
         # Its set entry now reads -2: occlusion's walk of the set's ships
-        # reaches it, so the kernel falls back.
+        # reaches it and skips it.
         nc._drop(dropped)
         trace = [(sd.can_detect(obs, tgt), _latch(obs, tgt))]
         tgt.SetTranslateXYZ(180.0, 0.0, 0.0)           # the hysteresis band
         trace.append((sd.can_detect(obs, tgt), _latch(obs, tgt)))
         tgt.SetTranslateXYZ(400.0, 0.0, 0.0)           # clear space
         trace.append((sd.can_detect(obs, tgt), _latch(obs, tgt)))
+        skipped.append(nc.counts()["sensor_skipped_members"]["rock_members"])
         return trace
 
     trace = _both(scenario)
     assert trace == [(False, True), (False, True), (True, False)]
-    assert answered["combat_can_detect"] == 0          # every call fell back
-    assert not sd._broken                     # R7: the fallback used native
+    assert answered["combat_can_detect"] == 3          # every call native
+    assert skipped[-1] > 0, skipped                    # the native arm's
 
 
 class _PlainProperty:

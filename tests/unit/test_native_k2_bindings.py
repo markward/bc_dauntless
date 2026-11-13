@@ -237,10 +237,10 @@ def test_context_and_view_offsets(scene):
     assert _h.combat_k2_drain() == []
     _h.combat_k2_end()
 
-    # set_ctx replaces only the keys it is given: with the offset now known
-    # the bad iid takes the sphere tier natively.
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
-    _h.combat_k2_set_ctx({"view_offsets": {_set_handle(a): None}})
+    # With the set's view offset in the context, the bad iid takes the
+    # sphere tier natively.
+    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0,
+                       dict(ctx, view_offsets={_set_handle(a): None}))
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"]
     assert _h.combat_k2_drain()[0][10] in ("sphere", "fallback", "origin")

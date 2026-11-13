@@ -77,11 +77,12 @@ const ObjectRow& obj(const Mirror& m, int64_t h) {
 }
 
 // A set list entry (ships / nebulae): the typed row holds raw handles.
-const ObjectRow& list_entry(const Mirror& m, int64_t h) {
-    if (h == kRefUnrepresentable) fall_back("set list holds an unnamed object");
-    const ObjectRow* r = m.object(h);
-    if (!r) fall_back("set list holds a freed object");
-    return *r;
+// nullptr for one the mirror cannot name (-2) or a freed row: the caller
+// skips it, counted (sensor_detect.h, SensorSkips).
+const ObjectRow* list_entry(const Mirror& m, int64_t h, int64_t& skipped) {
+    const ObjectRow* r = h == kRefUnrepresentable ? nullptr : m.object(h);
+    if (!r) ++skipped;
+    return r;
 }
 
 // A Subsystem ref field's referent, or nullptr for None.
@@ -299,7 +300,10 @@ double _local_concealment(const Mirror& m, int64_t ship, double now) {
     const double t = now;             // _game_time()
     double best = 0.0;
     for (int64_t e : m.set(pSet)->nebulae) {  // contact_index.nebulae_in
-        const ObjectRow& neb = list_entry(m, e);
+        const ObjectRow* nr =
+            list_entry(m, e, sensor_skips().concealment_nebulae);
+        if (!nr) continue;  // unnamed: conceals nothing
+        const ObjectRow& neb = *nr;
         if (!neb.is_meta_nebula) continue;  // App.MetaNebula_Cast -> None
         if (!neb.fbm_set) fall_back("MetaNebula has no _fbm");
         const double freq = neb._fbm[0], gain = neb._fbm[1],
@@ -459,7 +463,9 @@ const std::vector<FrozenRock>& _major_rocks(Mirror& m, int64_t pset,
     }
     std::vector<FrozenRock> rocks;
     for (int64_t s : ships) {
-        const ObjectRow& row = list_entry(m, s);
+        const ObjectRow* r = list_entry(m, s, sensor_skips().rock_members);
+        if (!r) continue;  // unnamed: not a blocker
+        const ObjectRow& row = *r;
         if (row.is_rock) {  // isinstance(s, RockClass)
             const double r = effective_radius(m, row);
             if (r >= min_r) {
@@ -477,6 +483,11 @@ const std::vector<FrozenRock>& _major_rocks(Mirror& m, int64_t pset,
 }  // namespace
 
 // ── Public surface ──────────────────────────────────────────────────────────
+
+SensorSkips& sensor_skips() {
+    static SensorSkips s;
+    return s;
+}
 
 // sensor_detection.effective_sensor_range (sensor_detection.py:227)
 double effective_sensor_range(const Mirror& m, int64_t ship) {
@@ -523,7 +534,9 @@ bool jammed(const Mirror& m, int64_t observer, int64_t target) {
     const int64_t pset = GetContainingSet(m, obj(m, observer));
     if (pset == -1) return false;
     for (int64_t e : m.set(pset)->nebulae) {  // contact_index.nebulae_in
-        const ObjectRow& neb = list_entry(m, e);
+        const ObjectRow* nr = list_entry(m, e, sensor_skips().jammed_nebulae);
+        if (!nr) continue;  // unnamed: jams nothing
+        const ObjectRow& neb = *nr;
         // jammed does not cast: a plain App.Nebula would answer through a
         // truthy _Stub (CDM §9.14). Only the Python can say what it says.
         if (!neb.is_meta_nebula) fall_back("plain Nebula in jammed");

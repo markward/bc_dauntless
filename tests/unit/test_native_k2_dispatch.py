@@ -695,21 +695,15 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
     row (drop epoch), another map or no map at all: sent again. The fight's
     results are the differential's to compare; this pins the traffic."""
     sent = []
-    begin, set_ctx = _h.combat_k2_begin, _h.combat_k2_set_ctx
+    begin = _h.combat_k2_begin
 
     def begin_spy(handles, dt, now, use_memo, drift, ctx):
         sent.append(("begin", ctx.get("iids")))
         return begin(handles, dt, now, use_memo, drift, ctx)
 
-    def set_ctx_spy(ctx):
-        if "iids" in ctx:
-            sent.append(("set_ctx", ctx["iids"]))
-        return set_ctx(ctx)
-
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k2_iids", instances=_tracked)
         mp.setattr(_h, "combat_k2_begin", begin_spy)
-        mp.setattr(_h, "combat_k2_set_ctx", set_ctx_spy)
         try:
             vorcha = w.ships["Vorcha"]
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(vorcha)

@@ -14,6 +14,7 @@
 #include <stdexcept>
 
 #include "dauntless/combat/mirror.h"
+#include "dauntless/combat/part_pose.h"
 #include "dauntless/combat/projectile_geometry.h"
 #include "dauntless/combat/py_math.h"
 #include "dauntless/combat/step_scan.h"
@@ -293,15 +294,15 @@ TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     EXPECT_EQ(w.guide(h).status, St::need_guide);
 }
 
-// An offset the mirror cannot attribute (a target that is not a ShipClass)
-// asks for the steer point; resuming with Python's point finishes _guide
-// exactly as the no-ASK path would have.
+// An offset the mirror cannot attribute (the mount order opens with an
+// entry it cannot name) needs the steer point; resuming with that point
+// finishes _guide exactly as the native path would have.
 TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
     World w;
     const int64_t s = w.set();
     w.frames(s);
     const int64_t tgt = w.ship(s, 30.0, 100.0, 0.0);
-    w.m.set_i(tgt, Field::is_ship_class, 0);
+    w.m.set_mount_order(tgt, {kRefUnrepresentable});
     const int64_t h = w.torp(s, tgt, {0, 0, 0}, {0, 10, 0});
     w.m.torpedoes().set_v(h, TorpField::_target_offset, true, {0.0, 1.0, 0.0});
     const GuideResult ask = w.guide(h);
@@ -345,7 +346,8 @@ TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
 // The mount attribution (round trips, Task 4): a ShipClass target's mount
 // order answers it natively (the first entry within 1e-5 per axis) and the
 // result says so; a target that is not a ShipClass (no mount order is ever
-// pushed for it) is Python's: ASK, unattributed.
+// pushed for it) is a plain body point (kNoMount), answered natively and
+// never attributed, as K1 and K2 aim at it.
 TEST(ProjectileGeometry, GuideAttributesTheMountNatively) {
     World w;
     const int64_t s = w.set();
@@ -365,13 +367,19 @@ TEST(ProjectileGeometry, GuideAttributesTheMountNatively) {
     // Already attributed: nothing to attribute.
     w.m.set_torpedo_mount(h, true, a, {0.0, 1.0, 0.0});
     EXPECT_FALSE(w.guide(h).attributed);
-    // Not a ShipClass: Python's.
+    // Not a ShipClass: the body point, natively, not attributed.
     w.m.set_torpedo_mount(h, false, -1, {0.0, 0.0, 0.0});
     w.m.set_i(tgt, Field::is_ship_class, 0);
-    const GuideResult ask = w.guide(h);
-    ASSERT_EQ(ask.status, St::need_steer_point);
-    EXPECT_EQ(ask.steer_why, SteerWhy::unattributed);
-    EXPECT_FALSE(ask.attributed);
+    const GuideResult body = w.guide(h);
+    ASSERT_EQ(body.status, St::done);
+    EXPECT_FALSE(body.attributed);
+    const GuideResult want = guide_torpedo_resume(
+        w.m, w.row(h), 1.0 / 60.0, GuideResume{tgt, 10.0, {0, 0, 0}},
+        steer_point_native(w.m, tgt, Vec3{0.0, 1.0, 0.0}, kNoMount,
+                           {0.0, 0.0, 0.0}));
+    ASSERT_EQ(body.n_writes, want.n_writes);
+    for (int i = 0; i < want.n_writes; ++i)
+        EXPECT_EQ(body.writes[i].value, want.writes[i].value);
 }
 
 // G7-G9: a snap within the budget, a slerp outside it; the guidance window

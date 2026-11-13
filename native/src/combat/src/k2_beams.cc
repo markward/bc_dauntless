@@ -1207,8 +1207,6 @@ void K2Kernel::begin(std::vector<int64_t> ships, double dt, double now,
     session_ = std::move(s);
 }
 
-void K2Kernel::set_context(K2Context ctx) { ctx_ = std::move(ctx); }
-
 K2Record K2Kernel::next() {
     if (!session_) lost("no session is open");
     Session& s = *session_;

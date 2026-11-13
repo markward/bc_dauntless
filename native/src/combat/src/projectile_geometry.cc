@@ -328,11 +328,18 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
         // authored_mount_subsystem(target, (x, y, z)))`. A NaN never
         // matches. The mirror attributes it too (round trips, Task 4),
         // unless it cannot tell (kMountUnknown: an entry it cannot name
-        // before a match, or a target that is not a ShipClass).
+        // before a match). A target that is not a ShipClass has no mount
+        // order: the offset is a plain body point, kNoMount, as K1 and K2
+        // aim at one (weapon_geometry.cc, beam_geometry.cc), answered
+        // natively every tick and NOT attributed (no `_mount_key` write;
+        // Stage 3b Task 4 review, our design: Python would attribute
+        // None).
         const Vec3& o = row.target_offset;
         const Vec3& k = row.mount_offset;
-        if (!row.mount_attributed || !(k[0] == o[0]) || !(k[1] == o[1]) ||
-            !(k[2] == o[2])) {
+        if (!tr.is_ship_class) {
+            mount_sub = kNoMount;
+        } else if (!row.mount_attributed || !(k[0] == o[0]) ||
+                   !(k[1] == o[1]) || !(k[2] == o[2])) {
             mount_sub = authored_mount_subsystem(m, tr, o);
             if (mount_sub == kMountUnknown)
                 return steer_ask(ask, SteerWhy::unattributed);

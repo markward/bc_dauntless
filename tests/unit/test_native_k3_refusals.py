@@ -201,6 +201,50 @@ def test_torpedo_homes_on_a_target_in_another_region_set(monkeypatch):
     assert _nonzero(counts["scan_excluded"]) == {}, counts
 
 
+def test_a_raising_view_offset_is_omitted_and_counted(monkeypatch):
+    """A scan set whose view offset raises (frames.view_offset): the driver
+    omits it from the context (counted, logged once) instead of letting the
+    exception escape run_k3; a hit on a ship with an instance there is then
+    the resolve_hit refusal -- the torpedo flies on. Native only: the
+    Python reference raises."""
+
+    def setup(w, mp):
+        _two_regions(w, mp)
+        region = w.ships["Vorcha"].GetContainingSet()
+        real, run_k3 = frames.view_offset, nc.run_k3
+        inside = [False]
+
+        def view_offset(pSet):
+            # Only while K3's driver builds its context (K2's phaser
+            # context reads view offsets too: not this test's subject).
+            if inside[0] and pSet is region:
+                raise ZeroDivisionError("probe")
+            return real(pSet)
+
+        def run_k3_spy(*a, **k):
+            inside[0] = True
+            try:
+                return run_k3(*a, **k)
+            finally:
+                inside[0] = False
+        mp.setattr(frames, "view_offset", view_offset)
+        mp.setattr(nc, "run_k3", run_k3_spy)
+
+    def script(w, t):
+        if t == 0:
+            g, v = w.ships["Galaxy"], w.ships["Vorcha"]
+            w.fire(g, (0.5, 4.0, 0.0), (2.0, 59.0, 3.0), target=v)
+
+    nat, counts = _native(monkeypatch, script, 120,
+                          ships=GALAXY_VORCHA + (BOP,), setup=setup)
+    assert counts["k3_view_offset_skips"] > 0, counts
+    assert _refusals(counts) == {
+        "resolve_hit": counts["k3_refusals"]["resolve_hit"]}, counts
+    assert counts["k3_refusals"]["resolve_hit"] > 0, counts
+    assert not _calls(nat, "hit"), nat.calls
+    assert ("k3_view_offset", "skipped") in nc._logged_once
+
+
 # ── Per-ship and per-torpedo refusals (§4.4, §4.6) ───────────────────────────
 
 def _rowless_bop(w, mp):
@@ -211,14 +255,14 @@ def _rowless_bop(w, mp):
 
 
 def _at_vorcha_and_bop(w, t):
-    """T1, a dumbfire, hits the Vor'cha on the first step; T2 is guided at
-    the row-less Bird of Prey. (T1 is not guided: a set holding a row-less
-    ship is one the native can_detect cannot walk -- sensor_detect's own
-    refusal, which would make T1 fly on too.)"""
+    """T1, GUIDED at the Vor'cha, hits it on the first step; T2 is guided
+    at the row-less Bird of Prey, in the same set. T1's can_detect walks
+    that set's ships, the row-less one among them: it is skipped (not a
+    blocker; sensor_skipped_members), so T1 is guided and hits."""
     if t == 0:
         g, v, b = w.ships["Galaxy"], w.ships["Vorcha"], w.ships["Bop"]
         p = v.GetWorldLocation()
-        w.fire(g, (p.x, p.y - 0.5, p.z), (0.0, 60.0, 0.0))
+        w.fire(g, (p.x, p.y - 0.5, p.z), (0.0, 60.0, 0.0), target=v)
         w.fire(g, (-20.0, 10.0, 5.0), (0.0, 60.0, 0.0), target=b)
 
 
@@ -226,10 +270,15 @@ def test_one_unrepresentable_ship_does_not_stop_other_torpedoes(
         monkeypatch):
     """Review Focus 5. One ship in ships_list the scan cannot represent (no
     row): the scan leaves out that ship alone (scan_excluded no_row), and
-    the other torpedo still steps and hits."""
+    the other, GUIDED torpedo in the same set still steps, is guided (its
+    can_detect skips the row-less set member) and hits."""
     nat, counts = _native(monkeypatch, _at_vorcha_and_bop, 1,
                           ships=GALAXY_VORCHA + (BOP,), setup=_rowless_bop)
     assert _nonzero(counts["scan_excluded"]) == {"no_row": 1}, counts
+    assert counts["sensor_skipped_members"]["rock_members"] > 0, counts
+    assert counts["k3_guide_reasons"].get("can_detect", 0) == 0, counts
+    t1 = [r for r in nat.log[-1] if r[0] == "T1"][0]
+    assert t1[5] is not None                    # T1 was guided (last seen)
     hits = _calls(nat, "hit_present")
     assert [h[3] for h in _calls(nat, "hit")] == ["Vorcha"], nat.calls
     assert hits, nat.calls

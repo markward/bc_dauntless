@@ -31,8 +31,7 @@
 // Python instead:
 //   * a ref it reaches reads kRefUnrepresentable (-2): a non-None Python
 //     referent the mirror cannot name. -1 is None and is answered here;
-//   * a ref or set-list entry it reaches names a row that is gone (stale);
-//   * a set list it walks holds a -2 entry;
+//   * a ref it reaches names a row that is gone (stale);
 //   * an Object's transform is invalid (Python's _get_xyz would log and read
 //     the origin; unreachable for a registered object, CDM §9.5);
 //   * the nebula noise meets a non-finite value (Python raises; R5);
@@ -88,6 +87,23 @@ bool in_reach(Mirror& m, int64_t observer, int64_t target);
 
 // sensor_occlusion.blocked (owns both occlusion caches)
 bool occ_blocked(Mirror& m, int64_t observer, int64_t target, double now);
+
+// A SET LIST MEMBER the mirror cannot name (a -2 entry, or a freed row) in
+// a list can_detect walks -- a set's ships (_major_rocks: the occluding
+// rocks) or nebulae (_local_concealment, jammed) -- is SKIPPED, not a
+// fall-back (Stage 3b, Task 4 review; our design, with Python's occlusion
+// as precedent, which treats a failing member as "not blocked"): it
+// neither blocks, conceals nor jams. One row-less ship in a set must not
+// make every detection in that set unanswerable. Counted per entry walked
+// (a rock walk is cached per tick, so once per walk), by list:
+struct SensorSkips {
+    int64_t rock_members = 0;         // _major_rocks: a set's ships
+    int64_t concealment_nebulae = 0;  // _local_concealment: a set's nebulae
+    int64_t jammed_nebulae = 0;       // jammed: a set's nebulae
+};
+// Process-wide (combat_sensor_skip_counts; native_combat.counts()
+// "sensor_skipped_members").
+SensorSkips& sensor_skips();
 
 // sensor_detection.can_detect. `use_memo` is step_memo.active(): the memo is
 // read and written only when it is true AND no optional argument is given

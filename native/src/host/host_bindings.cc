@@ -17927,6 +17927,18 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // such an entry, a transform is invalid, the nebula noise met a
         // non-finite value, or the mirror cannot prove the Python's answer.
         // Handles are Object rows; `now` is the game time.
+        // sensor_detect.h SensorSkips: set-list members can_detect skipped
+        // because the mirror cannot name them, by list.
+        m.def("combat_sensor_skip_counts", [] {
+            const auto& s = cb::sensor_skips();
+            py::dict d;
+            d["rock_members"] = s.rock_members;
+            d["concealment_nebulae"] = s.concealment_nebulae;
+            d["jammed_nebulae"] = s.jammed_nebulae;
+            return d;
+        });
+        m.def("combat_sensor_reset_skip_counts",
+              [] { cb::sensor_skips() = cb::SensorSkips{}; });
         m.def("combat_can_detect",
               [](std::int64_t obs, std::int64_t tgt, double now, bool use_memo,
                  std::optional<double> dist_sq, bool apply_concealment,
@@ -19338,8 +19350,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         //       (a blocker's: the impact point IS the bubble entry)
         // The context dict (combat_k2_begin: every key optional, defaults
         // below, except that a begin without "iids" keeps the previous
-        // session's table; combat_k2_set_ctx: only the keys given are
-        // replaced):
+        // session's table):
         //   "npc_shields_off": bool (False)
         //   "player": Object handle or -1 (-1)
         //   "view_offsets": {Set handle: (x, y, z) or None} ({})
@@ -19445,13 +19456,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "and `drift_now` are K1's can_detect clocks "
               "(weapon_subsystems._game_time(), native_combat.now()); "
               "use_memo step_memo.active(); ctx as above.");
-        m.def("combat_k2_set_ctx",
-              [k2_apply_ctx](const py::dict& ctx) {
-                  cb::K2Context c = cb::k2_kernel().context();
-                  k2_apply_ctx(c, ctx);
-                  cb::k2_kernel().set_context(std::move(c));
-              },
-              py::arg("ctx"), "Replace the given context keys (on resume).");
         // The native per-frame beam feed (beam_feed.h; native_combat.
         // beam_feed). ctx: "view" (Set handle, -1 none), "origin" (x, y, z),
         // "frames" {Set handle: (frame id, ax, ay, az)}, "use_memo", the

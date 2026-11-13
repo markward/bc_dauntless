@@ -109,7 +109,9 @@ struct GuideResume {
 //   unattributed          the shot's `_mount_key` is not this target/offset
 //                         and the mirror cannot attribute it
 //                         (authored_mount_subsystem's kMountUnknown; else
-//                         the kernel attributes it: GuideResult::attributed)
+//                         the kernel attributes it: GuideResult::attributed;
+//                         a non-ShipClass target's offset is a plain body
+//                         point, never attributed)
 //   mount_unrepresentable the attributed mount is a row the mirror can't name
 //   posed_target          (retired)
 //   mount_stale           a posed target, the mount's row is gone

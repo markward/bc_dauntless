@@ -214,7 +214,8 @@
 // the session: it undoes nothing.
 //
 // THE CONTEXT (K2Context): per-step Python state that is not mirrored, set
-// whole at begin (set_context replaces it). The one exception is `iids`: it
+// whole at begin (nothing changes it mid-session: no Python runs in the
+// walk). The one exception is `iids`: it
 // outlives the session, and the driver sends it (at begin) only when its
 // key -- the map, its version, the drop epoch -- changed since it last did
 // (a begin without it keeps the table); a plain mapping's table is sent
@@ -423,8 +424,6 @@ public:
     void begin(std::vector<int64_t> ships, double dt, double now,
                bool use_memo, double drift_now, K2Context ctx,
                bool keep_iids = false);
-    // Replace the context (combat_k2_set_ctx re-sends the changed parts).
-    void set_context(K2Context ctx);
     const K2Context& context() const { return ctx_; }
 
     // The whole walk: DONE. Throws std::logic_error when no session is
