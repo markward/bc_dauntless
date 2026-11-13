@@ -63,7 +63,7 @@ struct FakeHost {
 struct World {
     TransformStore store;
     Mirror m{store};
-    K2Kernel k{m};
+    K2Kernel k{m, true};  // traced: the tests read the walk's writes
     FakeHost host;
     int64_t set = -1;
     int64_t next_id = 1;

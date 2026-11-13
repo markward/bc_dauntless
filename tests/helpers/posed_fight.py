@@ -488,7 +488,7 @@ class PosedFight:
             g.StartFiring(target, rng.choice(
                 (None, rng.choice(lockable(target)).GetPosition())))
         elif kind == "retarget":
-            held = [g for g in self.firing if g.__dict__.get("_fire_held")]
+            held = [g for g in self.firing if getattr(g, "_fire_held", None)]
             if held:
                 g = rng.choice(held)
                 ship = g.GetParentShip()

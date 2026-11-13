@@ -54,6 +54,7 @@ from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_k0  # noqa: E402
 from tests.helpers.apply_hook import hook_quiet_write  # noqa: E402
+from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
@@ -203,7 +204,7 @@ class World:
             # field writes, which K1 logs with no call (round trips Task 2);
             # its effect is in the per-tick record. Nor one of K1's: K1 logs
             # a firing bank's stop too (combat fire events Task 3).
-            if bank.__dict__.get("_firing") and not _k1_stop():
+            if getattr(bank, "_firing", None) and not _k1_stop():
                 self.calls.append(("bank_stop", self.n, self.label(bank)))
             return _orig(bank)
 
@@ -214,7 +215,7 @@ class World:
             # stopped with logged writes and no call (round trips Task 3);
             # its effect is in the per-tick record.
             self.sys_stops.append((self.n, self.label(sys_)))
-            if any(b.__dict__.get("_firing")
+            if any(getattr(b, "_firing", None)
                    for b in sys_.__dict__.get("_children", ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.n, self.label(sys_)))
@@ -299,7 +300,7 @@ class World:
     def record(self):
         row = []
         for b in self.banks:
-            d = b.__dict__
+            d = AttrView(b)
             # `_firing` and `_beam_on_countdown` are what a bank's idle
             # StopFiring writes: K1's idle stops and K2's offline stops LOG
             # them since round trips Tasks 2-3, so this row compares them.
@@ -311,7 +312,7 @@ class World:
             g = s.GetPhaserSystem()
             if g is None:
                 continue
-            d = g.__dict__
+            d = AttrView(g)
             row.append((self.label(g), _hx(d.get("_fire_held")),
                         self.label(d.get("_held_target")),
                         _hx(d.get("_held_offset")),
@@ -2159,120 +2160,6 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
             w.close()
 
 
-_STOP_TRACED = ("_fire_held", "_held_target", "_held_offset", "_target_list",
-                "_last_group_fired", "_firing", "_beam_on_countdown")
-
-
-def _stop_value(w, name, value):
-    if name == "_held_target":
-        return w.label(value)
-    if name == "_target_list":
-        return ("list", tuple(w.label(t) for t in value))
-    return _hx(value)
-
-
-def _offline_run(monkeypatch, native, ticks, off_at):
-    """The Galaxy holds its phasers on the Vor'cha, then its phaser system is
-    switched off (tick off_at + 1) and stays off. Traces every write of the
-    stop's fields on the system and its banks during the combat step:
-    Python's through the class __setattr__, the kernels' logged ones
-    through apply_writes' quiet setters. Returns (traces, per-tick
-    `_target_list` objects, world log, calls, counts or None)."""
-    traces, lists = [], []
-    with monkeypatch.context() as mp:
-        w = World(mp, native, GALAXY_VORCHA, "k2_offline_%d" % native)
-        try:
-            g, v = w.ships["Galaxy"], w.ships["Vorcha"]
-            system = g.GetPhaserSystem()
-            owned = {id(system)} | {id(system.GetWeapon(i))
-                                    for i in range(system.GetNumWeapons())}
-            state = {"on": False}
-
-            def note(obj, name, value):
-                if state["on"] and name in _STOP_TRACED \
-                        and id(obj) in owned:
-                    traces.append((w.n, type(obj).__name__, w.label(obj),
-                                   name, _stop_value(w, name, value)))
-
-            real_quiet = nc._quiet_setter
-
-            def quiet(cls, name):
-                setter, kind = real_quiet(cls, name)
-
-                def traced(obj, value, _s=setter, _n=name):
-                    note(obj, _n, value)
-                    return _s(obj, value)
-                return traced, kind
-
-            mp.setattr(nc, "_quiet_setter", quiet)
-            for cls in (ws.PhaserSystem, ws.PhaserBank):
-                def setattr_(self, name, value, _real=cls.__setattr__):
-                    note(self, name, value)
-                    _real(self, name, value)
-                mp.setattr(cls, "__setattr__", setattr_)
-            system.SetSingleFire(0)
-            system.StartFiring(v)
-            for t in range(ticks):
-                w.n += 1
-                w.clock[0] += DT
-                if t == off_at:
-                    system.TurnOff()
-                for s in w.order:
-                    oracle_k0.step_every_weapon(s, DT)
-                state["on"] = True
-                try:
-                    host_loop._advance_combat(list(w.order), DT,
-                                              ship_instances=None,
-                                              push_render_data=False)
-                finally:
-                    state["on"] = False
-                lists.append(system.__dict__["_target_list"])  # held
-                w.record()
-            counts = None
-            if native:
-                counts = nc.counts()
-                nc.audit_mirror()
-                assert nc.audit_failures() == [], nc.audit_failures()
-            return traces, lists, w.log, w.calls, counts
-        finally:
-            w.close()
-
-
-def test_offline_system_stop_logged_new_list_every_tick(monkeypatch):
-    """Review Focus 5. An offline phaser system whose banks are all idle is
-    stopped EVERY tick with logged writes, no record: the system's five
-    (`_target_list` a NEW empty list each tick, as Python's StopFiring
-    builds one), then each bank's, in Python's order and with its values."""
-    ticks, off_at = 60, 20
-    ref = _offline_run(monkeypatch, False, ticks, off_at)
-    nat = _offline_run(monkeypatch, True, ticks, off_at)
-    r_traces, r_lists, r_log, r_calls, _ = ref
-    n_traces, n_lists, n_log, n_calls, counts = nat
-    assert n_log == r_log
-    assert n_calls == r_calls
-    assert n_traces == r_traces
-    for lists in (r_lists, n_lists):
-        after = lists[off_at + 1:]
-        assert all(a is not b for a, b in zip(after, after[1:]))
-        assert all(x == [] for x in after)
-    # The order of one logged stop, written out: the system's five, then
-    # each bank's two, in GetWeapon order.
-    last = [(c, f, val) for n, c, _l, f, val in r_traces if n == ticks]
-    n_banks = len({label for _n, c, label, _f, _v in r_traces
-                   if c == "PhaserBank"})
-    assert n_banks > 1, r_traces[-12:]
-    want = [("PhaserSystem", "_fire_held", _hx(False)),
-            ("PhaserSystem", "_held_target", None),
-            ("PhaserSystem", "_held_offset", None),
-            ("PhaserSystem", "_target_list", ("list", ())),
-            ("PhaserSystem", "_last_group_fired", _hx(-1))]
-    want += [("PhaserBank", "_firing", _hx(False)),
-             ("PhaserBank", "_beam_on_countdown", _hx(0.0))] * n_banks
-    assert last == want, last
-    assert counts.get("k2_logged_system_stop", 0) >= ticks - off_at - 2, \
-        counts
-
-
 class _Loop:
     def __init__(self, log, label):
         self.log, self.label = log, label
@@ -2416,37 +2303,29 @@ def test_raise_in_a_batch_presentation_presents_the_rest_then_raises(
             w.close()
 
 
-@pytest.mark.parametrize("entry,firing", [
-    ("combat_k2_next", True), ("combat_k2_end", True),
-    ("combat_k2_abandon", True), ("combat_k2_drain", True),
-    ("combat_k2_next", False), ("combat_k2_abandon", False)])
-def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry,
-                                                        firing):
-    """A record's writes are applied by the binding while Python runs (here
-    a hook on the quiet write of the Vor'cha offline stop's `_firing`,
-    tests/helpers/apply_hook.py), inside combat_k2_next. `firing`: the Galaxy
-    fires too, so resting contacts are queued for the drain. A
-    combat_k2_next / _end / _abandon / _drain from that Python would step,
-    free or drain the session under the apply: each must raise the
-    delivery protocol error instead; the session is abandoned, the mirror
-    equals Python and the next tick runs natively."""
+@pytest.mark.parametrize("entry", ["combat_k2_next", "combat_k2_end",
+                                   "combat_k2_abandon", "combat_k2_drain"])
+def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
+    """A damage pulse's writes are applied by the binding after the walk
+    (the damage batch, spec 2026-11-13 §3.2) while Python may run (here a
+    hook on the quiet write of a pulse's `_condition`,
+    tests/helpers/apply_hook.py), inside combat_k2_next. A combat_k2_next /
+    _end / _abandon / _drain from that Python would step, free or drain the
+    session under the apply: each must raise the delivery protocol error
+    instead; the session is abandoned and the next tick runs natively. (No
+    weapon write is delivered since Stage 3b: the batch is the only
+    delivery.)"""
     seen = []
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k2_reenter")
         try:
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
-            vsys = v.GetPhaserSystem()
-            vsys.TurnOff()
-            if firing:
-                g.GetPhaserSystem().SetSingleFire(0)
-                g.GetPhaserSystem().StartFiring(v)
-            for _ in range(39):
-                w.tick()
-            vbank = vsys.GetWeapon(0)
-            real = []
+            v.GetShields().TurnOff()        # the pulses reach the hull
+            g.GetPhaserSystem().SetSingleFire(0)
+            g.GetPhaserSystem().StartFiring(v)
 
             def hook(obj, value):
-                if obj is vbank and not seen:
+                if not seen and _h.combat_k2_open():
                     try:
                         getattr(_h, entry)()
                     except RuntimeError as e:
@@ -2454,13 +2333,13 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry,
                         raise
                     seen.append("re-entered")
 
-            def arm(_w):
-                real.append(hook_quiet_write(mp, "_firing", hook))
+            real = hook_quiet_write(mp, "_condition", hook)
             with pytest.raises(RuntimeError, match="deliver"):
-                w.tick(before=arm)
+                for _ in range(600):
+                    w.tick()
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k2_open()
-            mp.setattr(nc, "_quiet_setter", real[0])
+            mp.setattr(nc, "_quiet_setter", real)
             nc.audit_mirror()
             assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_records"]
@@ -2555,7 +2434,7 @@ def test_lit_by_k1_and_stopped_by_k2_in_one_scope_plays_then_stops(
                     phasers = g.GetPhaserSystem()
                     banks = [phasers.GetWeapon(i)
                              for i in range(phasers.GetNumWeapons())]
-                    lit = [b for b in banks if b.__dict__.get("_firing")]
+                    lit = [b for b in banks if getattr(b, "_firing", None)]
                     assert lit, "nothing lit"
                     # The trigger released (the pump leaves the system to
                     # `cb.phasers`), the banks still lit; the target dies.
@@ -2565,7 +2444,7 @@ def test_lit_by_k1_and_stopped_by_k2_in_one_scope_plays_then_stops(
                                               ship_instances=w.instances,
                                               push_render_data=False)
                     assert log == []        # nothing delivered mid-scope
-                assert not any(b.__dict__.get("_firing") for b in lit)
+                assert not any(getattr(b, "_firing", None) for b in lit)
                 assert all(b.__dict__.get("_loop_handle") is None
                            for b in banks)
                 if native:

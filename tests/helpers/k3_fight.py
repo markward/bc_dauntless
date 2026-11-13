@@ -65,6 +65,7 @@ from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
 from tests.helpers import effect_split, oracle_k4
+from tests.helpers.attr_view import AttrView
 
 _ZERO = (0.0, 0.0, 0.0)
 
@@ -872,7 +873,7 @@ def weapon_rows(label, systems, weapons):
     from engine.appc import weapon_subsystems as ws
     rows = []
     for g in systems:
-        d = g.__dict__
+        d = AttrView(g)
         rows.append((label(g), hx(g.IsFiring()), hx(d.get("_fire_held")),
                      hx(d.get("_force_update")),
                      hx(d.get("_last_weapon_idx")),
@@ -881,7 +882,7 @@ def weapon_rows(label, systems, weapons):
                      [label(t) for t in d.get("_target_list", ())]))
     first = {}
     for i, w in enumerate(weapons):
-        d = w.__dict__
+        d = AttrView(w)
         energy = isinstance(w, ws._EnergyWeaponFireMixin)
         tube = isinstance(w, ws.TorpedoTube)
         off = d.get("_target_offset")

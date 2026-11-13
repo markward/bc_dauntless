@@ -244,8 +244,8 @@ def test_torpedo_reload_no_parent_uses_normal_delay(clock):
     tube._resize_slots()
 
     clock(100.0)
-    tube._reload_timers[0] = 0.0            # freshly cooling: 0 progress banked
-    tube._reload_advanced_at[0] = 100.0     # started cooling at t=100
+    # Freshly cooling: 0 progress banked, started cooling at t=100.
+    tube._set_slot(0, 0.0, 100.0)
 
     # 50 s elapsed x factor 1.0 (no parent) = 50 >= 40 delay ⇒ should reload
     clock(150.0)

@@ -89,6 +89,7 @@ from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
 from tests.helpers import k3_fight, posed_fight, subsystems_scene
 from tests.helpers import k1_fight as k1d
+from tests.helpers.attr_view import AttrView
 from tests.helpers.golden_rows import (  # noqa: F401  re-exported
     COMPONENTS, EVENT_FIELDS, FIELDS, describe, differences,
     first_difference, norm)
@@ -152,7 +153,7 @@ def _tractor_rows(ships, label):
         t = s.GetTractorBeamSystem()
         if t is None:
             continue
-        d = t.__dict__
+        d = AttrView(t)
         rows.append(["tractor", label(t), d.get("_mode"),
                      _engage_state(d.get("_engage_state")),
                      d.get("_was_firing"), d.get("_next_emitter_index"),

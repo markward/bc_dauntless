@@ -98,16 +98,15 @@ def test_done_record_layout(scene):
     bank._target = b
     bank._beam_on_countdown = 0.0
     # A damage pulse (the dwell past the flush) with no pulse context sent:
-    # refused (pulse_context), not applied; DONE carries the walk's writes
-    # (no applier context: the log) and the reasons refused for the first
-    # time.
+    # refused (pulse_context), not applied; DONE carries the reasons refused
+    # for the first time and no write (Stage 3b: the kernel writes the row,
+    # which owns `_dwell`).
     bank._dwell = 0.6
     ctx = {"view_offsets": {_set_handle(a): None}, "trace": False}
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
-    # Every other bank of A is idle at +0.0: no writes.
-    assert rec == (k["DONE"], [(_sub(bank), "_dwell", 0.0)],
-                   ["pulse_context"])
+    assert rec == (k["DONE"], ["pulse_context"])
+    assert bank._dwell == 0.0
     assert _h.combat_k2_drain() == []
     _h.combat_k2_end()
     # A resting contact: DONE carries the writes and the drain (after DONE,
@@ -117,9 +116,8 @@ def test_done_record_layout(scene):
     sys_.SetPowerLevel(sys_.PP_LOW)
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
-    assert rec[0] == k["DONE"] and len(rec) == 3
-    assert rec[2] == []                         # reported once already
-    writes = rec[1]
+    assert rec[0] == k["DONE"] and len(rec) == 2
+    assert rec[1] == []                         # reported once already
     entries = _h.combat_k2_drain()
     assert len(entries) == 1
     (rbank, rtarget, rship, rsys, emitter, target_pos, dist, aim_unit,
@@ -130,7 +128,7 @@ def test_done_record_layout(scene):
     assert iid is None and view_offset is None  # no instance; no shift
     assert (rbank, rtarget, rship, rsys) == (
         _sub(bank), nc.slot(b), nc.slot(a), _sub(sys_))
-    assert writes == [(_sub(bank), "_dwell", 0.125 + DT)]
+    assert bank._dwell == 0.125 + DT            # the row's (owned)
     # The geometry is the Task 2 ports' (no lock: the hull centre).
     pos, sub = _h.combat_test_phaser_aim_point(nc.slot(a), nc.slot(b), True)
     assert sub == -1 and target_pos == tuple(pos)
@@ -206,9 +204,9 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked(scene):
 
     rec, (entry,) = walk([nc.slot(a), -1, nc.slot(b)])
     assert entry[1] == nc.slot(b)
-    assert sorted(rec[2]) == ["blocker", "unslotted_ship"]
+    assert sorted(rec[1]) == ["blocker", "unslotted_ship"]
     rec, entries = walk([nc.slot(a), nc.slot(c), nc.slot(b)])
-    assert rec[2] == []
+    assert rec[1] == []
     assert [e[1] for e in entries] == [nc.slot(c)], entries
     counts = _h.combat_k2_counts()
     assert counts["k2_refusals"]["blocker"] == 1, counts
@@ -229,7 +227,7 @@ def test_context_and_view_offsets(scene):
            "trace": False}
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
-    assert rec[0] == k["DONE"] and rec[2] == ["resolve_hit"]
+    assert rec[0] == k["DONE"] and rec[1] == ["resolve_hit"]
     assert _h.combat_k2_drain() == []
     _h.combat_k2_end()
 
@@ -287,29 +285,29 @@ def test_offline_stop_and_a_refused_ship(scene):
     _h.combat_effect_clear()
     _h.combat_k2_begin([nc.slot(a), -1], DT, 100.0, True, 0.0, {})
     rec = _h.combat_k2_next()
-    assert rec[0] == k["DONE"] and rec[2] == ["unslotted_ship"]
-    assert rec[1][5:7] == [(_sub(sys_.GetWeapon(0)), "_firing", False),
-                           (_sub(sys_.GetWeapon(0)), "_beam_on_countdown",
-                            0.0)]
+    assert rec[0] == k["DONE"] and rec[1] == ["unslotted_ship"]
+    assert sys_.GetWeapon(0)._firing is False       # the rows own them
+    assert sys_.GetWeapon(0)._beam_on_countdown == 0.0
     kinds = _h.combat_effect_kinds()
     assert _h.combat_effect_take() == [
         (kinds["LOOP_STOP"], True, (_sub(sys_.GetWeapon(0)),))]
     _h.combat_k2_end()
     assert _h.combat_k2_counts()["k2_logged_firing_system_stop"] == 1
-    # Every bank idle: the stop is logged writes in the value encoding
-    # (round trips Task 3), the system's five then each bank's two.
+    # Every bank idle: the stop's writes are made in the rows (Stage 3b:
+    # they own them), the system's five then each bank's two.
     sys_.GetWeapon(0)._firing = False
+    sys_._fire_held = True
+    sys_._last_group_fired = 2
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, {})
     rec = _h.combat_k2_next()
-    assert rec[0] == k["DONE"] and len(rec) == 3
-    h = _sub(sys_)
-    assert rec[1][:5] == [(h, "_fire_held", False), (h, "_held_target", -1),
-                          (h, "_held_offset", None), (h, "_target_list", []),
-                          (h, "_last_group_fired", -1)]
-    banks = [_sub(sys_.GetWeapon(i)) for i in range(sys_.GetNumWeapons())]
-    assert rec[1][5:] == [w for bh in banks for w in (
-        (bh, "_firing", False), (bh, "_beam_on_countdown", 0.0))]
-    assert type(rec[1][0][2]) is bool and type(rec[1][4][2]) is int
+    assert rec[0] == k["DONE"] and len(rec) == 2
+    assert sys_._fire_held is False and sys_._held_target is None
+    assert sys_._held_offset is None and sys_._target_list == ()
+    assert sys_._last_group_fired == -1
+    assert type(sys_._last_group_fired) is int
+    for i in range(sys_.GetNumWeapons()):
+        bank = sys_.GetWeapon(i)
+        assert bank._firing is False and bank._beam_on_countdown == 0.0
     _h.combat_k2_end()
     assert _h.combat_k2_counts()["k2_logged_system_stop"] == 2
     assert _h.combat_k2_counts()["k2_refusals"]["unslotted_ship"] == 1

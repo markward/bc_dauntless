@@ -31,6 +31,14 @@ OWNED_NAMES = frozenset({
     "_interval_elapsed", "_power_dispensed", "_power_wanted_total",
     "_breach_fired", "_cloak_state", "_transition_elapsed",
     "_backup_reserve", "_cannot_complete_notified",
+    # Stage 3b: every weapon field K0, K1 and K2 write.
+    "_charge_level", "_firing", "_depleted", "_beam_on_countdown", "_dwell",
+    "_target", "_target_offset", "_fire_timer", "_fire_held",
+    "_held_target", "_held_offset", "_target_list", "_force_update",
+    "_group_fire_mode", "_last_weapon_idx", "_last_group_fired",
+    "_cooldown_remaining", "_reload_timers", "_reload_advanced_at",
+    "_num_ready", "_last_fire_time", "_last_system_fire_time", "_available",
+    "_next_emitter_index", "_was_firing", "_engage_state",
 })
 
 
@@ -67,11 +75,14 @@ def violations(source: str):
 
 
 def test_owned_name_list_matches_the_code():
-    from engine.appc import subsystems, native_combat
+    """Every owned field of every class in the modules that declare them:
+    the subsystems (3a) and the weapons (3b)."""
+    from engine.appc import native_combat, subsystems, weapon_subsystems
     derived = set()
-    for _, cls in inspect.getmembers(subsystems, inspect.isclass):
-        derived.update(n for n, _f in native_combat._owned_fields_of(cls)
-                       if n != "_value")
+    for module in (subsystems, weapon_subsystems):
+        for _, cls in inspect.getmembers(module, inspect.isclass):
+            derived.update(n for n, _f in native_combat._owned_fields_of(cls)
+                           if n != "_value")
     assert derived == OWNED_NAMES
 
 

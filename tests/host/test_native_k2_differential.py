@@ -108,6 +108,7 @@ from engine.core.loop import TICK_DELTA  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import effect_split, headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
+from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.k1_fight import (  # noqa: E402
     ORACLE, install_oracles, native_damage_done)
 from tests.helpers.k3_fight import (  # noqa: E402
@@ -261,7 +262,7 @@ class _Tally:
         # longer fires was stopped in this call -- the arc fail's stop,
         # logged since combat fire events Task 4 (no BANK_STOP before it).
         self.firing = {b.__dict__.get("_nslot") for b in self.scene.banks
-                       if b.__dict__.get("_firing")}
+                       if getattr(b, "_firing", None)}
         rec = self.orig()
         if self.kinds is None:
             k = _h.combat_k2_kinds()
@@ -333,9 +334,9 @@ class _Tally:
         if flush > 0.0:
             self.bump("pulse")
             if self.last_stop == bh or (bh in self.firing
-                                        and not bank.__dict__.get("_firing")):
+                                        and not getattr(bank, "_firing", None)):
                 self.bump("arc_fail_pulse")
-        elif bank.__dict__.get("_beam_on_countdown", 0.0) > 0.0:
+        elif getattr(bank, "_beam_on_countdown", 0.0) > 0.0:
             self.bump("windup_contact")
         if ship.is_using_target_offset():
             self.bump("manual_on")
@@ -446,7 +447,7 @@ class _Scene:
             # field writes, which K1 logs with no call (round trips Task 2);
             # its effect is in the per-tick record. Nor one of K1's: K1 logs
             # a firing bank's stop too (combat fire events Task 3).
-            if bank.__dict__.get("_firing") and not _k1_stop():
+            if getattr(bank, "_firing", None) and not _k1_stop():
                 self.calls.append(("bank_stop", self.tick, self.label(bank)))
             return _orig(bank)
 
@@ -454,7 +455,7 @@ class _Scene:
             # A stop with a bank FIRING only: an offline system whose banks
             # are all idle is stopped with logged writes and no call (round
             # trips Task 3); its effect is in the per-tick record.
-            if any(b.__dict__.get("_firing")
+            if any(getattr(b, "_firing", None)
                    for b in sys_.__dict__.get("_children", ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.tick,
@@ -587,7 +588,7 @@ class _Scene:
             system = rng.choice(self.systems)
             ship = system.GetParentShip()
             foes = [f for f in self._foes(ship)
-                    if f is not system.__dict__.get("_held_target")]
+                    if f is not getattr(system, "_held_target", None)]
             if foes:
                 ship.SetTargetSubsystem(rng.choice(_subsystems(
                     rng.choice(foes))))
@@ -701,7 +702,7 @@ class _Scene:
         system = ship.GetPhaserSystem()
         if not system.IsOn():
             system.TurnOn()
-        if system.__dict__.get("_fire_held"):
+        if getattr(system, "_fire_held", None):
             # A held trigger's pump would stop banks it did not light.
             system.StopFiring()
         R = ship.GetWorldRotation()
@@ -826,7 +827,7 @@ class _Scene:
     def record(self):
         row = []
         for b in self.banks:
-            d = b.__dict__
+            d = AttrView(b)
             # `_firing` and `_beam_on_countdown` are what a bank's idle
             # StopFiring writes; since round trips Tasks 2-3 K1's idle stops
             # and K2's offline stops LOG them (no call), so this row is where
@@ -842,7 +843,7 @@ class _Scene:
             # whether `_target_list` is a NEW object since the last record
             # (StopFiring writes a new `[]` every tick, empty or not; the
             # previous object is held, so its id is never reused).
-            d = g.__dict__
+            d = AttrView(g)
             lst = d.get("_target_list")
             new = lst is not self.lists.get(id(g))
             self.lists[id(g)] = lst
@@ -1123,8 +1124,8 @@ def test_handler_kills_target_mid_volley(monkeypatch, host):
             # Banks still firing on the dead target as each step begins.
             on_dead[scene.native, scene.tick - scene.killed_at] = sum(
                 1 for b in scene.banks
-                if b.__dict__.get("_firing")
-                and b.__dict__.get("_target") is scene.ship(KILL_TARGET))
+                if getattr(b, "_firing", None)
+                and getattr(b, "_target", None) is scene.ship(KILL_TARGET))
         if scene.tick == VOLLEY_AT + 1:
             target = scene.ship(KILL_TARGET)
             for g in scene.systems:

@@ -115,7 +115,7 @@ def _native(value):
 
 def _assert_field(obj, field, none=-1):
     got = _native(_dump(obj)[field])
-    want = _py(obj.__dict__[field], none)
+    want = _py(getattr(obj, field), none)
     assert got == want, (
         f"{type(obj).__name__}.{field}: mirror {got!r} != python {want!r}")
 
@@ -170,7 +170,7 @@ def _check_all(ship):
         for ammo in system.__dict__.get("_ammo_by_slot", {}).values():
             for f in AMMO_FIELDS:
                 assert _native(_h.combat_dump(_slot(ammo))[f]) == _py(
-                    ammo.__dict__[f]), f
+                    getattr(ammo, f)), f
         prop = system.GetProperty()
         row = _h.combat_dump(_slot(prop))
         assert row["_groups"] == int(prop.GetGroups() or 0)
@@ -236,7 +236,7 @@ def test_every_weapon_field_writes_through(arena):
 
     # StartFiring arms the held state and runs update_weapons(0.0).
     phasers.StartFiring(vorcha)
-    assert phasers.__dict__["_fire_held"] is True
+    assert phasers._fire_held is True
     _check_all(galaxy)
     assert _dump(phasers)["_held_target"] == _slot(vorcha)
     phasers.StopFiring()
@@ -347,7 +347,7 @@ def test_target_list_order_follows_append_and_prune(arena):
     phasers.TurnOn()
     phasers.StartFiring(vorcha)
     phasers.StartFiring(warbird)        # no stop in between
-    assert phasers._target_list == [vorcha, warbird]
+    assert list(phasers._target_list) == [vorcha, warbird]
     assert _dump(phasers)["_target_list"] == [_slot(vorcha), _slot(warbird)]
     # A duplicate does not append again.
     phasers.StartFiring(vorcha)
@@ -356,7 +356,7 @@ def test_target_list_order_follows_append_and_prune(arena):
     # the list without the dead.
     vorcha.SetDead(1)
     nc.k1_system(phasers, 0.0)
-    assert phasers._target_list == [warbird]
+    assert list(phasers._target_list) == [warbird]
     assert _dump(phasers)["_target_list"] == [_slot(warbird)]
     phasers.StopFiring()
     assert _dump(phasers)["_target_list"] == []

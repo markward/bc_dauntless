@@ -285,34 +285,35 @@ class World:
         App.g_kSetManager.DeleteSet(self.tag)
 
     def record(self):
+        """The rows. Fields are read as attributes: the weapon fields are
+        owned by the C++ row since Stage 3b (spec 2026-11-13 §3)."""
         row = []
         for g in self.systems:
-            d = g.__dict__
-            row.append((self.label(g), _t(g.IsFiring()), _t(d.get("_fire_held")),
-                        _t(d.get("_force_update")),
-                        _t(d.get("_last_weapon_idx")),
-                        _t(d.get("_last_group_fired")),
-                        _t(d.get("_group_fire_mode")),
-                        [self.label(t) for t in d.get("_target_list", ())]))
+            f = lambda name, g=g: getattr(g, name, None)  # noqa: E731
+            row.append((self.label(g), _t(g.IsFiring()), _t(f("_fire_held")),
+                        _t(f("_force_update")),
+                        _t(f("_last_weapon_idx")),
+                        _t(f("_last_group_fired")),
+                        _t(f("_group_fire_mode")),
+                        [self.label(t) for t in (f("_target_list") or ())]))
+        held = [g._held_offset for g in self.systems]
         for w in self.leaves:
-            d = w.__dict__
+            f = lambda name, w=w: getattr(w, name, None)  # noqa: E731
             energy = isinstance(w, ws._EnergyWeaponFireMixin)
             tube = isinstance(w, ws.TorpedoTube)
-            off = d.get("_target_offset")
+            off = f("_target_offset")
             row.append((
-                self.label(w), _t(w.IsFiring()), d.get("_target") is None,
-                self.label(d.get("_target")),
-                _t(d.get("_fire_timer", 0.0)),
-                _t(d.get("_depleted")),
+                self.label(w), _t(w.IsFiring()), f("_target") is None,
+                self.label(f("_target")),
+                _t(getattr(w, "_fire_timer", 0.0)),
+                _t(f("_depleted")),
                 w.GetChargeLevel().hex() if energy else None,
                 _t(w.GetNumReady()) if tube else None,
                 None if off is None else (
                     tuple(float(c).hex() for c in (off.x, off.y, off.z))
                     if isinstance(off, TGPoint3) else repr(off)),
                 # P5: the stamp is the walk's own offset OBJECT.
-                off is not None and any(
-                    off is g.__dict__.get("_held_offset")
-                    for g in self.systems),
+                off is not None and any(off is h for h in held),
             ))
         self.log.append(row)
 
@@ -455,8 +456,9 @@ def test_pulse_lead_and_cooldown_matches(monkeypatch):
     charges = {ref.log[t][leaves][i][6] for t in range(len(ref.log))
                for i in cannons}
     assert len(charges) > 1
-    # The cannons stamped the walk's own offset object at least once.
-    assert any(row[-1] for rows in ref.log for row in rows[leaves])
+    # The cannons held the walk's offset at least once.
+    assert any(rows[leaves][i][8] is not None for rows in ref.log
+               for i in cannons)
     _no_fire_free(counts)
 
 
@@ -546,45 +548,6 @@ def test_start_firing_immediate_update_matches(monkeypatch):
     _no_fire_free(counts)
 
 
-def test_apply_writes_stores_without_pushing(monkeypatch):
-    """apply_writes writes each value WITHOUT pushing (the kernel already
-    wrote the mirror); a ref field maps handles to objects; a plain field
-    lands in the instance dict."""
-    ships = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
-             ("Vorcha", "vorcha", (0.0, 240.0, 0.0), math.pi))
-    w = World(monkeypatch, True, ships, "k1_wake")
-    try:
-        galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
-        bank = galaxy.GetPhaserSystem().GetWeapon(0)
-        h = bank.__dict__["_nslot"]
-        mirrored = _h.combat_dump(h)["_charge_level"]
-        new = bank._charge_level * 0.5
-        assert float(new).hex() != float(mirrored).hex()
-
-        nc.apply_writes([(h, "_charge_level", new),
-                         (h, "_fire_timer", 0.25),
-                         (h, "_target", vorcha.__dict__["_nslot"])])
-
-        assert bank.__dict__["_charge_level"] == new
-        assert bank.__dict__["_fire_timer"] == 0.25
-        assert bank.__dict__["_target"] is vorcha
-        row = _h.combat_dump(h)
-        # Not pushed: the mirror keeps what it had (the kernel's job).
-        assert float(row["_charge_level"]).hex() == float(mirrored).hex()
-        assert float(row["_fire_timer"]).hex() != (0.25).hex()
-
-        sys_ = galaxy.GetPhaserSystem()
-        sh = sys_.__dict__["_nslot"]
-        nc.apply_writes([(sh, "_target_list", [vorcha.__dict__["_nslot"]]),
-                         (sh, "_last_weapon_idx", 3)])
-        assert sys_.__dict__["_target_list"] == [vorcha]
-        assert sys_.__dict__["_target_list"][0] is vorcha
-        assert sys_.__dict__["_last_weapon_idx"] == 3
-        assert _h.combat_dump(sh)["_target_list"] == []
-    finally:
-        w.close()
-
-
 # ── Task 5 fix round ─────────────────────────────────────────────────────────
 
 def test_unimportable_pulse_module_does_not_fire(monkeypatch):
@@ -616,42 +579,15 @@ def test_unimportable_pulse_module_does_not_fire(monkeypatch):
         w.close()
 
 
-def test_apply_writes_store_quietly(monkeypatch):
-    """A logged write of a plain NativeField (`_is_on`, a tractor beam's
-    `_firing`) lands on the object without pushing the value (the kernel
-    already holds it)."""
-    ships = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),)
-    w = World(monkeypatch, True, ships, "k1_quiet")
-    try:
-        galaxy = w.ships["Galaxy"]
-        phasers = galaxy.GetPhaserSystem()
-        h = phasers.__dict__["_nslot"]
-        before = _h.combat_dump(h)["_is_on"]
-        nc.apply_writes([(h, "_is_on", 0 if before else 1)])
-        assert bool(phasers.__dict__["_is_on"]) is (not before)
-        assert _h.combat_dump(h)["_is_on"] == before          # not pushed
-
-        tractors = galaxy.GetTractorBeamSystem()
-        beam = tractors.GetWeapon(0)
-        bh = beam.__dict__["_nslot"]
-        assert not beam._firing
-        nc.apply_writes([(bh, "_firing", True)])
-        assert beam.__dict__["_firing"] is True
-        assert _h.combat_dump(bh)["_firing"] == 0              # not pushed
-    finally:
-        w.close()
-
-
 # ── Final fix wave ───────────────────────────────────────────────────────────
 
 def test_weapon_system_target_offset_starts_none():
-    """`_target_offset` is a NativeField (no __get__): never assigned, the
-    class lookup returns the descriptor itself. Every system starts None."""
+    """Every system starts with `_target_offset` None (an owned offset since
+    Stage 3b: with no row a plain attribute, set in __init__)."""
     for cls in (ws.PhaserSystem, ws.PulseWeaponSystem, ws.TorpedoSystem,
                 ws.TractorBeamSystem):
         system = cls("s")
-        assert getattr(system, "_target_offset", None) is None, cls
-        assert "_target_offset" in system.__dict__, cls
+        assert system._target_offset is None, cls
 
 
 def test_tuple_offset_reads_unset_like_python(monkeypatch):
@@ -806,7 +742,7 @@ def test_reset_lets_go_of_a_class_the_field_caches_saw():
 
     nc._fields_of(Local)
     nc._hidden_fields(Local)
-    nc._quiet_setter(Local, "_target_list")
+    nc._quiet_setter(Local, "_firing_chain_mode")
     # The subsystem stage's per-class answers (phase 6 A1) key it too.
     nc._is_repair_bay(Local)
     nc._power_kind(Local)
@@ -977,10 +913,10 @@ def test_manual_aim_on_posed_target_native(monkeypatch):
 
 # ── The walk offset (round trips, Task 1; fire control native only, M8.8) ───
 #
-# The kernel computes the walk's aim offset VALUE itself; Python makes the
-# offset OBJECT (ruling P5) when a logged write naming the walk's offset is
-# applied (native_combat._K1Walk.materialise): the system's own _held_offset,
-# or a TGPoint3 of the Manual Aim pick the kernel recorded for the walk.
+# The kernel computes the walk's aim offset VALUE itself and writes it to
+# each stamped bank's row, which owns `_target_offset` since Stage 3b (spec
+# 2026-11-13 §3.2: a read is a fresh TGPoint3; the offset OBJECT of ruling
+# P5 and its materialisation are gone).
 
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
@@ -1064,30 +1000,6 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
         w.close()
 
 
-def test_target_list_write_on_every_walk_is_a_new_list(monkeypatch):
-    """Python's _prune_targets builds a NEW list on every update_weapons
-    (AddTarget appends in place, so an older list object must never be the
-    live one). The kernel keeps the `_target_list` write on every walk --
-    a walk that hands nothing back too: its writes ride the next record or
-    DONE. Each tick's list is a new object, as Python's was."""
-    seen = {}
-
-    def script(w, t):
-        _volleys(w, t)
-        galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
-        for g in (galaxy.GetPhaserSystem(), galaxy.GetTorpedoSystem(),
-                  vorcha.GetPulseWeaponSystem()):
-            seen.setdefault((w.native, w.label(g)), []).append(
-                g.__dict__["_target_list"])     # held: never reused
-
-    _both(monkeypatch, _DUEL, script, 120)
-    assert len(seen) == 3, sorted(seen)
-    for (arm, label), lists in seen.items():
-        assert len(lists) == 120
-        assert all(a is not b for a, b in zip(lists, lists[1:])), \
-            (arm, label)
-
-
 # ── Round trips Task 2: beam sustain and idle stops as logged writes ─────────
 
 def _spawn_hook(mp, act):
@@ -1142,50 +1054,6 @@ def test_beam_edge_is_logged_writes_and_entries(monkeypatch):
     assert counts["k1_entries"]["WEAPON_FIRED"] == len(sounds[True]), counts
 
 
-def test_logged_target_offset_is_the_walk_object(monkeypatch):
-    """Review Focus 2 (round trips): a lit beam's logged stamp, then a
-    tube's launch of the same pump session, whose spawn (its SPAWN
-    delivery at the session's end) reads each lit bank's _target_offset.
-    It must be that walk's offset OBJECT (identity, not a copy, and not
-    last tick's: fire control native only, M8.8): the held offset is a new
-    object every tick. As the recorded Python, which read it mid-walk."""
-    seen = {}
-
-    def script(w, t):
-        galaxy = w.ships["Galaxy"]
-        g, torps = galaxy.GetPhaserSystem(), galaxy.GetTorpedoSystem()
-        if t == 0:
-            obs = seen[w.native] = []
-            g.SetSingleFire(0)
-            g.StartFiring(w.ships["Vorcha"], TGPoint3(0.5, 1.0, -0.25))
-            torps.StartFiring(w.ships["Vorcha"])
-
-            def spy(_tube, _w=w, _g=g, _obs=obs):
-                for i in range(_g.GetNumWeapons()):
-                    bank = _g.GetWeapon(i)
-                    if not bank.__dict__.get("_firing"):
-                        continue
-                    off = bank.__dict__.get("_target_offset")
-                    _obs.append((_w.n, _w.label(bank),
-                                 off is _g.__dict__.get("_held_offset"),
-                                 _w.label(bank.__dict__.get("_target"))))
-            _spawn_hook(w.mp, spy)
-        elif t % 40 == 20:
-            # One bank drops out; it relights (an edge) while the others
-            # sustain; the tubes are reloaded by hand to launch again.
-            g.GetWeapon((t // 40) % g.GetNumWeapons()).StopFiring()
-            for i in range(torps.GetNumWeapons()):
-                torps.GetWeapon(i).SetNumReady(1)
-        # A new offset object every tick (the same value).
-        g._held_offset = TGPoint3(0.5, 1.0, -0.25)
-
-    _ref, _nat, counts = _both(monkeypatch, _DUEL, script, 700)
-    assert _norm(seen[True]) == recorded_side("seen", seen[True])
-    # Some launch read a stamp made in the same tick's pump.
-    assert any(o[2] for o in seen[True] if o[0] > 1), seen[True][:20]
-    assert counts["k1_logged"]["beam_sustain"] > 0, counts
-
-
 class _Loop:
     def __init__(self, log, label):
         self.log, self.label = log, label
@@ -1215,7 +1083,7 @@ def test_firing_bank_stop_is_logged_with_its_loop_stop(monkeypatch):
             # The lit bank becomes unable to fire: K1 stops it, firing.
             g = w.ships["Galaxy"].GetPhaserSystem()
             for i in range(g.GetNumWeapons()):
-                if g.GetWeapon(i).__dict__.get("_firing"):
+                if g.GetWeapon(i)._firing:
                     g.GetWeapon(i).SetDisabledPercentage(1.5)
                     break
         if t == 699:
@@ -1226,204 +1094,6 @@ def test_firing_bank_stop_is_logged_with_its_loop_stop(monkeypatch):
     assert stops[True] and _norm(stops[True]) == recorded_side("stops", stops[True])
     assert counts["k1_logged"]["firing_bank_stop"] > 0, counts
     assert counts["k1_entries"]["LOOP_STOP"] > 0, counts
-
-
-_TRACED = ("_firing", "_beam_on_countdown", "_target", "_target_offset")
-
-
-def _trace_value(w, name, value):
-    if name == "_target":
-        return w.label(value)
-    if name == "_target_offset":
-        if value is None:
-            return None
-        held = any(value is g.__dict__.get("_held_offset") for g in w.systems)
-        return (_hexes3(value) if isinstance(value, TGPoint3)
-                else repr(value), held)
-    return _t(value)
-
-
-#: The beam sustain's stamps K1 skips when they change nothing (phase 6
-#: A3: `_firing` already True, `_target` the same object, `_target_offset`
-#: the same held-offset object).
-_NO_OP_SKIPPABLE = ("_firing", "_target", "_target_offset")
-
-
-def _without_no_op_stamps(want, got, starts):
-    """Check the native trace `got` is the recorded Python trace `want`
-    with only no-op stamps left out, and return how many were: walking
-    `want` in order, each entry is either the next native entry (equal) or
-    a stamp of a _NO_OP_SKIPPABLE field whose value is the one the leaf
-    already holds natively at that point (its pump-start value, `starts`,
-    then each matched native write of that tick). By traced value, so an
-    offset by .hex() and held-object identity; the goldens pin the offset
-    OBJECT."""
-    got = _norm(got)
-    i = skipped = 0
-    tick, cur = None, {}
-    for r in want:
-        n, _cls, label, name, val = r
-        if n != tick:
-            tick = n
-            cur = {k: _norm(v) for k, v in starts.get(n, {}).items()}
-        if i < len(got) and got[i] == r:
-            cur[(label, name)] = val
-            i += 1
-            continue
-        assert name in _NO_OP_SKIPPABLE and cur.get((label, name)) == val, \
-            ("a Python write K1 did not make, and not a no-op", r,
-             cur.get((label, name)), got[i] if i < len(got) else None)
-        skipped += 1
-    assert i == len(got), ("native writes Python did not make", got[i:i + 5])
-    return skipped
-
-
-def test_bank_write_order_matches_python(monkeypatch):
-    """Per bank class (a disabled phaser bank among them), the pump's writes of _firing, _beam_on_countdown,
-    _target and _target_offset on every leaf, in order, with their values
-    (offsets by .hex() and walk-object identity): equal to the recorded
-    Python, whose writes went through the class's __setattr__; K1's logged
-    writes go through apply_writes' quiet setters, traced at the setter. Phasers, cannons and
-    tubes all walk (_volleys), and both new logged paths run."""
-    traces = {}
-    real_quiet = nc._quiet_setter
-    real_pump = host_loop._pump_held_weapons
-    state = {"w": None, "on": False, "leaves": set()}
-
-    def note(obj, name, value):
-        w = state["w"]
-        if state["on"] and name in _TRACED and id(obj) in state["leaves"]:
-            traces[w.native].append((w.n, type(obj).__name__, w.label(obj),
-                                     name, _trace_value(w, name, value)))
-
-    def quiet(cls, name):
-        setter, kind = real_quiet(cls, name)
-
-        def traced(obj, value, _s=setter, _n=name):
-            note(obj, _n, value)
-            return _s(obj, value)
-        return traced, kind
-
-    starts = {}     # tick -> {(label, field): traced value at pump start}
-
-    def pump(ships, dt):
-        w = state["w"]
-        if w is not None and w.native:
-            assert w.n not in starts, "one pump a tick"
-            starts[w.n] = {
-                (w.label(leaf), name): _trace_value(
-                    w, name, leaf.__dict__.get(name))
-                for leaf in w.leaves for name in _NO_OP_SKIPPABLE}
-        state["on"] = True
-        try:
-            return real_pump(ships, dt)
-        finally:
-            state["on"] = False
-
-    for cls in (ws.PhaserBank, ws.PulseWeapon, ws.TorpedoTube):
-        real_set = cls.__setattr__
-
-        def setattr_(self, name, value, _real=real_set):
-            note(self, name, value)
-            _real(self, name, value)
-        monkeypatch.setattr(cls, "__setattr__", setattr_)
-    monkeypatch.setattr(nc, "_quiet_setter", quiet)
-    monkeypatch.setattr(host_loop, "_pump_held_weapons", pump)
-
-    def script(w, t):
-        if t == 0:
-            state["w"] = w
-            state["leaves"] = {id(leaf) for leaf in w.leaves}
-            traces[w.native] = []
-            # A phaser bank that cannot fire, all banks tried: idle energy
-            # bank stops too.
-            g = w.ships["Galaxy"].GetPhaserSystem()
-            g.GetWeapon(0).SetDisabledPercentage(1.5)
-            g.SetSingleFire(0)
-        _volleys(w, t)
-
-    _ref, _nat, counts = _both(monkeypatch, _DUEL, script, 240)
-    want = recorded_side("traces", traces[True])
-    skipped = _without_no_op_stamps(want, traces[True], starts)
-    # Phase 6 A3: the sustain's stamps that change nothing are not written;
-    # every one the recorded Python wrote and K1 did not is such a stamp.
-    assert skipped > 0
-    assert skipped == counts["k1_logged"]["beam_sustain_skips"], \
-        (skipped, counts["k1_logged"])
-    classes = {c for _n, c, _l, _f, _v in traces[True]}
-    assert classes == {"PhaserBank", "PulseWeapon", "TorpedoTube"}, classes
-    assert any(f == "_beam_on_countdown" for _n, _c, _l, f, _v
-               in traces[True]), "no energy bank stop"
-    assert counts["k1_logged"]["beam_sustain"] > 0, counts
-    assert counts["k1_logged"]["idle_bank_stop"] > 0, counts
-
-
-# ── Final review A2: a raise in materialise does not strand later writes ────
-
-class _OffsetBoom(Exception):
-    pass
-
-
-def test_materialise_raise_applies_later_writes(monkeypatch):
-    """The binding's write apply fetches the walk's offset object
-    (materialise) mid-log, inside combat_k1_next (C-applied write logs).
-    If that raises, the writes
-    logged after it -- already in the mirror -- are still applied, in order,
-    and the exception propagates out of run_k1 as it is: the mirror still
-    equals the objects. (The log-level semantics, notes included, are pinned
-    against apply_writes by tests/unit/test_native_write_apply.py.)"""
-    with monkeypatch.context() as mp:
-        w = World(mp, True, _DUEL, "k1_materialise_raise")
-        phasers = w.ships["Galaxy"].GetPhaserSystem()
-        real = _h.combat_k1_next
-        real_mat = nc._K1Walk.materialise
-        armed, inside, fired = [], [], []
-
-        def spy():
-            inside.append(True)
-            try:
-                return real()
-            finally:
-                inside.pop()
-
-        def materialise(walk, n, h):
-            # A logged marker of the phasers' walk, first fetched while the
-            # binding applies a record's writes.
-            if armed and inside and walk.walk != n \
-                    and h == phasers.__dict__["_nslot"]:
-                del armed[:]
-                fired.append(n)
-                raise _OffsetBoom("offset")
-            return real_mat(walk, n, h)
-        mp.setattr(_h, "combat_k1_next", spy)
-        mp.setattr(nc._K1Walk, "materialise", materialise)
-        try:
-            phasers.StartFiring(w.ships["Vorcha"])
-            for _ in range(5):
-                w.tick()
-            phasers.SetForceUpdate(1)
-            # A lit bank's stamp is logged only when its held-offset object
-            # is new (phase 6 A3): re-assigning it (a push) stamps them all.
-            phasers._held_offset = phasers.__dict__.get("_held_offset")
-            armed.append(True)
-            with pytest.raises(_OffsetBoom):
-                w.tick()
-            assert fired, "no logged marker reached materialise"
-            assert phasers.__dict__["_force_update"] is False
-            assert _h.combat_k1_depth() == 0
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
-            # The raise left the banks without what K1 stamped, so no
-            # offset source is trusted: the next tick stamps them again.
-            seen = []
-            mp.setattr(nc._K1Walk, "materialise",
-                       lambda walk, n, h: (seen.append(h) if walk.walk != n
-                                           else None,
-                                           real_mat(walk, n, h))[1])
-            w.tick()
-            assert phasers.__dict__["_nslot"] in seen, seen
-        finally:
-            w.close()
 
 
 # ── The effect queue (combat fire events, Task 2) ────────────────────────────
@@ -1927,13 +1597,12 @@ def test_last_round_debits_like_python(monkeypatch):
         _tube_volley(w, t)
         tube_rows = []
         for tube in _weapons(torps):
-            d = tube.__dict__
-            tube_rows.append((_t(d["_num_ready"]), _t(d["_last_fire_time"]),
-                              [x.hex() for x in d["_reload_timers"]],
-                              [x.hex() for x in d["_reload_advanced_at"]]))
+            tube_rows.append((_t(tube._num_ready), _t(tube._last_fire_time),
+                              [x.hex() for x in tube._reload_timers],
+                              [x.hex() for x in tube._reload_advanced_at]))
         state.setdefault(w.native, []).append((
             _t(torps.GetCurrentAmmoType().GetAvailable()),
-            _t(torps.__dict__["_last_system_fire_time"]), tube_rows))
+            _t(torps._last_system_fire_time), tube_rows))
 
     (rw, rl, _), (nw, nl, counts) = _launch_arms(monkeypatch, script, 95)
     assert _norm(state[True]) == recorded_side("state", state[True])
@@ -2044,8 +1713,8 @@ def _pulse_volley(w, t):
         for i, c in enumerate(_weapons(cannons)):
             c.SetPowerSetting(i % 3)
         cannons.StartFiring(w.ships["Galaxy"], TGPoint3(0.5, 1.0, -0.25))
-    w.pulse_state.append([(c.__dict__["_charge_level"].hex(),
-                           c.__dict__["_cooldown_remaining"].hex())
+    w.pulse_state.append([(c._charge_level.hex(),
+                           c._cooldown_remaining.hex())
                           for c in _weapons(cannons)])
 
 

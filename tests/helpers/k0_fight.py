@@ -32,6 +32,7 @@ from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGMatrix3
 from engine.core import step_memo
+from tests.helpers.attr_view import AttrView
 
 DT = 1.0 / 60.0
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
@@ -142,8 +143,9 @@ class World:
         App.g_kSetManager.DeleteSet(self.tag)
 
     def state(self, w):
-        """One weapon's charging / reload state, every bit."""
-        d = w.__dict__
+        """One weapon's charging / reload state, every bit. Read as
+        attributes: the row owns these fields since Stage 3b."""
+        d = AttrView(w)
         watcher = d.get("_charge_watcher")
         return (
             self.label(w),

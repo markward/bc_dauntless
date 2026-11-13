@@ -695,3 +695,297 @@ def test_mirror_off_ref_write_survives_hand_back(monkeypatch):
     o.t = s2                        # mirror off: a plain __dict__ store
     nc._drop(o)
     assert o.__dict__["t"] is s2
+
+
+# ── Stage 3b Task 8: the weapon fields are owned; no weapon write-back ─────
+# Every field K0, K1 and K2 write (re-derived from their write sites:
+# k0_charging.cc Field:: writes, k1_fire_control.cc / k2_beams.cc names),
+# by the class that declares it.
+
+OWNED_WEAPON = {
+    "_EnergyWeaponFireMixin": ["_charge_level", "_firing", "_depleted",
+                               "_beam_on_countdown", "_dwell"],
+    "Weapon": ["_firing", "_target", "_target_offset", "_fire_timer"],
+    "WeaponSystem": ["_target", "_target_offset", "_fire_timer", "_fire_held",
+                     "_held_target", "_held_offset", "_target_list",
+                     "_force_update", "_group_fire_mode", "_last_weapon_idx",
+                     "_last_group_fired"],
+    "PulseWeapon": ["_cooldown_remaining"],
+    "TorpedoTube": ["_reload_timers", "_reload_advanced_at", "_num_ready",
+                    "_last_fire_time"],
+    "TorpedoSystem": ["_last_system_fire_time"],
+    "TorpedoAmmoType": ["_available"],
+    "TractorBeamSystem": ["_next_emitter_index", "_was_firing",
+                          "_engage_state"],
+}
+_OWNED_WEAPON_NAMES = {n for names in OWNED_WEAPON.values() for n in names}
+
+
+def test_weapon_fields_are_owned():
+    import inspect
+    from engine.appc import weapon_subsystems as ws
+    for cls_name, names in OWNED_WEAPON.items():
+        cls = getattr(ws, cls_name)
+        for n in names:
+            assert isinstance(inspect.getattr_static(cls, n), nc.OwnedField), (
+                cls_name, n)
+
+
+def _fight(mp, ticks, ops=("fire",) * 4 + ("fire_pulse", "player_torps")):
+    """A two-ship k1_fight scene (combat_stress) run `ticks` ticks with a
+    firing op stream: every kernel native."""
+    from tests.helpers import bc_assets, k1_fight
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    scene = k1_fight._Scene(mp, k1_fight.ON, ships="2")
+    return scene.run(1, ops, ticks=ticks)
+
+
+def _weapon_objects(scene):
+    out = list(scene.systems) + list(scene.weapons)
+    for g in scene.torpedo_systems:
+        for slot in range(g.GetNumAmmoTypes()):
+            ammo = g.GetAmmoType(slot)
+            if ammo is not None:
+                out.append(ammo)
+    return out
+
+
+def test_registered_weapon_dict_has_no_owned_keys():
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 10)
+        seen = set()
+        for obj in _weapon_objects(scene):
+            d = obj.__dict__
+            assert "_nslot" in d, type(obj).__name__
+            for name, field in nc._owned_fields_of(type(obj)):
+                if name in d:
+                    # Only an unnameable referent stays in __dict__ (§3.3).
+                    assert isinstance(field, nc.OwnedRef), (
+                        type(obj).__name__, name)
+                    assert _h.combat_get_ref(d["_nslot"], nc._fid(name)) \
+                        == nc.REF_UNREPRESENTABLE, (type(obj).__name__, name)
+                getattr(obj, name)          # reads back from the row
+                if name in _OWNED_WEAPON_NAMES:
+                    seen.add(name)
+            w = d.get("_charge_watcher")
+            if w is not None:
+                assert "_value" not in w.__dict__
+    assert seen == _OWNED_WEAPON_NAMES, sorted(_OWNED_WEAPON_NAMES - seen)
+
+
+def test_charge_drains_and_refills_through_the_row():
+    from engine.appc import weapon_subsystems as ws
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 0)
+        banks = [w for w in scene.weapons if isinstance(w, ws.PhaserBank)]
+        trace = {id(b): [] for b in banks}
+
+        def record(sc):
+            for b in banks:
+                assert "_charge_level" not in b.__dict__
+                level = b.GetChargeLevel()
+                assert level == _h.combat_dump(_row(b))["_charge_level"]
+                trace[id(b)].append(level)
+
+        scene.run(1, ("fire",) * 6 + ("stop",), ticks=240,
+                  before_frame=record)
+    assert any(any(b < a for a, b in zip(t, t[1:])) for t in trace.values())
+    assert any(any(b > a for a, b in zip(t, t[1:])) for t in trace.values())
+
+
+def _player_phasers_and_foe(scene):
+    player = scene.player
+    system = player.GetPhaserSystem()
+    foe = scene._foes(player)[0]
+    return system, foe
+
+
+def test_target_list_and_held_target_read_back():
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 0)
+        system, foe = _player_phasers_and_foe(scene)
+        system.StopFiring()
+        system.StartFiring(foe)
+        assert system.IsInTargetList(foe)
+        assert system.GetNumTargets() == 1
+        assert system._held_target is foe
+        assert type(system._target_list) is tuple
+        d = system.__dict__
+        assert not ({"_target_list", "_held_target", "_fire_held"} & set(d))
+
+
+class _Unnamed:
+    """A script-made target the mirror cannot name (no row)."""
+
+    def IsDead(self):
+        return 0
+
+
+def test_unnameable_target_reads_back_on_the_real_classes():
+    """Review Focus 2 on WeaponSystem / Weapon: a target with no mirror row,
+    set by SetTarget or added to the target list, reads back as itself."""
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 0)
+        system, foe = _player_phasers_and_foe(scene)
+        bank = system.GetWeapon(0)
+        ghost = _Unnamed()
+        bank.SetTarget(ghost)
+        assert bank.GetTarget() is ghost
+        system.SetTarget(ghost)
+        assert system.GetTarget() is ghost
+        system.StopFiring()
+        system._add_target(foe)
+        system._add_target(ghost)
+        assert system.GetNumTargets() == 2
+        assert system.IsInTargetList(ghost) and system.IsInTargetList(foe)
+        assert system._target_list == (foe, ghost)
+        assert _h.combat_get_ids(_row(system), nc._fid("_target_list")) \
+            == (_row(foe), nc.REF_UNREPRESENTABLE)
+        # A tick of the pump: the walk cannot name the ghost, so it does not
+        # fire (a counted no-fire) and never rewrites the list.
+        from engine import host_loop
+        from engine.core.loop import TICK_DELTA
+        system._fire_held = True
+        host_loop._pump_held_weapons(list(scene.ships), TICK_DELTA)
+        assert system._target_list == (foe, ghost)
+        assert nc.owned_ref_counts()["ref_list_mismatch"] == 0
+
+
+def test_kernels_log_no_weapon_write():
+    """Over a fight every write the applier stores is a damage write: no
+    weapon field (each (class, field) the applier asks _quiet_setter for is
+    traced), and the kernels' records carry no write."""
+    asked = set()
+    real = nc._quiet_setter
+
+    def tracing(cls, name):
+        asked.add(name)
+        return real(cls, name)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(nc, "_quiet_setter", tracing)
+        scene = _fight(mp, 60)
+        c = scene.counts
+    assert not (asked & _OWNED_WEAPON_NAMES), sorted(asked)
+    assert c["k0_logged_writes"] == 0
+    assert c["k1_records"] > 0 and c["k0_records"]["DONE"] > 0
+
+
+def test_dropped_weapon_does_not_fire_until_its_row_returns():
+    """Spec §3.3: a dropped weapon keeps its last values readable and is
+    neither charged nor fired while it has no row."""
+    from engine import host_loop
+    from engine.core.loop import TICK_DELTA
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 0)
+        system, foe = _player_phasers_and_foe(scene)
+        bank = system.GetWeapon(0)
+        bank.SetChargeLevel(bank.GetMaxCharge() * 0.25)
+        nc._drop(bank)
+        assert "_nslot" not in bank.__dict__
+        level = bank.GetChargeLevel()
+        assert level == bank.__dict__["_charge_level"]
+        system.StartFiring(foe)
+        before = nc.counts()["k1_no_fire"].get("stale_row", 0)
+        ships = list(scene.ships)
+        for _ in range(5):
+            host_loop._advance_weapons(ships, TICK_DELTA)
+            host_loop._pump_held_weapons(ships, TICK_DELTA)
+        assert bank.GetChargeLevel() == level           # not charged
+        assert not bank.IsFiring()                      # not fired
+        assert nc.counts()["k1_no_fire"].get("stale_row", 0) > before
+        # Its row back: charged again.
+        nc.register(bank, "Subsystem")
+        nc.push_field(system, "_children")
+        system.StopFiring()
+        host_loop._advance_weapons(ships, TICK_DELTA)
+        assert bank.GetChargeLevel() > level
+        assert "_charge_level" not in bank.__dict__
+
+
+def test_pulse_watcher_value_reads_the_row():
+    from engine.appc import weapon_subsystems as ws
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 0)
+        cannon = next(w for w in scene.weapons
+                      if isinstance(w, ws.PulseWeapon))
+        w = cannon._charge_watcher
+        assert w._owner is cannon
+        assert "_value" not in w.__dict__
+        fid = nc._fid("_watch_value")
+        _h.combat_set_f(_row(cannon), fid, 0.375)
+        assert w.GetWatchedVariable() == 0.375
+        w._update(0.5)
+        assert "_value" not in w.__dict__
+        assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.5
+        nc._drop(cannon)
+        assert w.__dict__["_value"] == 0.5
+        assert w.GetWatchedVariable() == 0.5
+
+
+def test_tube_capacity_change_mid_fight_resizes_both_lists():
+    """Review Focus 1 on a real TorpedoTube: a capacity change resizes both
+    slot lists with `_max_ready`, so K0 never meets a mismatch (no
+    slot_heal refusal) and the tube reloads."""
+    from engine import host_loop
+    from engine.appc import weapon_subsystems as ws
+    from engine.core.loop import TICK_DELTA
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 20)
+        tube = next(w for w in scene.weapons
+                    if isinstance(w, ws.TorpedoTube))
+        n = tube.GetMaxReady() + 2
+        tube._max_ready = n
+        row = _h.combat_dump(_row(tube))
+        assert len(row["_reload_timers"]) == n
+        assert len(row["_reload_advanced_at"]) == n
+        assert len(tube._reload_timers) == len(tube._reload_advanced_at) == n
+        tube.SetNumReady(0)                 # every slot cooling from now
+        tube._reload_delay = 1.0            # a short reload, for the test
+        ships = list(scene.ships)
+        ready = tube.GetNumReady()
+        import App
+        from engine.core import loop as game_loop
+        for _ in range(4 * 60):
+            App.g_kTimerManager._time += TICK_DELTA
+            game_loop._update_ship_subsystems()     # power: the reload rate
+            host_loop._advance_weapons(ships, TICK_DELTA)
+            if tube.GetNumReady() > ready:
+                break
+        refusals = nc.counts()["k0_refusals"]
+    assert refusals["slot_heal"] == 0, refusals
+    assert tube.GetNumReady() > ready
+
+
+def test_a_kernel_written_target_is_kept_alive():
+    """Task 7 ruling (spec §3.3): an owned ref keeps what it names alive. A
+    Fire's target is written by the kernel in the row only, so the driver
+    keeps it in the weapon's `_target_keep` as a Python write would."""
+    with pytest.MonkeyPatch.context() as mp:
+        scene = _fight(mp, 0)
+        system, foe = _player_phasers_and_foe(scene)
+        fired = [b for b in (system.GetWeapon(i)
+                             for i in range(system.GetNumWeapons()))
+                 if b.Fire(foe, None)]
+        assert fired, "no bank could fire at the foe"
+        for bank in fired:
+            assert bank._target is foe
+            assert bank.__dict__.get("_target_keep") is foe
+
+
+def test_mirror_switched_off_reads_the_live_row(monkeypatch):
+    """A reset switches the mirror off while rows live on (a fire-control
+    call then makes it live again: test_native_configure): an owned value
+    is still read from its row, which is its only copy; a write while off
+    goes to the dict and wins."""
+    o = _Owned()
+    nc.register(o, "Subsystem")
+    o.x = 2.5
+    r = _refs()
+    a = _object()
+    r.t, r.tl = a, [a]
+    monkeypatch.setattr(nc, "_enabled", False)
+    assert o.x == 2.5
+    assert r.t is a and r.tl == (a,)
+    o.x = 3.0
+    assert o.x == 3.0 and o.__dict__["x"] == 3.0

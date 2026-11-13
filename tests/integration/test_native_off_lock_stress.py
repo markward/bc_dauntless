@@ -77,6 +77,7 @@ from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split
 from tests.helpers.k3_fight import compare_calls
 from tests.helpers import k1_fight as k1d
+from tests.helpers.attr_view import AttrView
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_gil_probe_arm"),
@@ -226,7 +227,7 @@ def _rate_bank(scene):
     banks = [w for w in scene.emitters if isinstance(w, ws.PhaserBank)]
     start = (scene.tick // RATE_EVERY) % len(banks)
     for w in banks[start:] + banks[:start]:
-        d = w.__dict__
+        d = AttrView(w)
         rate = d.get("_recharge_rate", 0.0)
         if (d.get("_nslot") is not None and rate > 0.0
                 and d["_max_charge"] - d["_charge_level"] > rate * TICK_DELTA):

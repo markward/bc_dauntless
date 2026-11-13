@@ -84,7 +84,10 @@ class _WatchedValue:
     (our design, native App layer Stage 3a): the watcher's own copy lives in
     `__dict__["_value"]`; once its owner's row owns the value (native_combat.
     _own_watch_values pops the copy) a read comes from the row and a write
-    goes to it. An unadopted watcher never leaves its dict."""
+    goes to it. A pulse weapon's adopted charge watcher (`_owner`) likewise,
+    its value the weapon row's `_watch_value` (Stage 3b; native_combat.
+    charge_watcher_row_value). An unadopted watcher never leaves its
+    dict."""
 
     def __get__(self, obj, owner=None):
         if obj is None:
@@ -95,11 +98,16 @@ class _WatchedValue:
             pass
         if obj._watch_owner is not None:
             return _native().watcher_row_value(obj)
+        if obj._owner is not None:          # a pulse weapon's (Stage 3b)
+            return _native().charge_watcher_row_value(obj)
         raise AttributeError("_value")
 
     def __set__(self, obj, value) -> None:
         if obj._watch_owner is not None and _native().set_watcher_row_value(
                 obj, value):
+            obj.__dict__.pop("_value", None)
+        elif obj._owner is not None \
+                and _native().set_charge_watcher_row_value(obj, value):
             obj.__dict__.pop("_value", None)
         else:
             obj.__dict__["_value"] = value

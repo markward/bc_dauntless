@@ -227,11 +227,14 @@ struct K1Kernel::Session {
     std::vector<int64_t> retry;
     size_t retry_pos = 0;
 
-    // The session's write log, and, one for one, the mirror value each
-    // write replaced (rolled back by a no-fire before the walk's first shot,
-    // or by a throw).
+    // The mirror value each write replaced (rolled back by a no-fire before
+    // the walk's first shot, or by a throw): one per write, so its size is
+    // the session's write count (every mark below). And, one for one with
+    // it, the write trace (THE TRACE, k1_fire_control.h): kept only when
+    // `trace` is set (tests); in play the kernel logs no write.
     std::vector<K1Write> writes;
     std::vector<K1Undo> undo;
+    bool trace = false;
     // The session's queue entries (THE EFFECT QUEUE), each placed after the
     // writes logged before it. A throw drops them with the session restore
     // (next()); a walk's rollback drops its own.
@@ -297,7 +300,7 @@ static void k1_roll_back(Mirror& m, K1Kernel::Session& s, size_t mark) {
         }
         s.undo.pop_back();
     }
-    s.writes.resize(mark);
+    if (s.writes.size() > mark) s.writes.resize(mark);
     // The walk's first logged stamp is gone: materialise runs at its next.
     if (s.walk_stamp && s.walk_stamp_pos >= mark) s.walk_stamp.reset();
 }
@@ -339,9 +342,11 @@ private:
         return r && r->weapon_kind == leaf_kind_of(sysrow().weapon_kind);
     }
 
-    // ── The write log: made in the mirror, logged for Python ───────────────
+    // ── The writes: made in the mirror (the row owns every field K1 writes:
+    // native App layer Stage 3b), traced only when the session is traced
+    // (THE TRACE). Each write's undo is pushed before its log() call.
     void log(int64_t h, const char* field, K1Value v) {
-        s_.writes.push_back(K1Write{h, field, std::move(v)});
+        if (s_.trace) s_.writes.push_back(K1Write{h, field, std::move(v)});
     }
     // Every write reads the value it replaces first (a gone row throws there,
     // before anything is changed), writes the mirror, then logs.
@@ -416,7 +421,7 @@ private:
                 if (const SubsystemRow* sr = subrow(s_.sys)) {
                     if (!s_.walk_stamp) {
                         s_.walk_stamp = sr->held_offset_stamp;
-                        s_.walk_stamp_pos = s_.writes.size() - 1;
+                        s_.walk_stamp_pos = s_.undo.size() - 1;
                     }
                     m_.set_target_offset_source(h, s_.sys, *s_.walk_stamp);
                 }
@@ -477,7 +482,7 @@ private:
 
     // ── The effect queue: entries in walk order, after the writes before ──
     void enqueue(K1Effect kind, int64_t a, int64_t b = -1) {
-        s_.entries.push_back(K1Entry{kind, a, b, s_.writes.size(), {}});
+        s_.entries.push_back(K1Entry{kind, a, b, s_.undo.size(), {}});
         ++c_.entries[static_cast<size_t>(kind)];
     }
 
@@ -593,7 +598,7 @@ private:
         s_.writes.clear();
         r.entries = std::move(s_.entries);
         s_.entries.clear();
-        s_.undo.clear();  // delivered: Python applies them
+        s_.undo.clear();  // the writes stand: nothing left to roll back
         s_.st = St::DONE;
         uint64_t seen = 0;
         for (size_t i = 0; i < c_.no_fire.size(); ++i)
@@ -919,7 +924,7 @@ void Walker::start_walk(int64_t sys, int64_t ship) {
 // _sync_firing_event (WS:2746), _can_engage (WS:2780).
 
 void Walker::tractor_walk(int64_t sys, bool start) {
-    const size_t mark = s_.writes.size();
+    const size_t mark = s_.undo.size();
     const size_t emark = s_.entries.size();
     try {
         if (start)
@@ -1383,7 +1388,7 @@ std::optional<Walker::PulsePlan> Walker::plan_pulse_launch(
 // delivery's, once the bolt exists (M4): no entry here.
 void Walker::log_pulse_launch(int64_t cannon, const PulsePlan& p) {
     s_.entries.push_back(
-        K1Entry{K1Effect::SPAWN, cannon, -1, s_.writes.size(), p.spawn});
+        K1Entry{K1Effect::SPAWN, cannon, -1, s_.undo.size(), p.spawn});
     ++c_.entries[static_cast<size_t>(K1Effect::SPAWN)];
     write_float(cannon, Field::_charge_level, "_charge_level", p.charge);
     write_float(cannon, Field::_cooldown_remaining, "_cooldown_remaining",
@@ -1416,7 +1421,7 @@ void Walker::log_launch(int64_t tube, int64_t target, const LaunchPlan& p) {
     if (p.debit)
         write_int(p.spawn.ammo, Field::_available, "_available", p.available);
     s_.entries.push_back(
-        K1Entry{K1Effect::SPAWN, tube, -1, s_.writes.size(), p.spawn});
+        K1Entry{K1Effect::SPAWN, tube, -1, s_.undo.size(), p.spawn});
     ++c_.entries[static_cast<size_t>(K1Effect::SPAWN)];
     enqueue(K1Effect::WEAPON_FIRED, tube, target);
     enqueue(K1Effect::AMMO_CONSUMED, tube);
@@ -1428,7 +1433,7 @@ void Walker::log_launch(int64_t tube, int64_t target, const LaunchPlan& p) {
 // self.Fire(target=None, offset=None)` -- TorpedoTube.Fire's decision
 // (CanFire; no aim, no cone) and, when it fires, the launch with no target.
 std::optional<K1NoFire> Walker::dumb_fire(int64_t tube) {
-    const size_t mark = s_.writes.size();
+    const size_t mark = s_.undo.size();
     Outcome o;
     try {
         // _dewarp_blocks_fire: the parent ship sliding onto its warp-in
@@ -1663,7 +1668,7 @@ K1Record Walker::run() {
             // Fire returns False, a counted no-fire.
             const int64_t w = s_.weapon;
             const int64_t t = s_.fire_target;
-            const size_t mark = s_.writes.size();
+            const size_t mark = s_.undo.size();
             s_.result = 0;
             s_.st = St::WALK_END;
             Outcome o;
@@ -1706,7 +1711,7 @@ K1Record Walker::run() {
                 break;
             }
             // The walk's rollback mark: before its first write (NO FIRE).
-            s_.walk_mark = s_.writes.size();
+            s_.walk_mark = s_.undo.size();
             s_.walk_entry_mark = s_.entries.size();
             // self._prune_targets(): a NEW list of the live entries.
             std::vector<int64_t> kept;
@@ -1923,7 +1928,7 @@ K1Record Walker::run() {
             // cannot make undoes its own writes and is a no-fire; so is a
             // launch the kernel cannot make.
             const int64_t w = s_.tf_weapon;
-            const size_t mark = s_.writes.size();
+            const size_t mark = s_.undo.size();
             Outcome o;
             try {
                 o = decide(w, s_.fire_target);
@@ -2010,7 +2015,7 @@ K1Record Walker::run() {
 
 // ── K1Kernel ─────────────────────────────────────────────────────────────────
 
-K1Kernel::K1Kernel(Mirror& m) : m_(m) {}
+K1Kernel::K1Kernel(Mirror& m, bool trace) : m_(m), trace_(trace) {}
 K1Kernel::~K1Kernel() = default;
 
 void K1Kernel::clear() { sessions_.clear(); }
@@ -2018,6 +2023,7 @@ void K1Kernel::clear() { sessions_.clear(); }
 void K1Kernel::begin_pump(std::vector<int64_t> ships, double dt, double now,
                           bool use_memo, double drift_now) {
     auto s = std::make_unique<Session>();
+    s->trace = trace_;
     s->pump = true;
     s->ships = std::make_shared<const std::vector<int64_t>>(std::move(ships));
     s->dt = dt;
@@ -2031,6 +2037,7 @@ void K1Kernel::begin_pump(std::vector<int64_t> ships, double dt, double now,
 void K1Kernel::begin_system(int64_t system, double dt, double now,
                             bool use_memo, double drift_now) {
     auto s = std::make_unique<Session>();
+    s->trace = trace_;
     s->pump = false;
     s->sys = system;
     s->dt = dt;
@@ -2045,6 +2052,7 @@ void K1Kernel::begin_tractor(int64_t system, int64_t target,
                              std::optional<Vec3> offset, double now,
                              bool use_memo, double drift_now) {
     auto s = std::make_unique<Session>();
+    s->trace = trace_;
     s->pump = false;
     s->sys = system;
     s->tractor_target = target;
@@ -2060,6 +2068,7 @@ void K1Kernel::begin_tractor(int64_t system, int64_t target,
 void K1Kernel::begin_dumb(int64_t tube, double now, bool use_memo,
                           double drift_now) {
     auto s = std::make_unique<Session>();
+    s->trace = trace_;
     s->pump = false;
     s->weapon = tube;
     s->now = now;
@@ -2074,6 +2083,7 @@ void K1Kernel::begin_fire(int64_t weapon, int64_t target,
                           std::optional<int64_t> ship_target, double now,
                           bool use_memo, double drift_now) {
     auto s = std::make_unique<Session>();
+    s->trace = trace_;
     s->pump = false;
     s->weapon = weapon;
     s->fire_target = target;

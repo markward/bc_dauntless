@@ -248,26 +248,6 @@ class _Scene:
         spy_hits(mp, self.calls, lambda: self.tick, self.label)
         spy_presentation(mp, self.calls, lambda: self.tick, self.label)
 
-        # Evidence that K1 itself walked, per kind: the walked systems whose
-        # offset object Python made (a logged write naming the walk's
-        # offset: _K1Walk.materialise). A walk that stamped no offset is not
-        # seen here (counted in k1_logged.walk_start).
-        self.walked = {}
-        self.walked_names = set()
-        materialise = nc._K1Walk.materialise
-
-        def counting_materialise(walk, n, h, _orig=materialise):
-            first = walk.walk != n
-            offset = _orig(walk, n, h)
-            if first:
-                system = walk.walked
-                k = nc._weapon_kind(system)
-                self.walked[k] = self.walked.get(k, 0) + 1
-                self.walked_names.add(self.label(system))
-            return offset
-
-        mp.setattr(nc._K1Walk, "materialise", counting_materialise)
-
     def label(self, obj):
         """A ship's or weapon's name; any other object (a torpedo, a pulse
         bolt, an event's sink) is numbered by first sight, so two arms that
@@ -417,7 +397,7 @@ class _Scene:
             # the time a lit bank is picked: an idle phaser bank this low no
             # longer starts (it lights only at MinFiringCharge), so only a
             # held beam can run dry.
-            lit = [w for w in self.emitters if w.__dict__.get("_firing")]
+            lit = [w for w in self.emitters if w._firing]
             w = (rng.choice(lit) if lit and rng.random() < 0.5
                  else rng.choice(self.emitters))
             w.SetChargeLevel(w.GetMaxCharge()
@@ -461,49 +441,55 @@ class _Scene:
     # ── Record ───────────────────────────────────────────────────────────────
 
     def record(self):
+        """The rows. Fields are read as attributes: the weapon fields are
+        owned by the C++ row since Stage 3b (spec 2026-11-13 §3), so
+        __dict__ no longer holds them. Three columns were object
+        IDENTITIES of the Python write-back, which Stage 3b deletes:
+        `_target_list_is_new` (a fresh list each walk), the offset's first
+        holder and `offset_is_held_offset` (one offset object per walk).
+        An owned list reads a fresh tuple and an owned offset a fresh
+        TGPoint3, so they now read True, the bank itself and False: the
+        golden A/B shows them change by design (Task 10)."""
         row = []
         for g in self.systems:
-            d = g.__dict__
-            # Whether `_target_list` is a NEW object since the last record:
-            # every walk's prune writes a new list, unchanged or not (K1
-            # logs that write on every walk since round trips Task 1). The
-            # previous object is held, so its id is never reused.
-            lst = d.get("_target_list")
+            f = lambda name, g=g: getattr(g, name, None)  # noqa: E731
+            lst = f("_target_list")
             new = lst is not self.lists.get(id(g))
             self.lists[id(g)] = lst
             row.append((self.label(g), _t(g.IsFiring()),
-                        _t(d.get("_fire_held")), _t(d.get("_force_update")),
-                        _t(d.get("_last_weapon_idx")),
-                        _t(d.get("_last_group_fired")),
-                        _t(d.get("_group_fire_mode")),
-                        self.label(d.get("_held_target")),
-                        [self.label(t) for t in d.get("_target_list", ())],
+                        _t(f("_fire_held")), _t(f("_force_update")),
+                        _t(f("_last_weapon_idx")),
+                        _t(f("_last_group_fired")),
+                        _t(f("_group_fire_mode")),
+                        self.label(f("_held_target")),
+                        [self.label(t) for t in (lst or ())],
                         new))
         first = {}      # id(offset object) -> the first bank holding it
+        held = [g._held_offset for g in self.systems]
+        offsets = []    # held: each read is a new object, ids never reused
         for i, w in enumerate(self.weapons):
-            d = w.__dict__
+            f = lambda name, w=w: getattr(w, name, None)  # noqa: E731
             energy = isinstance(w, ws._EnergyWeaponFireMixin)
             tube = isinstance(w, ws.TorpedoTube)
-            off = d.get("_target_offset")
+            off = f("_target_offset")
+            offsets.append(off)
             if off is not None:
                 first.setdefault(id(off), i)
             row.append((
                 self.label(w), _t(w.IsFiring()),
-                self.label(d.get("_target")),
-                _t(d.get("_fire_timer", 0.0)), _t(d.get("_depleted")),
+                self.label(f("_target")),
+                _t(getattr(w, "_fire_timer", 0.0)), _t(f("_depleted")),
                 w.GetChargeLevel().hex() if energy else None,
-                _t(d.get("_cooldown_remaining")),
+                _t(f("_cooldown_remaining")),
                 _t(w.GetNumReady()) if tube else None,
                 None if off is None else (
                     _hexes(off) if isinstance(off, TGPoint3) else repr(off)),
                 # Which bank's offset is the same OBJECT (ruling P5).
                 None if off is None else first[id(off)],
-                off is not None and any(
-                    off is g.__dict__.get("_held_offset")
-                    for g in self.systems),
+                off is not None and any(off is h for h in held),
                 # What an energy bank's idle StopFiring writes with
                 # `_firing`; K1 logs those writes since round trips Task 2.
-                _t(d.get("_beam_on_countdown")) if energy else None,
+                _t(f("_beam_on_countdown")) if energy else None,
                 # The former missed-wake column (a weapon asleep while not
                 # at rest). Weapon sleep is deleted (Stage 3b, spec
                 # 2026-11-13 §3.4), so it is always ("bool", False): kept

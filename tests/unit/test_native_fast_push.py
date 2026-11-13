@@ -64,44 +64,6 @@ class Probe:
             _h.combat_set_i(h, nc._fid(key), 12345)
 
 
-class _Stored:
-    """A descriptor with its own store and Python (it notes each write),
-    as the deleted NativeWakeField's base was."""
-
-    def __set_name__(self, owner, name) -> None:
-        self._name = name
-
-    def __set__(self, obj, value) -> None:
-        obj.__dict__[self._name] = value
-        obj.events.append(("set", self._name))
-
-
-class _WrappedField(nc.NativeWrapped, _Stored):
-    """_Stored's store, then the push (NativeWrapped._after_set)."""
-
-    def __init__(self, type_=float, key=None) -> None:
-        self._init_native(type_, key)
-
-    def __set__(self, obj, value) -> None:
-        _Stored.__set__(self, obj, value)
-        self._after_set(obj, value)
-
-
-class Waker:
-    """The wrapped descriptors (NativeWrapped._after_set)."""
-
-    _c = _WrappedField(float, key="_charge_level")
-    _n = _WrappedField(int, key="_power_setting")
-    _p = _WrappedField(float, key="_condition")
-
-    def __init__(self):
-        h = _h.combat_register(nc._kind("Subsystem"))
-        _ROWS.append(h)
-        self.__dict__["_nslot"] = h
-        self.events = []
-
-
-
 # ── Inputs ───────────────────────────────────────────────────────────────────
 
 class _F(float):
@@ -317,39 +279,12 @@ def test_mirror_off_never_calls_binding(monkeypatch):
     monkeypatch.setattr(_h, "combat_push_scalar",
                         lambda *a: calls.append(a))
     assert not nc._enabled
-    p, w = Probe(), Waker()
+    p = Probe()
     for attr in _ATTRS:
         setattr(p, attr, 1)
-    w._c, w._n, w._p = 0.5, 2, 0.25
     assert calls == []
-    assert p.__dict__["_f"] == 1 and w.__dict__["_c"] == 0.5
+    assert p.__dict__["_f"] == 1
     assert _h.combat_dump(p.__dict__["_nslot"])["_condition"] == 0.125
-
-
-def test_wrapped_field_push_uses_fast_path(monkeypatch):
-    nc.configure({})
-    w = Waker()
-    h = w.__dict__["_nslot"]
-
-    def _old(*a):
-        raise AssertionError("old push binding called: %r" % (a,))
-    monkeypatch.setattr(_h, "combat_set_f", _old)
-    monkeypatch.setattr(_h, "combat_set_i", _old)
-    before = _fast_pushes()
-    w._c = -0.0
-    w._n = True
-    w._p = 0.75
-    assert _fast_pushes() - before == 3
-    row = _h.combat_dump(h)
-    assert _bits(row["_charge_level"]) == _bits(-0.0)
-    assert row["_power_setting"] == 1
-    assert row["_condition"] == 0.75
-    # Each write: the base's store and Python, then the push.
-    assert w.events == [("set", "_c"), ("set", "_n"), ("set", "_p")]
-    # Unencodable through a wrapped field: the store ran, then the drop.
-    w._c = "x"
-    assert "_nslot" not in w.__dict__
-    assert w.__dict__["_c"] == "x"
 
 
 def test_raw_entry_rejects_caller_bugs_with_system_error():

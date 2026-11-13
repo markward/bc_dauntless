@@ -18,8 +18,8 @@ import math as _math
 from engine.core import ids
 from engine.appc import effect_queue, native_combat
 from engine.appc.native_combat import (
-    NativeField, NativeFloatList, NativeRefField, NativeRefList,
-    NativeSlotMap)
+    NativeField, NativeSlotMap, OwnedField, OwnedFloatList, OwnedOffset,
+    OwnedRef, OwnedRefList)
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import (
@@ -733,18 +733,20 @@ class _EnergyWeaponFireMixin:
     REMOTE_FIRE_PRIORITY = REMOTE_PULSE_PRIORITY
 
     # Mirrored into the native combat row on every write (native_combat).
-    # Reads stay plain instance-dict reads: a NativeField has no __get__.
-    _charge_level = NativeField(float)
-    _firing = NativeField(bool)
+    # The fields the kernels write (K0, K1, K2) are OWNED by the row (native
+    # App layer Stage 3b, spec 2026-11-13 §3; our design): a read is the
+    # row's value, a write pushes, and no copy is kept in __dict__.
+    _charge_level = OwnedField(float)
+    _firing = OwnedField(bool)
     _max_charge = NativeField(float)
     _min_firing_charge = NativeField(float)
-    _depleted = NativeField(bool)
+    _depleted = OwnedField(bool)
     _normal_discharge_rate = NativeField(float)
     _power_setting = NativeField(int)
     # K2 reads the beam-on countdown (UpdateCharge counts it down every tick)
     # and the damage dwell.
-    _beam_on_countdown = NativeField(float)
-    _dwell = NativeField(float)
+    _beam_on_countdown = OwnedField(float)
+    _dwell = OwnedField(float)
     # K0 (the charging kernel) reads the recharge rate.
     _recharge_rate = NativeField(float)
 
@@ -1109,11 +1111,12 @@ class Weapon(ShipSubsystem):
     GetProperty/SetProperty are inherited from ShipSubsystem (subsystems.py:273).
     """
 
-    # Mirrored into the native combat row on every write (native_combat).
-    _firing = NativeField(bool)
-    _target = NativeRefField("Object")
-    _target_offset = NativeField(native_combat.OFFSET)
-    _fire_timer = NativeField(float)
+    # Owned by the native combat row (Stage 3b, spec 2026-11-13 §3): the
+    # kernels write them in the row only.
+    _firing = OwnedField(bool)
+    _target = OwnedRef("Object")
+    _target_offset = OwnedOffset()
+    _fire_timer = OwnedField(float)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -1218,22 +1221,25 @@ class WeaponSystem(PoweredSubsystem):
     Matches Galaxy's SetSingleFire(1) loadout.  Multi-fire / firing-chain
     modes are future work (FiringChainString hardpoint field).
     """
-    # Mirrored into the native combat row on every write (native_combat). The
-    # leaf emitters that derive from WeaponSystem (PhaserBank, PulseWeapon,
-    # TractorBeam) inherit _target / _target_offset / _fire_timer from here.
-    _target = NativeRefField("Object")
-    _target_offset = NativeField(native_combat.OFFSET)
-    _fire_timer = NativeField(float)
-    _fire_held = NativeField(bool)
-    _held_target = NativeRefField("Object")
-    _held_offset = NativeField(native_combat.OFFSET)
-    # An in-place append (_add_target) calls native_combat.push_field.
-    _target_list = NativeRefList("Object")
-    _force_update = NativeField(bool)
-    _last_weapon_idx = NativeField(int)
-    _last_group_fired = NativeField(int)
+    # Mirrored into the native combat row (native_combat). The leaf emitters
+    # that derive from WeaponSystem (PhaserBank, PulseWeapon, TractorBeam)
+    # inherit _target / _target_offset / _fire_timer from here. The fields
+    # fire control (K1) and the beam kernel (K2) write are OWNED by the row
+    # (Stage 3b, spec 2026-11-13 §3; our design): `_target_list` reads a
+    # tuple (an append is a whole write, _add_target), the offsets a fresh
+    # TGPoint3.
+    _target = OwnedRef("Object")
+    _target_offset = OwnedOffset()
+    _fire_timer = OwnedField(float)
+    _fire_held = OwnedField(bool)
+    _held_target = OwnedRef("Object")
+    _held_offset = OwnedOffset()
+    _target_list = OwnedRefList("Object")
+    _force_update = OwnedField(bool)
+    _last_weapon_idx = OwnedField(int)
+    _last_group_fired = OwnedField(int)
     _firing_chain_mode = NativeField(int)
-    _group_fire_mode = NativeField(int)
+    _group_fire_mode = OwnedField(int)
     _single_fire = NativeField(int)
 
     def __init__(self, name: str = ""):
@@ -1366,8 +1372,9 @@ class WeaponSystem(PoweredSubsystem):
 
     def _add_target(self, target) -> None:
         if target is not None and target not in self._target_list:
-            self._target_list.append(target)
-            native_combat.push_field(self, "_target_list")  # in-place append
+            # A whole write: the row owns the list (Stage 3b; it reads a
+            # tuple).
+            self._target_list = list(self._target_list) + [target]
 
     def GetNumTargets(self) -> int:          return len(self._target_list)
 
@@ -1502,7 +1509,8 @@ class TorpedoAmmoType:
     # Mirrored into the native combat row on every write (native_combat).
     # _max_torpedoes is AddAvailable's clamp (K1's native launch debits).
     _unlimited = NativeField(bool)
-    _available = NativeField(int)
+    # Owned by the row (Stage 3b): K1's native launch debits it.
+    _available = OwnedField(int)
     _max_torpedoes = NativeField(int)
 
     def __init__(self, name: str, launch_speed: float = 0.0, power_cost: float = 0.0,
@@ -1592,7 +1600,7 @@ class TorpedoSystem(WeaponSystem):
     # Mirrored into the native combat row on every write (native_combat).
     # _ammo_by_slot is mutated in place by AddAmmoType / RemoveAmmoType, which
     # call native_combat.push_field.
-    _last_system_fire_time = NativeField(float)
+    _last_system_fire_time = OwnedField(float)     # owned (Stage 3b): K1
     _selected_slot = NativeField(native_combat.OPT_INT)
     _ammo_by_slot = NativeSlotMap()
 
@@ -2209,10 +2217,11 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
     TBS_DOCK_STAGE_1  = 4
     TBS_DOCK_STAGE_2  = 5
 
-    # Mirrored: what the K1 tractor walk and the tractor force read and write.
+    # Mirrored: what the K1 tractor walk and the tractor force read and
+    # write. The written ones are owned by the row (Stage 3b).
     _mode = NativeField(int)
-    _was_firing = NativeField(bool)
-    _next_emitter_index = NativeField(int)
+    _was_firing = OwnedField(bool)
+    _next_emitter_index = OwnedField(int)
     _engage_state = native_combat.EngageStateField()
 
     def __init__(self, name: str = ""):
@@ -2434,8 +2443,8 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     call sites.  Inherits Fire/CanFire/StopFiring/UpdateCharge from the mixin.
     """
     # UpdateCharge also counts the cooldown down and drives the charge
-    # watcher every tick.
-    _cooldown_remaining = NativeField(float)
+    # watcher every tick. Owned by the row (Stage 3b): K0 and K1 write it.
+    _cooldown_remaining = OwnedField(float)
     _cooldown_time = NativeField(float)
     # The charge watcher's check count (K0 queues a WATCH entry only when
     # it has checks; WATCH_ALWAYS -1: an unowned watcher, the cannon is
@@ -2676,20 +2685,22 @@ class TorpedoTube(Weapon):
     cooldown after firing.
     """
     # Mirrored into the native combat row on every write (native_combat).
-    _num_ready = NativeField(int)
-    _max_ready = NativeField(int)
-    _last_fire_time = NativeField(float)
+    # What K0 and K1 write is OWNED by the row (Stage 3b, spec 2026-11-13
+    # §3; our design): `_num_ready`, `_last_fire_time` and the two per-slot
+    # lists, which read a tuple; one slot is written with `_set_slot`
+    # (OwnedFloatList.set_at).
+    _num_ready = OwnedField(int)
+    # Its setter resizes both slot lists in the same main-thread block
+    # (_MaxReadyField), so no kernel meets lists of another length (spec
+    # §4.4: K0's `slot_heal` refusal stays 0).
+    _max_ready = native_combat.MaxReadyField()
+    _last_fire_time = OwnedField(float)
     _immediate_delay = NativeField(float)
     _skew_fire = NativeField(bool)
     # K0 (the charging kernel) reads the reload delay and the per-slot lists.
-    # The lists are mostly written IN PLACE (list[i] = v), which no
-    # descriptor sees: every such writer calls _push_slots after mutating
-    # (_start_slot_cooldown, _sync_slots_to_num_ready, ReloadTorpedo, and
-    # the K0 oracle's update_reload); a rebind (_resize_slots) pushes by
-    # itself.
     _reload_delay = NativeField(float)
-    _reload_timers = NativeFloatList()
-    _reload_advanced_at = NativeFloatList()
+    _reload_timers = OwnedFloatList(resizable=True)
+    _reload_advanced_at = OwnedFloatList(resizable=True)
     # K1's native launch reads the launcher's DamageRadiusFactor override
     # (written by ShipSubsystem's property copy).
     _damage_radius_factor = NativeField(float)
@@ -2703,6 +2714,7 @@ class TorpedoTube(Weapon):
         self._last_fire_time: float = -1000.0
         self._immediate_delay: float = 0.0
         self._reload_delay: float = 0.0
+        # Before the slot lists: their resize waits for them (MaxReadyField).
         self._max_ready: int = 0
         # One slot per MaxReady. Value = ACCUMULATED reload progress in game-seconds
         # (BC's per-slot timer at TorpedoTube+0xAC, counting UP toward ReloadDelay);
@@ -2729,16 +2741,23 @@ class TorpedoTube(Weapon):
 
     def _ensure_slots(self) -> None:
         """Self-heal: rebuild _reload_timers if it has desynced from
-        _max_ready. Production always calls _resize_slots() from
-        ships.py:_copy_torpedo_tube_fields, but _max_ready is real SDK/test
-        surface that can be set directly (six unit-test fixtures do exactly
-        that) — without this, a tube that fires would stamp NO slot and
-        the reload step would find nothing cooling, bricking the tube forever
-        with no exception raised.  Called at the top of every method that
-        reads or writes _reload_timers."""
+        _max_ready. A `_max_ready` write resizes both lists itself
+        (MaxReadyField), so this only meets a list some caller assigned at
+        another length -- without it, a tube that fires would stamp NO slot
+        and the reload step would find nothing cooling, bricking the tube
+        forever with no exception raised.  Called at the top of every method
+        that reads or writes _reload_timers."""
         if (len(self._reload_timers) != self._max_ready
                 or len(self._reload_advanced_at) != self._max_ready):
             self._resize_slots()
+
+    def _set_slot(self, i: int, timer: float, advanced_at=None) -> None:
+        """Slot `i`'s reload progress (and, when given, the game time it was
+        last advanced): one pushed element each (the lists are owned by the
+        row and read as tuples)."""
+        TorpedoTube._reload_timers.set_at(self, i, timer)
+        if advanced_at is not None:
+            TorpedoTube._reload_advanced_at.set_at(self, i, advanced_at)
 
     def _start_slot_cooldown(self, now: float) -> None:
         """Put one loaded slot into cooldown: zero progress, advance-clock at `now`.
@@ -2750,33 +2769,18 @@ class TorpedoTube(Weapon):
         K1 logs a native launch's call as slot writes (k1_fire_control.cc,
         plan_launch / log_launch): change both."""
         self._ensure_slots()
-        for i in range(len(self._reload_timers)):
-            if self._reload_timers[i] == _SLOT_LOADED:
-                self._reload_timers[i] = 0.0
-                self._reload_advanced_at[i] = now
-                if native_combat._enabled:
-                    self._push_slots()
+        for i, t in enumerate(self._reload_timers):
+            if t == _SLOT_LOADED:
+                self._set_slot(i, 0.0, now)
                 return
 
     def _restart_reloading_slots(self, now: float) -> None:
         """Every slot already reloading starts again from zero at `now` (an
         ammo switch: TorpedoSystem._unload_all_tubes)."""
         self._ensure_slots()
-        changed = False
-        for i in range(len(self._reload_timers)):
-            if self._reload_timers[i] != _SLOT_LOADED:
-                self._reload_timers[i] = 0.0
-                self._reload_advanced_at[i] = now
-                changed = True
-        if changed and native_combat._enabled:
-            self._push_slots()
-
-    def _push_slots(self) -> None:
-        """Both slot lists were written in place: push them to the native
-        combat mirror (callers test native_combat._enabled first, so the
-        switch-off path pays one module attribute read)."""
-        native_combat.push_field(self, "_reload_timers")
-        native_combat.push_field(self, "_reload_advanced_at")
+        for i, t in enumerate(self._reload_timers):
+            if t != _SLOT_LOADED:
+                self._set_slot(i, 0.0, now)
 
     def _sync_slots_to_num_ready(self) -> None:
         """Keep _reload_timers consistent after a direct _num_ready mutation.
@@ -2799,18 +2803,14 @@ class TorpedoTube(Weapon):
         if len(loaded_idx) > target:
             now = _game_time()
             for i in loaded_idx[target:]:
-                self._reload_timers[i] = 0.0
-                self._reload_advanced_at[i] = now
-            if native_combat._enabled:
-                self._push_slots()
+                self._set_slot(i, 0.0, now)
         elif len(loaded_idx) < target:
             # Most-progressed (largest timer) = cooling longest = promote first.
-            cooling_idx.sort(key=lambda i: self._reload_timers[i], reverse=True)
+            timers = self._reload_timers
+            cooling_idx.sort(key=lambda i: timers[i], reverse=True)
             need = target - len(loaded_idx)
             for i in cooling_idx[:need]:
-                self._reload_timers[i] = _SLOT_LOADED
-            if native_combat._enabled:
-                native_combat.push_field(self, "_reload_timers")
+                self._set_slot(i, _SLOT_LOADED)
 
     def GetNumReady(self) -> int:                   return self._num_ready
 
@@ -3046,20 +3046,17 @@ class TorpedoTube(Weapon):
         if self._reload_denied_by_ammo():
             return
         oldest_i, oldest_t = -1, None
-        for i in range(len(self._reload_timers)):
-            t = self._reload_timers[i]
+        for i, t in enumerate(self._reload_timers):
             if t == _SLOT_LOADED:
                 continue
             if oldest_t is None or t > oldest_t:   # largest progress = cooling longest
                 oldest_i, oldest_t = i, t
         if oldest_i < 0:
             return
-        self._reload_timers[oldest_i] = _SLOT_LOADED
-        if native_combat._enabled:
-            native_combat.push_field(self, "_reload_timers")
+        self._set_slot(oldest_i, _SLOT_LOADED)
         self._num_ready += 1
-        # K0 logs this reload's writes and queues TORPEDO_RELOAD itself
-        # (k0_charging.h, THE EFFECT QUEUE): change both together.
+        # K0 makes this reload's writes in the row and queues TORPEDO_RELOAD
+        # itself (k0_charging.h, THE EFFECT QUEUE): change both together.
         self._broadcast_reload()
 
     def _broadcast_reload(self) -> None:

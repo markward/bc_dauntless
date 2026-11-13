@@ -337,6 +337,7 @@ struct K2Hit {
 
 struct K2Record {
     K2Kind kind = K2Kind::DONE;
+    // THE TRACE: the walk's writes when the kernel traces; empty in play.
     std::vector<K2Write> writes;
     // The queue entries of the walk, in walk order (THE EFFECT QUEUE):
     // K1's entry type, LOOP_STOP only.
@@ -410,9 +411,15 @@ struct K2Context {
     std::vector<BeamPlanet> planets;
 };
 
+// THE TRACE (native App layer Stage 3b, spec 2026-11-13 §3.2; our design):
+// the kernel writes the mirror rows, which own every field it writes, and
+// delivers NO write to Python. A kernel built with `trace` true (the tests';
+// the process-wide k2_kernel() never) keeps each write in order as the
+// record's `writes`. A hit's own damage writes (K2Hit::out) are not traced:
+// they are the post-walk damage batch, applied to Python until Stage 3d.
 class K2Kernel {
 public:
-    explicit K2Kernel(Mirror& m);
+    explicit K2Kernel(Mirror& m, bool trace = false);
 
     // The `cb.phasers` loop over `ships` (Object handles in list order, -1
     // for a ship with no row). `now` is the occlusion clock and `drift_now`
@@ -481,6 +488,7 @@ public:
 
 private:
     Mirror& m_;
+    bool trace_ = false;
     K2Context ctx_;
     std::unique_ptr<Session> session_;
     Counts counts_;

@@ -333,6 +333,8 @@ struct K1Decision {
 
 struct K1Record {
     K1Kind kind = K1Kind::DONE;
+    // THE TRACE: the session's writes, in order, when the kernel traces
+    // (a test's); empty in play.
     std::vector<K1Write> writes;
     // The queue entries the session produced, in walk order.
     std::vector<K1Entry> entries;
@@ -354,9 +356,16 @@ std::optional<Vec3> k1_manual_offset(const Mirror& m, int64_t ship);
 std::optional<Vec3> k1_live_held_offset(const Mirror& m, int64_t system,
                                         int64_t ship);
 
+// THE TRACE (native App layer Stage 3b, spec 2026-11-13 §3.2; our design).
+// Every field the kernel writes is owned by the mirror row: the kernel
+// writes the row and NO write goes to Python (the record carries none, the
+// binding applies none). A kernel built with `trace` true (the tests'; the
+// process-wide k1_kernel() never) also keeps each write it makes, in order,
+// as the record's `writes`: the walk's order, for the tests to pin. A
+// rollback drops the traced writes it undoes.
 class K1Kernel {
 public:
-    explicit K1Kernel(Mirror& m);
+    explicit K1Kernel(Mirror& m, bool trace = false);
 
     // _pump_held_weapons(ships_list, dt). `ships` are Object handles in list
     // order, -1 for a ship with no row (a no-fire). `now` is
@@ -463,6 +472,7 @@ public:
 
 private:
     Mirror& m_;
+    bool trace_ = false;
     std::vector<std::unique_ptr<Session>> sessions_;
     Counts counts_;
 

@@ -183,10 +183,13 @@ struct K2Kernel::Session {
     // with no mesh normal: first_blocker's `point = b`).
     bool point_is_bubble = false;
 
-    // The write log of the walk, and, one for one, the value each write
-    // replaced (rolled back for a refused ship or bank, or a throw).
+    // The value each write replaced (rolled back for a refused ship or
+    // bank, or a throw): one per write, so its size is the walk's write
+    // count (every mark). And, one for one with it, the write trace (THE
+    // TRACE, k2_beams.h): kept only when `trace` is set (tests).
     std::vector<K2Write> writes;
     std::vector<K2Undo> undo;
+    bool trace = false;
     // The queue entries of the walk (THE EFFECT QUEUE, k2_beams.h: a firing
     // bank's LOOP_STOP), each placed after the writes before it; rolled
     // back with them.
@@ -228,7 +231,7 @@ static void k2_roll_back(Mirror& m, K2Kernel::Session& s, size_t mark,
         }
         s.undo.pop_back();
     }
-    s.writes.resize(mark);
+    if (s.writes.size() > mark) s.writes.resize(mark);
 }
 
 namespace {
@@ -270,6 +273,12 @@ private:
         if (idle && positive_zero(old) && positive_zero(v)) return;
         write_f(bank, Field::_dwell, "_dwell", v);
     }
+    // A write made in the mirror (the row owns every field K2 writes:
+    // native App layer Stage 3b), traced only when the session is (THE
+    // TRACE). Its undo is pushed first.
+    void log(K2Write w) {
+        if (s_.trace) s_.writes.push_back(std::move(w));
+    }
     // Each write reads the value it replaces (for the undo), writes the
     // mirror, then logs. The caller checked the row exists.
     void write_f(int64_t h, Field f, const char* name, double v) {
@@ -280,7 +289,7 @@ private:
         u.d = m_.get_f(h, f);
         m_.set_f(h, f, v);
         s_.undo.push_back(std::move(u));
-        s_.writes.push_back(K2Write{h, name, v});
+        log(K2Write{h, name, v});
     }
     void write_i(int64_t h, Field f, const char* name, int64_t v, K1Value lv) {
         K2Undo u;
@@ -290,11 +299,11 @@ private:
         u.i = m_.get_i(h, f);
         m_.set_i(h, f, v);
         s_.undo.push_back(std::move(u));
-        s_.writes.push_back(K2Write{h, name, std::move(lv)});
+        log(K2Write{h, name, std::move(lv)});
     }
     // ── The effect queue: entries in walk order, after the writes before ──
     void enqueue(K1Effect kind, int64_t a) {
-        s_.entries.push_back(K1Entry{kind, a, -1, s_.writes.size()});
+        s_.entries.push_back(K1Entry{kind, a, -1, s_.undo.size()});
         ++c_.entries[static_cast<size_t>(kind)];
     }
 
@@ -325,7 +334,7 @@ private:
                     u.i = m_.get_ref(h, Field::_target);
                     m_.set_ref(h, Field::_target, -1);
                     s_.undo.push_back(std::move(u));
-                    s_.writes.push_back(K2Write{h, "_target", int64_t{-1}});
+                    log(K2Write{h, "_target", int64_t{-1}});
                     break;
                 }
                 case StopWrite::TargetOffsetNone: {
@@ -338,7 +347,7 @@ private:
                     u.v = b->_target_offset;
                     m_.set_fv(h, Field::_target_offset, {});
                     s_.undo.push_back(std::move(u));
-                    s_.writes.push_back(
+                    log(
                         K2Write{h, "_target_offset", std::monostate{}});
                     break;
                 }
@@ -382,7 +391,7 @@ private:
             u.i = m_.get_ref(sys, Field::_held_target);
             m_.set_ref(sys, Field::_held_target, -1);
             s_.undo.push_back(std::move(u));
-            s_.writes.push_back(K2Write{sys, "_held_target", int64_t{-1}});
+            log(K2Write{sys, "_held_target", int64_t{-1}});
         }
         {
             const SubsystemRow* r = subrow(sys);
@@ -394,7 +403,7 @@ private:
             u.v = r->_held_offset;
             m_.set_fv(sys, Field::_held_offset, {});
             s_.undo.push_back(std::move(u));
-            s_.writes.push_back(K2Write{sys, "_held_offset", std::monostate{}});
+            log(K2Write{sys, "_held_offset", std::monostate{}});
         }
         {
             K2Undo u;
@@ -404,7 +413,7 @@ private:
             u.ids = subrow(sys)->_target_list;  // raw: stale entries kept
             m_.set_ids(sys, Field::_target_list, {});
             s_.undo.push_back(std::move(u));
-            s_.writes.push_back(
+            log(
                 K2Write{sys, "_target_list", std::vector<int64_t>{}});
         }
         write_i(sys, Field::_last_group_fired, "_last_group_fired", -1,
@@ -428,7 +437,7 @@ private:
         s_.entries.clear();
         r.hits = std::move(s_.hits);
         s_.hits.clear();
-        s_.undo.clear();  // delivered: Python applies them
+        s_.undo.clear();  // the writes stand: nothing left to roll back
         s_.st = St::DONE;
         ++c_.records;
         uint32_t seen = 0;
@@ -705,7 +714,7 @@ void Walker::pulse() {
         in.weapon_hit_type = p.weapon_hit_type;
         in.has_instances = p.has_instances;
         K2Hit h;
-        h.at_write = s_.writes.size();
+        h.at_write = s_.undo.size();
         h.at_entry = s_.entries.size();
         h.source = s_.ship;
         h.bank = s_.bank;
@@ -759,7 +768,7 @@ K2Record Walker::run() {
                 s_.ship = (*s_.ships)[s_.ship_pos];
                 s_.sys = -1;
                 s_.ship_active = true;
-                s_.ship_mark = s_.writes.size();
+                s_.ship_mark = s_.undo.size();
                 s_.ship_entry_mark = s_.entries.size();
                 s_.ship_hit_mark = s_.hits.size();
                 s_.in_bank = false;
@@ -823,7 +832,7 @@ K2Record Walker::run() {
                     break;
                 }
                 s_.in_bank = true;
-                s_.bank_mark = s_.writes.size();
+                s_.bank_mark = s_.undo.size();
                 s_.bank_entry_mark = s_.entries.size();
                 s_.bank_hit_mark = s_.hits.size();
                 if (std::optional<K2Refusal> why = ship_why()) {
@@ -1186,7 +1195,7 @@ K2Record Walker::run() {
 
 // ── K2Kernel ─────────────────────────────────────────────────────────────────
 
-K2Kernel::K2Kernel(Mirror& m) : m_(m) {}
+K2Kernel::K2Kernel(Mirror& m, bool trace) : m_(m), trace_(trace) {}
 K2Kernel::~K2Kernel() = default;
 
 void K2Kernel::clear() { session_.reset(); }
@@ -1197,6 +1206,7 @@ void K2Kernel::begin(std::vector<int64_t> ships, double dt, double now,
     if (session_) lost("a session is already open");
     if (keep_iids) ctx.iids = std::move(ctx_.iids);
     auto s = std::make_unique<Session>();
+    s->trace = trace_;
     s->ships = std::make_shared<const std::vector<int64_t>>(std::move(ships));
     s->dt = dt;
     s->now = now;

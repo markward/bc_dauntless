@@ -81,17 +81,17 @@ def update_reload(tube, dt: float = 0.0) -> None:
     # The clock as UpdateReload read it: weapon_subsystems' module global,
     # looked up at the call (a test pinning ws._game_time pins this too).
     now = _ws._game_time()
-    for i in range(len(tube._reload_timers)):
-        prog = tube._reload_timers[i]
+    # The slot lists are owned by the row since Stage 3b (read as tuples):
+    # each element is written through TorpedoTube._set_slot (one pushed
+    # element each), where the frozen body wrote the list in place and then
+    # pushed both lists -- the same values.
+    for i, prog in enumerate(tube._reload_timers):
         if prog == _SLOT_LOADED:
             continue
         game_dt = now - tube._reload_advanced_at[i]
         if game_dt < 0.0:          # clock reset (e.g. mission swap)
             game_dt = 0.0
-        tube._reload_timers[i] = prog + factor * game_dt
-        tube._reload_advanced_at[i] = now
-    if native_combat._enabled:
-        tube._push_slots()
+        tube._set_slot(i, prog + factor * game_dt, now)
     for prog in tube._reload_timers:
         if prog != _SLOT_LOADED and prog >= tube._reload_delay:
             tube.ReloadTorpedo()      # loads the MOST-PROGRESSED cooling slot

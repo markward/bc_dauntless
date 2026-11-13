@@ -37,7 +37,7 @@ constexpr double kDt = 1.0 / 60.0;
 struct World {
     TransformStore store;
     Mirror m{store};
-    K1Kernel k{m};
+    K1Kernel k{m, true};  // traced: the tests read the walk's writes
     int64_t set = -1;
     int64_t next_id = 1;
     std::map<int64_t, std::string> names;

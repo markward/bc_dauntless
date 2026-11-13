@@ -59,7 +59,7 @@ std::string py_hex(double v) {
 struct World {
     TransformStore store;
     Mirror m{store};
-    K0Session k{m};
+    K0Session k{m, true};  // traced: the tests read the walk's writes
     std::map<int64_t, std::string> names;
 
     World() {

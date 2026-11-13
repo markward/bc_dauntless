@@ -70,6 +70,7 @@ from tests.helpers import bc_assets, effect_split
 from tests.helpers.k0_fight import charge_toggle_type
 from tests.helpers.k3_fight import check_weapon_state_paths
 from tests.helpers import k1_fight as k1d
+from tests.helpers.attr_view import AttrView
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k0_next"),
@@ -171,7 +172,7 @@ class _K0Scene(k1d._Scene):
     # ── Record ───────────────────────────────────────────────────────────────
 
     def k0_state(self, w):
-        d = w.__dict__
+        d = AttrView(w)
         watcher = d.get("_charge_watcher")
         return (self.label(w),
                 _hx(d.get("_charge_level")), _hx(d.get("_firing")),
@@ -222,7 +223,7 @@ class _K0Scene(k1d._Scene):
                         (self.tick, self.label(w), watcher._value, got))
         row = []
         for w in self.weapons:
-            d = w.__dict__
+            d = AttrView(w)
             lists = (d.get("_reload_timers"), d.get("_reload_advanced_at"),
                      d.get("_charge_watcher"))
             prev = self.held_lists.get(id(w))
@@ -252,7 +253,7 @@ class _K0Scene(k1d._Scene):
             # it (its headroom is NaN). A -0.0 is kept by a bank whose
             # system is off (no recharge), so half the time one is picked.
             v = rng.choice((math.nan, -0.0, 0.0))
-            lit = [w for w in self.chargers if w.__dict__.get("_firing")]
+            lit = [w for w in self.chargers if getattr(w, "_firing", None)]
             off = [w for w in self.chargers
                    if not w.GetParentSubsystem().IsOn()]
             pool = (lit if math.isnan(v) else off) if rng.random() < 0.5 \

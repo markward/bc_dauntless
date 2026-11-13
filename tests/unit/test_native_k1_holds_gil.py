@@ -134,16 +134,16 @@ def test_the_release_wraps_exactly_the_compute_call(source, name):
 
 
 def test_k1_applies_after_the_release(source):
-    """K1's CPython around its compute -- the applier and the queue appends
-    after it -- stays outside the released lambda, and nothing runs before
-    it: the walk check's scan and the launch recheck went with fire
-    control's Python copy (fire control native only, M3)."""
+    """K1's CPython around its compute -- the queue appends after it --
+    stays outside the released lambda, and nothing runs before it: the walk
+    check's scan and the launch recheck went with fire control's Python
+    copy (fire control native only, M3), and the write apply with the
+    weapon write-back (Stage 3b: K1 writes the rows only)."""
     code, _raw = _bindings(source)["combat_k1_next"]
     at = code.index("released_compute(")
-    for gone in ("k1_scan(", "k1_launch_recheck("):
+    for gone in ("k1_scan(", "k1_launch_recheck(", "applier.apply("):
         assert gone not in code, gone
-    for after in ("applier.apply(", "k1_append_entries("):
-        assert code.index(after) > at, after
+    assert code.index("k1_append_entries(") > at
 
 
 def test_k2_and_k3_cpython_stays_outside_the_release(source):

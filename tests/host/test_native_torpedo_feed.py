@@ -760,7 +760,7 @@ def edge_scene_audit(monkeypatch, host):
 
 def _lit_at(system, target):
     return [b for b in system._children
-            if b.__dict__.get("_firing") and b._target is target]
+            if getattr(b, "_firing", None) and b._target is target]
 
 
 def _edge_frames(ts):

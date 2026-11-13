@@ -1173,67 +1173,37 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
 # the mirror and hands nothing back mid-walk (Stage 3b: what it cannot answer
 # is a refusal). Its frozen Python oracle, the former loop body, is
 # tests/helpers/oracle_k2.py. After its walk the drained resting contacts are
-# presented through _phaser_contact (its beam_contact branch: the drain
-# never passes a pulse, so its damage branch has no engine caller; it stays
-# with the function the drain shares).
+# presented through _phaser_contact. A damage pulse never reaches it: the
+# kernel applies pulses natively (the oracle keeps its own damage branch).
 
 _EVALUATE = object()
 
 
-def _phaser_contact(ship, sys_, bank, target, dist: float, dt: float,
-                    flush_dwell: float, level, impact_point, impact_normal,
-                    bubble_entry, ship_instances,
-                    shields_block=_EVALUATE) -> None:
-    """One bank's effect on a contact tick: the beam's resting feedback, or
-    its damage pulse. `shields_block` is the loop's own answer when the
-    caller has one that nothing has run since (native K2); by default
-    beam_contact evaluates its own."""
-    if flush_dwell <= 0.0:
-        # Not a damage pulse: the beam is still resting on the
-        # target, so it still glows and throws sparks there. The
-        # spark threshold reads this frame's slice of the beam, so
-        # the burst behaves as it did when damage was per-tick.
-        given = {} if shields_block is _EVALUATE \
-            else {"shields_block": shields_block}
-        hit_feedback.beam_contact(
-            ship=target, source=ship,
-            point=impact_point, normal=impact_normal,
-            shield_point=bubble_entry,
-            tick_damage=_phaser_damage_for_tick(
-                max_damage=bank.GetMaxDamage(),
-                max_damage_distance=bank.GetMaxDamageDistance(),
-                dist=dist, dt=dt,
-            ) * PHASER_INTENSITY_SCALE[level],
-            ship_instances=ship_instances,
-            weapon_type="phaser",
-            radius=combat.weapon_splash_radius(bank, None),
-            **given,
-        )
-        return
-    # One pulse: MaxDamage × intensity × distance factor × dwell
-    # (clean-room 0x00572A50; measured stbc-oracle bible §2.2).
-    damage = _phaser_damage_for_tick(
-        max_damage=bank.GetMaxDamage(),
-        max_damage_distance=bank.GetMaxDamageDistance(),
-        dist=dist,
-        dt=flush_dwell,
-    ) * PHASER_INTENSITY_SCALE[level]
-    if damage > 0:
-        # LIGHT (PP_LOW) phaser power is "disable, don't destroy":
-        # damage routes to subsystems only, the hull takes no condition
-        # damage (verified by dev-console probe) and no plating wear
-        # or severance share (hit_feedback._structural_hit).
-        # `sys_` is the firing PhaserSystem; read PP_LOW off it directly.
-        damage_hull = (sys_.GetPowerLevel() != sys_.PP_LOW
-                       if hasattr(sys_, "GetPowerLevel") else True)
-        combat.apply_hit(target, damage, impact_point,
-                         source=ship,
-                         normal=impact_normal,
-                         ship_instances=ship_instances,
-                         weapon_type="phaser",
-                         hardpoint_weapon=bank,
-                         damage_hull=damage_hull,
-                         shield_point=bubble_entry)
+def _phaser_contact(ship, bank, target, dist: float, dt: float, level,
+                    impact_point, impact_normal, bubble_entry,
+                    ship_instances, shields_block=_EVALUATE) -> None:
+    """One bank's resting contact on a tick with no damage pulse: the beam
+    is still resting on the target, so it still glows and throws sparks
+    there. The spark threshold reads this frame's slice of the beam, so the
+    burst behaves as it did when damage was per-tick. `shields_block` is
+    the kernel's own answer when it has one that nothing has run since (K2's
+    drain); by default beam_contact evaluates its own."""
+    given = {} if shields_block is _EVALUATE \
+        else {"shields_block": shields_block}
+    hit_feedback.beam_contact(
+        ship=target, source=ship,
+        point=impact_point, normal=impact_normal,
+        shield_point=bubble_entry,
+        tick_damage=_phaser_damage_for_tick(
+            max_damage=bank.GetMaxDamage(),
+            max_damage_distance=bank.GetMaxDamageDistance(),
+            dist=dist, dt=dt,
+        ) * PHASER_INTENSITY_SCALE[level],
+        ship_instances=ship_instances,
+        weapon_type="phaser",
+        radius=combat.weapon_splash_radius(bank, None),
+        **given,
+    )
 
 
 # K2 stands in for this loop body's helpers: snapshot them now, before any

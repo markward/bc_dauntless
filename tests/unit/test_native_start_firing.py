@@ -22,6 +22,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.subsystems import CloakingSubsystem
 from engine.core import ids
 from tests.helpers.start_firing_oracle import start_firing_py
+from tests.helpers.attr_view import AttrView
 
 
 
@@ -101,7 +102,7 @@ def _leaf_calls(fn):
 
 
 def _writes(system):
-    d = system.__dict__
+    d = AttrView(system)
     return (d.get("_fire_held"), d.get("_held_target"), d.get("_held_offset"),
             list(d.get("_target_list", ())), d.get("_force_update"))
 
@@ -368,8 +369,9 @@ def test_unusual_attribute_reads_match(monkeypatch, cls):
 
 
 def test_start_firing_writes_and_pushes_match(monkeypatch):
-    """The writes land as the Python body's (same objects, same types) and
-    every one reaches the mirror: the audit finds no stale row."""
+    """The writes land as the Python body's (the same values; an owned
+    offset reads back a fresh point since Stage 3b) and every one reaches
+    the mirror: the audit finds no stale row."""
     def go(body):
         with monkeypatch.context() as mp:
             w = _World(mp)
@@ -378,8 +380,9 @@ def test_start_firing_writes_and_pushes_match(monkeypatch):
                 mp.setattr(nc, "k1_system", lambda s, dt: None)
                 offset = TGPoint3(1.0, 2.0, 3.0)
                 body(ph, w.vorcha, offset)
-                d = ph.__dict__
-                assert d["_held_offset"] is offset
+                d = AttrView(ph)
+                held = d["_held_offset"]
+                assert (held.x, held.y, held.z) == (1.0, 2.0, 3.0)
                 assert d["_held_target"] is w.vorcha
                 got = _label(w, _writes(ph))
                 nc.audit_mirror()
@@ -427,7 +430,7 @@ def test_overrides_and_patches_still_win(monkeypatch):
 
         # Held-fire override: no target, nothing written.
         ph.StartFiring(None)
-        assert not ph.__dict__.get("_fire_held") and k1 == []
+        assert not getattr(ph, "_fire_held", None) and k1 == []
 
         # Torpedo override: a finite empty ammo type posts can't-fire first.
         ammo = torps.GetCurrentAmmoType()
@@ -526,10 +529,13 @@ def test_a_patch_is_called(monkeypatch, patch):
                                lambda s, f: seen.append(("force", f))
                                or real(s, f))
                 elif patch == "descriptor_set":
-                    real = nc.NativeField.__set__
-                    mp.setattr(nc.NativeField, "__set__",
-                               lambda d, o, v: seen.append(d._name)
-                               or real(d, o, v))
+                    # The fields StartFiring writes are owned (Stage 3b):
+                    # their own __set__ is the one a patch must reach.
+                    for cls in (nc.OwnedField, nc._OwnedAggregate):
+                        real = cls.__set__
+                        mp.setattr(cls, "__set__",
+                                   lambda d, o, v, _r=real:
+                                   seen.append(d._name) or _r(d, o, v))
                 k1 = []
                 mp.setattr(nc, "k1_system", lambda s, dt: k1.append(s))
                 body(ph, w.vorcha, None)
@@ -569,43 +575,3 @@ def test_held_can_engage_still_calls_get_parent_ship(monkeypatch):
 def test_a_stale_binary_surfaces_as_attributeerror():
     with pytest.raises(AttributeError, match="start_firing"):
         ws._start_firing_stale(None, None, None)
-
-
-# ── Session glue removed ────────────────────────────────────────────────────
-
-def test_system_session_pins_its_system_once(monkeypatch):
-    """k1_system's session pins the system (with its children and target
-    list) before the kernel walks; the walk's materialise used to pin the
-    same system again. Proof it was a no-op: at the moment materialise
-    runs, re-pinning the system adds or changes no pin."""
-    pins_calls = []
-    real_pin_system = nc._K1Walk.pin_system
-    real_materialise = nc._K1Walk.materialise
-    noop = []
-
-    def pin_system(self, system):
-        pins_calls.append(system)
-        return real_pin_system(self, system)
-
-    def materialise(self, n, h):
-        if self.walk != n:
-            scratch = nc._K1Walk()
-            scratch.pins = dict(self.pins)
-            real_pin_system(scratch, self.obj(h))
-            noop.append(scratch.pins == self.pins)
-        return real_materialise(self, n, h)
-
-    w = _World(monkeypatch)
-    try:
-        ph = w.galaxy.GetPhaserSystem()
-        monkeypatch.setattr(nc._K1Walk, "pin_system", pin_system)
-        monkeypatch.setattr(nc._K1Walk, "materialise", materialise)
-        for _ in range(3):
-            pins_calls.clear()
-            ph.StartFiring(w.vorcha, TGPoint3(0.5, 0.5, 0.5))
-            assert pins_calls == [ph]
-        assert noop and all(noop), noop
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
-    finally:
-        w.close()

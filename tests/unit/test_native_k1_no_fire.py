@@ -96,7 +96,7 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
         torps._fire_held = True
         torps._held_target = w.ships["Ahead"]
         torps.SetForceUpdate(1)
-        lst = torps.__dict__["_target_list"]
+        lst = torps._target_list
         timers = (a._fire_timer, b._fire_timer)
         nc.k1_system(torps, 0.0)
         c = nc.counts()
@@ -104,7 +104,7 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
         assert c["k1_launch_reasons"]["launch_other"] == 1, c
         assert sum(c["k1_no_fire"].values()) == 1, c["k1_no_fire"]
         assert spawned == []
-        assert torps.__dict__["_target_list"] is lst    # the prune undone
+        assert torps._target_list == lst    # the prune undone
         assert (a._fire_timer, b._fire_timer) == timers
         assert a.GetNumReady() == 1 and b.GetNumReady() == 1
         assert torps._force_update is True               # not consumed
@@ -305,12 +305,13 @@ def test_pulse_held_target_dying_stops_the_system(monkeypatch):
         w.close()
 
 
-def test_walk_offset_object_built_natively(monkeypatch):
-    """M8.8: every bank a walk stamps holds ONE offset object (ruling P5),
-    made from what the kernel recorded for the walk: the system's own
-    `_held_offset` object, or -- with a Manual Aim pick on the firing ship --
-    one new TGPoint3 of the pick (neither the ship's stored pick nor a copy
-    per bank). No Python walk offset method exists to ask."""
+def test_walk_offset_value_stamped_natively(monkeypatch):
+    """M8.8: every bank a walk stamps holds the walk's offset VALUE, from
+    what the kernel recorded for the walk: the system's own `_held_offset`,
+    or -- with a Manual Aim pick on the firing ship -- the pick. Since Stage
+    3b the bank's row owns `_target_offset` and a read is a fresh TGPoint3
+    (spec 2026-11-13 §3.2; ruling P5's one shared OBJECT is gone). No Python
+    walk offset method exists to ask."""
     w = k1.World(monkeypatch, True, k1._DUEL, "k1_walk_offset")
     try:
         galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
@@ -320,18 +321,19 @@ def test_walk_offset_object_built_natively(monkeypatch):
         g.StartFiring(vorcha, held)
         lit = [b for b in k1._weapons(g) if b._firing]
         assert len(lit) >= 2, "fewer than two banks lit"
-        assert all(b._target_offset is held for b in lit)
+        xyz = lambda p: (p.x, p.y, p.z)  # noqa: E731
+        assert all(xyz(b._target_offset) == xyz(held) for b in lit)
         pick = TGPoint3(2.0 / 7.0, -5.0 / 11.0, 13.0 / 3.0)
         galaxy.set_manual_target_offset(pick)
         w.tick()
         offs = [b._target_offset for b in k1._weapons(g) if b._firing]
         assert len(offs) >= 2, offs
         first = offs[0]
-        assert all(o is first for o in offs)            # one object
+        assert all(xyz(o) == xyz(first) for o in offs)  # one value
         assert isinstance(first, TGPoint3)
         assert first is not galaxy._manual_target_offset
-        assert first is not held
-        assert (first.x, first.y, first.z) == (pick.x, pick.y, pick.z)
+        assert first is not offs[1]                     # fresh reads
+        assert xyz(first) == xyz(pick)
         assert not hasattr(type(g), "_live_held_offset")
     finally:
         w.close()

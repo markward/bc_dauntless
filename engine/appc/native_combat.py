@@ -178,7 +178,7 @@ _REQUIRED_BINDINGS = (
     # ... and can_detect skips a set member it cannot name, counted.
     "combat_sensor_skip_counts",
     "combat_k4_eligible", "combat_k3_begin", "combat_set_part_poses",
-    "combat_k0_begin", "combat_k0_apply_stats", "combat_effect_take",
+    "combat_k0_begin", "combat_effect_take",
     "combat_effect_rebind",
     "combat_apply_hit", "combat_dmg_set_condition",
     "combat_compute_take",
@@ -470,9 +470,12 @@ def counts() -> dict:
     per session on stderr). A launch the kernel could not make is counted
     in both k1_launch_reasons and k1_no_fire["launch"].
 
-    "c_applied_writes": the K1/K2/K0 log writes the bindings applied
-    themselves (C-applied write logs, _applier_context). "fast_pushes":
-    scalar NativeField pushes stored by combat_push_scalar.
+    "c_applied_writes": the damage writes the bindings applied (the damage
+    applier, _applier_context: since Stage 3b no kernel delivers a weapon
+    write). "fast_pushes": scalar NativeField pushes stored by
+    combat_push_scalar. "owned_refs" ({"ref_list_mismatch": n}): owned ref
+    list reads whose unnamed entries did not match their side list
+    (OwnedRefList; each logged once).
 
     K0 (`sim.weapons`, the charging kernel): the kernel's "k0_steps"
     (weapons stepped natively), "k0_records" ({DONE, DEPLETE_STOP,
@@ -482,7 +485,8 @@ def counts() -> dict:
     unrepresentable, unknown_kind, watcher -- a pulse cannon whose charge
     watcher it does not own; zeros included; that weapon or ship was not
     charged or reloaded that tick, each reason logged once) and
-    "k0_logged_writes" (writes returned in records), "k0_logged"
+    "k0_logged_writes" (writes a traced session returned: 0 in play, where
+    no write goes to Python since Stage 3b), "k0_logged"
     ({deplete_stop, reload, watch}: what were DEPLETE_STOP / RELOADED /
     WATCH records, now logged writes plus queue entries -- combat fire
     events Task 4; those three records are never returned; hold_stop: a
@@ -545,6 +549,7 @@ def counts() -> dict:
     instance is the resolve_hit refusal)."""
     c = dict(_counts)
     c.update(_k2_steps)
+    c["owned_refs"] = owned_ref_counts()
     if available():
         c.update(_h.combat_k0_counts())
         c.update(_h.combat_apply_counts())
@@ -1025,7 +1030,7 @@ class OwnedField(NativeField):
         try:
             return d[self._name]
         except KeyError:
-            raise AttributeError(self._name) from None
+            return self._off_row(d)
 
     def __set__(self, obj, value) -> None:
         d = obj.__dict__
@@ -1037,6 +1042,24 @@ class OwnedField(NativeField):
         else:
             self._push_scalar(obj, h, value)
 
+
+    def _off_row(self, d):
+        """A read the dict cannot answer. With the mirror switched off (a
+        reset) while the object's row lives on, the row still holds the
+        value: it is the only copy until forget_rows or a drop hands it back
+        (Stage 3b; a value written while off is in the dict and wins).
+        Otherwise AttributeError, as a missing attribute."""
+        h = d.get("_nslot")
+        if h is not None and not _enabled:
+            try:
+                return self._row_value(d, h)
+            except ValueError:
+                pass                # stale: nothing to read
+        raise AttributeError(self._name) from None
+
+    def _row_value(self, d, h):
+        """What a read with the mirror on returns from row `h`."""
+        return self._read(h)
 
     def _read(self, h):
         """The field's value as the row holds it (ValueError: stale)."""
@@ -1115,7 +1138,7 @@ class _OwnedAggregate(OwnedField):
         try:
             return d[self._name]
         except KeyError:
-            raise AttributeError(self._name) from None
+            return self._off_row(d)
 
     def __set__(self, obj, value) -> None:
         d = obj.__dict__
@@ -1137,6 +1160,9 @@ class _OwnedAggregate(OwnedField):
 
     def _read_view(self, h):
         return self._read(h)
+
+    def _row_value(self, d, h):
+        return self._read_view(h)
 
     def audit(self, value, row) -> bool:
         return True     # the row is the only copy: nothing to compare
@@ -1368,7 +1394,15 @@ class OwnedRef(_OwnedRefKind):
         try:
             return d[self._name]
         except KeyError:
-            raise AttributeError(self._name) from None
+            return self._off_row(d)
+
+    def _row_value(self, d, h):
+        t = _h.combat_get_ref(h, self._id())
+        if t >= 0:
+            return _registry.get(t)
+        if t == REF_NONE:
+            return None
+        raise ValueError("unnamed: the dict copy is missing")
 
     def _write(self, obj, h, value) -> None:
         t = REF_NONE if value is None else _handle_of(value, self._target)
@@ -1462,15 +1496,22 @@ class OwnedRefList(_OwnedRefKind):
         try:
             return d[self._name]
         except KeyError:
-            raise AttributeError(self._name) from None
+            return self._off_row(d)
+
+    def _row_value(self, d, h):
+        return self._members(_h.combat_get_ids(h, self._id()),
+                             d.get(self._side, ()))
 
     def _members(self, ids, unnamed) -> tuple:
         """The row's ids as objects: a handle from `_registry` (a collected
         one is left out), each -2 the next of `unnamed` (None included).
         When the -2 entries and `unnamed` differ in number, the -2 members
-        are all left out (none is guessed), counted and logged once."""
-        unnamed_ok = sum(1 for t in ids if t == REF_UNREPRESENTABLE) \
-            == len(unnamed)
+        are all left out (none is guessed), counted and logged once. A row
+        with no -2 left beside a side list is a kernel's clear (K1's and
+        K2's StopFiring write an empty list): the side list is stale, not
+        a mismatch."""
+        n_unnamed = sum(1 for t in ids if t == REF_UNREPRESENTABLE)
+        unnamed_ok = n_unnamed == len(unnamed) or n_unnamed == 0
         if not unnamed_ok:
             _owned_ref_counts["ref_list_mismatch"] += 1
             _log_once(("ref_list_mismatch", self._name),
@@ -2022,35 +2063,6 @@ class NativeSlotMap(NativeRefList):
         return out
 
 
-class NativeWrapped:
-    """Mixin for a descriptor with its own __set__ that also pushes: the
-    base descriptor's store first, then the push (`_after_set`).
-    ``_native`` is the NativeField that knows the type and the row key. No
-    engine field uses it since weapon sleep went (Stage 3b; its last user
-    was NativeWakeField); the write applier's PYTHON kind still serves one
-    (its quiet setter, `_quiet_setter`) until Stage 3b Task 8 narrows the
-    applier."""
-
-    def _init_native(self, type_, key) -> None:
-        self._native = NativeField(type_, key)
-
-    def __set_name__(self, owner, name) -> None:
-        super().__set_name__(owner, name)
-        self._native.__set_name__(owner, name)
-
-    def _after_set(self, obj, value) -> None:
-        if _enabled:
-            h = obj.__dict__.get("_nslot")
-            if h is not None:
-                native = self._native
-                if _get_ident() != _MAIN_IDENT:
-                    _queue_push(obj, _repush_native, native, native._name)
-                elif native._scalar is None:
-                    native._push(obj, h, value)
-                else:
-                    native._push_scalar(obj, h, value)
-
-
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
 #: refuses the cannon (`watcher`, k0_charging.h REFUSALS), whatever it is.
 WATCH_ALWAYS = -1
@@ -2064,9 +2076,10 @@ def _owns_watcher(weapon, watcher) -> bool:
 
 def push_watch_value(weapon, value) -> None:
     """A pulse weapon's owned charge watcher committed `value` as its
-    `_value` (FloatRangeWatcher._update, an adoption): mirror it as the
-    weapon row's `_watch_value`, the old value of K0's WATCH entry (combat
-    fire events Task 4). No instance attribute: the watcher holds it."""
+    `_value` (FloatRangeWatcher._update, an adoption): into the weapon
+    row's `_watch_value`, the old value of K0's WATCH entry (combat fire
+    events Task 4), which OWNS the value while the row lives (Stage 3b,
+    charge_watcher_row_value)."""
     if _enabled:
         h = weapon.__dict__.get("_nslot")
         if h is not None:
@@ -2084,10 +2097,86 @@ def _push_watch_value_of_arg(weapon, _arg) -> None:
 
 def _push_watch_value_of(weapon) -> None:
     """`_watch_value` from the watcher the weapon owns now (0.0 for one it
-    does not own: K0 never reads it then, it refuses the weapon)."""
+    does not own: K0 never reads it then, it refuses the weapon). The row
+    owns the value from here (_own_charge_value)."""
     watcher = weapon.__dict__.get("_charge_watcher")
-    push_watch_value(weapon, watcher._value
-                     if _owns_watcher(weapon, watcher) else 0.0)
+    owned = _owns_watcher(weapon, watcher)
+    push_watch_value(weapon, watcher._value if owned else 0.0)
+    if owned:
+        _own_charge_value(weapon, watcher)
+
+
+# ── The pulse charge watcher's value, owned by the weapon's row (native App
+# layer Stage 3b, spec 2026-11-13 §3.2; our design, as 3a's shield and
+# battery watchers): once the weapon's row holds `_watch_value`, the adopted
+# watcher keeps no `_value` of its own; FloatRangeWatcher._value reads and
+# writes the row (float_range_watcher._WatchedValue), so K0's watcher line,
+# a row write, is what Python reads. With no row, the mirror off or off the
+# main thread, the watcher keeps its own copy.
+
+def _charge_row(w):
+    """The live row handle of the weapon whose adopted charge watcher `w`
+    is, or None."""
+    weapon = w._owner
+    if weapon is None:
+        return None
+    d = weapon.__dict__
+    if d.get("_charge_watcher") is not w:
+        return None
+    return d.get("_nslot")
+
+
+def charge_watcher_row_value(w):
+    """An adopted charge watcher's `_value` as its weapon's row holds it.
+    AttributeError where there is none to read (not adopted, no row, a
+    stale handle): what a missing `_value` is."""
+    h = _charge_row(w)
+    if h is None:
+        raise AttributeError("_value")
+    try:
+        return _h.combat_get_scalar(h, _fid("_watch_value"),
+                                    _push_code("PUSH_FLOAT"))
+    except ValueError:
+        raise AttributeError("_value") from None
+
+
+def set_charge_watcher_row_value(w, value) -> bool:
+    """Write an adopted charge watcher's `_value` into its weapon's row:
+    True when the row took it, False when the watcher keeps it in its own
+    dict (not adopted, mirror off, off the main thread, no row)."""
+    if not _enabled or _off_main():
+        return False
+    h = _charge_row(w)
+    if h is None:
+        return False
+    try:
+        _h.combat_set_f(h, _fid("_watch_value"), float(value))
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return True
+
+
+def _own_charge_value(weapon, w) -> None:
+    """The weapon's row holds the watcher's value now: the watcher's own
+    copy goes."""
+    if _enabled and "_nslot" in weapon.__dict__:
+        wd = getattr(w, "__dict__", None)
+        if wd is not None:
+            wd.pop("_value", None)
+
+
+def _hand_back_charge_value(weapon) -> None:
+    """The weapon's row is about to go, or its watcher to be released: the
+    adopted watcher takes its value out of the row (a value already in its
+    dict is the newer one and stays)."""
+    w = weapon.__dict__.get("_charge_watcher")
+    wd = getattr(w, "__dict__", None)
+    if wd is None or "_value" in wd or wd.get("_owner") is not weapon:
+        return
+    try:
+        wd["_value"] = charge_watcher_row_value(w)
+    except AttributeError:
+        pass
 
 
 class ChargeWatcherField:
@@ -2114,17 +2203,19 @@ class ChargeWatcherField:
         from engine.appc.float_range_watcher import FloatRangeWatcher
         d = obj.__dict__
         old = d.get(self._name)
-        d[self._name] = value
         if old is not None and old is not value:
+            _hand_back_charge_value(obj)    # its value out of the row first
             od = getattr(old, "__dict__", None)
             if od is not None and od.get("_owner") is obj:
                 del od["_owner"]        # back to the class default, None
+        d[self._name] = value
         if type(value) is FloatRangeWatcher \
                 and value.__dict__.get("_owner") in (None, obj):
             if value.__dict__.get("_owner") is None:
                 value._owner = obj
             obj._watch_checks = len(value._checks)
             push_watch_value(obj, value._value)
+            _own_charge_value(obj, value)
         else:
             # Not adopted: if it names this weapon as its owner anyway
             # (FloatRangeWatcher(owner=weapon)), release it, or its next
@@ -2445,17 +2536,31 @@ ENGAGE_NONE, ENGAGE_HOLD, ENGAGE_TOW = 0, 1, 2
 _ENGAGE_KEYS = {ENGAGE_HOLD: "hold_point", ENGAGE_TOW: "tow_offset"}
 
 
-class EngageStateField(NativeField):
+class EngageStateField(_OwnedAggregate):
     """``TractorBeamSystem._engage_state``: None, ``{"hold_point": p}`` or
     ``{"tow_offset": p}`` with p a TGPoint3 -- the geometry the tractor
-    force captured (tractor_force.h). Pushed as engage_kind (ENGAGE_*) and
-    engage_point; anything else is not representable and drops the row.
-    The force step writes the mirror itself and stores the dict quietly
-    (tractor_force_step); a native StopFiring's `_engage_state = None` is a
-    plain store (_quiet_setter)."""
+    force captured (tractor_force.h). OWNED by the row (native App layer
+    Stage 3b, spec 2026-11-13 §3; our design): stored as engage_kind
+    (ENGAGE_*) and engage_point, and a read builds a FRESH dict and point
+    from them, so the tractor force's capture and a native StopFiring's
+    clear (both mirror writes) are what Python reads. Anything else is not
+    representable and drops the row (the object keeps it in __dict__)."""
 
     def __init__(self) -> None:
-        super().__init__(None)
+        super().__init__(None, "engage_kind")
+
+    def _read(self, h):
+        kind = _h.combat_get_scalar(h, _fid("engage_kind"),
+                                    _push_code("PUSH_INT"))
+        if kind == ENGAGE_NONE:
+            return None
+        xyz = _h.combat_get_offset(h, _fid("engage_point"))
+        return {_ENGAGE_KEYS[kind]: TGPoint3(*xyz)}
+
+    def _write(self, obj, h, value) -> None:
+        kind, point = self._parse(value)
+        _h.combat_set_i(h, _fid("engage_kind"), kind)
+        _h.combat_set_fv(h, _fid("engage_point"), list(point))
 
     @staticmethod
     def _parse(value):
@@ -2469,25 +2574,31 @@ class EngageStateField(NativeField):
                 return kind, (float(p.x), float(p.y), float(p.z))
         raise TypeError("engage state: %r" % (value,))
 
-    def _push(self, obj, h, value) -> None:
-        try:
-            kind, point = self._parse(value)
-        except TypeError:
-            _drop(obj)
-            return
-        _call(obj, _h.combat_set_i, h, _fid("engage_kind"), kind)
-        if "_nslot" in obj.__dict__:
-            _call(obj, _h.combat_set_fv, h, _fid("engage_point"), list(point))
 
-    def audit(self, value, row) -> bool:
+
+class MaxReadyField(NativeField):
+    """``TorpedoTube._max_ready``: a mirrored int whose write also resizes
+    both slot lists (`_reload_timers`, `_reload_advanced_at`, owned by the
+    row) to it, in the same main-thread block, rebuilding them all loaded
+    when the length changes (TorpedoTube._resize_slots, the rule
+    `_ensure_slots` applies). So no kernel meets lists of another length
+    than `_max_ready` (Stage 3b spec §4.4, Review Focus 1: K0's `slot_heal`
+    refusal stays 0). Our design. During construction (no slot lists yet)
+    it is a plain store."""
+
+    def __init__(self) -> None:
+        super().__init__(int)
+
+    def __set__(self, obj, value) -> None:
+        super().__set__(obj, value)
         try:
-            kind, point = self._parse(value)
-        except TypeError:
-            return False
-        if row["engage_kind"] != kind:
-            return False
-        return kind == ENGAGE_NONE or \
-            _hexes(row["engage_point"]) == _hexes(point)
+            n = max(0, int(value))
+            timers = obj._reload_timers
+            advanced = obj._reload_advanced_at
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return              # constructing, or not a count
+        if len(timers) != n or len(advanced) != n:
+            obj._resize_slots()
 
 
 class HasShieldsField(NativeFloatList):
@@ -2708,7 +2819,11 @@ def _watchers_of(owner) -> list:
 
 def _hand_back_watchers(owner, h) -> None:
     """hand_back_owned's tail: each watcher `owner` adopted takes its value
-    out of the row about to be freed."""
+    out of the row about to be freed (a pulse weapon's charge watcher
+    too)."""
+    if "_charge_watcher" in owner.__dict__:
+        _hand_back_charge_value(owner)
+        return
     for w in _watchers_of(owner):
         wd = getattr(w, "__dict__", None)
         if wd is not None and wd.get("_watch_owner") is owner:
@@ -2932,11 +3047,7 @@ def _fields_of(cls) -> tuple:
 
 
 def _native_of(attr):
-    if isinstance(attr, NativeField):
-        return attr
-    if isinstance(attr, NativeWrapped):
-        return attr._native
-    return None
+    return attr if isinstance(attr, NativeField) else None
 
 
 def _hidden_fields(cls) -> tuple:
@@ -5341,7 +5452,9 @@ def _audit_watch_checks(weapon, row, name) -> None:
     the count the watcher has NOW, so a check added or removed behind the
     watcher's methods is caught, not only a missed push. A watcher the
     weapon does not own (ChargeWatcherField) holds WATCH_ALWAYS. An owned
-    watcher's `_value` must be the row's `_watch_value`."""
+    watcher's value is the row's `_watch_value` (Stage 3b: the row owns it),
+    so the watcher must keep no `_value` of its own: one there is a shadow
+    copy no read of the row sees."""
     watcher = weapon.__dict__.get("_charge_watcher")
     owned = _owns_watcher(weapon, watcher)
     if not owned:
@@ -5352,8 +5465,7 @@ def _audit_watch_checks(weapon, row, name) -> None:
     if want is None or row["_watch_checks"] != want:
         _failures.append((name, "_watch_checks"))
     # Its value, K0's WATCH old value (an unowned watcher's is never read).
-    if owned and float(watcher._value).hex() \
-            != float(row["_watch_value"]).hex():
+    if owned and "_value" in watcher.__dict__:
         _failures.append((name, "_watch_value"))
 
 
@@ -5545,9 +5657,10 @@ def _k1_compute_exit() -> None:
 # contract, and the kernel fire control's one copy of its rules (fire
 # control native only, M3): it walks the held-weapon pump and each weapon
 # system's update over the mirror and runs a session WHOLE in one
-# combat_k1_next(), whose one record (DONE) carries the session's writes;
-# the binding applies them (C-applied write logs, below apply_writes) and
-# appends its queue entries. No Python runs inside a session. Whatever the
+# combat_k1_next(), whose one record is DONE. Its writes are made in the
+# rows only (native App layer Stage 3b: the rows own every field K1 writes)
+# and the binding appends its queue entries. No Python runs inside a
+# session. Whatever the
 # mirror cannot answer does not fire that tick (k1_fire_control.h, NO FIRE),
 # counted in k1_no_fire and logged once per why.
 
@@ -5576,72 +5689,26 @@ def _k1_clocks() -> tuple:
 
 
 class _K1Walk:
-    """One K1 session's pin set -- handle -> object, holding every object a
-    write may name alive until the session's record is applied
-    (k1_fire_control.h, PINNING) -- and its materialised walk: its number
-    in the session, its system and its offset object."""
+    """A kernel session's pin set: handle -> object, holding every object a
+    queue entry or a damage write names alive until the queue holds it or
+    the write is applied (k1_fire_control.h, PINNING; the bindings resolve
+    them through the applier context's `live`). Since Stage 3b no weapon
+    write reaches Python: the row owns every weapon field the kernels write
+    (spec 2026-11-13 §3), so the walk offset object, its materialisation
+    and the system pinning that served the write-back are gone. K2 and K3
+    use it too (_K2Walk); `result` is a K1 session's (combat_k1_result)."""
 
-    __slots__ = ("pins", "offset", "walk", "walked", "result", "pinned")
+    __slots__ = ("pins", "result")
 
     def __init__(self) -> None:
         self.pins = {}
-        self.offset = None
-        self.walk = None
-        self.walked = None
         self.result = 0
-        # The system _run_k1 pinned before the kernel walked (a system
-        # session's), or None.
-        self.pinned = None
-
-    def materialise(self, n, h):
-        """The offset OBJECT of the session's walk `n`, of the system with
-        handle `h` (ruling P5: every bank the walk stamps holds this one
-        object): made once per walk, on the first logged write naming it
-        (("walk_offset", n, h); the write apply, the binding's or
-        apply_writes). Built from what the kernel recorded for the walk
-        (k1_fire_control.h, THE WALK OFFSET; fire control native only,
-        M8.8): the system's own `_held_offset` object when the walk's
-        offset came from it, else a new TGPoint3 of the Manual Aim pick the
-        walk took (ShipClass.GetTargetOffsetTG's copy)."""
-        if self.walk == n:
-            return self.offset
-        system = self.obj(h)
-        # A system session (k1_system) pinned this system, its children and
-        # its target list before the kernel walked; pinning it again here
-        # added nothing (tests/unit/test_native_start_firing.py, the system
-        # session test): the children are unchanged, the kernel only ever
-        # writes a SUBSET of the target list (k1_fire_control.cc
-        # write_target_list: a prune or a clear), and every object a write
-        # named was pinned as it was resolved (`live`).
-        if system is not self.pinned:
-            self.pin_system(system)
-        manual = _h.combat_k1_walk_manual_offset(n)
-        self.offset = (system.__dict__.get("_held_offset") if manual is None
-                       else TGPoint3(*manual))
-        self.walk = n
-        self.walked = system
-        return self.offset
 
     def pin(self, obj) -> None:
         d = getattr(obj, "__dict__", None)
         h = d.get("_nslot") if d is not None else None
         if h is not None:
             self.pins[h] = obj
-
-    def pin_system(self, system) -> None:
-        """The walked system, its children and its target list as they are
-        now (materialise, and after each later record). A walk that logs
-        no stamp (phase 6 A3: a sustained beam already holding its held
-        offset object) is never materialised, so nothing pins its system:
-        every object its other writes name is found live through the
-        registry (`live`), held by the system's own lists, and no Python
-        runs between the kernel's walk and the apply to release one."""
-        self.pin(system)
-        d = system.__dict__
-        for child in d.get("_children", ()):
-            self.pin(child)
-        for target in d.get("_target_list", ()):
-            self.pin(target)
 
     def live(self, h):
         """The object `h` names, as obj(), or None when it names no pinned
@@ -5665,16 +5732,32 @@ class _K1Walk:
         return o
 
 
-_REF, _REFS, _RAW = "ref", "refs", "raw"
+# ── The damage applier (native/src/host/combat_write_apply.h) ─────────────
+#
+# Since Stage 3b (spec 2026-11-13 §3.2) the kernels K0, K1 and K2 deliver no
+# write to Python: every weapon field they write is owned by the row. What
+# remains is the native damage chain's writes (`_condition`,
+# `_threshold_state`, a condition watcher's `_value`: plain NativeFields
+# Stage 3d owns), applied by the binding through the applier context below,
+# for a damage call (_dmg_call), K2's pulse batch and K3's hits. The apply
+# kinds (combat_apply_kinds):
+APPLY_PLAIN, APPLY_REF, APPLY_PYTHON, APPLY_WATCHER = range(4)
+
+_REF, _RAW = "ref", "raw"
 _quiet_setters: dict = {}
 
 
 def _quiet_setter(cls, name) -> tuple:
     """(setter(obj, value), value kind) writing `name` on a `cls` instance
-    WITHOUT the mirror push: a NativeField (and its ref kinds) or a plain
-    attribute goes straight into the instance dict, exactly what its
-    __set__ does before pushing; a NativeWrapped descriptor runs its base's
-    __set__ (the applier's PYTHON kind)."""
+    WITHOUT the mirror push (the damage chain already wrote the row): a
+    NativeField (and a NativeRefField) or a plain attribute goes straight
+    into the instance dict, exactly what its __set__ does before pushing.
+
+    An OWNED field has no quiet write (TypeError): its value lives in the
+    row only, so a dict store would be a shadow copy no read ever sees (3a
+    §3.2's hazard; our design). Nor does any other descriptor with its own
+    __set__. A test may replace this function (tests/helpers/apply_hook.py):
+    its setters then take the PYTHON kind."""
     key = (cls, name)
     hit = _quiet_setters.get(key)
     if hit is not None:
@@ -5684,140 +5767,27 @@ def _quiet_setter(cls, name) -> tuple:
         if name in vars(klass):
             attr = vars(klass)[name]
             break
-    kind = _RAW
-    if isinstance(attr, NativeWrapped):
-        setter = super(NativeWrapped, attr).__set__
-    elif attr is None or isinstance(attr, NativeField) \
-            or not hasattr(type(attr), "__set__"):
-        if isinstance(attr, NativeSlotMap):
-            raise TypeError("combat K1: no quiet write for %s.%s"
-                            % (cls.__name__, name))
-        if isinstance(attr, NativeRefList):
-            kind = _REFS
-        elif isinstance(attr, NativeRefField):
-            kind = _REF
-
-        def setter(obj, value, _name=name):
-            obj.__dict__[_name] = value
-        setter._plain_store = True      # _ApplyKinds: the C path's store
-    else:
-        raise TypeError("combat K1: no quiet write for %s.%s"
+    if isinstance(attr, OwnedField) or (
+            attr is not None and not isinstance(attr, NativeField)
+            and hasattr(type(attr), "__set__")) \
+            or isinstance(attr, (NativeRefList, NativeSlotMap)):
+        raise TypeError("combat apply: no quiet write for %s.%s"
                         % (cls.__name__, name))
+    kind = _REF if isinstance(attr, NativeRefField) else _RAW
+
+    def setter(obj, value, _name=name):
+        obj.__dict__[_name] = value
+    setter._plain_store = True      # _ApplyKinds: the C path's store
     hit = _quiet_setters[key] = (setter, kind)
     return hit
-
-
-def apply_writes(writes, walk=None) -> None:
-    """Apply a K1 write log [(handle, field, value), ...] in order, without
-    pushing (the kernel already wrote the mirror). Ref values are handles
-    (-1: None), a ref list a list of handles, ("slot", index, value) an
-    in-place write of one element of the object's own list (K1's launch:
-    a tube's slot cooldown); the marker ("walk_offset",
-    walk, system) is that walk's own offset object (_K1Walk.materialise:
-    the first write naming a walk not yet materialised fetches it). `walk`
-    maps handles through its pin set; without one, through the registry.
-
-    THE REFERENCE: the K1/K2 drivers no longer call this -- the bindings
-    apply each record's log themselves through the applier context
-    (_applier_context, native/src/host/combat_write_apply.h), which must
-    equal this function write for write, exceptions included
-    (tests/unit/test_native_write_apply.py). It stays for the tests and for
-    a binding with no context installed.
-
-    A RAISE PART-WAY: the kernel has already written every value in the
-    log to the mirror, and run_k1's abandon cannot undo a delivered write
-    (the kernel's rollback covers only writes it has not yet delivered). So
-    when one write raises, every write after it is still applied, in order
-    (_apply_rest), and then the exception is re-raised: the mirror still
-    equals Python except for the write that raised. One Python call sits in
-    the log: materialise (a dict read or a TGPoint3; THE WALK OFFSET, M8.8),
-    which a patched TGPoint3 could make raise. A later "walk_offset" write
-    of the walk whose materialise raised is then skipped, not retried, and
-    the bank keeps its previous offset object; a later walk's is fetched as
-    usual. The
-    plain writes cannot raise: the logged fields are a fixed set
-    on pinned rows -- plain NativeFields, whose quiet write is a dict store
-    (a bank's `_firing` too, round trips Task 2). A field added to the
-    kernel's log must keep its quiet write unable to raise. K2's log (run_k2) uses the same
-    encoding: `_dwell`, and an offline phaser
-    system's stop (round trips Task 3) -- the system's `_fire_held`,
-    `_held_target`, `_held_offset`, `_target_list` (a NEW list every time,
-    built here) and `_last_group_fired`, each bank's `_firing` and
-    `_beam_on_countdown`: plain NativeFields. K1's
-    beam edge and pump stop (combat fire events Task 3) log only those
-    fields too: a bank's `_beam_on_countdown` and `_dwell`, the system
-    stop's five."""
-    if walk is None:
-        walk = _K1Walk()
-    i = 0
-    try:
-        for i, (h, field, value) in enumerate(writes):
-            _apply_write(walk, h, field, value)
-    except BaseException as e:
-        failed = writes[i][2]
-        _apply_rest(writes[i + 1:], walk,
-                    {failed[1]} if (type(failed) is tuple
-                                    and failed[0] == "walk_offset")
-                    else set(), e)
-        raise
-
-
-def _apply_write(walk, h, field, value) -> None:
-    """One logged write (apply_writes)."""
-    obj = walk.obj(h)
-    if type(value) is tuple and value[0] == "slot":
-        # ("slot", index, value): in place, on the object's own list (a
-        # tube's _reload_timers / _reload_advanced_at: K1's launch).
-        obj.__dict__[field][value[1]] = value[2]
-        return
-    setter, kind = _quiet_setter(type(obj), field)
-    if kind is _REF:
-        value = walk.obj(value)
-    elif kind is _REFS:
-        value = [walk.obj(v) for v in value]
-    elif type(value) is tuple:              # ("walk_offset", walk, system)
-        value = walk.materialise(value[1], value[2])
-    setter(obj, value)
-
-
-def _apply_rest(writes, walk, failed, exc) -> None:
-    """apply_writes after a write raised `exc`: the rest, in order. A
-    "walk_offset" write of a walk in `failed` (its materialise raised) is
-    skipped; another walk's materialise raising adds it to `failed` and a
-    note to `exc` (re-raised by the caller). Any other raise propagates,
-    with `exc` as its __context__."""
-    for h, field, value in writes:
-        if (type(value) is tuple and value[0] == "walk_offset"
-                and walk.walk != value[1]):
-            if value[1] in failed:
-                continue
-            try:
-                walk.materialise(value[1], value[2])
-            except Exception as e2:
-                failed.add(value[1])
-                exc.add_note("combat K1: walk %d's offset also raised "
-                             "%r" % (value[1], e2))
-                continue
-        _apply_write(walk, h, field, value)
-
-
-# ── C-applied write logs (native weapon state, Task 1) ──────────────────────
-#
-# native/src/host/combat_write_apply.h is the contract. The drivers install
-# an applier context for each session (combat_set_applier) and the bindings
-# apply every record's write log themselves, exactly as apply_writes above
-# (kept: the reference, and the path with no context). The apply kinds
-# (combat_apply_kinds):
-APPLY_PLAIN, APPLY_REF, APPLY_REFS, APPLY_PYTHON, APPLY_SLOT, \
-    APPLY_WATCHER = range(6)
 
 
 class _ApplyKinds(dict):
     """(class, field) -> apply kind, computed on first ask from the
     `_quiet_setter` in force when this mapping was made (`source`): its
-    plain store is PLAIN / REF / REFS by its value kind, any other setter
-    PYTHON, kept in `setters` as (setter, value kind) for the binding to
-    call. A lookup that raises (no quiet write) is not cached, as in
+    plain store is PLAIN or REF by its value kind, any other setter PYTHON,
+    kept in `setters` as (setter, value kind) for the binding to call. A
+    lookup that raises (no quiet write) is not cached, as in
     _quiet_setter."""
 
     __slots__ = ("source", "setters")
@@ -5830,8 +5800,7 @@ class _ApplyKinds(dict):
     def __missing__(self, key):
         cls, name = key
         setter, vkind = self.source(cls, name)
-        conv = (APPLY_REF if vkind is _REF else
-                APPLY_REFS if vkind is _REFS else APPLY_PLAIN)
+        conv = APPLY_REF if vkind is _REF else APPLY_PLAIN
         if getattr(setter, "_plain_store", False):
             kind = conv
         else:
@@ -5853,8 +5822,8 @@ def _applier_context(walk) -> tuple:
 
     So the apply kinds are FIXED for the session (in practice for the
     process): a descriptor patched onto a class after its (type, field)
-    was first asked keeps the old kind, exactly as Python's own
-    `_quiet_setters` cache keeps the old setter per class."""
+    was first asked keeps the old kind, exactly as `_quiet_setters` caches
+    the old setter per class."""
     global _apply_kinds
     kinds = _apply_kinds
     if kinds is None or kinds.source is not _quiet_setter:
@@ -5862,21 +5831,16 @@ def _applier_context(walk) -> tuple:
     return (walk.pins, _registry, walk, kinds, kinds.setters)
 
 
-# run_k1's `offset` when the session has no pre-made walk.
-_NO_OFFSET = object()
-
-
-def run_k1(dt, system=None, offset=_NO_OFFSET) -> int:
+def run_k1(dt, system=None) -> int:
     """Run the kernel's top session (begun by k1_pump, k1_system,
-    k1_tractor_start or THE SDK ROUTES) whole: its one record's writes are
-    applied by the binding before it is returned (the session's applier
-    context, _applier_context; the previous context -- an outer session's
-    -- is restored at the end) and its queue entries appended. `system`, a
-    system session's, is pinned. `offset` (a tractor StartFiring session, a
-    Fire session): the session's walk 1 is already materialised, its offset
-    object this one. Returns the session's result (combat_k1_result: a Fire
-    session's). The kernel's no-fire whys counted for the first time are
-    logged, one line each.
+    k1_tractor_start or THE SDK ROUTES) whole: its writes are made in the
+    row only (Stage 3b: the row owns every field it writes) and its queue
+    entries appended, their operands resolved through the session's applier
+    context (_applier_context; the previous context -- an outer session's
+    -- is restored at the end). `system`, a system session's, is pinned.
+    Returns the session's result (combat_k1_result: a Fire session's). The
+    kernel's no-fire whys counted for the first time are logged, one line
+    each.
 
     THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1, ruling F3):
     begun while nothing defers (StartFiring from gl.ai, from a delivered
@@ -5885,24 +5849,21 @@ def run_k1(dt, system=None, offset=_NO_OFFSET) -> int:
     in emission order; inside the tick's scope (or an enclosing session)
     that one delivers.
 
-    On any exception the session is abandoned (the kernel's mirror still
-    equals Python) and the exception re-raised."""
+    On any exception the session is abandoned (the kernel undoes what it
+    wrote) and the exception re-raised."""
     _k1_compute_enter()
     try:
         with _effect_queue.session():
-            return _run_k1(system, offset)
+            return _run_k1(system)
     finally:
         _k1_compute_exit()
 
 
-def _run_k1(system, offset=_NO_OFFSET) -> int:
+def _run_k1(system) -> int:
     """run_k1's one call, inside the session's deferral."""
     walk = _K1Walk()
     if system is not None:
-        walk.pin_system(system)
-        walk.pinned = system
-    if offset is not _NO_OFFSET:
-        walk.walk, walk.offset, walk.walked = 1, offset, system
+        walk.pin(system)
     prev = _UNSET
     try:
         prev = _h.combat_set_applier(_applier_context(walk))
@@ -5915,8 +5876,8 @@ def _run_k1(system, offset=_NO_OFFSET) -> int:
     finally:
         if prev is not _UNSET:
             _h.combat_set_applier(prev)
-    if rec[2]:
-        _k1_log_kernel_no_fires(rec[2])
+    if rec[1]:
+        _k1_log_kernel_no_fires(rec[1])
     return walk.result
 
 
@@ -5972,8 +5933,8 @@ def k1_tractor_start(system, target, offset) -> None:
     re-acquires when the geometry allows -- and the engage itself is a
     native system session: the range check, the engage at `offset`, the
     firing edge's event (an effect-queue entry, ruling R8). Every write the
-    kernel logs lands on the live objects (a projector's `_firing`). A
-    system with no
+    kernel writes lands in the rows (a projector's `_firing`). A system
+    with no
     mirror row engages nothing (k1_no_fire tractor_row, logged once)."""
     system._add_target(target)
     system._fire_held = True
@@ -5990,7 +5951,7 @@ def k1_tractor_start(system, target, offset) -> None:
     _h.combat_k1_begin_tractor(
         h, th, (offset.x, offset.y, offset.z)
         if isinstance(offset, TGPoint3) else None, t, use_memo, drift)
-    run_k1(0.0, system=system, offset=offset)
+    run_k1(0.0, system=system)
 
 
 # ── THE SDK ROUTES (k1_fire_control.h; fire control native only, M8.1,
@@ -6057,7 +6018,7 @@ def k1_fire(weapon, target, offset) -> bool:
     # The cannon decision's `ship.GetTarget()` fallback (target None, no
     # stamped _target): SDK state the mirror does not hold, read here.
     ship_target = None
-    if (target is None and weapon.__dict__.get("_target") is None
+    if (target is None and weapon._target is None
             and ships and hasattr(ships[0], "GetTarget")):
         st = ships[0].GetTarget()
         ship_target = REF_NONE if st is None else _handle_of(st, "Object")
@@ -6066,7 +6027,17 @@ def k1_fire(weapon, target, offset) -> bool:
         h, th, (offset.x, offset.y, offset.z)
         if isinstance(offset, TGPoint3) else None, ship_target,
         t, use_memo, drift)
-    return bool(run_k1(0.0, offset=offset))
+    fired = bool(run_k1(0.0))
+    if target is not None and th >= 0:
+        # The kernel wrote `_target = target` in the row only: keep the
+        # referent alive as a Python write would (OwnedRef's `_keep`; spec
+        # §3.3, the Task 7 ruling). Liveness only, never read.
+        try:
+            if _h.combat_get_ref(h, _fid("_target")) == th:
+                weapon.__dict__["_target_keep"] = target
+        except ValueError:
+            pass
+    return fired
 
 
 def k1_can_fire(weapon) -> int:
@@ -6093,10 +6064,11 @@ def k1_can_fire(weapon) -> int:
 def tractor_force_step(ships, dt) -> None:
     """engine.appc.tractor.advance_tractors(ships, dt): one native step of
     the tractor force (tractor_force.h; fire control native only, R7), in
-    the motion stage (`motion.tractors`, ship_motion.tick_tractors). The kernel writes the transform store itself; Python then
-    applies what it hands back: HOLD's damped targets (SetVelocity(0)) and
-    the engage geometry it captured (`_engage_state`, stored quietly: the
-    mirror already holds it). A ship with no Object row does nothing
+    the motion stage (`motion.tractors`, ship_motion.tick_tractors). The
+    kernel writes the transform store itself, and the engage geometry it
+    captured into the system's row, which owns `_engage_state` (Stage 3b);
+    Python then applies HOLD's damped targets (SetVelocity(0)). A ship with
+    no Object row does nothing
     (k1_no_fire tractor_row, logged once); a tractor the mirror cannot name
     moves nothing (logged once). The mirror is made live first
     (fire_control_native)."""
@@ -6110,13 +6082,8 @@ def tractor_force_step(ships, dt) -> None:
                             "tractor moves nothing")
             continue
         handles.append(h)
-    zero, captures, _applied, skipped = _h.combat_tractor_force_step(
+    zero, _captures, _applied, skipped = _h.combat_tractor_force_step(
         handles, dt)
-    for h, kind, xyz in captures:
-        system = _registry.get(h)
-        if system is not None and system.__dict__.get("_nslot") == h:
-            system.__dict__["_engage_state"] = {
-                _ENGAGE_KEYS[kind]: TGPoint3(*xyz)}
     for h in zero:
         obj = _registry.get(h)
         if obj is not None and obj.__dict__.get("_nslot") == h \
@@ -6132,7 +6099,7 @@ def _k1_system_ships(system) -> list:
     parent ship and every entry of the system's target list."""
     ship = system.GetParentShip()
     ships = [] if ship is None else [ship]
-    for t in system.__dict__.get("_target_list") or ():
+    for t in system._target_list:
         if t is not None and hasattr(t, "__dict__"):
             ships.append(t)
     return ships
@@ -6145,10 +6112,11 @@ def _k1_system_ships(system) -> list:
 # host_loop._advance_weapons(ships, dt) asks k0_weapons first: K0 steps
 # every weapon of every ship from the mirror (the per-tick model: the awake
 # list is never consulted or changed, and nothing is put to sleep) in ONE
-# next() call, which returns DONE; the binding applies the walk's write log
-# (C-applied write logs, _applier_context) and appends its queue entries
-# before returning it. A firing bank drained dry, a reload and a pulse
-# cannon's watcher line are logged writes plus LOOP_STOP / TORPEDO_RELOAD /
+# next() call, which returns DONE; its writes are made in the rows only
+# (native App layer Stage 3b: the rows own every field K0 writes) and the
+# binding appends its queue entries before returning it. A firing bank
+# drained dry, a reload and a pulse cannon's watcher line are row writes
+# plus LOOP_STOP / TORPEDO_RELOAD /
 # WATCH entries in the combat effect queue, delivered at the tick boundary
 # -- or, for a session begun while nothing defers, at its end (run_k0 opens
 # effect_queue.session(), ruling F3).
@@ -6229,8 +6197,7 @@ def run_k0() -> None:
     """Drive the open K0 session to DONE (see the section comment). On any
     exception the session is abandoned (the kernel undoes what it had not
     returned) and re-raised -- the setup before the record included, or the
-    open session would make every later begin raise. The applier context in
-    force before (an outer K1 session's) is restored.
+    open session would make every later begin raise.
 
     THE EFFECT QUEUE (ruling F3): begun while nothing defers (a caller
     stepping weapons outside the tick's scope), the session opens its own
@@ -6245,17 +6212,17 @@ def run_k0() -> None:
 
 
 def _run_k0() -> None:
-    """run_k0's one call, inside the session's deferral."""
-    prev = _UNSET
+    """run_k0's one call, inside the session's deferral. K0 writes the rows
+    only (they own every field it writes, Stage 3b) and its queue entries
+    name rows by handle: no applier context."""
     try:
         done = _k0_done()
-        prev = _h.combat_set_applier(_applier_context(_K1Walk()))
         rec = _h.combat_k0_next()
         if rec[0] != done:
             raise RuntimeError("combat K0: unknown record %r" % (rec,))
         _h.combat_k0_end()
-        if rec[2]:
-            _k0_log_refusals(rec[2])
+        if rec[1]:
+            _k0_log_refusals(rec[1])
     except BaseException:
         if _h.combat_k0_open():
             _h.combat_k0_abandon()
@@ -6270,9 +6237,6 @@ def _run_k0() -> None:
         except Exception:
             pass
         raise
-    finally:
-        if prev is not _UNSET:
-            _h.combat_set_applier(prev)
 
 
 # ── K2: the native beam kernel's driver (phase 2) ───────────────────────────
@@ -6280,10 +6244,10 @@ def _run_k0() -> None:
 # native/src/combat/include/dauntless/combat/k2_beams.h is the contract. The
 # kernel walks the `cb.phasers` loop (its frozen Python oracle:
 # tests/helpers/oracle_k2.py, _phaser_step_ship) over the mirror in ONE combat_k2_next() call, which returns DONE (native
-# App layer Stage 3b: no Python mid-kernel). The binding applies the walk's
-# write log (the `_dwell` writes the kernel already made in the mirror, and
-# the stops it logged), then every damage pulse's writes in one batch (spec
-# 2026-11-13 §3.2), and appends the queue entries (a firing bank's
+# App layer Stage 3b: no Python mid-kernel). Its writes (`_dwell`, the
+# stops) are made in the rows only, which own them; the binding applies
+# every damage pulse's writes in one batch after the walk (spec 2026-11-13
+# §3.2, until Stage 3d) and appends the queue entries (a firing bank's
 # LOOP_STOP, each pulse's HIT_PRESENT / WEAPON_HIT ...). After DONE run_k2
 # drains the resting contacts the kernel queued: the drain presents the
 # shield splashes it can itself (spec 2026-11-02 §4.4, with the constants
@@ -6453,8 +6417,9 @@ def _k2_ship_handles(ships) -> list:
 
 
 class _K2Walk(_K1Walk):
-    """run_k2's pin set (k2_beams.h, PINNING): what DONE's writes name (the
-    binding's applier pins them) and what a drained rest names."""
+    """run_k2's pin set (k2_beams.h, PINNING): what a damage pulse's
+    writes and entries name (the binding's applier pins them) and what a
+    drained rest names."""
 
     __slots__ = ()
 
@@ -6708,33 +6673,34 @@ def _k2_present_batch(entries, walk, dt, ship_instances) -> None:
 
 
 def _k2_present_rest(e, walk, dt, ship_instances) -> None:
-    """One drained rest: host_loop._phaser_contact (its beam_contact branch:
-    flush_dwell <= 0.0) on the rebuilt points."""
+    """One drained rest (never a pulse: the kernel applies those):
+    host_loop._phaser_contact on the rebuilt points. The system (`yh`) is
+    resolved as before, so a rest naming a freed one still raises."""
     (bh, th, sh, yh, emitter, target_pos, dist, _aim, impact, normal,
-     tier, bubble, shields, flush, level) = e[:15]
-    bank, target, ship, sys_ = (walk.obj(bh), walk.obj(th), walk.obj(sh),
+     tier, bubble, shields, _flush, level) = e[:15]
+    bank, target, ship, _sys = (walk.obj(bh), walk.obj(th), walk.obj(sh),
                                 walk.obj(yh))
     _e, _t, point, n, b = _k2_points(emitter, target_pos, impact, normal,
                                      tier, bubble)
     if shields is None:
-        _k2_hl._phaser_contact(ship, sys_, bank, target, dist, dt, flush,
-                               level, point, n, b, ship_instances)
+        _k2_hl._phaser_contact(ship, bank, target, dist, dt, level, point,
+                               n, b, ship_instances)
     else:
-        _k2_hl._phaser_contact(ship, sys_, bank, target, dist, dt, flush,
-                               level, point, n, b, ship_instances,
-                               shields_block=shields)
+        _k2_hl._phaser_contact(ship, bank, target, dist, dt, level, point,
+                               n, b, ship_instances, shields_block=shields)
 
 
 def run_k2(ships, dt, ship_instances) -> None:
     """Drive the open K2 session: ONE combat_k2_next() call, which returns
-    DONE (the binding applies the walk's writes, then the damage pulses'
-    writes in one batch, and appends the queue entries before it returns);
+    DONE (the walk writes the rows only -- they own every weapon field it
+    writes, Stage 3b -- and the binding applies the damage pulses' writes
+    in one batch and appends the queue entries before it returns);
     then the resting contacts the kernel queued are drained: the drain
     presents a shielded one whose instance and view offset the kernel knew
     itself (the shield splash, natively), and the rest are presented in one
     batch (_k2_present_batch). The refusals counted for the first time are
     logged (_k2_log_refusals). On any exception the session is abandoned
-    (the kernel's mirror still equals Python; an abandoned walk's queue of
+    (the kernel undoes what it wrote; an abandoned walk's queue of
     resting contacts is dropped unpresented, its effect-queue entries kept:
     ruling F5) and the exception re-raised, a raise in the batch after the
     batch.
@@ -6761,8 +6727,8 @@ def _run_k2(ships, dt, ship_instances) -> None:
             _kernel_hits_landed(ship_instances)
         if rec[0] != _k2_done():
             raise RuntimeError("combat K2: unknown record %r" % (rec,))
-        if rec[2]:
-            _k2_log_refusals(rec[2])
+        if rec[1]:
+            _k2_log_refusals(rec[1])
         entries = _h.combat_k2_drain()
         if entries:
             _k2_present_batch(entries, walk, dt, ship_instances)

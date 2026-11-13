@@ -325,9 +325,11 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
     'call' event, though the walk crossed what used to stop it -- a planet
     target (ASK is_dead), a non-ship's shields (ASK shields_block) and a
     pulse under an apply_hit spy (a CONTACT record for Python). One tick
-    first warms the write applier's per-(type, field) kind cache (its only
-    Python, the weapon write-back Task 8 deletes); the hooked tick
-    re-lights the same beams."""
+    first warms the write applier's per-(type, field) kind cache: no weapon
+    write is delivered since Stage 3b Task 8, but the damage batch (applied
+    inside combat_k2_next once the walk is DONE, before it returns) asks it
+    on its first `_condition` of a class; the hooked tick re-lights the same
+    beams."""
     monkeypatch.setattr(combat, "apply_hit",
                         lambda *a, **kw: None)          # a foreign spy
     shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))

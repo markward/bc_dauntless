@@ -78,19 +78,22 @@
 // writes. The session runs inside the effect queue's deferral
 // (native_combat.run_k0), so one emission order holds.
 //
-// THE WRITE LOG. Every write is made in the mirror and logged (K0Write: the
-// step's K0FieldWrite on its handle): `_charge_level`, `_beam_on_countdown`,
+// THE WRITES (native App layer Stage 3b, spec 2026-11-13 §3.2; our design).
+// Every field K0 writes is owned by the mirror row: each write is made in
+// the mirror and NONE goes to Python (the binding applies none). THE TRACE:
+// a session built with `trace` true (the tests'; the process-wide
+// k0_session() never) also logs each write (K0Write: the step's
+// K0FieldWrite on its handle) as the record's `writes`. The fields:
+// `_charge_level`, `_beam_on_countdown`,
 // `_cooldown_remaining` (Float), `_depleted`, `_firing` (Flag, a bool),
 // `_num_ready` (Int), a stop's `_target = None` (Ref) and `_target_offset =
 // None` (Null), slot elements (Slot on `_reload_timers` /
 // `_reload_advanced_at`, in place) and the watcher value (Watcher:
 // `_charge_watcher._value`; the watcher is not mirrored, its value is, as
-// the weapon row's `_watch_value`). Plain data: no string, no
-// variant (the host's applier maps the Field to its interned name). The
-// DONE record carries the walk's writes, as a VIEW of
-// the session's log: valid until the next next(), whose first act is to
-// clear it (the log keeps its storage across calls and sessions, so a
-// steady fight logs without allocating). A throw from next() (a protocol
+// the weapon row's `_watch_value`, which owns the watcher's value). Plain
+// data: no string, no variant. A traced DONE record carries the walk's
+// writes as a VIEW of the session's log: valid until the next next(), whose
+// first act is to clear it. A throw from next() (a protocol
 // error, or the test seam throwing) undoes the writes it made but never
 // returned, in the mirror, and restores the session and the counters to
 // the state before the call. A slot list's undo is one snapshot per (tube,
@@ -258,7 +261,7 @@ struct K0Record {
 
 class K0Session {
 public:
-    explicit K0Session(Mirror& m);
+    explicit K0Session(Mirror& m, bool trace = false);
     ~K0Session();
     K0Session(const K0Session&) = delete;
     K0Session& operator=(const K0Session&) = delete;

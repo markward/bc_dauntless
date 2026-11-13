@@ -147,7 +147,7 @@ def _foe_shield_states(scene):
 
 def _firing(system):
     """The banks of `system` that are firing, in bank order."""
-    return [b for b in system._children if b.__dict__.get("_firing")]
+    return [b for b in system._children if getattr(b, "_firing", None)]
 
 
 def _phaser_targets_by_shield(bs):

@@ -4565,44 +4565,6 @@ auto released_compute(ComputeSite site, F&& compute) {
     return compute();
 }
 
-// True when the last combat_k1_next raised from applying its record's
-// writes rather than from the kernel (combat_apply_raised): run_k1 reads
-// it before treating a ValueError / RuntimeError as the kernel's.
-bool& k1_apply_raised() {
-    static bool raised = false;
-    return raised;
-}
-
-// A K1 write value in the Python encoding (combat_write_apply.h): None,
-// bool, int, float, a handle list, ("walk_offset", walk, system) or
-// ("slot", index, value).
-py::object k1_value_py(const dauntless::combat::K1Value& value) {
-    namespace cb = dauntless::combat;
-    return std::visit(
-        [](const auto& x) -> py::object {
-            using T = std::decay_t<decltype(x)>;
-            if constexpr (std::is_same_v<T, std::monostate>)
-                return py::none();
-            else if constexpr (std::is_same_v<T, cb::K1WalkOffset>)
-                return py::make_tuple("walk_offset", x.walk, x.system);
-            else if constexpr (std::is_same_v<T, cb::SlotWrite>)
-                return py::make_tuple(
-                    "slot", x.index,
-                    std::visit(
-                        [](const auto& v) -> py::object {
-                            using V = std::decay_t<decltype(v)>;
-                            if constexpr (std::is_same_v<V, std::monostate>)
-                                return py::none();
-                            else
-                                return py::cast(v);
-                        },
-                        x.value));
-            else
-                return py::cast(x);  // a scalar, or a handle list
-        },
-        value);
-}
-
 // The module each row's launch resolved to (launch deferral, M1): an OWNED
 // reference per row handle -- an Ammo row's (native_combat.push_ammo_launch,
 // beside its cached state) or a pulse cannon's (push_pulse_params, beside
@@ -5467,33 +5429,6 @@ bool k0_ship_handles(PyObject* ships, std::vector<std::int64_t>& out) {
                 k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
     }
     return true;
-}
-
-py::tuple k0_write_tuple(const dauntless::combat::K0Write& kw) {
-    namespace cb = dauntless::combat;
-    using T = cb::K0FieldWrite::Type;
-    const cb::K0FieldWrite& w = kw.w;
-    switch (w.type) {
-        case T::Float:
-            return py::make_tuple(kw.handle, cb::field_name(w.field), w.d);
-        case T::Flag:
-            return py::make_tuple(kw.handle, cb::field_name(w.field),
-                                  w.i != 0);
-        case T::Int:
-            return py::make_tuple(kw.handle, cb::field_name(w.field), w.i);
-        case T::Slot:
-            return py::make_tuple(kw.handle, cb::field_name(w.field),
-                                  py::make_tuple("slot", w.index, w.d));
-        case T::Watcher:
-            return py::make_tuple(kw.handle, "_charge_watcher",
-                                  py::make_tuple("watcher", w.d));
-        case T::Ref:
-            return py::make_tuple(kw.handle, cb::field_name(w.field), w.i);
-        case T::Null:
-            return py::make_tuple(kw.handle, cb::field_name(w.field),
-                                  py::none());
-    }
-    throw std::logic_error("combat K0: a write of no type");
 }
 
 // ── THE FAST DAMAGE ENTRIES (native damage perf fix) ─────────────────────
@@ -7246,7 +7181,7 @@ struct Host {
     // Interned names.
     PyObject *s_IsOn, *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip, *s_add_target;
-    PyObject *s_target_list, *s_append, *s_native_combat, *s_push_field, *s_held_target;
+    PyObject *s_target_list, *s_native_combat, *s_held_target;
     PyObject *s_held_offset, *s_fire_held, *s_SetForceUpdate, *s_force_update, *s_k1_system;
     PyObject* s_getattribute;
     PyObject *float_zero, *int_one;
@@ -7291,9 +7226,7 @@ Host& host() {
         p->s_GetParentShip = intern("GetParentShip");
         p->s_add_target = intern("_add_target");
         p->s_target_list = intern("_target_list");
-        p->s_append = intern("append");
         p->s_native_combat = intern("native_combat");
-        p->s_push_field = intern("push_field");
         p->s_held_target = intern("_held_target");
         p->s_held_offset = intern("_held_offset");
         p->s_fire_held = intern("_fire_held");
@@ -7465,7 +7398,10 @@ void set_field(PyObject* obj, PyObject* name, PyObject* value) {
     if (PyObject_SetAttr(obj, name, value) < 0) throw py::error_already_set();
 }
 
-// self._add_target(target)
+// self._add_target(target): `if target is not None and target not in
+// self._target_list: self._target_list = list(self._target_list) +
+// [target]` -- a whole write (the row owns the list since Stage 3b, and it
+// reads a tuple).
 void add_target(PyObject* sys, PyObject* target) {
     auto& h = host();
     if (!stock(sys, h.c_add_target)) {
@@ -7480,9 +7416,9 @@ void add_target(PyObject* sys, PyObject* target) {
         if (in == 1) return;
     }
     Ref tl = attr(sys, h.s_target_list);
-    method(tl.p, h.s_append, {target});
-    Ref nc = global(globals_of(h.add_target), h.s_native_combat);
-    method(nc.p, h.s_push_field, {sys, h.s_target_list});
+    Ref grown = own(PySequence_List(tl.p));
+    if (PyList_Append(grown.p, target) < 0) throw py::error_already_set();
+    set_field(sys, h.s_target_list, grown.p);
 }
 
 // ── The body ────────────────────────────────────────────────────────────────
@@ -18575,29 +18511,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // (THE GIL RELEASE): it makes no CPython call. The applier and
             // the appends after it keep the lock.
             // tests/unit/test_native_k1_holds_gil.py guards it.
-            k1_apply_raised() = false;
             cb::K1Record r = released_compute(ComputeSite::K1, [] {
                 return cb::k1_kernel().next();
             });
-            py::list writes;
-            dauntless::host::WriteApplier& applier =
-                dauntless::host::write_applier();
-            if (applier.has_context()) {
-                // The record's writes applied here, in order, before it is
-                // returned (combat_write_apply.h); `writes` stays [].
-                if (!applier.apply(r.writes, 0, r.writes.size())) {
-                    k1_apply_raised() = true;
-                    // A write that raised (or a walk-offset marker skipped
-                    // after its materialise raised) left Python without
-                    // what K1 stamped: no offset source can be trusted
-                    // (mirror.h, THE OFFSET SOURCE).
-                    cb::mirror().forget_offset_sources();
-                    throw py::error_already_set();
-                }
-            } else for (const cb::K1Write& w : r.writes) {
-                writes.append(
-                    py::make_tuple(w.handle, w.field, k1_value_py(w.value)));
-            }
+            // No write goes to Python (native App layer Stage 3b: the rows
+            // own every field K1 writes, k1_fire_control.h THE TRACE); the
+            // entries' operands resolve through the session's applier
+            // context (K1Held).
             k1_append_entries(r.entries);
             py::list fresh;
             for (size_t i = 0;
@@ -18605,10 +18525,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 if ((r.no_fire_new >> i) & 1u)
                     fresh.append(cb::k1_no_fire_name(
                         static_cast<cb::K1NoFire>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), writes,
-                                  py::tuple(fresh));
-        }, "The top session's record, the whole session (see "
-           "combat_k1_kinds).");
+            return py::make_tuple(static_cast<int>(r.kind), py::tuple(fresh));
+        }, "The top session's record, the whole session: (DONE, "
+           "no_fire_new) (see combat_k1_kinds).");
         m.def("combat_k1_walk_manual_offset",
               [](std::int64_t walk) -> py::object {
                   const std::optional<cb::Vec3> o =
@@ -18771,38 +18690,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
             cb::K0Record r = released_compute(ComputeSite::K0, [&k] {
                 return k.next();
             });
-            py::list writes;
-            dauntless::host::WriteApplier& applier =
-                dauntless::host::write_applier();
-            if (applier.has_context()) {
-                // r.writes views the session's log: the Python the apply
-                // runs (setters) must not reach next() and
-                // clear it (THE DELIVERY, k0_charging.h).
-                struct Delivering {
-                    cb::K0Session& k;
-                    explicit Delivering(cb::K0Session& s) : k(s) {
-                        k.set_delivering(true);
-                    }
-                    ~Delivering() { k.set_delivering(false); }
-                } delivering(k);
-                if (!applier.apply(r.writes)) {
-                    // A raising apply still applied every write
-                    // (combat_write_apply.h EXCEPTIONS), so the walk's
-                    // entries are queued too (ruling F5: a depleted bank's
-                    // LOOP_STOP must follow its `_firing = False`), then the
-                    // error is re-raised. Constructing error_already_set
-                    // fetches the Python error first: the append runs with
-                    // none set.
-                    py::error_already_set err;
-                    k0_append_entries(r.entries);
-                    throw err;
-                }
-            } else {
-                for (const cb::K0Write& w : r.writes)
-                    writes.append(k0_write_tuple(w));
-            }
-            // Its queue entries, once its writes are applied: THE EFFECT
-            // QUEUE, k0_charging.h.
+            // No write goes to Python (native App layer Stage 3b: the rows
+            // own every field K0 writes, k0_charging.h THE WRITES). Its
+            // queue entries: THE EFFECT QUEUE, k0_charging.h.
             k0_append_entries(r.entries);
             py::list fresh;
             for (size_t i = 0; i < static_cast<size_t>(cb::K0Reason::kCount);
@@ -18810,9 +18700,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 if ((r.refused_new >> i) & 1u)
                     fresh.append(
                         cb::k0_reason_name(static_cast<cb::K0Reason>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), writes,
-                                  py::tuple(fresh));
-        }, "The session's record: the whole walk, DONE (see "
+            return py::make_tuple(static_cast<int>(r.kind), py::tuple(fresh));
+        }, "The session's record, the whole walk: (DONE, refused_new) (see "
            "combat_k0_kinds).");
         m.def("combat_k0_end", [] { cb::k0_session().end(); },
               "Close the session (it must have returned DONE).");
@@ -19410,21 +19299,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "[(chunk key, x, y, z)] the step moved since the last take.");
         m.def("combat_coll_end", [] { cb::collision_step().end(); },
               "Abandon the collision step's session.");
-        m.def("combat_k0_reset_counts", [] {
-            cb::k0_session().reset_counts();
-            dauntless::host::k0_apply_stats() = {};
-        });
-        m.def("combat_k0_apply_stats", [] {
-            const dauntless::host::K0ApplyStats& s =
-                dauntless::host::k0_apply_stats();
-            py::dict d;
-            d["writes"] = s.writes;
-            d["runs"] = s.runs;
-            d["identical"] = s.identical;
-            d["general"] = s.general;
-            return d;
-        }, "The lean K0 apply's tallies since combat_k0_reset_counts "
-           "(combat_write_apply.h THE LEAN K0 APPLY).");
+        m.def("combat_k0_reset_counts",
+              [] { cb::k0_session().reset_counts(); });
 
         // ── The K2 beam kernel (k2_beams.h) ──────────────────────────────
         // One session over the mirror: the `cb.phasers` loop. next() runs
@@ -20288,14 +20164,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
             cb::K2Record r = released_compute(ComputeSite::K2, [] {
                 return cb::k2_kernel().next();
             });
-            // The write log. With an applier context (combat_write_apply.h)
-            // the writes are applied here and the record carries []: the
-            // walk's weapon writes, then every damage pulse's writes in one
-            // batch (k2_beams.h THE DAMAGE PULSE; spec 2026-11-13 §3.2: no
-            // Python object is written before the walk is DONE). With none,
-            // K1's value encoding (None, bool, int, float, a handle list) --
-            // native_combat.apply_writes applies both.
-            py::list log;
+            // No weapon write goes to Python (native App layer Stage 3b: the
+            // rows own every field K2 writes, k2_beams.h THE TRACE). Every
+            // damage pulse's writes are applied here in one batch, after
+            // the walk is DONE (k2_beams.h THE DAMAGE PULSE; spec 2026-11-13
+            // §3.2: the damage-write exception, until Stage 3d), through
+            // the session's applier context.
             dauntless::host::WriteApplier& applier =
                 dauntless::host::write_applier();
             if (!r.hits.empty() && !applier.has_context())
@@ -20309,10 +20183,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // error_already_set fetches the error, so no error is set while
             // the rest runs.
             std::optional<py::error_already_set> err;
-            if (applier.has_context()) {
+            if (!r.hits.empty()) {
                 const K2Delivering delivering;
-                if (!applier.apply(r.writes, 0, r.writes.size()))
-                    err.emplace();
                 for (const cb::K2Hit& h : r.hits) {
                     if (!applier.apply(h.out.writes, 0, h.out.writes.size())) {
                         if (!err)
@@ -20321,22 +20193,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                             PyErr_Clear();
                     }
                 }
-            } else for (const cb::K2Write& w : r.writes) {
-                py::object v = std::visit(
-                    [](const auto& x) -> py::object {
-                        using T = std::decay_t<decltype(x)>;
-                        if constexpr (std::is_same_v<T, std::monostate>)
-                            return py::none();
-                        else if constexpr (std::is_same_v<T, cb::K1WalkOffset>)
-                            throw std::logic_error(
-                                "combat K2: a walk-offset write");
-                        else if constexpr (std::is_same_v<T, cb::SlotWrite>)
-                            throw std::logic_error("combat K2: a slot write");
-                        else
-                            return py::cast(x);
-                    },
-                    w.value);
-                log.append(py::make_tuple(w.handle, w.field, v));
             }
             // The queue entries in walk order (a firing bank's LOOP_STOP:
             // k2_beams.h, THE EFFECT QUEUE), each damage pulse's after the
@@ -20372,8 +20228,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 if (r.refused_new & (std::uint32_t{1} << i))
                     fresh.append(
                         cb::k2_refusal_name(static_cast<cb::K2Refusal>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), log, fresh);
-        }, "The session's walk: (DONE, writes, refused_new) (see above).");
+            return py::make_tuple(static_cast<int>(r.kind), fresh);
+        }, "The session's walk: (DONE, refused_new) (see above).");
         m.def("combat_k2_drain",
               [vec] {
                   k2_not_delivering("drain()");
@@ -20521,7 +20377,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             k2_batch() = K2Batch{};
         });
 
-        // ── C-applied write logs (combat_write_apply.h) ──────────────────
+        // ── The damage-write applier (combat_write_apply.h) ──────────────
         m.def("combat_apply_kinds", [] {
             py::dict d;
             for (int i = 0;
@@ -20530,20 +20386,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     static_cast<dauntless::host::ApplyKind>(i))] = i;
             return d;
         });
-        m.def("combat_k0_field_name",
-              [](long field, bool watcher) {
-                  namespace cb = dauntless::combat;
-                  cb::K0FieldWrite w;
-                  w.type = watcher ? cb::K0FieldWrite::Type::Watcher
-                                   : cb::K0FieldWrite::Type::Float;
-                  w.field = static_cast<cb::Field>(field);
-                  PyObject* o = dauntless::host::k0_field_name(w);
-                  if (o == nullptr) throw py::error_already_set();
-                  return py::reinterpret_borrow<py::object>(o);
-              },
-              py::arg("field"), py::arg("watcher"),
-              "The attribute a K0 write of Field `field` (or the watcher "
-              "write) stores into, as the applier names it (tests).");
         m.def("combat_set_applier",
               [](py::handle ctx) {
                   PyObject* prev =
@@ -20564,17 +20406,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       throw py::error_already_set();
               },
               py::arg("writes"),
-              "Apply a Python-encoded write log [(handle, field, value), "
-              "...] through the C path (values as apply_writes', plus "
-              "(\"slot\", index, value) and (\"watcher\", value)). "
-              "Test-only entry: its encoding is the kernels' logs', not "
-              "apply_writes', in two places -- a list value is always a "
-              "list of int64 handles (on a PLAIN field apply_writes stores "
-              "the list object itself; here a new list is built, and a "
-              "non-int entry raises TypeError), and an int beyond 64 bits "
-              "raises OverflowError where apply_writes stores it.");
-        m.def("combat_apply_raised", [] { return k1_apply_raised(); },
-              "Whether the last combat_k1_next raised applying its writes.");
+              "Apply a Python-encoded damage write log [(handle, field, "
+              "value), ...] through the applier (values None, bool, int, "
+              "float, or (\"watcher\", value)): test-only, the encoding "
+              "of the damage chain's writes (combat_write_apply.h).");
         m.def("combat_apply_counts", [] {
             py::dict d;
             d["c_applied_writes"] = dauntless::host::write_applier().applied();

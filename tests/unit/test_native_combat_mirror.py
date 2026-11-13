@@ -510,8 +510,7 @@ def _all_subclasses(base):
 
 
 def _is_native(attr):
-    # NativeWrapped: the frozen / wake / thaw descriptors that also push.
-    return isinstance(attr, (nc.NativeField, nc.NativeWrapped))
+    return isinstance(attr, nc.NativeField)
 
 
 def _hidden_by_lookup(cls):

@@ -533,7 +533,11 @@ struct K0Session::State {
 // replaced. Owned by the session, not the cursor: cleared at each next(),
 // never freed, so its storage is reused across calls and sessions.
 struct K0Session::Log {
+    // THE TRACE (k0_charging.h): the writes, kept only when `trace` is set
+    // (tests); `n_writes` counts them either way (each entry's `at`).
     std::vector<K0Write> writes;
+    size_t n_writes = 0;
+    bool trace = false;
     // The queue entries since the last record (THE EFFECT QUEUE), dropped
     // with the writes on a throw.
     std::vector<K0Entry> entries;
@@ -545,6 +549,7 @@ struct K0Session::Log {
     std::vector<double> timers, advanced;
     void clear() {
         writes.clear();
+        n_writes = 0;
         entries.clear();
         undo.clear();
         undo_floats.clear();
@@ -554,8 +559,10 @@ struct K0Session::Log {
 static_assert(static_cast<size_t>(K0Reason::kCount) <= 32,
               "K0Record::refused_new is one bit per K0Reason");
 
-K0Session::K0Session(Mirror& m) : m_(m), log_(std::make_unique<Log>()) {
-    log_->writes.reserve(1024);
+K0Session::K0Session(Mirror& m, bool trace)
+    : m_(m), log_(std::make_unique<Log>()) {
+    log_->trace = trace;
+    if (trace) log_->writes.reserve(1024);
     log_->undo.reserve(1024);
 }
 K0Session::~K0Session() = default;
@@ -667,7 +674,8 @@ private:
                     break;
                 }
             }
-            log_.writes.push_back(K0Write{h, w});
+            ++log_.n_writes;
+            if (log_.trace) log_.writes.push_back(K0Write{h, w});
         }
         // The effect the step ends with, after its writes (THE EFFECT QUEUE).
         switch (st.record) {
@@ -695,7 +703,7 @@ private:
     void enqueue(K0Effect kind, int64_t a, double old_value = 0.0,
                  double new_value = 0.0) {
         log_.entries.push_back(
-            K0Entry{kind, a, old_value, new_value, log_.writes.size()});
+            K0Entry{kind, a, old_value, new_value, log_.n_writes});
         ++c_.entries[static_cast<size_t>(kind)];
     }
 
@@ -712,7 +720,7 @@ private:
                                             log_.writes.size());
         r.entries = std::span<const K0Entry>(log_.entries.data(),
                                              log_.entries.size());
-        log_.undo.clear();  // delivered: Python applies them
+        log_.undo.clear();  // the writes stand: nothing left to roll back
         log_.undo_floats.clear();
         c_.records[static_cast<size_t>(K0Kind::DONE)] += 1;
         uint32_t seen = 0;

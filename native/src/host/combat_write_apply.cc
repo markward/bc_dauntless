@@ -1,8 +1,7 @@
 // native/src/host/combat_write_apply.cc -- see combat_write_apply.h.
 //
-// Every step mirrors a line of engine/appc/native_combat.py (`walk.obj`,
-// `_apply_write`, `apply_writes`, `_apply_rest`), in the same order, so the
-// same Python runs and the same exception comes out of the same place.
+// The damage chain's writes (native App layer Stage 3b: the kernels deliver
+// no write to Python any more; spec 2026-11-13 §3.2, until Stage 3d).
 
 #include "combat_write_apply.h"
 
@@ -22,9 +21,7 @@ const char* apply_kind_name(ApplyKind k) {
     switch (k) {
         case ApplyKind::PLAIN: return "PLAIN";
         case ApplyKind::REF: return "REF";
-        case ApplyKind::REFS: return "REFS";
         case ApplyKind::PYTHON: return "PYTHON";
-        case ApplyKind::SLOT: return "SLOT";
         case ApplyKind::WATCHER: return "WATCHER";
         case ApplyKind::kCount: break;
     }
@@ -40,7 +37,6 @@ namespace {
 
 constexpr int kPlain = static_cast<int>(ApplyKind::PLAIN);
 constexpr int kRef = static_cast<int>(ApplyKind::REF);
-constexpr int kRefs = static_cast<int>(ApplyKind::REFS);
 constexpr int kPython = static_cast<int>(ApplyKind::PYTHON);
 
 // The applier runs once per logged write: its small helpers are forced
@@ -82,18 +78,11 @@ private:
 struct Names {
     PyObject* dict;
     PyObject* get;
-    PyObject* materialise;
-    PyObject* walk;
     PyObject* nslot;
     PyObject* value;
-    PyObject* add_note;
-    PyObject* walk_offset;
-    PyObject* slot;
-    PyObject* watcher;
     PyObject* data;
     PyObject* minus_one;
     PyObject* handle_fmt;
-    PyObject* note_fmt;
 };
 
 Names* g_names = nullptr;
@@ -109,25 +98,15 @@ const Names* make_names() {
     auto* t = new Names;
     t->dict = PyUnicode_InternFromString("__dict__");
     t->get = PyUnicode_InternFromString("get");
-    t->materialise = PyUnicode_InternFromString("materialise");
-    t->walk = PyUnicode_InternFromString("walk");
     t->nslot = PyUnicode_InternFromString("_nslot");
     t->value = PyUnicode_InternFromString("_value");
-    t->add_note = PyUnicode_InternFromString("add_note");
-    t->walk_offset = PyUnicode_InternFromString("walk_offset");
-    t->slot = PyUnicode_InternFromString("slot");
-    t->watcher = PyUnicode_InternFromString("watcher");
     t->data = PyUnicode_InternFromString("data");
     t->minus_one = PyLong_FromLong(-1);
-    // native_combat._K1Walk.obj's and _apply_rest's messages, verbatim.
+    // native_combat._K1Walk.obj's message, verbatim.
     t->handle_fmt = PyUnicode_FromString(
         "combat K1: handle %#x names no pinned or live object");
-    t->note_fmt =
-        PyUnicode_FromString("combat K1: walk %d's offset also raised %r");
-    for (PyObject* o : {t->dict, t->get, t->materialise, t->walk, t->nslot,
-                        t->value, t->add_note, t->walk_offset,
-                        t->slot, t->watcher, t->data, t->minus_one,
-                        t->handle_fmt, t->note_fmt}) {
+    for (PyObject* o : {t->dict, t->get, t->nslot, t->value, t->data,
+                        t->minus_one, t->handle_fmt}) {
         if (o == nullptr) return nullptr;  // error set; retried next call
     }
     n = t;
@@ -173,25 +152,6 @@ std::string_view pooled_name(const char* s, size_t n) {
     return *pool->emplace(s, n).first;
 }
 
-// A K0 write's attribute: its Field's name, or the watcher's.
-PyObject* k0_field(const cb::K0FieldWrite& w) {
-    constexpr size_t kWatcher = static_cast<size_t>(cb::Field::kCount);
-    static PyObject* table[kWatcher + 1] = {};
-    const bool watcher = w.type == cb::K0FieldWrite::Type::Watcher;
-    const size_t i = watcher ? kWatcher : static_cast<size_t>(w.field);
-    // A non-watcher write's id must name a Field: kWatcher is the watcher's
-    // slot, never a field's.
-    if (!watcher && i >= kWatcher) {
-        PyErr_SetString(PyExc_SystemError, "combat apply: K0 write field");
-        return nullptr;
-    }
-    PyObject*& o = table[i];
-    if (o == nullptr)
-        o = PyUnicode_InternFromString(i == kWatcher ? "_charge_watcher"
-                                                     : cb::field_name(w.field));
-    return o;
-}
-
 // The context's parts, borrowed from its tuple.
 struct Ctx {
     PyObject* pins;
@@ -234,7 +194,7 @@ struct KindCache {
     PyObject* kinds = nullptr;  // owned: the mapping the entries came from
     std::unordered_map<KindKey, KindEntry, KindKeyHash> map;
     // A direct-mapped table in front of `map` for the kinds with no setter
-    // (PLAIN .. REFS): an entry is valid while its epoch is the cache's
+    // (PLAIN, REF): an entry is valid while its epoch is the cache's
     // (every reset bumps it). Keys borrowed: `map` owns them.
     struct Front {
         PyObject* type = nullptr;
@@ -325,10 +285,10 @@ bool kind_of(const Ctx& c, PyObject* type, PyObject* field, KindEntry* out) {
         }
         const long conv = PyLong_AsLong(PyTuple_GET_ITEM(st.get(), 1));
         if (conv == -1 && PyErr_Occurred()) return false;
-        if (conv != kPlain && conv != kRef && conv != kRefs) {
+        if (conv != kPlain && conv != kRef) {
             PyErr_Format(PyExc_ValueError,
                          "combat apply: value kind %ld for %R is not "
-                         "PLAIN/REF/REFS",
+                         "PLAIN/REF",
                          conv, key.get());
             return false;
         }
@@ -542,24 +502,12 @@ PyObject* box_scalar(const ApplyScalar& v) {
         v);
 }
 
-PyObject* int_list(const std::vector<std::int64_t>& v) {
-    Ref list(PyList_New(static_cast<Py_ssize_t>(v.size())));
-    if (!list) return nullptr;
-    for (size_t i = 0; i < v.size(); ++i) {
-        PyObject* x = PyLong_FromLongLong(v[i]);
-        if (x == nullptr) return nullptr;
-        PyList_SET_ITEM(list.get(), static_cast<Py_ssize_t>(i), x);
-    }
-    return list.release();
-}
-
 // The value as the Python-encoded log carries it.
 template <class V>
 PyObject* box(const V& value) {
-    const Names* n = names();
-    if (n == nullptr) return nullptr;
+    if (names() == nullptr) return nullptr;
     return std::visit(
-        [n](const auto& x) -> PyObject* {
+        [](const auto& x) -> PyObject* {
             using T = std::decay_t<decltype(x)>;
             if constexpr (std::is_same_v<T, std::monostate>)
                 return Py_NewRef(Py_None);
@@ -569,23 +517,8 @@ PyObject* box(const V& value) {
                 return PyLong_FromLongLong(x);
             else if constexpr (std::is_same_v<T, double>)
                 return PyFloat_FromDouble(x);
-            else if constexpr (std::is_same_v<T, cb::K1WalkOffset>)
-                return Py_BuildValue("(OLL)", n->walk_offset,
-                                     static_cast<long long>(x.walk),
-                                     static_cast<long long>(x.system));
-            else if constexpr (std::is_same_v<T, std::vector<std::int64_t>>)
-                return int_list(x);
-            else if constexpr (std::is_same_v<T, ApplySlot>) {
-                Ref v(box_scalar(x.value));
-                if (!v) return nullptr;
-                return Py_BuildValue("(OLO)", n->slot,
-                                     static_cast<long long>(x.index),
-                                     v.get());
-            } else {
-                Ref v(box_scalar(x.value));
-                if (!v) return nullptr;
-                return Py_BuildValue("(OO)", n->watcher, v.get());
-            }
+            else
+                return box_scalar(x.value);     // a watcher's value
         },
         value);
 }
@@ -600,47 +533,6 @@ PyObject* ref_value(const Ctx& c, const V& value) {
     return walk_obj(c, boxed.get());
 }
 
-// `[walk.obj(v) for v in value]` (a REF list field): a NEW list.
-template <class V>
-PyObject* refs_value(const Ctx& c, const V& value) {
-    if (const auto* hs = std::get_if<std::vector<std::int64_t>>(&value)) {
-        Ref list(PyList_New(static_cast<Py_ssize_t>(hs->size())));
-        if (!list) return nullptr;
-        for (size_t i = 0; i < hs->size(); ++i) {
-            PyObject* o = walk_obj_int(c, (*hs)[i]);
-            if (o == nullptr) return nullptr;
-            PyList_SET_ITEM(list.get(), static_cast<Py_ssize_t>(i), o);
-        }
-        return list.release();
-    }
-    Ref boxed(box(value));
-    if (!boxed) return nullptr;
-    Ref it(PyObject_GetIter(boxed.get()));
-    if (!it) return nullptr;
-    Ref list(PyList_New(0));
-    if (!list) return nullptr;
-    while (true) {
-        Ref h(PyIter_Next(it.get()));
-        if (!h) {
-            if (PyErr_Occurred()) return nullptr;
-            break;
-        }
-        Ref o(walk_obj(c, h.get()));
-        if (!o || PyList_Append(list.get(), o.get()) < 0) return nullptr;
-    }
-    return list.release();
-}
-
-PyObject* materialise(const Ctx& c, const cb::K1WalkOffset& m) {
-    const Names* n = names();
-    if (n == nullptr) return nullptr;
-    Ref walk(PyLong_FromLongLong(m.walk));
-    Ref sys(PyLong_FromLongLong(m.system));
-    if (!walk || !sys) return nullptr;
-    return PyObject_CallMethodObjArgs(c.walk, n->materialise, walk.get(),
-                                      sys.get(), nullptr);
-}
-
 // obj.__dict__[field] = value; `dict_out` (when given) keeps the dict.
 bool store(PyObject* obj, PyObject* field, PyObject* value,
            Ref* dict_out = nullptr) {
@@ -648,26 +540,6 @@ bool store(PyObject* obj, PyObject* field, PyObject* value,
     if (!d || PyObject_SetItem(d.get(), field, value) < 0) return false;
     if (dict_out != nullptr) *dict_out = Ref(d.release());
     return true;
-}
-
-// obj.__dict__[field][index] = value (steals `value`; nullptr: an error is
-// set).
-bool slot_store(PyObject* obj, PyObject* field, std::int64_t index,
-                PyObject* value) {
-    Ref v(value);
-    if (!v) return false;
-    Ref d(PyObject_GetAttr(obj, names()->dict));
-    if (!d) return false;
-    Ref list(PyObject_GetItem(d.get(), field));
-    if (!list) return false;
-    if (PyList_CheckExact(list.get()) && index >= 0 &&
-        index < PyList_GET_SIZE(list.get()))
-        // list.__setitem__ itself, without boxing the index.
-        return PyList_SetItem(list.get(), static_cast<Py_ssize_t>(index),
-                              v.release()) == 0;
-    Ref i(PyLong_FromLongLong(index));
-    if (!i) return false;
-    return PyObject_SetItem(list.get(), i.get(), v.get()) == 0;
 }
 
 // obj.__dict__[field].__dict__["_value"] = value (steals `value`).
@@ -682,10 +554,6 @@ bool watcher_store(PyObject* obj, PyObject* field, PyObject* value) {
     Ref wd(PyObject_GetAttr(watcher.get(), n->dict));
     if (!wd) return false;
     return PyObject_SetItem(wd.get(), n->value, v.get()) == 0;
-}
-
-bool apply_slot(PyObject* obj, PyObject* field, const ApplySlot& s) {
-    return slot_store(obj, field, s.index, box_scalar(s.value));
 }
 
 bool apply_watcher(PyObject* obj, PyObject* field, const ApplyWatcher& w) {
@@ -709,10 +577,6 @@ bool apply_value_as(const Ctx& c, PyObject* obj, PyObject* field,
     Ref v;
     if (conv == kRef) {
         v = Ref(ref_value(c, value));
-    } else if (conv == kRefs) {
-        v = Ref(refs_value(c, value));
-    } else if (const auto* m = std::get_if<cb::K1WalkOffset>(&value)) {
-        v = Ref(materialise(c, *m));                // ("walk_offset", n, h)
     } else {
         v = Ref(box(value));
     }
@@ -729,11 +593,7 @@ bool apply_value_as(const Ctx& c, PyObject* obj, PyObject* field,
 template <class V>
 bool apply_value(const Ctx& c, PyObject* obj, PyObject* field,
                  const V& value) {
-    // K1's log carries slot writes (a tube's launch), K0's both.
-    if constexpr (is_alternative<ApplySlot, V>::value) {
-        if (const auto* s = std::get_if<ApplySlot>(&value))
-            return apply_slot(obj, field, *s);
-    }
+    // A condition watcher's value (damage.h: WatcherWrite).
     if constexpr (is_alternative<ApplyWatcher, V>::value) {
         if (const auto* w = std::get_if<ApplyWatcher>(&value))
             return apply_watcher(obj, field, *w);
@@ -755,84 +615,9 @@ bool apply_one(const Ctx& c, std::int64_t handle, std::string_view name,
     return apply_value(c, obj.get(), field, value);
 }
 
-// A K0 write as the encoded value it stands for (the general path).
-ApplyValue k0_value(const cb::K0FieldWrite& w) {
-    switch (w.type) {
-        case cb::K0FieldWrite::Type::Float: return w.d;
-        case cb::K0FieldWrite::Type::Flag: return w.i != 0;
-        case cb::K0FieldWrite::Type::Int: return static_cast<std::int64_t>(w.i);
-        case cb::K0FieldWrite::Type::Slot:
-            return ApplySlot{w.index, ApplyScalar{w.d}};
-        case cb::K0FieldWrite::Type::Watcher:
-            return ApplyWatcher{ApplyScalar{w.d}};
-        case cb::K0FieldWrite::Type::Ref:   // a handle, -1 None (REF kind)
-            return static_cast<std::int64_t>(w.i);
-        case cb::K0FieldWrite::Type::Null:
-            return std::monostate{};
-    }
-    return std::monostate{};
-}
-
-// One K0 write: the same as apply_one on k0_value(w), without building the
-// variant for the kinds a K0 write meets (a PLAIN scalar field, a
-// slot, the watcher); any other kind (a test's Python setter), and a stop's
-// Ref / Null write, takes the general path.
-bool apply_k0(const Ctx& c, const cb::K0Write& kw, KeyCache& kc) {
-    const cb::K0FieldWrite& w = kw.w;
-    if (names() == nullptr) return false;
-    PyObject* field = k0_field(w);
-    if (field == nullptr) return false;
-    PyObject* obj = walk_obj_keyed(c, kw.handle, kc);  // obj = walk.obj(h)
-    if (obj == nullptr) return false;
-    bool ok;
-    switch (w.type) {
-        case cb::K0FieldWrite::Type::Slot:
-            ok = slot_store(obj, field, w.index, PyFloat_FromDouble(w.d));
-            break;
-        case cb::K0FieldWrite::Type::Watcher:
-            ok = watcher_store(obj, field, PyFloat_FromDouble(w.d));
-            break;
-        default: {
-            KindEntry k;
-            ok = kind_of(c, reinterpret_cast<PyObject*>(Py_TYPE(obj)), field,
-                         &k);
-            if (!ok) break;
-            if (k.kind != kPlain ||
-                w.type == cb::K0FieldWrite::Type::Ref ||
-                w.type == cb::K0FieldWrite::Type::Null) {
-                // The general path with the kind already asked (once, as
-                // _apply_write asks _quiet_setter once).
-                ok = apply_value_as(c, obj, field, k0_value(w), k);
-                break;
-            }
-            PyObject* v =
-                w.type == cb::K0FieldWrite::Type::Float ? PyFloat_FromDouble(w.d)
-                : w.type == cb::K0FieldWrite::Type::Flag
-                    ? PyBool_FromLong(w.i != 0 ? 1 : 0)
-                    : PyLong_FromLongLong(w.i);
-            ok = v != nullptr &&
-                 store_plain(obj, field, v);
-            Py_XDECREF(v);
-            break;
-        }
-    }
-    Py_DECREF(obj);
-    return ok;
-}
-
-// A write's walk-offset marker, if it is one (K0 logs none).
-template <class W>
-const cb::K1WalkOffset* marker_of(const W& w) {
-    return std::get_if<cb::K1WalkOffset>(&w.value);
-}
-const cb::K1WalkOffset* marker_of(const cb::K0Write&) { return nullptr; }
-
 template <class W>
 bool apply_write(const Ctx& c, const W& w, KeyCache& kc) {
     return apply_one(c, w.handle, w.field, w.value, kc);
-}
-bool apply_write(const Ctx& c, const cb::K0Write& w, KeyCache& kc) {
-    return apply_k0(c, w, kc);
 }
 
 // ── The handled exception ────────────────────────────────────────────────
@@ -888,50 +673,20 @@ struct Raised {
     }
 };
 
-// _apply_rest(writes[from:to], walk, failed, exc).
+// The rest of the range after a write raised `exc` (handled meanwhile):
+// every write applied, in order; a raise among them propagates, its
+// __context__ the first.
 template <class W>
 bool apply_rest(const Ctx& c, const W* w, size_t from, size_t to,
-                std::vector<std::int64_t>& failed, PyObject* exc,
                 std::uint64_t* applied, KeyCache& kc) {
-    const Names* n = names();
     for (size_t j = from; j < to; ++j) {
-        if (const auto* m = marker_of(w[j])) {
-            Ref walk_n(PyLong_FromLongLong(m->walk));
-            if (!walk_n) return false;
-            Ref cur(PyObject_GetAttr(c.walk, n->walk));
-            if (!cur) return false;
-            const int ne =
-                PyObject_RichCompareBool(cur.get(), walk_n.get(), Py_NE);
-            if (ne < 0) return false;
-            if (ne) {
-                if (std::find(failed.begin(), failed.end(), m->walk) !=
-                    failed.end())
-                    continue;
-                Ref offset(materialise(c, *m));
-                if (!offset) {
-                    if (!PyErr_ExceptionMatches(PyExc_Exception))
-                        return false;
-                    Raised e2;
-                    failed.push_back(m->walk);
-                    HandledAs handling(e2.value);
-                    Ref args(PyTuple_Pack(2, walk_n.get(), e2.value));
-                    if (!args) return false;
-                    Ref note(PyUnicode_Format(n->note_fmt, args.get()));
-                    if (!note) return false;
-                    Ref r(PyObject_CallMethodOneArg(exc, n->add_note,
-                                                    note.get()));
-                    if (!r) return false;
-                    continue;
-                }
-            }
-        }
         if (!apply_write(c, w[j], kc)) return false;
         ++*applied;
     }
     return true;
 }
 
-// apply_writes(writes[from:to], walk).
+// writes[from:to], in order (EXCEPTIONS, combat_write_apply.h).
 template <class W>
 bool apply_log(const Ctx& c, const W* w, size_t from, size_t to,
                std::uint64_t* applied) {
@@ -945,279 +700,12 @@ bool apply_log(const Ctx& c, const W* w, size_t from, size_t to,
             PyErr_SetString(PyExc_SystemError,
                             "combat apply: a write failed with no error");
         Raised e;
-        std::vector<std::int64_t> failed;
-        if (const auto* m = marker_of(w[i])) failed.push_back(m->walk);
         bool ok;
         {
             HandledAs handling(e.value);
-            ok = apply_rest(c, w, i + 1, to, failed, e.value, applied, kc);
+            ok = apply_rest(c, w, i + 1, to, applied, kc);
         }
         if (ok) e.restore();  // re-raise the first; else the rest's own
-        return false;
-    }
-    return true;
-}
-
-// ── THE LEAN K0 APPLY (phase 6 A2; combat_write_apply.h) ─────────────────
-
-// A run's per-type kinds: kind_of's answer for (type, field), kept by the
-// type so a run asks it once per field, not per write. An entry is valid
-// while the kind cache's epoch and mapping are the ones it was filled
-// under (a reset empties the map that owns the type; the epoch then
-// changes). kUnknown: not asked yet; kGeneral: a kind the lean path does
-// not store itself (REF, REFS, PYTHON).
-constexpr std::int8_t kUnknown = -1;
-constexpr std::int8_t kGeneral = -2;
-constexpr size_t kK0Fields = static_cast<size_t>(cb::Field::kCount);
-
-struct K0TypeKinds {
-    PyObject* type = nullptr;   // borrowed: kind_cache().map owns it
-    PyObject* kinds = nullptr;  // the mapping it was filled from
-    std::uint64_t epoch = 0;
-    std::int8_t kind[kK0Fields];
-};
-
-K0TypeKinds& k0_type_kinds(PyObject* type, PyObject* kinds) {
-    static auto* table = new K0TypeKinds[32];
-    K0TypeKinds& e = table[(static_cast<std::uint64_t>(
-                                reinterpret_cast<std::uintptr_t>(type)) *
-                            0x9E3779B97F4A7C15ull) >>
-                           59];
-    const KindCache& cache = kind_cache();
-    if (e.type != type || e.kinds != kinds || e.epoch != cache.epoch) {
-        e.type = type;
-        e.kinds = kinds;
-        e.epoch = cache.epoch;
-        std::memset(e.kind, kUnknown, sizeof e.kind);
-    }
-    return e;
-}
-
-// One run of consecutive writes to one handle: its object and its dict,
-// looked up once (the registry's live object carrying the handle as its
-// `_nslot`, as walk.obj answers it -- no pins dict: K0's apply runs no
-// Python between the kernel's write and this store), or `slow`: the run takes apply_k0's path
-// (walk.obj with its pins, its errors).
-struct K0Run {
-    std::int64_t h = -1;
-    bool open = false;
-    bool slow = false;
-    Ref obj;
-    Ref dict;
-    K0TypeKinds* kinds = nullptr;
-};
-
-// The run's object's dict again, after Python ran (it may have replaced
-// it): false with nothing set and the run slow when it is no exact dict.
-void k0_refresh_dict(K0Run& r) {
-    Ref d(PyObject_GetAttr(r.obj.get(), names()->dict));
-    if (!d || !PyDict_CheckExact(d.get())) {
-        PyErr_Clear();
-        r.slow = true;
-        r.dict = Ref();
-        return;
-    }
-    r.dict = std::move(d);
-}
-
-void k0_open_run(const Ctx& c, std::int64_t h, K0Run& r, K0ApplyStats& st) {
-    r.obj = Ref();
-    r.dict = Ref();
-    r.kinds = nullptr;
-    r.h = h;
-    r.open = true;
-    ++st.runs;
-    const Names* n = names();
-    r.slow = true;
-    if (h < 0) return;
-    Ref key(PyLong_FromLongLong(h));
-    if (!key) {
-        PyErr_Clear();
-        return;
-    }
-    Ref o(registry_get(c.registry, key.get()));
-    if (!o || o.get() == Py_None) {
-        PyErr_Clear();
-        return;
-    }
-    Ref d(PyObject_GetAttr(o.get(), n->dict));
-    if (!d || !PyDict_CheckExact(d.get())) {
-        PyErr_Clear();
-        return;
-    }
-    PyObject* s = PyDict_GetItemWithError(d.get(), n->nslot);
-    if (s == nullptr || !PyLong_CheckExact(s)) {
-        PyErr_Clear();
-        return;
-    }
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
-    if (overflow != 0 || v != h) {
-        PyErr_Clear();
-        return;
-    }
-    r.slow = false;
-    r.obj = std::move(o);
-    r.dict = std::move(d);
-    r.kinds = &k0_type_kinds(reinterpret_cast<PyObject*>(Py_TYPE(r.obj.get())),
-                             c.kinds);
-}
-
-APPLY_INLINE bool k0_same_float(PyObject* cur, double d) {
-    if (cur == nullptr || !PyFloat_CheckExact(cur)) return false;
-    const double v = PyFloat_AS_DOUBLE(cur);
-    return std::memcmp(&v, &d, sizeof v) == 0;
-}
-
-// The write's field kind for the run's type (asked once per type and
-// field): kPlain or kGeneral. False: a Python error is set.
-bool k0_run_kind(const Ctx& c, K0Run& r, PyObject* field, cb::Field f,
-                 int* out) {
-    const size_t i = static_cast<size_t>(f);
-    std::int8_t k = r.kinds->kind[i];
-    if (k == kUnknown) {
-        KindEntry e;
-        if (!kind_of(c, reinterpret_cast<PyObject*>(Py_TYPE(r.obj.get())),
-                     field, &e))
-            return false;
-        Py_XDECREF(e.setter);
-        k = e.kind == kPlain ? static_cast<std::int8_t>(e.kind) : kGeneral;
-        // Kept only while the cache owns the type (its mapping is this one).
-        if (kind_cache().kinds == c.kinds) r.kinds->kind[i] = k;
-    }
-    *out = k;
-    return true;
-}
-
-bool apply_k0_lean(const Ctx& c, const cb::K0Write& kw, K0Run& r,
-                   KeyCache& kc, K0ApplyStats& st) {
-    ++st.writes;
-    const cb::K0FieldWrite& w = kw.w;
-    if (names() == nullptr) return false;
-    PyObject* field = k0_field(w);
-    if (field == nullptr) return false;
-    if (!r.open || kw.handle != r.h) k0_open_run(c, kw.handle, r, st);
-    // apply_k0 itself: walk.obj (pins, registry), the field's kind, its
-    // store -- for a run the lean path cannot name, a kind it does not
-    // store (REF, REFS, PYTHON), a stop's Ref / Null write, and any shape
-    // it does not expect (that path raises what the reference raises).
-    auto general = [&]() {
-        ++st.general;
-        const bool ok = apply_k0(c, kw, kc);
-        if (ok && !r.slow) k0_refresh_dict(r);  // its Python may have run
-        return ok;
-    };
-    if (r.slow) return general();
-    PyObject* d = r.dict.get();
-    switch (w.type) {
-        case cb::K0FieldWrite::Type::Slot: {
-            PyObject* list = PyDict_GetItemWithError(d, field);
-            if (list == nullptr || !PyList_CheckExact(list) || w.index < 0 ||
-                w.index >= PyList_GET_SIZE(list)) {
-                PyErr_Clear();
-                return general();  // slot_store's own errors
-            }
-            const Py_ssize_t i = static_cast<Py_ssize_t>(w.index);
-            if (k0_same_float(PyList_GET_ITEM(list, i), w.d)) {
-                ++st.identical;
-                return true;
-            }
-            PyObject* v = PyFloat_FromDouble(w.d);
-            if (v == nullptr) return false;
-            Ref held(Py_NewRef(list));
-            return PyList_SetItem(list, i, v) == 0;  // steals v
-        }
-        case cb::K0FieldWrite::Type::Watcher: {
-            PyObject* watcher = PyDict_GetItemWithError(d, field);
-            Ref wd;
-            if (watcher != nullptr) {
-                Ref held(Py_NewRef(watcher));
-                wd = Ref(PyObject_GetAttr(watcher, names()->dict));
-            }
-            if (!wd || !PyDict_CheckExact(wd.get())) {
-                PyErr_Clear();
-                return general();  // watcher_store's own errors
-            }
-            if (k0_same_float(
-                    PyDict_GetItemWithError(wd.get(), names()->value), w.d)) {
-                ++st.identical;
-                return true;
-            }
-            if (PyErr_Occurred()) return false;
-            Ref v(PyFloat_FromDouble(w.d));
-            if (!v) return false;
-            return PyDict_SetItem(wd.get(), names()->value, v.get()) == 0;
-        }
-        case cb::K0FieldWrite::Type::Float:
-        case cb::K0FieldWrite::Type::Flag:
-        case cb::K0FieldWrite::Type::Int:
-            break;
-        default:
-            return general();  // a stop's Ref / Null write
-    }
-    int kind;
-    if (!k0_run_kind(c, r, field, w.field, &kind)) return false;
-    if (kind == kGeneral) return general();
-    PyObject* cur = PyDict_GetItemWithError(d, field);
-    if (cur == nullptr && PyErr_Occurred()) return false;
-    bool same;
-    switch (w.type) {
-        case cb::K0FieldWrite::Type::Float:
-            same = k0_same_float(cur, w.d);
-            break;
-        case cb::K0FieldWrite::Type::Flag:
-            same = cur == (w.i != 0 ? Py_True : Py_False);
-            break;
-        default: {
-            same = false;
-            if (cur != nullptr && PyLong_CheckExact(cur)) {
-                int overflow = 0;
-                const long long v = PyLong_AsLongLongAndOverflow(cur, &overflow);
-                if (v == -1 && PyErr_Occurred()) return false;
-                same = overflow == 0 && v == w.i;
-            }
-            break;
-        }
-    }
-    if (same) {
-        ++st.identical;
-    } else {
-        PyObject* v = w.type == cb::K0FieldWrite::Type::Float
-                          ? PyFloat_FromDouble(w.d)
-                      : w.type == cb::K0FieldWrite::Type::Flag
-                          ? PyBool_FromLong(w.i != 0 ? 1 : 0)
-                          : PyLong_FromLongLong(w.i);
-        if (v == nullptr) return false;
-        const bool ok = PyDict_SetItem(d, field, v) == 0;
-        Py_DECREF(v);
-        if (!ok) return false;
-    }
-    return true;
-}
-
-// apply_log for a K0 record's writes, through the lean path; a raise is
-// handled exactly as apply_log handles it (the rest by the general path).
-bool apply_k0_log(const Ctx& c, const cb::K0Write* w, size_t from, size_t to,
-                  std::uint64_t* applied) {
-    KeyCache kc;
-    K0Run run;
-    K0ApplyStats& st = k0_apply_stats();
-    for (size_t i = from; i < to; ++i) {
-        if (apply_k0_lean(c, w[i], run, kc, st)) {
-            ++*applied;
-            continue;
-        }
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_SystemError,
-                            "combat apply: a write failed with no error");
-        Raised e;
-        std::vector<std::int64_t> failed;
-        bool ok;
-        {
-            HandledAs handling(e.value);
-            ok = apply_rest(c, w, i + 1, to, failed, e.value, applied, kc);
-        }
-        if (ok) e.restore();
         return false;
     }
     return true;
@@ -1264,33 +752,7 @@ bool tagged(PyObject* t, const char* tag, Py_ssize_t size) {
 }
 
 bool parse_value(PyObject* o, ApplyValue* out) {
-    if (PyList_Check(o)) {
-        std::vector<std::int64_t> hs;
-        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(o); ++i) {
-            std::int64_t h;
-            if (!parse_int(PyList_GET_ITEM(o, i), &h)) return false;
-            hs.push_back(h);
-        }
-        *out = std::move(hs);
-        return true;
-    }
     if (PyTuple_Check(o)) {
-        if (tagged(o, "walk_offset", 3)) {
-            cb::K1WalkOffset m;
-            if (!parse_int(PyTuple_GET_ITEM(o, 1), &m.walk) ||
-                !parse_int(PyTuple_GET_ITEM(o, 2), &m.system))
-                return false;
-            *out = m;
-            return true;
-        }
-        if (tagged(o, "slot", 3)) {
-            ApplySlot s;
-            if (!parse_int(PyTuple_GET_ITEM(o, 1), &s.index) ||
-                !parse_scalar(PyTuple_GET_ITEM(o, 2), &s.value))
-                return false;
-            *out = s;
-            return true;
-        }
         if (tagged(o, "watcher", 2)) {
             ApplyWatcher w;
             if (!parse_scalar(PyTuple_GET_ITEM(o, 1), &w.value)) return false;
@@ -1371,37 +833,9 @@ PyObject* WriteApplier::live(std::int64_t h) {
     return walk_live(unpack(ctx.get()), key.get(), &minus_one);
 }
 
-bool WriteApplier::apply(const std::vector<cb::K1Write>& w, size_t from,
-                         size_t to) {
-    return apply_range(w.data(), w.size(), from, to);
-}
-
-bool WriteApplier::apply(const std::vector<cb::K2Write>& w, size_t from,
-                         size_t to) {
-    return apply_range(w.data(), w.size(), from, to);
-}
-
 bool WriteApplier::apply(const std::vector<ApplyWrite>& w, size_t from,
                          size_t to) {
     return apply_range(w.data(), w.size(), from, to);
-}
-
-bool WriteApplier::apply(std::span<const cb::K0Write> w) {
-    if (ctx_ == nullptr) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "combat apply: no applier context "
-                        "(combat_set_applier)");
-        return false;
-    }
-    if (w.empty()) return true;
-    // Held for the apply: Python run inside may install another context.
-    Ref ctx(Py_NewRef(ctx_));
-    return apply_k0_log(unpack(ctx.get()), w.data(), 0, w.size(), &applied_);
-}
-
-K0ApplyStats& k0_apply_stats() {
-    static K0ApplyStats s;
-    return s;
 }
 
 bool WriteApplier::parse_log(PyObject* log, std::vector<ApplyWrite>* out) {
@@ -1436,7 +870,5 @@ bool WriteApplier::parse_log(PyObject* log, std::vector<ApplyWrite>* out) {
     }
     return true;
 }
-
-PyObject* k0_field_name(const cb::K0FieldWrite& w) { return k0_field(w); }
 
 }  // namespace dauntless::host

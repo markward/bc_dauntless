@@ -85,26 +85,19 @@ def _assert_lists(tube):
     row = _dump(tube)
     for f in SLOT_FIELDS:
         got = row.get(f)
-        want = tube.__dict__[f]
+        want = getattr(tube, f)
         assert got is not None and _hexes(got) == _hexes(want), (
             f"{f}: mirror {got!r} != python {want!r}")
 
 
 def _assert_scalar(obj, field):
     got = _dump(obj).get(field)
-    want = obj.__dict__[field]
+    want = getattr(obj, field)
     if isinstance(want, float):
         assert got is not None and float(got).hex() == want.hex(), (
             field, got, want)
     else:
         assert got == want, (field, got, want)
-
-
-def _poison_lists(tube):
-    """Write a sentinel into the mirror's slot lists, so only the writer
-    under test can make them equal the Python again."""
-    for f in SLOT_FIELDS:
-        _h.combat_set_floats(_slot(tube), nc._fid(f), [1234.5])
 
 
 def _failures_for(name, field):
@@ -131,8 +124,12 @@ def _setup_cooling_progress(tube, clock):
     oracle_k0.update_reload(tube, 0.0)
 
 
-def _setup_mismatch(tube, clock):
-    tube._max_ready = 3             # the slot lists are now 2 long: desynced
+def _setup_capacity(tube, clock):
+    # A capacity change resizes both lists in the setter (Stage 3b,
+    # MaxReadyField: never a desynced length), all loaded; one then cools.
+    tube._max_ready = 3
+    assert len(tube._reload_timers) == len(tube._reload_advanced_at) == 3
+    tube._set_slot(2, 1.5, 4.0)
 
 
 # (id, setup(tube, clock), write(tube, clock))
@@ -149,7 +146,7 @@ WRITERS = [
      lambda t, c: t.SetNumReady(1)),
     ("DecNumReady", _setup_loaded,
      lambda t, c: (c(4.75), t.DecNumReady())),
-    ("_resize_slots", _setup_mismatch,
+    ("_resize_slots", _setup_capacity,
      lambda t, c: t._resize_slots()),
     ("ReloadTorpedo", _setup_cooling_progress,
      lambda t, c: t.ReloadTorpedo()),
@@ -161,24 +158,21 @@ WRITERS = [
 @pytest.mark.parametrize("setup,write", [(s, w) for _, s, w in WRITERS],
                          ids=[n for n, _, _ in WRITERS])
 def test_each_writer_pushes(clock, setup, write):
+    """Every writer's slot writes land in the row (Stage 3b: the row owns
+    both lists, so a read is the row's value and nothing can be left
+    unpushed)."""
     nc.configure({})
     assert nc._enabled
     tube = _tube()
     setup(tube, clock)
     _assert_lists(tube)
-    before = {f: _hexes(tube.__dict__[f]) for f in SLOT_FIELDS}
-    _poison_lists(tube)
+    before = {f: _hexes(getattr(tube, f)) for f in SLOT_FIELDS}
     write(tube, clock)
-    # Every list the writer changed must have been pushed (a list it left
-    # alone still holds the sentinel: it had nothing to push).
     changed = [f for f in SLOT_FIELDS
-               if _hexes(tube.__dict__[f]) != before[f]]
+               if _hexes(getattr(tube, f)) != before[f]]
     assert changed, "the writer wrote nothing"
-    row = _dump(tube)
-    for f in changed:
-        assert _hexes(row[f]) == _hexes(tube.__dict__[f]), (
-            f"{f}: mirror {row[f]!r} != python {tube.__dict__[f]!r}")
-    _assert_scalar(tube, "_num_ready")
+    assert not any(f in tube.__dict__ for f in SLOT_FIELDS)
+    _assert_lists(tube)
 
 
 def test_scalar_inputs_push(clock):
@@ -269,25 +263,23 @@ def test_resync_pushes_in_place_slot_lists(clock):
 
 # ── The audit sees a missed push ─────────────────────────────────────────────
 
-def test_audit_flags_missing_slot_push(clock):
+def test_slot_lists_cannot_be_written_in_place(clock):
+    """Since Stage 3b the row owns both slot lists (no Python copy, so no
+    push to miss): a read is a tuple, an in-place write raises, and one
+    element is written with _set_slot, which the row holds at once."""
     nc.configure({})
     tube = _tube()
     clock(3.0)
     tube.UnloadTorpedo()
+    assert type(tube._reload_timers) is tuple
+    with pytest.raises(TypeError):
+        tube._reload_timers[1] = 5.0
+    tube._set_slot(1, 5.0, -0.0)
+    _assert_lists(tube)
+    assert _hexes(_dump(tube)["_reload_advanced_at"])[1] == (-0.0).hex()
     nc.audit_mirror()
     assert not _failures_for("TorpedoTube", "_reload_timers")
     assert not _failures_for("TorpedoTube", "_reload_advanced_at")
-    tube._reload_timers[1] = 5.0                # in place, no push
-    nc.audit_mirror()
-    assert _failures_for("TorpedoTube", "_reload_timers")
-    assert not _failures_for("TorpedoTube", "_reload_advanced_at")
-    nc.audit_failures().clear()
-    nc.push_field(tube, "_reload_timers")
-    # -0.0 vs 0.0: equal by ==, different by hex.
-    tube._reload_advanced_at[1] = -0.0
-    nc.audit_mirror()
-    assert not _failures_for("TorpedoTube", "_reload_timers")
-    assert _failures_for("TorpedoTube", "_reload_advanced_at")
 
 
 def test_unrepresentable_slot_list_drops_the_row():
