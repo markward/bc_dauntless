@@ -100,7 +100,7 @@ enum class EffectKind : int {
 };
 const char* effect_kind_name(EffectKind k);
 
-// A damage kind's operand layout, one letter per operand:
+// A damage or stage kind's operand layout, one letter per operand:
 //   R  a mirror handle (-1 None), resolved at delivery; the entry's SUBJECT
 //      (its ship, or a subsystem) is one. A rebind may leave an object.
 //   H  an object the entry HOLDS (OwnedObject; -1 for None): a hit's

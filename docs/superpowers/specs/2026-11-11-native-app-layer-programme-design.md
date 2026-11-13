@@ -136,6 +136,13 @@ phases 0-5a took about three days).
    the ship list from the native set index, the patch checks deleted. This is
    the stage that lowers the per-tick cost.
 
+   **Stage 3 is split 3a-3e, one per family above.** 3a (power plant and
+   shield charge) is built on its branch: C++ owns the power, shield, cloak
+   and repair fields, the write log and stop-and-resume records are gone, and
+   the stage's events queue and deliver after the whole walk (spec
+   `2026-11-13-native-app-stage3a-power-shields-design.md`). 3b-3e not
+   started. Status: not yet merged.
+
    ⚠️ **Stage 3 does not close until this is done (a debt left by Stage 1).**
    Stage 1 kept the Python collision loop, `collisions._tick_python`, as a
    whole-frame fallback for a collidable with no C++ record (a mirror row

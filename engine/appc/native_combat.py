@@ -2728,8 +2728,8 @@ def forget_rows() -> None:
 # session's start never frees under its parent), host_loop's tick boundary,
 # the GameLoop's own end-of-tick, a paused frame (host_loop.run), the
 # per-tick mirror audit (DAUNTLESS_NATIVE_AUDIT, GameLoop.tick), both
-# mission swaps and reset(). forget_rows() (after a test's combat_clear
-# rebuilt the mirror) applies no pending row free or push, only the
+# mission swaps and reset(). forget_rows() (run BEFORE a test's combat_clear
+# rebuilds the mirror) applies no pending row free or push, only the
 # transform-slot frees.
 #
 # A queued push that raises at the drain is logged (once per site) and the

@@ -405,6 +405,21 @@ scene invariants assert zero skips; nothing records the stage; a unit test ticks
 its own ships through `tests/helpers/subsystem_stage.py`, which fails on any
 skip. The shield cadence above is unchanged.
 
+**Stage 3a (native App layer): events deliver after the whole stage.** C++ now
+owns the power, shield, cloak and repair fields, and runs each set's walk in
+one native call with no Python in the middle. The stage's events (shield and
+battery crossings, breach, decloak, cloak done, repair cannot / done) queue as
+effect-queue entries and are delivered together, once, at the end of
+`native_subsystems.step_all`. Our design, not SDK-forced. Before, a handler ran
+in the middle of the walk and a later ship in the same walk saw its change.
+Now a handler's change to power, shields, cloak or a repair queue reaches
+other ships and pieces from the next tick (weapons and combat later in this
+tick do see it). How to recognise it in play: a reaction to a crossing (a
+power-down on a breach, a shield warning) that used to land on a neighbour
+the same tick lands one tick later (about 17 ms). Stock handlers do not
+depend on the same-walk order. A handler reading `GetWatchedVariable()` now
+sees the NEW value (the value commits natively before the handler runs).
+
 ---
 
 ## 7. HUD panels poll at 10-20 Hz

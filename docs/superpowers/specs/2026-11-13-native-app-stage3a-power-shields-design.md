@@ -136,7 +136,11 @@ the walk reads. With no mid-walk Python they are deleted (our design):
   `_force_decloak` stays as a Python method for its other callers, with its
   writes going through the owned fields (§3).
 
-The existing skips (`NO_ROW`, `REF`, `SHIELD_UNREADY`, ...) are unchanged.
+The existing skips (`NO_ROW`, `REF`, `SHIELD_UNREADY`, ...) are unchanged,
+except three that Task 5 deleted: `LOST_ROW`, `BAY_GONE` and
+`POST_BREACH_UNREADY`. They were reachable only when Python ran in the middle
+of the walk and could free a row or change a piece; with no Python mid-walk
+they cannot happen (controller ruling).
 
 ## 3. Fields: owned by C++
 

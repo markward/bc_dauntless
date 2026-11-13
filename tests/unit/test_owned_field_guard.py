@@ -1,0 +1,97 @@
+"""Guard: a field the C++ mirror owns has no copy in __dict__ (native App
+layer Stage 3a; our design). Reading or writing `obj.__dict__["_x"]` (or
+`.get` / `.pop` / an `in` test) on such a name bypasses the row and sees
+a stale or missing value, silently. Only engine/appc/native_combat.py (the
+descriptor itself) may touch it. Parses with `ast`, like
+test_path_indirection.py. A line carrying `# owned-guard: <reason>` is exempt.
+"""
+import ast
+import inspect
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_AUTHORITY = PROJECT_ROOT / "engine" / "appc" / "native_combat.py"
+_ESCAPE = "# owned-guard:"
+_EXEMPT_FILES = {
+    # Tests the descriptor itself on a test-only class; marked per line too.
+    PROJECT_ROOT / "tests" / "unit" / "test_native_owned_fields.py",
+    PROJECT_ROOT / "tests" / "unit" / "test_owned_field_guard.py",
+}
+
+OWNED_NAMES = frozenset({
+    "_power_wanted", "_power_received", "_efficiency", "_power_factor",
+    "_current_shields", "_ramp_fraction", "_charge_accum",
+    "_available_power", "_main_battery_power", "_backup_battery_power",
+    "_main_conduit_current", "_backup_conduit_current",
+    "_interval_elapsed", "_power_dispensed", "_power_wanted_total",
+    "_breach_fired", "_cloak_state", "_transition_elapsed",
+    "_backup_reserve", "_cannot_complete_notified",
+})
+
+
+def _is_dict_attr(node) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "__dict__"
+
+
+def _const_str(node):
+    return node.value if (isinstance(node, ast.Constant)
+                          and isinstance(node.value, str)) else None
+
+
+def violations(source: str):
+    """(line, name) for each __dict__ access naming an owned field."""
+    lines = source.splitlines()
+    tree = ast.parse(source)
+    out = []
+    for node in ast.walk(tree):
+        hit = None
+        if isinstance(node, ast.Subscript) and _is_dict_attr(node.value):
+            hit = _const_str(node.slice)
+        elif (isinstance(node, ast.Call)
+              and isinstance(node.func, ast.Attribute)
+              and node.func.attr in ("get", "pop", "setdefault")
+              and _is_dict_attr(node.func.value) and node.args):
+            hit = _const_str(node.args[0])
+        elif (isinstance(node, ast.Compare) and len(node.ops) == 1
+              and isinstance(node.ops[0], (ast.In, ast.NotIn))
+              and _is_dict_attr(node.comparators[0])):
+            hit = _const_str(node.left)
+        if hit in OWNED_NAMES and _ESCAPE not in lines[node.lineno - 1]:
+            out.append((node.lineno, hit))
+    return out
+
+
+def test_owned_name_list_matches_the_code():
+    from engine.appc import subsystems, native_combat
+    derived = set()
+    for _, cls in inspect.getmembers(subsystems, inspect.isclass):
+        derived.update(n for n, _f in native_combat._owned_fields_of(cls)
+                       if n != "_value")
+    assert derived == OWNED_NAMES
+
+
+def test_no_dict_access_to_an_owned_field():
+    bad = []
+    for root in ("engine", "tests"):
+        for path in (PROJECT_ROOT / root).rglob("*.py"):
+            if path == _AUTHORITY or path in _EXEMPT_FILES:
+                continue
+            try:
+                src = path.read_text(encoding="utf-8")
+                found = violations(src)
+            except (SyntaxError, UnicodeDecodeError):
+                continue    # Python 1.5 probe sources and the like
+            bad += [f"{path.relative_to(PROJECT_ROOT)}:{ln} {name}"
+                    for ln, name in found]
+    assert not bad, "owned field read through __dict__:\n" + "\n".join(bad)
+
+
+def test_the_scan_catches_each_shape():
+    for snippet in ('o.__dict__["_main_battery_power"]',
+                    'o.__dict__.get("_cloak_state")',
+                    'o.__dict__.pop("_efficiency", 0)',
+                    '"_breach_fired" in o.__dict__'):
+        assert violations(snippet), snippet
+    assert not violations('o.__dict__["_nslot"]')
+    assert not violations(
+        'o.__dict__["_cloak_state"]  # owned-guard: test')

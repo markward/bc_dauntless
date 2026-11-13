@@ -203,7 +203,7 @@ def _step_set(ships, dt) -> None:
 
 
 def _skipped(session, ships) -> None:
-    """The session's skips (DONE's code): each (piece, reason) logged once,
+    """The session's skips (the stage's skip codes): each (piece, reason) logged once,
     and, under the audit, recorded as a failure (subsystem_step.h THE
     SKIPS; the native counts are skip_counts())."""
     audit = native_combat.audit_enabled()

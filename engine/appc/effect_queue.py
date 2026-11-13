@@ -120,7 +120,7 @@ delivery_instances) and flags its shield point standing for the hit point
 itself (DM H14), so delivery rebuilds that alias (hit_present_operands /
 _hit_present are the encoding's two halves). ONE GONE-OBJECT RULE (I4):
 an entry whose subject -- its ship, or for COND_WATCH / SUBSYS_EVENT /
-REPAIR_ADD its subsystem's ship -- has left the world (objects.
+REPAIR_ADD and the seven stage kinds its subsystem's ship -- has left the world (objects.
 broadcast_object_deleted: DeleteObjectFromSet, a death's linger end, the
 SetDeleteMe sweep) by its delivery is skipped and counted "skipped_gone",
 whichever arm emitted it; a kernel's whose subject's row was freed is
@@ -296,7 +296,7 @@ WEAPON_HIT_FIELDS = (
     "has_normal", "normal_x", "normal_y", "normal_z", "radius",
     "subsystem", "weapon_type", "is_hull_hit")
 
-#: Each damage kind's frozen layout (combat_effect_queue.h
+#: Each damage or stage kind's frozen layout (combat_effect_queue.h
 #: effect_kind_operands; see THE DAMAGE KINDS): R a reference (handle), H a
 #: held object, D float, I int, B bool.
 OPERANDS = {
@@ -633,7 +633,7 @@ def _drain() -> None:
 def _resolve(kind, ops):
     """A kernel entry's operands: a handle -> its object (-1 None), a
     number kept. None when a handle names no live registered object. A
-    damage kind's by its layout (OPERANDS): only an R operand is a handle
+    damage or stage kind's by its layout (OPERANDS): only an R operand is a handle
     (an I is an int code); an H is held, an int there only -1 (None)."""
     from engine.appc import native_combat
     layout = OPERANDS.get(kind)
