@@ -1,3 +1,5 @@
+import pytest
+
 from engine import dev_dial_groups
 from engine.wings import dials
 
@@ -129,3 +131,48 @@ def test_rejoin_warp_gu_steps_and_floors():
     assert dials.step(d, "rejoin_warp_gu", 1)["rejoin_warp_gu"] == 650.0
     d["rejoin_warp_gu"] = 100.0
     assert dials.step(d, "rejoin_warp_gu", -1)["rejoin_warp_gu"] == 100.0
+
+
+def test_overlay_wins_inside_only():
+    dials.reset()
+    with dials.overlay({"ram_chance": 0.9}):
+        assert dials.get("ram_chance") == 0.9
+        assert dials.get("leash_gu") == 200.0
+    assert dials.get("ram_chance") == 0.3
+
+
+def test_overlay_cleared_on_exception():
+    dials.reset()
+    with pytest.raises(RuntimeError):
+        with dials.overlay({"ram_chance": 0.9}):
+            raise RuntimeError
+    assert dials.get("ram_chance") == 0.3
+
+
+def test_empty_overlay_is_identity():
+    dials.reset()
+    with dials.overlay({}):
+        assert all(dials.get(k) == float(v) for k, v in dials.DEFAULTS.items())
+
+
+def test_current_ignores_overlay():
+    dials.reset()
+    with dials.overlay({"ram_chance": 0.9}):
+        assert dials.current()["ram_chance"] == 0.3
+
+
+def test_nested_overlay_replaces_wholesale():
+    dials.reset()
+    with dials.overlay({"ram_chance": 0.9, "leash_gu": 50.0}):
+        with dials.overlay({"ram_chance": 0.1}):
+            assert dials.get("ram_chance") == 0.1
+            assert dials.get("leash_gu") == 200.0
+        assert dials.get("ram_chance") == 0.9
+        assert dials.get("leash_gu") == 50.0
+
+
+def test_reset_clears_overlay():
+    dials.reset()
+    with dials.overlay({"ram_chance": 0.9}):
+        dials.reset()
+        assert dials.get("ram_chance") == 0.3

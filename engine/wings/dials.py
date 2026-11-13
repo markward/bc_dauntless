@@ -3,6 +3,10 @@
 Play-test values, not recovered BC numbers. Read at use; not persisted; tuned
 live through / L O once Developer Options selects the "wings" dial group.
 """
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Optional
+
 DEFAULTS: dict = {
     "leash_gu": 200.0,
     "leash_slack_gu": 100.0,
@@ -147,15 +151,35 @@ _MAX = {"wing_popularity": 2.0, "stickiness": 1.0, "odds_ratio": 3.0,
         "feint_max_odds": 5.0}
 
 _dials: dict = dict(DEFAULTS)
+# Per-wing temperament values, set only inside `overlay()`. Nested overlays
+# replace this wholesale; the table itself is never touched.
+_overlay: Optional[Mapping] = None
 
 
 def reset() -> None:
-    global _dials
+    global _dials, _overlay
     _dials = dict(DEFAULTS)
+    _overlay = None
 
 
 def get(name: str) -> float:
+    if _overlay is not None and name in _overlay:
+        return float(_overlay[name])
     return float(_dials[name])
+
+
+@contextmanager
+def overlay(overrides: Mapping) -> Iterator[None]:
+    """Inside the block, `get` returns `overrides[name]` for the names it
+    carries and the live table for the rest. Exit restores the previous
+    overlay even on an exception."""
+    global _overlay
+    previous = _overlay
+    _overlay = overrides
+    try:
+        yield
+    finally:
+        _overlay = previous
 
 
 def current() -> dict:
