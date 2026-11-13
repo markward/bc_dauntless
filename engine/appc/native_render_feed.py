@@ -32,7 +32,7 @@ ITEM_GETTERS: dict = {
     # host_loop._cloak_decision_python
     "cloak": ("GetCloakingSubsystem", "GetTransitionFraction", "IsCloaked"),
     # host_loop._running_level_python + running_lights.level_for +
-    # subsystem_glow.glow_state
+    # subsystem_glow.condition_state (the condition-only rule: no power read)
     "running_lights": ("GetCloakingSubsystem", "GetTransitionFraction",
                        "IsDying", "IsDead", "GetPowerSubsystem",
                        "IsDestroyed", "IsDisabled"),
