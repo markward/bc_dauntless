@@ -5243,6 +5243,101 @@ PyMethodDef g_get_scalar_def = {
     "field of another storage type raises ValueError; a caller bug raises "
     "SystemError."};
 
+// The (h, fid) argument pair of combat_get_ref / combat_get_offset, checked
+// as combat_get_scalar checks it: false with a SystemError set for a caller
+// bug (argument count, a field id out of range).
+bool owned_get_args(const char* name, PyObject* const* args,
+                    Py_ssize_t nargs, long long* h,
+                    dauntless::combat::Field* field) {
+    namespace cb = dauntless::combat;
+    if (nargs != 2) {
+        PyErr_Format(PyExc_SystemError, "%s() takes 2 arguments (%zd given)",
+                     name, nargs);
+        return false;
+    }
+    *h = PyLong_AsLongLong(args[0]);
+    if (*h == -1 && PyErr_Occurred()) return false;
+    const long f = PyLong_AsLong(args[1]);
+    if (f == -1 && PyErr_Occurred()) return false;
+    if (f < 0 || f >= static_cast<long>(cb::Field::kCount)) {
+        PyErr_Format(PyExc_SystemError, "%s: unknown field id %ld", name, f);
+        return false;
+    }
+    *field = static_cast<cb::Field>(f);
+    return true;
+}
+
+// combat_get_ref(h, fid): a ref field of a mirror row as an int, for a
+// C++-owned ref (OwnedRef, native App layer Stage 3b): the referent's
+// handle, -1 for none (or a referent whose row is gone, as get_ref reads
+// it), -2 for a referent the mirror cannot name. A stale handle or a field
+// that is not a ref raises ValueError; a caller bug raises SystemError.
+PyObject* combat_get_ref(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    namespace cb = dauntless::combat;
+    long long h = 0;
+    cb::Field field{};
+    if (!owned_get_args("combat_get_ref", args, nargs, &h, &field))
+        return nullptr;
+    try {
+        return PyLong_FromLongLong(cb::mirror().get_ref(h, field));
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+}
+
+PyMethodDef g_get_ref_def = {
+    "combat_get_ref",
+    reinterpret_cast<PyCFunction>(
+        reinterpret_cast<void (*)()>(&combat_get_ref)),
+    METH_FASTCALL,
+    "combat_get_ref(h, fid): a ref field as an int (a handle, -1 none, -2 "
+    "a referent the mirror cannot name). A stale handle or a non-ref field "
+    "raises ValueError; a caller bug raises SystemError."};
+
+// combat_get_offset(h, fid): an aim offset field (the OFFSET encoding:
+// _target_offset, _held_offset) as an (x, y, z) tuple of floats, or None
+// when unset; the Python getter builds the TGPoint3 (OwnedOffset). A field
+// that reads neither 0 nor 3 doubles is not an offset: ValueError, as for a
+// stale handle; a caller bug raises SystemError.
+PyObject* combat_get_offset(PyObject*, PyObject* const* args,
+                            Py_ssize_t nargs) {
+    namespace cb = dauntless::combat;
+    long long h = 0;
+    cb::Field field{};
+    if (!owned_get_args("combat_get_offset", args, nargs, &h, &field))
+        return nullptr;
+    std::vector<double> v;
+    try {
+        v = cb::mirror().get_fv(h, field);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+    if (v.empty()) Py_RETURN_NONE;
+    if (v.size() != 3) {
+        PyErr_SetString(PyExc_ValueError,
+                        "combat_get_offset: not an offset field");
+        return nullptr;
+    }
+    return Py_BuildValue("(ddd)", v[0], v[1], v[2]);
+}
+
+PyMethodDef g_get_offset_def = {
+    "combat_get_offset",
+    reinterpret_cast<PyCFunction>(
+        reinterpret_cast<void (*)()>(&combat_get_offset)),
+    METH_FASTCALL,
+    "combat_get_offset(h, fid): an offset field as (x, y, z), or None when "
+    "unset. A stale handle or a non-offset field raises ValueError; a "
+    "caller bug raises SystemError."};
+
 // ── Instance-dict reads (K0's and K2's scans) ─────────────────────────────
 // These scans run no Python bytecode and allocate nothing GC-tracked (a
 // GC-tracked allocation can run cyclic GC, whose weakref.finalize ->
@@ -17262,6 +17357,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.add_object("combat_get_scalar",
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          &g_get_scalar_def, nullptr,
+                         m.attr("__name__").ptr())));
+        m.add_object("combat_get_ref",
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         &g_get_ref_def, nullptr,
+                         m.attr("__name__").ptr())));
+        m.add_object("combat_get_offset",
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         &g_get_offset_def, nullptr,
                          m.attr("__name__").ptr())));
         m.def("combat_push_counts", [] {
             py::dict d;

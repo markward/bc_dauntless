@@ -235,6 +235,8 @@ _REQUIRED_BINDINGS = (
     "render_feed_emitter_lights",
     # Owned lists, sets and watcher values (Stage 3a Task 2).
     "combat_get_floats", "combat_push_float_at", "combat_get_ids",
+    # Owned refs and offsets (Stage 3b Task 7).
+    "combat_get_ref", "combat_get_offset",
 )
 
 
@@ -720,6 +722,9 @@ def _drop(obj) -> None:
     # queue to rebind.
     if hasattr(_h, "combat_effect_rebind"):
         _h.combat_effect_rebind(h, obj)
+    if _enabled and (h >> _KIND_SHIFT) in (_kind("Object"),
+                                           _kind("Subsystem")):
+        _unname_owned_referrers(obj, h)     # before the free (§3.3)
     _apply_free(h, None)
     if not _enabled:
         return
@@ -1039,6 +1044,18 @@ class OwnedField(NativeField):
             fast = self._fast = (_fid(self._key), _push_code(self._scalar))
         return _h.combat_get_scalar(h, fast[0], fast[1])
 
+    def _hand_back(self, obj, h) -> None:
+        """hand_back_owned for this field: the row's value into __dict__. A
+        name already in the dict stays (the newer value: the mirror was off
+        when it was written). ValueError: a stale handle."""
+        d = obj.__dict__
+        if self._name not in d:
+            d[self._name] = self._read(h)
+
+    def _release(self, obj, h) -> None:
+        """Registration pushed the value: the row owns it now."""
+        obj.__dict__.pop(self._name, None)
+
 
 def _push_owned_queued(obj, arg) -> None:
     field, value = arg
@@ -1064,11 +1081,9 @@ def hand_back_owned(obj) -> None:
     h = d.get("_nslot")
     if h is None:
         return
-    for name, field in _owned_fields_of(type(obj)):
-        if name in d:
-            continue
+    for _name, field in _owned_fields_of(type(obj)):
         try:
-            d[name] = field._read(h)
+            field._hand_back(obj, h)
         except ValueError:
             pass            # a stale handle: nothing left to read
     _hand_back_watchers(obj, h)
@@ -1131,10 +1146,29 @@ class OwnedFloatList(_OwnedAggregate):
     `_charge_per_second`, a tube's `_reload_timers`). Reads a tuple; a
     whole-value write pushes; `set_at` pushes one index. A write must be a
     list or tuple of ints and floats; a value set before the row existed
-    moves into it at registration; a drop hands it back as a list."""
+    moves into it at registration; a drop hands it back as a list.
 
-    def __init__(self, key=None) -> None:
+    A whole-value write of another length resizes the row in the same call
+    (combat_set_floats replaces the row's list), so a kernel reading the
+    row never meets the old length. `resizable=True` also gives `resize`
+    (our design): a tube's slot lists, whose length is its MaxReady (Stage
+    3b spec §4.4: `slot_heal` must never fire). The shield faces are a
+    fixed shape and have no `resize`."""
+
+    def __init__(self, key=None, resizable: bool = False) -> None:
         super().__init__(list, key)
+        self._resizable = resizable
+
+    def resize(self, obj, n: int, fill) -> None:
+        """`obj.<field>` to `n` entries, as ONE whole-value write: the first
+        min(len, n) kept, any new ones `fill`. With a row the row is resized
+        by that write; without one the plain list is replaced. TypeError for
+        a list that is not resizable."""
+        if not self._resizable:
+            raise TypeError("%s is not a resizable list" % self._name)
+        n = max(0, int(n))
+        kept = list(self.__get__(obj))[:n]
+        self.__set__(obj, kept + [fill] * (n - len(kept)))
 
     def _read(self, h):
         return list(_h.combat_get_floats(h, _fid(self._key)))
@@ -1250,6 +1284,241 @@ class OwnedNotifiedSet(_OwnedAggregate):
     def _write(self, obj, h, value) -> None:
         _h.combat_set_ids(h, _fid(self._key),
                           NotifiedSetField._encode(None, value))
+
+
+class _OwnedRefKind(_OwnedAggregate):
+    """What OwnedRef and OwnedRefList share: the referent kind and the
+    cached field id."""
+
+    def __init__(self, target: str, type_, key=None) -> None:
+        super().__init__(type_, key)
+        self._target = target
+
+    def _id(self) -> int:
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        return f
+
+
+class OwnedRef(_OwnedRefKind):
+    """A reference the row OWNS (native App layer Stage 3b, spec §3.2 and
+    §3.3; our design): a weapon's `_target`, a system's `_held_target`.
+    The row holds the referent's handle, -1 for None, or -2
+    (REF_UNREPRESENTABLE) for a referent the mirror cannot name
+    (unregistered, another kind, or its row dropped).
+
+    Read: a handle -> its object in `_registry`; -1 -> None; -2 -> the
+    object kept in `__dict__[name]`. So a script-set target the mirror
+    cannot name reads back as itself (SDK-forced: GetTarget returns what
+    SetTarget was given). Write: pushes the handle and keeps no dict copy;
+    a referent with no handle pushes -2 and is kept in `__dict__`. A drop
+    hands back the object.
+
+    ⚠️ The row holds a handle, not the object: a referent nothing else
+    keeps alive is collected, and its row then reads -1 (None). A C++
+    writer must not store -2 here: the getter would find no object."""
+
+    def __init__(self, target: str, key=None) -> None:
+        super().__init__(target, None, key)
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        if _enabled:
+            h = d.get("_nslot")
+            if h is not None:
+                try:
+                    t = _h.combat_get_ref(h, self._id())
+                except ValueError:
+                    t = REF_UNREPRESENTABLE  # stale: the dict copy, if any
+                if t >= 0:
+                    return _registry.get(t)
+                if t == REF_NONE:
+                    return None
+        try:
+            return d[self._name]
+        except KeyError:
+            raise AttributeError(self._name) from None
+
+    def _write(self, obj, h, value) -> None:
+        t = REF_NONE if value is None else _handle_of(value, self._target)
+        try:
+            _h.combat_set_ref(h, self._id(), t)
+        except ValueError:
+            if t < 0 or not _live(h):
+                raise
+            _drop(value)            # the referent is the stale one
+            t = REF_UNREPRESENTABLE
+            _h.combat_set_ref(h, self._id(), t)
+        if t == REF_UNREPRESENTABLE:
+            obj.__dict__[self._name] = value
+        else:
+            obj.__dict__.pop(self._name, None)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        t = _h.combat_get_ref(h, self._id())
+        if t == REF_UNREPRESENTABLE:
+            return                  # the referent is in __dict__ already
+        if not _enabled and self._name in d:
+            return                  # written while the mirror was off
+        d[self._name] = None if t == REF_NONE else _registry.get(t)
+
+    def _release(self, obj, h) -> None:
+        try:
+            if _h.combat_get_ref(h, self._id()) == REF_UNREPRESENTABLE:
+                return              # the dict keeps the unnameable referent
+        except ValueError:
+            return
+        obj.__dict__.pop(self._name, None)
+
+    def _unname(self, obj, h, dropped, dh) -> None:
+        """`dropped`'s row `dh` is about to be freed: if this ref names it,
+        it holds -2 from now on, with `dropped` kept in `__dict__`."""
+        if _h.combat_get_ref(h, self._id()) == dh:
+            _h.combat_set_ref(h, self._id(), REF_UNREPRESENTABLE)
+            obj.__dict__[self._name] = dropped
+
+
+_NO_MEMBER = object()
+
+
+class OwnedRefList(_OwnedRefKind):
+    """An ordered list of references the row OWNS (native App layer Stage
+    3b, spec §3.2 and §3.3; our design): `WeaponSystem._target_list`.
+
+    Reads a TUPLE of objects (SDK readers -- IsInTargetList, GetNumTargets
+    -- only read; an in-place edit raises). Each member is its handle in
+    the row; a member the mirror cannot name is -2 there and kept, in
+    order, in the `__dict__` side list `<name>_unnamed`, which the getter
+    draws from at each -2 (SDK-forced: the list reads back the objects it
+    was given). A drop hands back a list.
+
+    ⚠️ A C++ writer may remove or reorder named members, never a -2 one:
+    the side list is matched to the -2 entries by order alone."""
+
+    def __init__(self, target: str, key=None) -> None:
+        super().__init__(target, list, key)
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._side = name + "_unnamed"
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        if _enabled:
+            h = d.get("_nslot")
+            if h is not None:
+                try:
+                    ids = _h.combat_get_ids(h, self._id())
+                except ValueError:
+                    pass            # a stale handle: the dict copy, if any
+                else:
+                    return self._members(ids, d.get(self._side, ()))
+        try:
+            return d[self._name]
+        except KeyError:
+            raise AttributeError(self._name) from None
+
+    @staticmethod
+    def _members(ids, unnamed) -> tuple:
+        """The row's ids as objects: a handle from `_registry` (a collected
+        one is left out), each -2 the next of `unnamed`."""
+        it = iter(unnamed)
+        out = []
+        for t in ids:
+            if t == REF_UNREPRESENTABLE:
+                x = next(it, None)
+            else:
+                x = _registry.get(t)
+            if x is not None:
+                out.append(x)
+        return tuple(out)
+
+    def _write(self, obj, h, value) -> None:
+        values = list(value)
+        ids = [_handle_of(v, self._target) for v in values]
+        _h.combat_set_ids(h, self._id(), ids)
+        unnamed = [v for v, t in zip(values, ids) if t == REF_UNREPRESENTABLE]
+        if unnamed:
+            obj.__dict__[self._side] = unnamed
+        else:
+            obj.__dict__.pop(self._side, None)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            ids = _h.combat_get_ids(h, self._id())
+            d[self._name] = list(self._members(ids, d.get(self._side, ())))
+        d.pop(self._side, None)
+
+    def _unname(self, obj, h, dropped, dh) -> None:
+        """`dropped`'s row `dh` is about to be freed: each place this list
+        names it holds -2 from now on, `dropped` in the side list there."""
+        ids = list(_h.combat_get_ids(h, self._id()))
+        if dh not in ids:
+            return
+        it = iter(obj.__dict__.get(self._side, ()))
+        unnamed = []
+        for i, t in enumerate(ids):
+            if t == dh:
+                ids[i] = REF_UNREPRESENTABLE
+                unnamed.append(dropped)
+            elif t == REF_UNREPRESENTABLE:
+                unnamed.append(next(it, _NO_MEMBER))
+        unnamed = [x for x in unnamed if x is not _NO_MEMBER]
+        _h.combat_set_ids(h, self._id(), ids)
+        obj.__dict__[self._side] = unnamed
+
+
+class OwnedOffset(_OwnedAggregate):
+    """An aim offset the row OWNS (native App layer Stage 3b, spec §3.2;
+    our design): `_target_offset`, `_held_offset`, in the OFFSET encoding:
+    a TGPoint3 pushes its three components, anything else (None, a plain
+    tuple) pushes "unset", as every reader's `isinstance(offset, TGPoint3)`
+    already reads it. Reads a FRESH TGPoint3 built at the getter (programme
+    §5.4: points stay Python values), or None; so a caller editing the
+    point it got changes nothing. A drop hands back a TGPoint3 or None."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(OFFSET, key)
+
+    def _read(self, h):
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        xyz = _h.combat_get_offset(h, f)
+        return None if xyz is None else TGPoint3(*xyz)
+
+    _read_view = _read
+
+    def _write(self, obj, h, value) -> None:
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        _h.combat_set_fv(h, f, NativeField._encode(self, value))
+
+
+def _unname_owned_referrers(dropped, dh) -> None:
+    """`dropped`'s row `dh` is about to be freed: every OwnedRef and
+    OwnedRefList naming it holds -2 from now on, with `dropped` kept in its
+    holder's `__dict__`, so it still reads back as itself (spec §3.3; the
+    -2 a NativeRefField's re-push gives a dropped referent, R6). Read
+    before the free: a freed handle reads as none. An exceptional path, so
+    the scan of every row is acceptable, as for _repush_referrers."""
+    for h, other in list(_registry.items()):
+        if other is dropped or other.__dict__.get("_nslot") != h:
+            continue
+        for _name, field in _owned_fields_of(type(other)):
+            if isinstance(field, _OwnedRefKind):
+                try:
+                    field._unname(other, h, dropped, dh)
+                except ValueError:
+                    pass            # a stale holder: nothing to rewrite
 
 
 class NativeRefField(NativeField):
@@ -4014,7 +4283,7 @@ def _push_all(obj, h, owned: bool = True) -> None:
         _call(obj, _h.combat_set_ref, h, _fid(field._key), REF_UNREPRESENTABLE)
     if "_nslot" in d:
         for name, field in _owned_fields_of(type(obj)):
-            d.pop(name, None)       # the row owns it now
+            field._release(obj, h)  # the row owns it now
 
 
 def reclassify(ship) -> None:

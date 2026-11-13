@@ -426,3 +426,218 @@ def test_stage_writes_are_read_back():
     assert "_main_battery_power" not in plant.__dict__
     assert after == row["_main_battery_power"]
     assert after != before
+
+
+# ── Stage 3b Task 7: owned refs, ref lists, offsets, resizable lists ──────
+# On a test-only Subsystem-kind class holding existing weapon field ids
+# (_target, _parent_subsystem, _target_list, _target_offset and the tube's
+# slot lists).
+
+from engine.appc.math import TGPoint3  # noqa: E402
+
+
+class _Ship:
+    """A test-only Object referent: an Object row needs only GetObjID."""
+
+    def GetObjID(self):
+        return 1
+
+
+class _Plain:
+    """A referent the mirror cannot name: it never has a row."""
+
+
+class _OwnedRefs:
+    t = nc.OwnedRef("Object", key="_target")
+    parent = nc.OwnedRef("Subsystem", key="_parent_subsystem")
+    tl = nc.OwnedRefList("Object", key="_target_list")
+    off = nc.OwnedOffset(key="_target_offset")
+    slots = nc.OwnedFloatList(key="_reload_timers", resizable=True)
+    adv = nc.OwnedFloatList(key="_reload_advanced_at", resizable=True)
+
+
+def _object():
+    s = _Ship()
+    nc.register(s, "Object")
+    return s
+
+
+def _refs():
+    o = _OwnedRefs()
+    nc.register(o, "Subsystem")
+    return o
+
+
+def _xyz(p):
+    return (p.x, p.y, p.z)
+
+
+def test_owned_ref_reads_the_registry_object():
+    o, s, s2 = _refs(), _object(), _object()
+    fid = nc._fid("_target")
+    o.t = s
+    assert o.t is s
+    assert "t" not in o.__dict__
+    assert _h.combat_get_ref(_row(o), fid) == _row(s)
+    _h.combat_set_ref(_row(o), fid, _row(s2))       # a C++ write
+    assert o.t is s2
+    o.t = None
+    assert o.t is None
+    assert _h.combat_get_ref(_row(o), fid) == -1
+    p = _refs()
+    o.parent = p
+    assert o.parent is p
+    assert _h.combat_get_ref(_row(o), nc._fid("_parent_subsystem")) == _row(p)
+
+
+def test_unnameable_ref_survives_in_dict():
+    """Review Focus 2: a referent the mirror cannot name is kept in
+    __dict__ and read back as itself; the row holds -2."""
+    o, plain = _refs(), _Plain()
+    fid = nc._fid("_target")
+    o.t = plain
+    assert o.t is plain
+    assert _h.combat_get_ref(_row(o), fid) == -2
+    assert o.__dict__["t"] is plain     # owned-guard: the descriptor's copy
+    s = _object()
+    o.t = s                              # nameable again: no dict copy
+    assert o.t is s
+    assert "t" not in o.__dict__
+    sub = _refs()                        # a row of the wrong kind
+    o.t = sub
+    assert o.t is sub
+    assert _h.combat_get_ref(_row(o), fid) == -2
+    # Set before the row existed: registration keeps it.
+    o2 = _OwnedRefs()
+    o2.t = plain
+    nc.register(o2, "Subsystem")
+    assert o2.t is plain
+    assert _h.combat_get_ref(_row(o2), fid) == -2
+    # A referent whose row is dropped becomes unnameable, and stays.
+    s2 = _object()
+    o.t = s2
+    nc._drop(s2)
+    assert o.t is s2
+    assert _h.combat_get_ref(_row(o), fid) == -2
+
+
+def test_owned_ref_list_reads_a_tuple_of_objects():
+    o, a, c = _refs(), _object(), _object()
+    b = _Plain()
+    fid = nc._fid("_target_list")
+    o.tl = [a, b, c]
+    got = o.tl
+    assert isinstance(got, tuple)
+    assert len(got) == 3 and got[0] is a and got[1] is b and got[2] is c
+    assert _h.combat_get_ids(_row(o), fid) == (_row(a), -2, _row(c))
+    assert "tl" not in o.__dict__
+    # A C++ write that removes a named member keeps the order.
+    _h.combat_set_ids(_row(o), fid, [-2, _row(c)])
+    got = o.tl
+    assert len(got) == 2 and got[0] is b and got[1] is c
+    # A member whose row is dropped keeps its place, now -2.
+    o.tl = [a, b, c]
+    nc._drop(a)
+    got = o.tl
+    assert len(got) == 3 and got[0] is a and got[1] is b and got[2] is c
+    assert _h.combat_get_ids(_row(o), fid) == (-2, -2, _row(c))
+    o.tl = []
+    assert o.tl == ()
+
+
+def test_owned_offset_reads_a_fresh_point():
+    o = _refs()
+    fid = nc._fid("_target_offset")
+    p = TGPoint3(1.0, 2.0, 3.0)
+    o.off = p
+    a, b = o.off, o.off
+    assert isinstance(a, TGPoint3)
+    assert _xyz(a) == _xyz(b) == (1.0, 2.0, 3.0)
+    assert a is not b and a is not p
+    a.x = 9.0                            # a fresh copy: the row is unchanged
+    assert o.off.x == 1.0
+    assert "off" not in o.__dict__
+    assert _h.combat_get_offset(_row(o), fid) == (1.0, 2.0, 3.0)
+    o.off = None
+    assert o.off is None
+    assert _h.combat_get_offset(_row(o), fid) is None
+    o.off = (1.0, 2.0, 3.0)              # not a TGPoint3: unset (OFFSET)
+    assert o.off is None
+
+
+def test_resizable_list_resizes_the_row():
+    """Review Focus 1: a tube's capacity changes 3 -> 5 slots; the row's
+    lists, which the kernel reads, are 5 long."""
+    o = _refs()
+    o.slots = [-1.0] * 3
+    o.adv = [0.0] * 3
+    o.slots = [-1.0] * 5
+    o.adv = [0.0] * 5
+    row = _h.combat_dump(_row(o))
+    assert len(row["_reload_timers"]) == 5
+    assert len(row["_reload_advanced_at"]) == 5
+    assert o.slots == (-1.0,) * 5
+    # resize keeps the values it can and fills the rest.
+    type(o).slots.set_at(o, 0, 2.5)
+    type(o).slots.resize(o, 6, -1.0)
+    assert o.slots == (2.5, -1.0, -1.0, -1.0, -1.0, -1.0)
+    type(o).slots.resize(o, 2, -1.0)
+    assert o.slots == (2.5, -1.0)
+    assert len(_h.combat_dump(_row(o))["_reload_timers"]) == 2
+    # With no row it resizes the plain list.
+    bare = _OwnedRefs()
+    bare.slots = [1.0]
+    type(bare).slots.resize(bare, 3, 0.0)
+    assert bare.slots == [1.0, 0.0, 0.0]
+    # A fixed-shape list (shield faces) has no resize.
+    with pytest.raises(TypeError):
+        _OwnedLists.faces.resize(_OwnedLists(), 2, 0.0)
+
+
+def test_drop_hands_back_refs_lists_offsets():
+    o, s, a = _refs(), _object(), _object()
+    b = _Plain()
+    o.t = s
+    o.parent = None
+    o.tl = [a, b]
+    o.off = TGPoint3(4.0, 5.0, 6.0)
+    o.slots = [1.0, 2.0]
+    nc._drop(o)
+    d = o.__dict__
+    assert d["t"] is s
+    assert d["parent"] is None
+    assert type(d["tl"]) is list and len(d["tl"]) == 2
+    assert d["tl"][0] is a and d["tl"][1] is b
+    assert isinstance(d["off"], TGPoint3) and _xyz(d["off"]) == (4.0, 5.0, 6.0)
+    assert d["slots"] == [1.0, 2.0]
+    assert [k for k in d if k.startswith("tl") and k != "tl"] == []
+    assert o.t is s and o.tl == d["tl"]
+    # An unnameable ref hands back as itself; a ref the kernel rewrote
+    # from -2 to a handle hands back as that handle's object.
+    o2, plain = _refs(), _Plain()
+    o2.t = plain
+    o3 = _refs()
+    o3.t = plain
+    _h.combat_set_ref(_row(o3), nc._fid("_target"), _row(s))
+    nc._drop(o2)
+    nc._drop(o3)
+    assert o2.__dict__["t"] is plain
+    assert o3.__dict__["t"] is s
+
+
+def test_forget_rows_before_clear_keeps_refs():
+    o, s = _refs(), _object()
+    plain = _Plain()
+    o.t = s
+    o.tl = [s, plain]
+    o.off = TGPoint3(7.0, 8.0, 9.0)
+    nc.forget_rows()
+    _h.combat_clear()
+    assert o.t is s
+    assert len(o.tl) == 2 and o.tl[0] is s and o.tl[1] is plain
+    assert _xyz(o.off) == (7.0, 8.0, 9.0)
+
+
+def test_ref_and_offset_read_bindings_are_required():
+    for name in ("combat_get_ref", "combat_get_offset"):
+        assert name in nc._REQUIRED_BINDINGS
