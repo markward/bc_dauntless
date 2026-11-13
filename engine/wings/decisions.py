@@ -3,7 +3,7 @@ import copy
 import dataclasses
 import math
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Mapping, Optional
 
 from engine.wings import allies as _allies
 from engine.wings import assess, attack, dials, protect
@@ -69,6 +69,9 @@ class Context:
     # No first contact yet (the wing's contacted latch): target picks read
     # engage_gu instead of leash_gu (_reach_gu).
     opening: bool = False
+    # Temperament: per-decision score multipliers (decision name -> factor),
+    # applied once in pick. Empty = today's behaviour.
+    score_mult: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -784,7 +787,8 @@ def pick(ctx: Context):
     the highest raw baseline score (ruling 2026-11-09: a sticky swarm at
     1.0 + 0.25 otherwise shut out every Phase C/D decision but disable)."""
     bonus = dials.get("stickiness")
-    scored = [(d, d.score(ctx)) for d in _registry]
+    mult = ctx.score_mult
+    scored = [(d, d.score(ctx) * mult.get(d.name, 1.0)) for d in _registry]
     base = [(d, s) for d, s in scored if d.name in BASELINE]
     if ctx.current not in BASELINE or not base:
         return _best(scored, ctx.current, bonus)
