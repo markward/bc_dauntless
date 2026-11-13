@@ -7,8 +7,8 @@ step, of host_loop's `cb.phasers` loop body: ``_phaser_step_ship``,
 ``_phaser_step_bank``, ``_phaser_contact``, ``_phaser_aim_point``,
 ``_phaser_level`` and ``_phaser_damage_for_tick`` (with
 ``PHASER_INTENSITY_SCALE``). ``step_phasers`` is the loop host_loop ran
-over them with native combat off. The caller opens beam_blockers' step
-around it, as host_loop's `cb.phasers` does.
+over them with native combat off. ``install`` opens beam_blockers' step
+around it.
 
 What they call stays live in the engine (our design): the sensor gate
 (``can_detect``), the arc and offline tests (``engine.appc.subsystems``),
@@ -307,11 +307,16 @@ def _phaser_contact(ship, sys_, bank, target, dist: float, dt: float,
 def install(mp) -> None:
     """Run this oracle where the engine runs K2 (`mp` a pytest
     monkeypatch): host_loop's `cb.phasers` calls native_combat.k2_phasers
-    inside beam_blockers' step, which steps every ship here instead and
+    which steps every ship here instead, inside beam_blockers' step that
+    this opens itself (the engine's K2 is native and needs none), and
     reports the step done."""
     from engine.appc import native_combat
 
     def k2_phasers(ships, dt, ship_instances, planet_instances=None):
-        step_phasers(ships, dt, ship_instances)
+        beam_blockers.begin_step(ships, planet_instances or {})
+        try:
+            step_phasers(ships, dt, ship_instances)
+        finally:
+            beam_blockers.end_step()
         return True
     mp.setattr(native_combat, "k2_phasers", k2_phasers)

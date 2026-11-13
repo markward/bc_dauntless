@@ -162,7 +162,7 @@ Vec3 target_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t target,
 
 // Where the drawn beam stops: the target's endpoint, unless the first object
 // in the path (beam_block.h first_blocker, the call the damage step makes:
-// host_loop._phaser_step_bank, k2_beams.cc BLOCK) is nearer -- then the
+// k2_beams.cc BLOCK) is nearer -- then the
 // blocker's shield bubble entry when it was met there, else its point (a
 // mesh hit, or a planet's). contact_dist is beam_blockers.contact_distance:
 // _dist(emitter, the target's endpoint), whose point is the damage step's
@@ -207,7 +207,7 @@ Vec3 beam_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
 // []. `ship_set` is the memo's set_of(ship). `blocking` (phasers only): the
 // beam may stop on the first object in its path, but only for a ship and
 // target in ONE set -- the only pair the damage step lands on
-// (host_loop._phaser_step_bank's _same_set stop), and the only one whose
+// (K2's same-set stop, as the frozen oracle's _phaser_step_bank has it), and the only one whose
 // emitter is in the shooter set's coordinates, which first_blocker works in.
 
 using Pair = std::array<BeamOut, 2>;

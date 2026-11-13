@@ -2,9 +2,9 @@
 native combat is on (native combat phase 2, Task 5; plan
 docs/superpowers/plans/2026-10-31-native-combat-k2-beams.md).
 
-Each scenario runs twice on fresh real ships -- native off (today's Python
-loop body, host_loop._phaser_step_ship) and native on (K2 decides, Python runs
-only the effects through native_combat.run_k2) -- through the whole combat
+Each scenario runs twice on fresh real ships -- the reference arm (the frozen
+oracle's Python loop body, tests/helpers/oracle_k2.py) and the native arm (K2
+decides; there is no Python mid-kernel) -- through the whole combat
 step (host_loop._advance_combat), and compares after every tick:
 
 - every phaser bank's (`_dwell.hex()`, `_firing`, `_target is None`,

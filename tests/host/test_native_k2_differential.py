@@ -251,16 +251,15 @@ class _Tally:
         self.scene = scene
         self.n = {}
         self.kinds = None
-        self.last_stop = None
         self.firing = set()
 
     def bump(self, key, by=1):
         self.n[key] = self.n.get(key, 0) + by
 
     def __call__(self):
-        # Which banks fire before the call: a pulse CONTACT whose bank no
-        # longer fires was stopped in this call -- the arc fail's stop,
-        # logged since combat fire events Task 4 (no BANK_STOP before it).
+        # Which banks fire before the call: a pulse whose bank no longer
+        # fires was stopped in this call (the arc fail's stop, a logged
+        # write).
         self.firing = {b.__dict__.get("_nslot") for b in self.scene.banks
                        if getattr(b, "_firing", None)}
         rec = self.orig()
@@ -269,15 +268,7 @@ class _Tally:
             self.kinds = {v: name for name, v in k.items()}
         kind = self.kinds[rec[0]]
         self.bump(kind)
-        if kind == "BANK_STOP":
-            self.last_stop = rec[1]
-            return rec
-        if kind == "ASK":
-            return rec
-        if kind == "CONTACT":
-            self.contact(rec[1:15])
         self.pulses()
-        self.last_stop = None
         return rec
 
     def pulses(self):
@@ -333,8 +324,7 @@ class _Tally:
         """The branches a contact's bank, target and ship show."""
         if flush > 0.0:
             self.bump("pulse")
-            if self.last_stop == bh or (bh in self.firing
-                                        and not getattr(bank, "_firing", None)):
+            if bh in self.firing and not getattr(bank, "_firing", None):
                 self.bump("arc_fail_pulse")
         elif getattr(bank, "_beam_on_countdown", 0.0) > 0.0:
             self.bump("windup_contact")

@@ -46,18 +46,18 @@
 // the mirror), so the binding has no weapon write-back to apply; the write
 // log is the walk's own record and the oracle's comparison point.
 //
-// THE OFFLINE STOP (round trips, spec 2026-11-01 §4.5). `sys_.StopFiring()`
-// on an offline or off system whose banks are all PhaserBanks (live rows)
-// is logged in WeaponSystem.StopFiring's order (WS:1572): the system's
+// THE OFFLINE STOP (round trips, spec 2026-11-01 §4.5). `sys_.StopFiring()` on
+// an offline or off system whose banks are all PhaserBanks (live rows) is
+// logged in WeaponSystem.StopFiring's order (WS:1572): the system's
 // `_fire_held = False`, `_held_target = None`, `_held_offset = None`,
-// `_target_list = []` (a NEW list each time: Python's StopFiring builds
-// one, and AddTarget appends in place), `_last_group_fired = -1`; then, in
+// `_target_list = []` (a NEW list each time: Python's StopFiring builds one,
+// and AddTarget appends in place), `_last_group_fired = -1`; then, in
 // GetWeapon order, each bank's _EnergyWeaponFireMixin.StopFiring (WS:920,
 // stop_firing.h): `_firing = False`, `_beam_on_countdown = 0.0`, and, for a
-// bank that was FIRING, its loop sound's LOOP_STOP entry right after its
-// own writes (THE EFFECT QUEUE). Never elided when equal: the list is
-// replaced (there is no weapon sleep since Stage 3b, so no wake to preserve). A child that is not such a bank, or a row gone: the ship is
-// refused (`system_stop`).
+// bank that was FIRING, its loop sound's LOOP_STOP entry right after its own
+// writes (THE EFFECT QUEUE). Never elided when equal: the list is replaced
+// (there is no weapon sleep since Stage 3b, so no wake to preserve). A child
+// that is not such a bank, or a row gone: the ship is refused (`system_stop`).
 //
 // THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1-4.3). The
 // walk's `bank.StopFiring()` on its FIRING bank -- a target None or dead,
@@ -123,10 +123,10 @@
 // A Python patch of combat.apply_hit (a test's spy, a mod's) is NOT obeyed
 // (the Appc contract, spec §4.2): the pulse never reaches it.
 //
-// THE BLOCKER (beam blocking, spec 2026-11-11-beam-blocking-design.md §5;
-// host_loop._phaser_step_bank, after `bubble_entry`). With an aim unit, once
-// the target's contact (impact point, bubble entry) is known, the walk asks
-// beam_block.h's first_blocker -- the C++ port of beam_blockers.
+// THE BLOCKER (beam blocking, spec 2026-11-11-beam-blocking-design.md §5; the
+// frozen oracle's _phaser_step_bank, after `bubble_entry`). With an aim unit,
+// once the target's contact (impact point, bubble entry) is known, the walk
+// asks beam_block.h's first_blocker -- the C++ port of beam_blockers.
 // first_blocker -- over the session's ships (Python's `ships_list`, which
 // beam_blockers.step_ships() holds, in list order) and the context's
 // planets, with the contact distance |bubble - emitter| when the bubble is
@@ -208,7 +208,7 @@
 // point (sensor_detect.h, weapon_geometry.h). Once DONE is returned its
 // writes are in the mirror and their undo is gone, so the binding applies
 // them all before it returns it, and applying a write must not fail
-// part-way (apply_writes' quiet setters: plain fields on pinned rows, and
+// part-way (the write-apply's quiet setters: plain fields on pinned rows, and
 // owned weapon fields). A raise in a drained rest's presentation comes
 // after all of the step's writes were applied. abandon() itself only ends
 // the session: it undoes nothing.
@@ -244,8 +244,8 @@
 //       ShipSubsystem: the subsystem names;
 //       ShipClass: IsDead, IsHidden, GetWorldLocation, GetWorldRotation,
 //         GetContainingSet, GetScale, GetRadius, GetBaseRadius,
-//         GetShields, GetPhaserSystem, GetTargetSubsystem, is_using_target_offset,
-//         GetTargetOffsetTG, GetCloakingSubsystem;
+//         GetShields, GetPhaserSystem, GetTargetSubsystem,
+//         is_using_target_offset, GetTargetOffsetTG, GetCloakingSubsystem;
 //       ObjectClass: IsDead, IsHidden, GetWorldLocation, GetWorldRotation,
 //         GetContainingSet, GetScale, GetRadius, GetBaseRadius,
 //         GetShields;

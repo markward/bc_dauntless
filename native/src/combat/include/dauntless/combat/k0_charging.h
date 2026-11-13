@@ -13,17 +13,18 @@
 
 // K0, the native charging kernel (native weapon state, Task 4).
 //
-// One tick of host_loop._advance_weapons in the per-tick model
-// (every weapon of every ship; there is no weapon sleep since Stage 3b):
-// each ship in list order, its groups phaser -> pulse -> tractor -> torpedo, each group's
+// One tick of host_loop._advance_weapons in the per-tick model (every weapon
+// of every ship; there is no weapon sleep since Stage 3b): each ship in list
+// order, its groups phaser -> pulse -> tractor -> torpedo, each group's
 // weapons by index, every weapon stepped -- `UpdateCharge` for phaser banks
-// and pulse cannons, `UpdateReload` (+ `ReloadTorpedo`) for torpedo tubes.
-// No awake list exists (spec 2026-11-02-native-weapon-state-design.md
-// §4.3: stepping an at-rest weapon is a no-op, so the per-tick model IS the
-// reference; the frozen Python oracle is tests/helpers/oracle_k0.py). docs/reference/engine/native-combat/
-// weapon-state-map.md (WSM) §1.2-1.6 is the Python line by line; §6 D1-D11
-// the determinism rules every step keeps (operand order, py_min/py_max in
-// Python's argument order, NaN and -0.0 as Python).
+// and pulse cannons, the tube reload (`UpdateReload` + `ReloadTorpedo`, now
+// the frozen oracle's) for torpedo tubes. No awake list exists (spec
+// 2026-11-02-native-weapon-state-design.md §4.3: stepping an at-rest weapon is
+// a no-op, so the per-tick model IS the reference; the frozen Python oracle is
+// tests/helpers/oracle_k0.py). docs/reference/engine/native-combat/
+// weapon-state-map.md (WSM) §1.2-1.6 is the Python line by line; §6 D1-D11 the
+// determinism rules every step keeps (operand order, py_min/py_max in Python's
+// argument order, NaN and -0.0 as Python).
 //
 // THE PURE STEPS. step_energy / step_pulse / step_tube read the mirror and
 // return the step's writes, in Python's order, and the effect it ends with
@@ -73,8 +74,8 @@
 // the writes logged before it); the binding appends them to the combat
 // effect queue (combat_effect_queue.h, which this library does not link)
 // when the record returns (the weapon fields are owned by C++, so there
-// is no write to apply first). A throw from next() drops the call's entries with its
-// writes. The session runs inside the effect queue's deferral
+// is no write to apply first). A throw from next() drops the call's
+// entries with its writes. The session runs inside the effect queue's deferral
 // (native_combat.run_k0), so one emission order holds.
 //
 // THE WRITES (native App layer Stage 3b, spec 2026-11-13 §3.2; our design).
@@ -228,8 +229,9 @@ K0Step step_pulse(const Mirror& m, int64_t weapon, double dt);
 // watcher not owned (`_watch_checks` < 0) is refused (stale_row, watcher).
 K0Step pulse_watch(const Mirror& m, int64_t weapon);
 
-// TorpedoTube.UpdateReload (WS:3589) and the ReloadTorpedo it calls
-// (WS:3652). `now` is the session's game clock. `tube`: a live kind-8 row.
+// The tube reload this ports: TorpedoTube.UpdateReload (WS:3589) and the
+// ReloadTorpedo it calls (WS:3652), now only in tests/helpers/oracle_k0.py.
+// `now` is the session's game clock. `tube`: a live kind-8 row.
 K0Step step_tube(const Mirror& m, int64_t tube, double now);
 
 // TEST SEAM (our design): called with each weapon's handle at its turn,

@@ -162,7 +162,7 @@ _PUSH_CODE_NAMES = {float: "PUSH_FLOAT", int: "PUSH_INT", bool: "PUSH_BOOL",
 _push_codes: dict = {}
 
 
-# ── The switch ───────────────────────────────────────────────────────────────
+# ── Required bindings and push codes ─────────────────────────────────────────
 
 #: Every binding a current build has; one missing means the .so is older
 #: than this module (a stale build: configure raises, naming it).
@@ -6268,16 +6268,17 @@ def _run_k0() -> None:
 #
 # native/src/combat/include/dauntless/combat/k2_beams.h is the contract. The
 # kernel walks the `cb.phasers` loop (its frozen Python oracle:
-# tests/helpers/oracle_k2.py, _phaser_step_ship) over the mirror in ONE combat_k2_next() call, which returns DONE (native
-# App layer Stage 3b: no Python mid-kernel). Its writes (`_dwell`, the
-# stops) are made in the rows only, which own them; the binding applies
-# every damage pulse's writes in one batch after the walk (spec 2026-11-13
-# §3.2, until Stage 3d) and appends the queue entries (a firing bank's
-# LOOP_STOP, each pulse's HIT_PRESENT / WEAPON_HIT ...). After DONE run_k2
-# drains the resting contacts the kernel queued: the drain presents the
-# shield splashes it can itself (spec 2026-11-02 §4.4, with the constants
-# _k2_send_present_constants sent) and returns the rest, which run_k2
-# presents in one batch (_k2_present_batch): presentation, after the kernel.
+# tests/helpers/oracle_k2.py, _phaser_step_ship) over the mirror in ONE
+# combat_k2_next() call, which returns DONE (native App layer Stage 3b: no
+# Python mid-kernel). Its writes (`_dwell`, the stops) are made in the rows
+# only, which own them; the binding applies every damage pulse's writes in one
+# batch after the walk (spec 2026-11-13 §3.2, until Stage 3d) and appends the
+# queue entries (a firing bank's LOOP_STOP, each pulse's HIT_PRESENT /
+# WEAPON_HIT ...). After DONE run_k2 drains the resting contacts the kernel
+# queued: the drain presents the shield splashes it can itself (spec 2026-11-02
+# §4.4, with the constants _k2_send_present_constants sent) and returns the
+# rest, which run_k2 presents in one batch (_k2_present_batch): presentation,
+# after the kernel.
 #
 # NO PYTHON MID-KERNEL (spec 2026-11-13 §4.1-§4.4; our design, fire
 # control's k1_no_fire precedent). What the mirror answers is answered
@@ -7271,18 +7272,17 @@ def clear_step() -> None:
 
 # ── K4: damage eligibility (phase 3) ────────────────────────────────────────
 #
-# native/src/combat/include/dauntless/combat/k4_eligibility.h is the
-# contract. damage_eligibility.update resolves the player as it always has,
-# then calls k4_update, which always decides (Stage 3b spec 2026-11-13
-# §4.4): the kernel returns the indices of the ships the selection
-# (tests/helpers/oracle_k4.py, select_eligible, the frozen oracle) would add
-# after the player, and this builds the same id set. What it cannot decide -- a player with no mirror row (`player`), a
-# non-finite radius, position or score, a set with no frame or an
-# unnameable one -- is a counted refusal (counts()["k4_refusals"], logged
-# once) whose outcome is NO ship eligible this step: hull only (our design,
-# the do-nothing outcome). A ship the step scan left out is never eligible.
-# damage_eligibility's DEFAULT_MAX_ELIGIBLE and weights are read at each
-# call.
+# native/src/combat/include/dauntless/combat/k4_eligibility.h is the contract.
+# damage_eligibility.update resolves the player as it always has, then calls
+# k4_update, which always decides (Stage 3b spec 2026-11-13 §4.4): the kernel
+# returns the indices of the ships the selection (tests/helpers/oracle_k4.py,
+# select_eligible, the frozen oracle) would add after the player, and this
+# builds the same id set. What it cannot decide -- a player with no mirror row
+# (`player`), a non-finite radius, position or score, a set with no frame or an
+# unnameable one -- is a counted refusal (counts()["k4_refusals"], logged once)
+# whose outcome is NO ship eligible this step: hull only (our design, the
+# do-nothing outcome). A ship the step scan left out is never eligible.
+# damage_eligibility's DEFAULT_MAX_ELIGIBLE and weights are read at each call.
 
 #: The driver's own refusals (the kernel counts the rest: k4_eligibility.h
 #: K4Refusal), summed into counts()["k4_refusals"].
@@ -7985,10 +7985,10 @@ def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
 # NOT OK. The context is "not ok" when the player is an object the mirror
 # cannot name, or a constant is not a value the kernel can hold: K2 refuses
 # every pulse (pulse_context; the pulse misses), K3 refuses every hit (the
-# torpedo flies on; counted k3_refusals). A Python patch of anything the hit stands in for -- combat.apply_hit
-# itself included (a test's spy, a mod's) -- is NOT obeyed (the Appc
-# contract, Stage 3b spec §4.2): tests observe the queued HIT_PRESENT /
-# WEAPON_HIT entries instead.
+# torpedo flies on; counted k3_refusals). A Python patch of anything the hit
+# stands in for -- combat.apply_hit itself included (a test's spy, a mod's) --
+# is NOT obeyed (the Appc contract, Stage 3b spec §4.2): tests observe the
+# queued HIT_PRESENT / WEAPON_HIT entries instead.
 #
 # REPRESENTABLE. Per pulse and hit the kernel asks the mirror whether it can
 # name the target whole (damage.h dmg_target_representable): a live Object

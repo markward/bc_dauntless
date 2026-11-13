@@ -55,8 +55,9 @@ def test_fire_sets_firing_flag():
 
 
 def test_fire_records_target_and_offset():
-    """The beam's stamps: the target, and the offset object as it is (a
-    non-TGPoint3 offset stays itself). A real target: the kernel fires
+    """The beam's stamps: the target, and the offset. The offset is owned by
+    C++ (Task 8): a TGPoint3 reads back as a point, anything else (a bare
+    string) encodes as unset and reads None. A real target: the kernel fires
     only at objects the mirror names (fire control native only, M3)."""
     from engine.appc.ships import ShipClass_Create
     bank = _charged_bank()
@@ -69,7 +70,26 @@ def test_fire_records_target_and_offset():
                               p.z + d.z * 100.0)
     bank.Fire(target=enemy, offset="hit_point")
     assert bank._target is enemy
-    assert bank._target_offset == "hit_point"
+    assert bank._target_offset is None
+
+
+def test_fire_records_tgpoint3_offset():
+    """A TGPoint3 offset round-trips through the owned stamp."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass_Create
+    bank = _charged_bank()
+    enemy = ShipClass_Create("enemy_ship")
+    ship = bank._climb_to_ship()
+    p = ship.GetWorldLocation() if ship is not None else None
+    if p is not None:
+        d = bank.GetDirection()
+        enemy.SetTranslateXYZ(p.x + d.x * 100.0, p.y + d.y * 100.0,
+                              p.z + d.z * 100.0)
+    off = TGPoint3()
+    off.x, off.y, off.z = 1.0, 2.0, 3.0
+    bank.Fire(target=enemy, offset=off)
+    got = bank._target_offset
+    assert (got.x, got.y, got.z) == (1.0, 2.0, 3.0)
 
 
 def test_fire_with_none_target_succeeds():

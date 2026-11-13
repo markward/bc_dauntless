@@ -420,21 +420,24 @@ the same tick lands one tick later (about 17 ms). Stock handlers do not
 depend on the same-walk order. A handler reading `GetWatchedVariable()` now
 sees the NEW value (the value commits natively before the handler runs).
 
-**Stage 3b (native App layer): no weapon sleep; beam and torpedo damage lands
-after the walk.** Every weapon of every ship is stepped every tick: the
+**Stage 3b (native App layer): no weapon sleep; beam and torpedo damage is
+batched after the walk.** Every weapon of every ship is stepped every tick: the
 sleeping-weapons stage (`passive_weapons`, `WakeField`,
 `DAUNTLESS_PASSIVE_STATE`) is gone, so a weapon never waits for a wake. K2's
 phaser pulses and K3's torpedo hits no longer apply damage inside the walk:
 each kernel finishes the walk, then the binding applies ALL its damage in one
 batch (counters `k2_damage_batches` / `k3_damage_batches`). Our design, not
-SDK-forced. Effect: a ship that dies from one pulse or hit is still stepped
-by the rest of that same walk (its later beams and torpedoes act on the
-pre-damage state); its death, sounds and events follow the batch, in walk
-order. How to recognise it: a second ship's shot in the same tick that still
-lands on a ship the first shot just killed. There is no switch or Python copy
+SDK-forced. The damage chain writes the mirror INSIDE the walk (damage.h), so
+a later pulse or hit in the same walk sees the post-damage state; only
+Python's own copy (`_condition`, `_threshold_state`) lags until the batch
+lands after the walk. Death timing is unchanged (it is at the tick boundary,
+since native damage). How to recognise it: a Python reader of a ship's
+condition mid-tick (a handler) still sees the pre-walk value. There is no
+switch or Python copy
 to A/B against; the frozen oracles `tests/helpers/oracle_k{0,2,3,4}.py` are
 what the differentials compare to. A case a kernel cannot decide is a counted
-refusal (`k0_refusals` ... `k4_refusals`, logged once per reason), never a
+refusal (`k0_refusals`, `k1_no_fire`, `k2_refusals`, `k3_refusals`,
+`k4_refusals`, logged once per reason), never a
 hand-back to Python.
 
 ---

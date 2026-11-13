@@ -89,7 +89,6 @@ from engine.appc import (
     hit_vfx,
     particles,
     ship_death,
-    beam_blockers,
     camera_shake,
     hit_feedback,
     combat,
@@ -1341,13 +1340,8 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     # apply_hit (which routes shields → subsystem → hull, calls
     # hit_feedback.dispatch, and broadcasts WeaponHitEvent).
     with frame_profiler.scope("cb.phasers"):
-        # The ships and planets a beam may be stopped by (beam_blockers).
-        beam_blockers.begin_step(ships_list, planet_instances or {})
-        try:
-            _native_combat.k2_phasers(ships_list, dt, ship_instances,
-                                      planet_instances)
-        finally:
-            beam_blockers.end_step()
+        _native_combat.k2_phasers(ships_list, dt, ship_instances,
+                                  planet_instances)
 
     if push_render_data:
         _push_combat_render_data(ships_list, ship_instances=ship_instances,
@@ -7545,7 +7539,6 @@ def reset_mission_state(renderer=None) -> None:
     _native_collisions.reset_counts()
     from engine.appc import native_render_feed as _native_render_feed
     _native_render_feed.reset_counts()
-    beam_blockers.end_step()
     # The first pump after a swap is a full contact rebuild.
     contact_refresh.reset()
     _hud_change_state.clear()

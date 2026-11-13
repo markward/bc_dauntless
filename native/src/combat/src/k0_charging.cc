@@ -358,7 +358,8 @@ void watch_into(const Mirror& m, int64_t weapon, K0Step& s) {
     }
 }
 
-// TorpedoTube.UpdateReload (WS:3589) + ReloadTorpedo (WS:3652). `timers`
+// The port of TorpedoTube.UpdateReload (WS:3589) + ReloadTorpedo (WS:3652)
+// (the Python is tests/helpers/oracle_k0.py now). `timers`
 // and `advanced`: scratch for the slot lists' new values.
 void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
                std::vector<double>& timers, std::vector<double>& advanced) {
@@ -399,7 +400,7 @@ void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
     }
     if (!reload) return;
     // ReloadTorpedo: _ensure_slots() (lengths unchanged) and the NumReady
-    // check (unchanged since UpdateReload's) pass; then the ammo gate.
+    // check (unchanged since the reload's own) pass; then the ammo gate.
     K0Reason why = K0Reason::Unrepresentable;
     const std::optional<bool> denied = reload_denied_by_ammo(m, p.row, &why);
     if (!denied) return refuse(s, why);

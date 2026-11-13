@@ -55,12 +55,24 @@ def test_fire_decrements_num_ready():
 def test_fire_records_target():
     """Task 7: a targeted Fire only stamps _target/_target_offset once the
     aim-point resolve + cone both pass (a bare string has no world position
-    to resolve, so it can no longer stand in for the target here)."""
+    to resolve, so it can no longer stand in for the target here). The
+    offset is owned by C++ (Task 8): a non-TGPoint3 reads back None."""
     tube = _loaded_tube()
     target = _AheadTarget()
     tube.Fire(target=target, offset="hit_point")
     assert tube._target is target
-    assert tube._target_offset == "hit_point"
+    assert tube._target_offset is None
+
+
+def test_fire_records_tgpoint3_offset():
+    """A TGPoint3 offset round-trips through the owned stamp."""
+    from engine.appc.math import TGPoint3
+    tube = _loaded_tube()
+    off = TGPoint3()
+    off.x, off.y, off.z = 1.0, 2.0, 3.0
+    tube.Fire(target=_AheadTarget(), offset=off)
+    got = tube._target_offset
+    assert (got.x, got.y, got.z) == (1.0, 2.0, 3.0)
 
 
 def test_fire_with_none_target_succeeds():
