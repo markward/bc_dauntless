@@ -6,7 +6,7 @@ roll, which sets physics."""
 import App
 
 from engine.appc import presentation_rng
-from engine.ship_catalog.species_of import (
+from engine.ship_catalog.species_resolve import (
     catalog_or_race_species, script_leaf, shipdef_for)
 
 _ACTIONS = "Custom.NanoFXv2.NanoFX_ScriptActions"

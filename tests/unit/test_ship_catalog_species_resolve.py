@@ -1,13 +1,9 @@
-import importlib
-
 import pytest
 
 from engine.foundation.race import RACES
+from engine.ship_catalog import species_resolve as so
 from engine.ship_catalog.catalog import RACE_TO_SPECIES
 
-# The package re-exports the function under the module's own name, so go
-# through importlib for the module (the seams live there).
-so = importlib.import_module("engine.ship_catalog.species_of")
 
 
 class _Prop:
