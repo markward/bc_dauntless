@@ -1,6 +1,6 @@
 # Species instincts — design
 
-Date: 2026-11-13. Status: design, not built. Builds on the wing leaders
+Date: 2026-11-13. Status: Phase 1 built on feat/species-instincts-p1, not yet live-verified; later phases not built. Builds on the wing leaders
 programme (`2026-11-09-wing-leaders-programme-design.md` and phases A-D),
 which is merged.
 
