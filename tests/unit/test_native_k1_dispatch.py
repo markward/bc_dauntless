@@ -286,7 +286,11 @@ class World:
 
     def record(self):
         """The rows. Fields are read as attributes: the weapon fields are
-        owned by the C++ row since Stage 3b (spec 2026-11-13 §3)."""
+        owned by the C++ row since Stage 3b (spec 2026-11-13 §3). The leaf
+        row's former last column -- whether a bank's offset was its
+        system's `_held_offset` OBJECT (ruling P5) -- is gone: an owned
+        offset reads a fresh point (spec §3.2), so no shared object exists
+        (Mark's ruling 2026-11-13: drop the column, re-record)."""
         row = []
         for g in self.systems:
             f = lambda name, g=g: getattr(g, name, None)  # noqa: E731
@@ -296,7 +300,6 @@ class World:
                         _t(f("_last_group_fired")),
                         _t(f("_group_fire_mode")),
                         [self.label(t) for t in (f("_target_list") or ())]))
-        held = [g._held_offset for g in self.systems]
         for w in self.leaves:
             f = lambda name, w=w: getattr(w, name, None)  # noqa: E731
             energy = isinstance(w, ws._EnergyWeaponFireMixin)
@@ -312,8 +315,6 @@ class World:
                 None if off is None else (
                     tuple(float(c).hex() for c in (off.x, off.y, off.z))
                     if isinstance(off, TGPoint3) else repr(off)),
-                # P5: the stamp is the walk's own offset OBJECT.
-                off is not None and any(off is h for h in held),
             ))
         self.log.append(row)
 
@@ -593,8 +594,9 @@ def test_weapon_system_target_offset_starts_none():
 def test_tuple_offset_reads_unset_like_python(monkeypatch):
     """An aim offset that is not a TGPoint3 (a plain tuple) is "no offset"
     to every Python reader (`isinstance(offset, TGPoint3)`): the tube aims
-    at the target's centre, the pulse stamp is None. The mirror must read it
-    unset too, or the next native tube decision aims off-centre."""
+    at the target's centre. The mirror reads it unset too, or the next
+    native tube decision aims off-centre; and since Stage 3b the owned
+    offset reads back None (spec §3.2), so no bank shows the tuple."""
     ships = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
              ("Vorcha", "vorcha", (10.0, 240.0, 5.0), math.pi))
     offset = (300.0, -9.0, 4.0)
@@ -612,8 +614,8 @@ def test_tuple_offset_reads_unset_like_python(monkeypatch):
     ref, _nat, counts = _both(monkeypatch, ships, script, 240)
     assert {"fired", "torpedo_fired"} <= _kinds(ref), _kinds(ref)
     leaves = slice(len(ref.systems), None)
-    assert any(row[8] == repr(offset) for rows in ref.log
-               for row in rows[leaves]), "no bank stamped the tuple"
+    assert all(row[8] is None for rows in ref.log
+               for row in rows[leaves]), "a bank holds an offset"
     _no_fire_free(counts)
 
 
