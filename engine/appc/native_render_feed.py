@@ -2,16 +2,17 @@
 docs/superpowers/specs/2026-11-12-native-app-stage2-render-feed-design.md).
 
 This module holds the scaffolding every per-ship render item shares: the
-A/B switch and the per-item path counts.
+per-item path counts. The stage closed 2026-11-13 (SIG-236): there is no
+switch, the native items are the only whole-frame path.
 
 NO GETTER GATE (Mark's ruling 2026-11-13, SIG-235). The contract is the
 ORIGINAL Appc: in BC the renderer reads the engine's own C++ state, so a
 Python override of an Appc method on a ship or subsystem class was never
 seen by it, and the native path that ignores such overrides is the
 faithful one; nothing in our own Python layer is a surface to protect.
-Every ship with a mirror row runs natively. The Python path is used only
-for the DAUNTLESS_NATIVE_RENDER_FEED=0 switch, row-less ships, the dev
-forced glow preview and the SPV's previewed player, the bindings' own
+Every ship with a mirror row runs natively. The per-ship Python bodies are
+used only for row-less ships (and every ship while the mirror is not
+live: native combat off, or stale bindings), the dev forced glow preview and the SPV's previewed player, the bindings' own
 fallbacks, and the routine transients (note_path's `quiet`).
 """
 from __future__ import annotations
@@ -36,10 +37,6 @@ _path: dict = {}
 AWAITING = object()
 _logged: set = set()
 
-
-def enabled() -> bool:
-    """Our design: the A/B switch; on unless DAUNTLESS_NATIVE_RENDER_FEED=0."""
-    return os.environ.get("DAUNTLESS_NATIVE_RENDER_FEED") != "0"
 
 
 def note_path(ship, item: str, native: bool, quiet: bool = False,
@@ -138,13 +135,10 @@ def _split_rowed(pairs, force_python=()):
 
 def cloak(pairs, player):
     """Item C over `pairs` [(ship, iid)] (roster order, scope-hidden ships
-    already left out). Returns None when the native path is off (the caller
-    runs the Python body for every ship), else (decided, python): `decided`
+    already left out). Returns (decided, python): `decided`
     {iid: (frac, pushed)} for every natively answered ship whose cloak is
     engaged (frac > 0), and `python` the [(ship, iid)] the caller must run
     the Python body for."""
-    if not enabled():
-        return None
     if not _live():
         for ship, _iid in pairs:
             note_path(ship, "cloak", False)
@@ -177,15 +171,13 @@ def cloak(pairs, player):
 
 
 def running_levels(pending, cloak_fracs, now, force_python=()):
-    """Item D over `pending` [(ship, iid, phase)]. Returns None when the
-    native path is off, else (levels, python): `levels` {iid: level} for
+    """Item D over `pending` [(ship, iid, phase)]. Returns (levels, python):
+    `levels` {iid: level} for
     the natively answered ships, `python` the [(ship, iid, phase)] the
     caller must run the Python body for. Every ship runs Python when
     `cloak_fracs` is None (the native item needs this frame's cloak item
     fractions) or the dev-only forced glow preview is on (OUR design: that
     preview is subsystem_glow.glow_state's, read in Python)."""
-    if not enabled():
-        return None
     from engine import dev_light_preview
     if (cloak_fracs is None or not _live()
             or dev_light_preview.forced_glow_state() is not None):
@@ -248,16 +240,12 @@ def _view_handle():
 
 def ships(pairs, player_iid, player_interpolated, hd_boost, model_scale,
           reset, force_python=()):
-    """Item A over `pairs` [(ship, iid)] (roster order). Returns None when
-    the native path is off (the caller runs the Python body for every
-    ship), else (covered, python): `covered` the iids the binding served
+    """Item A over `pairs` [(ship, iid)] (roster order). Returns (covered, python): `covered` the iids the binding served
     (applied to the renderer already), `python` the [(ship, iid)] the
     caller must run the Python body for. `reset(ship, iid)` is called for
     every ship whose path changed, before its new path runs. Every ship runs
     Python while the dev-only forced glow preview is on (OUR design, spec
     §6 call 10), and `force_python` iids (the SPV's previewed player)."""
-    if not enabled():
-        return None
     from engine import dev_light_preview
     rowed = []
     if not _live() or dev_light_preview.forced_glow_state() is not None:
@@ -305,7 +293,7 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
     frame's, or on first sight the one ships() will take (the same split:
     a row, the forced preview; a binding fallback cannot be foreseen and
     costs one repeated push). `force_python` is the sync's."""
-    if not enabled() or not _live() or iid in force_python:
+    if not _live() or iid in force_python:
         return False
     h = native_combat.slot(player)
     if h is None or not isinstance(iid, native_combat._h.InstanceId):
@@ -413,8 +401,7 @@ def _glow_regions(ctrl):
 def glow(pairs, controllers, player, now, player_throttle, player_warp,
          force_python=()):
     """Item B over `pairs` [(ship, iid)] (roster order) and `controllers`
-    {iid: ShipGlowController}. Returns None when the native path is off
-    (the caller updates every controller), else the [(ship, iid, ctrl)]
+    {iid: ShipGlowController}. Returns the [(ship, iid, ctrl)]
     whose ShipGlowController.update the caller must run; the rest the
     binding stepped and pushed already. `player_throttle` / `player_warp`
     are the player's notch fraction and warp envelope (spec §6 call 5).
@@ -422,8 +409,6 @@ def glow(pairs, controllers, player, now, player_throttle, player_warp,
     design, spec §6 call 10: glow_state reads it), and `force_python` iids
     (the SPV's previewed player). On a path change the new path starts
     from a fresh state, once (spec §6 call 8)."""
-    if not enabled():
-        return None
     todo = []
     for ship, iid in pairs:
         ctrl = controllers.get(iid)
@@ -734,14 +719,11 @@ def _emit_split(pairs, ship_emitters, transient=None):
 def emitter_lights(ship_instances, ship_emitters, player, frames=None):
     """Item E: this frame's emitter light dicts, every ship's, in roster
     order -- exactly what host_loop._build_emitter_light_render_data
-    returns. None when the native path is off (the caller runs the Python
-    body). The frame-level gates are the Python body's own (no ships, no
+    returns. The frame-level gates are the Python body's own (no ships, no
     lights, Cinematic Lighting off, nothing viewed). Every ship runs the
     Python body while the dev forced glow preview is on (OUR design, spec
     §6 call 10: glow_state reads it). `frames` is the frame's
     _beam_frames() table when the caller built it."""
-    if not enabled():
-        return None
     from engine import host_loop as hl
     out = []
     if not ship_instances or not ship_emitters:

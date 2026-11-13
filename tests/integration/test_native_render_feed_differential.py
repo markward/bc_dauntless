@@ -46,10 +46,7 @@ DURATION = 0.5          # a short cloak transition: 30 frames
 
 @pytest.fixture(autouse=True)
 def _native_on(monkeypatch):
-    """These tests are about the native path: the switch on whatever the
-    environment says (the =0 run of this file still proves the native
-    items)."""
-    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "1")
+    """Fresh counts and iids for every test."""
     nrf.reset_counts()
     _IIDS.clear()
     yield
@@ -306,25 +303,6 @@ def test_rowless_ship_runs_python():
     _ok(rd.Scene(s), 3, expect_python=2)
 
 
-def test_switch_off_runs_python_and_counts_nothing(monkeypatch):
-    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
-    s = _Session()
-    ship = _ship(s, "Off", 19, cloak=True)
-    ship.GetCloakingSubsystem().StartCloaking()
-    rec = rd.Recorder()
-    hull_visibility.begin_frame()
-    with rd._game_time(1.0):
-        fr = host_loop._push_cloak_refraction(rec, s, None)
-        host_loop._push_running_lights(rec, s, cloak_fracs=fr)
-    ref = rd.Recorder()
-    hull_visibility.begin_frame()
-    with rd._game_time(1.0):
-        oracle.push_cloak_refraction(ref, s, None)
-        oracle.push_running_lights(ref, s)
-    assert rec.calls == ref.calls
-    assert all(v == 0 for c in nrf.counts().values() for v in c.values())
-
-
 # ── Item A: the ship render feed (Task 5) ───────────────────────────────────
 
 from engine.appc import native_combat  # noqa: E402
@@ -566,18 +544,6 @@ def test_ships_spv_player_runs_python(make_iid):
     scene = rd.ShipScene({player: ip, other: make_iid()}, player=player,
                          python_iids=(ip,))
     _ships_ok(scene, 4, expect_python=1)
-
-
-def test_ships_switch_off_runs_python_and_counts_nothing(monkeypatch,
-                                                        make_iid):
-    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
-    a = ShipClass_Create("A")
-    scene = rd.ShipScene({a: make_iid()}, player=a)
-    ref = rd._ship_arm(scene, 0, native=False)
-    got = rd._ship_arm(scene, 0, native=True)
-    assert ref == got
-    assert all(v == 0 for v in nrf.counts()["ships"].values())
-    assert _h.render_feed_ships_cached() == 0
 
 
 class _Renderer:
@@ -1309,19 +1275,6 @@ def test_glow_rejected_row_registers_once(monkeypatch, make_iid):
     assert nrf.counts()["glow"]["path_changes"] == 1
 
 
-def test_glow_switch_off_counts_nothing(monkeypatch, make_iid):
-    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
-    s = _glow_ship("S")
-    scene = rd.ShipScene({s: make_iid()}, player=s)
-    _add_glow(scene, s)
-    before = _h.render_feed_glow_cached()
-    ref = rd._ship_arm(scene, 0, native=False)
-    got = rd._ship_arm(scene, 0, native=True)
-    assert ref == got and ref[0]
-    assert all(v == 0 for v in nrf.counts()["glow"].values())
-    assert _h.render_feed_glow_cached() == before
-
-
 def test_glow_removed_instance_forgets(monkeypatch, make_iid):
     """The production removal path forgets the instance's native glow
     state (a reused slot must not inherit it)."""
@@ -1795,16 +1748,6 @@ def test_emitters_part_generation_reresolves(make_iid, viewed):
     _emit_ok(scene, 2)
     native_combat.bump_part_gen()
     _emit_ok(scene, 2)
-
-
-def test_emitters_switch_off_counts_nothing(monkeypatch, make_iid, viewed):
-    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
-    scene = _emit_scene(make_iid, viewed, ("A",))
-    base = _h.render_feed_emitters_cached()
-    got = rd._emitter_native_arm(scene)
-    assert len(got) == 4
-    assert all(v == 0 for v in nrf.counts()["emitters"].values())
-    assert _h.render_feed_emitters_cached() == base
 
 
 def test_emitters_int_iid_takes_python(viewed):

@@ -104,13 +104,6 @@ def test_counts_reset_per_mission():
                                      "path_changes": 0}
 
 
-def test_enabled_switch(monkeypatch):
-    monkeypatch.delenv("DAUNTLESS_NATIVE_RENDER_FEED", raising=False)
-    assert nrf.enabled()
-    monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
-    assert not nrf.enabled()
-
-
 def test_profiler_line():
     from engine.core import frame_profiler
     assert frame_profiler._render_feed_native_lines() == []

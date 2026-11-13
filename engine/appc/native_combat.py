@@ -6822,14 +6822,11 @@ def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     # The torpedo descriptors are pushed; the lights blend with the
     # explosion lights (Python) and the emitter lights (the native render
     # feed's item E, native_render_feed.emitter_lights: per ship, its Python
-    # body the fallback; the whole body while the switch is off). An error
+    # body the fallback). An error
     # in those is today's, raised as set_dynamic_lights raises it.
     from engine.appc import native_render_feed
     emitters = native_render_feed.emitter_lights(
         ship_instances, ship_emitters, player, frames=frames)
-    if emitters is None:
-        emitters = hl._build_emitter_light_render_data(
-            ship_instances, ship_emitters, player=player)
     _h.set_dynamic_lights_budgeted(
         hl._build_explosion_light_render_data(),
         emitters,

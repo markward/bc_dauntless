@@ -970,10 +970,7 @@ def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
         native = _nrf.running_levels(
             pending, cloak_fracs, now,
             force_python=set(preview_iids) | hull_visibility.hidden_for("spv"))
-        if native is None:
-            got, python = {}, pending
-        else:
-            got, python = native
+        got, python = native
         for ship, iid, phase in python:
             got[iid] = _running_level_python(ship, iid, phase, now)
         it = iter(pending)
@@ -1044,11 +1041,7 @@ def _push_cloak_refraction(r, session, player) -> None:
     # Hidden by the render scope: no hull, no shell.
     pairs = [(ship, iid) for ship, iid in list(ships.items())
              if iid not in scope_hidden]
-    native = _nrf.cloak(pairs, player)
-    if native is None:
-        decided, python = {}, pairs
-    else:
-        decided, python = native
+    decided, python = _nrf.cloak(pairs, player)
     for ship, iid in python:
         d = _cloak_decision_python(ship, player)
         if d is not None:
@@ -10380,9 +10373,6 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     _glow = _nrf.glow(_pairs, session.ship_glow_controllers, player,
                       game_time, _player_throttle_frac, _player_warp_glow,
                       force_python=python_iids)
-    if _glow is None:
-        _glow = [(s, i, session.ship_glow_controllers[i]) for s, i in _pairs
-                 if i in session.ship_glow_controllers]
     for ship, iid, _wg in _glow:
         # The player polls its glow state every frame; AI ships at 20 Hz
         # (subsystem_glow.AI_GLOW_POLL_S).
@@ -10390,12 +10380,9 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
                    _player_throttle_frac if ship is player else None,
                    _player_warp_glow if ship is player else None,
                    is_player=ship is player)
-    if _native is None:
-        _python = _pairs
-    else:
-        _covered, _python = _native
-        if _covered:
-            xform_buf.note_tracked(_covered)
+    _covered, _python = _native
+    if _covered:
+        xform_buf.note_tracked(_covered)
     for ship, iid in _python:
         _ship_render_python(
             r, session, xform_buf, ship, iid, ship is player,

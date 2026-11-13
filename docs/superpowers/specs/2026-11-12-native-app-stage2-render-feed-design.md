@@ -211,7 +211,10 @@ is severed; warp nacelle glow on a cross-system warp.
    switch and the whole-loop Python, not the per-ship bodies. Same shape as
    Stage 1's `_tick_python`, and they go at the same point: when Stage 3
    deletes `native_combat._drop` (programme §4 item 3), the dropped-row half
-   of the reason goes; the getter gate's half stays (mods).
+   of the reason goes; the getter gate's half stays (mods). *(2026-11-13:
+   the getter gate is deleted (Mark's ruling), so dropped rows are the
+   whole production reason; the programme spec §4 item 3 carries the exit
+   criterion.)*
 8. **A ship's path can change mid-life** (a dropped row, a class patched
    after first sight, the Ship Property Viewer rebuilding its glow
    controller). On a change the item's state is reset once on the new path:
@@ -229,8 +232,8 @@ is severed; warp nacelle glow on a cross-system warp.
    the contract is the ORIGINAL Appc: BC's renderer read its own C++
    state, so a Python override of an Appc getter was never seen by it, and
    the native path that ignores one is the faithful one. Every rowed ship
-   now runs natively; the Python path is left for the switch, row-less
-   ships, the forced glow preview, the SPV's previewed player, binding
+   now runs natively; the Python path is left for the switch (itself
+   deleted at close, 2026-11-13), row-less ships, the forced glow preview, the SPV's previewed player, binding
    fallbacks and routine transients. `_glow_predicates_native`'s
    once-per-registration port-coverage check stays.
 10. **While the Ship Property Viewer is open**, the player runs the Python
@@ -336,3 +339,16 @@ these record what was built differently.
   every ship near death and its shields down. Without that, `GameLoop.tick`
   alone lands no hit in 300 frames. Its step scan is also the boundary that
   resolves a rig's part slots before the emitter build.
+
+## 9. Closed 2026-11-13
+
+- Live-verified by Mark: the stage on 2026-11-13, then the OFFLINE glow
+  state and the getter-gate removal the same day.
+- Measured: SIG-234 (before), SIG-235 (with the getter gate: about
+  −0.14 ms a frame at 128 ships) and SIG-236 (gate removed: the three rows
+  1.75 → 1.27 ms a frame at 128 ships, −27%).
+- At close the `DAUNTLESS_NATIVE_RENDER_FEED` switch and every whole-loop
+  Python branch (the `None` returns and their callers in `host_loop` and
+  `native_combat.torpedo_feed`) are deleted. The per-ship Python bodies and
+  the frozen oracle stay (call 7). Their exit criterion is in the programme
+  spec, §4 item 3.
