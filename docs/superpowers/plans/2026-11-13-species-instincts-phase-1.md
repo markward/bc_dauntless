@@ -357,7 +357,7 @@ def test_klingon_never_withdraws():         # Default picks withdraw; Klingon do
 def test_ferengi_withdraws_where_default_fights():  # a context at ours/theirs = 0.8 x withdraw thresholds: Default swarms, Ferengi withdraws
 def test_dominion_never_withdraws():
 def test_romulan_protects_under_lighter_fire():  # rates below Default's heavy-fire bar, above Romulan's: only Romulan protects
-def test_federation_prefers_focus_face():   # current="swarm_weakest" (1.0 + 0.25 sticky); focus_face raw 1.2 wins today only by the challenger rule -- build one where it scores 1.0 (a face just under face_weak, other faces just at 0.6 is 1.2; use the not-current +0.2-less case) so Default keeps swarming and Federation (x1.8) picks focus_face
+def test_federation_prefers_focus_face():   # a context where Disable (1.3) and FocusFace (1.2) both apply: Default disables; Federation (1.82 vs 2.16) focuses the weak face
 def test_kessok_disables_a_stronger_target():  # target strength 1.2x ours: Default does not disable (threshold 1.5), Kessok does
 def test_cardassian_regroups_sooner():      # most members 200 GU from the anchor: past Cardassian leash+slack (120+50) but inside Default's (200+100): only Cardassian regroups
 def test_default_matches_no_instincts():    # for each context above: Default pick == pick with no overlay and empty score_mult
