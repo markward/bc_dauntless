@@ -18,9 +18,7 @@
 //   6 PulseWeapon  PulseWeapon.StopFiring: `_firing = False; _target =
 //                  None; _target_offset = None` (no loop sound)
 //   7 TractorBeam  the mixin's, as a PhaserBank (K1's tractor walk, K0's
-//                  holding tractor: its `_firing` applies through the
-//                  beam's NativeThawParentWakeField setter, so the parent's
-//                  power program still thaws)
+//                  holding tractor: its `_firing` is an owned field, written natively)
 //   8 TorpedoTube  Weapon.StopFiring: `_firing = False`
 // A change to one of those StopFiring methods changes this table: change
 // both.

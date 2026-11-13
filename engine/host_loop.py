@@ -11089,7 +11089,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         with frame_profiler.scope("sim.ship_list"):
             _ships_this_tick = list(_all_ships_for_tick())
         # Weapon events and sounds both produce are delivered
-        # when this closes (native combat on; _combat_effect_scope).
+        # when this closes (_combat_effect_scope; always on).
         with _combat_effect_scope():
             with frame_profiler.scope("sim.weapons"):
                 _advance_weapons(_ships_this_tick, TICK_DT)

@@ -140,8 +140,16 @@ phases 0-5a took about three days).
    shield charge) is built on its branch: C++ owns the power, shield, cloak
    and repair fields, the write log and stop-and-resume records are gone, and
    the stage's events queue and deliver after the whole walk (spec
-   `2026-11-13-native-app-stage3a-power-shields-design.md`). 3b-3e not
-   started. Status: not yet merged.
+   `2026-11-13-native-app-stage3a-power-shields-design.md`). 3b (weapon
+   timers and charge) is built on its branch: C++ owns every weapon field the
+   kernels write, `DAUNTLESS_NATIVE_COMBAT` and weapon sleep are deleted, K0,
+   K2, K3 and K4 refuse (counted, logged once) what they cannot decide
+   instead of handing it to Python, K2 and K3 damage applies in one batch
+   after the walk, and frozen Python oracles live in
+   `tests/helpers/oracle_k{0,2,3,4}.py` (spec
+   `2026-11-13-native-app-stage3b-weapons-design.md`). Torpedo fields (age,
+   velocity, last-seen target, mount key) still write back after K3 until 3c.
+   3c-3e not started. Status: not yet merged.
 
    ⚠️ **Stage 3 does not close until this is done (a debt left by Stage 1).**
    Stage 1 kept the Python collision loop, `collisions._tick_python`, as a

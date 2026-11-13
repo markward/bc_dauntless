@@ -250,9 +250,7 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
     if (w == nullptr) return refuse(s, K0Reason::StaleRow);
     // TractorBeam.UpdateCharge (WS:3291): a holding tractor (fire control
-    // native only, M4). Its stop's `_firing` applies through the beam's
-    // NativeThawParentWakeField setter, so the parent's power program still
-    // thaws. An idle one is `super().UpdateCharge(dt)`, this mixin step
+    // native only, M4). Its stop's `_firing` is an owned field, written natively. An idle one is `super().UpdateCharge(dt)`, this mixin step
     // (ruling W6).
     if (w->weapon_kind == kTractorBeam && w->_firing) {
         // parent = self.GetParentSubsystem()
@@ -497,7 +495,7 @@ ShipPlan plan_ship(const Mirror& m, int64_t ship) {
         sp.refusal = K0Reason::NotWeaponSystem;
         return sp;
     }
-    // The group order of passive_weapons._groups.
+    // The group order of the oracle's weapon groups (tests/helpers/oracle_k0.py).
     const int64_t refs[4] = {o->_phaser_system, o->_pulse_weapon_system,
                              o->_tractor_beam_system, o->_torpedo_system};
     for (int32_t g = 0; g < 4; ++g) {

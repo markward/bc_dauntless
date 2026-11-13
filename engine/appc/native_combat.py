@@ -6802,9 +6802,9 @@ def _k2_send_present_constants() -> None:
 
 def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
     """host_loop's `cb.phasers` step through K2: always True (every ship
-    stepped, or refused: counts()["k2_refusals"]). The caller checks the
-    switch (native combat on) first; Stage 3b Task 6 deletes it. No
-    whole-step stand-down is left (spec 2026-11-13 §4.6): a
+    stepped, or refused: counts()["k2_refusals"]); host_loop ignores the
+    value. There is no switch to check and no whole-step stand-down
+    (spec 2026-11-13 §4.6, our design): a
     `ship_instances` that is a plain mapping has its table sent every
     step, and the audit runs the kernel. `planet_instances` is host_loop's
     (Planet -> InstanceId): THE BLOCKER's planets read their instance from
@@ -7984,8 +7984,8 @@ def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
 #
 # NOT OK. The context is "not ok" when the player is an object the mirror
 # cannot name, or a constant is not a value the kernel can hold: K2 refuses
-# every pulse (pulse_context), K3 hands its hits back (until Stage 3b Task
-# 4). A Python patch of anything the hit stands in for -- combat.apply_hit
+# every pulse (pulse_context; the pulse misses), K3 refuses every hit (the
+# torpedo flies on; counted k3_refusals). A Python patch of anything the hit stands in for -- combat.apply_hit
 # itself included (a test's spy, a mod's) -- is NOT obeyed (the Appc
 # contract, Stage 3b spec §4.2): tests observe the queued HIT_PRESENT /
 # WEAPON_HIT entries instead.

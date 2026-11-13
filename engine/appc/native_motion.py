@@ -178,7 +178,7 @@ def _apply_writes_py(ships, writes) -> None:
     the fraction ``None``, ``_turn_goal[1] = sp``); ``_acceleration = (ax,
     ay, az)``.
 
-    A RAISE PART-WAY (as native_combat.apply_writes): the kernel has
+    A RAISE PART-WAY (as the damage applier, combat_write_apply.h): the kernel has
     already written every value to the mirror, so when one store raises the
     rest are still applied, in order, and the first exception is then
     re-raised -- the Python objects still equal the mirror except for the

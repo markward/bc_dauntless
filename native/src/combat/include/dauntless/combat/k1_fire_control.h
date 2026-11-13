@@ -55,8 +55,7 @@
 // TGPoint3 always is), and a StopFiring on a bank that is NOT firing
 // (its class's writes: energy bank `_firing = False; _beam_on_countdown =
 // 0.0`; tube `_firing = False`; pulse `_firing = False; _target = None;
-// _target_offset = None`). `_firing` is a WakeField: the driver's quiet
-// setter still wakes a sleeping bank.
+// _target_offset = None`). `_firing` is an owned field, written natively.
 //
 // THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1-4.3). Effects
 // that are field writes plus a sound or an event are logged writes and a
@@ -176,8 +175,7 @@
 //       now` and a TRACTOR_STARTED / TRACTOR_STOPPED (system, ship) entry:
 //       delivered at the boundary as ET_TRACTOR_BEAM_STARTED_FIRING /
 //       _STOPPED_FIRING (ruling R8)
-// A projector's `_firing` applies through its NativeThawParentWakeField
-// setter, so the power thaw stays Python's. A tractor walk the mirror cannot
+// A projector's `_firing` is an owned field, written natively. A tractor walk the mirror cannot
 // read (an unnamed row, a target with no real IsDead) is rolled back whole:
 // K1NoFire::TractorRow.
 //

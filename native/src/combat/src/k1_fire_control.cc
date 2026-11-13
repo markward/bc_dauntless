@@ -1480,9 +1480,7 @@ Walker::FireEnd Walker::fire_effect_of(int64_t w, int64_t target,
                 // _fire_effect on a beam already firing: three writes, no
                 // sound, no event (WS:895-898). Each is logged only when it
                 // changes something in Python (phase 6 A3): `_firing` not
-                // already True (a bank that is firing is never asleep --
-                // passive sleep needs `not _firing`, and any `_firing`
-                // write wakes it -- so the WakeField's wake is a no-op),
+                // already True,
                 // `_target` not this live handle (one object per row), the
                 // offset not the very object the bank holds.
                 const SubsystemRow* br = subrow(w);

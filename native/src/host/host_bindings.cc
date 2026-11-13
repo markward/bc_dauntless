@@ -18414,18 +18414,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // ── The K1 fire-control kernel (k1_fire_control.h) ───────────────
         // A stack of sessions over the mirror, each run whole by ONE
         // combat_k1_next (ONE CALL PER SESSION): its record is
-        //   (DONE, writes, no_fire_new)
-        // `writes` [] when an applier context is installed
-        // (combat_set_applier: the binding applied them before returning;
-        // combat_write_apply.h), else a list of (handle, field name, value).
-        // Values: float / bool / int; `_target` an Object handle or -1
-        // (None); `_target_list` a list of handles; `_target_offset` None or
-        // ("walk_offset", walk, system) (that walk's own offset object,
-        // ruling P5). `no_fire_new`: the K1NoFire names counted for the
+        //   (DONE, no_fire_new)
+        // No write goes to Python: the rows own every field K1 writes
+        // (Stage 3b). `no_fire_new`: the K1NoFire names counted for the
         // first time since the counts were reset (the driver logs each
         // once). The record's queue entries go into the combat effect queue
-        // (k1_append_entries) once its writes are applied, before it is
-        // returned; a raising apply drops them.
+        // (k1_append_entries) before it is returned.
         m.def("combat_k1_kinds", [] {
             py::dict d;
             for (int i = 0; i < static_cast<int>(cb::K1Kind::kCount); ++i)
@@ -18649,14 +18643,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // ── The K0 charging kernel (k0_charging.h) ───────────────────────
         // One session over the mirror: host_loop._advance_weapons in the
         // per-tick model. next() runs the whole walk and returns one record
-        //   (kind, writes, refused_new)
+        //   (kind, refused_new)
         // of kind DONE (Stage 3b: no Python mid-kernel; what the mirror
-        // cannot represent is a refusal, k0_charging.h REFUSALS). Its
+        // cannot represent is a refusal, k0_charging.h REFUSALS). The rows
+        // own every field K0 writes, so no write goes to Python. Its
         // entries go into the combat effect queue as it is returned
-        // (k0_append_entries). writes: [] when an applier context is
-        // installed (the binding applied the log before returning,
-        // combat_write_apply.h), else the log in the Python encoding;
-        // refused_new: the K0Reason names refused for the first time since
+        // (k0_append_entries). refused_new: the K0Reason names refused for the first time since
         // the counts' reset (the driver logs each once).
         m.def("combat_k0_kinds", [] {
             py::dict d;
@@ -19305,16 +19297,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // ── The K2 beam kernel (k2_beams.h) ──────────────────────────────
         // One session over the mirror: the `cb.phasers` loop. next() runs
         // the whole walk and returns one record
-        //   (DONE, writes, refused_new)
+        //   (DONE, refused_new)
         // (Stage 3b: no Python mid-kernel; what the mirror cannot answer
-        // is a refusal, k2_beams.h REFUSALS). writes: with an applier
-        // context, [] (applied here: the walk's weapon writes, then every
-        // damage pulse's writes in one batch, k2_beams.h THE DAMAGE PULSE);
-        // else the walk's log, a list of (handle, field, value) (a pulse
-        // then needs the context). Its queue entries (a firing bank's
-        // LOOP_STOP, each pulse's damage entries, in walk order) go into
-        // the combat effect queue once the writes are applied, also when
-        // an apply raised (ruling F5). refused_new: the K2Refusal names
+        // is a refusal, k2_beams.h REFUSALS). No weapon write goes to Python
+        // (the rows own those fields); every damage pulse's writes are
+        // applied here in one batch after the walk, through the applier
+        // context (k2_beams.h THE DAMAGE PULSE). Its queue entries (a
+        // firing bank's LOOP_STOP, each pulse's damage entries, in walk
+        // order) go into the combat effect queue once the batch is applied,
+        // also when an apply raised (ruling F5). refused_new: the K2Refusal names
         // counted for the first time since the counts' reset (the driver
         // logs each once). After DONE, combat_k2_drain presents the resting
         // contacts queued for the drain that it can (the shield splash,

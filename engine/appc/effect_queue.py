@@ -12,8 +12,8 @@ emission order, when the deferral scope closes.
 
 THE SCOPE. ``host_loop`` opens it around each sim tick's ``sim.weapons`` and
 ``sim.combat`` (``host_loop._combat_effect_scope``; always, since native App
-layer Stage 3b deleted the native combat switch). While it is open every producer below appends instead of acting,
-Python ones included (E4: no split path per kind). Nestable: only the
+layer Stage 3b deleted the native combat switch). While it is open every
+producer below appends instead of acting, Python ones included (E4: no split path per kind). Nestable: only the
 outermost exit flushes, and it flushes even when the tick raised (what was
 produced was produced). Outside it a weapon-kind producer acts at once; the
 damage kinds always append (THE DAMAGE KINDS).

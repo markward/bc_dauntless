@@ -1007,9 +1007,10 @@ def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
     # A bank still in its beam-on delay has not reached its target: no
     # contact (the beam lands as the delay ends; stbc-oracle duels).
     assert n.get("windup_contact", 0) == 0, n
-    # A firing bank's stop -- the walk's and an off system's -- is logged
-    # writes plus its LOOP_STOP (combat fire events Task 4): no BANK_STOP or
-    # SYSTEM_STOP record (both only for a stop the kernel cannot log).
+    # A firing bank's stop -- the walk's and an off system's -- is a row
+    # write plus its LOOP_STOP entry (combat fire events Task 4). No
+    # BANK_STOP or SYSTEM_STOP record exists since Stage 3b (the kernel
+    # returns only DONE); the zero check below is a guard on a stale build.
     assert n.get("BANK_STOP", 0) == n.get("SYSTEM_STOP", 0) == 0, n
     assert nat.counts["k2_logged_bank_stop"] > 0, nat.counts
     assert nat.counts["k2_logged_firing_system_stop"] > 0, nat.counts

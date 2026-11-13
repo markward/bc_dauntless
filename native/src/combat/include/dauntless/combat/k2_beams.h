@@ -41,9 +41,10 @@
 // `writes`, and the binding applies them (without pushing). An idle bank's
 // take_dwell writing +0.0 over a +0.0 dwell is ELIDED (a plain float
 // attribute: no side effect to preserve). A write's value is K1's (K1Value:
-// None, bool, int, float, a handle list), applied by the same driver
-// (native_combat.apply_writes, its quiet setters). The weapon write-back
-// goes in Stage 3b Task 8 (weapon fields owned by C++).
+// None, bool, int, float, a handle list). Since Stage 3b every weapon field
+// the walk writes is OWNED by C++ (owned_field.h; the Python attribute reads
+// the mirror), so the binding has no weapon write-back to apply; the write
+// log is the walk's own record and the oracle's comparison point.
 //
 // THE OFFLINE STOP (round trips, spec 2026-11-01 §4.5). `sys_.StopFiring()`
 // on an offline or off system whose banks are all PhaserBanks (live rows)
@@ -54,9 +55,8 @@
 // GetWeapon order, each bank's _EnergyWeaponFireMixin.StopFiring (WS:920,
 // stop_firing.h): `_firing = False`, `_beam_on_countdown = 0.0`, and, for a
 // bank that was FIRING, its loop sound's LOOP_STOP entry right after its
-// own writes (THE EFFECT QUEUE). Never elided when equal: `_firing` is a
-// WakeField (the driver's quiet setter wakes a sleeping bank) and the list
-// is replaced. A child that is not such a bank, or a row gone: the ship is
+// own writes (THE EFFECT QUEUE). Never elided when equal: the list is
+// replaced (there is no weapon sleep since Stage 3b, so no wake to preserve). A child that is not such a bank, or a row gone: the ship is
 // refused (`system_stop`).
 //
 // THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1-4.3). The
@@ -209,7 +209,7 @@
 // writes are in the mirror and their undo is gone, so the binding applies
 // them all before it returns it, and applying a write must not fail
 // part-way (apply_writes' quiet setters: plain fields on pinned rows, and
-// the `_firing` WakeField). A raise in a drained rest's presentation comes
+// owned weapon fields). A raise in a drained rest's presentation comes
 // after all of the step's writes were applied. abandon() itself only ends
 // the session: it undoes nothing.
 //

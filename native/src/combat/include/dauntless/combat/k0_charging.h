@@ -14,13 +14,13 @@
 // K0, the native charging kernel (native weapon state, Task 4).
 //
 // One tick of host_loop._advance_weapons in the per-tick model
-// (passive_weapons.step_every_weapon for every ship): each ship in list
-// order, its groups phaser -> pulse -> tractor -> torpedo, each group's
+// (every weapon of every ship; there is no weapon sleep since Stage 3b):
+// each ship in list order, its groups phaser -> pulse -> tractor -> torpedo, each group's
 // weapons by index, every weapon stepped -- `UpdateCharge` for phaser banks
 // and pulse cannons, `UpdateReload` (+ `ReloadTorpedo`) for torpedo tubes.
-// The passive awake list is never consulted (spec 2026-11-02-native-weapon-
-// state-design.md §4.3: stepping an at-rest weapon is a no-op, so the
-// per-tick model IS the reference). docs/reference/engine/native-combat/
+// No awake list exists (spec 2026-11-02-native-weapon-state-design.md
+// §4.3: stepping an at-rest weapon is a no-op, so the per-tick model IS the
+// reference; the frozen Python oracle is tests/helpers/oracle_k0.py). docs/reference/engine/native-combat/
 // weapon-state-map.md (WSM) §1.2-1.6 is the Python line by line; §6 D1-D11
 // the determinism rules every step keeps (operand order, py_min/py_max in
 // Python's argument order, NaN and -0.0 as Python).
@@ -72,9 +72,8 @@
 // view of the session's log like `writes`; each one's `at` places it after
 // the writes logged before it); the binding appends them to the combat
 // effect queue (combat_effect_queue.h, which this library does not link)
-// once the record's writes are applied -- also when that apply raises,
-// since it still applies every write (combat_write_apply.h EXCEPTIONS;
-// ruling F5). A throw from next() drops the call's entries with its
+// when the record returns (the weapon fields are owned by C++, so there
+// is no write to apply first). A throw from next() drops the call's entries with its
 // writes. The session runs inside the effect queue's deferral
 // (native_combat.run_k0), so one emission order holds.
 //

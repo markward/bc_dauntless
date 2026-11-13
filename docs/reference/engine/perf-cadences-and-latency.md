@@ -420,6 +420,23 @@ the same tick lands one tick later (about 17 ms). Stock handlers do not
 depend on the same-walk order. A handler reading `GetWatchedVariable()` now
 sees the NEW value (the value commits natively before the handler runs).
 
+**Stage 3b (native App layer): no weapon sleep; beam and torpedo damage lands
+after the walk.** Every weapon of every ship is stepped every tick: the
+sleeping-weapons stage (`passive_weapons`, `WakeField`,
+`DAUNTLESS_PASSIVE_STATE`) is gone, so a weapon never waits for a wake. K2's
+phaser pulses and K3's torpedo hits no longer apply damage inside the walk:
+each kernel finishes the walk, then the binding applies ALL its damage in one
+batch (counters `k2_damage_batches` / `k3_damage_batches`). Our design, not
+SDK-forced. Effect: a ship that dies from one pulse or hit is still stepped
+by the rest of that same walk (its later beams and torpedoes act on the
+pre-damage state); its death, sounds and events follow the batch, in walk
+order. How to recognise it: a second ship's shot in the same tick that still
+lands on a ship the first shot just killed. There is no switch or Python copy
+to A/B against; the frozen oracles `tests/helpers/oracle_k{0,2,3,4}.py` are
+what the differentials compare to. A case a kernel cannot decide is a counted
+refusal (`k0_refusals` ... `k4_refusals`, logged once per reason), never a
+hand-back to Python.
+
 ---
 
 ## 7. HUD panels poll at 10-20 Hz
