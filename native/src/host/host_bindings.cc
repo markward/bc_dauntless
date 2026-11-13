@@ -5204,6 +5204,66 @@ PyMethodDef g_push_scalar_def = {
     "count, an unknown code or a field id out of range raises "
     "SystemError."};
 
+// combat_get_scalar(h, fid, code): the read twin of combat_push_scalar, for
+// a C++-owned field (OwnedField, native App layer Stage 3a). The push code
+// picks the Python type returned: PUSH_FLOAT -> float (an F field);
+// PUSH_INT / PUSH_OPT_INT -> int, PUSH_BOOL / PUSH_IS_TRUE -> bool (an I
+// field). A stale handle or a field of the other storage type raises
+// ValueError (the mirror's invalid_argument); a caller bug (argument count,
+// unknown code, field id out of range) raises SystemError, as the push does.
+PyObject* combat_get_scalar(PyObject*, PyObject* const* args,
+                            Py_ssize_t nargs) {
+    namespace cb = dauntless::combat;
+    if (nargs != 3) {
+        PyErr_Format(PyExc_SystemError,
+                     "combat_get_scalar() takes 3 arguments (%zd given)",
+                     nargs);
+        return nullptr;
+    }
+    const long long h = PyLong_AsLongLong(args[0]);
+    if (h == -1 && PyErr_Occurred()) return nullptr;
+    const long f = PyLong_AsLong(args[1]);
+    if (f == -1 && PyErr_Occurred()) return nullptr;
+    const long code = PyLong_AsLong(args[2]);
+    if (code == -1 && PyErr_Occurred()) return nullptr;
+    if (code < 0 || code >= static_cast<long>(PushCode::kCount)) {
+        PyErr_Format(PyExc_SystemError,
+                     "combat_get_scalar: unknown push code %ld", code);
+        return nullptr;
+    }
+    if (f < 0 || f >= static_cast<long>(cb::Field::kCount)) {
+        PyErr_Format(PyExc_SystemError,
+                     "combat_get_scalar: unknown field id %ld", f);
+        return nullptr;
+    }
+    const auto field = static_cast<cb::Field>(f);
+    const auto pc = static_cast<PushCode>(code);
+    try {
+        if (pc == PushCode::kFloat)
+            return PyFloat_FromDouble(cb::mirror().get_f(h, field));
+        const std::int64_t v = cb::mirror().get_i(h, field);
+        if (pc == PushCode::kBool || pc == PushCode::kIsTrue)
+            return PyBool_FromLong(v != 0);
+        return PyLong_FromLongLong(v);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+}
+
+PyMethodDef g_get_scalar_def = {
+    "combat_get_scalar",
+    reinterpret_cast<PyCFunction>(
+        reinterpret_cast<void (*)()>(&combat_get_scalar)),
+    METH_FASTCALL,
+    "combat_get_scalar(h, fid, code): read a scalar field of a mirror row, "
+    "typed by the push code (float, int or bool). A stale handle or a "
+    "field of another storage type raises ValueError; a caller bug raises "
+    "SystemError."};
+
 // ── Instance-dict reads (K0's and K2's scans) ─────────────────────────────
 // These scans run no Python bytecode and allocate nothing GC-tracked (a
 // GC-tracked allocation can run cyclic GC, whose weakref.finalize ->
@@ -17219,6 +17279,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.add_object("combat_push_scalar",
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          &g_push_scalar_def, nullptr,
+                         m.attr("__name__").ptr())));
+        m.add_object("combat_get_scalar",
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         &g_get_scalar_def, nullptr,
                          m.attr("__name__").ptr())));
         m.def("combat_push_counts", [] {
             py::dict d;

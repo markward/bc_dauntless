@@ -696,6 +696,7 @@ def _drop(obj) -> None:
     if _enabled and (h >> _KIND_SHIFT) == _kind("Object"):
         _hand_latch_to_python(obj, h)
     _hand_collision_state_to_python(obj)
+    hand_back_owned(obj)        # before the row is freed
     del obj.__dict__["_nslot"]
     obj.__dict__.pop("_native_pieces_state", None)   # hull_bounds' memo
     if _registry.get(h) is obj:
@@ -975,6 +976,83 @@ class NativeField:
 def _hexes(values) -> tuple:
     return tuple(float(x).hex() for x in values)
 
+
+
+class OwnedField(NativeField):
+    """A scalar the C++ mirror row OWNS (native App layer Stage 3a; our
+    design). While the object has a row and the mirror is enabled, the row is
+    the only copy: a read is combat_get_scalar, a write pushes and stores
+    nothing in __dict__, so a value C++ writes (the native subsystem stage)
+    is what Python sees. With no row, or the mirror off, it is a plain
+    __dict__ attribute (AttributeError if never set). `register` moves a
+    value set earlier into the row; `_drop` / `hand_back_owned` move it back
+    out before the row is freed. Off the main thread a write is queued with
+    its value (a main-thread read sees it after the next drain)."""
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        if _enabled:
+            h = d.get("_nslot")
+            if h is not None:
+                fast = self._fast
+                if fast is None:
+                    fast = self._fast = (
+                        _fid(self._key), _push_code(self._scalar))
+                try:
+                    return _h.combat_get_scalar(h, fast[0], fast[1])
+                except ValueError:
+                    pass            # a stale handle: the dict copy, if any
+        try:
+            return d[self._name]
+        except KeyError:
+            raise AttributeError(self._name) from None
+
+    def __set__(self, obj, value) -> None:
+        d = obj.__dict__
+        h = d.get("_nslot") if _enabled else None
+        if h is None:
+            d[self._name] = value
+        elif _get_ident() != _MAIN_IDENT:
+            _queue_push(obj, _push_owned_queued, (self, value), self._name)
+        else:
+            self._push_scalar(obj, h, value)
+
+
+def _push_owned_queued(obj, arg) -> None:
+    field, value = arg
+    h = obj.__dict__.get("_nslot")
+    if _enabled and h is not None:
+        field._push_scalar(obj, h, value)
+    else:
+        obj.__dict__[field._name] = value
+
+
+def _owned_fields_of(cls) -> tuple:
+    """(attribute name, OwnedField) for every owned field of cls."""
+    return tuple((n, f) for n, f in _fields_of(cls)
+                 if isinstance(f, OwnedField))
+
+
+def hand_back_owned(obj) -> None:
+    """Read every owned field of `obj` from its row into its __dict__, for a
+    row about to be freed or forgotten. A name already in the dict stays (it
+    is the newer value: the mirror was off when it was written)."""
+    d = obj.__dict__
+    h = d.get("_nslot")
+    if h is None:
+        return
+    for name, field in _owned_fields_of(type(obj)):
+        if name in d:
+            continue
+        fast = field._fast
+        if fast is None:
+            fast = field._fast = (_fid(field._key), _push_code(field._scalar))
+        try:
+            d[name] = _h.combat_get_scalar(h, fast[0], fast[1])
+        except ValueError:
+            pass            # a stale handle: nothing left to read
 
 class NativeRefField(NativeField):
     """A reference to another mirrored object: pushes the referent's handle,
@@ -2311,8 +2389,10 @@ def register(obj, kind: str, finalize: bool = True) -> None:
 
 
 def forget_rows() -> None:
-    """Test isolation, after a combat_clear(): every C++ row is gone, so
-    every handle Python holds is stale. Forget them all at once. Left to
+    """Test isolation, around a combat_clear(): every C++ row is gone, so
+    every handle Python holds is stale. Forget them all at once. Call it
+    BEFORE combat_clear(): an owned field's value is read back from its row
+    first (hand_back_owned), and after the clear the row is gone. Left to
     discover it one push at a time, each stale object drops itself, re-pushes
     its referrers and rescans the registry -- a cascade quadratic in the
     objects earlier tests left alive (minutes in a full suite). The end state
@@ -2322,6 +2402,7 @@ def forget_rows() -> None:
     The classes K2 has seen go too: with no row left, none has been seen
     (its class flags are pushed with the next row of it)."""
     for obj in list(_registry.values()):
+        hand_back_owned(obj)        # the rows are still readable here
         obj.__dict__.pop("_nslot", None)
         obj.__dict__.pop("_native_pieces_state", None)
     _registry.clear()
@@ -3672,6 +3753,9 @@ def _push_all(obj, h) -> None:
         if "_nslot" not in d:
             return
         _call(obj, _h.combat_set_ref, h, _fid(field._key), REF_UNREPRESENTABLE)
+    if "_nslot" in d:
+        for name, field in _owned_fields_of(type(obj)):
+            d.pop(name, None)       # the row owns it now
 
 
 def reclassify(ship) -> None:

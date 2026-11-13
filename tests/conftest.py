@@ -1062,8 +1062,8 @@ def _reset_leakable_engine_globals():
         pass
     try:
         import _dauntless_host as _host
-        _host.combat_clear()
-        _native_combat.forget_rows()
+        _native_combat.forget_rows()    # before the clear: owned values
+        _host.combat_clear()            # are read back from their rows
     except Exception:
         pass
     # Then the mirror live again and the switch where configure() puts it
