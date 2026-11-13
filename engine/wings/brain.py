@@ -272,7 +272,26 @@ def _enemy_views(wing, home, candidates, ship_of):
     return list(entry.views)
 
 
+_NO_DIALS: dict = {}
+_NO_MULT: dict = {}
+
+
+def _temper(wing):
+    """(dials, score_mult) of the wing's temperament. Default (and so
+    instincts Off) is empty and never touches the tables."""
+    if wing.temperament == "Default":
+        return _NO_DIALS, _NO_MULT
+    t = temperaments.get(wing.temperament)
+    return t.dials, t.score_mult
+
+
 def tick_wing(wing) -> None:
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        _tick_wing(wing, stack)
+
+
+def _tick_wing(wing, stack) -> None:
     import App
     home = _home_set(wing)
     if home is None:
@@ -317,7 +336,11 @@ def tick_wing(wing) -> None:
             wing.commander = commander
             if commander is not None:
                 from engine.instincts import wing as _iw
+                before = wing.temperament
                 _iw.refresh(wing, _find_anywhere(commander))
+                if wing.temperament != before:
+                    # The rest of this tick reads the new commander's dials.
+                    stack.enter_context(dials.overlay(_temper(wing)[0]))
         if commander is None:
             _go_leaderless(wing)
 
@@ -385,7 +408,7 @@ def tick_wing(wing) -> None:
         screen_done=frozenset(wing.screen_done),
         escorts_player=wing.wing_id == service.player_wing_id(),
         opening=not wing.contacted,
-        score_mult=temperaments.get(wing.temperament).score_mult)
+        score_mult=_temper(wing)[1])
     decisions.seed_near(ctx, near)       # one engage-range filter a tick
     decision = decisions.pick(ctx)
     if decision.name != wing.decision:
@@ -1157,7 +1180,7 @@ def tick_safely(wing) -> None:
     """One wing's tick, an exception logged once (dev mode) and contained so
     it never stops the other wings."""
     try:
-        with dials.overlay(temperaments.get(wing.temperament).dials):
+        with dials.overlay(_temper(wing)[0]):
             tick_wing(wing)
     except Exception as exc:  # noqa: BLE001 - one wing must not stop the rest
         wing.status = None            # allies never read a frozen status
