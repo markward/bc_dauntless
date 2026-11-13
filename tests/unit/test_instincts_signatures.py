@@ -5,7 +5,9 @@ temperament's pick on a fresh copy of the same context."""
 import pytest
 
 from engine.instincts import temperaments
-from engine.wings import dials, decisions
+import random
+
+from engine.wings import dials, decisions, plans, rotate
 from engine.wings.assess import ShipView
 
 
@@ -80,12 +82,12 @@ def _strays():
 
 def test_klingon_never_withdraws():
     assert _pick(_withdraw, "Default") == "withdraw"
-    assert _pick(_withdraw, "Klingon") != "withdraw"
+    assert _pick(_withdraw, "Klingon") == "disable"
 
 
 def test_dominion_never_withdraws():
     assert _pick(_withdraw, "Default") == "withdraw"
-    assert _pick(_withdraw, "Dominion") != "withdraw"
+    assert _pick(_withdraw, "Dominion") == "disable"
 
 
 def test_ferengi_withdraws_where_default_fights():
@@ -111,6 +113,34 @@ def test_kessok_disables_a_stronger_target():
 def test_cardassian_regroups_sooner():
     assert _pick(_strays, "Default") == "swarm_weakest"
     assert _pick(_strays, "Cardassian") == "regroup"
+
+
+def _rotating_names(temperament):
+    """Members that start falling back: 6 ships, two with downed shields."""
+    t = temperaments.get(temperament)
+    views = [V("w%d" % i, shield=0.1) for i in range(2)]
+    views += [V("h%d" % i) for i in range(4)]
+    with dials.overlay(t.dials):
+        out = rotate.fallback_flags(views, {}, 10.0, set())
+    return sorted(n for n, since in out.items() if since is not None)
+
+
+def test_borg_rotates_at_most_one_ship():
+    # Default cap = floor(0.34 * 6) = 2; Borg's rotate_cap_frac 0 leaves the
+    # floor of one.
+    assert _rotating_names("Default") == ["w0", "w1"]
+    assert len(_rotating_names("Borg")) == 1
+
+
+def _desperate(temperament):
+    t = temperaments.get(temperament)
+    with dials.overlay(t.dials):
+        return plans.desperation([V("a", hull=0.3)], {}, random.Random(1))
+
+
+def test_borg_is_never_desperate():
+    assert _desperate("Default") != {}
+    assert _desperate("Borg") == {}
 
 
 @pytest.mark.parametrize("build", [
