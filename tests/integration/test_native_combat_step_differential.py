@@ -5,15 +5,16 @@ native App layer Stage 3b, Task 5: the reference arm is the oracles').
 
 Three fresh loads of combat_stress -- the reference (the oracle arm: native
 combat on, with K0, K2, K3 and K4 run by their frozen oracles,
-tests/helpers/oracle_k*.py, where the engine runs the kernels), native and
+tests/helpers/oracle_k*.py, where the engine runs the kernels, and the
+engine's live Python damage path: k1_fight.install_oracles), native and
 native under the audit (``DAUNTLESS_NATIVE_AUDIT=1``) -- get the same seeded
-stream of operations,
-all through public SDK calls: sensors TurnOff / TurnOn / SetCondition /
+stream of operations, all through public SDK calls: sensors TurnOff / TurnOn / SetCondition /
 SetPowerPercentageWanted (fractional, so a sensor range is a product of
 inexact factors and its operand order shows), StartCloaking / StopCloaking,
 StartFiring / StopFiring. Every tick each
 weapon's and weapon system's (IsFiring, target is None), every ship pair's
-lock-break latch, and the fired / torpedo-fired / hit events in order are
+lock-break latch, every ship's hull condition and shield faces (by
+``.hex()``), and the fired / torpedo-fired / hit events in order are
 compared with ``==``. Under the audit nothing may be recorded, per call or in
 the whole mirror (audited every tick, as GameLoop.tick does). Both native arms
 answer every dispatched query natively (no fallback), and their held-weapon
@@ -49,7 +50,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
-from tests.helpers.k1_fight import install_oracles
+from tests.helpers.k1_fight import install_oracles, native_damage_done
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_can_detect"),
@@ -177,6 +178,17 @@ class _Scene:
                 for w in self.weapons]
         row += [sd._latched(a, b) for a in self.ships for b in self.ships
                 if a is not b]
+        # Every ship's hull condition and six shield faces, exact: what K2's
+        # sensor gate and arc check change (a bank that should have
+        # stopped deals one more pulse).
+        for s in self.ships:
+            hull, shields = s.GetHull(), s.GetShields()
+            row.append((_name(s), _t(s.IsDead()),
+                        None if hull is None
+                        else _t(float(hull.GetCondition())),
+                        None if shields is None else tuple(
+                            _t(float(shields.GetCurShields(f)))
+                            for f in range(6))))
         # Every torpedo and bolt in flight, in `_active` order, field by
         # field (the K1 differential's torp_row): the spawn's values -- made
         # at the boundary with native on (launch deferral) -- and its
@@ -263,7 +275,7 @@ def _vec(p):
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
 def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
-    runs, counts, effects, scopes = {}, {}, {}, {}
+    runs, counts, effects, scopes, damage = {}, {}, {}, {}, {}
     failures = None
     for name, env in ARMS:
         with monkeypatch.context() as mp:
@@ -272,6 +284,7 @@ def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
             if env is AUDIT:
                 failures = list(nc.audit_failures())
             counts[name] = nc.counts()
+            damage[name] = nc.damage_counts()
             effects[name] = effect_queue.counts()
     ref_log, ref_events, ref_queued = runs["oracle"]
     # Torpedoes flew, so the per-tick torpedo rows compared something.
@@ -301,6 +314,8 @@ def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
     # the four kernels ran there; fire control did (M9: native K1).
     c = counts["oracle"]
     assert c["k0_records"]["DONE"] == 0, c
+    # ... and its damage was Python's: the native chain did nothing there.
+    assert native_damage_done(damage["oracle"]) == 0, damage
     assert c["k2_native_pulses"] == c["k2_batched_contacts"] == 0, c
     assert c["k3_runs"] == c["k4_runs"] == 0, c
     assert c["k1_records"] > 0, c

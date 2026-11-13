@@ -34,7 +34,7 @@ from engine.appc import combat
 from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from tests.helpers import headless_mission
-from tests.helpers.k1_fight import install_oracles
+from tests.helpers.k1_fight import install_oracles, native_damage_done
 
 E3M1 = "Maelstrom.Episode3.E3M1.E3M1"
 E3M5 = "Maelstrom.Episode3.E3M5.E3M5"
@@ -60,12 +60,10 @@ def arm(request, monkeypatch):
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
     if not native:
-        install_oracles(monkeypatch)
-        for name in ("apply_hit", "set_condition", "damage_system"):
-            monkeypatch.setattr(nc, name, lambda *args, **kwargs: False)
+        install_oracles(monkeypatch)    # the damage entries refuse too
     yield request.param
     counts = nc.damage_counts()
-    done = counts["hits"] + counts["conditions"] + counts["damage_systems"]
+    done = native_damage_done(counts)
     if native:
         assert done > 0, counts
     else:

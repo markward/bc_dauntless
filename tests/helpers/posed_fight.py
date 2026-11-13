@@ -83,7 +83,7 @@ from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission
 from tests.helpers.fight_audio import isolate_fight_audio
-from tests.helpers.k1_fight import install_oracles
+from tests.helpers.k1_fight import install_oracles, native_damage_done
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals, face, fire, hx,
                                     posed_branches, posed_fallbacks,
@@ -96,8 +96,10 @@ TICKS = 660
 OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
 ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 #: The reference arm (Stage 3b, Task 5): native combat on, with K0, K2, K3
-#: and K4 run by their frozen oracles (k1_fight.ORACLE, tests/helpers/
-#: oracle_k*.py). A distinct object: arms are told apart by identity.
+#: and K4 run by their frozen oracles (tests/helpers/oracle_k*.py) and the
+#: engine's live Python damage path in place of the native chain
+#: (k1_fight.ORACLE, install_oracles). A distinct object: arms are told
+#: apart by identity.
 ORACLE = {}
 RADIUS = 4.0            # combat_stress's nominal hull (headless only)
 
@@ -839,6 +841,7 @@ class PosedFight:
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k2_open()
         self.counts = nc.counts()
+        self.damage_counts = nc.damage_counts()
         return self
 
 
@@ -866,9 +869,14 @@ def both(monkeypatch, ticks_per_frame, seed, r=None, ticks=TICKS,
     assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     # Fire control is native in both arms (fire control native only, M9):
-    # the reference is the frozen oracles of K0, K2, K3 and K4 only.
+    # the reference runs the frozen oracles of K0, K2, K3 and K4 and the
+    # engine's live Python damage path (k1_fight.install_oracles).
     assert ref.counts["k1_records"] > 0, ref.counts
     assert ref.counts["k2_records"] == 0, ref.counts
+    # The reference's damage was Python's: the native chain did nothing
+    # there (install_oracles makes its entries refuse).
+    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
+
     # The sever happened alike (the native arm also checked its mounts).
     same = [{k: v for k, v in d.items() if k != "checked"}
             for d in (ref.sever, nat.sever)]

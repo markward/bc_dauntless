@@ -326,6 +326,7 @@ class _K0Scene(k1d._Scene):
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k0_open()
         self.counts = nc.counts()
+        self.damage_counts = nc.damage_counts()
         self.effects = effect_queue.counts()
         return self
 

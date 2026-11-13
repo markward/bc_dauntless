@@ -326,8 +326,10 @@ def spy_hits(mp, calls, tick, label, hexer=None, after=None):
 
 def spy_k3_hits(mp, row):
     """The native K3 step's hits as _k3_walk hands them to _k3_apply_hits
-    (after the expiries), each through `row(torpedo, ship, point, normal)`
+    (after the expiries), and the K3 oracle's as its install hands them to
+    oracle_k3.apply_hits, each through `row(torpedo, ship, point, normal)`
     -- the row an update_all spy logs for Python's returned hits."""
+    from tests.helpers import oracle_k3
     apply = nc._k3_apply_hits
 
     def apply_spy(hits, ship_instances, walk, _orig=apply):
@@ -336,6 +338,14 @@ def spy_k3_hits(mp, row):
         return _orig(hits, ship_instances, walk)
 
     mp.setattr(nc, "_k3_apply_hits", apply_spy)
+    oracle_apply = oracle_k3.apply_hits
+
+    def oracle_spy(hits, ship_instances, _orig=oracle_apply):
+        for t, ship, point, normal in hits:
+            row(t, ship, point, normal)
+        return _orig(hits, ship_instances)
+
+    mp.setattr(oracle_k3, "apply_hits", oracle_spy)
 
 
 def spy_presentation(mp, calls, tick, label, contacts=True):

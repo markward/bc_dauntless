@@ -459,13 +459,35 @@ def _guide(torpedo, dt: float) -> None:
     torpedo._velocity = new_dir * speed
 
 
+def apply_hits(hits, ship_instances) -> None:
+    """host_loop's `cb.projectiles` hit loop for the Python step's returned
+    hits, copied as it stood: each through combat.apply_hit, in order."""
+    from engine.appc import combat
+    for torpedo, ship, hit_point, hit_normal in hits:
+        combat.apply_hit(ship, torpedo._damage, hit_point,
+                         source=torpedo._source_ship,
+                         normal=hit_normal, ship_instances=ship_instances,
+                         weapon_type="torpedo",
+                         hardpoint_weapon=torpedo,
+                         # Where the torpedo's own segment crossed the
+                         # bubble, for the shield flash; None when the
+                         # bubble did not stop it.
+                         shield_point=torpedo._bubble_entry)
+
+
 def install(mp) -> None:
     """Run this oracle where the engine runs K3 (`mp` a pytest
     monkeypatch): projectiles.update_all's native_combat.run_k3 steps every
-    torpedo here instead and returns the hits, which host_loop's
-    `cb.projectiles` applies through combat.apply_hit."""
+    torpedo here instead and applies the hits itself (apply_hits, read at
+    call time so a spy can wrap it), returning none, as the native run_k3
+    does: the oracle arm never depends on host_loop's loop for a Python
+    step's returned hits (our design: that loop goes with the Python
+    step)."""
     from engine.appc import native_combat
 
     def run_k3(dt, all_ships, ship_instances):
-        return update_all(dt, all_ships, ship_instances=ship_instances)
+        hits = update_all(dt, all_ships, ship_instances=ship_instances)
+        if hits:
+            apply_hits(hits, ship_instances)
+        return []
     mp.setattr(native_combat, "run_k3", run_k3)

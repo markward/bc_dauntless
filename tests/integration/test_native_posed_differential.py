@@ -1,11 +1,14 @@
-"""Posed ships run natively and bit-identically to the Python in a real
-fight (native combat posed parts, Task 5; spec
+"""Posed ships run natively and bit-identically to the Python reference in
+a real fight (native combat posed parts, Task 5; spec
 docs/superpowers/specs/2026-11-01-native-combat-posed-parts-design.md §5;
 plan docs/superpowers/plans/2026-11-01-native-combat-posed-parts.md).
 
-Two fresh loads of combat_stress -- the Python reference
-(``DAUNTLESS_NATIVE_COMBAT=0``) and native (``=1``: K1 fire control, K2
-beams, K3 torpedoes and K4 under them) -- grown into the posed fight
+Two fresh loads of combat_stress -- the Python reference (the oracle arm,
+posed_fight.ORACLE: native combat on, with K0, K2, K3 and K4 run by their
+frozen oracles, tests/helpers/oracle_k*.py, and the engine's live Python
+damage path in place of the native chain; native App layer Stage 3b,
+Task 5) and native (K1 fire control, K2 beams, K3 torpedoes and K4 under
+them) -- grown into the posed fight
 tests/helpers/posed_fight.py describes: two scripted Birds of Prey, one
 settled in cruise and one forever mid-transition (and a Galaxy whose
 phaser banks ride parts forced by name -- one of them identity only to

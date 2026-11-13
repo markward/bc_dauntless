@@ -2,11 +2,12 @@
 Task 2; spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
 §4.1, §4.2, §6).
 
-With the switch on, `damage_eligibility.update` asks the kernel for the
-eligible ships (`native_combat.k4_update`), over the per-step ship scan and
-the per-step frame table (`native_combat.step_scan`). The answer must be the
-SAME id set `select_eligible` -- left untouched as the reference -- returns,
-for every scene. K4 always decides (Stage 3b spec 2026-11-13 §4.4): what it
+`damage_eligibility.update` asks the kernel for the eligible ships
+(`native_combat.k4_update`), over the per-step ship scan and the per-step
+frame table (`native_combat.step_scan`). The answer must be the SAME id set
+K4's frozen oracle (tests/helpers/oracle_k4.py, `select_eligible` as it
+stood; native App layer Stage 3b, Task 5) returns at the max_count the
+kernel reads, for every scene. K4 always decides (Stage 3b spec 2026-11-13 §4.4): what it
 cannot decide exactly (a non-finite radius, position or score, a player
 with no row) is a counted refusal, `k4_refusals`, whose outcome is NO ship
 eligible (hull only); a ship the step scan cannot represent (a duplicate)
@@ -40,8 +41,7 @@ from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
-
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+from tests.helpers import oracle_k4  # noqa: E402
 
 # set name -> (system, anchor_gu); a set in this table is mapped.
 ANCHORS = {
@@ -53,7 +53,7 @@ SET_NAMES = ("K4SysA1", "K4SysA2", "K4SysB1", "K4Plain")
 
 
 @pytest.fixture(autouse=True)
-def _switch(monkeypatch):
+def _anchors(monkeypatch):
     nc.reset()
     anchors = dict(ANCHORS)
     monkeypatch.setattr(
@@ -62,8 +62,7 @@ def _switch(monkeypatch):
     monkeypatch.setattr(
         resolve, "system_of",
         lambda name: anchors[name][0] if name in anchors else None)
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
     yield anchors
     for name in SET_NAMES:
         App.g_kSetManager._sets.pop(name, None)
@@ -87,6 +86,20 @@ def _ship(pSet, name, at=(0.0, 0.0, 0.0), radius=1.0):
     if pSet is not None:
         pSet.AddObjectToSet(s, name)
     return s
+
+
+def _kw():
+    """The dict K4 reads max_count from: the stock select_eligible's
+    keyword defaults, as native_combat snapshotted them (k4_snapshot_stock).
+    A test changes the kernel's cut by writing it."""
+    return nc._k4_select.__kwdefaults__
+
+
+def _want(player, ships):
+    """The reference: K4's frozen oracle at the max_count the kernel
+    reads."""
+    return oracle_k4.select_eligible(player, ships,
+                                     max_count=_kw()["max_count"])
 
 
 def _native(player, ships):
@@ -151,7 +164,7 @@ def _randomise(rng, ship):
 def test_k4_matches_select_eligible(pool):
     sets, every = pool
     rng = random.Random(20261101)
-    kw = de.select_eligible.__kwdefaults__
+    kw = _kw()
     stock = kw["max_count"]
     try:
         for scene in range(2000):
@@ -171,7 +184,7 @@ def test_k4_matches_select_eligible(pool):
                 player = rng.choice(every)
                 _randomise(rng, player)
             kw["max_count"] = rng.choice((6, 6, 6, 6, 1, 0, 3, 10, 80))
-            want = de.select_eligible(player, ships)
+            want = _want(player, ships)
             got = _native(player, ships)
             assert got == want, "scene %d" % scene
     finally:
@@ -190,7 +203,7 @@ def test_k4_matches_select_eligible_with_scaled_ships(pool):
                 _randomise(rng, s)
                 s.SetScale(rng.choice(scales))
             player = rng.choice(ships) if ships and rng.random() < 0.7 else None
-            want = de.select_eligible(player, ships)
+            want = _want(player, ships)
             got = _native(player, ships)
             assert got == want, "scene %d" % scene
     finally:
@@ -210,7 +223,7 @@ def test_k4_ties_break_by_id(pool):
     for _ in range(20):
         rng.shuffle(ships)
         got = _native(player, ships)
-        assert got == de.select_eligible(player, ships)
+        assert got == _want(player, ships)
         assert got == frozenset([id(player)] +
                                 sorted(id(t) for t in twins)[:5])
 
@@ -244,12 +257,12 @@ def test_k4_distance_is_math_dist(pool):
         hi.SetTranslateXYZ(*near)       # the naive root's pick
         lo.SetTranslateXYZ(*far)
         ships = [player, hi, lo]
-        de.select_eligible.__kwdefaults__["max_count"] = 2
+        _kw()["max_count"] = 2
         try:
             got = _native(player, ships)
-            assert got == de.select_eligible(player, ships)
+            assert got == _want(player, ships)
         finally:
-            de.select_eligible.__kwdefaults__["max_count"] = 6
+            _kw()["max_count"] = 6
         assert got == frozenset({id(player), id(lo)})
 
 
@@ -262,12 +275,12 @@ def test_k4_player_outside_the_list_in_another_set(pool):
     far = _ship(sets["K4SysA1"], "OFar", at=(400.0, 0.0, 0.0))
     other = _ship(sets["K4SysB1"], "OOther", at=(1.0, 0.0, 0.0))
     ships = [far, other, near]
-    de.select_eligible.__kwdefaults__["max_count"] = 3
+    _kw()["max_count"] = 3
     try:
         got = _native(player, ships)
-        assert got == de.select_eligible(player, ships)
+        assert got == _want(player, ships)
     finally:
-        de.select_eligible.__kwdefaults__["max_count"] = 6
+        _kw()["max_count"] = 6
     assert got == frozenset({id(player), id(near), id(far)})
 
 
@@ -282,12 +295,12 @@ def test_k4_cross_frame_gets_no_proximity(pool):
                         at=(-990.5, 20.25, -3.0))
     setless = _ship(None, "XSetless", at=(10.0, 0.0, 0.0))
     ships = [player, near_other_frame, far_same_frame, same_system, setless]
-    de.select_eligible.__kwdefaults__["max_count"] = 3
+    _kw()["max_count"] = 3
     try:
         got = _native(player, ships)
-        want = de.select_eligible(player, ships)
+        want = _want(player, ships)
     finally:
-        de.select_eligible.__kwdefaults__["max_count"] = 6
+        _kw()["max_count"] = 6
     assert got == want
     assert got == frozenset({id(player), id(same_system), id(far_same_frame)})
 
@@ -300,7 +313,7 @@ def test_k4_no_player_size_only(pool):
         for s in ships:
             _randomise(rng, s)
         got = _native(None, ships)
-        assert got == de.select_eligible(None, ships)
+        assert got == _want(None, ships)
         # Size only: the six largest radii (ties by id).
         top = sorted(ships, key=lambda s: (-s.GetRadius(), id(s)))[:6]
         assert got == frozenset(id(s) for s in top)
@@ -315,7 +328,7 @@ def test_k4_all_zero_radii_or_one(pool):
                         for i in range(9)]
     player.SetRadius(-0.0)
     got = _native(player, ships)
-    assert got == de.select_eligible(player, ships)
+    assert got == _want(player, ships)
     assert got == frozenset([id(player)] + [id(s) for s in ships[1:6]])
 
 
@@ -344,7 +357,8 @@ def test_k4_nan_or_inf_is_refused_hull_only(pool, monkeypatch, bad):
     # Through update: the same, never select_eligible.
     called = []
     monkeypatch.setattr(de, "select_eligible",
-                        lambda *a, **k: called.append(a) or set())
+                        lambda *a, **k: called.append(a) or set(),
+                        raising=False)
     assert _update_as(monkeypatch, player, ships) == frozenset()
     assert called == []
     assert _reasons() == {"nonfinite": 2}
@@ -353,26 +367,28 @@ def test_k4_nan_or_inf_is_refused_hull_only(pool, monkeypatch, bad):
 def test_k4_duplicate_ship_is_left_out(pool, monkeypatch):
     """A ship listed twice: the step scan keeps its first entry and leaves
     the repeat out (scan_excluded duplicate); K4 decides the same set
-    select_eligible does."""
+    the oracle does."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     player = _ship(pSet, "DPlayer")
     a = _ship(pSet, "DA", at=(1.0, 0.0, 0.0))
     b = _ship(pSet, "DB", at=(2.0, 0.0, 0.0))
     ships = [player, a, b, a]
-    assert _native(player, ships) == de.select_eligible(player, ships)
+    assert _native(player, ships) == _want(player, ships)
     assert _reasons() == {}
     assert nc.counts()["scan_excluded"]["duplicate"] == 1
     got = _update_as(monkeypatch, player, ships)
-    assert got == de.select_eligible(player, ships)
+    assert got == _want(player, ships)
 
 
-_PATCH_TARGETS = (
+# The engine's select_eligible and _radius while they exist (Stage 3b Task
+# 6 may delete them: their patch then has nothing to stand for).
+_PATCH_TARGETS = tuple((m, n) for m, n in (
     (de, "select_eligible"), (de, "_radius"), (frames, "system_distance"),
     (frames, "offset_between"), (frames, "frame_of"),
     (frames, "containing_set"), (frames, "local_in"), (frames, "_xyz"),
     (ids, "implements"), (math, "dist"),
-)
+) if hasattr(m, n))
 
 
 @pytest.mark.parametrize("module, name", _PATCH_TARGETS,
@@ -387,7 +403,7 @@ def test_k4_a_patched_function_is_not_honoured(pool, monkeypatch, module,
     player = _ship(pSet, "PPlayer")
     ships = [player] + [_ship(pSet, "P%d" % i, at=(float(i), 0.0, 0.0))
                         for i in range(8)]
-    want = de.select_eligible(player, ships)
+    want = _want(player, ships)
     real = getattr(module, name)
     called = []
     monkeypatch.setattr(module, name,
@@ -407,7 +423,7 @@ def test_k4_instance_patch_is_not_honoured(pool):
     player = _ship(pSet, "IPlayer")
     a = _ship(pSet, "IA", at=(1.0, 0.0, 0.0))
     ships = [player, a]
-    want = de.select_eligible(player, ships)
+    want = _want(player, ships)
     a.GetRadius = lambda: 99.0
     assert _native(player, ships) == want
     assert _reasons() == {}
@@ -432,7 +448,7 @@ def test_k4_player_without_row_is_refused_hull_only(pool):
 
 def test_k4_audit_does_not_stand_down(pool):
     """DAUNTLESS_NATIVE_AUDIT=1 no longer stands K4 down (Stage 3b §4.5):
-    the kernel decides, equal to select_eligible."""
+    the kernel decides, equal to the oracle."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     player = _ship(pSet, "APlayer")
@@ -440,19 +456,19 @@ def test_k4_audit_does_not_stand_down(pool):
     nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
     assert nc.audit_enabled()
     ships = [player, other]
-    assert _native(player, ships) == de.select_eligible(player, ships)
+    assert _native(player, ships) == _want(player, ships)
     assert _reasons() == {}
 
 
-def test_frame_table_resolved_every_step(pool, _switch):
-    anchors = _switch
+def test_frame_table_resolved_every_step(pool, _anchors):
+    anchors = _anchors
     sets, _every = pool
     player = _ship(sets["K4SysA1"], "FPlayer", at=(0.0, 0.0, 0.0))
     # In region A2: 1000.5 GU east of the player at the first anchors.
     a2 = _ship(sets["K4SysA2"], "FA2", at=(0.0, 0.0, 0.0))
     local = _ship(sets["K4SysA1"], "FLocal", at=(500.0, 0.0, 0.0))
     ships = [player, a2, local]
-    de.select_eligible.__kwdefaults__["max_count"] = 2
+    _kw()["max_count"] = 2
     try:
         nc.step_scan(ships)
         assert _native(player, ships) == frozenset({id(player), id(local)})
@@ -461,16 +477,16 @@ def test_frame_table_resolved_every_step(pool, _switch):
         anchors["K4SysA2"] = ("K4SysA", (3.0, 0.0, 0.0))
         nc.step_scan(ships)
         got = _native(player, ships)
-        assert got == de.select_eligible(player, ships)
+        assert got == _want(player, ships)
         assert got == frozenset({id(player), id(a2)})
         # And A2 leaves the system: no proximity credit at all.
         anchors["K4SysA2"] = ("K4SysOther", (3.0, 0.0, 0.0))
         nc.step_scan(ships)
         got = _native(player, ships)
-        assert got == de.select_eligible(player, ships)
+        assert got == _want(player, ships)
         assert got == frozenset({id(player), id(local)})
     finally:
-        de.select_eligible.__kwdefaults__["max_count"] = 6
+        _kw()["max_count"] = 6
 
 
 def test_step_scan_returns_the_sets_in_play(pool):
@@ -492,7 +508,7 @@ def test_update_dispatches_to_k4_and_host_step_scans(pool, monkeypatch):
     before = nc.counts()["k4_runs"]
     de.update(ships)
     assert nc.counts()["k4_runs"] == before + 1
-    assert de.current() == de.select_eligible(None, ships)
+    assert de.current() == _want(None, ships)
     calls = []
     real = nc.step_scan
     monkeypatch.setattr(nc, "step_scan",

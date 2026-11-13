@@ -67,7 +67,8 @@ from engine.core.loop import TICK_DELTA  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
-from tests.helpers.k1_fight import ORACLE, install_oracles  # noqa: E402
+from tests.helpers.k1_fight import (  # noqa: E402
+    ORACLE, install_oracles, native_damage_done)
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E402
                                     check_no_refusals,
                                     check_native_attributions,
@@ -316,6 +317,7 @@ class _Scene:
             self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
+        self.damage_counts = nc.damage_counts()
         return self
 
 
@@ -333,6 +335,9 @@ def _both(monkeypatch, r, ticks_per_frame, ticks=TICKS):
     assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     assert ref.counts.get("k4_runs", 0) == 0, ref.counts
+    # The reference's damage was Python's: the native chain did nothing
+    # there (install_oracles makes its entries refuse).
+    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
     return ref, nat
 
 

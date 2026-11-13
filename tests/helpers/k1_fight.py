@@ -72,18 +72,36 @@ OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
 ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 #: The oracle arm (Stage 3b, Task 5): native combat on (the default), with
 #: K0, K2, K3 and K4 run by their frozen Python oracles
-#: (tests/helpers/oracle_k*.py) where the engine runs the kernels; fire
-#: control, damage and everything else as in ON. A distinct object: arms
-#: are told apart by identity.
+#: (tests/helpers/oracle_k*.py) where the engine runs the kernels, and the
+#: engine's live Python damage path in place of the native hit and
+#: condition chain (install_oracles); fire control and everything else as
+#: in ON. A distinct object: arms are told apart by identity.
 ORACLE = {}
+
+#: The native hit and condition chain's entries, which the oracle arm makes
+#: refuse every call.
+NATIVE_DAMAGE_ENTRIES = ("apply_hit", "set_condition", "damage_system")
 
 
 def install_oracles(mp):
-    """The four kernels' frozen oracles in place of the kernels, for the
-    life of `mp` (a pytest monkeypatch)."""
+    """The Python reference, for the life of `mp` (a pytest monkeypatch):
+    the four kernels' frozen oracles in place of the kernels, and the
+    native damage chain's entries refusing every call, so every hit and
+    condition write takes the engine's live Python body -- the path a call
+    the native chain refuses takes (spec 2026-11-13-native-app-stage3b-
+    weapons-design.md §5: the damage Python path is not frozen in 3b; the
+    kernel differentials keep comparing native damage against it)."""
     from tests.helpers import oracle_k0, oracle_k2, oracle_k3, oracle_k4
     for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4):
         oracle.install(mp)
+    for name in NATIVE_DAMAGE_ENTRIES:
+        mp.setattr(nc, name, lambda *args, **kwargs: False)
+
+
+def native_damage_done(counts) -> int:
+    """The native damage chain's work in `counts` (nc.damage_counts()):
+    hits, condition writes and DamageSystem calls. 0 in an oracle arm."""
+    return counts["hits"] + counts["conditions"] + counts["damage_systems"]
 
 # Weapon kinds (native_combat._weapon_kind): systems, then their leaves.
 PHASERS, PULSES, TORPEDOES = 1, 2, 4
@@ -585,6 +603,7 @@ class _Scene:
             self.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
         self.counts = nc.counts()
+        self.damage_counts = nc.damage_counts()
         self.effects = effect_queue.counts()
         return self
 
@@ -618,6 +637,9 @@ def _compare(ref, nat):
     for arm in (ref, nat):
         assert arm.counts["k1_records"] > 0, arm.counts
         assert arm.counts["k1_logged"]["walk_start"] > 0, arm.counts
+    # The reference's damage was Python's (native damage is compared with
+    # it): the native chain did nothing there.
+    assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
 
 
 def round_trips_ran(nat):
@@ -866,6 +888,7 @@ def _loop_arm(monkeypatch, env, ticks=LOOP_TICKS):
         else:
             scene.audit = []
         scene.counts = nc.counts()
+        scene.damage_counts = nc.damage_counts()
         scene.effects = effect_queue.counts()
         return scene
 

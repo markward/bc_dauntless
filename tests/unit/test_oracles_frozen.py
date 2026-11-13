@@ -171,8 +171,11 @@ def test_oracle_equals_the_engine_copy_in_the_torpedo_fight(monkeypatch,
 def test_oracles_import_no_engine_step_body():
     """The oracles import nothing from the step bodies they replace: no
     module-level name of an oracle is an engine copy."""
+    from engine.appc.weapon_subsystems import TorpedoTube
     replaced = {id(passive_weapons.step_every_weapon),
                 id(passive_weapons.advance),
+                id(passive_weapons._groups),
+                id(TorpedoTube.UpdateReload),
                 id(host_loop._phaser_step_ship),
                 id(host_loop._phaser_step_bank),
                 id(host_loop._phaser_contact),
