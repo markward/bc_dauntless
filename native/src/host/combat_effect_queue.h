@@ -62,6 +62,20 @@ enum class EffectKind : int {
                          //  ship (fire control native only, R8)
     TRACTOR_STOPPED,     // (tractor system, ship)  ET_TRACTOR_BEAM_STOPPED_
                          //  FIRING
+    // The subsystem stage's kinds (native App layer Stage 3a, spec
+    // 2026-11-13-native-app-stage3a-power-shields-design.md 2.2): the
+    // SDK-visible events the native stage's walk reports, delivered on ANY
+    // flush like the weapon kinds (never held for a boundary), their
+    // operands frozen (effect_kind_operands):
+    SHIELD_CROSS,        // RIDD (generator, shield index 0-6, old, new)
+                         //  that watcher's crossed checks
+    BATTERY_CROSS,       // RIDD (plant, 0 main / 1 backup, old, new)
+    BREACH,              // R (plant)              _trigger_breach
+    DECLOAK,             // RB (cloak, was cloaked) forced decloak's log,
+                         //  contact mark and ET_DECLOAK_COMPLETED
+    CLOAK_DONE,          // RB (cloak, 1 cloaked / 0 decloaked)
+    REPAIR_CANNOT,       // RR (bay, member)  ET_REPAIR_CANNOT_BE_COMPLETED
+    REPAIR_DONE,         // RR (bay, item)    discard, ET_REPAIR_COMPLETED
     // The damage kinds (spec 2026-11-02-native-damage-design.md M2, §4.3):
     // what a condition write and a hit REPORT, in today's synchronous order
     // minus nesting. Unlike the weapon kinds they are queued in both switch

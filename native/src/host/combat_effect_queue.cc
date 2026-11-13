@@ -19,6 +19,13 @@ const char* effect_kind_name(EffectKind k) {
     case EffectKind::SPAWN: return "SPAWN";
     case EffectKind::TRACTOR_STARTED: return "TRACTOR_STARTED";
     case EffectKind::TRACTOR_STOPPED: return "TRACTOR_STOPPED";
+    case EffectKind::SHIELD_CROSS: return "SHIELD_CROSS";
+    case EffectKind::BATTERY_CROSS: return "BATTERY_CROSS";
+    case EffectKind::BREACH: return "BREACH";
+    case EffectKind::DECLOAK: return "DECLOAK";
+    case EffectKind::CLOAK_DONE: return "CLOAK_DONE";
+    case EffectKind::REPAIR_CANNOT: return "REPAIR_CANNOT";
+    case EffectKind::REPAIR_DONE: return "REPAIR_DONE";
     case EffectKind::COND_WATCH: return "COND_WATCH";
     case EffectKind::SUBSYS_EVENT: return "SUBSYS_EVENT";
     case EffectKind::REPAIR_ADD: return "REPAIR_ADD";
@@ -33,6 +40,13 @@ const char* effect_kind_name(EffectKind k) {
 
 const char* effect_kind_operands(EffectKind k) {
     switch (k) {
+    case EffectKind::SHIELD_CROSS: return "RIDD";
+    case EffectKind::BATTERY_CROSS: return "RIDD";
+    case EffectKind::BREACH: return "R";
+    case EffectKind::DECLOAK: return "RB";
+    case EffectKind::CLOAK_DONE: return "RB";
+    case EffectKind::REPAIR_CANNOT: return "RR";
+    case EffectKind::REPAIR_DONE: return "RR";
     case EffectKind::COND_WATCH: return "RIDD";
     case EffectKind::SUBSYS_EVENT: return "RI";
     case EffectKind::REPAIR_ADD: return "R";

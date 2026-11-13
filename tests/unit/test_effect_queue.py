@@ -84,8 +84,8 @@ def test_kinds_match_the_native_queue():
     native = _h.combat_effect_kinds()
     assert native == {name: getattr(eq, name) for name in eq.KIND_NAMES}
     # 9 weapon kinds, the 2 tractor events (fire control native only, R8),
-    # 7 damage kinds.
-    assert len(eq.KIND_NAMES) == 18
+    # the subsystem stage's 7 kinds, 7 damage kinds.
+    assert len(eq.KIND_NAMES) == 25
 
 
 # ── Order ────────────────────────────────────────────────────────────────────

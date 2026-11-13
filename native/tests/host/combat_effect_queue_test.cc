@@ -112,7 +112,17 @@ TEST_F(EffectQueueTest, DamageKindsFollowTheWeaponKindsInOrder) {
               static_cast<int>(EffectKind::SPAWN) + 1);
     EXPECT_STREQ(dauntless::host::effect_kind_name(EffectKind::TRACTOR_STOPPED),
                  "TRACTOR_STOPPED");
-    const int first = static_cast<int>(EffectKind::TRACTOR_STOPPED) + 1;
+    // The subsystem stage's seven kinds sit between the tractor events and
+    // the damage kinds (Stage 3a).
+    const char* stage[] = {"SHIELD_CROSS", "BATTERY_CROSS", "BREACH",
+                           "DECLOAK", "CLOAK_DONE", "REPAIR_CANNOT",
+                           "REPAIR_DONE"};
+    const int stage_first = static_cast<int>(EffectKind::TRACTOR_STOPPED) + 1;
+    for (int i = 0; i < 7; ++i)
+        EXPECT_STREQ(dauntless::host::effect_kind_name(
+                         static_cast<EffectKind>(stage_first + i)),
+                     stage[i]);
+    const int first = stage_first + 7;
     ASSERT_EQ(static_cast<int>(EffectKind::kCount), first + 7);
     for (int i = 0; i < 7; ++i)
         EXPECT_STREQ(dauntless::host::effect_kind_name(

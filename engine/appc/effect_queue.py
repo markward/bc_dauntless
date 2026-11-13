@@ -225,13 +225,23 @@ _q = (_h if _h is not None and hasattr(_h, "combat_effect_take")
 KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
               "TORPEDO_FIRED", "AMMO_CONSUMED", "TORPEDO_RELOAD", "WATCH",
               "SPAWN", "TRACTOR_STARTED", "TRACTOR_STOPPED",
+              # The subsystem stage's kinds (STAGE_KINDS).
+              "SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK",
+              "CLOAK_DONE", "REPAIR_CANNOT", "REPAIR_DONE",
               # The damage kinds (THE DAMAGE KINDS above).
               "COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
               "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
 (FIRE_SOUND, LOOP_STOP, WEAPON_FIRED, WEAPON_FIRE_FAILED, TORPEDO_FIRED,
  AMMO_CONSUMED, TORPEDO_RELOAD, WATCH, SPAWN, TRACTOR_STARTED, TRACTOR_STOPPED,
- COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
+ SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK, CLOAK_DONE, REPAIR_CANNOT,
+ REPAIR_DONE, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
  WEAPON_HIT) = range(len(KIND_NAMES))
+#: The subsystem stage's kinds (native App layer Stage 3a): the SDK-visible
+#: events its walk reports. Delivered on ANY flush like the weapon kinds,
+#: never held for a boundary (our design); a stage entry whose ship is gone
+#: is skipped like a damage kind (the gone rule).
+STAGE_KINDS = frozenset((SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK,
+                         CLOAK_DONE, REPAIR_CANNOT, REPAIR_DONE))
 DAMAGE_KINDS = frozenset((COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS,
                           SPLASH, HIT_PRESENT, WEAPON_HIT))
 
@@ -290,6 +300,13 @@ WEAPON_HIT_FIELDS = (
 #: effect_kind_operands; see THE DAMAGE KINDS): R a reference (handle), H a
 #: held object, D float, I int, B bool.
 OPERANDS = {
+    SHIELD_CROSS: "RIDD",       # generator, shield index 0-6, old, new
+    BATTERY_CROSS: "RIDD",      # plant, 0 main / 1 backup, old, new
+    BREACH: "R",                # plant
+    DECLOAK: "RB",              # cloak, was cloaked
+    CLOAK_DONE: "RB",           # cloak, 1 cloaked / 0 decloaked
+    REPAIR_CANNOT: "RR",        # bay, member
+    REPAIR_DONE: "RR",          # bay, item
     COND_WATCH: "RIDD",
     SUBSYS_EVENT: "RI",
     REPAIR_ADD: "R",
@@ -594,7 +611,7 @@ def _drain() -> None:
             if ops is None:
                 _counts["skipped_gone"] += 1
                 continue
-            if kind >= COND_WATCH:      # a damage kind (they come last)
+            if kind in DAMAGE_KINDS:
                 if not _boundary:
                     _held.append((kind, ops))   # for the next boundary (R8)
                     continue
@@ -602,6 +619,9 @@ def _drain() -> None:
                     _counts["skipped_gone"] += 1    # the gone rule (I4)
                     continue
                 _counts["damage"] += 1
+            elif kind in STAGE_KINDS and _subject_gone(kind, ops):
+                _counts["skipped_gone"] += 1        # the gone rule (I4)
+                continue
             _counts["delivered"] += 1
             try:
                 _DELIVER[kind](*ops)
@@ -632,13 +652,17 @@ def _resolve(kind, ops):
     return out
 
 
+#: The kinds whose first operand is a subsystem, not a ship.
+_SUBSYSTEM_SUBJECT_KINDS = STAGE_KINDS | frozenset(
+    (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD))
+
+
 def _subject_gone(kind, ops) -> bool:
     """THE GONE-OBJECT RULE (I4): the entry's subject -- its ship, or a
     subsystem's ship for the per-subsystem kinds -- has left the world
     (objects.broadcast_object_deleted) by its delivery."""
     subject = ops[0]
-    if kind <= REPAIR_ADD and subject is not None:
-        # COND_WATCH, SUBSYS_EVENT, REPAIR_ADD name a subsystem.
+    if kind in _SUBSYSTEM_SUBJECT_KINDS and subject is not None:
         owning = getattr(type(subject), "_owning_ship", None)
         subject = owning(subject) if owning is not None else None
     d = getattr(subject, "__dict__", None)
@@ -721,6 +745,45 @@ def _cond_watch(subsystem, which, old, new):
         watcher._fire_crossed(old, new)
 
 
+def _shield_cross(generator, index, old, new):
+    # The watcher's checks as registered now (ruling E3); the value is the
+    # owner's row, never re-committed here.
+    generator._shield_watchers[index]._fire_crossed(old, new)
+
+
+def _battery_cross(plant, which, old, new):
+    w = (plant._main_battery_watcher if which == 0
+         else plant._backup_battery_watcher)
+    w._fire_crossed(old, new)
+
+
+def _breach(plant):
+    plant._trigger_breach()
+
+
+def _decloak(cloak, was_cloaked):
+    """CloakingSubsystem._force_decloak's tail: the state write is native's
+    (Task 5), the dev log, the contact mark and the event are delivered."""
+    from engine.appc import contact_refresh
+    cloak._cloak_dev_log("forced decloak")
+    contact_refresh.mark_dirty("cloak")
+    if was_cloaked:
+        cloak._fire("ET_DECLOAK_COMPLETED")
+
+
+def _cloak_done(cloak, cloaked):
+    cloak._fire("ET_CLOAK_COMPLETED" if cloaked else "ET_DECLOAK_COMPLETED")
+
+
+def _repair_cannot(bay, member):
+    bay._fire_repair_event("ET_REPAIR_CANNOT_BE_COMPLETED", member)
+
+
+def _repair_done(bay, item):
+    bay._queue.discard(item)
+    bay._fire_repair_event("ET_REPAIR_COMPLETED", item)
+
+
 def _subsys_event(subsystem, which):
     subsystem._deliver_threshold_event(which)
 
@@ -790,5 +853,7 @@ def _weapon_hit(ship, source, damage, hx, hy, hz, has_normal, nx, ny, nz,
 
 _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,
             _torpedo_fired, _ammo_consumed, _torpedo_reload, _watch, _spawn,
-            _tractor_started, _tractor_stopped, _cond_watch, _subsys_event,
+            _tractor_started, _tractor_stopped, _shield_cross, _battery_cross,
+            _breach, _decloak, _cloak_done, _repair_cannot, _repair_done,
+            _cond_watch, _subsys_event,
             _repair_add, _zero_cross, _splash, _hit_present, _weapon_hit)
