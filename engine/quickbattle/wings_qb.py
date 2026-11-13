@@ -135,7 +135,7 @@ def arm(qb, plan) -> None:
     reset()
     if plan is not None:
         from engine.instincts import switch
-        switch.set_battle(getattr(plan, "instincts", True))
+        switch.set_battle(plan.instincts)
     if (plan is None or not service.enabled()
             or not plan.wings):    # the setup's switch Off
         return

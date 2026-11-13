@@ -664,3 +664,11 @@ def test_enemy_wing_takes_commander_temperament(world):
     _group(panel, "enemy", "BirdOfPrey", "BirdOfPrey")
     _go(hl, panel)
     assert _wing_for(panel, 2).temperament == "Klingon"
+
+
+def test_instincts_off_wing_is_default(world):
+    hl, _c, panel, QB = world
+    assert panel.dispatch_event("instincts:off")
+    _group(panel, "enemy", "BirdOfPrey", "BirdOfPrey")
+    _go(hl, panel)
+    assert _wing_for(panel, 2).temperament == "Default"

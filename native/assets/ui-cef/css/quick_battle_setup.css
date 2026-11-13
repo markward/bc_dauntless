@@ -418,9 +418,10 @@
 #quick-battle-setup .vc-stacks { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
 /* Battle settings strip above the stacks: one On/Off row (Wing commanders). */
 #quick-battle-setup .vc-battle {
-    flex: none; display: flex; align-items: center; gap: 12px;
+    flex: none; display: flex; flex-direction: column; gap: 8px;
     padding: 10px 18px; border-bottom: 1px solid var(--qbs-steel-dim);
 }
+#quick-battle-setup .vc-battle__row { display: flex; align-items: center; gap: 12px; }
 #quick-battle-setup .vc-battle__label { font-size: 14px; }
 #quick-battle-setup .vc-battle__hint { font-size: 12px; color: var(--qbs-dim); }
 #quick-battle-setup .vc-battle .cp-toggle { margin-left: auto; }
