@@ -272,17 +272,10 @@ public:
     // std::logic_error when a session is open.
     void begin(std::vector<int64_t> ships, double dt, double now);
 
-    // The whole walk: DONE. Throws std::logic_error when no session is open,
-    // it already returned DONE, or the previous record is being delivered.
+    // The whole walk: DONE. Throws std::logic_error when no session is open
+    // or it already returned DONE. (No write is delivered to Python since
+    // Stage 3b, so there is no delivery for a next() to re-enter.)
     K0Record next();
-
-    // THE DELIVERY. A record's `writes` view the session's log, which the
-    // next next() clears; the caller applying them runs Python (wake hooks,
-    // setters) that could call next() again. The caller marks the delivery,
-    // and a next() inside it throws std::logic_error with the log and the
-    // cursor untouched, so the delivery finishes on the writes it was given.
-    void set_delivering(bool on) { delivering_ = on; }
-    bool delivering() const { return delivering_; }
 
     // Close the session, which must have returned DONE.
     void end();
@@ -331,7 +324,6 @@ private:
     std::unique_ptr<Log> log_;  // the write log and its undo, reused
     Counts counts_;
     K0StepHook hook_;
-    bool delivering_ = false;
 };
 
 // The process-wide session over mirror().

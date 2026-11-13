@@ -1318,32 +1318,6 @@ TEST(K0Charging, Protocol) {
     EXPECT_STREQ(k0_reason_name(K0Reason::SlotHeal), "slot_heal");
 }
 
-TEST(K0Charging, NextWhileDeliveringIsLost) {
-    // A record's writes are a view of the session's log; the binding applies
-    // them while running Python (wake hooks, setters). A next() from that
-    // Python would clear the log under the view: refused, with the log and
-    // the mirror untouched, so the delivery finishes on the same writes.
-    Pulse q(0.5);
-    q.w.k.begin({q.ship}, kDt, kNow);
-    const K0Record r = q.w.k.next();
-    ASSERT_EQ(q.w.rec(r), "DONE");
-    const V delivered = q.w.writes(r);
-    ASSERT_EQ(delivered.size(), 3u);
-    q.w.k.set_delivering(true);
-    EXPECT_TRUE(q.w.k.delivering());
-    try {
-        q.w.k.next();
-        ADD_FAILURE() << "next() while delivering did not throw";
-    } catch (const std::logic_error& e) {
-        EXPECT_NE(std::string(e.what()).find("delivered"), std::string::npos)
-            << e.what();
-    }
-    EXPECT_EQ(q.w.writes(r), delivered);
-    q.w.k.set_delivering(false);
-    EXPECT_FALSE(q.w.k.delivering());
-    q.w.k.end();
-}
-
 }  // namespace
 
 TEST(K0Charging, UndoRestoresAPulseStopsRefAndOffset) {

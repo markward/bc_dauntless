@@ -989,3 +989,42 @@ def test_mirror_switched_off_reads_the_live_row(monkeypatch):
     assert r.t is a and r.tl == (a,)
     o.x = 3.0
     assert o.x == 3.0 and o.__dict__["x"] == 3.0
+
+
+def test_charge_watcher_assigned_off_main_keeps_its_value(monkeypatch):
+    """Review fix: off the main thread a watcher's value push is only
+    queued, so the row does not own it yet; the watcher must keep its own
+    `_value` until the drain pushes it (3a's rule for its watchers)."""
+    from engine.appc import weapon_subsystems as ws
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    cannon = ws.PulseWeapon("c")
+    assert "_nslot" in cannon.__dict__
+    fresh = FloatRangeWatcher(0.625)
+    monkeypatch.setattr(nc, "_off_main", lambda: True)
+    cannon._charge_watcher = fresh
+    assert fresh.GetWatchedVariable() == 0.625
+    monkeypatch.setattr(nc, "_off_main", lambda: False)
+    nc.drain()
+    assert fresh.GetWatchedVariable() == 0.625
+    assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.625
+    assert "_value" not in fresh.__dict__       # the row owns it now
+
+
+def test_kernel_clear_of_a_ref_list_releases_its_referents():
+    """Review fix: a kernel's clear (K1/K2 StopFiring writes []) leaves the
+    side list and the keep naming objects nothing lists any more; the next
+    read drops them, so they are not kept alive until a Python write."""
+    import gc
+    import weakref
+    o, a = _refs(), _object()
+    plain = _Plain()
+    o.tl = [a, plain]
+    gone = weakref.ref(plain)
+    del plain
+    before = nc.owned_ref_counts()["ref_list_mismatch"]
+    _h.combat_set_ids(_row(o), nc._fid("_target_list"), [])   # the clear
+    assert o.tl == ()
+    assert nc.owned_ref_counts()["ref_list_mismatch"] == before
+    assert "tl_unnamed" not in o.__dict__ and "tl_keep" not in o.__dict__
+    gc.collect()
+    assert gone() is None

@@ -1006,8 +1006,10 @@ class OwnedField(NativeField):
     design). While the object has a row and the mirror is enabled, the row is
     the only copy: a read is combat_get_scalar, a write pushes and stores
     nothing in __dict__, so a value C++ writes (the native subsystem stage)
-    is what Python sees. With no row, or the mirror off, it is a plain
-    __dict__ attribute (AttributeError if never set). `register` moves a
+    is what Python sees. With no row it is a plain __dict__ attribute
+    (AttributeError if never set); with the mirror switched off while the
+    row lives, a write goes to the dict and a read is the dict's value, else
+    the row's (_off_row). `register` moves a
     value set earlier into the row; `_drop` / `hand_back_owned` move it back
     out before the row is freed. Off the main thread a write is queued with
     its value (a main-thread read sees it after the next drain)."""
@@ -1047,8 +1049,10 @@ class OwnedField(NativeField):
         """A read the dict cannot answer. With the mirror switched off (a
         reset) while the object's row lives on, the row still holds the
         value: it is the only copy until forget_rows or a drop hands it back
-        (Stage 3b; a value written while off is in the dict and wins).
-        Otherwise AttributeError, as a missing attribute."""
+        (Stage 3b; a value written while off is in the dict and wins). Our
+        design: reading the row beats losing the value, and matches the
+        rule that the row owns it while it lives. Otherwise AttributeError,
+        as a missing attribute."""
         h = d.get("_nslot")
         if h is not None and not _enabled:
             try:
@@ -1492,6 +1496,9 @@ class OwnedRefList(_OwnedRefKind):
                 except ValueError:
                     pass            # a stale handle: the dict copy, if any
                 else:
+                    if not ids or (self._side in d
+                                   and REF_UNREPRESENTABLE not in ids):
+                        self._tidy(d, ids)
                     return self._members(ids, d.get(self._side, ()))
         try:
             return d[self._name]
@@ -1499,8 +1506,21 @@ class OwnedRefList(_OwnedRefKind):
             return self._off_row(d)
 
     def _row_value(self, d, h):
-        return self._members(_h.combat_get_ids(h, self._id()),
-                             d.get(self._side, ()))
+        ids = _h.combat_get_ids(h, self._id())
+        self._tidy(d, ids)
+        return self._members(ids, d.get(self._side, ()))
+
+    def _tidy(self, d, ids) -> None:
+        """A kernel cleared the list (K1's and K2's StopFiring write an
+        empty one): the side list no -2 entry draws from, and the keep of
+        a list now empty, name objects nothing lists any more. Dropped on
+        this read, so they are not kept alive until the next Python write
+        (our design; a pruned but non-empty list keeps its keep, bounded by
+        that write)."""
+        if REF_UNREPRESENTABLE not in ids:
+            d.pop(self._side, None)
+        if not ids:
+            d.pop(self._keep, None)
 
     def _members(self, ids, unnamed) -> tuple:
         """The row's ids as objects: a handle from `_registry` (a collected
@@ -1508,8 +1528,9 @@ class OwnedRefList(_OwnedRefKind):
         When the -2 entries and `unnamed` differ in number, the -2 members
         are all left out (none is guessed), counted and logged once. A row
         with no -2 left beside a side list is a kernel's clear (K1's and
-        K2's StopFiring write an empty list): the side list is stale, not
-        a mismatch."""
+        K2's StopFiring write an empty list; the kernels never remove a -2
+        entry otherwise, Task 8 verified): the side list is stale, not a
+        mismatch (our design; _tidy drops it)."""
         n_unnamed = sum(1 for t in ids if t == REF_UNREPRESENTABLE)
         unnamed_ok = n_unnamed == len(unnamed) or n_unnamed == 0
         if not unnamed_ok:
@@ -2158,7 +2179,11 @@ def set_charge_watcher_row_value(w, value) -> bool:
 
 def _own_charge_value(weapon, w) -> None:
     """The weapon's row holds the watcher's value now: the watcher's own
-    copy goes."""
+    copy goes. Off the main thread the push was only queued, so the row
+    does not hold it yet: the watcher keeps its copy, and the drain's push
+    (_push_watch_value_of) owns it then (3a's rule, our design)."""
+    if _off_main():
+        return
     if _enabled and "_nslot" in weapon.__dict__:
         wd = getattr(w, "__dict__", None)
         if wd is not None:
@@ -6034,7 +6059,7 @@ def k1_fire(weapon, target, offset) -> bool:
         # §3.3, the Task 7 ruling). Liveness only, never read.
         try:
             if _h.combat_get_ref(h, _fid("_target")) == th:
-                weapon.__dict__["_target_keep"] = target
+                weapon.__dict__[type(weapon)._target._keep] = target
         except ValueError:
             pass
     return fired

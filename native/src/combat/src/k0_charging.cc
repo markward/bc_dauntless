@@ -839,12 +839,9 @@ void roll_back(Mirror& m, K0Session::Log& log) {
 }  // namespace
 
 K0Record K0Session::next() {
-    if (delivering_)
-        lost("next() while the previous record's writes are being "
-             "delivered (re-entered from the Python they run)");
     if (!s_) lost("no session is open");
     if (s_->done) lost("the session already returned DONE");
-    // The previous record's writes were delivered (its view ends here).
+    // A traced previous record's view of the log ends here.
     log_->clear();
     // A throw must leave the session, the counters and the mirror as they
     // were: every unreturned write undone (mirror == Python), so abandon()
