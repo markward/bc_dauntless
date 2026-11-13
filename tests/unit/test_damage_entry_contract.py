@@ -136,7 +136,8 @@ def test_the_layouts_are_the_native_ones():
                       for k, layout in eq.OPERANDS.items()}
     assert len(eq.HIT_PRESENT_FIELDS) == len(eq.OPERANDS[eq.HIT_PRESENT])
     assert len(eq.WEAPON_HIT_FIELDS) == len(eq.OPERANDS[eq.WEAPON_HIT])
-    assert set(eq.OPERANDS) == set(eq.DAMAGE_KINDS)
+    # every kind with a frozen layout: the damage kinds and the stage's
+    assert set(eq.OPERANDS) == set(eq.DAMAGE_KINDS | eq.STAGE_KINDS)
 
 
 def test_the_code_operands_are_the_native_constants():
