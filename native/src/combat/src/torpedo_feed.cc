@@ -60,23 +60,27 @@ Vec3 forward(const Vec3& v) {
     return {v[0] / mag, v[1] / mag, v[2] / mag};
 }
 
-// host_loop._camera_distance_fade(position), the emitter lights' Python
-// twin of this gate: change both. nullopt is Python's None (culled).
+// The torpedo lights' gate: dyn_light_camera_fade with this frame's knobs.
 std::optional<double> camera_fade(const TorpedoFeedCtx& ctx, const Vec3& p) {
-    if (!ctx.eye) return 1.0;
-    const Vec3& eye = *ctx.eye;
-    const double dx = p[0] - eye[0];
-    const double dy = p[1] - eye[1];
-    const double dz = p[2] - eye[2];
-    const double d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 >= ctx.cull * ctx.cull) return std::nullopt;
-    if (d2 <= ctx.fade_start * ctx.fade_start) return 1.0;
-    const double t =
-        (std::sqrt(d2) - ctx.fade_start) / (ctx.cull - ctx.fade_start);
-    return 1.0 - t * t * (3.0 - 2.0 * t);
+    return dyn_light_camera_fade(ctx.eye, ctx.fade_start, ctx.cull, p);
 }
 
 }  // namespace
+
+std::optional<double> dyn_light_camera_fade(const std::optional<Vec3>& eye,
+                                            double fade_start, double cull,
+                                            const Vec3& p) {
+    if (!eye) return 1.0;
+    const Vec3& e = *eye;
+    const double dx = p[0] - e[0];
+    const double dy = p[1] - e[1];
+    const double dz = p[2] - e[2];
+    const double d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= cull * cull) return std::nullopt;
+    if (d2 <= fade_start * fade_start) return 1.0;
+    const double t = (std::sqrt(d2) - fade_start) / (cull - fade_start);
+    return 1.0 - t * t * (3.0 - 2.0 * t);
+}
 
 namespace {
 

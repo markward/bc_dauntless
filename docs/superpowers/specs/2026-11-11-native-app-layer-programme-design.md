@@ -148,6 +148,18 @@ phases 0-5a took about three days).
    reference) and the per-pair helpers (ASK still uses them). If a
    collidable can still lack a row by then, that is a Stage 3 bug to fix,
    not a reason to keep the fallback.
+
+   The same goes for Stage 2's per-ship render fallback (closed 2026-11-13).
+   The render feed keeps the per-ship Python bodies
+   (`host_loop._cloak_decision_python`, `_running_level_python`,
+   `_ship_render_python`, `ShipGlowController.update`,
+   `_build_emitter_light_render_data`), and its production reason is now
+   only a ship with no mirror row (or a mirror that is not live). When
+   `_drop` is deleted, delete that path from each item's split and from
+   `native_render_feed._live()`'s callers. Keep the bodies only where a
+   dev-only tool still needs them: the forced glow preview and the Ship
+   Property Viewer's previewed player. Keep the frozen oracle
+   `tests/helpers/render_feed_oracle.py`.
 4. **SDK-called App methods** (`GetWorldLocation`, `GetShip`, property reads,
    ...) become thin reads of C++ state. The calls stay (SDK-forced); only
    their cost can go.

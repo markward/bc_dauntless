@@ -759,3 +759,145 @@ def test_register_baked_dispatches_box(monkeypatch):
     ctrl._registered = set(); ctrl._regions_of = None
     ctrl._register_baked(_Pod(), boost=False)
     assert rr.calls == [(7, (0.0, 0.0, 0.0), (1.0, 2.0, 3.0))]
+
+
+# ── unpowered subsystems go dark (Mark's ruling 2026-11-13) ─────────────────
+#
+# A subsystem with no power (its system's power slider at exactly 0.0, or a
+# radiation outage on it or its system) is OFFLINE: the destroyed look, no
+# flicker, no impulse boost or warp gain. Real engine subsystems, so the rule
+# reads the same surface the game does.
+
+from engine.appc import subsystems as _ss  # noqa: E402
+from engine.appc import weapon_subsystems as _ws  # noqa: E402
+
+
+def _real(sub):
+    sub.SetMaxCondition(100.0)
+    sub.SetCondition(100.0)
+    sub.SetDisabledPercentage(0.5)
+    return sub
+
+
+def _system_with_pods(system, names):
+    system = _real(system)
+    pods = [_real(_ss.ShipSubsystem(n)) for n in names]
+    for p in pods:
+        system.AddChildSubsystem(p)
+    return system, pods
+
+
+def test_sensor_slider_zero_is_offline_and_back_to_one_healthy():
+    sensors = _real(_ss.SensorSubsystem("Sensors"))
+    sensors.SetPowerPercentageWanted(0.0)
+    assert sg.glow_state(sensors) == sg.OFFLINE
+    sensors.SetPowerPercentageWanted(1.0)
+    assert sg.glow_state(sensors) == sg.HEALTHY
+
+
+def test_impulse_slider_zero_takes_its_pods_offline():
+    ies, pods = _system_with_pods(_ss.ImpulseEngineSubsystem("Impulse"),
+                                  ("Port Impulse", "Star Impulse"))
+    ies.SetPowerPercentageWanted(0.0)
+    assert [sg.glow_state(p) for p in pods] == [sg.OFFLINE, sg.OFFLINE]
+    assert sg.glow_state(ies) == sg.OFFLINE
+
+
+def test_warp_slider_zero_takes_its_pods_offline():
+    warp, pods = _system_with_pods(_ss.WarpEngineSubsystem("Warp"),
+                                   ("Port Nacelle", "Star Nacelle"))
+    warp.SetPowerPercentageWanted(0.0)
+    assert [sg.glow_state(p) for p in pods] == [sg.OFFLINE, sg.OFFLINE]
+
+
+def test_radiation_outage_on_the_system_is_offline():
+    warp, pods = _system_with_pods(_ss.WarpEngineSubsystem("Warp"),
+                                   ("Port Nacelle",))
+    sensors = _real(_ss.SensorSubsystem("Sensors"))
+    sensors._radiation_out = True
+    warp._radiation_out = True
+    assert sg.glow_state(sensors) == sg.OFFLINE
+    assert sg.glow_state(pods[0]) == sg.OFFLINE, "the parent's outage"
+    sensors._radiation_out = False
+    assert sg.glow_state(sensors) == sg.HEALTHY
+
+
+def test_partial_power_and_turn_off_change_nothing():
+    sensors = _real(_ss.SensorSubsystem("Sensors"))
+    sensors.SetPowerPercentageWanted(0.5)
+    assert sg.glow_state(sensors) == sg.HEALTHY
+    # IsOn() is NOT the rule (ImpulseEngineSubsystem is never turned on).
+    sensors.SetPowerPercentageWanted(1.0)
+    sensors.TurnOff()
+    assert sg.glow_state(sensors) == sg.HEALTHY
+
+
+def test_destroyed_dominates_offline_and_offline_dominates_disabled():
+    sensors = _real(_ss.SensorSubsystem("Sensors"))
+    sensors.SetPowerPercentageWanted(0.0)
+    sensors.SetCondition(40.0)          # disabled at 50%
+    assert sensors.IsDisabled()
+    assert sg.glow_state(sensors) == sg.OFFLINE
+    sensors.SetCondition(0.0)
+    assert sg.glow_state(sensors) == sg.DESTROYED
+
+
+def test_offline_looks_destroyed():
+    assert sg.dim_and_flicker(sg.OFFLINE) == (0.0, 0.0)
+
+
+def test_offline_suppresses_the_damage_flicker_and_snaps_back():
+    sensors = _real(_ss.SensorSubsystem("Sensors"))
+    ship = _Ship(warp=None, impulse=None, sensor=sensors)
+    rend = _FakeRenderer(results=[0])
+    ctrl = sg.ShipGlowController(
+        rend, instance_id=7, ship=ship,
+        regions_of=lambda sub: [{"shape": "Sphere",
+                                 "position": (0.0, 0.0, 0.0),
+                                 "radius": (0.5,)}]
+        if sub is sensors else [])
+    assert len(ctrl._regions) == 1
+    ctrl.update(now=10.0, is_player=True)
+    assert rend.dim_calls[-1] == (7, 0, 1.0, -1.0, 0.0)
+    sensors.SetCondition(90.0)          # a hit: 10 s of damage flicker
+    sensors.SetPowerPercentageWanted(0.0)
+    ctrl.update(now=11.0, is_player=True)
+    assert rend.dim_calls[-1] == (7, 0, 0.0, 11.0, 0.0), \
+        "offline: the destroyed sputter, not the damage flicker"
+    sensors.SetPowerPercentageWanted(1.0)
+    ctrl.update(now=30.0, is_player=True)
+    assert rend.dim_calls[-1] == (7, 0, 1.0, -1.0, 0.0), "snaps back on"
+
+
+def test_offline_impulse_region_gets_no_boost():
+    ies = _real(_ss.ImpulseEngineSubsystem("Impulse"))
+    ship = _Ship(warp=None, impulse=ies, sensor=None)
+    rend = _FakeRenderer(results=[0])
+    ctrl = sg.ShipGlowController(
+        rend, instance_id=7, ship=ship,
+        regions_of=lambda sub: [{"shape": "Sphere",
+                                 "position": (0.0, 0.0, 0.0),
+                                 "radius": (0.5,)}]
+        if sub is ies else [])
+    ctrl.update(now=1.0, throttle_frac=1.0, is_player=True)
+    assert rend.impulse_calls[-1][5] is True
+    ies.SetPowerPercentageWanted(0.0)
+    ctrl.update(now=2.0, throttle_frac=1.0, is_player=True)
+    assert rend.impulse_calls[-1][2:6] == (0.0, 0.0, 0.0, False)
+
+
+def test_running_lights_keep_the_plant_rule():
+    """Running lights read the power plant's condition only: the unpowered
+    rule is for glow regions and emitter lights (the ruling's scope)."""
+    from engine.appc import running_lights
+
+    class _Plant:
+        _radiation_out = True
+        def IsDestroyed(self): return False
+        def IsDisabled(self): return False
+
+    class _LitShip:
+        def IsDying(self): return False
+        def IsDead(self): return False
+        def GetPowerSubsystem(self): return _Plant()
+    assert running_lights.level_for(_LitShip(), 0.0, 1.0, 0.0) == 1.0

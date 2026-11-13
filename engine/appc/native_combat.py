@@ -226,6 +226,19 @@ _REQUIRED_BINDINGS = (
     # The collision step (Task 5).
     "combat_coll_begin", "combat_coll_next", "combat_coll_take_chunk_poses",
     "combat_coll_end",
+    # The native render feed (native App layer, Stage 2): glow_maps' dark
+    # state, items C and D (Task 4), item A (Task 5), item B (Task 6) and
+    # item E (Task 7).
+    "render_feed_set_dark", "render_feed_set_dark_global",
+    "render_feed_clear_dark", "render_feed_cloak",
+    "render_feed_running_levels", "render_feed_ships",
+    "render_feed_interp_mode", "render_feed_forget",
+    "render_feed_ships_cached", "render_feed_glow_register",
+    "render_feed_glow_update", "render_feed_glow_cached",
+    "render_feed_glow_constants", "render_feed_glow_forget",
+    "render_feed_emitters_set", "render_feed_emitters_forget",
+    "render_feed_emitters_clear", "render_feed_emitters_cached",
+    "render_feed_emitter_lights",
 )
 
 
@@ -1011,11 +1024,21 @@ def _handle_of(value, target: str) -> int:
     return t
 
 
+# Bumped by every push of a ShipSubsystem._children list (an assignment,
+# push_field after an in-place append, a registration or resync). Our design:
+# native_render_feed's glow item re-checks a controller's region classes
+# when it moved since the controller's last check, because render_feed.cc
+# walks an aggregate's LIVE children with the stock IsDisabled/IsDestroyed
+# rule (native_render_feed._glow_split). Monotonic for the process.
+_children_gen = 0
+
+
 class NativeRefList(NativeField):
     """An ORDERED list of references to mirrored objects of kind `target`
     (WeaponSystem._target_list, ShipSubsystem._children). Each entry pushes
     its handle, or -2 for a referent the mirror cannot name. An in-place
-    ``append`` is invisible to a descriptor: the site calls ``push_field``."""
+    ``append`` is invisible to a descriptor: the site calls ``push_field``.
+    A ``_children`` push bumps ``_children_gen``."""
 
     def __init__(self, target: str) -> None:
         super().__init__(list)
@@ -1025,6 +1048,9 @@ class NativeRefList(NativeField):
         return [_handle_of(v, self._target) for v in value]
 
     def _push(self, obj, h, value) -> None:
+        if self._key == "_children":
+            global _children_gen
+            _children_gen += 1
         try:
             v = self._encode(value)
         except (TypeError, ValueError, OverflowError):
@@ -2822,7 +2848,16 @@ def push_posed_parts(ship) -> None:
 # never-resolved slot (stamp 0) is stale.
 
 _part_gen = 1
-# ship handle -> the posed_part_names its slots were last resolved against
+# ship handle -> the names of the pose table last pushed for it, recorded
+# once its leaf is known (_push_pose_table): the order the mirror's table
+# is in. Learning the leaf re-pushes the table in posed_part_names order
+# (PartLeafField), and a push in another order moves _part_gen. Hull
+# pieces index these names (hull_bounds.push_native_pieces). ⚠️ The
+# mirror's order can still LAG posed_part_names: a rig snapshot, restore
+# or reset bumps the generation without a push, and a class shadowing
+# PartLeafField is only polled. Until the next resolve_part_slots pushes
+# the new order, native_render_feed._emit_split sends a rig whose
+# registration names differ from this entry to Python (our design).
 _slot_names: dict = {}
 # ship handle -> the _part_gen its slots were last resolved at
 _resolved_gen: dict = {}
@@ -2973,12 +3008,42 @@ class PartLeafField:
     def __set__(self, obj, value) -> None:
         obj.__dict__[self._name] = value
         _part_mark(obj)
+        _leaf_learned(obj)
 
     def __delete__(self, obj) -> None:
         try:
             del obj.__dict__[self._name]
         except KeyError:
             raise AttributeError(self._name) from None
+
+
+def _leaf_learned(obj) -> None:
+    """A registered ship's leaf became known: re-push its pose table now.
+    Before the leaf it went in sorted(poses) order (_pose_names); from now
+    on it must be in posed_part_names order, which the hull pieces (synced
+    by the same push) and an emitter registration index at once. Waiting
+    for the next step boundary's resolve_part_slots left a window in which
+    a collision read the wrong part's pose (our design)."""
+    if not _enabled or _leaf_known(obj) is None:
+        return
+    h = obj.__dict__.get("_nslot")
+    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
+        return
+    from engine.appc.ships import ShipClass
+    if not isinstance(obj, ShipClass):  # _push_extras' is_ship_class rule
+        return
+    if _off_main():
+        _queue_push(obj, _repush_leaf_table, None, "part_leaf")
+        return
+    _repush_leaf_table(obj, None)
+
+
+def _repush_leaf_table(obj, _arg) -> None:
+    h = obj.__dict__.get("_nslot")
+    if _enabled and h is not None:
+        # drop=False: a leaf may be learned mid-walk; an unencodable table
+        # stays as last pushed (the slots stay stale, the kernels' fallback).
+        _push_pose_table(obj, h, _posed_flag(obj), drop=False)
 
 
 def _leaf_known(ship):
@@ -3021,13 +3086,22 @@ def _pose_table(ship, names) -> list:
 
 def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
     """Push the pose table: empty while `flag` (has_posed_parts) is 0 --
-    the kernel never reads it then. A non-empty table whose names differ
-    from the ones the ship's slots were resolved against bumps the
-    generation first (R11): those slots index another table. A table that
-    cannot be encoded drops the ship's row -- unless `drop` is False (the
-    mid-walk heal): then nothing is pushed. True when it was pushed."""
+    the kernel never reads it then. Once the ship's leaf is known, every
+    push records its names in `_slot_names` (flag 0 too: they are what a
+    slot resolved now would index), and names that differ from the last
+    recorded ones bump the generation first (R11): anything resolved
+    against them -- part slots, an emitter registration -- indexes another
+    table. A table that cannot be encoded drops the ship's row -- unless
+    `drop` is False (the mid-walk heal): then nothing is pushed. True when
+    it was pushed."""
+    leafed = _leaf_known(ship) is not None
     if not flag:
         entries = []
+        if leafed and names is None:
+            try:
+                names = _pose_names(ship)
+            except (TypeError, ValueError, OverflowError, IndexError):
+                names = None    # not recorded; nothing indexes an empty table
     else:
         try:
             if names is None:
@@ -3037,9 +3111,11 @@ def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
             if drop:
                 _drop(ship)     # not representable: never leave a stale row
             return False
+    if leafed and names is not None:
+        names = tuple(names)
         prev = _slot_names.get(h)
+        _slot_names[h] = names
         if prev is not None and prev != names:
-            del _slot_names[h]
             bump_part_gen()
     _call(ship, _h.combat_set_part_poses, h, entries)
     if "_nslot" in ship.__dict__:
@@ -3114,14 +3190,14 @@ def resolve_part_slots(ship, drop=True) -> None:
             _part_pending.pop(h, None)
         return
     from engine.appc import articulation
-    gen = _part_gen
     names = articulation.posed_part_names(ship)
-    _slot_names[h] = names
     if not _push_pose_table(ship, h, _posed_flag(ship), names, drop):
-        _slot_names.pop(h, None)
         return
     if ship.__dict__.get("_nslot") != h:
         return
+    # After the push: a table in a new order moved the generation, and the
+    # slots below index that table.
+    gen = _part_gen
     raised = False
     if names:
         sub_kind = _kind("Subsystem")
@@ -6582,7 +6658,8 @@ def _count_skips(table, got, feed) -> None:
                   "the rest of the frame is drawn" % (feed, why))
 
 
-def beam_feed(ships, ship_instances, planet_instances=None) -> bool:
+def beam_feed(ships, ship_instances, planet_instances=None,
+              frames=None) -> bool:
     """This frame's phaser and tractor beam feeds, built natively from the
     mirror and pushed: True. False only when host_io has no native module
     (nothing is pushed). Part slots made stale since the last step boundary
@@ -6625,7 +6702,7 @@ def beam_feed(ships, ship_instances, planet_instances=None) -> bool:
         ctx["iids"] = _iids_table(ship_instances)
     ctx["view"] = vh
     ctx["origin"] = fr.render_origin()
-    ctx["frames"] = _beam_frames()
+    ctx["frames"] = _beam_frames() if frames is None else frames
     ctx["use_memo"] = _beam_step_memo.active()
     ctx["width_mutator"] = hl.PHASER_BEAM_WIDTH_MUTATOR
     ctx["phaser_brightness"] = hl.PHASER_BEAM_BRIGHTNESS
@@ -6692,11 +6769,13 @@ def reset_torpedo_feed_counts() -> None:
         _torp_skips[k] = 0
 
 
-def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
+def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     """This frame's torpedo descriptors and dynamic lights, built natively
     and pushed: True. False only when host_io has no native module (nothing
-    is pushed). The explosion and emitter lights are still the Python
-    builders' (`ship_instances`, `ship_emitters`, `player` are theirs)."""
+    is pushed). The explosion lights are the Python builder's; the emitter
+    lights the native render feed's (`ship_instances`, `ship_emitters`,
+    `player` are theirs). `frames` is the frame's _beam_frames() table when
+    the caller built it (built here otherwise, once, for both)."""
     global torpedo_feed_native
     hl = _feed_ready()
     if hl is None:
@@ -6718,11 +6797,13 @@ def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
     fr = _frames()
     view, vh = _view_handle(fr, _torp_skips, "torpedo feed")
     eye = hl._last_camera_eye
+    if vh != -1 and frames is None:
+        frames = _beam_frames()         # one table, shared with the lights
     try:
         _n_t, _n_l, skipped = _h.combat_torpedo_feed({
             "view": vh,
             "origin": fr.render_origin(),
-            "frames": _beam_frames() if vh != -1 else {},
+            "frames": frames if vh != -1 else {},
             "brightness": hl.TORPEDO_BRIGHTNESS,
             "light_radius_scale": hl._TORPEDO_LIGHT_RADIUS_SCALE,
             "light_intensity": hl._TORPEDO_LIGHT_INTENSITY,
@@ -6738,13 +6819,17 @@ def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
         skipped = dict(skipped, duplicate=repeats)
     if skipped:
         _count_skips(_torp_skips, skipped, "torpedo feed")
-    # The torpedo descriptors are pushed; the lights blend with the Python
-    # groups (an error in those is today's, raised as set_dynamic_lights
-    # raises it).
+    # The torpedo descriptors are pushed; the lights blend with the
+    # explosion lights (Python) and the emitter lights (the native render
+    # feed's item E, native_render_feed.emitter_lights: per ship, its Python
+    # body the fallback). An error
+    # in those is today's, raised as set_dynamic_lights raises it.
+    from engine.appc import native_render_feed
+    emitters = native_render_feed.emitter_lights(
+        ship_instances, ship_emitters, player, frames=frames)
     _h.set_dynamic_lights_budgeted(
         hl._build_explosion_light_render_data(),
-        hl._build_emitter_light_render_data(ship_instances, ship_emitters,
-                                            player=player),
+        emitters,
         (hl._LIGHT_CAP, hl._LIGHT_BUDGET_EXPLOSIONS,
          hl._LIGHT_BUDGET_TORPEDOES, hl._LIGHT_BUDGET_EMITTERS))
     torpedo_feed_native += 1

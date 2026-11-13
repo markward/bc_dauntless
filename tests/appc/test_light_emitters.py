@@ -236,3 +236,27 @@ def test_disabled_impulse_emitter_gets_no_throttle_brightening():
                                    throttle_frac=1.0, is_impulse=True,
                                    powered=True)
     assert hi == pytest.approx(lo)
+
+
+def test_phaser_bank_emitter_goes_off_when_its_system_is_unpowered():
+    """Mark's ruling 2026-11-13: an unpowered subsystem's emitter lights go
+    off. The slider targets the SYSTEM; the light sits on a bank."""
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
+
+    def real(sub):
+        sub.SetMaxCondition(100.0)
+        sub.SetCondition(100.0)
+        sub.SetDisabledPercentage(0.5)
+        return sub
+    system = real(PhaserSystem("Phasers"))
+    bank = real(PhaserBank("Bank 1"))
+    system.AddChildSubsystem(bank)
+    s = default_emitter_spec("point"); s["intensity"] = 3.0
+    assert resolve_emitter_intensity(s, bank, now=0.0) == pytest.approx(3.0)
+    system.SetPowerPercentageWanted(0.0)
+    assert resolve_emitter_intensity(s, bank, now=0.0) is None
+    system.SetPowerPercentageWanted(1.0)
+    system._radiation_out = True
+    assert resolve_emitter_intensity(s, bank, now=0.0) is None
+    system._radiation_out = False
+    assert resolve_emitter_intensity(s, bank, now=0.0) == pytest.approx(3.0)

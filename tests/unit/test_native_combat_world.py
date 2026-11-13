@@ -300,6 +300,9 @@ _REF_FIELDS = {"_containing_set", "_sensor_subsystem", "_cloaking_subsystem",
                "_power_subsystem", "_powered_consumers",
                # ... and its repair bay, queue and notified set (Task 5).
                "_repair_subsystem", "_queue", "_cannot_complete_notified",
+               # The warp engine slot, mirrored for the native collision
+               # step (native App layer stage 1).
+               "_warp_engine_subsystem",
                *_SYSTEM_FIELDS}
 _PER_PROCESS = {"obj_id", "xform_index", "xform_gen", "py_id"}
 

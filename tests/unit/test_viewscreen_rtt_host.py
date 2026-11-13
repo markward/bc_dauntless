@@ -10,13 +10,6 @@ class _FakeVS:
         return self._on
 
 
-class _FakeRenderer:
-    def __init__(self):
-        self.visibility = []   # (iid, visible)
-    def set_visible(self, iid, visible):
-        self.visibility.append((iid, visible))
-
-
 def test_feed_on_true_when_viewscreen_is_on():
     assert _viewscreen_feed_on(_FakeVS(1)) is True
 
@@ -26,25 +19,26 @@ def test_feed_off_when_viewscreen_off_or_missing():
     assert _viewscreen_feed_on(None) is False
 
 
+def _hidden(**kw):
+    from engine import hull_visibility
+    hull_visibility.clear()
+    _apply_bridge_player_visibility(None, **kw)
+    out = hull_visibility.hidden_iids()
+    hull_visibility.clear()
+    return out
+
+
 def test_player_hidden_in_bridge_view():
-    r = _FakeRenderer()
-    _apply_bridge_player_visibility(r, 42, is_bridge=True, spv_open=False)
-    assert r.visibility == [(42, False)]
+    assert _hidden(player_iid=42, is_bridge=True, spv_open=False) == {42}
 
 
 def test_player_visible_in_exterior_view():
-    r = _FakeRenderer()
-    _apply_bridge_player_visibility(r, 42, is_bridge=False, spv_open=False)
-    assert r.visibility == [(42, True)]
+    assert _hidden(player_iid=42, is_bridge=False, spv_open=False) == set()
 
 
 def test_no_visibility_change_while_spv_owns_frame():
-    r = _FakeRenderer()
-    _apply_bridge_player_visibility(r, 42, is_bridge=True, spv_open=True)
-    assert r.visibility == []
+    assert _hidden(player_iid=42, is_bridge=True, spv_open=True) == set()
 
 
 def test_no_op_without_player_instance():
-    r = _FakeRenderer()
-    _apply_bridge_player_visibility(r, None, is_bridge=True, spv_open=False)
-    assert r.visibility == []
+    assert _hidden(player_iid=None, is_bridge=True, spv_open=False) == set()

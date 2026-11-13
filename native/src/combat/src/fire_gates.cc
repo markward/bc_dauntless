@@ -167,6 +167,14 @@ CanFireResult energy_can_fire(const Mirror& m, int64_t h, bool pulse) {
 
 }  // namespace
 
+bool subsystem_class_is_disabled(const Mirror& m, const SubsystemRow& s) {
+    return is_disabled(m, s, 0);
+}
+
+bool subsystem_class_is_destroyed(const Mirror& m, const SubsystemRow& s) {
+    return is_destroyed(m, s, 0);
+}
+
 const AmmoRow* current_ammo_type(const Mirror& m,
                                  const SubsystemRow& torpedo_system) {
     const int64_t ammo_h = current_ammo_handle(m, torpedo_system);

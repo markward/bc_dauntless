@@ -42,6 +42,12 @@ class NativeTransformBuffer:
         self._tracked.add(iid)
         host_io.interp_track(iid, True, bool(compose))
 
+    def note_tracked(self, iids) -> None:
+        """`iids` were tracked natively already (the native ship render
+        feed, engine/appc/native_render_feed.py): record them here so
+        `has`, `sample` and `prune` see them."""
+        self._tracked.update(iids)
+
     def untrack(self, iid) -> None:
         self._tracked.discard(iid)
         host_io.interp_track(iid, False, False)

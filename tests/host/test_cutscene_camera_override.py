@@ -88,25 +88,21 @@ def test_player_ship_visible_while_cutscene_camera_active_in_bridge_state():
     cc = _active_cutscene_camera()
     assert cc is not None
 
-    class _R:
-        def __init__(self):
-            self.calls = []
-
-        def set_visible(self, iid, vis):
-            self.calls.append((iid, vis))
+    from engine import hull_visibility
 
     # On the bridge in state (is_bridge True) BUT a cutscene camera owns the
-    # frame → effective is_bridge False → ship visible.
-    r = _R()
-    _apply_bridge_player_visibility(r, 7, is_bridge=(True and cc is None),
+    # frame → effective is_bridge False → no hide reason, ship visible.
+    hull_visibility.clear()
+    _apply_bridge_player_visibility(None, 7, is_bridge=(True and cc is None),
                                     spv_open=False)
-    assert r.calls == [(7, True)]
+    assert hull_visibility.hidden_iids() == frozenset()
 
     # No cutscene camera → the normal hide-on-bridge still applies.
-    r2 = _R()
-    _apply_bridge_player_visibility(r2, 7, is_bridge=(True and None is None),
+    hull_visibility.clear()
+    _apply_bridge_player_visibility(None, 7, is_bridge=(True and None is None),
                                     spv_open=False)
-    assert r2.calls == [(7, False)]
+    assert hull_visibility.hidden_iids() == frozenset({7})
+    hull_visibility.clear()
     App.g_kSetManager.DeleteSet("DryDock")
 
 

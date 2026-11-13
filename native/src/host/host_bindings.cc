@@ -50,6 +50,7 @@
 #include "dauntless/combat/impulse.h"
 #include "dauntless/combat/motion_step.h"
 #include "dauntless/combat/published_poses.h"
+#include "dauntless/combat/render_feed.h"
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
@@ -781,6 +782,47 @@ void interp_forget(dauntless::InterpBuffer::Key k) {
     g_interp.erase(k);
     g_interp_drawn.erase(k);
     if (k == g_handover_key) g_handover.cancel();
+}
+
+// The bodies of set_instance_sim_source, interp_track and interp_snap,
+// shared with the native ship render feed (render_feed_ships) so the two
+// callers cannot drift. All no-ops on a stale id.
+void apply_sim_source(scenegraph::InstanceId id, int index,
+                      std::uint32_t generation, double scale,
+                      const glm::dvec3& view_offset) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;
+    inst->sim_xform_index = index < 0 ? -1 : index;
+    inst->sim_xform_generation = generation;
+    inst->sim_scale = scale;
+    inst->sim_view_offset = view_offset;
+}
+
+void apply_interp_track(scenegraph::InstanceId id, bool track, bool compose) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;
+    const auto k = interp_key(id);
+    if (!track) {
+        inst->interp_track = false;
+        inst->interp_compose = false;
+        inst->interp_live = false;
+        interp_forget(k);
+        return;
+    }
+    inst->interp_track = true;
+    inst->interp_compose = compose;
+    dauntless::Pose p{};
+    if (!g_interp.has(k) && sim_source_pose(*inst, p)) {
+        g_interp.capture(k, p);  // new: prev = cur = live
+    }
+}
+
+void apply_interp_snap(scenegraph::InstanceId id) {
+    const auto* inst = g_world.get(id);
+    dauntless::Pose p{};
+    if (inst != nullptr && inst->interp_track && sim_source_pose(*inst, p)) {
+        g_interp.snap(interp_key(id), p);
+    }
 }
 
 // The DRAWN pose of a tracked instance, the one interp_sample returns and
@@ -3087,6 +3129,168 @@ static dauntless::combat::FrameTable frame_table_from_py(py::handle frames) {
             std::get<0>(f), {std::get<1>(f), std::get<2>(f), std::get<3>(f)}};
     }
     return out;
+}
+
+// The bodies of the set_glow_region_dim / _gain / _impulse bindings, shared
+// with the native glow controller (render_feed_glow_update) so the two
+// cannot drift. A stale id, an out-of-range or inactive region: no-op.
+static scenegraph::Instance::GlowRegion* live_glow_region(scenegraph::InstanceId id,
+                                                     int region_index) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return nullptr;
+    if (region_index < 0 ||
+        region_index >= static_cast<int>(inst->glow_regions.size()))
+        return nullptr;
+    auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
+    return n.active ? &n : nullptr;
+}
+
+static glm::vec3 glow_gate_axis(float x, float y, float z) {
+    // Gate axis is a direction (model space) -- normalize, no scale.
+    const glm::vec3 a(x, y, z);
+    const float len = glm::length(a);
+    return (len > 1e-6f) ? (a / len) : glm::vec3(0.0f);
+}
+
+static void apply_glow_dim(scenegraph::InstanceId id, int region_index,
+                           float dim_target, float disable_time,
+                           float flicker) {
+    auto* n = live_glow_region(id, region_index);
+    if (n == nullptr) return;
+    n->dim_target = dim_target;
+    n->disable_time = disable_time;
+    n->flicker = flicker;
+}
+
+static void apply_glow_gain(scenegraph::InstanceId id, int region_index,
+                            float gain,
+                            std::tuple<float, float, float> gate_axis) {
+    auto* n = live_glow_region(id, region_index);
+    if (n == nullptr) return;
+    n->gain = gain;
+    n->impulse = false;   // a plain gain (warp regions) wins
+    n->gain_axis = glow_gate_axis(std::get<0>(gate_axis),
+                                  std::get<1>(gate_axis),
+                                  std::get<2>(gate_axis));
+}
+
+static void apply_glow_impulse(scenegraph::InstanceId id, int region_index,
+                               float start_frac, float target_frac, float t0,
+                               bool powered,
+                               std::tuple<float, float, float> gate_axis) {
+    auto* n = live_glow_region(id, region_index);
+    if (n == nullptr) return;
+    n->impulse = true;
+    n->imp_start = start_frac;
+    n->imp_target = target_frac;
+    n->imp_t0 = t0;
+    n->imp_powered = powered;
+    n->gain_axis = glow_gate_axis(std::get<0>(gate_axis),
+                                  std::get<1>(gate_axis),
+                                  std::get<2>(gate_axis));
+}
+
+// Apply the glow controller's ops (render_feed.h render_feed_glow_update)
+// through the bindings' own bodies, narrowing each double as pybind narrows
+// Python's float arguments. `log`, a list or None: one tuple per op, in
+// engine.renderer's argument order (the differential's record).
+static void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
+                           const std::vector<scenegraph::InstanceId>& ids,
+                           const std::vector<py::handle>& objs,
+                           const py::object& log) {
+    namespace cb = dauntless::combat;
+    const bool record = !log.is_none();
+    const cb::GlowTwins tw = cb::glow_twins();
+    const auto axis = [](const cb::Vec3& v) {
+        return std::make_tuple(static_cast<float>(v[0]),
+                               static_cast<float>(v[1]),
+                               static_cast<float>(v[2]));
+    };
+    const auto axis_py = [](const cb::Vec3& v) {
+        return py::make_tuple(v[0], v[1], v[2]);
+    };
+    for (const cb::GlowOp& op : ops) {
+        const scenegraph::InstanceId id = ids[op.row];
+        const py::handle obj = objs[op.row];
+        switch (op.kind) {
+        case cb::GlowOpKind::Dim:
+            apply_glow_dim(id, op.idx, static_cast<float>(op.a),
+                           static_cast<float>(op.b), static_cast<float>(op.c));
+            if (record)
+                log.attr("append")(py::make_tuple("glow_dim", obj, op.idx,
+                                                  op.a, op.b, op.c));
+            break;
+        case cb::GlowOpKind::Impulse:
+            apply_glow_impulse(id, op.idx, static_cast<float>(op.a),
+                               static_cast<float>(op.b),
+                               static_cast<float>(op.c), op.powered,
+                               axis(tw.impulse_aft_axis));
+            if (record)
+                log.attr("append")(py::make_tuple(
+                    "glow_impulse", obj, op.idx, op.a, op.b, op.c, op.powered,
+                    axis_py(tw.impulse_aft_axis)));
+            break;
+        case cb::GlowOpKind::Gain:
+            apply_glow_gain(id, op.idx, static_cast<float>(op.a),
+                            axis(tw.warp_whole_axis));
+            if (record)
+                log.attr("append")(py::make_tuple(
+                    "glow_gain", obj, op.idx, op.a,
+                    axis_py(tw.warp_whole_axis)));
+            break;
+        }
+    }
+}
+
+// Apply the ship render feed's ops (render_feed.h render_feed_ships /
+// render_feed_interp_mode) to the renderer, through the same bodies as the
+// set_emissive_scale / set_instance_sim_source / interp_snap / interp_track
+// / interp_set_live bindings. ids[op.row] is the instance, objs[op.row] its
+// Python iid; `log` (a list, or None in production) gets one tuple per op.
+static void apply_ship_ops(const std::vector<dauntless::combat::ShipOp>& ops,
+                           const std::vector<scenegraph::InstanceId>& ids,
+                           const std::vector<py::handle>& objs,
+                           const py::object& log) {
+    namespace cb = dauntless::combat;
+    const bool record = !log.is_none();
+    for (const cb::ShipOp& op : ops) {
+        const scenegraph::InstanceId id = ids[op.row];
+        const py::handle obj = objs[op.row];
+        switch (op.kind) {
+        case cb::ShipOpKind::Emissive:
+            // set_emissive_scale's float parameter.
+            g_world.set_emissive_scale(id, static_cast<float>(op.value));
+            if (record)
+                log.attr("append")(py::make_tuple("emissive", obj, op.value));
+            break;
+        case cb::ShipOpKind::SimSource:
+            // host_io.set_instance_sim_source's int(index), int(generation)
+            // into the binding's int / uint32.
+            apply_sim_source(id, static_cast<int>(op.index),
+                             static_cast<std::uint32_t>(op.generation),
+                             op.value,
+                             glm::dvec3(op.off[0], op.off[1], op.off[2]));
+            if (record)
+                log.attr("append")(py::make_tuple(
+                    "sim_source", obj, op.index, op.generation, op.value,
+                    py::make_tuple(op.off[0], op.off[1], op.off[2])));
+            break;
+        case cb::ShipOpKind::Snap:
+            apply_interp_snap(id);
+            if (record) log.attr("append")(py::make_tuple("snap", obj));
+            break;
+        case cb::ShipOpKind::Track:
+            apply_interp_track(id, true, true);
+            if (record)
+                log.attr("append")(py::make_tuple("track", obj, true));
+            break;
+        case cb::ShipOpKind::Live:
+            if (auto* inst = g_world.get(id)) inst->interp_live = op.live;
+            if (record)
+                log.attr("append")(py::make_tuple("live", obj, op.live));
+            break;
+        }
+    }
 }
 
 // One set_dynamic_lights dict, parsed (shared by set_dynamic_lights and
@@ -10729,14 +10933,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_instance_sim_source",
           [](scenegraph::InstanceId id, int index, std::uint32_t generation,
              double scale, std::tuple<double, double, double> view_offset) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              inst->sim_xform_index = index < 0 ? -1 : index;
-              inst->sim_xform_generation = generation;
-              inst->sim_scale = scale;
-              inst->sim_view_offset = glm::dvec3(std::get<0>(view_offset),
-                                                 std::get<1>(view_offset),
-                                                 std::get<2>(view_offset));
+              apply_sim_source(id, index, generation, scale,
+                               glm::dvec3(std::get<0>(view_offset),
+                                          std::get<1>(view_offset),
+                                          std::get<2>(view_offset)));
           },
           py::arg("iid"), py::arg("index"), py::arg("generation"),
           py::arg("scale"), py::arg("view_offset"),
@@ -10786,22 +10986,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // never inside frame() (tests/host/test_attached_lights_resolve_ordering).
     m.def("interp_track",
           [](scenegraph::InstanceId id, bool track, bool compose) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              const auto k = interp_key(id);
-              if (!track) {
-                  inst->interp_track = false;
-                  inst->interp_compose = false;
-                  inst->interp_live = false;
-                  interp_forget(k);
-                  return;
-              }
-              inst->interp_track = true;
-              inst->interp_compose = compose;
-              dauntless::Pose p{};
-              if (!g_interp.has(k) && sim_source_pose(*inst, p)) {
-                  g_interp.capture(k, p);  // new: prev = cur = live
-              }
+              apply_interp_track(id, track, compose);
           },
           py::arg("iid"), py::arg("track"), py::arg("compose"),
           "Track a render instance in the native interpolation buffer (its "
@@ -10834,14 +11019,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "instance with a valid sim source; a stale source is skipped (its "
           "last snapshot is kept).");
     m.def("interp_snap",
-          [](scenegraph::InstanceId id) {
-              const auto* inst = g_world.get(id);
-              dauntless::Pose p{};
-              if (inst != nullptr && inst->interp_track &&
-                  sim_source_pose(*inst, p)) {
-                  g_interp.snap(interp_key(id), p);
-              }
-          },
+          [](scenegraph::InstanceId id) { apply_interp_snap(id); },
           py::arg("iid"),
           "prev = cur = the live store pose: a discontinuity for one instance.");
     m.def("interp_reset_all",
@@ -15577,15 +15755,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_glow_region_dim",
           [](scenegraph::InstanceId id, int region_index,
              float dim_target, float disable_time, float flicker) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              if (region_index < 0 ||
-                  region_index >= static_cast<int>(inst->glow_regions.size())) return;
-              auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
-              if (!n.active) return;
-              n.dim_target = dim_target;
-              n.disable_time = disable_time;
-              n.flicker = flicker;
+              apply_glow_dim(id, region_index, dim_target, disable_time,
+                             flicker);
           },
           py::arg("instance_id"), py::arg("region_index"),
           py::arg("dim_target"), py::arg("disable_time"), py::arg("flicker"),
@@ -15596,19 +15767,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_glow_region_gain",
           [](scenegraph::InstanceId id, int region_index, float gain,
              std::tuple<float, float, float> gate_axis) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              if (region_index < 0 ||
-                  region_index >= static_cast<int>(inst->glow_regions.size())) return;
-              auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
-              if (!n.active) return;
-              n.gain = gain;
-              n.impulse = false;   // a plain gain (warp regions) wins
-              // Gate axis is a direction (model space) — normalize, no scale.
-              glm::vec3 a(std::get<0>(gate_axis), std::get<1>(gate_axis),
-                          std::get<2>(gate_axis));
-              const float len = glm::length(a);
-              n.gain_axis = (len > 1e-6f) ? (a / len) : glm::vec3(0.0f);
+              apply_glow_gain(id, region_index, gain, gate_axis);
           },
           py::arg("instance_id"), py::arg("region_index"), py::arg("gain"),
           py::arg("gate_axis") = std::make_tuple(0.0f, 0.0f, 0.0f),
@@ -15621,21 +15780,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](scenegraph::InstanceId id, int region_index, float start_frac,
              float target_frac, float t0, bool powered,
              std::tuple<float, float, float> gate_axis) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              if (region_index < 0 ||
-                  region_index >= static_cast<int>(inst->glow_regions.size())) return;
-              auto& n = inst->glow_regions[static_cast<std::size_t>(region_index)];
-              if (!n.active) return;
-              n.impulse = true;
-              n.imp_start = start_frac;
-              n.imp_target = target_frac;
-              n.imp_t0 = t0;
-              n.imp_powered = powered;
-              glm::vec3 a(std::get<0>(gate_axis), std::get<1>(gate_axis),
-                          std::get<2>(gate_axis));
-              const float len = glm::length(a);
-              n.gain_axis = (len > 1e-6f) ? (a / len) : glm::vec3(0.0f);
+              apply_glow_impulse(id, region_index, start_frac, target_frac,
+                                 t0, powered, gate_axis);
           },
           py::arg("instance_id"), py::arg("region_index"), py::arg("start_frac"),
           py::arg("target_frac"), py::arg("t0"), py::arg("powered"),
@@ -17048,6 +17194,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // freed or stale handle) cannot keep the reference.
                   k1_launch_module_release(h);
                   cb::collision_store().forget(cb::kCollObject, h);
+                  // The render feed's per-handle state (render_feed.h): the
+                  // ship cache's iids of this row, the glow states and the
+                  // emitter registrations naming it (as the ship or a
+                  // region's / an emitter's subsystem) and its dark flag.
+                  cb::ship_feed_cache().forget_handle(h);
+                  cb::glow_cache().forget_handle(h);
+                  cb::emitter_store().forget_handle(h);
+                  cb::dark_state().forget(h);
                   cb::mirror().unregister_row(h);
               });
         m.def("combat_set_f", [fld](std::int64_t h, int f, double v) {
@@ -17198,6 +17352,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::k3_kernel().clear();
                   cb::mirror().clear();
                   cb::collision_store().clear();
+                  cb::ship_feed_cache().clear();
+                  cb::glow_cache().clear();
+                  cb::emitter_store().clear();
+                  cb::dark_state().clear_objects();
                   k1_launch_modules_clear();
               },
               "Drop every row (tests only; rows normally live as long as their "
@@ -19479,6 +19637,438 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "the torpedo table; returns (n_torpedoes, n_torpedo_lights, "
               "{skip reason: count}). A torpedo the table cannot answer is "
               "skipped and counted, never raised.");
+        // The native render feed (native App layer Stage 2, render_feed.h):
+        // glow_maps.is_dark's state, pushed by glow_maps on every change.
+        m.def("render_feed_set_dark",
+              [](std::int64_t handle, bool dark) {
+                  cb::dark_state().set(handle, dark);
+              },
+              py::arg("handle"), py::arg("dark"));
+        m.def("render_feed_set_dark_global",
+              [](bool dark) { cb::dark_state().set_global(dark); },
+              py::arg("dark"));
+        m.def("render_feed_clear_dark",
+              [] { cb::dark_state().clear_objects(); },
+              "Forget every per-object disable (glow_maps' epoch bump).");
+        // Item C: rows (ship handle, key) in roster order, the key the
+        // caller's row position (never an InstanceId: render_feed.h
+        // CloakRow); returns ([(key, frac)] for set_cloak_ships, [key] to
+        // hide for "cloak", [key] the mirror could not answer: run the
+        // Python body).
+        m.def("render_feed_cloak",
+              [](const std::vector<std::pair<std::int64_t, std::int64_t>>&
+                     rows,
+                 std::int64_t player_handle) {
+                  std::vector<cb::CloakRow> in;
+                  in.reserve(rows.size());
+                  for (const auto& r : rows) in.push_back({r.first, r.second});
+                  cb::CloakOut out;
+                  cb::render_feed_cloak(cb::mirror(), in, player_handle, out);
+                  return py::make_tuple(out.push, out.hide, out.fallback);
+              },
+              py::arg("rows"), py::arg("player_handle"));
+        // Item D: rows (ship handle, key, phase); cloak_fracs {key: frac}
+        // from item C this frame. Returns ([(key, level)], [key] the mirror
+        // could not answer: run the Python body).
+        m.def("render_feed_running_levels",
+              [](const std::vector<std::tuple<std::int64_t, std::int64_t,
+                                              double>>& rows,
+                 const std::unordered_map<std::int64_t, double>& cloak_fracs,
+                 double now) {
+                  std::vector<cb::RunningRow> in;
+                  in.reserve(rows.size());
+                  for (const auto& r : rows)
+                      in.push_back({std::get<0>(r), std::get<1>(r),
+                                    std::get<2>(r)});
+                  std::vector<std::pair<std::int64_t, double>> levels;
+                  std::vector<std::int64_t> fallback;
+                  levels.reserve(in.size());
+                  cb::render_feed_running_levels(cb::mirror(),
+                                                 cb::dark_state(), in,
+                                                 cloak_fracs, now, levels,
+                                                 fallback);
+                  return py::make_tuple(levels, fallback);
+              },
+              py::arg("rows"), py::arg("cloak_fracs"), py::arg("now"));
+        // Item A (render_feed.h render_feed_ships): rows [(ship handle,
+        // iid)], the iid an InstanceId (anything else falls back); applies
+        // each op to the renderer here, through the same bodies as
+        // set_emissive_scale / set_instance_sim_source / interp_snap /
+        // interp_track / interp_set_live. Returns the row indices the
+        // mirror could not answer (run the Python body for those). `log`,
+        // a list or None: each applied op is appended as a tuple (the
+        // differential's record; production passes None).
+        m.def("render_feed_ships",
+              [](const py::list& rows, const py::dict& frames,
+                 const py::object& player_iid, bool player_interpolated,
+                 double hd_boost, double model_scale, std::int64_t view,
+                 const py::object& log) {
+                  std::vector<cb::ShipRow> in;
+                  std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
+                  std::vector<std::size_t> fallback;
+                  in.reserve(rows.size());
+                  pos.reserve(rows.size());
+                  for (std::size_t i = 0; i < rows.size(); ++i) {
+                      const py::tuple t = rows[i].cast<py::tuple>();
+                      const py::handle iid = t[1];
+                      if (!py::isinstance<scenegraph::InstanceId>(iid)) {
+                          fallback.push_back(i);
+                          continue;
+                      }
+                      const auto id = iid.cast<scenegraph::InstanceId>();
+                      in.push_back({t[0].cast<std::int64_t>(),
+                                    cb::InstanceId{id.index, id.generation}});
+                      pos.push_back(i);
+                  }
+                  const cb::FrameTable table = frame_table_from_py(frames);
+                  cb::ShipFeedInputs args;
+                  if (py::isinstance<scenegraph::InstanceId>(player_iid)) {
+                      const auto p = player_iid.cast<scenegraph::InstanceId>();
+                      args.player = cb::InstanceId{p.index, p.generation};
+                  }
+                  args.player_interpolated = player_interpolated;
+                  args.hd_boost = hd_boost;
+                  args.model_scale = model_scale;
+                  args.view = view;
+                  args.frames = &table;
+                  std::vector<cb::ShipOp> ops;
+                  std::vector<std::size_t> fb;
+                  ops.reserve(in.size());
+                  cb::render_feed_ships(cb::mirror(), cb::dark_state(), in,
+                                        args, cb::ship_feed_cache(), ops, fb);
+                  for (std::size_t k : fb) fallback.push_back(pos[k]);
+                  std::vector<scenegraph::InstanceId> ids;
+                  std::vector<py::handle> objs;
+                  ids.reserve(in.size());
+                  objs.reserve(in.size());
+                  for (std::size_t k = 0; k < in.size(); ++k) {
+                      ids.push_back({in[k].iid.index, in[k].iid.generation});
+                      objs.push_back(rows[pos[k]].cast<py::tuple>()[1]);
+                  }
+                  apply_ship_ops(ops, ids, objs, log);
+                  std::sort(fallback.begin(), fallback.end());
+                  return fallback;
+              },
+              py::arg("rows"), py::arg("frames"), py::arg("player_iid"),
+              py::arg("player_interpolated"), py::arg("hd_boost"),
+              py::arg("model_scale"), py::arg("view"),
+              py::arg("log") = py::none());
+        // The frame's pre-sync player mode, while the player's item runs
+        // natively (render_feed.h render_feed_interp_mode): the same cache
+        // the sync reads. A non-InstanceId is a no-op.
+        m.def("render_feed_interp_mode",
+              [](std::int64_t handle, const py::object& iid, bool live,
+                 const py::object& log) {
+                  if (!py::isinstance<scenegraph::InstanceId>(iid)) return;
+                  const auto id = iid.cast<scenegraph::InstanceId>();
+                  std::vector<cb::ShipOp> ops;
+                  cb::render_feed_interp_mode(
+                      cb::ship_feed_cache(), handle,
+                      cb::InstanceId{id.index, id.generation}, live, ops);
+                  apply_ship_ops(ops, {id}, {iid}, log);
+              },
+              py::arg("handle"), py::arg("iid"), py::arg("live"),
+              py::arg("log") = py::none());
+        // Forget the ship cache's "last pushed" for one render instance
+        // (instance removal, a path change); a non-InstanceId is a no-op.
+        m.def("render_feed_forget",
+              [](const py::object& iid) {
+                  if (!py::isinstance<scenegraph::InstanceId>(iid)) return;
+                  const auto id = iid.cast<scenegraph::InstanceId>();
+                  cb::ship_feed_cache().forget(
+                      cb::InstanceId{id.index, id.generation});
+              },
+              py::arg("iid"));
+        // The same for the glow controller's state (item B): instance
+        // removal only (item A's path change must not reset it).
+        m.def("render_feed_glow_forget",
+              [](const py::object& iid) {
+                  if (!py::isinstance<scenegraph::InstanceId>(iid)) return;
+                  const auto id = iid.cast<scenegraph::InstanceId>();
+                  cb::glow_cache().forget(
+                      cb::InstanceId{id.index, id.generation});
+              },
+              py::arg("iid"));
+        m.def("render_feed_ships_cached",
+              [] { return cb::ship_feed_cache().size(); },
+              "How many render instances the ship cache holds (tests).");
+        // Item B (render_feed.h GlowCache): the ship (Object handle) of one
+        // instance and its glow regions as ShipGlowController registered them, [(region index, Subsystem
+        // handle, boost, warp)], replacing any state it had with a fresh
+        // one; `warp_unknown` after a path change (each warp region sends
+        // its gain once). A non-InstanceId is a TypeError.
+        m.def("render_feed_glow_register",
+              [](std::int64_t handle, scenegraph::InstanceId id,
+                 const std::vector<std::tuple<int, std::int64_t, bool, bool>>&
+                     regions,
+                 bool warp_unknown) {
+                  std::vector<cb::GlowRegionSpec> specs;
+                  specs.reserve(regions.size());
+                  for (const auto& r : regions)
+                      specs.push_back({std::get<0>(r), std::get<1>(r),
+                                       std::get<2>(r), std::get<3>(r)});
+                  cb::glow_cache().register_ship(
+                      cb::InstanceId{id.index, id.generation}, handle, specs,
+                      warp_unknown);
+              },
+              py::arg("handle"), py::arg("iid"), py::arg("regions"),
+              py::arg("warp_unknown"));
+        // Item B (render_feed.h render_feed_glow_update): rows [(ship handle,
+        // iid)], the iid an InstanceId (anything else falls back);
+        // `player_row` the player's row index (-1 none, our design: by row,
+        // never by iid -- see CloakRow); `player_throttle` None or the
+        // notch fraction; `player_warp` None or (drive, burst). Applies each
+        // op to the renderer here. Returns the row indices the mirror could
+        // not answer (run ShipGlowController.update for those). `log` as
+        // render_feed_ships'.
+        m.def("render_feed_glow_update",
+              [](const py::list& rows, double now, std::int64_t player_row,
+                 std::optional<double> player_throttle,
+                 std::optional<std::pair<double, double>> player_warp,
+                 const py::object& log) {
+                  std::vector<cb::GlowRow> in;
+                  std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
+                  std::vector<std::size_t> fallback;
+                  in.reserve(rows.size());
+                  pos.reserve(rows.size());
+                  cb::GlowInputs args;
+                  args.now = now;
+                  args.player_throttle = player_throttle;
+                  args.player_warp = player_warp;
+                  for (std::size_t i = 0; i < rows.size(); ++i) {
+                      const py::tuple t = rows[i].cast<py::tuple>();
+                      const py::handle iid = t[1];
+                      if (!py::isinstance<scenegraph::InstanceId>(iid)) {
+                          fallback.push_back(i);
+                          continue;
+                      }
+                      const auto id = iid.cast<scenegraph::InstanceId>();
+                      if (static_cast<std::int64_t>(i) == player_row)
+                          args.player_row =
+                              static_cast<std::int64_t>(in.size());
+                      in.push_back({t[0].cast<std::int64_t>(),
+                                    cb::InstanceId{id.index, id.generation}});
+                      pos.push_back(i);
+                  }
+                  std::vector<cb::GlowOp> ops;
+                  std::vector<std::size_t> fb;
+                  cb::render_feed_glow_update(cb::mirror(), in, args,
+                                              cb::glow_cache(), ops, fb);
+                  for (std::size_t k : fb) fallback.push_back(pos[k]);
+                  std::vector<scenegraph::InstanceId> ids;
+                  std::vector<py::handle> objs;
+                  ids.reserve(in.size());
+                  objs.reserve(in.size());
+                  for (std::size_t k = 0; k < in.size(); ++k) {
+                      ids.push_back({in[k].iid.index, in[k].iid.generation});
+                      objs.push_back(rows[pos[k]].cast<py::tuple>()[1]);
+                  }
+                  apply_glow_ops(ops, ids, objs, log);
+                  std::sort(fallback.begin(), fallback.end());
+                  return fallback;
+              },
+              py::arg("rows"), py::arg("now"), py::arg("player_row"),
+              py::arg("player_throttle"), py::arg("player_warp"),
+              py::arg("log") = py::none());
+        m.def("render_feed_glow_cached",
+              [] { return cb::glow_cache().size(); },
+              "How many render instances the glow cache holds (tests).");
+        // The glow tunables render_feed.cc holds, by subsystem_glow's names
+        // (the twin test compares them with the Python module's).
+        m.def("render_feed_glow_constants", [] {
+            const cb::GlowTwins t = cb::glow_twins();
+            py::dict d;
+            d["DAMAGE_FLICKER_SECS_PER_PERCENT"] =
+                t.damage_flicker_secs_per_percent;
+            d["IMPULSE_EASE_TAU"] = t.impulse_ease_tau;
+            d["IMPULSE_SETTLE_EPS"] = t.impulse_settle_eps;
+            d["WARP_GAIN_MAX"] = t.warp_gain_max;
+            d["WARP_BURST_GAIN"] = t.warp_burst_gain;
+            d["WARP_PULSE_FREQ_HZ"] = t.warp_pulse_freq_hz;
+            d["WARP_PULSE_AMP"] = t.warp_pulse_amp;
+            d["AI_GLOW_POLL_S"] = t.ai_glow_poll_s;
+            d["IMPULSE_AFT_AXIS"] = py::make_tuple(
+                t.impulse_aft_axis[0], t.impulse_aft_axis[1],
+                t.impulse_aft_axis[2]);
+            d["WARP_WHOLE_AXIS"] = py::make_tuple(
+                t.warp_whole_axis[0], t.warp_whole_axis[1],
+                t.warp_whole_axis[2]);
+            d["GAIN_IDLE"] = t.gain_idle;
+            d["GAIN_MAX"] = t.gain_max;
+            d["PULSE_FREQ_HZ"] = t.pulse_freq_hz;
+            d["PULSE_AMP"] = t.pulse_amp;
+            return d;
+        });
+        // Item E (render_feed.h EmitterStore): one instance's emitter lights
+        // as host_loop._build_ship_emitter_cache made them, replacing any it
+        // had: the ship (Object handle), whether its part slots were
+        // resolved against posed part names (`rigged`) and at which part
+        // generation, and per emitter (Subsystem handle, is_impulse,
+        // is_warp, phase, base intensity, part slot, kind 0 point / 1
+        // strip / 2 cone, position, position_b, color, direction, up,
+        // radius, intensity, spot_tan_x, spot_tan_y), the struct's values.
+        m.def("render_feed_emitters_set",
+              [](std::int64_t handle, scenegraph::InstanceId id, bool rigged,
+                 std::uint64_t part_gen, const py::list& emitters) {
+                  using V = std::tuple<double, double, double>;
+                  auto vec = [](const py::handle& h) {
+                      const V v = h.cast<V>();
+                      return cb::Vec3{std::get<0>(v), std::get<1>(v),
+                                      std::get<2>(v)};
+                  };
+                  cb::EmitterShip reg;
+                  reg.ship = handle;
+                  reg.rigged = rigged;
+                  reg.part_gen = part_gen;
+                  reg.emitters.reserve(emitters.size());
+                  for (const py::handle& h : emitters) {
+                      const py::tuple t = h.cast<py::tuple>();
+                      if (t.size() != 16)
+                          throw py::value_error(
+                              "render_feed_emitters_set: an emitter is a "
+                              "16-tuple");
+                      cb::EmitterSpec e;
+                      e.sub = t[0].cast<std::int64_t>();
+                      e.is_impulse = t[1].cast<bool>();
+                      e.is_warp = t[2].cast<bool>();
+                      e.phase = t[3].cast<double>();
+                      e.base = t[4].cast<double>();
+                      e.slot = t[5].cast<std::int32_t>();
+                      const int kind = t[6].cast<int>();
+                      if (kind < 0 || kind > 2)
+                          throw py::value_error(
+                              "render_feed_emitters_set: kind is 0, 1 or 2");
+                      e.kind = static_cast<cb::EmitterSpec::Kind>(kind);
+                      e.position = vec(t[7]);
+                      e.position_b = vec(t[8]);
+                      e.color = vec(t[9]);
+                      e.direction = vec(t[10]);
+                      e.up = vec(t[11]);
+                      e.radius = t[12].cast<double>();
+                      e.intensity = t[13].cast<double>();
+                      e.spot_tan_x = t[14].cast<double>();
+                      e.spot_tan_y = t[15].cast<double>();
+                      reg.emitters.push_back(e);
+                  }
+                  cb::emitter_store().set(
+                      cb::InstanceId{id.index, id.generation}, std::move(reg));
+              },
+              py::arg("handle"), py::arg("iid"), py::arg("rigged"),
+              py::arg("part_gen"), py::arg("emitters"));
+        m.def("render_feed_emitters_forget",
+              [](const py::object& iid) {
+                  if (!py::isinstance<scenegraph::InstanceId>(iid)) return;
+                  const auto id = iid.cast<scenegraph::InstanceId>();
+                  cb::emitter_store().forget(
+                      cb::InstanceId{id.index, id.generation});
+              },
+              py::arg("iid"));
+        m.def("render_feed_emitters_clear",
+              [] { cb::emitter_store().clear(); });
+        m.def("render_feed_emitters_cached",
+              [] { return cb::emitter_store().size(); },
+              "How many render instances the emitter store holds (tests).");
+        // Item E (render_feed.h render_feed_emitter_lights): rows [(ship
+        // handle, iid, maybe_detached)], the iid an InstanceId; the
+        // severed structure-part mask is read here, per row, from the
+        // instance (instance_severed_parts' read). Returns (lights,
+        // unregistered): `lights` one entry per row, None where the row
+        // falls back (run the Python body for it) else the row's light
+        // dicts, each exactly _build_emitter_light_render_data's (keys in
+        // its order, `instance_id` the caller's own object); `unregistered`
+        // the fallback rows that had no registration; `reasons` {row: text}
+        // for the fallbacks that are not routine transients (severed or
+        // detached part, stale slots).
+        m.def("render_feed_emitter_lights",
+              [](const py::list& rows, double now, std::int64_t player_row,
+                 std::optional<std::pair<double, double>> player_warp,
+                 std::int64_t view, const py::dict& frames,
+                 std::optional<std::tuple<double, double, double>> eye,
+                 double fade_start, double cull) {
+                  std::vector<cb::EmitterRow> in;
+                  in.reserve(rows.size());
+                  std::vector<py::handle> objs;
+                  objs.reserve(rows.size());
+                  for (const py::handle& h : rows) {
+                      const py::tuple t = h.cast<py::tuple>();
+                      const auto id = t[1].cast<scenegraph::InstanceId>();
+                      const auto* inst = g_world.get(id);
+                      in.push_back({t[0].cast<std::int64_t>(),
+                                    cb::InstanceId{id.index, id.generation},
+                                    t[2].cast<bool>(),
+                                    inst == nullptr ? 0u
+                                                    : inst->severed_parts});
+                      objs.push_back(t[1]);
+                  }
+                  const cb::FrameTable table = frame_table_from_py(frames);
+                  cb::EmitterInputs args;
+                  args.now = now;
+                  args.player_row = player_row;
+                  args.player_warp = player_warp;
+                  args.view = view;
+                  args.frames = &table;
+                  if (eye)
+                      args.eye = cb::Vec3{std::get<0>(*eye), std::get<1>(*eye),
+                                          std::get<2>(*eye)};
+                  args.fade_start = fade_start;
+                  args.cull = cull;
+                  std::vector<cb::EmitterLight> out;
+                  std::vector<std::pair<std::size_t, cb::EmitterFallback>> fb;
+                  std::vector<std::pair<std::size_t, std::string>> why_text;
+                  cb::render_feed_emitter_lights(cb::mirror(), cb::dark_state(),
+                                                 cb::emitter_store(), in, args,
+                                                 out, fb, &why_text);
+                  py::list per_row(in.size());
+                  for (std::size_t i = 0; i < in.size(); ++i)
+                      per_row[i] = py::list();
+                  py::list unregistered;
+                  for (const auto& [row, why] : fb) {
+                      per_row[row] = py::none();
+                      if (why == cb::EmitterFallback::Unregistered)
+                          unregistered.append(row);
+                  }
+                  auto tup = [](const cb::Vec3& v) {
+                      return py::make_tuple(v[0], v[1], v[2]);
+                  };
+                  for (const cb::EmitterLight& l : out) {
+                      // emitter_spec_to_struct's keys, in its order, then
+                      // the producer's intensity and instance_id.
+                      py::dict d;
+                      d["position"] = tup(l.position);
+                      d["color"] = tup(l.color);
+                      d["radius"] = l.radius;
+                      d["intensity"] = l.intensity;
+                      if (l.kind == cb::EmitterSpec::Strip)
+                          d["position_b"] = tup(l.position_b);
+                      if (l.kind == cb::EmitterSpec::Cone) {
+                          d["direction"] = tup(l.direction);
+                          d["up"] = tup(l.up);
+                          d["spot_tan_x"] = l.spot_tan_x;
+                          d["spot_tan_y"] = l.spot_tan_y;
+                      }
+                      d["instance_id"] = objs[l.row];
+                      per_row[l.row].cast<py::list>().append(std::move(d));
+                  }
+                  // The non-routine fallbacks' reasons, {row: text}.
+                  py::dict reasons;
+                  for (const auto& [row, text] : why_text)
+                      reasons[py::int_(row)] = text;
+                  return py::make_tuple(per_row, unregistered, reasons);
+              },
+              py::arg("rows"), py::arg("now"), py::arg("player_row"),
+              py::arg("player_warp"), py::arg("view"), py::arg("frames"),
+              py::arg("eye"), py::arg("fade_start"), py::arg("cull"));
+        // Test only: set an instance's severed structure-part mask, as the
+        // renderer's part severance does (Instance::severed_parts).
+        m.def("render_feed_test_set_severed",
+              [](scenegraph::InstanceId id, std::uint32_t mask) {
+                  auto* inst = g_world.get(id);
+                  if (inst == nullptr)
+                      throw py::value_error("render_feed_test_set_severed: "
+                                            "no such instance");
+                  inst->severed_parts = mask;
+              },
+              py::arg("iid"), py::arg("mask"));
         // The per-category light budget (torpedo_feed.h budget_lights) +
         // set_dynamic_lights, with the
         // torpedo group the lights the combat_torpedo_feed just before this

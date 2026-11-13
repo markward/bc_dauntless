@@ -223,7 +223,8 @@ def resolve_emitter_intensity(spec, sub, now, throttle_frac=0.0,
                               is_warp=False, warp_glow=None):
     """Per-frame emitter intensity scalar, or None when fully off.
 
-    HEALTHY -> base intensity; DISABLED -> base * flicker(now); DESTROYED -> off.
+    HEALTHY -> base intensity; DISABLED -> base * flicker(now); DESTROYED or
+    OFFLINE (unpowered) -> off.
     Impulse-parented emitters additionally scale by subsystem_glow.impulse_gain
     so they brighten with commanded throttle exactly like the impulse glow —
     but only while the subsystem is HEALTHY, mirroring ShipGlowController
@@ -237,7 +238,8 @@ def resolve_emitter_intensity(spec, sub, now, throttle_frac=0.0,
     """
     base = float(spec["intensity"])
     state = subsystem_glow.glow_state(sub)
-    if state == subsystem_glow.DESTROYED:
+    # OFFLINE (no power: Mark's ruling 2026-11-13) is off, like DESTROYED.
+    if state == subsystem_glow.DESTROYED or state == subsystem_glow.OFFLINE:
         return None
     out = base
     if state == subsystem_glow.DISABLED:

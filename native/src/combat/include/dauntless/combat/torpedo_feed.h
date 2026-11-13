@@ -109,6 +109,15 @@ void build_torpedo_feed(const Mirror& m, const TorpedoFeedCtx& ctx,
                         std::vector<TorpedoLightOut>& lights,
                         TorpedoSkips& skips);
 
+// host_loop._camera_distance_fade(position), the dynamic-light distance
+// gate the torpedo lights and the emitter lights (render_feed.h, item E)
+// share: 1.0 with no eye (`eye` None), 1.0 inside `fade_start`, a
+// 1 - smoothstep across the band, nullopt (Python's None: not built) at or
+// beyond `cull`. Change both.
+std::optional<double> dyn_light_camera_fade(const std::optional<Vec3>& eye,
+                                            double fade_start, double cull,
+                                            const Vec3& p);
+
 // The light blend's caps: host_loop's _LIGHT_CAP and the three budgets.
 struct LightBudget {
     int64_t cap = 64, explosions = 10, torpedoes = 10, emitters = 40;

@@ -23,6 +23,7 @@ import logging
 import math
 
 from engine.appc.properties import read_indexed_setter_args
+from engine.core.ids import implements
 
 _log = logging.getLogger(__name__)
 
@@ -34,6 +35,10 @@ MAX_GLOW_REGIONS = 12
 HEALTHY = "healthy"
 DISABLED = "disabled"
 DESTROYED = "destroyed"
+# No power: the system's power slider at exactly 0.0 or a radiation outage,
+# on the subsystem or its system (Mark's ruling 2026-11-13; glow_state). Looks
+# destroyed (the sputter, then dark); no flicker, no impulse or warp gain.
+OFFLINE = "offline"
 # Not a subsystem state: a HEALTHY subsystem that just lost condition, shown
 # with the disabled flicker until its damage window runs out. Tracked as the
 # region's previous state so the next real edge still stamps a fresh time.
@@ -41,7 +46,14 @@ DAMAGED = "damaged"
 
 # Damage flicker: seconds of flicker per 1% of max condition lost (1% -> 1 s,
 # 10% -> 10 s). A hit during a flicker ADDS its time to what is left, so the
-# total flicker is the total damage. Tunable here with no rebuild.
+# total flicker is the total damage.
+#
+# TWINS: this constant, IMPULSE_EASE_TAU, IMPULSE_SETTLE_EPS, the WARP_*
+# gains, AI_GLOW_POLL_S and the two gate axes are also held by the native
+# glow controller (native/src/combat/src/render_feed.cc, item B of the
+# native App layer Stage 2), which steps `ShipGlowController.update` for
+# every ship it can. Retuning one means changing both and rebuilding;
+# tests/unit/test_subsystem_glow_native_twin.py fails if they drift.
 DAMAGE_FLICKER_SECS_PER_PERCENT = 1.0
 
 # Impulse exhaust faces point aft = model -Y. The shader gates the impulse
@@ -62,7 +74,10 @@ WARP_WHOLE_AXIS = (0.0, 0.0, 0.0)
 # eased, pulsing gain itself (renderer/glow_impulse.h mirrors GAIN_IDLE,
 # GAIN_MAX, PULSE_FREQ_HZ, PULSE_AMP, IMPULSE_EASE_TAU and IMPULSE_SETTLE_EPS),
 # so retuning one of those means changing both and rebuilding;
-# tests/unit/test_glow_impulse_twin.py fails if they drift.
+# tests/unit/test_glow_impulse_twin.py fails if they drift. The four gain
+# constants are ALSO twins of the native emitter lights' impulse_gain
+# (native/src/combat/src/render_feed.cc, item E):
+# tests/unit/test_subsystem_glow_native_twin.py fails if those drift.
 GAIN_IDLE = 1.0      # powered but stopped -> base glow (matches legacy brightness)
 GAIN_MAX = 3.0       # full throttle -> 3x brighter (feeds HDR bloom)
 PULSE_FREQ_HZ = 0.4  # slow throb rate
@@ -85,7 +100,7 @@ IMPULSE_SETTLE_EPS = 1e-3
 # Warp-engine glow (the nacelle analogue of the impulse boost above). Driven by
 # the cross-system warp sequence's own clock via WarpVFX.engine_glow(), NOT by
 # any speed or throttle — a ship that is not warping gets gain exactly 1.0 and
-# renders as it did before this existed. Tunable here with no rebuild.
+# renders as it did before this existed. Twins of render_feed.cc (above).
 WARP_GAIN_MAX = 1.8       # sustained gain at full drive -> throbs 1.71..1.89
 WARP_BURST_GAIN = 10.0    # CEILING the jump reaches; the brightest it ever gets
 WARP_PULSE_FREQ_HZ = 0.8  # faster than the impulse throb — a drive spooling up
@@ -184,13 +199,58 @@ def warp_gain(drive: float, burst: float, now: float) -> float:
 _dev_light_preview = None  # engine.dev_light_preview, imported on first use
 
 
+def _power_off(sub) -> bool:
+    """`sub`'s power slider is at exactly 0.0 (the SDK slider's TurnOff
+    threshold, Bridge/EngineerMenuHandlers.SetPowerToSubsystem) or a
+    radiation outage is on it (`is True`: the radiation half of
+    subsystems._is_offline). `implements`, never hasattr: TGObject vends a
+    truthy _Stub for an unknown name. NOT IsOn(): ImpulseEngineSubsystem is
+    never turned on."""
+    if getattr(sub, "_radiation_out", False) is True:
+        return True
+    return (implements(sub, "GetPowerPercentageWanted")
+            and sub.GetPowerPercentageWanted() == 0.0)
+
+
+def unpowered(sub) -> bool:
+    """Mark's ruling 2026-11-13: `sub` or the system it belongs to (the
+    slider targets the SYSTEM; pods and banks are its children) has no
+    power. Power starvation (plant, batteries) is not read."""
+    if _power_off(sub):
+        return True
+    parent = getattr(sub, "_parent_subsystem", None)
+    return parent is not None and _power_off(parent)
+
+
 def glow_state(sub) -> str:
-    """Three-state classification. Destroyed dominates disabled; None=healthy.
+    """Four-state classification: destroyed, then offline (no power, see
+    `unpowered`: no power, no flicker), then disabled; None=healthy.
     A dev-only forced-state preview (Developer Options -> Lighting) overrides
     this for ALL subsystems when set -- purely visual, gated on dev mode."""
     global _dev_light_preview
     if _dev_light_preview is None:
         # Lazy (import cycle), cached: this runs per region per frame.
+        from engine import dev_light_preview as _dev_light_preview
+    forced = _dev_light_preview.forced_glow_state()
+    if forced is not None:
+        return forced
+    if sub is None:
+        return HEALTHY
+    if sub.IsDestroyed():
+        return DESTROYED
+    if unpowered(sub):
+        return OFFLINE
+    if sub.IsDisabled():
+        return DISABLED
+    return HEALTHY
+
+
+def condition_state(sub) -> str:
+    """`glow_state` without the power rule: the running lights' power-plant
+    state (running_lights.level_for), which the 2026-11-13 ruling leaves
+    alone. Same forced preview."""
+    global _dev_light_preview
+    if _dev_light_preview is None:
         from engine import dev_light_preview as _dev_light_preview
     forced = _dev_light_preview.forced_glow_state()
     if forced is not None:
@@ -210,10 +270,11 @@ def dim_and_flicker(state) -> tuple:
     healthy   -> (1.0, 0.0)  region is inert (edge_time -1 also set)
     disabled  -> (0.0, 1.0)  continuous flicker (shader ignores dim_target)
     destroyed -> (0.0, 0.0)  blow-out then settle to 0 (off)
+    offline   -> (0.0, 0.0)  the destroyed look (no shader change)
     """
     if state == DISABLED:
         return (0.0, 1.0)
-    if state == DESTROYED:
+    if state == DESTROYED or state == OFFLINE:
         return (0.0, 0.0)
     return (1.0, 0.0)
 
@@ -439,6 +500,15 @@ class ShipGlowController:
     hardpoint regions (no in-engine derivation). Holds
     (subsystem, region_index, prev_state, edge_time) per region.
     `renderer` is engine.renderer (injected for testability).
+
+    The native render feed (engine/appc/native_render_feed.glow, item B of
+    the native App layer Stage 2) steps this controller's regions in C++ for
+    every ship it can, from the regions registered here; `update` is then
+    the per-ship Python path (and the reference). `_native_reg` is None
+    until the native item first sees the controller, True once its regions
+    are registered there, False when they cannot be (that controller stays
+    Python for its lifetime, also when a child added under a region's weapon
+    aggregate later fails the class check).
     """
 
     def __init__(self, renderer, instance_id, ship, regions_of=None):
@@ -451,6 +521,12 @@ class ShipGlowController:
         self._ship = ship
         self._regions_of = regions_of
         self._regions = []  # dicts: sub, idx, prev, etime, boost
+        # The native glow item's view of this controller (see the class
+        # docstring): registered?, its region list.
+        self._native_reg = None
+        self._native_regs = None
+        # native_combat._children_gen at the last class check.
+        self._native_cgen = None
         self._registered = set()  # id() of every subsystem already walked
         # Impulse ease (start at t0 -> target), evaluated in closed form by
         # eased_frac here and by the renderer at upload (glow_impulse.h).
@@ -547,13 +623,32 @@ class ShipGlowController:
                  # current window [dmg_start, dmg_until) in game time.
                  "cond": None, "dmg_start": -1.0, "dmg_until": -1.0})
 
+    def _reset_state(self) -> None:
+        """The ship's glow changed path from native to Python (spec §6 call
+        8 of the native render feed): start `update` from the constructor's
+        state, so the first update pushes every region. A warp region's gain
+        is unknown (the native path may have left the renderer off 1.0), so
+        it is sent once. No state moves between the paths."""
+        self._imp_start = self._imp_target = self._imp_t0 = 0.0
+        self._last_now = None
+        self._next_poll = None
+        self._warp_live = False
+        for reg in self._regions:
+            reg.update(prev=HEALTHY, etime=-1.0, pushed_dim=None,
+                       pushed_imp=None, cond=None, dmg_start=-1.0,
+                       dmg_until=-1.0,
+                       wgain=None if reg["warp"] else 1.0)
+
     def eased_frac(self, now: float) -> float:
         """The eased commanded throttle at game time `now` (0..1)."""
         return eased_frac(self._imp_start, self._imp_target, self._imp_t0, now)
 
     def update(self, now: float, throttle_frac=None, warp_glow=None, *,
                is_player: bool = False) -> None:
-        """Push dim/edge/flicker on change; drive the impulse regions' gain by
+        """The Python path of the glow controller (the native render feed
+        steps the rest, see the class docstring).
+
+        Push dim/edge/flicker on change; drive the impulse regions' gain by
         the (time-eased) commanded throttle + slow pulse, which the renderer
         evaluates itself from (start, target, t0, powered) -- pushed only when
         one of those changes. `throttle_frac` is the player's notch fraction

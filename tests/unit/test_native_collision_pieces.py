@@ -122,3 +122,74 @@ def test_dropped_row_forgets_pieces_state():
     h2 = _handle(ship)
     hb.sync_native_pieces(ship, ())
     assert len(_h.combat_test_coll_pieces(h2)) == 2
+
+
+def test_pieces_index_the_pushed_table_when_the_leaf_is_learned_late(
+        monkeypatch):
+    """Posed BEFORE its leaf was known, so its pose table went to the
+    mirror in sorted(poses) order; then the leaf learned and the pieces
+    cached. Each tagged piece's slot must name ITS part's entry in the
+    table the mirror holds -- not whatever sorted order put there (until
+    the next resolve_part_slots, a collision read the wrong part's pose)."""
+    from engine.appc import part_pose
+    pushed = {}
+    real = _h.combat_set_part_poses
+    monkeypatch.setattr(
+        _h, "combat_set_part_poses",
+        lambda h, e: (pushed.__setitem__(h, list(e)), real(h, e))[1])
+    ship = ShipClass()
+    h = _handle(ship)
+    _pose(ship, 1.0)
+    # An SPV-forced extra name: sorted() puts it first, posed_part_names
+    # after the rig, so the two orders differ.
+    ship._articulation_poses = dict(ship._articulation_poses,
+                                    aaa=part_pose.IDENTITY)
+    assert nc._posed_flag(ship) == 1
+    # Its detached set already read (any earlier hit or collision test
+    # does), so that first read's table re-push is spent before the leaf.
+    from engine.appc import part_severance
+    part_severance.detached_parts(ship)
+    ship._articulation_leaf = "birdofprey"
+    hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05),
+                                            (*BODY_PT, 0.05)]))
+    table = pushed[h]
+    tagged = [p[2] for p in ship.__dict__["_hull_bound_spheres"]]
+    checked = 0
+    for part, row in zip(tagged, _h.combat_test_coll_pieces(h)):
+        if part is None:
+            assert row[4] == -1
+            continue
+        assert table[row[4]] == nc._pose_table(ship, [part])[0], part
+        checked += 1
+    assert checked
+
+
+def test_pieces_index_the_mirror_table_after_a_rig_order_change(
+        monkeypatch):
+    """A rig whose order changes (a snapshot, restore or reset) keeps its
+    old table in the mirror until the next resolve_part_slots. Pieces
+    pushed meanwhile index THAT table (the recorded names), not the new
+    posed_part_names order."""
+    from engine.appc import articulation
+    pushed = {}
+    real = _h.combat_set_part_poses
+    monkeypatch.setattr(
+        _h, "combat_set_part_poses",
+        lambda h, e: (pushed.__setitem__(h, list(e)), real(h, e))[1])
+    ship, h = _rigged()
+    _pose(ship, 1.0)
+    old = nc._slot_names[h]
+    assert len(old) >= 2
+    rig = articulation.rig_for("birdofprey")
+    monkeypatch.setattr(articulation, "rig_for",
+                        lambda leaf: tuple(reversed(rig)))
+    assert articulation.posed_part_names(ship) != old
+    hb.push_native_pieces(ship)
+    table = pushed[h]
+    tagged = [p[2] for p in ship.__dict__["_hull_bound_spheres"]]
+    checked = 0
+    for part, row in zip(tagged, _h.combat_test_coll_pieces(h)):
+        if part is not None:
+            assert table[row[4]] == nc._pose_table(ship, [part])[0], part
+            checked += 1
+    assert checked
