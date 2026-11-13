@@ -326,6 +326,9 @@ these record what was built differently.
   on either. Precedence: destroyed, then offline, then disabled. It changes
   the Python body, the native twin and the frozen oracle together. Running
   lights keep the old condition-only rule.
+  An alert-level power-down counts too (Mark, 2026-11-13): `SetAlertLevel`
+  puts the weapons at 0% below red alert and the shields at 0% at green, so
+  lights on those systems go dark until the alert level powers them again.
 - **The differential runs the native arm first** in every loop, so the
   oracle's lazy pushes cannot repair the state it is judged on.
 - **The `combat_stress` lockstep drives the combat stage as the host does**
