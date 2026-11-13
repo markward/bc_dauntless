@@ -416,7 +416,7 @@
 
 #quick-battle-setup .vc-cols { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
 #quick-battle-setup .vc-stacks { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
-/* Battle settings strip above the stacks: one On/Off row (Wing commanders). */
+/* Battle settings strip above the stacks: two On/Off rows (Wing commanders, Species instincts). */
 #quick-battle-setup .vc-battle {
     flex: none; display: flex; flex-direction: column; gap: 8px;
     padding: 10px 18px; border-bottom: 1px solid var(--qbs-steel-dim);

@@ -22,7 +22,7 @@
   },
   "Ferengi": {
     "score_mult": {"swarm_weakest": 2.0, "swarm_commander": 0.3, "withdraw": 1.5},
-    "dials": {"withdraw_odds": 0.9, "withdraw_wing_frac": 0.85, "odds_ratio": 1.2, "desperate_hull": 0.7, "ram_chance": 0.0}
+    "dials": {"withdraw_odds": 0.9, "withdraw_wing_frac": 0.85, "odds_ratio": 1.2, "rotate_out_shield": 0.45, "rotate_out_hull": 0.7, "ram_chance": 0.0}
   },
   "Dominion": {
     "score_mult": {"withdraw": 0.0, "protect": 0.3},

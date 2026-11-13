@@ -132,6 +132,19 @@ def test_borg_rotates_at_most_one_ship():
     assert len(_rotating_names("Borg")) == 1
 
 
+def _falls_back(temperament):
+    t = temperaments.get(temperament)
+    views = [V("hurt", hull=0.6, shield=0.4), V("a"), V("b")]
+    with dials.overlay(t.dials):
+        out = rotate.fallback_flags(views, {}, 10.0, set())
+    return out["hurt"] is not None
+
+
+def test_ferengi_falls_back_sooner():
+    assert _falls_back("Default") is False
+    assert _falls_back("Ferengi") is True
+
+
 def _desperate(temperament):
     t = temperaments.get(temperament)
     with dials.overlay(t.dials):

@@ -143,3 +143,9 @@ def test_set_override_validated():
         temperaments.set_override("Klingon", "ram_chance", 1.5)
     with pytest.raises(ValueError, match="charge"):
         temperaments.set_override("Klingon", "x:charge", 1.0)
+
+
+def test_non_empty_default_rejected(monkeypatch):
+    _patch(monkeypatch, temps=_full(Default={"dials": {"ram_chance": 0.5}}))
+    with pytest.raises(ValueError, match="wings"):
+        temperaments.get("Default")

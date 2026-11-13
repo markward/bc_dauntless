@@ -11,7 +11,8 @@ _WING_DIALS = (
     "desperate_hull", "ram_chance", "withdraw_odds", "withdraw_wing_frac",
     "odds_ratio", "guard_count", "heavy_fire_frac", "heavy_fire_attackers",
     "rotate_out_shield", "rotate_out_hull", "rotate_cap_frac", "leash_gu",
-    "leash_slack_gu", "disable_threat", "secondary_share")
+    "leash_slack_gu", "disable_threat", "secondary_share",
+    "protect_member_frac", "regroup_gather_gu")
 _MULT_STEP = 0.1
 _MULT_MAX = 5.0
 
@@ -33,12 +34,18 @@ def _order() -> tuple:
             + _WING_DIALS)
 
 
+def _tunable() -> tuple:
+    """Default is tuned in the "wings" group, so it is not offered here."""
+    return temperaments.names()[1:]
+
+
 def _selected_name() -> str:
-    return temperaments.names()[_sel]
+    return _tunable()[_sel]
 
 
 def _effective_dials(t) -> dict:
-    return {k: t.dials.get(k, wing_dials.DEFAULTS[k]) for k in wing_dials.DEFAULTS}
+    live = wing_dials.current()
+    return {k: t.dials.get(k, live[k]) for k in live}
 
 
 def get_dials() -> dict:
@@ -55,7 +62,7 @@ def get_dials() -> dict:
 def _step(dial: str, direction: int) -> None:
     global _sel
     if dial == "temperament":
-        _sel = (_sel + (1 if direction > 0 else -1)) % len(temperaments.names())
+        _sel = (_sel + (1 if direction > 0 else -1)) % len(_tunable())
         return
     name = _selected_name()
     t = temperaments.get(name)

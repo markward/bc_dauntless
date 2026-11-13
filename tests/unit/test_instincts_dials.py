@@ -31,19 +31,21 @@ def test_registers_group_with_label():
     assert order[0] == "temperament"
     assert order[1].startswith("x:")
     assert "secondary_share" in order
-    assert g._groups["instincts"]["label"]() == "Default"
+    assert g._groups["instincts"]["label"]() == "Federation"
 
 
 def test_temperament_dial_cycles_and_wraps():
     g.set_active("instincts")
     _select("temperament")
+    tun = temperaments.names()[1:]
+    assert "Default" not in tun and len(tun) == 8
     g.push(+1)
-    assert g._groups["instincts"]["label"]() == temperaments.names()[1]
-    for _ in range(len(temperaments.names()) - 1):
+    assert g._groups["instincts"]["label"]() == tun[1]
+    for _ in range(len(tun) - 1):
         g.push(+1)
-    assert g._groups["instincts"]["label"]() == "Default"
+    assert g._groups["instincts"]["label"]() == tun[0]
     g.push(-1)
-    assert g._groups["instincts"]["label"]() == temperaments.names()[-1]
+    assert g._groups["instincts"]["label"]() == tun[-1]
 
 
 def test_multiplier_step_sets_override():
@@ -58,19 +60,32 @@ def test_multiplier_step_sets_override():
 
 
 def test_dial_step_respects_wing_clamp():
-    temperaments.set_override("Default", "ram_chance", 1.0)
+    temperaments.set_override("Federation", "ram_chance", 1.0)
     g.set_active("instincts")
     _select("ram_chance")
     g.push(+1)
-    assert temperaments.get("Default").dials["ram_chance"] == 1.0
+    assert temperaments.get("Federation").dials["ram_chance"] == 1.0
     g.push(-1)
-    assert temperaments.get("Default").dials["ram_chance"] == pytest.approx(0.95)
+    assert temperaments.get("Federation").dials["ram_chance"] == pytest.approx(0.95)
 
 
-def test_default_temperament_is_tunable_and_reload_clears():
+def test_dial_override_and_reload_clears():
     g.set_active("instincts")
     _select("odds_ratio")
     g.push(+1)
-    assert temperaments.get("Default").dials["odds_ratio"] == pytest.approx(0.85)
+    assert temperaments.get("Federation").dials["odds_ratio"] == pytest.approx(0.85)
     temperaments.reload()
-    assert "odds_ratio" not in temperaments.get("Default").dials
+    assert "odds_ratio" not in temperaments.get("Federation").dials
+
+
+def test_default_override_rejected():
+    with pytest.raises(ValueError, match="wings"):
+        temperaments.set_override("Default", "odds_ratio", 0.8)
+
+
+def test_every_shipped_override_is_tunable():
+    import json
+    from pathlib import Path
+    raw = json.load(open(Path(temperaments.__file__).with_name("temperaments.json")))
+    keys = {k for b in raw.values() for k in b.get("dials", {})}
+    assert keys <= set(idials._WING_DIALS)

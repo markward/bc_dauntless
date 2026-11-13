@@ -73,6 +73,9 @@ def _load():
     temps = {}
     for name in _NAMES:
         body = raw[name]
+        if name == "Default" and body:
+            raise ValueError('temperament Default must be empty: Default is '
+                             'tuned in the "wings" dial group')
         extra = set(body) - {"score_mult", "dials"}
         if extra:
             raise ValueError("temperament %s: unknown key %r" % (name, sorted(extra)[0]))
@@ -116,6 +119,9 @@ def set_override(name: str, key: str, value: float) -> None:
     temps = _load()[0]
     if name not in temps:
         raise ValueError("unknown temperament %r" % name)
+    if name == "Default":
+        raise ValueError('Default is tuned in the "wings" dial group, '
+                         'not as a temperament override')
     t = temps[name]
     mult, dl = dict(t.score_mult), dict(t.dials)
     if key.startswith("x:"):
