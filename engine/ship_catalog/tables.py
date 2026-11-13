@@ -50,3 +50,9 @@ STOCK_SPECIES = (
 )
 
 MANDATORY = ("era", "role", "playable", "title", "species")
+
+
+def species_for_number(n):
+    """Stock species number band -> species name (None when unmapped)."""
+    from engine.ship_catalog.species_of import species_for_number as f
+    return f(n)
