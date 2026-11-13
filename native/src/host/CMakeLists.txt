@@ -8,7 +8,6 @@ set(HOST_BINDINGS_SOURCES
     frame_dump.cc
     combat_write_apply.cc
     motion_write_apply.cc
-    subsystem_write_apply.cc
 )
 
 # The AI tree engine (aitree.cc) must be bit-identical to the Python driver

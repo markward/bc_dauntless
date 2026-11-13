@@ -84,7 +84,11 @@ def _expected(value):
 
 
 def _assert_mirrored(obj, field):
-    value = obj.__dict__[field]
+    # A field the row owns (Stage 3a, native_combat.OwnedField) has no
+    # __dict__ entry: its attribute read is the row's value (so the check is
+    # that the write reached the row and reads back).
+    d = obj.__dict__
+    value = d[field] if field in d else getattr(obj, field)
     got = _dump(obj)[field]
     if isinstance(value, float):
         got = float(got).hex()
@@ -597,13 +601,15 @@ def test_hidden_scalar_field_takes_no_row():
 
 
 def test_forget_rows_drops_every_stale_handle_at_once():
-    """After combat_clear() every handle is stale: forget_rows() strips them
-    all, so the next switch-on's resync pushes no stale row (one stale push
-    at a time was a quadratic drop/re-push cascade: the gate hung on it)."""
+    """A combat_clear() makes every handle stale: forget_rows(), called just
+    before it (so an owned field's value is read back from its live row
+    first), strips them all, so the next switch-on's resync pushes no stale
+    row (one stale push at a time was a quadratic drop/re-push cascade: the
+    gate hung on it)."""
     ships = [_warbird("Stale %d" % i, reload=(i == 0)) for i in range(3)]
     assert all("_nslot" in s.__dict__ for s in ships)
-    _h.combat_clear()
     nc.forget_rows()
+    _h.combat_clear()
     assert not any("_nslot" in s.__dict__ for s in ships)
     assert len(nc._registry) == 0
     nc.configure(ON)

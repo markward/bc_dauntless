@@ -1440,10 +1440,12 @@ class PoweredSubsystem(ShipSubsystem):
     _is_on = native_combat.NativeField(bool)
     _normal_power = native_combat.NativeField(float)
     _power_percentage_wanted = native_combat.NativeField(float)
-    _power_wanted = native_combat.NativeField(float)
-    _power_received = native_combat.NativeField(float)
-    _efficiency = native_combat.NativeField(float)
-    _power_factor = native_combat.NativeField(float)
+    # Owned by the C++ row (native App layer Stage 3a; our design): the
+    # power piece writes them and Python reads them back from the row.
+    _power_wanted = native_combat.OwnedField(float)
+    _power_received = native_combat.OwnedField(float)
+    _efficiency = native_combat.OwnedField(float)
+    _power_factor = native_combat.OwnedField(float)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -2147,21 +2149,23 @@ class ShieldSubsystem(PoweredSubsystem):
     NUM_SHIELDS    = 6
 
     # Every rebind re-pushes the derived has_shields flag; SetMaxShields
-    # (the one in-place writer) pushes it itself. The face lists are
-    # mirrored for the native hit (native damage Task 3): every in-place
-    # writer below pushes the list it wrote, before anything it then posts
-    # (damage-map-refresh §6: SetMaxShields, SetCurrentShields, Update's
-    # ramp refresh, offline drain and regen, ApplyDamage).
+    # (the one in-place writer of it) pushes it itself. The face charges
+    # and the ramp are OWNED by the C++ row (native App layer Stage 3a; our
+    # design): the native shield piece and the native hit write the row,
+    # Python reads a tuple back, and a Python writer of one face uses
+    # `set_at` (SetMaxShields, SetCurrentShields, ApplyDamage), which pushes
+    # before anything the writer then posts (damage-map-refresh §6).
     _max_shields = native_combat.HasShieldsField()
-    _current_shields = native_combat.NativeFloatList()
-    _ramp_fraction = native_combat.RampField()
+    _current_shields = native_combat.OwnedFloatList()
+    _ramp_fraction = native_combat.OwnedRampField()
     # Mirrored for the native shield piece (phase 6 A1, Task 3;
     # native/src/combat/include/dauntless/combat/subsystem_step.h THE SHIELD
     # PIECE): the regen rates (SetShieldChargePerSecond writes in place and
-    # pushes), the cadence carry, and the seven watchers (adopted, so each
-    # value and check they take reaches the row).
+    # pushes), the cadence carry (owned, Stage 3a), and the seven watchers
+    # (adopted, so each value and check they take reaches the row; their
+    # values live in the row).
     _charge_per_second = native_combat.NativeFloatList()
-    _charge_accum = NativeField(float)
+    _charge_accum = native_combat.OwnedField(float)
     _shield_watchers = native_combat.ShieldWatchersField()
 
     def __init__(self, name: str = ""):
@@ -2232,8 +2236,7 @@ class ShieldSubsystem(PoweredSubsystem):
         f = int(face)
         v = float(value)
         if self._current_shields[f] == 0.0:
-            self._current_shields[f] = v
-            native_combat.push_field(self, "_current_shields")
+            ShieldSubsystem._current_shields.set_at(self, f, v)
         self._max_shields[f] = v
         native_combat.push_has_shields(self)    # in place: no descriptor sees it
         native_combat.push_field(self, "_max_shields")
@@ -2243,8 +2246,7 @@ class ShieldSubsystem(PoweredSubsystem):
 
     def SetCurrentShields(self, face: int, value: float) -> None:
         f = int(face)
-        self._current_shields[f] = float(value)
-        native_combat.push_field(self, "_current_shields")   # in place
+        ShieldSubsystem._current_shields.set_at(self, f, float(value))
         # Keep the face watcher's value fresh so a Condition reading
         # GetWatchedVariable() right after a damage write sees the new
         # fraction (ConditionSingleShieldBelow.py:122 reads it at setup).
@@ -2435,11 +2437,9 @@ class ShieldSubsystem(PoweredSubsystem):
             b = 0.6 * (1.0 - 2.0 * (frac - 0.1))
         new = cur - (1.0 - b) * amt
         if new >= 0.0:
-            self._current_shields[f] = new
-            native_combat.push_field(self, "_current_shields")   # in place
+            ShieldSubsystem._current_shields.set_at(self, f, new)
             return b * amt
-        self._current_shields[f] = 0.0
-        native_combat.push_field(self, "_current_shields")       # in place
+        ShieldSubsystem._current_shields.set_at(self, f, 0.0)
         return b * amt - new
 
 
@@ -2463,18 +2463,20 @@ class PowerSubsystem(ShipSubsystem):
     reservoir drains (main-only / backup-only, return amount taken, float
     0.0 falsy).  Engine has no callers — SDK scripts and tests only.
     """
-    # Mirrored for the native power piece (subsystem_step.h THE POWER
-    # PIECE), which writes them back through its C applier.
-    _available_power = NativeField(float)
-    _main_battery_power = NativeField(float)
-    _backup_battery_power = NativeField(float)
-    _main_conduit_current = NativeField(float)
-    _backup_conduit_current = NativeField(float)
-    _interval_elapsed = NativeField(float)
-    _power_dispensed = NativeField(float)
-    _power_wanted_total = NativeField(float)
-    _breach_fired = NativeField(bool)
-    # Adopted, pushing the plant's watcher state (native_combat).
+    # Owned by the C++ row (native App layer Stage 3a; our design): the
+    # native power piece (subsystem_step.h THE POWER PIECE) writes them, and
+    # Python reads them back from the row.
+    _available_power = native_combat.OwnedField(float)
+    _main_battery_power = native_combat.OwnedField(float)
+    _backup_battery_power = native_combat.OwnedField(float)
+    _main_conduit_current = native_combat.OwnedField(float)
+    _backup_conduit_current = native_combat.OwnedField(float)
+    _interval_elapsed = native_combat.OwnedField(float)
+    _power_dispensed = native_combat.OwnedField(float)
+    _power_wanted_total = native_combat.OwnedField(float)
+    _breach_fired = native_combat.OwnedField(bool)
+    # Adopted, pushing the plant's watcher state (native_combat); their
+    # values live in the plant's row.
     _main_battery_watcher = native_combat.PowerWatcherField(0)
     _backup_battery_watcher = native_combat.PowerWatcherField(1)
 
@@ -2849,10 +2851,11 @@ class RepairSubsystem(PoweredSubsystem):
 
     # Mirrored for the native repair piece (subsystem_step.h THE REPAIR
     # PIECE): the queue's order and membership (pushed by _RepairQueue on
-    # every change) and the notified set (the native piece writes it back
-    # through its C applier).
+    # every change). The notified set is owned by the C++ row (native App
+    # layer Stage 3a; our design): the native piece writes it, Python reads
+    # a frozenset of handles back.
     _queue = native_combat.NativeRefList("Subsystem")
-    _cannot_complete_notified = native_combat.NotifiedSetField()
+    _cannot_complete_notified = native_combat.OwnedNotifiedSet()
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -3030,11 +3033,11 @@ class CloakingSubsystem(PoweredSubsystem):
     CLOAK_CLOAKED    = 2
     CLOAK_DECLOAKING = 3
 
-    # Mirrored into the native combat row on every write (native_combat).
-    _cloak_state = NativeField(int)
-    # The native cloak piece's transition clock (subsystem_step.h THE CLOAK
-    # PIECE), written back through its C applier.
-    _transition_elapsed = NativeField(float)
+    # Owned by the C++ row (native App layer Stage 3a; our design): the
+    # native cloak piece (subsystem_step.h THE CLOAK PIECE) writes the state
+    # and its transition clock, and Python reads them back from the row.
+    _cloak_state = native_combat.OwnedField(int)
+    _transition_elapsed = native_combat.OwnedField(float)
     _transition_duration = NativeField(float)
 
     # Cloak runs off the backup grid only — it is locked off the main conduit
@@ -3061,8 +3064,9 @@ class CloakingSubsystem(PoweredSubsystem):
     # the MIN_RESERVE_TO_HOLD_CLOAK guard. Mark tunes by eye.
     CLOAK_RESERVE_DRAIN_PER_SECOND = native_combat.NativeClassDefault(
         float, 1000.0)
-    # The native power piece's reserve snapshot (THE POWER PIECE).
-    _backup_reserve = NativeField(float)
+    # The native power piece's reserve snapshot (THE POWER PIECE), owned by
+    # the C++ row (Stage 3a).
+    _backup_reserve = native_combat.OwnedField(float)
 
     def __init__(self, name: str = ""):
         super().__init__(name)

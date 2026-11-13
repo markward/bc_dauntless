@@ -208,9 +208,10 @@ def _stage_rows(ships):
     power, every subsystem's condition (subsystems.iter_subsystems' order:
     the hull, then each top-level subsystem followed by its children), the
     repair queue by name in order, the cloak's state and transition elapsed,
-    and the shield generator's charge accumulator. Read straight from each
-    object's ``__dict__`` (no getter, no stub), so recording changes nothing
-    it records. Appended after every other row of a tick, so the rows before
+    and the shield generator's charge accumulator. Read as attributes, not
+    through a getter (a field the C++ row owns, Stage 3a, has no __dict__
+    entry: its read is the row's value; a missing `_` name raises rather
+    than stubs), so recording changes nothing it records. Appended after every other row of a tick, so the rows before
     it keep their indices."""
     from engine.appc import subsystems as subs
     rows = []
@@ -219,7 +220,7 @@ def _stage_rows(ships):
 
         def field(sub, attr):
             return None if sub is None else _stage_value(
-                sub.__dict__.get(attr))
+                getattr(sub, attr, None))
 
         power = s.GetPowerSubsystem()
         repair = s.GetRepairSubsystem()

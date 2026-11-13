@@ -38,7 +38,6 @@ constexpr std::string_view kCondition = "_condition";
 constexpr std::string_view kThreshold = "_threshold_state";
 constexpr std::string_view kCombinedWatcher = "_combined_watcher";
 constexpr std::string_view kConditionWatcher = "_condition_watcher";
-constexpr std::string_view kFaces = "_current_shields";
 
 DamageOperand handle_op(int64_t h) {
     DamageOperand o;
@@ -96,14 +95,14 @@ public:
         m_.set_i(h, f, v);
         out_.writes.push_back({h, field, v});
     }
+    // A face: the row OWNS `_current_shields` (native App layer Stage 3a;
+    // our design), so the mirror write is the whole write -- undone on a
+    // fallback like any other, never logged for Python.
     void put_face(int64_t shields, size_t index, double v) {
         const SubsystemRow& s = sub(m_, shields);
         out_.undo.push_back({shields, Field::_current_shields, true, index,
                              s._current_shields.at(index), 0});
         m_.set_float_at(shields, Field::_current_shields, index, v);
-        out_.writes.push_back(
-            {shields, kFaces,
-             SlotWrite{static_cast<int64_t>(index), WriteScalar{v}}});
     }
 
     void emit(DamageKind kind, std::initializer_list<DamageOperand> ops) {

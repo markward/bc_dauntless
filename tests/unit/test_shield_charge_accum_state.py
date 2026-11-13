@@ -8,18 +8,40 @@ serialises state by walking `__dict__`, and a save/restore silently resets the
 carry instead of preserving it. Per CLAUDE.md 39 SDK classes round-trip through
 `__getstate__`/`__setstate__`, so "invisible to a state walk" is a live
 property, not a stylistic one.
+
+Native App layer Stage 3a (our design): while the combat mirror is on, the
+C++ row OWNS `_charge_accum` (native_combat.OwnedField): it is read back
+from the row and has no `__dict__` entry, and a dropped row hands it back
+into `__dict__` (native_combat.hand_back_owned). No save code walks a
+subsystem's `__dict__` today (spec 2026-11-13 §3.1 recon). With the mirror
+off it is the plain instance attribute these tests pin.
 """
+import pytest
+
+from engine.appc import native_combat as nc
 from engine.appc.subsystems import ShieldSubsystem, SHIELD_CHARGE_PERIOD_S
 from tests.helpers.subsystem_stage import tick_subsystem
 
 
+@pytest.fixture
+def mirror_off():
+    nc.reset()
+    yield
+    nc.reset()
+
+
 def test_charge_accum_exists_on_a_fresh_instance():
+    s = ShieldSubsystem("shields")
+    assert s._charge_accum == 0.0       # declared, never a getattr default
+
+
+def test_charge_accum_is_instance_state_with_the_mirror_off(mirror_off):
     s = ShieldSubsystem("shields")
     assert "_charge_accum" in vars(s)
     assert s._charge_accum == 0.0
 
 
-def test_charge_accum_survives_a_dict_state_round_trip():
+def test_charge_accum_survives_a_dict_state_round_trip(mirror_off):
     """The round trip a __getstate__/__setstate__ pair performs, on an
     instance that has NOT ticked yet. A `__dict__`-walking save of a
     just-constructed generator has to carry the field, or a restore lands on

@@ -28,10 +28,11 @@
 // told is returned in a DamageOut:
 //   writes   the Python attribute writes, in order, in the kernels' write-log
 //            form (write_log.h): `_condition`, `_threshold_state` (plain
-//            stores), a condition watcher's `_value` (WatcherWrite on
-//            "_combined_watcher" / "_condition_watcher") and a face
-//            (SlotWrite on "_current_shields"). The mirror already holds
-//            every value;
+//            stores) and a condition watcher's `_value` (WatcherWrite on
+//            "_combined_watcher" / "_condition_watcher"). The mirror already
+//            holds every value. A face (`_current_shields`) is written to
+//            the mirror only: the row owns it (Stage 3a), so it has an undo
+//            entry and no write;
 //   entries  the damage kinds' effect-queue entries (combat_effect_queue.h,
 //            THE FROZEN ENTRY CONTRACT, effect_queue.py OPERANDS), in the
 //            Python reference's emission order: per condition write

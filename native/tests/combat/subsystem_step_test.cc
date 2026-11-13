@@ -404,9 +404,8 @@ TEST(ShieldStep, ChargesOnTheThirtiethOrThirtyFirstTick) {
             ASSERT_LT(accum, 0.5) << tick;
             EXPECT_EQ(w.m.get_f(sh, Field::_charge_accum), accum) << tick;
             EXPECT_EQ(w.m.get_floats(sh, Field::_current_shields)[0], 5.0);
-            ASSERT_EQ(s.writes.size(), 1u) << tick;
-            EXPECT_EQ(s.writes[0].what, SubsystemWriteKind::CHARGE_ACCUM);
-            EXPECT_EQ(s.writes[0].value, accum);
+            // Only the accumulator moved: no ramp yet.
+            EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_set)[0], 0.0) << tick;
             continue;
         }
         EXPECT_EQ(accum, kAccum);
@@ -427,21 +426,6 @@ TEST(ShieldStep, ChargesOnTheThirtiethOrThirtyFirstTick) {
             tm += 100.0;
         }
         EXPECT_EQ(v[6], tc / tm);
-        // The log, in the Python piece's order: accum, 6 ramps, 6 faces,
-        // 7 watchers.
-        ASSERT_EQ(s.writes.size(), 1u + 6u + 6u + 7u);
-        EXPECT_EQ(s.writes[0].what, SubsystemWriteKind::CHARGE_ACCUM);
-        EXPECT_EQ(s.writes[0].value, 0.0);
-        for (int k = 0; k < 6; ++k) {
-            EXPECT_EQ(s.writes[1 + k].what, SubsystemWriteKind::RAMP);
-            EXPECT_EQ(s.writes[7 + k].what, SubsystemWriteKind::FACE);
-            EXPECT_EQ(s.writes[7 + k].value, kFace);
-        }
-        for (int k = 0; k < 7; ++k) {
-            EXPECT_EQ(s.writes[13 + k].what, SubsystemWriteKind::SHIELD_WATCH);
-            EXPECT_EQ(s.writes[13 + k].index, k);
-            EXPECT_EQ(s.writes[13 + k].sub, sh);
-        }
     }
 }
 
@@ -461,13 +445,8 @@ TEST(ShieldStep, ClampsToMaxAndSkipsFacesWithNoMax) {
     EXPECT_EQ(cur[0], 100.0);   // 99.5 + 2 * 0.5066... clamped
     EXPECT_EQ(cur[1], 7.0);     // max 0: never written
     EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_fraction)[1], 0.0);
-    size_t faces = 0;
-    for (const SubsystemWrite& x : s.writes)
-        if (x.what == SubsystemWriteKind::FACE) {
-            EXPECT_NE(x.index, 1);
-            ++faces;
-        }
-    EXPECT_EQ(faces, 5u);
+    // The other four faces regenerated: 5 + 2 * 0.5066...
+    for (int f = 2; f < 6; ++f) EXPECT_GT(cur[f], 5.0) << f;
 }
 
 TEST(ShieldStep, OfflineZeroesAllFaces) {
@@ -488,31 +467,25 @@ TEST(ShieldStep, OfflineZeroesAllFaces) {
     EXPECT_EQ(w.m.get_floats(sh, Field::_current_shields),
               std::vector<double>(6, 0.0));
     EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_fraction)[0], 0.4);
-    size_t faces = 0, watchers = 0;
-    for (const SubsystemWrite& x : s.writes) {
-        faces += x.what == SubsystemWriteKind::FACE;
-        watchers += x.what == SubsystemWriteKind::SHIELD_WATCH;
-    }
-    // Face 3 already held 0.0: that write is identical, so not logged.
-    EXPECT_EQ(faces, 5u);
-    EXPECT_EQ(watchers, 7u);
-    size_t ramps = 0;   // a first ramp is always logged, faces 1 and 3 too
-    for (const SubsystemWrite& x : s.writes)
-        ramps += x.what == SubsystemWriteKind::RAMP;
-    EXPECT_EQ(ramps, 6u);
+    // Every face ramped, faces 1 (max 0) and 3 (at 0.0) too.
+    EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_set),
+              std::vector<double>(6, 1.0));
     const std::vector<double> v =
         w.m.get_floats(sh, Field::shield_watch_values);
     for (int f = 0; f < 7; ++f) EXPECT_EQ(v[f], 0.0) << f;
 
-    // Already all zero, every face ramped once: nothing but the accumulator
-    // and the ramp of the four faces whose fraction moves (faces 1 and 3 are
-    // set and already read 0.0: identical).
+    // Already all zero: the ramp is refreshed from the zero faces, and the
+    // watchers are not run (no face to drain).
+    w.m.set_floats(sh, Field::shield_watch_values,
+                   std::vector<double>(7, 0.5));
     w.m.set_f(sh, Field::_charge_accum, 0.49);
     SubsystemSession again = subsystems::begin(w.m, std::vector{ship}, kDt);
     subsystems::next(again, w.m);
-    ASSERT_EQ(again.writes.size(), 1u + 4u);
-    for (size_t k = 1; k < again.writes.size(); ++k)
-        EXPECT_EQ(again.writes[k].what, SubsystemWriteKind::RAMP);
+    EXPECT_EQ(w.m.get_f(sh, Field::_charge_accum), 0.0);
+    EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_fraction),
+              std::vector<double>(6, 0.0));
+    EXPECT_EQ(w.m.get_floats(sh, Field::shield_watch_values),
+              std::vector<double>(7, 0.5));
 }
 
 TEST(ShieldStep, RadiationOutageIsOffline) {
@@ -554,12 +527,16 @@ TEST(ShieldStep, CrossingYieldsAnEvent) {
     EXPECT_EQ(r.a, face2 / 100.0);
     EXPECT_GE(r.a, 0.5);
     // Watchers 0 and 1 were written before it; 2 is left to Python's
-    // _update (its old value stays until Python commits and pushes it).
-    size_t watchers = 0;
-    for (const SubsystemWrite& x : s.writes)
-        watchers += x.what == SubsystemWriteKind::SHIELD_WATCH;
-    EXPECT_EQ(watchers, 2u);
-    EXPECT_EQ(w.m.get_floats(sh, Field::shield_watch_values)[2], 0.499);
+    // _update (its old value stays until Python commits it), 3.. not yet
+    // reached.
+    const std::vector<double> faces =
+        w.m.get_floats(sh, Field::_current_shields);
+    const std::vector<double> vals1 =
+        w.m.get_floats(sh, Field::shield_watch_values);
+    EXPECT_EQ(vals1[0], faces[0] / 100.0);
+    EXPECT_EQ(vals1[1], faces[1] / 100.0);
+    EXPECT_EQ(vals1[2], 0.499);
+    EXPECT_EQ(vals1[3], 0.05);
 
     // The handler (Python) turned the generator off: the watchers after it
     // read the generator off, from the mirror as it is now.
@@ -568,12 +545,12 @@ TEST(ShieldStep, CrossingYieldsAnEvent) {
     ASSERT_EQ(next.type, SubsystemRecordType::RUN_PYTHON);
     EXPECT_EQ(static_cast<SubsystemPiece>(next.kind),
               SubsystemPiece::ARTICULATION);
-    ASSERT_EQ(s.writes.size(), 4u);     // watchers 3..6, nothing else
-    for (int k = 0; k < 4; ++k) {
-        EXPECT_EQ(s.writes[k].what, SubsystemWriteKind::SHIELD_WATCH);
-        EXPECT_EQ(s.writes[k].index, 3 + k);
-        EXPECT_EQ(s.writes[k].value, 0.0);
-    }
+    // Watchers 3..6 read the generator off; 0..2 are as they were.
+    const std::vector<double> vals2 =
+        w.m.get_floats(sh, Field::shield_watch_values);
+    for (int k = 3; k < 7; ++k) EXPECT_EQ(vals2[k], 0.0) << k;
+    EXPECT_EQ(vals2[2], 0.499);
+    EXPECT_EQ(vals2[0], vals1[0]);
 }
 
 TEST(ShieldStep, CheckDirectionsAndUncrossedChecksWrite) {
@@ -591,10 +568,10 @@ TEST(ShieldStep, CheckDirectionsAndUncrossedChecksWrite) {
     SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
     const SubsystemRecord r = subsystems::next(s, w.m);
     EXPECT_EQ(r.type, SubsystemRecordType::RUN_PYTHON);
-    size_t watchers = 0;
-    for (const SubsystemWrite& x : s.writes)
-        watchers += x.what == SubsystemWriteKind::SHIELD_WATCH;
-    EXPECT_EQ(watchers, 7u);
+    // No check crossed: every watcher took its new value.
+    const std::vector<double> took =
+        w.m.get_floats(sh, Field::shield_watch_values);
+    for (int k = 0; k < 7; ++k) EXPECT_NE(took[k], 0.05) << k;
 
     // Downward through 0.06 now fires the code-2 check.
     w.m.set_floats(sh, Field::_current_shields, std::vector<double>(6, 1.0));
@@ -643,9 +620,10 @@ TEST(ShieldStep, NoShieldIsNoRecordAndUnreadyIsSkipped) {
     w.m.set_i(sh, Field::shield_watch_ok, 0);   // a watcher not adopted
     w.m.set_f(sh, Field::_charge_accum, 0.49);
     const std::vector<int64_t> ships = {none, foreign};
+    const uint64_t e0 = w.m.epoch();
     SubsystemSession s = subsystems::begin(w.m, ships, kDt);
     EXPECT_EQ(walk(s, w.m), (std::vector<int64_t>{0, 1}));
-    EXPECT_TRUE(s.writes.empty());
+    EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     ASSERT_EQ(s.skips.size(), 1u);
     EXPECT_EQ(s.skips[0].ship_pos, 1);
     EXPECT_EQ(s.skips[0].piece, SubsystemPiece::SHIELD);
@@ -676,11 +654,12 @@ TEST(ShieldStep, AnUnanswerableOfflineQuestionWritesNothing) {
     w.m.set_i(sh, Field::has_parent_ship_getter, 1);
     w.m.set_ref(sh, Field::_parent_ship, ship);
     w.m.set_f(sh, Field::_charge_accum, 0.49);
+    const uint64_t e0 = w.m.epoch();
     SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
     const SubsystemRecord r = subsystems::next(s, w.m);
     EXPECT_EQ(r.type, SubsystemRecordType::RUN_PYTHON);
     EXPECT_EQ(r.kind, static_cast<int32_t>(SubsystemPiece::ARTICULATION));
-    EXPECT_TRUE(s.writes.empty());
+    EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     EXPECT_EQ(w.m.get_f(sh, Field::_charge_accum), 0.49);
     ASSERT_EQ(s.skips.size(), 1u);
     EXPECT_EQ(s.skips[0].piece, SubsystemPiece::SHIELD);
@@ -698,12 +677,6 @@ namespace {
 // natively to the end).
 SubsystemRecord after_power(World& w, SubsystemSession& s) {
     return subsystems::next(s, w.m);
-}
-
-bool logged(const SubsystemSession& s, SubsystemWriteKind k, int64_t sub) {
-    for (const SubsystemWrite& x : s.writes)
-        if (x.what == k && x.sub == sub) return true;
-    return false;
 }
 
 }  // namespace
@@ -727,8 +700,6 @@ TEST(PowerStep, IntervalResetNotSubtract) {
     EXPECT_EQ(w.m.get_f(ps, Field::_main_conduit_current), 625.0);
     EXPECT_EQ(w.m.get_f(ps, Field::_backup_conduit_current), 500.0);
     EXPECT_EQ(w.m.get_f(ps, Field::_available_power), 1125.0);
-    EXPECT_TRUE(logged(s, SubsystemWriteKind::INTERVAL_ELAPSED, ps));
-    EXPECT_TRUE(logged(s, SubsystemWriteKind::AVAILABLE_POWER, ps));
     // Both watchers took their fractions, 625/1000 and 500/1000.
     EXPECT_EQ(w.m.get_floats(ps, Field::power_watch_values),
               (std::vector<double>{0.625, 0.5}));
@@ -738,7 +709,7 @@ TEST(PowerStep, IntervalResetNotSubtract) {
     after_power(w, t);
     EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.5);
     EXPECT_EQ(w.m.get_f(ps, Field::_main_battery_power), 625.0);
-    EXPECT_FALSE(logged(t, SubsystemWriteKind::AVAILABLE_POWER, ps));
+    EXPECT_EQ(w.m.get_f(ps, Field::_available_power), 1125.0);
 }
 
 TEST(PowerStep, MainSpillsToBackup) {
@@ -780,7 +751,6 @@ TEST(PowerStep, NoPropertySkipsPump) {
     EXPECT_EQ(static_cast<SubsystemPiece>(r.kind),
               SubsystemPiece::ARTICULATION);
     // Update returned at `prop is None`: no clock, no pump, no watchers.
-    EXPECT_TRUE(s.writes.empty());
     EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.5);
     EXPECT_EQ(w.m.get_f(c, Field::_power_wanted), 7.0);
     EXPECT_EQ(w.m.get_floats(ps, Field::power_watch_values),
@@ -870,8 +840,6 @@ TEST(PowerStep, TractorAndCloakStealsNotDispensed) {
         EXPECT_EQ(w.m.get_f(c, Field::_power_factor), 0.0);
     }
     EXPECT_EQ(w.m.get_f(cloak, Field::_backup_reserve), 100.0);
-    // The snapshot is unchanged (100.0 again): identical, so not logged.
-    EXPECT_FALSE(logged(t, SubsystemWriteKind::BACKUP_RESERVE, cloak));
 }
 
 TEST(PowerStep, BatteryWatcherCrossingYieldsAnEvent) {
@@ -893,7 +861,7 @@ TEST(PowerStep, BatteryWatcherCrossingYieldsAnEvent) {
     EXPECT_EQ(r.sub, ps);
     EXPECT_EQ(r.a, 480.0 / 1000.0);
     // Everything before it is written; the watcher's value is Python's.
-    EXPECT_TRUE(logged(s, SubsystemWriteKind::MAIN_BATTERY, ps));
+    EXPECT_EQ(w.m.get_f(ps, Field::_main_battery_power), 480.0);
     EXPECT_EQ(w.m.get_floats(ps, Field::power_watch_values)[0], 0.51);
     // The handler halved the backup battery: the backup watcher reads it
     // as it is now.
@@ -901,10 +869,9 @@ TEST(PowerStep, BatteryWatcherCrossingYieldsAnEvent) {
     const SubsystemRecord n = subsystems::next(s, w.m);
     EXPECT_EQ(static_cast<SubsystemPiece>(n.kind),
               SubsystemPiece::ARTICULATION);
-    ASSERT_EQ(s.writes.size(), 1u);
-    EXPECT_EQ(s.writes[0].what, SubsystemWriteKind::BATTERY_WATCH);
-    EXPECT_EQ(s.writes[0].index, 1);
-    EXPECT_EQ(s.writes[0].value, 0.25);
+    // The backup watcher took 250 / 1000; the main one is still Python's.
+    EXPECT_EQ(w.m.get_floats(ps, Field::power_watch_values),
+              (std::vector<double>{0.51, 0.25}));
 
     // A row gone between the two: the backup line is Python's (the tail),
     // fed the backup limit read before the main watcher.
@@ -933,8 +900,6 @@ TEST(PowerStep, BreachIsAnEventBeforeTheRest) {
     ASSERT_EQ(r.type, SubsystemRecordType::EVENT);
     EXPECT_EQ(static_cast<SubsystemEvent>(r.kind), SubsystemEvent::BREACH);
     EXPECT_EQ(r.sub, ps);
-    ASSERT_EQ(s.writes.size(), 1u);
-    EXPECT_EQ(s.writes[0].what, SubsystemWriteKind::BREACH_FIRED);
     EXPECT_EQ(w.m.get_i(ps, Field::_breach_fired), 1);
     EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.0);
     // The rest of Update after it.
@@ -956,9 +921,10 @@ TEST(PowerStep, AnUnreadyPlantIsSkippedWithNothingWritten) {
     // Each unready reason in turn: skipped, nothing written, counted under
     // its reason (a healthy plant: no breach due).
     const auto skipped = [&](SubsystemSkip why) {
+        const uint64_t e0 = w.m.epoch();
         SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
         EXPECT_EQ(walk(s, w.m), std::vector<int64_t>{0});
-        EXPECT_TRUE(s.writes.empty());
+        EXPECT_EQ(w.m.epoch(), e0);     // nothing written
         ASSERT_EQ(s.skips.size(), 1u);
         EXPECT_EQ(s.skips[0].piece, SubsystemPiece::POWER);
         EXPECT_EQ(s.skips[0].why, why);
@@ -1082,17 +1048,16 @@ TEST(PowerStep, APlantNoLongerReadyAfterItsBreachIsSkipped) {
 
 namespace {
 
-// The records of one stage over `ship`, to DONE; `writes` (when given)
-// collects every next()'s write log.
+// The records of one stage over `ship`, to DONE; `wrote` (when given)
+// says whether the stage wrote the mirror at all (its epoch moved).
 std::vector<SubsystemRecord> stage(World& w, int64_t ship, double dt,
-                                   std::vector<SubsystemWrite>* writes =
-                                       nullptr) {
+                                   bool* wrote = nullptr) {
+    const uint64_t e0 = w.m.epoch();
     SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, dt);
     std::vector<SubsystemRecord> out;
     for (int guard = 0; guard < 1000; ++guard) {
         const SubsystemRecord r = subsystems::next(s, w.m);
-        if (writes != nullptr)
-            writes->insert(writes->end(), s.writes.begin(), s.writes.end());
+        if (wrote != nullptr) *wrote = w.m.epoch() != e0;
         if (r.type == SubsystemRecordType::DONE) return out;
         out.push_back(r);
     }
@@ -1121,9 +1086,6 @@ TEST(CloakStep, CompletesAtDuration) {
     ASSERT_TRUE(is_articulation(subsystems::next(s, w.m)));
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.5);
     EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 1);
-    ASSERT_EQ(s.writes.size(), 1u);
-    EXPECT_EQ(s.writes[0].what, SubsystemWriteKind::TRANSITION_ELAPSED);
-    EXPECT_EQ(s.writes[0].value, 0.5);
 
     // At the duration: the state snaps and the clock resets, written in
     // Update's order, BEFORE the completion event Python fires.
@@ -1134,22 +1096,15 @@ TEST(CloakStep, CompletesAtDuration) {
     EXPECT_EQ(r.sub, cl);
     EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 2);
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.0);
-    ASSERT_EQ(t.writes.size(), 3u);
-    EXPECT_EQ(t.writes[0].what, SubsystemWriteKind::TRANSITION_ELAPSED);
-    EXPECT_EQ(t.writes[0].value, 1.0);
-    EXPECT_EQ(t.writes[1].what, SubsystemWriteKind::CLOAK_STATE);
-    EXPECT_EQ(t.writes[1].value, 2.0);
-    EXPECT_EQ(t.writes[2].what, SubsystemWriteKind::TRANSITION_ELAPSED);
-    EXPECT_EQ(t.writes[2].value, 0.0);
     // The event is the piece's last line: the walk goes on.
     EXPECT_TRUE(is_articulation(subsystems::next(t, w.m)));
 
     // CLOAKED holds: nothing moves.
-    std::vector<SubsystemWrite> u;
+    bool u = true;
     const auto held = stage(w, ship, kHalf, &u);
     ASSERT_EQ(held.size(), 1u);
     EXPECT_TRUE(is_articulation(held[0]));
-    EXPECT_TRUE(u.empty());
+    EXPECT_FALSE(u);
 
     // DECLOAKING completes to DECLOAKED.
     w.m.set_i(cl, Field::_cloak_state, 3);
@@ -1187,12 +1142,12 @@ TEST(CloakStep, ReserveOutForcesDecloak) {
     // CLOAKED with the reserve dry: FORCE_DECLOAK, NOTHING written first
     // (Python's _force_decloak snaps the state itself).
     w.m.set_f(cl, Field::_backup_reserve, 0.0);
-    std::vector<SubsystemWrite> s;
+    bool s = true;
     auto recs = stage(w, ship, kDt, &s);
     ASSERT_EQ(recs.size(), 2u);
     ASSERT_TRUE(is_event(recs[0], SubsystemEvent::FORCE_DECLOAK));
     EXPECT_EQ(recs[0].sub, cl);
-    EXPECT_TRUE(s.empty());
+    EXPECT_FALSE(s);
     EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 2);
     EXPECT_TRUE(is_articulation(recs[1]));
     // CLOAKING too.
@@ -1220,9 +1175,9 @@ TEST(CloakStep, ReserveOutForcesDecloak) {
     for (int64_t st : {0, 3}) {
         w.m.set_i(cl, Field::_cloak_state, st);
         w.m.set_f(cl, Field::_transition_elapsed, 0.25);
-        std::vector<SubsystemWrite> q;
+        bool q = true;
         EXPECT_TRUE(is_articulation(stage(w, ship, kDt, &q)[0]));
-        EXPECT_TRUE(q.empty());
+        EXPECT_FALSE(q);
         EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.25);
     }
     // Destroyed (the explicit flag) is offline too.
@@ -1280,10 +1235,6 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
     ASSERT_TRUE(is_event(r, SubsystemEvent::REPAIR_CANNOT));
     EXPECT_EQ(r.code, bay);
     EXPECT_EQ(r.sub, gone);
-    ASSERT_EQ(s.writes.size(), 1u);
-    EXPECT_EQ(s.writes[0].what, SubsystemWriteKind::REPAIR_NOTIFIED);
-    EXPECT_EQ(s.writes[0].index, 1);
-    EXPECT_EQ(s.writes[0].ref, gone);
     EXPECT_EQ(w.m.get_ids(bay, Field::_cannot_complete_notified),
               std::vector<int64_t>{gone});
     EXPECT_EQ(cond(w, a), 100.0);               // nothing repaired yet
@@ -1299,23 +1250,20 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
     EXPECT_EQ(s.dmg.writes[1].handle, c);
     EXPECT_TRUE(s.dmg.entries.empty());   // no threshold crossed, queued
 
-    // Told once: the next tick only repairs.
-    std::vector<SubsystemWrite> t;
-    const auto again = stage(w, ship, kHalf, &t);
+    // Told once: the next tick only repairs (no second REPAIR_CANNOT, the
+    // notified set as it was).
+    const auto again = stage(w, ship, kHalf);
     ASSERT_EQ(again.size(), 1u);
-    EXPECT_TRUE(t.empty());
+    EXPECT_TRUE(is_articulation(again[0]));
+    EXPECT_EQ(w.m.get_ids(bay, Field::_cannot_complete_notified),
+              std::vector<int64_t>{gone});
     EXPECT_EQ(cond(w, a), 115.0);
 
     // Brought back from destroyed (a script's SetCondition): it leaves the
     // notified set the first time the walk works it.
     w.m.set_f(gone, Field::_condition, 50.0);
     w.m.set_ids(bay, Field::_queue, {gone});
-    std::vector<SubsystemWrite> u;
-    stage(w, ship, kHalf, &u);
-    ASSERT_EQ(u.size(), 1u);
-    EXPECT_EQ(u[0].what, SubsystemWriteKind::REPAIR_NOTIFIED);
-    EXPECT_EQ(u[0].index, 0);
-    EXPECT_EQ(u[0].ref, gone);
+    stage(w, ship, kHalf);
     EXPECT_TRUE(w.m.get_ids(bay, Field::_cannot_complete_notified).empty());
     EXPECT_EQ(cond(w, gone), 65.0);             // the whole 15 on one item
 
@@ -1349,9 +1297,10 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
     EXPECT_EQ(cond(w, g), 130.0);
     const int64_t prop = w.m.get_ref(bay, Field::_property);
     w.m.set_i(prop, Field::repair_props_ok, 0);
+    const uint64_t e0 = w.m.epoch();
     SubsystemSession p = subsystems::begin(w.m, std::vector{ship}, kHalf);
     EXPECT_EQ(walk(p, w.m), std::vector<int64_t>{0});
-    EXPECT_TRUE(p.writes.empty());
+    EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     ASSERT_EQ(p.skips.size(), 1u);
     EXPECT_EQ(p.skips[0].piece, SubsystemPiece::REPAIR);
     EXPECT_EQ(p.skips[0].why, SubsystemSkip::PROPERTY);
@@ -1542,24 +1491,10 @@ TEST(ArticulationStep, ANoRowShipStillTicksInPython) {
     EXPECT_EQ(s.skips.size(), 4u);
 }
 
-// THE IDENTICAL WRITES (subsystem_step.cc put_f/put_at).
-namespace {
+// The stage writes every value it computes, an unchanged one too (the
+// identical-write skip went with the write log, Stage 3a): the row owns it.
 
-int consumer_writes(const SubsystemSession& s, int64_t c) {
-    int n = 0;
-    for (const SubsystemWrite& x : s.writes)
-        if (x.sub == c && (x.what == SubsystemWriteKind::POWER_WANTED ||
-                           x.what == SubsystemWriteKind::POWER_RECEIVED ||
-                           x.what == SubsystemWriteKind::EFFICIENCY ||
-                           x.what == SubsystemWriteKind::POWER_FACTOR))
-            ++n;
-    return n;
-}
-
-}  // namespace
-
-TEST(SubsystemStep, SteadyPowerLogsNoWritesOnTheSecondTick) {
-    subsystems::reset_write_stats();
+TEST(SubsystemStep, AChangedValueIsWritten) {
     World w;
     const int64_t ship = w.power_ship();
     const int64_t prop = w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0);
@@ -1567,34 +1502,16 @@ TEST(SubsystemStep, SteadyPowerLogsNoWritesOnTheSecondTick) {
     const int64_t c = w.consumer(ship, 0, 60.0);
     SubsystemSession a = subsystems::begin(w.m, std::vector{ship}, 0.25);
     after_power(w, a);
-    EXPECT_GT(consumer_writes(a, c), 0);   // the first tick changes them
-    SubsystemSession b = subsystems::begin(w.m, std::vector{ship}, 0.25);
-    after_power(w, b);
-    EXPECT_EQ(consumer_writes(b, c), 0);
-    EXPECT_GE(subsystems::write_stats().identical, 4u);
-}
-
-TEST(SubsystemStep, AChangedValueIsStillWritten) {
-    subsystems::reset_write_stats();
-    World w;
-    const int64_t ship = w.power_ship();
-    const int64_t prop = w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0);
-    w.plant(ship, prop, 500.0, 500.0, 0.0);
-    const int64_t c = w.consumer(ship, 0, 60.0);
-    SubsystemSession a = subsystems::begin(w.m, std::vector{ship}, 0.25);
-    after_power(w, a);
+    EXPECT_EQ(w.m.get_f(c, Field::_power_wanted), 15.0);
     w.m.set_f(c, Field::_normal_power, 120.0);   // wants more: 30, not 15
     SubsystemSession b = subsystems::begin(w.m, std::vector{ship}, 0.25);
     after_power(w, b);
-    EXPECT_GT(consumer_writes(b, c), 0);
     EXPECT_EQ(w.m.get_f(c, Field::_power_wanted), 30.0);
 }
 
-TEST(SubsystemStep, NegativeZeroIsNotIdenticalToZero) {
-    subsystems::reset_write_stats();
+TEST(SubsystemStep, NegativeZeroIsOverwrittenWithZero) {
     // A consumer that wants nothing (off) writes 0.0 to every field; a row
-    // holding -0.0 there is NOT identical, so Python is told.
-    subsystems::reset_write_stats();
+    // holding -0.0 there takes the +0.0.
     World w;
     const int64_t ship = w.power_ship();
     const int64_t prop = w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0);
@@ -1607,38 +1524,23 @@ TEST(SubsystemStep, NegativeZeroIsNotIdenticalToZero) {
     w.m.set_f(c, Field::_power_factor, 0.0);
     SubsystemSession a = subsystems::begin(w.m, std::vector{ship}, 0.25);
     after_power(w, a);
-    bool received = false;
-    for (const SubsystemWrite& x : a.writes)
-        if (x.sub == c && x.what == SubsystemWriteKind::POWER_RECEIVED)
-            received = true;
-    EXPECT_TRUE(received);
     EXPECT_FALSE(std::signbit(w.m.get_f(c, Field::_power_received)));
 }
 
-TEST(SubsystemStep, ANeverRampedFaceAtZeroLogsItsFirstRamp) {
-    // Python's _ramp_fraction[f] starts None; the push encodes that as
-    // fraction 0.0 with _ramp_set 0.0. A first ramp of 0.0 must still be
-    // logged (None -> 0.0 float), then later identical ramps are skipped.
-    subsystems::reset_write_stats();
+TEST(SubsystemStep, ANeverRampedFaceAtZeroIsSetByItsFirstRamp) {
+    // Python's _ramp_fraction[f] starts None: fraction 0.0 with _ramp_set
+    // 0.0. A first ramp of 0.0 sets it (None -> 0.0 float).
     World w;
     const int64_t ship = w.bare_ship();
     const int64_t sh = w.shield(ship);
     w.m.set_floats(sh, Field::_current_shields, std::vector<double>(6, 0.0));
     w.m.set_floats(sh, Field::_charge_per_second, std::vector<double>(6, 0.0));
+    w.m.set_floats(sh, Field::_ramp_set, std::vector<double>(6, 0.0));
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    auto ramps = [](const SubsystemSession& s) {
-        int n = 0;
-        for (const SubsystemWrite& x : s.writes)
-            n += x.what == SubsystemWriteKind::RAMP;
-        return n;
-    };
     SubsystemSession a = subsystems::begin(w.m, std::vector{ship}, kDt);
     subsystems::next(a, w.m);
-    EXPECT_EQ(ramps(a), 6);
     EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_set),
               std::vector<double>(6, 1.0));
-    w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession b = subsystems::begin(w.m, std::vector{ship}, kDt);
-    subsystems::next(b, w.m);
-    EXPECT_EQ(ramps(b), 0);
+    EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_fraction),
+              std::vector<double>(6, 0.0));
 }

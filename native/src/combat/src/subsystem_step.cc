@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -156,49 +155,6 @@ bool any_check_crossed(const std::vector<double>& c, size_t at, double old_v,
     return false;
 }
 
-uint64_t g_logged = 0;     // writes logged, process-wide (write_stats)
-
-void log(SubsystemSession& s, int64_t sub, SubsystemWriteKind what,
-         int32_t index, double v) {
-    ++g_logged;
-    s.writes.push_back(SubsystemWrite{sub, what, index, v});
-}
-
-// THE IDENTICAL WRITES. Python's __dict__ == the mirror for every mirrored
-// field (audit_mirror), so a value bit-identical to the mirror's is already
-// in Python: neither the mirror write nor the log (a Python store) is made.
-// Bits, not ==: -0.0 differs from 0.0, a NaN equals itself.
-inline bool same_bits(double a, double b) {
-    return std::memcmp(&a, &b, sizeof a) == 0;
-}
-
-uint64_t g_identical = 0;  // writes skipped as identical
-
-// A float field `f` of `sub`, now holding `cur`, to become `v`; logged as
-// `what`. True when written.
-bool put_f(SubsystemSession& s, Mirror& m, int64_t sub, Field f,
-           SubsystemWriteKind what, double cur, double v) {
-    if (same_bits(cur, v)) {
-        ++g_identical;
-        return false;
-    }
-    m.set_f(sub, f, v);
-    log(s, sub, what, 0, v);
-    return true;
-}
-
-// One element of a FloatList field, the same.
-bool put_at(SubsystemSession& s, Mirror& m, int64_t sub, Field f,
-            SubsystemWriteKind what, size_t index, double cur, double v) {
-    if (same_bits(cur, v)) {
-        ++g_identical;
-        return false;
-    }
-    m.set_float_at(sub, f, index, v);
-    log(s, sub, what, static_cast<int32_t>(index), v);
-    return true;
-}
-
 SubsystemRecord event(const SubsystemSession& s, size_t i, SubsystemEvent e,
                       int64_t sub, int64_t code, double a, double b = 0.0) {
     SubsystemRecord r;
@@ -259,8 +215,7 @@ bool shield_watchers(SubsystemSession& s, Mirror& m, size_t i,
             out = event(s, i, SubsystemEvent::SHIELD_WATCHER, sh, w, v);
             return true;
         }
-        put_at(s, m, sh, Field::shield_watch_values, SubsystemWriteKind::SHIELD_WATCH,
-               static_cast<size_t>(w), old_v, v);
+        m.set_float_at(sh, Field::shield_watch_values, static_cast<size_t>(w), v);
     }
     return false;
 }
@@ -291,8 +246,7 @@ bool shield_piece(SubsystemSession& s, Mirror& m, size_t i,
     // self._charge_accum = self._charge_accum + float(dt)
     const double accum = row->_charge_accum + s.dt;
     if (accum < period) {
-        put_f(s, m, sh, Field::_charge_accum, SubsystemWriteKind::CHARGE_ACCUM,
-              row->_charge_accum, accum);
+        m.set_f(sh, Field::_charge_accum, accum);
         return false;
     }
     // _is_offline(self) is asked after the ramp refresh, which none of its
@@ -305,33 +259,22 @@ bool shield_piece(SubsystemSession& s, Mirror& m, size_t i,
         return skip(s, i, kP, SubsystemSkip::OFFLINE, sh);
     }
     const double dt = accum;
-    put_f(s, m, sh, Field::_charge_accum, SubsystemWriteKind::CHARGE_ACCUM,
-          row->_charge_accum, 0.0);
+    m.set_f(sh, Field::_charge_accum, 0.0);
     for (size_t f = 0; f < kFaces; ++f) {
         const double mx = row->_max_shields[f];
         const double ramp = mx > 0.0 ? row->_current_shields[f] / mx : 0.0;
-        // _ramp_set is mirror-only (the applier sets the fraction alone). A
-        // face never ramped (_ramp_set 0.0) holds None in Python, which the
-        // push encodes as fraction 0.0: its first ramp is ALWAYS logged, so
-        // Python's None becomes a float even when the value is 0.0.
-        const bool was_set = same_bits(row->_ramp_set[f], 1.0);
-        if (!was_set) {
-            m.set_float_at(sh, Field::_ramp_set, f, 1.0);
-            m.set_float_at(sh, Field::_ramp_fraction, f, ramp);
-            log(s, sh, SubsystemWriteKind::RAMP, static_cast<int32_t>(f),
-                ramp);
-        } else {
-            put_at(s, m, sh, Field::_ramp_fraction, SubsystemWriteKind::RAMP,
-                   f, row->_ramp_fraction[f], ramp);
-        }
+        // A face never ramped (_ramp_set 0.0) reads None in Python
+        // (OwnedRampField); the refresh sets it, so it reads a float from
+        // now on, even when the value is 0.0.
+        m.set_float_at(sh, Field::_ramp_set, f, 1.0);
+        m.set_float_at(sh, Field::_ramp_fraction, f, ramp);
     }
     if (offline) {
         bool any = false;
         for (double x : row->_current_shields) any = any || x != 0.0;
         if (!any) return false;
         for (size_t f = 0; f < kFaces; ++f) {
-            put_at(s, m, sh, Field::_current_shields, SubsystemWriteKind::FACE,
-                   f, row->_current_shields[f], 0.0);
+            m.set_float_at(sh, Field::_current_shields, f, 0.0);
         }
     } else {
         for (size_t f = 0; f < kFaces; ++f) {
@@ -339,8 +282,7 @@ bool shield_piece(SubsystemSession& s, Mirror& m, size_t i,
             if (mx == 0.0) continue;
             double v = row->_current_shields[f] + row->_charge_per_second[f] * dt;
             if (v > mx) v = mx;
-            put_at(s, m, sh, Field::_current_shields, SubsystemWriteKind::FACE,
-                   f, row->_current_shields[f], v);
+            m.set_float_at(sh, Field::_current_shields, f, v);
         }
     }
     s.shield_phase = 1;
@@ -419,8 +361,9 @@ SubsystemSkip power_unready(const Mirror& m, const SubsystemRow& p,
 }
 
 // The plant's pools and budgets while the piece runs; `wrote_*`: the
-// piece assigns that attribute this tick (only those are logged: the
-// former Python plant's assignments, deleted in phase 6 Task 8).
+// piece assigns that attribute this tick (only those are written back to
+// the row: the former Python plant's assignments, deleted in phase 6
+// Task 8).
 struct Plant {
     double main, backup, main_conduit, backup_conduit, available, dispensed;
     bool wrote_main = false, wrote_backup = false, wrote_budgets = false,
@@ -493,19 +436,12 @@ double draw(Plant& p, double amount, int64_t mode) {
     return got;
 }
 
-void write_consumer(SubsystemSession& s, Mirror& m, int64_t c, double wanted,
-                    double received, double eff, double factor) {
-    const SubsystemRow& r = *m.subsystem(c);
-    const double w0 = r._power_wanted, r0 = r._power_received,
-                 e0 = r._efficiency, f0 = r._power_factor;
-    put_f(s, m, c, Field::_power_wanted, SubsystemWriteKind::POWER_WANTED, w0,
-          wanted);
-    put_f(s, m, c, Field::_power_received, SubsystemWriteKind::POWER_RECEIVED,
-          r0, received);
-    put_f(s, m, c, Field::_efficiency, SubsystemWriteKind::EFFICIENCY, e0,
-          eff);
-    put_f(s, m, c, Field::_power_factor, SubsystemWriteKind::POWER_FACTOR, f0,
-          factor);
+void write_consumer(Mirror& m, int64_t c, double wanted, double received,
+                    double eff, double factor) {
+    m.set_f(c, Field::_power_wanted, wanted);
+    m.set_f(c, Field::_power_received, received);
+    m.set_f(c, Field::_efficiency, eff);
+    m.set_f(c, Field::_power_factor, factor);
 }
 
 // One consumer's per-tick draw by its power_kind (the former
@@ -521,7 +457,7 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
         // its _wants_power).
         const bool wants = c._cloak_state == 1 || c._cloak_state == 2;
         if (!wants) {
-            write_consumer(s, m, h, 0.0, 0.0, 0.0, 0.0);
+            write_consumer(m, h, 0.0, 0.0, 0.0, 0.0);
         } else {
             const double base = c.CLOAK_RESERVE_DRAIN_PER_SECOND * dt;
             double received = 0.0;
@@ -532,10 +468,9 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
                 p.wrote_backup = true;
             }
             const double eff = base > 0.0 ? received / base : 1.0;
-            write_consumer(s, m, h, base, received, eff, eff);
+            write_consumer(m, h, base, received, eff, eff);
         }
-        put_f(s, m, h, Field::_backup_reserve,
-              SubsystemWriteKind::BACKUP_RESERVE, c._backup_reserve, p.backup);
+        m.set_f(h, Field::_backup_reserve, p.backup);
         return;
     }
     // PoweredSubsystem's rules; the tractor's _wants_power also needs
@@ -551,12 +486,12 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
         wants = firing;
     }
     if (!wants) {
-        write_consumer(s, m, h, 0.0, 0.0, 0.0, 0.0);
+        write_consumer(m, h, 0.0, 0.0, 0.0, 0.0);
         return;
     }
     const double base = c._normal_power * dt;
     if (base <= 0.0) {  // a free consumer: full function
-        write_consumer(s, m, h, 0.0, 0.0, 1.0, 1.0);
+        write_consumer(m, h, 0.0, 0.0, 1.0, 1.0);
         return;
     }
     if (c.DRAWS_DIRECT_FROM_MAIN) {
@@ -565,14 +500,14 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
         const double received = py_min(base, p.main);
         p.main -= received;
         p.wrote_main = true;
-        write_consumer(s, m, h, wanted, received, received / base,
+        write_consumer(m, h, wanted, received, received / base,
                        received / base);
         return;
     }
     const double wanted = base * c._power_percentage_wanted;
     const double received =
         wanted > 0.0 ? draw(p, wanted, c.POWER_MODE) : 0.0;
-    write_consumer(s, m, h, wanted, received,
+    write_consumer(m, h, wanted, received,
                    wanted > 0.0 ? received / wanted : 1.0, received / base);
 }
 
@@ -592,8 +527,7 @@ bool battery_watcher(SubsystemSession& s, Mirror& m, size_t i, int64_t ph,
                     static_cast<int64_t>(w), v);
         return true;
     }
-    put_at(s, m, ph, Field::power_watch_values,
-           SubsystemWriteKind::BATTERY_WATCH, w, p.power_watch_values[w], v);
+    m.set_float_at(ph, Field::power_watch_values, w, v);
     return false;
 }
 
@@ -717,35 +651,20 @@ bool power_flow(SubsystemSession& s, Mirror& m, size_t i,
         for (int64_t c : ready) total += m.subsystem(c)->_power_wanted;
         wrote_total = true;
     }
-    const SubsystemRow& pr = *m.subsystem(ph);
-    put_f(s, m, ph, Field::_interval_elapsed,
-          SubsystemWriteKind::INTERVAL_ELAPSED, pr._interval_elapsed, interval);
+    m.set_f(ph, Field::_interval_elapsed, interval);
     if (p.wrote_dispensed)
-        put_f(s, m, ph, Field::_power_dispensed,
-              SubsystemWriteKind::POWER_DISPENSED, pr._power_dispensed,
-              p.dispensed);
+        m.set_f(ph, Field::_power_dispensed, p.dispensed);
     if (p.wrote_main)
-        put_f(s, m, ph, Field::_main_battery_power,
-              SubsystemWriteKind::MAIN_BATTERY, pr._main_battery_power, p.main);
+        m.set_f(ph, Field::_main_battery_power, p.main);
     if (p.wrote_backup)
-        put_f(s, m, ph, Field::_backup_battery_power,
-              SubsystemWriteKind::BACKUP_BATTERY, pr._backup_battery_power,
-              p.backup);
+        m.set_f(ph, Field::_backup_battery_power, p.backup);
     if (p.wrote_budgets) {
-        put_f(s, m, ph, Field::_main_conduit_current,
-              SubsystemWriteKind::MAIN_CONDUIT, pr._main_conduit_current,
-              p.main_conduit);
-        put_f(s, m, ph, Field::_backup_conduit_current,
-              SubsystemWriteKind::BACKUP_CONDUIT, pr._backup_conduit_current,
-              p.backup_conduit);
-        put_f(s, m, ph, Field::_available_power,
-              SubsystemWriteKind::AVAILABLE_POWER, pr._available_power,
-              p.available);
+        m.set_f(ph, Field::_main_conduit_current, p.main_conduit);
+        m.set_f(ph, Field::_backup_conduit_current, p.backup_conduit);
+        m.set_f(ph, Field::_available_power, p.available);
     }
     if (wrote_total)
-        put_f(s, m, ph, Field::_power_wanted_total,
-              SubsystemWriteKind::POWER_WANTED_TOTAL, pr._power_wanted_total,
-              total);
+        m.set_f(ph, Field::_power_wanted_total, total);
     // The watchers: both limits read now, the backup battery after the main
     // watcher's update.
     const double main_cap = prop.MainBatteryLimit;
@@ -794,7 +713,6 @@ bool power_piece(SubsystemSession& s, Mirror& m, size_t i,
     // from latching it.
     if (subsystem_is_destroyed(*row) && !row->_breach_fired) {
         m.set_i(ph, Field::_breach_fired, 1);
-        log(s, ph, SubsystemWriteKind::BREACH_FIRED, 0, 1.0);
         s.power_phase = 1;
         s.power_ready_before = why == SubsystemSkip::kCount;
         out = event(s, i, SubsystemEvent::BREACH, ph, 0, 0.0);
@@ -838,16 +756,11 @@ bool cloak_piece(SubsystemSession& s, Mirror& m, size_t i,
     if (state != kCloaking && state != kDecloaking) return false;
     // self._transition_elapsed += float(dt)
     const double elapsed = row->_transition_elapsed + s.dt;
-    put_f(s, m, ch, Field::_transition_elapsed,
-          SubsystemWriteKind::TRANSITION_ELAPSED, row->_transition_elapsed,
-          elapsed);
+    m.set_f(ch, Field::_transition_elapsed, elapsed);
     if (elapsed < row->_transition_duration) return false;
     const int64_t done = state == kCloaking ? kCloaked : kDecloaked;
     m.set_i(ch, Field::_cloak_state, done);
-    log(s, ch, SubsystemWriteKind::CLOAK_STATE, 0, static_cast<double>(done));
-    put_f(s, m, ch, Field::_transition_elapsed,
-          SubsystemWriteKind::TRANSITION_ELAPSED, row->_transition_elapsed,
-          0.0);
+    m.set_f(ch, Field::_transition_elapsed, 0.0);
     out = event(s, i, SubsystemEvent::CLOAK_DONE, ch,
                 done == kCloaked ? 1 : 0, 0.0);
     return true;
@@ -862,10 +775,9 @@ bool notified(const SubsystemRow& bay, int64_t h) {
     return std::binary_search(n.begin(), n.end(), h);
 }
 
-// `h` into (add) or out of the bay's notified set: the mirror (set_ids
-// keeps it sorted and unique) and the log.
-void set_notified(SubsystemSession& s, Mirror& m, int64_t bay, int64_t h,
-                  bool add) {
+// `h` into (add) or out of the bay's notified set, in the mirror (set_ids
+// keeps it sorted and unique), which owns it.
+void set_notified(Mirror& m, int64_t bay, int64_t h, bool add) {
     std::vector<int64_t> n = m.subsystem(bay)->_cannot_complete_notified;
     if (add) {
         n.push_back(h);
@@ -873,9 +785,6 @@ void set_notified(SubsystemSession& s, Mirror& m, int64_t bay, int64_t h,
         n.erase(std::remove(n.begin(), n.end(), h), n.end());
     }
     m.set_ids(bay, Field::_cannot_complete_notified, n);
-    SubsystemWrite w{bay, SubsystemWriteKind::REPAIR_NOTIFIED, add ? 1 : 0,
-                     0.0, h};
-    s.writes.push_back(w);
 }
 
 // The piece skipped from here on (THE SKIPS): over, nothing further written.
@@ -989,14 +898,14 @@ bool repair_walk(SubsystemSession& s, Mirror& m, size_t i,
         }
         if (it->_condition <= 0.0) {
             if (!notified(*bay, h)) {
-                set_notified(s, m, bh, h, true);
+                set_notified(m, bh, h, true);
                 s.repair_phase = 1;
                 out = event(s, i, SubsystemEvent::REPAIR_CANNOT, h, bh, 0.0);
                 return true;
             }
             continue;
         }
-        if (notified(*bay, h)) set_notified(s, m, bh, h, false);
+        if (notified(*bay, h)) set_notified(m, bh, h, false);
         s.repair_worked.push_back(h);
     }
     if (s.repair_worked.empty()) {
@@ -1086,7 +995,6 @@ SubsystemRecord next(SubsystemSession& s, Mirror& m) {
     if (s.done)
         throw std::logic_error(
             "subsystem stage: next() after the session returned DONE");
-    s.writes.clear();
     s.dmg.clear();
     while (s.ship_pos < s.ships.size()) {
         const size_t i = s.ship_pos;
@@ -1165,10 +1073,6 @@ void repair_complete(SubsystemSession& s, int64_t h) {
 uint64_t skip_count(SubsystemPiece p, SubsystemSkip why) {
     return g_skips[static_cast<size_t>(p)][static_cast<size_t>(why)];
 }
-
-SubsystemWriteStats write_stats() { return {g_logged, g_identical}; }
-
-void reset_write_stats() { g_logged = g_identical = 0; }
 
 void reset_skip_counts() {
     for (auto& row : g_skips)

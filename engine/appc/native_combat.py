@@ -1334,9 +1334,9 @@ class NotifiedSetField(NativeField):
     subsystems._notify_key keys -- Subsystem handles, or the id() of a
     member the mirror has no row for -- mirrored as the set of its
     Subsystem handles (the native repair piece's own keys; an id() key is
-    none of its members). The set is edited IN PLACE: each writer calls
-    ``push_field`` after; the native repair piece writes it back through its
-    C applier (REPAIR_NOTIFIED)."""
+    none of its members). Its encoding is OwnedNotifiedSet's, which is what
+    the attribute is since Stage 3a: the row owns it and the native repair
+    piece writes it there."""
 
     def __init__(self) -> None:
         super().__init__(set)
@@ -1909,10 +1909,10 @@ class CondWatcherField:
 
 
 class RampField(NativeField):
-    """ShieldSubsystem._ramp_fraction, a list of floats or None (no charge
-    tick yet: ApplyDamage reads the face live): pushed as `_ramp_fraction`
-    (0.0 for None) and `_ramp_set` (1.0 where a float). Written in place by
-    the charge tick, which pushes (push_field)."""
+    """A list of floats or None (no charge tick yet: ApplyDamage reads the
+    face live), pushed as `_ramp_fraction` (0.0 for None) and `_ramp_set`
+    (1.0 where a float). Its encoding is OwnedRampField's, which is what
+    ShieldSubsystem._ramp_fraction is since Stage 3a (the row owns it)."""
 
     def __init__(self) -> None:
         super().__init__(list)
@@ -2519,13 +2519,13 @@ class PowerWatcherField(NativeField):
 
 
 def _audit_power_watch(plant, row, name) -> None:
-    """The battery-watcher state as the watchers hold it NOW."""
-    ok, values, checks = _power_watch_state(plant)
+    """The battery-watcher state as the watchers hold it NOW. Their values
+    are not compared: an adopted watcher's `_value` IS the row's (owned,
+    Stage 3a), so there is no second copy to disagree."""
+    ok, _values, checks = _power_watch_state(plant)
     if row["power_watch_ok"] != ok:
         _failures.append((name, "power_watch_ok"))
     elif ok:
-        if _hexes(values) != _hexes(row["power_watch_values"]):
-            _failures.append((name, "power_watch_values"))
         if _hexes(checks) != _hexes(row["power_watch_checks"]):
             _failures.append((name, "power_watch_checks"))
 
@@ -2556,13 +2556,12 @@ class ShieldWatchersField(NativeField):
 
 def _audit_shield_watch(sub, row, name) -> None:
     """The watcher state as the watchers hold it NOW (a check added behind
-    their methods is caught, not only a missed push)."""
-    ok, values, checks = _shield_watch_state(sub)
+    their methods is caught, not only a missed push). Values are not
+    compared: they are owned by the row (Stage 3a), as the plant's."""
+    ok, _values, checks = _shield_watch_state(sub)
     if row["shield_watch_ok"] != ok:
         _failures.append((name, "shield_watch_ok"))
     elif ok:
-        if _hexes(values) != _hexes(row["shield_watch_values"]):
-            _failures.append((name, "shield_watch_values"))
         if _hexes(checks) != _hexes(row["shield_watch_checks"]):
             _failures.append((name, "shield_watch_checks"))
 
@@ -4023,12 +4022,17 @@ def _push_extras(obj, h) -> None:
         push_ammo_launch(obj)
 
 
-def _push_all(obj, h) -> None:
+def _push_all(obj, h, owned: bool = True) -> None:
+    """Every mirrored field of `obj` into row `h`. `owned=False` (a resync
+    of a row that lives on) leaves the owned fields alone: the row is their
+    only copy (Stage 3a)."""
     _push_extras(obj, h)
     d = obj.__dict__
     for name, field in _fields_of(type(obj)):
         if "_nslot" not in d:
             return              # dropped by a stale push
+        if not owned and isinstance(field, OwnedField):
+            continue
         if name in d:
             field._push(obj, h, d[name])
         elif isinstance(field, NativeOptionalField):
@@ -4961,6 +4965,8 @@ def audit_mirror() -> None:
             if not ok:
                 _failures.append((name, field))
         for attr, field in _fields_of(type(obj)):
+            if isinstance(field, OwnedField):
+                continue        # the row is the only copy (Stage 3a)
             if attr in d:
                 value = d[attr]
             elif isinstance(field, NativeOptionalField):

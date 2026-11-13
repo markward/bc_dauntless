@@ -1697,7 +1697,8 @@ def test_a_host_bindings_test_double_is_not_honoured(monkeypatch):
 
 
 def test_forget_rows_forgets_the_seen_classes():
-    """The conftest's mirror wipe (combat_clear + forget_rows) forgets the
+    """The conftest's mirror wipe (forget_rows, then combat_clear: an owned
+    field's value is read back from its row first) forgets the
     classes seen before it: with no row left, none has been seen (a test's
     class, here, must not outlive its test in _k2_seen)."""
     from engine.appc.ships import ShipClass
@@ -1710,8 +1711,8 @@ def test_forget_rows_forgets_the_seen_classes():
     _TestOnlyShip()
     assert _TestOnlyShip in nc._k2_seen
     assert _TestOnlyShip in nc._k2_seen_set
-    _h.combat_clear()
     nc.forget_rows()
+    _h.combat_clear()
     assert _TestOnlyShip not in nc._k2_seen
     assert _TestOnlyShip not in nc._k2_seen_set
 

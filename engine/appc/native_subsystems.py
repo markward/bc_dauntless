@@ -32,9 +32,10 @@ the mirror registers them under: ``_nslot``), and the driver loops
   an event named stays reachable for the rest of its piece, even if its
   row is dropped or its ship lets it go).
 
-Each record's write log -- what the native piece wrote -- is applied into
-the Python objects by ``combat_subsys_next`` before the record comes back
-(subsystem_write_apply.h), so the Python a record runs sees it.
+The fields the native pieces write are OWNED by the C++ rows (native App
+layer Stage 3a; ``native_combat.OwnedField`` and its kin): there is no copy
+back into the Python objects, and a Python read is a read of the row, so the
+Python a record runs sees every write the walk made before it.
 
 THE SHIELD PIECE (Task 3): the generator's regen (subsystem_step.h THE
 SHIELD PIECE; the deleted ShieldSubsystem.Update's, bit for bit, as the
@@ -114,8 +115,6 @@ def reset() -> None:
     reset_counts()
     if _h is not None and hasattr(_h, "combat_subsys_skip_counts_reset"):
         _h.combat_subsys_skip_counts_reset()
-    if _h is not None and hasattr(_h, "combat_subsys_write_stats_reset"):
-        _h.combat_subsys_write_stats_reset()
 
 
 def reset_counts() -> None:
@@ -137,13 +136,6 @@ def skip_counts() -> dict:
     """THE SKIPS since the last reset (subsystem_step.h), counted natively:
     {(piece name, reason name): count}, the non-zero ones."""
     return dict(_h.combat_subsys_skip_counts())
-
-
-def write_stats() -> dict:
-    """{"logged": n, "identical": n} since the last reset: the writes the
-    stage logged for the applier, and the ones it skipped because the mirror
-    (so Python) already held the value bit for bit (subsystem_step.cc)."""
-    return dict(_h.combat_subsys_write_stats())
 
 
 # ── The records ──────────────────────────────────────────────────────────────
@@ -430,11 +422,13 @@ def _skipped(session, ships) -> None:
 
 
 def _resync(ships) -> None:
-    """A raise out of combat_subsys_next (a broken invariant: its write log
-    could not be applied): every row a native piece of `ships` writes -- the
-    generator, the plant and the plant's consumers (the cloak and the bay
-    among them), the bay's queued items -- pushed again from its Python
-    object, so no row keeps a write Python never got."""
+    """A raise out of combat_subsys_next (a broken invariant: the repair
+    piece's condition writes could not be applied): every row a native piece
+    of `ships` writes -- the generator, the plant and the plant's consumers
+    (the cloak and the bay among them), the bay's queued items -- pushed
+    again from its Python object, so no row keeps a write Python never got.
+    The owned fields are left alone: the row is their only copy (Stage
+    3a)."""
     nc = native_combat
     for ship in ships:
         d = ship.__dict__
@@ -451,7 +445,7 @@ def _resync(ships) -> None:
             if h is None or nc._registry.get(h) is not sub:
                 continue
             try:
-                nc._push_all(sub, h)
+                nc._push_all(sub, h, owned=False)
             except Exception as e:  # noqa: BLE001 -- the raise in flight wins
                 nc._log_once(("subsystems-resync", type(e)),
                              "native subsystems: a resync after a raise "

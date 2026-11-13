@@ -330,6 +330,8 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
 TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     // K2's pulse is rolled back with its walk (k2_beams.h): the undo log a
     // call leaves in `out` restores every value it wrote, faces included.
+    // A face is the one mirror write with no Python write (the row owns
+    // `_current_shields`, Stage 3a): one undo more than writes per face.
     World w;
     w.m.set_float_at(w.shields, Field::_current_shields, 0, 450.0);
     w.m.set_float_at(w.shields, Field::_ramp_fraction, 0, 0.45);
@@ -339,7 +341,9 @@ TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     const size_t first = out.undo.size();
     EXPECT_EQ(first, out.writes.size());
     apply_hit(w.m, w.hit(100.0, {0.0, 2.0, 0.0}), {}, out);
-    EXPECT_EQ(out.undo.size(), out.writes.size());
+    EXPECT_EQ(out.undo.size(), out.writes.size() + 1);  // face 0
+    for (const LoggedWrite& lw : out.writes)
+        EXPECT_NE(lw.field, "_current_shields");
     EXPECT_NE(w.face(0), 450.0);
     EXPECT_NE(w.cond(w.hull), 1000.0);
     undo_damage(w.m, out.undo, first);

@@ -75,8 +75,7 @@
 // setters, wake's hook), exactly the Python the reference runs.
 //
 // THE LEAN K0 APPLY (phase 6 A2). A K0 record's log is applied by its own
-// path, write for write what the general one does, in the style of the
-// subsystem stage's applier (subsystem_write_apply.h):
+// path, write for write what the general one does:
 //   - one registry lookup per run of consecutive writes to one handle: the
 //     live object carrying the handle as its `_nslot`, and its __dict__,
 //     held for the run. No pins dict (the objects are held by the run, and
@@ -193,8 +192,7 @@ WriteApplier& write_applier();
 
 // `registry.get(h)` (native_combat._registry, keyed by int handle `h`), as
 // THE REGISTRY above reads it: a new reference (None when absent or dead),
-// or nullptr with a Python error set. Shared with the subsystem stage's
-// applier (subsystem_write_apply.h).
+// or nullptr with a Python error set.
 PyObject* registry_lookup(PyObject* registry, PyObject* h);
 
 // The lean K0 apply's tallies (combat_k0_apply_stats), since the last

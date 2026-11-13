@@ -33,7 +33,6 @@ import pytest
 
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
-from engine.appc import native_subsystems
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets
@@ -82,15 +81,12 @@ def test_combat_scene_runs_every_piece_natively():
                for e in evs), "no stage-posted event besides ours"
 
 
-def test_scene_skips_identical_writes_and_audit_is_clean(monkeypatch):
-    """The stage does not log a write the mirror already holds bit for bit:
-    Python holds it too (the audit proves the two agree at the end)."""
+def test_scene_audit_is_clean(monkeypatch):
+    """The scene under the audit: no skip, and every mirrored field the
+    Python objects still hold agrees with its row (the fields the stage
+    writes are owned by the rows, Stage 3a, so they leave the audit)."""
     monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
-    log, _handled, _counts, _events, skips, _rigged, audit = run()
-    stats = native_subsystems.write_stats()
-    print("subsystem write stats:", stats)
-    assert stats["identical"] > 0, stats
-    assert stats["logged"] > 0, stats
+    _log, _handled, _counts, _events, skips, _rigged, audit = run()
     assert skips == {}, skips
     assert audit == [], audit
 

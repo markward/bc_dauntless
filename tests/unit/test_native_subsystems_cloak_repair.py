@@ -98,7 +98,7 @@ def _repair_state(ships):
 
 
 def _cloak_state(cloak):
-    return [_hex(cloak.__dict__[n]) for n in _CLOAK]
+    return [_hex(getattr(cloak, n)) for n in _CLOAK]   # owned: the row
 
 
 def _no_skips():

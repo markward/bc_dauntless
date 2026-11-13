@@ -58,13 +58,15 @@
 // The one per-member skip is the repair walk's QUEUE_MEMBER: an entry the
 // mirror cannot name is passed over and the walk goes on.
 //
-// THE WRITE LOG. A native piece writes the mirror itself and logs, in
-// order, each Python attribute the piece writes (the ones the former
-// Python piece, deleted in phase 6 Task 8, wrote)
-// (SubsystemWrite). next() clears the log on entry; the binding applies it
-// into the Python objects (native/src/host/subsystem_write_apply.h) before
-// it returns the record, so the Python a record runs -- a RUN_PYTHON piece,
-// an EVENT's handlers -- sees every write the walk made before it.
+// THE OWNED FIELDS (native App layer Stage 3a; our design). A native piece
+// writes the mirror and nothing else: every field it writes (the ones the
+// former Python piece, deleted in phase 6 Task 8, wrote) is OWNED by the
+// row -- Python reads it back from the row (engine/appc/native_combat.py
+// OwnedField, OwnedFloatList, OwnedRampField, OwnedNotifiedSet, and an
+// adopted watcher's `_value`), so the Python a record runs -- a RUN_PYTHON
+// piece, an EVENT's handlers -- sees every write the walk made before it,
+// with no copy back. The repair piece's condition writes (`dmg`, below) are
+// the one copy back left (spec §3.4).
 //
 // THE SHIELD PIECE (Task 3): the generator's regen (the deleted Python
 // ShieldSubsystem.Update's, bit for bit; native only since Task 8), on the
@@ -348,62 +350,6 @@ struct SubsystemSkipRecord {
     int64_t sub = -1;
 };
 
-// One logged write (THE WRITE LOG): Subsystem row `sub`'s Python attribute
-//   CHARGE_ACCUM  sub.__dict__["_charge_accum"] = value
-//   RAMP          sub.__dict__["_ramp_fraction"][index] = value
-//   FACE          sub.__dict__["_current_shields"][index] = value
-//   SHIELD_WATCH  sub.__dict__["_shield_watchers"][index]
-//                    .__dict__["_value"] = value
-// (in place for the three lists, as the former Python piece wrote them);
-// the
-// power piece's (THE POWER PIECE):
-//   AVAILABLE_POWER .. POWER_WANTED_TOTAL, POWER_WANTED .. BACKUP_RESERVE
-//                 sub.__dict__["<the attribute>"] = value (a float)
-//   BREACH_FIRED  sub.__dict__["_breach_fired"] = True
-//   BATTERY_WATCH sub.__dict__["_main_battery_watcher" (index 0) /
-//                    "_backup_battery_watcher" (1)].__dict__["_value"]
-//                    = value
-// the cloak's and the bay's (THE CLOAK PIECE, THE REPAIR PIECE):
-//   TRANSITION_ELAPSED sub.__dict__["_transition_elapsed"] = value
-//   CLOAK_STATE   sub.__dict__["_cloak_state"] = int(value)
-//   REPAIR_NOTIFIED sub.__dict__["_cannot_complete_notified"].add(ref)
-//                    (index 1) / .discard(ref) (index 0), `ref` a member's
-//                    Subsystem handle (the set's key, subsystems.
-//                    _notify_key)
-enum class SubsystemWriteKind : int32_t {
-    CHARGE_ACCUM = 0,
-    RAMP,
-    FACE,
-    SHIELD_WATCH,
-    AVAILABLE_POWER,       // _available_power
-    MAIN_BATTERY,          // _main_battery_power
-    BACKUP_BATTERY,        // _backup_battery_power
-    MAIN_CONDUIT,          // _main_conduit_current
-    BACKUP_CONDUIT,        // _backup_conduit_current
-    INTERVAL_ELAPSED,      // _interval_elapsed
-    POWER_DISPENSED,       // _power_dispensed
-    POWER_WANTED_TOTAL,    // _power_wanted_total
-    POWER_WANTED,          // a consumer's _power_wanted
-    POWER_RECEIVED,        // _power_received
-    EFFICIENCY,            // _efficiency
-    POWER_FACTOR,          // _power_factor
-    BACKUP_RESERVE,        // the cloak's _backup_reserve
-    BREACH_FIRED,
-    BATTERY_WATCH,
-    TRANSITION_ELAPSED,
-    CLOAK_STATE,
-    REPAIR_NOTIFIED,
-    kCount
-};
-
-struct SubsystemWrite {
-    int64_t sub = -1;
-    SubsystemWriteKind what = SubsystemWriteKind::CHARGE_ACCUM;
-    int32_t index = 0;
-    double value = 0.0;
-    int64_t ref = -1;   // REPAIR_NOTIFIED's member handle
-};
-
 struct SubsystemRecord {
     SubsystemRecordType type = SubsystemRecordType::DONE;
     // RUN_PYTHON / EVENT: the position in begin's ship list and the ship's
@@ -479,10 +425,9 @@ struct SubsystemSession {
     size_t repair_item = 0;
     double repair_per_item = 0.0;
     size_t repair_done = 0;
-    std::vector<SubsystemWrite> writes;  // THE WRITE LOG (last next())
     // The repair piece's condition writes (damage.h set_condition): their
     // Python writes and effect-queue entries, cleared by next() on entry
-    // and applied by the binding after THE WRITE LOG.
+    // and applied by the binding before it returns the record.
     DamageOut dmg;
 };
 
@@ -505,16 +450,6 @@ void repair_complete(SubsystemSession& s, int64_t h);
 // reset_skip_counts().
 uint64_t skip_count(SubsystemPiece p, SubsystemSkip why);
 void reset_skip_counts();
-
-// THE IDENTICAL WRITES, process-wide: every write the stage logged for the
-// applier, and every write it skipped because the mirror (so Python) already
-// held the value bit for bit. Zeroed by reset_write_stats().
-struct SubsystemWriteStats {
-    uint64_t logged;
-    uint64_t identical;
-};
-SubsystemWriteStats write_stats();
-void reset_write_stats();
 
 }  // namespace subsystems
 

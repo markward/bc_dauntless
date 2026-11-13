@@ -14,7 +14,6 @@
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
 #include "motion_write_apply.h"
-#include "subsystem_write_apply.h"
 
 #include <algorithm>
 #include <cstring>
@@ -18797,14 +18796,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_subsys_next",
               [](cb::SubsystemSession& s, py::object registry,
                  py::object dmg_ctx) {
+                  // `registry` is no longer read: the fields the walk
+                  // writes are owned by the rows (Stage 3a), so nothing is
+                  // copied back. Kept for the call's shape until the record
+                  // protocol goes (Stage 3a Task 5).
+                  (void)registry;
                   const cb::SubsystemRecord r =
                       cb::subsystems::next(s, cb::mirror());
-                  // THE WRITE LOG: into the Python objects before Python
-                  // runs the record (subsystem_write_apply.h).
-                  if (!dauntless::host::apply_subsystem_writes(registry.ptr(),
-                                                               s.writes))
-                      throw py::error_already_set();
-                  s.writes.clear();
                   // The repair piece's condition writes (damage.h
                   // set_condition, killer None): applied and their entries
                   // queued as combat_dmg_set_condition applies its own,
@@ -18834,11 +18832,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                         r.sub);
               },
               py::arg("session"), py::arg("registry"), py::arg("dmg_ctx"),
-              "The session's next record (see combat_subsys_kinds), its "
-              "write log applied first through `registry` "
-              "(native_combat._registry), then the repair piece's condition "
-              "writes and effect-queue entries under `dmg_ctx` "
-              "(native_combat._dmg_context()).");
+              "The session's next record (see combat_subsys_kinds), the "
+              "repair piece's condition writes and effect-queue entries "
+              "applied first under `dmg_ctx` "
+              "(native_combat._dmg_context()). `registry` is unused (the "
+              "rows own the walk's fields).");
         m.def("combat_subsys_repair_state",
               [](const cb::SubsystemSession& s) {
                   return py::make_tuple(s.repair_teams, s.repair_points,
@@ -18888,18 +18886,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return out;
         }, "THE SKIPS, process-wide: {(piece, reason): count}, the non-zero "
            "ones, since the last combat_subsys_skip_counts_reset().");
-        m.def("combat_subsys_write_stats", [] {
-            const auto w = cb::subsystems::write_stats();
-            py::dict out;
-            out["logged"] = w.logged;
-            out["identical"] = w.identical;
-            return out;
-        }, "Writes the subsystem stage logged and writes it skipped as "
-           "bit-identical to the mirror, since the last "
-           "combat_subsys_write_stats_reset().");
-        m.def("combat_subsys_write_stats_reset",
-              [] { cb::subsystems::reset_write_stats(); },
-              "Zero the subsystem stage's write stats.");
         m.def("combat_subsys_skip_counts_reset",
               [] { cb::subsystems::reset_skip_counts(); },
               "Zero THE SKIPS' process-wide counts.");

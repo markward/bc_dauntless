@@ -37,7 +37,9 @@ def _build_scene():
     # Initialize shield levels so the bias logic has data.
     for face in range(ShieldSubsystem.NUM_SHIELDS):
         ours._shield_subsystem._max_shields[face] = 100.0
-        ours._shield_subsystem._current_shields[face] = 80.0
+    # A whole write: the row owns the faces (Stage 3a), a read is a tuple.
+    ours._shield_subsystem._current_shields = (
+        [80.0] * ShieldSubsystem.NUM_SHIELDS)
     pSet.AddObjectToSet(ours, "Ours")
     target = ShipClass(); target.SetTranslateXYZ(0, 200, 0)
     target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)

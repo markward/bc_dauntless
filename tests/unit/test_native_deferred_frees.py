@@ -12,8 +12,8 @@ mirror tables while it computes. So:
 - a mirror push made on a thread other than the main one is QUEUED and
   applied at the next drain. Main-thread pushes keep their direct path.
 - Frees drain before pushes, each in recorded order. `nc.reset()` and a
-  mission swap drain; `forget_rows()` (after a test's combat_clear rebuilt
-  the mirror) applies none of the stale row frees.
+  mission swap drain; `forget_rows()` (the test wipe, just before a
+  combat_clear rebuilds the mirror) applies none of the pending row frees.
 """
 import gc
 import sys
@@ -405,14 +405,16 @@ def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
     del obj
     gc.collect()
     before = store.live_count()
-    _h.combat_clear()
     log = []
     real = nc._h
     nc._h = _Spy(log)
     try:
+        # The conftest order: forget first (an owned field's value is read
+        # back from its live row), then the clear.
         nc.forget_rows()
     finally:
         nc._h = real
+    _h.combat_clear()
     assert log == []                        # no row free, no push
     assert nc.pending_frees() == [] and nc.pending_pushes() == []
     assert store.live_count() == before - 1  # the transform slot is freed

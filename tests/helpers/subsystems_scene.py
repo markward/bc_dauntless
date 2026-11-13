@@ -300,10 +300,12 @@ class _World:
     # ── The snapshot ─────────────────────────────────────────────────────────
 
     def _fields(self, obj, names):
-        d = obj.__dict__
+        # Attribute reads, not __dict__: a field the C++ row owns (Stage 3a,
+        # native_combat.OwnedField) has no __dict__ entry; its read is the
+        # row's value. (No stub: TGObject raises for a missing `_` name.)
         out = []
         for n in names:
-            v = d.get(n)
+            v = getattr(obj, n, None)
             if v is not None:
                 self.seen.add(n)
             out.append(_ser(v, self.label))

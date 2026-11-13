@@ -57,18 +57,18 @@ def _hex(v):
 
 
 def _state(ships):
-    """Every field the power piece writes, floats by hex."""
+    """Every field the power piece writes, floats by hex (attribute reads:
+    the rows own them, Stage 3a)."""
     rows = []
     for ship in ships:
         plant = ship.GetPowerSubsystem()
-        d = plant.__dict__
-        rows.append([_hex(d[n]) for n in _PLANT]
+        rows.append([_hex(getattr(plant, n)) for n in _PLANT]
                     + [_hex(plant._main_battery_watcher._value),
                        _hex(plant._backup_battery_watcher._value)])
         for c in ship._powered_consumers:
             rows.append([type(c).__name__]
-                        + [_hex(c.__dict__[n]) for n in _CONSUMER]
-                        + [_hex(c.__dict__.get("_backup_reserve"))])
+                        + [_hex(getattr(c, n)) for n in _CONSUMER]
+                        + [_hex(getattr(c, "_backup_reserve", None))])
     return rows
 
 

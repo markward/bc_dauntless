@@ -321,3 +321,101 @@ def test_ramp_set_at_pushes_one_index_value_and_none():
     assert o.ramp == (0.5, 0.25, 1.0)
     type(o).ramp.set_at(o, 0, None)
     assert o.ramp == (None, 0.25, 1.0)
+
+
+# ── The stage's fields (Task 3): owned by C++, no copy-back ─────────────────
+# The spec list (2026-11-13-native-app-stage3a-power-shields-design.md §3.1),
+# verbatim; the watchers' values are FloatRangeWatcher._value (Task 2).
+OWNED = {
+    "PoweredSubsystem": ["_power_wanted", "_power_received", "_efficiency",
+                         "_power_factor"],
+    "ShieldSubsystem": ["_current_shields", "_ramp_fraction",
+                        "_charge_accum"],
+    "PowerSubsystem": ["_available_power", "_main_battery_power",
+                       "_backup_battery_power", "_main_conduit_current",
+                       "_backup_conduit_current", "_interval_elapsed",
+                       "_power_dispensed", "_power_wanted_total",
+                       "_breach_fired"],
+    "CloakingSubsystem": ["_cloak_state", "_transition_elapsed",
+                          "_backup_reserve"],
+    "RepairSubsystem": ["_cannot_complete_notified"],
+}
+_OWNED_NAMES = {n for names in OWNED.values() for n in names}
+_STAGE_WATCHERS = ("_main_battery_watcher", "_backup_battery_watcher")
+
+
+def test_stage_fields_are_owned():
+    from engine.appc import subsystems as S
+    for cls_name, names in OWNED.items():
+        cls = getattr(S, cls_name)
+        for n in names:
+            assert isinstance(cls.__dict__.get(n), nc.OwnedField), (
+                cls_name, n)
+
+
+def _stage_world(mp):
+    """The power test's scene: combat_stress, the player and two ships."""
+    import random
+
+    import App
+    from engine.appc.ship_iter import iter_non_rock_ships
+    from tests.helpers import bc_assets, headless_mission
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    mp.setenv("DAUNTLESS_COMBAT_SHIPS", "2")
+    App.g_kTimerManager._time = 0.0
+    random.seed(0)
+    headless_mission.clear_in_flight()
+    headless_mission.load("engine.dev_missions.combat_stress")
+    nc.configure(ON)
+    return list(iter_non_rock_ships())
+
+
+def _stage_tick():
+    import App
+    from engine.core import loop as game_loop
+    App.g_kTimerManager._time += game_loop.TICK_DELTA
+    game_loop._update_ship_subsystems()
+
+
+def test_registered_subsystem_dict_has_no_owned_keys():
+    from engine.appc.subsystems import iter_subsystems
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _stage_world(mp)
+        _stage_tick()
+        seen = set()
+        for ship in ships:
+            for sub in iter_subsystems(ship):
+                d = sub.__dict__
+                assert "_nslot" in d
+                assert not (_OWNED_NAMES & set(d)), (
+                    type(sub).__name__, sorted(_OWNED_NAMES & set(d)))
+                for n in _OWNED_NAMES:
+                    if hasattr(type(sub), n):
+                        getattr(sub, n)     # reads back from the row
+                        seen.add(n)
+                watchers = list(d.get("_shield_watchers") or ())
+                watchers += [d[n] for n in _STAGE_WATCHERS if n in d]
+                for w in watchers:
+                    assert "_value" not in w.__dict__, type(sub).__name__
+    # combat_stress has no cloak: every other owned name was read back.
+    assert seen >= _OWNED_NAMES - {"_cloak_state", "_transition_elapsed",
+                                   "_backup_reserve"}, sorted(seen)
+
+
+def test_stage_writes_are_read_back():
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _stage_world(mp)
+        plant = ships[1].GetPowerSubsystem()
+        plant.SetMainBatteryPower(plant.GetMainBatteryPower() * 0.5)
+        before = after = plant.GetMainBatteryPower()
+        # The battery moves at the plant's interval (1 s: a recharge into
+        # the half-empty battery), so tick until the stage writes it.
+        for _ in range(2 * 60):
+            _stage_tick()
+            after = plant.GetMainBatteryPower()
+            if after != before:
+                break
+        row = _h.combat_dump(_row(plant))
+    assert "_main_battery_power" not in plant.__dict__
+    assert after == row["_main_battery_power"]
+    assert after != before

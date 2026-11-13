@@ -174,7 +174,8 @@ def _world(target_y=400.0, torpedo=False):
     shields = ShieldSubsystem("Sh")
     for face in range(ShieldSubsystem.NUM_SHIELDS):
         shields.SetMaxShields(face, 100.0)
-        shields._current_shields[face] = 80.0
+    # A whole write: the row owns the faces (Stage 3a), a read is a tuple.
+    shields._current_shields = [80.0] * ShieldSubsystem.NUM_SHIELDS
     ours.SetShieldSubsystem(shields)
     ours._phaser = PhaserSystem("P")
     ours._phaser._parent_ship = ours
