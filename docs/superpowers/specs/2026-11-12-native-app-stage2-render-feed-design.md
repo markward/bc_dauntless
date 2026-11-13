@@ -290,16 +290,22 @@ these record what was built differently.
   edits. The emitter item needs no rule, because the viewer freezes the sim
   and the build runs only on sim frames. The forced glow preview sends the
   whole emitter frame to Python.
-- **Item E keeps two cases on Python** (counted):
+- **Item E keeps three cases on Python** (counted):
   - a hull with a severed structure part (the labels stay Python);
+  - a rig whose mirror pose table is not in its registration's order yet
+    (`native_combat._slot_names`, the names last pushed), routine and
+    quiet;
   - a detached part the table cannot show.
 
-  A third case, a rig waiting until `resolve_part_slots` pushed its pose
-  table in `posed_part_names` order, was retired on 2026-11-13. Learning a
-  ship's leaf now re-pushes the table in that order at once, and any later
-  push in another order moves the part generation
-  (`native_combat._leaf_learned`, `_slot_names`). The same window had let
-  a collision read the wrong part's pose for a hull piece.
+  Since 2026-11-13 the second case no longer covers a ship posed before
+  its leaf was known: learning the leaf re-pushes the table in
+  `posed_part_names` order at once (`native_combat._leaf_learned`), and
+  every push records its names, so a push in another order moves the part
+  generation. The case remains for a rig whose order changes (a snapshot,
+  restore or reset bumps the generation without a push) until the next
+  `resolve_part_slots`. Hull pieces index the recorded names, so they
+  always match the table the mirror holds. Before the fix, the late-leaf
+  window had let a collision read the wrong part's pose for a hull piece.
 - **Glow vs the radiation outage** (ruling R5): neither path dims a region
   for it. The behaviour is the same as before the stage. Mark ruled on
   2026-11-13 that it stays: the systems keep working, so they keep their

@@ -1638,6 +1638,31 @@ def test_emitters_part_severed(make_iid, viewed):
     assert len(_of(lights, 7, iid)) == 1
 
 
+def test_emitters_rig_table_out_of_order_is_quiet(
+        make_iid, viewed, capsys, monkeypatch):
+    """A rig whose mirror pose table is not in its registration's order
+    (here: no recorded names; live, a rig snapshot/restore/reset before the
+    next step boundary) takes the Python path routinely: no log line, no
+    counted path change, and none when it turns native."""
+    s, iid, entries = _bop("BoP", viewed, make_iid)
+    # The Python path's first detached-set read re-pushes (and records) the
+    # table: spend it, so nothing heals the record behind the test.
+    from engine.appc import part_severance
+    part_severance.detached_parts(s)
+    capsys.readouterr()
+    nrf.reset_counts()
+    real = dict(native_combat._slot_names)
+    monkeypatch.setattr(native_combat, "_slot_names", {})
+    for _ in range(2):
+        nrf.emitter_lights({s: iid}, {iid: entries}, None)
+    monkeypatch.setattr(native_combat, "_slot_names", real)
+    nrf.emitter_lights({s: iid}, {iid: entries}, None)
+    c = nrf.counts()["emitters"]
+    assert c["python_ships"] == 2 and c["native_ships"] == 1
+    assert c["path_changes"] == 0
+    assert "[native-render-feed]" not in capsys.readouterr().err
+
+
 def test_emitters_non_routine_binding_fallback_is_loud(
         make_iid, viewed, capsys, monkeypatch):
     """A binding fallback that is not a routine transient logs once with

@@ -162,3 +162,34 @@ def test_pieces_index_the_pushed_table_when_the_leaf_is_learned_late(
         assert table[row[4]] == nc._pose_table(ship, [part])[0], part
         checked += 1
     assert checked
+
+
+def test_pieces_index_the_mirror_table_after_a_rig_order_change(
+        monkeypatch):
+    """A rig whose order changes (a snapshot, restore or reset) keeps its
+    old table in the mirror until the next resolve_part_slots. Pieces
+    pushed meanwhile index THAT table (the recorded names), not the new
+    posed_part_names order."""
+    from engine.appc import articulation
+    pushed = {}
+    real = _h.combat_set_part_poses
+    monkeypatch.setattr(
+        _h, "combat_set_part_poses",
+        lambda h, e: (pushed.__setitem__(h, list(e)), real(h, e))[1])
+    ship, h = _rigged()
+    _pose(ship, 1.0)
+    old = nc._slot_names[h]
+    assert len(old) >= 2
+    rig = articulation.rig_for("birdofprey")
+    monkeypatch.setattr(articulation, "rig_for",
+                        lambda leaf: tuple(reversed(rig)))
+    assert articulation.posed_part_names(ship) != old
+    hb.push_native_pieces(ship)
+    table = pushed[h]
+    tagged = [p[2] for p in ship.__dict__["_hull_bound_spheres"]]
+    checked = 0
+    for part, row in zip(tagged, _h.combat_test_coll_pieces(h)):
+        if part is not None:
+            assert table[row[4]] == nc._pose_table(ship, [part])[0], part
+            checked += 1
+    assert checked

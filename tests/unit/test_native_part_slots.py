@@ -825,3 +825,19 @@ def test_a_new_order_before_any_resolution_bumps_the_generation(scene):
     _forced_name(late, None, None)
     assert nc.part_gen() == gen + 1
     _assert_table_matches(late)
+
+
+def test_names_recorded_while_unposed_bump_when_posed_in_a_new_order(scene):
+    """The names are recorded at an EMPTY-table push too (they are what a
+    slot resolved now indexes): an emitter registered against the rig's
+    names while the ship was unposed reads stale when the SPV poses a part
+    no hardpoint rigged, which joins the names."""
+    late = _ship("BoP6", "birdofprey", "ships.BirdOfPrey",
+                 at=(0.0, -300.0, 0.0))
+    assert articulation.leaf_for(late) == LEAF
+    assert nc._posed_flag(late) == 0
+    h = late.__dict__["_nslot"]
+    assert nc._slot_names[h] == articulation.posed_part_names(late)
+    gen = nc.part_gen()
+    _forced_name(late, None, None)
+    assert nc.part_gen() == gen + 1

@@ -2849,12 +2849,15 @@ def push_posed_parts(ship) -> None:
 
 _part_gen = 1
 # ship handle -> the names of the pose table last pushed for it, recorded
-# once its leaf is known (_push_pose_table). The mirror's table is always
-# in posed_part_names order from the moment the leaf is known -- learning
-# it re-pushes the table (PartLeafField) -- and a push in another order
-# moves _part_gen. So every reader resolved against those names (part
-# slots, hull piece slots, an emitter registration) either indexes the
-# table the mirror holds or reads stale (our design).
+# once its leaf is known (_push_pose_table): the order the mirror's table
+# is in. Learning the leaf re-pushes the table in posed_part_names order
+# (PartLeafField), and a push in another order moves _part_gen. Hull
+# pieces index these names (hull_bounds.push_native_pieces). ⚠️ The
+# mirror's order can still LAG posed_part_names: a rig snapshot, restore
+# or reset bumps the generation without a push, and a class shadowing
+# PartLeafField is only polled. Until the next resolve_part_slots pushes
+# the new order, native_render_feed._emit_split sends a rig whose
+# registration names differ from this entry to Python (our design).
 _slot_names: dict = {}
 # ship handle -> the _part_gen its slots were last resolved at
 _resolved_gen: dict = {}

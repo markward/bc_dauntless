@@ -140,8 +140,17 @@ def push_native_pieces(ship, table_names=None) -> None:
         return
     cached = ship.__dict__.get(_ATTR) or ()
     if table_names is None:
-        table_names = nc._pose_names(ship) if (
-            cached and nc._posed_flag(ship)) else ()
+        if cached and nc._posed_flag(ship):
+            # The names the mirror's table was last pushed with, once the
+            # leaf is known (native_combat._slot_names): a rig whose order
+            # changed keeps its old table until the next resolution, and
+            # the pieces must index THAT table. Before the leaf: what
+            # _pose_names gives, which is what was pushed.
+            table_names = nc._slot_names.get(h)
+            if table_names is None:
+                table_names = nc._pose_names(ship)
+        else:
+            table_names = ()
     rows = []
     for c, r, part in cached:
         if part is not None and part_severance.is_detached(ship, part):
