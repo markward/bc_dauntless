@@ -126,13 +126,23 @@ def python_ships(item: str, ships) -> set:
     return out
 
 
-def note_path(ship, item: str, native: bool) -> bool:
+def note_path(ship, item: str, native: bool, quiet: bool = False) -> bool:
     """Record which path `item` took for `ship` this frame. True on a
     change from the last frame's path (the caller resets that item's
     state); the first sighting is not a change. Counts the change; logs
-    once per ship when a ship is on the Python path."""
+    once per ship when a ship is on the Python path.
+
+    `quiet` (our design): a routine, transient Python frame (a rigged ship
+    before its part names match; a part severed). It is not a path change
+    in either direction and never logs: the ship waits as AWAITING, so
+    turning native later counts nothing. Real changes (getter gate,
+    binding fallback, forced preview) stay loud (spec §6 call 8)."""
     key = (id(ship), item)
     prev = _path.get(key)
+    if quiet and not native:
+        _path[key] = AWAITING
+        _counts[item]["python_ships"] += 1
+        return False
     # AWAITING stays until the ship is served natively (see AWAITING).
     _path[key] = AWAITING if prev is AWAITING and not native else native
     c = _counts[item]
@@ -519,10 +529,17 @@ def glow(pairs, controllers, player, now, player_throttle, player_warp,
                 # First sight, a new controller or Python -> native: a fresh
                 # native state (the renderer may hold a warp gain the
                 # Python path pushed: warp_unknown).
+                gkey = (id(ship), "glow")
+                from_python = _path.get(gkey) is False
                 native_combat._h.render_feed_glow_register(
-                    h, iid, ctrl._native_regs,
-                    _path.get((id(ship), "glow")) is False)
+                    h, iid, ctrl._native_regs, from_python)
                 ctrl._native_reg = True
+                if from_python:
+                    # Our design (item A's shape): this was the transition's
+                    # reset, counted once. A row the binding then rejects
+                    # stays AWAITING, so it is not registered every frame.
+                    _path[gkey] = AWAITING
+                    _counts["glow"]["path_changes"] += 1
             if ship is player:
                 player_row = k
             rows.append((h, iid))
@@ -781,13 +798,15 @@ def _detached_unseen(ship, rec) -> bool:
             and not native_combat._posed_flag(ship))
 
 
-def _emit_split(pairs, ship_emitters):
+def _emit_split(pairs, ship_emitters, transient=None):
     """`pairs` [(ship, iid)] -> rowed [(pairs index, ship, iid, handle,
     detached_unseen, registration)]: the ships whose lights the binding
     may build. The
     rest take the Python path: an iid that is not an InstanceId, a row-less
     ship, a list that could not register, and the getter gate on the ship,
-    its impulse engine and every class its emitters' subsystems read."""
+    its impulse engine and every class its emitters' subsystems read.
+    `transient`, when given, collects the ships sent to Python only because
+    a rigged ship's part names have not matched yet (routine, quiet)."""
     slot = native_combat.slot
     instance_id = native_combat._h.InstanceId
     gen = native_combat._part_gen
@@ -813,6 +832,8 @@ def _emit_split(pairs, ship_emitters):
         # sorted(poses) order until the next step boundary -- the Python
         # path.
         if rec.rigged and native_combat._slot_names.get(h) != rec.names:
+            if transient is not None:
+                transient.add(ship)
             continue
         rowed.append((k, ship, iid, h, _detached_unseen(ship, rec), rec))
     if not rowed:
@@ -860,13 +881,14 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
     from engine import dev_light_preview
     rowed = []
     view = -1
+    transient = set()
     if _live() and dev_light_preview.forced_glow_state() is None:
         ok, view = _view_handle()
         if ok:
-            rowed = _emit_split(pairs, ship_emitters)
+            rowed = _emit_split(pairs, ship_emitters, transient)
     if not rowed:
         for ship, _iid in pairs:
-            note_path(ship, "emitters", False)
+            note_path(ship, "emitters", False, ship in transient)
         return python(pairs)
     import App
     player_row = -1
@@ -890,14 +912,19 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
         # registers again next frame.
         _emit_reg.pop(rowed[n][2], None)
     native = {}
+    rowed_idx = set()
     for n, r in enumerate(rowed):
         native[r[0]] = lights[n]
+        rowed_idx.add(r[0])
     for k, (ship, iid) in enumerate(pairs):
         got = native.get(k)
         if got is not None:
             note_path(ship, "emitters", True)
             out.extend(got)
         else:
-            note_path(ship, "emitters", False)
+            # Our design: a binding fallback here is the detached-part
+            # one (a severed structure part), routine and quiet.
+            note_path(ship, "emitters", False,
+                      ship in transient or got is None and k in rowed_idx)
             out.extend(python([(ship, iid)]))
     return out

@@ -272,6 +272,7 @@ def spawn_test_character(nif_path: str):
 
 
 def set_visible(iid: InstanceId, visible: bool) -> None:
+    # hull-visibility-guard: the wrapper itself
     _h.set_visible(iid, visible)
 
 

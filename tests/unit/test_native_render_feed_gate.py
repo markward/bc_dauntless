@@ -116,6 +116,28 @@ def test_path_change_counted_once():
     assert c["cloak"]["path_changes"] == 1
 
 
+def test_quiet_python_frames_are_not_path_changes(capsys):
+    """Our design: a routine transient Python frame logs nothing and turns
+    native with no counted change."""
+    ship = _Ship(_stock_cloak())
+    assert nrf.note_path(ship, "emitters", False, quiet=True) is False
+    assert nrf.note_path(ship, "emitters", False, quiet=True) is False
+    assert nrf.note_path(ship, "emitters", True) is False
+    assert nrf.note_path(ship, "emitters", True) is False
+    assert capsys.readouterr().err == ""
+    assert nrf.counts()["emitters"]["path_changes"] == 0
+
+
+def test_loud_python_frame_logs_once_and_counts_once(capsys):
+    ship = _Ship(_stock_cloak())
+    nrf.note_path(ship, "emitters", True)
+    for _ in range(3):
+        nrf.note_path(ship, "emitters", False)
+    err = capsys.readouterr().err
+    assert err.count("Python path for") == 1
+    assert nrf.counts()["emitters"]["path_changes"] == 1
+
+
 def test_counts_reset_per_mission():
     nrf.note_path(_Ship(None), "cloak", False)
     nrf.counts()

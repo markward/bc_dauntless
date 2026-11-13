@@ -1300,6 +1300,30 @@ def test_glow_row_unregister_resets_once(monkeypatch, make_iid):
     assert c["path_changes"] == 1
 
 
+def test_glow_rejected_row_registers_once(monkeypatch, make_iid):
+    """A row the binding keeps rejecting is registered natively once (the
+    Python -> native reset, counted once), not every frame; the caller
+    still gets it for the Python body."""
+    s = _glow_ship("S")
+    iid = make_iid()
+    scene = rd.ShipScene({s: iid}, player=s)
+    ctrl = _add_glow(scene, s)
+    nrf.glow([(s, iid)], {iid: ctrl}, s, 0.0, 0.0, None)      # first sight
+    nrf._path[(id(s), "glow")] = False                       # Python frame
+    calls = []
+    real = _h.render_feed_glow_register
+    monkeypatch.setattr(
+        _h, "render_feed_glow_register",
+        lambda *a, **k: calls.append(1) or real(*a, **k))
+    monkeypatch.setattr(_h, "render_feed_glow_update",
+                        lambda rows, *a, **k: list(range(len(rows))))
+    for f in range(5):
+        got = nrf.glow([(s, iid)], {iid: ctrl}, s, 0.1 * f, 0.0, None)
+        assert [g[:2] for g in got] == [(s, iid)], "Python still renders it"
+    assert len(calls) == 1
+    assert nrf.counts()["glow"]["path_changes"] == 1
+
+
 def test_glow_switch_off_counts_nothing(monkeypatch, make_iid):
     monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "0")
     s = _glow_ship("S")
@@ -1612,6 +1636,26 @@ def test_emitters_part_severed(make_iid, viewed):
     assert len(_of(lights, 2, iid)) == 2
     assert len(_of(lights, 4, iid)) == 1, "the wing light is gone"
     assert len(_of(lights, 7, iid)) == 1
+
+
+def test_emitters_rigged_ship_before_part_names_match_is_quiet(
+        make_iid, viewed, capsys, monkeypatch):
+    """A rigged ship whose part slots have not resolved yet takes the
+    Python path routinely: no log line, no counted path change, and none
+    when it turns native."""
+    s, iid, entries = _bop("BoP", viewed, make_iid)
+    capsys.readouterr()
+    nrf.reset_counts()
+    real = dict(native_combat._slot_names)
+    monkeypatch.setattr(native_combat, "_slot_names", {})
+    for _ in range(2):
+        nrf.emitter_lights({s: iid}, {iid: entries}, None)
+    monkeypatch.setattr(native_combat, "_slot_names", real)
+    nrf.emitter_lights({s: iid}, {iid: entries}, None)
+    c = nrf.counts()["emitters"]
+    assert c["python_ships"] == 2 and c["native_ships"] == 1
+    assert c["path_changes"] == 0
+    assert "[native-render-feed]" not in capsys.readouterr().err
 
 
 def test_emitters_structure_part_severed_runs_python(make_iid, viewed,

@@ -247,10 +247,12 @@ def push_transform(c, renderer, view=None):
         pos = frames.in_view(view, c._containing_set, o.x, o.y, o.z)
         if pos is None:
             if not c._frame_hidden:
+                # hull-visibility-guard: debris chunk, not a hull
                 renderer.set_visible(c.iid, False)
                 c._frame_hidden = True
             return
         if c._frame_hidden:
+            # hull-visibility-guard: debris chunk, not a hull
             renderer.set_visible(c.iid, True)
             c._frame_hidden = False
         renderer.set_world_transform(

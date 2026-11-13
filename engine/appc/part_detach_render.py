@@ -160,12 +160,14 @@ def _copy_render_state(ship, chunk_iid) -> None:
     pos = frames.in_view(frames.viewing_set(), frames.containing_set(ship),
                          loc.x, loc.y, loc.z)
     if pos is None:
+        # hull-visibility-guard: severed-part chunk, not a hull
         renderer.set_visible(chunk_iid, False)
         shown = False
     else:
         world = _world_matrix_from(TGPoint3(*pos), ship.GetWorldRotation(),
                                    BC_MODEL_SCALE * py_scale)
         renderer.set_world_transform(chunk_iid, world)
+        # hull-visibility-guard: severed-part chunk, not a hull
         renderer.set_visible(chunk_iid, True)
         shown = True
     renderer.set_rim_eligible(chunk_iid, True)

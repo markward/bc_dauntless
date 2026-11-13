@@ -7196,8 +7196,8 @@ def _cull_centre(view, player):
 
 
 def _set_scope_visible(session, renderer, ship, visible: bool) -> None:
-    """Show or hide `ship`'s instance for the render scope, calling the
-    renderer only on a change. `session.scope_hidden` is the record
+    """Record `ship`'s render-scope visibility in `session.scope_hidden`
+    (never calls the renderer). `session.scope_hidden` is the record
     `hull_visibility.flush` reads, so the hull is pushed there, with the other
     reasons, never here."""
     iid = session.ship_instances.get(ship)
@@ -7579,9 +7579,10 @@ def _reconcile_scene(session, renderer, *, nif_cache=None,
 
     Order inside: _ensure_system_loaded first, so a region set it creates is
     realized by the scope reconcile in the same pass. The scope reconcile is
-    the FIRST visibility writer of the frame -- warp hide, the SPV hull hide,
-    bridge-player visibility and the cloak push all AND with scope_hidden,
-    and the scope only writes on a change."""
+    the FIRST visibility writer of the frame: it only records
+    `session.scope_hidden`; the other reasons (warp hide, SPV hull hide,
+    bridge-player visibility, cloak) are recorded after it, and
+    `hull_visibility.flush` ORs them all and pushes the hull on a change."""
     with frame_profiler.scope("scene.system_load"):
         _ensure_system_loaded(session)
     if session is None:
@@ -9366,6 +9367,7 @@ def _sync_comm_character_visibility(controller, r) -> None:
             if iid is None:
                 continue
             try:
+                # hull-visibility-guard: bridge/set character, not a hull
                 r.set_visible(iid, not ch.IsHidden())
             except Exception as _e:
                 dev_mode.log_swallowed("comm char visibility sync", _e)
@@ -9470,6 +9472,7 @@ def _sync_bridge_character_visibility(controller, r) -> None:
         if iid is None:
             continue
         try:
+            # hull-visibility-guard: bridge character, not a hull
             r.set_visible(iid, not ch.IsHidden())
         except Exception as _e:
             dev_mode.log_swallowed("bridge char visibility sync", _e)
@@ -9587,6 +9590,7 @@ def _realize_character_instance(controller, r, character, set_name, is_bridge,
     character._placed_location = character.GetLocation()
     if start_hidden:
         try:
+            # hull-visibility-guard: character, not a hull
             r.set_visible(iid, False)
         except Exception as _e:
             dev_mode.log_swallowed("char initial hide", _e)
@@ -10432,12 +10436,14 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
         # instead of two transform reads and a 16-float push.
         _apply_live_world_transform(r, session, planet, iid, ns)
         if _warp_apply_vis:
+            # hull-visibility-guard: planet, not a hull
             r.set_visible(iid, not _warp_hide)
     # The map's planets and moons (_reconcile_celestial_instances) take the
     # same warp hide. They have no scope_hidden: nothing else ever hides one,
     # so the stop-frame restore is simply visible.
     if _warp_apply_vis:
         for iid in session.celestial_instances.values():
+            # hull-visibility-guard: celestial body, not a hull
             r.set_visible(iid, not _warp_hide)
 
 
@@ -11641,9 +11647,9 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # sim, a frame that changed the view drew map bodies in the
         # OLD view's coordinates. INVARIANT: it is the FIRST visibility
         # writer of the frame -- warp hide (in _sync_instance_
-        # transforms), SPV, bridge player and cloak all run after it
-        # and AND their conditions with scope_hidden, and the scope
-        # only writes on a change. Order guarded by
+        # transforms), SPV, bridge player and cloak all run after it;
+        # the scope only records scope_hidden and hull_visibility.flush
+        # pushes the combined hide. Order guarded by
         # tests/host/test_scene_reconcile_ordering.py.
         with frame_profiler.scope("sim.reconcile"):
             _reconcile_scene(
