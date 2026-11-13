@@ -340,7 +340,12 @@ def test_drop_without_the_rebind_binding_does_not_raise(monkeypatch):
     off) still works."""
     import types
     bank = _bank("A")
-    stale = types.SimpleNamespace(combat_unregister=_h.combat_unregister)
+    # Every other binding is the real one (combat_coll_get etc. are
+    # required bindings of any real .so, which a drop reads); only the
+    # rebind is missing.
+    stale = types.SimpleNamespace(**{
+        n: getattr(_h, n) for n in dir(_h)
+        if n.startswith("combat_") and n != "combat_effect_rebind"})
     monkeypatch.setattr(nc, "_h", stale)
     nc._drop(bank)
     assert "_nslot" not in bank.__dict__
