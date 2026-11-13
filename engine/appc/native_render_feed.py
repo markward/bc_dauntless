@@ -40,21 +40,24 @@ ITEM_GETTERS: dict = {
     # ship_death._out_of_action + frames.containing_set (_view_offset)
     "ships": ("GetScale", "IsDying", "IsDead", "GetContainingSet"),
     # subsystem_glow.ShipGlowController.update + commanded_impulse_frac +
-    # glow_state + _condition_frac + ShipSubsystem.GetConditionPercentage,
-    # on the ship, its impulse engine and every region subsystem (and, for a
-    # weapon aggregate, its descendants: _glow_regions)
+    # glow_state + unpowered + _condition_frac +
+    # ShipSubsystem.GetConditionPercentage, on the ship, its impulse engine
+    # and every region subsystem (and, for a weapon aggregate, its
+    # descendants; for the power rule, its parent system: _glow_regions)
     "glow": ("GetSpeedSetpoint", "GetImpulseEngineSubsystem",
              "GetAuthoredMaxSpeed", "IsDestroyed", "IsDisabled",
-             "GetConditionPercentage", "GetMaxCondition"),
+             "GetConditionPercentage", "GetMaxCondition",
+             "GetPowerPercentageWanted"),
     # host_loop._build_emitter_light_render_data + commanded_impulse_frac +
     # frames.containing_set + light_emitters.resolve_emitter_intensity +
-    # glow_state + _articulate_emitter_light / _part_pose_at (and
-    # hull_breakup's _ship_scale, read on a severed hull), on the ship, its
-    # impulse engine and every emitter's subsystem (_emit_split)
+    # glow_state + unpowered + _articulate_emitter_light / _part_pose_at
+    # (and hull_breakup's _ship_scale, read on a severed hull), on the
+    # ship, its impulse engine and every emitter's subsystem and its parent
+    # system (_emit_split)
     "emitters": ("GetWorldLocation", "GetSpeedSetpoint",
                  "GetImpulseEngineSubsystem", "GetAuthoredMaxSpeed",
                  "GetContainingSet", "IsDestroyed", "IsDisabled",
-                 "GetScale"),
+                 "GetScale", "GetPowerPercentageWanted"),
 }
 
 # Our design: where an item's getters live. "ship" is the ship's own class;
@@ -457,11 +460,21 @@ def _glow_predicates_native(sub, classes, depth=0) -> bool:
     render_feed.cc ports (fire_gates.h subsystem_class_is_disabled: the
     WeaponSystem aggregate for weapon_kind 1-7, ShipSubsystem's rule
     otherwise), recursing into an aggregate's children. Adds every class
-    read to `classes` (the per-frame getter gate)."""
+    read to `classes` (the per-frame getter gate), the region subsystem's
+    parent system's too (subsystem_glow.unpowered reads it; a parent with
+    no Subsystem row: not native)."""
     from engine.appc.subsystems import ShipSubsystem
     from engine.appc.weapon_subsystems import WeaponSystem
     cls = type(sub)
     classes.add(cls)
+    if depth == 0:
+        parent = getattr(sub, "_parent_subsystem", None)
+        if parent is not None:
+            ph = native_combat._slot_of(parent)
+            if type(ph) is not int or (ph >> native_combat._KIND_SHIFT) \
+                    != native_combat._kind("Subsystem"):
+                return False
+            classes.add(type(parent))
     if (getattr(cls, "GetConditionPercentage", None)
             is not ShipSubsystem.GetConditionPercentage
             or getattr(cls, "GetMaxCondition", None)

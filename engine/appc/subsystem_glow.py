@@ -23,6 +23,7 @@ import logging
 import math
 
 from engine.appc.properties import read_indexed_setter_args
+from engine.core.ids import implements
 
 _log = logging.getLogger(__name__)
 
@@ -34,6 +35,10 @@ MAX_GLOW_REGIONS = 12
 HEALTHY = "healthy"
 DISABLED = "disabled"
 DESTROYED = "destroyed"
+# No power: the system's power slider at exactly 0.0 or a radiation outage,
+# on the subsystem or its system (Mark's ruling 2026-11-13; glow_state). Looks
+# destroyed (the sputter, then dark); no flicker, no impulse or warp gain.
+OFFLINE = "offline"
 # Not a subsystem state: a HEALTHY subsystem that just lost condition, shown
 # with the disabled flicker until its damage window runs out. Tracked as the
 # region's previous state so the next real edge still stamps a fresh time.
@@ -194,13 +199,58 @@ def warp_gain(drive: float, burst: float, now: float) -> float:
 _dev_light_preview = None  # engine.dev_light_preview, imported on first use
 
 
+def _power_off(sub) -> bool:
+    """`sub`'s power slider is at exactly 0.0 (the SDK slider's TurnOff
+    threshold, Bridge/EngineerMenuHandlers.SetPowerToSubsystem) or a
+    radiation outage is on it (`is True`: the radiation half of
+    subsystems._is_offline). `implements`, never hasattr: TGObject vends a
+    truthy _Stub for an unknown name. NOT IsOn(): ImpulseEngineSubsystem is
+    never turned on."""
+    if getattr(sub, "_radiation_out", False) is True:
+        return True
+    return (implements(sub, "GetPowerPercentageWanted")
+            and sub.GetPowerPercentageWanted() == 0.0)
+
+
+def unpowered(sub) -> bool:
+    """Mark's ruling 2026-11-13: `sub` or the system it belongs to (the
+    slider targets the SYSTEM; pods and banks are its children) has no
+    power. Power starvation (plant, batteries) is not read."""
+    if _power_off(sub):
+        return True
+    parent = getattr(sub, "_parent_subsystem", None)
+    return parent is not None and _power_off(parent)
+
+
 def glow_state(sub) -> str:
-    """Three-state classification. Destroyed dominates disabled; None=healthy.
+    """Four-state classification: destroyed, then offline (no power, see
+    `unpowered`: no power, no flicker), then disabled; None=healthy.
     A dev-only forced-state preview (Developer Options -> Lighting) overrides
     this for ALL subsystems when set -- purely visual, gated on dev mode."""
     global _dev_light_preview
     if _dev_light_preview is None:
         # Lazy (import cycle), cached: this runs per region per frame.
+        from engine import dev_light_preview as _dev_light_preview
+    forced = _dev_light_preview.forced_glow_state()
+    if forced is not None:
+        return forced
+    if sub is None:
+        return HEALTHY
+    if sub.IsDestroyed():
+        return DESTROYED
+    if unpowered(sub):
+        return OFFLINE
+    if sub.IsDisabled():
+        return DISABLED
+    return HEALTHY
+
+
+def condition_state(sub) -> str:
+    """`glow_state` without the power rule: the running lights' power-plant
+    state (running_lights.level_for), which the 2026-11-13 ruling leaves
+    alone. Same forced preview."""
+    global _dev_light_preview
+    if _dev_light_preview is None:
         from engine import dev_light_preview as _dev_light_preview
     forced = _dev_light_preview.forced_glow_state()
     if forced is not None:
@@ -220,10 +270,11 @@ def dim_and_flicker(state) -> tuple:
     healthy   -> (1.0, 0.0)  region is inert (edge_time -1 also set)
     disabled  -> (0.0, 1.0)  continuous flicker (shader ignores dim_target)
     destroyed -> (0.0, 0.0)  blow-out then settle to 0 (off)
+    offline   -> (0.0, 0.0)  the destroyed look (no shader change)
     """
     if state == DISABLED:
         return (0.0, 1.0)
-    if state == DESTROYED:
+    if state == DESTROYED or state == OFFLINE:
         return (0.0, 0.0)
     return (1.0, 0.0)
 

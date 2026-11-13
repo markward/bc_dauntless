@@ -37,6 +37,10 @@ struct World {
     int64_t sub(int64_t power_kind) {
         int64_t s = m.register_row(Kind::Subsystem);
         m.set_i(s, Field::power_kind, power_kind);
+        // PoweredSubsystem.__init__: BC spawns at 100% (power_kind 0-2 are
+        // the PoweredSubsystem classes; the glow's power rule reads it).
+        if (power_kind >= 0 && power_kind <= 2)
+            m.set_f(s, Field::_power_percentage_wanted, 1.0);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         m.set_f(s, Field::_disabled_percentage, 0.5);
@@ -706,6 +710,62 @@ TEST(render_feed, GlowDamageFlickerDisabledDestroyed) {
     EXPECT_EQ(ops[0].c, 0.0);
 }
 
+// Mark's ruling 2026-11-13: a region whose subsystem or parent system has
+// its power slider at exactly 0.0, or a radiation outage, is OFFLINE (the
+// destroyed look, after destroyed, before disabled); partial power is
+// healthy; a PowerSubsystem (power_kind 3, no GetPowerPercentageWanted) or
+// a non-consumer (-1) never reads the slider.
+TEST(render_feed, GlowOfflineSliderAndRadiation) {
+    GlowWorld g;
+    const int64_t sys = g.w.sub(0);
+    const int64_t pod = g.w.sub(-1);   // a pod: ShipSubsystem, no slider
+    g.w.m.set_ref(pod, Field::_parent_subsystem, sys);
+    GlowCache cache;
+    cache.register_ship(iid(1), g.ship, {{4, pod, false, false}}, false);
+    glow_frame(g, cache, iid(1), 1.0, true);
+    g.w.m.set_f(sys, Field::_power_percentage_wanted, 0.5);
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 1.5, true).empty());
+    g.w.m.set_f(sys, Field::_power_percentage_wanted, 0.0);
+    auto ops = glow_frame(g, cache, iid(1), 2.0, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].a, 0.0);
+    EXPECT_EQ(ops[0].b, 2.0);
+    EXPECT_EQ(ops[0].c, 0.0);  // no flicker: the destroyed look
+    // Offline beats disabled: a hit to disabled changes nothing.
+    g.w.m.set_f(pod, Field::_condition, 40.0);
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 3.0, true).empty());
+    // Destroyed beats offline: a fresh edge.
+    g.w.m.set_f(pod, Field::_condition, 0.0);
+    ops = glow_frame(g, cache, iid(1), 4.0, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].b, 4.0);
+    // Repaired and powered, past the damage window (60 s + 40 s from
+    // 3.0): on (-1).
+    g.w.m.set_f(pod, Field::_condition, 100.0);
+    g.w.m.set_f(sys, Field::_power_percentage_wanted, 1.0);
+    ops = glow_frame(g, cache, iid(1), 200.0, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].a, 1.0);
+    EXPECT_EQ(ops[0].b, -1.0);
+    // A radiation outage on the parent system.
+    g.w.m.set_i(sys, Field::_radiation_out, 1);
+    ops = glow_frame(g, cache, iid(1), 201.0, true);
+    ASSERT_EQ(ops.size(), 1u);
+    EXPECT_EQ(ops[0].b, 201.0);
+    EXPECT_EQ(ops[0].c, 0.0);
+    g.w.m.set_i(sys, Field::_radiation_out, 0);
+    EXPECT_EQ(glow_frame(g, cache, iid(1), 202.0, true)[0].a, 1.0);
+    // A plant (power_kind 3) reads no slider, even at 0.0.
+    const int64_t plant = g.w.sub(3);
+    g.w.m.set_ref(pod, Field::_parent_subsystem, plant);
+    EXPECT_TRUE(glow_frame(g, cache, iid(1), 203.0, true).empty());
+    // A parent the mirror cannot name: the Python path.
+    g.w.m.set_ref(pod, Field::_parent_subsystem, kRefUnrepresentable);
+    std::vector<size_t> fb;
+    glow_frame(g, cache, iid(1), 204.0, true, std::nullopt, &fb);
+    EXPECT_EQ(fb, (std::vector<size_t>{0}));
+}
+
 // AI ships poll at 20 Hz, phased by the instance index (% 4): the first
 // interval is ((index % 4) + 1) / 4 of a poll.
 TEST(render_feed, GlowAiStagger) {
@@ -887,6 +947,26 @@ struct EmitWorld {
 };
 
 }  // namespace
+
+// Mark's ruling 2026-11-13: an emitter whose subsystem (or its parent
+// system) is unpowered is off, like a destroyed one.
+TEST(render_feed, EmitterOfflineIsOff) {
+    EmitWorld g;
+    const int64_t sys = g.w.sub(0), bank = g.w.sub(0);
+    g.w.m.set_ref(bank, Field::_parent_subsystem, sys);
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.emitters = {g.point(bank)};
+    store.set(g.id, reg);
+    ASSERT_EQ(g.frame(store, g.inputs()).size(), 1u);
+    g.w.m.set_f(sys, Field::_power_percentage_wanted, 0.0);
+    EXPECT_TRUE(g.frame(store, g.inputs()).empty());
+    g.w.m.set_f(sys, Field::_power_percentage_wanted, 0.25);
+    ASSERT_EQ(g.frame(store, g.inputs()).size(), 1u);
+    g.w.m.set_i(bank, Field::_radiation_out, 1);
+    EXPECT_TRUE(g.frame(store, g.inputs()).empty());
+}
 
 // subsystem_glow.impulse_gain, recorded from the Python (float.hex).
 TEST(render_feed, EmitterImpulseGainMatchesPython) {

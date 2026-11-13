@@ -263,7 +263,9 @@ struct GlowRegionSpec {
 // design, as ShipFeedCache).
 class GlowCache {
 public:
-    enum State : int8_t { kHealthy, kDisabled, kDestroyed, kDamaged };
+    // kOffline: no power (subsystem_glow.OFFLINE, Mark's ruling 2026-11-13).
+    enum State : int8_t { kHealthy, kDisabled, kDestroyed, kDamaged,
+                          kOffline };
     struct Region {
         GlowRegionSpec spec;
         int8_t prev = kHealthy;

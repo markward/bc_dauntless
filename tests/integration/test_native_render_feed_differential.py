@@ -378,7 +378,7 @@ def test_item_getters_cover_the_python_bodies():
     cloak = called(host_loop._cloak_decision_python)
     running = (called(host_loop._running_level_python)
                | called(running_lights.level_for)
-               | called(subsystem_glow.glow_state))
+               | called(subsystem_glow.condition_state))
     assert cloak <= set(nrf.ITEM_GETTERS["cloak"]), cloak
     assert running <= set(nrf.ITEM_GETTERS["running_lights"]), running
 
@@ -902,33 +902,125 @@ def test_glow_damage_window_extends_then_ends(monkeypatch, make_iid):
 
 
 def test_glow_power_off_and_radiation_outage(monkeypatch, make_iid):
-    """Powered off, and out by a radiation outage (subsystems._is_offline):
-    glow_state reads only IsDestroyed and IsDisabled, so neither changes
-    the glow in the Python, nor natively."""
+    """Mark's ruling 2026-11-13 (unpowered subsystems go dark): the
+    player's sensor slider at 0.0, the AI's impulse engine at 0.0 (its
+    regions on the engine itself) and a radiation outage on the AI's warp
+    system (regions on its nacelles: the parent rule) take those regions
+    OFFLINE, the destroyed look, natively as in the oracle; a hit while
+    offline shows no damage flicker; partial power and the outage cleared
+    bring them back. TurnOff alone (IsOn) changes nothing."""
     log = _NativeLog(monkeypatch)
     player, ai = _glow_ship("Player"), _glow_ship("AI")
     ip, ia = make_iid(), make_iid()
     scene = rd.ShipScene({player: ip, ai: ia}, player=player)
-    _add_glow(scene, player)
-    _add_glow(scene, ai)
+    cp = _add_glow(scene, player)
+    ca = _add_glow(scene, ai)
     sensors = player.GetSensorSubsystem()
     imp = ai.GetImpulseEngineSubsystem()
+    warp = ai.GetWarpEngineSubsystem()
     seen = []
 
     def beat(f):
         if f == 3:
             sensors.TurnOff()
-            imp._radiation_out = True
-        if f == 6:
-            seen.append((sensors.IsOn(), _ss._is_offline(imp)))
-        if f == 9:
-            sensors.TurnOn()
-            imp._radiation_out = False
+        if f == 5:
+            sensors.SetPowerPercentageWanted(0.0)
+            imp.SetPowerPercentageWanted(0.0)
+            warp._radiation_out = True
+        if f == 7:
+            sensors.SetCondition(90.0)      # a hit while offline
+            seen.append(subsystem_glow.glow_state(
+                _region_subs(ai)["warp"]))
+        if f == 12:
+            sensors.SetPowerPercentageWanted(1.0)
+            imp.SetPowerPercentageWanted(0.5)
+            warp._radiation_out = False
     scene.beat = beat
-    _ships_ok(scene, 12)
-    assert seen == [(0, True)], "the scene took both out"
-    assert not any(_glow_ops(log, f, i) for f in range(1, 12)
-                   for i in (ip, ia))
+    _ships_ok(scene, 16)
+    assert seen == [subsystem_glow.OFFLINE], "the outage reaches the pods"
+    idx = _region_idx(cp, sensors)
+    t = lambda f: scene.t0 + f * rd.DT  # noqa: E731
+    dims = lambda f: [op for op in _glow_ops(log, f, ip, "glow_dim")  # noqa
+                      if op[1] == idx]
+    assert not any(_glow_ops(log, f, ip) for f in range(1, 5)), \
+        "TurnOff alone changes nothing"
+    assert dims(5) == [("glow_dim", idx, (0.0).hex(), t(5).hex(),
+                        (0.0).hex())], "offline: the destroyed look"
+    assert dims(7) == [], "no damage flicker while offline"
+    ai_dims = {op[1]: op for f in range(5, 9)
+               for op in _glow_ops(log, f, ia, "glow_dim")}
+    for kind in ("impulse", "warp", "warp2"):
+        op = ai_dims[_region_idx(ca, _region_subs(ai)[kind])]
+        assert op[2] == (0.0).hex() and op[4] == (0.0).hex(), kind
+    assert any(op[0] == "glow_impulse" and op[5] is False
+               for f in range(5, 9) for op in _glow_ops(log, f, ia)), \
+        "an offline impulse engine gets no boost"
+    back = [op for f in range(12, 16) for op in _glow_ops(log, f, ia,
+                                                           "glow_dim")]
+    assert {op[2] for op in back} == {(1.0).hex()}, "back on"
+
+
+def test_glow_phaser_bank_on_an_unpowered_phaser_system(monkeypatch,
+                                                       make_iid):
+    """A region on a bank and one on its phaser system: the system's
+    slider at 0.0, then a radiation outage on it."""
+    log = _NativeLog(monkeypatch)
+    s = _glow_ship("Phasers", phasers=True)
+    iid = make_iid()
+    scene = rd.ShipScene({s: iid}, player=s)
+    ctrl = _add_glow(scene, s)
+    ph = s.GetPhaserSystem()
+
+    def beat(f):
+        if f == 3:
+            ph.SetPowerPercentageWanted(0.0)
+        if f == 6:
+            ph.SetPowerPercentageWanted(1.25)
+        if f == 9:
+            ph._radiation_out = True
+        if f == 12:
+            ph._radiation_out = False
+    scene.beat = beat
+    _ships_ok(scene, 15)
+    bank = _region_idx(ctrl, ph.GetChildSubsystem(0))
+    dims = lambda f: [op[2] for op in _glow_ops(log, f, iid, "glow_dim")  # noqa
+                      if op[1] == bank]
+    assert dims(3) == [(0.0).hex()] and dims(6) == [(1.0).hex()]
+    assert dims(9) == [(0.0).hex()] and dims(12) == [(1.0).hex()]
+
+
+def test_glow_getter_override_of_power_runs_python(make_iid):
+    """A ship whose sensor class overrides GetPowerPercentageWanted takes
+    the glow's Python path (the getter gate)."""
+    class ModSensors(_ss.SensorSubsystem):
+        def GetPowerPercentageWanted(self):
+            return 0.0
+
+    mod, stock = _glow_ship("Mod"), _glow_ship("Stock")
+    mod.SetSensorSubsystem(_healthy(ModSensors("Mod Sensors")))
+    scene = rd.ShipScene({mod: make_iid(), stock: make_iid()}, player=stock)
+    _add_glow(scene, mod)
+    _add_glow(scene, stock)
+    _ships_ok(scene, 4, glow_python=1)
+
+
+def test_glow_getter_override_of_power_on_a_parent_runs_python(make_iid):
+    """The parent rule reads the region subsystem's SYSTEM: a warp system
+    class overriding GetPowerPercentageWanted (its nacelles carry the
+    regions) takes the glow's Python path too."""
+    class ModWarp(_ss.WarpEngineSubsystem):
+        def GetPowerPercentageWanted(self):
+            return 0.0
+
+    mod, stock = _glow_ship("Mod"), _glow_ship("Stock")
+    warp = ModWarp("Mod Warp")
+    mod.SetWarpEngineSubsystem(warp)
+    for n in ("Port Nacelle", "Star Nacelle"):
+        warp.AddChildSubsystem(_healthy(_ss.ShipSubsystem(n)))
+    scene = rd.ShipScene({mod: make_iid(), stock: make_iid()}, player=stock)
+    _add_glow(scene, mod)
+    _add_glow(scene, stock)
+    _ships_ok(scene, 4, glow_python=1)
 
 
 def test_glow_throttle_player_and_ai(monkeypatch, make_iid):
@@ -1379,19 +1471,25 @@ def test_glow_item_getters_cover_the_python_body():
                 out.add(node.func.attr)
             if isinstance(node, ast.Call) and \
                     isinstance(node.func, ast.Name) and \
-                    node.func.id in ("getattr", "hasattr") and \
-                    isinstance(node.args[1], ast.Constant):
+                    node.func.id in ("getattr", "hasattr",
+                                     "implements") and \
+                    isinstance(node.args[1], ast.Constant) and \
+                    node.args[1].value[:1].isupper():
+                # A method name; a field read (_radiation_out,
+                # _parent_subsystem) is mirrored, not gated.
                 out.add(node.args[1].value)
         return out
 
     sg = subsystem_glow
     glow = (called(sg.ShipGlowController.update)
             | called(sg.commanded_impulse_frac) | called(sg.glow_state)
+            | called(sg.unpowered) | called(sg._power_off)
             | called(sg._condition_frac)
             | called(_ss.ShipSubsystem.GetConditionPercentage))
     assert glow <= set(nrf.ITEM_GETTERS["glow"]), glow
     assert {"GetSpeedSetpoint", "GetAuthoredMaxSpeed", "IsDisabled",
-            "GetConditionPercentage", "GetMaxCondition"} <= glow
+            "GetConditionPercentage", "GetMaxCondition",
+            "GetPowerPercentageWanted"} <= glow
 
 
 def test_glow_int_iid_takes_python():
@@ -1526,6 +1624,57 @@ def test_emitters_health_and_throttle(make_iid, viewed):
     flick = {_of(lights, f, ia)[1]["intensity"] for f in range(10, 20)}
     assert len(flick) > 3, "the disabled nacelle flickers"
     assert len(_of(lights, 25, ia)) == 3, "the destroyed engine is dark"
+
+
+def test_emitters_unpowered_and_radiation_outage(make_iid, viewed):
+    """Mark's ruling 2026-11-13: an unpowered subsystem's emitter lights go
+    off, natively as in the oracle -- the sensors' slider at 0.0, a
+    radiation outage on the warp system (the nacelle's lights: the parent
+    rule), the impulse engine at 0.0; partial power and the outage cleared
+    bring them back."""
+    scene = _emit_scene(make_iid, viewed, ("Player", "AI"))
+    _player, ai = list(scene.ship_instances)
+    sensors = ai.GetSensorSubsystem()
+    warp = ai.GetWarpEngineSubsystem()
+    imp = ai.GetImpulseEngineSubsystem()
+
+    def beat(f):
+        if f == 3:
+            sensors.SetPowerPercentageWanted(0.0)
+        if f == 6:
+            warp._radiation_out = True
+        if f == 9:
+            imp.SetPowerPercentageWanted(0.0)
+        if f == 12:
+            sensors.SetPowerPercentageWanted(0.5)
+            warp._radiation_out = False
+            imp.SetPowerPercentageWanted(1.0)
+    scene.beat = beat
+    lights = []
+    _emit_ok(scene, 15, lights=lights)
+    ia = scene.ship_instances[ai]
+    assert [len(_of(lights, f, ia)) for f in (0, 4, 7, 10, 13)] == \
+        [4, 3, 1, 0, 4]
+
+
+def test_emitters_getter_override_of_power_runs_python(make_iid, viewed):
+    """A subsystem class overriding GetPowerPercentageWanted takes the
+    emitters' Python path (the getter gate)."""
+    class ModSensors(_ss.SensorSubsystem):
+        def GetPowerPercentageWanted(self):
+            return 0.0
+
+    scene = _emit_scene(make_iid, viewed, ("Stock", "ModSub"))
+    mod_sub = list(scene.ship_instances)[1]
+    sensors = _healthy(ModSensors("Mod Sensors"))
+    mod_sub.SetSensorSubsystem(sensors)
+    iid = scene.ship_instances[mod_sub]
+    scene.ship_emitters[iid] = host_loop._build_ship_emitter_cache(
+        mod_sub, specs_of=lambda sub: [_spec("point", (0.0, 1.0, 0.0))]
+        if sub is sensors else [])
+    lights = []
+    _emit_ok(scene, 3, expect_python=1, lights=lights)
+    assert _of(lights, 0, iid) == [], "slider 0.0: dark"
 
 
 def test_emitters_cross_the_cull_edge(make_iid, viewed, monkeypatch):
@@ -1864,8 +2013,12 @@ def test_emitters_item_getters_cover_the_python_body():
                 out.add(node.func.attr)
             if isinstance(node, ast.Call) and \
                     isinstance(node.func, ast.Name) and \
-                    node.func.id in ("getattr", "hasattr") and \
-                    isinstance(node.args[1], ast.Constant):
+                    node.func.id in ("getattr", "hasattr",
+                                     "implements") and \
+                    isinstance(node.args[1], ast.Constant) and \
+                    node.args[1].value[:1].isupper():
+                # A method name; a field read (_radiation_out,
+                # _parent_subsystem) is mirrored, not gated.
                 out.add(node.args[1].value)
         return out
 
@@ -1873,6 +2026,8 @@ def test_emitters_item_getters_cover_the_python_body():
     body = (called(host_loop._build_emitter_light_render_data)
             | called(subsystem_glow.commanded_impulse_frac)
             | called(subsystem_glow.glow_state)
+            | called(subsystem_glow.unpowered)
+            | called(subsystem_glow._power_off)
             | called(light_emitters.resolve_emitter_intensity)
             | called(host_loop._articulate_emitter_light)
             | called(host_loop._part_pose_at)
@@ -1882,7 +2037,8 @@ def test_emitters_item_getters_cover_the_python_body():
     body -= {"GetGameTime"}
     assert body <= set(nrf.ITEM_GETTERS["emitters"]), body
     assert {"GetWorldLocation", "GetSpeedSetpoint", "GetAuthoredMaxSpeed",
-            "IsDestroyed", "IsDisabled", "GetContainingSet"} <= body
+            "IsDestroyed", "IsDisabled", "GetContainingSet",
+            "GetPowerPercentageWanted"} <= body
 
 
 def _posed_before_leaf(make_iid, viewed):

@@ -358,19 +358,48 @@ double glow_edge(int8_t prev, int8_t cur, double prev_time, double now) {
     return prev_time;
 }
 
+// subsystem_glow._power_off(sub) for a subsystem row: `_radiation_out is
+// True` (IS_TRUE: 1 only for the literal True), then `implements(sub,
+// "GetPowerPercentageWanted") and sub.GetPowerPercentageWanted() == 0.0`.
+// Only PoweredSubsystem defines that getter (the getter gate sends a class
+// defining its own to Python), so it is implemented exactly by the
+// PoweredSubsystem classes: native_combat._power_kind 0-2 (3 is
+// PowerSubsystem, a ShipSubsystem; -1 not a consumer). The stock getter
+// returns _power_percentage_wanted.
+bool power_off(const SubsystemRow& sub) {
+    if (sub._radiation_out) return true;
+    const bool powered = sub.power_kind >= 0 && sub.power_kind <= 2;
+    return powered && sub._power_percentage_wanted == 0.0;
+}
+
+// subsystem_glow.unpowered(sub): the subsystem or its parent system (Mark's
+// ruling 2026-11-13). A parent the mirror cannot name throws.
+bool unpowered(const Mirror& m, const SubsystemRow& sub) {
+    if (power_off(sub)) return true;
+    const int64_t ref = sub._parent_subsystem;
+    if (ref == -1) return false;
+    const SubsystemRow* parent =
+        (ref == kRefUnrepresentable) ? nullptr : m.subsystem(ref);
+    if (!parent) throw RenderUnanswerable("parent subsystem is not answerable");
+    return power_off(*parent);
+}
+
 // subsystem_glow.glow_state(sub) for a subsystem row (the dev forced state
-// is the caller's: such a frame runs Python): destroyed dominates disabled,
-// each by the class's own rule (fire_gates.h).
+// is the caller's: such a frame runs Python): destroyed, then offline (no
+// power), then disabled, each by the class's own rule (fire_gates.h).
 int8_t glow_state_of(const Mirror& m, const SubsystemRow& sub) {
     if (subsystem_class_is_destroyed(m, sub)) return GlowCache::kDestroyed;
+    if (unpowered(m, sub)) return GlowCache::kOffline;
     if (subsystem_class_is_disabled(m, sub)) return GlowCache::kDisabled;
     return GlowCache::kHealthy;
 }
 
-// subsystem_glow.dim_and_flicker: (dim_target, flicker).
+// subsystem_glow.dim_and_flicker: (dim_target, flicker). Offline looks
+// destroyed.
 std::pair<double, double> dim_and_flicker(int8_t state) {
     if (state == GlowCache::kDisabled) return {0.0, 1.0};
-    if (state == GlowCache::kDestroyed) return {0.0, 0.0};
+    if (state == GlowCache::kDestroyed || state == GlowCache::kOffline)
+        return {0.0, 0.0};
     return {1.0, 0.0};
 }
 
@@ -519,7 +548,7 @@ void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
         }
 
         // Every read: commanded_impulse_frac, then per region glow_state
-        // (IsDestroyed, IsDisabled) and _condition_frac.
+        // (IsDestroyed, unpowered, IsDisabled) and _condition_frac.
         double target = 0.0;
         reads.clear();
         try {
@@ -671,7 +700,9 @@ struct EmitterUnanswerable : std::runtime_error {
 std::optional<double> emitter_intensity(
     const EmitterSpec& e, int8_t state, double now, double frac,
     const std::optional<std::pair<double, double>>& warp_glow) {
-    if (state == GlowCache::kDestroyed) return std::nullopt;
+    // Offline (no power, 2026-11-13) is off, like destroyed.
+    if (state == GlowCache::kDestroyed || state == GlowCache::kOffline)
+        return std::nullopt;
     double out = e.base;
     if (state == GlowCache::kDisabled)
         out = e.base * emitter_flicker(now, e.phase);

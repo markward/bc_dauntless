@@ -23,3 +23,30 @@ def test_native_glow_constants_match_python():
     assert set(native) == set(_NAMES)
     for name in _NAMES:
         assert native[name] == getattr(sg, name), name
+
+
+def test_native_power_rule_reads_the_classes_that_implement_the_getter():
+    """subsystem_glow._power_off asks implements(sub,
+    "GetPowerPercentageWanted"); render_feed.cc's power_off answers it from
+    the row's power_kind (0-2: the PoweredSubsystem classes). The two must
+    name the same engine classes (Mark's ruling 2026-11-13)."""
+    import engine.appc.weapon_subsystems  # noqa: F401 - registers classes
+    from engine.appc import native_combat
+    from engine.appc.subsystems import ShipSubsystem
+
+    seen, todo = set(), [ShipSubsystem]
+    while todo:
+        cls = todo.pop()
+        if cls in seen:
+            continue
+        seen.add(cls)
+        todo.extend(cls.__subclasses__())
+    engine_classes = [c for c in seen
+                      if c.__module__.startswith("engine.")]
+    assert len(engine_classes) > 10
+    for cls in engine_classes:
+        native = native_combat._power_kind(cls) in (0, 1, 2)
+        # implements()'s rule, on the class: defined somewhere in its MRO.
+        has = any("GetPowerPercentageWanted" in k.__dict__
+                  for k in cls.__mro__)
+        assert has == native, cls

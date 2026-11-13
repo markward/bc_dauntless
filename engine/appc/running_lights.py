@@ -82,7 +82,9 @@ def level_for(ship, cloak_frac: float, now: float, phase: float) -> float:
     from engine.appc.light_emitters import emitter_flicker
     get_power = getattr(ship, "GetPowerSubsystem", None)
     power = get_power() if get_power is not None else None
-    state = subsystem_glow.glow_state(power)
+    # The plant's condition only: the unpowered (OFFLINE) rule of
+    # glow_state is for glow regions and emitter lights (2026-11-13).
+    state = subsystem_glow.condition_state(power)
     if state == subsystem_glow.DESTROYED:
         return 0.0
     level = emitter_flicker(now, phase) if state == subsystem_glow.DISABLED else 1.0

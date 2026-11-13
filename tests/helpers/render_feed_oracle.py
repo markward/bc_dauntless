@@ -10,8 +10,10 @@ Verbatim copies, as they stood when the native items
 engine/appc/native_render_feed.py) replaced them, after the hull-visibility
 fix (spec §7, Task 1): ``engine.host_loop._push_cloak_refraction`` and
 ``_push_running_lights``, ``engine.appc.running_lights.level_for``,
-``engine.appc.subsystem_glow.glow_state`` and
-``engine.appc.light_emitters.emitter_flicker``. The articulated re-send
+``engine.appc.subsystem_glow.glow_state`` (as ``condition_state``: the
+running lights' copy) and ``engine.appc.light_emitters.emitter_flicker``.
+``glow_state`` itself was changed by Mark's ruling of 2026-11-13 (unpowered
+subsystems go dark), with the native items, in one commit. The articulated re-send
 (``host_loop._resend_articulated_running_lights``) is not part of either
 item and is imported, not copied.
 
@@ -25,6 +27,7 @@ import math
 
 from engine import dev_light_preview, hull_visibility
 from engine.appc import glow_maps
+from engine.core.ids import implements
 
 _FLICKER_FLOOR = 0.05
 HEALTHY = "healthy"
@@ -39,6 +42,43 @@ def emitter_flicker(now: float, phase: float) -> float:
     return _FLICKER_FLOOR + (1.0 - _FLICKER_FLOOR) * max(0.0, min(1.0, v))
 
 
+def condition_state(sub) -> str:
+    """The running lights' plant state: ``glow_state`` as it stood before
+    Mark's 2026-11-13 ruling (``subsystem_glow.condition_state``)."""
+    forced = dev_light_preview.forced_glow_state()
+    if forced is not None:
+        return forced
+    if sub is None:
+        return HEALTHY
+    if sub.IsDestroyed():
+        return DESTROYED
+    if sub.IsDisabled():
+        return DISABLED
+    return HEALTHY
+
+
+# Mark's ruling 2026-11-13 (a deliberate visible change, the glow item B and
+# the emitter item E together): an unpowered subsystem -- its system's power
+# slider at exactly 0.0, or a radiation outage on it or its system -- is
+# OFFLINE, between DESTROYED and DISABLED. Copies of subsystem_glow's
+# ``OFFLINE``, ``_power_off``, ``unpowered`` and ``glow_state``.
+OFFLINE = "offline"
+
+
+def _power_off(sub) -> bool:
+    if getattr(sub, "_radiation_out", False) is True:
+        return True
+    return (implements(sub, "GetPowerPercentageWanted")
+            and sub.GetPowerPercentageWanted() == 0.0)
+
+
+def unpowered(sub) -> bool:
+    if _power_off(sub):
+        return True
+    parent = getattr(sub, "_parent_subsystem", None)
+    return parent is not None and _power_off(parent)
+
+
 def glow_state(sub) -> str:
     forced = dev_light_preview.forced_glow_state()
     if forced is not None:
@@ -47,6 +87,8 @@ def glow_state(sub) -> str:
         return HEALTHY
     if sub.IsDestroyed():
         return DESTROYED
+    if unpowered(sub):
+        return OFFLINE
     if sub.IsDisabled():
         return DISABLED
     return HEALTHY
@@ -60,7 +102,7 @@ def level_for(ship, cloak_frac: float, now: float, phase: float) -> float:
         return 0.0
     get_power = getattr(ship, "GetPowerSubsystem", None)
     power = get_power() if get_power is not None else None
-    state = glow_state(power)
+    state = condition_state(power)
     if state == DESTROYED:
         return 0.0
     level = emitter_flicker(now, phase) if state == DISABLED else 1.0
@@ -342,7 +384,7 @@ def warp_gain(drive: float, burst: float, now: float) -> float:
 def dim_and_flicker(state) -> tuple:
     if state == DISABLED:
         return (0.0, 1.0)
-    if state == DESTROYED:
+    if state == DESTROYED or state == OFFLINE:   # 2026-11-13 ruling
         return (0.0, 0.0)
     return (1.0, 0.0)
 
@@ -510,7 +552,7 @@ def resolve_emitter_intensity(spec, sub, now, throttle_frac=0.0,
                               is_warp=False, warp_glow=None):
     base = float(spec["intensity"])
     state = glow_state(sub)
-    if state == DESTROYED:
+    if state == DESTROYED or state == OFFLINE:      # 2026-11-13 ruling
         return None
     out = base
     if state == DISABLED:
