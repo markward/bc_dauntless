@@ -126,7 +126,8 @@ def python_ships(item: str, ships) -> set:
     return out
 
 
-def note_path(ship, item: str, native: bool, quiet: bool = False) -> bool:
+def note_path(ship, item: str, native: bool, quiet: bool = False,
+              reason: str = "") -> bool:
     """Record which path `item` took for `ship` this frame. True on a
     change from the last frame's path (the caller resets that item's
     state); the first sighting is not a change. Counts the change; logs
@@ -134,13 +135,14 @@ def note_path(ship, item: str, native: bool, quiet: bool = False) -> bool:
 
     `quiet` (our design): a routine, transient Python frame (a rigged ship
     before its part names match; a part severed). It is not a path change
-    in either direction and never logs: the ship waits as AWAITING, so
-    turning native later counts nothing. Real changes (getter gate,
-    binding fallback, forced preview) stay loud (spec §6 call 8)."""
+    in either direction and never logs: it leaves the ship's recorded path
+    as it was (so a later real native -> Python change still counts, and
+    turning native again counts nothing). Real changes (getter gate,
+    binding fallback, forced preview) stay loud (spec §6 call 8); `reason`
+    is the short text logged with the first such frame."""
     key = (id(ship), item)
     prev = _path.get(key)
     if quiet and not native:
-        _path[key] = AWAITING
         _counts[item]["python_ships"] += 1
         return False
     # AWAITING stays until the ship is served natively (see AWAITING).
@@ -149,8 +151,8 @@ def note_path(ship, item: str, native: bool, quiet: bool = False) -> bool:
     c["native_ships" if native else "python_ships"] += 1
     if not native and key not in _logged:
         _logged.add(key)
-        sys.stderr.write("[native-render-feed] %s: Python path for %r\n"
-                         % (item, ship))
+        sys.stderr.write("[native-render-feed] %s: Python path for %r%s\n"
+                         % (item, ship, " (%s)" % reason if reason else ""))
     if prev is None or prev is AWAITING or prev == native:
         return False
     c["path_changes"] += 1
@@ -902,7 +904,7 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
     warp = hl._warp_glow_envelope(player) if player_row != -1 else None
     warp = (float(warp[0]), float(warp[1])) if warp else None
     eye = hl._last_camera_eye
-    lights, unregistered = native_combat._h.render_feed_emitter_lights(
+    lights, unregistered, reasons = native_combat._h.render_feed_emitter_lights(
         rows, App.g_kUtopiaModule.GetGameTime(), player_row, warp, view,
         native_combat._beam_frames() if frames is None else frames,
         None if eye is None else tuple(eye),
@@ -912,10 +914,10 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
         # registers again next frame.
         _emit_reg.pop(rowed[n][2], None)
     native = {}
-    rowed_idx = set()
+    rowed_idx = {}
     for n, r in enumerate(rowed):
         native[r[0]] = lights[n]
-        rowed_idx.add(r[0])
+        rowed_idx[r[0]] = n
     for k, (ship, iid) in enumerate(pairs):
         got = native.get(k)
         if got is not None:
@@ -924,7 +926,15 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
         else:
             # Our design: a binding fallback here is the detached-part
             # one (a severed structure part), routine and quiet.
+            # Quiet: the rigged-before-names case, an unregistered row
+            # (re-registers next frame) and the binding's routine
+            # transients (severed/detached part, stale slots). Any other
+            # binding reason is loud, with its text.
+            n = rowed_idx.get(k)
+            why = reasons.get(n) if n is not None else None
             note_path(ship, "emitters", False,
-                      ship in transient or got is None and k in rowed_idx)
+                      ship in transient
+                      or (n is not None and why is None),
+                      why or "")
             out.extend(python([(ship, iid)]))
     return out

@@ -1658,6 +1658,31 @@ def test_emitters_rigged_ship_before_part_names_match_is_quiet(
     assert "[native-render-feed]" not in capsys.readouterr().err
 
 
+def test_emitters_non_routine_binding_fallback_is_loud(
+        make_iid, viewed, capsys, monkeypatch):
+    """A binding fallback that is not a routine transient logs once with
+    the binding's reason and counts once (the binding is wrapped to report
+    the reason C++ gives for a gone subsystem)."""
+    s, entries = _emit_ship("S", viewed)
+    iid = make_iid()
+    ships, emit = {s: iid}, {iid: entries}
+    nrf.emitter_lights(ships, emit, None)
+    assert nrf.counts()["emitters"]["native_ships"] == 1
+    capsys.readouterr()
+    real = _h.render_feed_emitter_lights
+
+    def fallback(rows, *a, **k):
+        real(rows, *a, **k)
+        return [None] * len(rows), [], {0: "subsystem is gone"}
+    monkeypatch.setattr(_h, "render_feed_emitter_lights", fallback)
+    for _ in range(3):
+        nrf.emitter_lights(ships, emit, None)
+    err = capsys.readouterr().err
+    assert err.count("Python path for") == 1
+    assert "(subsystem is gone)" in err
+    assert nrf.counts()["emitters"]["path_changes"] == 1
+
+
 def test_emitters_structure_part_severed_runs_python(make_iid, viewed,
                                                       monkeypatch):
     """A structure part broken off an unrigged hull (the instance's severed

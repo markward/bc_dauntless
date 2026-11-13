@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <string>
 #include <vector>
 
 #include "dauntless/combat/beam_trace.h"
@@ -465,6 +466,8 @@ struct EmitterLight {
 enum class EmitterFallback : uint8_t {
     Unregistered,  // no registration for the instance, or another ship's
     Unanswerable,  // a read the mirror cannot answer (see above)
+    Routine,       // as Unanswerable, but a transient the caller expects: a
+                   // severed or detached part, stale part slots
 };
 
 // The lights of each row in row order, emitter order, appended to `out`;
@@ -474,6 +477,7 @@ void render_feed_emitter_lights(
     const Mirror& m, const DarkState& dark, const EmitterStore& store,
     const std::vector<EmitterRow>& rows, const EmitterInputs& in,
     std::vector<EmitterLight>& out,
-    std::vector<std::pair<size_t, EmitterFallback>>& fallback);
+    std::vector<std::pair<size_t, EmitterFallback>>& fallback,
+    std::vector<std::pair<size_t, std::string>>* reasons = nullptr);
 
 }  // namespace dauntless::combat

@@ -728,7 +728,8 @@ void render_feed_emitter_lights(
     const Mirror& m, const DarkState& dark, const EmitterStore& store,
     const std::vector<EmitterRow>& rows, const EmitterInputs& in,
     std::vector<EmitterLight>& out,
-    std::vector<std::pair<size_t, EmitterFallback>>& fallback) {
+    std::vector<std::pair<size_t, EmitterFallback>>& fallback,
+    std::vector<std::pair<size_t, std::string>>* reasons) {
     static const FrameTable kNoFrames;
     const FrameTable& frames = in.frames ? *in.frames : kNoFrames;
     std::vector<EmitterLight> lights;  // one row's, appended once whole
@@ -742,6 +743,7 @@ void render_feed_emitter_lights(
         const ObjectRow* o = m.object(r.ship);
         if (!o || !o->is_ship_class) {
             fallback.emplace_back(i, EmitterFallback::Unanswerable);
+            if (reasons) reasons->emplace_back(i, "ship row is not a ship class");
             continue;
         }
         // _glow_maps.is_dark(ship): DisableGlowAlphaMaps / global glow off.
@@ -810,9 +812,17 @@ void render_feed_emitter_lights(
                 l.intensity = *inten * *fade;
                 lights.push_back(l);
             }
-        } catch (const std::exception&) {
-            // EmitterUnanswerable, RenderUnanswerable, FramesUnanswerable
-            fallback.emplace_back(i, EmitterFallback::Unanswerable);
+        } catch (const std::exception& e) {
+            // EmitterUnanswerable, RenderUnanswerable, FramesUnanswerable.
+            // The routine transients are named; the rest carry their text.
+            const std::string why = e.what();
+            const bool routine =
+                why == "emitter part slots are stale" ||
+                why == "a structure part is severed" ||
+                why == "a detached part the table hides";
+            fallback.emplace_back(i, routine ? EmitterFallback::Routine
+                                             : EmitterFallback::Unanswerable);
+            if (reasons && !routine) reasons->emplace_back(i, why);
             continue;
         }
         out.insert(out.end(), lights.begin(), lights.end());

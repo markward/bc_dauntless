@@ -128,6 +128,16 @@ def test_quiet_python_frames_are_not_path_changes(capsys):
     assert nrf.counts()["emitters"]["path_changes"] == 0
 
 
+def test_real_change_after_a_quiet_frame_still_counts():
+    ship = _Ship(_stock_cloak())
+    nrf.note_path(ship, "emitters", True)
+    nrf.note_path(ship, "emitters", False, quiet=True)
+    nrf.note_path(ship, "emitters", True)
+    assert nrf.counts()["emitters"]["path_changes"] == 0
+    assert nrf.note_path(ship, "emitters", False, reason="why") is True
+    assert nrf.counts()["emitters"]["path_changes"] == 1
+
+
 def test_loud_python_frame_logs_once_and_counts_once(capsys):
     ship = _Ship(_stock_cloak())
     nrf.note_path(ship, "emitters", True)

@@ -1060,7 +1060,7 @@ TEST(render_feed, EmitterFallsBack) {
     // A severed structure part (labelled by Python), a gone subsystem, an
     // unanswerable impulse engine, a ship outside the frames table.
     EXPECT_TRUE(g.frame(store, g.inputs(), &fb, false, 4u).empty());
-    EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
+    EXPECT_EQ(fb, (std::vector<P>{{0, F::Routine}}));
     g.w.m.set_i(g.ies, Field::motion_ies_stock, 0);
     g.w.m.set_floats(g.ship, Field::_speed_setpoint, {1.0, 0.0, 1.0, 0.0, 0.0});
     EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());

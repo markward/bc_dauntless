@@ -19976,7 +19976,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // falls back (run the Python body for it) else the row's light
         // dicts, each exactly _build_emitter_light_render_data's (keys in
         // its order, `instance_id` the caller's own object); `unregistered`
-        // the fallback rows that had no registration.
+        // the fallback rows that had no registration; `reasons` {row: text}
+        // for the fallbacks that are not routine transients (severed or
+        // detached part, stale slots).
         m.def("render_feed_emitter_lights",
               [](const py::list& rows, double now, std::int64_t player_row,
                  std::optional<std::pair<double, double>> player_warp,
@@ -20012,9 +20014,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   args.cull = cull;
                   std::vector<cb::EmitterLight> out;
                   std::vector<std::pair<std::size_t, cb::EmitterFallback>> fb;
+                  std::vector<std::pair<std::size_t, std::string>> why_text;
                   cb::render_feed_emitter_lights(cb::mirror(), cb::dark_state(),
                                                  cb::emitter_store(), in, args,
-                                                 out, fb);
+                                                 out, fb, &why_text);
                   py::list per_row(in.size());
                   for (std::size_t i = 0; i < in.size(); ++i)
                       per_row[i] = py::list();
@@ -20046,7 +20049,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       d["instance_id"] = objs[l.row];
                       per_row[l.row].cast<py::list>().append(std::move(d));
                   }
-                  return py::make_tuple(per_row, unregistered);
+                  // The non-routine fallbacks' reasons, {row: text}.
+                  py::dict reasons;
+                  for (const auto& [row, text] : why_text)
+                      reasons[py::int_(row)] = text;
+                  return py::make_tuple(per_row, unregistered, reasons);
               },
               py::arg("rows"), py::arg("now"), py::arg("player_row"),
               py::arg("player_warp"), py::arg("view"), py::arg("frames"),
