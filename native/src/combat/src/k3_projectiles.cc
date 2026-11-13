@@ -1,4 +1,4 @@
-// The K3 torpedo kernel -- see k3_projectiles.h. A resumable port of
+// The K3 torpedo kernel -- see k3_projectiles.h. A port of
 // engine/appc/projectiles.update_all's decision steps 0-3 (projectiles.py
 // update_all and _broadphase; K3M = docs/reference/engine/native-combat/
 // k3-k4-map.md section A1.1, ordering contract A6). Each cursor state (enum
@@ -55,37 +55,24 @@ bool torp_slot(const TransformStore& store, const TorpedoRow& r, uint32_t& xi,
     return store.valid(xi, xg);
 }
 
-constexpr uint32_t bit(TorpField f) { return 1u << static_cast<int>(f); }
-
-// What the advance reads of a torpedo Python guided (ASK guide).
-constexpr uint32_t kAdvanceReads =
-    bit(TorpField::_age) | bit(TorpField::_ttl) | bit(TorpField::_velocity) |
-    bit(TorpField::_source_ship) | bit(TorpField::_containing_set);
-
 }  // namespace
 
 const char* k3_kind_name(K3Kind k) {
-    static constexpr const char* kNames[] = {"DONE", "ASK"};
+    static constexpr const char* kNames[] = {"DONE"};
     static_assert(std::size(kNames) == static_cast<size_t>(K3Kind::kCount));
     const auto i = static_cast<size_t>(k);
     return i < std::size(kNames) ? kNames[i] : "?";
 }
 
-const char* k3_query_name(K3Query q) {
+const char* k3_refusal_name(K3Refusal r) {
     static constexpr const char* kNames[] = {
-        "frame", "steer_point", "guide", "shields_block", "bubble",
-        "resolve_hit"};
-    static_assert(std::size(kNames) == static_cast<size_t>(K3Query::kCount));
-    const auto i = static_cast<size_t>(q);
-    return i < std::size(kNames) ? kNames[i] : "?";
-}
-
-const char* k3_why_name(K3Why w) {
-    static constexpr const char* kNames[] = {
-        "scan", "table", "unrepresentable", "stale_ref", "torpedo_xform",
-        "ship_cache"};
-    static_assert(std::size(kNames) == static_cast<size_t>(K3Why::kCount));
-    const auto i = static_cast<size_t>(w);
+        "table",         "unrepresentable", "stale_ref",
+        "torpedo_xform", "ship_cache",      "frame",
+        "steer_point",   "guide",           "shields_block",
+        "bubble",        "resolve_hit",     "hit_context",
+        "hit_unrepresentable", "hit_fallback"};
+    static_assert(std::size(kNames) == static_cast<size_t>(K3Refusal::kCount));
+    const auto i = static_cast<size_t>(r);
     return i < std::size(kNames) ? kNames[i] : "?";
 }
 
@@ -96,33 +83,30 @@ enum class St : int32_t {
                        //   if t._target_ship is not None and
                        //       t._age < t._guidance_lifetime:  (PRE-increment)
     GUIDE,             //     _guide(t, dt)
-    FRAME_ANSWER,      //       (ASK frame answered: the compare again)
-    STEER_ANSWER,      //       (ASK steer_point answered: the rest of _guide)
-    GUIDE_ANSWER,      //       (ASK guide answered: Python ran _guide)
     ADVANCE,           //   prev_pos = t.GetTranslate()
                        //   cur_pos = prev_pos + t._velocity * dt; t._age += dt
                        //   if t._age >= t._ttl: t.SetTranslateXYZ(cur_pos);
                        //     expired.append(t); continue
                        //   seg, seg_len, aim_unit; moving.append(...)
     BROADPHASE,        // candidates = _broadphase(moving, ship_cache, offsets)
-    BROAD_FRAME_ANSWER,//   (ASK frame answered: the broadphase again)
     NARROW_FOR,        // for (t, prev_pos, cur_pos, ...), near in zip(...):
                        //   source = t._source_ship
     CANDIDATE,         //   for j in near: if ship is source: continue
                        //     off; seg_prev; seg_cur; shields_block(ship)
-    SHIELDS_ANSWER,    //     (ASK shields_block answered)
     BUBBLE,            //     bubble_entry = shield_bubble_entry(ship,
                        //         seg_prev, aim_unit, seg_len) if ... else None
-    BUBBLE_ANSWER,     //     (ASK bubble answered)
     SPHERE,            //     if bubble_entry is None and not sphere_hit(...):
                        //       continue; the bubble write-back; the ray
     TRACE,             //     hit_point, hit_normal = _resolve_hit_point(...)
                        //     hits.append(...); expired.append(t); break
-    TRACE_ANSWER,      //     (ASK resolve_hit answered)
     NARROW_WRITE,      //   t.SetTranslateXYZ(cur_pos.x, cur_pos.y, cur_pos.z)
     FINISH,            // for t in expired: expire(t)  -- Python's, after DONE
     DONE,              // returned DONE; only end() / abandon() may follow
 };
+
+// What begin decided for one torpedo (REFUSALS): walk it, leave it
+// unstepped, or let it fly on with no guidance and no hit test.
+enum class Fate : uint8_t { step, skip, blind };
 
 // update_all's ship_cache entry: (ship, x, y, z, bound, ship_set).
 struct ShipEntry {
@@ -134,6 +118,7 @@ struct ShipEntry {
 
 // update_all's `moving` entry: (t, prev_pos, cur_pos, seg_len, aim_unit,
 // torp_set), plus t._source_ship (read by the broadphase and the narrow).
+// `blind`: a refusal took it out of the hit test (it is written at cur).
 struct Moving {
     int64_t torp = -1;
     Vec3 prev{0, 0, 0}, cur{0, 0, 0};
@@ -141,6 +126,7 @@ struct Moving {
     std::optional<Vec3> aim;
     int64_t set = -1;
     int64_t source = -1;
+    bool blind = false;
 };
 
 struct PosWrite {
@@ -154,17 +140,19 @@ struct K3Kernel::Session {
     bool use_memo = false;
     St st = St::TORP_FOR;
 
-    // Shared: next() copies the whole Session per call (its backup for a
-    // throw), and sharing these keeps that copy from duplicating them.
-    std::shared_ptr<const std::vector<int64_t>> torps;  // list(_active)
+    // Shared: next() copies the whole Session (its backup for a throw), and
+    // sharing these keeps that copy from duplicating them.
+    std::shared_ptr<const std::vector<int64_t>> torps;  // the table's rows
+    std::shared_ptr<const std::vector<Fate>> fates;     // begin's, per torp
     std::shared_ptr<const std::vector<ShipEntry>> cache;
-    std::shared_ptr<const std::unordered_set<int64_t>> in_scan;
+    // Ships a torpedo guided at flies on: the scan's `excluded` and the
+    // ship cache's left-out ones.
+    std::shared_ptr<const std::unordered_set<int64_t>> excluded;
 
     // Step 1: the torpedo being walked and what its guide wrote.
     size_t ti = 0;
     K3TorpWrite cur;
-    GuideResume resume{};
-    int64_t frame_set = -1;  // the set an ASK frame names
+    bool blind = false;
 
     // The decisions, applied at DONE.
     std::vector<K3TorpWrite> writes;
@@ -188,16 +176,27 @@ struct K3Kernel::Session {
     std::vector<K3Hit> hits;
     std::vector<int64_t> hit_expired;
 
-    bool awaiting_answer = false, has_answer = false;
-    K3Query pending = K3Query::kCount;
-    K3Answer answer;
+    // K3Refusal bits counted this session (begin's included).
+    uint32_t seen = 0;
 };
 
 namespace {
 
 using Session = K3Kernel::Session;
 
-// One next() call: runs the cursor to the next record.
+void count(K3Kernel::Counts& c, uint32_t& seen, K3Refusal r) {
+    ++c.refusals[static_cast<size_t>(r)];
+    seen |= uint32_t{1} << static_cast<int>(r);
+}
+
+// The bits of `seen` not yet reported, now reported.
+uint32_t report(K3Kernel::Counts& c, uint32_t seen) {
+    const uint32_t fresh = seen & ~c.refusals_reported;
+    c.refusals_reported |= seen;
+    return fresh;
+}
+
+// The walk: runs the cursor to DONE.
 class Walker {
 public:
     Walker(Mirror& m, TransformStore& store, StepScan& scan, Session& s,
@@ -207,8 +206,6 @@ public:
     K3Record run();
 
 private:
-    // The torpedo's row, looked up afresh every time (ruling: never hold a
-    // TorpedoTable pointer across Python, which may push into the table).
     const TorpedoRow& row(int64_t h) const {
         const TorpedoRow* r = m_.torpedoes().find(h);
         if (!r) lost("a torpedo row the walk needs is gone");
@@ -217,38 +214,22 @@ private:
     int64_t ref(const TorpedoRow& r, TorpField f) const {
         return m_.torpedo_ref(r, f);
     }
-
-    K3Record ask(K3Query q, std::vector<K3Arg> args, St next) {
-        K3Record r;
-        r.kind = K3Kind::ASK;
-        r.query = q;
-        r.args = std::move(args);
-        s_.st = next;
-        s_.awaiting_answer = true;
-        s_.has_answer = false;
-        s_.pending = q;
-        ++c_.records;
-        ++c_.queries[static_cast<size_t>(q)];
-        return r;
+    void refuse(K3Refusal r) { count(c_, s_.seen, r); }
+    // A refusal on the guide path: the torpedo flies on its current
+    // velocity this tick with no hit test, its guide's decisions dropped.
+    void fly_on(K3Refusal r) {
+        refuse(r);
+        s_.cur = K3TorpWrite{};
+        s_.cur.torp = (*s_.torps)[s_.ti];
+        s_.blind = true;
+        s_.st = St::ADVANCE;
     }
-    K3Record ask_guide(int64_t torp, const char* why) {
-        ++c_.guide_why[why ? why : "?"];
-        return ask(K3Query::guide, {torp}, St::GUIDE_ANSWER);
-    }
-    K3Record ask_frame(int64_t set, St next) {
-        s_.frame_set = set;
-        return ask(K3Query::frame, {set}, next);
-    }
-    K3Answer take_answer() {
-        K3Answer a = s_.answer;
-        s_.answer = K3Answer{};
-        s_.pending = K3Query::kCount;
-        return a;
-    }
-    // The answered frame, into this step's frame table.
-    void install_frame(const K3Answer& a) {
-        if (scan_.frame(s_.frame_set) == nullptr)
-            scan_.frames.push_back(FrameEntry{s_.frame_set, a.key, a.point});
+    // A refusal on the narrow path: this torpedo's hit test stops, and it
+    // is written at its advanced position.
+    void stop_narrow(K3Refusal r) {
+        refuse(r);
+        s_.cur_pos = s_.moving[s_.mi].cur;
+        s_.st = St::NARROW_WRITE;
     }
     // A guide's writes, in _guide's order, into the torpedo's log entry.
     void take(const GuideResult& g) {
@@ -262,10 +243,10 @@ private:
         }
     }
 
-    K3Record guide();
-    K3Record broadphase();
-    K3Record trace();
-    void hit();
+    void guide();
+    void broadphase();
+    void trace();
+    void hit(const ResolvedHit& rh);
     K3Record finish();
 
     Mirror& m_;
@@ -276,18 +257,17 @@ private:
     K3Kernel::Counts& c_;
 };
 
-// _guide(t, dt) (projectiles.py:1103) for the torpedo at s_.ti.
-K3Record Walker::guide() {
+// _guide(t, dt) (projectiles.py:1103) for the torpedo at s_.ti, decided
+// natively or refused (it flies on).
+void Walker::guide() {
     const int64_t h = (*s_.torps)[s_.ti];
     const TorpedoRow& r = row(h);
     const int64_t target = ref(r, TorpField::_target_ship);
-    const int64_t source = ref(r, TorpField::_source_ship);
-    // A target or source outside the step scan: its class and overrides were
-    // never checked (a ship's are, by the scan), so _guide is Python's.
-    if (!s_.in_scan->count(target))
-        return ask_guide(h, "target_not_in_scan");
-    if (source != -1 && !s_.in_scan->count(source))
-        return ask_guide(h, "source_not_in_scan");
+    // A ship the scan (or the ship cache) left out: never guided at.
+    if (s_.excluded->count(target)) {
+        ++c_.guide_why["target_excluded"];
+        return fly_on(K3Refusal::guide);
+    }
     const GuideResult g =
         guide_torpedo(m_, r, s_.dt, scan_, s_.use_memo, s_.clocks);
     switch (g.status) {
@@ -302,39 +282,31 @@ K3Record Walker::guide() {
             }
             take(g);
             s_.st = St::ADVANCE;
-            return K3Record{};  // no record: the caller carries on
+            return;
         case GuideResult::Status::need_frame:
-            return ask_frame(g.frame_set, St::FRAME_ANSWER);
-        case GuideResult::Status::need_steer_point: {
-            // off = frames.offset_between(containing_set(torpedo),
-            // containing_set(target)): resolved, as guide_torpedo got here.
-            Vec3 off{0, 0, 0};
-            const ObjectRow* tr = m_.object(target);
-            if (!tr ||
-                offset_between(m_, scan_, ref(r, TorpField::_containing_set),
-                               tr->_containing_set, off) != OffsetStatus::ok)
-                lost("the steer point's offset is no longer resolvable");
-            s_.resume = g.resume;
+            return fly_on(K3Refusal::frame);
+        case GuideResult::Status::need_steer_point:
             if (g.steer_why != SteerWhy::kCount)
                 ++c_.steer_why[static_cast<size_t>(g.steer_why)];
-            return ask(K3Query::steer_point, {h, target, off},
-                       St::STEER_ANSWER);
-        }
+            return fly_on(K3Refusal::steer_point);
         case GuideResult::Status::need_guide:
-            return ask_guide(h, g.why);
+            ++c_.guide_why[g.why ? g.why : "?"];
+            return fly_on(K3Refusal::guide);
     }
     lost("unknown guide status");
 }
 
-// _broadphase(moving, ship_cache, offsets) (projectiles.py:746). Pure: an
-// ASK frame restarts it from the top.
-K3Record Walker::broadphase() {
+// _broadphase(moving, ship_cache, offsets) (projectiles.py:746). A pair of
+// sets with no frame-table entry (or an unnameable one) takes that torpedo
+// set's members out of the hit test (frame / stale_ref): they fly on.
+void Walker::broadphase() {
     const std::vector<ShipEntry>& cache = *s_.cache;
     s_.near.assign(s_.moving.size(), {});
     s_.offsets.clear();
     // by_set: torpedo set -> member indices, in first-seen (dict) order.
     std::vector<std::pair<int64_t, std::vector<size_t>>> by_set;
     for (size_t i = 0; i < s_.moving.size(); ++i) {
+        if (s_.moving[i].blind) continue;
         const int64_t ts = s_.moving[i].set;
         auto it = std::find_if(by_set.begin(), by_set.end(),
                                [ts](const auto& e) { return e.first == ts; });
@@ -350,7 +322,8 @@ K3Record Walker::broadphase() {
     for (const auto& [torp_set, members] : by_set) {
         std::vector<size_t> same;
         std::vector<std::pair<size_t, Vec3>> other;
-        for (size_t j = 0; j < cache.size(); ++j) {
+        std::optional<K3Refusal> refused;
+        for (size_t j = 0; j < cache.size() && !refused; ++j) {
             const std::pair<int64_t, int64_t> key{cache[j].set, torp_set};
             auto found = s_.offsets.find(key);
             if (found == s_.offsets.end()) {
@@ -361,12 +334,11 @@ K3Record Walker::broadphase() {
                     case OffsetStatus::ok: v = off; break;
                     case OffsetStatus::none: break;
                     case OffsetStatus::missing:
-                        return ask_frame(scan_.frame(key.first) == nullptr
-                                             ? key.first
-                                             : key.second,
-                                         St::BROAD_FRAME_ANSWER);
+                        refused = K3Refusal::frame;
+                        continue;
                     case OffsetStatus::unrepresentable:
-                        lost("a ship or torpedo set became unnameable");
+                        refused = K3Refusal::stale_ref;
+                        continue;
                 }
                 found = s_.offsets.emplace(key, v).first;
             }
@@ -375,6 +347,13 @@ K3Record Walker::broadphase() {
                 same.push_back(j);
             else
                 other.push_back({j, *found->second});
+        }
+        if (refused) {
+            for (const size_t i : members) {
+                refuse(*refused);
+                s_.moving[i].blind = true;
+            }
+            continue;
         }
         if (!same.empty()) {
             // at = {id(ship): k for k, j in enumerate(same)} (the scan has
@@ -430,13 +409,14 @@ K3Record Walker::broadphase() {
     }
     s_.mi = 0;
     s_.st = St::NARROW_FOR;
-    return K3Record{};
 }
 
 // _resolve_hit_point(ship_instances=..., ship=ship, ray_origin=ray_origin,
 //     ray_direction=aim_unit, max_dist=ray_max, fallback_point=seg_cur)
-// with K2's context and conditions (k2_beams.cc, St::TRACE).
-K3Record Walker::trace() {
+// with K2's context (k2_beams.cc, St::TRACE): the view offset of the ship's
+// set is in ctx.view_offsets for every scan set (and -1). One the context
+// lacks, or a trace the mirror cannot answer, is refused (resolve_hit).
+void Walker::trace() {
     static const TraceHooks kNoHost;
     const Moving& mv = s_.moving[s_.mi];
     const ShipEntry& e = (*s_.cache)[s_.near[s_.mi][s_.ci]];
@@ -450,10 +430,7 @@ K3Record Walker::trace() {
             // to_view = frames.view_offset(frames.containing_set(ship))
             const auto vo = ctx_.view_offsets.find(e.set);
             if (vo == ctx_.view_offsets.end())
-                return ask(K3Query::resolve_hit,
-                           {e.ship, s_.ray_origin, *dir, s_.ray_max,
-                            s_.seg_cur},
-                           St::TRACE_ANSWER);
+                return stop_narrow(K3Refusal::resolve_hit);
             view_off = vo->second;
             iid = it->second.id;
             if (it->second.bad) hooks = &kNoHost;
@@ -464,42 +441,29 @@ K3Record Walker::trace() {
         h = resolve_hit_point(m_, *hooks, e.ship, iid, s_.ray_origin, dir,
                               s_.ray_max, s_.seg_cur, view_off);
     } catch (const std::invalid_argument&) {
-        return ask(K3Query::resolve_hit,
-                   {e.ship, s_.ray_origin,
-                    dir ? K3Arg(*dir) : K3Arg(std::monostate{}), s_.ray_max,
-                    s_.seg_cur},
-                   St::TRACE_ANSWER);
+        return stop_narrow(K3Refusal::resolve_hit);
     }
-    s_.answer.point = h.point;
-    s_.answer.normal = h.normal;
-    s_.answer.tier = h.tier;
-    hit();
-    return K3Record{};
+    hit(h);
 }
 
 // hits.append((t, ship, hit_point, hit_normal)); expired.append(t); break
-// -- the resolved point is in s_.answer (native or Python's).
-void Walker::hit() {
+void Walker::hit(const ResolvedHit& rh) {
     const Moving& mv = s_.moving[s_.mi];
     const ShipEntry& e = (*s_.cache)[s_.near[s_.mi][s_.ci]];
     K3Hit h;
     h.torp = mv.torp;
     h.ship = e.ship;
-    h.hit.point = s_.answer.point;
-    h.hit.normal = s_.answer.normal;
-    h.hit.tier = s_.answer.tier;
+    h.hit = rh;
     h.bubble = s_.bubble;
     // The fallback point IS seg_cur, which IS the bubble object on a bubble
     // hit (projectiles.py: `seg_cur = bubble_entry`).
     h.hit_is_bubble =
         s_.bubble.has_value() && h.hit.tier == ResolvedHit::Tier::Fallback;
-    // What host_loop's hit loop reads of the torpedo (THE HITS): no ASK
-    // writes them, so they are the values the loop will read.
+    // What host_loop's hit loop reads of the torpedo (THE HITS).
     const TorpedoRow& tr = row(mv.torp);
     h.damage = tr.damage;
     h.drf = tr.damage_radius_factor;
     h.source = m_.torpedo_ref(tr, TorpField::_source_ship);
-    s_.answer = K3Answer{};
     s_.hits.push_back(std::move(h));
     s_.hit_expired.push_back(mv.torp);
     s_.st = St::NARROW_WRITE;
@@ -511,7 +475,6 @@ K3Record Walker::finish() {
     TorpedoTable& tt = m_.torpedoes();
     for (const K3TorpWrite& w : s_.writes) {
         if (!tt.find(w.torp)) lost("a torpedo row was dropped mid-walk");
-        // No ASK frees a row (PINNING): the attributed mount is still live.
         if (w.mount && w.mount->sub != -1 && !m_.subsystem(w.mount->sub))
             lost("an attributed mount's row was dropped mid-walk");
     }
@@ -553,6 +516,7 @@ K3Record Walker::finish() {
     r.expired.insert(r.expired.end(), s_.hit_expired.begin(),
                      s_.hit_expired.end());
     r.hits = std::move(s_.hits);
+    r.refused_new = report(c_, s_.seen);
     s_.writes.clear();
     s_.ttl_expired.clear();
     s_.hit_expired.clear();
@@ -575,51 +539,32 @@ K3Record Walker::run() {
                     s_.st = St::BROADPHASE;
                     break;
                 }
+                const Fate fate = (*s_.fates)[s_.ti];
+                if (fate == Fate::skip) {  // not stepped (begin counted it)
+                    ++s_.ti;
+                    break;
+                }
                 const int64_t h = (*s_.torps)[s_.ti];
                 const TorpedoRow& r = row(h);
                 s_.cur = K3TorpWrite{};
                 s_.cur.torp = h;
+                s_.blind = fate == Fate::blind;
                 // if t._target_ship is not None and
                 //     t._age < t._guidance_lifetime: _guide(t, dt)
                 // -- the age BEFORE this tick's `+= dt` (NaN: not guided)
-                const bool guided = ref(r, TorpField::_target_ship) != -1 &&
-                                    r.age < r.guidance_lifetime;
+                const int64_t target = ref(r, TorpField::_target_ship);
+                const bool guided =
+                    !s_.blind && target != -1 && r.age < r.guidance_lifetime;
+                if (guided && target == kRefUnrepresentable) {
+                    fly_on(K3Refusal::stale_ref);  // a target unnamed
+                    break;
+                }
                 s_.st = guided ? St::GUIDE : St::ADVANCE;
                 break;
             }
-            case St::GUIDE: {
-                K3Record rec = guide();
-                if (s_.st == St::ADVANCE) break;  // decided natively
-                return rec;
-            }
-            case St::FRAME_ANSWER:
-                install_frame(take_answer());
-                s_.st = St::GUIDE;  // nothing was decided: start over
+            case St::GUIDE:
+                guide();
                 break;
-            case St::STEER_ANSWER: {
-                const K3Answer a = take_answer();
-                // can_detect has run: carry on, never start over. A throw
-                // here (the target's row gone) is a protocol error.
-                GuideResult g;
-                try {
-                    g = guide_torpedo_resume(m_, row((*s_.torps)[s_.ti]),
-                                             s_.dt, s_.resume, a.point);
-                } catch (const std::invalid_argument& e) {
-                    lost(std::string("steer-point resume: ") + e.what());
-                }
-                take(g);
-                s_.st = St::ADVANCE;
-                break;
-            }
-            case St::GUIDE_ANSWER: {
-                take_answer();
-                // Python's _guide pushed its writes into the row.
-                if (row((*s_.torps)[s_.ti]).unrepresentable & kAdvanceReads)
-                    lost("Python's _guide left a field the advance reads "
-                         "unrepresentable");
-                s_.st = St::ADVANCE;
-                break;
-            }
 
             // prev_pos = t.GetTranslate(); cur_pos = prev_pos +
             // t._velocity * dt (the POST-guide velocity); t._age += dt;
@@ -628,6 +573,7 @@ K3Record Walker::run() {
             // seg = cur_pos - prev_pos; seg_len; aim_unit;
             // moving.append((t, prev_pos, cur_pos, seg_len, aim_unit,
             //                frames.containing_set(t)))
+            // A blind torpedo (a refusal) is in `moving` with no candidate.
             case St::ADVANCE: {
                 const int64_t h = (*s_.torps)[s_.ti];
                 const TorpedoRow& r = row(h);
@@ -653,6 +599,7 @@ K3Record Walker::run() {
                     mv.aim = a.aim_unit;
                     mv.set = ref(r, TorpField::_containing_set);
                     mv.source = ref(r, TorpField::_source_ship);
+                    mv.blind = s_.blind;
                     s_.moving.push_back(std::move(mv));
                 }
                 ++s_.ti;
@@ -660,14 +607,8 @@ K3Record Walker::run() {
                 break;
             }
 
-            case St::BROADPHASE: {
-                K3Record rec = broadphase();
-                if (s_.st == St::NARROW_FOR) break;
-                return rec;
-            }
-            case St::BROAD_FRAME_ANSWER:
-                install_frame(take_answer());
-                s_.st = St::BROADPHASE;
+            case St::BROADPHASE:
+                broadphase();
                 break;
 
             // for (t, ...), near in zip(moving, candidates):
@@ -679,7 +620,8 @@ K3Record Walker::run() {
                 }
                 s_.cur_pos = s_.moving[s_.mi].cur;
                 s_.ci = 0;
-                s_.st = St::CANDIDATE;
+                s_.st = s_.moving[s_.mi].blind ? St::NARROW_WRITE
+                                               : St::CANDIDATE;
                 break;
 
             // for j in near: if ship is source: continue
@@ -712,17 +654,13 @@ K3Record Walker::run() {
                                                    ctx_.npc_shields_off,
                                                    ctx_.player);
                     } catch (const std::invalid_argument&) {
-                        return ask(K3Query::shields_block, {e.ship},
-                                   St::SHIELDS_ANSWER);
+                        stop_narrow(K3Refusal::shields_block);
+                        break;
                     }
                 }
                 s_.st = St::BUBBLE;
                 break;
             }
-            case St::SHIELDS_ANSWER:
-                s_.shields = take_answer().flag;
-                s_.st = St::BUBBLE;
-                break;
 
             // bubble_entry = shield_bubble_entry(ship, seg_prev, aim_unit,
             //     seg_len)                     (max_dist = seg_len)
@@ -734,20 +672,10 @@ K3Record Walker::run() {
                         s_.bubble = shield_bubble_entry(m_, ship, s_.seg_prev,
                                                         *mv.aim, mv.seg_len);
                     } catch (const std::invalid_argument&) {
-                        return ask(K3Query::bubble,
-                                   {ship, s_.seg_prev, *mv.aim, mv.seg_len},
-                                   St::BUBBLE_ANSWER);
+                        stop_narrow(K3Refusal::bubble);
+                        break;
                     }
                 }
-                s_.st = St::SPHERE;
-                break;
-            }
-            case St::BUBBLE_ANSWER: {
-                const K3Answer a = take_answer();
-                if (a.none)
-                    s_.bubble.reset();
-                else
-                    s_.bubble = a.point;
                 s_.st = St::SPHERE;
                 break;
             }
@@ -790,17 +718,9 @@ K3Record Walker::run() {
                 s_.st = St::TRACE;
                 break;
             }
-            case St::TRACE: {
-                K3Record rec = trace();
-                if (s_.st == St::NARROW_WRITE) break;
-                return rec;
-            }
-            case St::TRACE_ANSWER: {
-                // The answer stays in s_.answer for hit().
-                s_.pending = K3Query::kCount;
-                hit();
+            case St::TRACE:
+                trace();
                 break;
-            }
 
             // t.SetTranslateXYZ(cur_pos.x, cur_pos.y, cur_pos.z)
             case St::NARROW_WRITE:
@@ -815,7 +735,7 @@ K3Record Walker::run() {
                 lost("the session already returned DONE");
             }
         } catch (const std::invalid_argument& e) {
-            // No RUN_PYTHON after begin: a read begin validated failed.
+            // A read begin validated failed.
             lost(std::string("a validated read failed (protocol invariant, "
                              "k3_projectiles.h): ") +
                  e.what());
@@ -840,40 +760,49 @@ void K3Kernel::clear() {
     hits_.clear();
 }
 
-std::optional<K3Why> K3Kernel::begin(double dt, const GuideClocks& clocks,
-                                     bool use_memo, K2Context ctx,
-                                     int64_t n_active, bool keep_iids,
-                                     std::optional<uint64_t> scan_serial) {
+void K3Kernel::begin(double dt, const GuideClocks& clocks, bool use_memo,
+                     K2Context ctx, int64_t n_active, bool keep_iids,
+                     std::optional<uint64_t> scan_serial) {
     if (session_) lost("a session is already open");
+    // Protocol (the driver re-scans a stale scan and rebuilds a table that
+    // holds a row not in `_active` before it begins).
+    if (!scan_.taken) lost("no step scan was taken this step");
+    if (scan_serial && *scan_serial != scan_.serial)
+        lost("the step scan is not the one the driver took");
+    const TorpedoTable& tt = m_.torpedoes();
+    if (n_active < 0 || tt.size() > static_cast<size_t>(n_active))
+        lost("the torpedo table holds a row not in _active");
     hits_.clear();
     if (keep_iids) ctx.iids = std::move(ctx_.iids);
     ctx_ = std::move(ctx);
-    auto python = [this](K3Why w) -> std::optional<K3Why> {
-        ++counts_.python_steps;
-        ++counts_.why[static_cast<size_t>(w)];
-        return w;
-    };
+    uint32_t seen = 0;
 
-    // Not representable, or not the scan the driver took this step (a scan
-    // of another ships_list, or a reset, since): never walk a stale scan.
-    if (!scan_.representable ||
-        (scan_serial && *scan_serial != scan_.serial))
-        return python(K3Why::scan);
-    const TorpedoTable& tt = m_.torpedoes();
-    // A dirty table (emptied), a torpedo listed twice (the rebuild leaves it
-    // empty), anything in `_active` that has no row.
-    if (n_active < 0 || tt.size() != static_cast<size_t>(n_active))
-        return python(K3Why::table);
+    // `_active` entries with no row (a non-Torpedo entry, a repeat): not
+    // stepped. The table's rows are each in `_active` (checked above).
+    for (size_t i = tt.size(); i < static_cast<size_t>(n_active); ++i)
+        count(counts_, seen, K3Refusal::table);
     auto torps = std::make_shared<std::vector<int64_t>>(tt.handles());
-    for (const int64_t h : *torps) {
-        const TorpedoRow& r = *tt.find(h);
-        if (r.unrepresentable) return python(K3Why::unrepresentable);
-        for (TorpField f : {TorpField::_target_ship, TorpField::_source_ship,
-                            TorpField::_containing_set, TorpField::_mount_key})
-            if (m_.torpedo_ref(r, f) == kRefUnrepresentable)
-                return python(K3Why::stale_ref);
+    auto fates = std::make_shared<std::vector<Fate>>(torps->size(),
+                                                     Fate::step);
+    for (size_t i = 0; i < torps->size(); ++i) {
+        const TorpedoRow& r = *tt.find((*torps)[i]);
         uint32_t xi = 0, xg = 0;
-        if (!torp_slot(store_, r, xi, xg)) return python(K3Why::torpedo_xform);
+        if (r.unrepresentable) {
+            count(counts_, seen, K3Refusal::unrepresentable);
+            (*fates)[i] = Fate::skip;
+        } else if (!torp_slot(store_, r, xi, xg)) {
+            count(counts_, seen, K3Refusal::torpedo_xform);
+            (*fates)[i] = Fate::skip;
+        } else if (m_.torpedo_ref(r, TorpField::_source_ship) ==
+                       kRefUnrepresentable ||
+                   m_.torpedo_ref(r, TorpField::_containing_set) ==
+                       kRefUnrepresentable) {
+            // The broadphase cannot skip its source or offset its set: it
+            // flies on (a target unnamed is decided by the walk, only when
+            // the torpedo is guided).
+            count(counts_, seen, K3Refusal::stale_ref);
+            (*fates)[i] = Fate::blind;
+        }
     }
 
     // Step 0, the ship cache (projectiles.py update_all), in all_ships order:
@@ -881,12 +810,14 @@ std::optional<K3Why> K3Kernel::begin(double dt, const GuideClocks& clocks,
     //   pos = ship.GetWorldLocation()
     //   (ship, pos.x, pos.y, pos.z, bubble_bound_radius(ship),
     //    frames.containing_set(ship))
+    // A ship whose transform or bound the mirror cannot answer is left out
+    // (ship_cache): never hit, and a torpedo guided at it flies on.
     auto cache = std::make_shared<std::vector<ShipEntry>>();
-    auto in_scan = std::make_shared<std::unordered_set<int64_t>>(
-        scan_.ships.begin(), scan_.ships.end());
+    auto excluded = std::make_shared<std::unordered_set<int64_t>>(
+        scan_.excluded.begin(), scan_.excluded.end());
     cache->reserve(scan_.ships.size());
-    try {
-        for (const int64_t h : scan_.ships) {
+    for (const int64_t h : scan_.ships) {
+        try {
             if (ship_dead(m_, h)) continue;
             const ObjectRow& o = detail::obj(m_, h);
             ShipEntry e;
@@ -895,9 +826,10 @@ std::optional<K3Why> K3Kernel::begin(double dt, const GuideClocks& clocks,
             e.bound = bubble_bound_radius(m_, h);
             e.set = o._containing_set;
             cache->push_back(e);
+        } catch (const std::invalid_argument&) {
+            count(counts_, seen, K3Refusal::ship_cache);
+            excluded->insert(h);
         }
-    } catch (const std::invalid_argument&) {
-        return python(K3Why::ship_cache);
     }
 
     auto s = std::make_unique<Session>();
@@ -906,46 +838,30 @@ std::optional<K3Why> K3Kernel::begin(double dt, const GuideClocks& clocks,
     s->use_memo = use_memo;
     s->st = St::TORP_FOR;
     s->torps = std::move(torps);
+    s->fates = std::move(fates);
     s->cache = std::move(cache);
-    s->in_scan = std::move(in_scan);
+    s->excluded = std::move(excluded);
+    s->seen = seen;
     session_ = std::move(s);
     ++counts_.runs;
-    return std::nullopt;
 }
 
 K3Record K3Kernel::next() {
     if (!session_) lost("no session is open");
     Session& s = *session_;
-    if (s.awaiting_answer && !s.has_answer)
-        lost("ASK has no answer (combat_k3_answer)");
     if (s.st == St::DONE) lost("the session already returned DONE");
     // A throw leaves the session as it was (nothing has been written: the
     // writes are made at DONE, after every check).
     Session before = s;
-    s.awaiting_answer = false;
-    s.has_answer = false;
     try {
         Walker w(m_, store_, scan_, s, ctx_, counts_);
         K3Record r = w.run();
-        if (r.kind == K3Kind::DONE) hits_ = r.hits;  // THE HITS
+        hits_ = r.hits;  // THE HITS
         return r;
     } catch (...) {
         s = std::move(before);
         throw;
     }
-}
-
-K3Query K3Kernel::awaiting() const {
-    if (!session_ || !session_->awaiting_answer || session_->has_answer)
-        return K3Query::kCount;
-    return session_->pending;
-}
-
-void K3Kernel::answer(const K3Answer& a) {
-    if (!session_ || !session_->awaiting_answer || session_->has_answer)
-        lost("no ASK is waiting for an answer");
-    session_->answer = a;
-    session_->has_answer = true;
 }
 
 void K3Kernel::end() {
@@ -965,18 +881,21 @@ void K3Kernel::abandon() {
 //           source=torpedo._source_ship, normal=hit_normal,
 //           ship_instances=ship_instances, weapon_type="torpedo",
 //           hardpoint_weapon=torpedo, shield_point=torpedo._bubble_entry)
-// from hit `from`, until one the kernel cannot apply.
-size_t K3Kernel::apply_hits(size_t from, const K2PulseCtx& p,
-                            std::vector<K3Applied>& out) {
-    auto handed = [this](K2PulseWhy why, size_t i) {
-        ++counts_.hit_why[static_cast<size_t>(why)];
-        return i;
-    };
-    for (size_t i = from; i < hits_.size(); ++i) {
+// every hit; one the chain cannot apply is refused (not applied; its
+// torpedo was spent by the driver's expire()).
+uint32_t K3Kernel::apply_hits(const K2PulseCtx& p,
+                              std::vector<K3Applied>& out) {
+    uint32_t seen = 0;
+    for (size_t i = 0; i < hits_.size(); ++i) {
         const K3Hit& h = hits_[i];
-        if (!p.ok) return handed(K2PulseWhy::not_ok, i);
-        if (!dmg_target_representable(m_, h.ship))
-            return handed(K2PulseWhy::unrepresentable, i);
+        if (!p.ok) {
+            count(counts_, seen, K3Refusal::hit_context);
+            continue;
+        }
+        if (!dmg_target_representable(m_, h.ship)) {
+            count(counts_, seen, K3Refusal::hit_unrepresentable);
+            continue;
+        }
         HitInput in;
         in.ship = h.ship;
         in.source = h.source;
@@ -1004,13 +923,15 @@ size_t K3Kernel::apply_hits(size_t from, const K2PulseCtx& p,
         try {
             apply_hit(m_, in, p.dc, a.out);
         } catch (const std::invalid_argument&) {
-            return handed(K2PulseWhy::fallback, i);  // the mirror as it was
+            memo_clear(m_);
+            count(counts_, seen, K3Refusal::hit_fallback);  // mirror as it was
+            continue;
         }
         memo_clear(m_);
         out.push_back(std::move(a));
         ++counts_.native_hits;
     }
-    return hits_.size();
+    return report(counts_, seen);
 }
 
 K3Kernel& k3_kernel() {

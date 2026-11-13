@@ -641,10 +641,10 @@ def test_guide_missing_frame_asks_first(world):
     assert [n for n, _ in writes] == list(GUIDE_FIELDS)
 
 
-def test_guide_unvouched_inputs_ask_guide(world):
-    """A -2 target or source, a target without a real IsDead, or an
-    unrepresentable row field: Python's _guide whole, never a silent
-    'visible'."""
+def test_guide_unvouched_inputs_need_guide(world):
+    """A -2 target or source, or an unrepresentable row field: need_guide
+    (K3 refuses the guide), never a silent 'visible'. A target without a
+    real IsDead is dead, natively (Stage 3b spec §4.3): no guide."""
     w = world
     t = w.torp
     t._source_ship = w.src_a1
@@ -665,7 +665,7 @@ def test_guide_unvouched_inputs_ask_guide(world):
     assert ask() == "guide"
     t._last_seen_target_pos = None
     _h.combat_set_i(_slot(w.tgt_a1), nc._fid("has_real_is_dead"), 0)
-    assert ask() == "guide"
+    assert ask() == "done"
     _h.combat_set_i(_slot(w.tgt_a1), nc._fid("has_real_is_dead"), 1)
     assert ask() == "done"
     t._target_ship = object()

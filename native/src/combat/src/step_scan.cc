@@ -11,22 +11,22 @@ namespace dauntless::combat {
 namespace {
 
 constexpr const char* kWhyNames[] = {
-    "ok", "no_row", "unseen", "instance_patch", "stale", "is_dead",
-    "not_ship", "duplicate", "set",
+    "no_row", "stale", "is_dead", "not_ship", "duplicate", "set",
 };
 static_assert(sizeof(kWhyNames) / sizeof(kWhyNames[0]) ==
               static_cast<size_t>(ScanWhy::kCount));
 
-void add_set(std::vector<int64_t>& sets, int64_t h) {
+void add_set(const Mirror& m, std::vector<int64_t>& sets, int64_t h) {
+    if (h < 0 || m.set(h) == nullptr) return;
     if (std::find(sets.begin(), sets.end(), h) == sets.end())
         sets.push_back(h);
 }
 
-ScanWhy fail(StepScan& s, ScanWhy why) {
-    s.representable = false;
-    s.why = why;
-    s.sets.clear();
-    return why;
+// The containing set of the Object row `h` (a torpedo's target or source),
+// or -1 when it names no live row.
+int64_t set_of(const Mirror& m, int64_t h) {
+    const ObjectRow* r = h >= 0 ? m.object(h) : nullptr;
+    return r ? r->_containing_set : -1;
 }
 
 }  // namespace
@@ -37,9 +37,10 @@ const char* scan_why_name(ScanWhy w) {
 
 void StepScan::begin() {
     ++serial;
-    representable = false;
-    why = ScanWhy::no_row;
+    taken = false;
     ships.clear();
+    index.clear();
+    excluded.clear();
     sets.clear();
     frames.clear();
 }
@@ -50,36 +51,76 @@ const FrameEntry* StepScan::frame(int64_t set) const {
     return nullptr;
 }
 
+void StepScan::exclude(ScanWhy why) {
+    const auto i = static_cast<size_t>(why);
+    ++counts[i];
+    const uint32_t bit = uint32_t{1} << i;
+    if (!(reported & bit)) {
+        reported |= bit;
+        fresh |= bit;
+    }
+}
+
+void StepScan::reset_counts() {
+    counts = {};
+    reported = 0;
+    fresh = 0;
+}
+
 StepScan& step_scan() {
     static StepScan s;
     return s;
 }
 
-ScanWhy check_rows(const Mirror& m, StepScan& s) {
+void check_rows(const Mirror& m, StepScan& s) {
     s.sets.clear();
-    for (int64_t h : s.ships) {
+    std::vector<int64_t> ships, index;
+    ships.reserve(s.ships.size());
+    index.reserve(s.ships.size());
+    std::vector<int64_t> kept;  // sorted, for the duplicate check
+    for (size_t i = 0; i < s.ships.size(); ++i) {
+        const int64_t h = s.ships[i];
         const ObjectRow* r = m.object(h);
-        if (r == nullptr) return fail(s, ScanWhy::stale);
-        if (r->has_real_is_dead == 0) return fail(s, ScanWhy::is_dead);
-        if (r->is_ship_class == 0) return fail(s, ScanWhy::not_ship);
+        if (r == nullptr) {
+            s.exclude(ScanWhy::stale);
+            continue;
+        }
+        // A row is one object: a handle twice is the same ship listed twice
+        // (map B8 risk 4). The first stays in.
+        const auto at = std::lower_bound(kept.begin(), kept.end(), h);
+        if (at != kept.end() && *at == h) {
+            s.exclude(ScanWhy::duplicate);
+            continue;
+        }
+        ScanWhy why = ScanWhy::kCount;
         const int64_t cs = r->_containing_set;
-        if (cs == -1) continue;
-        if (cs < 0 || m.set(cs) == nullptr) return fail(s, ScanWhy::set);
-        add_set(s.sets, cs);
+        if (r->has_real_is_dead == 0)
+            why = ScanWhy::is_dead;
+        else if (r->is_ship_class == 0)
+            why = ScanWhy::not_ship;
+        else if (cs != -1 && (cs < 0 || m.set(cs) == nullptr))
+            why = ScanWhy::set;
+        if (why != ScanWhy::kCount) {
+            s.exclude(why);
+            s.excluded.push_back(h);
+            continue;
+        }
+        kept.insert(at, h);
+        ships.push_back(h);
+        index.push_back(s.index[i]);
+        if (cs != -1) add_set(m, s.sets, cs);
     }
-    // A row is one object: a handle twice is the same ship listed twice
-    // (map B8 risk 4).
-    std::vector<int64_t> sorted = s.ships;
-    std::sort(sorted.begin(), sorted.end());
-    if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
-        return fail(s, ScanWhy::duplicate);
+    s.ships = std::move(ships);
+    s.index = std::move(index);
+    // The torpedoes' own sets, then their targets' and sources' (a target
+    // outside ships_list is guided from its row: its set needs a frame).
     for (const TorpedoRow& t : m.torpedoes().rows()) {
-        if (!t.alive || t.cset < 0 || m.set(t.cset) == nullptr) continue;
-        add_set(s.sets, t.cset);
+        if (!t.alive) continue;
+        if (t.cset >= 0) add_set(m, s.sets, t.cset);
+        add_set(m, s.sets, set_of(m, m.torpedo_ref(t, TorpField::_target_ship)));
+        add_set(m, s.sets, set_of(m, m.torpedo_ref(t, TorpField::_source_ship)));
     }
-    s.representable = true;
-    s.why = ScanWhy::ok;
-    return s.why;
+    s.taken = true;
 }
 
 OffsetStatus offset_between(const Mirror& m, const StepScan& s, int64_t a,

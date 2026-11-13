@@ -1,7 +1,7 @@
 // The K3 torpedo kernel (k3_projectiles.h) on hand-built mirror rows, a
-// hand-built step scan and a FAKE trace: the record sequence of the
-// update_all walk, the write log, the expired / hit lists, the store writes
-// and the whole-step fallbacks. The native-vs-Python differentials run from
+// hand-built step scan and a FAKE trace: the update_all walk in one DONE,
+// the write log, the expired / hit lists, the store writes and the
+// refusals (Stage 3b: per torpedo or per ship, never the step). The native-vs-Python differentials run from
 // the K3 driver's tests (Task 5) and the host-level differential (Task 6).
 #if defined(__clang__)
 #pragma clang fp contract(off)
@@ -72,7 +72,7 @@ struct World {
     std::vector<int64_t> ships;
     // frames.frame_of per set: (key, anchor); default (0, origin).
     std::map<int64_t, std::pair<int64_t, Vec3>> frame_of;
-    // Sets whose frame-table entry is left out (an ASK frame).
+    // Sets whose frame-table entry is left out (a `frame` refusal).
     std::set<int64_t> no_frame;
     std::map<int64_t, std::string> names;
 
@@ -169,10 +169,14 @@ struct World {
                               static_cast<uint32_t>(r.xform_gen));
     }
 
-    // The step scan for `ships` and its frame table, as the driver sends it.
+    // The step scan for `ships` and its frame table, as the driver sends it
+    // (every entry a row, at its list index).
     void scan_step() {
         scan.begin();
         scan.ships = ships;
+        scan.index.clear();
+        for (size_t i = 0; i < ships.size(); ++i)
+            scan.index.push_back(static_cast<int64_t>(i));
         check_rows(m, scan);
         for (int64_t s : scan.sets) {
             if (no_frame.count(s)) continue;
@@ -190,14 +194,26 @@ struct World {
         ctx.view_offsets[set] = std::nullopt;
         return ctx;
     }
-    std::optional<K3Why> begin(bool use_memo = false,
-                               std::function<void(K2Context&)> edit = {}) {
+    void begin(bool use_memo = false,
+               std::function<void(K2Context&)> edit = {},
+               int64_t extra_active = 0) {
         scan_step();
         K2Context ctx = context();
         if (edit) edit(ctx);
-        return k.begin(kDt, GuideClocks{kDrift, kNow}, use_memo,
-                       std::move(ctx),
-                       static_cast<int64_t>(m.torpedoes().size()));
+        k.begin(kDt, GuideClocks{kDrift, kNow}, use_memo, std::move(ctx),
+                static_cast<int64_t>(m.torpedoes().size()) + extra_active);
+    }
+    int64_t refusals(K3Refusal r) const {
+        return k.counts().refusals[static_cast<size_t>(r)];
+    }
+    // Every refusal counted, by name (zeros left out).
+    std::map<std::string, int64_t> refused() const {
+        std::map<std::string, int64_t> out;
+        for (size_t i = 0; i < static_cast<size_t>(K3Refusal::kCount); ++i)
+            if (k.counts().refusals[i])
+                out[k3_refusal_name(static_cast<K3Refusal>(i))] =
+                    k.counts().refusals[i];
+        return out;
     }
 
     std::string name(int64_t h) const {
@@ -207,27 +223,6 @@ struct World {
     std::string tname(int64_t h) const {
         auto it = tnames.find(h);
         return it == tnames.end() ? std::to_string(h) : it->second;
-    }
-    // "ASK query first-arg" or "DONE".
-    std::string brief(const K3Record& r) const {
-        std::string s = k3_kind_name(r.kind);
-        if (r.kind == K3Kind::ASK) {
-            s += std::string(" ") + k3_query_name(r.query);
-            if (!r.args.empty()) {
-                const auto* h = std::get_if<int64_t>(&r.args[0]);
-                if (h) {
-                    s += " ";
-                    if (r.query == K3Query::steer_point ||
-                        r.query == K3Query::guide)
-                        s += tname(*h);
-                    else if (r.query == K3Query::frame)
-                        s += std::to_string(*h);
-                    else
-                        s += name(*h);
-                }
-            }
-        }
-        return s;
     }
     std::vector<std::string> expired(const K3Record& r) const {
         std::vector<std::string> out;
@@ -245,11 +240,16 @@ struct World {
             if (w.torp == torp_h) return w;
         throw std::logic_error("no write for " + tname(torp_h));
     }
-    // next() to DONE, failing on any ASK.
+    // The walk: one next(), DONE.
     K3Record done() {
         const K3Record r = k.next();
-        EXPECT_EQ(r.kind, K3Kind::DONE) << brief(r);
+        EXPECT_EQ(r.kind, K3Kind::DONE);
         return r;
+    }
+    bool wrote(const K3Record& r, int64_t torp_h) const {
+        for (const K3TorpWrite& w : r.writes)
+            if (w.torp == torp_h) return true;
+        return false;
     }
     using V = std::vector<std::string>;
 };
@@ -262,65 +262,75 @@ Vec3 add_scaled(const Vec3& p, const Vec3& v, double dt) {
 
 TEST(K3Projectiles, KindsAndNames) {
     EXPECT_STREQ(k3_kind_name(K3Kind::DONE), "DONE");
-    EXPECT_STREQ(k3_kind_name(K3Kind::ASK), "ASK");
-    EXPECT_STREQ(k3_query_name(K3Query::frame), "frame");
-    EXPECT_STREQ(k3_query_name(K3Query::steer_point), "steer_point");
-    EXPECT_STREQ(k3_query_name(K3Query::guide), "guide");
-    EXPECT_STREQ(k3_query_name(K3Query::shields_block), "shields_block");
-    EXPECT_STREQ(k3_query_name(K3Query::bubble), "bubble");
-    EXPECT_STREQ(k3_query_name(K3Query::resolve_hit), "resolve_hit");
-    EXPECT_STREQ(k3_why_name(K3Why::scan), "scan");
-    EXPECT_STREQ(k3_why_name(K3Why::table), "table");
-    EXPECT_STREQ(k3_why_name(K3Why::unrepresentable), "unrepresentable");
-    EXPECT_STREQ(k3_why_name(K3Why::stale_ref), "stale_ref");
-    EXPECT_STREQ(k3_why_name(K3Why::torpedo_xform), "torpedo_xform");
-    EXPECT_STREQ(k3_why_name(K3Why::ship_cache), "ship_cache");
+    EXPECT_EQ(static_cast<int>(K3Kind::kCount), 1);
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::table), "table");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::unrepresentable),
+                 "unrepresentable");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::stale_ref), "stale_ref");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::torpedo_xform), "torpedo_xform");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::ship_cache), "ship_cache");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::frame), "frame");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::steer_point), "steer_point");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::guide), "guide");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::shields_block), "shields_block");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::bubble), "bubble");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::resolve_hit), "resolve_hit");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::hit_context), "hit_context");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::hit_unrepresentable),
+                 "hit_unrepresentable");
+    EXPECT_STREQ(k3_refusal_name(K3Refusal::hit_fallback), "hit_fallback");
 }
 
-// update_all steps 1 then 3: EVERY torpedo is steered and advanced before
-// any narrow test. A (listed first) hits X and its trace must ask; B (listed
-// second) must ask its guide. The guide ASK comes first.
-TEST(K3Projectiles, GuideThenAdvanceEveryTorpedoBeforeNarrow) {
+// update_all steps 1 then 3, natively in one walk: B, aimed at Y OUTSIDE
+// ships_list, is guided from Y's own row (Stage 3b §4.3: no class check),
+// steering at Y's centre; A hits X with the view offset the context sends
+// for X's set.
+TEST(K3Projectiles, ATargetOutsideTheScanIsGuidedFromItsRow) {
     World w;
     const int64_t x = w.listed("X", 0, 50, 0);
     const int64_t y = w.ship("Y", 0, -900, 0);  // not in ships_list
     const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
     const int64_t b = w.torp("B", {0, -500, 0}, {0, 600, 0}, y);
-    ASSERT_EQ(w.begin(false, [&](K2Context& c) {
-                  c.iids[x] = K2Context::Iid{false, InstanceId{1, 1}};
-                  c.view_offsets.clear();  // the trace must ask
-              }),
-              std::nullopt);
-    K3Record r = w.k.next();
-    ASSERT_EQ(w.brief(r), "ASK guide B");
-    // Python's _guide pushes its velocity into B's row.
-    w.m.torpedoes().set_v(b, TorpField::_velocity, true, {0, 0, 600});
-    w.k.answer(K3Answer{});
-    r = w.k.next();
-    ASSERT_EQ(w.brief(r), "ASK resolve_hit X");
-    ASSERT_EQ(r.args.size(), 5u);
-    EXPECT_EQ(std::get<Vec3>(r.args[4]), (Vec3{0, 50, 0}));  // seg_cur
-    K3Answer hit;
-    hit.point = {0, 48.5, 0};
-    hit.normal = Vec3{0, -1, 0};
-    hit.tier = ResolvedHit::Tier::Mesh;
-    w.k.answer(hit);
-    r = w.done();
+    w.host.hit = TraceHit{{0.0f, 48.5f, 0.0f}, {0.0f, -1.0f, 0.0f}};
+    w.begin(false, [&](K2Context& c) {
+        c.iids[x] = K2Context::Iid{false, InstanceId{1, 1}};
+    });
+    const K3Record r = w.done();
     EXPECT_EQ(w.hits(r), (World::V{"A@X"}));
-    EXPECT_EQ(r.hits[0].hit.point, (Vec3{0, 48.5, 0}));
     EXPECT_EQ(r.hits[0].hit.tier, ResolvedHit::Tier::Mesh);
-    EXPECT_FALSE(r.hits[0].hit_is_bubble);
     EXPECT_EQ(w.expired(r), (World::V{"A"}));
-    // B advanced with the velocity Python's _guide left in its row; its
-    // guide fields are not in the log (Python made them).
-    EXPECT_EQ(w.pos(b), add_scaled({0, -500, 0}, {0, 0, 600}, kDt));
     const K3TorpWrite& wb = w.write_of(r, b);
-    EXPECT_FALSE(wb.vel || wb.last_seen || wb.last_tvel);
-    EXPECT_EQ(wb.age, 0.0 + kDt);
+    ASSERT_TRUE(wb.last_seen && wb.last_tvel && wb.vel);
+    EXPECT_EQ(*wb.last_seen, (Vec3{0, -900, 0}));
+    EXPECT_EQ(w.pos(b), add_scaled({0, -500, 0}, *wb.vel, kDt));
     EXPECT_EQ(w.pos(a), add_scaled({0, 40, 0}, {0, 600, 0}, kDt));
     w.k.end();
-    EXPECT_EQ(w.k.counts().queries[static_cast<size_t>(K3Query::guide)], 1);
-    EXPECT_EQ(w.k.counts().guide_why.at("target_not_in_scan"), 1);
+    EXPECT_TRUE(w.refused().empty());
+    EXPECT_EQ(w.host.calls, 1);
+}
+
+// A hit on a ship with an instance whose set has no view offset in the
+// context (the driver sends one for every scan set: here it is left out):
+// refused (resolve_hit), and the torpedo flies on -- written at its
+// advanced position, not expired, no hit.
+TEST(K3Projectiles, AHitWithNoViewOffsetIsRefusedAndFliesOn) {
+    World w;
+    const int64_t x = w.listed("X", 0, 50, 0);
+    const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
+    w.begin(false, [&](K2Context& c) {
+        c.iids[x] = K2Context::Iid{false, InstanceId{1, 1}};
+        c.view_offsets.clear();
+    });
+    const K3Record r = w.done();
+    EXPECT_TRUE(r.hits.empty());
+    EXPECT_TRUE(r.expired.empty());
+    EXPECT_EQ(w.pos(a), add_scaled({0, 40, 0}, {0, 600, 0}, kDt));
+    EXPECT_EQ(r.refused_new,
+              1u << static_cast<int>(K3Refusal::resolve_hit));
+    w.k.end();
+    EXPECT_EQ(w.refused(), (std::map<std::string, int64_t>{
+                               {"resolve_hit", 1}}));
+    EXPECT_EQ(w.host.calls, 0);
 }
 
 // `expired`: TTL expiries (appended in step 1) before hits (step 3).
@@ -330,7 +340,7 @@ TEST(K3Projectiles, TtlExpiriesFirstInExpired) {
     const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
     const int64_t b = w.torp("B", {0, -500, 0}, {0, 600, 0});
     w.m.torpedoes().set_f(b, TorpField::_age, 59.99);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     const K3Record r = w.done();
     EXPECT_EQ(w.expired(r), (World::V{"B", "A"}));
     EXPECT_EQ(w.hits(r), (World::V{"A@X"}));
@@ -350,7 +360,7 @@ TEST(K3Projectiles, TtlTorpedoStillGuidedNotHitTested) {
     const int64_t t = w.torp("T", {0, 48, 0}, v0, x);
     w.m.torpedoes().set_f(t, TorpField::_age, 59.99);
     w.m.torpedoes().set_f(t, TorpField::_guidance_lifetime, 100.0);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     const K3Record r = w.done();
     EXPECT_TRUE(r.hits.empty());
     EXPECT_EQ(w.expired(r), (World::V{"T"}));
@@ -374,7 +384,7 @@ TEST(K3Projectiles, FirstHitByShipIndexWins) {
         w.ships = order == 0 ? std::vector<int64_t>{y, x}
                              : std::vector<int64_t>{x, y};
         w.torp("A", {0, 40, 0}, {0, 600, 0});
-        ASSERT_EQ(w.begin(), std::nullopt);
+        w.begin();
         const K3Record r = w.done();
         EXPECT_EQ(w.hits(r), (World::V{order == 0 ? "A@Y" : "A@X"}));
         w.k.end();
@@ -388,7 +398,7 @@ TEST(K3Projectiles, SourceShipNeverHit) {
     const int64_t x = w.listed("X", 0, 50, 0);
     w.listed("Z", 0, 50.5, 0);
     w.torp("A", {0, 40, 0}, {0, 600, 0}, -1, x);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     K3Record r = w.done();
     EXPECT_EQ(w.hits(r), (World::V{"A@Z"}));
     w.k.end();
@@ -396,7 +406,7 @@ TEST(K3Projectiles, SourceShipNeverHit) {
     World u;
     const int64_t ux = u.listed("X", 0, 50, 0);
     const int64_t ua = u.torp("A", {0, 40, 0}, {0, 600, 0}, -1, ux);
-    ASSERT_EQ(u.begin(), std::nullopt);
+    u.begin();
     r = u.done();
     EXPECT_TRUE(r.hits.empty());
     EXPECT_TRUE(r.expired.empty());
@@ -415,7 +425,7 @@ TEST(K3Projectiles, DeadAtStartShipNotCached) {
     w.store.free(static_cast<uint32_t>(w.m.get_i(d, Field::xform_index)),
                  static_cast<uint32_t>(w.m.get_i(d, Field::xform_gen)));
     const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     const K3Record r = w.done();
     EXPECT_TRUE(r.hits.empty());
     EXPECT_EQ(w.pos(a), (Vec3{0, 50, 0}));
@@ -435,7 +445,7 @@ TEST(K3Projectiles, BubbleHitWritesStoreOnBubble) {
         shield_bubble_entry(w.m, x, prev, *adv.aim_unit, adv.seg_len);
     ASSERT_TRUE(bubble.has_value());
     ASSERT_LT((*bubble)[1], 50.0 - 1.0);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     const K3Record r = w.done();
     ASSERT_EQ(w.hits(r), (World::V{"A@X"}));
     const K3Hit& h = r.hits[0];
@@ -461,7 +471,7 @@ TEST(K3Projectiles, CrossRegionCandidateUsesShiftedTest) {
         if (shields) w.shields(x);
         const int64_t a =
             w.torp("A", {-1000, 40, 0}, {0, 600, 0}, -1, -1, ts);
-        ASSERT_EQ(w.begin(), std::nullopt);
+        w.begin();
         const K3Record r = w.done();
         ASSERT_EQ(w.hits(r), (World::V{"A@X"})) << shields;
         const K3Hit& h = r.hits[0];
@@ -484,7 +494,7 @@ TEST(K3Projectiles, CrossRegionCandidateUsesShiftedTest) {
     const int64_t ss = w.new_set(0, {0, 0, 0});
     w.listed("X", 0, 50, 0, ss);
     w.torp("A", {0, 40, 0}, {0, 600, 0}, -1, -1, ts);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     const K3Record r = w.done();
     EXPECT_TRUE(r.hits.empty());
     w.k.end();
@@ -511,7 +521,7 @@ TEST(K3Projectiles, PickSteersAtPlainPointNatively) {
         const GuideResult want = guide_torpedo_resume(
             w.m, w.row(t), kDt, GuideResume{x, 60.0, {0, 0, 0}},
             Vec3{1.0, 100.0, 0.0});
-        ASSERT_EQ(w.begin(), std::nullopt) << posed;
+        w.begin();
         const K3Record r = w.done();
         const K3TorpWrite& wt = w.write_of(r, t);
         ASSERT_TRUE(wt.last_seen && wt.last_tvel && wt.vel) << posed;
@@ -528,8 +538,8 @@ TEST(K3Projectiles, PickSteersAtPlainPointNatively) {
 // mount's part slot current: the steer point is the posed mount, decided
 // natively (posed parts, Task 4: PG:310). The offset off the mount's own
 // point (within 1e-5): a plain body point, natively too (fire control
-// native only, M8.5). A stale slot: _steer_point is Python's, counted by
-// why.
+// native only, M8.5). A stale slot: the steer_point refusal, counted by
+// why; the torpedo flies on.
 TEST(K3Projectiles, PosedTargetMountSteersNatively) {
     enum Case { kNative, kOffMount, kStale };
     for (int c = kNative; c <= kStale; ++c) {
@@ -549,7 +559,7 @@ TEST(K3Projectiles, PosedTargetMountSteersNatively) {
         const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x);
         w.m.torpedoes().set_v(t, TorpField::_target_offset, true, {1, 0, 0});
         w.m.set_torpedo_mount(t, true, mnt, {1, 0, 0});
-        ASSERT_EQ(w.begin(), std::nullopt) << c;
+        w.begin();
         const auto& n = w.k.counts();
         if (c == kNative || c == kOffMount) {
             // The steer point: X + (offset + t) = (1, 100, 0.25) on the
@@ -564,13 +574,17 @@ TEST(K3Projectiles, PosedTargetMountSteersNatively) {
             EXPECT_EQ(n.posed_steers, 1);
             for (const int64_t k : n.steer_why) EXPECT_EQ(k, 0);
         } else {
-            EXPECT_EQ(w.brief(w.k.next()), "ASK steer_point T") << c;
+            // The steer point cannot be computed: refused, the torpedo
+            // flies on with no guide writes.
+            const K3Record r = w.done();
+            const K3TorpWrite& wt = w.write_of(r, t);
+            EXPECT_FALSE(wt.vel || wt.last_seen || wt.last_tvel) << c;
+            EXPECT_EQ(w.pos(t), add_scaled({0, 0, 0}, {0, 60, 0}, kDt));
             const SteerWhy want = SteerWhy::part_stale;
             EXPECT_EQ(n.steer_why[static_cast<size_t>(want)], 1) << c;
             EXPECT_STREQ(steer_why_name(want), "part_stale");
             EXPECT_EQ(n.posed_steers, 0) << c;
-            w.k.abandon();
-            continue;
+            EXPECT_EQ(w.refusals(K3Refusal::steer_point), 1) << c;
         }
         w.k.end();
     }
@@ -600,7 +614,7 @@ TEST(K3Projectiles, UnattributedMountAttributedNatively) {
     const GuideResult want = guide_torpedo_resume(
         w.m, w.row(t), kDt, GuideResume{x, 60.0, {0, 0, 0}},
         steer_point_native(w.m, x, off, a, {0, 0, 0}));
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     K3Record r = w.done();
     const K3TorpWrite& wt = w.write_of(r, t);
     ASSERT_TRUE(wt.last_seen && wt.last_tvel && wt.vel);
@@ -618,19 +632,19 @@ TEST(K3Projectiles, UnattributedMountAttributedNatively) {
     EXPECT_EQ(w.k.counts().native_attributions, 1);
     for (const int64_t k : w.k.counts().steer_why) EXPECT_EQ(k, 0);
     // Next tick: attributed, nothing to write.
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     r = w.done();
     EXPECT_FALSE(w.write_of(r, t).mount.has_value());
     w.k.end();
     EXPECT_EQ(w.k.counts().native_attributions, 1);
-    EXPECT_EQ(
-        w.k.counts().queries[static_cast<size_t>(K3Query::steer_point)], 0);
+    EXPECT_TRUE(w.refused().empty());
 }
 
 // A mount order entry the mirror cannot name (or a freed row) before any
-// match: it might have matched, so the attribution is Python's (ASK,
-// unattributed), and the kernel logs no `_mount_key` (Python wrote it).
-TEST(K3Projectiles, MountUnknownAsksUnattributed) {
+// match: it might have matched, so the kernel cannot attribute the mount:
+// refused (steer_point, unattributed), the torpedo flies on and no
+// `_mount_key` is logged.
+TEST(K3Projectiles, MountUnknownIsRefusedSteerPoint) {
     for (const bool freed : {false, true}) {
         World w;
         const int64_t x = w.listed("X", 0, 100, 0);
@@ -645,19 +659,18 @@ TEST(K3Projectiles, MountUnknownAsksUnattributed) {
         if (freed) w.m.unregister_row(first);
         const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x);
         w.m.torpedoes().set_v(t, TorpField::_target_offset, true, {1, 0, 0});
-        ASSERT_EQ(w.begin(), std::nullopt) << freed;
-        EXPECT_EQ(w.brief(w.k.next()), "ASK steer_point T") << freed;
-        w.m.set_torpedo_mount(t, true, a, {1, 0, 0});  // Python's _mount_key
-        K3Answer ans;
-        ans.point = {1, 100, 0};
-        w.k.answer(ans);
+        w.begin();
         const K3Record r = w.done();
-        EXPECT_FALSE(w.write_of(r, t).mount.has_value()) << freed;
+        const K3TorpWrite& wt = w.write_of(r, t);
+        EXPECT_FALSE(wt.mount.has_value()) << freed;
+        EXPECT_FALSE(wt.vel || wt.last_seen) << freed;
+        EXPECT_EQ(w.pos(t), add_scaled({0, 0, 0}, {0, 60, 0}, kDt)) << freed;
         w.k.end();
         const auto& n = w.k.counts();
         EXPECT_EQ(n.steer_why[static_cast<size_t>(SteerWhy::unattributed)], 1)
             << freed;
         EXPECT_EQ(n.native_attributions, 0) << freed;
+        EXPECT_EQ(w.refusals(K3Refusal::steer_point), 1) << freed;
     }
 }
 
@@ -669,7 +682,7 @@ TEST(K3Projectiles, NoMountPickAttributedNatively) {
     const int64_t x = w.listed("X", 0, 100, 0);
     const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x);
     w.m.torpedoes().set_v(t, TorpField::_target_offset, true, {1, 0, 0});
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     K3Record r = w.done();
     const K3TorpWrite& wt = w.write_of(r, t);
     EXPECT_TRUE(wt.vel.has_value());
@@ -677,67 +690,104 @@ TEST(K3Projectiles, NoMountPickAttributedNatively) {
     EXPECT_EQ(wt.mount->sub, -1);
     w.k.end();
     const auto& n = w.k.counts();
-    EXPECT_EQ(n.queries[static_cast<size_t>(K3Query::steer_point)], 0);
+    EXPECT_TRUE(w.refused().empty());
     for (const int64_t k : n.steer_why) EXPECT_EQ(k, 0);
     EXPECT_EQ(n.native_attributions, 1);
 }
 
-// A target with a stub IsDead cannot be in the step scan, so its torpedo's
-// whole _guide is Python's; the advance uses the velocity it left.
-TEST(K3Projectiles, StubIsDeadTargetAsksGuide) {
+// A target with a stub IsDead (no real IsDead), outside ships_list: dead,
+// natively (Stage 3b §4.3, as K1 and K2 rule): ballistic, no guide writes,
+// no refusal.
+TEST(K3Projectiles, AStubIsDeadTargetIsDead) {
     World w;
     w.listed("X", 0, 500, 0);
     const int64_t s = w.ship("S", 0, 100, 0);
     w.m.set_i(s, Field::has_real_is_dead, 0);
     const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, s);
-    ASSERT_EQ(w.begin(), std::nullopt);
-    K3Record r = w.k.next();
-    ASSERT_EQ(w.brief(r), "ASK guide T");
-    ASSERT_EQ(r.args.size(), 1u);
-    EXPECT_EQ(w.k.awaiting(), K3Query::guide);
-    // Python: the stub IsDead is truthy -> ballistic; nothing written.
-    w.k.answer(K3Answer{});
-    r = w.done();
+    w.begin();
+    const K3Record r = w.done();
     const K3TorpWrite& wt = w.write_of(r, t);
     EXPECT_FALSE(wt.vel || wt.last_seen || wt.last_tvel);
     EXPECT_EQ(w.pos(t), add_scaled({0, 0, 0}, {0, 60, 0}, kDt));
     w.k.end();
+    EXPECT_TRUE(w.refused().empty());
 }
 
-// A set with no frame-table entry asks `frame` and the compare is repeated
-// (torpedo->target). The source->target compare inside _target_visible does
-// NOT ask a frame: Python swallows a raise there into True, so a missing
-// source frame hands the whole _guide to Python ("source or target frame").
-TEST(K3Projectiles, MissingFrameAsksFrame) {
+// A set with no frame-table entry on the guide path (the torpedo's or its
+// target's): refused (frame); the torpedo flies on -- advanced on its own
+// velocity, no guide writes, no hit test even through a ship.
+TEST(K3Projectiles, AMissingGuideFrameIsRefusedAndTheTorpedoFliesOn) {
     World w;
     const int64_t tb = w.new_set(0, {0, 0, 0});
-    const int64_t sc = w.new_set(0, {0, 0, 0});
     const int64_t x = w.listed("X", 0, 100, 0, tb);
-    const int64_t src = w.listed("S", 0, -100, 0, sc);
-    const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x, src);
-    w.no_frame = {tb, sc};
-    ASSERT_EQ(w.begin(), std::nullopt);
-    K3Record r = w.k.next();
-    ASSERT_EQ(w.brief(r), "ASK frame " + std::to_string(tb));
-    K3Answer f;
-    f.key = 0;
-    f.point = {0, 0, 0};
-    w.k.answer(f);
-    r = w.k.next();
-    ASSERT_EQ(w.brief(r), "ASK guide T");
-    w.k.answer(K3Answer{});     // Python's _guide: nothing written here
-    // The broad phase still needs the source's set framed (S is listed,
-    // so its set is offset against the torpedo's): a frame ASK there.
-    r = w.k.next();
-    ASSERT_EQ(w.brief(r), "ASK frame " + std::to_string(sc));
-    w.k.answer(f);
-    r = w.done();
-    EXPECT_FALSE(w.write_of(r, t).vel.has_value());
-    EXPECT_NE(w.scan.frame(tb), nullptr);
-    EXPECT_NE(w.scan.frame(sc), nullptr);
+    w.listed("Z", 0, 0.5, 0);                     // on T's path, its set
+    const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x);
+    w.no_frame = {tb};
+    w.begin();
+    const K3Record r = w.done();
+    const K3TorpWrite& wt = w.write_of(r, t);
+    EXPECT_FALSE(wt.vel || wt.last_seen || wt.last_tvel);
+    EXPECT_TRUE(r.hits.empty());
+    EXPECT_EQ(w.pos(t), add_scaled({0, 0, 0}, {0, 60, 0}, kDt));
     w.k.end();
-    EXPECT_EQ(w.k.counts().queries[static_cast<size_t>(K3Query::frame)], 2);
-    EXPECT_EQ(w.k.counts().guide_why.at("source or target frame"), 1);
+    EXPECT_EQ(w.refused(), (std::map<std::string, int64_t>{{"frame", 1}}));
+}
+
+// A broadphase pair (a ship's set, the torpedo's set) with no frame-table
+// entry: refused (frame) for each torpedo of that set, which flies on with
+// no hit test at all -- not even on a ship of its own set.
+TEST(K3Projectiles, AMissingBroadphaseFrameIsRefusedPerTorpedo) {
+    World w;
+    const int64_t other = w.new_set(0, {0, 0, 0});
+    w.listed("Far", 0, 900, 0, other);
+    w.listed("X", 0, 50, 0);
+    const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
+    const int64_t b = w.torp("B", {5, 40, 0}, {0, 600, 0});
+    w.no_frame = {other};
+    w.begin();
+    const K3Record r = w.done();
+    EXPECT_TRUE(r.hits.empty());
+    EXPECT_EQ(w.pos(a), add_scaled({0, 40, 0}, {0, 600, 0}, kDt));
+    EXPECT_EQ(w.pos(b), add_scaled({5, 40, 0}, {0, 600, 0}, kDt));
+    w.k.end();
+    EXPECT_EQ(w.refused(), (std::map<std::string, int64_t>{{"frame", 2}}));
+}
+
+// A torpedo guided at a ship the step scan LEFT OUT (here: not a
+// ShipClass) flies on, refused (guide, target_excluded); the left-out ship
+// is never hit.
+TEST(K3Projectiles, ATorpedoAtAnExcludedShipFliesOn) {
+    World w;
+    const int64_t x = w.listed("X", 0, 0.5, 0);
+    w.m.set_i(x, Field::is_ship_class, 0);
+    const int64_t t = w.torp("T", {0, 0, 0}, {6, 60, 0}, x);
+    w.begin();
+    const K3Record r = w.done();
+    EXPECT_TRUE(r.hits.empty());
+    EXPECT_FALSE(w.write_of(r, t).vel.has_value());
+    EXPECT_EQ(w.pos(t), add_scaled({0, 0, 0}, {6, 60, 0}, kDt));
+    w.k.end();
+    EXPECT_EQ(w.refused(), (std::map<std::string, int64_t>{{"guide", 1}}));
+    EXPECT_EQ(w.k.counts().guide_why.at("target_excluded"), 1);
+    EXPECT_EQ(w.scan.excluded, (std::vector<int64_t>{x}));
+}
+
+// DONE's refused_new names a reason the first time it is counted, never
+// again (the driver logs one line per reason).
+TEST(K3Projectiles, ARefusalIsReportedOnce) {
+    World w;
+    const int64_t x = w.listed("X", 0, 0.5, 0);
+    w.m.set_i(x, Field::is_ship_class, 0);
+    w.torp("T", {0, 0, 0}, {6, 60, 0}, x);
+    const uint32_t bit = 1u << static_cast<int>(K3Refusal::guide);
+    w.begin();
+    EXPECT_EQ(w.done().refused_new, bit);
+    w.k.end();
+    w.m.torpedoes().set_f(w.m.torpedoes().handles()[0], TorpField::_age, 0.0);
+    w.begin();
+    EXPECT_EQ(w.done().refused_new, 0u);
+    w.k.end();
+    EXPECT_EQ(w.refusals(K3Refusal::guide), 2);
 }
 
 // can_detect runs natively from each torpedo's SOURCE in list order, with
@@ -766,7 +816,7 @@ TEST(K3Projectiles, CanDetectCalledInListOrder) {
     };
     World w;
     build(w);
-    ASSERT_EQ(w.begin(true), std::nullopt);
+    w.begin(true);
     w.done();
     w.k.end();
 
@@ -796,8 +846,8 @@ TEST(K3Projectiles, CanDetectCalledInListOrder) {
     EXPECT_EQ(a.memo.count({s1, x}), 0u);
 }
 
-// abandon() before DONE leaves every torpedo row and position as at begin
-// (the kernel writes only at DONE), and the next step begins cleanly.
+// abandon() before the walk leaves every torpedo row and position as at
+// begin (the kernel writes only at DONE), and the next step begins cleanly.
 TEST(K3Projectiles, AbandonLeavesMirrorEqual) {
     World w;
     const int64_t x = w.listed("X", 0, 100, 0);
@@ -808,10 +858,10 @@ TEST(K3Projectiles, AbandonLeavesMirrorEqual) {
     w.m.torpedoes().set_f(t0, TorpField::_guidance_lifetime, 100.0);
     const TorpedoRow r0 = w.row(t0), r1 = w.row(t1);
     const Vec3 p0 = w.pos(t0), p1 = w.pos(t1);
-    ASSERT_EQ(w.begin(), std::nullopt);
-    ASSERT_EQ(w.brief(w.k.next()), "ASK guide T1");  // T0 already decided
+    w.begin();
     w.k.abandon();
     EXPECT_FALSE(w.k.open());
+    EXPECT_THROW(w.k.next(), std::logic_error);
     for (const auto& [h, before] :
          {std::pair{t0, r0}, std::pair{t1, r1}}) {
         const TorpedoRow& now = w.row(h);
@@ -824,69 +874,122 @@ TEST(K3Projectiles, AbandonLeavesMirrorEqual) {
     }
     EXPECT_EQ(w.pos(t0), p0);
     EXPECT_EQ(w.pos(t1), p1);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     EXPECT_TRUE(w.k.open());
     w.k.abandon();
 }
 
-// Everything begin() hands to Python whole, before any session opens.
-TEST(K3Projectiles, BeginHandsWholeStepToPython) {
-    auto expect_why = [](World& w, K3Why why, int64_t n_active = -1) {
-        w.scan_step();
-        const int64_t n = n_active >= 0
-                              ? n_active
-                              : static_cast<int64_t>(w.m.torpedoes().size());
-        EXPECT_EQ(w.k.begin(kDt, GuideClocks{kDrift, kNow}, false,
-                            w.context(), n),
-                  std::optional<K3Why>(why));
-        EXPECT_FALSE(w.k.open());
-        EXPECT_EQ(w.k.counts().why[static_cast<size_t>(why)], 1);
-        EXPECT_EQ(w.k.counts().python_steps, 1);
-        EXPECT_EQ(w.k.counts().runs, 0);
+// begin's reasons apply to the torpedo (or the ship) that names them, never
+// to the step (Stage 3b global constraints): each case also has a healthy
+// torpedo, which is stepped and hits.
+TEST(K3Projectiles, BeginRefusesPerTorpedoAndPerShip) {
+    // A healthy torpedo U, hitting H, in every world.
+    auto healthy = [](World& w) {
+        w.listed("H", 100, 50, 0);
+        return w.torp("U", {100, 40, 0}, {0, 600, 0});
+    };
+    auto hit_u = [](World& w, const K3Record& r) {
+        EXPECT_EQ(w.hits(r), (World::V{"U@H"}));
     };
     {
-        World w;  // a stale ship in ships_list: the scan is not representable
+        World w;  // a stale ship in ships_list: left out, the step runs
         const int64_t x = w.listed("X", 0, 0, 0);
         w.m.unregister_row(x);
-        expect_why(w, K3Why::scan);
+        healthy(w);
+        w.begin();
+        hit_u(w, w.done());
+        w.k.end();
+        EXPECT_EQ(w.scan.counts[static_cast<size_t>(ScanWhy::stale)], 1);
+        EXPECT_TRUE(w.refused().empty());
     }
     {
-        World w;  // the table does not hold every `_active` entry
-        w.torp("T", {0, 0, 0}, {0, 60, 0});
-        expect_why(w, K3Why::table, 2);
+        World w;  // `_active` holds one entry with no row: refused alone
+        healthy(w);
+        w.begin(false, {}, 1);
+        hit_u(w, w.done());
+        w.k.end();
+        EXPECT_EQ(w.refused(), (std::map<std::string, int64_t>{{"table", 1}}));
     }
     {
-        World w;
+        World w;  // an unrepresentable row: not stepped
         const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0});
         w.m.torpedoes().set_unrepresentable(t, TorpField::_ttl);
-        expect_why(w, K3Why::unrepresentable);
+        healthy(w);
+        w.begin();
+        const K3Record r = w.done();
+        hit_u(w, r);
+        EXPECT_FALSE(w.wrote(r, t));
+        EXPECT_EQ(w.pos(t), (Vec3{0, 0, 0}));
+        EXPECT_EQ(w.row(t).age, 0.0);
+        w.k.end();
+        EXPECT_EQ(w.refused(),
+                  (std::map<std::string, int64_t>{{"unrepresentable", 1}}));
     }
     {
-        World w;  // the target's row was dropped: the ref reads -2
+        World w;  // the target's row dropped (-2): flies on, no hit test
         const int64_t y = w.ship("Y", 0, 100, 0);
-        w.torp("T", {0, 0, 0}, {0, 60, 0}, y);
+        w.listed("X", 0, 0.5, 0);                  // on T's path
+        const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, y);
         w.m.unregister_row(y);
-        expect_why(w, K3Why::stale_ref);
+        healthy(w);
+        w.begin();
+        const K3Record r = w.done();
+        hit_u(w, r);
+        EXPECT_EQ(w.write_of(r, t).age, kDt);
+        EXPECT_EQ(w.pos(t), add_scaled({0, 0, 0}, {0, 60, 0}, kDt));
+        w.k.end();
+        EXPECT_EQ(w.refused(),
+                  (std::map<std::string, int64_t>{{"stale_ref", 1}}));
     }
     {
-        World w;
+        World w;  // the SOURCE's row dropped: flies on (no source to skip)
+        const int64_t src = w.ship("S", 0, -100, 0);
+        w.listed("X", 0, 0.5, 0);
+        const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, -1, src);
+        w.m.unregister_row(src);
+        healthy(w);
+        w.begin();
+        const K3Record r = w.done();
+        hit_u(w, r);
+        EXPECT_EQ(w.pos(t), add_scaled({0, 0, 0}, {0, 60, 0}, kDt));
+        w.k.end();
+        EXPECT_EQ(w.refused(),
+                  (std::map<std::string, int64_t>{{"stale_ref", 1}}));
+    }
+    {
+        World w;  // a torpedo with no live transform: not stepped
         const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0});
         const TorpedoRow& r = w.row(t);
         w.store.free(static_cast<uint32_t>(r.xform_index),
                      static_cast<uint32_t>(r.xform_gen));
-        expect_why(w, K3Why::torpedo_xform);
+        healthy(w);
+        w.begin();
+        const K3Record rec = w.done();
+        hit_u(w, rec);
+        EXPECT_FALSE(w.wrote(rec, t));
+        w.k.end();
+        EXPECT_EQ(w.refused(),
+                  (std::map<std::string, int64_t>{{"torpedo_xform", 1}}));
     }
     {
-        World w;  // an ALIVE listed ship with no transform
+        World w;  // an ALIVE listed ship with no transform: left out of
+                  // the ship cache, never hit (a torpedo through its spot)
         const int64_t x = w.listed("X", 0, 0, 0);
         w.store.free(static_cast<uint32_t>(w.m.get_i(x, Field::xform_index)),
                      static_cast<uint32_t>(w.m.get_i(x, Field::xform_gen)));
-        w.torp("T", {0, 0, 0}, {0, 60, 0});
-        expect_why(w, K3Why::ship_cache);
+        const int64_t t = w.torp("T", {0, -0.5, 0}, {0, 60, 0});
+        healthy(w);
+        w.begin();
+        const K3Record r = w.done();
+        hit_u(w, r);
+        EXPECT_EQ(w.pos(t), add_scaled({0, -0.5, 0}, {0, 60, 0}, kDt));
+        w.k.end();
+        EXPECT_EQ(w.refused(),
+                  (std::map<std::string, int64_t>{{"ship_cache", 1}}));
     }
     {
         World w;  // no torpedo: a session over nothing returns DONE
-        ASSERT_EQ(w.begin(), std::nullopt);
+        w.begin();
         const K3Record r = w.done();
         EXPECT_TRUE(r.writes.empty() && r.expired.empty() && r.hits.empty());
         w.k.end();
@@ -896,9 +999,11 @@ TEST(K3Projectiles, BeginHandsWholeStepToPython) {
 }
 
 // The driver passes the serial of the scan it took this step (ctx
-// "scan_serial"): a scan taken since -- another ships_list, a reset -- is not
-// this step's, so the whole step is Python's ("scan"). No serial: unchecked.
-TEST(K3Projectiles, BeginRefusesAStaleScanSerial) {
+// "scan_serial") and re-scans a stale one first, so a scan taken since --
+// another ships_list, a reset -- reaching begin is a protocol error, as is
+// no scan at all or a table holding a row `_active` does not. No serial:
+// unchecked.
+TEST(K3Projectiles, BeginThrowsOnAProtocolError) {
     World w;
     w.listed("X", 0, 50, 0);
     w.torp("T", {0, 0, 0}, {0, 60, 0});
@@ -906,68 +1011,59 @@ TEST(K3Projectiles, BeginRefusesAStaleScanSerial) {
     const uint64_t taken = w.scan.serial;
     w.scan_step();  // a newer scan of the same ships
     ASSERT_NE(w.scan.serial, taken);
-    EXPECT_EQ(w.k.begin(kDt, GuideClocks{kDrift, kNow}, false, w.context(), 1,
-                        false, taken),
-              std::optional<K3Why>(K3Why::scan));
+    EXPECT_THROW(w.k.begin(kDt, GuideClocks{kDrift, kNow}, false,
+                           w.context(), 1, false, taken),
+                 std::logic_error);
     EXPECT_FALSE(w.k.open());
-    EXPECT_EQ(w.k.counts().why[static_cast<size_t>(K3Why::scan)], 1);
+    // More rows than `_active` entries.
+    EXPECT_THROW(w.k.begin(kDt, GuideClocks{kDrift, kNow}, false,
+                           w.context(), 0),
+                 std::logic_error);
+    EXPECT_FALSE(w.k.open());
     EXPECT_EQ(w.k.counts().runs, 0);
-    EXPECT_EQ(w.k.begin(kDt, GuideClocks{kDrift, kNow}, false, w.context(), 1,
-                        false, w.scan.serial),
-              std::nullopt);
+    w.k.begin(kDt, GuideClocks{kDrift, kNow}, false, w.context(), 1, false,
+              w.scan.serial);
     w.k.abandon();
-    EXPECT_EQ(w.k.begin(kDt, GuideClocks{kDrift, kNow}, false, w.context(), 1),
-              std::nullopt);
+    w.k.begin(kDt, GuideClocks{kDrift, kNow}, false, w.context(), 1);
     w.k.abandon();
     EXPECT_EQ(w.k.counts().runs, 2);
+    w.scan.begin();  // no scan taken this step
+    EXPECT_THROW(w.k.begin(kDt, GuideClocks{kDrift, kNow}, false,
+                           w.context(), 1),
+                 std::logic_error);
 }
 
-// A bubble the mirror cannot answer (a zero semi-axis raises in Python) and
-// a shields_block it cannot answer are K2's ASKs on the narrow path.
-TEST(K3Projectiles, NarrowAsksAsK2) {
+// A shields_block the mirror cannot answer, and a bubble it cannot (a
+// semi-axis that underflows to zero: Python raises), are K3's narrow
+// refusals: the torpedo's hit test stops there and it flies on, written at
+// its advanced position.
+TEST(K3Projectiles, NarrowRefusalsFlyOn) {
     World w;
     const int64_t x = w.listed("X", 0, 50, 0);
     w.shields(x);
-    w.m.set_i(x, Field::has_real_get_shields, 0);  // shields_block -> ASK
+    w.m.set_i(x, Field::has_real_get_shields, 0);  // shields_block refused
     const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
-    ASSERT_EQ(w.begin(), std::nullopt);
-    K3Record r = w.k.next();
-    ASSERT_EQ(w.brief(r), "ASK shields_block X");
-    K3Answer yes;
-    yes.flag = true;
-    w.k.answer(yes);
-    // has_real_get_shields does not stop the native bubble: it answers.
-    r = w.done();
-    ASSERT_EQ(w.hits(r), (World::V{"A@X"}));
-    ASSERT_TRUE(r.hits[0].bubble.has_value());
-    EXPECT_EQ(w.pos(a), *r.hits[0].bubble);
+    w.begin();
+    K3Record r = w.done();
+    EXPECT_TRUE(r.hits.empty());
+    EXPECT_TRUE(r.expired.empty());
+    EXPECT_EQ(w.pos(a), add_scaled({0, 40, 0}, {0, 600, 0}, kDt));
     w.k.end();
+    EXPECT_EQ(w.refused(),
+              (std::map<std::string, int64_t>{{"shields_block", 1}}));
 
-    // The bubble ASK: a semi-axis that underflows to zero (Python raises
-    // ZeroDivisionError). Python's answer is the bubble point.
     World u;
     const int64_t ux = u.listed("X", 0, 50, 0);
     u.shields(ux);
     u.m.set_fv(ux, Field::_shield_hull_box_half, {1e-30, 1e-30, 1e-30});
     u.m.set_f(ux, Field::_scale, 1e-300);
     const int64_t ua = u.torp("A", {0, 41, 0}, {0, 540, 0});
-    ASSERT_EQ(u.begin(), std::nullopt);
-    r = u.k.next();
-    ASSERT_EQ(u.brief(r), "ASK bubble X");
-    ASSERT_EQ(r.args.size(), 4u);
-    EXPECT_EQ(std::get<Vec3>(r.args[1]), (Vec3{0, 41, 0}));  // seg_prev
-    EXPECT_EQ(std::get<Vec3>(r.args[2]), (Vec3{0, 1, 0}));   // aim_unit
-    EXPECT_EQ(std::get<double>(r.args[3]), 9.0);             // seg_len
-    K3Answer pt;
-    pt.point = {0, 48, 0};
-    u.k.answer(pt);
+    u.begin();
     r = u.done();
-    ASSERT_EQ(u.hits(r), (World::V{"A@X"}));
-    ASSERT_TRUE(r.hits[0].bubble.has_value());
-    EXPECT_EQ(*r.hits[0].bubble, (Vec3{0, 48, 0}));
-    EXPECT_TRUE(r.hits[0].hit_is_bubble);
-    EXPECT_EQ(u.pos(ua), (Vec3{0, 48, 0}));
+    EXPECT_TRUE(r.hits.empty());
+    EXPECT_EQ(u.pos(ua), add_scaled({0, 41, 0}, {0, 540, 0}, kDt));
     u.k.end();
+    EXPECT_EQ(u.refused(), (std::map<std::string, int64_t>{{"bubble", 1}}));
 }
 
 // update_all's gate `t._age < t._guidance_lifetime` reads the age BEFORE
@@ -981,7 +1077,7 @@ TEST(K3Projectiles, GuidanceWindowUsesPreIncrementAge) {
     w.m.torpedoes().set_f(in, TorpField::_age, 4.0 - kDt / 2.0);
     w.m.torpedoes().set_f(at, TorpField::_age, 4.0);
     w.m.torpedoes().set_f(nan, TorpField::_age, std::nan(""));
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     const K3Record r = w.done();
     EXPECT_TRUE(w.write_of(r, in).vel.has_value());
     EXPECT_FALSE(w.write_of(r, at).vel.has_value());
@@ -991,19 +1087,18 @@ TEST(K3Projectiles, GuidanceWindowUsesPreIncrementAge) {
     w.k.end();
 }
 
-// A SOURCE outside the step scan: _target_visible's can_detect would read a
-// ship whose class was never checked, so _guide is Python's.
-TEST(K3Projectiles, SourceOutsideScanAsksGuide) {
+// A SOURCE outside the step scan: _target_visible's can_detect reads its
+// row like any other (Stage 3b §4.3): guided natively, no refusal.
+TEST(K3Projectiles, ASourceOutsideTheScanIsReadFromItsRow) {
     World w;
     const int64_t x = w.listed("X", 0, 100, 0);
     const int64_t s = w.ship("S", 0, -100, 0);  // not in ships_list
-    w.torp("T", {0, 0, 0}, {0, 60, 0}, x, s);
-    ASSERT_EQ(w.begin(), std::nullopt);
-    ASSERT_EQ(w.brief(w.k.next()), "ASK guide T");
-    w.k.answer(K3Answer{});
-    w.done();
+    const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x, s);
+    w.begin();
+    const K3Record r = w.done();
+    EXPECT_TRUE(w.write_of(r, t).last_seen.has_value());
     w.k.end();
-    EXPECT_EQ(w.k.counts().guide_why.at("source_not_in_scan"), 1);
+    EXPECT_TRUE(w.refused().empty());
 }
 
 // The shooter in ANOTHER region is skipped by the shifted broadphase too.
@@ -1015,7 +1110,7 @@ TEST(K3Projectiles, CrossRegionSourceNeverHit) {
         const int64_t x = w.listed("X", 0, 50, 0, ss);
         if (with_z) w.listed("Z", 0, 50.5, 0, ss);
         w.torp("A", {-1000, 40, 0}, {0, 600, 0}, -1, x, ts);
-        ASSERT_EQ(w.begin(), std::nullopt);
+        w.begin();
         const K3Record r = w.done();
         EXPECT_EQ(w.hits(r), with_z ? World::V{"A@Z"} : World::V{});
         w.k.end();
@@ -1034,7 +1129,7 @@ TEST(K3Projectiles, CandidatesMergeAcrossRegionsByIndex) {
         w.ships = order == 0 ? std::vector<int64_t>{o, x}
                              : std::vector<int64_t>{x, o};
         w.torp("A", {-1000, 40, 0}, {0, 600, 0}, -1, -1, ts);
-        ASSERT_EQ(w.begin(), std::nullopt);
+        w.begin();
         const K3Record r = w.done();
         EXPECT_EQ(w.hits(r), (World::V{order == 0 ? "A@O" : "A@X"}));
         w.k.end();
@@ -1090,7 +1185,7 @@ TEST(K3Hits, DoneKeepsItsHitsWithWhatTheirTorpedoesCarry) {
     const int64_t x = w.listed("X", 0, 50, 0);
     const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0}, -1, src);
     payload(w, a, 125.0, 0.5);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     const K3Record r = w.done();
     w.k.end();
     ASSERT_EQ(w.k.hits().size(), 1u);
@@ -1114,11 +1209,11 @@ TEST(K3Hits, EachHitIsAppliedFullyBeforeTheNextInMovingOrder) {
     const int64_t b = w.torp("B", {0, 41, 0}, {0, 600, 0}, -1, src);
     payload(w, a, 40.0, 0.0);
     payload(w, b, 40.0, 0.5);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     w.done();
     w.k.end();
     std::vector<K3Applied> out;
-    EXPECT_EQ(w.k.apply_hits(0, hit_ctx(), out), 2u);
+    EXPECT_EQ(w.k.apply_hits(hit_ctx(), out), 0u);
     ASSERT_EQ(out.size(), 2u);
     EXPECT_EQ(out[0].index, 0u);
     EXPECT_EQ(out[1].index, 1u);
@@ -1155,24 +1250,30 @@ TEST(K3Hits, ABubbleHitsShieldPointIsItsHitPoint) {
     hull_of(w, x, 500.0);
     const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
     payload(w, a, 10.0, 0.0);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     w.done();
     w.k.end();
     ASSERT_TRUE(w.k.hits()[0].hit_is_bubble);
     std::vector<K3Applied> out;
-    EXPECT_EQ(w.k.apply_hits(0, hit_ctx(), out), 1u);
+    EXPECT_EQ(w.k.apply_hits(hit_ctx(), out), 0u);
+    ASSERT_EQ(out.size(), 1u);
     const DamageEntry& p = first(out[0], DamageKind::HIT_PRESENT);
     EXPECT_TRUE(p.ops[20].boolean);   // has_shield_point
     EXPECT_TRUE(p.ops[21].boolean);   // shield_point IS hit_point
 }
 
-TEST(K3Hits, ApplyStopsAtTheFirstHitItCannotApply) {
+// A hit the damage chain cannot apply is refused -- not applied, the
+// mirror untouched (its torpedo was spent by the driver's expire()) -- and
+// the hits after it are still applied: the first hit (on X) is the bad one.
+TEST(K3Hits, AHitItCannotApplyIsRefusedAndTheNextApplied) {
     struct Case {
         const char* why;
-        int reason;  // K2PulseWhy
+        K3Refusal reason;
     };
-    for (const Case c : {Case{"not_ok", 0}, Case{"unrepresentable", 1},
-                         Case{"fallback", 3}}) {
+    for (const Case c : {Case{"hit_context", K3Refusal::hit_context},
+                         Case{"hit_unrepresentable",
+                              K3Refusal::hit_unrepresentable},
+                         Case{"hit_fallback", K3Refusal::hit_fallback}}) {
         SCOPED_TRACE(c.why);
         World w;
         const int64_t x = w.listed("X", 0, 50, 0);
@@ -1181,30 +1282,33 @@ TEST(K3Hits, ApplyStopsAtTheFirstHitItCannotApply) {
         const int64_t hy = hull_of(w, y, 500.0);
         payload(w, w.torp("A", {0, 40, 0}, {0, 600, 0}), 10.0, 0.0);
         payload(w, w.torp("B", {100, 40, 0}, {0, 600, 0}), 20.0, 0.0);
-        ASSERT_EQ(w.begin(), std::nullopt);
+        w.begin();
         w.done();
         w.k.end();
         K2PulseCtx p = hit_ctx();
-        if (c.reason == 0) p.ok = false;
-        if (c.reason == 1) w.m.set_mount_order(y, {kRefUnrepresentable});
-        if (c.reason == 3) w.m.set_i(y, Field::dmg_ship, 0);
+        if (c.reason == K3Refusal::hit_context) p.ok = false;
+        if (c.reason == K3Refusal::hit_unrepresentable)
+            w.m.set_mount_order(x, {kRefUnrepresentable});
+        if (c.reason == K3Refusal::hit_fallback)
+            w.m.set_i(x, Field::dmg_ship, 0);
         std::vector<K3Applied> out;
-        if (c.reason == 0) {
-            EXPECT_EQ(w.k.apply_hits(0, p, out), 0u);
+        const uint32_t bit = 1u << static_cast<int>(c.reason);
+        EXPECT_EQ(w.k.apply_hits(p, out), bit);
+        EXPECT_EQ(w.m.get_f(hx, Field::_condition), 500.0);
+        if (c.reason == K3Refusal::hit_context) {
+            // The context is the step's: every hit refused.
             EXPECT_TRUE(out.empty());
-            EXPECT_EQ(w.m.get_f(hx, Field::_condition), 500.0);
+            EXPECT_EQ(w.m.get_f(hy, Field::_condition), 500.0);
+            EXPECT_EQ(w.refusals(c.reason), 2);
             continue;
         }
-        // A lands; B is handed back with Y untouched; nothing after it.
-        EXPECT_EQ(w.k.apply_hits(0, p, out), 1u);
         ASSERT_EQ(out.size(), 1u);
-        EXPECT_EQ(w.m.get_f(hx, Field::_condition), 490.0);
-        EXPECT_EQ(w.m.get_f(hy, Field::_condition), 500.0);
-        EXPECT_EQ(w.k.counts().hit_why[static_cast<size_t>(c.reason)], 1);
-        // From past it: nothing left.
+        EXPECT_EQ(out[0].index, 1u);
+        EXPECT_EQ(w.m.get_f(hy, Field::_condition), 480.0);
+        EXPECT_EQ(w.refusals(c.reason), 1);
+        // Reported once.
         out.clear();
-        EXPECT_EQ(w.k.apply_hits(2, p, out), 2u);
-        EXPECT_TRUE(out.empty());
+        EXPECT_EQ(w.k.apply_hits(p, out), 0u);
     }
 }
 
@@ -1215,34 +1319,32 @@ TEST(K3Projectiles, HitNeedsNoCleanList) {
     const int64_t x = w.listed("X", 0, 50, 0);
     const int64_t hull = hull_of(w, x, 500.0);
     payload(w, w.torp("A", {0, 40, 0}, {0, 600, 0}), 10.0, 0.0);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     w.done();
     w.k.end();
     std::vector<K3Applied> out;
-    EXPECT_EQ(w.k.apply_hits(0, hit_ctx(), out), 1u);
+    EXPECT_EQ(w.k.apply_hits(hit_ctx(), out), 0u);
     ASSERT_EQ(out.size(), 1u);
     EXPECT_EQ(w.m.get_f(hull, Field::_condition), 490.0);
     EXPECT_EQ(w.k.counts().native_hits, 1);
 }
 
-// A target the mirror cannot fully name (dmg_target_representable) is
-// handed back, counted under `unrepresentable`, the mirror untouched.
-TEST(K3Projectiles, HitHandsBackAnUnrepresentableTarget) {
+// A target the mirror cannot fully name (dmg_target_representable): the
+// hit is refused (hit_unrepresentable), the mirror untouched.
+TEST(K3Projectiles, AnUnrepresentableHitTargetIsRefused) {
     World w;
     const int64_t x = w.listed("X", 0, 50, 0);
     const int64_t hull = hull_of(w, x, 500.0);
     w.m.set_mount_order(x, {kRefUnrepresentable});
     payload(w, w.torp("A", {0, 40, 0}, {0, 600, 0}), 10.0, 0.0);
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     w.done();
     w.k.end();
     std::vector<K3Applied> out;
-    EXPECT_EQ(w.k.apply_hits(0, hit_ctx(), out), 0u);
+    w.k.apply_hits(hit_ctx(), out);
     EXPECT_TRUE(out.empty());
     EXPECT_EQ(w.m.get_f(hull, Field::_condition), 500.0);
-    EXPECT_EQ(w.k.counts().hit_why[static_cast<size_t>(
-                  K2PulseWhy::unrepresentable)],
-              1);
+    EXPECT_EQ(w.refusals(K3Refusal::hit_unrepresentable), 1);
     EXPECT_EQ(w.k.counts().native_hits, 0);
 }
 
@@ -1250,12 +1352,12 @@ TEST(K3Hits, BeginForgetsTheLastStepsHits) {
     World w;
     w.listed("X", 0, 50, 0);
     w.torp("A", {0, 40, 0}, {0, 600, 0});
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     w.done();
     w.k.end();
     ASSERT_EQ(w.k.hits().size(), 1u);
     w.m.torpedoes().clear();
-    ASSERT_EQ(w.begin(), std::nullopt);
+    w.begin();
     EXPECT_TRUE(w.k.hits().empty());
     w.k.abandon();
 }

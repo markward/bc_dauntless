@@ -128,13 +128,12 @@ def test_combat_stress_runs_clean_under_the_native_audit(monkeypatch):
     # refusing nothing.
     assert counts["k2_records"] > 0, counts
     assert not any(counts["k2_refusals"].values()), counts
-    # K4 and K3 stood down for the audit too: every step Python's.
-    assert counts["k4_runs"] == 0 and counts["k3_runs"] == 0, counts
-    k4_why = {k: n for k, n in counts["k4_python_reasons"].items() if n}
-    assert list(k4_why) == ["audit"], counts
-    k3_why = {k: n for k, n in counts["k3_python_reasons"].items() if n}
-    assert list(k3_why) == ["audit"], counts
-    assert k3_why["audit"] == counts["k3_python_steps"] > 0, counts
+    # K4 and K3 run under the audit too (Stage 3b §4.5), refusing nothing
+    # and leaving no ship out of a step.
+    assert counts["k4_runs"] > 0 and counts["k3_runs"] > 0, counts
+    assert not any(counts["k4_refusals"].values()), counts
+    assert not any(counts["k3_refusals"].values()), counts
+    assert not any(counts["scan_excluded"].values()), counts
     # K0 does NOT stand down for the audit (Stage 3b, spec 2026-11-13
     # §4.5): it stepped every weapon every tick, refusing nothing.
     assert counts["k0_steps"] > 0, weapon_state_paths(counts)
@@ -186,10 +185,10 @@ def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
     # K4 decided every tick's eligibility and K3 every torpedo step, with
     # zero whole-step fallbacks.
     assert counts["k4_runs"] > 0, counts
-    assert not any(counts["k4_python_reasons"].values()), counts
+    assert not any(counts["k4_refusals"].values()), counts
     assert counts["k3_runs"] > 0 and counts["k3_records"] > 0, counts
-    assert counts["k3_python_steps"] == 0, counts
-    assert not any(counts["k3_python_reasons"].values()), counts
+    assert not any(counts["k3_refusals"].values()), counts
+    assert not any(counts["scan_excluded"].values()), counts
     # Native weapon state: K0 charged and reloaded every weapon every tick
     # (never handed a whole step back), its records' writes and K1 / K2's
     # were applied in C, and scalar mirror pushes went through the one-call

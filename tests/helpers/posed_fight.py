@@ -84,7 +84,7 @@ from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
-                                    check_guide_asks, face, fire, hx,
+                                    check_no_refusals, face, fire, hx,
                                     posed_branches, posed_fallbacks,
                                     check_native_attributions,
                                     check_weapon_state_paths,
@@ -874,7 +874,7 @@ def report(label, ticks_per_frame, elapsed, ref, nat):
     print("\n%s (tpf=%d): %.1f s for 2 x %d ticks\n  posed branches %r\n"
           "  posed fallbacks %r\n  scene %r\n"
           "  sever %r\n  k1 no-fire %r\n  k2 refusals %r\n"
-          "  k3 steer reasons %r\n  k3 asks %r\n  kernel records %r\n"
+          "  k3 steer reasons %r\n  k3 refusals %r\n  kernel records %r\n"
           "  round trips %r\n"
           "  hits %d, presented %d, events %d, presentation calls %d"
           % (label, ticks_per_frame, elapsed, TICKS, posed_branches(c),
@@ -883,7 +883,8 @@ def report(label, ticks_per_frame, elapsed, ref, nat):
              {k: v for k, v in c["k1_no_fire"].items() if v},
              {k: v for k, v in c["k2_refusals"].items() if v},
              {k: v for k, v in c["k3_steer_reasons"].items() if v},
-             c["k3_asks"], dict(sorted(nat.rec.tally.n.items())),
+             {k: v for k, v in c["k3_refusals"].items() if v},
+             dict(sorted(nat.rec.tally.n.items())),
              round_trips(c),
              len([x for x in ref.rec.calls if x[0] == "hit"]),
              len([x for x in ref.rec.calls if x[0] == "hit_present"]),
@@ -906,8 +907,8 @@ def check_posed(ref, nat):
     # included (Task 2 review: Manual Aim on a posed target is a plain body
     # point, M5).
     assert not any(c["k2_refusals"].values()), c["k2_refusals"]
-    assert c["k3_runs"] > 0 and c["k3_python_steps"] == 0, c
-    check_guide_asks(c, nat.rec.tally, expected=())
+    assert c["k3_runs"] > 0, c
+    check_no_refusals(c, nat.rec.tally)
     # Every round trip the plan removed ran on and at posed ships: K1 walks
     # with no WALK_START, sustains and idle stops logged (Tasks 1-2), K2
     # resting contacts queued for the drain (Task 3; spec 2026-11-02 §4.3),

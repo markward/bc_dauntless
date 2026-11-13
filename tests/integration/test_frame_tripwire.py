@@ -203,7 +203,7 @@ def test_splash_touches_no_ship_outside_its_frame(world, monkeypatch):
 
 # ── (c) torpedoes: hit nothing outside their own frame ──────────────────────
 
-def test_torpedo_hits_only_its_own_frame(world):
+def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
     """Two torpedoes, one call: a POSITIVE control (aimed at a dedicated Ona1
     victim, well clear of the shared ARRIVAL numbers) that MUST hit, proving
     update_all is actually landing hits in this scenario -- `hits == []`
@@ -254,7 +254,18 @@ def test_torpedo_hits_only_its_own_frame(world):
 
     ships_that_must_not_be_hit = [sentinels[name] for name in
                                   ("Ona2", "Ona3", "XiEntrades4", "Starbase12")]
+    # With native combat on, K3 applies its hits itself (update_all returns
+    # none): see them where the driver applies them, as update_all's.
+    from engine.appc import native_combat as nc
+    landed = []
+    apply_hits = nc._k3_apply_hits
+
+    def spy(hits, ship_instances, walk):
+        landed.extend(hits)
+        return apply_hits(hits, ship_instances, walk)
+    monkeypatch.setattr(nc, "_k3_apply_hits", spy)
     hits = projectiles.update_all(1.0, [victim] + ships_that_must_not_be_hit)
+    hits = list(hits) + landed
     hit_by_torpedo = {id(torp): ship for torp, ship, _pt, _n in hits}
     assert hit_by_torpedo.get(id(torp_positive)) is victim, (
         "the same-frame positive control never hit -- update_all landed no "

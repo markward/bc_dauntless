@@ -118,7 +118,20 @@ def test_empty_ship_list_returns_player_only():
     assert de.select_eligible(player, [], max_count=4) == frozenset({id(player)})
 
 
-def test_update_falls_back_when_no_game(monkeypatch):
+@pytest.fixture
+def python_arm():
+    """update()'s Python arm (select_eligible), pinned: these ships are
+    fakes with no mirror row, which native K4 leaves out of the step (Stage
+    3b: K4 always decides; tests/unit/test_native_k4_eligibility.py covers
+    it on real ships)."""
+    from engine.appc import native_combat as nc
+    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
+    yield
+    nc.reset()
+    nc.configure()
+
+
+def test_update_falls_back_when_no_game(monkeypatch, python_arm):
     # update() must be exception/absence safe: no App.Game_GetCurrentGame ->
     # player=None -> size-only selection, no raise.
     import App
@@ -129,7 +142,7 @@ def test_update_falls_back_when_no_game(monkeypatch):
     assert id(big) in de.current()
 
 
-def test_update_resolves_player_and_refreshes(monkeypatch):
+def test_update_resolves_player_and_refreshes(monkeypatch, python_arm):
     player = _Ship(pos=(0.0, 0.0, 0.0), radius=1.0)
     other = _Ship(pos=(1.0, 0.0, 0.0), radius=1.0)
 

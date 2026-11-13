@@ -84,15 +84,6 @@ const char* k2_refusal_name(K2Refusal r) {
     return i < std::size(kNames) ? kNames[i] : "?";
 }
 
-const char* k2_pulse_why_name(K2PulseWhy w) {
-    static constexpr const char* kNames[] = {"not_ok", "unrepresentable",
-                                             "level", "fallback"};
-    static_assert(std::size(kNames) ==
-                  static_cast<size_t>(K2PulseWhy::kCount));
-    const auto i = static_cast<size_t>(w);
-    return i < std::size(kNames) ? kNames[i] : "?";
-}
-
 // ── The cursor ───────────────────────────────────────────────────────────────
 
 enum class St : int32_t {

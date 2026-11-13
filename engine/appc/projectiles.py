@@ -913,12 +913,11 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
 
     # Native combat on: the K3 kernel decides steps 0-3 and native_combat
     # applies them (engine/appc/native_combat.py, run_k3), its hits included
-    # (native damage Task 4: it returns none for the caller to apply); None
-    # hands this step to the Python below.
+    # (native damage Task 4: it returns none for the caller to apply). It
+    # never hands the step back (Stage 3b: what it cannot decide is a
+    # counted refusal); the Python below runs only with the switch off.
     if _nc._switch:
-        native = _nc.run_k3(dt, all_ships, ship_instances)
-        if native is not None:
-            return native
+        return _nc.run_k3(dt, all_ships, ship_instances)
 
     # Per-ship values resolved ONCE per call, not once per (torpedo, ship)
     # pair. Position, the broadphase bound and liveness depend only on the

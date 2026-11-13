@@ -260,7 +260,6 @@ constexpr FieldInfo kInfo[] = {
     {"_target_angular_velocity_fraction_state", Kind::Object, FieldType::I},
     {"_turn_goal", Kind::Object, FieldType::FloatList},
     {"_acceleration", Kind::Object, FieldType::FloatList},
-    {"k2_stock", Kind::Subsystem, FieldType::I},
     {"_warp_engine_subsystem", Kind::Object, FieldType::Ref},
     {"_warp_state", Kind::Subsystem, FieldType::I},
 };
@@ -647,7 +646,6 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::DRAWS_DIRECT_FROM_MAIN: return &r.DRAWS_DIRECT_FROM_MAIN;
         case Field::power_kind: return &r.power_kind;
         case Field::is_repair_bay: return &r.is_repair_bay;
-        case Field::k2_stock: return &r.k2_stock;
         case Field::_warp_state: return &r._warp_state;
         default: return nullptr;
     }

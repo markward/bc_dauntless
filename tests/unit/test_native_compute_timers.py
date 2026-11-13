@@ -70,8 +70,8 @@ def test_a_compute_call_is_timed_and_take_resets(k):
 
 def test_k4_eligible_is_timed_and_take_resets():
     _h.combat_compute_take(4)
-    _h.combat_step_reset()          # nothing representable: k4 says None
-    assert _h.combat_k4_eligible(-1, 4, 1.0, 1.0) is None
+    _h.combat_step_scan([], nc._kind("Object"), nc._KIND_SHIFT)
+    assert _h.combat_k4_eligible(-1, 4, 1.0, 1.0) == ([], None)
     ms, n = _h.combat_compute_take(4)
     assert n == 1 and ms >= 0.0
     assert _h.combat_compute_take(4) == (0.0, 0)

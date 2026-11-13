@@ -255,8 +255,9 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
     }
 
     // if hasattr(target, "IsDead") and target.IsDead(): return
-    if (!tr.has_real_is_dead) return need_guide("target has no real IsDead");
-    if (tr._dead) return {};
+    // A target with no real IsDead (a stub, truthy in Python) is dead: the
+    // native answer K1 and K2 give too (Stage 3b spec §4.3).
+    if (!tr.has_real_is_dead || tr._dead) return {};
 
     // G1
     const double speed = length(row.vel);
@@ -267,7 +268,7 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
 
     // _target_visible (projectiles.py:1031): can_detect from the FIRING
     // ship. Its `except Exception: return True` is not reproduced: whatever
-    // the mirror cannot vouch for is Python's whole _guide instead.
+    // the mirror cannot vouch for is need_guide (K3 refuses the guide).
     bool visible = true;
     const int64_t src = m.torpedo_ref(row, TorpField::_source_ship);
     if (src != -1) {
@@ -275,9 +276,9 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
         const int64_t sset = m.object(src)->_containing_set;
         Vec3 soff{0.0, 0.0, 0.0};
         const OffsetStatus os = offset_between(m, frames, sset, gset, soff);
-        // A missing frame is the whole _guide, not a frame ASK: Python's
+        // A missing frame is need_guide, not need_frame: Python's
         // offset_between raise here is swallowed into True
-        // (projectiles.py:1052-1062), so Python must decide it.
+        // (projectiles.py:1052-1062), which the kernel cannot reproduce.
         if (os == OffsetStatus::missing)
             return need_guide("source or target frame");
         if (os == OffsetStatus::unrepresentable)

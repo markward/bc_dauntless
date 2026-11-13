@@ -6,9 +6,12 @@ With the switch on, `damage_eligibility.update` asks the kernel for the
 eligible ships (`native_combat.k4_update`), over the per-step ship scan and
 the per-step frame table (`native_combat.step_scan`). The answer must be the
 SAME id set `select_eligible` -- left untouched as the reference -- returns,
-for every scene; anything the kernel cannot decide exactly (a non-finite
-radius, position or score, a duplicate ship, a patched function) falls back
-to `select_eligible` whole.
+for every scene. K4 always decides (Stage 3b spec 2026-11-13 §4.4): what it
+cannot decide exactly (a non-finite radius, position or score, a player
+with no row) is a counted refusal, `k4_refusals`, whose outcome is NO ship
+eligible (hull only); a ship the step scan cannot represent (a duplicate)
+is left out of it; a patched function or instance attribute is not
+honoured (the Appc contract).
 
 Frames are real: mapped sets get their system frame through
 `frames.frame_of` (region_hooks' flag + resolve's anchor/system lookups,
@@ -87,10 +90,13 @@ def _ship(pSet, name, at=(0.0, 0.0, 0.0), radius=1.0):
 
 
 def _native(player, ships):
-    """Run K4 (asserting it decided) and return its id set."""
+    """Run K4 (asserting it decided, with no refusal) and return its id
+    set."""
     before = nc.counts()["k4_runs"]
-    assert nc.k4_update(player, ships), nc.counts()["k4_python_reasons"]
+    refused = _reasons()
+    nc.k4_update(player, ships)
     assert nc.counts()["k4_runs"] == before + 1
+    assert _reasons() == refused, _reasons()
     return de.current()
 
 
@@ -104,7 +110,7 @@ class _Game:
 
 def _update_as(monkeypatch, player, ships):
     """damage_eligibility.update with `player` as the game's player; returns
-    the stored set (the kernel's, or select_eligible's on a fallback)."""
+    the stored set (the kernel's)."""
     monkeypatch.setattr(App, "Game_GetCurrentGame", lambda: _Game(player),
                         raising=False)
     de.update(ships)
@@ -112,7 +118,7 @@ def _update_as(monkeypatch, player, ships):
 
 
 def _reasons():
-    return {k: v for k, v in nc.counts()["k4_python_reasons"].items() if v}
+    return {k: v for k, v in nc.counts()["k4_refusals"].items() if v}
 
 
 @pytest.fixture
@@ -315,7 +321,9 @@ def test_k4_all_zero_radii_or_one(pool):
 
 @pytest.mark.parametrize("bad", ["nan radius", "inf radius", "inf position",
                                  "nan player position"])
-def test_k4_nan_or_inf_falls_back(pool, monkeypatch, bad):
+def test_k4_nan_or_inf_is_refused_hull_only(pool, monkeypatch, bad):
+    """A non-finite radius, position or score: K4 refuses (nonfinite) and
+    no ship is eligible this step -- the player neither (hull only)."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     player = _ship(pSet, "NPlayer")
@@ -329,26 +337,34 @@ def test_k4_nan_or_inf_falls_back(pool, monkeypatch, bad):
         ships[3].SetTranslateXYZ(math.inf, 0.0, 0.0)
     else:
         player.SetTranslateXYZ(math.nan, 0.0, 0.0)
-    assert not nc.k4_update(player, ships)
+    de.set_current({id(player)})
+    nc.k4_update(player, ships)
+    assert de.current() == frozenset()
     assert _reasons() == {"nonfinite": 1}
-    # Through update: the whole function runs in Python instead.
-    got = _update_as(monkeypatch, player, ships)
-    assert got == de.select_eligible(player, ships)
+    # Through update: the same, never select_eligible.
+    called = []
+    monkeypatch.setattr(de, "select_eligible",
+                        lambda *a, **k: called.append(a) or set())
+    assert _update_as(monkeypatch, player, ships) == frozenset()
+    assert called == []
     assert _reasons() == {"nonfinite": 2}
 
 
-def test_k4_duplicate_ship_falls_back(pool, monkeypatch):
+def test_k4_duplicate_ship_is_left_out(pool, monkeypatch):
+    """A ship listed twice: the step scan keeps its first entry and leaves
+    the repeat out (scan_excluded duplicate); K4 decides the same set
+    select_eligible does."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     player = _ship(pSet, "DPlayer")
     a = _ship(pSet, "DA", at=(1.0, 0.0, 0.0))
     b = _ship(pSet, "DB", at=(2.0, 0.0, 0.0))
     ships = [player, a, b, a]
-    assert not nc.k4_update(player, ships)
-    assert _reasons() == {"duplicate": 1}
+    assert _native(player, ships) == de.select_eligible(player, ships)
+    assert _reasons() == {}
+    assert nc.counts()["scan_excluded"]["duplicate"] == 1
     got = _update_as(monkeypatch, player, ships)
     assert got == de.select_eligible(player, ships)
-    assert _reasons() == {"duplicate": 2}
 
 
 _PATCH_TARGETS = (
@@ -362,36 +378,44 @@ _PATCH_TARGETS = (
 @pytest.mark.parametrize("module, name", _PATCH_TARGETS,
                          ids=["%s.%s" % (m.__name__, n)
                               for m, n in _PATCH_TARGETS])
-def test_k4_patched_function_falls_back(pool, monkeypatch, module, name):
+def test_k4_a_patched_function_is_not_honoured(pool, monkeypatch, module,
+                                                name):
+    """A function K4 stands in for, patched (a pass-through spy): the
+    kernel decides as before (the Appc contract), never calling it."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     player = _ship(pSet, "PPlayer")
     ships = [player] + [_ship(pSet, "P%d" % i, at=(float(i), 0.0, 0.0))
                         for i in range(8)]
+    want = de.select_eligible(player, ships)
     real = getattr(module, name)
+    called = []
     monkeypatch.setattr(module, name,
-                        lambda *a, **k: real(*a, **k))
-    assert not nc.k4_update(player, ships)
-    assert _reasons() == {"patched": 1}
-    monkeypatch.undo()
-    assert nc.k4_update(player, ships)
+                        lambda *a, **k: called.append(1) or real(*a, **k))
+    nc.step_scan(ships)     # frame_of is the scan's (the frame table)
+    del called[:]
+    assert _native(player, ships) == want
+    assert called == []
+    assert _reasons() == {}
 
 
-def test_k4_instance_patch_falls_back(pool, monkeypatch):
+def test_k4_instance_patch_is_not_honoured(pool):
+    """An instance attribute shadowing a stood-in method (GetRadius) is not
+    obeyed: K4 reads the row's radius (the Appc contract)."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     player = _ship(pSet, "IPlayer")
     a = _ship(pSet, "IA", at=(1.0, 0.0, 0.0))
-    a.GetRadius = lambda: 99.0
     ships = [player, a]
-    assert not nc.k4_update(player, ships)
-    assert _reasons() == {"instance_patch": 1}
-    got = _update_as(monkeypatch, player, ships)
-    assert got == de.select_eligible(player, ships)
-    assert _reasons() == {"instance_patch": 2}
+    want = de.select_eligible(player, ships)
+    a.GetRadius = lambda: 99.0
+    assert _native(player, ships) == want
+    assert _reasons() == {}
 
 
-def test_k4_player_without_row_falls_back(pool):
+def test_k4_player_without_row_is_refused_hull_only(pool):
+    """A player the mirror cannot name: refused (`player`), no ship
+    eligible."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     a = _ship(pSet, "RA", at=(1.0, 0.0, 0.0))
@@ -400,18 +424,24 @@ def test_k4_player_without_row_falls_back(pool):
         def GetRadius(self):
             return 1.0
 
-    assert not nc.k4_update(_Fake(), [a])
+    de.set_current({id(a)})
+    nc.k4_update(_Fake(), [a])
+    assert de.current() == frozenset()
     assert _reasons() == {"player": 1}
 
 
-def test_k4_audit_stands_down(pool):
+def test_k4_audit_does_not_stand_down(pool):
+    """DAUNTLESS_NATIVE_AUDIT=1 no longer stands K4 down (Stage 3b §4.5):
+    the kernel decides, equal to select_eligible."""
     sets, _every = pool
     pSet = sets["K4SysA1"]
     player = _ship(pSet, "APlayer")
+    other = _ship(pSet, "AOther", at=(1.0, 0.0, 0.0))
     nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
     assert nc.audit_enabled()
-    assert not nc.k4_update(player, [player])
-    assert _reasons() == {"audit": 1}
+    ships = [player, other]
+    assert _native(player, ships) == de.select_eligible(player, ships)
+    assert _reasons() == {}
 
 
 def test_frame_table_resolved_every_step(pool, _switch):
@@ -449,7 +479,7 @@ def test_step_scan_returns_the_sets_in_play(pool):
     b = _ship(sets["K4SysB1"], "SB")
     c = _ship(None, "SC")
     st = nc.step_scan([a, b, c])
-    assert st.ok and st.reason is None
+    assert st.ok
     assert st.sets == [sets["K4SysA1"].__dict__["_nslot"],
                        sets["K4SysB1"].__dict__["_nslot"]]
 

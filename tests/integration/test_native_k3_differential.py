@@ -73,7 +73,7 @@ from engine.systems import frames
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
-                                    check_guide_asks,
+                                    check_no_refusals,
                                     check_native_attributions,
                                     check_weapon_state_paths, compare, face,
                                     fire, nebula_around, presented,
@@ -484,9 +484,9 @@ def _both(monkeypatch, odd_hull_box, ticks_per_frame, ticks=TICKS,
     return ref, nat
 
 
-def _python_reasons(counts):
-    return ({k: v for k, v in counts["k3_python_reasons"].items() if v},
-            {k: v for k, v in counts["k4_python_reasons"].items() if v})
+def _refusals(counts):
+    return ({k: v for k, v in counts["k3_refusals"].items() if v},
+            {k: v for k, v in counts["k4_refusals"].items() if v})
 
 
 # Every branch spec §7 lists, as the kernel decided it.
@@ -506,13 +506,13 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     ref, nat = _both(monkeypatch, odd_hull_box, ticks_per_frame)
     elapsed = time.perf_counter() - t0
     n = nat.rec.tally.n
-    k3_why, k4_why = _python_reasons(nat.counts)
+    k3_why, k4_why = _refusals(nat.counts)
     print("\nk3/k4 headless differential (tpf=%d): %.1f s for 2 x %d ticks;"
-          "\n  kernel records %r\n  k4 %r\n  k3_runs %d k3_asks %r "
-          "k3_guide_reasons %r\n  k4_runs %d\n  k3 python reasons %r\n  "
-          "k4 python reasons %r\n  hits %d, presented %d, events %d"
+          "\n  kernel records %r\n  k4 %r\n  k3_runs %d "
+          "k3_guide_reasons %r\n  k4_runs %d\n  k3 refusals %r\n  "
+          "k4 refusals %r\n  hits %d, presented %d, events %d"
           % (ticks_per_frame, elapsed, TICKS, dict(sorted(n.items())),
-             nat.rec.k4, nat.counts["k3_runs"], nat.counts["k3_asks"],
+             nat.rec.k4, nat.counts["k3_runs"],
              nat.counts["k3_guide_reasons"], nat.counts["k4_runs"], k3_why,
              k4_why, len([c for c in ref.rec.calls if c[0] == "hit"]),
              len([c for c in ref.rec.calls if c[0] == "hit_present"]),
@@ -529,16 +529,12 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     check_weapon_state_paths(nat.counts)
     assert nat.counts["k1_logged"]["walk_start"] > 0, round_trips(
         nat.counts)
-    # K3 and K4 decided every step: no whole-step hand-back.
-    # Native damage Task 4: K3 applies every hit itself, none handed back.
+    # K3 and K4 decided every step with no refusal (Stage 3b); K3 applied
+    # every hit itself.
     assert nat.counts["k3_native_hits"] > 0, nat.counts
-    assert nat.counts["k3_hit_python"] == 0, nat.counts["k3_hit_python_reasons"]
-    assert nat.counts["k3_runs"] > 0 and nat.counts["k3_python_steps"] == 0, \
-        nat.counts
+    assert nat.counts["k3_runs"] > 0 and not k3_why, nat.counts
     assert nat.counts["k4_runs"] == TICKS and not k4_why, nat.counts
-    # Every scan's targets and sources are scanned ships in one frame
-    # table: no torpedo's _guide is ever handed to Python.
-    check_guide_asks(nat.counts, nat.rec.tally, expected=())
+    check_no_refusals(nat.counts, nat.rec.tally)
     # The latch row compared something: a can_detect lock broke.
     assert nat.rec.latched > 0
     # Every branch happened in the kernel.

@@ -1103,8 +1103,8 @@ def test_a_patched_stood_in_method_is_not_honoured(monkeypatch, cls, name):
 # combat_k2_scan_rows) is each ship's Object handle. Since Stage 3b nothing
 # is sent to Python: a class override is not honoured (the Appc contract),
 # and what the mirror cannot name is the kernel's refusal (k2_beams.h
-# REFUSALS). The scan's unclean list (k2_scan.h) and the k2_stock flag are
-# still made; their tests below pin them, nothing acts on them. The tests
+# REFUSALS). (Stage 3b Task 4 deleted the scan's "unclean" list and the
+# k2_stock class flag, which nothing acted on.) The tests
 # drive state through the engine's own paths (registration, descriptor
 # pushes, _drop, reclassify), never by editing `_nslot` or `__class__`
 # behind the mirror.
@@ -1166,9 +1166,8 @@ def test_a_subclassed_bank_is_walked_as_stock(monkeypatch):
 
 
 def _scan_rows(ships):
-    """combat_k2_scan_rows: (handles, [(ship, handle), ...])."""
-    return _h.combat_k2_scan_rows(ships, nc._kind("Object"), nc._KIND_SHIFT,
-                                  nc._k2_seen_set)
+    """combat_k2_scan_rows: [handle, ...]."""
+    return _h.combat_k2_scan_rows(ships, nc._kind("Object"), nc._KIND_SHIFT)
 
 
 def _sub_dump(obj):
@@ -1183,18 +1182,13 @@ def _unregistered(mp, build):
         return build()
 
 
-def test_scan_rows_lists_the_unclean_ships(monkeypatch):
-    """combat_k2_scan_rows (one `_nslot` per ship, the rest from the
-    mirror) gives each ship's Object handle (-1: no row) and lists, in
-    order, the ships with something the kernel cannot walk as stock: a
-    subclassed bank and a subclassed system; a bank that never got a row
-    (its system's `_children` keeps a -2 in its place); a target that never
-    got a row (the bank's `_target` pushes -2); a row dropped through
-    `_drop` (its system's `_children` re-pushed with -2); and a ship whose
-    class was swapped to one K2 never saw without reclassify (its live
-    class is checked). A ship with no phaser system is clean. Since Stage
-    3b nothing acts on the list (k2_scan.h): the driver reads the handles,
-    and the kernel refuses what it cannot represent."""
+def test_scan_rows_reads_each_ships_handle(monkeypatch):
+    """combat_k2_scan_rows reads one `_nslot` per ship and gives each
+    ship's Object handle (-1: no row), whatever the ship holds: a
+    subclassed bank or system, a bank or a target that never got a row, a
+    dropped bank row, a ship whose class was swapped, a ship with no phaser
+    system. The kernel refuses what it cannot represent (k2_beams.h); the
+    scan names nothing else (Stage 3b Task 4 deleted its "unclean" list)."""
 
     class SubBank(ws.PhaserBank):
         def take_dwell(self):
@@ -1222,7 +1216,7 @@ def test_scan_rows_lists_the_unclean_ships(monkeypatch):
             g.GetPhaserSystem().StartFiring(v)
             v.GetPhaserSystem().StartFiring(g)
             w.tick()
-            assert _scan_rows(w.order) == ([nc.slot(s) for s in w.order], [])
+            assert _scan_rows(w.order) == [nc.slot(s) for s in w.order]
             w.ships["SubBank"].GetPhaserSystem().AddChildSubsystem(
                 SubBank("Extra"))
             w.ships["SubSystem"].SetPhaserSystem(SubSystem("Phasers"))
@@ -1249,44 +1243,10 @@ def test_scan_rows_lists_the_unclean_ships(monkeypatch):
             norow = _unregistered(mp, lambda: App.ShipClass_Create("NoRow"))
             ships = w.order + [bare, norow]
 
-            handles, bad = _scan_rows(ships)
+            handles = _scan_rows(ships)
             assert handles == [nc.slot(s) for s in w.order] + [
                 nc.slot(bare), nc.REF_NONE], handles
-            assert [s.GetName() for s, _h in bad] == [
-                "SubBank", "SubSystem", "NoRowBank", "NoRowTarget",
-                "Dropped", "Swapped"], bad
-            assert all(h == nc.slot(s) for s, h in bad), bad
-            # The driver reads only the handles.
             assert nc._k2_ship_handles(ships) == handles
-        finally:
-            w.close()
-
-
-def test_reclassify_repushes_k2_stock(monkeypatch):
-    """`reclassify` re-pushes k2_stock: a bank's class swapped to a
-    subclass and reclassified is listed by the scan, and swapped back and
-    reclassified, no longer. A swap WITHOUT reclassify is not seen (the
-    per-class caveat: the row keeps its old class's flag)."""
-
-    class SubBank(ws.PhaserBank):
-        def take_dwell(self):
-            return ws.PhaserBank.take_dwell(self)
-
-    with monkeypatch.context() as mp:
-        w = _scan_world(mp, "k2_scan_reclassify")
-        try:
-            g = w.ships["Galaxy"]
-            bank = g.GetPhaserSystem().GetWeapon(0)
-            assert _sub_dump(bank)["k2_stock"] == 1
-            with monkeypatch.context() as m:
-                m.setattr(bank, "__class__", SubBank)
-                assert _scan_rows(w.order)[1] == []     # not reclassified
-                nc.reclassify(bank)
-                assert _sub_dump(bank)["k2_stock"] == 0
-                assert _scan_rows(w.order)[1] == [(g, nc.slot(g))]
-            nc.reclassify(bank)
-            assert _sub_dump(bank)["k2_stock"] == 1
-            assert _scan_rows(w.order)[1] == []
         finally:
             w.close()
 
@@ -1294,7 +1254,7 @@ def test_reclassify_repushes_k2_stock(monkeypatch):
 def test_a_dropped_bank_row_keeps_its_place(monkeypatch):
     """A bank row dropped mid-mission (`_drop`): its system's `_children`
     is re-pushed with -2 in the bank's place, never shortened (the kernel
-    refuses that bank alone), and the scan lists the ship."""
+    refuses that bank alone); the ship's handle is read as before."""
     with monkeypatch.context() as mp:
         w = _scan_world(mp, "k2_scan_drop")
         try:
@@ -1306,32 +1266,7 @@ def test_a_dropped_bank_row_keeps_its_place(monkeypatch):
             assert len(after) == len(before)
             assert after[1] == nc.REF_UNREPRESENTABLE
             assert after[:1] + after[2:] == before[:1] + before[2:]
-            assert _scan_rows(w.order)[1] == [(g, nc.slot(g))]
             assert _verdict(w) == [nc.slot(s) for s in w.order]
-        finally:
-            w.close()
-
-
-def test_k2_stock_is_repushed_when_the_snapshot_is_taken(monkeypatch):
-    """A row pushed before the stock snapshot exists reads k2_stock 0; the
-    snapshot re-pushes every row's flag, so stock banks and systems read 1
-    after it."""
-    with monkeypatch.context() as mp:
-        w = _scan_world(mp, "k2_scan_snapshot")
-        try:
-            system = w.ships["Galaxy"].GetPhaserSystem()
-            bank = system.GetWeapon(0)
-            with monkeypatch.context() as m:
-                m.setattr(nc, "_k2_stock_bank", None)
-                m.setattr(nc, "_k2_stock_system", None)
-                nc.reclassify(bank)
-                nc.reclassify(system)
-                assert _sub_dump(bank)["k2_stock"] == 0
-                assert _sub_dump(system)["k2_stock"] == 0
-                nc.k2_snapshot_stock(host_loop)
-                assert _sub_dump(bank)["k2_stock"] == 1
-                assert _sub_dump(system)["k2_stock"] == 1
-            assert _scan_rows(w.order)[1] == []
         finally:
             w.close()
 

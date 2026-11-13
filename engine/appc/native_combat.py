@@ -175,6 +175,9 @@ _REQUIRED_BINDINGS = (
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
     "combat_torp_add", "combat_step_scan", "combat_step_serial",
+    # Stage 3b Task 4: the scan leaves a ship out, counted (its counter
+    # binding marks the build).
+    "combat_step_counts",
     "combat_k4_eligible", "combat_k3_begin", "combat_set_part_poses",
     "combat_k0_begin", "combat_k0_apply_stats", "combat_effect_take",
     "combat_effect_rebind",
@@ -391,10 +394,8 @@ def reset() -> None:
     torpedo_table_mark_dirty()
     global _step
     _step = None
-    for k in _K4_REASONS:
-        _k4_reasons[k] = 0
-    for k in _K3_REASONS:
-        _k3_reasons[k] = 0
+    for k in _K4_PY_REFUSALS:
+        _k4_refusals_py[k] = 0
     _k3_iids_sent[:] = [_K2_UNSENT, -1, -1]
     _beam_iids_sent[:] = [_K2_UNSENT, -1, -1]
     reset_beam_feed_counts()
@@ -422,6 +423,7 @@ def reset() -> None:
         # the test, as the Python caches above would).
         _h.combat_apply_reset_kinds()
         _h.combat_k4_reset_counts()
+        _h.combat_step_reset_counts()
         if _h.combat_k3_open():
             _h.combat_k3_abandon()
         _h.combat_k3_reset_counts()
@@ -512,21 +514,27 @@ def counts() -> dict:
     name was freed or unregistered before the drain; the three sum to the
     drained contacts).
 
-    K4 (`cb.eligibility`): "k4_runs" (calls the kernel decided) and
-    "k4_python_reasons" ({why: n}, the kernel's hand-backs -- scan, player,
-    nonfinite, frame, set -- summed with k4_update's own: audit, patched,
-    the step scan's reasons, ...).
+    The step scan (`cb.eligibility`, shared by K4 and K3): "scan_excluded"
+    ({ScanWhy name: n}, step_scan.h, zeros included: ships_list entries
+    left out of a step's scan -- no_row, stale, is_dead, not_ship,
+    duplicate, set -- each reason logged once).
 
-    K3 (`cb.projectiles`): the kernel's {"k3_runs", "k3_records",
-    "k3_asks": {query: n}, "k3_guide_reasons": {why: n},
-    "k3_steer_reasons": {why: n} (the steer_point ASKs: unattributed,
-    part_stale, ...; projectile_geometry.h SteerWhy, zeros included),
-    "k3_posed_steers": n (a posed target's mount or picked spot steered
-    natively)}, and
-    "k3_python_steps" / "k3_python_reasons" ({why: n}): the steps run whole
-    in Python, the kernel's begin reasons (scan, table, unrepresentable,
-    stale_ref, torpedo_xform, ship_cache) summed with run_k3's own (off,
-    audit, plain_active, scan, patched, row, guard, instances)."""
+    K4 (`cb.eligibility`): "k4_runs" (calls decided, refusals included) and
+    "k4_refusals" ({K4Refusal name: n}, k4_eligibility.h REFUSALS, zeros
+    included: player, nonfinite, frame, set -- the kernel's summed with
+    k4_update's own player and frame; each one left no ship eligible that
+    step, hull only; each reason logged once).
+
+    K3 (`cb.projectiles`): the kernel's {"k3_runs", "k3_records" (DONE
+    records: one a session), "k3_refusals" ({K3Refusal name: n},
+    k3_projectiles.h REFUSALS, zeros included; each reason logged once),
+    "k3_guide_reasons" / "k3_steer_reasons" ({why: n}: the guide and
+    steer_point refusals by detail; projectile_geometry.h SteerWhy, zeros
+    included), "k3_posed_steers": n (a posed target's mount or picked spot
+    steered natively), "k3_native_attributions", "k3_native_hits" (hits
+    applied natively) and "k3_damage_batches" / "k3_damage_batch_writes"
+    (the post-walk batches that applied the hits' writes, spec 2026-11-13
+    §3.2)}."""
     c = dict(_counts)
     c.update(_k2_steps)
     c["k0_python_step_reasons"] = dict(_k0_step_reasons)
@@ -542,16 +550,12 @@ def counts() -> dict:
         c.update(k1)
         c.update(_h.combat_k2_counts())
         k4 = _h.combat_k4_counts()
-        why = k4["k4_python_reasons"]
-        for k, n in _k4_reasons.items():
+        why = k4["k4_refusals"]
+        for k, n in _k4_refusals_py.items():
             why[k] = why.get(k, 0) + n
         c.update(k4)
-        k3 = _h.combat_k3_counts()
-        why = k3["k3_python_reasons"]
-        for k, n in _k3_reasons.items():
-            why[k] = why.get(k, 0) + n
-            k3["k3_python_steps"] += n
-        c.update(k3)
+        c.update(_h.combat_k3_counts())
+        c.update(_h.combat_step_counts())
     return c
 
 
@@ -588,6 +592,12 @@ def _self_check():
     kinds = dict(_h.combat_k2_kinds())
     if kinds != {"DONE": 0}:
         return _disable("K2 record kinds %r, not {'DONE': 0} (a stale "
+                        "build)" % (sorted(kinds.items()),))
+    # ... and K3 (k3_projectiles.h REFUSALS): an ASK kind is a build from
+    # before it.
+    kinds = dict(_h.combat_k3_kinds())
+    if kinds != {"DONE": 0}:
+        return _disable("K3 record kinds %r, not {'DONE': 0} (a stale "
                         "build)" % (sorted(kinds.items()),))
     from engine.appc import nebula_density as nd
     from engine.appc.nebula import DEFAULT_FBM_DIALS
@@ -3106,25 +3116,8 @@ def _flags(obj, h) -> dict:
                 # The native power piece's rules for this class.
                 "power_kind": _power_kind(type(obj)),
                 # The native repair piece runs this class's Update.
-                "is_repair_bay": _is_repair_bay(type(obj)),
-                # K2's ship scan (k2_scan.h): exactly a stock role class.
-                "k2_stock": _k2_stock_flag(type(obj))}
+                "is_repair_bay": _is_repair_bay(type(obj))}
     return {}
-
-
-def _k2_stock_flag(cls) -> int:
-    """k2_stock for a subsystem class: 1 when it is EXACTLY K2's stock bank
-    class or stock phaser system class (k2_snapshot_stock's), else 0 --
-    and 0 before the snapshot is taken, which re-pushes every row's flag
-    (_k2_repush_stock). The scan (k2_scan.h) pairs it with weapon_kind, so
-    a stock system among a system's banks is not taken for a bank.
-
-    A class flag: like every other one it is stale once an object's
-    `__class__` is swapped WITHOUT reclassify -- the row keeps its old
-    class's flag. Code that swaps a class under a row must call
-    reclassify. (Since Stage 3b the K2 driver no longer acts on the scan's
-    verdict: k2_phasers reads only its handles.)"""
-    return int(cls is _k2_stock_bank or cls is _k2_stock_system)
 
 
 _repair_bay_by_type: dict = {}
@@ -3532,17 +3525,12 @@ def _part_slot(leaf, names, sub):
     return names.index(name)
 
 
-def resolve_part_slots(ship, drop=True) -> None:
+def resolve_part_slots(ship) -> None:
     """Resolve and push the part slot of every subsystem of `ship`, stamped
     with the current generation, with the pose table built from the SAME
     `posed_part_names` call (R11). Only for a ship whose leaf is already
-    cached (R5); an unrigged ship has no names and pushes no slot.
-
-    `drop=False` never drops the ship's row: a table it cannot encode is
-    left as last pushed and the slots stay stale (the kernels' refusal or
-    fallback), where a boundary would drop the row (the "unrepresentable"
-    rule). (Its caller was K2's mid-walk heal, deleted with the ASK in
-    Stage 3b; resolve_stale_part_slots keeps the switch.)"""
+    cached (R5); an unrigged ship has no names and pushes no slot. A table
+    it cannot encode drops the ship's row (the "unrepresentable" rule)."""
     if not _enabled:
         return
     h = ship.__dict__.get("_nslot")
@@ -3553,7 +3541,7 @@ def resolve_part_slots(ship, drop=True) -> None:
         return
     from engine.appc import articulation
     names = articulation.posed_part_names(ship)
-    if not _push_pose_table(ship, h, _posed_flag(ship), names, drop):
+    if not _push_pose_table(ship, h, _posed_flag(ship), names, True):
         return
     if ship.__dict__.get("_nslot") != h:
         return
@@ -3587,11 +3575,10 @@ def resolve_part_slots(ship, drop=True) -> None:
         _part_pending.pop(h, None)
 
 
-def resolve_stale_part_slots(ships, drop=True) -> None:
+def resolve_stale_part_slots(ships) -> None:
     """At a step boundary: resolve every ship of `ships` whose slots were
-    resolved at an older generation (or never). `drop`: see
-    resolve_part_slots. Nothing to do -- no leafed handle maybe stale (THE
-    PENDING SET) -- costs no scan of `ships`."""
+    resolved at an older generation (or never). Nothing to do -- no leafed
+    handle maybe stale (THE PENDING SET) -- costs no scan of `ships`."""
     if not _enabled:
         return
     if _part_polled:
@@ -3604,7 +3591,7 @@ def resolve_stale_part_slots(ships, drop=True) -> None:
         if h is None:
             continue
         if _resolved_gen.get(h) != _part_gen:
-            resolve_part_slots(ship, drop)
+            resolve_part_slots(ship)
     if _part_swept != _part_gen:
         _part_prune()
 
@@ -4758,11 +4745,11 @@ def torpedo_table_rebuild(active, dedupe=False) -> int:
     """Refill the table from `active` (projectiles._active), in list order.
     A no-op with the mirror off. A torpedo in the list TWICE (update_all
     advances it twice a tick) leaves the table dirty and empty: one row
-    cannot stand for it, so K3 hands the step to Python until it is gone.
-    `dedupe` (the render feed's): give each torpedo one row, at its first
-    place, and leave the table NOT dirty; the caller marks it dirty again
-    once it has read it, so K3 never reads a table missing an entry.
-    Returns how many entries of `active` were left out as repeats."""
+    cannot stand for it. `dedupe` (the render feed's and K3's,
+    _k3_table_current): give each torpedo one row, at its first place, and
+    leave the table NOT dirty (K3 steps it once and refuses the repeated
+    entry, `table`). Returns how many entries of `active` were left out as
+    repeats."""
     global _k3_dirty
     if not _enabled:
         return 0
@@ -6063,13 +6050,8 @@ _K2_ROLES = (
     ("object", "engine.appc.objects", "ObjectClass", _K2_OBJECT_NAMES),
 )
 
-# The snapshot (k2_snapshot_stock): the stock role classes by role, taken
-# at host_loop's start. None until taken: K2 never runs before it.
-_k2_role_snapshot = None
-_k2_stock_by_role = {}
+# The host_io module the K2 driver reads (k2_snapshot_stock).
 _k2_host_io = None
-_k2_stock_bank = None
-_k2_stock_system = None
 # Classes with a row, in first-registration order (register, reclassify):
 # the classes whose flags the mirror holds (representability: a row of a
 # class not in _k2_seen_set has stale class flags).
@@ -6089,38 +6071,12 @@ _k2_iids_sent = [_K2_UNSENT, -1, -1]
 
 def k2_snapshot_stock(host_loop_module) -> None:
     """Called by host_loop once it has defined the `cb.phasers` loop body:
-    the stock role classes (the k2_stock flag's reference: K2's ship scan,
-    k2_scan.h)."""
-    global _k2_role_snapshot, _k2_host_io
-    global _k2_hl, _k2_cheats, _k2_stock_bank, _k2_stock_system
-    import importlib
-    roles = []
-    _k2_stock_by_role.clear()
-    for role, module, clsname, _names in _K2_ROLES:
-        cls = getattr(importlib.import_module(module), clsname)
-        _k2_stock_by_role[role] = cls
-        roles.append((role, cls))
-    _k2_role_snapshot = roles
-    _k2_stock_bank = _k2_stock_by_role["bank"]
-    _k2_stock_system = _k2_stock_by_role["system"]
+    the modules the K2 driver reads."""
+    global _k2_host_io, _k2_hl, _k2_cheats
     from engine import host_io
     import engine.dev_combat_cheats as cheats
     _k2_host_io = host_io
     _k2_hl, _k2_cheats = host_loop_module, cheats
-    _k2_repush_stock()
-
-
-def _k2_repush_stock() -> None:
-    """Every Subsystem row's k2_stock, re-pushed: a row registered before
-    the stock snapshot was taken pushed 0 (_k2_stock_flag). Off: nothing to
-    push (configure's resync pushes every flag)."""
-    if not _enabled:
-        return
-    sub = _kind("Subsystem")
-    fid = _fid("k2_stock")
-    for h, obj in list(_registry.items()):
-        if (h >> _KIND_SHIFT) == sub and obj.__dict__.get("_nslot") == h:
-            _call(obj, _h.combat_set_i, h, fid, _k2_stock_flag(type(obj)))
 
 
 def _k2_done() -> int:
@@ -6183,13 +6139,10 @@ def _k2_log_refusals(names) -> None:
 
 def _k2_ship_handles(ships) -> list:
     """Each ship's Object handle for begin (-1: no row; the kernel refuses
-    it, `unslotted_ship`). Read through combat_k2_scan_rows; its unclean
-    list (k2_scan.h) is no longer acted on: what the mirror cannot
-    represent is the kernel's refusal (k2_beams.h REFUSALS), and a class
-    override is not honoured (the Appc contract)."""
-    handles, _unclean = _h.combat_k2_scan_rows(
-        ships, _kind("Object"), _KIND_SHIFT, _k2_seen_set)
-    return handles
+    it, `unslotted_ship`), read through combat_k2_scan_rows. What the mirror
+    cannot represent is the kernel's refusal (k2_beams.h REFUSALS), and a
+    class override is not honoured (the Appc contract)."""
+    return _h.combat_k2_scan_rows(ships, _kind("Object"), _KIND_SHIFT)
 
 
 class _K2Walk(_K1Walk):
@@ -6244,11 +6197,10 @@ _UNSET = object()
 
 class _K2Context:
     """The per-step context the kernel cannot read from the mirror
-    (k2_beams.h, K2Context): what was sent, so `resend` sends only what an
-    effect changed. Cheap when nothing did: an int compare, the cheat flag
-    (and the player only while it is on), and the viewing set only while
-    some ship has an instance (no instance: the kernel never asks for a
-    view offset)."""
+    (k2_beams.h, K2Context), sent once at begin (no Python runs mid-walk):
+    the iids table only when its key differs from the one the kernel holds,
+    the cheat flag (and the player only while it is on), and the viewing
+    set's view offset only while some ship has an instance."""
 
     __slots__ = ("instances", "version", "iids", "cheat", "player", "view",
                  "staged", "sent")
@@ -6305,20 +6257,11 @@ class _K2Context:
                     {} if h is None or (h >> _KIND_SHIFT) != _kind("Set")
                     else {h: frames.view_offset(view)})
 
-    def python_ran(self) -> None:
-        """Non-pure Python ran (a record's effect): nothing to re-read."""
-
     def commit(self) -> None:
         """The kernel took the last delta: its table's key is the staged one."""
         if self.staged is not None:
             self.sent[:] = self.staged
             self.staged = None
-
-    def resend(self) -> None:
-        d = self.delta()
-        if d:
-            _h.combat_k2_set_ctx(d)
-            self.commit()
 
 
 class _K2PhaserContext(_K2Context):
@@ -6335,9 +6278,6 @@ class _K2PhaserContext(_K2Context):
         self.ships = ships
         self.planet_instances = planet_instances
         self.sets = ()
-        self.stale = True
-
-    def python_ran(self) -> None:
         self.stale = True
 
     def _view_delta(self, d) -> None:
@@ -6894,41 +6834,44 @@ def torpedo_feed_counts() -> dict:
 #
 # native/src/combat/include/dauntless/combat/step_scan.h is the contract.
 # host_loop calls step_scan(ships_list) once, at the top of `cb.eligibility`
-# (spec 2026-11-01 §4.1; ruling A3: K3 reuses it, never scans again). The
-# binding fills the native ship-handle array in list order and returns the
-# distinct sets in play; this module then resolves frames.frame_of(set) for
-# each of them -- EVERY step, never cached, so a set's frame changing between
-# steps (mark_mapped, an in-system hand-off) is read at once -- and sends the
-# frame table. A step is representable only when every ship has an Object
-# row of a class K2 has seen, no instance attribute shadowing one of
-# _STEP_SHIP_PATCHES, a real IsDead, is a ShipClass (an engine ObjectClass
-# subclass may override a read method: ProximityCheck.GetRadius) and has a
-# representable set; and no ship is listed twice. A class method patched
-# since is not a reason (spec Part A, phase 6 A3).
+# (spec 2026-11-01 §4.1; ruling A3: K3 reuses it). The binding fills the
+# native ship-handle array in list order and returns the distinct sets in
+# play; this module then resolves frames.frame_of(set) for each of them --
+# EVERY step, never cached, so a set's frame changing between steps
+# (mark_mapped, an in-system hand-off) is read at once -- and sends the
+# frame table. A ship the scan cannot represent (no Object row, a stale
+# one, no real IsDead, not a ShipClass, listed again, an unnameable set) is
+# LEFT OUT of it, counted per ship in counts()["scan_excluded"] and logged
+# once per reason: never the whole step (Stage 3b spec 2026-11-13 §4.6; our
+# design). An instance attribute or a class override is not looked for
+# (the Appc contract, Mark 2026-11-13).
 
-#: Instance attributes that send the step to Python: the methods K3/K4 stand
-#: in for on a ship (spec §7's override list).
-_STEP_SHIP_PATCHES = (
-    "GetContainingSet", "GetTranslate", "SetTranslateXYZ", "GetVelocityTG",
-    "IsDead", "GetWorldLocation", "GetRadius", "GetBaseRadius",
-    "GetScale")
+#: What each step-scan exclusion means, for its one log line.
+_SCAN_EXCLUDED_TEXT = {
+    "no_row": "a ship in ships_list has no mirror row",
+    "stale": "a ship in ships_list names a freed mirror row",
+    "is_dead": "a ship in ships_list has no real IsDead",
+    "not_ship": "an entry of ships_list is not a ShipClass",
+    "duplicate": "a ship is listed twice in ships_list (the first kept)",
+    "set": "a ship in ships_list is in a set the mirror cannot name",
+}
 
 
 class _StepScan:
     """One step's scan, as K4 and K3 read it: `ships` (the list scanned),
-    `ok`, `reason` (why not ok, else None), `sets` (Set handles in play),
+    `ok` (True: the scan is always usable), `sets` (Set handles in play),
     `frames` (the table sent), `keys` (frame key -> the id interned for this
-    step) and `serial` (the native scan's, combat_step_serial: K3's begin
-    refuses a scan taken since). `k4_fresh` is True until K4 has used it."""
+    step) and `serial` (the native scan's, combat_step_serial: the drivers
+    re-scan when the native state has been scanned since). `k4_fresh` is
+    True until K4 has used it."""
 
-    __slots__ = ("ships", "ok", "reason", "sets", "frames", "keys",
-                 "k4_fresh", "serial")
+    __slots__ = ("ships", "ok", "sets", "frames", "keys", "k4_fresh",
+                 "serial")
 
     def __init__(self, ships) -> None:
         self.ships = ships
         self.serial = -1
         self.ok = False
-        self.reason = None
         self.sets = []
         self.frames = []
         self.keys = {}
@@ -6950,8 +6893,8 @@ def _frames():
 def _step_frames(sets, keys) -> list:
     """[(set_handle, key_id, ax, ay, az), ...]: frames.frame_of for each set
     handle, the frame key interned in `keys` (this step's; -1: frame_of
-    returned None). A handle with no live object gets no entry (the kernel
-    then hands any compare needing it back to Python)."""
+    returned None). A handle with no live object gets no entry (a compare
+    needing it is the kernels' `frame` refusal)."""
     frame_of = _frames().frame_of
     table = []
     for h in sets:
@@ -6972,39 +6915,45 @@ def _step_frames(sets, keys) -> list:
 
 def step_scan(ships) -> _StepScan:
     """Scan `ships` (the step's ships_list) into the native step state and
-    send this step's frame table; returns the _StepScan K4 and K3 read."""
+    send this step's frame table; returns the _StepScan K4 and K3 read. A
+    ship the scan leaves out is counted (scan_excluded) and its reason
+    logged once. A frame_of that raises leaves that set out of the table
+    (a compare that needs it is the kernels' `frame` refusal)."""
     global _step
     # A step boundary: K3 (and the kernels after it) read fresh part slots.
     resolve_stale_part_slots(ships)
     st = _StepScan(ships)
     _step = st
-    # A dirty torpedo table is rebuilt BEFORE the native scan checks the
-    # rows, so every torpedo's set is framed now, not asked for later.
-    # (_k3_fallback's own rebuild stays as a safety: a no-op by then.)
-    proj = _k3_proj
-    if _k3_dirty and proj is not None \
-            and type(proj._active) is proj._ActiveList:
-        torpedo_table_rebuild(proj._active)
-    if _k2_role_snapshot is None:
-        why = "unsnapped"
-    else:
-        ok, why, sets = _h.combat_step_scan(
-            ships, _kind("Object"), _KIND_SHIFT, _k2_seen_set,
-            _STEP_SHIP_PATCHES)
-        if ok:
-            try:
-                table = _step_frames(sets, st.keys)
-            except Exception:
-                why = "frame"   # Python's own compare raises the same way
-            else:
-                _h.combat_step_frames(table)
-                st.ok = True
-                st.sets = sets
-                st.frames = table
-                st.serial = _h.combat_step_serial()
-                return st
-    st.reason = why
-    _h.combat_step_reset()
+    # The torpedo table is made current BEFORE the native scan reads the
+    # rows, so every torpedo's set (and its target's and source's) is
+    # framed now.
+    _k3_table_current()
+    sets, fresh = _h.combat_step_scan(ships, _kind("Object"), _KIND_SHIFT)
+    for why in fresh:
+        _log_once(("scan_excluded", why), "torpedoes and eligibility: %s "
+                  "-- that ship is left out of the step (scan_excluded %s)"
+                  % (_SCAN_EXCLUDED_TEXT.get(why, why), why))
+    table = []
+    for h in sets:
+        try:
+            table.extend(_step_frames((h,), st.keys))
+        except Exception:
+            pass        # no entry: the kernels refuse what needs it (frame)
+    _h.combat_step_frames(table)
+    st.ok = True
+    st.sets = sets
+    st.frames = table
+    st.serial = _h.combat_step_serial()
+    return st
+
+
+def _current_scan(ships) -> _StepScan:
+    """This step's scan of `ships`, re-taken when there is none, it is
+    another list's, or the native state was scanned since (its serial)."""
+    st = _step
+    if st is None or st.ships is not ships \
+            or st.serial != _h.combat_step_serial():
+        st = step_scan(ships)
     return st
 
 
@@ -7024,68 +6973,41 @@ def clear_step() -> None:
 #
 # native/src/combat/include/dauntless/combat/k4_eligibility.h is the
 # contract. damage_eligibility.update resolves the player as it always has,
-# then (switch on) calls k4_update: the kernel returns the indices of the
-# ships select_eligible would add after the player, and this builds the same
-# id set. select_eligible stays the reference: k4_update returns False (the
-# caller runs it) when the step stands down (audit), a function K4 stands in
-# for is patched (_K4_FUNCTIONS, snapshotted when damage_eligibility is
-# defined), the step scan is not representable, the player has no usable
-# row, max_count or a weight is not a plain number -- or the kernel hands
-# back (a non-finite radius, position or score, a missing frame).
+# then (switch on) calls k4_update, which always decides (Stage 3b spec
+# 2026-11-13 §4.4): the kernel returns the indices of the ships
+# select_eligible would add after the player, and this builds the same id
+# set. What it cannot decide -- a player with no mirror row (`player`), a
+# non-finite radius, position or score, a set with no frame or an
+# unnameable one -- is a counted refusal (counts()["k4_refusals"], logged
+# once) whose outcome is NO ship eligible this step: hull only (our design,
+# the do-nothing outcome). A ship the step scan left out is never eligible.
+# The stock select_eligible's max_count default and damage_eligibility's
+# weights are read at each call.
 
-#: (module name, names) K4 stands in for; damage_eligibility's own are
-#: added by k4_snapshot_stock.
-_K4_FUNCTIONS = (
-    ("engine.systems.frames", ("system_distance", "offset_between",
-                               "frame_of", "containing_set", "local_in",
-                               "_xyz")),
-    ("engine.core.ids", ("implements",)),
-    ("math", ("dist",)),
-)
-_K4_REASONS = ("audit", "patched", "unsnapped", "ships", "player",
-               "max_count", "weights", "frame", "no_row", "unseen",
-               "instance_patch", "stale", "is_dead", "not_ship",
-               "duplicate", "set")
-_k4_reasons = dict.fromkeys(_K4_REASONS, 0)
-_k4_snapshot = None
+#: The driver's own refusals (the kernel counts the rest: k4_eligibility.h
+#: K4Refusal), summed into counts()["k4_refusals"].
+_K4_PY_REFUSALS = ("player", "frame")
+_k4_refusals_py = dict.fromkeys(_K4_PY_REFUSALS, 0)
+#: What each K4 refusal means, for its one log line.
+_K4_REFUSAL_TEXT = {
+    "player": "the player has no mirror row",
+    "nonfinite": "a ship's radius, position or score is not finite",
+    "frame": "a set it must compare has no frame",
+    "set": "a set it must compare has no mirror row",
+}
 _k4_de = None
+_k4_select = None
 _K4_EXACT = float(2 ** 53)
 
 
 def k4_snapshot_stock(de_module) -> None:
     """Called by engine.appc.damage_eligibility once it is defined: the
-    identity snapshot k4_update compares against."""
-    global _k4_snapshot, _k4_de
-    mods = [(de_module, ("select_eligible", "_radius"))]
-    for name, names in _K4_FUNCTIONS:
-        mods.append((importlib.import_module(name), names))
-    snap = []
-    for mod, names in mods:
-        get = operator.attrgetter(*names)
-        values = get(mod)
-        if len(names) == 1:
-            values = (values,)
-        snap.append((mod, get, len(names) == 1, values))
-    _k4_snapshot = snap
+    module k4_update reads its weights from, and the stock select_eligible
+    whose max_count default it reads (a select_eligible patched since is
+    not obeyed)."""
+    global _k4_de, _k4_select
     _k4_de = de_module
-
-
-def _k4_unchanged() -> bool:
-    for mod, get, one, values in _k4_snapshot:
-        try:
-            now = get(mod)
-        except AttributeError:
-            return False
-        if one:
-            now = (now,)
-        if now != values:
-            return False
-    return True
-
-
-def _k4_python(why: str) -> bool:
-    _k4_reasons[why] += 1
-    return False
+    _k4_select = de_module.select_eligible
 
 
 def _k4_weight(w):
@@ -7115,82 +7037,128 @@ def _k4_player_frame(st, player) -> bool:
     return True
 
 
-def k4_update(player, ships) -> bool:
-    """damage_eligibility.update's body through K4: True when the kernel
-    decided (the eligible set is stored), False when the caller must run
-    select_eligible (counted by why in counts()["k4_python_reasons"])."""
-    if _audit:
-        return _k4_python("audit")
-    if _k4_snapshot is None or not _k4_unchanged():
-        return _k4_python("patched")
-    t = type(ships)
-    if t is not list and t is not tuple:
-        return _k4_python("ships")
+def _k4_refused(why: str) -> None:
+    """The kernel refused (or the driver did): nothing eligible, hull only.
+    `why` is logged the first time it is counted."""
+    _log_once(("k4_refusal", why), "damage eligibility: %s -- no ship's "
+              "subsystems are eligible this step, hull only (k4_refusal %s)"
+              % (_K4_REFUSAL_TEXT.get(why, why), why))
+
+
+def k4_update(player, ships) -> None:
+    """damage_eligibility.update's body through K4: the eligible set is
+    always stored (counts()["k4_runs"]); a refusal stores the empty set."""
+    if _k4_de is None:
+        from engine.appc import damage_eligibility  # noqa: F401 (snapshot)
+    de = _k4_de
+    if type(ships) is not list and type(ships) is not tuple:
+        ships = list(ships)
+    # A scan K4 has already used is re-taken (a second call in one step may
+    # pass the same list, reordered in place).
     st = _step
-    if st is None or not st.k4_fresh or st.ships is not ships:
+    if st is None or not st.k4_fresh:
         st = step_scan(ships)
+    else:
+        st = _current_scan(ships)
     st.k4_fresh = False
-    if not st.ok:
-        return _k4_python(st.reason)
+    why = None
     if player is None:
         ph = REF_NONE
     else:
         ph = slot(player)
-        if ph is None or type(player) not in _k2_seen_set \
-                or not player.__dict__.keys().isdisjoint(_STEP_SHIP_PATCHES):
-            return _k4_python("player")
-        if not _k4_player_frame(st, player):
-            return _k4_python("frame")
-    de = _k4_de
-    kw = de.select_eligible.__kwdefaults__
+        if ph is None:
+            why = "player"
+        elif not _k4_player_frame(st, player):
+            why = "frame"
+    if why is not None:
+        _k4_refusals_py[why] += 1
+        _k4_refused(why)
+        de.set_current(frozenset())
+        return
+    kw = _k4_select.__kwdefaults__
     max_count = kw.get("max_count") if kw else None
-    if type(max_count) is not int:
-        return _k4_python("max_count")
+    pw, sw = _k4_weight(de.PROX_WEIGHT), _k4_weight(de.SIZE_WEIGHT)
+    if type(max_count) is not int or pw is None or sw is None:
+        # Our own module's constants: a value no stock code can produce.
+        raise TypeError("damage_eligibility: max_count must be an int and "
+                        "the weights plain numbers (K4)")
     # `len(eligible) >= max_count`: any value past the list's length (or
     # below 0) decides the same as this clamp.
     max_count = max(-1, min(max_count, 1 << 62))
-    pw, sw = _k4_weight(de.PROX_WEIGHT), _k4_weight(de.SIZE_WEIGHT)
-    if pw is None or sw is None:
-        return _k4_python("weights")
-    idx = _h.combat_k4_eligible(ph, max_count, pw, sw)
+    idx, fresh = _h.combat_k4_eligible(ph, max_count, pw, sw)
     _compute_taken(4)
-    if idx is None:
-        return False            # counted by the kernel, by why
-    ids = {id(player)} if player is not None else set()
+    if fresh is not None:
+        _k4_refused(fresh)
+    if idx is None:             # refused (counted by the kernel)
+        de.set_current(frozenset())
+        return
+    ids = set()
+    if player is not None:
+        ids.add(id(player))
     for i in idx:
         ids.add(id(ships[i]))
     de.set_current(ids)
-    return True
 
 # ── K3: the native torpedo kernel's driver (phase 3) ────────────────────────
 #
 # native/src/combat/include/dauntless/combat/k3_projectiles.h is the contract.
 # projectiles.update_all (switch on, `_active` not empty) calls run_k3: the
 # kernel walks update_all's decision steps 0-3 over the torpedo table and this
-# step's scan (the one `cb.eligibility` took for the same ships_list) and
-# returns ASKs -- each answered here by exactly the Python it stands for --
-# then one DONE, which this applies: the write log into the torpedoes'
-# Python attributes (not pushed back: the row already holds every value), the
-# hits built with Python's object identities, expire() in the kernel's order.
+# step's scan (the one `cb.eligibility` took for the same ships_list) in ONE
+# call that returns DONE, which this applies: the write log into the
+# torpedoes' Python attributes (not pushed back: the row already holds every
+# value; Stage 3c moves this write-back), the hits built with Python's object
+# identities, expire() in the kernel's order, then the hits' damage in one
+# post-walk batch. No Python runs inside the session (Stage 3b spec
+# 2026-11-13 §4.1): what the kernel cannot decide is a counted refusal
+# (counts()["k3_refusals"], each reason logged once) with its stated
+# outcome -- the torpedo flies on with no hit test, is not stepped, or (a hit
+# the damage chain refuses) is spent without its hit (k3_projectiles.h
+# REFUSALS). No whole-step stand-down is left: a plain `_active` list, a
+# plain `ship_instances` mapping, the audit and a stale scan all run the
+# kernel (§4.6).
 #
 # WHAT K3 STANDS IN FOR: update_all's decision steps and the module
 # functions, constants and Torpedo / ship methods they call, computed from
 # the mirror. A module function, constant or class method patched since is
-# NOT obeyed (spec Part A, phase 6 A3); a constant reaches the kernel when it
-# is pushed (push_globals, resync). The whole-step fallbacks left are
-# representability (off, audit, plain_active, instances, scan, row; "patched"
-# now only before the snapshot). The static guard that no ENGINE class
+# NOT obeyed (the Appc contract); a constant reaches the kernel when it is
+# pushed (push_globals, resync). The static guard that no ENGINE class
 # overrides a stood-in method is tests/unit/test_native_k3_override_guard.py.
 
-# "guard" is no longer emitted (the class watch is gone): kept as a key.
-_K3_REASONS = ("off", "audit", "plain_active", "scan", "patched", "row",
-               "guard", "instances")
-_k3_reasons = dict.fromkeys(_K3_REASONS, 0)
 # The key of the iids table the K3 kernel holds (it keeps its own, apart from
 # K2's): as _k2_iids_sent.
 _k3_iids_sent = [_K2_UNSENT, -1, -1]
 _k3_proj = None
-_k3_ask = None
+
+#: What each K3 refusal means, for its one log line.
+_K3_REFUSAL_TEXT = {
+    "table": "an _active entry has no torpedo row (a repeat or a "
+             "non-Torpedo) -- not stepped",
+    "unrepresentable": "a torpedo field the mirror cannot hold -- not "
+                       "stepped",
+    "torpedo_xform": "a torpedo with no live transform -- not stepped",
+    "stale_ref": "a torpedo's target, source or set has no mirror row -- "
+                 "it flies on, no hit test",
+    "ship_cache": "a ship whose position or bound the mirror cannot read -- "
+                  "never hit",
+    "frame": "a set with no frame -- the torpedo flies on, no hit test",
+    "steer_point": "a steer point the mirror cannot compute -- the torpedo "
+                   "flies on, no hit test",
+    "guide": "a guide the mirror cannot decide (its target left out of the "
+             "step) -- the torpedo flies on, no hit test",
+    "shields_block": "a target's shields the mirror cannot read -- the "
+                     "torpedo flies on, no hit test",
+    "bubble": "a shield bubble the mirror cannot intersect -- the torpedo "
+              "flies on, no hit test",
+    "resolve_hit": "a hit point the mirror cannot resolve -- the torpedo "
+                   "flies on, no hit test",
+    "hit_context": "the step's damage context cannot be represented -- the "
+                   "hit is not applied, the torpedo spent",
+    "hit_unrepresentable": "a hit on a ship the mirror cannot name whole -- "
+                           "not applied, the torpedo spent",
+    "hit_fallback": "a hit the native damage chain cannot apply -- not "
+                    "applied, the torpedo spent",
+}
 
 
 def k3_snapshot_stock() -> None:
@@ -7200,86 +7168,99 @@ def k3_snapshot_stock() -> None:
     _k3_proj = importlib.import_module("engine.appc.projectiles")
 
 
-def _k3_python(why: str):
-    _k3_reasons[why] += 1
-    return None
+def _k3_log_refusals(names) -> None:
+    """The K3 refusals counted for the first time: one line each."""
+    for name in names:
+        _log_once(("k3_refusal", name), "torpedoes: %s (k3_refusal %s)"
+                  % (_K3_REFUSAL_TEXT.get(name, name), name))
 
 
-def _k3_fallback(all_ships, ship_instances):
-    """Why this `cb.projectiles` step must run whole in Python, or None."""
-    if not _switch:
-        return "off"
-    # The kernel's own can_detect would bypass the audit (as K2).
-    if _audit:
-        return "audit"
-    proj = _k3_proj
-    if proj is None or _k2_role_snapshot is None:
-        return "patched"
-    if type(proj._active) is not proj._ActiveList:
-        return "plain_active"
-    if ship_instances is not None \
-            and type(ship_instances) is not _tracked_instances():
-        return "instances"
-    st = _step
-    if st is None or st.ships is not all_ships or not st.ok:
-        return "scan"
-    if _k3_dirty:
-        # A list mutation the rows could not follow (a reorder, a slice, a
-        # clear): never hand the kernel a stale table.
-        torpedo_table_rebuild(proj._active)
-        if _k3_dirty:
-            return "row"        # a torpedo listed twice: no row can hold it
-    return None
+def _k3_table_current() -> None:
+    """Make the torpedo table hold one row per torpedo of `_active`, in list
+    order, before a scan or a K3 session reads it: rebuilt when dirty, when
+    `_active` is a plain list (nothing keeps its rows in step) or when the
+    row count is not the list's (a repeat or a non-Torpedo entry: each
+    torpedo then gets one row, at its first place, and the kernel refuses
+    the entries left over, `table`)."""
+    if not _enabled:
+        return
+    proj = _k3_proj or sys.modules.get("engine.appc.projectiles")
+    if proj is None:
+        return
+    active = proj._active
+    if type(active) is not proj._ActiveList:
+        torpedo_table_mark_dirty()
+    if _k3_dirty or len(_k3_rows) != len(active):
+        torpedo_table_rebuild(active, dedupe=True)
 
 
-def run_k3(dt, all_ships, ship_instances):
-    """projectiles.update_all's body through K3: the `hits` list it returns,
-    or None when the caller must run the Python body (counted by why in
-    counts()["k3_python_reasons"]).
+class _K3Context(_K2Context):
+    """K3's per-step context: K2's, with a view offset for EVERY set of the
+    step scan and for -1 (no set), not only the viewing set's, so a hit on
+    a ship with an instance in any set is resolved natively (Stage 3b spec
+    §4.3). Read at begin: no Python runs mid-walk."""
 
-    EXCEPTIONS. Any exception between begin and DONE (an ASK's Python
-    raising: a target's GetVelocityTG inside an ASK guide, say) abandons the
-    session and re-raises. Nothing has been applied then -- the kernel writes
-    every age and position at DONE -- whereas the Python body would already
-    have advanced, aged and TTL-placed the torpedoes before the one that
-    raised. Exceptions propagate exactly as today otherwise (`cb.projectiles`
-    is only a profiler scope); an exception from expire() (an
-    ET_TORPEDO_EXITED_SET handler) comes after every write was applied, as in
-    Python."""
+    __slots__ = ("scan",)
+
+    def __init__(self, ship_instances, scan) -> None:
+        super().__init__(ship_instances, _k3_iids_sent)
+        self.scan = scan
+
+    def _view_delta(self, d) -> None:
+        if not self.iids:
+            return
+        frames = _frames()
+        offsets = {REF_NONE: None}
+        for h in self.scan.sets:
+            pSet = _registry.get(h)
+            if pSet is not None:
+                offsets[h] = frames.view_offset(pSet)
+        d["view_offsets"] = offsets
+
+
+def run_k3(dt, all_ships, ship_instances) -> list:
+    """projectiles.update_all's body through K3: always the (empty) `hits`
+    list -- the step's hits are applied here, after the expiries.
+
+    EXCEPTIONS. Exceptions propagate exactly as today (`cb.projectiles` is
+    only a profiler scope). The kernel walk runs no Python, so nothing can
+    raise inside the session but a protocol error, which abandons it; an
+    exception from expire() (an ET_TORPEDO_EXITED_SET handler) comes after
+    every write was applied, as in Python."""
     drain()                     # a session start (ruling R2)
-    why = _k3_fallback(all_ships, ship_instances)
-    if why is not None:
-        return _k3_python(why)
-    proj = _k3_proj
-    st = _step
-    cx = _K2Context(ship_instances, _k3_iids_sent)
+    if _k3_proj is None:
+        k3_snapshot_stock()
+    st = _current_scan(all_ships)
+    _k3_table_current()
+    plain = (ship_instances is not None
+             and type(ship_instances) is not _tracked_instances())
+    cx = _K3Context(None if plain else ship_instances, st)
     ctx = cx.delta()
+    if plain:
+        # A plain mapping (a test's): its table is built and sent every
+        # step, and the key reads unsent, as K2's.
+        ctx["iids"] = _iids_table(ship_instances)
+        cx.iids = ctx["iids"]
+        cx._view_delta(ctx)
     ctx["trace"] = _k2_host_io._h is not None
-    ctx["n_active"] = len(proj._active)
+    ctx["n_active"] = len(_k3_proj._active)
     ctx["scan_serial"] = st.serial
     now_, use_memo, drift = _k1_clocks()
     # Everything the walk needs is made BEFORE begin: from begin on, only
     # _k3_walk's try (which abandons) may raise, or the session leaks and
     # every later begin throws.
-    global _k3_ask
-    if _k3_ask is None:
-        _k3_ask = _h.combat_k3_kinds()["ASK"]
     walk = _K1Walk()
-    why = _h.combat_k3_begin(dt, (now_, drift), use_memo, ctx)
-    cx.commit()                 # begin takes the context, reason or not
-    if why is not None:
-        return None             # counted by the kernel
-    return _k3_walk(dt, ship_instances, st, walk, _k3_ask)
+    _h.combat_k3_begin(dt, (now_, drift), use_memo, ctx)
+    if plain:
+        _k3_iids_sent[:] = [_K2_UNSENT, -1, -1]
+    else:
+        cx.commit()             # begin took the context
+    return _k3_walk(ship_instances, walk)
 
 
-def _k3_walk(dt, ship_instances, st, walk, ask):
+def _k3_walk(ship_instances, walk) -> list:
     try:
         rec = _h.combat_k3_next()
-        while rec[0] == ask:
-            # No heal here: a K3 slot read after an ASK is a steer point,
-            # whose PartStale is a steer_point ASK.
-            _h.combat_k3_answer(_k3_answer(rec, walk, dt, ship_instances, st))
-            rec = _h.combat_k3_next()
         _h.combat_k3_end()
     except BaseException:
         if _h.combat_k3_open():
@@ -7287,7 +7268,9 @@ def _k3_walk(dt, ship_instances, st, walk, ask):
         raise
     finally:
         _compute_taken(3)
-    _kind, writes, expired, hits = rec
+    _kind, writes, expired, hits, fresh = rec
+    if fresh:
+        _k3_log_refusals(fresh)
     rows = _k3_rows
     # Every handle to its object BEFORE any expire(): `_active.remove` drops
     # the torpedo's row (and its _k3_rows entry).
@@ -7310,7 +7293,7 @@ def _k3_walk(dt, ship_instances, st, walk, ask):
     for t in expiring:
         expire(t)
     # THE HITS: applied here, after every ET_TORPEDO_EXITED_SET (K3M §A6),
-    # each fully before the next; none is handed to host_loop.
+    # in one post-walk batch; none is handed to host_loop.
     if out:
         _k3_apply_hits(out, ship_instances, walk)
     return []
@@ -7345,45 +7328,6 @@ def _k3_apply(writes, rows, walk) -> None:
             if t._scan_live == proj._scan_gen and not proj._scan_dirty:
                 proj._scan_table().set_velocity(t.GetObjID(), v.x, v.y, v.z)
         d["_age"] = age
-
-
-def _k3_answer(rec, walk, dt, ship_instances, st):
-    """An ASK's answer: exactly the Python the kernel stands in for
-    (k3_projectiles.h, RECORDS), on the live objects."""
-    query, args = rec[1], rec[2:]
-    if query == "guide":
-        _k3_proj._guide(_k3_rows[args[0]], dt)
-        return None
-    if query == "steer_point":
-        p = _k3_proj._steer_point(_k3_rows[args[0]], walk.obj(args[1]),
-                                  args[2])
-        return (p.x, p.y, p.z)
-    if query == "frame":
-        # Interned in THIS step's keys, so ids match the table K4 sent. A set
-        # with no live object has no entry: None (frame_of None).
-        entry = _step_frames((args[0],), st.keys)
-        return entry[0][1:] if entry else None
-    from engine.appc import combat
-    if query == "shields_block":
-        return bool(combat.shields_block(walk.obj(args[0])))
-    if query == "bubble":
-        p = combat.shield_bubble_entry(walk.obj(args[0]), TGPoint3(*args[1]),
-                                       TGPoint3(*args[2]), args[3])
-        return None if p is None else (p.x, p.y, p.z)
-    if query == "resolve_hit":
-        target = walk.obj(args[0])
-        origin = TGPoint3(*args[1])
-        fallback = TGPoint3(*args[4])
-        direction = None if args[2] is None else TGPoint3(*args[2])
-        p, n = combat._resolve_hit_point(
-            ship_instances=ship_instances, ship=target, ray_origin=origin,
-            ray_direction=direction, max_dist=args[3],
-            fallback_point=fallback)
-        tier = ("origin" if p is origin else "fallback" if p is fallback
-                else "mesh" if n is not None else "sphere")
-        return ((p.x, p.y, p.z),
-                None if n is None else (n.x, n.y, n.z), tier)
-    raise RuntimeError("combat K3: unknown ASK %r" % (query,))
 
 
 # ── Native damage: the class rules (spec 2026-11-02-native-damage §4.2) ─────
@@ -7798,32 +7742,24 @@ def _kernel_hits_landed(ship_instances) -> None:
 def _k3_apply_hits(hits, ship_instances, walk) -> None:
     """THE HITS (k3_projectiles.h): host_loop's hit loop, natively, after
     the step's expiries. `hits` is _k3_walk's list of (torpedo, ship,
-    hit_point, hit_normal); a hit the kernel hands back runs here, in its
-    place, exactly as host_loop runs it (the kernel counts it,
-    "k3_hit_python")."""
-    from engine.appc import combat
+    hit_point, hit_normal), the kernel's own hits() as objects (a spy's
+    view: the kernel applies its own). ONE binding call: every hit
+    computed, then their writes applied in one batch and their entries
+    appended (Stage 3b spec §3.2); a hit the damage chain refuses is not
+    applied (its torpedo is already spent), counted and logged once."""
     pulse = _kdmg_ctx("torpedo", ship_instances)
     prev = _h.combat_set_applier(_applier_context(walk))
     try:
-        i = 0
-        while i < len(hits):
-            k = _h.combat_k3_apply_hits(i, pulse)
-            if k > i:
-                _kernel_hits_landed(ship_instances)
-            if k >= len(hits):
-                break
-            t, ship, point, normal = hits[k]
-            combat.apply_hit(ship, t._damage, point,
-                             source=t._source_ship, normal=normal,
-                             ship_instances=ship_instances,
-                             weapon_type="torpedo", hardpoint_weapon=t,
-                             shield_point=t._bubble_entry)
-            i = k + 1
+        applied, fresh = _h.combat_k3_apply_hits(pulse)
+        if applied:
+            _kernel_hits_landed(ship_instances)
     finally:
         _h.combat_set_applier(prev)
         # apply_hits' compute is K3's (released and timed with next()'s):
         # into k3.compute, beside the walk's, never the next session's.
         _compute_taken(3)
+    if fresh:
+        _k3_log_refusals(fresh)
 
 
 if available():

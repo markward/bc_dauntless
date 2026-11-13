@@ -220,8 +220,8 @@ TEST(ProjectileGeometry, GuideNoTargetAndMissingFrame) {
 }
 
 // _target_visible's compare (projectiles.py:1052): a source or target set
-// with no frame entry is NOT a frame ASK -- Python's offset_between raise
-// there is swallowed into True -- but the whole _guide, handed to Python.
+// with no frame entry is NOT need_frame -- Python's offset_between raise
+// there is swallowed into True -- but need_guide (K3 refuses the guide).
 TEST(ProjectileGeometry, GuideSourceFrameMissingIsWholeGuide) {
     World w;
     const int64_t a = w.set(), c = w.set();
@@ -266,8 +266,9 @@ TEST(ProjectileGeometry, GuideSpeedGate) {
     EXPECT_TRUE(std::isnan(r.writes[2].value[0]));
 }
 
-// Dead target: ballistic; a target with no real IsDead (a stub records
-// telemetry) or a stale one: Python's whole _guide.
+// Dead target: ballistic. A target with no real IsDead (a stub, truthy in
+// Python) is dead too, natively (Stage 3b spec §4.3). A stale one, or an
+// unrepresentable field the guide reads: need_guide.
 TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     World w;
     const int64_t s = w.set();
@@ -279,7 +280,8 @@ TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     EXPECT_EQ(w.guide(h).n_writes, 0);
     w.m.set_i(tgt, Field::_dead, 0);
     w.m.set_i(tgt, Field::has_real_is_dead, 0);
-    EXPECT_EQ(w.guide(h).status, St::need_guide);
+    EXPECT_EQ(w.guide(h).status, St::done);
+    EXPECT_EQ(w.guide(h).n_writes, 0);
     w.m.set_i(tgt, Field::has_real_is_dead, 1);
     // An unrepresentable row field the guide reads.
     w.m.torpedoes().set_unrepresentable(h, TorpField::_last_target_vel);

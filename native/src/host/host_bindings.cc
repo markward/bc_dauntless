@@ -36,7 +36,6 @@
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/k1_fire_control.h"
 #include "dauntless/combat/k2_beams.h"
-#include "dauntless/combat/k2_scan.h"
 #include "dauntless/combat/k3_projectiles.h"
 #include "dauntless/combat/k4_eligibility.h"
 #include "dauntless/combat/mirror.h"
@@ -4039,29 +4038,15 @@ BodyFramePoint to_body_frame(const scenegraph::Instance& inst,
 namespace {
 
 // ── combat_k2_scan_rows ──────────────────────────────────────────────────────
-// The K2 driver's per-ship check before begin (native_combat._k2_ship_handles),
+// The K2 driver's per-ship read before begin (native_combat._k2_ship_handles),
 // a C loop: it runs every tick over every ship. It reads ONE instance-dict
 // entry per ship, its "_nslot" (raw CPython calls, so it stays cheap in a
-// Debug build too); the rest is answered from the mirror by
-// k2_unclean_ships (k2_scan.h: the ship's phaser system, its banks, their
-// targets, each row's k2_stock class flag), never by a bank's dict (phase 6
-// follow-up 3b). An instance attribute shadowing a method is not looked for
-// (spec Part A).
-//
-// Returns (handles, unclean). Each ship's handle is its __dict__["_nslot"]
-// when that is an Object handle (`(h >> kind_shift) == obj_kind`), else -1
-// (no row, never checked). `unclean` is (ship, handle), in order, for each
-// ship with a row whose LIVE class (type(ship)) is not in `seen`
-// (native_combat._k2_seen_set: one set lookup per ship), or that
-// k2_unclean_ships lists (since Stage 3b the driver reads only `handles`:
-// k2_scan.h).
-//
-// PER CLASS for the ship: a ship whose
-// `__class__` was swapped without reclassify is caught while its new class
-// is unseen, and not once an object of that class has registered. Its
-// phaser system's, banks' and targets' classes are NOT read live: they are
-// the rows' class flags (k2_stock, weapon_kind) and refs as last pushed, so
-// a class swapped under one of them needs reclassify to be seen at all.
+// Debug build too). Returns each ship's handle: its __dict__["_nslot"] when
+// that is an Object handle (`(h >> kind_shift) == obj_kind`), else -1 (no
+// row: the kernel refuses that ship, k2_beams.h). Nothing else is read:
+// what the mirror cannot represent is the kernel's refusal, and a class
+// override is not honoured (the Appc contract; Stage 3b deleted the
+// "unclean" list and the k2_stock class flag, which nothing acted on).
 
 // The object's instance dict, borrowed, or nullptr (no error set) when it
 // has none. The materialized dict the Python driver's `obj.__dict__` reads.
@@ -4079,13 +4064,6 @@ int k2_holds(PyObject* d, PyObject* const* names, Py_ssize_t n) {
         if (r != 0) return r;
     }
     return 0;
-}
-
-// 1: type(o) is in `seen`; 0: not; -1: error.
-int k2_in_seen(PyObject* seen, PyObject* o) {
-    PyObject* t = reinterpret_cast<PyObject*>(Py_TYPE(o));
-    return PyAnySet_Check(seen) ? PySet_Contains(seen, t)
-                                : PySequence_Contains(seen, t);
 }
 
 struct K2ScanNames {
@@ -4108,8 +4086,7 @@ int k2_is_kind_handle(PyObject* h, PyObject* kind, PyObject* kind_shift) {
 }
 
 PyObject* k2_scan_rows(PyObject* ships, PyObject* obj_kind,
-                       PyObject* kind_shift, PyObject* seen) {
-    namespace cb = dauntless::combat;
+                       PyObject* kind_shift) {
     const K2ScanNames& names = k2_scan_names();
     PyObject* seq = PySequence_Fast(ships, "ships must be iterable");
     if (seq == nullptr) return nullptr;
@@ -4128,9 +4105,6 @@ PyObject* k2_scan_rows(PyObject* ships, PyObject* obj_kind,
     PyObject* const* items = PySequence_Fast_ITEMS(seq);
     PyObject* handles = PyList_New(n);
     PyObject* none_ref = PyLong_FromLong(-1);
-    std::vector<int64_t> hv(static_cast<size_t>(n), -1);
-    // 1: unclean (its live class unseen, or k2_unclean_ships lists it).
-    std::vector<char> bad(static_cast<size_t>(n), 0);
     bool failed = handles == nullptr || none_ref == nullptr;
     for (Py_ssize_t i = 0; i < n && !failed; ++i) {
         PyObject* d = k2_dict_of(items[i]);
@@ -4147,48 +4121,17 @@ PyObject* k2_scan_rows(PyObject* ships, PyObject* obj_kind,
                 break;
             }
         }
-        if (obj == 0) {
-            Py_INCREF(none_ref);
-            PyList_SET_ITEM(handles, i, none_ref);
-            continue;
-        }
-        // An Object handle is below 2**60 (its kind bits are 0), so it fits.
-        const long long v = PyLong_AsLongLong(h);
-        if (v == -1 && PyErr_Occurred()) {
-            failed = true;
-            break;
-        }
-        Py_INCREF(h);
-        PyList_SET_ITEM(handles, i, h);
-        hv[static_cast<size_t>(i)] = v;
-        const int in_seen = k2_in_seen(seen, items[i]);
-        if (in_seen < 0) {
-            failed = true;
-            break;
-        }
-        if (in_seen == 0) bad[static_cast<size_t>(i)] = 1;
+        PyObject* v = obj == 0 ? none_ref : h;
+        Py_INCREF(v);
+        PyList_SET_ITEM(handles, i, v);
     }
-    PyObject* result = nullptr;
-    PyObject* unclean = failed ? nullptr : PyList_New(0);
-    if (unclean != nullptr) {
-        for (const size_t i : cb::k2_unclean_ships(cb::mirror(), hv))
-            bad[i] = 1;
-        bool ok = true;
-        for (Py_ssize_t i = 0; i < n && ok; ++i) {
-            if (!bad[static_cast<size_t>(i)]) continue;
-            PyObject* pair = PyTuple_Pack(
-                2, items[i], PyList_GET_ITEM(handles, i));
-            if (pair == nullptr || PyList_Append(unclean, pair) < 0)
-                ok = false;
-            Py_XDECREF(pair);
-        }
-        if (ok) result = PyTuple_Pack(2, handles, unclean);
-    }
-    Py_XDECREF(unclean);
     Py_XDECREF(none_ref);
-    Py_XDECREF(handles);
     Py_DECREF(seq);
-    return result;
+    if (failed) {
+        Py_XDECREF(handles);
+        return nullptr;
+    }
+    return handles;
 }
 
 // ── combat_step_scan ─────────────────────────────────────────────────────────
@@ -4196,82 +4139,47 @@ PyObject* k2_scan_rows(PyObject* ships, PyObject* obj_kind,
 // a C loop over the instance dicts like k2_scan_rows (raw CPython calls: a
 // pybind loop was slower than the Python it replaced).
 //
-// Fills cb::step_scan().ships with each entry's __dict__["_nslot"] in list
-// order while every entry is representable: an int Object handle (`(h >>
-// kind_shift) == obj_kind`), its class in `seen` (K2's seen classes), its
-// dict holding none of `patches`. The first entry that is not ends the scan
-// with its reason; otherwise cb::check_rows checks the rows. Returns
-// (representable, reason or None, [set handle, ...]).
-PyObject* step_scan_ships(PyObject* ships, long long obj_kind, int kind_shift,
-                          PyObject* seen, PyObject* patches) {
+// Fills cb::step_scan().ships / .index with each entry's
+// __dict__["_nslot"] and its ships_list index, in list order, when it is an
+// int Object handle (`(h >> kind_shift) == obj_kind`); any other entry is
+// left out (no_row, counted). cb::check_rows then checks the rows (and
+// leaves out what it cannot represent). Returns ([set handle, ...],
+// [ScanWhy name counted for the first time, ...]).
+PyObject* step_scan_ships(PyObject* ships, long long obj_kind,
+                          int kind_shift) {
     namespace cb = dauntless::combat;
     cb::StepScan& s = cb::step_scan();
     s.begin();
-    PyObject* names = PySequence_List(patches);
-    PyObject* seq = names ? PySequence_Fast(ships, "ships must be a sequence")
-                          : nullptr;
-    if (seq == nullptr) {
-        Py_XDECREF(names);
-        return nullptr;
-    }
+    PyObject* seq = PySequence_Fast(ships, "ships must be a sequence");
+    if (seq == nullptr) return nullptr;
     PyObject* nslot = k2_scan_names().nslot;
     const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
     PyObject* const* items = PySequence_Fast_ITEMS(seq);
-    PyObject* const* pn = PySequence_Fast_ITEMS(names);
-    const Py_ssize_t npn = PySequence_Fast_GET_SIZE(names);
     s.ships.reserve(static_cast<size_t>(n));
-    cb::ScanWhy why = cb::ScanWhy::ok;
-    bool failed = false;
+    s.index.reserve(static_cast<size_t>(n));
+    s.fresh = 0;
     for (Py_ssize_t i = 0; i < n; ++i) {
-        PyObject* ship = items[i];
-        PyObject* d = k2_dict_of(ship);
+        PyObject* d = k2_dict_of(items[i]);
         PyObject* h = d ? PyDict_GetItemWithError(d, nslot) : nullptr;
         if (h == nullptr && PyErr_Occurred()) {
-            failed = true;
-            break;
-        }
-        if (h == nullptr || !PyLong_CheckExact(h)) {
-            why = cb::ScanWhy::no_row;
-            break;
+            Py_DECREF(seq);
+            s.begin();
+            return nullptr;
         }
         int overflow = 0;
-        const long long hv = PyLong_AsLongLongAndOverflow(h, &overflow);
-        if (overflow != 0 || (hv >> kind_shift) != obj_kind) {
-            why = cb::ScanWhy::no_row;
-            break;
-        }
-        int r = k2_in_seen(seen, ship);
-        if (r < 0) {
-            failed = true;
-            break;
-        }
-        if (r == 0) {
-            why = cb::ScanWhy::unseen;
-            break;
-        }
-        r = k2_holds(d, pn, npn);
-        if (r < 0) {
-            failed = true;
-            break;
-        }
-        if (r == 1) {
-            why = cb::ScanWhy::instance_patch;
-            break;
+        const long long hv = h != nullptr && PyLong_CheckExact(h)
+                                 ? PyLong_AsLongLongAndOverflow(h, &overflow)
+                                 : 0;
+        if (h == nullptr || !PyLong_CheckExact(h) || overflow != 0 ||
+            (hv >> kind_shift) != obj_kind) {
+            s.exclude(cb::ScanWhy::no_row);
+            continue;
         }
         s.ships.push_back(static_cast<std::int64_t>(hv));
+        s.index.push_back(static_cast<std::int64_t>(i));
     }
     Py_DECREF(seq);
-    Py_DECREF(names);
-    if (failed) {
-        s.begin();
-        return nullptr;
-    }
-    if (why == cb::ScanWhy::ok) {
-        why = cb::check_rows(cb::mirror(), s);
-    } else {
-        s.representable = false;
-        s.why = why;
-    }
+    cb::check_rows(cb::mirror(), s);
     PyObject* sets = PyList_New(static_cast<Py_ssize_t>(s.sets.size()));
     if (sets == nullptr) return nullptr;
     for (size_t i = 0; i < s.sets.size(); ++i) {
@@ -4282,17 +4190,27 @@ PyObject* step_scan_ships(PyObject* ships, long long obj_kind, int kind_shift,
         }
         PyList_SET_ITEM(sets, static_cast<Py_ssize_t>(i), v);
     }
-    PyObject* ok = s.representable ? Py_True : Py_False;
-    PyObject* reason = s.representable
-                           ? Py_None
-                           : PyUnicode_FromString(cb::scan_why_name(why));
-    if (reason == nullptr) {
+    PyObject* fresh = PyList_New(0);
+    if (fresh == nullptr) {
         Py_DECREF(sets);
         return nullptr;
     }
-    PyObject* result = PyTuple_Pack(3, ok, reason, sets);
-    if (!s.representable) Py_DECREF(reason);
+    for (size_t i = 0; i < static_cast<size_t>(cb::ScanWhy::kCount); ++i) {
+        if (!(s.fresh & (std::uint32_t{1} << i))) continue;
+        PyObject* name =
+            PyUnicode_FromString(cb::scan_why_name(static_cast<cb::ScanWhy>(i)));
+        if (name == nullptr || PyList_Append(fresh, name) < 0) {
+            Py_XDECREF(name);
+            Py_DECREF(fresh);
+            Py_DECREF(sets);
+            return nullptr;
+        }
+        Py_DECREF(name);
+    }
+    s.fresh = 0;
+    PyObject* result = PyTuple_Pack(2, sets, fresh);
     Py_DECREF(sets);
+    Py_DECREF(fresh);
     return result;
 }
 
@@ -4324,6 +4242,14 @@ struct K2Batch {
     std::int64_t batches = 0, writes = 0;
 };
 K2Batch& k2_batch() {
+    static K2Batch b;
+    return b;
+}
+
+// ... and K3's: the post-walk hit batches combat_k3_apply_hits applied
+// (k3_projectiles.h THE HITS: "k3_damage_batches" /
+// "k3_damage_batch_writes", combat_k3_counts).
+K2Batch& k3_batch() {
     static K2Batch b;
     return b;
 }
@@ -20238,15 +20164,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // marker for the mirror scan (phase 6 follow-up 3b).
         m.def("combat_k2_scan_rows",
               [](py::handle ships, py::handle obj_kind,
-                 py::handle kind_shift, py::handle seen) {
+                 py::handle kind_shift) {
                   PyObject* r = k2_scan_rows(ships.ptr(), obj_kind.ptr(),
-                                             kind_shift.ptr(), seen.ptr());
+                                             kind_shift.ptr());
                   if (r == nullptr) throw py::error_already_set();
-                  return py::reinterpret_steal<py::tuple>(r);
+                  return py::reinterpret_steal<py::list>(r);
               },
               py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
-              py::arg("seen"),
-              "(handles, [(ship, handle), ...]): see k2_scan_rows.");
+              "[handle, ...]: each ship's Object handle, -1 none (see "
+              "k2_scan_rows).");
         m.def("combat_k2_next", [] {
             // Compute with the GIL released (THE GIL RELEASE), as
             // combat_k1_next: the kernel and the trace hooks touch no Python
@@ -20851,25 +20777,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
         }
 
         // ── The K3 torpedo kernel (k3_projectiles.h) ─────────────────────
-        // One resumable session over the torpedo table and the step scan:
-        // update_all's decision steps. Records (handles -1 = None, xyz a
-        // 3-tuple; torp = a torpedo table handle, `_k3_row`):
-        //   (DONE, writes, expired, hits)
+        // One session over the torpedo table and the step scan: update_all's
+        // decision steps, in ONE combat_k3_next call. Its record (handles
+        // -1 = None, xyz a 3-tuple; torp = a torpedo table handle,
+        // `_k3_row`):
+        //   (DONE, writes, expired, hits, refused_new)
         //     writes  [(torp, age, last_seen_xyz | None, last_tvel_xyz |
         //               None, vel_xyz | None, mount | None), ...] in
-        //               `_active` order; mount = (target, (x, y, z), sub)
-        //               when the kernel attributed `_mount_key` (sub -1
-        //               None)
+        //               `_active` order (stepped torpedoes); mount =
+        //               (target, (x, y, z), sub) when the kernel attributed
+        //               `_mount_key` (sub -1 None)
         //     expired [torp, ...]: TTL expiries, then hits (expire order)
         //     hits    [(torp, ship, hit_xyz, tier, normal_xyz | None,
         //               bubble_xyz | None, hit_is_bubble), ...]
-        //   (ASK, query, *args)              -> reply combat_k3_answer
+        //     refused_new  [K3Refusal name counted for the first time, ...]
         // combat_k3_begin's ctx: combat_k2_begin's keys (a begin without
-        // "iids" keeps the previous K3 session's table) plus "n_active": len(projectiles._active) (required) and
-        // "scan_serial": combat_step_serial() when the driver took its scan
-        // (optional; a different serial is reason "scan").
-        // It returns None with a session open, or the reason the whole step
-        // is Python's (no session).
+        // "iids" keeps the previous K3 session's table) plus "n_active":
+        // len(projectiles._active) (required) and "scan_serial":
+        // combat_step_serial() when the driver took its scan (optional).
         m.def("combat_k3_kinds", [] {
             py::dict d;
             for (int i = 0; i < static_cast<int>(cb::K3Kind::kCount); ++i)
@@ -20878,7 +20803,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         m.def("combat_k3_begin",
               [k2_apply_ctx](double dt, const std::array<double, 2>& clocks,
-                             bool use_memo, const py::dict& ctx) -> py::object {
+                             bool use_memo, const py::dict& ctx) {
                   if (!ctx.contains("n_active"))
                       throw py::value_error(
                           "combat K3: ctx needs \"n_active\"");
@@ -20888,50 +20813,28 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   std::optional<std::uint64_t> serial;
                   if (ctx.contains("scan_serial"))
                       serial = ctx["scan_serial"].cast<std::uint64_t>();
-                  const auto why = cb::k3_kernel().begin(
+                  cb::k3_kernel().begin(
                       dt, cb::GuideClocks{clocks[1], clocks[0]}, use_memo,
                       std::move(c), ctx["n_active"].cast<std::int64_t>(),
                       !ctx.contains("iids"), serial);
-                  if (!why) return py::none();
-                  return py::str(cb::k3_why_name(*why));
               },
               py::arg("dt"), py::arg("clocks"), py::arg("use_memo"),
               py::arg("ctx"),
-              "Begin update_all's walk. clocks = (now, drift_now): the "
+              "Open update_all's walk. clocks = (now, drift_now): the "
               "weapons' game time (can_detect's occlusion clock) and "
               "native_combat.now() (the nebula drift clock), as K1/K2 pass "
-              "them; use_memo step_memo.active(); ctx as above. Returns None "
-              "(session open) or the whole-step-to-Python reason.");
+              "them; use_memo step_memo.active(); ctx as above. Raises "
+              "RuntimeError on a protocol error (k3_projectiles.h begin).");
         m.def("combat_k3_next", [vec] {
             // Compute with the GIL released (THE GIL RELEASE), as
             // combat_k2_next.
             cb::K3Record r = released_compute(ComputeSite::K3, [] {
                 return cb::k3_kernel().next();
             });
-            const int kind = static_cast<int>(r.kind);
             auto opt = [&vec](const std::optional<cb::Vec3>& v) -> py::object {
                 return v ? py::object(vec(*v)) : py::object(py::none());
             };
-            if (r.kind == cb::K3Kind::ASK) {
-                py::list items;
-                items.append(kind);
-                items.append(cb::k3_query_name(r.query));
-                for (const cb::K3Arg& a : r.args) {
-                    items.append(std::visit(
-                        [&vec](const auto& x) -> py::object {
-                            using T = std::decay_t<decltype(x)>;
-                            if constexpr (std::is_same_v<T, std::monostate>)
-                                return py::none();
-                            else if constexpr (std::is_same_v<T, cb::Vec3>)
-                                return vec(x);
-                            else
-                                return py::cast(x);
-                        },
-                        a));
-                }
-                return py::tuple(items);
-            }
-            py::list writes, expired, hits;
+            py::list writes, expired, hits, fresh;
             for (const cb::K3TorpWrite& w : r.writes)
                 writes.append(py::make_tuple(
                     w.torp, w.age, opt(w.last_seen), opt(w.last_tvel),
@@ -20946,156 +20849,116 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     h.torp, h.ship, vec(h.hit.point),
                     kK2Tiers[static_cast<int>(h.hit.tier)], opt(h.hit.normal),
                     opt(h.bubble), h.hit_is_bubble));
-            return py::make_tuple(kind, writes, expired, hits);
-        }, "The session's next record (see combat_k3_kinds).");
-        m.def("combat_k3_answer",
-              [](py::object v) {
-                  cb::K3Answer a;
-                  switch (cb::k3_kernel().awaiting()) {
-                      case cb::K3Query::frame:
-                          if (v.is_none()) {
-                              a.key = -1;
-                          } else {
-                              const auto t = v.cast<py::tuple>();
-                              if (t.size() != 4)
-                                  throw py::value_error(
-                                      "combat K3: frame answer is "
-                                      "(key, ax, ay, az) or None");
-                              a.key = t[0].cast<std::int64_t>();
-                              a.point = {t[1].cast<double>(),
-                                         t[2].cast<double>(),
-                                         t[3].cast<double>()};
-                          }
-                          break;
-                      case cb::K3Query::steer_point:
-                          a.point = v.cast<std::array<double, 3>>();
-                          break;
-                      case cb::K3Query::shields_block:
-                          a.flag = static_cast<bool>(py::bool_(v));
-                          break;
-                      case cb::K3Query::bubble:
-                          if (v.is_none())
-                              a.none = true;
-                          else
-                              a.point = v.cast<std::array<double, 3>>();
-                          break;
-                      case cb::K3Query::resolve_hit: {
-                          const auto t = v.cast<py::tuple>();
-                          if (t.size() != 3)
-                              throw py::value_error(
-                                  "combat K3: resolve_hit answer is "
-                                  "((x, y, z), normal or None, tier)");
-                          a.point = t[0].cast<std::array<double, 3>>();
-                          if (!t[1].is_none())
-                              a.normal = t[1].cast<std::array<double, 3>>();
-                          const auto tier = t[2].cast<std::string>();
-                          int k = 0;
-                          while (k < 4 && tier != kK2Tiers[k]) ++k;
-                          if (k == 4)
-                              throw py::value_error("combat K3: unknown tier " +
-                                                    tier);
-                          a.tier = static_cast<cb::ResolvedHit::Tier>(k);
-                          break;
-                      }
-                      default:  // guide (None), or no ASK: answer() raises
-                          break;
-                  }
-                  cb::k3_kernel().answer(a);
-              },
-              py::arg("value"),
-              "ASK's reply, shaped per query (k3_projectiles.h): frame "
-              "(key, ax, ay, az) or None; steer_point (x, y, z); guide None; "
-              "shields_block a bool; bubble (x, y, z) or None; resolve_hit "
-              "((x, y, z), normal or None, tier).");
+            for (size_t i = 0;
+                 i < static_cast<size_t>(cb::K3Refusal::kCount); ++i)
+                if (r.refused_new & (std::uint32_t{1} << i))
+                    fresh.append(
+                        cb::k3_refusal_name(static_cast<cb::K3Refusal>(i)));
+            return py::make_tuple(static_cast<int>(r.kind), writes, expired,
+                                  hits, fresh);
+        }, "The session's walk: (DONE, writes, expired, hits, refused_new).");
         m.def("combat_k3_end", [] { cb::k3_kernel().end(); },
               "End the session (it must have returned DONE).");
         m.def("combat_k3_apply_hits",
-              [](std::size_t start, const py::dict& pulse) {
-                  // THE HITS (k3_projectiles.h): the last DONE's hits from
-                  // `start`, applied natively until one the kernel cannot
-                  // apply; each one's writes applied by the session's
-                  // applier and its entries queued, in order. Returns the
-                  // index of the hit handed back (len(hits) when none).
+              [](const py::dict& pulse) {
+                  // THE HITS (k3_projectiles.h): every hit of the last
+                  // DONE, computed natively (a hit the chain cannot apply
+                  // is refused); then ONE post-walk batch: every applied
+                  // hit's writes through the session's applier, then their
+                  // entries in order. A raising apply still applies the
+                  // rest and appends every entry (ruling F5), then the
+                  // FIRST error is re-raised. Returns the K3Refusal names
+                  // counted for the first time.
                   cb::K2PulseCtx p = k2_pulse_ctx(pulse);
                   std::vector<cb::K3Applied> out;
                   // Its compute released and timed as K3's (k3.compute).
-                  const std::size_t k = released_compute(
+                  const std::uint32_t fresh_bits = released_compute(
                       ComputeSite::K3Hits, [&] {
-                          return cb::k3_kernel().apply_hits(start, p, out);
+                          return cb::k3_kernel().apply_hits(p, out);
                       });
                   auto& applier = dauntless::host::write_applier();
                   if (!out.empty() && !applier.has_context())
                       throw std::logic_error(
                           "combat K3: applying hits needs the applier "
                           "context");
+                  std::optional<py::error_already_set> err;
+                  std::int64_t writes = 0;
                   for (const cb::K3Applied& a : out) {
+                      writes += static_cast<std::int64_t>(a.out.writes.size());
                       if (!a.out.writes.empty() &&
-                          !applier.apply(a.out.writes, 0, a.out.writes.size()))
-                          throw py::error_already_set();
-                      damage_append_held(a.out.entries, a.source);
+                          !applier.apply(a.out.writes, 0,
+                                         a.out.writes.size())) {
+                          if (!err)
+                              err.emplace();
+                          else
+                              PyErr_Clear();
+                      }
                   }
-                  return k;
+                  for (const cb::K3Applied& a : out)
+                      damage_append_held(a.out.entries, a.source);
+                  if (!out.empty()) {
+                      k3_batch().batches += 1;
+                      k3_batch().writes += writes;
+                  }
+                  if (err) throw *err;
+                  py::list fresh;
+                  for (size_t i = 0;
+                       i < static_cast<size_t>(cb::K3Refusal::kCount); ++i)
+                      if (fresh_bits & (std::uint32_t{1} << i))
+                          fresh.append(cb::k3_refusal_name(
+                              static_cast<cb::K3Refusal>(i)));
+                  return py::make_tuple(out.size(), fresh);
               },
-              py::arg("start"), py::arg("pulse"),
-              "Apply the last DONE's hits from `start` (THE HITS); the index "
-              "of the first one handed back, or len(hits).");
+              py::arg("pulse"),
+              "Apply the last DONE's hits (THE HITS): (hits applied, "
+              "[refusal name counted for the first time, ...]).");
         m.def("combat_k3_abandon", [] { cb::k3_kernel().abandon(); },
               "End the session whatever its state (exception path).");
         m.def("combat_k3_open", [] { return cb::k3_kernel().open(); });
         m.def("combat_k3_counts", [] {
             const auto& c = cb::k3_kernel().counts();
-            py::dict d, why, asks, guide;
+            py::dict d, refusals, guide, steer;
             d["k3_runs"] = c.runs;
-            d["k3_python_steps"] = c.python_steps;
             d["k3_records"] = c.records;
-            for (size_t i = 0; i < c.why.size(); ++i)
-                why[cb::k3_why_name(static_cast<cb::K3Why>(i))] = c.why[i];
-            for (size_t i = 0; i < c.queries.size(); ++i)
-                asks[cb::k3_query_name(static_cast<cb::K3Query>(i))] =
-                    c.queries[i];
+            // REFUSALS (k3_projectiles.h), every reason, zeros included.
+            for (size_t i = 0; i < c.refusals.size(); ++i)
+                refusals[cb::k3_refusal_name(static_cast<cb::K3Refusal>(i))] =
+                    c.refusals[i];
+            d["k3_refusals"] = refusals;
+            // The guide and steer_point refusals by detail (steer: every
+            // SteerWhy, zeros included).
             for (const auto& [k, n] : c.guide_why) guide[py::str(k)] = n;
-            // steer_point ASKs by why, every reason (zeros included).
-            py::dict steer;
             for (size_t i = 0; i < c.steer_why.size(); ++i)
                 steer[cb::steer_why_name(static_cast<cb::SteerWhy>(i))] =
                     c.steer_why[i];
-            d["k3_python_reasons"] = why;
-            d["k3_asks"] = asks;
             d["k3_guide_reasons"] = guide;
             d["k3_steer_reasons"] = steer;
             d["k3_posed_steers"] = c.posed_steers;
             d["k3_native_attributions"] = c.native_attributions;
-            // THE HITS: hits applied natively, and those the kernel handed
-            // back, by why.
+            // THE HITS: hits applied natively, and the post-walk batches
+            // that applied their writes.
             d["k3_native_hits"] = c.native_hits;
-            py::dict hit_why;
-            std::int64_t hit_python = 0;
-            for (size_t i = 0; i < c.hit_why.size(); ++i) {
-                hit_why[cb::k2_pulse_why_name(
-                    static_cast<cb::K2PulseWhy>(i))] = c.hit_why[i];
-                hit_python += c.hit_why[i];
-            }
-            d["k3_hit_python_reasons"] = hit_why;
-            d["k3_hit_python"] = hit_python;
+            d["k3_damage_batches"] = k3_batch().batches;
+            d["k3_damage_batch_writes"] = k3_batch().writes;
             return d;
         });
-        m.def("combat_k3_reset_counts",
-              [] { cb::k3_kernel().reset_counts(); });
+        m.def("combat_k3_reset_counts", [] {
+            cb::k3_kernel().reset_counts();
+            k3_batch() = K2Batch{};
+        });
 
         // ── The per-step scan and frame table (K3/K4, step_scan.h) ──────
         m.def("combat_step_scan",
-              [](py::handle ships, long long obj_kind, int kind_shift,
-                 py::handle seen, py::handle patches) {
-                  PyObject* r = step_scan_ships(ships.ptr(), obj_kind,
-                                                kind_shift, seen.ptr(),
-                                                patches.ptr());
+              [](py::handle ships, long long obj_kind, int kind_shift) {
+                  PyObject* r =
+                      step_scan_ships(ships.ptr(), obj_kind, kind_shift);
                   if (r == nullptr) throw py::error_already_set();
                   return py::reinterpret_steal<py::tuple>(r);
               },
               py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
-              py::arg("seen"), py::arg("patches"),
-              "(representable, reason or None, [set handle, ...]): scan the "
-              "step's ships_list into the native step state (step_scan.h).");
+              "([set handle, ...], [exclusion name counted for the first "
+              "time, ...]): scan the step's ships_list into the native step "
+              "state (step_scan.h); a ship it cannot represent is left out.");
         m.def("combat_step_frames",
               [](const std::vector<std::tuple<std::int64_t, std::int64_t,
                                               double, double, double>>& t) {
@@ -21112,7 +20975,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "The current step scan's serial (bumped by every scan and "
               "reset): K3's begin compares it with ctx[\"scan_serial\"].");
         m.def("combat_step_reset", [] { cb::step_scan().begin(); },
-              "Empty the step state: nothing representable this step.");
+              "Empty the step state: no scan taken this step.");
+        m.def("combat_step_counts", [] {
+            const auto& s = cb::step_scan();
+            py::dict why;
+            for (size_t i = 0; i < s.counts.size(); ++i)
+                why[cb::scan_why_name(static_cast<cb::ScanWhy>(i))] =
+                    s.counts[i];
+            py::dict d;
+            d["scan_excluded"] = why;
+            return d;
+        });
+        m.def("combat_step_reset_counts",
+              [] { cb::step_scan().reset_counts(); });
         m.def("combat_step_dump", [] {
             const auto& s = cb::step_scan();
             py::list frames;
@@ -21121,9 +20996,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                              f.anchor[1], f.anchor[2]));
             py::dict d;
             d["serial"] = s.serial;
-            d["representable"] = s.representable;
-            d["why"] = cb::scan_why_name(s.why);
+            d["taken"] = s.taken;
             d["ships"] = s.ships;
+            d["index"] = s.index;
+            d["excluded"] = s.excluded;
             d["sets"] = s.sets;
             d["frames"] = frames;
             return d;
@@ -21138,11 +21014,22 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                              size_w);
                   }();
                   auto& c = cb::k4_counts();
-                  if (!r.ok) {
-                      ++c.why[static_cast<size_t>(r.why)];
-                      return py::none();
-                  }
                   ++c.runs;
+                  if (!r.ok) {
+                      // A refusal: nothing eligible (hull only), indices
+                      // None. The reason as a str the first time it is
+                      // counted, else None.
+                      const auto i = static_cast<size_t>(r.why);
+                      ++c.refusals[i];
+                      const std::uint32_t bit = std::uint32_t{1} << i;
+                      const bool first = !(c.reported & bit);
+                      c.reported |= bit;
+                      return py::make_tuple(
+                          py::none(),
+                          first ? py::object(py::str(
+                                      cb::k4_refusal_name(r.why)))
+                                : py::object(py::none()));
+                  }
                   PyObject* l = PyList_New(
                       static_cast<Py_ssize_t>(r.indices.size()));
                   if (l == nullptr) throw py::error_already_set();
@@ -21154,12 +21041,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                       PyList_SET_ITEM(l, static_cast<Py_ssize_t>(i), v);
                   }
-                  return py::reinterpret_steal<py::object>(l);
+                  return py::make_tuple(py::reinterpret_steal<py::object>(l),
+                                        py::none());
               },
               py::arg("player_handle"), py::arg("max_count"),
               py::arg("prox_w"), py::arg("size_w"),
-              "select_eligible over the step scan: indices into ships_list "
-              "(after the player), or None = run select_eligible in Python.");
+              "select_eligible over the step scan: (indices into ships_list "
+              "after the player, or None when refused: nothing eligible, "
+              "hull only; the K4Refusal name when counted for the first "
+              "time, else None).");
         m.def("combat_compute_take",
               [](int kernel) {
                   if (kernel < 0 || kernel >= kComputeKernels)
@@ -21235,11 +21125,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k4_counts", [] {
             const auto& c = cb::k4_counts();
             py::dict why;
-            for (size_t i = 0; i < c.why.size(); ++i)
-                why[cb::k4_why_name(static_cast<cb::K4Why>(i))] = c.why[i];
+            for (size_t i = 0; i < c.refusals.size(); ++i)
+                why[cb::k4_refusal_name(static_cast<cb::K4Refusal>(i))] =
+                    c.refusals[i];
             py::dict d;
             d["k4_runs"] = c.runs;
-            d["k4_python_reasons"] = why;
+            d["k4_refusals"] = why;
             return d;
         });
         m.def("combat_k4_reset_counts",

@@ -5,11 +5,9 @@ hand-back to Python today.
 Every golden scene (tests/helpers/golden_fight.py) and one stock-ship phaser
 blocker scene run, then `assert_no_handbacks` reads `native_combat.counts()`:
 K0 `k0_refusals`; K2 `k2_refusals` (Task 3: every reason, the old ASK
-queries, `blocker` included, and the pulse's); K3 `k3_asks`,
-`k3_python_reasons`, `k3_python_steps`; K4 `k4_python_reasons`.
-
-Later tasks rename the K3 / K4 keys to `*_refusals`; they edit
-`assert_no_handbacks` in the same commit.
+queries, `blocker` included, and the pulse's); K3 `k3_refusals` and K4
+`k4_refusals` (Task 4), and the step scan's `scan_excluded` (a ship left
+out of a step).
 """
 import gc
 import random
@@ -47,15 +45,12 @@ def _nonzero(d):
 def assert_no_handbacks(c):
     """Every hand-back counter of `native_combat.counts()` `c` is zero."""
     found = {}
-    for key in ("k0_refusals", "k2_refusals",
-                "k3_asks", "k3_python_reasons", "k4_python_reasons"):
+    for key in ("k0_refusals", "k2_refusals", "k3_refusals", "k4_refusals",
+                "scan_excluded"):
         assert key in c, ("counter missing", key, sorted(c))
         bad = _nonzero(c[key])
         if bad:
             found[key] = bad
-    for key in ("k3_python_steps",):
-        if c.get(key, 0):
-            found[key] = c[key]
     assert not found, found
 
 

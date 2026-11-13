@@ -295,10 +295,12 @@ def test_mid_combat_teleport_k4_reads_published(synthetic):
 
     def eligible():
         scan = nc.step_scan(ships)
-        assert scan.ok, scan.reason
+        assert scan.ok
         # max_count 2: the player's slot and the nearest other ship's.
-        return _h.combat_k4_eligible(nc.slot(player), 2, de.PROX_WEIGHT,
-                                     de.SIZE_WEIGHT)
+        idx, refused = _h.combat_k4_eligible(nc.slot(player), 2,
+                                             de.PROX_WEIGHT, de.SIZE_WEIGHT)
+        assert refused is None
+        return idx
     assert eligible() == [1]        # the nearest of the others: Near
     _publish(nc, *ships)
     near.SetTranslateXYZ(1.0e5, 0.0, 0.0)

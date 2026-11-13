@@ -64,7 +64,7 @@ from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E402
-                                    check_guide_asks,
+                                    check_no_refusals,
                                     check_native_attributions,
                                     check_weapon_state_paths, compare, face,
                                     fire, nebula_around, presented,
@@ -338,14 +338,14 @@ def test_k3_matches_python_with_real_instances(monkeypatch, host,
     ref, nat = _both(monkeypatch, host, ticks_per_frame)
     elapsed = time.perf_counter() - t0
     n = nat.rec.tally.n
-    k3_why = {k: v for k, v in nat.counts["k3_python_reasons"].items() if v}
-    k4_why = {k: v for k, v in nat.counts["k4_python_reasons"].items() if v}
+    k3_why = {k: v for k, v in nat.counts["k3_refusals"].items() if v}
+    k4_why = {k: v for k, v in nat.counts["k4_refusals"].items() if v}
     print("\nk3 host differential (tpf=%d): %.1f s for 2 x %d ticks;\n  "
-          "kernel records %r\n  k3_runs %d k3_asks %r k3_guide_reasons %r\n"
-          "  k4_runs %d k4 %r\n  k3 python reasons %r\n  k4 python reasons "
+          "kernel records %r\n  k3_runs %d k3_guide_reasons %r\n"
+          "  k4_runs %d k4 %r\n  k3 refusals %r\n  k4 refusals "
           "%r\n  hits %d, presented %d, events %d"
           % (ticks_per_frame, elapsed, TICKS, dict(sorted(n.items())),
-             nat.counts["k3_runs"], nat.counts["k3_asks"],
+             nat.counts["k3_runs"],
              nat.counts["k3_guide_reasons"], nat.counts["k4_runs"],
              nat.rec.k4, k3_why, k4_why,
              len([c for c in ref.rec.calls if c[0] == "hit"]),
@@ -363,15 +363,12 @@ def test_k3_matches_python_with_real_instances(monkeypatch, host,
     check_weapon_state_paths(nat.counts)
     assert nat.counts["k1_logged"]["walk_start"] > 0, round_trips(
         nat.counts)
-    # Native damage Task 4: K3 applies every hit itself, none handed back.
+    # K3 and K4 decided every step with no refusal (Stage 3b); K3 applied
+    # every hit itself.
     assert nat.counts["k3_native_hits"] > 0, nat.counts
-    assert nat.counts["k3_hit_python"] == 0, nat.counts["k3_hit_python_reasons"]
-    assert nat.counts["k3_runs"] > 0 and nat.counts["k3_python_steps"] == 0, \
-        nat.counts
+    assert nat.counts["k3_runs"] > 0 and not k3_why, nat.counts
     assert nat.counts["k4_runs"] == TICKS and not k4_why, nat.counts
-    # Every torpedo's target and source is a scanned ship of one set: no
-    # _guide is ever handed to Python.
-    check_guide_asks(nat.counts, nat.rec.tally, expected=())
+    check_no_refusals(nat.counts, nat.rec.tally)
     # The latch row compared something: a can_detect lock broke.
     assert nat.rec.latched > 0
     # The narrow phase on real instances: the mesh and sphere tiers, the

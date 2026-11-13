@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 #include "dauntless/combat/beam_geometry.h"
 #include "dauntless/combat/published_poses.h"
@@ -17,12 +18,12 @@ namespace dauntless::combat {
 namespace {
 
 constexpr const char* kWhyNames[] = {
-    "scan", "player", "nonfinite", "frame", "set",
+    "player", "nonfinite", "frame", "set",
 };
 static_assert(sizeof(kWhyNames) / sizeof(kWhyNames[0]) ==
-              static_cast<size_t>(K4Why::kCount));
+              static_cast<size_t>(K4Refusal::kCount));
 
-K4Result fail(K4Why why) {
+K4Result fail(K4Refusal why) {
     K4Result r;
     r.ok = false;
     r.why = why;
@@ -52,12 +53,14 @@ bool finite(const Vec3& v) {
 struct Candidate {
     double neg_score;  // the sort key's -score
     uint64_t py_id;    // the sort key's id(s)
-    int64_t index;     // into ships_list
+    int64_t index;     // into ships_list (StepScan::index)
 };
 
 }  // namespace
 
-const char* k4_why_name(K4Why w) { return kWhyNames[static_cast<size_t>(w)]; }
+const char* k4_refusal_name(K4Refusal w) {
+    return kWhyNames[static_cast<size_t>(w)];
+}
 
 K4Counts& k4_counts() {
     static K4Counts c;
@@ -66,7 +69,8 @@ K4Counts& k4_counts() {
 
 K4Result k4_eligible(const Mirror& m, const StepScan& s, int64_t player,
                      int64_t max_count, double prox_w, double size_w) {
-    if (!s.representable) return fail(K4Why::scan);
+    if (!s.taken)
+        throw std::logic_error("combat K4: no step scan was taken this step");
     const size_t n = s.ships.size();
 
     // The player's position and set (frames.system_distance reads both).
@@ -75,8 +79,8 @@ K4Result k4_eligible(const Mirror& m, const StepScan& s, int64_t player,
     const bool has_player = player != -1;
     if (has_player) {
         const ObjectRow* p = player >= 0 ? m.object(player) : nullptr;
-        if (p == nullptr || !position(m, *p, ppos)) return fail(K4Why::player);
-        if (!finite(ppos)) return fail(K4Why::nonfinite);
+        if (p == nullptr || !position(m, *p, ppos)) return fail(K4Refusal::player);
+        if (!finite(ppos)) return fail(K4Refusal::nonfinite);
         pset = p->_containing_set;
     }
 
@@ -84,27 +88,33 @@ K4Result k4_eligible(const Mirror& m, const StepScan& s, int64_t player,
     // world_radius is GetRadius(), base x guarded scale (the C++ twin reads
     // the mirror rows). The builtin max keeps the first maximum (py_max
     // folded left from the first item).
-    std::vector<const ObjectRow*> rows(n);
+    // A row freed since the scan, or one with no valid transform, is
+    // ineligible like a ship the scan left out (our design: the smallest
+    // unit, never the whole call).
+    std::vector<const ObjectRow*> rows(n, nullptr);
+    std::vector<Vec3> positions(n);
     std::vector<double> radii(n);
     double max_r = 0.0;
+    bool first = true;
     for (size_t i = 0; i < n; ++i) {
         const ObjectRow* r = m.object(s.ships[i]);
-        if (r == nullptr) return fail(K4Why::scan);
+        if (r == nullptr || !position(m, *r, positions[i])) continue;
         const double wr = world_radius(m, s.ships[i]);
-        if (!std::isfinite(wr)) return fail(K4Why::nonfinite);
+        if (!std::isfinite(wr)) return fail(K4Refusal::nonfinite);
         rows[i] = r;
         radii[i] = wr;
-        max_r = (i == 0) ? wr : py_max(max_r, wr);
+        max_r = first ? wr : py_max(max_r, wr);
+        first = false;
     }
     if (max_r == 0.0) max_r = 1.0;  // `or 1.0`: 0.0 and -0.0 are falsy
 
     std::vector<Candidate> others;
     others.reserve(n);
     for (size_t i = 0; i < n; ++i) {
+        if (rows[i] == nullptr) continue;
         const ObjectRow& r = *rows[i];
-        Vec3 pos;
-        if (!position(m, r, pos)) return fail(K4Why::scan);
-        if (!finite(pos)) return fail(K4Why::nonfinite);
+        const Vec3& pos = positions[i];
+        if (!finite(pos)) return fail(K4Refusal::nonfinite);
         // others = [s for s in ships if player is None or id(s) !=
         // id(player)]: one row per object, so the handle is the identity.
         if (has_player && s.ships[i] == player) continue;
@@ -129,16 +139,16 @@ K4Result k4_eligible(const Mirror& m, const StepScan& s, int64_t player,
                     d = std::numeric_limits<double>::infinity();
                     break;
                 case OffsetStatus::missing:
-                    return fail(K4Why::frame);
+                    return fail(K4Refusal::frame);
                 case OffsetStatus::unrepresentable:
                 default:
-                    return fail(K4Why::set);
+                    return fail(K4Refusal::set);
             }
             const double prox = 1.0 / (1.0 + d);
             score = prox_w * prox + size_w * size;
         }
-        if (!std::isfinite(score)) return fail(K4Why::nonfinite);
-        others.push_back({-score, rows[i]->py_id, static_cast<int64_t>(i)});
+        if (!std::isfinite(score)) return fail(K4Refusal::nonfinite);
+        others.push_back({-score, rows[i]->py_id, s.index[i]});
     }
 
     K4Result res;

@@ -120,15 +120,13 @@ def test_no_kernel_hands_damage_back(monkeypatch):
 
     # Pulses and torpedo hits really happened, in the kernels.
     pulses = c.get("k2_native_pulses", 0)
-    hits = (handed["k3_hits"] + c.get("k3_native_hits", 0)
-            + c.get("k3_hit_python", 0))
+    hits = handed["k3_hits"] + c.get("k3_native_hits", 0)
     assert pulses > 0 and hits > 0, (pulses, hits)
-    assert c["k3_python_steps"] == 0, c
+    assert not any(c["k3_refusals"].values()), c
     # The guard: every K2 session is one DONE record (Stage 3b), no damage
     # pulse refused, no torpedo hit handed to Python.
     assert set(tally) == {"DONE"}, tally
     assert handed["k3_hits"] == 0, handed
-    assert c["k3_hit_python"] == 0, c
     assert not any(c["k2_refusals"].values()), c
     assert c["k2_native_pulses"] > 0 and c["k3_native_hits"] > 0, c
     assert dmg["fallbacks"] == 0, dmg

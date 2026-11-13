@@ -582,10 +582,10 @@ def resolved(monkeypatch, scene):
     calls = []
     real = nc.resolve_part_slots
 
-    def spy(ship, drop=True):
+    def spy(ship):
         if nc._leaf_known(ship) is not None:
             calls.append(ship)
-        return real(ship, drop)
+        return real(ship)
     monkeypatch.setattr(nc, "resolve_part_slots", spy)
     return calls
 
@@ -635,8 +635,8 @@ def test_a_bump_during_a_sweep_leaves_the_earlier_ships_pending(
     real = nc.resolve_part_slots       # the spy
     bumped = []
 
-    def bump_on_galaxy(ship, drop=True):
-        real(ship, drop)        # the spy, recording
+    def bump_on_galaxy(ship):
+        real(ship)              # the spy, recording
         if ship is galaxy and not bumped:
             bumped.append(1)
             nc.bump_part_gen()
@@ -742,29 +742,6 @@ def test_a_resolution_that_raised_is_retried_without_a_bump(
     assert nc.part_gen() == gen         # no bump in between
     assert resolved == [late]
     assert _row(sub)["part_gen"] == _h.combat_part_gen()
-
-
-def test_a_pose_table_that_cannot_be_pushed_is_retried(
-        scene, resolved, monkeypatch):
-    """A sweep with drop=False leaves an unencodable table's ship stale,
-    row kept: the next sweep retries it. (K2's mid-walk heal, its caller,
-    went with the ASK in Stage 3b.)"""
-    bop, galaxy = scene
-    late = _late_bop("BoP6", bop, galaxy)
-    _cruise(late)
-    gen = nc.part_gen()
-    real = nc._pose_table
-
-    def bad(ship, names):
-        raise TypeError("probe")
-    monkeypatch.setattr(nc, "_pose_table", bad)
-    nc.resolve_stale_part_slots([bop, galaxy, late], drop=False)
-    assert "_nslot" in late.__dict__
-    monkeypatch.setattr(nc, "_pose_table", real)
-    resolved.clear()
-    nc.resolve_stale_part_slots([bop, galaxy, late])
-    assert nc.part_gen() == gen
-    assert resolved == [late]
 
 
 def test_forgotten_caches_resolve_every_ship(scene, resolved):

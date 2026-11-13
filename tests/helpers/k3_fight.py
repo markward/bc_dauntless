@@ -25,10 +25,10 @@ per-tick ordered list of their own (``Recorder.queued``,
 tests/helpers/effect_split.py): with native on, the tick's effect scope
 delivers them at the boundary.
 
-In the native arm a ``K3Tally`` wraps ``combat_k3_next``: every record the
-kernel returns is classified BEFORE Python acts on it (the Python attributes
-still hold the pre-tick values then), so the branch counts say what the
-KERNEL decided, not what the scene was built to make likely.
+In the native arm a ``K3Tally`` wraps ``combat_k3_next``: the DONE record
+the kernel returns is classified BEFORE Python acts on it (the Python
+attributes still hold the pre-tick values then), so the branch counts say
+what the KERNEL decided, not what the scene was built to make likely.
 
 Scene helpers both files share: ``seed_every_rng``, ``subsystems``, ``face``,
 ``nebula_around``.
@@ -706,15 +706,13 @@ class Recorder:
 
 
 class K3Tally:
-    """Wraps combat_k3_next in the native arm: classifies every record the
-    kernel returns before Python acts on it.
+    """Wraps combat_k3_next in the native arm: classifies the DONE record the
+    kernel returns (one a session since Stage 3b) before Python acts on it.
 
-    Read straight off the kernel's records: "ask:<query>" (every ASK),
-    "guided_by_ask" (a write for a torpedo this step's ASK guide named),
-    "ttl" and "ttl_and_hit_same_tick" (DONE's expired list less its hits),
-    "hit", "tier:<tier>", "normal", "bubble", "hit_is_bubble" and
-    "same_ship_hits" (DONE's hit tuples), "steer_point:cross_region" (the
-    ASK's own offset argument).
+    Read straight off the record: "ttl" and "ttl_and_hit_same_tick" (DONE's
+    expired list less its hits), "hit", "tier:<tier>", "normal", "bubble",
+    "hit_is_bubble" and "same_ship_hits" (DONE's hit tuples), and
+    "refused:<name>" (DONE's refused_new, each reason once).
 
     Classified from PYTHON-side state (the torpedo's pre-tick attributes,
     frames.offset_between, the target's IsDead and pose) together with the
@@ -725,23 +723,16 @@ class K3Tally:
     frames).
 
     Read off the KERNEL's own counters (combat_k3_counts, posed parts Task
-    4): "steer_point:<why>" for every steer_point ASK, by the reason the
-    kernel counted for it (k3_steer_reasons: "steer_point:unattributed" is
-    a mount attribution, "steer_point:part_stale" a stale slot, ...);
-    "steer_point:mount" is the attribution ASKs (unattributed: a mount the
-    kernel cannot tell); "steer_point:posed" the steer points the kernel
-    decided NATIVELY at a posed target's mount or Manual Aim pick
-    (k3_posed_steers); and "steer_point:native_mount" the `_mount_key`
-    writes DONE carried (the kernel attributed the mount itself: round
-    trips, Task 4), cross-checked against k3_native_attributions."""
+    4): "steer_point:posed" the steer points the kernel decided NATIVELY at
+    a posed target's mount or Manual Aim pick (k3_posed_steers); and
+    "steer_point:native_mount" the `_mount_key` writes DONE carried (the
+    kernel attributed the mount itself: round trips, Task 4),
+    cross-checked against k3_native_attributions."""
 
     def __init__(self, orig):
         self.orig = orig
         self.n = {}
-        self.asked_guide = set()
-        self.ask = _h.combat_k3_kinds()["ASK"]
         c = _h.combat_k3_counts()
-        self.steer_why = dict(c["k3_steer_reasons"])
         self.posed_steers = c["k3_posed_steers"]
         self.native_mounts = c["k3_native_attributions"]
 
@@ -750,30 +741,13 @@ class K3Tally:
 
     def __call__(self):
         rec = self.orig()
-        if rec[0] == self.ask:
-            self.on_ask(rec)
-        else:
-            self.on_done(rec)
+        self.on_done(rec)
         return rec
 
-    def on_ask(self, rec):
-        query, args = rec[1], rec[2:]
-        self.bump("ask:" + query)
-        if query == "guide":
-            self.asked_guide.add(args[0])
-        elif query == "steer_point":
-            why = _h.combat_k3_counts()["k3_steer_reasons"]
-            for k, n in why.items():
-                if n != self.steer_why.get(k, 0):
-                    self.bump("steer_point:" + k, n - self.steer_why.get(k, 0))
-                    if k == "unattributed":
-                        self.bump("steer_point:mount")
-            self.steer_why = dict(why)
-            if args[2] is not None and tuple(args[2]) != _ZERO:
-                self.bump("steer_point:cross_region")
-
     def on_done(self, rec):
-        _kind, writes, expired, hits = rec
+        _kind, writes, expired, hits, fresh = rec
+        for name in fresh:
+            self.bump("refused:" + name)
         c = _h.combat_k3_counts()
         posed = c["k3_posed_steers"]
         self.bump("steer_point:posed", posed - self.posed_steers)
@@ -811,7 +785,6 @@ class K3Tally:
         for n in ships.values():
             if n > 1:
                 self.bump("same_ship_hits")
-        self.asked_guide.clear()
 
     def classify(self, t, h, seen, vel):
         d = t.__dict__
@@ -821,9 +794,6 @@ class K3Tally:
             return
         if not d["_age"] < d["_guidance_lifetime"]:
             self.bump("window_end")
-            return
-        if h in self.asked_guide:
-            self.bump("guided_by_ask")
             return
         tset = frames.containing_set(t)
         gset = frames.containing_set(target)
@@ -868,28 +838,17 @@ def compare(ref, nat):
     effect_split.compare(ref.queued, nat.queued)
 
 
-#: Every reason the kernel can give for an ASK guide (k3_projectiles.cc
-#: Walker::guide, projectile_geometry.cc guide_torpedo's need_guide).
-GUIDE_REASONS = frozenset((
-    "target_not_in_scan", "source_not_in_scan",
-    "unrepresentable torpedo field", "_target_ship", "torpedo or target set",
-    "target has no real IsDead", "torpedo transform", "_source_ship",
-    "source or target frame", "source or target set", "can_detect"))
-
-
-def check_guide_asks(counts, tally, expected):
-    """The guide ASKs the native arm made, pinned: recorded, every one with a
-    reason (their sum IS the ASK count), the tally saw the same number of
-    records, and no reason outside `expected` (a subset of GUIDE_REASONS:
-    what this scene is built to cause). Returns the reasons that occurred."""
-    asks = counts["k3_asks"]["guide"]
-    reasons = counts["k3_guide_reasons"]
-    assert set(reasons) <= GUIDE_REASONS, reasons
-    assert sum(reasons.values()) == asks, (asks, reasons)
-    assert tally.n.get("ask:guide", 0) == asks, (asks, tally.n)
-    seen = {k for k, v in reasons.items() if v}
-    assert seen <= set(expected), (seen, expected)
-    return seen
+def check_no_refusals(counts, tally):
+    """The native arm of a stock fight: K3 refused nothing -- no
+    k3_refusals, no guide / steer detail, no refused_new seen by the tally
+    -- and the scan left no ship out. (Stage 3b: what K3 cannot decide is a
+    counted refusal; a stock fight reaches none.)"""
+    bad = {k: v for k, v in counts["k3_refusals"].items() if v}
+    assert bad == {}, bad
+    assert not any(counts["k3_guide_reasons"].values()), counts
+    assert not any(counts["k3_steer_reasons"].values()), counts
+    assert not any(k.startswith("refused:") for k in tally.n), tally.n
+    assert not any(counts["scan_excluded"].values()), counts
 
 
 def weapon_rows(label, systems, weapons):
@@ -996,14 +955,13 @@ def check_weapon_state_paths(counts):
 def check_native_attributions(counts, tally):
     """Round trips Task 4 in a fight: torpedo mounts were attributed by the
     kernel (k3_native_attributions), every one rode a DONE `_mount_key`
-    write the tally counted, and no steer_point ASK was left for an
-    attribution (``unattributed``)."""
+    write the tally counted, and no attribution was refused
+    (``unattributed``)."""
     native = counts["k3_native_attributions"]
     assert native > 0, counts
     assert tally.n.get("steer_point:native_mount", 0) == native, (
         native, tally.n)
     assert counts["k3_steer_reasons"]["unattributed"] == 0, counts
-    assert tally.n.get("steer_point:mount", 0) == 0, tally.n
 
 
 def posed_branches(counts):

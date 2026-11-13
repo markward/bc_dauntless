@@ -8,10 +8,13 @@ phase 6 A3): the kernel computes the stock answer from the mirror. So an
 ENGINE class overriding a stood-in method would go unnoticed. This guard
 closes that hole statically, for every class the kernel reads natively:
 
-- SHIPS: the step scan admits only ShipClass rows (step_scan.h, `not_ship`),
-  and a torpedo's target or source outside the scan is an ASK guide (Python's
-  own _guide), so every engine ShipClass subclass must resolve the ship
-  names below to ShipClass's own definition.
+- SHIPS: the step scan keeps only ShipClass rows (step_scan.h leaves any
+  other entry out, `not_ship`), so every engine ShipClass subclass must
+  resolve the ship names below to ShipClass's own definition.
+- GUIDE TARGETS: a torpedo's target or source outside the scan is guided
+  from its own row with no class check (Stage 3b spec 2026-11-13 §4.3), so
+  every engine ObjectClass subclass must resolve the guide's names to the
+  stock definition (or to none: no real IsDead reads as dead).
 - TORPEDOES: every engine Torpedo subclass (and Torpedo itself) must resolve
   the torpedo names to ObjectClass's definition: the kernel reads and writes
   the position in the TransformStore and reads the set from the row.
@@ -34,6 +37,22 @@ SHIP_NAMES = ("IsDead", "GetWorldLocation", "GetContainingSet", "GetRadius",
               "GetCloakingSubsystem")
 #: The torpedo methods: the position's store read and write, and the set.
 TORPEDO_NAMES = ("GetTranslate", "SetTranslateXYZ", "GetContainingSet")
+#: What the native guide reads of ANY target or source object, and the stock
+#: definition each must resolve to ("objects.<Class>.<name>"; None: the
+#: name may be absent).
+GUIDE_NAMES = {
+    "IsDead": "engine.appc.objects.DamageableObject.IsDead",
+    "GetWorldLocation": "engine.appc.objects.ObjectClass.GetWorldLocation",
+    "GetContainingSet": "engine.appc.objects.ObjectClass.GetContainingSet",
+    "GetVelocityTG": "engine.appc.objects.PhysicsObjectClass.GetVelocityTG",
+}
+# A guide-target override -> why the native guide's answer is still right.
+GUIDE_ALLOWED = {
+    "engine.appc.projectiles.Torpedo.GetVelocityTG":
+        "a torpedo is never a torpedo's target: `_target_ship` comes from a "
+        "weapon's target (a ship or an object), and the K1 target pick "
+        "never names a torpedo",
+}
 
 # "<defining module>.<defining class>.<name>" -> why the kernel's stock
 # answer is still right for every class resolving the name to it.
@@ -108,10 +127,42 @@ def test_every_allowance_is_still_needed():
     assert set(ALLOWED) <= used, sorted(set(ALLOWED) - used)
 
 
-def test_step_scan_admits_only_ships():
+def _guide_overrides():
+    """[(class, name, owner)] for every engine ObjectClass subclass whose
+    guide name resolves to something other than its stock definition (an
+    absent name is fine)."""
+    _import_engine()
+    from engine.appc.objects import ObjectClass
+    found = []
+    for cls in _all_subclasses(ObjectClass):
+        if not cls.__module__.startswith("engine"):
+            continue
+        for name, stock in GUIDE_NAMES.items():
+            owner = _owner(cls, name)
+            if owner is not None and owner != stock:
+                found.append((cls, name, owner))
+    return found
+
+
+def test_no_engine_object_overrides_what_the_guide_reads():
+    unexplained = sorted(
+        "%s.%s: %s resolves to %s" % (cls.__module__, cls.__qualname__,
+                                      name, owner)
+        for cls, name, owner in _guide_overrides()
+        if owner not in GUIDE_ALLOWED)
+    assert unexplained == [], (
+        "an engine class overrides a method K3's guide reads from a "
+        "target's row; port it (or prove it unreachable) and add it to "
+        "GUIDE_ALLOWED:\n  " + "\n  ".join(unexplained))
+    used = {owner for _cls, _name, owner in _guide_overrides()}
+    assert set(GUIDE_ALLOWED) <= used, sorted(set(GUIDE_ALLOWED) - used)
+
+
+def test_step_scan_leaves_a_non_ship_out():
     """The premise of checking ShipClass subclasses only: an engine object
-    that is not a ShipClass (a DamageableObject, here) in ships_list makes
-    the step unrepresentable (`not_ship`), so K3 and K4 never read it."""
+    that is not a ShipClass (a DamageableObject, here) in ships_list is
+    left out of the scan (`not_ship`, counted), so K3 never hit-tests it
+    and K4 never scores it."""
     try:
         import _dauntless_host as _h
     except ImportError:
@@ -125,8 +176,10 @@ def test_step_scan_admits_only_ships():
         assert nc.enabled()
         rock = DamageableObject()
         st = nc.step_scan([rock])
-        assert not st.ok and st.reason == "not_ship", st.reason
-        # ... and the native step state is emptied: nothing representable.
-        assert not _h.combat_step_dump()["representable"]
+        assert st.ok
+        dump = _h.combat_step_dump()
+        assert dump["taken"] and dump["ships"] == []
+        assert dump["excluded"] == [rock.__dict__["_nslot"]]
+        assert nc.counts()["scan_excluded"]["not_ship"] == 1
     finally:
         nc.reset()

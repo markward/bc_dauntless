@@ -40,7 +40,7 @@ RELEASED = {
     "combat_k2_next": ("K2", "cb::k2_kernel().next()"),
     "combat_k3_next": ("K3", "cb::k3_kernel().next()"),
     "combat_k3_apply_hits": (
-        "K3Hits", "cb::k3_kernel().apply_hits(start, p, out)"),
+        "K3Hits", "cb::k3_kernel().apply_hits(p, out)"),
     "combat_motion_compute": (
         "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
                   "rows, player, dt, begin, resume)"),
@@ -176,7 +176,7 @@ def test_no_other_combat_binding_releases_the_gil(source):
     K4 and can_detect keep the GIL."""
     bindings = _bindings(source)
     for name in ("combat_k0_begin", "combat_k1_begin_pump", "combat_k2_begin",
-                 "combat_k3_begin", "combat_k3_answer", "combat_k4_eligible",
+                 "combat_k3_begin", "combat_k4_eligible",
                  "combat_can_detect"):
         assert name in bindings, name
     for name, (code, _raw) in bindings.items():

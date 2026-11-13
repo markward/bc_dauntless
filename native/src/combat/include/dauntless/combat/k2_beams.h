@@ -298,18 +298,6 @@ const char* k2_refusal_name(K2Refusal r);
 static_assert(static_cast<size_t>(K2Refusal::kCount) <= 32,
               "K2Record::refused_new is one bit per K2Refusal");
 
-// Why K3 hands a hit back to Python (k3_projectiles.h THE HITS; K2 itself
-// counts its pulses' refusals as K2Refusal::pulse_*). K3's until Stage 3b
-// Task 4 converts its hand-back; `not_ok` is the context's pulse.ok false.
-enum class K2PulseWhy : int32_t {
-    not_ok = 0,
-    unrepresentable,
-    level,
-    fallback,
-    kCount
-};
-const char* k2_pulse_why_name(K2PulseWhy w);
-
 // One write-log entry: `handle.field = value` -- a bank's "_dwell", or an
 // offline stop's fields (THE OFFLINE STOP). The value is K1's encoding.
 struct K2Write {
