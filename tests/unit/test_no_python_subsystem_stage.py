@@ -2,9 +2,11 @@
 Python per-tick shield, power, cloak and repair code is gone, the switch
 that chose it has no effect, and the power draw program with it.
 
-What stays is SDK-facing or is a handler of the native stage's records
-(engine/appc/native_subsystems.py): the breach trigger, the forced decloak,
-the subsystem events, the steals, _wants_power (the engineering panel).
+What stays is SDK-facing or is delivered for the native stage's queued
+entries (engine/appc/effect_queue.py STAGE_KINDS): the breach trigger, the
+forced decloak (kept for its Python callers; the stage's own snaps the state
+natively), the subsystem events, the steals, _wants_power (the engineering
+panel).
 """
 import importlib
 
@@ -86,8 +88,12 @@ def test_a_missing_native_module_raises(monkeypatch):
 
 
 def test_the_kinds_have_no_python_piece_left():
-    """The native session hands back articulation alone: there is no
-    REPAIR_TAIL, and POWER_TAIL is the backup watcher's line only."""
-    assert "REPAIR_TAIL" not in native_subsystems._EVENTS
-    assert "REPAIR_SET" in native_subsystems._EVENTS
+    """The walk hands nothing back mid-walk (Stage 3a): no event handlers,
+    no record protocol; an item the native repair chain cannot finish is a
+    REPAIR_ITEM skip, never a Python repair."""
+    assert not hasattr(native_subsystems, "_EVENT_HANDLERS")
+    assert not hasattr(nc._h, "combat_subsys_next")
+    assert not hasattr(nc._h, "combat_subsys_repair_complete")
+    assert "REPAIR_ITEM" in native_subsystems._SKIPS
+    assert "REPAIR_SET" not in native_subsystems._EFFECTS
     assert App is not None

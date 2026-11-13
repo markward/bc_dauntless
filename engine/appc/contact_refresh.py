@@ -16,8 +16,9 @@ mission swap clears g_kEventManager's handlers):
 - a ship's death (`ship_lifecycle` "destroyed", subscribed below), and an
   IsDying() flip (`DamageableObject.SetDying` / `SetLifeTime`);
 - a set's contact view changing (`set_index._push`);
-- a cloak transition (`CloakingSubsystem._fire`, which the native completion
-  `native_subsystems._cloak_done` also reaches);
+- a cloak transition (`CloakingSubsystem._fire`, which the native stage's
+  queued completion, `effect_queue._cloak_done`, also reaches; its forced
+  decloak, `effect_queue._decloak`, marks the list itself);
 - an identification commit (`sensor_identification._identify_one`) or a lost
   track (`sensor_contacts._lose_track`, `on_exited_set`);
 - `Game.SetPlayer`, `STTargetMenu.ClearTargetList`, and run()'s target

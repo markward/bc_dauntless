@@ -1,8 +1,8 @@
 """The native shield piece (phase 6 A1, Task 3; subsystem_step.h THE SHIELD
 PIECE): the shield generator's per-tick regen, native only since Task 8
-(there is no Python copy), its watcher crossings handed back to Python as
-EVENT records. The goldens pin it bit for bit; these pin the pieces of the
-contract one at a time.
+(there is no Python copy), its watcher crossings committed natively and
+queued, delivered after the stage's walks (Stage 3a, spec §2). The goldens
+pin it bit for bit; these pin the pieces of the contract one at a time.
 """
 import random
 
@@ -82,11 +82,12 @@ def test_sdk_set_charge_per_second_reaches_the_native_step():
     _no_skips()
 
 
-def test_a_crossing_fires_mid_stage_through_the_watchers_own_update():
-    """A range check the regen crosses: the native piece stops at that
-    watcher, Python's `_update` fires the SDK event with the value the
-    piece computed, and the walk resumes after it: when watcher 1 fires,
-    watcher 0 already holds its new value and 2..6 their old ones."""
+def test_crossings_are_delivered_after_the_walk_with_values_committed():
+    """Range checks the regen crosses: the walk commits every watcher's new
+    value and queues the crossings, which are delivered after it, in walk
+    order (spec §2.3) -- so when watcher 1's check fires, every watcher
+    already holds its new value, and the event carries the value it
+    crossed to (a handler reading GetWatchedVariable() sees the new one)."""
     def run():
         fired = []
         with pytest.MonkeyPatch.context() as mp:
@@ -113,23 +114,19 @@ def test_a_crossing_fires_mid_stage_through_the_watchers_own_update():
                 evt.SetSource(shields)
                 shields.GetShieldWatcher(face).AddRangeCheck(
                     0.5, App.FloatRangeWatcher.FRW_ABOVE, evt)
-            before = [w._value.hex() for w in shields._shield_watchers]
             _tick(CHARGE_TICK)
             values = [w._value.hex() for w in shields._shield_watchers]
-            return fired, before, values, native_subsystems.counts()
+            return fired, values, native_subsystems.counts()
 
-    fired, before, values, counts = run()
+    fired, values, counts = run()
     assert len(fired) == 2, fired
-    # Watcher 1 fires with the value it then commits; watcher 0 holds its
-    # new value, 2..6 their old ones (the walk stopped at 1).
-    value, snapshot = fired[0]
-    assert value == values[1]
-    assert snapshot[0] == values[0]
-    assert snapshot[2:] == before[2:]
-    # Watcher 6 (the combined one) fires after all six faces committed.
-    value6, snapshot6 = fired[1]
-    assert value6 == values[6] and snapshot6[:6] == values[:6]
-    assert counts["events"] == 2, counts
+    # Watcher 1's crossing, then the combined watcher's (walk order); each
+    # carries its committed value, and every watcher already holds its new
+    # one when the first is delivered.
+    (value1, snapshot1), (value6, snapshot6) = fired
+    assert value1 == values[1] and value6 == values[6]
+    assert snapshot1 == values and snapshot6 == values
+    assert counts["entries"] == 2, counts
     _no_skips()
 
 

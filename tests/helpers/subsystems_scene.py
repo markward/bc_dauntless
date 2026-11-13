@@ -1,6 +1,7 @@
 """The native subsystem stage's busy combat scene (phase 6 A1): combat_stress
 at 16 ships under a seeded op stream, plus the shield-watcher handler that
-writes mid-stage (Review Focus 1). Moved out of
+writes to the next ship from inside the stage, after its walks (Review
+Focus 1; spec §2.3). Moved out of
 tests/integration/test_native_subsystems_scene.py so the golden A/B tool and
 the test share one scene; `run()` returns the per-tick log and the counters
 the test asserts on, `canonical_rows(log)` the golden_fight row shape.
@@ -39,8 +40,9 @@ _HANDLER = {}
 
 
 def ShieldWatcherHandler(_dest, evt):
-    """A shield-watcher crossing on a source ship: write to the ship after it
-    in the walk (Review Focus 1)."""
+    """A shield-watcher crossing on a source ship, delivered after the
+    stage's walks: write to the ship after it in the walk (Review Focus 1;
+    the write lands for that ship's next stage)."""
     world = _HANDLER.get("world")
     if world is None:
         return
@@ -186,7 +188,7 @@ class _World:
                 shields.GetShieldWatcher(face).AddRangeCheck(
                     THRESHOLD, App.FloatRangeWatcher.FRW_BOTH, evt)
         assert len(self.registered) >= 3, self.registered
-        # The battery watchers (Task 4: the power piece's EVENTs): both of
+        # The battery watchers (Task 4: the power piece's crossings): both of
         # each source's plant, at half charge, either way.
         self.bet = App.Game_GetNextEventType()
         App.g_kEventManager.AddBroadcastPythonFuncHandler(

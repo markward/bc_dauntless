@@ -1,6 +1,6 @@
-// The subsystem stage session (subsystem_step.h) on hand-built mirror rows:
-// its walk order, its pieces, and THE SKIPS (a piece the mirror cannot run,
-// a row freed mid-walk). The Python side is
+// The subsystem stage's walk (subsystem_step.h) on hand-built mirror rows:
+// its walk order, its pieces, the entries it queues and THE SKIPS (a piece
+// the mirror cannot run). The Python side is
 // tests/unit/test_native_subsystems_*.py and the goldens.
 #if defined(__clang__)
 #pragma clang fp contract(off)
@@ -32,8 +32,8 @@ struct World {
 
     // A ship whose four subsystems the mirror cannot name
     // (kRefUnrepresentable): each of its SHIELD, POWER, CLOAK and REPAIR
-    // pieces is a REF skip, and its walk is ARTICULATION's RUN_PYTHON alone
-    // (the walk-order tests below).
+    // pieces is a REF skip, and only its articulation is Python's (the
+    // walk-order tests below).
     int64_t ship() {
         const int64_t h = bare_ship();
         m.set_ref(h, Field::_shield_subsystem, kRefUnrepresentable);
@@ -44,7 +44,7 @@ struct World {
     }
 
     // A ship with no subsystems at all (every ref None: no call); shield()
-    // gives it a generator. Its walk ends with ARTICULATION's RUN_PYTHON.
+    // gives it a generator. Its articulation is Python's.
     int64_t bare_ship() {
         auto [xi, xg] = store.alloc();
         return m.register_row(Kind::Object, xi, xg);
@@ -60,8 +60,8 @@ struct World {
     }
 
     // A ShipClass row with no shield generator, plant, cloak or bay (all
-    // None: no call); cloak() and bay() give it the last two. Its walk
-    // ends with ARTICULATION's RUN_PYTHON.
+    // None: no call); cloak() and bay() give it the last two. Its
+    // articulation is Python's.
     int64_t stage_ship() {
         auto [xi, xg] = store.alloc();
         const int64_t h = m.register_row(Kind::Object, xi, xg);
@@ -209,23 +209,43 @@ struct World {
     }
 };
 
-// The ship position of every record up to DONE, which must come last;
-// each must be ARTICULATION's RUN_PYTHON.
-std::vector<int64_t> walk(SubsystemSession& s, Mirror& m) {
-    std::vector<int64_t> out;
-    for (int guard = 0; guard < 1000; ++guard) {
-        const SubsystemRecord r = subsystems::next(s, m);
-        if (r.type == SubsystemRecordType::DONE) {
-            EXPECT_EQ(r.code, static_cast<int64_t>(s.skips.size()));
-            return out;
-        }
-        EXPECT_EQ(r.type, SubsystemRecordType::RUN_PYTHON);
-        EXPECT_EQ(static_cast<SubsystemPiece>(r.kind),
-                  SubsystemPiece::ARTICULATION);
-        out.push_back(r.ship_pos);
+// One stage over `ships` for a tick of `dt` (the whole walk, one call).
+SubsystemSession run(World& w, std::vector<int64_t> ships, double dt) {
+    return subsystems::run(w.m, ships, dt);
+}
+
+// One stage over `ship`; `wrote` (when given) says whether it wrote the
+// mirror at all (its epoch moved).
+SubsystemSession stage(World& w, int64_t ship, double dt,
+                       bool* wrote = nullptr) {
+    const uint64_t e0 = w.m.epoch();
+    SubsystemSession s = subsystems::run(w.m, std::vector{ship}, dt);
+    if (wrote != nullptr) *wrote = w.m.epoch() != e0;
+    return s;
+}
+
+// An entry's fields, compared whole.
+SubsystemEntry entry(SubsystemEffect k, int64_t sub, int64_t code = 0,
+                     double old_value = 0.0, double new_value = 0.0) {
+    SubsystemEntry e;
+    e.kind = k;
+    e.sub = sub;
+    e.code = code;
+    e.old_value = old_value;
+    e.new_value = new_value;
+    return e;
+}
+
+void expect_entries(const SubsystemSession& s,
+                    const std::vector<SubsystemEntry>& want) {
+    ASSERT_EQ(s.entries.size(), want.size());
+    for (size_t k = 0; k < want.size(); ++k) {
+        EXPECT_EQ(s.entries[k].kind, want[k].kind) << k;
+        EXPECT_EQ(s.entries[k].sub, want[k].sub) << k;
+        EXPECT_EQ(s.entries[k].code, want[k].code) << k;
+        EXPECT_EQ(s.entries[k].old_value, want[k].old_value) << k;
+        EXPECT_EQ(s.entries[k].new_value, want[k].new_value) << k;
     }
-    ADD_FAILURE() << "the session never returned DONE";
-    return out;
 }
 
 constexpr SubsystemPiece kSkippable[] = {
@@ -250,27 +270,12 @@ TEST(SubsystemStep, UnnamedSubsystemsAreSkippedShipThenPiece) {
     World w;
     subsystems::reset_skip_counts();
     const std::vector<int64_t> ships = {w.ship(), w.ship(), w.ship()};
-    SubsystemSession s = subsystems::begin(w.m, ships, kDt);
+    const SubsystemSession s = run(w, ships, kDt);
     EXPECT_EQ(s.dt, kDt);
-    // Each record names its ship's handle too: only ARTICULATION comes back.
-    std::vector<SubsystemRecord> records;
-    for (;;) {
-        const SubsystemRecord r = subsystems::next(s, w.m);
-        if (r.type == SubsystemRecordType::DONE) {
-            EXPECT_EQ(r.code, 12);      // the session's skips
-            break;
-        }
-        records.push_back(r);
-        ASSERT_LT(records.size(), 100u);
-    }
-    ASSERT_EQ(records.size(), 3u);
-    for (size_t k = 0; k < records.size(); ++k) {
-        EXPECT_EQ(records[k].type, SubsystemRecordType::RUN_PYTHON);
-        EXPECT_EQ(records[k].ship_pos, static_cast<int64_t>(k));
-        EXPECT_EQ(static_cast<SubsystemPiece>(records[k].kind),
-                  SubsystemPiece::ARTICULATION);
-        EXPECT_EQ(records[k].ship, ships[k]);
-    }
+    EXPECT_EQ(s.ships, ships);
+    // Every ship's articulation is Python's (none found rigless).
+    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1, 2}));
+    EXPECT_TRUE(s.entries.empty());
     // THE SKIPS: in walk order, each with the ref it could not name.
     ASSERT_EQ(s.skips.size(), 12u);
     for (int64_t i = 0; i < 3; ++i)
@@ -284,99 +289,67 @@ TEST(SubsystemStep, UnnamedSubsystemsAreSkippedShipThenPiece) {
     subsystems::reset_skip_counts();
     EXPECT_EQ(subsystems::skip_count(SubsystemPiece::SHIELD,
                                      SubsystemSkip::REF), 0u);
-    // DONE is the end: asking again is a protocol error.
-    EXPECT_THROW(subsystems::next(s, w.m), std::logic_error);
-}
-
-TEST(SubsystemStep, AFreedRowSkipsTheRestOfThatShip) {
-    // A row freed mid-walk while its object lives on (native_combat._drop):
-    // there is no Python stage to hand its pieces to, so they are skipped
-    // (LOST_ROW, ruling R8-2); its ARTICULATION, whose Python is kept, still
-    // comes back.
-    World w;
-    const std::vector<int64_t> ships = {w.bare_ship(), w.bare_ship(),
-                                        w.bare_ship()};
-    SubsystemSession s = subsystems::begin(w.m, ships, kDt);
-    const SubsystemRecord first = subsystems::next(s, w.m);
-    ASSERT_EQ(first.type, SubsystemRecordType::RUN_PYTHON);
-    EXPECT_EQ(first.ship_pos, 0);
-    // A handler run for that record dropped the second ship's row.
-    w.m.unregister_row(ships[1]);
-    EXPECT_EQ(walk(s, w.m), (std::vector<int64_t>{1, 2}));
-    ASSERT_EQ(s.skips.size(), 4u);
-    expect_four_skips(s, 0, 1, SubsystemSkip::LOST_ROW);
-    EXPECT_EQ(s.lost_row[1], 1);
-}
-
-TEST(SubsystemStep, FreedBetweenPiecesSkipsTheRestOfThatShip) {
-    World w;
-    const int64_t ship = w.power_ship();
-    const int64_t ps = w.plant(
-        ship, w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0), 500.0,
-        500.0, 0.0);
-    w.m.set_f(ps, Field::_condition, 0.0);      // a breach is due
-    const std::vector<int64_t> ships = {ship, w.bare_ship()};
-    SubsystemSession s = subsystems::begin(w.m, ships, kDt);
-    const SubsystemRecord breach = subsystems::next(s, w.m);
-    ASSERT_EQ(breach.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(breach.ship_pos, 0);
-    // The BREACH handler cannot drop rows (it queues a deferred entry);
-    // were the plant's row gone, the rest of the piece is a skip
-    // (POST_BREACH_UNREADY), never a throw out of the stage.
-    w.m.unregister_row(ps);
-    EXPECT_EQ(walk(s, w.m), (std::vector<int64_t>{0, 1}));
-    ASSERT_EQ(s.skips.size(), 1u);
-    EXPECT_EQ(s.skips[0].piece, SubsystemPiece::POWER);
-    EXPECT_EQ(s.skips[0].why, SubsystemSkip::POST_BREACH_UNREADY);
-    EXPECT_EQ(s.skips[0].sub, ps);
-
-    // Between pieces: ship 0's POWER piece ended with an EVENT; its handler
-    // dropped the ship's row. CLOAK and REPAIR are skipped, LOST_ROW; a new
-    // row reusing the slot does not revive it.
-    World v;
-    const int64_t ship0 = v.power_ship();
-    const int64_t p0 = v.plant(
-        ship0, v.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0), 510.0,
-        500.0, 0.0);
-    v.m.set_floats(p0, Field::power_watch_values, {0.51, 0.5});
-    v.m.set_floats(p0, Field::power_watch_checks, {1.0, 0.5, 2.0, 0.0});
-    v.m.set_f(p0, Field::_main_conduit_current, 1000.0);
-    v.consumer(ship0, 0, 60.0);
-    const std::vector<int64_t> both = {ship0, v.bare_ship()};
-    SubsystemSession t = subsystems::begin(v.m, both, kHalf);
-    ASSERT_EQ(subsystems::next(t, v.m).type, SubsystemRecordType::EVENT);
-    v.m.unregister_row(ship0);
-    v.bare_ship();
-    EXPECT_EQ(walk(t, v.m), (std::vector<int64_t>{0, 1}));
-    ASSERT_EQ(t.skips.size(), 2u);
-    EXPECT_EQ(t.skips[0].piece, SubsystemPiece::CLOAK);
-    EXPECT_EQ(t.skips[1].piece, SubsystemPiece::REPAIR);
-    for (const SubsystemSkipRecord& k : t.skips) {
-        EXPECT_EQ(k.why, SubsystemSkip::LOST_ROW);
-        EXPECT_EQ(k.ship_pos, 0);
-    }
-    EXPECT_EQ(t.lost_row[0], 1);
-    EXPECT_EQ(t.lost_row[1], 0);
 }
 
 TEST(SubsystemStep, AShipWithNoRowIsSkipped) {
-    // A ship the mirror has no row for (-1 or a handle already stale at
-    // begin): its four pieces are NO_ROW skips; ARTICULATION comes back.
+    // A ship the mirror has no row for (-1 or a handle already stale when
+    // the walk starts): its four pieces are NO_ROW skips; its articulation
+    // is still Python's.
     World w;
     const int64_t gone = w.ship();
     w.m.unregister_row(gone);
-    const std::vector<int64_t> ships = {-1, gone};
-    SubsystemSession s = subsystems::begin(w.m, ships, kDt);
-    EXPECT_EQ(walk(s, w.m), (std::vector<int64_t>{0, 1}));
+    const SubsystemSession s = run(w, {-1, gone}, kDt);
+    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1}));
     ASSERT_EQ(s.skips.size(), 8u);
     expect_four_skips(s, 0, 0, SubsystemSkip::NO_ROW);
     expect_four_skips(s, 4, 1, SubsystemSkip::NO_ROW);
 }
 
-TEST(SubsystemStep, AnEmptyListIsDone) {
+TEST(SubsystemStep, AnEmptyListDoesNothing) {
     World w;
-    SubsystemSession s = subsystems::begin(w.m, {}, kDt);
-    EXPECT_EQ(subsystems::next(s, w.m).type, SubsystemRecordType::DONE);
+    const uint64_t e0 = w.m.epoch();
+    const SubsystemSession s = run(w, {}, kDt);
+    EXPECT_TRUE(s.articulation.empty());
+    EXPECT_TRUE(s.entries.empty());
+    EXPECT_TRUE(s.skips.empty());
+    EXPECT_EQ(w.m.epoch(), e0);
+}
+
+TEST(SubsystemStep, EntriesAreInWalkOrder) {
+    // Ship by ship, piece by piece: ship 0's shield crossing, its plant's
+    // breach, its cloak's completion and its bay's cannot-complete; then
+    // ship 1's shield crossing. Every one is queued, none stops the walk.
+    World w;
+    const int64_t s0 = w.stage_ship();
+    const int64_t sh0 = w.shield(s0);
+    std::vector<double> checks(7, 0.0);
+    checks[0] = 1.0;
+    checks.insert(checks.begin() + 1, {0.06, 1.0});     // face 0 upward
+    w.m.set_floats(sh0, Field::shield_watch_checks, checks);
+    w.m.set_f(sh0, Field::_charge_accum, 0.49);
+    const int64_t ps = w.plant(
+        s0, w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0), 500.0,
+        500.0, 0.0);
+    w.m.set_f(ps, Field::_condition, 0.0);              // breach due
+    const int64_t cl = w.cloak(s0, 1, 0.0, kDt);        // completes now
+    const int64_t bay = w.bay(s0, w.repair_prop(60.0, 2));
+    const int64_t dead = w.item(0.0);
+    w.m.set_ids(bay, Field::_queue, {dead});
+    const int64_t s1 = w.bare_ship();
+    const int64_t sh1 = w.shield(s1);
+    w.m.set_floats(sh1, Field::shield_watch_checks, checks);
+    w.m.set_f(sh1, Field::_charge_accum, 0.49);
+    const SubsystemSession s = run(w, {s0, s1}, kDt);
+    const double v0 = w.m.get_floats(sh0, Field::shield_watch_values)[0];
+    const double v1 = w.m.get_floats(sh1, Field::shield_watch_values)[0];
+    EXPECT_GT(v0, 0.06);
+    expect_entries(s, {entry(SubsystemEffect::SHIELD_CROSS, sh0, 0, 0.05, v0),
+                       entry(SubsystemEffect::BREACH, ps),
+                       entry(SubsystemEffect::CLOAK_DONE, cl, 1),
+                       entry(SubsystemEffect::REPAIR_CANNOT, bay, dead),
+                       entry(SubsystemEffect::SHIELD_CROSS, sh1, 0, 0.05,
+                             v1)});
+    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1}));
 }
 
 // ── The shield piece (Task 3; subsystem_step.h THE SHIELD PIECE) ──────────
@@ -393,12 +366,10 @@ TEST(ShieldStep, ChargesOnTheThirtiethOrThirtyFirstTick) {
     const int64_t sh = w.shield(ship);
     double accum = 0.0;
     for (int tick = 1; tick <= kChargeTick; ++tick) {
-        SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-        const SubsystemRecord r = subsystems::next(s, w.m);
-        // The shield piece is native; then ARTICULATION, Python's.
-        ASSERT_EQ(r.type, SubsystemRecordType::RUN_PYTHON);
-        EXPECT_EQ(static_cast<SubsystemPiece>(r.kind),
-                  SubsystemPiece::ARTICULATION);
+        const SubsystemSession s = run(w, {ship}, kDt);
+        // The shield piece is native; the articulation is Python's.
+        EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+        EXPECT_TRUE(s.entries.empty());
         accum = accum + kDt;
         if (tick < kChargeTick) {
             ASSERT_LT(accum, 0.5) << tick;
@@ -415,7 +386,7 @@ TEST(ShieldStep, ChargesOnTheThirtiethOrThirtyFirstTick) {
             EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_fraction)[f], 0.05);
             EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_set)[f], 1.0);
         }
-        // Every watcher took its value (no checks: written, no event):
+        // Every watcher took its value (no checks: written, no entry):
         // faces kFace / 100, the combined one the sums' ratio.
         const std::vector<double> v =
             w.m.get_floats(sh, Field::shield_watch_values);
@@ -438,8 +409,7 @@ TEST(ShieldStep, ClampsToMaxAndSkipsFacesWithNoMax) {
     w.m.set_floats(sh, Field::_current_shields,
                    {99.5, 7.0, 5.0, 5.0, 5.0, 5.0});
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-    subsystems::next(s, w.m);
+    run(w, {ship}, kDt);
     const std::vector<double> cur =
         w.m.get_floats(sh, Field::_current_shields);
     EXPECT_EQ(cur[0], 100.0);   // 99.5 + 2 * 0.5066... clamped
@@ -460,8 +430,7 @@ TEST(ShieldStep, OfflineZeroesAllFaces) {
     // Disabled: condition at or below DisabledPercentage x MaxCondition.
     w.m.set_f(sh, Field::_condition, 500.0);
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-    subsystems::next(s, w.m);
+    run(w, {ship}, kDt);
     // Every face, the max-0 one too, drops to zero; the ramp was refreshed
     // first, from the faces as they were.
     EXPECT_EQ(w.m.get_floats(sh, Field::_current_shields),
@@ -479,8 +448,7 @@ TEST(ShieldStep, OfflineZeroesAllFaces) {
     w.m.set_floats(sh, Field::shield_watch_values,
                    std::vector<double>(7, 0.5));
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession again = subsystems::begin(w.m, std::vector{ship}, kDt);
-    subsystems::next(again, w.m);
+    run(w, {ship}, kDt);
     EXPECT_EQ(w.m.get_f(sh, Field::_charge_accum), 0.0);
     EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_fraction),
               std::vector<double>(6, 0.0));
@@ -494,18 +462,17 @@ TEST(ShieldStep, RadiationOutageIsOffline) {
     const int64_t sh = w.shield(ship);
     w.m.set_i(sh, Field::_radiation_out, 1);
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-    subsystems::next(s, w.m);
+    run(w, {ship}, kDt);
     EXPECT_EQ(w.m.get_floats(sh, Field::_current_shields),
               std::vector<double>(6, 0.0));
 }
 
-TEST(ShieldStep, CrossingYieldsAnEvent) {
+TEST(ShieldStep, ACrossingCommitsItsValueAndIsQueued) {
     World w;
     const int64_t ship = w.bare_ship();
     const int64_t sh = w.shield(ship);
-    // Face 2 at 0.45 with a check at 0.5 (code 1: upward); the regen takes
-    // it to 0.4501..., no crossing. At 0.499 it crosses.
+    // Face 2 at 0.499 with a check at 0.5 (code 1: upward): the regen
+    // crosses it.
     std::vector<double> checks(7, 0.0);
     checks[2] = 1.0;
     checks.insert(checks.begin() + 3, {0.5, 1.0});
@@ -516,41 +483,20 @@ TEST(ShieldStep, CrossingYieldsAnEvent) {
     vals[2] = 0.499;
     w.m.set_floats(sh, Field::shield_watch_values, vals);
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-    const SubsystemRecord r = subsystems::next(s, w.m);
-    ASSERT_EQ(r.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(static_cast<SubsystemEvent>(r.kind),
-              SubsystemEvent::SHIELD_WATCHER);
-    EXPECT_EQ(r.code, 2);
-    EXPECT_EQ(r.sub, sh);
-    const double face2 = w.m.get_floats(sh, Field::_current_shields)[2];
-    EXPECT_EQ(r.a, face2 / 100.0);
-    EXPECT_GE(r.a, 0.5);
-    // Watchers 0 and 1 were written before it; 2 is left to Python's
-    // _update (its old value stays until Python commits it), 3.. not yet
-    // reached.
+    const SubsystemSession s = run(w, {ship}, kDt);
     const std::vector<double> faces =
         w.m.get_floats(sh, Field::_current_shields);
-    const std::vector<double> vals1 =
+    const double v2 = faces[2] / 100.0;
+    EXPECT_GE(v2, 0.5);
+    // The crossing is queued with its old and new values; the new one is
+    // committed to the row at once (the watcher's value is the row's), as
+    // every other watcher's.
+    expect_entries(s, {entry(SubsystemEffect::SHIELD_CROSS, sh, 2, 0.499,
+                             v2)});
+    const std::vector<double> took =
         w.m.get_floats(sh, Field::shield_watch_values);
-    EXPECT_EQ(vals1[0], faces[0] / 100.0);
-    EXPECT_EQ(vals1[1], faces[1] / 100.0);
-    EXPECT_EQ(vals1[2], 0.499);
-    EXPECT_EQ(vals1[3], 0.05);
-
-    // The handler (Python) turned the generator off: the watchers after it
-    // read the generator off, from the mirror as it is now.
-    w.m.set_i(sh, Field::_is_on, 0);
-    const SubsystemRecord next = subsystems::next(s, w.m);
-    ASSERT_EQ(next.type, SubsystemRecordType::RUN_PYTHON);
-    EXPECT_EQ(static_cast<SubsystemPiece>(next.kind),
-              SubsystemPiece::ARTICULATION);
-    // Watchers 3..6 read the generator off; 0..2 are as they were.
-    const std::vector<double> vals2 =
-        w.m.get_floats(sh, Field::shield_watch_values);
-    for (int k = 3; k < 7; ++k) EXPECT_EQ(vals2[k], 0.0) << k;
-    EXPECT_EQ(vals2[2], 0.499);
-    EXPECT_EQ(vals2[0], vals1[0]);
+    for (int f = 0; f < 6; ++f) EXPECT_EQ(took[f], faces[f] / 100.0) << f;
+    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
 }
 
 TEST(ShieldStep, CheckDirectionsAndUncrossedChecksWrite) {
@@ -565,9 +511,8 @@ TEST(ShieldStep, CheckDirectionsAndUncrossedChecksWrite) {
     w.m.set_floats(sh, Field::shield_watch_values,
                    std::vector<double>(7, 0.05));
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-    const SubsystemRecord r = subsystems::next(s, w.m);
-    EXPECT_EQ(r.type, SubsystemRecordType::RUN_PYTHON);
+    const SubsystemSession s = run(w, {ship}, kDt);
+    EXPECT_TRUE(s.entries.empty());
     // No check crossed: every watcher took its new value.
     const std::vector<double> took =
         w.m.get_floats(sh, Field::shield_watch_values);
@@ -579,50 +524,22 @@ TEST(ShieldStep, CheckDirectionsAndUncrossedChecksWrite) {
                    std::vector<double>(7, 0.07));
     w.m.set_f(sh, Field::_charge_accum, 0.49);
     w.m.set_floats(sh, Field::_charge_per_second, std::vector<double>(6, 0.0));
-    SubsystemSession down = subsystems::begin(w.m, std::vector{ship}, kDt);
-    const SubsystemRecord d = subsystems::next(down, w.m);
-    ASSERT_EQ(d.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(d.code, 0);
-    EXPECT_EQ(d.a, 0.01);
+    const SubsystemSession down = run(w, {ship}, kDt);
+    expect_entries(down,
+                   {entry(SubsystemEffect::SHIELD_CROSS, sh, 0, 0.07, 0.01)});
+    EXPECT_EQ(w.m.get_floats(sh, Field::shield_watch_values)[0], 0.01);
 }
 
-TEST(ShieldStep, ARowGoneMidLoopHandsTheTailToPython) {
-    World w;
-    const int64_t ship = w.bare_ship();
-    const int64_t sh = w.shield(ship);
-    std::vector<double> checks(7, 0.0);
-    checks[0] = 1.0;
-    checks.insert(checks.begin() + 1, {0.06, 3.0});
-    w.m.set_floats(sh, Field::shield_watch_checks, checks);
-    w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-    const SubsystemRecord r = subsystems::next(s, w.m);
-    ASSERT_EQ(r.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(r.code, 0);
-    // Its handler dropped the generator's row (native_combat._drop).
-    w.m.unregister_row(sh);
-    const SubsystemRecord t = subsystems::next(s, w.m);
-    ASSERT_EQ(t.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(static_cast<SubsystemEvent>(t.kind),
-              SubsystemEvent::SHIELD_WATCHER_TAIL);
-    EXPECT_EQ(t.code, 1);
-    EXPECT_EQ(t.sub, sh);
-    EXPECT_TRUE(t.ship == ship);
-    EXPECT_EQ(subsystems::next(s, w.m).kind,
-              static_cast<int32_t>(SubsystemPiece::ARTICULATION));
-}
-
-TEST(ShieldStep, NoShieldIsNoRecordAndUnreadyIsSkipped) {
+TEST(ShieldStep, NoShieldIsNoCallAndUnreadyIsSkipped) {
     World w;
     const int64_t none = w.bare_ship();
     const int64_t foreign = w.bare_ship();
     const int64_t sh = w.shield(foreign);
     w.m.set_i(sh, Field::shield_watch_ok, 0);   // a watcher not adopted
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    const std::vector<int64_t> ships = {none, foreign};
     const uint64_t e0 = w.m.epoch();
-    SubsystemSession s = subsystems::begin(w.m, ships, kDt);
-    EXPECT_EQ(walk(s, w.m), (std::vector<int64_t>{0, 1}));
+    const SubsystemSession s = run(w, {none, foreign}, kDt);
+    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1}));
     EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     ASSERT_EQ(s.skips.size(), 1u);
     EXPECT_EQ(s.skips[0].ship_pos, 1);
@@ -633,14 +550,12 @@ TEST(ShieldStep, NoShieldIsNoRecordAndUnreadyIsSkipped) {
     // A face list not six long is not ready either.
     w.m.set_i(sh, Field::shield_watch_ok, 1);
     w.m.set_floats(sh, Field::_current_shields, {5.0});
-    SubsystemSession t = subsystems::begin(w.m, std::vector{foreign}, kDt);
-    walk(t, w.m);
+    const SubsystemSession t = run(w, {foreign}, kDt);
     ASSERT_EQ(t.skips.size(), 1u);
     EXPECT_EQ(t.skips[0].why, SubsystemSkip::SHIELD_UNREADY);
     // A generator the mirror cannot name, or one freed: REF.
     w.m.set_ref(foreign, Field::_shield_subsystem, kRefUnrepresentable);
-    SubsystemSession u = subsystems::begin(w.m, std::vector{foreign}, kDt);
-    walk(u, w.m);
+    const SubsystemSession u = run(w, {foreign}, kDt);
     ASSERT_EQ(u.skips.size(), 1u);
     EXPECT_EQ(u.skips[0].why, SubsystemSkip::REF);
 }
@@ -655,10 +570,8 @@ TEST(ShieldStep, AnUnanswerableOfflineQuestionWritesNothing) {
     w.m.set_ref(sh, Field::_parent_ship, ship);
     w.m.set_f(sh, Field::_charge_accum, 0.49);
     const uint64_t e0 = w.m.epoch();
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-    const SubsystemRecord r = subsystems::next(s, w.m);
-    EXPECT_EQ(r.type, SubsystemRecordType::RUN_PYTHON);
-    EXPECT_EQ(r.kind, static_cast<int32_t>(SubsystemPiece::ARTICULATION));
+    const SubsystemSession s = run(w, {ship}, kDt);
+    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
     EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     EXPECT_EQ(w.m.get_f(sh, Field::_charge_accum), 0.49);
     ASSERT_EQ(s.skips.size(), 1u);
@@ -670,27 +583,14 @@ TEST(ShieldStep, AnUnanswerableOfflineQuestionWritesNothing) {
 // Ticks of 0.5 s against the 1.0 s interval keep every sum exact: a clock
 // at 0.5 reaches the interval with elapsed exactly 1.0.
 
-namespace {
-
-// One stage over `ship` (no shield generator): runs the POWER piece and
-// returns the first record after it (ARTICULATION's RUN_PYTHON when it ran
-// natively to the end).
-SubsystemRecord after_power(World& w, SubsystemSession& s) {
-    return subsystems::next(s, w.m);
-}
-
-}  // namespace
-
 TEST(PowerStep, IntervalResetNotSubtract) {
     World w;
     const int64_t ship = w.power_ship();
     const int64_t prop = w.power_prop(100.0, 1000.0, 1000.0, 1000.0, 1000.0);
     const int64_t ps = w.plant(ship, prop, 500.0, 500.0, 0.75);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = after_power(w, s);
-    ASSERT_EQ(r.type, SubsystemRecordType::RUN_PYTHON);
-    EXPECT_EQ(static_cast<SubsystemPiece>(r.kind),
-              SubsystemPiece::ARTICULATION);
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+    EXPECT_TRUE(s.entries.empty());
     // 0.75 + 0.5 = 1.25 >= 1.0: elapsed 1.25, the clock RESET to 0 (a
     // subtract would leave 0.25).
     EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.0);
@@ -705,8 +605,7 @@ TEST(PowerStep, IntervalResetNotSubtract) {
               (std::vector<double>{0.625, 0.5}));
 
     // The next tick is inside the interval: only the clock moves.
-    SubsystemSession t = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    after_power(w, t);
+    run(w, {ship}, kHalf);
     EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.5);
     EXPECT_EQ(w.m.get_f(ps, Field::_main_battery_power), 625.0);
     EXPECT_EQ(w.m.get_f(ps, Field::_available_power), 1125.0);
@@ -717,8 +616,7 @@ TEST(PowerStep, MainSpillsToBackup) {
     const int64_t ship = w.power_ship();
     const int64_t prop = w.power_prop(300.0, 1000.0, 200.0, 1000.0, 1000.0);
     const int64_t ps = w.plant(ship, prop, 900.0, 150.0, 0.5);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    after_power(w, s);
+    run(w, {ship}, kHalf);
     // 300 generated: 100 fills main, 50 of the 200 spilled fills backup,
     // the other 150 is discarded.
     EXPECT_EQ(w.m.get_f(ps, Field::_main_battery_power), 1000.0);
@@ -732,8 +630,7 @@ TEST(PowerStep, OfflineSkipsTheRechargeNotTheBudgets) {
     const int64_t prop = w.power_prop(300.0, 1000.0, 1000.0, 1000.0, 50.0);
     const int64_t ps = w.plant(ship, prop, 900.0, 150.0, 0.5);
     w.m.set_f(ps, Field::_condition, 400.0);    // disabled: <= 0.5 * 1000
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    after_power(w, s);
+    run(w, {ship}, kHalf);
     EXPECT_EQ(w.m.get_f(ps, Field::_main_battery_power), 900.0);
     // main budget health-scaled: min(900, 1000 * 0.4 * 1.0); backup not.
     EXPECT_EQ(w.m.get_f(ps, Field::_main_conduit_current), 400.0);
@@ -746,17 +643,18 @@ TEST(PowerStep, NoPropertySkipsPump) {
     const int64_t ps = w.plant(ship, -1, 500.0, 500.0, 0.5);
     const int64_t c = w.consumer(ship, 0, 60.0);
     w.m.set_f(c, Field::_power_wanted, 7.0);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = after_power(w, s);
-    EXPECT_EQ(static_cast<SubsystemPiece>(r.kind),
-              SubsystemPiece::ARTICULATION);
-    // Update returned at `prop is None`: no clock, no pump, no watchers.
+    const uint64_t e0 = w.m.epoch();
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+    EXPECT_TRUE(s.skips.empty());
+    // Update returned at `prop is None`: no clock, no pump, no watchers --
+    // nothing written at all.
+    EXPECT_EQ(w.m.epoch(), e0);
     EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.5);
     EXPECT_EQ(w.m.get_f(c, Field::_power_wanted), 7.0);
     EXPECT_EQ(w.m.get_floats(ps, Field::power_watch_values),
               (std::vector<double>{1.0, 1.0}));
 }
-
 TEST(PowerStep, DirectMainFallsToElseBranch) {
     World w;
     const int64_t ship = w.power_ship();
@@ -766,8 +664,7 @@ TEST(PowerStep, DirectMainFallsToElseBranch) {
     // backup only. Then a main-first one, which takes main.
     const int64_t direct = w.consumer(ship, 0, 60.0, 3);
     const int64_t main = w.consumer(ship, 0, 20.0, 0);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    after_power(w, s);
+    run(w, {ship}, kHalf);
     EXPECT_EQ(w.m.get_f(ps, Field::_backup_battery_power), 470.0);
     EXPECT_EQ(w.m.get_f(ps, Field::_backup_conduit_current), 470.0);
     EXPECT_EQ(w.m.get_f(ps, Field::_main_battery_power), 490.0);
@@ -783,8 +680,7 @@ TEST(PowerStep, DirectMainFallsToElseBranch) {
     // A backup-only draw with backup empty starves: main is never touched.
     w.m.set_f(ps, Field::_backup_battery_power, 0.0);
     w.m.set_f(ps, Field::_interval_elapsed, 0.5);
-    SubsystemSession t = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    after_power(w, t);
+    run(w, {ship}, kHalf);
     EXPECT_EQ(w.m.get_f(direct, Field::_power_received), 0.0);
     EXPECT_EQ(w.m.get_f(direct, Field::_efficiency), 0.0);
     EXPECT_EQ(w.m.get_f(direct, Field::_power_factor), 0.0);
@@ -810,8 +706,7 @@ TEST(PowerStep, TractorAndCloakStealsNotDispensed) {
     w.m.set_f(cloak, Field::CLOAK_RESERVE_DRAIN_PER_SECOND, 1000.0);
     // ... and a conduit consumer, the only one dispensed.
     const int64_t sensors = w.consumer(ship, 0, 40.0);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    after_power(w, s);
+    run(w, {ship}, kHalf);
     EXPECT_EQ(w.m.get_f(tractor, Field::_power_wanted), 62.5);
     EXPECT_EQ(w.m.get_f(tractor, Field::_power_received), 50.0);
     EXPECT_EQ(w.m.get_f(tractor, Field::_efficiency), 1.0);
@@ -831,8 +726,7 @@ TEST(PowerStep, TractorAndCloakStealsNotDispensed) {
     // reserve snapshot still taken.
     w.m.set_i(beam, Field::_firing, 0);
     w.m.set_i(cloak, Field::_cloak_state, 0);
-    SubsystemSession t = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    after_power(w, t);
+    run(w, {ship}, kHalf);
     for (int64_t c : {tractor, cloak}) {
         EXPECT_EQ(w.m.get_f(c, Field::_power_wanted), 0.0);
         EXPECT_EQ(w.m.get_f(c, Field::_power_received), 0.0);
@@ -842,7 +736,7 @@ TEST(PowerStep, TractorAndCloakStealsNotDispensed) {
     EXPECT_EQ(w.m.get_f(cloak, Field::_backup_reserve), 100.0);
 }
 
-TEST(PowerStep, BatteryWatcherCrossingYieldsAnEvent) {
+TEST(PowerStep, BatteryWatcherCrossingCommitsAndIsQueued) {
     World w;
     const int64_t ship = w.power_ship();
     const int64_t prop = w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0);
@@ -852,64 +746,41 @@ TEST(PowerStep, BatteryWatcherCrossingYieldsAnEvent) {
     w.m.set_floats(ps, Field::power_watch_checks, {1.0, 0.5, 2.0, 0.0});
     w.m.set_f(ps, Field::_main_conduit_current, 1000.0);
     w.consumer(ship, 0, 60.0);              // takes 30 from main
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = after_power(w, s);
-    ASSERT_EQ(r.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(static_cast<SubsystemEvent>(r.kind),
-              SubsystemEvent::BATTERY_WATCHER);
-    EXPECT_EQ(r.code, 0);
-    EXPECT_EQ(r.sub, ps);
-    EXPECT_EQ(r.a, 480.0 / 1000.0);
-    // Everything before it is written; the watcher's value is Python's.
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    // The crossing is queued (old, new) and the value committed; the
+    // backup watcher, after it, took its own value.
+    expect_entries(s, {entry(SubsystemEffect::BATTERY_CROSS, ps, 0, 0.51,
+                             480.0 / 1000.0)});
     EXPECT_EQ(w.m.get_f(ps, Field::_main_battery_power), 480.0);
-    EXPECT_EQ(w.m.get_floats(ps, Field::power_watch_values)[0], 0.51);
-    // The handler halved the backup battery: the backup watcher reads it
-    // as it is now.
-    w.m.set_f(ps, Field::_backup_battery_power, 250.0);
-    const SubsystemRecord n = subsystems::next(s, w.m);
-    EXPECT_EQ(static_cast<SubsystemPiece>(n.kind),
-              SubsystemPiece::ARTICULATION);
-    // The backup watcher took 250 / 1000; the main one is still Python's.
     EXPECT_EQ(w.m.get_floats(ps, Field::power_watch_values),
-              (std::vector<double>{0.51, 0.25}));
+              (std::vector<double>{0.48, 0.5}));
 
-    // A row gone between the two: the backup line is Python's (the tail),
-    // fed the backup limit read before the main watcher.
-    w.m.set_floats(ps, Field::power_watch_values, {0.51, 0.25});
+    // The backup one crossing too: its entry follows the main one's.
+    w.m.set_floats(ps, Field::power_watch_values, {0.51, 0.51});
+    w.m.set_floats(ps, Field::power_watch_checks,
+                   {1.0, 0.5, 2.0, 1.0, 0.505, 2.0});
     w.m.set_f(ps, Field::_main_battery_power, 510.0);
-    SubsystemSession u = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    ASSERT_EQ(subsystems::next(u, w.m).type, SubsystemRecordType::EVENT);
-    w.m.unregister_row(ps);
-    const SubsystemRecord tail = subsystems::next(u, w.m);
-    ASSERT_EQ(tail.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(static_cast<SubsystemEvent>(tail.kind),
-              SubsystemEvent::POWER_TAIL);
-    EXPECT_EQ(tail.code, 1);
-    EXPECT_EQ(tail.a, 1000.0);
-    EXPECT_EQ(tail.sub, ps);
+    w.m.set_f(ps, Field::_interval_elapsed, 0.0);
+    const SubsystemSession t = run(w, {ship}, kHalf);
+    expect_entries(t, {entry(SubsystemEffect::BATTERY_CROSS, ps, 0, 0.51,
+                             0.48),
+                       entry(SubsystemEffect::BATTERY_CROSS, ps, 1, 0.51,
+                             0.5)});
 }
 
-TEST(PowerStep, BreachIsAnEventBeforeTheRest) {
+TEST(PowerStep, BreachIsQueuedBeforeTheRest) {
     World w;
     const int64_t ship = w.power_ship();
     const int64_t prop = w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0);
     const int64_t ps = w.plant(ship, prop, 500.0, 500.0, 0.0);
     w.m.set_f(ps, Field::_condition, 0.0);      // destroyed
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = after_power(w, s);
-    ASSERT_EQ(r.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(static_cast<SubsystemEvent>(r.kind), SubsystemEvent::BREACH);
-    EXPECT_EQ(r.sub, ps);
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    expect_entries(s, {entry(SubsystemEffect::BREACH, ps)});
     EXPECT_EQ(w.m.get_i(ps, Field::_breach_fired), 1);
-    EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.0);
-    // The rest of Update after it.
-    EXPECT_EQ(static_cast<SubsystemPiece>(subsystems::next(s, w.m).kind),
-              SubsystemPiece::ARTICULATION);
+    // The rest of Update ran on after it.
     EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.5);
     // Latched: never again.
-    SubsystemSession t = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    EXPECT_EQ(subsystems::next(t, w.m).kind,
-              static_cast<int32_t>(SubsystemPiece::ARTICULATION));
+    EXPECT_TRUE(run(w, {ship}, kHalf).entries.empty());
 }
 
 TEST(PowerStep, AnUnreadyPlantIsSkippedWithNothingWritten) {
@@ -922,8 +793,8 @@ TEST(PowerStep, AnUnreadyPlantIsSkippedWithNothingWritten) {
     // its reason (a healthy plant: no breach due).
     const auto skipped = [&](SubsystemSkip why) {
         const uint64_t e0 = w.m.epoch();
-        SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-        EXPECT_EQ(walk(s, w.m), std::vector<int64_t>{0});
+        const SubsystemSession s = run(w, {ship}, kHalf);
+        EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
         EXPECT_EQ(w.m.epoch(), e0);     // nothing written
         ASSERT_EQ(s.skips.size(), 1u);
         EXPECT_EQ(s.skips[0].piece, SubsystemPiece::POWER);
@@ -954,10 +825,10 @@ TEST(PowerStep, AnUnreadyPlantIsSkippedWithNothingWritten) {
     w.m.set_i(ps, Field::power_kind, 0);
     skipped(SubsystemSkip::REF);
     w.m.set_i(ps, Field::power_kind, 3);
-    // No plant at all: no call, no record, no skip.
+    // No plant at all: no call, no skip.
     w.m.set_ref(ship, Field::_power_subsystem, -1);
-    SubsystemSession none = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    EXPECT_EQ(walk(none, w.m), std::vector<int64_t>{0});
+    const SubsystemSession none = run(w, {ship}, kHalf);
+    EXPECT_EQ(none.articulation, std::vector<int64_t>{0});
     EXPECT_TRUE(none.skips.empty());
 }
 
@@ -973,8 +844,7 @@ TEST(PowerStep, AnUnreadyConsumerIsSkippedAloneAndThePlantStillRuns) {
     std::vector<int64_t> list = w.m.get_ids(ship, Field::_powered_consumers);
     list.insert(list.begin(), kRefUnrepresentable);   // first in the order
     w.m.set_ids(ship, Field::_powered_consumers, list);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    EXPECT_EQ(walk(s, w.m), std::vector<int64_t>{0});
+    const SubsystemSession s = run(w, {ship}, kHalf);
     ASSERT_EQ(s.skips.size(), 1u);
     EXPECT_EQ(s.skips[0].piece, SubsystemPiece::POWER);
     EXPECT_EQ(s.skips[0].why, SubsystemSkip::CONSUMER);
@@ -998,12 +868,9 @@ TEST(PowerStep, ADestroyedPlantWithAnUnreadyConsumerStillBreaches) {
     const int64_t ps = w.plant(ship, prop, 500.0, 500.0, 0.0);
     w.m.set_f(ps, Field::_condition, 0.0);      // destroyed
     w.m.set_ids(ship, Field::_powered_consumers, {kRefUnrepresentable});
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = subsystems::next(s, w.m);
-    ASSERT_EQ(r.type, SubsystemRecordType::EVENT);
-    EXPECT_EQ(static_cast<SubsystemEvent>(r.kind), SubsystemEvent::BREACH);
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    expect_entries(s, {entry(SubsystemEffect::BREACH, ps)});
     EXPECT_EQ(w.m.get_i(ps, Field::_breach_fired), 1);
-    EXPECT_EQ(walk(s, w.m), std::vector<int64_t>{0});
     ASSERT_EQ(s.skips.size(), 1u);
     EXPECT_EQ(s.skips[0].why, SubsystemSkip::CONSUMER);
     // And a plant otherwise unready (its property) still breaches; the rest
@@ -1014,105 +881,42 @@ TEST(PowerStep, ADestroyedPlantWithAnUnreadyConsumerStillBreaches) {
     const int64_t ps2 = v.plant(ship2, prop2, 500.0, 500.0, 0.0);
     v.m.set_f(ps2, Field::_condition, 0.0);
     v.m.set_i(prop2, Field::power_props_ok, 0);
-    SubsystemSession t = subsystems::begin(v.m, std::vector{ship2}, kHalf);
-    ASSERT_EQ(static_cast<SubsystemEvent>(subsystems::next(t, v.m).kind),
-              SubsystemEvent::BREACH);
-    walk(t, v.m);
+    const SubsystemSession t = run(v, {ship2}, kHalf);
+    expect_entries(t, {entry(SubsystemEffect::BREACH, ps2)});
     ASSERT_EQ(t.skips.size(), 1u);
     EXPECT_EQ(t.skips[0].why, SubsystemSkip::PROPERTY);
     EXPECT_EQ(v.m.get_f(ps2, Field::_interval_elapsed), 0.0);
 }
 
-TEST(PowerStep, APlantNoLongerReadyAfterItsBreachIsSkipped) {
-    // Ready before the breach, unready after its handler (a property it
-    // swapped): a POST_BREACH_UNREADY skip, counted; never a throw.
-    World w;
-    subsystems::reset_skip_counts();
-    const int64_t ship = w.power_ship();
-    const int64_t prop = w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0);
-    const int64_t ps = w.plant(ship, prop, 500.0, 500.0, 0.0);
-    w.m.set_f(ps, Field::_condition, 0.0);
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    ASSERT_EQ(static_cast<SubsystemEvent>(subsystems::next(s, w.m).kind),
-              SubsystemEvent::BREACH);
-    w.m.set_i(prop, Field::power_props_ok, 0);
-    EXPECT_EQ(walk(s, w.m), std::vector<int64_t>{0});
-    ASSERT_EQ(s.skips.size(), 1u);
-    EXPECT_EQ(s.skips[0].why, SubsystemSkip::POST_BREACH_UNREADY);
-    EXPECT_EQ(subsystems::skip_count(SubsystemPiece::POWER,
-                                     SubsystemSkip::POST_BREACH_UNREADY), 1u);
-    EXPECT_EQ(w.m.get_f(ps, Field::_interval_elapsed), 0.0);
-}
-
 // ── The cloak piece (Task 5; subsystem_step.h THE CLOAK PIECE) ───────────
-
-namespace {
-
-// The records of one stage over `ship`, to DONE; `wrote` (when given)
-// says whether the stage wrote the mirror at all (its epoch moved).
-std::vector<SubsystemRecord> stage(World& w, int64_t ship, double dt,
-                                   bool* wrote = nullptr) {
-    const uint64_t e0 = w.m.epoch();
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, dt);
-    std::vector<SubsystemRecord> out;
-    for (int guard = 0; guard < 1000; ++guard) {
-        const SubsystemRecord r = subsystems::next(s, w.m);
-        if (wrote != nullptr) *wrote = w.m.epoch() != e0;
-        if (r.type == SubsystemRecordType::DONE) return out;
-        out.push_back(r);
-    }
-    ADD_FAILURE() << "the session never returned DONE";
-    return out;
-}
-
-bool is_articulation(const SubsystemRecord& r) {
-    return r.type == SubsystemRecordType::RUN_PYTHON &&
-           static_cast<SubsystemPiece>(r.kind) == SubsystemPiece::ARTICULATION;
-}
-
-bool is_event(const SubsystemRecord& r, SubsystemEvent e) {
-    return r.type == SubsystemRecordType::EVENT &&
-           static_cast<SubsystemEvent>(r.kind) == e;
-}
-
-}  // namespace
 
 TEST(CloakStep, CompletesAtDuration) {
     World w;
     const int64_t ship = w.stage_ship();
     const int64_t cl = w.cloak(ship, 1, 0.0, 1.0);
     // 0.5 s ticks against a 1.0 s transition: exact sums.
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    ASSERT_TRUE(is_articulation(subsystems::next(s, w.m)));
+    EXPECT_TRUE(run(w, {ship}, kHalf).entries.empty());
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.5);
     EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 1);
 
     // At the duration: the state snaps and the clock resets, written in
-    // Update's order, BEFORE the completion event Python fires.
-    SubsystemSession t = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = subsystems::next(t, w.m);
-    ASSERT_TRUE(is_event(r, SubsystemEvent::CLOAK_DONE));
-    EXPECT_EQ(r.code, 1);          // cloaked
-    EXPECT_EQ(r.sub, cl);
+    // Update's order, then the completion is queued.
+    const SubsystemSession t = run(w, {ship}, kHalf);
+    expect_entries(t, {entry(SubsystemEffect::CLOAK_DONE, cl, 1)});
     EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 2);
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.0);
-    // The event is the piece's last line: the walk goes on.
-    EXPECT_TRUE(is_articulation(subsystems::next(t, w.m)));
+    EXPECT_EQ(t.articulation, std::vector<int64_t>{0});
 
     // CLOAKED holds: nothing moves.
     bool u = true;
-    const auto held = stage(w, ship, kHalf, &u);
-    ASSERT_EQ(held.size(), 1u);
-    EXPECT_TRUE(is_articulation(held[0]));
+    EXPECT_TRUE(stage(w, ship, kHalf, &u).entries.empty());
     EXPECT_FALSE(u);
 
     // DECLOAKING completes to DECLOAKED.
     w.m.set_i(cl, Field::_cloak_state, 3);
     w.m.set_f(cl, Field::_transition_elapsed, 0.75);
-    const auto done = stage(w, ship, kHalf);
-    ASSERT_EQ(done.size(), 2u);
-    ASSERT_TRUE(is_event(done[0], SubsystemEvent::CLOAK_DONE));
-    EXPECT_EQ(done[0].code, 0);    // decloaked
+    expect_entries(run(w, {ship}, kHalf),
+                   {entry(SubsystemEffect::CLOAK_DONE, cl, 0)});
     EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 0);
 
     // At 1/60 s against the stock 4.5 s: the tick Python's own
@@ -1128,41 +932,40 @@ TEST(CloakStep, CompletesAtDuration) {
         if (!(e < 4.5)) break;
     }
     int tick = 0;
-    for (; tick < 1000; ++tick) {
-        const auto recs = stage(w, ship, kDt);
-        if (is_event(recs[0], SubsystemEvent::CLOAK_DONE)) break;
-    }
+    for (; tick < 1000; ++tick)
+        if (!run(w, {ship}, kDt).entries.empty()) break;
     EXPECT_EQ(tick + 1, want);
 }
 
-TEST(CloakStep, ReserveOutForcesDecloak) {
+TEST(CloakStep, ReserveOutForcesDecloakNatively) {
     World w;
     const int64_t ship = w.stage_ship();
-    const int64_t cl = w.cloak(ship, 2, 0.0, 4.5);
-    // CLOAKED with the reserve dry: FORCE_DECLOAK, NOTHING written first
-    // (Python's _force_decloak snaps the state itself).
+    const int64_t cl = w.cloak(ship, 2, 0.75, 4.5);
+    // CLOAKED with the reserve dry: the piece snaps the state to DECLOAKED
+    // and resets the clock itself (CloakingSubsystem._force_decloak's two
+    // writes), then queues DECLOAK, was-cloaked set.
     w.m.set_f(cl, Field::_backup_reserve, 0.0);
-    bool s = true;
-    auto recs = stage(w, ship, kDt, &s);
-    ASSERT_EQ(recs.size(), 2u);
-    ASSERT_TRUE(is_event(recs[0], SubsystemEvent::FORCE_DECLOAK));
-    EXPECT_EQ(recs[0].sub, cl);
-    EXPECT_FALSE(s);
-    EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 2);
-    EXPECT_TRUE(is_articulation(recs[1]));
-    // CLOAKING too.
+    expect_entries(run(w, {ship}, kDt),
+                   {entry(SubsystemEffect::DECLOAK, cl, 1)});
+    EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 0);
+    EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.0);
+    // CLOAKING too, was-cloaked clear (no ET_DECLOAK_COMPLETED).
     w.m.set_i(cl, Field::_cloak_state, 1);
-    EXPECT_TRUE(is_event(stage(w, ship, kDt)[0],
-                         SubsystemEvent::FORCE_DECLOAK));
+    w.m.set_f(cl, Field::_transition_elapsed, 0.25);
+    expect_entries(run(w, {ship}, kDt),
+                   {entry(SubsystemEffect::DECLOAK, cl, 0)});
+    EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 0);
+    EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.0);
     // A free cloak (no drain) is never starved: the clock runs.
+    w.m.set_i(cl, Field::_cloak_state, 1);
     w.m.set_f(cl, Field::CLOAK_RESERVE_DRAIN_PER_SECOND, 0.0);
-    EXPECT_TRUE(is_articulation(stage(w, ship, kDt)[0]));
+    EXPECT_TRUE(run(w, {ship}, kDt).entries.empty());
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), kDt);
     // Not trying to cloak (DECLOAKING): the dry reserve is no matter.
     w.m.set_f(cl, Field::CLOAK_RESERVE_DRAIN_PER_SECOND, 1000.0);
     w.m.set_i(cl, Field::_cloak_state, 3);
     w.m.set_f(cl, Field::_transition_elapsed, 0.0);
-    EXPECT_TRUE(is_articulation(stage(w, ship, kDt)[0]));
+    EXPECT_TRUE(run(w, {ship}, kDt).entries.empty());
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), kDt);
 
     // Disabled (IsDisabled: condition <= half of max): CLOAKING is forced
@@ -1170,13 +973,13 @@ TEST(CloakStep, ReserveOutForcesDecloak) {
     w.m.set_f(cl, Field::_backup_reserve, 5000.0);
     w.m.set_f(cl, Field::_condition, 400.0);
     w.m.set_i(cl, Field::_cloak_state, 1);
-    EXPECT_TRUE(is_event(stage(w, ship, kDt)[0],
-                         SubsystemEvent::FORCE_DECLOAK));
+    expect_entries(run(w, {ship}, kDt),
+                   {entry(SubsystemEffect::DECLOAK, cl, 0)});
     for (int64_t st : {0, 3}) {
         w.m.set_i(cl, Field::_cloak_state, st);
         w.m.set_f(cl, Field::_transition_elapsed, 0.25);
         bool q = true;
-        EXPECT_TRUE(is_articulation(stage(w, ship, kDt, &q)[0]));
+        EXPECT_TRUE(stage(w, ship, kDt, &q).entries.empty());
         EXPECT_FALSE(q);
         EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.25);
     }
@@ -1184,32 +987,30 @@ TEST(CloakStep, ReserveOutForcesDecloak) {
     w.m.set_f(cl, Field::_condition, 1000.0);
     w.m.set_i(cl, Field::_destroyed, 1);
     w.m.set_i(cl, Field::_cloak_state, 2);
-    EXPECT_TRUE(is_event(stage(w, ship, kDt)[0],
-                         SubsystemEvent::FORCE_DECLOAK));
+    expect_entries(run(w, {ship}, kDt),
+                   {entry(SubsystemEffect::DECLOAK, cl, 1)});
+    EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 0);
     // A radiation outage is NOT the cloak's offline test (asymmetric
     // gates): the transition runs.
     w.m.set_i(cl, Field::_destroyed, 0);
     w.m.set_i(cl, Field::_radiation_out, 1);
     w.m.set_i(cl, Field::_cloak_state, 1);
     w.m.set_f(cl, Field::_transition_elapsed, 0.0);
-    EXPECT_TRUE(is_articulation(stage(w, ship, kDt)[0]));
+    EXPECT_TRUE(run(w, {ship}, kDt).entries.empty());
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), kDt);
 
     // A cloak the mirror cannot name, or a row that is not a cloak's: a
-    // REF skip. No cloak: no call, no record, no skip.
+    // REF skip. No cloak: no call, no skip.
     for (int64_t ref : {kRefUnrepresentable, cl}) {
         w.m.set_ref(ship, Field::_cloaking_subsystem, ref);
         if (ref == cl) w.m.set_i(cl, Field::power_kind, 0);
-        SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kDt);
-        EXPECT_EQ(walk(s, w.m), std::vector<int64_t>{0});
+        const SubsystemSession s = run(w, {ship}, kDt);
         ASSERT_EQ(s.skips.size(), 1u);
         EXPECT_EQ(s.skips[0].piece, SubsystemPiece::CLOAK);
         EXPECT_EQ(s.skips[0].why, SubsystemSkip::REF);
     }
     w.m.set_ref(ship, Field::_cloaking_subsystem, -1);
-    SubsystemSession none = subsystems::begin(w.m, std::vector{ship}, kDt);
-    EXPECT_EQ(walk(none, w.m), std::vector<int64_t>{0});
-    EXPECT_TRUE(none.skips.empty());
+    EXPECT_TRUE(run(w, {ship}, kDt).skips.empty());
 }
 
 // ── The repair piece (Task 5; subsystem_step.h THE REPAIR PIECE) ─────────
@@ -1229,17 +1030,12 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
     const int64_t c = w.item(200.0, 2.0);       // twice as hard
     const int64_t d = w.item(300.0);            // no team left for it
     w.m.set_ids(bay, Field::_queue, {a, gone, c, d});
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    // The destroyed member is told once, mid-walk.
-    const SubsystemRecord r = subsystems::next(s, w.m);
-    ASSERT_TRUE(is_event(r, SubsystemEvent::REPAIR_CANNOT));
-    EXPECT_EQ(r.code, bay);
-    EXPECT_EQ(r.sub, gone);
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    // The destroyed member is told once (queued), and the walk goes on.
+    expect_entries(s, {entry(SubsystemEffect::REPAIR_CANNOT, bay, gone)});
     EXPECT_EQ(w.m.get_ids(bay, Field::_cannot_complete_notified),
               std::vector<int64_t>{gone});
-    EXPECT_EQ(cond(w, a), 100.0);               // nothing repaired yet
     // raw = 60 * 0.5 * 0.5 = 15 over the two worked: 7.5 each, c's halved.
-    EXPECT_TRUE(is_articulation(subsystems::next(s, w.m)));
     EXPECT_EQ(cond(w, a), 107.5);
     EXPECT_EQ(cond(w, c), 203.75);
     EXPECT_EQ(cond(w, d), 300.0);
@@ -1252,9 +1048,7 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
 
     // Told once: the next tick only repairs (no second REPAIR_CANNOT, the
     // notified set as it was).
-    const auto again = stage(w, ship, kHalf);
-    ASSERT_EQ(again.size(), 1u);
-    EXPECT_TRUE(is_articulation(again[0]));
+    EXPECT_TRUE(run(w, {ship}, kHalf).entries.empty());
     EXPECT_EQ(w.m.get_ids(bay, Field::_cannot_complete_notified),
               std::vector<int64_t>{gone});
     EXPECT_EQ(cond(w, a), 115.0);
@@ -1263,43 +1057,37 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
     // notified set the first time the walk works it.
     w.m.set_f(gone, Field::_condition, 50.0);
     w.m.set_ids(bay, Field::_queue, {gone});
-    stage(w, ship, kHalf);
+    run(w, {ship}, kHalf);
     EXPECT_TRUE(w.m.get_ids(bay, Field::_cannot_complete_notified).empty());
     EXPECT_EQ(cond(w, gone), 65.0);             // the whole 15 on one item
 
-    // Completion: clamped to max, then REPAIR_DONE (Python discards it and
-    // fires ET_REPAIR_COMPLETED); the threshold machine's OPERATIONAL is an
-    // effect-queue entry, as SetCondition's native chain queues it.
+    // Completion: clamped to max, then REPAIR_DONE (delivery discards it
+    // and fires ET_REPAIR_COMPLETED); the threshold machine's OPERATIONAL
+    // is a damage entry, as SetCondition's native chain queues it.
     const int64_t e = w.item(499.0);
     const int64_t f = w.item(990.0);
     w.m.set_ids(bay, Field::_queue, {e, f});
     w.m.set_f(bay, Field::_condition, 1000.0);  // raw 30: 15 each
     w.m.set_f(w.m.get_ref(bay, Field::_property), Field::MaxRepairPoints,
               60.0);
-    SubsystemSession v = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord done = subsystems::next(v, w.m);
-    ASSERT_TRUE(is_event(done, SubsystemEvent::REPAIR_DONE));
-    EXPECT_EQ(done.code, bay);
-    EXPECT_EQ(done.sub, f);
-    EXPECT_EQ(done.a, 0.0);
+    const SubsystemSession v = run(w, {ship}, kHalf);
+    expect_entries(v, {entry(SubsystemEffect::REPAIR_DONE, bay, f)});
     EXPECT_EQ(cond(w, f), 1000.0);
     EXPECT_EQ(cond(w, e), 514.0);
     ASSERT_EQ(v.dmg.entries.size(), 1u);        // e: disabled -> operational
     EXPECT_EQ(v.dmg.entries[0].kind, DamageKind::SUBSYS_EVENT);
-    EXPECT_TRUE(is_articulation(subsystems::next(v, w.m)));
 
     // Complexity <= 0 is 1.0; a property not read through its data bag is
     // a PROPERTY skip with nothing written, a bay row that is not a bay's a
     // REF skip; no teams or points is no work.
     const int64_t g = w.item(100.0, 0.0);
     w.m.set_ids(bay, Field::_queue, {g});
-    stage(w, ship, kHalf);
+    run(w, {ship}, kHalf);
     EXPECT_EQ(cond(w, g), 130.0);
     const int64_t prop = w.m.get_ref(bay, Field::_property);
     w.m.set_i(prop, Field::repair_props_ok, 0);
     const uint64_t e0 = w.m.epoch();
-    SubsystemSession p = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    EXPECT_EQ(walk(p, w.m), std::vector<int64_t>{0});
+    const SubsystemSession p = run(w, {ship}, kHalf);
     EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     ASSERT_EQ(p.skips.size(), 1u);
     EXPECT_EQ(p.skips[0].piece, SubsystemPiece::REPAIR);
@@ -1307,19 +1095,18 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
     EXPECT_EQ(cond(w, g), 130.0);
     w.m.set_i(prop, Field::repair_props_ok, 1);
     w.m.set_i(bay, Field::is_repair_bay, 0);
-    SubsystemSession q = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    walk(q, w.m);
+    const SubsystemSession q = run(w, {ship}, kHalf);
     ASSERT_EQ(q.skips.size(), 1u);
     EXPECT_EQ(q.skips[0].why, SubsystemSkip::REF);
     w.m.set_i(bay, Field::is_repair_bay, 1);
     w.m.set_i(prop, Field::NumRepairTeams, 0);
-    EXPECT_TRUE(is_articulation(stage(w, ship, kHalf)[0]));
+    EXPECT_TRUE(run(w, {ship}, kHalf).skips.empty());
     EXPECT_EQ(cond(w, g), 130.0);
     w.m.set_ref(bay, Field::_property, -1);     // no property: no teams
-    EXPECT_TRUE(is_articulation(stage(w, ship, kHalf)[0]));
+    EXPECT_TRUE(run(w, {ship}, kHalf).skips.empty());
 }
 
-TEST(RepairStep, CannotCompleteYieldsMidWalkAndResumes) {
+TEST(RepairStep, CannotCompleteIsQueuedAndTheWalkGoesOn) {
     World w;
     const int64_t ship = w.stage_ship();
     const int64_t bay = w.bay(ship, w.repair_prop(60.0, 2));
@@ -1327,123 +1114,67 @@ TEST(RepairStep, CannotCompleteYieldsMidWalkAndResumes) {
     const int64_t y = w.item(100.0);
     const int64_t z = w.item(200.0);
     w.m.set_ids(bay, Field::_queue, {x, y, z});
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    ASSERT_TRUE(is_event(subsystems::next(s, w.m),
-                         SubsystemEvent::REPAIR_CANNOT));
-    // The handler removed x from the queue: Python's list iterator goes on
-    // at index 1 of the list as it is NOW, so y is passed over this tick.
-    w.m.set_ids(bay, Field::_queue, {y, z});
-    EXPECT_TRUE(is_articulation(subsystems::next(s, w.m)));
-    EXPECT_EQ(cond(w, y), 100.0);
-    EXPECT_EQ(cond(w, z), 215.0);               // the whole 15
-
-    // A handler that puts a fresh item at the head: the walk re-reads the
-    // queue, meets x again at index 1 (told already: skipped, no event).
-    const int64_t x2 = w.item(0.0);
-    const int64_t head = w.item(300.0);
-    w.m.set_ids(bay, Field::_queue, {x2, x, y, z});
-    SubsystemSession t = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = subsystems::next(t, w.m);
-    ASSERT_TRUE(is_event(r, SubsystemEvent::REPAIR_CANNOT));
-    EXPECT_EQ(r.sub, x2);
-    w.m.set_ids(bay, Field::_queue, {head, x2, x, y, z});
-    EXPECT_TRUE(is_articulation(subsystems::next(t, w.m)));
-    // index 1 on: x2 (told), x (told), y, z -- teams 2: y and z.
-    EXPECT_EQ(cond(w, head), 300.0);
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    // x is told (queued); the walk goes straight on to y and z, 7.5 each.
+    expect_entries(s, {entry(SubsystemEffect::REPAIR_CANNOT, bay, x)});
     EXPECT_EQ(cond(w, y), 107.5);
-    EXPECT_EQ(cond(w, z), 222.5);
+    EXPECT_EQ(cond(w, z), 207.5);
 
-    // A handler that dropped the member at the cursor's row: that member
-    // is passed over (a QUEUE_MEMBER skip, ruling R8-4) and the walk goes
-    // on natively -- z takes the whole 15.
-    const int64_t x3 = w.item(0.0);
-    w.m.set_ids(bay, Field::_queue, {x3, y, z});
-    SubsystemSession u = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    ASSERT_TRUE(is_event(subsystems::next(u, w.m),
-                         SubsystemEvent::REPAIR_CANNOT));
+    // Two destroyed members: each told once, in queue order.
+    const int64_t x2 = w.item(0.0);
+    w.m.set_ids(bay, Field::_queue, {x2, y, w.item(0.0), z});
+    const SubsystemSession t = run(w, {ship}, kHalf);
+    ASSERT_EQ(t.entries.size(), 2u);
+    EXPECT_EQ(t.entries[0].code, x2);
+    EXPECT_EQ(cond(w, y), 115.0);
+    EXPECT_EQ(cond(w, z), 215.0);
+
+    // A member the mirror cannot name (unrepresentable, or a row already
+    // freed) is passed over (a QUEUE_MEMBER skip, ruling R8-4) and the walk
+    // goes on natively -- z takes the whole 15.
     w.m.unregister_row(y);
-    EXPECT_TRUE(is_articulation(subsystems::next(u, w.m)));
-    EXPECT_EQ(cond(w, z), 237.5);
-    ASSERT_EQ(u.skips.size(), 1u);
-    EXPECT_EQ(u.skips[0].piece, SubsystemPiece::REPAIR);
-    EXPECT_EQ(u.skips[0].why, SubsystemSkip::QUEUE_MEMBER);
-    EXPECT_EQ(u.skips[0].sub, y);
-    // An entry the mirror cannot name at all is passed over the same way.
-    w.m.set_ids(bay, Field::_queue, {kRefUnrepresentable, z});
-    SubsystemSession u2 = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    EXPECT_EQ(walk(u2, w.m), std::vector<int64_t>{0});
-    EXPECT_EQ(cond(w, z), 252.5);
-    ASSERT_EQ(u2.skips.size(), 1u);
-    EXPECT_EQ(u2.skips[0].why, SubsystemSkip::QUEUE_MEMBER);
-
-    // A handler that dropped the bay's row: the rest of the piece is a
-    // BAY_GONE skip; nothing is repaired.
-    const int64_t x4 = w.item(0.0);
-    w.m.set_ids(bay, Field::_queue, {z, x4});
-    SubsystemSession v = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    ASSERT_TRUE(is_event(subsystems::next(v, w.m),
-                         SubsystemEvent::REPAIR_CANNOT));
-    w.m.unregister_row(bay);
-    EXPECT_TRUE(is_articulation(subsystems::next(v, w.m)));
-    ASSERT_EQ(v.skips.size(), 1u);
-    EXPECT_EQ(v.skips[0].why, SubsystemSkip::BAY_GONE);
-    EXPECT_EQ(v.skips[0].sub, bay);
-    EXPECT_EQ(cond(w, z), 252.5);
+    w.m.set_ids(bay, Field::_queue, {kRefUnrepresentable, y, z});
+    const SubsystemSession u = run(w, {ship}, kHalf);
+    EXPECT_EQ(cond(w, z), 230.0);
+    ASSERT_EQ(u.skips.size(), 2u);
+    for (const SubsystemSkipRecord& k : u.skips) {
+        EXPECT_EQ(k.piece, SubsystemPiece::REPAIR);
+        EXPECT_EQ(k.why, SubsystemSkip::QUEUE_MEMBER);
+    }
+    EXPECT_EQ(u.skips[0].sub, kRefUnrepresentable);
+    EXPECT_EQ(u.skips[1].sub, y);
 }
 
-TEST(RepairStep, AnItemTheMirrorCannotRepairIsHandedOverAlone) {
+TEST(RepairStep, AnItemTheMirrorCannotRepairIsSkipped) {
+    // An item whose condition write the native chain cannot finish (here a
+    // condition watcher it cannot stand in for) has its writes undone and
+    // is passed over: a REPAIR_ITEM skip, counted; there is no Python
+    // hand-back (the Appc contract). Every other worked item keeps the
+    // share it had.
     World w;
+    subsystems::reset_skip_counts();
     const int64_t ship = w.stage_ship();
     const int64_t bay = w.bay(ship, w.repair_prop(60.0, 3));
     const int64_t a = w.item(100.0);
     const int64_t b = w.item(200.0);
     const int64_t c = w.item(300.0);
-    // b holds a condition watcher the native chain cannot stand in for:
-    // its set_condition falls back, after a's was made.
     w.m.set_i(b, Field::cond_watch_checks, -1);
     w.m.set_ids(bay, Field::_queue, {a, b, c});
-    SubsystemSession s = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    const SubsystemRecord r = subsystems::next(s, w.m);
-    // raw 15 over three: 5 each. a is repaired natively (its write kept,
-    // applied before Python runs b); b alone is Python's (ruling R8-3).
-    ASSERT_TRUE(is_event(r, SubsystemEvent::REPAIR_SET));
-    EXPECT_EQ(r.code, bay);
-    EXPECT_EQ(r.sub, b);
-    EXPECT_EQ(r.a, 5.0);
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    // raw 15 over three: 5 each; b none.
     EXPECT_EQ(cond(w, a), 105.0);
     EXPECT_EQ(cond(w, b), 200.0);
-    ASSERT_EQ(s.dmg.writes.size(), 1u);
-    EXPECT_EQ(s.dmg.writes[0].handle, a);
-    // Python repaired b and found it complete (a script's max); the walk
-    // resumes at c, natively.
-    w.m.set_f(b, Field::_condition, 1000.0);
-    subsystems::repair_complete(s, b);
-    EXPECT_THROW(subsystems::repair_complete(s, a), std::logic_error);
-    const SubsystemRecord done = subsystems::next(s, w.m);
-    ASSERT_TRUE(is_event(done, SubsystemEvent::REPAIR_DONE));
-    EXPECT_EQ(done.sub, b);
     EXPECT_EQ(cond(w, c), 305.0);
-    ASSERT_EQ(s.dmg.writes.size(), 1u);
-    EXPECT_EQ(s.dmg.writes[0].handle, c);
-    EXPECT_TRUE(is_articulation(subsystems::next(s, w.m)));
-    EXPECT_TRUE(s.skips.empty());
-
-    // An item whose row a handler dropped is handed over by itself too.
-    const int64_t d = w.item(400.0);
-    const int64_t x = w.item(0.0);
-    w.m.set_i(b, Field::cond_watch_checks, 0);
-    w.m.set_ids(bay, Field::_queue, {d, x, c});
-    w.m.set_i(w.m.get_ref(bay, Field::_property), Field::NumRepairTeams, 2);
-    SubsystemSession t = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    ASSERT_TRUE(is_event(subsystems::next(t, w.m),
-                         SubsystemEvent::REPAIR_CANNOT));
-    w.m.unregister_row(d);      // the handler dropped a worked item's row
-    const SubsystemRecord set = subsystems::next(t, w.m);
-    ASSERT_TRUE(is_event(set, SubsystemEvent::REPAIR_SET));
-    EXPECT_EQ(set.sub, d);
-    EXPECT_EQ(set.a, 7.5);
-    EXPECT_TRUE(is_articulation(subsystems::next(t, w.m)));
-    EXPECT_EQ(cond(w, c), 312.5);
+    ASSERT_EQ(s.dmg.writes.size(), 2u);
+    EXPECT_EQ(s.dmg.writes[0].handle, a);
+    EXPECT_EQ(s.dmg.writes[1].handle, c);
+    EXPECT_TRUE(s.entries.empty());
+    ASSERT_EQ(s.skips.size(), 1u);
+    EXPECT_EQ(s.skips[0].piece, SubsystemPiece::REPAIR);
+    EXPECT_EQ(s.skips[0].why, SubsystemSkip::REPAIR_ITEM);
+    EXPECT_EQ(s.skips[0].sub, b);
+    EXPECT_EQ(subsystems::skip_count(SubsystemPiece::REPAIR,
+                                     SubsystemSkip::REPAIR_ITEM), 1u);
 
     // The bay's property freed: a PROPERTY skip, before any write (the
     // same read the condition percentage would need).
@@ -1451,15 +1182,15 @@ TEST(RepairStep, AnItemTheMirrorCannotRepairIsHandedOverAlone) {
     const int64_t rp = w.m.get_ref(bay, Field::_property);
     w.m.set_i(rp, Field::MaxCondition_set, 1);
     w.m.unregister_row(rp);
-    SubsystemSession u = subsystems::begin(w.m, std::vector{ship}, kHalf);
-    walk(u, w.m);
+    const SubsystemSession u = run(w, {ship}, kHalf);
     ASSERT_EQ(u.skips.size(), 1u);
     EXPECT_EQ(u.skips[0].why, SubsystemSkip::PROPERTY);
 }
 
-// ── The articulation piece (Task 6; subsystem_step.h THE ARTICULATION PIECE)
+// ── The articulation decision (Task 6; subsystem_step.h THE ARTICULATION
+// DECISION) ─────────────────────────────────────────────────────────────
 
-TEST(ArticulationStep, RiglessShipsAreSkipped) {
+TEST(ArticulationStep, RiglessShipsAreLeftOut) {
     World w;
     const int64_t rigged = w.stage_ship();
     const int64_t rigless = w.stage_ship();
@@ -1467,27 +1198,20 @@ TEST(ArticulationStep, RiglessShipsAreSkipped) {
     w.m.set_global_i(Global::ARTICULATION_GEN, 4);
     w.m.set_i(rigless, Field::_rigless_gen, 5);   // found rigless at gen 4
     // `rigged` and `unknown`: tick_ship has not found them rigless (0).
-    const auto recs = stage(w, rigged, kHalf);
-    ASSERT_EQ(recs.size(), 1u);
-    EXPECT_TRUE(is_articulation(recs[0]));
-    EXPECT_TRUE(stage(w, rigless, kHalf).empty());
-    const auto u = stage(w, unknown, kHalf);
-    ASSERT_EQ(u.size(), 1u);
-    EXPECT_TRUE(is_articulation(u[0]));
+    EXPECT_EQ(run(w, {rigged, rigless, unknown}, kHalf).articulation,
+              (std::vector<int64_t>{0, 2}));
     // A generation bump wakes the rigless ship: its key is stale.
     w.m.set_global_i(Global::ARTICULATION_GEN, 5);
-    const auto after = stage(w, rigless, kHalf);
-    ASSERT_EQ(after.size(), 1u);
-    EXPECT_TRUE(is_articulation(after[0]));
+    EXPECT_EQ(run(w, {rigged, rigless, unknown}, kHalf).articulation,
+              (std::vector<int64_t>{0, 1, 2}));
 }
 
 TEST(ArticulationStep, ANoRowShipStillTicksInPython) {
-    // articulation.tick_ship is kept: a ship with no row (or a lost one)
-    // still gets its RUN_PYTHON, while its other four pieces are skipped.
+    // articulation.tick_ship is kept: a ship with no row still gets its
+    // Python articulation, while its other four pieces are skipped.
     World w;
-    SubsystemSession s = subsystems::begin(w.m, std::vector<int64_t>{-1},
-                                           kHalf);
-    EXPECT_TRUE(is_articulation(subsystems::next(s, w.m)));
+    const SubsystemSession s = run(w, {-1}, kHalf);
+    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
     EXPECT_EQ(s.skips.size(), 4u);
 }
 
@@ -1500,12 +1224,10 @@ TEST(SubsystemStep, AChangedValueIsWritten) {
     const int64_t prop = w.power_prop(0.0, 1000.0, 1000.0, 1000.0, 1000.0);
     w.plant(ship, prop, 500.0, 500.0, 0.0);
     const int64_t c = w.consumer(ship, 0, 60.0);
-    SubsystemSession a = subsystems::begin(w.m, std::vector{ship}, 0.25);
-    after_power(w, a);
+    run(w, {ship}, 0.25);
     EXPECT_EQ(w.m.get_f(c, Field::_power_wanted), 15.0);
     w.m.set_f(c, Field::_normal_power, 120.0);   // wants more: 30, not 15
-    SubsystemSession b = subsystems::begin(w.m, std::vector{ship}, 0.25);
-    after_power(w, b);
+    run(w, {ship}, 0.25);
     EXPECT_EQ(w.m.get_f(c, Field::_power_wanted), 30.0);
 }
 
@@ -1522,8 +1244,7 @@ TEST(SubsystemStep, NegativeZeroIsOverwrittenWithZero) {
     w.m.set_f(c, Field::_power_received, -0.0);
     w.m.set_f(c, Field::_efficiency, 0.0);
     w.m.set_f(c, Field::_power_factor, 0.0);
-    SubsystemSession a = subsystems::begin(w.m, std::vector{ship}, 0.25);
-    after_power(w, a);
+    run(w, {ship}, 0.25);
     EXPECT_FALSE(std::signbit(w.m.get_f(c, Field::_power_received)));
 }
 
@@ -1537,8 +1258,7 @@ TEST(SubsystemStep, ANeverRampedFaceAtZeroIsSetByItsFirstRamp) {
     w.m.set_floats(sh, Field::_charge_per_second, std::vector<double>(6, 0.0));
     w.m.set_floats(sh, Field::_ramp_set, std::vector<double>(6, 0.0));
     w.m.set_f(sh, Field::_charge_accum, 0.49);
-    SubsystemSession a = subsystems::begin(w.m, std::vector{ship}, kDt);
-    subsystems::next(a, w.m);
+    run(w, {ship}, kDt);
     EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_set),
               std::vector<double>(6, 1.0));
     EXPECT_EQ(w.m.get_floats(sh, Field::_ramp_fraction),

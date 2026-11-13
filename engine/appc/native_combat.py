@@ -200,17 +200,15 @@ _REQUIRED_BINDINGS = (
     # The SDK routes and the walk offset (fire control native only, M8).
     "combat_k1_begin_dumb", "combat_k1_begin_fire", "combat_k1_result",
     "combat_k1_can_fire", "combat_k1_walk_manual_offset",
-    # The subsystem stage session (phase 6 A1). combat_subsys_repair_state
-    # came with the cloak and repair pieces (Task 5), in the same build as
-    # combat_subsys_next's third argument (dmg_ctx): a .so from before it
-    # lacks the name, so the stale build is named here rather than the
-    # first stage failing on the arity.
-    "combat_subsys_begin", "combat_subsys_next", "combat_subsys_kinds",
-    "combat_subsys_repair_state",
-    # The skips and per-item repair delegation (Task 8: the four pieces are
-    # native only).
+    # The subsystem stage (phase 6 A1): one call per set runs the whole
+    # walk, its events queued (native App layer Stage 3a); a .so from
+    # before it has the record protocol (combat_subsys_begin / _next)
+    # instead, so the stale build is named here rather than the first stage
+    # failing on a missing name.
+    "combat_subsys_run", "combat_subsys_articulation", "combat_subsys_kinds",
+    # The skips (Task 8: the four pieces are native only).
     "combat_subsys_skips", "combat_subsys_skip_counts",
-    "combat_subsys_skip_counts_reset", "combat_subsys_repair_complete",
+    "combat_subsys_skip_counts_reset",
     # Collision-owned state in C++ (native App layer, Stage 1).
     "combat_test_coll_is_warping", "combat_test_coll_offset",
     "combat_coll_get", "combat_coll_set_overlay", "combat_coll_add_overlay",

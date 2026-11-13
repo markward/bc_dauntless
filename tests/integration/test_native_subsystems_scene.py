@@ -8,10 +8,10 @@ combat_stress at 16 ships gets the seeded op stream below, and the stage:
 * skips nothing (subsystem_step.h THE SKIPS; ruling R8-1: every skip count
   is 0 at the end);
 * ran every shield, power, cloak and repair piece natively (articulation:
-  one RUN_PYTHON record per rigged ship per stage, one per rigless ship in
-  all) and handed back the SDK events -- the cloak's completions and forced
+  one Python tick_ship per rigged ship per stage, one per rigless ship in
+  all) and queued the SDK events -- the cloak's completions and forced
   decloaks, the bay's cannot-complete and completions, the watchers'
-  crossings;
+  crossings -- delivered after the stage's walks (Stage 3a, spec §2);
 * leaves the mirror agreeing with every Python object (the audit).
 
 * does all of that over the per-tick log of every field it writes and
@@ -19,11 +19,12 @@ combat_stress at 16 ships gets the seeded op stream below, and the stage:
   is recorded: the A/B tool compares this scene's rows across commits.
 
 Review Focus 1 is pinned by a handler on shield watchers: a range check on
-each face of the first few ships, fired mid-stage by the shield regen's
-upward crossing, writes to the NEXT ship in the walk (its shields off or
-on, a sensor slider, its main battery), which the walk then reaches the
-same tick. The same handler is on those ships' battery watchers (Task 4),
-fired mid-stage by a drain or a recharge crossing half charge.
+each face of the first few ships, crossed by the shield regen, writes to
+the NEXT ship in the walk (its shields off or on, a sensor slider, its main
+battery) when it is delivered, inside the stage but after its walks, so the
+write lands for that ship's next stage (spec §2.3). The same handler is on
+those ships' battery watchers (Task 4), crossed by a drain or a recharge
+through half charge.
 
 Deterministic by construction: no GameLoop tick (AI draws on the unseeded module ``random``), the clock and
 ``random`` reset before each load, the ops from their own seeded Random.
@@ -53,18 +54,18 @@ def test_combat_scene_runs_every_piece_natively():
     assert skips == {}, skips
     assert audit == [], audit
     # Every shield, power, cloak and repair piece ran natively
-    # (articulation: one RUN_PYTHON record per rigged ship per stage, one per
-    # rigless ship in all), and their SDK events -- the handler's mid-stage
-    # writes among them -- came back as EVENTs.
+    # (articulation: one Python tick_ship per rigged ship per stage, one per
+    # rigless ship in all), and their SDK events were queued and delivered
+    # inside the stage, after its walks (the handler's writes among them).
     ships = int(SHIPS) + 1
     assert rigged < ships, "the scene needs rigless ships too"
-    assert counts["run_python"] == (ships - rigged) + rigged * TICKS, \
+    assert counts["articulation"] == (ships - rigged) + rigged * TICKS, \
         (counts, rigged)
-    assert counts["events"] > 0, counts
-    for kind in ("CLOAK_DONE", "FORCE_DECLOAK", "REPAIR_CANNOT",
-                 "REPAIR_DONE", "SHIELD_WATCHER", "BATTERY_WATCHER"):
+    assert counts["entries"] > 0, counts
+    for kind in ("CLOAK_DONE", "DECLOAK", "REPAIR_CANNOT",
+                 "REPAIR_DONE", "SHIELD_CROSS", "BATTERY_CROSS"):
         assert events.get(kind, 0) > 0, (kind, events)
-    # The scene is what it claims: the handler wrote mid-stage, and the
+    # The scene is what it claims: the handler wrote in the stage, and the
     # stage had work of every kind to do.
     assert handled["in_stage"] > 0, handled
     rows = [r for snap, _ in log for r in snap]

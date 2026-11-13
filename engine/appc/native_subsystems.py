@@ -1,6 +1,9 @@
 """The subsystem stage, native (phase 6 A1; plan
 docs/superpowers/plans/2026-11-05-phase6-b0-a1-subsystems.md, stage map
-docs/superpowers/plans/2026-11-05-phase6-a1-subsystem-stage-map.md).
+docs/superpowers/plans/2026-11-05-phase6-a1-subsystem-stage-map.md; the walk
+without Python: native App layer Stage 3a, spec
+docs/superpowers/specs/2026-11-13-native-app-stage3a-power-shields-design.md
+§2, §4).
 
 ``engine.core.loop._update_ship_subsystems`` calls ``step_all(dt)``: the
 only subsystem stage there is (phase 6 A1 Task 8 deleted the Python one,
@@ -11,71 +14,42 @@ ships gets a RuntimeError, not a stage that silently ignores the patch.
 
 THE DRIVER. The roster is ``iter_non_rock_ships``' own, one set at a time
 (``ship_iter.iter_non_rock_ship_sets``: the sets as the stage begins, each
-set's objects when the stage reaches that set), so a ship a handler adds to
-a later set, or removes from it, is seen exactly as the Python loop sees
-it. Each set's ships open one native session (``combat_subsys_begin``, the handles
-the mirror registers them under: ``_nslot``), and the driver loops
-``combat_subsys_next`` to DONE:
+set's objects when the stage reaches that set). Per set:
 
-* ``RUN_PYTHON(ship, ARTICULATION)``: ``articulation.tick_ship(ship, dt)``,
-  the one piece whose Python is kept. The other four pieces are native only
-  (phase 6 Task 8): a RUN_PYTHON naming one is a protocol error. A piece
-  the mirror cannot run is SKIPPED instead (subsystem_step.h THE SKIPS):
-  DONE's code says how many; each (piece, reason) is logged once
-  (``_log_once``, as fire control's no-fire is) and counted natively
-  (``skip_counts()``), and under DAUNTLESS_NATIVE_AUDIT=1 each is an audit
-  failure. The goldens hold every count at 0.
-* ``EVENT(ship, kind, code, a, b, sub)``: ``_EVENT_HANDLERS[kind](ship,
-  code, a, b, sub, pins)`` posts the SDK event a native piece stopped for
-  (ruling R3: stop and resume, never batched); `sub` is the Subsystem
-  handle it is about, `pins` the session's handle -> object dict (an object
-  an event named stays reachable for the rest of its piece, even if its
-  row is dropped or its ship lets it go).
+1. ONE native call, ``combat_subsys_run`` (the handles the mirror registers
+   the ships under: ``_nslot``), runs the whole walk -- every ship's shield,
+   power, cloak and repair pieces (subsystem_step.h) -- with no Python call.
+   The SDK events the pieces report (watcher crossings, a breach, a forced
+   decloak, a cloak's completion, a repair that cannot be completed or is
+   done) go into the combat effect queue in walk order (effect_queue.py
+   STAGE_KINDS); the repair piece's condition writes are applied in one
+   batch after the walk (spec §3.4).
+2. Articulation, in Python: ``articulation.tick_ship`` for each ship
+   ``combat_subsys_articulation`` lists (rigged, or not yet found rigless),
+   in roster order.
+
+Then ONCE, after every set: ``effect_queue.flush(boundary=False)`` delivers
+the queued events (the damage kinds stay held for the boundary). So a
+handler's change reaches no later ship or piece of the same stage; it lands
+for the rest of the tick (weapons, combat) and for every piece from the
+next stage (spec §2.3, our design; BC queues its events too).
+
+A piece the mirror cannot run is SKIPPED (subsystem_step.h THE SKIPS): each
+(piece, reason) is logged once (``_log_once``, as fire control's no-fire is)
+and counted natively (``skip_counts()``), and under DAUNTLESS_NATIVE_AUDIT=1
+each is an audit failure. The goldens hold every count at 0. A script that
+patches the methods a piece stands in for is NOT honoured (spec §3 "Mods and
+patches (Part A)": BC's per-tick update was internal C++ that ignored such
+patches); neither is a class overriding the repair chain -- that item is a
+REPAIR_ITEM skip (the Appc contract).
 
 The fields the native pieces write are OWNED by the C++ rows (native App
 layer Stage 3a; ``native_combat.OwnedField`` and its kin): there is no copy
-back into the Python objects, and a Python read is a read of the row, so the
-Python a record runs sees every write the walk made before it.
-
-THE SHIELD PIECE (Task 3): the generator's regen (subsystem_step.h THE
-SHIELD PIECE; the deleted ShieldSubsystem.Update's, bit for bit, as the
-goldens pin). A script that patches the methods it
-stands in for is NOT honoured, and there is no per-ship check for one (spec
-§3 "Mods and patches (Part A)": BC's per-tick update was internal C++ that
-ignored such patches). The
-watcher-crossing protocol (``SHIELD_WATCHER``, ``SHIELD_WATCHER_TAIL``) is
-the one the battery watchers reuse.
-
-THE POWER PIECE (Task 4): the plant's tick with its consumer pump
-(subsystem_step.h THE POWER PIECE), under the same Part A rule. Its events: ``BREACH`` (the plant's ``_trigger_breach``,
-after the native piece latched ``_breach_fired``), ``BATTERY_WATCHER`` (a
-battery watcher's ``_update`` with the value it crossed to) and
-``POWER_TAIL`` (the backup watcher's line, on a plant whose watchers a
-handler of the main one's crossing made unreadable).
-
-THE CLOAK AND REPAIR PIECES (Task 5): the cloak's transition and the bay's
-repair tick (subsystem_step.h THE CLOAK PIECE, THE REPAIR PIECE), under the
-same Part A rule. The cloak's events: ``FORCE_DECLOAK`` (the cloak's own
-``_force_decloak``, so its state change, log and event stay Python's) and
-``CLOAK_DONE`` (``_fire`` of the completion event, after the native piece
-wrote the state). The bay's: ``REPAIR_CANNOT`` (ET_REPAIR_CANNOT_BE_COMPLETED
-mid-walk, after the native piece added the member to the notified set),
-``REPAIR_DONE`` (one completed item per record: the queue discard, then
-ET_REPAIR_COMPLETED) and ``REPAIR_SET`` (one worked item the native
-condition chain cannot repair, repaired here through the SDK's own
-``Repair``, ruling R8-3). The bay's condition writes are damage.h's
-set_condition, applied by ``combat_subsys_next`` under ``native_combat._dmg_context()`` exactly as
-SetCondition's native chain applies its own: the same writes, the same
-effect-queue entries, held to the boundary. The repair piece's locals
-(teams, points, the queue index, the worked and completed items) are read
-back with ``combat_subsys_repair_state``.
-
-Articulation is RUN_PYTHON for rigged ships (Task 6 skips rigless ones
-natively).
+back into the Python objects, and a Python read is a read of the row.
 """
 import sys
 
-from engine.appc import articulation, native_combat, ship_iter
+from engine.appc import articulation, effect_queue, native_combat, ship_iter
 from engine.appc.ship_iter import iter_non_rock_ship_sets
 
 try:
@@ -86,8 +60,8 @@ except ImportError:     # pragma: no cover -- a build without the module
 
 # ── The counts ───────────────────────────────────────────────────────────────
 
-_counts = {"stages": 0, "sessions": 0, "run_python": 0, "events": 0}
-#: EVENT records by kind name (event_counts()).
+_counts = {"stages": 0, "sessions": 0, "articulation": 0, "entries": 0}
+#: The entries the walks queued, by kind name (event_counts()).
 _event_counts: dict = {}
 
 #: The roster as the game takes it, stock (taken at import). The driver
@@ -128,7 +102,9 @@ def counts() -> dict:
 
 
 def event_counts() -> dict:
-    """EVENT records handled since the last reset, by kind name."""
+    """The entries the walks queued since the last reset, by kind name
+    (SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK, CLOAK_DONE,
+    REPAIR_CANNOT, REPAIR_DONE)."""
     return dict(_event_counts)
 
 
@@ -138,41 +114,18 @@ def skip_counts() -> dict:
     return dict(_h.combat_subsys_skip_counts())
 
 
-# ── The records ──────────────────────────────────────────────────────────────
+# ── The kinds ────────────────────────────────────────────────────────────────
 
-def _kinds():
-    return _h.combat_subsys_kinds()
-
-
-_TYPES, _PIECES, _EVENTS, _SKIPS = _kinds() if _h is not None and hasattr(
-    _h, "combat_subsys_kinds") else ({}, {}, {}, {})
-DONE = _TYPES.get("DONE", 0)
-RUN_PYTHON = _TYPES.get("RUN_PYTHON", 1)
-EVENT = _TYPES.get("EVENT", 2)
-SHIELD = _PIECES.get("SHIELD", 0)
-POWER = _PIECES.get("POWER", 1)
-CLOAK = _PIECES.get("CLOAK", 2)
-REPAIR = _PIECES.get("REPAIR", 3)
-ARTICULATION = _PIECES.get("ARTICULATION", 4)
-SHIELD_WATCHER = _EVENTS.get("SHIELD_WATCHER", 0)
-SHIELD_WATCHER_TAIL = _EVENTS.get("SHIELD_WATCHER_TAIL", 1)
-BREACH = _EVENTS.get("BREACH", 2)
-BATTERY_WATCHER = _EVENTS.get("BATTERY_WATCHER", 3)
-POWER_TAIL = _EVENTS.get("POWER_TAIL", 4)
-FORCE_DECLOAK = _EVENTS.get("FORCE_DECLOAK", 5)
-CLOAK_DONE = _EVENTS.get("CLOAK_DONE", 6)
-REPAIR_CANNOT = _EVENTS.get("REPAIR_CANNOT", 7)
-REPAIR_DONE = _EVENTS.get("REPAIR_DONE", 8)
-REPAIR_SET = _EVENTS.get("REPAIR_SET", 9)
-_EVENT_NAMES = {v: k for k, v in _EVENTS.items()}
+_PIECES, _EFFECTS, _SKIPS = (
+    _h.combat_subsys_kinds() if _h is not None
+    and hasattr(_h, "combat_subsys_kinds") else ({}, {}, {}))
 _PIECE_NAMES = {v: k for k, v in _PIECES.items()}
+_EFFECT_NAMES = {v: k for k, v in _EFFECTS.items()}
 _SKIP_NAMES = {v: k for k, v in _SKIPS.items()}
 #: What each skip reason means, for its one log line.
 _SKIP_TEXT = {
     "NO_ROW": "a ship the mirror has no row for -- the freeze persists for "
               "that ship: it is skipped every stage until it has a row",
-    "LOST_ROW": "a ship whose row was dropped mid-stage -- the freeze "
-                "persists for that ship: it has no row from now on",
     "REF": "a subsystem the mirror cannot name (unregistered, dropped, or "
            "of another kind)",
     "SHIELD_UNREADY": "a shield generator whose faces or watchers the "
@@ -185,157 +138,10 @@ _SKIP_TEXT = {
                 "passed over; the plant still runs)",
     "QUEUE_MEMBER": "a repair-queue entry the mirror cannot name (that "
                     "member is passed over)",
-    "BAY_GONE": "a repair bay whose row was dropped mid-stage",
-    "POST_BREACH_UNREADY": "a power plant its BREACH handler left "
-                           "unreadable (the rest of its tick)",
+    "REPAIR_ITEM": "a repair item the native condition chain cannot finish "
+                   "(that item is passed over, not repaired; the rest of "
+                   "the queue still is)",
 }
-
-#: The pins key of the session a handler's record came from (pins are
-#: otherwise keyed by row handle).
-_SESSION = "session"
-
-# ── The event handlers ───────────────────────────────────────────────────────
-
-def _event_object(h, pins):
-    """The object Subsystem row `h` names: pinned for the rest of the
-    session (the record's row is live when it is returned)."""
-    obj = pins.get(h)
-    if obj is None:
-        obj = native_combat._registry.get(h)
-        if obj is None or obj.__dict__.get("_nslot") != h:
-            raise RuntimeError("native subsystems: an EVENT names row %r, "
-                               "which no live object holds" % (h,))
-        pins[h] = obj
-    return obj
-
-
-def _shield_watcher(ship, code, a, b, h, pins) -> None:
-    """SHIELD_WATCHER: the Python piece's own line for watcher `code` of
-    generator `h`, with the value the native piece computed for it --
-    ``self._shield_watchers[code]._update(value)``, which fires the checks
-    it crosses and commits the value (pushing it)."""
-    sub = _event_object(h, pins)
-    sub._shield_watchers[code]._update(a)
-
-
-def _shield_watcher_tail(ship, code, a, b, h, pins) -> None:
-    """SHIELD_WATCHER_TAIL: the rest of the Python piece's watcher loop on
-    generator `h`, from watcher `code` on, as Update's own lines run it."""
-    sub = pins.get(h)
-    if sub is None:
-        raise RuntimeError(
-            "native subsystems: SHIELD_WATCHER_TAIL for generator row %r, "
-            "which no SHIELD_WATCHER of this session pinned" % (h,))
-    for f in range(code, sub.NUM_SHIELDS):
-        sub._shield_watchers[f]._update(sub.GetSingleShieldPercentage(f))
-    sub._shield_watchers[sub.NUM_SHIELDS]._update(sub.GetShieldPercentage())
-
-
-def _breach(ship, code, a, b, h, pins) -> None:
-    """BREACH: the Python piece's own line after it latched _breach_fired
-    (the native piece did): ``self._trigger_breach()``."""
-    _event_object(h, pins)._trigger_breach()
-
-
-def _battery_watcher(ship, code, a, b, h, pins) -> None:
-    """BATTERY_WATCHER: battery watcher `code` (0 main, 1 backup) of plant
-    `h`, with the value the native piece computed for it --
-    ``self._main_battery_watcher._update(value)`` (or the backup's)."""
-    plant = _event_object(h, pins)
-    w = (plant._main_battery_watcher if code == 0
-         else plant._backup_battery_watcher)
-    w._update(a)
-
-
-def _power_tail(ship, code, a, b, h, pins) -> None:
-    """POWER_TAIL (code 1): plant `h`'s backup watcher line, in Python, the
-    backup limit in `a` as the piece read it before the main watcher."""
-    if code != 1:
-        raise RuntimeError("native subsystems: POWER_TAIL code %r (only "
-                           "the backup watcher's line, code 1, exists)"
-                           % (code,))
-    plant = _event_object(h, pins)
-    plant._backup_battery_watcher._update(
-        plant._backup_battery_power / a if a > 0.0 else 0.0)
-
-
-def _force_decloak(ship, code, a, b, h, pins) -> None:
-    """FORCE_DECLOAK: the Python piece's ``self._force_decloak()`` (the
-    native piece wrote nothing: the state change, the dev log and
-    ET_DECLOAK_COMPLETED are all that method's)."""
-    _event_object(h, pins)._force_decloak()
-
-
-def _cloak_done(ship, code, a, b, h, pins) -> None:
-    """CLOAK_DONE: the completion event after the native piece snapped the
-    state and reset the clock -- ``self._fire("ET_CLOAK_COMPLETED")`` (code
-    1) or ``"ET_DECLOAK_COMPLETED"`` (code 0)."""
-    _event_object(h, pins)._fire(
-        "ET_CLOAK_COMPLETED" if code == 1 else "ET_DECLOAK_COMPLETED")
-
-
-def _repair_state(pins):
-    return _h.combat_subsys_repair_state(pins[_SESSION])
-
-
-def _repair_cannot(ship, code, a, b, h, pins) -> None:
-    """REPAIR_CANNOT: bay `code`'s ET_REPAIR_CANNOT_BE_COMPLETED for member
-    `h`, mid-walk (the native piece already added it to the notified set).
-    The bay and the items worked so far are pinned first: a handler may
-    drop their rows, and a REPAIR_SET then still names them."""
-    bay = _event_object(code, pins)
-    sub = _event_object(h, pins)
-    for w in _repair_state(pins)[3]:
-        _event_object(w, pins)
-    bay._fire_repair_event("ET_REPAIR_CANNOT_BE_COMPLETED", sub)
-
-
-def _repair_done(ship, code, a, b, h, pins) -> None:
-    """REPAIR_DONE: one turn of Update's last loop for completed item `h`
-    of bay `code` -- ``self._queue.discard(sub)`` then
-    ET_REPAIR_COMPLETED. The first (a == 0) pins every completed item: a
-    handler may drop a later one's row."""
-    bay = _event_object(code, pins)
-    if a == 0.0:
-        for c in _repair_state(pins)[4]:
-            _event_object(c, pins)
-    sub = _event_object(h, pins)
-    bay._queue.discard(sub)
-    bay._fire_repair_event("ET_REPAIR_COMPLETED", sub)
-
-
-def _repair_set(ship, code, a, b, h, pins) -> None:
-    """REPAIR_SET: worked item `h` of bay `code`, which the native condition
-    chain could not repair (ruling R8-3): that one item's lines of the
-    repair tick, through the SDK-facing surface -- its complexity, ``Repair
-    (per_item / complexity)`` (SetCondition of min(max, condition + gain)),
-    then the completion test, reported back so the item joins the
-    completions in order. per_item in `a`. The bay and every worked item
-    are pinned first: a handler may drop a later item's row."""
-    _event_object(code, pins)
-    for w in _repair_state(pins)[3]:
-        _event_object(w, pins)
-    sub = _event_object(h, pins)
-    complexity = sub.GetRepairComplexity()
-    if complexity <= 0.0:
-        complexity = 1.0
-    sub.Repair(a / complexity)
-    if sub.GetCondition() >= sub.GetMaxCondition():
-        _h.combat_subsys_repair_complete(pins[_SESSION], h)
-
-
-#: EVENT kind -> handler(ship, code, a, b, sub, pins), posting that
-#: record's SDK event.
-_EVENT_HANDLERS: dict = {SHIELD_WATCHER: _shield_watcher,
-                         SHIELD_WATCHER_TAIL: _shield_watcher_tail,
-                         BREACH: _breach, BATTERY_WATCHER: _battery_watcher,
-                         POWER_TAIL: _power_tail,
-                         FORCE_DECLOAK: _force_decloak,
-                         CLOAK_DONE: _cloak_done,
-                         REPAIR_CANNOT: _repair_cannot,
-                         REPAIR_DONE: _repair_done,
-                         REPAIR_SET: _repair_set}
-
 
 # ── The stage ────────────────────────────────────────────────────────────────
 
@@ -365,42 +171,35 @@ def step_all(dt: float) -> None:
             "stage walks the sets itself and would ignore the patch -- tick "
             "a test's own ships with tests/helpers/subsystem_stage.py")
     _counts["stages"] += 1
-    for ships in iter_non_rock_ship_sets():
-        _step_set(ships, dt)
+    try:
+        for ships in iter_non_rock_ship_sets():
+            _step_set(ships, dt)
+    finally:
+        # Once, after every set: what the walks queued was produced, so it
+        # is delivered even when a set raised (as the tick scope flushes).
+        effect_queue.flush(boundary=False)
 
 
 def _step_set(ships, dt) -> None:
-    session = _h.combat_subsys_begin([_handle(s) for s in ships], dt)
+    """One set: its walk (one native call; its entries queued, not
+    delivered), then its Python articulation."""
+    try:
+        session = _h.combat_subsys_run([_handle(s) for s in ships], dt,
+                                       native_combat._dmg_context())
+    except BaseException:
+        _resync(ships)
+        raise
     _counts["sessions"] += 1
-    nxt = _h.combat_subsys_next
-    registry = native_combat._registry
-    dmg_context = native_combat._dmg_context
-    pins: dict = {_SESSION: session}
-    while True:
-        try:
-            rtype, pos, _ship_h, kind, code, a, b, sub = nxt(
-                session, registry, dmg_context())
-        except BaseException:
-            _resync(ships)
-            raise
-        if rtype == DONE:
-            if code:
-                _skipped(session, ships)
-            return
-        ship = ships[pos]
-        if rtype == RUN_PYTHON:
-            if kind != ARTICULATION:
-                raise RuntimeError(
-                    "native subsystems: a RUN_PYTHON for piece %r -- only "
-                    "ARTICULATION has a Python copy (stale build?)"
-                    % (_PIECE_NAMES.get(kind, kind),))
-            _counts["run_python"] += 1
-            articulation.tick_ship(ship, dt)
-        else:
-            _counts["events"] += 1
-            name = _EVENT_NAMES.get(kind, kind)
-            _event_counts[name] = _event_counts.get(name, 0) + 1
-            _EVENT_HANDLERS[kind](ship, code, a, b, sub, pins)
+    for kind, n in enumerate(session.entry_counts):
+        if n:
+            _counts["entries"] += n
+            name = _EFFECT_NAMES.get(kind, kind)
+            _event_counts[name] = _event_counts.get(name, 0) + n
+    if _h.combat_subsys_skips(session):
+        _skipped(session, ships)
+    for pos in _h.combat_subsys_articulation(session):
+        _counts["articulation"] += 1
+        articulation.tick_ship(ships[pos], dt)
 
 
 def _skipped(session, ships) -> None:
@@ -422,7 +221,7 @@ def _skipped(session, ships) -> None:
 
 
 def _resync(ships) -> None:
-    """A raise out of combat_subsys_next (a broken invariant: the repair
+    """A raise out of combat_subsys_run (a broken invariant: the repair
     piece's condition writes could not be applied): every row a native piece
     of `ships` writes -- the generator, the plant and the plant's consumers
     (the cloak and the bay among them), the bay's queued items -- pushed

@@ -4858,6 +4858,49 @@ void k0_append_entries(std::span<const dauntless::combat::K0Entry> entries) {
     }
 }
 
+// The subsystem stage's entries (subsystem_step.h THE ENTRIES), in walk
+// order, as the effect queue's kinds of the same names (their layouts:
+// effect_kind_operands).
+void subsys_append_entries(
+    std::span<const dauntless::combat::SubsystemEntry> entries) {
+    namespace cb = dauntless::combat;
+    namespace hq = dauntless::host;
+    hq::EffectQueue& q = hq::effect_queue();
+    for (const cb::SubsystemEntry& e : entries) {
+        switch (e.kind) {
+            case cb::SubsystemEffect::SHIELD_CROSS:
+                q.append_native(hq::EffectKind::SHIELD_CROSS, e.sub,
+                                hq::EffectInt{e.code}, e.old_value,
+                                e.new_value);
+                break;
+            case cb::SubsystemEffect::BATTERY_CROSS:
+                q.append_native(hq::EffectKind::BATTERY_CROSS, e.sub,
+                                hq::EffectInt{e.code}, e.old_value,
+                                e.new_value);
+                break;
+            case cb::SubsystemEffect::BREACH:
+                q.append_native(hq::EffectKind::BREACH, e.sub);
+                break;
+            case cb::SubsystemEffect::DECLOAK:
+                q.append_native(hq::EffectKind::DECLOAK, e.sub,
+                                hq::EffectBool{e.code != 0});
+                break;
+            case cb::SubsystemEffect::CLOAK_DONE:
+                q.append_native(hq::EffectKind::CLOAK_DONE, e.sub,
+                                hq::EffectBool{e.code != 0});
+                break;
+            case cb::SubsystemEffect::REPAIR_CANNOT:
+                q.append_native(hq::EffectKind::REPAIR_CANNOT, e.sub, e.code);
+                break;
+            case cb::SubsystemEffect::REPAIR_DONE:
+                q.append_native(hq::EffectKind::REPAIR_DONE, e.sub, e.code);
+                break;
+            case cb::SubsystemEffect::kCount:
+                throw std::logic_error("subsystem stage: unknown queue entry");
+        }
+    }
+}
+
 // ── Native damage (spec 2026-11-02-native-damage-design.md §4.2) ─────────
 // damage.h computes a hit or a condition write on the mirror; these turn
 // its result into Python's: the writes applied by the session's applier
@@ -18757,56 +18800,54 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["k0_entries"] = entries;
             return d;
         });
-        // ── The subsystem stage session (subsystem_step.h) ──────────────
-        // One session object per stage (no process-wide session: a stage
-        // nested in a handler gets its own). Records are tuples
-        //   (type, ship_pos, ship, kind, code, a, b, sub)
-        // with type and kind ints named by combat_subsys_kinds() (kind a
-        // piece for RUN_PYTHON, an event kind for EVENT, -1 for DONE).
+        // ── The subsystem stage (subsystem_step.h) ──────────────────────
+        // One call per set runs the whole walk with no Python call (native
+        // App layer Stage 3a): combat_subsys_run returns the session, whose
+        // entries are already in the effect queue and whose repair
+        // condition writes are already applied.
         m.def("combat_subsys_kinds", [] {
-            py::dict types, pieces, events, skips;
-            for (int i = 0;
-                 i < static_cast<int>(cb::SubsystemRecordType::kCount); ++i)
-                types[cb::subsystem_record_type_name(
-                    static_cast<cb::SubsystemRecordType>(i))] = i;
+            py::dict pieces, effects, skips;
             for (int i = 0; i < static_cast<int>(cb::SubsystemPiece::kCount);
                  ++i)
                 pieces[cb::subsystem_piece_name(
                     static_cast<cb::SubsystemPiece>(i))] = i;
-            for (int i = 0; i < static_cast<int>(cb::SubsystemEvent::kCount);
+            for (int i = 0; i < static_cast<int>(cb::SubsystemEffect::kCount);
                  ++i)
-                events[cb::subsystem_event_name(
-                    static_cast<cb::SubsystemEvent>(i))] = i;
+                effects[cb::subsystem_effect_name(
+                    static_cast<cb::SubsystemEffect>(i))] = i;
             for (int i = 0; i < static_cast<int>(cb::SubsystemSkip::kCount);
                  ++i)
                 skips[cb::subsystem_skip_name(
                     static_cast<cb::SubsystemSkip>(i))] = i;
-            return py::make_tuple(types, pieces, events, skips);
-        }, "(record types, pieces, event kinds, skip reasons): name -> int.");
+            return py::make_tuple(pieces, effects, skips);
+        }, "(pieces, entry kinds, skip reasons): name -> int.");
         py::class_<cb::SubsystemSession>(m, "combat_SubsystemSession")
             .def_readonly("dt", &cb::SubsystemSession::dt)
-            .def_readonly("done", &cb::SubsystemSession::done);
-        m.def("combat_subsys_begin",
-              [](const std::vector<std::int64_t>& ships, double dt) {
-                  return cb::subsystems::begin(cb::mirror(), ships, dt);
-              },
-              py::arg("ships"), py::arg("dt"),
-              "Begin one subsystem stage over `ships` (Object handles in "
-              "roster order, -1 for a ship with no row) for a tick of `dt`.");
-        m.def("combat_subsys_next",
-              [](cb::SubsystemSession& s, py::object registry,
+            .def_property_readonly(
+                "entry_counts",
+                [](const cb::SubsystemSession& s) {
+                    std::vector<std::int64_t> n(
+                        static_cast<size_t>(cb::SubsystemEffect::kCount), 0);
+                    for (const cb::SubsystemEntry& e : s.entries)
+                        ++n[static_cast<size_t>(e.kind)];
+                    return n;
+                },
+                "The entries the walk queued, by kind (combat_subsys_"
+                "kinds()'s entry kinds index it).");
+        m.def("combat_subsys_run",
+              [](const std::vector<std::int64_t>& ships, double dt,
                  py::object dmg_ctx) {
-                  // `registry` is no longer read: the fields the walk
-                  // writes are owned by the rows (Stage 3a), so nothing is
-                  // copied back. Kept for the call's shape until the record
-                  // protocol goes (Stage 3a Task 5).
-                  (void)registry;
-                  const cb::SubsystemRecord r =
-                      cb::subsystems::next(s, cb::mirror());
+                  cb::SubsystemSession s =
+                      cb::subsystems::run(cb::mirror(), ships, dt);
+                  // THE ENTRIES, in walk order: their state is already in
+                  // the mirror (the rows own it), so they are queued now,
+                  // whatever happens to the repair writes below (rule F5).
+                  subsys_append_entries(s.entries);
                   // The repair piece's condition writes (damage.h
-                  // set_condition, killer None): applied and their entries
-                  // queued as combat_dmg_set_condition applies its own,
-                  // under native_combat's damage applier context.
+                  // set_condition, killer None), every ship's, in one
+                  // batch: applied and their entries queued as
+                  // combat_dmg_set_condition applies its own, under
+                  // native_combat's damage applier context (spec §3.4).
                   if (!s.dmg.writes.empty() || !s.dmg.entries.empty()) {
                       PyObject* ctx = dmg_ctx.ptr();
                       if (!dmg_fast_ctx_ok(ctx)) {
@@ -18827,34 +18868,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       if (done == nullptr) throw py::error_already_set();
                       Py_DECREF(done);
                   }
-                  return py::make_tuple(static_cast<int>(r.type), r.ship_pos,
-                                        r.ship, r.kind, r.code, r.a, r.b,
-                                        r.sub);
+                  return s;
               },
-              py::arg("session"), py::arg("registry"), py::arg("dmg_ctx"),
-              "The session's next record (see combat_subsys_kinds), the "
-              "repair piece's condition writes and effect-queue entries "
-              "applied first under `dmg_ctx` "
-              "(native_combat._dmg_context()). `registry` is unused (the "
-              "rows own the walk's fields).");
-        m.def("combat_subsys_repair_state",
-              [](const cb::SubsystemSession& s) {
-                  return py::make_tuple(s.repair_teams, s.repair_points,
-                                        s.repair_index, s.repair_worked,
-                                        s.repair_completed);
-              },
+              py::arg("ships"), py::arg("dt"), py::arg("dmg_ctx"),
+              "One subsystem stage over `ships` (Object handles in roster "
+              "order, -1 for a ship with no row) for a tick of `dt`: the "
+              "whole walk, its entries appended to the effect queue in walk "
+              "order, then the repair piece's condition writes applied "
+              "under `dmg_ctx` (native_combat._dmg_context()) and their "
+              "entries queued.");
+        m.def("combat_subsys_articulation",
+              [](const cb::SubsystemSession& s) { return s.articulation; },
               py::arg("session"),
-              "The repair piece's locals (subsystem_step.h THE REPAIR "
-              "PIECE): (teams, points, queue index, worked item handles, "
-              "completed item handles), for REPAIR_CANNOT's, REPAIR_SET's "
-              "and REPAIR_DONE's handlers.");
-        m.def("combat_subsys_repair_complete",
-              [](cb::SubsystemSession& s, std::int64_t h) {
-                  cb::subsystems::repair_complete(s, h);
-              },
-              py::arg("session"), py::arg("item"),
-              "REPAIR_SET's answer: the item Python just repaired is "
-              "complete (it joins the completions in item order).");
+              "The positions (in the session's ships) whose "
+              "articulation.tick_ship runs in Python, roster order "
+              "(subsystem_step.h THE ARTICULATION DECISION).");
         m.def("combat_subsys_skips",
               [](const cb::SubsystemSession& s) {
                   py::list out;

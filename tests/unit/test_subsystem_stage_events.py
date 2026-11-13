@@ -1,8 +1,13 @@
 """The subsystem stage's seven queue kinds and their delivery (native App
 layer Stage 3a, spec 2026-11-13-native-app-stage3a-power-shields-design.md
-2.2-2.3). The C++ walk appends them in Task 5; here entries are posted
-directly, in the kernel's shape (handles as ints), and delivered by
-effect_queue."""
+2.2-2.3, 4). The first half posts entries directly, in the kernel's shape
+(handles as ints), and delivers them through effect_queue; the second half
+(THE WALK) runs the real stage: one native call per set runs the whole walk
+with no Python call, the events it reports are queued in walk order, and
+``step_all`` delivers them once, after every set and its articulation."""
+import random
+import sys
+
 import App
 import pytest
 
@@ -21,6 +26,14 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (CloakingSubsystem, PowerSubsystem,  # noqa: E402
                                     RepairSubsystem, ShieldSubsystem)
 from tests.helpers.subsystem_stage import ship_for  # noqa: E402
+from engine.appc import articulation, death_check  # noqa: E402
+from engine.appc import effect_queue  # noqa: E402
+from engine.appc import native_combat as nc  # noqa: E402
+from engine.appc import native_subsystems  # noqa: E402
+from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
+from engine.appc.subsystems import iter_subsystems  # noqa: E402
+from engine.core import loop as game_loop  # noqa: E402
+from tests.helpers import bc_assets, headless_mission  # noqa: E402
 
 STAGE_KINDS = ("SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK",
                "CLOAK_DONE", "REPAIR_CANNOT", "REPAIR_DONE")
@@ -238,3 +251,299 @@ def test_repair_done_discards_then_fires(monkeypatch):
     _post("REPAIR_DONE", _h_of(bay), _h_of(item))
     eq.flush(boundary=False)
     assert order == [("discard", item), ("ET_REPAIR_COMPLETED", item)]
+
+# ── THE WALK (Task 5): the real stage, no Python inside it ─────────────────
+
+CHARGE_TICK = 31        # `a = a + 1/60` first reaches 0.5 on tick 31
+
+
+@pytest.fixture
+def _stage():
+    """A real stage's tests: the game content, the mirror reset around."""
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    nc.reset()
+    yield
+    nc.reset()
+
+
+def _world(mp):
+    mp.setenv("DAUNTLESS_COMBAT_SHIPS", "2")
+    App.g_kTimerManager._time = 0.0
+    random.seed(0)
+    headless_mission.clear_in_flight()
+    headless_mission.load("engine.dev_missions.combat_stress")
+    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    ships = list(iter_non_rock_ships())
+    assert len(ships) == 3
+    return ships
+
+
+def _tick(n=1):
+    for _ in range(n):
+        App.g_kTimerManager._time += game_loop.TICK_DELTA
+        game_loop._update_ship_subsystems()
+        effect_queue.boundary()
+
+
+def _handles(ships):
+    return [s.__dict__.get("_nslot", -1) for s in ships]
+
+
+def _run(ships):
+    """One raw walk over `ships` (no articulation, no delivery)."""
+    return nc._h.combat_subsys_run(_handles(ships), game_loop.TICK_DELTA,
+                                   nc._dmg_context())
+
+
+def _cross_on_charge(ship, et, face=0):
+    """A FRW_ABOVE check at 0.5 on watcher `face` of `ship`'s generator,
+    every face set just under it: the regen crosses it on CHARGE_TICK."""
+    shields = ship.GetShields()
+    for f in range(6):
+        shields.SetCurShields(f, shields.GetMaxShields(f) * 0.4999)
+    evt = App.TGFloatEvent_Create()
+    evt.SetEventType(et)
+    evt.SetSource(shields)
+    shields.GetShieldWatcher(face).AddRangeCheck(
+        0.5, App.FloatRangeWatcher.FRW_ABOVE, evt)
+
+
+def _spy_events(mp, types, log, label):
+    mgr = App.g_kEventManager
+    orig = mgr.AddEvent
+
+    def add_event(e, _orig=orig):
+        if e.GetEventType() in types:
+            log.append(label(e))
+        return _orig(e)
+    mp.setattr(mgr, "AddEvent", add_event)
+
+
+def _spy_walk(mp, log):
+    """Every per-set walk, marked in `log` as it begins and returns."""
+    real = nc._h.combat_subsys_run
+
+    def run(*args, _real=real):
+        log.append("walk")
+        out = _real(*args)
+        log.append("walked")
+        return out
+    mp.setattr(nc._h, "combat_subsys_run", run)
+
+
+@pytest.mark.usefixtures("_stage")
+def test_walk_makes_no_python_call():
+    """The walk is C++ start to finish: a profile hook around the per-set
+    call sees no Python frame, though the walk crossed a shield check (an
+    SDK event, queued)."""
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        _cross_on_charge(ships[0], App.Game_GetNextEventType())
+        effect_queue.boundary()
+        calls = []
+
+        def hook(frame, event, arg):
+            if event == "call":
+                calls.append(frame.f_code.co_name)
+        queued = 0
+        run = nc._h.combat_subsys_run
+        handles = _handles(ships)
+        for _ in range(CHARGE_TICK):
+            before = nc._h.combat_effect_size()
+            ctx = nc._dmg_context()
+            sys.setprofile(hook)
+            try:
+                run(handles, game_loop.TICK_DELTA, ctx)
+            finally:
+                sys.setprofile(None)
+            queued += nc._h.combat_effect_size() - before
+        effect_queue.flush(boundary=False)
+    assert calls == [], calls
+    assert queued >= 1
+
+
+@pytest.mark.usefixtures("_stage")
+def test_events_delivered_after_the_walk_in_order():
+    """Two ships cross shield checks on the same tick: their handlers run
+    after the walk returned, in walk (roster) order."""
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        et = App.Game_GetNextEventType()
+        for ship in ships[:2]:
+            _cross_on_charge(ship, et)
+        effect_queue.boundary()
+        log = []
+        _spy_walk(mp, log)
+        _spy_events(mp, (et,), log,
+                    lambda e: e.GetSource().GetParentShip().GetName())
+        _tick(CHARGE_TICK)
+    names = [s.GetName() for s in ships[:2]]
+    crossed = [x for x in log if x not in ("walk", "walked")]
+    assert crossed == names, log
+    # Both after the last walk of their stage returned.
+    first = log.index(names[0])
+    assert log[first - 1] == "walked", log
+    assert log[first + 1] == names[1], log
+
+
+@pytest.mark.usefixtures("_stage")
+def test_handler_change_does_not_reach_a_later_ship_this_stage():
+    """Ship A's crossing handler sets ship B's sensor slider: B's power
+    piece this stage drew with the old slider (spec §2.3); the next stage
+    draws with the new one. (What it received, not what it wants: the
+    setter rescales `_power_wanted` itself, BC FUN_00562430.)"""
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        a, b = ships[0], ships[1]
+        sensors = b.GetSensorSubsystem()
+        old = sensors.GetPowerPercentageWanted()
+        new = 0.5 if old != 0.5 else 0.25
+        _tick(70)               # past the first interval: budgets seeded
+        et = App.Game_GetNextEventType()
+        _cross_on_charge(a, et)
+        effect_queue.boundary()
+        fired = []
+
+        def on_cross(e):
+            sensors.SetPowerPercentageWanted(new)
+            return "crossed"
+        _spy_events(mp, (et,), fired, on_cross)
+        for _ in range(2 * CHARGE_TICK):
+            _tick(1)
+            if fired:
+                break
+        assert fired == ["crossed"]
+        got_then = sensors._power_received
+        _tick(1)
+        got_next = sensors._power_received
+        dt = game_loop.TICK_DELTA
+        normal = sensors._normal_power
+    assert normal > 0.0
+    assert got_then == (normal * dt) * old
+    assert got_next == (normal * dt) * new
+
+
+@pytest.mark.usefixtures("_stage")
+def test_forced_decloak_state_is_native():
+    """A cloaked ship's reserve runs dry: the walk itself snaps the cloak
+    DECLOAKED (IsCloaked() is False right after it, before any delivery);
+    ET_DECLOAK_COMPLETED arrives at the flush."""
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        ship = next(s for s in ships if s.GetCloakingSubsystem() is not None)
+        cloak = ship.GetCloakingSubsystem()
+        _tick(5)
+        cloak.StartCloaking()
+        _tick(300)
+        assert cloak.IsCloaked()
+        log = []
+        _spy_events(mp, (App.ET_DECLOAK_COMPLETED,), log,
+                    lambda e: "decloaked")
+        ship.GetPowerSubsystem().SetBackupBatteryPower(0.0)
+        effect_queue.flush()
+        for _ in range(60):
+            _run(ships)
+            if not cloak.IsCloaked():
+                break
+            effect_queue.flush(boundary=False)
+        assert not cloak.IsCloaked()
+        assert cloak._cloak_state == cloak.CLOAK_DECLOAKED
+        assert cloak._transition_elapsed == 0.0
+        assert log == []                # queued, not yet delivered
+        effect_queue.flush(boundary=False)
+        assert log == ["decloaked"]
+    assert native_subsystems.skip_counts() == {}
+
+
+@pytest.mark.usefixtures("_stage")
+def test_unfinishable_repair_item_is_skipped():
+    """A worked item whose condition write the native chain cannot finish
+    (a condition watcher of a foreign type) is passed over and counted, a
+    REPAIR_ITEM skip (the Appc contract: no Python hand-back); the items
+    before and after it are repaired with the same share."""
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+
+    class _Foreign(FloatRangeWatcher):
+        pass
+
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        ship = ships[1]
+        bay = ship.GetRepairSubsystem()
+        subs = [s for s in iter_subsystems(ship)
+                if s is not bay and s is not ship.GetHull()
+                and s is not ship.GetPowerSubsystem()]
+        a, b, c = subs[:3]
+        for sub in (a, b, c):
+            sub.SetCondition(sub.GetMaxCondition() * 0.5)
+        b._condition_watcher = _Foreign()
+        effect_queue.boundary()
+        bay._queue.clear()
+        bay._queue.extend([a, b, c])
+        bay.GetProperty().SetNumRepairTeams(3)
+        before = [s._condition for s in (a, b, c)]
+        native_subsystems.reset()
+        _tick(1)
+        after = [s._condition for s in (a, b, c)]
+        skips = native_subsystems.skip_counts()
+    assert skips == {("REPAIR", "REPAIR_ITEM"): 1}, skips
+    assert after[1] == before[1]
+    shares = [(y - x) * s.GetRepairComplexity()
+              for x, y, s in zip(before, after, (a, b, c))]
+    assert shares[0] > 0.0
+    assert shares[2] == pytest.approx(shares[0])
+
+
+@pytest.mark.usefixtures("_stage")
+def test_articulation_runs_after_the_walk():
+    """Each set's articulation runs in Python after its walk returned, for
+    every rigged ship in roster order."""
+    from tests.helpers.rig_all_ships import rig_all_ships
+    from engine.appc import articulated_part
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        rig_all_ships()
+        try:
+            log = []
+            _spy_walk(mp, log)
+            real = articulation.tick_ship
+
+            def tick_ship(ship, dt, _real=real):
+                log.append(ship.GetName())
+                return _real(ship, dt)
+            mp.setattr(articulation, "tick_ship", tick_ship)
+            _tick(1)
+        finally:
+            articulated_part.reset()
+    assert log == ["walk", "walked"] + [s.GetName() for s in ships], log
+
+
+@pytest.mark.usefixtures("_stage")
+def test_breach_event_queued_once():
+    """A destroyed plant: the walk latches _breach_fired and queues BREACH
+    once; _trigger_breach runs at delivery, after the walk, once."""
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        plant = ships[2].GetPowerSubsystem()
+        log = []
+        _spy_walk(mp, log)
+        orig = death_check.note_breach
+
+        def note_breach(ship, p, _orig=orig):
+            log.append(("breach", ship.GetName()))
+            return _orig(ship, p)
+        mp.setattr(death_check, "note_breach", note_breach)
+        _tick(3)
+        plant.SetCondition(0.0)
+        effect_queue.boundary()
+        native_subsystems.reset_counts()
+        del log[:]
+        _tick(5)
+        entries = native_subsystems.event_counts()
+    assert entries.get("BREACH") == 1, entries
+    breaches = [x for x in log if isinstance(x, tuple)]
+    assert breaches == [("breach", ships[2].GetName())]
+    # Delivered after the walk that queued it returned.
+    at = log.index(breaches[0])
+    assert log[at - 1] == "walked", log
+    assert plant._breach_fired is True

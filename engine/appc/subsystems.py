@@ -3193,7 +3193,7 @@ class CloakingSubsystem(PoweredSubsystem):
 
     def _fire(self, event_attr: str) -> None:
         """Every cloak event (BEGINNING / COMPLETED, both ways, from Python
-        or from the native piece's CLOAK_DONE / FORCE_DECLOAK) posts through
+        or from the native piece's queued CLOAK_DONE / DECLOAK) posts through
         here, including the two that flip IsCloaked (CLOAK_COMPLETED,
         DECLOAK_BEGINNING), so the player's contact list is re-derived on the
         next frame (engine.appc.contact_refresh)."""
@@ -3216,10 +3216,13 @@ class CloakingSubsystem(PoweredSubsystem):
     # ── The transition tick is NATIVE ONLY (phase 6 Task 8) ─────────────
     # subsystem_step.h THE CLOAK PIECE is the one implementation: a disabled
     # or destroyed device (IsDisabled / IsDestroyed) cannot hold a cloak and
-    # is forced off (_force_decloak); a dry backup reserve (the pump's
-    # _backup_reserve snapshot, keyed on CLOAK_RESERVE_DRAIN_PER_SECOND > 0)
-    # forces it off too (MIN_RESERVE_TO_HOLD_CLOAK); otherwise the
-    # transition completes at _transition_duration and fires its event.
+    # is forced off; a dry backup reserve (the pump's _backup_reserve
+    # snapshot, keyed on CLOAK_RESERVE_DRAIN_PER_SECOND > 0) forces it off
+    # too (MIN_RESERVE_TO_HOLD_CLOAK); otherwise the transition completes at
+    # _transition_duration and its event is queued. The native forced
+    # decloak makes _force_decloak's two writes itself and queues the rest
+    # (effect_queue._decloak, Stage 3a); _force_decloak stays for Python
+    # callers, its writes going through the owned fields.
 
     # ── Weapon coupling ───────────────────────────────────────────────────────
 

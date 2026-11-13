@@ -1,8 +1,9 @@
 """The native power piece (phase 6 A1, Task 4; subsystem_step.h THE POWER
 PIECE): the power plant's tick with its consumer pump, native only since
 Task 8 (there is no Python copy), its breach and battery-watcher crossings
-handed back to Python as EVENT records. The goldens pin it bit for bit;
-these pin the pieces of the contract one at a time.
+queued and delivered after the stage's walks (Stage 3a, spec §2). The
+goldens pin it bit for bit; these pin the pieces of the contract one at a
+time.
 """
 import random
 
@@ -134,11 +135,11 @@ def test_template_set_power_output_pushes_to_every_ship_using_it():
     _no_skips()
 
 
-def test_a_battery_crossing_fires_mid_stage_through_the_watchers_own_update():
+def test_a_battery_crossing_is_delivered_after_the_walk():
     """A ConditionPowerBelow-style range check on the main battery watcher:
-    the native piece stops at that watcher, Python's `_update` fires the SDK
-    event with the value the piece computed, and the handler's write to the
-    NEXT ship is what that ship's pump then reads."""
+    the walk commits the value and queues the crossing; delivery fires the
+    SDK event with the value it crossed to, and the handler's write to the
+    NEXT ship lands (for that ship's next stage: spec §2.3)."""
     fired = []
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
@@ -171,13 +172,14 @@ def test_a_battery_crossing_fires_mid_stage_through_the_watchers_own_update():
     # Each crossing carried a battery fraction, through 0.5.
     assert all(0.0 <= v <= 1.0 for v in fired), fired
     assert seen and all(v == 1000.0 for v in seen)
-    assert counts["events"] >= len(fired)
+    assert counts["entries"] >= len(fired)
     _no_skips()
 
 
 def test_a_breach_runs_trigger_breach_once():
     """A destroyed plant: the native piece latches ``_breach_fired`` and the
-    BREACH record runs ``_trigger_breach`` (death_check.note_breach), once."""
+    queued BREACH delivers ``_trigger_breach`` (death_check.note_breach),
+    once."""
     noted = []
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)

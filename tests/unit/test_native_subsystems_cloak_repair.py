@@ -1,9 +1,9 @@
 """The native cloak and repair pieces (phase 6 A1, Task 5; subsystem_step.h
 THE CLOAK PIECE, THE REPAIR PIECE): the cloak's transition and the repair
 bay's tick, native only since Task 8 (there is no Python copy), their SDK
-events handed back to Python as EVENT records at the point BC posts them.
-The goldens pin them bit for bit; these pin the contract one piece at a
-time.
+events queued in walk order and delivered after the stage's walks (Stage
+3a, spec §2). The goldens pin them bit for bit; these pin the contract one
+piece at a time.
 """
 import random
 
@@ -26,8 +26,8 @@ _HANDLER = {}
 
 
 def RepairCannotHandler(_dest, evt):
-    """ET_REPAIR_CANNOT_BE_COMPLETED, fired mid-walk: the scene's queue
-    edit (test_handler_editing_the_queue_mid_walk)."""
+    """ET_REPAIR_CANNOT_BE_COMPLETED, delivered after the walk: the scene's
+    queue edit (test_a_handler_editing_the_queue_lands_next_stage)."""
     edit = _HANDLER.get("edit")
     if edit is not None:
         edit(evt)
@@ -149,14 +149,13 @@ def test_mission_set_max_repair_points_reaches_the_native_step():
     _no_skips()
 
 
-def test_handler_editing_the_queue_mid_walk():
-    """Review Focus 5: ET_REPAIR_CANNOT_BE_COMPLETED fires while the bay
-    walks its queue, and its handler edits the queue -- a damaged member
-    the walk has NOT reached yet is removed, which shifts every later
-    member down one index. The walk goes on as Python's list iterator does
-    (the next index of the list as it is now): the native piece re-reads
-    the queue from the mirror, which every edit pushed. A walk over the
-    queue as it was at begin would still repair the removed member."""
+def test_a_handler_editing_the_queue_lands_next_stage():
+    """Spec §2.3: ET_REPAIR_CANNOT_BE_COMPLETED is delivered after the walk
+    (queued, not posted mid-walk), so its handler's queue edit -- removing
+    a damaged member -- applies from the next stage: the walk that told x
+    worked the queue as it was, and y is never repaired again after the
+    edit. (Stock SDK handlers of this event edit no queue: Stage 3a Task 5
+    read every one.)"""
     def run():
         with pytest.MonkeyPatch.context() as mp:
             ships = _world(mp)
@@ -171,7 +170,7 @@ def test_handler_editing_the_queue_mid_walk():
 
             def edit(evt):
                 if evt.GetObjPtr() is x and any(s is y for s in bay._queue):
-                    bay._queue.remove(y)        # not reached yet
+                    bay._queue.remove(y)
             _HANDLER["edit"] = edit
             App.g_kEventManager.AddBroadcastPythonFuncHandler(
                 App.ET_REPAIR_CANNOT_BE_COMPLETED, ship,
@@ -181,21 +180,21 @@ def test_handler_editing_the_queue_mid_walk():
             _damage(y, 0.5)
             _damage(z, 0.9995)          # completes within the run
             _damage(w, 0.5)
-            y_before = y._condition
             effect_queue.boundary()
             native_subsystems.reset_counts()
-            states = []
-            for _ in range(90):
+            _tick(1)                    # x told; the edit lands after
+            y_after_edit = y._condition
+            assert not any(s is y for s in bay._queue)
+            for _ in range(89):
                 _tick(1)
-                states.append(_repair_state(ships))
             App.g_kEventManager.RemoveBroadcastHandler(
                 App.ET_REPAIR_CANNOT_BE_COMPLETED, ship,
                 __name__ + ".RepairCannotHandler")
-            assert y._condition == y_before     # removed before its turn
-            return (states, list(log), native_subsystems.counts(),
+            assert y._condition == y_after_edit     # never repaired since
+            return (list(log), native_subsystems.counts(),
                     native_subsystems.event_counts())
 
-    _states, log, counts, events = run()
+    log, counts, events = run()
     # CANNOT once (x is told once), then the completion of z.
     assert [t for t, _ in log].count(App.ET_REPAIR_CANNOT_BE_COMPLETED) == 1
     assert any(t == App.ET_REPAIR_COMPLETED for t, _ in log)
@@ -206,8 +205,9 @@ def test_handler_editing_the_queue_mid_walk():
 
 def test_cloak_completion_and_forced_decloak():
     """The cloak's transition completes natively (CLOAK_DONE: the state
-    written, then Python's _fire), and a dry reserve forces it off
-    (FORCE_DECLOAK: Python's _force_decloak), in that order."""
+    written, then the delivered _fire), and a dry reserve forces it off
+    (DECLOAK: the state snapped natively, ET_DECLOAK_COMPLETED delivered),
+    in that order."""
     def run():
         with pytest.MonkeyPatch.context() as mp:
             ships = _world(mp)
@@ -238,7 +238,7 @@ def test_cloak_completion_and_forced_decloak():
     assert [t for t, _ in log] == [App.ET_CLOAK_COMPLETED,
                                    App.ET_DECLOAK_COMPLETED]
     assert events.get("CLOAK_DONE", 0) == 1, events
-    assert events.get("FORCE_DECLOAK", 0) >= 1, events
+    assert events.get("DECLOAK", 0) >= 1, events
     # Cloaked, then forced off by the dry reserve, then held off by it.
     assert [cloak.CLOAK_CLOAKED] in [[st[0]] for st in states[:300]]
     assert states[-1][0] == cloak.CLOAK_DECLOAKED
@@ -293,43 +293,3 @@ def test_every_queue_reordering_pushes_the_mirrored_order():
     assert all(s._in_repair_queue for s in subs)
     bay._queue *= 0
     assert mirrored() == [] and not any(s._in_repair_queue for s in subs)
-
-
-def test_an_item_the_native_chain_cannot_repair_is_repaired_alone_in_python():
-    """Ruling R8-3: a worked item whose condition write the native damage
-    chain hands back (here a condition watcher it cannot stand in for) is
-    repaired by itself through its SDK-facing ``Repair`` (REPAIR_SET), with
-    the same share as every other worked item; the items before and after
-    it stay native, and nothing is skipped."""
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-
-    class _Foreign(FloatRangeWatcher):
-        pass
-
-    with pytest.MonkeyPatch.context() as mp:
-        ships = _world(mp)
-        ship = ships[1]
-        bay = ship.GetRepairSubsystem()
-        subs = [s for s in iter_subsystems(ship)
-                if s is not bay and s is not ship.GetHull()
-                and s is not ship.GetPowerSubsystem()]
-        a, b, c = subs[:3]
-        for sub in (a, b, c):
-            _damage(sub, 0.5)
-        b._condition_watcher = _Foreign()
-        effect_queue.boundary()
-        bay._queue.clear()
-        bay._queue.extend([a, b, c])
-        bay.GetProperty().SetNumRepairTeams(3)
-        before = [s._condition for s in (a, b, c)]
-        native_subsystems.reset_counts()
-        _tick(1)
-        events = native_subsystems.event_counts()
-        after = [s._condition for s in (a, b, c)]
-    assert events.get("REPAIR_SET") == 1, events
-    shares = [(y - x) * s.GetRepairComplexity()
-              for x, y, s in zip(before, after, (a, b, c))]
-    assert shares[0] > 0.0
-    assert shares[1] == pytest.approx(shares[0])
-    assert shares[2] == pytest.approx(shares[0])
-    _no_skips()

@@ -125,17 +125,17 @@ def test_missing_binding_raises_at_configure(monkeypatch):
         nc.configure({})
 
 
-@pytest.mark.parametrize("name", ("combat_subsys_begin", "combat_subsys_next",
+@pytest.mark.parametrize("name", ("combat_subsys_run",
+                                  "combat_subsys_articulation",
                                   "combat_subsys_kinds",
-                                  "combat_subsys_repair_state",
                                   "combat_subsys_skips",
                                   "combat_subsys_skip_counts",
-                                  "combat_subsys_skip_counts_reset",
-                                  "combat_subsys_repair_complete"))
+                                  "combat_subsys_skip_counts_reset"))
 def test_each_subsystem_stage_binding_is_required(monkeypatch, name):
-    """A .so from before the cloak and repair pieces (Task 5) lacks
-    combat_subsys_repair_state -- and has combat_subsys_next's old arity:
-    configure() names the stale build instead of the first stage failing."""
+    """A .so from before the walk ran without Python (Stage 3a) lacks
+    combat_subsys_run and combat_subsys_articulation (it has the record
+    protocol instead): configure() names the stale build instead of the
+    first stage failing."""
     nc.reset()
     monkeypatch.setattr(nc, "_h", _Without(_h, name))
     assert name in nc.missing_bindings()

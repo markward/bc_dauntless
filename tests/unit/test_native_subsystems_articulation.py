@@ -1,6 +1,7 @@
-"""The native articulation piece (phase 6 A1, Task 6; subsystem_step.h THE
-ARTICULATION PIECE): ``articulation.tick_ship``'s ``_rigless_key`` early-out
-decided by the native stage, so a rigless ship costs no Python call. A rigged
+"""The native articulation decision (phase 6 A1, Task 6; subsystem_step.h
+THE ARTICULATION DECISION): ``articulation.tick_ship``'s ``_rigless_key``
+early-out decided by the native stage, so a rigless ship costs no Python
+call (tick_ship itself runs after the walk, Stage 3a). A rigged
 ship, a ship never ticked, and a ship whose articulated-part generation moved
 since it was found rigless still run ``tick_ship``, unchanged.
 """
