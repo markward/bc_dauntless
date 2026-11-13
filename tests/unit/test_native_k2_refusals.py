@@ -411,6 +411,10 @@ def test_pulse_damage_lands_after_the_walk(scene, monkeypatch):
     assert after < HULL
     assert len(hits) == 1, hits
     assert queued >= 2, log           # HIT_PRESENT and WEAPON_HIT
+    # The binding's post-walk batch applied the pulse's writes.
+    c = nc.counts()
+    assert c["k2_damage_batches"] == 1, c
+    assert c["k2_damage_batch_writes"] > 0, c
     assert _refusals() == {}
 
 

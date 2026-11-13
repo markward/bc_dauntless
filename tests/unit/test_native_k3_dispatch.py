@@ -1332,12 +1332,11 @@ def test_non_ship_target_still_asks(monkeypatch):
 # back, _k3_ran); what it cannot apply runs in Python in its place.
 
 
-def test_a_spy_on_apply_hit_hands_every_hit_back(monkeypatch):
+def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     """A patched combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
     Appc contract; the gate went with K2's, Task 3): every hit lands
     natively, the patch never called in the native arm (the reference
-    arm's Python calls it). (The name is the old behaviour's, kept for the
-    generated deep-tier list.)"""
+    arm's Python calls it)."""
     seen = []
 
     def setup(w, mp):

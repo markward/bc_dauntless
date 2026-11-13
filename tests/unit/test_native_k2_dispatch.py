@@ -615,12 +615,11 @@ def test_a_patched_trace_is_not_honoured(monkeypatch):
     assert called == []
 
 
-def test_sentinel_instances_dict_runs_python_step(monkeypatch):
+def test_a_plain_instances_dict_runs_natively(monkeypatch):
     """`ship_instances` that is not the session's TrackedInstances (a test's
     plain dict): since Stage 3b the step runs natively all the same (the
     `instances` stand-down is deleted; the table is sent every step), equal
-    to Python. (The name is the old behaviour's, kept for the generated
-    deep-tier list.)"""
+    to Python."""
 
     def script(w, t):
         if t == 0:
@@ -747,11 +746,10 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
             w.close()
 
 
-def test_audit_mode_runs_the_python_step(monkeypatch):
+def test_audit_mode_runs_the_kernel(monkeypatch):
     """With DAUNTLESS_NATIVE_AUDIT=1 the kernel still runs (Stage 3b §4.5:
     the audit no longer stands K2 down; its can_detect is the kernel's own),
-    and the fight still matches. (The name is the old behaviour's, kept for
-    the generated deep-tier list.)"""
+    and the fight still matches."""
 
     def setup(w, mp):
         if w.native:
@@ -843,14 +841,13 @@ def _light(bank, target, countdown=1.0):
     bank._beam_on_countdown = countdown
 
 
-def test_asks_answered_in_python(monkeypatch):
+def test_stub_targets_answered_natively(monkeypatch):
     """Targets the mirror used to ask Python about, each with a bank lit at
     it, now answered natively (Stage 3b §4.3): a Planet has no real IsDead
     (dead natively, as the stub reads: the firing bank stops); a bare
     DamageableObject has no real GetShields (its shields never block). Equal
     to Python, no refusal, and the kernel's own walk calls no stub (the
-    native arm hits each stub no more often than the Python arm). (The name
-    is the old behaviour's, kept for the generated deep-tier list.)"""
+    native arm hits each stub no more often than the Python arm)."""
     from engine.appc.objects import DamageableObject
     from engine.core import stub_telemetry
     hits = []
@@ -898,16 +895,14 @@ def test_asks_answered_in_python(monkeypatch):
         (python_hits, native_hits)
 
 
-def test_unviewed_set_asks_resolve_hit(monkeypatch):
+def test_unviewed_set_traced_natively(monkeypatch):
     """The player is in another set. The view-offset table holds an entry
     for every set a ship of the step is in (THE BLOCKER, k2_beams.h: a
     blocker candidate's set needs one), the fight's unviewed set included,
     so a target with an instance there is traced natively with the offset
     frames.view_offset gives that set -- no ASK resolve_hit any more -- and
     lands exactly where _resolve_hit_point puts it. (A set with no entry is
-    the refusal resolve_hit: test_native_k2_bindings. The name is the old
-    behaviour's, kept because the generated deep-tier list names it: a
-    rename waits for the next tools/gate_tiers.py generate.)"""
+    the refusal resolve_hit: test_native_k2_bindings.)"""
 
     def setup(w, mp):
         other = App.SetClass_Create()
@@ -930,14 +925,13 @@ def test_unviewed_set_asks_resolve_hit(monkeypatch):
     assert counts["k2_refusals"]["resolve_hit"] == 0, counts
 
 
-def test_dropped_row_mid_walk_asks_bank_step(monkeypatch):
+def test_a_dropped_target_row_refuses_its_banks(monkeypatch):
     """A damage pulse's handler drops the target's mirror row (at the tick
     boundary, where its HIT_PRESENT is delivered): from the next step the
     Galaxy's banks aimed at it cannot be walked (their target unnamed), so
     each is refused (stale_row: it does not fire), and the row-less Vor'cha
     itself is refused (unslotted_ship); no Python runs mid-walk. Native
-    only: the Python reference has no rows to drop. (The name is the old
-    behaviour's, kept for the generated deep-tier list.)"""
+    only: the Python reference has no rows to drop."""
 
     def setup(w, mp):
         w.dropped = None
@@ -1189,7 +1183,7 @@ def _unregistered(mp, build):
         return build()
 
 
-def test_scan_rows_matches_the_python_authority(monkeypatch):
+def test_scan_rows_lists_the_unclean_ships(monkeypatch):
     """combat_k2_scan_rows (one `_nslot` per ship, the rest from the
     mirror) gives each ship's Object handle (-1: no row) and lists, in
     order, the ships with something the kernel cannot walk as stock: a
@@ -1200,8 +1194,7 @@ def test_scan_rows_matches_the_python_authority(monkeypatch):
     class was swapped to one K2 never saw without reclassify (its live
     class is checked). A ship with no phaser system is clean. Since Stage
     3b nothing acts on the list (k2_scan.h): the driver reads the handles,
-    and the kernel refuses what it cannot represent. (The name is the old
-    behaviour's, kept for the generated deep-tier list.)"""
+    and the kernel refuses what it cannot represent."""
 
     class SubBank(ws.PhaserBank):
         def take_dwell(self):
@@ -1343,11 +1336,10 @@ def test_k2_stock_is_repushed_when_the_snapshot_is_taken(monkeypatch):
             w.close()
 
 
-def test_subclass_override_sends_its_ship_to_python(monkeypatch):
+def test_a_k2_only_subclass_override_is_not_honoured(monkeypatch):
     """A PhaserBank subclass overriding a K2-only method (swapped in
     through reclassify, as the rocks do): not honoured since Stage 3b, the
-    ship walked natively with nothing refused. (The name is the old
-    behaviour's, kept for the generated deep-tier list.)"""
+    ship walked natively with nothing refused."""
 
     class SlowDwell(ws.PhaserBank):
         def take_dwell(self):
@@ -1363,13 +1355,12 @@ def test_subclass_override_sends_its_ship_to_python(monkeypatch):
     assert not _refusals(counts), counts
 
 
-def test_power_level_override_matches_python(monkeypatch):
+def test_a_power_level_override_is_not_honoured(monkeypatch):
     """A PhaserSystem subclass whose GetPowerLevel answers PP_LOW while its
     `_power_level` (the mirror's) stays PP_HIGH: not honoured (the Appc
     contract), the kernel reads the mirror's level for its pulses and
     rests and never calls the override. Native only: the Python reference
-    calls it. (The name is the old behaviour's, kept for the generated
-    deep-tier list.)"""
+    calls it."""
     called = []
 
     class FixedLevel(ws.PhaserSystem):
@@ -1406,13 +1397,13 @@ def test_power_level_override_matches_python(monkeypatch):
     assert during and not any(during), during
 
 
-# ── The CONTACT record's points keep Python's object identity ───────────────
+# ── A drained rest's points keep Python's object identity ───────────────────
 
 def test_contact_points_keep_tier_identity():
-    """`_k2_points` rebuilds a drained rest's points as the Python made them: the
-    fallback tier's impact IS target_pos, the origin tier's IS emitter_pos,
-    the mesh and sphere tiers' are their own points; a missing normal or
-    bubble is None."""
+    """`_k2_points` rebuilds a drained rest's points as the Python made them:
+    the fallback tier's impact IS target_pos, the origin tier's IS
+    emitter_pos, the mesh and sphere tiers' are their own points; a missing
+    normal or bubble is None."""
     e, t = (1.0, 2.0, 3.0), (4.0, 5.0, 6.0)
     for tier, impact in (("fallback", t), ("origin", e),
                          ("mesh", (7.0, 8.0, 9.0)),
@@ -1452,13 +1443,12 @@ def _aim_galaxy_at_a_rowless(mp, w, cls):
     w.ghost = ghost         # kept alive for the step
 
 
-def test_unseen_target_class_with_foreign_override_runs_python_step(
+def test_a_swapped_ship_class_is_walked_by_its_row(
         monkeypatch):
     """The Vor'cha's class is swapped after it registered (no reclassify)
     to one overriding GetRadius from outside the engine: not honoured
     (Stage 3b), the Vor'cha is walked by its row and the step stays native
-    with nothing refused. (The name is the old behaviour's, kept for the
-    generated deep-tier list.)"""
+    with nothing refused."""
     from engine.appc.ships import ShipClass
 
     class Bigger(ShipClass):
@@ -1473,11 +1463,10 @@ def test_unseen_target_class_with_foreign_override_runs_python_step(
     assert not _refusals(counts), counts
 
 
-def test_rowless_target_of_unseen_class_sends_its_ship_to_python(monkeypatch):
+def test_a_rowless_target_refuses_the_banks_aimed_at_it(monkeypatch):
     """A target of a class K2 never saw (it has no row): every Galaxy bank
     aimed at it is refused (stale_row: the mirror cannot name the target),
-    each skipped this tick; the Vor'cha's step is native. (The name is the
-    old behaviour's, kept for the generated deep-tier list.)"""
+    each skipped this tick; the Vor'cha's step is native."""
     from engine.appc.ships import ShipClass
 
     class Unseen(ShipClass):
@@ -1665,7 +1654,7 @@ def test_lock_on_posed_ship_needs_no_aim_ask(monkeypatch):
 
 
 @pytest.mark.parametrize("case", ["ship", "lock"])
-def test_stale_slot_falls_back_part_stale(monkeypatch, case):
+def test_stale_slot_is_refused_part_stale(monkeypatch, case):
     """With no step boundary resolving the slots for K2, every one stays
     unresolved there: a posed firing ship's bank ("ship") or a lock on a
     posed ship ("lock") is refused with reason part_stale -- never a stale
@@ -1819,14 +1808,12 @@ def test_manual_aim_on_posed_target_native(monkeypatch, wings):
 
 # ── Review fixes (posed parts, Task 4 fix round 1) ──────────────────────────
 
-def test_generation_bump_inside_an_aim_answer_heals(monkeypatch):
+def test_a_generation_bump_before_the_step_heals(monkeypatch):
     """The part-map generation bumped right before the phaser step (any
     trigger may move a part between steps): K2 re-resolves the step's ships
     at its own entry (resolve_stale_part_slots), so the posed Galaxy's bank
     slots are current for its walk -- no part_stale refusal -- and the step
-    equals Python. (The name is the old behaviour's, an ASK answer's bump,
-    which no longer exists: no Python runs mid-walk since Stage 3b; kept
-    for the generated deep-tier list.)"""
+    equals Python."""
     real = nc.k2_phasers
     bumps = []
 
@@ -1853,12 +1840,11 @@ def test_generation_bump_inside_an_aim_answer_heals(monkeypatch):
     assert counts["k2_posed"]["banks"] > 0, counts
 
 
-def test_remaining_aim_point_asks_match_python(monkeypatch):
+def test_an_unnameable_lock_is_refused_aim_point(monkeypatch):
     """A lock the mirror cannot name (its row dropped): the aim point cannot
     be read, so each of the Vor'cha's banks is refused (aim_point: it does
     not fire this tick) from the drop on; never Python. Native only: the
-    Python reference has no rows to drop. (The name is the old behaviour's,
-    kept for the generated deep-tier list.)"""
+    Python reference has no rows to drop."""
 
     def script(w, t):
         v, bop = w.ships["Vorcha"], w.ships["BoP"]
@@ -2739,12 +2725,10 @@ def test_pulses_land_in_the_walk(monkeypatch):
     assert not _refusals(counts), counts
 
 
-def test_a_spy_on_apply_hit_hands_every_pulse_back(monkeypatch):
+def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     """A spy on combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
     Appc contract): every pulse lands natively and the spy never sees a
-    phaser hit in the native arm (the reference arm's Python calls it).
-    (The name is the old behaviour's, kept for the generated deep-tier
-    list.)"""
+    phaser hit in the native arm (the reference arm's Python calls it)."""
     seen = []
 
     def setup(w, mp):
