@@ -641,3 +641,57 @@ def test_forget_rows_before_clear_keeps_refs():
 def test_ref_and_offset_read_bindings_are_required():
     for name in ("combat_get_ref", "combat_get_offset"):
         assert name in nc._REQUIRED_BINDINGS
+
+
+# ── Task 7 fix round 1 ─────────────────────────────────────────────────────
+
+def test_owned_refs_keep_their_referents_alive():
+    """Controller ruling (SDK-forced, spec §3.3): an owned ref keeps the
+    object it was given alive, as the __dict__ copy did before 3b. The
+    target's only other reference goes and a collection runs: GetTarget
+    and the target list still read the same objects."""
+    import gc
+    import weakref
+    o = _refs()
+    s, a = _object(), _object()
+    ws, wa = weakref.ref(s), weakref.ref(a)
+    o.t = s
+    o.tl = [a]
+    del s, a
+    gc.collect()
+    assert ws() is not None and wa() is not None
+    assert o.t is ws()
+    assert len(o.tl) == 1 and o.tl[0] is wa()
+    o.t = None                      # the next write lets it go
+    o.tl = []
+    gc.collect()
+    assert ws() is None and wa() is None
+
+
+def test_ref_list_side_list_mismatch_is_counted_not_misassigned():
+    o, a = _refs(), _object()
+    b, c = _Plain(), _Plain()
+    fid = nc._fid("_target_list")
+    o.tl = [b, a, c]
+    before = nc.owned_ref_counts()["ref_list_mismatch"]
+    # A C++ write that removes a -2 entry: the side list no longer matches.
+    _h.combat_set_ids(_row(o), fid, [_row(a), -2])
+    got = o.tl
+    assert len(got) == 1 and got[0] is a    # no -2 member is guessed
+    assert nc.owned_ref_counts()["ref_list_mismatch"] == before + 1
+
+
+def test_none_member_round_trips_in_a_ref_list():
+    o, a = _refs(), _object()
+    o.tl = [a, None]
+    got = o.tl
+    assert len(got) == 2 and got[0] is a and got[1] is None
+
+
+def test_mirror_off_ref_write_survives_hand_back(monkeypatch):
+    o, s, s2 = _refs(), _object(), _object()
+    o.t = s
+    monkeypatch.setattr(nc, "_enabled", False)
+    o.t = s2                        # mirror off: a plain __dict__ store
+    nc._drop(o)
+    assert o.__dict__["t"] is s2

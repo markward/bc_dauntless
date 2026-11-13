@@ -365,6 +365,7 @@ def reset() -> None:
     _failures.clear()
     _profiles.clear()
     _logged_once.clear()
+    _owned_ref_counts["ref_list_mismatch"] = 0
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
     _forget_part_caches()
@@ -1286,13 +1287,40 @@ class OwnedNotifiedSet(_OwnedAggregate):
                           NotifiedSetField._encode(None, value))
 
 
+# What owned ref lists could not match (OwnedRefList._members): a row
+# whose -2 entries disagree in number with the side list kept for them.
+_owned_ref_counts = {"ref_list_mismatch": 0}
+
+
+def owned_ref_counts() -> dict:
+    """{"ref_list_mismatch": n}: owned ref list reads whose -2 entries did
+    not match the side list (each logged once per field)."""
+    return dict(_owned_ref_counts)
+
+
 class _OwnedRefKind(_OwnedAggregate):
-    """What OwnedRef and OwnedRefList share: the referent kind and the
-    cached field id."""
+    """What OwnedRef and OwnedRefList share: the referent kind, the cached
+    field id and the KEEP key.
+
+    Liveness (controller ruling, spec §3.3; SDK-forced, the design ours):
+    before 3b a ref field's `__dict__` copy kept its referent alive, and
+    `_registry` is weak, so a handle alone would let a target nothing else
+    holds be collected and GetTarget / GetNumTargets change on GC timing.
+    So every descriptor write also stores what it was given, strongly, in
+    the NON-owned key `<name>_keep`, replaced by the next write. It is
+    never read for the value: reads always resolve from the row (and -2 by
+    its own rule). Kernel-written refs are copies of referents Python
+    wrote (Task 8 verifies), so they are kept alive by some field's keep.
+    Liveness may exceed today's until the next Python write of that field
+    (a kernel clear leaves the keep in place): bounded, and harmless."""
 
     def __init__(self, target: str, type_, key=None) -> None:
         super().__init__(type_, key)
         self._target = target
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._keep = name + "_keep"
 
     def _id(self) -> int:
         f = self._fast
@@ -1315,9 +1343,9 @@ class OwnedRef(_OwnedRefKind):
     a referent with no handle pushes -2 and is kept in `__dict__`. A drop
     hands back the object.
 
-    ⚠️ The row holds a handle, not the object: a referent nothing else
-    keeps alive is collected, and its row then reads -1 (None). A C++
-    writer must not store -2 here: the getter would find no object."""
+    The referent written is also kept alive in `<name>_keep`
+    (_OwnedRefKind). ⚠️ A C++ writer must not store -2 here: the getter
+    would find no object."""
 
     def __init__(self, target: str, key=None) -> None:
         super().__init__(target, None, key)
@@ -1352,14 +1380,20 @@ class OwnedRef(_OwnedRefKind):
             _drop(value)            # the referent is the stale one
             t = REF_UNREPRESENTABLE
             _h.combat_set_ref(h, self._id(), t)
+        d = obj.__dict__
         if t == REF_UNREPRESENTABLE:
-            obj.__dict__[self._name] = value
+            d[self._name] = value
         else:
-            obj.__dict__.pop(self._name, None)
+            d.pop(self._name, None)
+        if value is None:
+            d.pop(self._keep, None)
+        else:
+            d[self._keep] = value   # liveness only, never read
 
     def _hand_back(self, obj, h) -> None:
         d = obj.__dict__
         t = _h.combat_get_ref(h, self._id())
+        d.pop(self._keep, None)     # __dict__[name] holds it from here
         if t == REF_UNREPRESENTABLE:
             return                  # the referent is in __dict__ already
         if not _enabled and self._name in d:
@@ -1396,8 +1430,14 @@ class OwnedRefList(_OwnedRefKind):
     draws from at each -2 (SDK-forced: the list reads back the objects it
     was given). A drop hands back a list.
 
+    The members written are also kept alive in `<name>_keep`
+    (_OwnedRefKind).
+
     ⚠️ A C++ writer may remove or reorder named members, never a -2 one:
-    the side list is matched to the -2 entries by order alone."""
+    the side list is matched to the -2 entries by order alone. A read that
+    finds the counts differ leaves every -2 member out rather than guess,
+    counted (owned_ref_counts()["ref_list_mismatch"]) and logged once per
+    field (our design)."""
 
     def __init__(self, target: str, key=None) -> None:
         super().__init__(target, list, key)
@@ -1424,18 +1464,30 @@ class OwnedRefList(_OwnedRefKind):
         except KeyError:
             raise AttributeError(self._name) from None
 
-    @staticmethod
-    def _members(ids, unnamed) -> tuple:
+    def _members(self, ids, unnamed) -> tuple:
         """The row's ids as objects: a handle from `_registry` (a collected
-        one is left out), each -2 the next of `unnamed`."""
+        one is left out), each -2 the next of `unnamed` (None included).
+        When the -2 entries and `unnamed` differ in number, the -2 members
+        are all left out (none is guessed), counted and logged once."""
+        unnamed_ok = sum(1 for t in ids if t == REF_UNREPRESENTABLE) \
+            == len(unnamed)
+        if not unnamed_ok:
+            _owned_ref_counts["ref_list_mismatch"] += 1
+            _log_once(("ref_list_mismatch", self._name),
+                      "an owned ref list (%s) holds a different number of "
+                      "unnamed (-2) entries than its side list: a C++ "
+                      "write removed or added one; its unnamed members "
+                      "read as absent" % self._name)
         it = iter(unnamed)
         out = []
         for t in ids:
             if t == REF_UNREPRESENTABLE:
-                x = next(it, None)
+                if not unnamed_ok:
+                    continue
+                x = next(it, _NO_MEMBER)
             else:
-                x = _registry.get(t)
-            if x is not None:
+                x = _registry.get(t, _NO_MEMBER)
+            if x is not _NO_MEMBER:
                 out.append(x)
         return tuple(out)
 
@@ -1444,10 +1496,15 @@ class OwnedRefList(_OwnedRefKind):
         ids = [_handle_of(v, self._target) for v in values]
         _h.combat_set_ids(h, self._id(), ids)
         unnamed = [v for v, t in zip(values, ids) if t == REF_UNREPRESENTABLE]
+        d = obj.__dict__
         if unnamed:
-            obj.__dict__[self._side] = unnamed
+            d[self._side] = unnamed
         else:
-            obj.__dict__.pop(self._side, None)
+            d.pop(self._side, None)
+        if values:
+            d[self._keep] = tuple(values)   # liveness only, never read
+        else:
+            d.pop(self._keep, None)
 
     def _hand_back(self, obj, h) -> None:
         d = obj.__dict__
@@ -1455,6 +1512,7 @@ class OwnedRefList(_OwnedRefKind):
             ids = _h.combat_get_ids(h, self._id())
             d[self._name] = list(self._members(ids, d.get(self._side, ())))
         d.pop(self._side, None)
+        d.pop(self._keep, None)     # __dict__[name] holds them from here
 
     def _unname(self, obj, h, dropped, dh) -> None:
         """`dropped`'s row `dh` is about to be freed: each place this list
