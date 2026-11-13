@@ -1333,8 +1333,11 @@ def test_non_ship_target_still_asks(monkeypatch):
 
 
 def test_a_spy_on_apply_hit_hands_every_hit_back(monkeypatch):
-    """A patched combat.apply_hit is obeyed: every hit is Python's, in
-    order, with the patch called once per hit in both arms."""
+    """A patched combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
+    Appc contract; the gate went with K2's, Task 3): every hit lands
+    natively, the patch never called in the native arm (the reference
+    arm's Python calls it). (The name is the old behaviour's, kept for the
+    generated deep-tier list.)"""
     seen = []
 
     def setup(w, mp):
@@ -1347,9 +1350,9 @@ def test_a_spy_on_apply_hit_hands_every_hit_back(monkeypatch):
 
     _ref, _nat, counts = _both(monkeypatch, _volley, 200,
                                setup=setup)
-    assert counts["k3_native_hits"] == 0, counts
-    assert counts["k3_hit_python_reasons"]["not_ok"] > 0, counts
-    assert seen.count(True) == seen.count(False) > 0, seen
+    assert counts["k3_native_hits"] > 0, counts
+    assert counts["k3_hit_python_reasons"]["not_ok"] == 0, counts
+    assert seen.count(False) > 0 and seen.count(True) == 0, seen
 
 
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):

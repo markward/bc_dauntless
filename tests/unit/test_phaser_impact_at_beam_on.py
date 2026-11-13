@@ -65,7 +65,7 @@ def test_a_beam_cut_off_inside_its_delay_never_lands(monkeypatch):
     for w in (ref, nat):
         assert _calls(w, "beam_contact") == []
         assert [c for c in w.calls if c[0] == "shield_hit"] == []
-        assert _calls(w, "apply_hit") == []
+        assert _calls(w, "hit_present") == []
     assert counts["k2_logged_bank_stop"] > 0, counts
     _native_ran(counts)
 
@@ -80,8 +80,8 @@ def test_a_full_volley_still_lands(monkeypatch):
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
 
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 160)
-    assert _calls(ref, "beam_contact") and _calls(ref, "apply_hit")
-    first_hit = min(c[1] for c in _calls(ref, "apply_hit"))
+    assert _calls(ref, "beam_contact") and _calls(ref, "hit_present")
+    first_hit = min(c[1] for c in _calls(ref, "hit_present"))
     first_contact = min(c[1] for c in _calls(ref, "beam_contact"))
     assert first_contact < first_hit
     _native_ran(counts)

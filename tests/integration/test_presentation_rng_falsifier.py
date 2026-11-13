@@ -154,7 +154,7 @@ def test_cosmetic_noise_never_changes_the_fight(monkeypatch):
     for et in (App.ET_WEAPON_HIT, App.ET_OBJECT_EXPLODING,
                App.ET_OBJECT_DESTROYED):
         assert et in kinds, et
-    assert any(c[0] == "apply_hit" for c in ref.calls)
+    assert any(c[0] == "hit_present" for c in ref.calls)
 
     assert len(ref.log) == len(noisy.log)
     for tick, (a, b) in enumerate(zip(ref.log, noisy.log), start=1):

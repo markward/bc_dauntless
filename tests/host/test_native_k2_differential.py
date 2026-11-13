@@ -491,7 +491,7 @@ class _Scene:
         mp.setattr(hit_feedback, "beam_contact", contact_spy)
         # Every hit as its HIT_PRESENT delivers it (native damage Task 4:
         # K2 applies a pulse in its walk, with no combat.apply_hit call --
-        # and a spy ON it would be obeyed, the pulse handed back).
+        # and a spy ON it is not obeyed since Stage 3b).
         spy_hits(mp, self.calls, lambda: self.tick, self.label, _t)
         # What the contacts and hits PRESENT (every hit VFX spawn and shield
         # hit, with their arguments), in the same log: a resting contact is
@@ -962,7 +962,7 @@ def _compare(ref, nat):
     assert nat.audit == [], nat.audit
     assert ref.counts.get("k2_records", 0) == 0, ref.counts
     assert nat.counts["k2_records"] > 0, nat.counts
-    assert nat.counts["k2_python_steps"] == 0, nat.counts
+    assert not any(nat.counts["k2_refusals"].values()), nat.counts
 
 
 def _both(monkeypatch, r, ticks_per_frame, ops=OPS, ticks=TICKS,
@@ -998,7 +998,7 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
     assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
     elapsed = time.perf_counter() - t0
     n = nat.tally.n
-    reasons = nat.counts["k2_python_reasons"]
+    reasons = nat.counts["k2_refusals"]
     print("\nk2 host differential (tpf=%d): %.1f s for 2 x %d ticks; "
           "records %r; presentation calls %d (vfx %d, shield hits %d); "
           "counts %r" % (ticks_per_frame, elapsed, TICKS, n,
@@ -1043,7 +1043,7 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
     assert n.get("CONTACT", 0) == 0, n
     assert n["pulse"] == n["native_pulse"] == \
         nat.counts["k2_native_pulses"] > 0, (n, nat.counts)
-    assert nat.counts["k2_pulse_python"] == 0, nat.counts
+    assert not any(nat.counts["k2_refusals"].values()), nat.counts
     # K1's round trips ran under the beams: walks started with no record and
     # lit beams sustained as logged writes (Tasks 1-2). K1's idle bank stop
     # is NOT asserted here: this scene rarely has one (measured 19 at tpf 1,
@@ -1055,8 +1055,8 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
         ref.calls)
     # The posed ship and the lock on it: native (posed parts, Task 4; they
     # were posed_ship and ASK aim_point before).
-    assert reasons["posed_ship"] == 0, reasons
     assert reasons["part_stale"] == 0, reasons
+    assert reasons["aim_point"] == 0, reasons
     assert nat.counts["k2_posed"]["banks"] > 0, nat.counts
     assert nat.counts["k2_posed"]["lock_aims"] > 0, nat.counts
     assert n.get("point_blank", 0) > 0, n         # the F7 rig

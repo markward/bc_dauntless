@@ -2,13 +2,11 @@
 the kernel ports that override (native combat phase 2, Task 6; controller
 Ruling C2).
 
-The K2 driver (engine/appc/native_combat.py, `_k2_flag`) flags a class only
-when one of its role's names resolves to a method from OUTSIDE the engine
-package, or to something other than what it resolved to when K2 first saw
-the class. An engine class that overrides a stood-in method (a new
-`ShipClass.GetScale`, a `Planet.GetRadius`) is therefore trusted: the
-kernel computes the stock role's answer from the mirror, and nothing at run
-time would notice the engine's own override. This guard closes that hole
+The K2 kernel computes the stock role's answer from the mirror for every
+class with a row and obeys no override (Stage 3b, the Appc contract: a mod's
+or a test's override is not honoured). An engine class that overrides a
+stood-in method (a new `ShipClass.GetScale`, a `Planet.GetRadius`) would
+therefore go unnoticed at run time: this guard closes that hole
 statically.
 
 For every subclass of ObjectClass and ShipSubsystem defined in `engine/`

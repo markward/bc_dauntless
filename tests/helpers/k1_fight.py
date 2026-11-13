@@ -20,8 +20,10 @@ which), every ship's hull condition and six shield faces, every torpedo in
 flight, and the whole event log (every AddEvent: type, source, destination,
 tick, order, and a weapon hit's payload -- damage, hit point and normal by
 .hex(); torpedoes and bolts numbered by first sight) are recorded, and so
-is the ordered log of every apply_hit, and every hit VFX spawn and shield
-hit per tick (compare_calls). Each scene starts with nothing in flight
+is the ordered log of every hit as its HIT_PRESENT is delivered
+(k3_fight.spy_hits: since Stage 3b the kernels' hits never call a spied
+combat.apply_hit), and every hit VFX spawn and shield hit per tick
+(compare_calls). Each scene starts with nothing in flight
 (headless_mission.clear_in_flight).
 
 Driven the host's way, without GameLoop.tick (AI draws on the unseeded
@@ -42,7 +44,6 @@ except ImportError:
 
 from engine import host_loop
 from engine.appc import articulation
-from engine.appc import combat
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import part_pose
@@ -60,7 +61,7 @@ from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (compare_calls, presented,
-                                   spy_presentation)
+                                   spy_hits, spy_presentation)
 
 TICKS = 600
 SEED = 20261031
@@ -202,18 +203,13 @@ class _Scene:
 
         mp.setattr(App.g_kEventManager, "AddEvent", add_event)
 
-        # The presentation (round trips Task 5): every apply_hit (its
-        # target and damage: the event log holds the rest), then every hit
-        # VFX spawn and shield hit, in one log (compare_calls: the hits in
-        # order, the presentation per tick as a multiset).
-        apply_hit = combat.apply_hit
-
-        def hit_spy(target, damage, point, *args, _orig=apply_hit, **kw):
-            self.calls.append(("apply_hit", self.tick, self.label(target),
-                               _t(damage), _vec(point)))
-            return _orig(target, damage, point, *args, **kw)
-
-        mp.setattr(combat, "apply_hit", hit_spy)
+        # The presentation (round trips Task 5): every hit as its
+        # HIT_PRESENT is delivered (k3_fight.spy_hits: a spy on
+        # combat.apply_hit is not obeyed since Stage 3b, so the kernels'
+        # hits never reach one; the event log holds the rest), then every
+        # hit VFX spawn and shield hit, in one log (compare_calls: the hits
+        # in order, the presentation per tick as a multiset).
+        spy_hits(mp, self.calls, lambda: self.tick, self.label)
         spy_presentation(mp, self.calls, lambda: self.tick, self.label)
 
         # Evidence that K1 itself walked, per kind: the walked systems whose

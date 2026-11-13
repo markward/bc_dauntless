@@ -124,11 +124,10 @@ def test_combat_stress_runs_clean_under_the_native_audit(monkeypatch):
     # K1 walks under the audit, with no WALK_START record (round trips
     # Task 1).
     assert counts["k1_logged"]["walk_start"] > 0, counts
-    # K2 stood down for the audit: every step Python's.
-    assert counts["k2_records"] == 0, counts
-    assert counts["k2_python_steps"] > 0, counts
-    assert (counts["k2_python_step_reasons"]["audit"]
-            == counts["k2_python_steps"]), counts
+    # K2 runs under the audit (Stage 3b §4.5: it no longer stands down),
+    # refusing nothing.
+    assert counts["k2_records"] > 0, counts
+    assert not any(counts["k2_refusals"].values()), counts
     # K4 and K3 stood down for the audit too: every step Python's.
     assert counts["k4_runs"] == 0 and counts["k3_runs"] == 0, counts
     k4_why = {k: n for k, n in counts["k4_python_reasons"].items() if n}
@@ -180,10 +179,10 @@ def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
     assert counts["k2_present_native"] > 0, counts
     assert counts["k2_present_native"] + counts["k2_present_python"] == \
         counts["k2_batched_contacts"], counts
-    # K2 walked the beams natively (never the whole step in Python), with
-    # the session's real instances (no "instances" fallback).
+    # K2 walked the beams natively, with the session's real instances,
+    # refusing nothing.
     assert counts["k2_records"] > 0, counts
-    assert counts["k2_python_steps"] == 0, counts
+    assert not any(counts["k2_refusals"].values()), counts
     # K4 decided every tick's eligibility and K3 every torpedo step, with
     # zero whole-step fallbacks.
     assert counts["k4_runs"] > 0, counts

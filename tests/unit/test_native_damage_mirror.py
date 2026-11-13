@@ -240,11 +240,14 @@ def test_hurtable_and_the_class_flags_are_mirrored():
     _clean()
 
 
-def test_a_class_overriding_the_chain_is_flagged():
+def test_a_class_overriding_the_chain_is_not_flagged():
+    """Stage 3b §4.2 (the Appc contract): a class's flags say what it IS,
+    never what it overrides -- a ShipSubsystem subclass with its own
+    GetConditionPercentage takes the leaf rules."""
     class Patched(ShipSubsystem):
         def GetConditionPercentage(self):
             return 0.5
-    assert _row(Patched("odd"))["dmg_class"] == nc.DMG_PYTHON
+    assert _row(Patched("odd"))["dmg_class"] == nc.DMG_LEAF
     _clean()
 
 

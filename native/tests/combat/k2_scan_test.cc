@@ -7,8 +7,8 @@
 #include "dauntless/combat/mirror.h"
 #include "dauntless/transform_store.h"
 
-// K2's ship scan answered from the mirror (k2_scan.h): which ships the
-// driver must hand to native_combat._k2_python_ship.
+// K2's ship scan answered from the mirror (k2_scan.h): which ships it calls
+// unclean (since Stage 3b nothing acts on the list; k2_scan.h).
 
 using namespace dauntless::combat;
 using dauntless::TransformStore;

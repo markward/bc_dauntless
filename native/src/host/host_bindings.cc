@@ -4053,9 +4053,10 @@ namespace {
 // (no row, never checked). `unclean` is (ship, handle), in order, for each
 // ship with a row whose LIVE class (type(ship)) is not in `seen`
 // (native_combat._k2_seen_set: one set lookup per ship), or that
-// k2_unclean_ships lists, for _k2_python_ship to decide.
+// k2_unclean_ships lists (since Stage 3b the driver reads only `handles`:
+// k2_scan.h).
 //
-// PER CLASS for the ship (native_combat._k2_unseen): a ship whose
+// PER CLASS for the ship: a ship whose
 // `__class__` was swapped without reclassify is caught while its new class
 // is unseen, and not once an object of that class has registered. Its
 // phaser system's, banks' and targets' classes are NOT read live: they are
@@ -4315,6 +4316,18 @@ std::vector<K2LastHit>& k2_last_hits() {
     return hits;
 }
 
+// The post-walk damage batches combat_k2_next applied (k2_beams.h THE
+// DAMAGE PULSE): DONE records that carried a pulse, and the pulse writes
+// they applied ("k2_damage_batches" / "k2_damage_batch_writes",
+// combat_k2_counts).
+struct K2Batch {
+    std::int64_t batches = 0, writes = 0;
+};
+K2Batch& k2_batch() {
+    static K2Batch b;
+    return b;
+}
+
 void k2_not_delivering(const char* call) {
     if (k2_delivering())
         throw std::runtime_error(
@@ -4323,21 +4336,19 @@ void k2_not_delivering(const char* call) {
             "the Python they run)");
 }
 
-// A K2 contact's fields, CONTACT's layout from `bank` to `flush_dwell`
-// (k2_beams.h, RECORDS); `vec` makes an xyz tuple. A CONTACT record's
-// shields_block is None when the loop had none or Python answered it (an
-// ASK); a drained rest carries the answer either way (`rest`, K2Rest).
+// A drained rest's contact fields, from `bank` to `flush_dwell`
+// (combat_k2_drain's layout); `vec` makes an xyz tuple. shields_block is
+// None only when the kernel could not answer it (K2Rest).
 template <class Vec>
 void k2_contact_fields(py::list& items, const dauntless::combat::K2Contact& c,
-                       const Vec& vec, bool rest) {
+                       const Vec& vec) {
     static constexpr const char* kTiers[] = {"mesh", "sphere", "fallback",
                                              "origin"};
     auto opt = [&vec](const std::optional<dauntless::combat::Vec3>& v) {
         return v ? py::object(vec(*v)) : py::object(py::none());
     };
     py::object shields = py::none();
-    if (c.shields_block && (rest || !c.shields_asked))
-        shields = py::bool_(*c.shields_block);
+    if (c.shields_block) shields = py::bool_(*c.shields_block);
     items.append(c.bank);
     items.append(c.target);
     items.append(c.ship);
@@ -19375,30 +19386,30 @@ PYBIND11_MODULE(_dauntless_host, m) {
            "(combat_write_apply.h THE LEAN K0 APPLY).");
 
         // ── The K2 beam kernel (k2_beams.h) ──────────────────────────────
-        // One resumable session over the mirror: the `cb.phasers` loop. Each
-        // record is a tuple whose first element is a kind int
-        // (combat_k2_kinds) and whose LAST element is the write log since the
-        // previous record: with an applier context, [] (applied); else a
-        // list of (handle, field, value). After DONE, combat_k2_drain
-        // presents the resting contacts queued for the drain that it can
-        // (the shield splash, k2_present_rest) and hands over the rest
-        // (k2_beams.h, RESTING CONTACTS). A record's queue entries (a
-        // firing bank's LOOP_STOP) go into the combat effect queue as it is
-        // returned; SYSTEM_STOP / BANK_STOP come back only for a stop the
-        // kernel cannot log (k2_beams.h, THE EFFECT QUEUE).
-        // Layouts
-        // (handles -1 = None, xyz = a 3-tuple):
-        //   (DONE, writes)
-        //   (SYSTEM_STOP, system, writes)
-        //   (BANK_STOP, bank, writes)
-        //   (CONTACT, bank, target, ship, system, emitter_xyz,
-        //    target_pos_xyz, dist, aim_unit_xyz | None, impact_xyz,
-        //    normal_xyz | None, tier, bubble_xyz | None,
-        //    shields_block True / False / None, flush_dwell, writes)
+        // One session over the mirror: the `cb.phasers` loop. next() runs
+        // the whole walk and returns one record
+        //   (DONE, writes, refused_new)
+        // (Stage 3b: no Python mid-kernel; what the mirror cannot answer
+        // is a refusal, k2_beams.h REFUSALS). writes: with an applier
+        // context, [] (applied here: the walk's weapon writes, then every
+        // damage pulse's writes in one batch, k2_beams.h THE DAMAGE PULSE);
+        // else the walk's log, a list of (handle, field, value) (a pulse
+        // then needs the context). Its queue entries (a firing bank's
+        // LOOP_STOP, each pulse's damage entries, in walk order) go into
+        // the combat effect queue once the writes are applied, also when
+        // an apply raised (ruling F5). refused_new: the K2Refusal names
+        // counted for the first time since the counts' reset (the driver
+        // logs each once). After DONE, combat_k2_drain presents the resting
+        // contacts queued for the drain that it can (the shield splash,
+        // k2_present_rest) and hands over the rest (k2_beams.h, RESTING
+        // CONTACTS). A drained rest's layout (handles -1 = None, xyz = a
+        // 3-tuple):
+        //   (bank, target, ship, system, emitter_xyz, target_pos_xyz, dist,
+        //    aim_unit_xyz | None, impact_xyz, normal_xyz | None, tier,
+        //    bubble_xyz | None, shields_block True / False / None,
+        //    flush_dwell, level, iid | None, view_offset_xyz | None)
         //       tier: "mesh", "sphere", "fallback", "origin", "bubble"
         //       (a blocker's: the impact point IS the bubble entry)
-        //   (RUN_PYTHON, ship, ship_pos, writes)
-        //   (ASK, query, *args, writes)    -> reply combat_k2_answer
         // The context dict (combat_k2_begin: every key optional, defaults
         // below, except that a begin without "iids" keeps the previous
         // session's table; combat_k2_set_ctx: only the keys given are
@@ -19411,18 +19422,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
         //       InstanceId" (the sphere tier)
         //   "trace": bool (True): the installed hooks; False when
         //       host_io._h is None (every trace a miss)
-        //   "python_ships": iterable of Object handles to RUN_PYTHON (())
         //   "pulse": THE DAMAGE PULSE's context (k2_pulse_ctx's dict; absent:
-        //       every damage pulse is a CONTACT record)
+        //       every damage pulse is refused, pulse_context)
         //   "planets": THE BLOCKER's planets, a list of (set handle, Object
         //       handle or -1, cx, cy, cz, radius, planet_instances value,
         //       hidden) -- the value as "iids"', hidden planet.IsHidden() as
         //       a bool ([])
-        //   "python_candidates": iterable of Object handles the blocker
-        //       leaves to Python (THE BLOCKER, CLASS OVERRIDES) (())
-        // A record also carries the damage pulses the kernel applied since
-        // the last one (k2_beams.h K2Hit): applied and appended here, each
-        // where the walk made it among the record's own writes and entries.
         static constexpr const char* kK2Tiers[] = {"mesh", "sphere",
                                                    "fallback", "origin"};
         auto k2_apply_ctx = [](cb::K2Context& c, const py::dict& d) {
@@ -19456,11 +19461,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
             if (d.contains("trace"))
                 c.hooks = d["trace"].cast<bool>() ? cb::installed_trace_hooks()
                                                   : cb::TraceHooks{};
-            if (d.contains("python_ships")) {
-                c.python_ships.clear();
-                for (auto h : d["python_ships"])
-                    c.python_ships.insert(h.cast<std::int64_t>());
-            }
             // THE DAMAGE PULSE (k2_beams.h; k2_pulse_ctx's keys).
             if (d.contains("pulse"))
                 c.pulse = k2_pulse_ctx(d["pulse"].cast<py::dict>());
@@ -19492,11 +19492,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     planets.push_back(p);
                 }
                 c.planets = std::move(planets);
-            }
-            if (d.contains("python_candidates")) {
-                c.python_candidates.clear();
-                for (auto h : d["python_candidates"])
-                    c.python_candidates.insert(h.cast<std::int64_t>());
             }
         };
         m.def("combat_k2_kinds", [] {
@@ -19536,9 +19531,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // "frames" {Set handle: (frame id, ax, ay, az)}, "use_memo", the
         // four host_loop constants ("width_mutator", "phaser_brightness",
         // "tractor_brightness", "tractor_end_width_scale"), and K2's
-        // "npc_shields_off" / "player" / "iids" / "trace" / "planets" /
-        // "python_candidates" (k2_apply_ctx; the last two, THE BLOCKER's,
-        // are this call's only, absent = none). The
+        // "npc_shields_off" / "player" / "iids" / "trace" / "planets"
+        // (k2_apply_ctx; the last, THE BLOCKER's, is this call's only,
+        // absent = none). The
         // iid table persists here across calls, replaced only when ctx
         // carries "iids", as K2's does. Both beam vectors are assigned once
         // the whole feed is built. The mirror never makes it raise: an item
@@ -19570,10 +19565,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       ctx["tractor_brightness"].cast<double>();
                   c.tractor_end_width_scale =
                       ctx["tractor_end_width_scale"].cast<double>();
-                  // THE BLOCKER (beam_feed.h): K2's "planets" and
-                  // "python_candidates", per call (k2_apply_ctx's parse).
+                  // THE BLOCKER (beam_feed.h): K2's "planets", per call
+                  // (k2_apply_ctx's parse).
                   c.planets = std::move(k2.planets);
-                  c.python_candidates = std::move(k2.python_candidates);
                   // The table is lent to the call and handed back, thrown
                   // or not.
                   std::vector<cb::BeamOut> phasers, tractors;
@@ -20253,7 +20247,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
               py::arg("seen"),
               "(handles, [(ship, handle), ...]): see k2_scan_rows.");
-        m.def("combat_k2_next", [vec] {
+        m.def("combat_k2_next", [] {
             // Compute with the GIL released (THE GIL RELEASE), as
             // combat_k1_next: the kernel and the trace hooks touch no Python
             // object.
@@ -20262,28 +20256,38 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 return cb::k2_kernel().next();
             });
             // The write log. With an applier context (combat_write_apply.h)
-            // the writes are applied here and the record carries []. With
-            // none, K1's value encoding (None, bool, int, float, a handle
-            // list) -- native_combat.apply_writes applies both.
+            // the writes are applied here and the record carries []: the
+            // walk's weapon writes, then every damage pulse's writes in one
+            // batch (k2_beams.h THE DAMAGE PULSE; spec 2026-11-13 §3.2: no
+            // Python object is written before the walk is DONE). With none,
+            // K1's value encoding (None, bool, int, float, a handle list) --
+            // native_combat.apply_writes applies both.
             py::list log;
             dauntless::host::WriteApplier& applier =
                 dauntless::host::write_applier();
             if (!r.hits.empty() && !applier.has_context())
                 throw std::logic_error(
                     "combat K2: a damage pulse needs the applier context");
+            // A raising apply still applied every write of its range
+            // (combat_write_apply.h EXCEPTIONS); the batch and the entries
+            // follow it all the same (ruling F5: the mirror holds every
+            // write, and an entry follows its writes), then the FIRST error
+            // is re-raised (a later one is dropped). Constructing
+            // error_already_set fetches the error, so no error is set while
+            // the rest runs.
+            std::optional<py::error_already_set> err;
             if (applier.has_context()) {
                 const K2Delivering delivering;
-                // THE DAMAGE PULSE: each pulse's writes after the record's
-                // writes the walk made before it.
-                size_t done = 0;
+                if (!applier.apply(r.writes, 0, r.writes.size()))
+                    err.emplace();
                 for (const cb::K2Hit& h : r.hits) {
-                    if (!applier.apply(r.writes, done, h.at_write) ||
-                        !applier.apply(h.out.writes, 0, h.out.writes.size()))
-                        throw py::error_already_set();
-                    done = h.at_write;
+                    if (!applier.apply(h.out.writes, 0, h.out.writes.size())) {
+                        if (!err)
+                            err.emplace();
+                        else
+                            PyErr_Clear();
+                    }
                 }
-                if (!applier.apply(r.writes, done, r.writes.size()))
-                    throw py::error_already_set();
             } else for (const cb::K2Write& w : r.writes) {
                 py::object v = std::visit(
                     [](const auto& x) -> py::object {
@@ -20301,9 +20305,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     w.value);
                 log.append(py::make_tuple(w.handle, w.field, v));
             }
-            // Its queue entries (a firing bank's LOOP_STOP: k2_beams.h, THE
-            // EFFECT QUEUE), once its writes are applied, as K1's, with each
-            // damage pulse's after the entries made before it.
+            // The queue entries in walk order (a firing bank's LOOP_STOP:
+            // k2_beams.h, THE EFFECT QUEUE), each damage pulse's after the
+            // entries made before it.
             k2_last_hits().clear();
             for (const cb::K2Hit& h : r.hits) {
                 // HIT_PRESENT's has_shield_point (op 20): a bubble entry.
@@ -20324,113 +20328,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 }
                 k1_append_entries(all.subspan(done));
             }
-            const int kind = static_cast<int>(r.kind);
-            switch (r.kind) {
-                case cb::K2Kind::DONE:
-                    return py::make_tuple(kind, log);
-                case cb::K2Kind::RUN_PYTHON:
-                    return py::make_tuple(kind, r.a, r.b, log);
-                case cb::K2Kind::CONTACT: {
-                    py::list items;
-                    items.append(kind);
-                    k2_contact_fields(items, r.contact, vec, false);
-                    items.append(log);
-                    return py::tuple(items);
-                }
-                case cb::K2Kind::ASK: {
-                    py::list items;
-                    items.append(kind);
-                    items.append(cb::k2_query_name(r.query));
-                    for (const cb::K2Arg& a : r.args) {
-                        items.append(std::visit(
-                            [&vec](const auto& x) -> py::object {
-                                using T = std::decay_t<decltype(x)>;
-                                if constexpr (std::is_same_v<T, std::monostate>)
-                                    return py::none();
-                                else if constexpr (std::is_same_v<T, cb::Vec3>)
-                                    return vec(x);
-                                else
-                                    return py::cast(x);
-                            },
-                            a));
-                    }
-                    items.append(log);
-                    return py::tuple(items);
-                }
-                default:  // SYSTEM_STOP, BANK_STOP
-                    return py::make_tuple(kind, r.a, log);
-            }
-        }, "The session's next record (see combat_k2_kinds).");
-        m.def("combat_k2_answer",
-              [](py::object v) {
-                  cb::K2Answer a;
-                  switch (cb::k2_kernel().awaiting()) {
-                      case cb::K2Query::is_dead:
-                      case cb::K2Query::can_detect:
-                      case cb::K2Query::shields_block:
-                          a.flag = static_cast<bool>(py::bool_(v));
-                          break;
-                      case cb::K2Query::aim_point: {
-                          const auto t = v.cast<py::tuple>();
-                          a.point = t[0].cast<std::array<double, 3>>();
-                          a.flag = static_cast<bool>(py::bool_(t[1]));
-                          break;
-                      }
-                      case cb::K2Query::bubble:
-                          if (v.is_none())
-                              a.none = true;
-                          else
-                              a.point = v.cast<std::array<double, 3>>();
-                          break;
-                      case cb::K2Query::resolve_hit: {
-                          const auto t = v.cast<py::tuple>();
-                          a.point = t[0].cast<std::array<double, 3>>();
-                          if (!t[1].is_none())
-                              a.normal = t[1].cast<std::array<double, 3>>();
-                          const auto tier = t[2].cast<std::string>();
-                          int k = 0;
-                          while (k < 4 && tier != kK2Tiers[k]) ++k;
-                          if (k == 4)
-                              throw py::value_error("combat K2: unknown tier " +
-                                                    tier);
-                          a.tier = static_cast<cb::ResolvedHit::Tier>(k);
-                          break;
-                      }
-                      case cb::K2Query::blocker: {
-                          // None, ("planet", dist) or ("ship", handle, dist,
-                          // point, normal | None, bubble | None, tier).
-                          if (v.is_none()) break;
-                          const auto t = v.cast<py::tuple>();
-                          const auto kind = t[0].cast<std::string>();
-                          if (kind == "planet") {
-                              a.blocker_kind = 2;
-                              a.dist = t[1].cast<double>();
-                          } else if (kind == "ship") {
-                              a.blocker_kind = 1;
-                              a.handle = t[1].cast<std::int64_t>();
-                              a.dist = t[2].cast<double>();
-                              a.point = t[3].cast<std::array<double, 3>>();
-                              if (!t[4].is_none())
-                                  a.normal = t[4].cast<std::array<double, 3>>();
-                              if (!t[5].is_none())
-                                  a.bubble = t[5].cast<std::array<double, 3>>();
-                          } else {
-                              throw py::value_error(
-                                  "combat K2: unknown blocker kind " + kind);
-                          }
-                          break;
-                      }
-                      default:  // bank_step (None), or no ASK: answer() raises
-                          break;
-                  }
-                  cb::k2_kernel().answer(a);
-              },
-              py::arg("value"),
-              "ASK's reply, shaped per query (k2_beams.h): a bool; "
-              "aim_point ((x, y, z), has_sub); bubble (x, y, z) or None; "
-              "resolve_hit ((x, y, z), normal or None, tier); bank_step None; "
-              "blocker None, (\"planet\", dist) or (\"ship\", handle, dist, "
-              "(x, y, z), normal or None, bubble or None, tier).");
+            k2_batch().batches += r.hits.empty() ? 0 : 1;
+            for (const cb::K2Hit& h : r.hits)
+                k2_batch().writes +=
+                    static_cast<std::int64_t>(h.out.writes.size());
+            if (err) throw *err;
+            py::list fresh;
+            for (size_t i = 0; i < static_cast<size_t>(cb::K2Refusal::kCount);
+                 ++i)
+                if (r.refused_new & (std::uint32_t{1} << i))
+                    fresh.append(
+                        cb::k2_refusal_name(static_cast<cb::K2Refusal>(i)));
+            return py::make_tuple(static_cast<int>(r.kind), log, fresh);
+        }, "The session's walk: (DONE, writes, refused_new) (see above).");
         m.def("combat_k2_drain",
               [vec] {
                   k2_not_delivering("drain()");
@@ -20446,7 +20356,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   for (const cb::K2Rest& e : rests) {
                       if (k2_present_rest(e, vec)) continue;
                       py::list items;
-                      k2_contact_fields(items, e.contact, vec, true);
+                      k2_contact_fields(items, e.contact, vec);
                       items.append(e.level);
                       items.append(
                           e.iid ? py::cast(scenegraph::InstanceId{
@@ -20461,7 +20371,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "The resting contacts queued for the drain, taken (the queue "
               "is left empty): after DONE, before combat_k2_end (k2_beams.h, "
-              "RECORDS). The shielded ones whose instance and view offset "
+              "RESTING CONTACTS). The shielded ones whose instance and view "
+              "offset "
               "the kernel knew are presented here (the shield splash, spec "
               "2026-11-02 §4.4); the rest are returned, in walk order.");
         m.def("combat_k2_present_constants",
@@ -20510,27 +20421,23 @@ PYBIND11_MODULE(_dauntless_host, m) {
             const auto& c = cb::k2_kernel().counts();
             py::dict d;
             d["k2_records"] = c.records;
-            d["k2_python_ships"] = c.python_ships;
-            d["k2_asks"] = c.asks;
-            py::dict why, queries;
-            for (size_t i = 0; i < c.why.size(); ++i)
-                why[cb::k2_why_name(static_cast<cb::K2Why>(i))] = c.why[i];
-            for (size_t i = 0; i < c.queries.size(); ++i)
-                queries[cb::k2_query_name(static_cast<cb::K2Query>(i))] =
-                    c.queries[i];
-            d["k2_python_reasons"] = why;
-            d["k2_ask_queries"] = queries;
+            // REFUSALS (k2_beams.h), every reason, zeros included.
+            py::dict refusals;
+            for (size_t i = 0; i < c.refusals.size(); ++i)
+                refusals[cb::k2_refusal_name(static_cast<cb::K2Refusal>(i))] =
+                    c.refusals[i];
+            d["k2_refusals"] = refusals;
             py::dict posed;
             posed["banks"] = c.posed_banks;
             posed["lock_aims"] = c.posed_lock_aims;
             d["k2_posed"] = posed;
-            // Records K2 no longer returns (round trips): resting contacts
-            // queued for the drain, offline stops logged as writes.
+            // What used to be records of their own (round trips): resting
+            // contacts queued for the drain, offline stops logged as writes.
             d["k2_batched_contacts"] = c.batched_contacts;
             d["k2_logged_system_stop"] = c.logged_system_stop;
             // ... and (combat fire events §4.3) the logged system stops that
-            // stopped a firing bank, firing banks' stops logged instead of a
-            // BANK_STOP record, and the queue entries they produced.
+            // stopped a firing bank, firing banks' stops logged, and the
+            // queue entries they produced.
             d["k2_logged_firing_system_stop"] = c.logged_firing_system_stop;
             d["k2_logged_bank_stop"] = c.logged_bank_stop;
             py::dict entries;
@@ -20540,18 +20447,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["k2_entries"] = entries;
             // Drained rests the drain presented itself (the shield splash).
             d["k2_present_native"] = k2_present().presented;
-            // THE DAMAGE PULSE: pulses applied in the walk, and those kept
-            // as a CONTACT record, by why and in all.
+            // THE DAMAGE PULSE: pulses applied in the walk, and the
+            // post-walk batches that applied their writes (DONE records
+            // carrying a pulse) with the writes they applied.
             d["k2_native_pulses"] = c.native_pulses;
-            py::dict pulse_why;
-            std::int64_t pulse_python = 0;
-            for (size_t i = 0; i < c.pulse_why.size(); ++i) {
-                pulse_why[cb::k2_pulse_why_name(
-                    static_cast<cb::K2PulseWhy>(i))] = c.pulse_why[i];
-                pulse_python += c.pulse_why[i];
-            }
-            d["k2_pulse_python_reasons"] = pulse_why;
-            d["k2_pulse_python"] = pulse_python;
+            d["k2_damage_batches"] = k2_batch().batches;
+            d["k2_damage_batch_writes"] = k2_batch().writes;
             // THE BLOCKER: contacts a ship in the way took, banks a planet
             // stopped.
             py::dict blocked;
@@ -20567,8 +20468,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       out.append(py::make_tuple(b, t, bubble, kK2Tiers[tier]));
                   return out;
               },
-              "[(bank, target, bubble, tier), ...]: the damage pulses the last record "
-              "carried (THE DAMAGE PULSE; for the differentials' tallies).");
+              "[(bank, target, bubble, tier), ...]: the damage pulses the "
+              "last DONE record carried (THE DAMAGE PULSE; for the "
+              "differentials' tallies).");
         m.def("combat_k2_take_hits", [] { return cb::k2_kernel().take_hits(); },
               "The damage pulses the records returned since the last call "
               "carried (THE DAMAGE PULSE).");
@@ -20583,6 +20485,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k2_reset_counts", [] {
             cb::k2_kernel().reset_counts();
             k2_present().presented = 0;
+            k2_batch() = K2Batch{};
         });
 
         // ── C-applied write logs (combat_write_apply.h) ──────────────────
@@ -20962,8 +20865,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         //               bubble_xyz | None, hit_is_bubble), ...]
         //   (ASK, query, *args)              -> reply combat_k3_answer
         // combat_k3_begin's ctx: combat_k2_begin's keys (a begin without
-        // "iids" keeps the previous K3 session's table; "python_ships" is
-        // unused) plus "n_active": len(projectiles._active) (required) and
+        // "iids" keeps the previous K3 session's table) plus "n_active": len(projectiles._active) (required) and
         // "scan_serial": combat_step_serial() when the driver took its scan
         // (optional; a different serial is reason "scan").
         // It returns None with a session open, or the reason the whole step

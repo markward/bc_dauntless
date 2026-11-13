@@ -95,23 +95,17 @@ _counts = {"native_calls": 0, "fallbacks": 0}
 _K1_PY_NO_FIRE = ("no_row", "unnamed_target", "sdk_can_fire", "dropped",
                   "tractor_row")
 _k1_no_fire_py = dict.fromkeys(_K1_PY_NO_FIRE, 0)
-# K2: `cb.phasers` steps run whole in Python (k2_phasers returned False), by
-# why: "nested" (a K2 session is already open), "instances" (the step's
-# ship_instances is not the session's TrackedInstances), "patched" (a
-# function or class K2 stands in for differs from its snapshot), "audit"
-# (DAUNTLESS_NATIVE_AUDIT=1: the kernel's can_detect would bypass the audit).
-# The drain (run_k2, spec 2026-11-02 §4.4): "k2_present_python", resting
+# K2 (Stage 3b: no whole-step stand-down is left; the kernel refuses what
+# it cannot represent, counts()["k2_refusals"]). The drain (run_k2, spec
+# 2026-11-02 §4.4): "k2_present_python", resting
 # contacts presented by the Python batch; "k2_present_gone", drained
 # contacts skipped because an object they name was freed or unregistered
 # before the drain. (The ones the drain presents natively, the shield
 # splash, are the binding's "k2_present_native", combat_k2_counts.)
-_k2_steps = {"k2_python_steps": 0, "k2_present_python": 0,
-             "k2_present_gone": 0}
+_k2_steps = {"k2_present_python": 0, "k2_present_gone": 0}
 # The drain's native presentation constants as last sent
 # (combat_k2_present_constants): (intensity, default radius), None unsent.
 _k2_present_sent = [None]
-_K2_STEP_REASONS = ("nested", "instances", "patched", "audit")
-_k2_step_reasons = dict.fromkeys(_K2_STEP_REASONS, 0)
 # handle -> object, for resync and the audit. Weak: the row's lifetime is the
 # object's, and its finalizer unregisters the row.
 _registry: "weakref.WeakValueDictionary[int, object]" = weakref.WeakValueDictionary()
@@ -389,9 +383,6 @@ def reset() -> None:
     _counts["fallbacks"] = 0
     for k in _k2_steps:
         _k2_steps[k] = 0
-    for k in _K2_STEP_REASONS:
-        _k2_step_reasons[k] = 0
-    _k2_flags.clear()
     _k2_iids_cache[:] = [None, -1, -1, None]
     _k2_iids_sent[:] = [_K2_UNSENT, -1, -1]
     _k2_present_sent[0] = None
@@ -498,32 +489,28 @@ def counts() -> dict:
     "k0_python_step_reasons" ({off}: whole steps k0_weapons left to the
     Python walk because native combat is off).
 
-    K2 (`cb.phasers`): the kernel's {"k2_records", "k2_python_ships",
-    "k2_asks", "k2_python_reasons": {K2Why name: n}, "k2_ask_queries":
-    {query: n}, "k2_posed": {"banks", "lock_aims"},
-    "k2_batched_contacts": resting contacts queued for the drain instead
-    of a CONTACT record of their own, "k2_logged_system_stop": offline
-    systems stopped by logged writes instead of a SYSTEM_STOP record (round
-    trips Task 3; k2_records counts only the records returned), of them
-    "k2_logged_firing_system_stop" those with a bank firing, and
-    "k2_logged_bank_stop" the walk's stops of a firing bank logged instead
-    of a BANK_STOP record, with "k2_entries" ({K1 effect name: n}: their
-    LOOP_STOP entries; combat fire events Task 4). k2_batched_contacts is
-    counted when the contact is queued, so a kernel throw later in the same
-    next() (which restores the queue) or an abandoned session (which drops
-    it) can overcount; k2_logged_system_stop, k2_logged_firing_system_stop,
-    k2_logged_bank_stop and k2_entries likewise, when a throw -- or a ship
-    or bank handed back to Python -- undoes the writes and entries they
-    counted}
-    (k2_beams.h; posed_ship retired, part_stale its successor), plus
-    "k2_present_native" (drained resting contacts the drain presented
-    itself: the shield splash, spec 2026-11-02 §4.4), "k2_present_python"
-    (drained resting contacts the Python batch presented),
-    "k2_present_gone" (drained ones skipped: an object they name was freed
-    or unregistered before the drain; the three sum to the drained
-    contacts), "k2_python_steps"
-    (steps run whole in Python) and "k2_python_step_reasons" ({"nested",
-    "instances", "patched", "audit"}: n).
+    K2 (`cb.phasers`): the kernel's {"k2_records" (DONE records: one a
+    session), "k2_refusals" ({K2Refusal name: n}, k2_beams.h REFUSALS,
+    zeros included: what the kernel refused, with its do-nothing outcome,
+    each reason logged once), "k2_posed": {"banks", "lock_aims"},
+    "k2_batched_contacts": resting contacts queued for the drain,
+    "k2_logged_system_stop": offline systems stopped by logged writes, of
+    them "k2_logged_firing_system_stop" those with a bank firing, and
+    "k2_logged_bank_stop" the walk's stops of a firing bank, with
+    "k2_entries" ({K1 effect name: n}: their LOOP_STOP entries; combat fire
+    events Task 4), "k2_native_pulses" (damage pulses applied in the walk),
+    "k2_damage_batches" / "k2_damage_batch_writes" (the post-walk batches
+    that applied the pulses' writes, spec 2026-11-13 §3.2) and
+    "k2_blocked" ({"ship", "planet"}: THE BLOCKER). k2_batched_contacts,
+    k2_logged_*, k2_entries and k2_native_pulses are counted when made, so
+    a kernel throw (which restores the session), an abandoned session or a
+    refused ship or bank (which undo the writes and entries they counted)
+    can overcount} (k2_beams.h), plus "k2_present_native" (drained resting
+    contacts the drain presented itself: the shield splash, spec 2026-11-02
+    §4.4), "k2_present_python" (drained resting contacts the Python batch
+    presented) and "k2_present_gone" (drained ones skipped: an object they
+    name was freed or unregistered before the drain; the three sum to the
+    drained contacts).
 
     K4 (`cb.eligibility`): "k4_runs" (calls the kernel decided) and
     "k4_python_reasons" ({why: n}, the kernel's hand-backs -- scan, player,
@@ -542,7 +529,6 @@ def counts() -> dict:
     audit, plain_active, scan, patched, row, guard, instances)."""
     c = dict(_counts)
     c.update(_k2_steps)
-    c["k2_python_step_reasons"] = dict(_k2_step_reasons)
     c["k0_python_step_reasons"] = dict(_k0_step_reasons)
     c["k0_python_steps"] = sum(_k0_step_reasons.values())
     if available():
@@ -597,6 +583,12 @@ def _self_check():
     # a RUN_PYTHON kind is a build from before it.
     if "RUN_PYTHON" in _h.combat_k0_kinds():
         return _disable("K0 record kinds include RUN_PYTHON (a stale build)")
+    # ... and K2 (k2_beams.h REFUSALS): an ASK, CONTACT, ... kind is a build
+    # from before it.
+    kinds = dict(_h.combat_k2_kinds())
+    if kinds != {"DONE": 0}:
+        return _disable("K2 record kinds %r, not {'DONE': 0} (a stale "
+                        "build)" % (sorted(kinds.items()),))
     from engine.appc import nebula_density as nd
     from engine.appc.nebula import DEFAULT_FBM_DIALS
     rng = random.Random(20261031)
@@ -3129,10 +3121,9 @@ def _k2_stock_flag(cls) -> int:
 
     A class flag: like every other one it is stale once an object's
     `__class__` is swapped WITHOUT reclassify -- the row keeps its old
-    class's flag. Unlike a ship's class, which the scan reads live and
-    catches while it is unseen (the per-class check of _k2_unseen), a
-    system's or bank's swap is then not caught at all, seen class or not.
-    Code that swaps a class under a row must call reclassify."""
+    class's flag. Code that swaps a class under a row must call
+    reclassify. (Since Stage 3b the K2 driver no longer acts on the scan's
+    verdict: k2_phasers reads only its handles.)"""
     return int(cls is _k2_stock_bank or cls is _k2_stock_system)
 
 
@@ -3547,10 +3538,11 @@ def resolve_part_slots(ship, drop=True) -> None:
     `posed_part_names` call (R11). Only for a ship whose leaf is already
     cached (R5); an unrigged ship has no names and pushes no slot.
 
-    `drop=False` (the mid-walk heal, _heal_part_slots) never drops the
-    ship's row: a table it cannot encode is left as last pushed and the
-    slots stay stale (the kernels' fallback), where a boundary would drop
-    the row (the "unrepresentable" rule)."""
+    `drop=False` never drops the ship's row: a table it cannot encode is
+    left as last pushed and the slots stay stale (the kernels' refusal or
+    fallback), where a boundary would drop the row (the "unrepresentable"
+    rule). (Its caller was K2's mid-walk heal, deleted with the ASK in
+    Stage 3b; resolve_stale_part_slots keeps the switch.)"""
     if not _enabled:
         return
     h = ship.__dict__.get("_nslot")
@@ -3615,18 +3607,6 @@ def resolve_stale_part_slots(ships, drop=True) -> None:
             resolve_part_slots(ship, drop)
     if _part_swept != _part_gen:
         _part_prune()
-
-
-def _heal_part_slots(ships, gen) -> None:
-    """After Python answered a K2 ASK: if the answer moved the part-map
-    generation (any trigger may fire in Python), re-resolve before the
-    answer goes back, so the bank's GEOMETRY that follows -- which cannot
-    fall back once its bank has a record (k2_beams.h protocol invariant) --
-    reads freshly stamped slots. Never drops a row: the kernel is mid-walk
-    over these objects. (K1 and K3 need none: a slot they read after an ASK
-    falls back to another, counted ASK.)"""
-    if _part_gen != gen:
-        resolve_stale_part_slots(ships, drop=False)
 
 
 def _mount_order(ship) -> list:
@@ -6005,52 +5985,44 @@ def _run_k0() -> None:
 #
 # native/src/combat/include/dauntless/combat/k2_beams.h is the contract. The
 # kernel walks host_loop's `cb.phasers` loop (host_loop._phaser_step_ship)
-# over the mirror and returns ONE record per combat_k2_next(); the binding
-# applies the record's write log (the `_dwell` writes the kernel already
-# made in the mirror, and a firing bank's logged stop), then run_k2 does the
-# one thing only Python may do: a damage pulse (host_loop._phaser_contact:
-# apply_hit, the damage arithmetic included), a whole ship or one bank of
-# the loop body, the answer to a question, or a StopFiring the kernel could
-# not log (a fallback). A firing bank's stop is logged writes plus a
-# LOOP_STOP queue entry since combat fire events Task 4 (k2_beams.h, THE
-# EFFECT QUEUE). After each it re-sends the per-step context the
-# effect may have changed (_K2Context.resend). After DONE it drains the
-# resting contacts the kernel queued: the drain presents the shield splashes
-# it can itself (spec 2026-11-02 §4.4, with the constants
+# over the mirror in ONE combat_k2_next() call, which returns DONE (native
+# App layer Stage 3b: no Python mid-kernel). The binding applies the walk's
+# write log (the `_dwell` writes the kernel already made in the mirror, and
+# the stops it logged), then every damage pulse's writes in one batch (spec
+# 2026-11-13 §3.2), and appends the queue entries (a firing bank's
+# LOOP_STOP, each pulse's HIT_PRESENT / WEAPON_HIT ...). After DONE run_k2
+# drains the resting contacts the kernel queued: the drain presents the
+# shield splashes it can itself (spec 2026-11-02 §4.4, with the constants
 # _k2_send_present_constants sent) and returns the rest, which run_k2
-# presents in one batch (_k2_present_batch).
+# presents in one batch (_k2_present_batch): presentation, after the kernel.
 #
-# WHAT K2 STANDS IN FOR. The kernel computes, from the mirror, what
-# host_loop's loop body and the functions and methods it calls would answer
-# (k2_beams.h). A module function or stock-class method patched since is NOT
-# obeyed (spec Part A, phase 6 A3: a stage never falls back to Python
-# because a method was patched); the walk's only whole-step fallbacks are
-# representability (nested, instances, audit) and a ship's own:
-# A CLASS WITH A ROW whose role name resolves to a method defined outside the
-# engine package (a mod's subclass, a test's), or to anything but what it
-# resolved to when K2 first saw the class (_k2_flag), read when the ship's
-# phaser system or banks are not of the stock class (_k2_python_ship): a
-# bank or phaser system class overriding only its own names -> its ship
-# runs in Python (ctx python_ships, RUN_PYTHON "overridden"); one
-# overriding a subsystem name, or an unseen target or walked-ship class
-# flagged "whole" -> the whole step ("patched"). The engine's own classes
-# override one another freely (DamageableObject adds IsDead): the kernel
-# ports those (tests/unit/test_native_k2_override_guard.py, statically).
-# A BANK THE MIRROR CANNOT NAME (its `_nslot` not an int Subsystem handle)
-# -> its ship runs in Python. An INSTANCE attribute shadowing a method the
-# loop calls by name -- on the walked ship, its phaser system, a bank or a
-# target -- is not looked for and NOT obeyed (spec Part A, phase 6 follow-up
-# 3: no per-tick dict probe); the kernel reads the mirrored values.
-# Presentation internals are not a mod surface either (ruling Q5, spec
-# 2026-11-02-combat-effect-queue; roadmap decision 2): hit_feedback.
-# beam_contact, hit_feedback._mesh_xyz, host_io.shield_hit and combat.
-# weapon_splash_radius. The drain's native shield splash stands in for
-# them, so a patch of one is not obeyed for a splash the drain presents (it
-# still is for every entry the drain returns to the Python batch). The
+# NO PYTHON MID-KERNEL (spec 2026-11-13 §4.1-§4.4; our design, fire
+# control's k1_no_fire precedent). What the mirror answers is answered
+# natively (a target with no real IsDead is dead; a non-ship target's
+# shields never block). What it cannot represent -- k2_beams.h REFUSALS --
+# is a counted refusal (counts()["k2_refusals"]) with the do-nothing
+# outcome stated there (a bank or ship skipped this tick, a pulse missed or
+# not applied, a beam unblocked, a target not detected). Each reason is
+# logged once (_log_once). Nothing is handed to Python.
+#
+# THE APPC CONTRACT (Mark, 2026-11-13; spec §4.2). The kernel computes, from
+# the mirror, what host_loop's loop body and the functions and methods it
+# calls would answer (k2_beams.h, THE STOOD-IN NAMES). A Python override or
+# patch of one -- a mod's subclass, a test's spy (combat.apply_hit
+# included), an instance attribute -- is NOT obeyed: BC's engine never saw
+# one. The engine's own classes override one another freely
+# (DamageableObject adds IsDead): the kernel ports those
+# (tests/unit/test_native_k2_override_guard.py, statically, reads
+# _K2_ROLES). Presentation internals are not a mod surface either (ruling
+# Q5, spec 2026-11-02-combat-effect-queue; roadmap decision 2):
+# hit_feedback.beam_contact, hit_feedback._mesh_xyz, host_io.shield_hit and
+# combat.weapon_splash_radius. The drain's native shield splash stands in
+# for them, so a patch of one is not obeyed for a splash the drain presents
+# (it still is for every entry the drain returns to the Python batch). The
 # differentials spy them and compare the native splashes through
 # combat_present_capture.
 
-_k2_kind_ids = None
+_k2_done_id = None
 _k2_hl = None
 _k2_cheats = None
 
@@ -6059,7 +6031,10 @@ _K2_OBJECT_NAMES = ("IsDead", "IsHidden", "GetWorldLocation",
                     "GetWorldRotation", "GetContainingSet", "GetScale",
                     "GetRadius", "GetBaseRadius", "GetShields")
 #: role -> (module, stock class name, the names it stands in for), in
-#: isinstance order (a bank is a WeaponSystem, not a PhaserSystem).
+#: isinstance order (a bank is a WeaponSystem, not a PhaserSystem): THE
+#: STOOD-IN NAMES of k2_beams.h, which the static override guard
+#: (tests/unit/test_native_k2_override_guard.py) checks the engine's own
+#: classes against.
 _K2_ROLES = (
     ("bank", "engine.appc.weapon_subsystems", "PhaserBank",
      _K2_SUBSYSTEM_NAMES + (
@@ -6087,19 +6062,14 @@ _K2_ROLES = (
                          "GetCloakingSubsystem")),
     ("object", "engine.appc.objects", "ObjectClass", _K2_OBJECT_NAMES),
 )
-_K2_NAMES = {role: names for role, _m, _c, names in _K2_ROLES}
 
-# The snapshot (k2_snapshot_stock): [(role, stock class, resolution), ...]
-# for the role classes (the stock classes _k2_flag and the scans compare a
-# class against), and host_io. None until taken: K2 never runs before it.
+# The snapshot (k2_snapshot_stock): the stock role classes by role, taken
+# at host_loop's start. None until taken: K2 never runs before it.
 _k2_role_snapshot = None
 _k2_stock_by_role = {}
 _k2_host_io = None
 _k2_stock_bank = None
 _k2_stock_system = None
-# class -> (overridden, whole, resolution): a class's flags (_k2_flag) and
-# its role's names as K2 first saw them resolve (re-checked at every entry).
-_k2_flags: dict = {}
 # Classes with a row, in first-registration order (register, reclassify):
 # the classes whose flags the mirror holds (representability: a row of a
 # class not in _k2_seen_set has stale class flags).
@@ -6117,58 +6087,26 @@ _K2_UNSENT = object()
 _k2_iids_sent = [_K2_UNSENT, -1, -1]
 
 
-def _k2_resolution(cls, names) -> tuple:
-    """(getter of the names `cls` has, their values, the names it lacks):
-    what `_k2_same` compares later."""
-    present = [n for n in names if getattr(cls, n, None) is not None]
-    missing = tuple(n for n in names if getattr(cls, n, None) is None)
-    if not present:
-        return (lambda _c: (), (), missing)
-    getter = operator.attrgetter(*present)
-    values = getter(cls)
-    if len(present) == 1:
-        values = (values,)
-        one = getter
-        getter = lambda c, _g=one: (_g(c),)  # noqa: E731
-    return (getter, values, missing)
-
-
-def _k2_same(cls, res) -> bool:
-    getter, values, missing = res
-    try:
-        # A tuple compare: identity first, and a function equals only
-        # itself, so this is "every name resolves to the same object".
-        if getter(cls) != values:
-            return False
-    except AttributeError:          # a present name was deleted
-        return False
-    for n in missing:
-        if getattr(cls, n, None) is not None:
-            return False
-    return True
-
-
 def k2_snapshot_stock(host_loop_module) -> None:
     """Called by host_loop once it has defined the `cb.phasers` loop body:
-    the stock role classes (_k2_flag's and the scans' reference), before
-    any test, tool or mod can replace a method."""
+    the stock role classes (the k2_stock flag's reference: K2's ship scan,
+    k2_scan.h)."""
     global _k2_role_snapshot, _k2_host_io
     global _k2_hl, _k2_cheats, _k2_stock_bank, _k2_stock_system
     import importlib
     roles = []
     _k2_stock_by_role.clear()
-    for role, module, clsname, names in _K2_ROLES:
+    for role, module, clsname, _names in _K2_ROLES:
         cls = getattr(importlib.import_module(module), clsname)
-        _k2_stock_by_role[role] = (cls, _k2_resolution(cls, names))
-        roles.append((role, cls, _k2_stock_by_role[role][1]))
+        _k2_stock_by_role[role] = cls
+        roles.append((role, cls))
     _k2_role_snapshot = roles
-    _k2_stock_bank = _k2_stock_by_role["bank"][0]
-    _k2_stock_system = _k2_stock_by_role["system"][0]
+    _k2_stock_bank = _k2_stock_by_role["bank"]
+    _k2_stock_system = _k2_stock_by_role["system"]
     from engine import host_io
     import engine.dev_combat_cheats as cheats
     _k2_host_io = host_io
     _k2_hl, _k2_cheats = host_loop_module, cheats
-    _k2_flags.clear()
     _k2_repush_stock()
 
 
@@ -6185,176 +6123,80 @@ def _k2_repush_stock() -> None:
             _call(obj, _h.combat_set_i, h, fid, _k2_stock_flag(type(obj)))
 
 
-def _k2_role_of(cls):
-    for role, _m, _c, _n in _K2_ROLES:
-        if issubclass(cls, _k2_stock_by_role[role][0]):
-            return role
-    return None
+def _k2_done() -> int:
+    global _k2_done_id
+    if _k2_done_id is None:
+        _k2_done_id = _h.combat_k2_kinds()["DONE"]
+    return _k2_done_id
 
 
-def _k2_foreign(value) -> bool:
-    """A resolved method that is not the engine's own: defined outside the
-    engine package (a test's patch, a tool's, a mod's subclass)."""
-    if value is None:
-        return False
-    module = getattr(value, "__module__", None)
-    return not (isinstance(module, str)
-                and (module == "engine" or module.startswith("engine.")))
+#: What each K2 refusal means, and its outcome, for its one log line
+#: (k2_beams.h REFUSALS).
+_K2_REFUSAL_TEXT = {
+    "unslotted_ship": "a ship with no mirror row -- its beam step skipped",
+    "not_ship_class": "a ship that is not a ShipClass -- its beam step "
+                      "skipped",
+    "part_stale": "a posed part slot the walk reads is stale -- that ship's "
+                  "or bank's beam step skipped",
+    "stale_row": "a row the walk reads is gone or unnamed -- that ship's or "
+                 "bank's beam step skipped",
+    "stub_or_unplaced": "a ship or target with no placed transform -- that "
+                        "ship's or bank's beam step skipped",
+    "gate": "a phaser system whose offline gate the mirror cannot read -- "
+            "its ship's beam step skipped",
+    "other": "a phaser system or bank the walk cannot read -- that ship's "
+             "or bank's beam step skipped",
+    "system_stop": "an offline phaser system with a child the walk cannot "
+                   "stop -- its ship's beam step skipped",
+    "bank_stop": "a firing bank whose stop the walk cannot log -- the bank "
+                 "skipped",
+    "can_detect": "a sensor question the mirror cannot answer -- not "
+                  "detected, the bank stops",
+    "aim_point": "an aim point the mirror cannot read -- the bank does not "
+                 "fire",
+    "shields_block": "a target's shields the mirror cannot read -- the bank "
+                     "does not fire",
+    "bubble": "a shield bubble the mirror cannot compute -- the pulse "
+              "misses",
+    "resolve_hit": "a hit point the mirror cannot trace -- the pulse misses",
+    "blocker": "a beam blocker the mirror cannot decide -- the beam is "
+               "unblocked",
+    "pulse_context": "a damage context the mirror cannot hold -- the pulse "
+                     "is not applied",
+    "pulse_unrepresentable": "a target the mirror cannot name whole -- the "
+                             "pulse is not applied",
+    "pulse_level": "a phaser power level with no intensity -- the pulse is "
+                   "not applied",
+    "pulse_fallback": "a hit the native damage chain cannot apply -- the "
+                      "pulse is not applied",
+}
 
 
-def _k2_flag(cls) -> tuple:
-    """(overridden, whole) for `cls`, a class with a row (or a walked bank's
-    or system's): does a name of its role resolve to a method from outside
-    the engine package, or to anything other than what it resolved to when
-    K2 first saw the class (a patch since)? And must that send the WHOLE
-    step to Python? A bank or phaser system class overriding only its own
-    names concerns only its ship (whole False); one overriding a subsystem
-    name (it can be a locked target), and any other class (a ship, a
-    target, a shield, a cloak, a locked subsystem), concerns every bank.
-
-    The engine's own classes override one another freely (DamageableObject
-    adds IsDead, WeaponSystem aggregates IsDisabled): the kernel ports
-    those, and its class flags (has_real_is_dead, ...) say which applies."""
-    hit = _k2_flags.get(cls)
-    if hit is None:
-        role = _k2_role_of(cls)
-        if role is None:
-            hit = _k2_flags[cls] = (False, False, None)
-        else:
-            names = _K2_NAMES[role]
-            foreign = [n for n in names
-                       if _k2_foreign(getattr(cls, n, None))]
-            over = bool(foreign)
-            if role in ("bank", "system"):
-                whole = any(n in _K2_SUBSYSTEM_NAMES for n in foreign)
-            else:
-                whole = over
-            hit = _k2_flags[cls] = (over, whole,
-                                    _k2_resolution(cls, names))
-    if hit[2] is not None and not _k2_same(cls, hit[2]):
-        return True, True               # patched since K2 first saw it
-    return hit[0], hit[1]
+def _k2_log_refusals(names) -> None:
+    """The K2 refusals counted for the first time (DONE's refused_new): one
+    line each (spec 2026-11-13 §4.1)."""
+    for name in names:
+        _log_once(("k2_refusal", name), "phasers: %s this tick "
+                  "(k2_refusal %s)" % (_K2_REFUSAL_TEXT.get(name, name),
+                                        name))
 
 
-def _k2_kinds() -> tuple:
-    global _k2_kind_ids
-    if _k2_kind_ids is None:
-        k = _h.combat_k2_kinds()
-        _k2_kind_ids = tuple(k[n] for n in (
-            "DONE", "SYSTEM_STOP", "BANK_STOP", "CONTACT", "RUN_PYTHON",
-            "ASK"))
-    return _k2_kind_ids
-
-
-def _k2_unseen(cls) -> int:
-    """0 when K2 has seen `cls` (some object of it registered or was
-    reclassified, so the mirror holds its class flags); else 2 when it is
-    flagged "whole" (_k2_flag), else 1: a class swapped in under a row
-    (`obj.__class__ = ...` without reclassify) left that row's class flags
-    stale.
-
-    PER CLASS, not per row: once any object of `cls` has been seen, a row
-    whose object was swapped to `cls` without reclassify reads 0 here and
-    keeps its OLD class's flags, undetected. Swapping a class under a row
-    needs reclassify (the rocks call it: engine/rocks/rock.py)."""
-    if cls in _k2_seen_set:
-        return 0
-    return 2 if _k2_flag(cls)[1] else 1
-
-
-def _k2_python_ship(ship) -> int:
-    """0: K2 may walk `ship`'s phaser step; 1: its ship must run in Python
-    (a bank or system class overriding one of its own names, a bank the
-    mirror cannot name -- its `_nslot` not an int Subsystem handle -- or
-    the ship's class or a bank's target's class one K2 never saw); 2: the
-    whole step must (a bank or system class overriding a subsystem name,
-    or a never-seen class flagged "whole"). Classes and handles only: an
-    instance attribute is not looked for (spec Part A). k2_phasers inlines
-    the common case (combat_k2_scan_rows) and calls this for the rest.
-    A ship sent for a bank with no Subsystem row is counted like any other
-    1: RUN_PYTHON "overridden" (k2_python_reasons), not "stale_row"."""
-    d = ship.__dict__
-    why = _k2_unseen(type(ship))
-    if why == 2:
-        return 2
-    sys_ = d.get("_phaser_system")
-    if sys_ is None:
-        return why
-    if type(sys_) is not _k2_stock_system:
-        over, whole = _k2_flag(type(sys_))
-        if whole:
-            return 2
-        if over:
-            why = 1
-    sd = getattr(sys_, "__dict__", None)
-    if sd is None:
-        return why
-    sub = _kind("Subsystem")
-    for b in sd.get("_children", ()):
-        if type(b) is not _k2_stock_bank:
-            over, whole = _k2_flag(type(b))
-            if whole:
-                return 2
-            if over:
-                why = 1
-        bd = getattr(b, "__dict__", None)
-        h = bd.get("_nslot") if bd is not None else None
-        if type(h) is not int or (h >> _KIND_SHIFT) != sub:
-            why = 1
-        if bd is None:
-            continue
-        target = bd.get("_target")
-        if target is not None:
-            unseen = _k2_unseen(type(target))
-            if unseen == 2:
-                return 2
-            why = max(why, unseen)
-    return why
-
-
-def _k2_ship_handles(ships):
-    """(handles, python_ships, whole) for begin: each ship's Object handle
-    (-1: no row), the ships _k2_python_ship sends to Python, and whether one
-    sends the whole step. The common case -- a seen ship class, a stock
-    phaser system of stock banks the mirror names, targets it names -- is
-    decided in the binding (combat_k2_scan_rows: one `_nslot` read and one
-    live-class lookup in _k2_seen_set per ship, then k2_scan.h over the
-    rows and their k2_stock flags; this runs every tick); only the ships it
-    could not call clean come back here, in order, for _k2_python_ship.
-
-    Below the ship it sees what the mirror holds, so not a change made
-    behind it: a bank's `_nslot` deleted or replaced without _drop (every
-    engine path that loses a row drops it, which re-pushes the referrers
-    with -2), or a system's, bank's or target's `__class__` swapped without
-    reclassify (its row keeps the old class's flags). The ship's own class
-    is read live, per class as _k2_unseen: caught while unseen."""
-    handles, unclean = _h.combat_k2_scan_rows(
+def _k2_ship_handles(ships) -> list:
+    """Each ship's Object handle for begin (-1: no row; the kernel refuses
+    it, `unslotted_ship`). Read through combat_k2_scan_rows; its unclean
+    list (k2_scan.h) is no longer acted on: what the mirror cannot
+    represent is the kernel's refusal (k2_beams.h REFUSALS), and a class
+    override is not honoured (the Appc contract)."""
+    handles, _unclean = _h.combat_k2_scan_rows(
         ships, _kind("Object"), _KIND_SHIFT, _k2_seen_set)
-    python_ships = []
-    for ship, h in unclean:
-        why = _k2_python_ship(ship)
-        if why == 2:
-            return handles, python_ships, True
-        if why == 1:
-            python_ships.append(h)
-    return handles, python_ships, False
+    return handles
 
 
 class _K2Walk(_K1Walk):
-    """run_k2's pin set (k2_beams.h, PINNING): every object a record or an
-    ASK names, plus, before a bank's StopFiring, the objects the Python
-    loop holds in its locals for that bank -- its target and its system --
-    so a handle the kernel still carries maps back even if the StopFiring's
-    side effects drop the last other reference."""
+    """run_k2's pin set (k2_beams.h, PINNING): what DONE's writes name (the
+    binding's applier pins them) and what a drained rest names."""
 
     __slots__ = ()
-
-    def pin_bank(self, bank) -> None:
-        self.pin(bank)
-        d = bank.__dict__
-        for ref in (d.get("_target"), d.get("_parent_subsystem")):
-            if ref is not None:
-                self.pin(ref)
 
 
 def _k2_player_handle() -> int:
@@ -6481,15 +6323,10 @@ class _K2Context:
 
 class _K2PhaserContext(_K2Context):
     """K2's per-step context with THE BLOCKER's (k2_beams.h): the planets of
-    the sets the step's ships are in (_k2_planet_rows), the candidates only
-    Python may decide (_k2_python_candidates), and a view offset for every
-    one of those sets and for -1 (no set) -- not only the viewing set's, so
-    a blocker candidate with an instance in any of them is traced natively.
-
-    Read at begin and again after any non-pure Python a record ran
-    (python_ran: a CONTACT's effects, a whole ship, a stop, a bank_step),
-    the only Python that can move a planet, a ship between sets or a class;
-    the view offsets also when the viewing set changed."""
+    the sets the step's ships are in (_k2_planet_rows) and a view offset for
+    every one of those sets and for -1 (no set) -- not only the viewing
+    set's, so a blocker candidate with an instance in any of them is traced
+    natively. Read once, at begin: no Python runs mid-walk."""
 
     __slots__ = ("ships", "planet_instances", "sets", "stale")
 
@@ -6514,7 +6351,6 @@ class _K2PhaserContext(_K2Context):
             self.sets = _k2_step_sets(self.ships)
             d["planets"] = _k2_planet_rows(self.ships, self.planet_instances,
                                            self.sets)
-            d["python_candidates"] = _k2_python_candidates(self.ships)
         offsets = {REF_NONE: None}
         for h, pSet in self.sets:
             offsets[h] = frames.view_offset(pSet)
@@ -6569,33 +6405,9 @@ def _k2_planet_rows(ships, planet_instances, sets=None) -> list:
     return rows
 
 
-def _k2_python_candidates(ships) -> list:
-    """THE BLOCKER, CLASS OVERRIDES (k2_beams.h): the Object handles of the
-    step's ships whose class the K2 class flags call overridden (_k2_flag: a
-    name of its role -- IsDead, IsHidden, GetWorldLocation, GetShields, ...
-    -- resolving outside the engine package, or patched since K2 first saw
-    the class). The native blocker reads those from the mirror, the Python
-    calls them, so first_blocker leaves such a candidate to the ASK."""
-    flagged = None
-    for cls in {type(s) for s in ships}:
-        if _k2_flag(cls)[0]:
-            if flagged is None:
-                flagged = set()
-            flagged.add(cls)
-    if flagged is None:
-        return []
-    out = []
-    for ship in ships:
-        if type(ship) in flagged:
-            h = slot(ship)
-            if h is not None:
-                out.append(h)
-    return out
-
-
 def _k2_points(emitter_xyz, target_xyz, impact_xyz, normal_xyz, tier,
                bubble_xyz) -> tuple:
-    """A CONTACT's points as the Python loop held them: (emitter_pos,
+    """A drained rest's points as the Python loop held them: (emitter_pos,
     target_pos, impact_point, impact_normal, bubble_entry). The impact IS
     target_pos on the "fallback" tier and IS emitter_pos on the "origin"
     tier (combat._resolve_hit_point / ray_sphere_entry return the very
@@ -6618,15 +6430,12 @@ def _k2_points(emitter_xyz, target_xyz, impact_xyz, normal_xyz, tier,
     return emitter, target_pos, point, normal, bubble
 
 
-def _k2_contact(rec, walk, dt, ship_instances) -> None:
-    """A CONTACT record (a damage pulse): _k2_run_contact on its fields."""
-    _k2_run_contact(rec[1:15], walk, dt, ship_instances)
-
-
 def _k2_present_batch(entries, walk, dt, ship_instances) -> None:
     """The drained resting contacts (combat_k2_drain), in queue order: each
-    presented by _k2_run_contact with the power level and shields answer
-    the kernel took at contact time (k2_beams.h, RESTING CONTACTS). An
+    presented by host_loop._phaser_contact on the rebuilt points, with the
+    power level and shields answer the kernel took at contact time
+    (k2_beams.h, RESTING CONTACTS; a shields answer of None, which the
+    kernel could not give, is left to beam_contact's own evaluation). An
     entry naming an object freed or unregistered since it was queued is
     skipped (counted "k2_present_gone"): Python would have presented it
     before then. A presentation that raises does not stop the others:
@@ -6639,7 +6448,7 @@ def _k2_present_batch(entries, walk, dt, ship_instances) -> None:
             continue
         _k2_steps["k2_present_python"] += 1
         try:
-            _k2_run_contact(e[:14], walk, dt, ship_instances, level=e[14])
+            _k2_present_rest(e, walk, dt, ship_instances)
         except Exception as x:
             if err is None:
                 err = x
@@ -6651,200 +6460,83 @@ def _k2_present_batch(entries, walk, dt, ship_instances) -> None:
         raise err
 
 
-def _k2_run_contact(c, walk, dt, ship_instances, level=None) -> None:
-    """One contact: host_loop._phaser_contact on the rebuilt points. `level`
-    is the power level the kernel carried (a drained rest); None reads it
-    from the loop's own system now (a damage pulse's CONTACT record). The
-    shields_block answer rides along unless it is None -- the loop never
-    evaluated it, or (a CONTACT record) Python answered it -- when
-    beam_contact evaluates its own, as the Python path does. (A damage
-    pulse never reads it.)"""
+def _k2_present_rest(e, walk, dt, ship_instances) -> None:
+    """One drained rest: host_loop._phaser_contact (its beam_contact branch:
+    flush_dwell <= 0.0) on the rebuilt points."""
     (bh, th, sh, yh, emitter, target_pos, dist, _aim, impact, normal,
-     tier, bubble, shields, flush) = c
+     tier, bubble, shields, flush, level) = e[:15]
     bank, target, ship, sys_ = (walk.obj(bh), walk.obj(th), walk.obj(sh),
                                 walk.obj(yh))
     _e, _t, point, n, b = _k2_points(emitter, target_pos, impact, normal,
                                      tier, bubble)
-    hl = _k2_hl
-    if level is None:
-        level = hl._phaser_level(sys_)
     if shields is None:
-        hl._phaser_contact(ship, sys_, bank, target, dist, dt, flush, level,
-                           point, n, b, ship_instances)
+        _k2_hl._phaser_contact(ship, sys_, bank, target, dist, dt, flush,
+                               level, point, n, b, ship_instances)
     else:
-        hl._phaser_contact(ship, sys_, bank, target, dist, dt, flush, level,
-                           point, n, b, ship_instances, shields_block=shields)
+        _k2_hl._phaser_contact(ship, sys_, bank, target, dist, dt, flush,
+                               level, point, n, b, ship_instances,
+                               shields_block=shields)
 
 
-def _k2_answer(rec, walk, cx, dt, ship_instances):
-    """An ASK record's answer: exactly the Python the kernel stands in for
-    (k2_beams.h, the ASK table), on the live objects."""
-    query, args = rec[1], rec[2:-1]         # (..., writes)
-    if query == "is_dead":
-        target = walk.obj(args[0])
-        return bool(hasattr(target, "IsDead") and target.IsDead())
-    if query == "can_detect":
-        # sensor_detection.can_detect's own fallback after its native call
-        # raised ValueError (re-calling can_detect would re-run the native
-        # call and its latch write).
-        from engine.appc import sensor_detection
-        _counts["fallbacks"] += 1
-        return bool(sensor_detection._py_can_detect(walk.obj(args[0]),
-                                                    walk.obj(args[1])))
-    if query == "aim_point":
-        p, sub = _k2_hl._phaser_aim_point(walk.obj(args[0]),
-                                          walk.obj(args[1]))
-        return ((p.x, p.y, p.z), sub is not None)
-    from engine.appc import combat
-    if query == "shields_block":
-        return bool(combat.shields_block(walk.obj(args[0])))
-    if query == "bubble":
-        p = combat.shield_bubble_entry(walk.obj(args[0]), TGPoint3(*args[1]),
-                                       TGPoint3(*args[2]), args[3])
-        return None if p is None else (p.x, p.y, p.z)
-    if query == "resolve_hit":
-        target = walk.obj(args[0])
-        origin = TGPoint3(*args[1])
-        fallback = TGPoint3(*args[4])
-        direction = None if args[2] is None else TGPoint3(*args[2])
-        p, n = combat._resolve_hit_point(
-            ship_instances=ship_instances, ship=target, ray_origin=origin,
-            ray_direction=direction, max_dist=args[3],
-            fallback_point=fallback)
-        tier = ("origin" if p is origin else "fallback" if p is fallback
-                else "mesh" if n is not None else "sphere")
-        return ((p.x, p.y, p.z),
-                None if n is None else (n.x, n.y, n.z), tier)
-    if query == "bank_step":
-        _k2_hl._phaser_step_bank(walk.obj(args[0]), walk.obj(args[1]),
-                                 args[2], dt, ship_instances)
-        return None
-    if query == "blocker":
-        return _k2_blocker_answer(args, walk, ship_instances)
-    raise RuntimeError("combat K2: unknown ASK %r" % (query,))
-
-
-def _k2_blocker_answer(args, walk, ship_instances):
-    """ASK blocker (k2_beams.h, THE BLOCKER): beam_blockers.first_blocker on
-    the live objects, over the step's ships and planets. A ship is named by
-    its Object handle (pinned: the CONTACT names it next)."""
-    from engine.appc import beam_blockers
-    b = beam_blockers.first_blocker(
-        walk.obj(args[0]), walk.obj(args[1]), TGPoint3(*args[2]),
-        TGPoint3(*args[3]), args[4], beam_blockers.step_ships(),
-        beam_blockers.step_planets(), ship_instances)
-    if b is None:
-        return None
-    if b.kind == "planet":
-        return ("planet", b.dist)
-    h = slot(b.obj)
-    if h is None:
-        raise RuntimeError(
-            "combat K2: the beam blocker %r has no Object row (k2_beams.h, "
-            "THE BLOCKER: CANDIDATE ROWS)" % (b.obj,))
-    walk.pin(b.obj)
-    p, n, bb = b.point, b.normal, b.bubble
-    return ("ship", h, b.dist, (p.x, p.y, p.z),
-            None if n is None else (n.x, n.y, n.z),
-            None if bb is None else (bb.x, bb.y, bb.z), b.tier)
-
-
-def run_k2(ships, dt, ship_instances, cx) -> None:
-    """Drive the open K2 session until DONE. Each record: its writes are
-    applied by the binding (the session's applier context,
-    _applier_context) before it is returned, and its queue entries (a
-    firing bank's LOOP_STOP: k2_beams.h, THE EFFECT QUEUE) appended; then
-    act -- a damage pulse, a whole ship in Python, an ASK answered in
-    Python, or a StopFiring the kernel could not log (a row gone, the
-    documented fallback) -- then re-send whatever context the Python
-    changed. After DONE, before the session ends, the resting contacts the
-    kernel queued are drained: the drain presents a shielded one whose
-    instance and view offset the kernel knew itself (the shield splash,
-    natively), and the rest are presented in one batch (_k2_present_batch).
-    On any exception the session is abandoned (the kernel's mirror still
-    equals Python; an abandoned walk's queue of resting contacts is dropped
-    unpresented, its effect-queue entries kept: ruling F5) and the
-    exception re-raised; the kernel's own protocol-invariant RuntimeError
-    (k2_beams.h) included, and a raise in the batch, after the batch.
+def run_k2(ships, dt, ship_instances) -> None:
+    """Drive the open K2 session: ONE combat_k2_next() call, which returns
+    DONE (the binding applies the walk's writes, then the damage pulses'
+    writes in one batch, and appends the queue entries before it returns);
+    then the resting contacts the kernel queued are drained: the drain
+    presents a shielded one whose instance and view offset the kernel knew
+    itself (the shield splash, natively), and the rest are presented in one
+    batch (_k2_present_batch). The refusals counted for the first time are
+    logged (_k2_log_refusals). On any exception the session is abandoned
+    (the kernel's mirror still equals Python; an abandoned walk's queue of
+    resting contacts is dropped unpresented, its effect-queue entries kept:
+    ruling F5) and the exception re-raised, a raise in the batch after the
+    batch.
 
     THE EFFECT QUEUE (ruling F3): begun while nothing defers (a caller
     stepping `cb.phasers` outside the tick's scope), the session opens its
-    own deferral and delivers what it produced -- its kernel's entries and
-    its records' Python alike -- at its end, in emission order."""
+    own deferral and delivers what it produced at its end, in emission
+    order."""
     try:
         with _effect_queue.session():
-            _run_k2(ships, dt, ship_instances, cx)
+            _run_k2(ships, dt, ship_instances)
     finally:
         _compute_taken(2)
 
 
-def _run_k2(ships, dt, ship_instances, cx) -> None:
-    """run_k2's loop, inside the session's deferral."""
-    DONE, SYSTEM_STOP, BANK_STOP, CONTACT, RUN_PYTHON, ASK = _k2_kinds()
+def _run_k2(ships, dt, ship_instances) -> None:
+    """run_k2's one call and its drain, inside the session's deferral."""
     walk = _K2Walk()
     prev = _UNSET
     try:
         prev = _h.combat_set_applier(_applier_context(walk))
-        while True:
-            rec = _h.combat_k2_next()
-            if _h.combat_k2_take_hits():
-                _kernel_hits_landed(ship_instances)
-            kind = rec[0]
-            if kind == ASK:
-                gen = _part_gen
-                answer = _k2_answer(rec, walk, cx, dt, ship_instances)
-                _heal_part_slots(ships, gen)
-                _h.combat_k2_answer(answer)
-                if rec[1] == "bank_step":
-                    cx.python_ran()
-            elif kind == CONTACT:
-                _k2_contact(rec, walk, dt, ship_instances)
-                cx.python_ran()
-            elif kind == BANK_STOP:
-                # Only a stop the kernel cannot log (k2_beams.h, RECORDS).
-                bank = walk.obj(rec[1])
-                walk.pin_bank(bank)
-                bank.StopFiring()
-                cx.python_ran()
-            elif kind == SYSTEM_STOP:
-                # Only a system whose children it cannot stand in for.
-                walk.obj(rec[1]).StopFiring()
-                cx.python_ran()
-            elif kind == RUN_PYTHON:
-                _k2_hl._phaser_step_ship(ships[rec[2]], dt, ship_instances)
-                cx.python_ran()
-            elif kind == DONE:
-                break
-            else:
-                raise RuntimeError("combat K2: unknown record %r" % (rec,))
-            cx.resend()
+        rec = _h.combat_k2_next()
+        if _h.combat_k2_take_hits():
+            _kernel_hits_landed(ship_instances)
+        if rec[0] != _k2_done():
+            raise RuntimeError("combat K2: unknown record %r" % (rec,))
+        if rec[2]:
+            _k2_log_refusals(rec[2])
         entries = _h.combat_k2_drain()
         if entries:
             _k2_present_batch(entries, walk, dt, ship_instances)
         _h.combat_k2_end()
     except BaseException:
-        _h.combat_k2_abandon()
+        if _h.combat_k2_open():
+            _h.combat_k2_abandon()
+        # A raise in the walk's delivery lost the record, whose refused_new
+        # bits the kernel has already marked reported: log every reason
+        # counted so far instead (_log_once keeps it to one line each).
+        # Never masks the exception being raised.
+        try:
+            _k2_log_refusals([k for k, n in
+                              _h.combat_k2_counts()["k2_refusals"].items()
+                              if n])
+        except Exception:
+            pass
         raise
     finally:
         if prev is not _UNSET:
             _h.combat_set_applier(prev)
-
-
-def _k2_step_fallback(ship_instances):
-    """Why this `cb.phasers` step must run whole in Python, or None. Only
-    representability: a patched function or stock-class method is not a
-    reason (Part A)."""
-    if _k2_role_snapshot is None or _h.combat_k2_open():
-        return "nested"
-    if ship_instances is not None \
-            and type(ship_instances) is not _tracked_instances():
-        return "instances"
-    # The audit compares every can_detect's native and Python answers
-    # (sensor_detection._audit_can_detect); the kernel's own can_detect would
-    # bypass it, so the audited step is Python's.
-    if _audit:
-        return "audit"
-    return None
 
 
 _tracked_cls = None
@@ -6871,35 +6563,41 @@ def _k2_send_present_constants() -> None:
 
 
 def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
-    """host_loop's `cb.phasers` step through K2: True when it ran, False when
-    the caller must run the step in Python whole (counted by why in
-    counts()["k2_python_step_reasons"]). `planet_instances` is host_loop's
+    """host_loop's `cb.phasers` step through K2: always True (every ship
+    stepped, or refused: counts()["k2_refusals"]). The caller checks the
+    switch (native combat on) first; Stage 3b Task 6 deletes it. No
+    whole-step stand-down is left (spec 2026-11-13 §4.6): a
+    `ship_instances` that is a plain mapping has its table sent every
+    step, and the audit runs the kernel. `planet_instances` is host_loop's
     (Planet -> InstanceId): THE BLOCKER's planets read their instance from
     it (k2_beams.h)."""
     drain()                     # a session start (ruling R2)
-    why = _k2_step_fallback(ship_instances)
-    if why is None:
-        handles, python_ships, whole = _k2_ship_handles(ships)
-        if whole:
-            why = "patched"
-    if why is not None:
-        _k2_steps["k2_python_steps"] += 1
-        _k2_step_reasons[why] += 1
-        return False
+    if _k2_hl is None:          # host_loop's import takes the snapshot
+        import engine.host_loop  # noqa: F401
+    handles = _k2_ship_handles(ships)
     if _pulse_stale:            # a mission swap's reset, before GameLoop.tick
         refresh_stale_pulse_params()
     # A step boundary: the K1 pump's effects may have bumped the generation.
     resolve_stale_part_slots(ships)
     _k2_send_present_constants()
-    cx = _K2PhaserContext(ship_instances, ships, planet_instances)
+    plain = (ship_instances is not None
+             and type(ship_instances) is not _tracked_instances())
+    cx = _K2PhaserContext(None if plain else ship_instances, ships,
+                          planet_instances)
     ctx = cx.delta()
-    ctx["python_ships"] = python_ships
+    if plain:
+        # A plain mapping: its table is built and sent every step, and the
+        # key reads unsent, so a TrackedInstances after it is sent again.
+        ctx["iids"] = _iids_table(ship_instances)
     ctx["trace"] = _k2_host_io._h is not None
     ctx["pulse"] = _k2_pulse_ctx(ship_instances)
     t, use_memo, drift = _k1_clocks()
     _h.combat_k2_begin(handles, dt, t, use_memo, drift, ctx)
-    cx.commit()
-    run_k2(ships, dt, ship_instances, cx)
+    if plain:
+        _k2_iids_sent[:] = [_K2_UNSENT, -1, -1]
+    else:
+        cx.commit()
+    run_k2(ships, dt, ship_instances)
     return True
 
 
@@ -6921,7 +6619,8 @@ def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
 # reset, by reason: the binding's (beam_feed.h, BeamSkip, in its order) and
 # "view_row" (the viewed set has no Set row: nothing is drawn that frame).
 # "blocker" drops nothing: the beam was drawn to its target's endpoint
-# because its blocker check needed Python.
+# because the mirror could not answer its blocker check (K2's refusal
+# `blocker` lands the damage there too).
 beam_feed_native = 0
 _BEAM_SKIPS = ("ship_row", "not_ship_class", "target_row", "containing_set",
                "frames", "part_stale", "mount_unknown", "colour_unset",
@@ -7018,9 +6717,11 @@ def beam_feed(ships, ship_instances, planet_instances=None,
     lands it (beam_feed.h, THE BLOCKER; beam_block.h first_blocker): the
     candidates are `ships` in order, and the planets of their sets as K2
     sends them (_k2_planet_rows, each with its `planet_instances` entry:
-    host_loop's Planet -> InstanceId). A candidate whose class overrides a
-    mirrored read (_k2_python_candidates) needs Python, which the feed does
-    not have: that beam keeps its target's endpoint, counted "blocker"."""
+    host_loop's Planet -> InstanceId). A blocker question the mirror cannot
+    answer (beam_block.h NeedPython) keeps that beam's target endpoint,
+    counted "blocker" -- as K2 counts its refusal `blocker` (unblocked), so
+    the drawn beam and the damage agree. A class override is not obeyed
+    (the Appc contract)."""
     global beam_feed_native, _beam_step_memo
     hl = _feed_ready()
     if hl is None:
@@ -7058,7 +6759,6 @@ def beam_feed(ships, ship_instances, planet_instances=None,
     ctx["tractor_end_width_scale"] = hl.TRACTOR_BEAM_END_WIDTH_SCALE
     # THE BLOCKER: the K2 rows, so the drawn end and the damage agree.
     ctx["planets"] = _k2_planet_rows(ships, planet_instances)
-    ctx["python_candidates"] = _k2_python_candidates(ships)
     try:
         _n_p, _n_t, skipped = _h.combat_beam_feed(ships, ctx)
     except BaseException:
@@ -7576,8 +7276,8 @@ def _k3_walk(dt, ship_instances, st, walk, ask):
     try:
         rec = _h.combat_k3_next()
         while rec[0] == ask:
-            # No heal here (cf. run_k2): a K3 slot read after an ASK is a
-            # steer point, whose PartStale is a steer_point ASK.
+            # No heal here: a K3 slot read after an ASK is a steer point,
+            # whose PartStale is a steer_point ASK.
             _h.combat_k3_answer(_k3_answer(rec, walk, dt, ship_instances, st))
             rec = _h.combat_k3_next()
         _h.combat_k3_end()
@@ -7688,15 +7388,16 @@ def _k3_answer(rec, walk, dt, ship_instances, st):
 
 # ── Native damage: the class rules (spec 2026-11-02-native-damage §4.2) ─────
 #
-# The native hit and condition chain (damage.h) stand in for these methods.
-# A class follows the stock rules when each name resolves to what the stock
-# class's did at the snapshot (_dmg_snapshot) and none to code outside the
-# engine package (_k2_foreign: a test's, a tool's, a mod's); its rows then
-# carry dmg_class / dmg_ship, which the native chain reads, and a class that
-# does not is handed to Python: the class mirror flags, computed at a
-# class's first sight. A class (stock or flagged) patched after that is NOT
-# obeyed (spec Part A, phase 6 A3), nor is a module function the chain
-# stands in for.
+# The native hit and condition chain (damage.h) stand in for the stock
+# methods. A row's class flags say which stock rules apply, by what the
+# class IS (the Appc contract, Stage 3b spec §4.2; a class's overrides of
+# the names the chain stands in for are not obeyed): dmg_class the leaf
+# (ShipSubsystem's) or aggregate (WeaponSystem's) predicates, DMG_PYTHON for
+# a class that is no ShipSubsystem (the chain has no port: representability,
+# its call is handed back); dmg_ship 1 for a ShipClass, 0 for anything else
+# (no port). The engine's own subclasses override none of the names
+# (_DMG_SUB_NAMES, _DMG_PREDICATES): only ShipSubsystem and WeaponSystem
+# define the predicates.
 
 #: ShipSubsystem methods the condition chain stands in for.
 _DMG_SUB_NAMES = ("GetCondition", "SetCondition", "SetConditionPercentage",
@@ -7707,55 +7408,26 @@ _DMG_SUB_NAMES = ("GetCondition", "SetCondition", "SetConditionPercentage",
 #: The state predicates: ShipSubsystem's leaf rules or WeaponSystem's
 #: aggregate ones (dmg_class), nothing else.
 _DMG_PREDICATES = ("IsDamaged", "IsDisabled", "IsDestroyed")
-#: ShieldSubsystem methods the hit stands in for.
-_DMG_SHIELD_NAMES = ("ApplyDamage", "GetCurrentShields", "HasShields",
-                     "IsOn", "IsDisabled", "IsDestroyed")
-#: ShipClass methods the hit stands in for (`_iter_subsystems` must stay
-#: absent: part_severance's mount order, the hit's walk, would follow it).
-_DMG_SHIP_NAMES = ("DamageSystem", "IsImmuneToDamage", "GetShields",
-                   "GetHull", "GetSubsystems", "GetWorldLocation",
-                   "GetWorldRotation", "GetScale", "GetCloakingSubsystem",
-                   "_iter_subsystems")
-#: CloakingSubsystem methods the hit stands in for (cloak_shields_suspended
-#: calls them; the native shields_block reads the mirrored `_cloak_state`).
-_DMG_CLOAK_NAMES = ("IsCloaking", "IsDecloaking")
 _dmg_stock = None
 _dmg_classes: dict = {}
 
 
-def _dmg_resolve(cls, names) -> tuple:
-    return tuple(getattr(cls, n, None) for n in names)
-
-
 def _dmg_snapshot() -> dict:
-    """The stock classes' resolutions, taken once (before any test, tool or
-    mod can patch them: at the first row's flags, or host_loop's start)."""
+    """The stock classes the class flags are read against, imported once."""
     global _dmg_stock
     if _dmg_stock is None:
         from engine.appc.ships import ShipClass
-        from engine.appc.subsystems import (CloakingSubsystem,
-                                            ShieldSubsystem, ShipSubsystem)
+        from engine.appc.subsystems import ShipSubsystem
         from engine.appc.weapon_subsystems import WeaponSystem
-        _dmg_stock = {
-            "classes": (ShipSubsystem, WeaponSystem, ShieldSubsystem,
-                        ShipClass),
-            "cloak_class": CloakingSubsystem,
-            "cloak": _dmg_resolve(CloakingSubsystem, _DMG_CLOAK_NAMES),
-            "sub": _dmg_resolve(ShipSubsystem, _DMG_SUB_NAMES),
-            "leaf": _dmg_resolve(ShipSubsystem, _DMG_PREDICATES),
-            "aggregate": _dmg_resolve(WeaponSystem, _DMG_PREDICATES),
-            "shield": _dmg_resolve(ShieldSubsystem, _DMG_SHIELD_NAMES),
-            "ship": _dmg_resolve(ShipClass, _DMG_SHIP_NAMES),
-        }
+        _dmg_stock = {"sub": ShipSubsystem, "aggregate": WeaponSystem,
+                      "ship": ShipClass}
     return _dmg_stock
 
 
 def damage_snapshot_stock() -> None:
-    """host_loop, beside k3_snapshot_stock: take the stock classes' rules
-    and the stock combat.apply_hit now, before any test, tool or mod can
-    replace one."""
+    """host_loop, beside k3_snapshot_stock: import the stock classes the
+    damage class flags are read against."""
     _dmg_snapshot()
-    _kdmg_apply_hit_stock()
 
 
 def _dmg_class(cls) -> int:
@@ -7769,48 +7441,19 @@ def _dmg_class(cls) -> int:
 
 def _dmg_class_of(cls) -> int:
     st = _dmg_snapshot()
-    ship_subsystem, _ws, shield, _ship = st["classes"]
-    if not issubclass(cls, ship_subsystem):
+    if not issubclass(cls, st["sub"]):
         return DMG_PYTHON
-    names = _dmg_resolve(cls, _DMG_SUB_NAMES)
-    preds = _dmg_resolve(cls, _DMG_PREDICATES)
-    if names != st["sub"] or any(_k2_foreign(v) for v in names + preds):
-        return DMG_PYTHON
-    if preds == st["leaf"]:
-        rule = DMG_LEAF
-    elif preds == st["aggregate"]:
-        rule = DMG_AGGREGATE
-    else:
-        return DMG_PYTHON
-    if issubclass(cls, shield):
-        values = _dmg_resolve(cls, _DMG_SHIELD_NAMES)
-        if values != st["shield"] or any(_k2_foreign(v) for v in values):
-            return DMG_PYTHON
-    if issubclass(cls, st["cloak_class"]):
-        # A ship's cloak: the hit reads its state natively (damage.cc
-        # apply_hit hands back a DMG_PYTHON cloak).
-        values = _dmg_resolve(cls, _DMG_CLOAK_NAMES)
-        if values != st["cloak"] or any(_k2_foreign(v) for v in values):
-            return DMG_PYTHON
-    return rule
+    return DMG_AGGREGATE if issubclass(cls, st["aggregate"]) else DMG_LEAF
 
 
 def _dmg_ship(cls) -> int:
-    """dmg_ship for an object class: 1 for a ShipClass whose hit the native
-    chain stands in for, else 0 (cached per class, as _dmg_class)."""
+    """dmg_ship for an object class: 1 for a ShipClass, else 0 (cached per
+    class, as _dmg_class)."""
     hit = _dmg_classes.get(("ship", cls))
     if hit is None:
-        hit = _dmg_classes[("ship", cls)] = _dmg_ship_of(cls)
+        hit = _dmg_classes[("ship", cls)] = int(
+            issubclass(cls, _dmg_snapshot()["ship"]))
     return hit
-
-
-def _dmg_ship_of(cls) -> int:
-    st = _dmg_snapshot()
-    if issubclass(cls, st["classes"][3]):
-        values = _dmg_resolve(cls, _DMG_SHIP_NAMES)
-        if values == st["ship"] and not any(_k2_foreign(v) for v in values):
-            return 1
-    return 0
 
 
 # ── Native damage: the callers (spec 2026-11-02-native-damage §3 goal 4) ─────
@@ -8065,48 +7708,27 @@ def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
 # ── Native damage in the kernels (spec 2026-11-02-native-damage §3 goal 2;
 # Task 4) ───────────────────────────────────────────────────────────────────
 #
-# K2 applies each damage pulse in its walk (k2_beams.h, THE DAMAGE PULSE) and
-# K3 its hits after the step's expiries (k3_projectiles.h, THE HITS): no
-# record hands the damage to Python. What they read that the mirror does not
-# hold rides a context (_kdmg_ctx): the player and the cheats, the module
-# constants of the arithmetic and the weapon's codes. A pulse or hit the
-# kernel cannot apply (counted by why: k2_pulse_python_reasons,
-# k3_hit_python_reasons) goes to Python as before -- K2's CONTACT record,
-# K3's hand-back here.
+# K2 applies each damage pulse in its walk (k2_beams.h, THE DAMAGE PULSE; its
+# writes reach Python in one batch after the walk, Stage 3b §3.2) and K3 its
+# hits after the step's expiries (k3_projectiles.h, THE HITS). What they read
+# that the mirror does not hold rides a context (_kdmg_ctx): the player and
+# the cheats, the module constants of the arithmetic and the weapon's codes.
 #
-# NOT OK. The context is "not ok" -- every pulse and hit to Python -- when
-# combat.apply_hit is not the engine's own (_kdmg_apply_hit_stock), or the
-# player is an object the mirror cannot name. A patch of anything else the
-# hit stands in for is NOT obeyed (spec Part A, phase 6 A3). combat.apply_hit
-# is kept on purpose: it is the hit's OBSERVATION seam -- the golden fights'
-# and the dispatch tests' spy records every hit through it (their "calls"),
-# so a kernel that applied a hit past the spy would change a recorded golden.
+# NOT OK. The context is "not ok" when the player is an object the mirror
+# cannot name, or a constant is not a value the kernel can hold: K2 refuses
+# every pulse (pulse_context), K3 hands its hits back (until Stage 3b Task
+# 4). A Python patch of anything the hit stands in for -- combat.apply_hit
+# itself included (a test's spy, a mod's) -- is NOT obeyed (the Appc
+# contract, Stage 3b spec §4.2): tests observe the queued HIT_PRESENT /
+# WEAPON_HIT entries instead.
 #
 # REPRESENTABLE. Per pulse and hit the kernel asks the mirror whether it can
 # name the target whole (damage.h dmg_target_representable): a live Object
 # row whose mount order, hull and shield generator are each None or a live
-# Subsystem row. One it cannot is handed back (reason `unrepresentable`);
-# the non-kernel apply_hit's binding asks the same. No instance attribute is
-# looked for -- on the ship, its subsystems or the torpedo -- so a patched
-# method is NOT obeyed (spec Part A; phase 6 follow-up 3 deleted the
-# per-tick scan that looked, combat_dmg_clean).
-
-_kdmg_apply_hit = [None]
-
-
-def _kdmg_apply_hit_stock() -> bool:
-    """combat.apply_hit is the engine's own, as the first call saw it
-    (damage_snapshot_stock takes it at host_loop's start): False for a
-    test's spy, which the kernels then obey by handing every hit back (NOT
-    OK above)."""
-    from engine.appc import combat
-    now = combat.apply_hit
-    stock = _kdmg_apply_hit[0]
-    if stock is None:
-        if _k2_foreign(now):
-            return False
-        stock = _kdmg_apply_hit[0] = now
-    return now is stock
+# Subsystem row. One it cannot is refused (K2 pulse_unrepresentable; K3's
+# reason `unrepresentable`); the non-kernel apply_hit's binding asks the
+# same. No instance attribute is looked for -- on the ship, its subsystems
+# or the torpedo -- so a patched method is NOT obeyed.
 
 
 def _kdmg_ctx(weapon: str, ship_instances) -> dict:
@@ -8117,7 +7739,7 @@ def _kdmg_ctx(weapon: str, ship_instances) -> dict:
     from engine.appc import combat
     from engine.appc.weapon_subsystems import PhaserSystem
     import engine.dev_combat_cheats as cheats
-    ok = _kdmg_apply_hit_stock()
+    ok = True
     try:
         game = (App.Game_GetCurrentGame()
                 if hasattr(App, "Game_GetCurrentGame") else None)

@@ -189,8 +189,7 @@ Vec3 beam_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
                              ctx.npc_shields_off,
                              ctx.player,
                              blocking->ships,
-                             ctx.planets,
-                             &ctx.python_candidates};
+                             ctx.planets};
     std::optional<BeamBlocker> b;
     try {
         b = first_blocker(in, ship, target, emitter_pos, aim_unit,

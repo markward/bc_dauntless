@@ -6,13 +6,17 @@
 
 #include "dauntless/combat/mirror.h"
 
-// K2's ship scan (phase 6 follow-up 3b): which ships the K2 driver must hand
-// to native_combat._k2_python_ship before begin, answered from the mirror.
+// K2's ship scan (phase 6 follow-up 3b), answered from the mirror. Until
+// Stage 3b the K2 driver handed the ships it calls unclean to Python
+// (native_combat._k2_python_ship, deleted with the override gates, spec
+// 2026-11-13 §4.2); the driver now reads only the scan's handles and the
+// kernel refuses what it cannot represent (k2_beams.h REFUSALS). The
+// unclean list is still made, and acted on by nothing: a follow-up may
+// delete it.
 //
 // The binding (combat_k2_scan_rows) reads one `_nslot` per ship and checks
 // the ship's live class against native_combat._k2_seen_set; this walks the
-// rows. Ships it calls unclean go to _k2_python_ship, the authority,
-// which decides each one as before; a clean ship is walked by K2.
+// rows.
 //
 // For each handle >= 0 the ship is UNCLEAN when:
 //   - its Object row is gone (stale or freed);

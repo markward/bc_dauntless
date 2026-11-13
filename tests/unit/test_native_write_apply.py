@@ -660,7 +660,8 @@ def test_records_return_empty_writes(monkeypatch):
     # A K1 record is (DONE, writes, no_fire_new): one a session.
     assert k1 and all(rec[1] == [] for rec, _n in k1)
     assert any(n > 0 for _rec, n in k1), "no K1 record carried writes"
-    assert k2 and all(rec[-1] == [] for rec, _n in k2)
+    # A K2 record is (DONE, writes, refused_new): one a session (Stage 3b).
+    assert k2 and all(rec[1] == [] for rec, _n in k2)
     assert any(n > 0 for _rec, n in k2), "no K2 record carried writes"
     assert nc.counts()["k2_batched_contacts"] > 0
 
@@ -673,19 +674,18 @@ def test_k2_drained_contacts_run_after_every_write(monkeypatch):
     with monkeypatch.context() as mp:
         w = _world(mp, "wa_drain")
         try:
-            real_contact = nc._k2_run_contact
+            real_rest = nc._k2_present_rest
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             sys_ = g.GetPhaserSystem()
             banks = [sys_.GetWeapon(i) for i in range(sys_.GetNumWeapons())]
 
-            def spy_contact(c, walk, dt, si, level=None):
-                if level is not None:
-                    assert [b.__dict__["_dwell"].hex() for b in banks] == [
-                        float(_h.combat_dump(b.__dict__["_nslot"])[
-                            "_dwell"]).hex() for b in banks]
-                    checked.append(level)
-                return real_contact(c, walk, dt, si, level=level)
-            mp.setattr(nc, "_k2_run_contact", spy_contact)
+            def spy_rest(e, walk, dt, si):
+                assert [b.__dict__["_dwell"].hex() for b in banks] == [
+                    float(_h.combat_dump(b.__dict__["_nslot"])[
+                        "_dwell"]).hex() for b in banks]
+                checked.append(e[14])
+                return real_rest(e, walk, dt, si)
+            mp.setattr(nc, "_k2_present_rest", spy_rest)
             sys_.SetSingleFire(0)
             sys_.StartFiring(v)
             for _ in range(60):

@@ -1230,12 +1230,12 @@ def _phaser_aim_point(ship, target):
 # through apply_hit (which routes shields → subsystem → hull, calls
 # hit_feedback.dispatch, and broadcasts WeaponHitEvent).
 #
-# ONE copy of the loop body for both paths: the Python step calls
+# ONE copy of the loop body: the Python step (native combat off) calls
 # _phaser_step_ship for every ship; the native K2 kernel
 # (engine.appc.native_combat.k2_phasers) walks the same loop over the mirror
-# and hands back to these functions a whole ship (RUN_PYTHON) or one bank
-# (ASK bank_step), and to _phaser_level / _phaser_contact every contact's
-# effect.
+# and hands nothing back mid-walk (Stage 3b: what it cannot answer is a
+# refusal). After its walk the drained resting contacts are presented
+# through _phaser_contact (its beam_contact branch).
 
 def _phaser_step_ship(ship, dt: float, ship_instances) -> None:
     """The `cb.phasers` loop body for one ship."""

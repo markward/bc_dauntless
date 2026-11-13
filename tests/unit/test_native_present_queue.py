@@ -185,7 +185,7 @@ def _both(monkeypatch, **kw):
 
 def _native_ran(counts):
     assert counts.get("k2_records", 0) > 0, counts
-    assert counts.get("k2_python_steps", 0) == 0, counts
+    assert not any(counts["k2_refusals"].values()), counts
 
 
 @pytest.mark.parametrize("hull_box", (True, False), ids=("bubble", "impact"))
@@ -240,9 +240,12 @@ def test_unshielded_and_unknown_go_to_python(monkeypatch, instance):
 def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     """A point-blank bank (its emit point IS the target point: no aim
     direction) on a target whose shield subsystem the mirror cannot read:
-    the kernel cannot answer shields_block, the entry's shields are unknown
-    and it comes back from the drain; beam_contact evaluates its own and
-    splashes the shield (shield_hit, Python's)."""
+    the kernel cannot answer shields_block for the entry, its shields are
+    unknown and it comes back from the drain; beam_contact evaluates its
+    own and splashes the shield (shield_hit, Python's). Every other lit
+    bank aims with a direction, where the loop itself asks shields_block:
+    each is refused (Stage 3b §4.4, shields_block: it does not fire this
+    tick)."""
 
     class Shields:
         """A shield generator that is not an engine subsystem (no row)."""
@@ -270,23 +273,30 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
 
     ref, nat = _both(monkeypatch, iids={"Vorcha": instance}, setup=setup,
                      hull_box=False)
-    _native_ran(nat.counts)
+    assert nat.counts["k2_records"] > 0, nat.counts
+    refused = {k: n for k, n in nat.counts["k2_refusals"].items() if n}
+    assert refused == {"shields_block": len(nat.w.lit) - 1}, refused
     unknown = [e for e in nat.drained if e[12] is None]
-    assert unknown, nat.drained
     bank = nat.w.point_blank.__dict__["_nslot"]
+    assert [e[0] for e in nat.drained] == [bank], nat.drained
     assert [e[0] for e in unknown] == [bank]
-    assert sorted(nat.hits + nat.as_hits()) == sorted(ref.hits)
-    assert any(c[3] == "Galaxy" and c[11] == ("bool", True)
-               for c in nat.contacts()), nat.contacts()
+    assert len(nat.hits) == 1 and nat.captured == [], (nat.hits,
+                                                       nat.captured)
+    assert nat.hits[0] in ref.hits, (nat.hits, ref.hits)
+    assert [c[3] for c in nat.contacts()] == ["Galaxy"], nat.contacts()
+    assert nat.contacts()[0][11] == ("bool", True), nat.contacts()
 
 
 @pytest.mark.parametrize("missing", ("iid", "view_offset"))
 def test_missing_iid_or_view_offset_goes_to_python(monkeypatch, instance,
                                                    missing):
-    """Review Focus 4. A shielded rest whose target had no instance id, or
-    whose set had no view-offset entry, at contact time is neither dropped
-    nor presented natively: it comes back from the drain and beam_contact
-    presents it (no instance: nothing; an instance: Python's splash)."""
+    """Review Focus 4. A shielded rest whose target had no instance id at
+    contact time is neither dropped nor presented natively: it comes back
+    from the drain and beam_contact presents it (no instance: nothing). A
+    target with an instance whose set has no view-offset entry cannot be
+    traced: since Stage 3b that is the refusal resolve_hit, the contact
+    lost (the driver sends an entry for every set of the step, so only a
+    test meets it)."""
     if missing == "iid":
         # The Galaxy has an instance (so the kernel is handed the view
         # offsets); the Vor'cha has none.
@@ -294,17 +304,19 @@ def test_missing_iid_or_view_offset_goes_to_python(monkeypatch, instance,
     else:
         kw = {"iids": {"Vorcha": instance}, "view": "unknown"}
     ref, nat = _both(monkeypatch, **kw)
-    _native_ran(nat.counts)
     n = len(ref.contacts())
     assert n == len(ref.w.lit), ref.w.calls
     assert nat.captured == []
+    if missing == "view_offset":
+        assert nat.counts["k2_records"] > 0, nat.counts
+        refused = {k: c for k, c in nat.counts["k2_refusals"].items() if c}
+        assert refused == {"resolve_hit": n}, refused
+        assert nat.drained == [] and nat.contacts() == [] and nat.hits == []
+        return
+    _native_ran(nat.counts)
     assert len(nat.drained) == n and all(e[12] is True for e in nat.drained)
-    if missing == "iid":
-        assert all(e[15] is None for e in nat.drained)
-        assert ref.hits == nat.hits == []
-    else:
-        assert all(e[15] is not None and e[16] is None for e in nat.drained)
-        assert nat.hits == ref.hits and len(ref.hits) == n
+    assert all(e[15] is None for e in nat.drained)
+    assert ref.hits == nat.hits == []
     assert nat.contacts() == ref.contacts()
     c = nat.counts
     assert (c["k2_present_native"], c["k2_present_python"]) == (0, n), c

@@ -1,13 +1,13 @@
 """The native damage path has no module- or class-patch guard (spec Part A,
 phase 6 A3): a function or stock-class method the native hit and condition
 chain stand in for, patched after a class was first seen, is NOT obeyed --
-the native chain keeps doing the write. What stays is representability: the
-class mirror flags taken at a class's first sight (a class defined with a
-foreign override is DMG_PYTHON and handed back), an instance attribute
-shadowing a stood-in method on a condition write's subsystem (not on a hit's
-target: phase 6 follow-up 3), and the kernels' observation seam: a spy on
-combat.apply_hit (the golden fights' and dispatch tests' hit log) hands the
-kernels' hits back.
+the native chain keeps doing the write. Since Stage 3b (spec 2026-11-13
+§4.2, the Appc contract) a class DEFINED with a foreign override is not
+obeyed either (its class flags say what it IS: a ShipSubsystem's leaf rules),
+nor is a spy on combat.apply_hit (the kernels' hits never reach it; tests
+observe the queued HIT_PRESENT / WEAPON_HIT instead). What stays is
+representability, and an instance attribute shadowing a stood-in method on a
+condition write's subsystem (not on a hit's target: phase 6 follow-up 3).
 
 Replaces test_native_damage_guard_cache.py (the cached guard is deleted);
 the module-function, stock-method and patched-after-first-sight cases are in
@@ -74,16 +74,21 @@ def test_a_patched_watcher_method_is_not_honoured(monkeypatch):
     assert _native_write(sensor, 80.0)
 
 
-def test_a_class_defined_with_a_foreign_override_is_handed_back():
-    """Representability, kept: a class whose rules are not the stock ones
-    at its first sight is flagged DMG_PYTHON, and its writes are Python's."""
+def test_a_class_defined_with_a_foreign_override_is_not_honoured():
+    """Stage 3b §4.2: a class whose predicate is its own is walked by what
+    it IS (a ShipSubsystem: the leaf rules); the native chain does its
+    writes and never calls the override."""
+    calls = []
 
     class OddSensor(SensorSubsystem):
         def IsDisabled(self):
+            calls.append(1)
             return SensorSubsystem.IsDisabled(self)
     _ship, odd = _sensor(OddSensor, "NotHonouredOdd")
-    assert not _native_write(odd, 90.0)
-    assert odd.GetCondition() == 90.0               # the reference did it
+    calls.clear()
+    assert _native_write(odd, 90.0)
+    assert odd.GetCondition() == 90.0
+    assert calls == []
 
 
 def test_the_kernels_context_ignores_patched_arithmetic(monkeypatch):
@@ -97,15 +102,14 @@ def test_the_kernels_context_ignores_patched_arithmetic(monkeypatch):
     assert nc._kdmg_ctx("torpedo", None)["ok"]
 
 
-def test_a_spy_on_apply_hit_hands_the_kernels_hits_back(monkeypatch):
-    """The observation seam: a spy on combat.apply_hit makes the kernels'
-    context not ok, so every pulse and hit goes through it."""
+def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
+    """Stage 3b §4.2: a spy on combat.apply_hit no longer makes the kernels'
+    context not ok (the gate that sent every pulse and hit through it is
+    deleted)."""
     _sensor()
-    assert nc._kdmg_ctx("torpedo", None)["ok"]
     real = combat.apply_hit
     monkeypatch.setattr(combat, "apply_hit",
                         lambda *a, **k: real(*a, **k))
-    assert not nc._kdmg_ctx("torpedo", None)["ok"]
-    assert not nc._kdmg_ctx("phaser", None)["ok"]
-    monkeypatch.undo()
+    assert nc._kdmg_ctx("torpedo", None)["ok"]
     assert nc._kdmg_ctx("phaser", None)["ok"]
+    assert not hasattr(nc, "_kdmg_apply_hit_stock")

@@ -62,11 +62,8 @@ struct BeamFeedCtx {
     double width_mutator = 0.0, phaser_brightness = 0.0,
            tractor_brightness = 0.0, tractor_end_width_scale = 0.0;
     // THE BLOCKER (beam_block.h): the planets of the sets the feed's ships
-    // are in (native_combat._k2_planet_rows, the K2 rows), and the
-    // candidates only Python may decide (native_combat.
-    // _k2_python_candidates).
+    // are in (native_combat._k2_planet_rows, the K2 rows).
     std::vector<BeamPlanet> planets;
-    std::unordered_set<int64_t> python_candidates;
 };
 
 // One beam descriptor (set_phaser_beams' dict), before beam_from_dict.

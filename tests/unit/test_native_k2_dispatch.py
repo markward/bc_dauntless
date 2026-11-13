@@ -12,7 +12,10 @@ step (host_loop._advance_combat), and compares after every tick:
   offline stop writes);
 - the call log of every StopFiring (bank and system) that runs with a bank
   firing (an idle one is logged writes, round trips Tasks 2-3) and every
-  combat.apply_hit (arguments by .hex()), in order; and every
+  hit's presentation, HIT_PRESENT as hit_feedback.present delivers it at
+  the tick boundary in both arms (k3_fight.spy_hits: since Stage 3b a spy
+  on combat.apply_hit is not obeyed, and the kernel's pulses never call
+  it), in order; and every
   hit_feedback.beam_contact (arguments by .hex(), and the shields_block it
   acted on: the kwarg when given, else its own evaluation) -- presentation,
   compared per tick as a multiset (ruling Q1, spec 2026-11-02 §5: K2
@@ -20,9 +23,10 @@ step (host_loop._advance_combat), and compares after every tick:
 - the event log (every AddEvent: type, source, destination, tick, order; a
   weapon hit's damage, point and normal by .hex()).
 
-The native arm must also show that K2 really walked (its record count) or,
-for the fallback scenarios, that it did not, and its mirror must still equal
-the Python at the end (audit_mirror).
+The native arm must also show that K2 really walked (its record count:
+one DONE a session since Stage 3b, no Python mid-kernel; what the mirror
+cannot represent is a counted refusal, counts()["k2_refusals"]), and its
+mirror must still equal the Python at the end (audit_mirror).
 """
 import importlib
 import math
@@ -56,7 +60,6 @@ from engine.appc import projectiles  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
-from engine.core import step_memo  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     ShieldedContact, capture_native_shield_hits, compare_calls, contact_row,
@@ -129,11 +132,12 @@ class World:
 
     `ships` is ((name, hardpoint, (x, y, z), yaw[, script]), ...). Built the
     same way in both arms, so labels (ship name / subsystem name) line up.
-    The spies call the real function; `after_hit` hooks run after each
-    combat.apply_hit (a stand-in for a damage pulse's handler). There is no
-    such hook after a beam_contact: a resting contact is presentation only,
-    and K2 presents it at the drain after the step's DONE (spec 2026-11-02
-    §4.3), so nothing it runs may change what the walk reads."""
+    The spies call the real function; `after_hit` hooks run after each hit's
+    presentation (hit_feedback.present, delivered at the tick boundary in
+    both arms: a stand-in for a damage pulse's handler, which since Stage
+    3b never runs inside the kernel's walk). There is no such hook after a
+    beam_contact: a resting contact is presentation only, and K2 presents
+    it at the drain after the step's DONE (spec 2026-11-02 §4.3)."""
 
     def __init__(self, mp, native, ships, tag, instances=None):
         nc.reset()
@@ -192,7 +196,6 @@ class World:
         bank_stop = ws.PhaserBank.StopFiring
         sys_stop = ws.PhaserSystem.StopFiring
         beam_contact = hit_feedback.beam_contact
-        apply_hit = combat.apply_hit
 
         def bank_spy(bank, _orig=bank_stop):
             # A FIRING bank's stop only: a stop of a bank not firing is pure
@@ -254,20 +257,6 @@ class World:
             _b, _t, _iid, view, _rel, rgba, intensity, radius = item
             self.calls.append(shield_row(view, rgba, intensity, radius))
 
-        def hit_spy(target, damage, point, **kw):
-            self.calls.append((
-                "apply_hit", self.n, self.label(target), _hx(damage),
-                _hx(point), self.label(kw.get("source")),
-                _hx(kw.get("normal")), kw.get("ship_instances") is
-                self.instances, _hx(kw.get("weapon_type")),
-                self.label(kw.get("hardpoint_weapon")),
-                _hx(kw.get("damage_hull")), _hx(kw.get("shield_point")),
-                sorted(kw)))
-            result = apply_hit(target, damage, point, **kw)
-            for hook in list(self.after_hit):
-                hook(self)
-            return result
-
         mp.setattr(ws.PhaserBank, "StopFiring", bank_spy)
         mp.setattr(ws.PhaserSystem, "StopFiring", sys_spy)
         # (K0 has no override guard, phase 6 A2: the bank spy does not make
@@ -275,7 +264,10 @@ class World:
         mp.setattr(hit_feedback, "beam_contact", contact_spy)
         mp.setattr(host_io, "shield_hit", shield_spy)
         capture_native_shield_hits(mp, native_hit)
-        mp.setattr(combat, "apply_hit", hit_spy)
+        # Every hit as its HIT_PRESENT delivers it, in both arms; the
+        # after_hit hooks after each.
+        spy_hits(mp, self.calls, lambda: self.n, self.label, _hx,
+                 after=[lambda: [h(self) for h in list(self.after_hit)]])
 
         orig = App.g_kEventManager.AddEvent
 
@@ -391,7 +383,10 @@ def _calls(world, kind):
 
 def _native_ran(counts):
     assert counts.get("k2_records", 0) > 0, counts
-    assert counts.get("k2_python_steps", 0) == 0, counts
+
+
+def _refusals(counts):
+    return {k: n for k, n in counts["k2_refusals"].items() if n}
 
 
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
@@ -417,10 +412,10 @@ def test_beam_volley_matches(monkeypatch):
             w.ships["Vorcha"].GetPhaserSystem().StartFiring(w.ships["Galaxy"])
 
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 240)
-    assert _calls(ref, "beam_contact") and _calls(ref, "apply_hit")
+    assert _calls(ref, "beam_contact") and _calls(ref, "hit_present")
     assert any(e[0] == App.ET_WEAPON_HIT for e in ref.events)
     _native_ran(counts)
-    assert counts["k2_python_ships"] == 0, counts
+    assert not _refusals(counts), counts
 
 
 def _banks_in_arc(ship, target):
@@ -454,7 +449,7 @@ def test_windup_and_flush_matches(monkeypatch):
             v.SetTranslateXYZ(-15.0, -240.0, 10.0)
 
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 200)
-    hits = [c[1] for c in _calls(ref, "apply_hit")]
+    hits = [c[1] for c in _calls(ref, "hit_present")]
     assert 76 in hits, hits                     # the flush path
     assert 161 in hits, hits                    # the arc fail's pulse
     # The arc fail's stop: logged writes and a LOOP_STOP (no BANK_STOP).
@@ -487,15 +482,12 @@ def test_lock_and_manual_aim_match(monkeypatch):
 
 def test_shields_drop_mid_volley(monkeypatch):
     """The Vor'cha has a hull box (so the beam meets its bubble) and shields
-    up. Right after the first damage pulse from tick 120 on, a handler turns
-    the disable-NPC-shields cheat on (K2 learns it through the re-sent
-    context): the banks after it in that step no longer stop at the bubble.
-    At tick 150 it is off again; at 160 the shields go off for good.
-
-    (The handler runs after a PULSE, a record's effect: a resting contact
-    is presentation only and is queued -- round trips Task 3 -- so nothing
-    it runs may change what the walk reads. It ran after any contact
-    before.)"""
+    up. From tick 120 on, a damage pulse's handler turns the
+    disable-NPC-shields cheat on -- at the tick boundary, where the pulse's
+    HIT_PRESENT is delivered in both arms (Stage 3b: no handler runs inside
+    the kernel's walk), so the next step's beams no longer stop at the
+    bubble (K2 reads the cheat at its begin). At tick 150 it is off again;
+    at 160 the shields go off for good."""
     import engine.dev_combat_cheats as cheats
     import engine.dev_mode as dev_mode
 
@@ -530,14 +522,14 @@ def test_shields_drop_mid_volley(monkeypatch):
     assert any(c[6] is not None for c in contacts)      # a bubble entry
     at = ref.cheat_at
     assert at is not None and at < 150, at
-    pulses = [c[11] for c in _calls(ref, "apply_hit") if c[1] == at]
-    # The first pulse met the bubble, the ones after it in the step do not.
-    assert len(pulses) > 1 and pulses[0] is not None, pulses
-    assert all(p is None for p in pulses[1:]), pulses
+    pulses = [c[9] for c in _calls(ref, "hit_present") if c[1] == at]
+    # Every pulse of the cheat's tick met the bubble (the handler ran after
+    # them, at the boundary); the contacts after it, until 150, did not.
+    assert pulses and all(p is not None for p in pulses), pulses
     assert all(c[11] == _hx(False) for c in contacts if at < c[1] < 150)
     assert all(c[11] == _hx(False) for c in contacts if c[1] > 160)
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["shields_block"] == 0, counts
+    assert not _refusals(counts), counts
 
 
 def test_off_system_stops_every_tick(monkeypatch):
@@ -618,14 +610,17 @@ def test_a_patched_trace_is_not_honoured(monkeypatch):
     nat, counts = _native_only(monkeypatch, GALAXY_VORCHA, script, 90,
                                instances=_tracked, setup=setup)
     _native_ran(counts)
-    assert counts["k2_python_step_reasons"]["patched"] == 0, counts
-    assert _calls(nat, "apply_hit")         # the beam bit
+    assert not _refusals(counts), counts
+    assert _calls(nat, "hit_present")         # the beam bit
     assert called == []
 
 
 def test_sentinel_instances_dict_runs_python_step(monkeypatch):
     """`ship_instances` that is not the session's TrackedInstances (a test's
-    plain dict) runs the whole step in Python."""
+    plain dict): since Stage 3b the step runs natively all the same (the
+    `instances` stand-down is deleted; the table is sent every step), equal
+    to Python. (The name is the old behaviour's, kept for the generated
+    deep-tier list.)"""
 
     def script(w, t):
         if t == 0:
@@ -635,18 +630,18 @@ def test_sentinel_instances_dict_runs_python_step(monkeypatch):
         monkeypatch, GALAXY_VORCHA, script, 60,
         instances=lambda w: {w.ships["Vorcha"]: _h.InstanceId()})
     assert _calls(ref, "beam_contact")
-    assert counts.get("k2_records", 0) == 0, counts
-    assert counts["k2_python_step_reasons"]["instances"] == 60, counts
+    assert counts["k2_records"] == 60, counts
+    assert not _refusals(counts), counts
 
 
 def test_instances_resent_after_mutation(monkeypatch):
-    """A handler pops the target from `ship_instances` in the middle of a
-    step: the banks after it must see "no instance" (the fallback point),
-    the ones before it saw a non-InstanceId (the sphere tier). K2 learns it
-    through the re-sent context (TrackedInstances.version), and the sphere
-    radius makes the two tiers land on different points. Later the entry
-    comes back. The handler runs after a damage PULSE (a record's effect;
-    a resting contact is queued, round trips Task 3)."""
+    """A damage pulse's handler pops the target from `ship_instances` at the
+    tick boundary (where its HIT_PRESENT is delivered in both arms; Stage
+    3b: no handler runs inside the walk): the next step's banks see "no
+    instance" (the fallback point), the earlier ones a non-InstanceId (the
+    sphere tier). K2 learns it from the table re-sent at the next begin
+    (TrackedInstances.version), and the sphere radius makes the two tiers
+    land on different points. Later the entry comes back."""
 
     def setup(w, mp):
         w.ships["Vorcha"].SetRadius(3.0)
@@ -671,28 +666,26 @@ def test_instances_resent_after_mutation(monkeypatch):
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 130,
                               instances=_tracked, setup=setup)
     at = {}
-    for c in _calls(ref, "apply_hit"):
+    for c in _calls(ref, "hit_present"):
         at.setdefault(c[1], []).append(c[4])
     contacts = {}
     for c in _calls(ref, "beam_contact"):
         contacts.setdefault(c[1], []).append(c[4])
     popped, restored = ref.popped, ref.restored
     assert popped is not None and restored is not None, (popped, restored)
-    # Several banks pulse at the pop's tick: the first saw a stale
-    # InstanceId (the trace raises: the sphere tier), the rest no instance
-    # (the fallback point IS the aim point, here the Vor'cha's centre). The
-    # scenario tells the two apart.
+    # The pop's tick still had the stale InstanceId (the trace raises: the
+    # sphere tier); the step after it has no instance (the fallback point
+    # IS the aim point, here the Vor'cha's centre).
     centre = _hx(ref.ships["Vorcha"].GetWorldLocation())
-    assert at[popped][0] != centre and len(at[popped]) > 1, at[popped]
-    assert all(p == centre for p in at[popped][1:]), at[popped]
+    assert at[popped] and all(p != centre for p in at[popped]), at[popped]
     assert all(p == centre for p in contacts[popped + 1]), contacts
-    # Restored after that tick's first pulse: the sphere tier again.
-    assert at[restored][0] == centre, at[restored]
-    assert all(p != centre for p in at[restored][1:]), at[restored]
+    # Restored at that tick's boundary: the sphere tier again after it.
+    assert at[restored] and all(p == centre for p in at[restored]), \
+        at[restored]
     assert all(p != centre for p in contacts[restored + 1]), contacts
     _native_ran(counts)
-    # The kernel traced (the viewing set has its offset): no ASK.
-    assert counts["k2_ask_queries"]["resolve_hit"] == 0, counts
+    # The kernel traced (the viewing set has its offset): no refusal.
+    assert counts["k2_refusals"]["resolve_hit"] == 0, counts
 
 
 def test_iids_sent_only_when_their_key_changes(monkeypatch):
@@ -755,11 +748,10 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
 
 
 def test_audit_mode_runs_the_python_step(monkeypatch):
-    """With DAUNTLESS_NATIVE_AUDIT=1 every can_detect is answered by both the
-    native and the Python and compared (sensor_detection._audit_can_detect);
-    the kernel's own native can_detect would bypass that. So under the audit
-    the whole `cb.phasers` step runs in Python (reason "audit"), and the
-    fight still matches."""
+    """With DAUNTLESS_NATIVE_AUDIT=1 the kernel still runs (Stage 3b §4.5:
+    the audit no longer stands K2 down; its can_detect is the kernel's own),
+    and the fight still matches. (The name is the old behaviour's, kept for
+    the generated deep-tier list.)"""
 
     def setup(w, mp):
         if w.native:
@@ -774,16 +766,15 @@ def test_audit_mode_runs_the_python_step(monkeypatch):
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 60,
                               setup=setup)
     assert _calls(ref, "beam_contact")
-    assert counts.get("k2_records", 0) == 0, counts
-    assert counts["k2_python_steps"] == 60, counts
-    assert counts["k2_python_step_reasons"]["audit"] == 60, counts
+    assert counts["k2_records"] == 60, counts
+    assert not _refusals(counts), counts
 
 
 def test_forced_part_pose_ship_runs_natively(monkeypatch):
     """A Galaxy with a part forced off its NIF pose stays native (no mount
     sits on the forced part: every slot reads "no part", the authored point
     itself), and so does the Vor'cha locking its shield generator: the
-    lock's mount on the posed ship is the kernel's, no ASK aim_point. (Was
+    lock's mount on the posed ship is the kernel's, no refusal. (Was
     test_posed_ship_runs_python -- RUN_PYTHON posed_ship and an ASK
     aim_point -- before posed parts went native.)"""
 
@@ -801,10 +792,9 @@ def test_forced_part_pose_ship_runs_natively(monkeypatch):
 
     ref, _nat, counts = _both(monkeypatch, SCRIPTED_GALAXY_VORCHA, script,
                               140)
-    assert counts["k2_python_reasons"]["posed_ship"] == 0, counts
-    assert counts["k2_python_reasons"]["part_stale"] == 0, counts
-    assert counts["k2_python_ships"] == 0, counts
-    assert counts["k2_ask_queries"]["aim_point"] == 0, counts
+    assert counts["k2_refusals"]["part_stale"] == 0, counts
+    assert not _refusals(counts), counts
+    assert counts["k2_refusals"]["aim_point"] == 0, counts
     assert counts["k2_posed"]["banks"] > 0, counts
     assert counts["k2_posed"]["lock_aims"] > 0, counts
     _native_ran(counts)
@@ -854,16 +844,13 @@ def _light(bank, target, countdown=1.0):
 
 
 def test_asks_answered_in_python(monkeypatch):
-    """Targets the mirror cannot answer for, each with a bank lit at it: a
-    Planet has no real IsDead (ASK is_dead: the stub reads dead, so the
-    firing bank stops); a bare DamageableObject has a real IsDead but no
-    real GetShields (ASK shields_block, then ASK bubble). Every stub
-    attribute hit (stub telemetry) is counted the same in both arms -- the
-    native arm asks Python exactly the calls the Python loop makes, no
-    more, no fewer -- except shields_block's: the Python arm evaluates it
-    three times per Hulk contact (the loop, the World's beam_contact spy,
-    beam_contact itself), the native arm once (the ASK), carrying the
-    answer to the drain (spec 2026-11-02 §4.3), which passes it on."""
+    """Targets the mirror used to ask Python about, each with a bank lit at
+    it, now answered natively (Stage 3b §4.3): a Planet has no real IsDead
+    (dead natively, as the stub reads: the firing bank stops); a bare
+    DamageableObject has no real GetShields (its shields never block). Equal
+    to Python, no refusal, and the kernel's own walk calls no stub (the
+    native arm hits each stub no more often than the Python arm). (The name
+    is the old behaviour's, kept for the generated deep-tier list.)"""
     from engine.appc.objects import DamageableObject
     from engine.core import stub_telemetry
     hits = []
@@ -902,17 +889,13 @@ def test_asks_answered_in_python(monkeypatch):
     assert counts["k2_logged_bank_stop"] > 0, counts    # tick 1's stop
     assert any(c[0] == "beam_contact" and c[2] == "Hulk" for c in ref.calls)
     _native_ran(counts)
-    asks = counts["k2_ask_queries"]
-    assert asks["is_dead"] > 0 and asks["shields_block"] > 0, asks
+    assert not _refusals(counts), counts
     stub_telemetry.reset()
     python_hits, native_hits = hits
-    shields = {k for k in python_hits if k[1].startswith("GetShields")}
-    assert shields and set(native_hits) == set(python_hits)
-    assert {k: 3 * native_hits[k] for k in shields} == \
-        {k: python_hits[k] for k in shields}, (python_hits, native_hits)
-    assert {k: v for k, v in native_hits.items() if k not in shields} == \
-        {k: v for k, v in python_hits.items() if k not in shields}, (
-            python_hits, native_hits)
+    assert all(n <= python_hits.get(k, 0) for k, n in native_hits.items()), \
+        (python_hits, native_hits)
+    assert sum(native_hits.values()) < sum(python_hits.values()), \
+        (python_hits, native_hits)
 
 
 def test_unviewed_set_asks_resolve_hit(monkeypatch):
@@ -921,10 +904,10 @@ def test_unviewed_set_asks_resolve_hit(monkeypatch):
     blocker candidate's set needs one), the fight's unviewed set included,
     so a target with an instance there is traced natively with the offset
     frames.view_offset gives that set -- no ASK resolve_hit any more -- and
-    lands exactly where _resolve_hit_point puts it. (A set with no entry
-    still ASKs: test_native_k2_bindings. The name is the old behaviour's,
-    kept because the generated deep-tier list names it: a rename waits for
-    the next tools/gate_tiers.py generate.)"""
+    lands exactly where _resolve_hit_point puts it. (A set with no entry is
+    the refusal resolve_hit: test_native_k2_bindings. The name is the old
+    behaviour's, kept because the generated deep-tier list names it: a
+    rename waits for the next tools/gate_tiers.py generate.)"""
 
     def setup(w, mp):
         other = App.SetClass_Create()
@@ -944,15 +927,17 @@ def test_unviewed_set_asks_resolve_hit(monkeypatch):
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 60,
                               instances=_tracked, setup=setup)
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["resolve_hit"] == 0, counts
+    assert counts["k2_refusals"]["resolve_hit"] == 0, counts
 
 
 def test_dropped_row_mid_walk_asks_bank_step(monkeypatch):
-    """A handler drops the target's mirror row after the first damage pulse
-    of a step (a record's effect; a resting contact is queued, round trips
-    Task 3): the Galaxy's later banks cannot be walked natively, so each is
-    run in Python (ASK bank_step); from the next step its whole ship is
-    (the pre-scan: an unnameable target)."""
+    """A damage pulse's handler drops the target's mirror row (at the tick
+    boundary, where its HIT_PRESENT is delivered): from the next step the
+    Galaxy's banks aimed at it cannot be walked (their target unnamed), so
+    each is refused (stale_row: it does not fire), and the row-less Vor'cha
+    itself is refused (unslotted_ship); no Python runs mid-walk. Native
+    only: the Python reference has no rows to drop. (The name is the old
+    behaviour's, kept for the generated deep-tier list.)"""
 
     def setup(w, mp):
         w.dropped = None
@@ -960,8 +945,7 @@ def test_dropped_row_mid_walk_asks_bank_step(monkeypatch):
         def drop(world):
             if world.n >= 50 and world.dropped is None:
                 world.dropped = world.n
-                if "_nslot" in world.ships["Vorcha"].__dict__:
-                    nc._drop(world.ships["Vorcha"])     # none when off
+                nc._drop(world.ships["Vorcha"])
         w.after_hit.append(drop)
 
     def script(w, t):
@@ -969,14 +953,14 @@ def test_dropped_row_mid_walk_asks_bank_step(monkeypatch):
             w.ships["Galaxy"].GetPhaserSystem().SetSingleFire(0)
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
 
-    ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 90,
-                              setup=setup)
-    assert ref.dropped is not None
-    assert sum(1 for c in _calls(ref, "apply_hit")
-               if c[1] == ref.dropped) > 1
-    assert counts["k2_records"] > 0, counts
-    assert counts["k2_ask_queries"]["bank_step"] > 0, counts
-    assert counts["k2_python_ships"] > 0, counts
+    nat, counts = _native_only(monkeypatch, GALAXY_VORCHA, script, 90,
+                               setup=setup)
+    assert nat.dropped is not None
+    hits = [c[1] for c in _calls(nat, "hit_present")]
+    assert hits and max(hits) <= nat.dropped, hits
+    assert counts["k2_records"] == 90, counts
+    assert counts["k2_refusals"]["stale_row"] > 0, counts
+    assert counts["k2_refusals"]["unslotted_ship"] > 0, counts
 
 
 # ── A stood-in function or method patched is not honoured (Part A) ───────
@@ -1093,7 +1077,7 @@ def test_a_patched_stood_in_function_is_not_honoured(
         mp.setattr(mod, name, lambda *a, **k: orig(*a, **k))
     counts = _one_native_step(monkeypatch, patch)
     _native_ran(counts)
-    assert counts["k2_python_step_reasons"]["patched"] == 0, counts
+    assert not _refusals(counts), counts
 
 
 @pytest.mark.parametrize("cls,name", STOOD_IN_METHODS,
@@ -1116,38 +1100,20 @@ def test_a_patched_stood_in_method_is_not_honoured(monkeypatch, cls, name):
                        lambda self, *a, **k: orig(self, *a, **k))
     counts = _one_native_step(monkeypatch, patch)
     _native_ran(counts)
-    assert counts["k2_python_step_reasons"]["patched"] == 0, counts
+    assert not _refusals(counts), counts
 
 
-# ── K2's ship scan reads classes and handles, not instance dicts (phase 6
-# follow-up 3, Task 2; spec Part A) ─────────────────────────────────────────
+# ── K2's ship handles; class overrides not honoured (Stage 3b §4.2) ───────
 #
-# The driver's per-ship check before begin (_k2_ship_handles: the binding's
-# combat_k2_scan_rows, answered from the mirror since phase 6 follow-up 3b,
-# then _k2_python_ship for what it could not call clean) sends a ship to
-# Python only for a class reason (a class K2 never saw, a non-stock system
-# or bank class _k2_flag flags) or a bank the mirror cannot name (no
-# Subsystem row). An instance attribute shadowing a method the loop calls is
-# NOT obeyed: no dict is probed for one. The tests drive state through the
-# engine's own paths (registration, descriptor pushes, _drop, reclassify),
-# never by editing `_nslot` or `__class__` behind the mirror.
-
-# The methods the loop calls by name on a walked ship, its phaser system and
-# each bank: the instance attributes the scan used to look for. Written out
-# here (the driver no longer has them) so the sentinel test can put every
-# one back.
-_LOOP_NAMES = {
-    "ship": ("GetPhaserSystem", "GetTargetSubsystem",
-             "is_using_target_offset", "GetTargetOffsetTG", "GetShields",
-             "IsDead", "GetWorldLocation", "GetWorldRotation"),
-    "system": ("GetNumWeapons", "GetWeapon", "IsOn", "IsDisabled",
-               "IsDestroyed", "StopFiring", "GetPowerLevel", "PP_LOW"),
-    "bank": ("IsFiring", "IsBeamOn", "take_dwell", "accumulate_dwell",
-             "_strip_emit_position", "_emitter_world_position", "GetLength",
-             "StopFiring", "GetMaxDamage", "GetMaxDamageDistance",
-             "GetDamageRadiusFactor"),
-}
-
+# The driver's per-ship read before begin (_k2_ship_handles: the binding's
+# combat_k2_scan_rows) is each ship's Object handle. Since Stage 3b nothing
+# is sent to Python: a class override is not honoured (the Appc contract),
+# and what the mirror cannot name is the kernel's refusal (k2_beams.h
+# REFUSALS). The scan's unclean list (k2_scan.h) and the k2_stock flag are
+# still made; their tests below pin them, nothing acts on them. The tests
+# drive state through the engine's own paths (registration, descriptor
+# pushes, _drop, reclassify), never by editing `_nslot` or `__class__`
+# behind the mirror.
 
 def _scan_world(mp, tag):
     """Both ships firing at each other, one tick run (the stock snapshot is
@@ -1161,54 +1127,20 @@ def _scan_world(mp, tag):
 
 
 def _verdict(w):
-    """(handles, python_ships, whole): the driver's per-ship check."""
-    return tuple(nc._k2_ship_handles(w.order)[:3])
+    """The driver's per-ship read: each ship's Object handle."""
+    return nc._k2_ship_handles(w.order)
 
 
-def _owners(w):
-    """[(role, object)]: every walked ship, its phaser system and banks."""
-    out = []
-    for s in w.order:
-        out.append(("ship", s))
-        g = s.GetPhaserSystem()
-        out.append(("system", g))
-        out.extend(("bank", g.GetWeapon(i)) for i in range(g.GetNumWeapons()))
-    return out
-
-
-def test_scan_reads_no_instance_dict_keys(monkeypatch):
-    """Every name the loop calls, and a sentinel, put in every ship's,
-    system's and bank's instance dict: the handles and the ships sent to
-    Python come out exactly as without them."""
-    with monkeypatch.context() as mp:
-        w = _scan_world(mp, "k2_scan_keys")
-        try:
-            base = _verdict(w)
-            assert base == ([nc.slot(s) for s in w.order], [], False), base
-            with monkeypatch.context() as m:
-                for role, obj in _owners(w):
-                    for name in _LOOP_NAMES[role]:
-                        m.setitem(obj.__dict__, name,
-                                  getattr(obj, name, None))
-                    m.setitem(obj.__dict__, "_k2_scan_sentinel", object())
-                assert _verdict(w) == base
-        finally:
-            w.close()
-
-
-def test_a_bank_with_no_subsystem_row_sends_its_ship_to_python(monkeypatch):
-    """A bank the mirror cannot name (its row dropped: no `_nslot`) sends
-    its ship to Python, whatever its dict holds; the other ship stays
-    native."""
+def test_a_bank_with_no_subsystem_row_is_refused_alone(monkeypatch):
+    """A bank the mirror cannot name (its row dropped) is refused by the
+    kernel (stale_row: it does not fire); its ship's other banks and the
+    other ship stay native."""
     with monkeypatch.context() as mp:
         w = _scan_world(mp, "k2_scan_row")
         try:
             g = w.ships["Galaxy"]
             nc._drop(g.GetPhaserSystem().GetWeapon(1))
-            handles, python_ships, whole = _verdict(w)
-            assert handles == [nc.slot(s) for s in w.order], handles
-            assert python_ships == [nc.slot(g)], python_ships
-            assert not whole
+            assert _verdict(w) == [nc.slot(s) for s in w.order]
         finally:
             w.close()
 
@@ -1216,33 +1148,18 @@ def test_a_bank_with_no_subsystem_row_sends_its_ship_to_python(monkeypatch):
         nc._drop(w.ships["Galaxy"].GetPhaserSystem().GetWeapon(1))
 
     counts = _one_native_step(monkeypatch, patch)
-    assert counts["k2_records"] > 0, counts             # the Vor'cha's
-    assert counts["k2_python_reasons"]["overridden"] == 1, counts
+    assert counts["k2_records"] > 0, counts
+    assert _refusals(counts) == {"stale_row": 1}, counts
 
 
-def test_a_subclassed_bank_still_sends_its_ship_to_python(monkeypatch):
-    """A class check stays: a PhaserBank subclass overriding one of its
-    own names (_k2_flag flags it, not "whole") sends its ship to Python.
-    The swap goes through reclassify, which re-pushes the row's class flags
-    (k2_stock among them): a swap without it is not seen."""
+def test_a_subclassed_bank_is_walked_as_stock(monkeypatch):
+    """A PhaserBank subclass overriding one of its own names is not
+    honoured (the Appc contract): its ship is walked natively, nothing
+    refused."""
 
     class SlowDwell(ws.PhaserBank):
         def take_dwell(self):
             return ws.PhaserBank.take_dwell(self)
-
-    with monkeypatch.context() as mp:
-        w = _scan_world(mp, "k2_scan_class")
-        try:
-            g = w.ships["Galaxy"]
-            bank = g.GetPhaserSystem().GetWeapon(0)
-            mp.setattr(bank, "__class__", SlowDwell)
-            nc.reclassify(bank)
-            assert nc._k2_flag(SlowDwell) == (True, False)
-            handles, python_ships, whole = _verdict(w)
-            assert python_ships == [nc.slot(g)], python_ships
-            assert not whole
-        finally:
-            w.close()
 
     def patch(mp, w):
         bank = w.ships["Galaxy"].GetPhaserSystem().GetWeapon(0)
@@ -1250,21 +1167,14 @@ def test_a_subclassed_bank_still_sends_its_ship_to_python(monkeypatch):
         nc.reclassify(bank)
 
     counts = _one_native_step(monkeypatch, patch)
-    assert counts["k2_records"] > 0, counts             # the Vor'cha's
-    assert counts["k2_python_reasons"]["overridden"] == 1, counts
+    assert counts["k2_records"] > 0, counts
+    assert not _refusals(counts), counts
 
 
 def _scan_rows(ships):
     """combat_k2_scan_rows: (handles, [(ship, handle), ...])."""
     return _h.combat_k2_scan_rows(ships, nc._kind("Object"), nc._KIND_SHIFT,
                                   nc._k2_seen_set)
-
-
-def _authority(ships):
-    """[(ship, handle)]: the ships _k2_python_ship would not call 0 (the
-    scan's reference: it must list exactly these), in order."""
-    return [(s, nc.slot(s)) for s in ships
-            if nc.slot(s) is not None and nc._k2_python_ship(s) != 0]
 
 
 def _sub_dump(obj):
@@ -1281,19 +1191,18 @@ def _unregistered(mp, build):
 
 def test_scan_rows_matches_the_python_authority(monkeypatch):
     """combat_k2_scan_rows (one `_nslot` per ship, the rest from the
-    mirror) lists exactly the ships _k2_python_ship would not call 0, in
-    order, with each ship's Object handle. The fleet is built through the
-    real API: stock ships; a subclassed bank and a subclassed system; a
-    bank that never got a row (its system's `_children` keeps a -2 in its
-    place); a target that never got a row (the bank's `_target` pushes
-    -2); a ship with no phaser system; a row dropped through `_drop`
-    (its system's `_children` is re-pushed with -2); and a ship whose class
-    was swapped to one K2 never saw without reclassify (its live class is
-    checked)."""
+    mirror) gives each ship's Object handle (-1: no row) and lists, in
+    order, the ships with something the kernel cannot walk as stock: a
+    subclassed bank and a subclassed system; a bank that never got a row
+    (its system's `_children` keeps a -2 in its place); a target that never
+    got a row (the bank's `_target` pushes -2); a row dropped through
+    `_drop` (its system's `_children` re-pushed with -2); and a ship whose
+    class was swapped to one K2 never saw without reclassify (its live
+    class is checked). A ship with no phaser system is clean. Since Stage
+    3b nothing acts on the list (k2_scan.h): the driver reads the handles,
+    and the kernel refuses what it cannot represent. (The name is the old
+    behaviour's, kept for the generated deep-tier list.)"""
 
-    # Each overrides one of its own names (_k2_flag flags it, not
-    # "whole"): a subclass overriding nothing is one _k2_python_ship calls
-    # 0, after the scan lists it.
     class SubBank(ws.PhaserBank):
         def take_dwell(self):
             return ws.PhaserBank.take_dwell(self)
@@ -1320,15 +1229,10 @@ def test_scan_rows_matches_the_python_authority(monkeypatch):
             g.GetPhaserSystem().StartFiring(v)
             v.GetPhaserSystem().StartFiring(g)
             w.tick()
-            assert _scan_rows(w.order) == (
-                [nc.slot(s) for s in w.order], []) and _authority(
-                    w.order) == []
-            # A subclassed bank, built and attached.
-            sb = w.ships["SubBank"].GetPhaserSystem()
-            sb.AddChildSubsystem(SubBank("Extra"))
-            # A subclassed system in place of the stock one.
+            assert _scan_rows(w.order) == ([nc.slot(s) for s in w.order], [])
+            w.ships["SubBank"].GetPhaserSystem().AddChildSubsystem(
+                SubBank("Extra"))
             w.ships["SubSystem"].SetPhaserSystem(SubSystem("Phasers"))
-            # A stock bank that never got a row.
             nb = w.ships["NoRowBank"].GetPhaserSystem()
             ghost = _unregistered(mp, lambda: ws.PhaserBank("Ghost"))
             assert "_nslot" not in ghost.__dict__
@@ -1336,21 +1240,15 @@ def test_scan_rows_matches_the_python_authority(monkeypatch):
             kids = _sub_dump(nb)["_children"]
             assert len(kids) == nb.GetNumWeapons()
             assert kids[-1] == nc.REF_UNREPRESENTABLE, kids
-            # A target that never got a row (of a class K2 never saw).
             nt = w.ships["NoRowTarget"].GetPhaserSystem().GetWeapon(0)
             nt._target = Unseen()
             assert _sub_dump(nt)["_target"] == nc.REF_UNREPRESENTABLE
-            # A bank row dropped mid-mission.
             dsys = w.ships["Dropped"].GetPhaserSystem()
             nc._drop(dsys.GetWeapon(1))
             assert _sub_dump(dsys)["_children"][1] == nc.REF_UNREPRESENTABLE
-            # A ship whose class is swapped, WITHOUT reclassify, to one K2
-            # never saw: the ship's live class is checked (a bank's,
-            # system's or target's is not: those rely on reclassify).
             from engine.appc.ships import ShipClass
             mp.setattr(w.ships["Swapped"], "__class__",
                        type("UnseenShip", (ShipClass,), {}))
-            # A ship with no phaser system, and a ship with no row.
             bare = App.ShipClass_Create("Bare")
             w.set.AddObjectToSet(bare, "Bare")
             bare.SetPhaserSystem(None)
@@ -1361,22 +1259,20 @@ def test_scan_rows_matches_the_python_authority(monkeypatch):
             handles, bad = _scan_rows(ships)
             assert handles == [nc.slot(s) for s in w.order] + [
                 nc.slot(bare), nc.REF_NONE], handles
-            want = _authority(ships)
-            assert [s.GetName() for s, _h in want] == [
+            assert [s.GetName() for s, _h in bad] == [
                 "SubBank", "SubSystem", "NoRowBank", "NoRowTarget",
-                "Dropped", "Swapped"], want
-            assert bad == want, (bad, want)
-            # The driver: those six sent to Python, none whole.
-            got = nc._k2_ship_handles(ships)
-            assert got == (handles, [h for _s, h in want], False), got
+                "Dropped", "Swapped"], bad
+            assert all(h == nc.slot(s) for s, h in bad), bad
+            # The driver reads only the handles.
+            assert nc._k2_ship_handles(ships) == handles
         finally:
             w.close()
 
 
 def test_reclassify_repushes_k2_stock(monkeypatch):
     """`reclassify` re-pushes k2_stock: a bank's class swapped to a
-    subclass and reclassified sends its ship to Python, and swapped back
-    and reclassified, no longer. A swap WITHOUT reclassify is not seen (the
+    subclass and reclassified is listed by the scan, and swapped back and
+    reclassified, no longer. A swap WITHOUT reclassify is not seen (the
     per-class caveat: the row keeps its old class's flag)."""
 
     class SubBank(ws.PhaserBank):
@@ -1395,18 +1291,17 @@ def test_reclassify_repushes_k2_stock(monkeypatch):
                 nc.reclassify(bank)
                 assert _sub_dump(bank)["k2_stock"] == 0
                 assert _scan_rows(w.order)[1] == [(g, nc.slot(g))]
-                assert _verdict(w)[1:] == ([nc.slot(g)], False)
             nc.reclassify(bank)
             assert _sub_dump(bank)["k2_stock"] == 1
-            assert _verdict(w) == ([nc.slot(s) for s in w.order], [], False)
+            assert _scan_rows(w.order)[1] == []
         finally:
             w.close()
 
 
-def test_a_dropped_bank_row_sends_its_ship_to_python(monkeypatch):
+def test_a_dropped_bank_row_keeps_its_place(monkeypatch):
     """A bank row dropped mid-mission (`_drop`): its system's `_children`
-    is re-pushed with -2 in the bank's place, never shortened, so the scan
-    lists the ship and _k2_python_ship sends it to Python."""
+    is re-pushed with -2 in the bank's place, never shortened (the kernel
+    refuses that bank alone), and the scan lists the ship."""
     with monkeypatch.context() as mp:
         w = _scan_world(mp, "k2_scan_drop")
         try:
@@ -1419,7 +1314,7 @@ def test_a_dropped_bank_row_sends_its_ship_to_python(monkeypatch):
             assert after[1] == nc.REF_UNREPRESENTABLE
             assert after[:1] + after[2:] == before[:1] + before[2:]
             assert _scan_rows(w.order)[1] == [(g, nc.slot(g))]
-            assert _verdict(w)[1:] == ([nc.slot(g)], False)
+            assert _verdict(w) == [nc.slot(s) for s in w.order]
         finally:
             w.close()
 
@@ -1443,15 +1338,16 @@ def test_k2_stock_is_repushed_when_the_snapshot_is_taken(monkeypatch):
                 nc.k2_snapshot_stock(host_loop)
                 assert _sub_dump(bank)["k2_stock"] == 1
                 assert _sub_dump(system)["k2_stock"] == 1
-            assert _verdict(w) == ([nc.slot(s) for s in w.order], [], False)
+            assert _scan_rows(w.order)[1] == []
         finally:
             w.close()
 
 
 def test_subclass_override_sends_its_ship_to_python(monkeypatch):
-    """A PhaserBank subclass overriding a K2-only method (not a K1 one, so
-    the mirror's k1_overridden does not catch it) sends its ship to Python
-    (swapped in through reclassify, as the rocks do)."""
+    """A PhaserBank subclass overriding a K2-only method (swapped in
+    through reclassify, as the rocks do): not honoured since Stage 3b, the
+    ship walked natively with nothing refused. (The name is the old
+    behaviour's, kept for the generated deep-tier list.)"""
 
     class SlowDwell(ws.PhaserBank):
         def take_dwell(self):
@@ -1464,18 +1360,21 @@ def test_subclass_override_sends_its_ship_to_python(monkeypatch):
 
     counts = _one_native_step(monkeypatch, patch)
     assert counts["k2_records"] > 0, counts
-    assert counts["k2_python_reasons"]["overridden"] == 1, counts
+    assert not _refusals(counts), counts
 
 
 def test_power_level_override_matches_python(monkeypatch):
     """A PhaserSystem subclass whose GetPowerLevel answers PP_LOW while its
-    `_power_level` (the mirror's) stays PP_HIGH: the kernel would carry the
-    mirror's level on a resting contact, so the ship goes to Python whole
-    (RUN_PYTHON "overridden") and every rest and pulse matches Python's.
-    The class is swapped in through reclassify (its flags re-pushed)."""
+    `_power_level` (the mirror's) stays PP_HIGH: not honoured (the Appc
+    contract), the kernel reads the mirror's level for its pulses and
+    rests and never calls the override. Native only: the Python reference
+    calls it. (The name is the old behaviour's, kept for the generated
+    deep-tier list.)"""
+    called = []
 
     class FixedLevel(ws.PhaserSystem):
         def GetPowerLevel(self):
+            called.append(1)
             return self.PP_LOW
 
     def setup(w, mp):
@@ -1490,17 +1389,27 @@ def test_power_level_override_matches_python(monkeypatch):
             g.SetSingleFire(0)
             g.StartFiring(w.ships["Vorcha"])
 
-    ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 60,
-                              setup=setup)
-    assert _calls(ref, "beam_contact")
-    assert counts["k2_records"] > 0, counts
-    assert counts["k2_python_reasons"]["overridden"] > 0, counts
+    real = nc.k2_phasers
+    during = []
+
+    def k2_spy(*a, **kw):
+        n = len(called)
+        out = real(*a, **kw)
+        during.append(len(called) - n)
+        return out
+    monkeypatch.setattr(nc, "k2_phasers", k2_spy)
+    nat, counts = _native_only(monkeypatch, GALAXY_VORCHA, script, 60,
+                               setup=setup)
+    assert _calls(nat, "beam_contact")
+    assert counts["k2_records"] == 60, counts
+    assert not _refusals(counts), counts
+    assert during and not any(during), during
 
 
 # ── The CONTACT record's points keep Python's object identity ───────────────
 
 def test_contact_points_keep_tier_identity():
-    """`_k2_points` rebuilds a CONTACT's points as the Python made them: the
+    """`_k2_points` rebuilds a drained rest's points as the Python made them: the
     fallback tier's impact IS target_pos, the origin tier's IS emitter_pos,
     the mesh and sphere tiers' are their own points; a missing normal or
     bubble is None."""
@@ -1546,10 +1455,10 @@ def _aim_galaxy_at_a_rowless(mp, w, cls):
 def test_unseen_target_class_with_foreign_override_runs_python_step(
         monkeypatch):
     """The Vor'cha's class is swapped after it registered (no reclassify)
-    to one overriding GetRadius from outside the engine: K2 never saw the
-    class. The Vor'cha is a walked ship, whose LIVE class the scan checks,
-    so _k2_python_ship flags it "whole" and the whole step runs in
-    Python."""
+    to one overriding GetRadius from outside the engine: not honoured
+    (Stage 3b), the Vor'cha is walked by its row and the step stays native
+    with nothing refused. (The name is the old behaviour's, kept for the
+    generated deep-tier list.)"""
     from engine.appc.ships import ShipClass
 
     class Bigger(ShipClass):
@@ -1560,63 +1469,15 @@ def test_unseen_target_class_with_foreign_override_runs_python_step(
         mp.setattr(w.ships["Vorcha"], "__class__", Bigger)
 
     counts = _one_native_step(monkeypatch, patch)
-    assert counts.get("k2_records", 0) == 0, counts
-    assert counts["k2_python_step_reasons"]["patched"] == 1, counts
-
-
-def test_swapped_walked_ship_class_runs_it_in_python_not_its_attackers(
-        monkeypatch):
-    """A walked ship's class swapped after it registered (no reclassify)
-    to one K2 never saw but that overrides nothing: the scan checks a
-    ship's LIVE class, so that ship -- the Vor'cha, and only it -- runs in
-    Python; the step stays native. The Galaxy, whose banks aim at it, stays
-    native: a target's class is read from its row, which a swap without
-    reclassify does not change (a target that never got a row: the rowless
-    tests below)."""
-    from engine.appc.ships import ShipClass
-
-    class Unseen(ShipClass):
-        pass
-
-    seen = []
-
-    def patch(mp, w):
-        mp.setattr(w.ships["Vorcha"], "__class__", Unseen)
-        seen.append((nc.slot(w.ships["Vorcha"]), _verdict(w)))
-
-    counts = _one_native_step(monkeypatch, patch)
-    (vorcha, (_handles, python_ships, whole)), = seen
-    assert python_ships == [vorcha], python_ships
-    assert not whole
-    assert counts["k2_records"] > 0, counts             # the Galaxy's
-    assert counts["k2_python_steps"] == 0, counts
-    assert counts["k2_python_reasons"]["overridden"] == 1, counts
-
-
-def test_rowless_target_of_unseen_class_with_foreign_override_runs_python_step(
-        monkeypatch):
-    """A target of a class K2 never saw (it has no row: no object of it
-    registered), overriding GetRadius from outside the engine: it concerns
-    every bank aiming at it, so the whole step runs in Python."""
-    from engine.appc.ships import ShipClass
-
-    class Bigger(ShipClass):
-        def GetRadius(self):
-            return 2.0 * ShipClass.GetRadius(self)
-
-    def patch(mp, w):
-        _aim_galaxy_at_a_rowless(mp, w, Bigger)
-
-    counts = _one_native_step(monkeypatch, patch)
-    assert counts.get("k2_records", 0) == 0, counts
-    assert counts["k2_python_step_reasons"]["patched"] == 1, counts
+    assert counts["k2_records"] > 0, counts
+    assert not _refusals(counts), counts
 
 
 def test_rowless_target_of_unseen_class_sends_its_ship_to_python(monkeypatch):
-    """A target of a class K2 never saw but that overrides nothing (it has
-    no row): every ship with a bank aiming at it runs in Python; the step
-    stays native. (A walked ship swapped to such a class keeps its row:
-    the swap tests above.)"""
+    """A target of a class K2 never saw (it has no row): every Galaxy bank
+    aimed at it is refused (stale_row: the mirror cannot name the target),
+    each skipped this tick; the Vor'cha's step is native. (The name is the
+    old behaviour's, kept for the generated deep-tier list.)"""
     from engine.appc.ships import ShipClass
 
     class Unseen(ShipClass):
@@ -1626,10 +1487,8 @@ def test_rowless_target_of_unseen_class_sends_its_ship_to_python(monkeypatch):
         _aim_galaxy_at_a_rowless(mp, w, Unseen)
 
     counts = _one_native_step(monkeypatch, patch)
-    assert counts["k2_records"] > 0, counts             # the Vor'cha's
-    assert counts["k2_python_steps"] == 0, counts
-    # The Galaxy (its banks aim at the rowless ship).
-    assert counts["k2_python_reasons"]["overridden"] == 1, counts
+    assert counts["k2_records"] > 0, counts
+    assert set(_refusals(counts)) == {"stale_row"}, counts
 
 
 # ── host_io._h: none (no trace hooks) or a test double (Ruling C2, item 3) ──
@@ -1655,7 +1514,7 @@ def test_no_host_bindings_traces_nothing(monkeypatch):
     points = [c[4] for c in _calls(ref, "beam_contact") if c[2] == "Vorcha"]
     assert points and all(p != centre for p in points), points
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["resolve_hit"] == 0, counts
+    assert counts["k2_refusals"]["resolve_hit"] == 0, counts
 
 
 def test_a_host_bindings_test_double_is_not_honoured(monkeypatch):
@@ -1689,11 +1548,11 @@ def test_a_host_bindings_test_double_is_not_honoured(monkeypatch):
     nat, counts = _native_only(monkeypatch, GALAXY_VORCHA, script, 90,
                                instances=_tracked, setup=setup)
     hit = _hx(TGPoint3(20.0, 255.0, 15.0))
-    points = {c[4] for c in _calls(nat, "apply_hit") if c[2] == "Vorcha"}
+    points = {c[4] for c in _calls(nat, "hit_present") if c[2] == "Vorcha"}
     assert points and hit not in points, points
     assert traced == []
     _native_ran(counts)
-    assert counts["k2_python_step_reasons"]["patched"] == 0, counts
+    assert not _refusals(counts), counts
 
 
 def test_forget_rows_forgets_the_seen_classes():
@@ -1775,16 +1634,15 @@ def test_posed_ship_beams_natively(monkeypatch):
     assert any(c[3] == "Galaxy" for c in _calls(ref, "beam_contact")), \
         "the posed Galaxy never hit"
     _native_ran(counts)
-    assert counts["k2_python_ships"] == 0, counts
-    assert counts["k2_python_reasons"]["posed_ship"] == 0, counts
-    assert counts["k2_python_reasons"]["part_stale"] == 0, counts
+    assert not _refusals(counts), counts
+    assert counts["k2_refusals"]["part_stale"] == 0, counts
     assert counts["k2_posed"]["banks"] > 0, counts
 
 
 def test_lock_on_posed_ship_needs_no_aim_ask(monkeypatch):
     """The Vor'cha locks a Bird of Prey's wing cannon in cruise: the aim
     point (and the arc aim) is the posed mount on the lock's own ship,
-    computed natively -- no ASK aim_point."""
+    computed natively -- no refusal."""
     moved = []
 
     def script(w, t):
@@ -1801,21 +1659,22 @@ def test_lock_on_posed_ship_needs_no_aim_ask(monkeypatch):
     assert moved == [True, True]        # both arms
     assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))
     _native_ran(counts)
-    assert counts["k2_python_ships"] == 0, counts
-    assert counts["k2_ask_queries"]["aim_point"] == 0, counts
+    assert not _refusals(counts), counts
+    assert counts["k2_refusals"]["aim_point"] == 0, counts
     assert counts["k2_posed"]["lock_aims"] > 0, counts
 
 
 @pytest.mark.parametrize("case", ["ship", "lock"])
 def test_stale_slot_falls_back_part_stale(monkeypatch, case):
     """With no step boundary resolving the slots for K2, every one stays
-    unresolved there: a posed firing ship ("ship") or a lock on a posed
-    ship ("lock") hands the firing ship to Python with reason part_stale --
-    never posed_ship, never a stale part read. Equal to Python. (K1 resolves
-    at its own entry and fires: a posed ship with stale slots does not fire
-    at all since fire control went native only, M8.4; K2 then sees the
-    slots stale -- the generation bumped after the pump -- and resolves
-    none.)"""
+    unresolved there: a posed firing ship's bank ("ship") or a lock on a
+    posed ship ("lock") is refused with reason part_stale -- never a stale
+    part read, never Python (Stage 3b: that bank, or that ship, skipped
+    this tick). Native only: the Python reference resolves its own slots.
+    (K1 resolves at its own entry and fires: a posed ship with stale slots
+    does not fire at all since fire control went native only, M8.4; K2 then
+    sees the slots stale -- the generation bumped after the pump -- and
+    resolves none.)"""
     real_k2 = nc.k2_phasers
 
     def k2_stale(*a, **kw):
@@ -1838,11 +1697,10 @@ def test_stale_slot_falls_back_part_stale(monkeypatch, case):
                 v.SetTargetSubsystem(_port_cannon(bop))
                 v.GetPhaserSystem().StartFiring(bop)
 
-    ref, _nat, counts = _both(monkeypatch, LOCK_ON_BOP, script, 120)
-    assert _calls(ref, "beam_contact")
-    assert counts["k2_python_reasons"]["part_stale"] > 0, counts
-    assert counts["k2_python_reasons"]["posed_ship"] == 0, counts
-    assert counts["k2_ask_queries"]["aim_point"] == 0, counts
+    _nat, counts = _native_only(monkeypatch, LOCK_ON_BOP, script, 120)
+    assert counts["k2_records"] == 120, counts
+    assert counts["k2_refusals"]["part_stale"] > 0, counts
+    assert counts["k2_refusals"]["aim_point"] == 0, counts
 
 
 def test_resolve_runs_at_step_boundary(monkeypatch):
@@ -1895,8 +1753,8 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
         callers), callers
     assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))
     _native_ran(counts)
-    assert counts["k2_python_reasons"]["part_stale"] == 0, counts
-    assert counts["k2_ask_queries"]["aim_point"] == 0, counts
+    assert counts["k2_refusals"]["part_stale"] == 0, counts
+    assert counts["k2_refusals"]["aim_point"] == 0, counts
     assert counts["k2_posed"]["lock_aims"] > 0, counts
     assert counts["k1_no_fire"]["part_stale"] == 0, counts
     assert counts["k1_no_fire"]["decision"] == 0, counts
@@ -1927,8 +1785,8 @@ def _manual_moved(bop, p):
 def test_manual_aim_on_posed_target_native(monkeypatch, wings):
     """The Galaxy's Manual Aim pick sits on a Bird of Prey's wing (swung for
     cruise, or swinging home tick by tick): the aim point is the pick as a
-    plain body point (fire control native only, M5), natively -- no ASK
-    aim_point -- also after the pick moves mid-fight, and per tick equal to
+    plain body point (fire control native only, M5), natively -- no
+    refusal -- also after the pick moves mid-fight, and per tick equal to
     Python."""
     moved = []
 
@@ -1955,69 +1813,52 @@ def test_manual_aim_on_posed_target_native(monkeypatch, wings):
     assert moved and all(moved), moved
     assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))
     _native_ran(counts)
-    assert counts["k2_python_ships"] == 0, counts
-    assert counts["k2_ask_queries"]["aim_point"] == 0, counts
+    assert not _refusals(counts), counts
+    assert counts["k2_refusals"]["aim_point"] == 0, counts
 
 
 # ── Review fixes (posed parts, Task 4 fix round 1) ──────────────────────────
 
-def _unnameable_lock(w):
-    """The Galaxy fires at the Bird of Prey locked on a cannon whose mirror
-    row is dropped (native arm only: the off arm has no row): the beam's
-    aim point is Python's (ASK aim_point). (Was a Manual Aim pick for
-    another target, Python's while the box rule aimed: a pick is a plain
-    body point since fire control native only, M5.)"""
-    g, bop = w.ships["Galaxy"], w.ships["BoP"]
-    cannon = _port_cannon(bop)
-    articulation.force_pose(bop, "cruise")
-    g.SetTarget(bop)
-    g.SetTargetSubsystem(cannon)
-    g.GetPhaserSystem().SetSingleFire(0)
-    g.GetPhaserSystem().StartFiring(bop)
-    nc._drop(cannon)
-
-
 def test_generation_bump_inside_an_aim_answer_heals(monkeypatch):
-    """An ASK aim_point answer that bumps the part-map generation (any
-    trigger may fire in Python) must not leave the posed firing ship's bank
-    slots stale for the GEOMETRY that follows (k2_beams.h protocol
-    invariant): run_k2 re-resolves before handing the answer back. The step
-    completes, equal to Python."""
-    real = nc._k2_answer
+    """The part-map generation bumped right before the phaser step (any
+    trigger may move a part between steps): K2 re-resolves the step's ships
+    at its own entry (resolve_stale_part_slots), so the posed Galaxy's bank
+    slots are current for its walk -- no part_stale refusal -- and the step
+    equals Python. (The name is the old behaviour's, an ASK answer's bump,
+    which no longer exists: no Python runs mid-walk since Stage 3b; kept
+    for the generated deep-tier list.)"""
+    real = nc.k2_phasers
     bumps = []
 
-    def answer_then_bump(rec, *a, **kw):
-        out = real(rec, *a, **kw)
-        if rec[1] == "aim_point":
-            nc.bump_part_gen()
-            # ... and the step memo forgotten (as a hit does), so GEOMETRY
-            # computes the bank's mount afresh instead of reusing K1's.
-            step_memo.forget()
-            bumps.append(rec[1])
-        return out
-
-    monkeypatch.setattr(nc, "_k2_answer", answer_then_bump)
+    def bump_then_k2(*a, **kw):
+        nc.bump_part_gen()
+        bumps.append(1)
+        return real(*a, **kw)
+    monkeypatch.setattr(nc, "k2_phasers", bump_then_k2)
 
     def script(w, t):
+        g, bop = w.ships["Galaxy"], w.ships["BoP"]
         if t == 0:
-            _pose_galaxy_phasers(w.ships["Galaxy"])
-            _unnameable_lock(w)
+            _pose_galaxy_phasers(g)
+            articulation.force_pose(bop, "cruise")
+            g.SetTarget(bop)
+            g.GetPhaserSystem().SetSingleFire(0)
+            g.GetPhaserSystem().StartFiring(bop)
 
     ref, _nat, counts = _both(monkeypatch, LOCK_ON_BOP, script, 60)
-    assert bumps, "no aim_point ASK was answered"
+    assert bumps
     assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["aim_point"] > 0, counts
-    assert counts["k2_python_reasons"]["part_stale"] == 0, counts
+    assert counts["k2_refusals"]["part_stale"] == 0, counts
     assert counts["k2_posed"]["banks"] > 0, counts
 
 
 def test_remaining_aim_point_asks_match_python(monkeypatch):
-    """The aim point that is still Python's, end to end: a lock the mirror
-    cannot name (its row dropped). It ASKs aim_point after the drop, per
-    tick equal to Python. (A Manual Aim pick for another target or with a
-    stale slot was Python's too, until a pick became a plain body point:
-    fire control native only, M5.)"""
+    """A lock the mirror cannot name (its row dropped): the aim point cannot
+    be read, so each of the Vor'cha's banks is refused (aim_point: it does
+    not fire this tick) from the drop on; never Python. Native only: the
+    Python reference has no rows to drop. (The name is the old behaviour's,
+    kept for the generated deep-tier list.)"""
 
     def script(w, t):
         v, bop = w.ships["Vorcha"], w.ships["BoP"]
@@ -2028,40 +1869,39 @@ def test_remaining_aim_point_asks_match_python(monkeypatch):
             v.SetTargetSubsystem(cannon)
             v.GetPhaserSystem().SetSingleFire(0)
             v.GetPhaserSystem().StartFiring(bop)
-        elif t == 30:
-            nc._drop(cannon)        # native arm only: the off arm has no row
+        elif t == 60:
+            nc._drop(cannon)
 
-    ref, _nat, counts = _both(monkeypatch, LOCK_ON_BOP, script, 90)
-    assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))
+    nat, counts = _native_only(monkeypatch, LOCK_ON_BOP, script, 120)
+    hits = [c[1] for c in _calls(nat, "beam_contact") if c[2] == "BoP"]
+    assert hits and max(hits) <= 61, hits
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["aim_point"] > 0, counts
+    assert counts["k2_refusals"]["aim_point"] > 0, counts
     assert counts["k2_posed"]["lock_aims"] > 0, counts
 
 
 # ── Round trips Task 3: resting contacts batched, offline stops logged ──────
 #
-# A resting CONTACT (`flush_dwell <= 0`: _phaser_contact's beam_contact
-# branch, presentation only) never comes back on a record: the kernel queues
-# it, in walk order, with its power level, shields answer, instance and view
-# offset as they were at contact time, and the queue is presented once,
-# after DONE (combat_k2_drain; spec 2026-11-02 §4.3-4.4): the shield splashes
-# it can, natively, by the drain itself; the rest by run_k2's Python batch,
-# from the entries the drain returns. A SYSTEM_STOP on an
-# offline system whose banks are all idle is the system's five writes and
-# each bank's StopFiring writes, logged.
+# A resting contact (`flush_dwell <= 0`: _phaser_contact's beam_contact
+# branch, presentation only): the kernel queues it, in walk order, with its
+# power level, shields answer, instance and view offset as they were at
+# contact time, and the queue is presented once, after DONE (combat_k2_drain;
+# spec 2026-11-02 §4.3-4.4): the shield splashes it can, natively, by the
+# drain itself; the rest by run_k2's Python batch, from the entries the
+# drain returns. An offline system whose banks are all idle is stopped with
+# the system's five writes and each bank's StopFiring writes, logged.
 
 def _spy_k2_records(mp, log):
-    """Log every K2 record as it is returned, before Python acts on it --
-    (kind, its own flush (CONTACT) or None) -- and every drain: ("DRAIN",
-    [(flush, level, shields) of each entry it returned], how many it
-    presented natively)."""
+    """Log every K2 record as it is returned (DONE: the only kind since
+    Stage 3b) -- ("DONE", None) -- and every drain: ("DRAIN", [(flush,
+    level, shields) of each entry it returned], how many it presented
+    natively)."""
     names = {v: k for k, v in _h.combat_k2_kinds().items()}
     real, real_drain = _h.combat_k2_next, _h.combat_k2_drain
 
     def spy():
         rec = real()
-        kind = names[rec[0]]
-        log.append((kind, rec[14] if kind == "CONTACT" else None))
+        log.append((names[rec[0]], None))
         return rec
 
     def drain_spy():
@@ -2105,9 +1945,8 @@ def _spy_presentation(w, mp):
 
 def test_resting_contacts_presented_after_the_steps_last_record(
         monkeypatch):
-    """A volley each way, the Vor'cha's shields up and then down. No
-    resting contact comes back on a record (a CONTACT record is a damage
-    pulse): each tick's resting contacts are presented after the step's
+    """A volley each way, the Vor'cha's shields up and then down. Each
+    tick's resting contacts are presented after the step's one record,
     DONE, from its one drain -- the Vor'cha's shield splashes by the drain
     itself (it has an instance in the viewed set), in walk order, exactly
     the shield hits the Python step pushes; every other contact (the
@@ -2137,15 +1976,15 @@ def test_resting_contacts_presented_after_the_steps_last_record(
                              instances=_tracked, setup=setup)
     assert _calls(ref, "vfx") and _calls(ref, "shield_hit"), ref.calls[:10]
     _native_ran(counts)
-    assert counts["k2_python_ships"] == 0, counts
+    assert not _refusals(counts), counts
     resting = _calls(nat, "beam_contact")
     native = counts.get("k2_present_native", 0)
     assert native > 0 and resting, (counts, len(resting))
     assert counts.get("k2_batched_contacts", 0) == len(resting) + native, \
         counts
     assert counts.get("k2_present_python", 0) == len(resting), counts
-    contacts = [r[1] for r in log if r[0] == "CONTACT"]
-    assert contacts and all(f > 0.0 for f in contacts), contacts
+    assert {r[0] for r in log} == {"DONE", "DRAIN", "beam_contact"}, \
+        log[:10]
     # Every presentation follows the step's DONE and its drain: the drain
     # presents its native ones, then one beam_contact per entry it returned;
     # nothing is presented between records.
@@ -2195,11 +2034,11 @@ def _lit_setup(w, mp):
 
 def test_rest_keeps_level_and_shields_from_contact_time(monkeypatch):
     """Review Focus. The pulse's handler (after_hit) drops the Galaxy's
-    phasers to PP_LOW and the Vor'cha's shields. Python presents the earlier
-    banks' resting contacts BEFORE the pulse, at PP_HIGH on the shields; K2
-    presents them after the step, from the values its queue took at contact
-    time, so tick_damage (PHASER_INTENSITY_SCALE[level]) and the shield
-    branch still equal Python's."""
+    phasers to PP_LOW and the Vor'cha's shields -- at the tick boundary,
+    where the pulse's HIT_PRESENT is delivered in both arms (Stage 3b: no
+    handler runs inside the walk). The earlier banks' resting contacts are
+    presented from the values the kernel's queue took at contact time
+    (PP_HIGH, on the shields), equal to Python's."""
     log = []
     _spy_k2_records(monkeypatch, log)
 
@@ -2226,14 +2065,11 @@ def test_rest_keeps_level_and_shields_from_contact_time(monkeypatch):
     assert ref.dropped == nat.dropped == [1]
     rest = len(nat.lit) - 1
     first = [c for c in ref.calls if c[1] == 1
-             and c[0] in ("beam_contact", "apply_hit")]
+             and c[0] in ("beam_contact", "hit_present")]
     assert [c[0] for c in first[:rest + 1]] == \
-        ["beam_contact"] * rest + ["apply_hit"], first
+        ["beam_contact"] * rest + ["hit_present"], first
     assert all(c[-1] == _hx(True) for c in first[:rest]), first
-    # The pulse's record comes first; the drain after DONE carries the
-    # earlier banks, each with the level it had at contact time.
-    pulse = next(i for i, r in enumerate(log) if r[0] == "CONTACT")
-    drain = next(r for r in log[pulse:] if r[0] == "DRAIN")
+    drain = next(r for r in log if r[0] == "DRAIN")
     ws_ = nat.ships["Galaxy"].GetPhaserSystem()
     assert [(lvl, sh) for _f, lvl, sh in drain[1]][:rest] == \
         [(ws_.PP_HIGH, True)] * rest, drain
@@ -2244,12 +2080,10 @@ def test_rest_keeps_level_from_contact_time_on_the_hull(monkeypatch):
     """The carried power level alone, on the hull branch. The Vor'cha's
     shields are off from the start, so every resting contact takes the hull
     path, where tick_damage (PHASER_INTENSITY_SCALE[level]) sets the flash
-    and its spark burst; the pulse's handler only drops the Galaxy's
-    phasers to PP_LOW. Python presents the earlier banks' rests BEFORE the
-    pulse, at PP_HIGH; K2 presents them after the step from the level its
-    queue took at contact time, so their beam_contact rows (tick_damage by
-    .hex()) and the hit VFX they spawn still equal Python's -- a level read
-    at the drain would present them at PP_LOW."""
+    and its spark burst; the pulse's handler (at the tick boundary) only
+    drops the Galaxy's phasers to PP_LOW. The rests are presented from the
+    level the queue took at contact time (PP_HIGH): their beam_contact rows
+    (tick_damage by .hex()) and the hit VFX they spawn equal Python's."""
     log = []
     _spy_k2_records(monkeypatch, log)
 
@@ -2279,14 +2113,13 @@ def test_rest_keeps_level_from_contact_time_on_the_hull(monkeypatch):
         host_loop.PHASER_INTENSITY_SCALE[ws_.PP_LOW]
     rest = len(nat.lit) - 1
     first = [c for c in ref.calls if c[1] == 1
-             and c[0] in ("beam_contact", "apply_hit")]
+             and c[0] in ("beam_contact", "hit_present")]
     assert [c[0] for c in first[:rest + 1]] == \
-        ["beam_contact"] * rest + ["apply_hit"], first
+        ["beam_contact"] * rest + ["hit_present"], first
     # The hull branch, and compared (not a ShieldedContact).
     assert all(c[-1] == _hx(False) and not isinstance(c, ShieldedContact)
                for c in first[:rest]), first
-    pulse = next(i for i, r in enumerate(log) if r[0] == "CONTACT")
-    drain = next(r for r in log[pulse:] if r[0] == "DRAIN")
+    drain = next(r for r in log if r[0] == "DRAIN")
     assert [(lvl, sh) for _f, lvl, sh in drain[1]][:rest] == \
         [(ws_.PP_HIGH, False)] * rest, drain
     assert ws_.GetPowerLevel() == ws_.PP_LOW
@@ -2294,9 +2127,10 @@ def test_rest_keeps_level_from_contact_time_on_the_hull(monkeypatch):
 
 def test_rest_on_target_killed_later_in_step_presents_once(monkeypatch):
     """Review Focus 1 (ruling Q4). The pulse's handler kills the Vor'cha
-    (SetDead) after the earlier banks' contacts were queued: each still
-    presents exactly once, on the dead target, and nothing raises; the next
-    tick the banks see a dead target and present nothing more."""
+    (SetDead, at the tick boundary) after the earlier banks' contacts were
+    queued: each still presents exactly once, on the dead target, and
+    nothing raises; the next tick the banks see a dead target and present
+    nothing more."""
 
     def setup(w, mp):
         _lit_setup(w, mp)
@@ -2329,8 +2163,8 @@ def test_drained_rest_naming_a_freed_object_is_skipped(monkeypatch):
     before the free. The other entries still present."""
     nc.configure(ON)
     ran = []
-    monkeypatch.setattr(nc, "_k2_run_contact",
-                        lambda c, *a, **kw: ran.append(c[0]))
+    monkeypatch.setattr(nc, "_k2_present_rest",
+                        lambda e, *a, **kw: ran.append(e[0]))
     walk = nc._K2Walk()
     live = App.ShipClass_Create("Live")
     h = nc.slot(live)
@@ -2351,13 +2185,13 @@ def test_batch_reraises_the_first_raise_noting_the_later_ones(monkeypatch):
     nc.configure(ON)
     ran = []
 
-    def run(c, *a, **kw):
+    def run(e, *a, **kw):
         ran.append(len(ran))
         if len(ran) == 1:
             raise KeyError("first")
         if len(ran) == 3:
             raise ValueError("third")
-    monkeypatch.setattr(nc, "_k2_run_contact", run)
+    monkeypatch.setattr(nc, "_k2_present_rest", run)
     ship = App.ShipClass_Create("Live")
     h = nc.slot(ship)
     row = (h, h, h, h) + (None,) * 10 + (2, None, None)
@@ -2370,10 +2204,11 @@ def test_batch_reraises_the_first_raise_noting_the_later_ones(monkeypatch):
 
 
 def test_abandoned_step_presents_nothing_next_step(monkeypatch):
-    """Review Focus 3. The pulse's handler raises after the earlier banks'
-    contacts were queued: run_k2 abandons the session, so those contacts
-    are never presented -- not that tick, and not by the next tick's
-    drain, which presents only its own."""
+    """Review Focus 3. The drain's Python batch raises on its first entry
+    (the only Python a K2 session runs before it ends): run_k2 abandons the
+    session, so the rest of that batch is the batch's to finish (it does,
+    then re-raises: test_batch_reraises...), and the next tick's drain
+    presents only its own."""
 
     class Boom(Exception):
         pass
@@ -2383,20 +2218,20 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
         try:
             _lit_setup(w, mp)
             raised = []
+            real = nc._k2_present_rest
 
-            def boom(w):
+            def boom(e, *a, **kw):
                 if not raised:
                     raised.append(w.n)
                     raise Boom()
-            w.after_hit.append(boom)
+                return real(e, *a, **kw)
+            mp.setattr(nc, "_k2_present_rest", boom)
             log = []
             _spy_k2_records(mp, log)
             with pytest.raises(Boom):
                 w.tick(before=lambda w: _lit_volley(w))
             assert raised == [1]
             assert not _h.combat_k2_open()
-            assert _calls(w, "beam_contact") == []
-            assert not any(r[0] == "DRAIN" for r in log), log
             assert _h.combat_k2_drain() == []
             nc.audit_mirror()
             assert nc.audit_failures() == [], nc.audit_failures()
@@ -2407,7 +2242,8 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
             drains = [r for r in log if r[0] == "DRAIN"]
             assert len(drains) == 1 \
                 and len(drains[0][1]) + drains[0][2] == queued > 0
-            assert [c[1] for c in _calls(w, "beam_contact")] == [2] * queued
+            assert [c[1] for c in _calls(w, "beam_contact")
+                    if c[1] == 2] == [2] * queued
         finally:
             w.close()
 
@@ -2741,13 +2577,13 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry,
 
 
 def test_damage_pulse_handler_starts_another_ships_k1_session(monkeypatch):
-    """Final review, Review Focus 2. A damage pulse's apply_hit handler
-    (after_hit) pulls another ship's trigger -- StartFiring, whose immediate
-    update_weapons runs a K1 session nested inside the K2 step -- while
-    resting contacts queued before the pulse wait for the drain, and a
-    third ship's offline phaser stop is logged writes later in the same
-    step. Per tick, every call, event and field equals the Python arm
-    (presentation as a multiset)."""
+    """Final review, Review Focus 2. A damage pulse's handler (after_hit, at
+    the tick boundary where its HIT_PRESENT is delivered: Stage 3b, no
+    handler runs inside the walk) pulls another ship's trigger --
+    StartFiring, whose immediate update_weapons runs a K1 session -- while
+    a third ship's offline phaser stop is logged writes in the step. Per
+    tick, every call, event and field equals the Python arm (presentation
+    as a multiset)."""
     log = []
     _spy_k2_records(monkeypatch, log)
     ships = GALAXY_VORCHA + (("Dark", "vorcha", (-30.0, -240.0, 0.0), 0.0),)
@@ -2759,14 +2595,11 @@ def test_damage_pulse_handler_starts_another_ships_k1_session(monkeypatch):
         w.lit = _banks_in_arc(g, v)
         assert len(w.lit) >= 2, w.lit
         w.started = []
-        w.at_hook = None
 
         def start_other(w):
             if w.started:
                 return
             w.started.append(w.n)
-            if w.native:
-                w.at_hook = len(log) - 1
             vs = w.ships["Vorcha"].GetPhaserSystem()
             vs.SetSingleFire(0)
             vs.StartFiring(w.ships["Galaxy"])
@@ -2783,10 +2616,7 @@ def test_damage_pulse_handler_starts_another_ships_k1_session(monkeypatch):
     ref, nat, counts = _both(monkeypatch, ships, script, 60, setup=setup)
     _native_ran(counts)
     assert ref.started == nat.started == [1]
-    kind, flush = log[nat.at_hook]
-    assert kind == "CONTACT" and flush > 0.0, log[nat.at_hook]
-    drain = next(r for r in log[nat.at_hook:] if r[0] == "DRAIN")
-    assert drain[1], drain              # the rests queued before the pulse
+    assert next(r for r in log if r[0] == "DRAIN")[1], log[:4]
     assert counts["k2_logged_system_stop"] > 0, counts
     assert counts["k1_records"] > 0, counts
     assert any(e[0] == App.ET_WEAPON_FIRED and e[1].startswith("Vorcha/")
@@ -2880,19 +2710,15 @@ def test_a_k2_session_outside_the_scope_delivers_at_its_end(monkeypatch):
             w.close()
 
 
-# ── THE DAMAGE PULSE (native damage, Task 4) ────────────────────────────────
+# ── THE DAMAGE PULSE (native damage, Task 4; Stage 3b §3.2) ─────────────────
 #
-# The World spies on combat.apply_hit, and a spy ON it is obeyed: every
-# pulse is then a CONTACT record and Python's (every scenario above runs
-# that path). These setups take the spy off, so the pulses land in the
-# walk; the hits are compared as their HIT_PRESENT delivers them.
-
-_STOCK_APPLY_HIT = combat.apply_hit
-
+# Every scenario above lands its pulses natively (the World observes the
+# hits as their HIT_PRESENT delivers them). These pin the pulse itself, and
+# that neither a spy on combat.apply_hit nor a patched method is obeyed.
 
 def _native_hits(w, mp):
-    mp.setattr(combat, "apply_hit", _STOCK_APPLY_HIT)
-    spy_hits(mp, w.calls, lambda: w.n, w.label, _hx)
+    """No setup left to do: the World observes the hits through spy_hits
+    and nothing gates the kernel's pulses (kept for the tests' setup)."""
 
 
 def _volley(w, t):
@@ -2910,13 +2736,31 @@ def test_pulses_land_in_the_walk(monkeypatch):
     assert any(e[0] == App.ET_WEAPON_HIT for e in ref.events)
     _native_ran(counts)
     assert counts["k2_native_pulses"] > 0, counts
-    assert counts["k2_pulse_python"] == 0, counts["k2_pulse_python_reasons"]
+    assert not _refusals(counts), counts
 
 
 def test_a_spy_on_apply_hit_hands_every_pulse_back(monkeypatch):
-    _ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, _volley, 240)
-    assert counts["k2_native_pulses"] == 0, counts
-    assert counts["k2_pulse_python_reasons"]["not_ok"] > 0, counts
+    """A spy on combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
+    Appc contract): every pulse lands natively and the spy never sees a
+    phaser hit in the native arm (the reference arm's Python calls it).
+    (The name is the old behaviour's, kept for the generated deep-tier
+    list.)"""
+    seen = []
+
+    def setup(w, mp):
+        real = combat.apply_hit
+
+        def spy(*a, _w=w, **kw):
+            seen.append((_w.native, kw.get("weapon_type")))
+            return real(*a, **kw)
+        mp.setattr(combat, "apply_hit", spy)
+
+    _ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, _volley, 240,
+                               setup=setup)
+    assert counts["k2_native_pulses"] > 0, counts
+    assert not _refusals(counts), counts
+    assert (False, "phaser") in seen, seen[:5]
+    assert (True, "phaser") not in seen, seen[:5]
 
 
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
@@ -2945,7 +2789,7 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
 
     _ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, _volley, 240,
                                setup=setup)
-    assert counts["k2_pulse_python"] == 0, counts["k2_pulse_python_reasons"]
+    assert not _refusals(counts), counts
     assert counts["k2_native_pulses"] > 0, counts
     assert ("IsImmuneToDamage", False) in seen, seen  # the reference's
     assert ("ApplyDamage", False) in seen, seen
@@ -2977,8 +2821,7 @@ def test_a_patched_bank_method_is_not_honoured(monkeypatch):
     _ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, _volley, 240,
                                setup=setup)
     _native_ran(counts)
-    assert counts["k2_python_reasons"]["overridden"] == 0, counts
-    assert counts["k2_pulse_python"] == 0, counts["k2_pulse_python_reasons"]
+    assert not _refusals(counts), counts
     assert counts["k2_native_pulses"] > 0, counts
     assert False in seen, seen                      # the reference's
 
@@ -3003,8 +2846,7 @@ def test_a_patched_ship_method_is_not_honoured(monkeypatch):
     _ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, _volley, 240,
                                setup=setup)
     _native_ran(counts)
-    assert counts["k2_python_reasons"]["overridden"] == 0, counts
-    assert counts["k2_pulse_python"] == 0, counts["k2_pulse_python_reasons"]
+    assert not _refusals(counts), counts
     assert counts["k2_native_pulses"] > 0, counts
     assert False in seen, seen                      # the reference's
     assert True not in seen, seen

@@ -1,0 +1,488 @@
+"""K2 answers or refuses natively (native App layer Stage 3b, Task 3; spec
+docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
+§3.2, §4.1-§4.6).
+
+The K2 beam kernel no longer stops mid-walk for Python (the old ASK,
+CONTACT, RUN_PYTHON, SYSTEM_STOP and BANK_STOP records). A session is one
+`combat_k2_next` call returning DONE:
+
+- the stock-reachable questions are answered natively (§4.3): a target
+  with no real IsDead (a planet) is dead; a non-ship target's shields never
+  block;
+- what the mirror cannot represent is a counted refusal,
+  `counts()["k2_refusals"][reason]`, logged once per reason, with the
+  stated do-nothing outcome (§4.4; e.g. `blocker`: the beam is unblocked);
+- the override-only gates are gone (§4.2): a class override is not
+  honoured, and a spy on combat.apply_hit no longer sends the pulse back;
+- a pulse's damage writes are applied in one batch after the walk, with
+  the DONE record (§3.2).
+"""
+import sys
+
+import pytest
+
+import App
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_k2_next"),
+    reason="native K2 bindings not built")
+
+from engine import host_loop  # noqa: E402
+from engine.appc import beam_blockers  # noqa: E402
+from engine.appc import combat  # noqa: E402
+from engine.appc import hit_feedback  # noqa: E402
+from engine.appc import native_combat as nc  # noqa: E402
+from engine.appc import object_lifetime, ship_death  # noqa: E402
+from engine.appc import passive_state  # noqa: E402
+from engine.appc.objects import DamageableObject  # noqa: E402
+from engine.appc.planet import Planet  # noqa: E402
+from engine.appc.ships import ShipClass_Create  # noqa: E402
+from engine.appc.subsystems import (  # noqa: E402
+    HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
+from tests.helpers.beams import prime_lit_banks  # noqa: E402
+
+ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+DT = 1.0 / 60.0
+HULL = 1000.0
+
+#: Every K2 refusal reason (k2_beams.h K2Refusal), zeros included.
+REASONS = {"unslotted_ship", "not_ship_class", "part_stale", "stale_row",
+           "stub_or_unplaced", "gate", "other", "system_stop", "bank_stop",
+           "can_detect", "aim_point", "shields_block", "bubble",
+           "resolve_hit", "blocker", "pulse_context",
+           "pulse_unrepresentable", "pulse_level", "pulse_fallback"}
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    nc.reset()
+    passive_state.reset()
+    App.g_kSystemWrapper.SetRandomSeed(0)
+    ship_death.reset()
+    object_lifetime.reset()
+    yield
+    if _h.combat_k2_open():
+        _h.combat_k2_abandon()
+    beam_blockers.end_step()
+    nc.reset()
+    passive_state.reset()
+
+
+def _bank(name, cls=PhaserBank):
+    b = cls(name)
+    b._max_charge = 5.0
+    b._charge_level = 5.0
+    b._min_firing_charge = 3.0
+    b._max_damage = 100.0
+    b._max_damage_distance = 1000.0
+    b._max_condition = 100.0
+    b._condition = 100.0
+    b._disabled_percentage = 0.25
+    return b
+
+
+class Scene:
+    """One set, ships in step order, native combat on."""
+
+    def __init__(self, tag):
+        nc.configure(ON)
+        assert nc.enabled()
+        self.tag = tag
+        self.set = App.SetClass_Create()
+        App.g_kSetManager.AddSet(self.set, tag)
+        self.ships = []
+
+    def ship(self, name, at, shielded=False, shields=1000.0):
+        ship = ShipClass_Create(name)
+        ship.SetTranslateXYZ(*at)
+        ship.SetRadius(5.0)
+        ship._hull = HullSubsystem("Hull")
+        ship._hull.SetMaxCondition(HULL)
+        ship._hull.SetCondition(HULL)
+        ss = ShieldSubsystem("Shield Generator")
+        for f in range(ShieldSubsystem.NUM_SHIELDS):
+            ss.SetMaxShields(f, shields)
+        ship.SetShieldSubsystem(ss)
+        if shielded:
+            ship._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
+        self.set.AddObjectToSet(ship, name)
+        self.ships.append(ship)
+        return ship
+
+    def arm(self, shooter, bank_cls=PhaserBank):
+        sys_ = PhaserSystem("Phasers")
+        sys_._max_condition = 100.0
+        sys_._condition = 100.0
+        sys_._disabled_percentage = 0.75
+        sys_.TurnOn()
+        bank = _bank("Bank0", bank_cls)
+        sys_.AddChildSubsystem(bank)
+        shooter.SetPhaserSystem(sys_)
+        return sys_, bank
+
+    def fire(self, shooter, target, bank_cls=PhaserBank):
+        sys_, bank = self.arm(shooter, bank_cls)
+        shooter.SetTarget(target)
+        sys_.StartFiring(target=target)
+        assert prime_lit_banks(sys_) > 0
+        return bank
+
+    def lit_at(self, shooter, target, dwell=0.0):
+        """A bank lit with its beam on at `target`, set on the bank itself
+        (no held fire: fire control leaves it to the beam step)."""
+        _sys, bank = self.arm(shooter)
+        bank._firing = True
+        bank._beam_on_countdown = 0.0
+        bank._dwell = dwell
+        bank._target = target
+        return bank
+
+    def tick(self, n=1):
+        for _ in range(n):
+            host_loop._advance_combat(list(self.ships), dt=DT,
+                                      ship_instances=None,
+                                      planet_instances={})
+            host_loop._combat_tick_boundary()
+
+    def close(self):
+        App.g_kSetManager.DeleteSet(self.tag)
+
+
+@pytest.fixture
+def scene():
+    s = Scene("k2_refusals")
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def nexts(monkeypatch):
+    """Every combat_k2_next record's kind, in order."""
+    log = []
+    real = _h.combat_k2_next
+
+    def spy():
+        rec = real()
+        log.append(rec[0])
+        return rec
+    monkeypatch.setattr(nc._h, "combat_k2_next", spy)
+    return log
+
+
+def _refusals():
+    return {k: n for k, n in nc.counts()["k2_refusals"].items() if n}
+
+
+def _hull(ship):
+    return ship._hull.GetCondition()
+
+
+def _done():
+    return _h.combat_k2_kinds()["DONE"]
+
+
+# ── Native answers (§4.3) ────────────────────────────────────────────────────
+
+def test_planet_target_is_dead_natively(scene, nexts):
+    """A firing bank whose target is a planet (no real IsDead): K2 answers
+    "dead" natively, as K1 rules and as Python's truthy stub answered, so
+    the bank stops. No ASK (one record a session) and no refusal."""
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    planet = Planet()
+    planet.SetTranslateXYZ(0.0, 80.0, 0.0)
+    planet.SetRadius(10.0)
+    scene.set.AddObjectToSet(planet, "Rock")
+    bank = scene.lit_at(shooter, planet)
+    scene.tick()
+    assert not bank.IsFiring()
+    assert nexts == [_done()], nexts
+    assert _refusals() == {}
+
+
+def test_non_ship_target_has_no_shields_natively(scene, nexts, monkeypatch):
+    """A bank's beam resting on a plain DamageableObject: its shields never
+    block (combat.shields_block's stub chain, answered natively, as the
+    beam feed answers it). No ASK, no refusal; the contact is presented
+    with shields_block False."""
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    prop = DamageableObject()
+    prop.SetTranslateXYZ(0.0, 80.0, 0.0)
+    prop.SetRadius(5.0)
+    scene.set.AddObjectToSet(prop, "Prop")
+    contacts = []
+    real = hit_feedback.beam_contact
+
+    def contact_spy(**kw):
+        contacts.append(kw.get("shields_block"))
+        return real(**kw)
+    monkeypatch.setattr(hit_feedback, "beam_contact", contact_spy)
+    scene.lit_at(shooter, prop)
+    scene.tick()
+    assert nexts == [_done()], nexts
+    assert _refusals() == {}
+    assert contacts == [False], contacts
+
+
+# ── Refusals (§4.4) ──────────────────────────────────────────────────────────
+
+def _blocker_scene(scene):
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    blocker = scene.ship("Blocker", (0.0, 50.0, 0.0), shielded=True)
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    scene.fire(shooter, target)
+    return blocker, target
+
+
+def test_row_less_blocker_is_unblocked_and_counted(scene, nexts):
+    """A ship in the line has no mirror row: the blocker question cannot be
+    answered from the mirror, so the beam is unblocked (refusal `blocker`)
+    and the target takes the pulse. The row-less ship itself is refused
+    whole (`unslotted_ship`)."""
+    blocker, target = _blocker_scene(scene)
+    nc._drop(blocker)
+    blocker_hull = _hull(blocker)
+    scene.tick()
+    assert _hull(target) < HULL
+    assert _hull(blocker) == blocker_hull
+    assert nexts == [_done()], nexts
+    r = _refusals()
+    assert r.get("blocker") == 1, r
+    assert set(r) <= {"blocker", "unslotted_ship"}, r
+
+
+def test_refusal_is_logged_once_per_reason(scene, capsys):
+    blocker, _target = _blocker_scene(scene)
+    nc._drop(blocker)
+    scene.tick(3)
+    assert _refusals()["blocker"] == 3
+    err = capsys.readouterr().err
+    assert err.count("k2_refusal blocker") == 1, err
+
+
+# ── Override gates deleted (§4.2) ────────────────────────────────────────────
+
+class _ScriptedBank(PhaserBank):
+    """A mod's bank class overriding a name the kernel stands in for."""
+    calls = 0
+
+    def IsFiring(self):
+        type(self).calls += 1
+        return PhaserBank.IsFiring(self)
+
+
+def test_overridden_bank_class_is_not_honoured(scene, nexts, monkeypatch):
+    """The kernel steps a subclassed bank as stock (the Appc contract): the
+    ship is not handed to Python, the pulse lands natively, and the
+    override is never called by the beam step."""
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    scene.fire(shooter, target, bank_cls=_ScriptedBank)
+    _ScriptedBank.calls = 0
+    before = nc.counts()["k2_native_pulses"]
+    phasers = []
+    real = nc.k2_phasers
+
+    def k2_spy(*a, **kw):
+        n = _ScriptedBank.calls
+        out = real(*a, **kw)
+        phasers.append(_ScriptedBank.calls - n)
+        return out
+    monkeypatch.setattr(nc, "k2_phasers", k2_spy)
+    scene.tick()
+    assert phasers == [0], phasers
+    assert nc.counts()["k2_native_pulses"] > before
+    assert _hull(target) < HULL
+    assert nexts == [_done()], nexts
+    assert _refusals() == {}
+
+
+def test_apply_hit_spy_does_not_gate_the_pulse(scene, monkeypatch, nexts):
+    """A spy on combat.apply_hit (a test's, a mod's) is no longer obeyed:
+    the pulse lands natively and the spy never sees it."""
+    seen = []
+    real = combat.apply_hit
+
+    def spy(*a, **kw):
+        seen.append(kw.get("weapon_type"))
+        return real(*a, **kw)
+    monkeypatch.setattr(combat, "apply_hit", spy)
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    scene.fire(shooter, target)
+    scene.tick()
+    assert "phaser" not in seen, seen
+    assert _hull(target) < HULL
+    assert nc.counts()["k2_native_pulses"] > 0
+    assert nexts == [_done()], nexts
+    assert _refusals() == {}
+
+
+# ── No Python mid-kernel; damage after the walk (§3.2, Ruling 1) ─────────────
+
+def test_walk_makes_no_python_call(scene, monkeypatch):
+    """From the session's first combat_k2_next call to its DONE: no Python
+    'call' event, though the walk crossed what used to stop it -- a planet
+    target (ASK is_dead), a non-ship's shields (ASK shields_block) and a
+    pulse under an apply_hit spy (a CONTACT record for Python). One tick
+    first warms the write applier's per-(type, field) kind cache (its only
+    Python, the weapon write-back Task 8 deletes); the hooked tick
+    re-lights the same beams."""
+    monkeypatch.setattr(combat, "apply_hit",
+                        lambda *a, **kw: None)          # a foreign spy
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    scene.fire(shooter, target)
+    other = scene.ship("Other", (50.0, 0.0, 0.0))
+    planet = Planet()
+    planet.SetTranslateXYZ(50.0, 80.0, 0.0)
+    planet.SetRadius(10.0)
+    scene.set.AddObjectToSet(planet, "Rock")
+    third = scene.ship("Third", (-50.0, 0.0, 0.0))
+    prop = DamageableObject()
+    prop.SetTranslateXYZ(-50.0, 80.0, 0.0)
+    prop.SetRadius(5.0)
+    scene.set.AddObjectToSet(prop, "Prop")
+    lit = [scene.lit_at(other, planet), scene.lit_at(third, prop)]
+    scene.tick()                                        # the warm-up
+
+    for bank in lit:
+        bank._firing = True
+        bank._beam_on_countdown = 0.0
+    assert prime_lit_banks(shooter.GetPhaserSystem()) > 0
+    calls = []
+    real = _h.combat_k2_next
+    done = _done()
+
+    def hook(frame, event, arg):
+        if event == "call" and frame.f_code is not wrapped.__code__:
+            calls.append(frame.f_code.co_name)
+
+    def wrapped():
+        # On from the first call; off once DONE is returned (or a raise).
+        sys.setprofile(hook)
+        try:
+            rec = real()
+        except BaseException:
+            sys.setprofile(None)
+            raise
+        if rec[0] == done:
+            sys.setprofile(None)
+        return rec
+    monkeypatch.setattr(nc._h, "combat_k2_next", wrapped)
+    before = _hull(target)
+    try:
+        scene.tick()
+    finally:
+        sys.setprofile(None)
+    assert calls == [], calls
+    assert _hull(target) < before
+    assert not lit[0].IsFiring()
+    assert _refusals() == {}
+
+
+def test_pulse_damage_lands_after_the_walk(scene, monkeypatch):
+    """The session is one combat_k2_next call: the pulse's damage is in
+    Python only once it returns DONE (the post-walk batch), the record
+    carries the pulse, and its HIT_PRESENT and WEAPON_HIT entries are
+    queued with it."""
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    scene.fire(shooter, target)
+    log = []
+    real = _h.combat_k2_next
+
+    def spy():
+        hull, size = _hull(target), _h.combat_effect_size()
+        rec = real()
+        log.append((rec[0], hull, _hull(target), _h.combat_effect_size() - size,
+                    list(_h.combat_k2_last_hits())))
+        return rec
+    monkeypatch.setattr(nc._h, "combat_k2_next", spy)
+    scene.tick()
+    assert len(log) == 1, log
+    kind, before, after, queued, hits = log[0]
+    assert kind == _done()
+    assert before == HULL
+    assert after < HULL
+    assert len(hits) == 1, hits
+    assert queued >= 2, log           # HIT_PRESENT and WEAPON_HIT
+    assert _refusals() == {}
+
+
+# ── The protocol ─────────────────────────────────────────────────────────────
+
+def test_k2_session_returns_only_done():
+    assert _h.combat_k2_kinds() == {"DONE": 0}
+    assert not hasattr(_h, "combat_k2_answer")
+
+
+def test_counts_name_refusals():
+    c = nc.counts()
+    for gone in ("k2_python_reasons", "k2_ask_queries", "k2_asks",
+                 "k2_python_ships", "k2_pulse_python",
+                 "k2_pulse_python_reasons", "k2_python_steps",
+                 "k2_python_step_reasons"):
+        assert gone not in c, (gone, sorted(c))
+    assert set(c["k2_refusals"]) == REASONS
+    for name in ("_k2_python_ship", "_k2_python_candidates", "_k2_answer",
+                 "_k2_blocker_answer", "_k2_run_contact", "_k2_contact",
+                 "_k2_step_fallback", "_kdmg_apply_hit_stock",
+                 "_K2_STEP_REASONS"):
+        assert not hasattr(nc, name), name
+
+
+def test_plain_dict_instances_run_natively(scene, nexts):
+    """A ship_instances that is a plain mapping no longer sends the step to
+    Python (the `instances` stand-down is deleted): its table is sent each
+    step."""
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    scene.fire(shooter, target)
+    host_loop._advance_combat(list(scene.ships), dt=DT, ship_instances={},
+                              planet_instances={})
+    host_loop._combat_tick_boundary()
+    assert nexts == [_done()], nexts
+    assert _hull(target) < HULL
+
+
+def test_audit_does_not_stand_k2_down(scene, nexts):
+    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1",
+                  "DAUNTLESS_NATIVE_AUDIT": "1"})
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    scene.fire(shooter, target)
+    scene.tick()
+    assert nexts == [_done()], nexts
+    assert _hull(target) < HULL
+
+
+class _K2Kinds:
+    """The real module with combat_k2_kinds answering `kinds`."""
+
+    def __init__(self, real, kinds):
+        self._real, self._kinds = real, kinds
+
+    def __getattr__(self, name):
+        if name == "combat_k2_kinds":
+            return lambda: dict(self._kinds)
+        return getattr(self._real, name)
+
+
+def test_a_k2_build_with_asks_fails_the_self_check(monkeypatch):
+    """A K2 kernel with any record kind but DONE is a stale build: configure
+    raises naming it."""
+    nc.reset()
+    stale = dict(_h.combat_k2_kinds(), ASK=5)
+    monkeypatch.setattr(nc, "_h", _K2Kinds(_h, stale))
+    with pytest.raises(RuntimeError, match="self-check.*K2"):
+        nc.configure({})
+    assert not nc._enabled
+    nc.reset()
+    monkeypatch.setattr(nc, "_h", _h)
+    nc.configure({})
+    assert nc._enabled

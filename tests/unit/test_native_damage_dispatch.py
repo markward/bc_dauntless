@@ -190,7 +190,10 @@ def test_apply_hit_hands_back_an_unrepresentable_target():
     assert ship.GetHull().GetCondition() == 500.0   # all absorbed
 
 
-def test_a_foreign_subsystem_class_runs_the_reference():
+def test_a_foreign_subsystem_class_is_not_honoured():
+    """Stage 3b §4.2 (the Appc contract): a subclass's own
+    GetConditionPercentage is not obeyed; the native chain writes the
+    condition and the watcher reads the stock percentage."""
     class Odd(ShipSubsystem):
         def GetConditionPercentage(self):
             return 0.25
@@ -199,9 +202,9 @@ def test_a_foreign_subsystem_class_runs_the_reference():
     nc.configure(ON)
     odd.GetConditionWatcher()
     odd.SetCondition(80.0)
-    assert odd.GetConditionWatcher()._value == 0.25     # Odd's own reading
-    assert nc.damage_counts()["conditions"] == 0
-    assert nc.damage_counts()["fallbacks"] == 1
+    assert odd.GetConditionWatcher()._value == 0.8      # the stock reading
+    assert nc.damage_counts()["conditions"] == 1
+    assert nc.damage_counts()["fallbacks"] == 0
 
 
 def test_a_foreign_watcher_runs_the_reference():
@@ -335,9 +338,10 @@ def test_the_cloak_class_patched_after_the_first_hit_is_not_honoured(
     assert nc.damage_counts()["hits"] == 2
 
 
-def test_a_cloak_subclass_with_its_own_predicate_runs_the_reference():
-    """A cloak class whose IsCloaking is not the stock one (a mod's) is a
-    class the native hit does not stand in for, from its first row."""
+def test_a_cloak_subclass_with_its_own_predicate_is_not_honoured():
+    """Stage 3b §4.2 (the Appc contract): a cloak class whose IsCloaking is
+    its own (a mod's) is walked as the stock cloak: the hit stays native and
+    reads the mirrored cloak state, so the shields still bite."""
     from engine.appc.subsystems import CloakingSubsystem
 
     class Fading(CloakingSubsystem):
@@ -347,8 +351,8 @@ def test_a_cloak_subclass_with_its_own_predicate_runs_the_reference():
     nc.configure(ON)
     faces = _shield_faces(ship)
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
-    assert nc.damage_counts()["hits"] == 0
-    assert _shield_faces(ship) == faces
+    assert nc.damage_counts()["hits"] == 1
+    assert _shield_faces(ship) != faces
 
 
 def test_an_instance_patch_on_the_cloak_is_not_honoured():

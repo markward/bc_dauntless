@@ -307,8 +307,9 @@ enum class Field : int32_t {
     // taken). Like every class flag it goes stale when an object's
     // `__class__` is swapped WITHOUT native_combat.reclassify: the row keeps
     // its old class's flag. The scan reads only a SHIP's class live (per
-    // class, as native_combat._k2_unseen: caught while the new class is
-    // unseen); a system's or bank's swap without reclassify is not caught.
+    // class: caught while the new class is unseen); a system's or bank's
+    // swap without reclassify is not caught. (Since Stage 3b nothing acts
+    // on the scan's verdict: k2_scan.h.)
     k2_stock,
     // Stage 1 collisions (collision_frames.h). Object: ShipClass's
     // _warp_engine_subsystem, a Subsystem ref (-1 none). Subsystem:

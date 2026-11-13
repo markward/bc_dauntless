@@ -324,19 +324,19 @@ def test_combat_step_matches_python(monkeypatch, ticks_per_frame):
         assert entries["AMMO_CONSUMED"] == launches, (name, counts)
         assert entries["SPAWN"] == launches + logged["pulse_launch"], (
             name, counts)
-    # K2 stands down under the audit; with native on its resting contacts
-    # were queued for the drain and every one presented by the Python batch
-    # (spec 2026-11-02 §4.3-4.4): headless, no ship has an instance, so the
-    # drain presents none itself. No phaser system is switched off here
-    # (k2_logged_system_stop measured 0).
-    assert counts["on"]["k2_batched_contacts"] > 0, counts
-    # Native damage Task 4: every damage pulse applied in the walk, none
-    # handed back as a CONTACT record.
-    assert counts["on"]["k2_native_pulses"] > 0, counts
-    assert counts["on"]["k2_pulse_python"] == 0, counts
-    assert counts["on"]["k2_present_native"] == 0, counts
-    assert counts["on"]["k2_present_python"] == \
-        counts["on"]["k2_batched_contacts"], counts
-    assert counts["audit"]["k2_batched_contacts"] == 0, counts
+    # K2 runs under the audit too (Stage 3b §4.5: it no longer stands
+    # down); its resting contacts were queued for the drain and every one
+    # presented by the Python batch (spec 2026-11-02 §4.3-4.4): headless,
+    # no ship has an instance, so the drain presents none itself. No phaser
+    # system is switched off here (k2_logged_system_stop measured 0).
+    for name in ("on", "audit"):
+        assert counts[name]["k2_batched_contacts"] > 0, (name, counts)
+        # Native damage Task 4: every damage pulse applied in the walk,
+        # none refused (Stage 3b: the pulse_* refusals).
+        assert counts[name]["k2_native_pulses"] > 0, (name, counts)
+        assert not any(counts[name]["k2_refusals"].values()), (name, counts)
+        assert counts[name]["k2_present_native"] == 0, (name, counts)
+        assert counts[name]["k2_present_python"] == \
+            counts[name]["k2_batched_contacts"], (name, counts)
     print("native-combat-step counts (tpf=%d):" % ticks_per_frame, counts,
           "events:", len(ref_events), "queued:", len(ref_queued.rows))

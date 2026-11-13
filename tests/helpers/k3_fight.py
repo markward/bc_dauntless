@@ -945,8 +945,8 @@ def weapon_rows(label, systems, weapons):
 #: claims is no hand-back at all, in K1, K2 or K3.
 _POSED_ZERO = (
     [("k1_no_fire", None, why) for why in ("part_stale", "decision")]
-    + [("k2_python_reasons", None, why)
-       for why in ("posed_ship", "part_stale")]
+    + [("k2_refusals", None, why)
+       for why in ("part_stale", "aim_point")]
     + [("k3_steer_reasons", None, why)
        for why in ("posed_target", "part_stale", "mount_stale")])
 

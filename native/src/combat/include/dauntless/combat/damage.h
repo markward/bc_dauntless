@@ -48,8 +48,10 @@
 //
 // FALLBACK. Like the geometry (weapon_geometry.h), a call throws
 // std::invalid_argument when it cannot answer exactly as the Python would: a
-// ref it reaches is unrepresentable or gone, a class the chain hands to
-// Python (dmg_class DMG_PYTHON, dmg_ship 0), a condition watcher it cannot
+// ref it reaches is unrepresentable or gone, a class the chain has no port
+// for (dmg_class DMG_PYTHON: not a ShipSubsystem; dmg_ship 0: not a
+// ShipClass -- by what the class IS, never by what it overrides: Stage 3b
+// spec §4.2), a condition watcher it cannot
 // stand in for (-1), a face list that is not six long, a posed mount whose
 // slot is stale, a zero hull-box axis (Python's ZeroDivisionError). Before
 // throwing it RESTORES every mirror value it wrote and truncates `out` to

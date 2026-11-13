@@ -2,8 +2,9 @@
 
 Spec docs/superpowers/specs/2026-11-11-beam-blocking-design.md §5 (the K2
 kernel's BLOCK state; k2_beams.h, THE BLOCKER). Each test builds the same
-seeded scene twice -- native combat on (the K2 kernel walks `cb.phasers` and
-asks Python only what it cannot answer) and off (host_loop's Python step) --
+seeded scene twice -- native combat on (the K2 kernel walks `cb.phasers`;
+since Stage 3b a blocker question the mirror cannot answer is the refusal
+`blocker`, unblocked, never Python) and off (host_loop's Python step) --
 runs the whole combat step for a number of ticks, and compares with `==`:
 
 - the ordered (destination, firing object, damage.hex()) of every captured
@@ -102,7 +103,8 @@ def _bank(name):
 
 class _ShieldedProp(DamageableObject):
     """A non-ShipClass object with a real GetShields: the case the native
-    blocker cannot answer (beam_block.h, NeedPython), so the kernel ASKs."""
+    blocker cannot answer (beam_block.h, NeedPython): the kernel refuses
+    the question (`blocker`), the beam unblocked."""
 
     def GetShields(self):
         return None
@@ -113,7 +115,8 @@ class _ShieldedProp(DamageableObject):
 
 class _CloakedByScript(ShipClass):
     """A mod's ship class whose IsHidden is its own: the mirror's `_hidden`
-    says visible, the Python says hidden (THE BLOCKER, CLASS OVERRIDES)."""
+    says visible, the Python says hidden. Not obeyed natively (the Appc
+    contract, Stage 3b spec §4.2)."""
 
     def IsHidden(self):
         return 1
@@ -238,7 +241,6 @@ def _both(build, ticks=TICKS):
 
 def _native_ran(counts):
     assert counts.get("k2_records", 0) > 0, counts
-    assert counts.get("k2_python_steps", 0) == 0, counts
 
 
 def _shooter_blocker_target(s, blocker_at=(0.0, 50.0, 0.0)):
@@ -257,7 +259,7 @@ def test_shielded_blocker_native_equals_python():
     assert ne == pe
     assert nt == pt
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["blocker"] == 0, counts
+    assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"]["ship"] > 0, counts
 
 
@@ -274,14 +276,14 @@ def test_planet_blocker_native_equals_python():
     assert ne == pe
     assert nt == pt
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["blocker"] == 0, counts
+    assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"]["planet"] > 0, counts
 
 
 def test_hidden_planet_never_blocks_native_equals_python():
     """Spec section 4.1: a hidden planet in the line never blocks. The
     feeder carries planet.IsHidden() in the planet row (_k2_planet_rows),
-    so the kernel skips it without an ASK and the target takes the hits."""
+    so the kernel skips it with no refusal and the target takes the hits."""
     def build(s):
         _shooter_blocker_target(s, blocker_at=(500.0, 500.0, 0.0))
         planet = Planet()
@@ -295,7 +297,7 @@ def test_hidden_planet_never_blocks_native_equals_python():
     assert ne == pe
     assert nt == pt
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["blocker"] == 0, counts
+    assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
 
 
@@ -317,7 +319,12 @@ def test_two_banks_one_blocker_native_equals_python():
     assert counts["k2_blocked"]["ship"] > 0, counts
 
 
-def test_blocker_ask_path():
+def test_a_blocker_the_mirror_cannot_decide_is_unblocked():
+    """A non-ShipClass prop with a real GetShields among the step's ships:
+    first_blocker cannot answer from the mirror (NeedPython), so the kernel
+    refuses the question (`blocker`) and the beam is unblocked: the target
+    takes the hits natively (Stage 3b §4.4: today's drawn-feed rule), where
+    the Python reference blocks at the shielded ship."""
     def build(s):
         _shooter_blocker_target(s)
         prop = _ShieldedProp()
@@ -326,38 +333,35 @@ def test_blocker_ask_path():
         s.set.AddObjectToSet(prop, "Prop")
         s.ships.append(prop)
 
-    pe, pt, ne, nt, counts = _both(build)
+    pe, _pt, ne, _nt, counts = _both(build)
     assert pe and {e[0] for e in pe} == {"Blocker"}, pe
-    assert ne == pe
-    assert nt == pt
+    assert ne and {e[0] for e in ne} == {"Target"}, ne
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["blocker"] > 0, counts
-    assert counts["k2_blocked"]["ship"] > 0, counts
+    assert counts["k2_refusals"]["blocker"] > 0, counts
+    assert counts["k2_blocked"]["ship"] == 0, counts
 
 
-def test_overridden_is_hidden_candidate_asks():
+def test_an_overridden_is_hidden_is_not_honoured():
     """A shielded ship in the line whose class says IsHidden() while its
-    mirrored `_hidden` is False: the Python skips it, so the native walk
-    must not decide it from the mirror -- it ASKs, and the target takes the
-    hits in both arms."""
+    mirrored `_hidden` is False: the Python skips it; the kernel reads the
+    mirror (the Appc contract) and the ship takes the hits. No refusal."""
     def build(s):
         _shooter_blocker_target(s)
         blocker = s.ships[1]
         blocker.__class__ = _CloakedByScript
         nc.reclassify(blocker)
 
-    pe, pt, ne, nt, counts = _both(build)
+    pe, _pt, ne, _nt, counts = _both(build)
     assert pe and {e[0] for e in pe} == {"Target"}, pe
-    assert ne == pe
-    assert nt == pt
+    assert ne and {e[0] for e in ne} == {"Blocker"}, ne
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["blocker"] > 0, counts
-    assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
+    assert not any(counts["k2_refusals"].values()), counts
+    assert counts["k2_blocked"]["ship"] > 0, counts
 
 
 def test_no_blocker_records_unchanged():
     """Ruling P2: with the would-be blocker far off the line, nothing is in
-    the way: native equals Python, no blocker ASK, the target takes the
+    the way: native equals Python, no blocker refusal, the target takes the
     hits."""
     pe, pt, ne, nt, counts = _both(
         lambda s: _shooter_blocker_target(s, blocker_at=(500.0, 500.0, 0.0)))
@@ -365,7 +369,7 @@ def test_no_blocker_records_unchanged():
     assert ne == pe
     assert nt == pt
     _native_ran(counts)
-    assert counts["k2_ask_queries"]["blocker"] == 0, counts
+    assert counts["k2_refusals"]["blocker"] == 0, counts
     assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
 
 

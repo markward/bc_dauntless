@@ -87,8 +87,15 @@ def test_target_drifts_out_of_arc_bank_auto_stops(galaxy_red):
 def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch):
     """When host_io.ray_trace_mesh returns a surface point, apply_hit receives
     it, not target.GetWorldLocation(). Task 4: the mesh trace routes through
-    host_io, so the test patches that wrapper."""
+    host_io, so the test patches that wrapper.
+
+    The Python loop body's (native combat off): the native kernel obeys
+    neither a patched trace nor a spy on apply_hit (the Appc contract,
+    Stage 3b §4.2; test_native_k2_refusals), and Stage 3b Task 6 makes this
+    loop body a test oracle."""
     from engine import host_io
+    from engine.appc import native_combat
+    native_combat.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
     ship = galaxy_red
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):

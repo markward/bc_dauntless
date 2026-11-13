@@ -214,12 +214,28 @@ def test_feed_passes_through_a_hidden_planet(scene):
     assert nc.beam_feed_counts()["skips"]["blocker"] == 0
 
 
-def test_candidate_only_python_may_decide_keeps_the_target_end(scene):
-    """The blocker's class overrides IsHidden (the mirror cannot know it):
-    the feed has no Python fallback, so the beam is drawn to its target's
-    endpoint and one "blocker" skip is counted."""
+def test_an_overridden_is_hidden_is_not_obeyed(scene):
+    """The blocker's class overrides IsHidden: not obeyed (the Appc
+    contract, Stage 3b spec §4.2), the mirror's `_hidden` stands, so the
+    drawn beam still stops short of the target, with no "blocker" skip."""
     scene.blocker.__class__ = _HiddenByScript
     nc.reclassify(scene.blocker)
+    scene.fire()
+    beams = scene.feed()
+    target_end = tuple(f32(c) for c in
+                       _render(scene.target.GetWorldLocation()))
+    assert beams and all(
+        tuple(b["target"]) != pytest.approx(target_end, abs=TOL)
+        for b in beams), beams
+    assert nc.beam_feed_counts()["skips"]["blocker"] == 0
+
+
+def test_a_candidate_the_mirror_cannot_decide_keeps_the_target_end(scene):
+    """The blocker's row is dropped: first_blocker cannot answer from the
+    mirror (NeedPython), so the beam is drawn to its target's endpoint and
+    one "blocker" skip is counted -- where K2 lands the damage too (its
+    refusal `blocker`: unblocked)."""
+    nc._drop(scene.blocker)
     scene.fire()
     beams = scene.feed()
     _assert_ends_at(beams, _render(scene.target.GetWorldLocation()))

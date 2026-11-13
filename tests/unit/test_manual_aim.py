@@ -170,11 +170,11 @@ def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
 
 def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     """End-to-end through the damage tick: the hit lands at the manual
-    offset's world position. Observed through combat.apply_hit (the kernels
-    hand a patched apply_hit's hits back); a patched _resolve_hit_point is
-    not honoured (spec Part A, phase 6 A3), so it cannot be spied on."""
+    offset's world position. Observed through the hit's presentation
+    (hit_feedback.present, its HIT_PRESENT delivered): a patched
+    combat.apply_hit or _resolve_hit_point is not honoured (spec Part A;
+    Stage 3b §4.2), so neither can be spied on."""
     from engine import host_loop
-    import engine.appc.combat as combat_mod
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import PhaserSystem, PhaserBank
     ship = ShipClass()
@@ -203,11 +203,16 @@ def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     prime_lit_banks(sys_)
 
     seen = []
-    def hit_spy(tgt, damage, point, *a, **kw):
-        seen.append((tgt, point))
-    monkeypatch.setattr(combat_mod, "apply_hit", hit_spy)
+    from engine.appc import hit_feedback
+    present = hit_feedback.present
+
+    def present_spy(**kw):
+        seen.append((kw["ship"], kw["point"]))
+        return present(**kw)
+    monkeypatch.setattr(hit_feedback, "present", present_spy)
 
     host_loop._advance_combat([ship, target], dt=1.0 / 60, ship_instances=None)
+    host_loop._combat_tick_boundary()
 
     assert seen, "damage tick never landed a hit"
     assert seen[0][0] is target

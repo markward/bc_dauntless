@@ -4,12 +4,11 @@ hand-back to Python today.
 
 Every golden scene (tests/helpers/golden_fight.py) and one stock-ship phaser
 blocker scene run, then `assert_no_handbacks` reads `native_combat.counts()`:
-K0 `k0_refusals`; K2 `k2_python_reasons`, `k2_ask_queries` (all eight
-queries, `blocker` included), `k2_pulse_python` (the CONTACT records kept for
-Python), `k2_asks`, `k2_python_ships`, `k2_python_step_reasons` except `off`;
-K3 `k3_asks`, `k3_python_reasons`, `k3_python_steps`; K4 `k4_python_reasons`.
+K0 `k0_refusals`; K2 `k2_refusals` (Task 3: every reason, the old ASK
+queries, `blocker` included, and the pulse's); K3 `k3_asks`,
+`k3_python_reasons`, `k3_python_steps`; K4 `k4_python_reasons`.
 
-Later tasks rename these keys to `*_refusals`; they edit
+Later tasks rename the K3 / K4 keys to `*_refusals`; they edit
 `assert_no_handbacks` in the same commit.
 """
 import gc
@@ -48,18 +47,13 @@ def _nonzero(d):
 def assert_no_handbacks(c):
     """Every hand-back counter of `native_combat.counts()` `c` is zero."""
     found = {}
-    for key in ("k0_refusals", "k2_python_reasons", "k2_ask_queries",
+    for key in ("k0_refusals", "k2_refusals",
                 "k3_asks", "k3_python_reasons", "k4_python_reasons"):
         assert key in c, ("counter missing", key, sorted(c))
         bad = _nonzero(c[key])
         if bad:
             found[key] = bad
-    steps = _nonzero(c.get("k2_python_step_reasons"))
-    steps.pop("off", None)
-    if steps:
-        found["k2_python_step_reasons"] = steps
-    for key in ("k2_pulse_python", "k2_asks", "k2_python_ships",
-                "k3_python_steps"):
+    for key in ("k3_python_steps",):
         if c.get(key, 0):
             found[key] = c[key]
     assert not found, found
@@ -82,10 +76,6 @@ def _hermetic(monkeypatch, tmp_path):
 
 #: Scenes with no weapon kernel in them (subsystem stage / motion only).
 _NO_WEAPON_KERNELS = {"motion_branches", "native_subsystems_scene"}
-#: Scenes that spy on combat.apply_hit (see the test).
-_SPIED_HITS = {"host_frames", "host_frames_tpf1", "k1_gameloop_ai",
-               "k1_midwalk_handler", "k1_ops_tpf1", "k1_ops_tpf6",
-               "sdk_dumb_fire"}
 
 
 @pytest.mark.parametrize("name", sorted(golden_fight.SCENES))
@@ -96,16 +86,9 @@ def test_stock_scene_reaches_no_handback(name):
         # The scene must have exercised the kernels, or zero means nothing.
         assert c.get("k0_steps", 0) > 0 or c.get("k2_records", 0) > 0 \
             or c.get("k3_runs", 0) > 0, (name, "no kernel ran")
-    if name in _SPIED_HITS:
-        # Measured 2026-11-13: these scenes record every hit through a spy
-        # on combat.apply_hit, the hit's observation seam. The kernels then
-        # obey the spy by keeping each damage pulse as a CONTACT record
-        # (native_combat._kdmg_apply_hit_stock; reason `not_ok`, nothing
-        # else). That is the test's doing, not a stock fight's: stock fights
-        # (posed_fight, tractor_modes, the blocker scene below) keep none.
-        reasons = _nonzero(c["k2_pulse_python_reasons"])
-        assert set(reasons) <= {"not_ok"}, reasons
-        c = dict(c, k2_pulse_python=0)
+    # Task 3 deleted the gate that obeyed a spy on combat.apply_hit (spec
+    # §4.2): the seven scenes that spied it once kept their pulses as
+    # CONTACT records (`not_ok`); every scene now reports none.
     assert_no_handbacks(c)
 
 
@@ -174,7 +157,7 @@ def test_stock_blocker_scene_reaches_no_handback():
         c = nc.counts()
         assert c["k2_records"] > 0, c
         assert c["k2_blocked"]["ship"] > 0, ("the blocker never blocked", c)
-        assert c["k2_ask_queries"]["blocker"] == 0, c
+        assert c["k2_refusals"]["blocker"] == 0, c
         assert_no_handbacks(c)
     finally:
         App.g_kSetManager.DeleteSet("refusals_blocker")

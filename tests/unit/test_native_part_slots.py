@@ -746,8 +746,9 @@ def test_a_resolution_that_raised_is_retried_without_a_bump(
 
 def test_a_pose_table_that_cannot_be_pushed_is_retried(
         scene, resolved, monkeypatch):
-    """The mid-walk heal (drop=False) leaves an unencodable table's ship
-    stale, row kept: the next sweep retries it."""
+    """A sweep with drop=False leaves an unencodable table's ship stale,
+    row kept: the next sweep retries it. (K2's mid-walk heal, its caller,
+    went with the ASK in Stage 3b.)"""
     bop, galaxy = scene
     late = _late_bop("BoP6", bop, galaxy)
     _cruise(late)
@@ -757,7 +758,7 @@ def test_a_pose_table_that_cannot_be_pushed_is_retried(
     def bad(ship, names):
         raise TypeError("probe")
     monkeypatch.setattr(nc, "_pose_table", bad)
-    nc._heal_part_slots([bop, galaxy, late], gen - 1)
+    nc.resolve_stale_part_slots([bop, galaxy, late], drop=False)
     assert "_nslot" in late.__dict__
     monkeypatch.setattr(nc, "_pose_table", real)
     resolved.clear()

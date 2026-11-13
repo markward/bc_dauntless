@@ -857,14 +857,14 @@ TEST(BeamFeed, EndsOnUnshieldedBlockerMeshHit) {
     EXPECT_EQ(w.total_skipped(), 0);
 }
 
-// first_blocker needs Python (a candidate whose class overrides a mirrored
-// read): today's endpoint, the pair drawn, one "blocker" counted.
+// first_blocker cannot answer from the mirror (NeedPython: a candidate with
+// no real IsDead): today's endpoint, the pair drawn, one "blocker" counted.
 TEST(BeamFeed, BlockerNeedingPythonKeepsTodaysEndpoint) {
     World w;
     const Scene s = scene(w);
     const int64_t blocker = w.ship(0.0, 25.0, 0.0);
     w.shields(blocker);
-    w.ctx.python_candidates.insert(blocker);
+    w.m.set_i(blocker, Field::has_real_is_dead, 0);
     w.run({s.ship, blocker, s.target});
     expect_ends_at(w, {0.0, 50.0, 0.0});
     EXPECT_EQ(w.skipped(BeamSkip::Blocker), 1);
@@ -879,7 +879,8 @@ TEST(BeamFeed, TractorIgnoresBlocker) {
     const int64_t t = w.ship(0.0, 50.0, 0.0);
     const int64_t blocker = w.ship(0.0, 25.0, 0.0);
     w.shields(blocker);
-    w.ctx.python_candidates.insert(blocker);  // would count, if consulted
+    w.m.set_i(blocker, Field::has_real_is_dead, 0);  // would count, if
+                                                     // consulted
     BeamPlanet p;
     p.set = w.set;
     p.centre = {0.0, 30.0, 0.0};

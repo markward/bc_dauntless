@@ -63,29 +63,24 @@ bool positive_zero(double x) { return x == 0.0 && !std::signbit(x); }
 }  // namespace
 
 const char* k2_kind_name(K2Kind k) {
-    static constexpr const char* kNames[] = {
-        "DONE", "SYSTEM_STOP", "BANK_STOP", "CONTACT", "RUN_PYTHON", "ASK"};
+    static constexpr const char* kNames[] = {"DONE"};
     static_assert(std::size(kNames) == static_cast<size_t>(K2Kind::kCount));
     const auto i = static_cast<size_t>(k);
     return i < std::size(kNames) ? kNames[i] : "?";
 }
 
-const char* k2_why_name(K2Why w) {
+const char* k2_refusal_name(K2Refusal r) {
     static constexpr const char* kNames[] = {
-        "unslotted_ship", "not_ship_class", "overridden", "posed_ship",
-        "part_stale",     "stale_row",      "stub_or_unplaced", "gate",
-        "other"};
-    static_assert(std::size(kNames) == static_cast<size_t>(K2Why::kCount));
-    const auto i = static_cast<size_t>(w);
-    return i < std::size(kNames) ? kNames[i] : "?";
-}
-
-const char* k2_query_name(K2Query q) {
-    static constexpr const char* kNames[] = {
-        "is_dead", "can_detect", "aim_point", "shields_block",
-        "bubble",  "resolve_hit", "bank_step", "blocker"};
-    static_assert(std::size(kNames) == static_cast<size_t>(K2Query::kCount));
-    const auto i = static_cast<size_t>(q);
+        "unslotted_ship", "not_ship_class", "part_stale",
+        "stale_row",      "stub_or_unplaced", "gate",
+        "other",          "system_stop",    "bank_stop",
+        "can_detect",     "aim_point",      "shields_block",
+        "bubble",         "resolve_hit",    "blocker",
+        "pulse_context",  "pulse_unrepresentable", "pulse_level",
+        "pulse_fallback"};
+    static_assert(std::size(kNames) ==
+                  static_cast<size_t>(K2Refusal::kCount));
+    const auto i = static_cast<size_t>(r);
     return i < std::size(kNames) ? kNames[i] : "?";
 }
 
@@ -112,45 +107,33 @@ enum class St : int32_t {
                         //     target is None or target.IsDead(): continue
                         //   else: if target is None or target.IsDead():
                         //     bank.StopFiring(); continue
-    IDLE_DEAD_ANSWER,   //     (ASK is_dead answered, the take_dwell branch)
-    FIRING_DEAD_ANSWER, //     (ASK is_dead answered, the IsFiring branch)
     DETECT,             //   if flush_dwell is None and not can_detect(ship,
                         //       target): bank.StopFiring(); continue
-    DETECT_ANSWER,      //     (ASK can_detect answered)
     SAME_SET,           //   if not _same_set(ship, target):
                         //     if flush_dwell is None: bank.StopFiring()
                         //     continue
     AIM,                //   target_pos, target_sub = _phaser_aim_point(...)
-    AIM_ANSWER,         //     (ASK aim_point answered)
     GEOMETRY,           //   emitter_pos = bank._strip_emit_position(...);
                         //   dist; aim_unit; arc_aim = _resolve_bank_aim_world(
                         //   bank, target_sub or target); if flush_dwell is
                         //   None: if not _emitter_in_arc(...): flush_dwell =
                         //   bank.take_dwell(); bank.StopFiring()
                         //   else: flush_dwell = bank.accumulate_dwell(dt)
-    ARC_STOPPED,        //   (after the arc-fail StopFiring: on to the pulse)
     TRACE,              //   impact_point, impact_normal =
                         //       combat._resolve_hit_point(...)
-    TRACE_ANSWER,       //     (ASK resolve_hit answered)
     SHIELDS,            //   bubble_entry = (... if (aim_unit is not None and
                         //       combat.shields_block(target)) else None)
-    SHIELDS_ANSWER,     //     (ASK shields_block answered)
     BUBBLE,             //   combat.shield_bubble_entry(target, emitter_pos,
-                        //       aim_unit, dist * 1.5); then the contact:
-                        //   beam_contact / apply_hit (CONTACT)
-    BUBBLE_ANSWER,      //     (ASK bubble answered)
+                        //       aim_unit, dist * 1.5)
     BLOCK,              //   if aim_unit is not None: b = beam_blockers.
                         //       first_blocker(ship, target, emitter_pos,
                         //       aim_unit, contact_distance(...), ...)
                         //     if b is not None: if b.kind == "planet":
                         //       return; target, dist, impact_point,
                         //       impact_normal, bubble_entry = b's
-    BLOCK_ANSWER,       //     (ASK blocker answered)
     BLOCK_SHIELDS,      //     (the blocker's shields_block, for the contact)
-    BLOCK_SHIELDS_ANSWER, //   (ASK shields_block answered, for the blocker)
     PHASER_CONTACT,     //   _phaser_contact(...): beam_contact / apply_hit
-                        //       (a rest, a pulse, or CONTACT)
-    BANK_STEP_ANSWER,   //   (ASK bank_step answered: Python ran bank i)
+                        //       (a rest, or a pulse)
     BANK_NEXT,          //   continue (the next i)
     SHIP_NEXT,          // continue (the next ship)
     DONE,               // returned DONE; only end() / abandon() may follow
@@ -184,14 +167,12 @@ struct K2Kernel::Session {
     int64_t ship = -1, sys = -1;
     size_t n = 0, i = 0;
     bool ship_active = false;    // a ship is being walked
-    bool ship_recorded = false;  // a record was returned for it
     size_t ship_mark = 0;        // writes.size() when it began
     size_t ship_entry_mark = 0;  // entries.size() when it began
     size_t ship_hit_mark = 0;    // hits.size() when it began
 
     // The bank's locals.
     bool in_bank = false;
-    bool bank_recorded = false;
     size_t bank_mark = 0;
     size_t bank_entry_mark = 0;
     size_t bank_hit_mark = 0;
@@ -206,43 +187,31 @@ struct K2Kernel::Session {
     std::optional<Vec3> aim_unit;
     ResolvedHit hit;
     std::optional<bool> shields;
-    bool shields_asked = false;  // `shields` is an ASK's answer
     std::optional<Vec3> bubble;
     // The impact point IS the bubble entry (a blocker met at its bubble
     // with no mesh normal: first_blocker's `point = b`).
     bool point_is_bubble = false;
 
-    // Records emitted this session, and the count at which every session
-    // ship was last seen to have a live row (THE BLOCKER, CANDIDATE ROWS):
-    // only a record's Python can free a row.
-    size_t emitted = 0;
-    size_t rows_checked_at = static_cast<size_t>(-1);
-    bool rows_ok = false;
-
-    // The write log since the last record, and, one for one, the value each
-    // write replaced (rolled back if the writes never reach Python).
+    // The write log of the walk, and, one for one, the value each write
+    // replaced (rolled back for a refused ship or bank, or a throw).
     std::vector<K2Write> writes;
     std::vector<K2Undo> undo;
-    // The queue entries since the last record (THE EFFECT QUEUE, k2_beams.h:
-    // a firing bank's LOOP_STOP), each placed after the writes before it;
-    // rolled back with them.
+    // The queue entries of the walk (THE EFFECT QUEUE, k2_beams.h: a firing
+    // bank's LOOP_STOP), each placed after the writes before it; rolled
+    // back with them.
     std::vector<K1Entry> entries;
-    // The damage pulses applied since the last record (THE DAMAGE PULSE,
-    // k2_beams.h), each placed among the writes and entries; rolled back
-    // with them.
+    // The damage pulses applied in the walk (THE DAMAGE PULSE, k2_beams.h);
+    // rolled back with the writes and entries.
     std::vector<K2Hit> hits;
     // The resting contacts queued for the drain (RESTING CONTACTS,
     // k2_beams.h), in walk order.
     std::vector<K2Rest> rests;
-    bool awaiting_answer = false, has_answer = false;
-    K2Query pending = K2Query::kCount;
-    K2Answer answer;
 };
 
 // Undo the session's logged writes from `mark` on, newest first, and drop
 // them from the log, with the queue entries from `entry_mark` on and the
 // damage pulses from `hit_mark` on (their own writes undone, newest first):
-// they never reached Python. A pulse writes fields no logged write does
+// a refused ship or bank, or a throw, never reaches Python. A pulse writes fields no logged write does
 // (damage.h: conditions, threshold states, watcher values, faces), so the
 // two undo in either order.
 static void k2_roll_back(Mirror& m, K2Kernel::Session& s, size_t mark,
@@ -458,12 +427,10 @@ private:
         return true;
     }
 
-    // ── Records ─────────────────────────────────────────────────────────────
-    K2Record emit(K2Kind kind, St next, int64_t a = -1, int64_t b = -1) {
+    // ── DONE ────────────────────────────────────────────────────────────────
+    K2Record done() {
         K2Record r;
-        r.kind = kind;
-        r.a = a;
-        r.b = b;
+        r.kind = K2Kind::DONE;
         r.writes = std::move(s_.writes);
         s_.writes.clear();
         r.entries = std::move(s_.entries);
@@ -471,59 +438,43 @@ private:
         r.hits = std::move(s_.hits);
         s_.hits.clear();
         s_.undo.clear();  // delivered: Python applies them
-        s_.st = next;
-        s_.ship_recorded = true;
-        if (s_.in_bank) s_.bank_recorded = true;
-        ++s_.emitted;
+        s_.st = St::DONE;
         ++c_.records;
+        uint32_t seen = 0;
+        for (size_t i = 0; i < c_.refusals.size(); ++i)
+            if (c_.refusals[i] != 0) seen |= uint32_t{1} << i;
+        r.refused_new = seen & ~c_.refusals_reported;
+        c_.refusals_reported |= seen;
         return r;
     }
-    // The ship handed to Python whole, before any record for it: its own
-    // undelivered writes are undone (Python makes them itself).
-    K2Record run_python(K2Why why) {
+
+    // ── REFUSALS (k2_beams.h) ───────────────────────────────────────────────
+    void count(K2Refusal why) {
+        ++c_.refusals[static_cast<size_t>(why)];
+    }
+    // The ship's beam step skipped this tick: its writes, entries and
+    // pulses of this tick undone; on to the next ship.
+    void refuse_ship(K2Refusal why) {
         k2_roll_back(m_, s_, s_.ship_mark, s_.ship_entry_mark,
                      s_.ship_hit_mark);
-        ++c_.python_ships;
-        ++c_.why[static_cast<size_t>(why)];
-        return emit(K2Kind::RUN_PYTHON, St::SHIP_NEXT, s_.ship,
-                    static_cast<int64_t>(s_.ship_pos));
+        count(why);
+        s_.in_bank = false;
+        s_.st = St::SHIP_NEXT;
     }
-    K2Record ask(K2Query q, std::vector<K2Arg> args, St next) {
-        K2Record r = emit(K2Kind::ASK, next);
-        r.query = q;
-        r.args = std::move(args);
-        s_.awaiting_answer = true;
-        s_.has_answer = false;
-        s_.pending = q;
-        ++c_.asks;
-        ++c_.queries[static_cast<size_t>(q)];
-        return r;
-    }
-    K2Answer take_answer() {
-        K2Answer a = s_.answer;
-        s_.answer = K2Answer{};
-        s_.pending = K2Query::kCount;
-        return a;
-    }
-    // Bank i cannot be walked natively: the whole ship to Python before its
-    // first record, else the one bank (nothing delivered for it yet).
-    K2Record bank_fallback(K2Why why) {
-        if (!s_.ship_recorded) return run_python(why);
+    // The bank's step skipped this tick: its writes, entries and pulse of
+    // this tick undone; on to the next bank.
+    void refuse_bank(K2Refusal why) {
         k2_roll_back(m_, s_, s_.bank_mark, s_.bank_entry_mark,
                      s_.bank_hit_mark);
-        return ask(K2Query::bank_step,
-                   {s_.ship, s_.sys, static_cast<int64_t>(s_.i)},
-                   St::BANK_STEP_ANSWER);
+        count(why);
+        s_.st = St::BANK_NEXT;
     }
-    // A native evaluation threw where no ASK stands in for it.
-    K2Record unexpected(const std::exception& e) {
-        if (s_.ship_active && !s_.ship_recorded)
-            return run_python(K2Why::Other);
-        if (s_.in_bank && !s_.bank_recorded) return bank_fallback(K2Why::Other);
-        throw std::logic_error(
-            std::string("combat K2: a bank whose body has started can no "
-                        "longer be walked (protocol invariant, k2_beams.h): ") +
-            e.what());
+    // A native evaluation threw where no native answer stands in for it:
+    // the bank (or, outside one, the ship) is refused `other`.
+    void unexpected(const std::exception& e) {
+        if (s_.in_bank) return refuse_bank(K2Refusal::other);
+        if (s_.ship_active) return refuse_ship(K2Refusal::other);
+        throw std::logic_error(std::string("combat K2: ") + e.what());
     }
 
     // The ship row a subsystem belongs to, or null (also for a chain the
@@ -543,16 +494,17 @@ private:
         }
     }
 
-    // ── The pre-scan (ruling H, stage 1) ───────────────────────────────────
-    std::optional<K2Why> ship_why() const;
-    std::optional<K2Why> child_why(int64_t bank) const;
-    std::optional<K2Why> prescan() const;
+    // What a ship's and a bank's walk reads (REFUSALS: structure).
+    std::optional<K2Refusal> ship_why() const;
+    std::optional<K2Refusal> child_why(int64_t bank) const;
 
-    K2Record contact();
+    // NATIVE ANSWERS (k2_beams.h).
+    bool target_dead(int64_t target) const;
+    bool target_shields_block(int64_t target) const;
+
     bool queue_contact();
-    bool pulse();
+    void pulse();
     // THE BLOCKER (k2_beams.h).
-    bool candidates_rowed();
     void take_blocker(int64_t handle, double dist, const Vec3& point,
                       const std::optional<Vec3>& normal,
                       const std::optional<Vec3>& bubble);
@@ -575,14 +527,14 @@ private:
 // ShipClass in a nameable set, the system's row, and -- for the aim point at
 // a subsystem lock (_phaser_aim_point, not under Manual Aim) on a posed ship
 // -- a current part slot for the lock's mount on its own ship. A lock the
-// mirror cannot name is the aim_point ASK's, not a fallback.
-std::optional<K2Why> Walker::ship_why() const {
+// mirror cannot name is the aim_point refusal's, at the bank's AIM.
+std::optional<K2Refusal> Walker::ship_why() const {
     const ObjectRow* so = objrow(s_.ship);
-    if (!so) return K2Why::StaleRow;
-    if (!so->is_ship_class) return K2Why::NotShipClass;
-    if (!xform_ok(m_, *so)) return K2Why::StubOrUnplaced;
-    if (!set_ok(m_, so->_containing_set)) return K2Why::StaleRow;
-    if (!subrow(s_.sys)) return K2Why::StaleRow;
+    if (!so) return K2Refusal::stale_row;
+    if (!so->is_ship_class) return K2Refusal::not_ship_class;
+    if (!xform_ok(m_, *so)) return K2Refusal::stub_or_unplaced;
+    if (!set_ok(m_, so->_containing_set)) return K2Refusal::stale_row;
+    if (!subrow(s_.sys)) return K2Refusal::stale_row;
     const bool manual_aim = so->_use_target_offset != 0 && so->manual_offset_set;
     if (!manual_aim && so->_target_subsystem >= 0) {
         if (const SubsystemRow* lock = subrow(so->_target_subsystem)) {
@@ -590,7 +542,7 @@ std::optional<K2Why> Walker::ship_why() const {
             Vec3 local;
             if (lo && lo->has_posed_parts &&
                 posed_local(m_, *lo, *lock, &local) == SlotState::stale)
-                return K2Why::PartStale;
+                return K2Refusal::part_stale;
         }
     }
     return std::nullopt;
@@ -598,38 +550,53 @@ std::optional<K2Why> Walker::ship_why() const {
 
 // One child: a live PhaserBank of this ship, and its `_target`
 // None or a placed Object in a nameable set. The target's IsDead, its lock,
-// its shields and its instance are per-bank ASKs, not fallbacks.
-std::optional<K2Why> Walker::child_why(int64_t bank) const {
+// its shields and its instance are answered (or refused) per bank.
+std::optional<K2Refusal> Walker::child_why(int64_t bank) const {
     const SubsystemRow* b = subrow(bank);
-    if (!b) return K2Why::StaleRow;
-    if (b->weapon_kind != kPhaserBank) return K2Why::Other;
+    if (!b) return K2Refusal::stale_row;
+    if (b->weapon_kind != kPhaserBank) return K2Refusal::other;
     try {
-        if (climb_to_ship_of(m_, bank) != s_.ship) return K2Why::Other;
+        if (climb_to_ship_of(m_, bank) != s_.ship) return K2Refusal::other;
     } catch (const std::invalid_argument&) {
-        return K2Why::StaleRow;
+        return K2Refusal::stale_row;
     }
     // A posed ship's bank mount (the strip centre, the arc origin) is read
-    // through its part slot: one that is not current is Python's.
+    // through its part slot: one that is not current is refused.
     const ObjectRow* so = objrow(s_.ship);
     Vec3 local;
     if (so && so->has_posed_parts &&
         posed_local(m_, *so, *b, &local) == SlotState::stale)
-        return K2Why::PartStale;
+        return K2Refusal::part_stale;
     const int64_t t = b->_target;
     if (t != -1) {
         const ObjectRow* to = objrow(t);
-        if (!to) return K2Why::StaleRow;
-        if (!xform_ok(m_, *to)) return K2Why::StubOrUnplaced;
-        if (!set_ok(m_, to->_containing_set)) return K2Why::StaleRow;
+        if (!to) return K2Refusal::stale_row;
+        if (!xform_ok(m_, *to)) return K2Refusal::stub_or_unplaced;
+        if (!set_ok(m_, to->_containing_set)) return K2Refusal::stale_row;
     }
     return std::nullopt;
 }
 
-std::optional<K2Why> Walker::prescan() const {
-    if (std::optional<K2Why> why = ship_why()) return why;
-    for (const int64_t c : subrow(s_.sys)->_children)
-        if (std::optional<K2Why> why = child_why(c)) return why;
-    return std::nullopt;
+// NATIVE ANSWERS (k2_beams.h). `hasattr(target, "IsDead") and
+// target.IsDead()`: a target with no real IsDead (a planet) is dead, as
+// Python's truthy stub answered and K1 rules. Throws (std::invalid_argument)
+// only for a row the walk cannot read, which child_why refused first.
+bool Walker::target_dead(int64_t target) const {
+    const ObjectRow* t = objrow(target);
+    if (!t) throw std::invalid_argument("combat K2: target row is gone");
+    if (!t->has_real_is_dead) return true;
+    return t->_dead != 0;
+}
+
+// `combat.shields_block(target)`: a target that is not a ShipClass never
+// blocks (the stub chain's False, as the beam feed answers); a ShipClass is
+// beam_geometry's shields_block, which throws for an unnameable shield or
+// cloak ref (the refusal shields_block).
+bool Walker::target_shields_block(int64_t target) const {
+    const ObjectRow* t = objrow(target);
+    if (!t) throw std::invalid_argument("combat K2: target row is gone");
+    if (!t->is_ship_class) return false;
+    return shields_block(m_, target, ctx_.npc_shields_off, ctx_.player);
 }
 
 // The bank's contact as Python's _phaser_contact takes it: everything
@@ -647,7 +614,6 @@ static K2Contact make_contact(const K2Kernel::Session& s) {
     c.hit = s.hit;
     c.bubble = s.bubble;
     c.shields_block = s.shields;
-    c.shields_asked = s.shields_asked;
     c.flush_dwell = *s.flush_dwell;
     c.point_is_bubble = s.point_is_bubble;
     return c;
@@ -656,17 +622,17 @@ static K2Contact make_contact(const K2Kernel::Session& s) {
 // A RESTING contact (`flush_dwell <= 0.0`: beam_contact, presentation only)
 // is queued for the drain with what its presentation reads, as it is now
 // (RESTING CONTACTS, k2_beams.h), and the walk goes on: true. A damage
-// pulse: false (the caller emits CONTACT).
+// pulse: false (the caller applies it, pulse()).
 bool Walker::queue_contact() {
     if (!(*s_.flush_dwell <= 0.0)) return false;
     K2Rest e;
     e.contact = make_contact(s_);
     // No aim unit: the loop never asked shields_block; beam_contact would.
-    // Natively when the mirror can answer, else unknown (no ASK).
+    // Natively when the mirror can answer, else unknown (the drained rest's
+    // Python presentation evaluates it, after the kernel).
     if (!e.contact.shields_block) {
         try {
-            e.contact.shields_block = shields_block(
-                m_, s_.target, ctx_.npc_shields_off, ctx_.player);
+            e.contact.shields_block = target_shields_block(s_.target);
         } catch (const std::invalid_argument&) {
         }
     }
@@ -686,43 +652,28 @@ bool Walker::queue_contact() {
     }
     s_.rests.push_back(std::move(e));
     ++c_.batched_contacts;
-    // The bank's body has run in full and the ship's has started: a later
-    // bank that cannot be walked is a bank_step, never the whole ship again.
-    s_.ship_recorded = true;
-    s_.bank_recorded = true;
     s_.st = St::BANK_NEXT;
     return true;
 }
 
-// A damage pulse the kernel could not apply (THE DAMAGE PULSE): the CONTACT
-// record, and Python runs _phaser_contact.
-K2Record Walker::contact() {
-    K2Record r = emit(K2Kind::CONTACT, St::BANK_NEXT);
-    r.contact = make_contact(s_);
-    return r;
-}
-
 // A damage pulse (`flush_dwell > 0.0`), host_loop._phaser_contact's damage
-// branch, applied in the walk (THE DAMAGE PULSE, k2_beams.h): true, and the
-// walk goes on. False keeps the CONTACT record (counted by why), with the
-// mirror untouched.
-bool Walker::pulse() {
+// branch, applied in the walk (THE DAMAGE PULSE, k2_beams.h); the walk goes
+// on to the next bank. A pulse the kernel cannot apply is refused
+// (pulse_*), with the mirror untouched: it is not applied.
+void Walker::pulse() {
     const K2PulseCtx& p = ctx_.pulse;
-    auto python = [this](K2PulseWhy why) {
-        ++c_.pulse_why[static_cast<size_t>(why)];
-        return false;
-    };
-    if (!p.ok) return python(K2PulseWhy::not_ok);
+    s_.st = St::BANK_NEXT;
+    if (!p.ok) return count(K2Refusal::pulse_context);
     if (!dmg_target_representable(m_, s_.target))
-        return python(K2PulseWhy::unrepresentable);
+        return count(K2Refusal::pulse_unrepresentable);
     const SubsystemRow* b = subrow(s_.bank);
     const SubsystemRow* y = subrow(s_.sys);
-    if (!b || !y) return python(K2PulseWhy::fallback);
+    if (!b || !y) return count(K2Refusal::pulse_fallback);
     // PHASER_INTENSITY_SCALE[level]: a 3-tuple, indexed as Python indexes
     // (-3..2; anything else raises IndexError in Python).
     const int64_t level = y->_power_level;
     const int64_t index = level < 0 ? level + 3 : level;
-    if (index < 0 || index >= 3) return python(K2PulseWhy::level);
+    if (index < 0 || index >= 3) return count(K2Refusal::pulse_level);
     // _phaser_damage_for_tick(max_damage=bank.GetMaxDamage(),
     //     max_damage_distance=bank.GetMaxDamageDistance(), dist=dist,
     //     dt=flush_dwell) * PHASER_INTENSITY_SCALE[level]     (HL:1286-1291)
@@ -774,33 +725,13 @@ bool Walker::pulse() {
         try {
             apply_hit(m_, in, p.dc, h.out);
         } catch (const std::invalid_argument&) {
-            return python(K2PulseWhy::fallback);  // the mirror is as it was
+            // the mirror is as it was
+            return count(K2Refusal::pulse_fallback);
         }
         memo_clear(m_);
         s_.hits.push_back(std::move(h));
         ++c_.native_pulses;
     }
-    // The bank's body has run in full and the ship's has started (as after a
-    // resting contact): a later bank that cannot be walked is a bank_step.
-    s_.ship_recorded = true;
-    s_.bank_recorded = true;
-    s_.st = St::BANK_NEXT;
-    return true;
-}
-
-// Every session ship has a live row (THE BLOCKER, CANDIDATE ROWS): the
-// blocker ASK names its answer by handle. Re-read only after a record.
-bool Walker::candidates_rowed() {
-    if (s_.rows_checked_at != s_.emitted) {
-        s_.rows_ok = true;
-        for (const int64_t h : *s_.ships)
-            if (!objrow(h)) {
-                s_.rows_ok = false;
-                break;
-            }
-        s_.rows_checked_at = s_.emitted;
-    }
-    return s_.rows_ok;
 }
 
 // target, dist, impact_point, impact_normal, bubble_entry = (b.obj, b.dist,
@@ -821,7 +752,6 @@ void Walker::take_blocker(int64_t handle, double dist, const Vec3& point,
     // `if normal is None: point = b`: the blocker's point IS its bubble.
     s_.point_is_bubble = bubble.has_value() && !normal.has_value();
     s_.shields.reset();
-    s_.shields_asked = false;
     ++c_.blocked_ship;
     s_.st = St::BLOCK_SHIELDS;
 }
@@ -834,22 +764,24 @@ K2Record Walker::run() {
             switch (s_.st) {
             // for ship in ships_list:
             case St::SHIP_FOR: {
-                if (s_.ship_pos >= s_.ships->size())
-                    return emit(K2Kind::DONE, St::DONE);
+                if (s_.ship_pos >= s_.ships->size()) return done();
                 s_.ship = (*s_.ships)[s_.ship_pos];
                 s_.sys = -1;
                 s_.ship_active = true;
-                s_.ship_recorded = false;
                 s_.ship_mark = s_.writes.size();
                 s_.ship_entry_mark = s_.entries.size();
                 s_.ship_hit_mark = s_.hits.size();
                 s_.in_bank = false;
                 const ObjectRow* so = objrow(s_.ship);
-                if (!so) return run_python(K2Why::UnslottedShip);
-                if (ctx_.python_ships.count(s_.ship))
-                    return run_python(K2Why::Overridden);
+                if (!so) {
+                    refuse_ship(K2Refusal::unslotted_ship);
+                    break;
+                }
                 // hasattr(ship, "GetPhaserSystem") is vacuous on a stub.
-                if (!so->is_ship_class) return run_python(K2Why::NotShipClass);
+                if (!so->is_ship_class) {
+                    refuse_ship(K2Refusal::not_ship_class);
+                    break;
+                }
                 // sys_ = ship.GetPhaserSystem(); if sys_ is None: continue
                 const int64_t sys = so->_phaser_system;
                 if (sys == -1) {
@@ -857,9 +789,14 @@ K2Record Walker::run() {
                     break;
                 }
                 const SubsystemRow* sr = subrow(sys);
-                if (!sr) return run_python(K2Why::StaleRow);
-                if (sr->weapon_kind != kPhaserSystem)
-                    return run_python(K2Why::Other);
+                if (!sr) {
+                    refuse_ship(K2Refusal::stale_row);
+                    break;
+                }
+                if (sr->weapon_kind != kPhaserSystem) {
+                    refuse_ship(K2Refusal::other);
+                    break;
+                }
                 s_.sys = sys;
                 // if _is_offline(sys_) or not sys_.IsOn():
                 //     sys_.StopFiring(); continue      (EVERY tick)
@@ -867,18 +804,21 @@ K2Record Walker::run() {
                 try {
                     stop = weapon_system_offline(m_, sys) || !sr->_is_on;
                 } catch (const std::invalid_argument&) {
-                    return run_python(K2Why::Gate);
+                    refuse_ship(K2Refusal::gate);
+                    break;
                 }
                 if (stop) {
-                    // Every bank idle: logged writes, no record.
-                    if (offline_stop(sys)) {
+                    // Every bank a live phaser bank: logged writes.
+                    if (offline_stop(sys))
                         s_.st = St::SHIP_NEXT;
-                        break;
-                    }
-                    return emit(K2Kind::SYSTEM_STOP, St::SHIP_NEXT, sys);
+                    else
+                        refuse_ship(K2Refusal::system_stop);
+                    break;
                 }
-                if (std::optional<K2Why> why = prescan())
-                    return run_python(*why);
+                if (std::optional<K2Refusal> why = ship_why()) {
+                    refuse_ship(*why);
+                    break;
+                }
                 // for i in range(sys_.GetNumWeapons()): read ONCE
                 s_.n = subrow(sys)->_children.size();
                 s_.i = 0;
@@ -892,12 +832,13 @@ K2Record Walker::run() {
                     break;
                 }
                 s_.in_bank = true;
-                s_.bank_recorded = false;
                 s_.bank_mark = s_.writes.size();
                 s_.bank_entry_mark = s_.entries.size();
                 s_.bank_hit_mark = s_.hits.size();
-                if (std::optional<K2Why> why = ship_why())
-                    return bank_fallback(*why);
+                if (std::optional<K2Refusal> why = ship_why()) {
+                    refuse_bank(*why);
+                    break;
+                }
                 // bank = sys_.GetWeapon(i): the LIVE children; None past
                 // their end.
                 const std::vector<int64_t>& kids = subrow(s_.sys)->_children;
@@ -906,8 +847,10 @@ K2Record Walker::run() {
                     break;
                 }
                 const int64_t bank = kids[s_.i];
-                if (std::optional<K2Why> why = child_why(bank))
-                    return bank_fallback(*why);
+                if (std::optional<K2Refusal> why = child_why(bank)) {
+                    refuse_bank(*why);
+                    break;
+                }
                 s_.bank = bank;
                 // target = bank._target          (read BEFORE IsFiring)
                 s_.target = subrow(bank)->_target;
@@ -921,21 +864,8 @@ K2Record Walker::run() {
                     s_.dwell = d.flushed;
                     // if dwell <= 0.0 or target is None or (hasattr(target,
                     //     "IsDead") and target.IsDead()): continue
-                    if (s_.dwell <= 0.0 || s_.target == -1) {
-                        s_.st = St::BANK_NEXT;
-                        break;
-                    }
-                    // THE BLOCKER, CANDIDATE ROWS (before any record).
-                    if (!candidates_rowed())
-                        return bank_fallback(K2Why::StaleRow);
-                    bool dead;
-                    try {
-                        dead = ship_dead(m_, s_.target);
-                    } catch (const std::invalid_argument&) {
-                        return ask(K2Query::is_dead, {s_.target},
-                                   St::IDLE_DEAD_ANSWER);
-                    }
-                    if (dead) {
+                    if (s_.dwell <= 0.0 || s_.target == -1 ||
+                        target_dead(s_.target)) {
                         s_.st = St::BANK_NEXT;
                         break;
                     }
@@ -946,55 +876,23 @@ K2Record Walker::run() {
                 }
                 // else: if target is None or target.IsDead():
                 //     bank.StopFiring(); continue
-                if (s_.target == -1) {
-                    if (bank_stop(bank)) {
+                if (s_.target == -1 || target_dead(s_.target)) {
+                    if (bank_stop(bank))
                         s_.st = St::BANK_NEXT;
-                        break;
-                    }
-                    return emit(K2Kind::BANK_STOP, St::BANK_NEXT, bank);
-                }
-                // THE BLOCKER, CANDIDATE ROWS (before any record).
-                if (!candidates_rowed()) return bank_fallback(K2Why::StaleRow);
-                bool dead;
-                try {
-                    dead = ship_dead(m_, s_.target);
-                } catch (const std::invalid_argument&) {
-                    return ask(K2Query::is_dead, {s_.target},
-                               St::FIRING_DEAD_ANSWER);
-                }
-                if (dead) {
-                    if (bank_stop(bank)) {
-                        s_.st = St::BANK_NEXT;
-                        break;
-                    }
-                    return emit(K2Kind::BANK_STOP, St::BANK_NEXT, bank);
+                    else
+                        refuse_bank(K2Refusal::bank_stop);
+                    break;
                 }
                 s_.st = St::DETECT;  // flush_dwell = None
                 break;
             }
-            case St::IDLE_DEAD_ANSWER:
-                if (take_answer().flag) {
-                    s_.st = St::BANK_NEXT;
-                    break;
-                }
-                s_.flush_dwell = s_.dwell;
-                s_.st = St::SAME_SET;
-                break;
-            case St::FIRING_DEAD_ANSWER:
-                if (take_answer().flag) {
-                    if (bank_stop(s_.bank)) {
-                        s_.st = St::BANK_NEXT;
-                        break;
-                    }
-                    return emit(K2Kind::BANK_STOP, St::BANK_NEXT, s_.bank);
-                }
-                s_.st = St::DETECT;
-                break;
 
             // if flush_dwell is None and not can_detect(ship, target):
             //     bank.StopFiring(); continue
             // (only the IsFiring branch reaches here). The memo condition
             // and the two clocks are K1's (the Python's own native call).
+            // One the mirror cannot answer: not detected (refusal
+            // can_detect), the bank stops as for a lost target.
             case St::DETECT: {
                 bool ok;
                 try {
@@ -1002,29 +900,19 @@ K2Record Walker::run() {
                                     s_.use_memo, std::nullopt, true,
                                     std::nullopt, s_.now);
                 } catch (const std::invalid_argument&) {
-                    return ask(K2Query::can_detect, {s_.ship, s_.target},
-                               St::DETECT_ANSWER);
+                    count(K2Refusal::can_detect);
+                    ok = false;
                 }
                 if (!ok) {
-                    if (bank_stop(s_.bank)) {
+                    if (bank_stop(s_.bank))
                         s_.st = St::BANK_NEXT;
-                        break;
-                    }
-                    return emit(K2Kind::BANK_STOP, St::BANK_NEXT, s_.bank);
+                    else
+                        refuse_bank(K2Refusal::bank_stop);
+                    break;
                 }
                 s_.st = St::SAME_SET;
                 break;
             }
-            case St::DETECT_ANSWER:
-                if (!take_answer().flag) {
-                    if (bank_stop(s_.bank)) {
-                        s_.st = St::BANK_NEXT;
-                        break;
-                    }
-                    return emit(K2Kind::BANK_STOP, St::BANK_NEXT, s_.bank);
-                }
-                s_.st = St::SAME_SET;
-                break;
 
             // if not _same_set(ship, target):   (weapon_subsystems.py:2248)
             //     if flush_dwell is None: bank.StopFiring()
@@ -1035,8 +923,9 @@ K2Record Walker::run() {
                     set_a != -1 && set_a == containing_set(s_.target);
                 if (!same) {
                     if (!s_.flush_dwell && !bank_stop(s_.bank))
-                        return emit(K2Kind::BANK_STOP, St::BANK_NEXT, s_.bank);
-                    s_.st = St::BANK_NEXT;
+                        refuse_bank(K2Refusal::bank_stop);
+                    else
+                        s_.st = St::BANK_NEXT;
                     break;
                 }
                 s_.st = St::AIM;
@@ -1044,6 +933,8 @@ K2Record Walker::run() {
             }
 
             // target_pos, target_sub = _phaser_aim_point(ship, target)
+            // One the mirror cannot read: the bank does not fire this tick
+            // (refusal aim_point).
             case St::AIM: {
                 try {
                     const AimPoint ap =
@@ -1055,16 +946,9 @@ K2Record Walker::run() {
                         if (lo && lo->has_posed_parts) ++c_.posed_lock_aims;
                     }
                 } catch (const std::invalid_argument&) {
-                    return ask(K2Query::aim_point, {s_.ship, s_.target},
-                               St::AIM_ANSWER);
+                    refuse_bank(K2Refusal::aim_point);
+                    break;
                 }
-                s_.st = St::GEOMETRY;
-                break;
-            }
-            case St::AIM_ANSWER: {
-                const K2Answer a = take_answer();
-                s_.target_pos = a.point;
-                s_.has_sub = a.flag;
                 s_.st = St::GEOMETRY;
                 break;
             }
@@ -1108,9 +992,10 @@ K2Record Walker::run() {
                         const DwellResult d = take_dwell(m_, s_.bank);
                         write_dwell(s_.bank, d.new_dwell, /*idle=*/false);
                         s_.flush_dwell = d.flushed;
-                        if (!bank_stop(s_.bank))
-                            return emit(K2Kind::BANK_STOP, St::ARC_STOPPED,
-                                        s_.bank);
+                        if (!bank_stop(s_.bank)) {
+                            refuse_bank(K2Refusal::bank_stop);
+                            break;
+                        }
                         s_.st = after_arc();  // the partial pulse, this tick
                         break;
                     }
@@ -1122,15 +1007,14 @@ K2Record Walker::run() {
                 s_.st = after_arc();
                 break;
             }
-            case St::ARC_STOPPED:
-                s_.st = after_arc();
-                break;
 
             // impact_point, impact_normal = combat._resolve_hit_point(
             //     ship_instances=..., ship=target, ray_origin=emitter_pos,
             //     ray_direction=(aim_unit if dist > 1e-6 else None),
             //     max_dist=(dist * 1.5 if dist > 1e-6 else 0.0),
             //     fallback_point=target_pos)          -- BEFORE shields_block
+            // One the mirror cannot answer: the pulse misses (refusal
+            // resolve_hit).
             case St::TRACE: {
                 s_.point_is_bubble = false;
                 static const TraceHooks kNoHost;
@@ -1146,11 +1030,11 @@ K2Record Walker::run() {
                         //     ship)): only for a target with an instance.
                         const auto vo =
                             ctx_.view_offsets.find(containing_set(s_.target));
-                        if (vo == ctx_.view_offsets.end())
-                            return ask(K2Query::resolve_hit,
-                                       {s_.target, s_.emitter, *dir, max_dist,
-                                        s_.target_pos},
-                                       St::TRACE_ANSWER);
+                        if (vo == ctx_.view_offsets.end()) {
+                            count(K2Refusal::resolve_hit);
+                            s_.st = St::BANK_NEXT;
+                            break;
+                        }
                         off = vo->second;
                         iid = it->second.id;
                         // Not an InstanceId: host_io raises inside the try
@@ -1163,75 +1047,55 @@ K2Record Walker::run() {
                                                s_.emitter, dir, max_dist,
                                                s_.target_pos, off);
                 } catch (const std::invalid_argument&) {
-                    return ask(K2Query::resolve_hit,
-                               {s_.target, s_.emitter,
-                                dir ? K2Arg(*dir) : K2Arg(std::monostate{}),
-                                max_dist, s_.target_pos},
-                               St::TRACE_ANSWER);
+                    count(K2Refusal::resolve_hit);
+                    s_.st = St::BANK_NEXT;
+                    break;
                 }
-                s_.st = St::SHIELDS;
-                break;
-            }
-            case St::TRACE_ANSWER: {
-                const K2Answer a = take_answer();
-                s_.hit.tier = a.tier;
-                s_.hit.point = a.point;
-                s_.hit.normal = a.normal;
                 s_.st = St::SHIELDS;
                 break;
             }
 
             // `aim_unit is not None and combat.shields_block(target)`
+            // A ShipClass's the mirror cannot answer: the bank does not fire
+            // this tick (refusal shields_block).
             case St::SHIELDS:
                 s_.shields.reset();
-                s_.shields_asked = false;
                 if (s_.aim_unit) {
                     try {
-                        s_.shields = shields_block(m_, s_.target,
-                                                   ctx_.npc_shields_off,
-                                                   ctx_.player);
+                        s_.shields = target_shields_block(s_.target);
                     } catch (const std::invalid_argument&) {
-                        return ask(K2Query::shields_block, {s_.target},
-                                   St::SHIELDS_ANSWER);
+                        refuse_bank(K2Refusal::shields_block);
+                        break;
                     }
                 }
-                s_.st = St::BUBBLE;
-                break;
-            case St::SHIELDS_ANSWER:
-                s_.shields = take_answer().flag;
-                s_.shields_asked = true;
                 s_.st = St::BUBBLE;
                 break;
 
             // combat.shield_bubble_entry(target, emitter_pos, aim_unit,
             //     dist * 1.5)                         (HL:1277: 1.5)
+            // One the mirror cannot answer: the pulse misses (refusal
+            // bubble).
             case St::BUBBLE: {
                 s_.bubble.reset();
                 if (s_.aim_unit && *s_.shields) {
-                    const std::vector<K2Arg> args{s_.target, s_.emitter,
-                                                  *s_.aim_unit, s_.dist * 1.5};
-                    // _hull_box_for of anything but a ShipClass is Python's.
-                    // detail::obj: the row may have gone while Python
-                    // answered the shields_block ASK (unexpected()).
-                    if (!detail::obj(m_, s_.target).is_ship_class)
-                        return ask(K2Query::bubble, args, St::BUBBLE_ANSWER);
-                    try {
-                        s_.bubble = shield_bubble_entry(
-                            m_, s_.target, s_.emitter, *s_.aim_unit,
-                            s_.dist * 1.5);
-                    } catch (const std::invalid_argument&) {
-                        return ask(K2Query::bubble, args, St::BUBBLE_ANSWER);
+                    // shields_block is True only for a ShipClass (NATIVE
+                    // ANSWERS); _hull_box_for of anything else has no port.
+                    bool ok = detail::obj(m_, s_.target).is_ship_class;
+                    if (ok) {
+                        try {
+                            s_.bubble = shield_bubble_entry(
+                                m_, s_.target, s_.emitter, *s_.aim_unit,
+                                s_.dist * 1.5);
+                        } catch (const std::invalid_argument&) {
+                            ok = false;
+                        }
+                    }
+                    if (!ok) {
+                        count(K2Refusal::bubble);
+                        s_.st = St::BANK_NEXT;
+                        break;
                     }
                 }
-                s_.st = St::BLOCK;
-                break;
-            }
-            case St::BUBBLE_ANSWER: {
-                const K2Answer a = take_answer();
-                if (a.none)
-                    s_.bubble.reset();
-                else
-                    s_.bubble = a.point;
                 s_.st = St::BLOCK;
                 break;
             }
@@ -1246,6 +1110,8 @@ K2Record Walker::run() {
             //         target, dist, impact_point, impact_normal,
             //             bubble_entry = (b.obj, b.dist, b.point, b.normal,
             //             b.bubble)                 (THE BLOCKER, k2_beams.h)
+            // One the mirror cannot answer (NeedPython): unblocked (refusal
+            // blocker).
             case St::BLOCK: {
                 if (!s_.aim_unit) {
                     s_.st = St::PHASER_CONTACT;
@@ -1266,17 +1132,14 @@ K2Record Walker::run() {
                                          ctx_.npc_shields_off,
                                          ctx_.player,
                                          *s_.ships,
-                                         ctx_.planets,
-                                         &ctx_.python_candidates};
+                                         ctx_.planets};
                 std::optional<BeamBlocker> b;
                 try {
                     b = first_blocker(in, s_.ship, s_.target, s_.emitter,
                                       *s_.aim_unit, contact_dist);
                 } catch (const NeedPython&) {
-                    return ask(K2Query::blocker,
-                               {s_.ship, s_.target, s_.emitter, *s_.aim_unit,
-                                contact_dist},
-                               St::BLOCK_ANSWER);
+                    count(K2Refusal::blocker);
+                    b.reset();
                 }
                 if (!b) {
                     s_.st = St::PHASER_CONTACT;
@@ -1291,52 +1154,23 @@ K2Record Walker::run() {
                              b->bubble);
                 break;
             }
-            case St::BLOCK_ANSWER: {
-                const K2Answer a = take_answer();
-                if (a.blocker_kind == 0) {
-                    s_.st = St::PHASER_CONTACT;
-                    break;
-                }
-                if (a.blocker_kind == 2) {
-                    ++c_.blocked_planet;
-                    s_.st = St::BANK_NEXT;
-                    break;
-                }
-                // CANDIDATE ROWS made every session ship nameable before the
-                // bank's first record, and an ASK answer frees no row.
-                if (!objrow(a.handle))
-                    lost("ASK blocker named a ship with no live Object row "
-                         "(protocol invariant, k2_beams.h THE BLOCKER)");
-                take_blocker(a.handle, a.dist, a.point, a.normal, a.bubble);
-                break;
-            }
             // The contact's shields_block, for the blocker.
             case St::BLOCK_SHIELDS:
                 try {
-                    s_.shields = shields_block(m_, s_.target,
-                                               ctx_.npc_shields_off,
-                                               ctx_.player);
+                    s_.shields = target_shields_block(s_.target);
                 } catch (const std::invalid_argument&) {
-                    return ask(K2Query::shields_block, {s_.target},
-                               St::BLOCK_SHIELDS_ANSWER);
+                    refuse_bank(K2Refusal::shields_block);
+                    break;
                 }
                 s_.st = St::PHASER_CONTACT;
                 break;
-            case St::BLOCK_SHIELDS_ANSWER:
-                s_.shields = take_answer().flag;
-                s_.shields_asked = true;
-                s_.st = St::PHASER_CONTACT;
-                break;
 
-            // _phaser_contact(ship, sys_, bank, target, dist, ...)
+            // _phaser_contact(ship, sys_, bank, target, dist, ...): a rest,
+            // or a pulse
             case St::PHASER_CONTACT:
-                if (queue_contact() || pulse()) break;
-                return contact();
-
-            case St::BANK_STEP_ANSWER:
-                take_answer();
-                s_.st = St::BANK_NEXT;
+                if (!queue_contact()) pulse();
                 break;
+
             case St::BANK_NEXT:
                 ++s_.i;
                 s_.in_bank = false;
@@ -1352,7 +1186,7 @@ K2Record Walker::run() {
                 lost("the session already returned DONE");
             }
         } catch (const std::invalid_argument& e) {
-            return unexpected(e);
+            unexpected(e);
         }
     }
 }
@@ -1387,10 +1221,8 @@ void K2Kernel::set_context(K2Context ctx) { ctx_ = std::move(ctx); }
 K2Record K2Kernel::next() {
     if (!session_) lost("no session is open");
     Session& s = *session_;
-    if (s.awaiting_answer && !s.has_answer)
-        lost("ASK has no answer (combat_k2_answer)");
-    // A throw must leave the session and the mirror as they were: the
-    // pending answer kept, every unflushed write undone (mirror == Python),
+    // A throw must leave the session and the mirror as they were: every
+    // unflushed write undone (mirror == Python),
     // the queue cut back to what earlier calls queued, so abandon() -- or a
     // retry -- starts from a consistent state. The queue grows all step:
     // the backup leaves it out (moved aside), so it is never copied.
@@ -1399,8 +1231,6 @@ K2Record K2Kernel::next() {
     s.rests.clear();
     Session before = s;
     s.rests = std::move(rests);
-    s.awaiting_answer = false;
-    s.has_answer = false;
     try {
         Walker w(m_, s, ctx_, counts_);
         K2Record r = w.run();
@@ -1414,19 +1244,6 @@ K2Record K2Kernel::next() {
         s.rests = std::move(rests);
         throw;
     }
-}
-
-K2Query K2Kernel::awaiting() const {
-    if (!session_ || !session_->awaiting_answer || session_->has_answer)
-        return K2Query::kCount;
-    return session_->pending;
-}
-
-void K2Kernel::answer(const K2Answer& a) {
-    if (!session_ || !session_->awaiting_answer || session_->has_answer)
-        lost("no ASK is waiting for an answer");
-    session_->answer = a;
-    session_->has_answer = true;
 }
 
 void K2Kernel::end() {

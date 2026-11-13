@@ -873,7 +873,7 @@ def report(label, ticks_per_frame, elapsed, ref, nat):
     c = nat.counts
     print("\n%s (tpf=%d): %.1f s for 2 x %d ticks\n  posed branches %r\n"
           "  posed fallbacks %r\n  scene %r\n"
-          "  sever %r\n  k1 no-fire %r\n  k2 python reasons %r\n"
+          "  sever %r\n  k1 no-fire %r\n  k2 refusals %r\n"
           "  k3 steer reasons %r\n  k3 asks %r\n  kernel records %r\n"
           "  round trips %r\n"
           "  hits %d, presented %d, events %d, presentation calls %d"
@@ -881,7 +881,7 @@ def report(label, ticks_per_frame, elapsed, ref, nat):
              {k: v for k, v in posed_fallbacks(c).items() if v},
              nat.stats, nat.sever,
              {k: v for k, v in c["k1_no_fire"].items() if v},
-             {k: v for k, v in c["k2_python_reasons"].items() if v},
+             {k: v for k, v in c["k2_refusals"].items() if v},
              {k: v for k, v in c["k3_steer_reasons"].items() if v},
              c["k3_asks"], dict(sorted(nat.rec.tally.n.items())),
              round_trips(c),
@@ -902,10 +902,10 @@ def check_posed(ref, nat):
         assert branches[key] > 0, (key, branches)
     # No whole-step or whole-system hand-back either.
     assert not any(c["k1_no_fire"].values()), c["k1_no_fire"]
-    assert c["k2_python_ships"] == 0 and c["k2_python_steps"] == 0, c
-    # No posed aim handed to Python by K2 either (Task 2 review: Manual Aim
-    # on a posed target is a plain body point, M5).
-    assert c["k2_ask_queries"].get("aim_point", 0) == 0, c["k2_ask_queries"]
+    # Nor any K2 refusal (Stage 3b: what was a hand-back), a posed aim
+    # included (Task 2 review: Manual Aim on a posed target is a plain body
+    # point, M5).
+    assert not any(c["k2_refusals"].values()), c["k2_refusals"]
     assert c["k3_runs"] > 0 and c["k3_python_steps"] == 0, c
     check_guide_asks(c, nat.rec.tally, expected=())
     # Every round trip the plan removed ran on and at posed ships: K1 walks
