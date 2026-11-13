@@ -389,8 +389,10 @@ def _check_native_ran(ref, nat, ticks=TICKS):
     # tick (the old value K0's WATCH carries).
     assert nat.watch_checked >= ticks, nat.watch_checked
     assert nat.watch_mismatch == [], nat.watch_mismatch[:5]
-    # K0 returns only RUN_PYTHON and DONE (combat fire events Task 4): the
-    # stops, reloads and watcher lines are logged with their entries.
+    # K0 returns only DONE (Stage 3b; combat fire events Task 4): the
+    # stops, reloads and watcher lines are logged with their entries, and
+    # nothing was refused.
+    assert not any(c["k0_refusals"].values()), c["k0_refusals"]
     for kind in ("DEPLETE_STOP", "RELOADED", "WATCH"):
         assert c["k0_records"][kind] == 0, (kind, c["k0_records"])
     logged, entries = c["k0_logged"], c["k0_entries"]
@@ -433,12 +435,12 @@ def test_k0_matches_python_in_a_fight(monkeypatch, ticks_per_frame, seed):
     ref, nat = _both(monkeypatch, ticks_per_frame, seed)
     _check_native_ran(ref, nat)
     print("k0 differential (tpf=%d seed=%d): k0 %r logged %r entries %r "
-          "reasons %r, c_applied %d, fast pushes %d, k0 events %d, "
+          "refusals %r, c_applied %d, fast pushes %d, k0 events %d, "
           "launches posted %d"
           % (ticks_per_frame, seed,
              {k: v for k, v in nat.counts["k0_records"].items() if v},
              nat.counts["k0_logged"], nat.counts["k0_entries"],
-             {k: v for k, v in nat.counts["k0_python_reasons"].items() if v},
+             {k: v for k, v in nat.counts["k0_refusals"].items() if v},
              nat.counts["c_applied_writes"], nat.counts["fast_pushes"],
              len(ref.k0_events), len(ref.k0_produced)))
 

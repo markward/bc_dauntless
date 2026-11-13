@@ -336,7 +336,7 @@ def test_firing_write_and_the_starvation_stop(world):
         from engine import host_loop
         host_loop._advance_weapons(list(world.order), DT)
     assert _lit(g) == []
-    assert nc.counts()["k0_python_reasons"].get("tractor", 0) == 0
+    assert nc.counts()["k0_refusals"].get("tractor", 0) == 0
 
 
 # ── Fix round 1: a tractor is never handed back ──────────────────────────────

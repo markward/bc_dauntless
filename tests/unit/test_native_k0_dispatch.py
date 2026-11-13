@@ -4,9 +4,11 @@ docs/superpowers/specs/2026-11-02-native-weapon-state-design.md §4.3, plan
 docs/superpowers/plans/2026-11-02-native-weapon-state.md Review Focus 2-3).
 
 `host_loop._advance_weapons` asks `native_combat.k0_weapons(ships, dt)`; K0
-steps every weapon from the mirror (the per-tick model) and stops only at a
-hand-back (RUN_PYTHON), with the writes before it already applied. A
-depleted bank's stop, a reload and a pulse watcher's line are logged writes
+steps every weapon from the mirror (the per-tick model) in one call that
+returns DONE. What the mirror cannot represent is a counted refusal
+(`k0_refusals`; native App layer Stage 3b, spec 2026-11-13 §4.4): that weapon
+or ship is not charged or reloaded this tick, and nothing is handed to
+Python. A depleted bank's stop, a reload and a pulse watcher's line are logged writes
 plus combat effect queue entries -- LOOP_STOP, TORPEDO_RELOAD, WATCH --
 delivered at the scope's end (combat fire events Task 4, spec
 2026-11-02-combat-fire-events §4.3). Every scenario is run with native off
@@ -68,7 +70,7 @@ def _no_converted_records(counts):
 
 
 def _reasons(counts):
-    return {k: v for k, v in counts["k0_python_reasons"].items() if v}
+    return {k: v for k, v in counts["k0_refusals"].items() if v}
 
 
 def _fast_tubes(w):
@@ -286,7 +288,7 @@ def _hold(w, ship_name):
 
 def test_k0_holding_tractor_power_loss_stops(monkeypatch):
     """A HOLDING tractor beam is K0's (fire control native only, M4; no
-    hand-back): it holds with its charge untouched, and stops when its
+    refusal): it holds with its charge untouched, and stops when its
     parent is turned off and again when the parent is starved
     (GetPowerPercentage() 0 while it wants power) -- each stop's `_firing`
     through the beam's thaw setter, then its LOOP_STOP -- exactly as
@@ -318,8 +320,8 @@ def test_k0_holding_tractor_power_loss_stops(monkeypatch):
     assert nat.log[70][i][2] == ("bool", False)     # starved: stopped
     assert nat.log[99][i][2] == ("bool", True)      # fed again: holds
     assert nat.log[1][i][1] == nat.log[39][i][1]    # holding: no discharge
-    assert "tractor" not in counts["k0_python_reasons"]
-    assert sum(counts["k0_python_reasons"].values()) == 0, counts
+    assert "tractor" not in counts["k0_refusals"]
+    assert sum(counts["k0_refusals"].values()) == 0, counts
     assert counts["k0_logged"]["hold_stop"] == 2 * len(beams)
     assert counts["k0_entries"]["LOOP_STOP"] >= 2 * len(beams)
 
@@ -328,7 +330,7 @@ def test_idle_tractors_step_natively(monkeypatch):
     """Ruling W6: an idle tractor (`_firing` false) is TractorBeam's
     `super().UpdateCharge(dt)`, the mixin step K0 ports, so it recharges
     natively; and the ticks it holds are K0's too (fire control native
-    only): nothing is handed back."""
+    only): nothing is refused."""
 
     def setup(w):
         w.ships["Galaxy"].GetTractorBeamSystem().TurnOn()
@@ -374,27 +376,34 @@ def test_tractor_firing_is_mirrored(monkeypatch):
             w.close()
 
 
-def test_rowless_ship_runs_python(monkeypatch):
-    """A ship with no mirror row is handed back whole and stepped by the
-    passive walk's own Python for it."""
-
-    def setup(w):
-        nc._drop(w.ships["Vorcha"])     # both arms: harmless when off
-        _fast_tubes(w)
-
-    def script(w, t):
-        if t == 0:
-            w.ships["Vorcha"].GetTorpedoSystem().StartFiring(w.ships["Galaxy"])
-            w.ships["Vorcha"].GetPhaserSystem().StartFiring(w.ships["Galaxy"])
-
-    _ref, _nat, counts = run_both(monkeypatch.context, script, 80, setup=setup)
-    assert _reasons(counts).get("no_row", 0) == 80, counts
+def test_rowless_ship_is_refused(monkeypatch):
+    """A ship with no mirror row is refused whole (`no_row`) every tick:
+    none of its weapons is charged or reloaded, and no Python steps it
+    (Stage 3b: the old RUN_PYTHON hand-back is gone)."""
+    with monkeypatch.context() as mp:
+        w = World(mp, True, "k0_rowless")
+        try:
+            _fast_tubes(w)
+            banks = w.weapons("Vorcha", PHASER)
+            tubes = w.weapons("Vorcha", TORPEDO)
+            for bank in banks:
+                bank.SetChargeLevel(0.0)
+            for tube in tubes:
+                tube.SetNumReady(0)
+            nc._drop(w.ships["Vorcha"])
+            for _ in range(80):
+                w.tick()
+            assert all(b.GetChargeLevel() == 0.0 for b in banks)
+            assert all(t.GetNumReady() == 0 for t in tubes)
+            assert _reasons(nc.counts()) == {"no_row": 80}, nc.counts()
+        finally:
+            w.close()
 
 
 def test_none_child_is_skipped(monkeypatch):
-    """A None in a weapon system's children: the mirror names it -2, K0
-    hands it back by position, and the driver skips it as the Python walk
-    does (`if emitter is None: continue`)."""
+    """A None in a weapon system's children: the mirror names it -2 and K0
+    refuses it (`unrepresentable`), the outcome the Python walk has for a
+    None (`if emitter is None: continue`): the two arms agree."""
 
     def setup(w):
         phasers = w.ships["Galaxy"].GetPhaserSystem()
@@ -418,24 +427,18 @@ class _LoudWatcher(FloatRangeWatcher):
         FloatRangeWatcher._update(self, new_value)
 
 
-@pytest.mark.parametrize("make", [
-    lambda: FloatRangeWatcher(),
-    lambda: _LoudWatcher(),
-], ids=["fresh_watcher", "subclass_watcher"])
-def test_replaced_watcher_keeps_k0_exact(monkeypatch, make):
+def test_replaced_watcher_keeps_k0_exact(monkeypatch):
     """A pulse cannon's `_charge_watcher` replaced after construction: K0
     must not keep the old watcher's check count or value. A plain unowned
     FloatRangeWatcher is adopted (its checks push `_watch_checks`, its
-    value `_watch_value`) and K0 commits it, queueing WATCH; any other
-    watcher runs its own `_update`: the cannon is Python's (reason
-    `watcher`)."""
+    value `_watch_value`) and K0 commits it, queueing WATCH."""
     calls = {}
 
     def setup(w):
         _LoudWatcher.calls = 0
         w.ships["Vorcha"].GetPulseWeaponSystem().TurnOn()
         cannon = w.weapons("Vorcha", PULSE)[0]
-        cannon._charge_watcher = make()
+        cannon._charge_watcher = FloatRangeWatcher()
         _watch(w, cannon)
 
     def script(w, t):
@@ -452,14 +455,38 @@ def test_replaced_watcher_keeps_k0_exact(monkeypatch, make):
     ref, _nat, counts = run_both(monkeypatch.context, script, 80, setup=setup,
                                  passive=False)
     assert any(e[0] == "charge_toggle" for e in ref.events), ref.events
-    assert calls[True] == calls[False]
+    assert calls[True] == calls[False] == 0
     _no_converted_records(counts)
-    if calls[True]:                         # the subclass: Python's
-        assert _reasons(counts).get("watcher", 0) > 0, counts
-        assert _logged(counts)["watch"] == 0, counts
-    else:
-        assert _logged(counts)["watch"] > 0, counts
-        assert _entries(counts)["WATCH"] == _logged(counts)["watch"]
+    assert _logged(counts)["watch"] > 0, counts
+    assert _entries(counts)["WATCH"] == _logged(counts)["watch"]
+    assert _reasons(counts) == {}, counts
+
+
+def test_unowned_watcher_cannon_is_refused(monkeypatch):
+    """A watcher subclass runs its own `_update`, which K0 cannot stand in
+    for: the cannon is refused (`watcher`) every tick -- not charged, its
+    cooldown not run down, no `_update` called -- where the old kernel
+    handed it to Python (Stage 3b, spec 2026-11-13 §4.4)."""
+    ticks = 30
+    with monkeypatch.context() as mp:
+        w = World(mp, True, "k0_unowned_watcher")
+        try:
+            _LoudWatcher.calls = 0
+            w.ships["Vorcha"].GetPulseWeaponSystem().TurnOn()
+            cannon = w.weapons("Vorcha", PULSE)[0]
+            cannon._charge_watcher = _LoudWatcher()
+            _watch(w, cannon)
+            cannon.SetChargeLevel(cannon.GetMaxCharge() * 0.25)
+            cannon._cooldown_remaining = 0.5
+            before = cannon.GetChargeLevel()
+            for _ in range(ticks):
+                w.tick()
+            assert cannon.GetChargeLevel() == before
+            assert cannon._cooldown_remaining == 0.5
+            assert _LoudWatcher.calls == 0
+            assert _reasons(nc.counts()) == {"watcher": ticks}, nc.counts()
+        finally:
+            w.close()
 
 
 def test_replacing_a_watcher_detaches_the_old_one():
@@ -509,31 +536,6 @@ def test_unadopted_watcher_owned_by_the_weapon_is_released():
 
 # ── Stand-downs ──────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("which", ["native_audit", "passive_audit"])
-def test_audit_stands_down(monkeypatch, which):
-    """With either audit on, K0 does not run at all (reason `audit`): the
-    audits compare Python against Python and the mirror."""
-    with monkeypatch.context() as mp:
-        w = World(mp, False, "k0_audit")
-        try:
-            if which == "native_audit":
-                nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-            else:
-                nc.configure(ON)
-                passive_state.configure({"DAUNTLESS_PASSIVE_AUDIT": "1"})
-            assert nc.enabled()
-            bank = w.weapons("Galaxy", PHASER)[0]
-            bank.SetChargeLevel(0.5)
-            assert nc.k0_weapons(list(w.order), DT) is False
-            host_loop._advance_weapons(list(w.order), DT)
-            assert bank.GetChargeLevel() > 0.5          # Python stepped it
-            c = nc.counts()
-            assert c["k0_python_step_reasons"]["audit"] == 2, c
-            assert c["k0_steps"] == 0, c
-        finally:
-            w.close()
-
-
 def test_switch_off_never_enters_k0(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("K0 entered with native combat off")
@@ -552,28 +554,20 @@ def test_switch_off_never_enters_k0(monkeypatch):
             w.close()
 
 
-def test_nested_k0_runs_python(monkeypatch):
-    """A record's Python re-entering the weapons step (a RUN_PYTHON weapon's
-    patched UpdateCharge): no nested K0 session (reason `nested`); the
-    caller runs Python. A queued reload's handler, delivered after the
-    session ended, starts a session of its own."""
-    answers, delivered = [], []
+def test_a_delivered_handler_starts_a_session_of_its_own(monkeypatch):
+    """No Python runs inside a K0 session (Stage 3b: the RUN_PYTHON records
+    and the `nested` stand-down are gone): a weapon the mirror cannot name
+    (its row dropped) is refused, its patched UpdateCharge never called. A
+    queued reload's handler, delivered after the session ended, starts a
+    session of its own."""
+    calls, delivered = [], []
     with monkeypatch.context() as mp:
-        w = World(mp, True, "k0_nested")
+        w = World(mp, True, "k0_delivered")
         try:
             _galaxy_tubes_reload_together(w)
             bank = w.weapons("Galaxy", PHASER)[0]
-            # A weapon the mirror cannot name (its row dropped) is a
-            # RUN_PYTHON record (unrepresentable): Python's own UpdateCharge
-            # runs for it, the instance patch included (K0 has no override
-            # guard: a patch alone hands nothing back, phase 6 A2).
             nc._drop(bank)
-            real = bank.UpdateCharge
-
-            def patched(dt):
-                answers.append(nc.k0_weapons([], DT))
-                real(dt)
-            bank.UpdateCharge = patched
+            bank.UpdateCharge = lambda dt: calls.append(dt)
 
             def hook(evt):
                 if evt.GetEventType() == App.ET_TORPEDO_RELOAD:
@@ -583,18 +577,20 @@ def test_nested_k0_runs_python(monkeypatch):
                 w.tick()
         finally:
             w.close()
-    assert len(answers) == 40 and not any(answers)
+    assert calls == []
     assert delivered and all(delivered)
-    assert nc.counts()["k0_python_step_reasons"]["nested"] == len(answers)
+    assert _reasons(nc.counts()) == {"unrepresentable": 40}, nc.counts()
+    assert "nested" not in nc.counts()["k0_python_step_reasons"]
 
 
-def test_exception_in_a_record_abandons_the_session(monkeypatch):
-    """A record's Python raises (a RUN_PYTHON weapon -- its row dropped,
-    unrepresentable -- with a patched UpdateCharge): the session is
-    abandoned and the exception propagates;
-    the entries queued before it (a depleted bank's LOOP_STOP) are still
-    delivered (ruling F5), the mirror still equals the Python and the next
-    tick runs."""
+def test_a_raising_write_delivery_abandons_the_session(monkeypatch):
+    """The Python the binding runs while applying the session's writes
+    (here passive_state.wake, for a WAKE-kind `_charge_level` write on a
+    bank flagged asleep) raises: the session is abandoned and the exception
+    propagates; every write was still applied (the applier's EXCEPTIONS
+    rule), so the mirror equals the Python, and the next tick runs. The
+    record's queue entries go with the raising apply (as K1's): the
+    depleted bank's LOOP_STOP is not delivered."""
     class Boom(Exception):
         pass
 
@@ -613,21 +609,29 @@ def test_exception_in_a_record_abandons_the_session(monkeypatch):
             bank._charge_level = 0.01
             bank._loop_handle = Handle()
             later = w.weapons("Vorcha", PHASER)[0]
-            nc._drop(later)                 # RUN_PYTHON (unrepresentable)
+            later.SetChargeLevel(0.0)       # recharging: K0 logs its charge
+            wake = passive_state.wake
 
-            def boom(dt):
-                raise Boom()
-            later.UpdateCharge = boom
+            def hook(obj):
+                if obj is later:
+                    raise Boom()
+                return wake(obj)
+
+            mp.setattr(passive_state, "wake", hook)
+            later.__dict__["_passive_asleep"] = True
             with pytest.raises(Boom):
                 w.tick()
             assert not _h.combat_k0_open()
             assert bank._depleted is True and bank._firing is False
-            assert stops == [1] and bank._loop_handle is None
+            assert later.GetChargeLevel() > 0.0     # applied all the same
+            assert stops == []
+            mp.setattr(passive_state, "wake", wake)
+            later.__dict__["_passive_asleep"] = False
             nc.audit_mirror()
             assert nc.audit_failures() == []
-            del later.UpdateCharge
+            done = nc.counts()["k0_records"]["DONE"]
             w.tick()                                # the next tick runs
-            assert nc.counts()["k0_records"]["DONE"] == 1
+            assert nc.counts()["k0_records"]["DONE"] == done + 1
         finally:
             w.close()
 
@@ -665,15 +669,15 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
             w.close()
 
 
-def test_raise_before_the_first_record_abandons_the_session(monkeypatch):
-    """run_k0's own setup (the record kinds, the walk) raises after
-    k0_weapons opened the session: the exception propagates, the session is
-    abandoned (not left open, which would stand every later tick down as
-    `nested`), and the next tick runs K0 natively."""
+def test_raise_before_the_record_abandons_the_session(monkeypatch):
+    """run_k0's own setup (the DONE kind) raises after k0_weapons opened the
+    session: the exception propagates, the session is abandoned (not left
+    open, which would make every later begin raise), and the next tick runs
+    K0 natively."""
     class Boom(Exception):
         pass
 
-    real = nc._k0_kinds
+    real = nc._k0_done
     raised = []
 
     def kinds_once():
@@ -685,7 +689,7 @@ def test_raise_before_the_first_record_abandons_the_session(monkeypatch):
     with monkeypatch.context() as mp:
         w = World(mp, True, "k0_setup_boom")
         try:
-            mp.setattr(nc, "_k0_kinds", kinds_once)
+            mp.setattr(nc, "_k0_done", kinds_once)
             with pytest.raises(Boom):
                 w.tick()
             assert raised
@@ -694,7 +698,6 @@ def test_raise_before_the_first_record_abandons_the_session(monkeypatch):
             w.tick()                                # the next tick runs K0
             c = nc.counts()
             assert c["k0_records"]["DONE"] == done + 1, c
-            assert c["k0_python_step_reasons"]["nested"] == 0, c
             assert not _h.combat_k0_open()
         finally:
             w.close()
@@ -754,10 +757,8 @@ def test_reentrant_next_during_delivery_fails_loudly(monkeypatch):
         try:
             bank = w.weapons("Galaxy", PHASER)[0]
             bank.SetChargeLevel(0.0)        # recharging: K0 logs its charge
-            # A later record (a Vor'cha tractor holding: RUN_PYTHON)
-            # delivers it, so the walk is not done: a re-entrant next()
-            # would step on.
-            _hold(w, "Vorcha")
+            # The re-entrant next() comes from the Python the DONE record's
+            # delivery runs: it would clear the log under the view.
             wake = passive_state.wake
 
             def hook(obj):
@@ -799,22 +800,24 @@ def test_counts_keys_and_reset(monkeypatch):
             w.close()
     c = nc.counts()
     assert set(c["k0_records"]) == {"DONE", "DEPLETE_STOP", "RELOADED",
-                                    "WATCH", "RUN_PYTHON", "HOLD_STOP"}
+                                    "WATCH", "HOLD_STOP"}
     # No "tractor": a holding tractor is K0's (fire control native only).
-    assert set(c["k0_python_reasons"]) == {
+    # No "override" / "audit": deleted with their gates (Stage 3b).
+    assert set(c["k0_refusals"]) == {
         "no_row", "not_weapon_system", "stale_row", "slot_heal",
-        "override", "audit", "power_level", "parent", "unrepresentable",
-        "unknown_kind", "watcher"}
+        "power_level", "parent", "unrepresentable", "unknown_kind",
+        "watcher"}
     assert set(c["k0_logged"]) == {"deplete_stop", "reload", "watch",
                                    "hold_stop"}
     assert set(c["k0_entries"]) == {"LOOP_STOP", "TORPEDO_RELOAD", "WATCH"}
-    assert set(c["k0_python_step_reasons"]) == {"off", "nested", "audit"}
+    assert set(c["k0_python_step_reasons"]) == {"off"}
     assert c["k0_steps"] > 0 and c["k0_records"]["DONE"] == 1
     assert isinstance(c["k0_logged_writes"], int)
     nc.reset()
     c = nc.counts()
     assert c["k0_steps"] == 0 and c["k0_records"]["DONE"] == 0
     assert not any(c["k0_python_step_reasons"].values())
+    assert not any(c["k0_refusals"].values())
     assert not any(c["k0_logged"].values())
     assert not any(c["k0_entries"].values())
 

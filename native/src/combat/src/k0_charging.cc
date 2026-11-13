@@ -34,17 +34,17 @@ constexpr double kSlotLoaded = -1.0;
 
 bool is_system_kind(int64_t k) { return k >= 1 && k <= 4; }
 
-// The step hands the weapon to Python: nothing it computed is written.
-void hand_back(K0Step& s, K0Reason r) {
+// The step refuses the weapon (REFUSALS): nothing it computed is written.
+void refuse(K0Step& s, K0Reason r) {
     s.writes.clear();
     s.record = K0Kind::DONE;
     s.loop_stop = false;
-    s.handback = r;
+    s.refusal = r;
 }
 
 // `s` empty, keeping its storage (the session reuses one per kind).
 void reset(K0Step& s) {
-    s.handback.reset();
+    s.refusal.reset();
     s.record = K0Kind::DONE;
     s.loop_stop = false;
     s.watch_old = s.watch_new = 0.0;
@@ -128,9 +128,9 @@ Parent powered_parent(const Mirror& m, const SubsystemRow& w) {
 //   PHASER_DISCHARGE_BY_POWER_LEVEL[level]   (IndexError/TypeError -> 0.0)
 // Answered only where the tuple index lands on a pushed entry 0..2 (ruling
 // W5); hasattr is vacuously true on any engine object, so a parent that is
-// not a PhaserSystem is Python's.
+// not a PhaserSystem is refused (`parent`).
 struct Rate {
-    std::optional<K0Reason> handback;
+    std::optional<K0Reason> refusal;
     double value = 0.0;
 };
 
@@ -206,7 +206,6 @@ const char* k0_kind_name(K0Kind k) {
         case K0Kind::DEPLETE_STOP: return "DEPLETE_STOP";
         case K0Kind::RELOADED: return "RELOADED";
         case K0Kind::WATCH: return "WATCH";
-        case K0Kind::RUN_PYTHON: return "RUN_PYTHON";
         case K0Kind::HOLD_STOP: return "HOLD_STOP";
         case K0Kind::kCount: break;
     }
@@ -219,8 +218,6 @@ const char* k0_reason_name(K0Reason r) {
         case K0Reason::NotWeaponSystem: return "not_weapon_system";
         case K0Reason::StaleRow: return "stale_row";
         case K0Reason::SlotHeal: return "slot_heal";
-        case K0Reason::Override: return "override";
-        case K0Reason::Audit: return "audit";
         case K0Reason::PowerLevel: return "power_level";
         case K0Reason::Parent: return "parent";
         case K0Reason::Unrepresentable: return "unrepresentable";
@@ -251,7 +248,7 @@ namespace {
 // _EnergyWeaponFireMixin.UpdateCharge (WS:957).
 void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
-    if (w == nullptr) return hand_back(s, K0Reason::StaleRow);
+    if (w == nullptr) return refuse(s, K0Reason::StaleRow);
     // TractorBeam.UpdateCharge (WS:3291): a holding tractor (fire control
     // native only, M4). Its stop's `_firing` applies through the beam's
     // NativeThawParentWakeField setter, so the parent's power program still
@@ -260,7 +257,7 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     if (w->weapon_kind == kTractorBeam && w->_firing) {
         // parent = self.GetParentSubsystem()
         const Parent p = powered_parent(m, *w);
-        if (!p.ok) return hand_back(s, K0Reason::Parent);
+        if (!p.ok) return refuse(s, K0Reason::Parent);
         // if parent is None or not parent.IsOn(): self.StopFiring()
         // elif parent.GetPowerPercentage() <= 0.0 and
         //      parent.GetNormalPowerWanted() > 0.0: self.StopFiring()
@@ -283,7 +280,7 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
         double rate = w->_normal_discharge_rate;
         if (w->weapon_kind == kPhaserBank) {
             const Rate r = phaser_discharge(m, *w);
-            if (r.handback) return hand_back(s, *r.handback);
+            if (r.refusal) return refuse(s, *r.refusal);
             rate = r.value;
         }
         // self._charge_level = max(0.0, self._charge_level - rate * dt)
@@ -292,10 +289,11 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
         if (charge <= 0.0) {
             // self._depleted = True; self.StopFiring(): the stop's writes,
             // then (a phaser bank) its loop sound's LOOP_STOP, which the
-            // session queues (THE EFFECT QUEUE). A firing tractor never gets
-            // here (handed back above): a kind with no stop is Python's.
+            // session queues (THE EFFECT QUEUE). A holding tractor never
+            // gets here (its hold step above): a kind with no stop is
+            // refused (`unknown_kind`).
             push_flag(s, Field::_depleted, true);
-            if (!push_stop(s, *w)) return hand_back(s, K0Reason::UnknownKind);
+            if (!push_stop(s, *w)) return refuse(s, K0Reason::UnknownKind);
             s.record = K0Kind::DEPLETE_STOP;
         }
         return;
@@ -303,7 +301,7 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     // if self._max_charge - self._charge_level <= 0.0: return
     if (w->_max_charge - w->_charge_level <= 0.0) return;
     const Parent p = powered_parent(m, *w);
-    if (!p.ok) return hand_back(s, K0Reason::Parent);
+    if (!p.ok) return refuse(s, K0Reason::Parent);
     if (p.row == nullptr || p.row->_is_on) {  // parent is None or IsOn()
         // max(0.0, parent.GetNormalPowerPercentage() if parent else 1.0)
         const double power_factor =
@@ -312,7 +310,7 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
         try {
             condition_factor = condition_percentage(m, *w);
         } catch (const std::invalid_argument&) {
-            return hand_back(s, K0Reason::Unrepresentable);
+            return refuse(s, K0Reason::Unrepresentable);
         }
         const double headroom = w->_max_charge - w->_charge_level;
         if (headroom > 0.0) {
@@ -327,15 +325,15 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
 // PulseWeapon.UpdateCharge (WS:2970), up to the watcher line.
 void pulse_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
-    if (w == nullptr) return hand_back(s, K0Reason::StaleRow);
+    if (w == nullptr) return refuse(s, K0Reason::StaleRow);
     // A watcher the weapon does not own (WATCH_ALWAYS) runs its own
-    // `_update` at the step's last line: the whole step is Python's.
-    if (w->_watch_checks < 0) return hand_back(s, K0Reason::Watcher);
+    // `_update` at the step's last line: the whole step is refused.
+    if (w->_watch_checks < 0) return refuse(s, K0Reason::Watcher);
     if (w->_cooldown_remaining > 0.0)
         push_float(s, Field::_cooldown_remaining,
                    py_max(0.0, w->_cooldown_remaining - dt));
     // _EnergyWeaponFireMixin.UpdateCharge(self, dt): reads no cooldown.
-    // Its writes follow the cooldown's; its hand-back discards both.
+    // Its writes follow the cooldown's; its refusal discards both.
     energy_into(m, weapon, dt, s);
 }
 
@@ -345,8 +343,8 @@ void pulse_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
 // WATCH(self, old, new) for delivery to fire the crossings.
 void watch_into(const Mirror& m, int64_t weapon, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
-    if (w == nullptr) return hand_back(s, K0Reason::StaleRow);
-    if (w->_watch_checks < 0) return hand_back(s, K0Reason::Watcher);
+    if (w == nullptr) return refuse(s, K0Reason::StaleRow);
+    if (w->_watch_checks < 0) return refuse(s, K0Reason::Watcher);
     // PulseWeapon.GetChargePercentage (WS:2841).
     const double value =
         (w->_max_charge <= 0.0) ? 0.0 : w->_charge_level / w->_max_charge;
@@ -367,17 +365,18 @@ void watch_into(const Mirror& m, int64_t weapon, K0Step& s) {
 void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
                std::vector<double>& timers, std::vector<double>& advanced) {
     const SubsystemRow* t = tube < 0 ? nullptr : m.subsystem(tube);
-    if (t == nullptr) return hand_back(s, K0Reason::StaleRow);
-    // self._ensure_slots(): a length mismatch rebinds both lists (Python's).
+    if (t == nullptr) return refuse(s, K0Reason::StaleRow);
+    // self._ensure_slots(): a length mismatch rebinds both lists (refused:
+    // `slot_heal`).
     const auto max_ready = t->_max_ready;
     if (static_cast<int64_t>(t->_reload_timers.size()) != max_ready ||
         static_cast<int64_t>(t->_reload_advanced_at.size()) != max_ready)
-        return hand_back(s, K0Reason::SlotHeal);
+        return refuse(s, K0Reason::SlotHeal);
     if (t->_num_ready >= max_ready) return;
     // factor = parent.GetNormalPowerPercentage() if parent is not None
     //          else 1.0; non-number or < 0.0 -> 0.0 (NaN passes).
     const Parent p = powered_parent(m, *t);
-    if (!p.ok) return hand_back(s, K0Reason::Parent);
+    if (!p.ok) return refuse(s, K0Reason::Parent);
     double factor = p.row != nullptr ? p.row->_power_factor : 1.0;
     if (factor < 0.0) factor = 0.0;
     timers.assign(t->_reload_timers.begin(), t->_reload_timers.end());
@@ -405,7 +404,7 @@ void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
     // check (unchanged since UpdateReload's) pass; then the ammo gate.
     K0Reason why = K0Reason::Unrepresentable;
     const std::optional<bool> denied = reload_denied_by_ammo(m, p.row, &why);
-    if (!denied) return hand_back(s, why);
+    if (!denied) return refuse(s, why);
     if (*denied) return;
     // The largest progress, strict `>`: the first index wins ties, and a
     // NaN first seen is never beaten.
@@ -468,7 +467,7 @@ struct Entry {
 
 struct ShipPlan {
     int64_t ship = -1;
-    std::optional<K0Reason> handback;
+    std::optional<K0Reason> refusal;  // the whole ship (REFUSALS)
     std::vector<Entry> weapons;
 };
 
@@ -486,21 +485,16 @@ struct K0Undo {
     bool set = false;  // Offset
 };
 
-ShipPlan plan_ship(const Mirror& m, int64_t ship,
-                   const std::optional<K0Reason>& handback) {
+ShipPlan plan_ship(const Mirror& m, int64_t ship) {
     ShipPlan sp;
     sp.ship = ship;
-    if (handback) {
-        sp.handback = handback;
-        return sp;
-    }
     const ObjectRow* o = ship < 0 ? nullptr : m.object(ship);
     if (o == nullptr) {
-        sp.handback = K0Reason::NoRow;
+        sp.refusal = K0Reason::NoRow;
         return sp;
     }
     if (!o->is_ship_class) {
-        sp.handback = K0Reason::NotWeaponSystem;
+        sp.refusal = K0Reason::NotWeaponSystem;
         return sp;
     }
     // The group order of passive_weapons._groups.
@@ -512,11 +506,11 @@ ShipPlan plan_ship(const Mirror& m, int64_t ship,
         const SubsystemRow* sys = ref < 0 ? nullptr : m.subsystem(ref);
         if (sys == nullptr || !is_system_kind(sys->weapon_kind)) {
             sp.weapons.clear();
-            sp.handback = K0Reason::NotWeaponSystem;
+            sp.refusal = K0Reason::NotWeaponSystem;
             return sp;
         }
         // GetWeapon(i) for i in range(GetNumWeapons()): `_children`, raw (a
-        // stale entry keeps its index; it hands back at its turn).
+        // stale entry keeps its index; it is refused at its turn).
         for (size_t i = 0; i < sys->_children.size(); ++i)
             sp.weapons.push_back(
                 Entry{sys->_children[i], g, static_cast<int64_t>(i)});
@@ -557,6 +551,9 @@ struct K0Session::Log {
     }
 };
 
+static_assert(static_cast<size_t>(K0Reason::kCount) <= 32,
+              "K0Record::refused_new is one bit per K0Reason");
+
 K0Session::K0Session(Mirror& m) : m_(m), log_(std::make_unique<Log>()) {
     log_->writes.reserve(1024);
     log_->undo.reserve(1024);
@@ -565,18 +562,11 @@ K0Session::~K0Session() = default;
 
 bool K0Session::open() const { return s_ != nullptr; }
 
-void K0Session::begin(std::vector<int64_t> ships, double dt, double now,
-                      std::vector<std::optional<K0Reason>> ship_handback) {
+void K0Session::begin(std::vector<int64_t> ships, double dt, double now) {
     if (s_) lost("a session is already open");
-    if (!ship_handback.empty() && ship_handback.size() != ships.size())
-        throw std::invalid_argument(
-            "combat K0: ship_handback needs one entry per ship");
     auto plan = std::make_shared<std::vector<ShipPlan>>();
     plan->reserve(ships.size());
-    for (size_t i = 0; i < ships.size(); ++i)
-        plan->push_back(plan_ship(
-            m_, ships[i],
-            ship_handback.empty() ? std::nullopt : ship_handback[i]));
+    for (const int64_t ship : ships) plan->push_back(plan_ship(m_, ship));
     auto s = std::make_unique<State>();
     s->plan = std::move(plan);
     s->dt = dt;
@@ -586,12 +576,12 @@ void K0Session::begin(std::vector<int64_t> ships, double dt, double now,
 
 namespace {
 
-// One next() call: runs the cursor to the next record.
+// One next() call: runs the cursor to DONE.
 class Walker {
 public:
     Walker(Mirror& m, K0Session::State& s, K0Session::Log& log,
-           K0Session::Counts& c, const K0WeaponCheck& check)
-        : m_(m), s_(s), log_(log), c_(c), check_(check) {}
+           K0Session::Counts& c, const K0StepHook& hook)
+        : m_(m), s_(s), log_(log), c_(c), hook_(hook) {}
 
     K0Record run();
 
@@ -709,15 +699,14 @@ private:
         ++c_.entries[static_cast<size_t>(kind)];
     }
 
-    K0Record emit(K0Kind kind, int64_t a, int64_t ship_pos, int32_t group,
-                  int64_t index, std::optional<K0Reason> reason = std::nullopt) {
+    // A ship or weapon refused (REFUSALS): counted, nothing written.
+    void refused(K0Reason why) {
+        c_.refusals[static_cast<size_t>(why)] += 1;
+    }
+
+    K0Record done() {
         K0Record r;
-        r.kind = kind;
-        r.a = a;
-        r.ship_pos = ship_pos;
-        r.group = group;
-        r.index = index;
-        r.reason = reason;
+        r.kind = K0Kind::DONE;
         c_.logged_writes += static_cast<int64_t>(log_.writes.size());
         r.writes = std::span<const K0Write>(log_.writes.data(),
                                             log_.writes.size());
@@ -725,8 +714,12 @@ private:
                                              log_.entries.size());
         log_.undo.clear();  // delivered: Python applies them
         log_.undo_floats.clear();
-        c_.records[static_cast<size_t>(kind)] += 1;
-        if (reason) c_.python_reasons[static_cast<size_t>(*reason)] += 1;
+        c_.records[static_cast<size_t>(K0Kind::DONE)] += 1;
+        uint32_t seen = 0;
+        for (size_t i = 0; i < c_.refusals.size(); ++i)
+            if (c_.refusals[i] != 0) seen |= uint32_t{1} << i;
+        r.refused_new = seen & ~c_.refusals_reported;
+        c_.refusals_reported |= seen;
         return r;
     }
 
@@ -734,29 +727,35 @@ private:
     K0Session::State& s_;
     K0Session::Log& log_;
     K0Session::Counts& c_;
-    const K0WeaponCheck& check_;
+    const K0StepHook& hook_;
 };
 
 K0Record Walker::run() {
     const std::vector<ShipPlan>& plan = *s_.plan;
     while (s_.ship_pos < plan.size()) {
         const ShipPlan& sp = plan[s_.ship_pos];
-        const int64_t pos = static_cast<int64_t>(s_.ship_pos);
-        if (sp.handback) {
+        if (sp.refusal) {
+            refused(*sp.refusal);
             ++s_.ship_pos;
             s_.weapon_pos = 0;
-            return emit(K0Kind::RUN_PYTHON, sp.ship, pos, -1, -1, sp.handback);
+            continue;
         }
         while (s_.weapon_pos < sp.weapons.size()) {
             const Entry& e = sp.weapons[s_.weapon_pos];
             const int64_t h = e.handle;
-            auto python = [&](K0Reason why) {
+            auto refuse_weapon = [&](K0Reason why) {
+                refused(why);
                 ++s_.weapon_pos;
-                return emit(K0Kind::RUN_PYTHON, h, pos, e.group, e.index, why);
             };
-            if (h == kRefUnrepresentable) return python(K0Reason::Unrepresentable);
+            if (h == kRefUnrepresentable) {
+                refuse_weapon(K0Reason::Unrepresentable);
+                continue;
+            }
             const SubsystemRow* row = h < 0 ? nullptr : m_.subsystem(h);
-            if (row == nullptr) return python(K0Reason::StaleRow);
+            if (row == nullptr) {
+                refuse_weapon(K0Reason::StaleRow);
+                continue;
+            }
             const int64_t kind = row->weapon_kind;
             // Neither a TorpedoTube nor an _EnergyWeaponFireMixin: skipped.
             if (is_system_kind(kind)) {
@@ -764,9 +763,11 @@ K0Record Walker::run() {
                 continue;
             }
             if (kind != kPhaserBank && kind != kPulseWeapon &&
-                kind != kTorpedoTube && kind != kTractorBeam)
-                return python(K0Reason::UnknownKind);
-            if (check_ && check_(h)) return python(K0Reason::Override);
+                kind != kTorpedoTube && kind != kTractorBeam) {
+                refuse_weapon(K0Reason::UnknownKind);
+                continue;
+            }
+            if (hook_) hook_(h);  // the test seam (may throw)
             K0Step& st = log_.step;
             reset(st);
             if (kind == kPulseWeapon)
@@ -775,16 +776,19 @@ K0Record Walker::run() {
                 tube_into(m_, h, s_.now, st, log_.timers, log_.advanced);
             else
                 energy_into(m_, h, s_.dt, st);
-            if (st.handback) return python(*st.handback);
+            if (st.refusal) {
+                refuse_weapon(*st.refusal);
+                continue;
+            }
             ++c_.steps;
             apply(h, st);  // its writes, then its entry (a stop, a reload)
             if (kind == kPulseWeapon) {
                 // The watcher line, on the mirror the step just wrote (no
-                // Python ran since: it cannot hand back now).
+                // Python ran since: it cannot be refused now).
                 K0Step& w = log_.watch;
                 reset(w);
                 watch_into(m_, h, w);
-                if (w.handback) lost("a stepped pulse cannon's watcher line");
+                if (w.refusal) lost("a stepped pulse cannon's watcher line");
                 apply(h, w);
             }
             ++s_.weapon_pos;
@@ -793,7 +797,7 @@ K0Record Walker::run() {
         s_.weapon_pos = 0;
     }
     s_.done = true;
-    return emit(K0Kind::DONE, -1, -1, -1, -1);
+    return done();
 }
 
 // Undo the logged writes not yet returned, newest first.
@@ -842,7 +846,7 @@ K0Record K0Session::next() {
     const State before = *s_;
     const Counts counts_before = counts_;
     try {
-        Walker w(m_, *s_, *log_, counts_, check_);
+        Walker w(m_, *s_, *log_, counts_, hook_);
         return w.run();
     } catch (...) {
         roll_back(m_, *log_);

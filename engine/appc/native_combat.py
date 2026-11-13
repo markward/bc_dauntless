@@ -480,11 +480,12 @@ def counts() -> dict:
 
     K0 (`sim.weapons`, the charging kernel): the kernel's "k0_steps"
     (weapons stepped natively), "k0_records" ({DONE, DEPLETE_STOP,
-    RELOADED, WATCH, RUN_PYTHON: n}), "k0_python_reasons" (the RUN_PYTHON
-    hand-backs by K0Reason name, k0_charging.h: no_row,
-    not_weapon_system, stale_row, slot_heal, override, audit, power_level,
-    parent, unrepresentable, unknown_kind, watcher -- a pulse cannon whose
-    charge watcher it does not own; zeros included) and
+    RELOADED, WATCH, HOLD_STOP: n}; only DONE is returned), "k0_refusals"
+    (what K0 refused by K0Reason name, k0_charging.h REFUSALS: no_row,
+    not_weapon_system, stale_row, slot_heal, power_level, parent,
+    unrepresentable, unknown_kind, watcher -- a pulse cannon whose charge
+    watcher it does not own; zeros included; that weapon or ship was not
+    charged or reloaded that tick, each reason logged once) and
     "k0_logged_writes" (writes returned in records), "k0_logged"
     ({deplete_stop, reload, watch}: what were DEPLETE_STOP / RELOADED /
     WATCH records, now logged writes plus queue entries -- combat fire
@@ -494,8 +495,8 @@ def counts() -> dict:
     "k0_entries" ({LOOP_STOP, TORPEDO_RELOAD, WATCH}: the queue entries K0
     produced; a throw in next() restores these counters with the session,
     so they do not overcount), plus the driver's "k0_python_steps" /
-    "k0_python_step_reasons" ({off, nested, audit}: whole steps k0_weapons
-    left to the Python walk).
+    "k0_python_step_reasons" ({off}: whole steps k0_weapons left to the
+    Python walk because native combat is off).
 
     K2 (`cb.phasers`): the kernel's {"k2_records", "k2_python_ships",
     "k2_asks", "k2_python_reasons": {K2Why name: n}, "k2_ask_queries":
@@ -592,6 +593,10 @@ def _self_check():
     if kinds != {"DONE": 0}:
         return _disable("K1 record kinds %r, not {'DONE': 0} (a stale "
                         "build)" % (sorted(kinds.items()),))
+    # K0 likewise returns only DONE since Stage 3b (k0_charging.h REFUSALS):
+    # a RUN_PYTHON kind is a build from before it.
+    if "RUN_PYTHON" in _h.combat_k0_kinds():
+        return _disable("K0 record kinds include RUN_PYTHON (a stale build)")
     from engine.appc import nebula_density as nd
     from engine.appc.nebula import DEFAULT_FBM_DIALS
     rng = random.Random(20261031)
@@ -1720,7 +1725,7 @@ class NativeWakeField(NativeWrapped, WakeField):
 
 
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
-#: always hands the watcher line to Python (a WATCH record), whatever it is.
+#: refuses the cannon (`watcher`, k0_charging.h REFUSALS), whatever it is.
 WATCH_ALWAYS = -1
 
 
@@ -1752,7 +1757,7 @@ def _push_watch_value_of_arg(weapon, _arg) -> None:
 
 def _push_watch_value_of(weapon) -> None:
     """`_watch_value` from the watcher the weapon owns now (0.0 for one it
-    does not own: K0 never reads it then, it hands the weapon back)."""
+    does not own: K0 never reads it then, it refuses the weapon)."""
     watcher = weapon.__dict__.get("_charge_watcher")
     push_watch_value(weapon, watcher._value
                      if _owns_watcher(weapon, watcher) else 0.0)
@@ -1760,7 +1765,7 @@ def _push_watch_value_of(weapon) -> None:
 
 class ChargeWatcherField:
     """PulseWeapon._charge_watcher: keeps `_watch_checks` (what K0 reads to
-    decide whether the watcher line needs Python) true to the watcher the
+    decide whether it can stand in for the watcher line) true to the watcher the
     weapon holds, when one is assigned after construction too. No __get__:
     reads are plain instance-dict reads.
 
@@ -1768,7 +1773,8 @@ class ChargeWatcherField:
     `_owner` becomes the weapon, so each check it adds or removes pushes
     the count, and each value it commits pushes `_watch_value`. Anything
     else -- a subclass (its own `_update`, which K0's logged `_value` store
-    would skip), a watcher another weapon owns -- sets WATCH_ALWAYS: K0 never stands in for it (one naming this weapon
+    would skip), a watcher another weapon owns -- sets WATCH_ALWAYS: K0
+    never stands in for it, it refuses the cannon (one naming this weapon
     as its owner is released, so its checks cannot push here). A previous
     watcher this weapon owned is released (its checks no longer push here).
     Cost: only at assignment; the switch-off path stores the same
@@ -5857,77 +5863,79 @@ def _k1_system_ships(system) -> list:
 # spec docs/superpowers/specs/2026-11-02-native-weapon-state-design.md §4.3.
 # host_loop._advance_weapons(ships, dt) asks k0_weapons first: K0 steps
 # every weapon of every ship from the mirror (the per-tick model: the awake
-# list is never consulted or changed, and nothing is put to sleep) and
-# stops at each thing only Python may do; the binding applies the record's
-# write log (C-applied write logs, _applier_context) before returning it,
-# and run_k0 does that one thing:
-#   RUN_PYTHON    a weapon's UpdateCharge / UpdateReload (isinstance
-#                 dispatch, as step_every_weapon), or a whole ship: what
-#                 the passive walk runs for it (passive_weapons.advance of
-#                 that ship with passive state on, step_every_weapon off)
-# A firing bank drained dry, a reload and a pulse cannon's watcher line are
-# no longer records (combat fire events Task 4; k0_charging.h, THE EFFECT
-# QUEUE): the kernel logs what StopFiring / ReloadTorpedo / the watcher's
-# `_update` write, and the binding appends their LOOP_STOP / TORPEDO_RELOAD
-# / WATCH to the combat effect queue, delivered at the tick boundary -- or,
-# for a session begun while nothing defers, at its end (run_k0 opens
-# effect_queue.session(), ruling F3), Python's own producers in it too.
+# list is never consulted or changed, and nothing is put to sleep) in ONE
+# next() call, which returns DONE; the binding applies the walk's write log
+# (C-applied write logs, _applier_context) and appends its queue entries
+# before returning it. A firing bank drained dry, a reload and a pulse
+# cannon's watcher line are logged writes plus LOOP_STOP / TORPEDO_RELOAD /
+# WATCH entries in the combat effect queue, delivered at the tick boundary
+# -- or, for a session begun while nothing defers, at its end (run_k0 opens
+# effect_queue.session(), ruling F3).
 #
-# WHO A RECORD NAMES. A record names its weapon by handle and by position
-# in the begin snapshot (ship_pos, group, index: the ship list run_k0 holds,
-# the group getter, GetWeapon(index)). A handle with a live row (or one the
-# walk already pinned) is that object. A weapon the mirror cannot name (-2:
-# unregistered, or None in `_children`) or whose row went stale is found by
-# position, through the same getters the passive walk calls -- the object
-# at that index at begin unless a handler re-ordered that system's children
-# mid-walk (no live trigger does; the passive walk's stale-registry rule has
-# the same blind spot).
+# NO PYTHON MID-KERNEL (native App layer Stage 3b; spec
+# docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
+# §4.1, §4.4; our design, fire control's k1_no_fire precedent). What the
+# mirror cannot represent -- k0_charging.h REFUSALS: no_row,
+# not_weapon_system, stale_row, slot_heal, power_level, parent,
+# unrepresentable, unknown_kind, watcher -- is a counted refusal
+# (counts()["k0_refusals"]) with the do-nothing outcome: that weapon, or
+# that whole ship, is not charged or reloaded this tick. Each reason is
+# logged once (_log_once). It is never handed to Python.
 #
-# NO OVERRIDE GUARD (phase 6 A2; spec
-# 2026-11-05-phase6-engine-stages-native-design.md §3, Part A: a stage never
-# falls back to Python because an App method was patched). K0 steps every
-# weapon from the mirror: a class or instance patch of a method the walk
-# calls (UpdateCharge, UpdateReload, StopFiring, _broadcast_reload, a
-# system's IsOn, a ship's group getters, FloatRangeWatcher._update, ...) is
-# not called while K0 runs; only the Python walk (k0_weapons' stand-downs
-# below, DAUNTLESS_NATIVE_COMBAT=0) and a RUN_PYTHON record's own Python
-# honour one. The hand-backs left are the kernel's representability reasons
-# (k0_charging.h K0Reason): no_row, not_weapon_system, stale_row,
-# slot_heal, power_level, parent, unrepresentable, unknown_kind, watcher.
+# NO OVERRIDE GUARD (phase 6 A2; the Appc contract): a class or instance
+# patch of a method the walk stands in for (UpdateCharge, UpdateReload,
+# StopFiring, _broadcast_reload, a system's IsOn, a ship's group getters,
+# FloatRangeWatcher._update, ...) is not called while K0 runs. BC's
+# per-tick update was internal C++ no script could override.
 
-# k0_weapons' own stand-downs: "off" (native off), "nested" (a K0 session is
-# already open: a record's handler re-entered the weapons step), "audit"
-# (DAUNTLESS_NATIVE_AUDIT or DAUNTLESS_PASSIVE_AUDIT: the audits compare the
-# Python walk, which K0 would bypass).
-_K0_STEP_REASONS = ("off", "nested", "audit")
+# k0_weapons' own stand-down: "off" (native off; the switch goes in Stage
+# 3b Task 6). An audit no longer stands K0 down (spec §4.5).
+_K0_STEP_REASONS = ("off",)
 _k0_step_reasons = dict.fromkeys(_K0_STEP_REASONS, 0)
-_k0_kind_ids = None
+_k0_done_id = None
+
+#: What each K0 refusal means, for its one log line (k0_charging.h
+#: REFUSALS).
+_K0_REFUSAL_TEXT = {
+    "no_row": "a ship with no mirror row",
+    "not_weapon_system": "a ship whose weapon group the mirror cannot read",
+    "stale_row": "a weapon whose row is gone",
+    "slot_heal": "a torpedo tube whose slot lists disagree with its "
+                 "capacity",
+    "power_level": "a phaser bank whose power level names no discharge "
+                   "entry",
+    "parent": "a weapon whose parent system the mirror cannot read",
+    "unrepresentable": "a weapon the mirror cannot name (an unnamed child, "
+                       "property or ammo row)",
+    "unknown_kind": "a weapon of no kind the kernel steps",
+    "watcher": "a pulse cannon whose charge watcher it does not own",
+}
 
 
-def _k0_kinds() -> tuple:
-    global _k0_kind_ids
-    if _k0_kind_ids is None:
-        k = _h.combat_k0_kinds()
-        _k0_kind_ids = tuple(k[n] for n in (
-            "DONE", "DEPLETE_STOP", "RELOADED", "WATCH", "RUN_PYTHON"))
-    return _k0_kind_ids
+def _k0_done() -> int:
+    global _k0_done_id
+    if _k0_done_id is None:
+        _k0_done_id = _h.combat_k0_kinds()["DONE"]
+    return _k0_done_id
 
 
-def _k0_python(why: str) -> bool:
-    _k0_step_reasons[why] += 1
-    return False
+def _k0_log_refusals(names) -> None:
+    """The K0 refusals counted for the first time (a DONE record's
+    refused_new): one line each (spec 2026-11-13 §4.1)."""
+    for name in names:
+        _log_once(("k0_refusal", name), "charging: %s -- not charged or "
+                  "reloaded this tick (k0_refusal %s)"
+                  % (_K0_REFUSAL_TEXT.get(name, name), name))
 
 
 def k0_weapons(ships, dt) -> bool:
-    """host_loop._advance_weapons(ships, dt) through K0. False: K0 did not
-    run (counts()["k0_python_step_reasons"]) and the caller runs today's
-    Python walk; True: every weapon of every ship was stepped."""
+    """host_loop._advance_weapons(ships, dt) through K0. False: native
+    combat is off (counts()["k0_python_step_reasons"]["off"]) and the caller
+    runs the Python walk; True: every weapon of every ship was stepped or
+    refused (counts()["k0_refusals"])."""
     if not _switch:
-        return _k0_python("off")
-    if _audit or _passive_state.audit_enabled():
-        return _k0_python("audit")
-    if _h.combat_k0_open():
-        return _k0_python("nested")
+        _k0_step_reasons["off"] += 1
+        return False
     drain()                     # a session start (ruling R2)
     global _ws, _step_memo
     if _ws is None:
@@ -5939,85 +5947,41 @@ def k0_weapons(ships, dt) -> bool:
     # The clock every tube of this step reads (WSM D5): one read, Python's
     # own _game_time (its failure is its 0.0 and its log, WSM A10).
     _h.combat_k0_begin(ships, dt, _ws._game_time())
-    run_k0(ships, dt)
+    run_k0()
     return True
 
 
-def _k0_weapon(rec, ships, walk):
-    """The weapon a record names (see WHO A RECORD NAMES), or None."""
-    a = rec[1]
-    if a >= 0:
-        o = walk.pins.get(a)
-        if o is not None:
-            return o
-        o = _registry.get(a)
-        if o is not None and o.__dict__.get("_nslot") == a:
-            walk.pins[a] = o
-            return o
-    from engine.appc import passive_weapons
-    group = passive_weapons._groups(ships[rec[2]])[rec[3]]
-    if group is None:
-        return None
-    return group.GetWeapon(rec[4])
-
-
-def _k0_ship_python(ship, dt) -> None:
-    """What host_loop._advance_weapons' Python runs for this one ship."""
-    from engine.appc import passive_weapons
-    if _passive_state.enabled():
-        passive_weapons.advance((ship,), dt)
-    else:
-        passive_weapons.step_every_weapon(ship, dt)
-
-
-def run_k0(ships, dt) -> None:
+def run_k0() -> None:
     """Drive the open K0 session to DONE (see the section comment). On any
-    exception the session is abandoned (the records already returned were
-    applied; the kernel undoes what it had not returned) and re-raised --
-    the setup before the first record included, or the open session would
-    stand every later tick down as `nested`. The applier context in force
-    before (an outer K1 session's) is restored.
+    exception the session is abandoned (the kernel undoes what it had not
+    returned) and re-raised -- the setup before the record included, or the
+    open session would make every later begin raise. The applier context in
+    force before (an outer K1 session's) is restored.
 
     THE EFFECT QUEUE (ruling F3): begun while nothing defers (a caller
     stepping weapons outside the tick's scope), the session opens its own
-    deferral and delivers what it produced -- its kernel's entries and its
-    RUN_PYTHON records' Python alike -- at its end, in emission order;
-    inside the tick's scope that one delivers. An abandoned session keeps
-    the entries already queued (ruling F5)."""
+    deferral and delivers its kernel's entries at its end, in emission
+    order; inside the tick's scope that one delivers. An abandoned session
+    keeps the entries already queued (ruling F5)."""
     try:
         with _effect_queue.session():
-            _run_k0(ships, dt)
+            _run_k0()
     finally:
         _compute_taken(0)
 
 
-def _run_k0(ships, dt) -> None:
-    """run_k0's loop, inside the session's deferral."""
+def _run_k0() -> None:
+    """run_k0's one call, inside the session's deferral."""
     prev = _UNSET
     try:
-        DONE, _DEPLETE_STOP, _RELOADED, _WATCH, RUN_PYTHON = _k0_kinds()
-        walk = _K1Walk()
-        prev = _h.combat_set_applier(_applier_context(walk))
-        while True:
-            rec = _h.combat_k0_next()
-            kind = rec[0]
-            if kind == DONE:
-                break
-            if kind != RUN_PYTHON:
-                # DEPLETE_STOP, RELOADED and WATCH are writes plus queue
-                # entries (k0_charging.h): never returned.
-                raise RuntimeError("combat K0: unknown record %r" % (rec,))
-            if rec[3] < 0:
-                _k0_ship_python(ships[rec[2]], dt)
-                continue
-            w = _k0_weapon(rec, ships, walk)
-            # step_every_weapon's dispatch: None (a None child) and anything
-            # else are skipped.
-            if isinstance(w, _ws.TorpedoTube):
-                w.UpdateReload(dt)
-            elif isinstance(w, _ws._EnergyWeaponFireMixin):
-                w.UpdateCharge(dt)
+        done = _k0_done()
+        prev = _h.combat_set_applier(_applier_context(_K1Walk()))
+        rec = _h.combat_k0_next()
+        if rec[0] != done:
+            raise RuntimeError("combat K0: unknown record %r" % (rec,))
         _h.combat_k0_end()
+        if rec[2]:
+            _k0_log_refusals(rec[2])
     except BaseException:
         if _h.combat_k0_open():
             _h.combat_k0_abandon()

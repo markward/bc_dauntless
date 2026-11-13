@@ -78,14 +78,13 @@
 // path, write for write what the general one does:
 //   - one registry lookup per run of consecutive writes to one handle: the
 //     live object carrying the handle as its `_nslot`, and its __dict__,
-//     held for the run. No pins dict (the objects are held by the run, and
-//     a RUN_PYTHON record's weapon is found through the registry anyway);
+//     held for the run. No pins dict (the objects are held by the run);
 //   - the field's apply kind asked once per (type, field) and kept by type,
 //     not looked up per write; PLAIN and WAKE stores go straight into the
 //     dict, a slot into its list, a watcher value into its `_value`;
 //   - a WAKE field's wake check (`_passive_asleep`) always made: K0 never
-//     puts a weapon to sleep, but one the Python walk put to sleep (an
-//     audit tick, a whole-ship hand-back) may still be asleep. Within a run
+//     puts a weapon to sleep, but one the Python walk put to sleep (native
+//     combat switched on mid-run) may still be asleep. Within a run
 //     a falsy answer is kept until Python next runs (a wake, a general-path
 //     write);
 //   - a write whose value Python already holds -- an exact float with the

@@ -4,6 +4,12 @@ With DAUNTLESS_PASSIVE_AUDIT=1 every sleeping weapon is also stepped the old
 way each tick; any state change the sleep missed is recorded. A clean run that
 still slept and woke things proves the watched fields cover a whole fight.
 
+The sleeping walk is the Python weapons walk, which only native combat off
+runs now: K0 never puts a weapon to sleep, and since native App layer Stage
+3b (spec 2026-11-13 §4.5) the audit no longer stands K0 down. So the run
+sets DAUNTLESS_NATIVE_COMBAT=0, as tests/unit/test_passive_weapons.py does,
+until Stage 3b Task 6 deletes the switch and the passive walk with it.
+
 The subsystem stage is the native one (phase 6 Task 8 deleted the Python
 stage and its power draw program): the run also holds it to skipping
 nothing (subsystem_step.h THE SKIPS), the audit treating a skip as a
@@ -29,6 +35,7 @@ def test_combat_stress_runs_clean_under_the_audit(monkeypatch):
     monkeypatch.setenv("OPEN_STBC_HOST_HEADLESS", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "16")
     monkeypatch.setenv("DAUNTLESS_PASSIVE_AUDIT", "1")
+    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "0")
 
     from engine import host_loop as hl
     from engine.appc import native_subsystems, passive_state

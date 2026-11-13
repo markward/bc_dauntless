@@ -22,9 +22,10 @@ Python torpedoes every tick while Python flies them. Without the audit both
 kernels decide every step of the fight: K4 every tick, K3 every tick with a
 torpedo in flight, with no whole step handed back to Python.
 
-Native weapon state: K0 (the weapons' charging and reloading) stands down
-under the audit (reason "audit"); without it, it steps every weapon every
-tick, and the C-applied write logs and the one-call scalar push run.
+Native weapon state: K0 (the weapons' charging and reloading) steps every
+weapon every tick with or without the audit (native App layer Stage 3b: the
+audit no longer stands it down, spec 2026-11-13 §4.5), refusing nothing, and
+the C-applied write logs and the one-call scalar push run.
 """
 import pytest
 
@@ -135,11 +136,12 @@ def test_combat_stress_runs_clean_under_the_native_audit(monkeypatch):
     k3_why = {k: n for k, n in counts["k3_python_reasons"].items() if n}
     assert list(k3_why) == ["audit"], counts
     assert k3_why["audit"] == counts["k3_python_steps"] > 0, counts
-    # K0 stood down for the audit too (native weapon state): every
-    # weapons step was the Python walk, reason "audit".
-    assert counts["k0_steps"] == 0, weapon_state_paths(counts)
-    k0_why = {k: n for k, n in counts["k0_python_step_reasons"].items() if n}
-    assert list(k0_why) == ["audit"] and k0_why["audit"] >= 120, counts
+    # K0 does NOT stand down for the audit (Stage 3b, spec 2026-11-13
+    # §4.5): it stepped every weapon every tick, refusing nothing.
+    assert counts["k0_steps"] > 0, weapon_state_paths(counts)
+    assert not any(counts["k0_python_step_reasons"].values()), counts
+    assert not any(counts["k0_refusals"].values()), counts
+    assert counts["k0_records"]["DONE"] >= 120, counts
     # GameLoop.tick audits the whole mirror once a tick.
     assert audits >= 120, audits
 
@@ -195,4 +197,5 @@ def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
     # push.
     check_weapon_state_paths(counts)
     assert not any(counts["k0_python_step_reasons"].values()), counts
+    assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_records"]["DONE"] >= 120, counts

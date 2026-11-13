@@ -4,7 +4,7 @@ hand-back to Python today.
 
 Every golden scene (tests/helpers/golden_fight.py) and one stock-ship phaser
 blocker scene run, then `assert_no_handbacks` reads `native_combat.counts()`:
-K0 `k0_python_reasons`; K2 `k2_python_reasons`, `k2_ask_queries` (all eight
+K0 `k0_refusals`; K2 `k2_python_reasons`, `k2_ask_queries` (all eight
 queries, `blocker` included), `k2_pulse_python` (the CONTACT records kept for
 Python), `k2_asks`, `k2_python_ships`, `k2_python_step_reasons` except `off`;
 K3 `k3_asks`, `k3_python_reasons`, `k3_python_steps`; K4 `k4_python_reasons`.
@@ -48,7 +48,7 @@ def _nonzero(d):
 def assert_no_handbacks(c):
     """Every hand-back counter of `native_combat.counts()` `c` is zero."""
     found = {}
-    for key in ("k0_python_reasons", "k2_python_reasons", "k2_ask_queries",
+    for key in ("k0_refusals", "k2_python_reasons", "k2_ask_queries",
                 "k3_asks", "k3_python_reasons", "k4_python_reasons"):
         assert key in c, ("counter missing", key, sorted(c))
         bad = _nonzero(c[key])

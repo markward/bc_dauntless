@@ -4,8 +4,8 @@ design.md §4.3).
 
 Each scenario runs twice on fresh real ships -- native combat off (today's
 Python: `host_loop._advance_weapons` -> passive_weapons.advance) and on
-(native_combat.k0_weapons: K0 steps every weapon, Python runs only its
-records) -- and compares, after every tick, every weapon's charging and
+(native_combat.k0_weapons: K0 steps every weapon, or refuses one it cannot
+represent, with no Python mid-kernel) -- and compares, after every tick, every weapon's charging and
 reload state by float.hex() (types kept: a bool written where Python writes
 an int differs) plus the ordered event log (ET_TORPEDO_RELOAD,
 ET_CHARGE_TOGGLE, ET_WEAPON_FIRED, ET_TORPEDO_FIRED).

@@ -1,6 +1,6 @@
 // The K0 charging kernel (k0_charging.h) on hand-built mirror rows: each
 // pure step against the Python reference, the session's walk order, records,
-// queue entries, hand-backs, write log, undo and counters. Every expected float is the
+// queue entries, refusals, write log, undo and counters. Every expected float is the
 // REAL Python's (engine/appc/weapon_subsystems.py run on real PhaserBank /
 // PulseWeapon / TorpedoTube objects), written as Python's float.hex(). The
 // native-vs-Python differentials run from Task 5/6's Python tests.
@@ -191,11 +191,18 @@ struct World {
         }
         return out;
     }
-    std::string rec(const K0Record& r) const {
-        std::string s = k0_kind_name(r.kind);
-        if (r.kind != K0Kind::DONE) s += " " + name(r.a);
-        if (r.reason) s += std::string(" ") + k0_reason_name(*r.reason);
-        return s;
+    std::string rec(const K0Record& r) const { return k0_kind_name(r.kind); }
+    // The refusals counted so far, "reason n" for each non-zero, in
+    // K0Reason order (REFUSALS).
+    std::vector<std::string> refusals() const {
+        std::vector<std::string> out;
+        const auto& r = k.counts().refusals;
+        for (size_t i = 0; i < r.size(); ++i)
+            if (r[i] != 0)
+                out.push_back(
+                    std::string(k0_reason_name(static_cast<K0Reason>(i))) +
+                    " " + std::to_string(r[i]));
+        return out;
     }
     // Every record to DONE (inclusive), then end().
     std::vector<std::string> run() {
@@ -235,7 +242,7 @@ TEST(K0Charging, EnergyCountdownBranch) {
     Firing f;
     f.w.m.set_f(f.b, Field::_beam_on_countdown, 0.25);
     const K0Step s = step_energy(f.w.m, f.b, kDt);
-    EXPECT_FALSE(s.handback);
+    EXPECT_FALSE(s.refusal);
     EXPECT_EQ(s.record, K0Kind::DONE);
     EXPECT_EQ(f.w.writes(f.b, s), (V{"b._beam_on_countdown=0x1.ddddddddddddep-3"}));
 }
@@ -250,49 +257,49 @@ TEST(K0Charging, DrainAtEachPowerLevel) {
     for (const auto& [level, want] : cases) {
         Firing f(level);
         const K0Step s = step_energy(f.w.m, f.b, kDt);
-        EXPECT_FALSE(s.handback) << level;
+        EXPECT_FALSE(s.refusal) << level;
         EXPECT_EQ(f.w.writes(f.b, s), (V{"b._charge_level=" + want})) << level;
     }
     // No parent: hasattr(None, "GetPowerLevel") is false -> level 1.
     Firing f;
     f.w.m.set_ref(f.b, Field::_parent_subsystem, -1);
     const K0Step s = step_energy(f.w.m, f.b, kDt);
-    EXPECT_FALSE(s.handback);
+    EXPECT_FALSE(s.refusal);
     EXPECT_EQ(f.w.writes(f.b, s), (V{"b._charge_level=0x1.3eeeeeeeeeeefp+2"}));
 }
 
-TEST(K0Charging, DrainOutOfRangeLevelHandsBack) {
+TEST(K0Charging, DrainOutOfRangeLevelRefuses) {
     // Python answers levels 3 and -4 with 0.0 (IndexError; _charge_level
     // stays 0x1.4000000000000p+2), but only entries 0..2 are pushed: the
     // lookup is answered natively only where it lands on them (ruling W5).
     for (int64_t level : {3, -4}) {
         Firing f(level);
         const K0Step s = step_energy(f.w.m, f.b, kDt);
-        ASSERT_TRUE(s.handback) << level;
-        EXPECT_EQ(*s.handback, K0Reason::PowerLevel);
+        ASSERT_TRUE(s.refusal) << level;
+        EXPECT_EQ(*s.refusal, K0Reason::PowerLevel);
         EXPECT_TRUE(s.writes.empty());
     }
     {   // A table shorter than 3: -1 lands on entry LEN-1 = 1.
         Firing f(-1);
         f.w.m.set_global_i(Global::PHASER_DISCHARGE_LEN, 2);
         const K0Step s = step_energy(f.w.m, f.b, kDt);
-        EXPECT_FALSE(s.handback);
+        EXPECT_FALSE(s.refusal);
         EXPECT_EQ(f.w.writes(f.b, s), (V{"b._charge_level=0x1.3eeeeeeeeeeefp+2"}));
         f.w.m.set_i(f.sys, Field::_power_level, 2);  // past a 2-entry table
-        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).handback, K0Reason::PowerLevel);
+        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).refusal, K0Reason::PowerLevel);
     }
     {   // The table never pushed.
         Firing f(1);
         f.w.m.set_global_i(Global::PHASER_DISCHARGE_LEN, 0);
-        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).handback, K0Reason::PowerLevel);
+        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).refusal, K0Reason::PowerLevel);
     }
     {   // A parent that is not a PhaserSystem: hasattr is true on any engine
-        // object, so only Python can answer.
+        // object, so the mirror cannot answer: refused.
         Firing f;
         f.w.m.set_i(f.sys, Field::weapon_kind, 2);
-        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).handback, K0Reason::Parent);
+        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).refusal, K0Reason::Parent);
         f.w.m.set_ref(f.b, Field::_parent_subsystem, kRefUnrepresentable);
-        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).handback, K0Reason::Parent);
+        EXPECT_EQ(*step_energy(f.w.m, f.b, kDt).refusal, K0Reason::Parent);
     }
 }
 
@@ -342,7 +349,7 @@ TEST(K0Charging, IdleEarlyOut) {
     // Not reached by Python, so never a hand-back.
     w.m.set_ref(b, Field::_parent_subsystem, kRefUnrepresentable);
     const K0Step s = step_energy(w.m, b, kDt);
-    EXPECT_FALSE(s.handback);
+    EXPECT_FALSE(s.refusal);
     EXPECT_TRUE(s.writes.empty());
     EXPECT_EQ(s.record, K0Kind::DONE);
 }
@@ -393,7 +400,7 @@ TEST(K0Charging, RechargeNaNConditionReadsFull) {
 TEST(K0Charging, RechargeNaNHeadroomWritesNothing) {
     Recharging r(1.0, 100.0, kNaN);
     const K0Step s = step_energy(r.w.m, r.b, kDt);
-    EXPECT_FALSE(s.handback);
+    EXPECT_FALSE(s.refusal);
     EXPECT_TRUE(s.writes.empty());
 }
 
@@ -403,13 +410,13 @@ TEST(K0Charging, RechargeParentOffWritesNothing) {
     EXPECT_TRUE(r.step().empty());
 }
 
-TEST(K0Charging, RechargeUnnamedPropertyHandsBack) {
+TEST(K0Charging, RechargeUnnamedPropertyRefuses) {
     // GetConditionPercentage reads the property's MaxCondition.
     Recharging r(1.0, 100.0);
     r.w.m.set_ref(r.b, Field::_property, kRefUnrepresentable);
     const K0Step s = step_energy(r.w.m, r.b, kDt);
-    ASSERT_TRUE(s.handback);
-    EXPECT_EQ(*s.handback, K0Reason::Unrepresentable);
+    ASSERT_TRUE(s.refusal);
+    EXPECT_EQ(*s.refusal, K0Reason::Unrepresentable);
     EXPECT_TRUE(s.writes.empty());
 }
 
@@ -470,21 +477,24 @@ TEST(K0Charging, PulseCooldownRechargeThenWatcher) {
     }
 }
 
-TEST(K0Charging, PulseHandBackWritesNothing) {
+TEST(K0Charging, PulseRefusalWritesNothing) {
     // The mixin's parent read cannot be answered: the cooldown write that
-    // Python makes FIRST is not made either -- Python steps the whole weapon.
+    // Python makes FIRST is not made either -- the whole weapon is refused
+    // (not charged this tick).
     Pulse q(0.5);
     q.w.m.set_ref(q.p, Field::_parent_subsystem, kRefUnrepresentable);
     const K0Step s = step_pulse(q.w.m, q.p, kDt);
-    ASSERT_TRUE(s.handback);
-    EXPECT_EQ(*s.handback, K0Reason::Parent);
+    ASSERT_TRUE(s.refusal);
+    EXPECT_EQ(*s.refusal, K0Reason::Parent);
     EXPECT_TRUE(s.writes.empty());
     q.w.k.begin({q.ship}, kDt, kNow);
     const K0Record r = q.w.k.next();
-    EXPECT_EQ(q.w.rec(r), "RUN_PYTHON p parent");
+    EXPECT_EQ(q.w.rec(r), "DONE");
     EXPECT_TRUE(r.writes.empty());
+    EXPECT_TRUE(r.entries.empty());
+    EXPECT_EQ(q.w.refusals(), (V{"parent 1"}));
+    EXPECT_EQ(q.w.k.counts().steps, 0);
     EXPECT_EQ(q.w.m.get_f(q.p, Field::_cooldown_remaining), 0.5);
-    EXPECT_EQ(q.w.rec(q.w.k.next()), "DONE");
     q.w.k.end();
 }
 
@@ -542,18 +552,19 @@ TEST(K0Charging, PulseDepleteStopsThenWatcherLine) {
     q.w.k.end();
 }
 
-TEST(K0Charging, PulseWatcherNotOwnedHandsBack) {
+TEST(K0Charging, PulseWatcherNotOwnedIsRefused) {
     // `_watch_checks` WATCH_ALWAYS (-1): a watcher the weapon does not own
-    // (a subclass, another weapon's) runs its own `_update` -- Python steps
-    // the whole weapon, decided before any write.
+    // (a subclass, another weapon's) runs its own `_update` -- the whole
+    // weapon is refused, decided before any write.
     Pulse q(0.5);
     q.w.m.set_i(q.p, Field::_watch_checks, -1);
     const K0Step s = step_pulse(q.w.m, q.p, kDt);
-    ASSERT_TRUE(s.handback);
-    EXPECT_EQ(*s.handback, K0Reason::Watcher);
+    ASSERT_TRUE(s.refusal);
+    EXPECT_EQ(*s.refusal, K0Reason::Watcher);
     EXPECT_TRUE(s.writes.empty());
     q.w.k.begin({q.ship}, kDt, kNow);
-    EXPECT_EQ(q.w.run(), (V{"RUN_PYTHON p watcher", "DONE"}));
+    EXPECT_EQ(q.w.run(), (V{"DONE"}));
+    EXPECT_EQ(q.w.refusals(), (V{"watcher 1"}));
     EXPECT_EQ(q.w.m.get_f(q.p, Field::_cooldown_remaining), 0.5);
     EXPECT_STREQ(k0_reason_name(K0Reason::Watcher), "watcher");
 }
@@ -718,29 +729,29 @@ TEST(K0Charging, TubeAmmoDenial) {
     // Two rounds: one is free.
     u.w.m.set_i(ammo, Field::_available, 2);
     EXPECT_EQ(step_tube(u.w.m, u.t, kNow).record, K0Kind::RELOADED);
-    // An ammo row the mirror cannot name: Python answers.
+    // An ammo row the mirror cannot name: refused.
     u.w.m.set_ids(u.sys, Field::_ammo_by_slot, {0, kRefUnrepresentable});
     const K0Step h = step_tube(u.w.m, u.t, kNow);
-    ASSERT_TRUE(h.handback);
-    EXPECT_EQ(*h.handback, K0Reason::Unrepresentable);
+    ASSERT_TRUE(h.refusal);
+    EXPECT_EQ(*h.refusal, K0Reason::Unrepresentable);
     EXPECT_TRUE(h.writes.empty());
 }
 
-TEST(K0Charging, TubeSlotHealHandsBack) {
+TEST(K0Charging, TubeSlotHealRefuses) {
     Tube u;
     u.w.slots(u.t, {3.0}, {99.0, 99.0}, 1, 0);
     K0Step s = step_tube(u.w.m, u.t, kNow);
-    ASSERT_TRUE(s.handback);
-    EXPECT_EQ(*s.handback, K0Reason::SlotHeal);
+    ASSERT_TRUE(s.refusal);
+    EXPECT_EQ(*s.refusal, K0Reason::SlotHeal);
     EXPECT_TRUE(s.writes.empty());
     u.w.slots(u.t, {3.0, 3.0}, {99.0, 99.0}, 1, 0);
-    EXPECT_EQ(*step_tube(u.w.m, u.t, kNow).handback, K0Reason::SlotHeal);
+    EXPECT_EQ(*step_tube(u.w.m, u.t, kNow).refusal, K0Reason::SlotHeal);
 }
 
 TEST(K0Charging, TubeFullIsNoop) {
     Tube u;  // 1 of 1 ready
     const K0Step s = step_tube(u.w.m, u.t, kNow);
-    EXPECT_FALSE(s.handback);
+    EXPECT_FALSE(s.refusal);
     EXPECT_TRUE(s.writes.empty());
 }
 
@@ -768,45 +779,34 @@ struct Armed {
         w.m.set_i(p, Field::_watch_checks, 1);
         w.slots(t, {3.0}, {99.0}, 1, 0);
         w.m.set_f(t, Field::_reload_delay, 3.5);
-        // The tractor beam is handed back (the weapon check): a record mid
-        // walk.
-        w.k.set_weapon_check([this](int64_t h) { return h == tb; });
+        // The tractor beam holds, powered: stepped, writing nothing.
     }
 };
 
 TEST(K0Charging, WalkOrderPhaserPulseTractorTorpedo) {
-    // K0 returns only RUN_PYTHON and DONE; the bank's stop, the watcher and
-    // the reload ride them as entries, in walk order, each placed after the
-    // writes logged before it.
+    // K0 returns only DONE (REFUSALS); the bank's stop, the watcher and the
+    // reload ride it as entries, in walk order, each placed after the writes
+    // logged before it.
     Armed a;
     a.w.k.begin({a.ship}, kDt, kNow);
-    K0Record r = a.w.k.next();
-    EXPECT_EQ(a.w.rec(r), "RUN_PYTHON tb override");
-    EXPECT_EQ(a.w.entries(r),
-              (V{"LOOP_STOP b@4", "WATCH p 0x0.0p+0->0x1.0000000000000p+0@5"}));
-    r = a.w.k.next();
+    const K0Record r = a.w.k.next();
     EXPECT_EQ(a.w.rec(r), "DONE");
-    EXPECT_EQ(a.w.entries(r), (V{"TORPEDO_RELOAD t@4"}));
+    EXPECT_EQ(a.w.entries(r),
+              (V{"LOOP_STOP b@4", "WATCH p 0x0.0p+0->0x1.0000000000000p+0@5",
+                 "TORPEDO_RELOAD t@9"}));
     a.w.k.end();
 }
 
-TEST(K0Charging, RecordPositions) {
+TEST(K0Charging, ARefusedShipIsSkippedAndTheWalkGoesOn) {
+    // A ship with no row is refused whole (`no_row`); the next ship's
+    // weapons are all stepped in the same call.
     Armed a;
     a.w.k.begin({-1, a.ship}, kDt, kNow);
-    K0Record r = a.w.k.next();
-    EXPECT_EQ(a.w.rec(r), "RUN_PYTHON -1 no_row");
-    EXPECT_EQ(r.ship_pos, 0);
-    EXPECT_EQ(r.group, -1);
-    EXPECT_EQ(r.index, -1);
-    r = a.w.k.next();  // tractor
-    EXPECT_EQ(r.a, a.tb);
-    EXPECT_EQ(r.ship_pos, 1);
-    EXPECT_EQ(r.group, 2);
-    EXPECT_EQ(r.index, 0);
-    r = a.w.k.next();
-    EXPECT_EQ(r.kind, K0Kind::DONE);
-    EXPECT_EQ(r.ship_pos, -1);
-    a.w.k.end();
+    EXPECT_EQ(a.w.run(), (V{"DONE"}));
+    EXPECT_EQ(a.w.refusals(), (V{"no_row 1"}));
+    EXPECT_EQ(a.w.k.counts().steps, 4);  // b, p, tb, t
+    EXPECT_EQ(a.w.m.get_f(a.b, Field::_charge_level), 0.0);
+    EXPECT_EQ(a.w.m.get_i(a.t, Field::_num_ready), 1);
 }
 
 TEST(K0Charging, ReloadQueuesTorpedoReloadAndWalksOn) {
@@ -837,23 +837,10 @@ TEST(K0Charging, ReloadQueuesTorpedoReloadAndWalksOn) {
     u.w.k.end();
 }
 
-TEST(K0Charging, ReadsTheLiveMirrorAfterARecord) {
-    // A record's Python writing a later weapon is seen (P1): the tractor's
-    // Python sets the tube's reload delay out of reach.
-    Armed a;
-    a.w.k.begin({a.ship}, kDt, kNow);
-    EXPECT_EQ(a.w.rec(a.w.k.next()), "RUN_PYTHON tb override");
-    a.w.m.set_f(a.t, Field::_reload_delay, 100.0);
-    const K0Record r = a.w.k.next();
-    EXPECT_EQ(a.w.rec(r), "DONE");
-    EXPECT_EQ(a.w.writes(r), (V{"t._reload_timers[0]=0x1.0000000000000p+2",
-                                "t._reload_advanced_at[0]=0x1.9000000000000p+6"}));
-    EXPECT_TRUE(r.entries.empty());
-    a.w.k.end();
-}
-
-TEST(K0Charging, HandBacks) {
-    {   // Ship-level: the caller's reason, and a group the mirror can't name.
+TEST(K0Charging, Refusals) {
+    {   // Ship-level: a group the mirror can't name, a ship with no groups
+        // (walked, nothing to step), a row that is not a ShipClass. The
+        // refused ships write nothing; the armed ship is stepped.
         Armed a;
         World& w = a.w;
         const int64_t s2 = w.ship("s2");
@@ -861,12 +848,10 @@ TEST(K0Charging, HandBacks) {
         const int64_t s3 = w.ship("s3");
         const int64_t s4 = w.ship("s4");
         w.m.set_i(s4, Field::is_ship_class, 0);
-        w.k.begin({a.ship, s2, s3, s4}, kDt, kNow,
-                  {K0Reason::Audit, std::nullopt, std::nullopt, std::nullopt});
-        EXPECT_EQ(w.run(), (V{"RUN_PYTHON ship audit", "RUN_PYTHON s2 not_weapon_system",
-                              "RUN_PYTHON s4 not_weapon_system", "DONE"}));
-        // The handed-back ship was not stepped.
-        EXPECT_EQ(w.m.get_f(a.b, Field::_charge_level), 0.001);
+        w.k.begin({a.ship, s2, s3, s4}, kDt, kNow);
+        EXPECT_EQ(w.run(), (V{"DONE"}));
+        EXPECT_EQ(w.refusals(), (V{"not_weapon_system 2"}));
+        EXPECT_EQ(w.m.get_f(a.b, Field::_charge_level), 0.0);  // stepped
     }
     {   // A group that is not a weapon system.
         World w;
@@ -874,32 +859,52 @@ TEST(K0Charging, HandBacks) {
         const int64_t sensors = w.m.register_row(Kind::Subsystem);
         w.m.set_ref(s, Field::_phaser_system, sensors);
         w.k.begin({s}, kDt, kNow);
-        EXPECT_EQ(w.run(), (V{"RUN_PYTHON s not_weapon_system", "DONE"}));
+        EXPECT_EQ(w.run(), (V{"DONE"}));
+        EXPECT_EQ(w.refusals(), (V{"not_weapon_system 1"}));
     }
-    {   // Weapons: an unnamed child, one dropped mid-walk, the check, kind 0.
+    {   // Weapons: an unnamed child, one dropped mid-walk, kind 0. Each is
+        // refused and the walk goes on: b3 and every later group stepped.
         Armed a;
         World& w = a.w;
         const int64_t b2 = w.weapon("b2", a.ph);
         const int64_t b3 = w.weapon("b3", a.ph);
         const int64_t odd = w.weapon("odd", a.ph);
         w.m.set_i(odd, Field::weapon_kind, 0);
+        w.m.set_f(b3, Field::_charge_level, 1.0);  // recharges
         auto kids = w.m.get_ids(a.ph, Field::_children);
         kids.insert(kids.begin() + 1, kRefUnrepresentable);
         w.m.set_ids(a.ph, Field::_children, kids);
-        w.k.set_weapon_check([&](int64_t h) { return h == b3 || h == a.tb; });
         w.k.begin({a.ship}, kDt, kNow);
         w.m.unregister_row(b2);  // dropped after the begin snapshot
-        K0Record r = w.k.next();
-        EXPECT_EQ(w.rec(r), "RUN_PYTHON -2 unrepresentable");
-        EXPECT_EQ(r.index, 1);
-        r = w.k.next();
-        EXPECT_EQ(w.rec(r), "RUN_PYTHON b2 stale_row");
-        EXPECT_EQ(r.index, 2);
-        EXPECT_EQ(w.rec(w.k.next()), "RUN_PYTHON b3 override");
-        EXPECT_EQ(w.rec(w.k.next()), "RUN_PYTHON odd unknown_kind");
-        EXPECT_EQ(w.rec(w.k.next()), "RUN_PYTHON tb override");
-        w.k.abandon();
+        EXPECT_EQ(w.run(), (V{"DONE"}));
+        EXPECT_EQ(w.refusals(),
+                  (V{"stale_row 1", "unrepresentable 1", "unknown_kind 1"}));
+        EXPECT_EQ(w.k.counts().steps, 5);  // b, b3, p, tb, t
+        EXPECT_GT(w.m.get_f(b3, Field::_charge_level), 1.0);
     }
+}
+
+TEST(K0Charging, EachRefusalReasonIsReportedOnce) {
+    // DONE's refused_new: the reasons counted for the first time since
+    // reset_counts, one bit each (the driver logs one line per reason).
+    Pulse q(0.5);
+    q.w.m.set_i(q.p, Field::_watch_checks, -1);  // watcher
+    q.w.k.begin({-1, q.ship}, kDt, kNow);         // no_row
+    K0Record r = q.w.k.next();
+    EXPECT_EQ(r.refused_new,
+              (1u << static_cast<int>(K0Reason::NoRow)) |
+                  (1u << static_cast<int>(K0Reason::Watcher)));
+    q.w.k.end();
+    q.w.k.begin({-1, q.ship}, kDt, kNow);
+    r = q.w.k.next();
+    EXPECT_EQ(r.refused_new, 0u);  // already reported
+    q.w.k.end();
+    EXPECT_EQ(q.w.refusals(), (V{"no_row 2", "watcher 2"}));
+    q.w.k.reset_counts();
+    q.w.k.begin({-1}, kDt, kNow);
+    EXPECT_EQ(q.w.k.next().refused_new,
+              1u << static_cast<int>(K0Reason::NoRow));
+    q.w.k.end();
 }
 
 TEST(K0Charging, SnapshotAtBegin) {
@@ -921,9 +926,8 @@ TEST(K0Charging, UndoOnThrow) {
     q.w.m.set_f(p2, Field::_max_charge, 2.0);
     q.w.m.set_f(p2, Field::_recharge_rate, 0.5);
     bool fail = true;
-    q.w.k.set_weapon_check([&](int64_t h) {
-        if (h == p2 && fail) throw std::runtime_error("check raised");
-        return false;
+    q.w.k.set_step_hook([&](int64_t h) {
+        if (h == p2 && fail) throw std::runtime_error("hook raised");
     });
     q.w.k.begin({q.ship}, kDt, kNow);
     EXPECT_THROW(q.w.k.next(), std::runtime_error);
@@ -956,9 +960,8 @@ TEST(K0Charging, UndoRestoresSlotLists) {
     const int64_t t2 = u.w.weapon("t2", u.sys);
     u.w.slots(u.t, {3.0}, {99.0}, 1, 0);
     u.w.m.set_f(u.t, Field::_reload_delay, 10.0);  // advances, no reload
-    u.w.k.set_weapon_check([&](int64_t h) -> bool {
-        if (h == t2) throw std::runtime_error("check raised");
-        return false;
+    u.w.k.set_step_hook([&](int64_t h) {
+        if (h == t2) throw std::runtime_error("hook raised");
     });
     u.w.k.begin({u.ship}, kDt, kNow);
     EXPECT_THROW(u.w.k.next(), std::runtime_error);
@@ -974,9 +977,8 @@ TEST(K0Charging, UndoRestoresMultiSlotLists) {
     const int64_t t2 = u.w.weapon("t2", u.sys);
     u.w.slots(u.t, {3.0, -1.0, 1.0}, {99.0, 98.0, 97.0}, 3, 1);
     u.w.m.set_f(u.t, Field::_reload_delay, 1000.0);  // advances, no reload
-    u.w.k.set_weapon_check([&](int64_t h) -> bool {
-        if (h == t2) throw std::runtime_error("check raised");
-        return false;
+    u.w.k.set_step_hook([&](int64_t h) {
+        if (h == t2) throw std::runtime_error("hook raised");
     });
     u.w.k.begin({u.ship}, kDt, kNow);
     EXPECT_THROW(u.w.k.next(), std::runtime_error);
@@ -985,7 +987,7 @@ TEST(K0Charging, UndoRestoresMultiSlotLists) {
     EXPECT_EQ(u.w.m.get_floats(u.t, Field::_reload_advanced_at),
               (std::vector<double>{99.0, 98.0, 97.0}));
     // A retry makes the same writes from the restored lists.
-    u.w.k.set_weapon_check({});
+    u.w.k.set_step_hook({});
     const K0Record r = u.w.k.next();
     EXPECT_EQ(u.w.rec(r), "DONE");
     EXPECT_EQ(u.w.writes(r),
@@ -1030,12 +1032,11 @@ TEST(K0Charging, Counters) {
     a.w.k.begin({a.ship, -1}, kDt, kNow);
     a.w.run();
     const K0Session::Counts& c = a.w.k.counts();
-    EXPECT_EQ(c.steps, 3);  // b, p, t (the tractor is handed back)
+    EXPECT_EQ(c.steps, 4);  // b, p, tb, t
     // Never returned now (THE EFFECT QUEUE): their numbers are kept.
     EXPECT_EQ(c.records[static_cast<size_t>(K0Kind::DEPLETE_STOP)], 0);
     EXPECT_EQ(c.records[static_cast<size_t>(K0Kind::WATCH)], 0);
     EXPECT_EQ(c.records[static_cast<size_t>(K0Kind::RELOADED)], 0);
-    EXPECT_EQ(c.records[static_cast<size_t>(K0Kind::RUN_PYTHON)], 2);
     EXPECT_EQ(c.records[static_cast<size_t>(K0Kind::DONE)], 1);
     EXPECT_EQ(c.logged_deplete_stop, 1);
     EXPECT_EQ(c.logged_watch, 1);
@@ -1043,22 +1044,25 @@ TEST(K0Charging, Counters) {
     EXPECT_EQ(c.entries[static_cast<size_t>(K0Effect::LOOP_STOP)], 1);
     EXPECT_EQ(c.entries[static_cast<size_t>(K0Effect::WATCH)], 1);
     EXPECT_EQ(c.entries[static_cast<size_t>(K0Effect::TORPEDO_RELOAD)], 1);
-    EXPECT_EQ(c.python_reasons[static_cast<size_t>(K0Reason::Override)], 1);
-    EXPECT_EQ(c.python_reasons[static_cast<size_t>(K0Reason::NoRow)], 1);
+    EXPECT_EQ(a.w.refusals(), (V{"no_row 1"}));
     // b: charge, depleted, the stop's two; p: the watcher's value (full, no
-    // cooldown); t: two slot writes, the reload's slot, _num_ready.
+    // cooldown); tb (holding, powered): none; t: two slot writes, the
+    // reload's slot, _num_ready.
     EXPECT_EQ(c.logged_writes, 4 + 1 + 4);
     a.w.k.reset_counts();
     EXPECT_EQ(a.w.k.counts().steps, 0);
     EXPECT_EQ(a.w.k.counts().logged_watch, 0);
     EXPECT_EQ(a.w.k.counts().entries[0], 0);
+    EXPECT_TRUE(a.w.refusals().empty());
+    EXPECT_EQ(a.w.k.counts().refusals_reported, 0u);
 }
 
-TEST(K0Charging, NoneChildHandsBackUnrepresentable) {
+TEST(K0Charging, NoneChildIsRefusedUnrepresentable) {
     // A None child: the mirror's id lists hold no -1 (set_ids refuses it),
     // so `_children` pushes None as -2 like any object it cannot name. The
-    // kernel hands it back by position; the driver resolves it to None and
-    // skips it, as step_every_weapon's `if emitter is None: continue`.
+    // kernel refuses it (`unrepresentable`) and steps the rest; Python's
+    // walk skips a None (`if emitter is None: continue`), so for a None the
+    // outcome is the same.
     Firing f;
     auto kids = f.w.m.get_ids(f.sys, Field::_children);
     EXPECT_THROW(
@@ -1073,12 +1077,9 @@ TEST(K0Charging, NoneChildHandsBackUnrepresentable) {
     f.w.m.set_f(f.b, Field::_charge_level, 0.001);
     f.w.k.begin({f.ship}, kDt, kNow);
     const K0Record r = f.w.k.next();
-    EXPECT_EQ(f.w.rec(r), "RUN_PYTHON -2 unrepresentable");
-    EXPECT_EQ(r.ship_pos, 0);
-    EXPECT_EQ(r.group, 0);
-    EXPECT_EQ(r.index, 0);
-    EXPECT_TRUE(r.writes.empty());
-    EXPECT_EQ(f.w.entries(f.w.k.next()), (V{"LOOP_STOP b@4"}));
+    EXPECT_EQ(f.w.rec(r), "DONE");
+    EXPECT_EQ(f.w.entries(r), (V{"LOOP_STOP b@4"}));
+    EXPECT_EQ(f.w.refusals(), (V{"unrepresentable 1"}));
     f.w.k.end();
 }
 
@@ -1089,7 +1090,7 @@ TEST(K0Charging, CountdownExactlyZeroOrNaNDrains) {
         Firing f;
         f.w.m.set_f(f.b, Field::_beam_on_countdown, c);
         const K0Step s = step_energy(f.w.m, f.b, kDt);
-        EXPECT_FALSE(s.handback) << c;
+        EXPECT_FALSE(s.refusal) << c;
         EXPECT_EQ(f.w.writes(f.b, s), (V{"b._charge_level=0x1.3eeeeeeeeeeefp+2"}))
             << c;
     }
@@ -1123,25 +1124,25 @@ TEST(K0Charging, TubeNoParentFactorOneNoAmmoGate) {
                            "t._num_ready=1"}));
 }
 
-TEST(K0Charging, TubeParentHandsBack) {
+TEST(K0Charging, TubeParentRefuses) {
     {   // A parent the mirror cannot name: before any write.
         Tube u;
         u.w.slots(u.t, {3.0}, {99.0}, 1, 0);
         u.w.m.set_ref(u.t, Field::_parent_subsystem, kRefUnrepresentable);
         const K0Step s = step_tube(u.w.m, u.t, kNow);
-        ASSERT_TRUE(s.handback);
-        EXPECT_EQ(*s.handback, K0Reason::Parent);
+        ASSERT_TRUE(s.refusal);
+        EXPECT_EQ(*s.refusal, K0Reason::Parent);
         EXPECT_TRUE(s.writes.empty());
     }
     {   // A weapon-system parent that is not a TorpedoSystem: its factor
-        // serves the slot advance, but only Python answers its
-        // GetCurrentAmmoType() -- the whole step is Python's.
+        // serves the slot advance, but the mirror cannot answer its
+        // GetCurrentAmmoType() -- the whole step is refused.
         Tube u;
         u.w.m.set_i(u.sys, Field::weapon_kind, 1);
         u.w.slots(u.t, {3.0}, {99.0}, 1, 0);
         const K0Step s = step_tube(u.w.m, u.t, kNow);
-        ASSERT_TRUE(s.handback);
-        EXPECT_EQ(*s.handback, K0Reason::Parent);
+        ASSERT_TRUE(s.refusal);
+        EXPECT_EQ(*s.refusal, K0Reason::Parent);
         EXPECT_TRUE(s.writes.empty());
         // No reload due: the ammo gate is never reached.
         u.w.slots(u.t, {1.0}, {99.0}, 1, 0);
@@ -1217,8 +1218,7 @@ TEST(K0Charging, IdleTractorRechargesNatively) {
     Tractor t;
     EXPECT_EQ(t.run(), (V{"DONE", "tb._charge_level=0x1.00624dd2f1aa0p+1"}));
     EXPECT_EQ(t.w.k.counts().steps, 1);
-    EXPECT_EQ(t.w.k.counts().records[static_cast<size_t>(
-                  K0Kind::RUN_PYTHON)], 0);
+    EXPECT_TRUE(t.w.refusals().empty());
 }
 
 TEST(K0Charging, IdleTractorParentOffOrNone) {
@@ -1241,7 +1241,7 @@ TEST(K0Charging, IdleTractorNaNConditionReadsFull) {
 
 TEST(K0Charging, HoldingTractorPowerLossStops) {
     // TractorBeam.UpdateCharge's holding branch (fire control native only,
-    // M4): no hand-back. Powered, it writes nothing (no discharge while
+    // M4): no refusal. Powered, it writes nothing (no discharge while
     // holding); its parent off -- or None -- stops it (the mixin's stop, then
     // LOOP_STOP); the charge is never touched.
     {
@@ -1288,18 +1288,14 @@ TEST(K0Charging, HoldingTractorStarvationStops) {
         EXPECT_EQ(t.w.m.get_i(t.tb, Field::_firing), c.stops ? 0 : 1)
             << c.efficiency << " " << c.normal;
     }
-    {   // A parent the mirror cannot stand in for: Python's.
+    {   // A parent the mirror cannot stand in for: refused, still holding.
         Tractor t;
         t.w.m.set_i(t.tb, Field::_firing, 1);
         t.w.m.set_ref(t.tb, Field::_parent_subsystem, kRefUnrepresentable);
-        EXPECT_EQ(t.run(), (V{"RUN_PYTHON tb parent", "DONE"}));
+        EXPECT_EQ(t.run(), (V{"DONE"}));
+        EXPECT_EQ(t.w.refusals(), (V{"parent 1"}));
+        EXPECT_EQ(t.w.m.get_i(t.tb, Field::_firing), 1);
     }
-}
-
-TEST(K0Charging, IdleTractorObeysTheWeaponCheck) {
-    Tractor t;
-    t.w.k.set_weapon_check([&](int64_t h) { return h == t.tb; });
-    EXPECT_EQ(t.run(), (V{"RUN_PYTHON tb override", "DONE"}));
 }
 
 TEST(K0Charging, Protocol) {
@@ -1315,9 +1311,9 @@ TEST(K0Charging, Protocol) {
     EXPECT_THROW(w.k.next(), std::logic_error);  // past DONE
     w.k.end();
     EXPECT_FALSE(w.k.open());
-    EXPECT_THROW(w.k.begin({1, 2}, kDt, kNow, {std::nullopt}), std::invalid_argument);
-    EXPECT_FALSE(w.k.open());
-    EXPECT_STREQ(k0_kind_name(K0Kind::RUN_PYTHON), "RUN_PYTHON");
+    EXPECT_STREQ(k0_kind_name(K0Kind::HOLD_STOP), "HOLD_STOP");
+    EXPECT_EQ(static_cast<int>(K0Kind::kCount), 5);  // no RUN_PYTHON
+    EXPECT_EQ(static_cast<int>(K0Reason::kCount), 9);  // no override, audit
     EXPECT_STREQ(k0_reason_name(K0Reason::NotWeaponSystem), "not_weapon_system");
     EXPECT_STREQ(k0_reason_name(K0Reason::SlotHeal), "slot_heal");
 }
@@ -1325,35 +1321,26 @@ TEST(K0Charging, Protocol) {
 TEST(K0Charging, NextWhileDeliveringIsLost) {
     // A record's writes are a view of the session's log; the binding applies
     // them while running Python (wake hooks, setters). A next() from that
-    // Python would clear the log under the view and step the walk on:
-    // refused, with the log, the cursor and the mirror untouched, so the
-    // delivery finishes on the same writes and the walk resumes after it.
+    // Python would clear the log under the view: refused, with the log and
+    // the mirror untouched, so the delivery finishes on the same writes.
     Pulse q(0.5);
-    const int64_t tsys = q.w.system("tractors", q.ship, 3);
-    const int64_t tb = q.w.weapon("tb", tsys);
-    q.w.k.set_weapon_check([&](int64_t h) { return h == tb; });  // Python's
-    const int64_t p2 = q.w.weapon("p2", q.sys);
-    q.w.m.set_f(p2, Field::_cooldown_remaining, 0.5);
-    // p2 joined the pulse group after the tractors were made, but the walk
-    // order is the GROUP order: p, p2, then the tractor.
-    q.w.m.set_ids(q.sys, Field::_children, {q.p});
-    q.w.m.set_ids(tsys, Field::_children, {tb, p2});
     q.w.k.begin({q.ship}, kDt, kNow);
     const K0Record r = q.w.k.next();
-    ASSERT_EQ(q.w.rec(r), "RUN_PYTHON tb override");  // not done: p2 to step
+    ASSERT_EQ(q.w.rec(r), "DONE");
     const V delivered = q.w.writes(r);
     ASSERT_EQ(delivered.size(), 3u);
     q.w.k.set_delivering(true);
     EXPECT_TRUE(q.w.k.delivering());
-    EXPECT_THROW(q.w.k.next(), std::logic_error);
+    try {
+        q.w.k.next();
+        ADD_FAILURE() << "next() while delivering did not throw";
+    } catch (const std::logic_error& e) {
+        EXPECT_NE(std::string(e.what()).find("delivered"), std::string::npos)
+            << e.what();
+    }
     EXPECT_EQ(q.w.writes(r), delivered);
-    EXPECT_EQ(q.w.m.get_f(p2, Field::_cooldown_remaining), 0.5);
     q.w.k.set_delivering(false);
     EXPECT_FALSE(q.w.k.delivering());
-    const K0Record d = q.w.k.next();         // delivered: the walk goes on
-    EXPECT_EQ(q.w.rec(d), "DONE");
-    EXPECT_EQ(q.w.writes(d), (V{"p2._cooldown_remaining=0x1.eeeeeeeeeeeefp-2",
-                                "p2._charge_watcher._value=0x1.0000000000000p+0"}));
     q.w.k.end();
 }
 
@@ -1369,9 +1356,8 @@ TEST(K0Charging, UndoRestoresAPulseStopsRefAndOffset) {
     q.w.m.set_fv(q.p, Field::_target_offset, {1.0, 2.0, 3.0});
     q.w.m.set_f(q.p, Field::_charge_level, 0.001);
     const int64_t p2 = q.w.weapon("p2", q.sys);
-    q.w.k.set_weapon_check([&](int64_t h) -> bool {
-        if (h == p2) throw std::runtime_error("check raised");
-        return false;
+    q.w.k.set_step_hook([&](int64_t h) {
+        if (h == p2) throw std::runtime_error("hook raised");
     });
     q.w.k.begin({q.ship}, kDt, kNow);
     EXPECT_THROW(q.w.k.next(), std::runtime_error);

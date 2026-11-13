@@ -2459,8 +2459,9 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     # check can cross; the audit snapshots the watcher to prove it.
     _cooldown_remaining = NativeWakeField(float)
     _cooldown_time = NativeField(float)
-    # The charge watcher's check count (K0 runs the watcher's Python only
-    # when it has checks). The watcher keeps it: every AddRangeCheck /
+    # The charge watcher's check count (K0 queues a WATCH entry only when
+    # it has checks; WATCH_ALWAYS -1: an unowned watcher, the cannon is
+    # refused). The watcher keeps it: every AddRangeCheck /
     # RemoveRangeCheck writes it back onto its owner (FloatRangeWatcher).
     _watch_checks = NativeField(int)
     # Assigning a watcher (construction, or a later replacement) re-derives

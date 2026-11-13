@@ -222,8 +222,8 @@ def _run(monkeypatch, patch_setup):
     finally:
         _LOG.clear()
     assert calls[False], "the Python reference never called the patch"
-    assert counts["k0_python_reasons"]["override"] == 0, counts
-    assert not any(counts["k0_python_reasons"].values()), counts
+    assert "override" not in counts["k0_refusals"], counts
+    assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_steps"] > 0, counts
     return calls
 
@@ -284,7 +284,7 @@ def test_a_patch_that_changes_an_answer_is_not_seen(monkeypatch):
     with_patch, counts, banks = _native_log(monkeypatch.context, patched,
                                             script, 30)
     assert with_patch == plain
-    assert counts["k0_python_reasons"]["override"] == 0, counts
+    assert not any(counts["k0_refusals"].values()), counts
     # The banks stayed empty natively (the system is off in the mirror).
     rows = [row for row in with_patch[-1] if row[0] in banks]
     assert rows and all(row[1] == ("float", (0.0).hex()) for row in rows)

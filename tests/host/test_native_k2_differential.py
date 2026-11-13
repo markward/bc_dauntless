@@ -1004,10 +1004,10 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
           "counts %r" % (ticks_per_frame, elapsed, TICKS, n,
                          presented(ref.calls), len(_calls(ref, "vfx")),
                          len(_calls(ref, "shield_hit")), nat.counts))
-    # K0 stepped the weapons on the native arm (its guard does not hand a
-    # ship back for the StopFiring spies; see record()).
+    # K0 stepped the weapons on the native arm (no override guard: the
+    # StopFiring spies are not honoured; see record()), refusing nothing.
     assert nat.counts["k0_steps"] > 0, nat.counts
-    assert nat.counts["k0_python_reasons"]["override"] == 0, nat.counts
+    assert not any(nat.counts["k0_refusals"].values()), nat.counts
     # Every branch the scene is built for happened in the kernel.
     for key in ("tier:mesh", "tier:sphere", "bubble", "pulse",
                 "arc_fail_pulse", "lock_other_ship",
@@ -1068,8 +1068,9 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
 
 
 def test_k2_matches_python_with_k0_stood_down(monkeypatch, host):
-    """K0 stood down (native_combat.k0_weapons answers False, as an audit
-    makes it: the passive walk runs on both arms and sleeps at-rest banks),
+    """K0 stood down (native_combat.k0_weapons answers False, as native
+    combat off makes it: the passive walk runs on both arms and sleeps
+    at-rest banks),
     so the RAW asleep flag is compared: a wake one of K2's C-applied writes
     misses (a `_firing` stored without waking its sleeping bank) shows as a
     difference. The default differential runs K0 on the native arm."""

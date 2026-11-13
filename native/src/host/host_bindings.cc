@@ -4543,7 +4543,7 @@ private:
 // reads: a finalizer's free waits for a drain, and a push made off the main
 // thread is queued (native_combat, "Deferred frees and off-main pushes");
 // the main thread itself is in compute. The combat library has no CPython
-// (lock map 0), and its hooks (the trace hooks, K0's weapon check) read C++
+// (lock map 0), and its hooks (the trace hooks) read C++
 // state only.
 //
 // The release is declared BEFORE the span, so the compute timer closes
@@ -18676,21 +18676,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { cb::k1_kernel().reset_counts(); });
 
         // ── The K0 charging kernel (k0_charging.h) ───────────────────────
-        // One resumable session over the mirror: host_loop._advance_weapons
-        // in the per-tick model. Records are tuples
-        //   (kind, a, ship_pos, group, index, reason, writes)
-        // of kind RUN_PYTHON or DONE only (DEPLETE_STOP, RELOADED and WATCH
-        // are writes plus queue entries since combat fire events: each
-        // record's entries go into the combat effect queue as it is
-        // returned, k0_append_entries).
-        // kind a combat_k0_kinds() int; a the weapon (or the ship for a
-        // whole-ship RUN_PYTHON, -2 for a weapon the mirror cannot name);
-        // ship_pos / group / index where in the begin snapshot (group 0
-        // phaser, 1 pulse, 2 tractor, 3 torpedo; -1 for a whole ship and
-        // DONE); reason the K0Reason name of a RUN_PYTHON (else None);
-        // writes [] when an applier context is installed (the binding
-        // applied the record's log before returning, combat_write_apply.h),
-        // else the log in the Python encoding.
+        // One session over the mirror: host_loop._advance_weapons in the
+        // per-tick model. next() runs the whole walk and returns one record
+        //   (kind, writes, refused_new)
+        // of kind DONE (Stage 3b: no Python mid-kernel; what the mirror
+        // cannot represent is a refusal, k0_charging.h REFUSALS). Its
+        // entries go into the combat effect queue as it is returned
+        // (k0_append_entries). writes: [] when an applier context is
+        // installed (the binding applied the log before returning,
+        // combat_write_apply.h), else the log in the Python encoding;
+        // refused_new: the K0Reason names refused for the first time since
+        // the counts' reset (the driver logs each once).
         m.def("combat_k0_kinds", [] {
             py::dict d;
             for (int i = 0; i < static_cast<int>(cb::K0Kind::kCount); ++i)
@@ -18714,12 +18710,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Begin _advance_weapons(ships, dt) for one tick: `ships` the "
               "Python ship list (each one's Object handle read from its "
               "_nslot), `now` weapon_subsystems._game_time(). Every ship and "
-              "weapon is native; only the kernel's representability reasons "
-              "hand back (no override guard).");
+              "weapon is native; what the mirror cannot represent is a "
+              "counted refusal (no override guard, no hand-back).");
         m.def("combat_k0_next", [] {
             // Compute with the GIL released (THE GIL RELEASE), as
-            // combat_k1_next. The weapon check is a set lookup made at
-            // begin: no CPython call inside the walk.
+            // combat_k1_next: no CPython call inside the walk.
             cb::K0Session& k = cb::k0_session();
             cb::K0Record r = released_compute(ComputeSite::K0, [&k] {
                 return k.next();
@@ -18746,23 +18741,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // Its queue entries, once its writes are applied (a raising
             // apply drops them, as K1's): THE EFFECT QUEUE, k0_charging.h.
             k0_append_entries(r.entries);
-            // The reason names, made once and never freed (no decref
-            // after the interpreter is gone).
-            static PyObject** const reasons = [] {
-                constexpr size_t n = static_cast<size_t>(cb::K0Reason::kCount);
-                PyObject** a = new PyObject*[n];
-                for (size_t i = 0; i < n; ++i)
-                    a[i] = PyUnicode_InternFromString(
+            py::list fresh;
+            for (size_t i = 0; i < static_cast<size_t>(cb::K0Reason::kCount);
+                 ++i)
+                if ((r.refused_new >> i) & 1u)
+                    fresh.append(
                         cb::k0_reason_name(static_cast<cb::K0Reason>(i)));
-                return a;
-            }();
-            const py::object reason =
-                r.reason ? py::reinterpret_borrow<py::object>(
-                               reasons[static_cast<size_t>(*r.reason)])
-                         : py::object(py::none());
-            return py::make_tuple(static_cast<int>(r.kind), r.a, r.ship_pos,
-                                  r.group, r.index, reason, writes);
-        }, "The session's next record (see combat_k0_kinds).");
+            return py::make_tuple(static_cast<int>(r.kind), writes,
+                                  py::tuple(fresh));
+        }, "The session's record: the whole walk, DONE (see "
+           "combat_k0_kinds).");
         m.def("combat_k0_end", [] { cb::k0_session().end(); },
               "Close the session (it must have returned DONE).");
         m.def("combat_k0_abandon", [] { cb::k0_session().abandon(); },
@@ -18776,11 +18764,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
             for (size_t i = 0; i < c.records.size(); ++i)
                 rec[cb::k0_kind_name(static_cast<cb::K0Kind>(i))] =
                     c.records[i];
-            for (size_t i = 0; i < c.python_reasons.size(); ++i)
+            for (size_t i = 0; i < c.refusals.size(); ++i)
                 why[cb::k0_reason_name(static_cast<cb::K0Reason>(i))] =
-                    c.python_reasons[i];
+                    c.refusals[i];
             d["k0_records"] = rec;
-            d["k0_python_reasons"] = why;
+            // What K0 refused (k0_charging.h REFUSALS): not charged or
+            // reloaded that tick.
+            d["k0_refusals"] = why;
             d["k0_logged_writes"] = c.logged_writes;
             // Watcher lines the mirror already held (phase 6 A2).
             d["k0_identical_writes"] = c.identical_writes;

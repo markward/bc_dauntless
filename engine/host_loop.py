@@ -1096,9 +1096,10 @@ def _advance_weapons(ships, dt: float) -> None:
 
     With native combat on, the native charging kernel K0 steps every weapon
     from the mirror instead (native_combat.k0_weapons; the per-tick model,
-    spec 2026-11-02-native-weapon-state-design.md §4.3), Python running
-    only its records; when it cannot run at all (an audit, a nested call)
-    the Python walk below runs.
+    spec 2026-11-02-native-weapon-state-design.md §4.3), with no Python
+    mid-kernel: a weapon or ship it cannot represent is a counted refusal,
+    not charged that tick (k0_refusals; Stage 3b spec 2026-11-13 §4.4). The
+    Python walk below runs only with native combat off.
     """
     if _native_combat.enabled() and _native_combat.k0_weapons(ships, dt):
         return
