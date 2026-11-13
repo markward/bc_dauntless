@@ -2002,8 +2002,7 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
     The native render feed's item E (engine/appc/native_render_feed.
     emitter_lights, native App layer Stage 2) builds these lights natively
     for every ship it can and calls this for the rest, one ship at a time
-    (the getter gate, a ship the mirror cannot answer, a severed structure
-    part): this body is the per-ship Python path, and the whole frame's
+    (a ship the mirror cannot answer, a severed structure part): this body is the per-ship Python path, and the whole frame's
     while the forced glow preview is on or the switch is off. Its frozen
     oracle is tests/helpers/render_feed_oracle.
     build_emitter_light_render_data."""
@@ -10224,7 +10223,7 @@ def _ship_render_python(r, session, xform_buf, ship, iid, is_player, live,
     """One ship's render feed in Python: the emissive scale, the sim source
     and the interpolation mode, each against the session's "last pushed".
     The per-ship fallback of the native item A (engine/appc/
-    native_render_feed.py, native App layer Stage 2: a gated, row-less or
+    native_render_feed.py, native App layer Stage 2: a row-less or
     SPV-previewed ship, or every ship while the dev forced-glow preview is
     on) and, with the native render feed off, every ship's.
     `view_offset(ship)` is the sync's memoised _view_offset."""

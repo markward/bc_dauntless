@@ -522,10 +522,9 @@ class ShipGlowController:
         self._regions_of = regions_of
         self._regions = []  # dicts: sub, idx, prev, etime, boost
         # The native glow item's view of this controller (see the class
-        # docstring): registered?, its region list, the classes it reads.
+        # docstring): registered?, its region list.
         self._native_reg = None
         self._native_regs = None
-        self._native_classes = frozenset()
         # native_combat._children_gen at the last class check.
         self._native_cgen = None
         self._registered = set()  # id() of every subsystem already walked

@@ -2,18 +2,17 @@
 docs/superpowers/specs/2026-11-12-native-app-stage2-render-feed-design.md).
 
 This module holds the scaffolding every per-ship render item shares: the
-A/B switch, the getter gate that decides which ships a native item may
-serve, and the per-item counts. The items themselves are filled in by
-later tasks.
+A/B switch and the per-item path counts.
 
-THE GETTER GATE (``python_ships``). Our design: an item runs natively for
-a ship unless the Python body it replaces would call a method that the
-ship's class (or the class of a subsystem the item reads) resolves from
-OUTSIDE the engine package (a mod's subclass, a test's or tool's patch), or
-that resolves to something other than what it did when the gate first saw
-that class (patched since). Such a ship takes the item's Python path. It
-reuses K2's helpers (native_combat._k2_foreign / _k2_resolution / _k2_same)
-so "foreign" and "patched" mean the same thing in both places.
+NO GETTER GATE (Mark's ruling 2026-11-13, SIG-235). The contract is the
+ORIGINAL Appc: in BC the renderer reads the engine's own C++ state, so a
+Python override of an Appc method on a ship or subsystem class was never
+seen by it, and the native path that ignores such overrides is the
+faithful one; nothing in our own Python layer is a surface to protect.
+Every ship with a mirror row runs natively. The Python path is used only
+for the DAUNTLESS_NATIVE_RENDER_FEED=0 switch, row-less ships, the dev
+forced glow preview and the SPV's previewed player, the bindings' own
+fallbacks, and the routine transients (note_path's `quiet`).
 """
 from __future__ import annotations
 
@@ -23,55 +22,6 @@ import sys
 from engine.appc import native_combat
 
 ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
-
-# Every method name an item's Python body calls on a ship or a subsystem
-# (spec §6 call 9; pinned against the bodies by
-# tests/integration/test_native_render_feed_differential.py). Each later
-# task fills in its own entry.
-ITEM_GETTERS: dict = {
-    # host_loop._cloak_decision_python
-    "cloak": ("GetCloakingSubsystem", "GetTransitionFraction", "IsCloaked"),
-    # host_loop._running_level_python + running_lights.level_for +
-    # subsystem_glow.condition_state (the condition-only rule: no power read)
-    "running_lights": ("GetCloakingSubsystem", "GetTransitionFraction",
-                       "IsDying", "IsDead", "GetPowerSubsystem",
-                       "IsDestroyed", "IsDisabled"),
-    # host_loop._ship_render_python + _emissive_scale_for +
-    # ship_death._out_of_action + frames.containing_set (_view_offset)
-    "ships": ("GetScale", "IsDying", "IsDead", "GetContainingSet"),
-    # subsystem_glow.ShipGlowController.update + commanded_impulse_frac +
-    # glow_state + unpowered + _condition_frac +
-    # ShipSubsystem.GetConditionPercentage, on the ship, its impulse engine
-    # and every region subsystem (and, for a weapon aggregate, its
-    # descendants; for the power rule, its parent system: _glow_regions)
-    "glow": ("GetSpeedSetpoint", "GetImpulseEngineSubsystem",
-             "GetAuthoredMaxSpeed", "IsDestroyed", "IsDisabled",
-             "GetConditionPercentage", "GetMaxCondition",
-             "GetPowerPercentageWanted"),
-    # host_loop._build_emitter_light_render_data + commanded_impulse_frac +
-    # frames.containing_set + light_emitters.resolve_emitter_intensity +
-    # glow_state + unpowered + _articulate_emitter_light / _part_pose_at
-    # (and hull_breakup's _ship_scale, read on a severed hull), on the
-    # ship, its impulse engine and every emitter's subsystem and its parent
-    # system (_emit_split)
-    "emitters": ("GetWorldLocation", "GetSpeedSetpoint",
-                 "GetImpulseEngineSubsystem", "GetAuthoredMaxSpeed",
-                 "GetContainingSet", "IsDestroyed", "IsDisabled",
-                 "GetScale", "GetPowerPercentageWanted"),
-}
-
-# Our design: where an item's getters live. "ship" is the ship's own class;
-# a name here is a ship method returning the subsystem whose class is read.
-ITEM_SUBSYSTEM_READERS: dict = {
-    "cloak": ("GetCloakingSubsystem",),
-    "running_lights": ("GetCloakingSubsystem", "GetPowerSubsystem"),
-    "ships": (),
-    # The region subsystems' classes are gated per controller (glow()).
-    "glow": ("GetImpulseEngineSubsystem",),
-    # The emitters' subsystem classes are gated per registration
-    # (_emit_split).
-    "emitters": ("GetImpulseEngineSubsystem",),
-}
 
 _COUNT_KEYS = ("native_ships", "python_ships", "path_changes")
 _counts: dict = {i: {k: 0 for k in _COUNT_KEYS} for i in ITEMS}
@@ -85,48 +35,11 @@ _path: dict = {}
 # by identity.
 AWAITING = object()
 _logged: set = set()
-_seen: dict = {}            # (item, cls) -> (foreign, resolution)
 
 
 def enabled() -> bool:
     """Our design: the A/B switch; on unless DAUNTLESS_NATIVE_RENDER_FEED=0."""
     return os.environ.get("DAUNTLESS_NATIVE_RENDER_FEED") != "0"
-
-
-def _class_is_python(item: str, cls) -> bool:
-    names = ITEM_GETTERS[item]
-    if not names:
-        return False
-    hit = _seen.get((item, cls))
-    if hit is None:
-        foreign = any(native_combat._k2_foreign(getattr(cls, n, None))
-                      for n in names)
-        hit = _seen[(item, cls)] = (
-            foreign, native_combat._k2_resolution(cls, names))
-        return foreign
-    if hit[0]:
-        return True
-    return not native_combat._k2_same(cls, hit[1])
-
-
-def python_ships(item: str, ships) -> set:
-    """The ships of `ships` that must take `item`'s Python path (see the
-    module docstring)."""
-    out = set()
-    if not ITEM_GETTERS[item]:
-        return out
-    readers = ITEM_SUBSYSTEM_READERS[item]
-    for ship in ships:
-        if _class_is_python(item, type(ship)):
-            out.add(ship)
-            continue
-        for r in readers:
-            get = getattr(ship, r, None)
-            sub = get() if get is not None else None
-            if sub is not None and _class_is_python(item, type(sub)):
-                out.add(ship)
-                break
-    return out
 
 
 def note_path(ship, item: str, native: bool, quiet: bool = False,
@@ -141,8 +54,8 @@ def note_path(ship, item: str, native: bool, quiet: bool = False,
     part slots). It is not a path change
     in either direction and never logs: it leaves the ship's recorded path
     as it was (so a later real native -> Python change still counts, and
-    turning native again counts nothing). Real changes (getter gate,
-    binding fallback, forced preview) stay loud (spec §6 call 8); `reason`
+    turning native again counts nothing). Real changes (a row-less
+    ship, binding fallback, forced preview) stay loud (spec §6 call 8); `reason`
     is the short text logged with the first such frame."""
     key = (id(ship), item)
     prev = _path.get(key)
@@ -194,11 +107,6 @@ def reset_counts(keep_paths: bool = False) -> None:
         h.render_feed_emitters_clear()
 
 
-def reset_seen() -> None:
-    """Forget the classes first seen (test isolation)."""
-    _seen.clear()
-
-
 # ── Items C and D: cloak visibility and running-light levels (Task 4) ───────
 #
 # Neither item keeps per-ship state across frames (the cloak hide is a
@@ -213,10 +121,10 @@ def _live() -> bool:
             and hasattr(native_combat._h, "render_feed_cloak"))
 
 
-def _split_rowed(item, pairs, force_python=()):
+def _split_rowed(pairs, force_python=()):
     """`pairs` [(ship, iid)] -> (rowed [(ship, iid, handle)], python
-    [(ship, iid)]), each in `pairs` order. Row-less ships, ships the getter
-    gate sends to Python and iids in `force_python` are Python."""
+    [(ship, iid)]), each in `pairs` order. Row-less ships and iids in
+    `force_python` are Python."""
     slot = native_combat.slot
     python, rowed = [], []
     for ship, iid in pairs:
@@ -225,10 +133,6 @@ def _split_rowed(item, pairs, force_python=()):
             python.append((ship, iid))
         else:
             rowed.append((ship, iid, h))
-    gated = python_ships(item, [s for s, _i, _h in rowed]) if rowed else ()
-    if gated:
-        python.extend((s, i) for s, i, _h in rowed if s in gated)
-        rowed = [r for r in rowed if r[0] not in gated]
     return rowed, python
 
 
@@ -245,7 +149,7 @@ def cloak(pairs, player):
         for ship, _iid in pairs:
             note_path(ship, "cloak", False)
         return {}, list(pairs)
-    rowed, python = _split_rowed("cloak", pairs)
+    rowed, python = _split_rowed(pairs)
     ph = native_combat.slot(player) if player is not None else None
     # The binding is keyed by row position, never by iid: production iids
     # are InstanceId objects compared by identity (render_feed.h CloakRow),
@@ -262,7 +166,7 @@ def cloak(pairs, player):
             # Hidden and not pushed: a fully cloaked non-player, whose
             # GetTransitionFraction is exactly 1.0 (CLOAKED).
             decided[iid] = (1.0, False)
-    for ship, _iid in python:           # gated or row-less
+    for ship, _iid in python:           # row-less
         note_path(ship, "cloak", False)
     back = set(fallback)
     for k, (ship, iid, _h) in enumerate(rowed):
@@ -290,8 +194,7 @@ def running_levels(pending, cloak_fracs, now, force_python=()):
         return {}, list(pending)
     phase_of = {iid: ph for _ship, iid, ph in pending}
     rowed, python = _split_rowed(
-        "running_lights", [(ship, iid) for ship, iid, _ph in pending],
-        force_python)
+        [(ship, iid) for ship, iid, _ph in pending], force_python)
     # Keyed by row position, as cloak(): the iids (and cloak_fracs' keys)
     # are the caller's InstanceId objects and never cross the binding.
     fracs = {}
@@ -360,7 +263,7 @@ def ships(pairs, player_iid, player_interpolated, hd_boost, model_scale,
     if not _live() or dev_light_preview.forced_glow_state() is not None:
         python = list(pairs)
     else:
-        rowed, python = _split_rowed("ships", pairs, force_python)
+        rowed, python = _split_rowed(pairs, force_python)
         if rowed:
             ok, view = _view_handle()
             if not ok:
@@ -400,8 +303,8 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
     player's item runs natively (so the sync sends nothing twice); False
     when the caller must run host_loop._set_interp_mode. The path is last
     frame's, or on first sight the one ships() will take (the same split:
-    a row, the getter gate, the forced preview; a binding fallback cannot be
-    foreseen and costs one repeated push). `force_python` is the sync's."""
+    a row, the forced preview; a binding fallback cannot be foreseen and
+    costs one repeated push). `force_python` is the sync's."""
     if not enabled() or not _live() or iid in force_python:
         return False
     h = native_combat.slot(player)
@@ -410,8 +313,7 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
     path = _path.get((id(player), "ships"))
     if path is None:
         from engine import dev_light_preview
-        path = (dev_light_preview.forced_glow_state() is None
-                and not python_ships("ships", (player,)))
+        path = dev_light_preview.forced_glow_state() is None
     if path is not True:            # False or AWAITING: the Python cache
         return False
     native_combat._h.render_feed_interp_mode(h, iid, bool(live), _op_log)
@@ -450,23 +352,22 @@ def forget_ships_iid(iid) -> None:
 # 8). A controller rebuilt by the Ship Property Viewer (host_loop.
 # refresh_ship_glow) is a new object, so it registers afresh too. The
 # per-region state then lives in C++ only; ShipGlowController.update is the
-# per-ship Python path (the getter gate, a region the mirror cannot step,
-# the forced preview, the SPV's previewed player).
+# per-ship Python path (a region the mirror cannot step, the forced
+# preview, the SPV's previewed player).
 
 
-def _glow_predicates_native(sub, classes, depth=0) -> bool:
+def _glow_predicates_native(sub, depth=0) -> bool:
     """Our design: the region subsystem's IsDisabled / IsDestroyed /
     GetConditionPercentage / GetMaxCondition are exactly the ones
     render_feed.cc ports (fire_gates.h subsystem_class_is_disabled: the
     WeaponSystem aggregate for weapon_kind 1-7, ShipSubsystem's rule
-    otherwise), recursing into an aggregate's children. Adds every class
-    read to `classes` (the per-frame getter gate), the region subsystem's
-    parent system's too (subsystem_glow.unpowered reads it; a parent with
-    no Subsystem row: not native)."""
+    otherwise), recursing into an aggregate's children; and the region
+    subsystem's parent system has a Subsystem row (subsystem_glow.unpowered
+    reads it). Port coverage of our own stock classes, checked once per
+    registration."""
     from engine.appc.subsystems import ShipSubsystem
     from engine.appc.weapon_subsystems import WeaponSystem
     cls = type(sub)
-    classes.add(cls)
     if depth == 0:
         parent = getattr(sub, "_parent_subsystem", None)
         if parent is not None:
@@ -474,7 +375,6 @@ def _glow_predicates_native(sub, classes, depth=0) -> bool:
             if type(ph) is not int or (ph >> native_combat._KIND_SHIFT) \
                     != native_combat._kind("Subsystem"):
                 return False
-            classes.add(type(parent))
     if (getattr(cls, "GetConditionPercentage", None)
             is not ShipSubsystem.GetConditionPercentage
             or getattr(cls, "GetMaxCondition", None)
@@ -486,28 +386,28 @@ def _glow_predicates_native(sub, classes, depth=0) -> bool:
         if dis is not WeaponSystem.IsDisabled or \
                 des is not WeaponSystem.IsDestroyed or depth > 32:
             return False
-        return all(_glow_predicates_native(c, classes, depth + 1)
+        return all(_glow_predicates_native(c, depth + 1)
                    for c in list(getattr(sub, "_children", ()) or ()))
     return dis is ShipSubsystem.IsDisabled and des is ShipSubsystem.IsDestroyed
 
 
 def _glow_regions(ctrl):
-    """([(region idx, Subsystem handle, boost, warp)], classes read) for
-    `ctrl`'s regions, or None when one cannot be stepped natively (a
+    """[(region idx, Subsystem handle, boost, warp)] for `ctrl`'s
+    regions, or None when one cannot be stepped natively (a
     subsystem with no Subsystem row, or predicates render_feed.cc does not
     port): that controller stays on the Python path."""
     sub_kind = native_combat._kind("Subsystem")
-    regs, classes = [], set()
+    regs = []
     for reg in ctrl._regions:
         sub = reg["sub"]
         h = native_combat._slot_of(sub)
         if type(h) is not int or (h >> native_combat._KIND_SHIFT) != sub_kind:
             return None
-        if not _glow_predicates_native(sub, classes):
+        if not _glow_predicates_native(sub):
             return None
         regs.append((int(reg["idx"]), h, bool(reg["boost"]),
                      bool(reg["warp"])))
-    return regs, frozenset(classes)
+    return regs
 
 
 def glow(pairs, controllers, player, now, player_throttle, player_warp,
@@ -577,8 +477,7 @@ def _glow_split(todo, force_python):
     """`todo` [(ship, iid, ctrl)] -> (rowed [(ship, iid, ctrl, handle,
     register)], python [(ship, iid, ctrl)]). Python: a row-less ship, a
     controller whose regions the mirror cannot step, `force_python`, and
-    the getter gate on the ship, its impulse engine and every class the
-    regions read, and an iid that is not an InstanceId."""
+    an iid that is not an InstanceId."""
     slot = native_combat.slot
     instance_id = native_combat._h.InstanceId
     cgen = native_combat._children_gen
@@ -596,33 +495,17 @@ def _glow_split(todo, force_python):
         # A _children list moved since this controller's last check (our
         # design: the cheapest trigger the mirror already has): a child
         # added under a region's weapon aggregate is walked by
-        # render_feed.cc with the stock rule, so its class is checked too.
-        # The region list itself is the regions' own subsystems, unchanged
-        # by a child; only the classes are refreshed.
+        # render_feed.cc with the stock rule, so the regions are checked
+        # again (_glow_predicates_native).
         if register or ctrl._native_cgen != cgen:
             got = _glow_regions(ctrl)
             if got is None:
                 ctrl._native_reg = False
                 python.append((ship, iid, ctrl))
                 continue
-            ctrl._native_regs, ctrl._native_classes = got
+            ctrl._native_regs = got
             ctrl._native_cgen = cgen
         rowed.append((ship, iid, ctrl, h, register))
-    if not rowed:
-        return rowed, python
-    gated = python_ships("glow", [r[0] for r in rowed])
-    classes = set()
-    for r in rowed:
-        classes |= r[2]._native_classes
-    bad = {c for c in classes if _class_is_python("glow", c)}
-    if gated or bad:
-        keep = []
-        for r in rowed:
-            if r[0] in gated or not bad.isdisjoint(r[2]._native_classes):
-                python.append(r[:3])
-            else:
-                keep.append(r)
-        rowed = keep
     return rowed, python
 
 
@@ -656,12 +539,11 @@ class _EmitReg:
     False: the list stays on the Python path until something above
     changes), and for an ok one whether its slots resolved against posed
     part names (`rigged`) and which (`names`, posed_part_names: the order
-    its slots index), the part names its lights sit on inside the pose
-    table (`listed`) and outside it (`unlisted`), and the classes its
-    subsystems' predicates read (the per-frame getter gate)."""
+    its slots index), and the part names its lights sit on inside the pose
+    table (`listed`) and outside it (`unlisted`)."""
 
     __slots__ = ("entries", "h", "gen", "ok", "rigged", "names", "listed",
-                 "unlisted", "classes")
+                 "unlisted")
 
     def __init__(self, entries, h, gen):
         self.entries = entries
@@ -672,7 +554,6 @@ class _EmitReg:
         self.names = ()
         self.listed = frozenset()
         self.unlisted = frozenset()
-        self.classes = frozenset()
 
 
 _POINT_KEYS = ("position", "color", "radius", "intensity")
@@ -718,9 +599,8 @@ def _struct_row(struct):
 
 
 def _emit_specs(ship, iid, entries):
-    """(emitters for render_feed_emitters_set, names, listed, unlisted,
-    classes) for the
-    `_build_ship_emitter_cache` list `entries`, or None when one cannot be
+    """(emitters for render_feed_emitters_set, names, listed, unlisted)
+    for the `_build_ship_emitter_cache` list `entries`, or None when one cannot be
     built natively: a subsystem with no Subsystem row or predicates
     render_feed.cc does not port, a struct of another shape, a non-number
     intensity or phase."""
@@ -733,7 +613,6 @@ def _emit_specs(ship, iid, entries):
     # SetPhysicalParent), indexed in posed_part_names.
     names = articulation.posed_part_names(ship)
     leaf = articulation.leaf_for(ship) if names else None
-    classes = set()
     listed, unlisted = set(), set()
     out = []
     for (sub, is_impulse, is_warp, phase, spec, struct) in entries:
@@ -741,7 +620,7 @@ def _emit_specs(ship, iid, entries):
         if type(sh) is not int or (sh >> native_combat._KIND_SHIFT) \
                 != sub_kind:
             return None
-        if not _glow_predicates_native(sub, classes):
+        if not _glow_predicates_native(sub):
             return None
         row = _struct_row(struct)
         if row is None or type(phase) not in (int, float):
@@ -763,8 +642,7 @@ def _emit_specs(ship, iid, entries):
                 unlisted.add(name)
         out.append((sh, bool(is_impulse), bool(is_warp), float(phase),
                     float(base), slot) + row)
-    return (out, tuple(names), frozenset(listed), frozenset(unlisted),
-            frozenset(classes))
+    return out, tuple(names), frozenset(listed), frozenset(unlisted)
 
 
 def _emit_register(ship, iid, h, entries):
@@ -787,7 +665,7 @@ def _emit_register(ship, iid, h, entries):
             break
     else:
         return rec
-    specs, rec.names, rec.listed, rec.unlisted, rec.classes = got
+    specs, rec.names, rec.listed, rec.unlisted = got
     rec.rigged = bool(rec.names)
     native_combat._h.render_feed_emitters_set(h, iid, rec.rigged, gen, specs)
     rec.ok = True
@@ -819,9 +697,7 @@ def _emit_split(pairs, ship_emitters, transient=None):
     detached_unseen, registration)]: the ships whose lights the binding
     may build. The
     rest take the Python path: an iid that is not an InstanceId, a row-less
-    ship, a list that could not register, and the getter gate on the ship,
-    its impulse engine and every class its emitters' subsystems read.
-    `transient`, when given, collects the ships sent to Python only because
+    ship and a list that could not register. `transient`, when given, collects the ships sent to Python only because
     a rig's pose table is not in its registration's order yet (routine,
     quiet)."""
     slot = native_combat.slot
@@ -852,16 +728,6 @@ def _emit_split(pairs, ship_emitters, transient=None):
                 transient.add(ship)
             continue
         rowed.append((k, ship, iid, h, _detached_unseen(ship, rec), rec))
-    if not rowed:
-        return rowed
-    gated = python_ships("emitters", [r[1] for r in rowed])
-    classes = set()
-    for r in rowed:
-        classes |= r[5].classes
-    bad = {c for c in classes if _class_is_python("emitters", c)}
-    if gated or bad:
-        rowed = [r for r in rowed if r[1] not in gated
-                 and bad.isdisjoint(r[5].classes)]
     return rowed
 
 

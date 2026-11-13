@@ -1,5 +1,6 @@
 """Scaffolding of the native render feed (native App layer, Stage 2, Task 3):
-the per-item getter gate, the path counts, and one frames table a frame."""
+the path counts and one frames table a frame. (The per-item getter gate was
+removed 2026-11-13: SIG-235, the Appc-contract ruling.)"""
 import pytest
 
 from engine.appc import native_combat, native_render_feed as nrf
@@ -7,9 +8,7 @@ from engine.appc.subsystems import CloakingSubsystem
 
 
 class _Ship:
-    """Duck-typed ship whose cloak subsystem is `cloak`. Its own
-    GetCloakingSubsystem is a test's method, so the gate (which checks the
-    ship's class too) sends it to Python."""
+    """Duck-typed ship whose cloak subsystem is `cloak`."""
 
     def __init__(self, cloak):
         self._cloak = cloak
@@ -18,21 +17,11 @@ class _Ship:
         return self._cloak
 
 
-def _stock_ship(cloak):
-    """A real ShipClass (every getter the engine's own) carrying `cloak`."""
-    from engine.appc.ships import ShipClass
-    ship = ShipClass.__new__(ShipClass)
-    ship.__dict__["_cloaking_subsystem"] = cloak
-    return ship
-
-
 @pytest.fixture(autouse=True)
 def _fresh():
     nrf.reset_counts()
-    nrf.reset_seen()
     yield
     nrf.reset_counts()
-    nrf.reset_seen()
 
 
 def _stock_cloak():
@@ -61,49 +50,6 @@ def test_frames_table_built_once_per_frame(monkeypatch):
     host_loop._push_combat_render_data([], ship_instances={})
     assert len(calls) == 1
     assert seen["t"] is seen["b"] is not None
-
-
-def test_stock_ship_is_native():
-    assert nrf.python_ships("cloak", [_stock_ship(_stock_cloak())]) == set()
-
-
-def test_ship_class_overriding_the_cloak_getter_runs_python():
-    """The ship side of the gate: GetCloakingSubsystem itself (Task 3
-    review)."""
-    duck = _Ship(_stock_cloak())
-    assert nrf.python_ships("cloak", [duck]) == {duck}
-    assert nrf.python_ships("running_lights", [duck]) == {duck}
-
-
-def test_running_lights_gate_reads_the_power_plant(monkeypatch):
-    from engine.appc.subsystems import PowerSubsystem
-
-    class ModPlant(PowerSubsystem):
-        def IsDisabled(self):
-            return 1
-
-    ship = _stock_ship(None)
-    ship.__dict__["_power_subsystem"] = ModPlant.__new__(ModPlant)
-    assert nrf.python_ships("running_lights", [ship]) == {ship}
-    assert nrf.python_ships("cloak", [ship]) == set()
-
-
-def test_mod_override_runs_python():
-    class ModCloak(CloakingSubsystem):
-        def GetTransitionFraction(self):
-            return 0.5
-
-    mod = _stock_ship(ModCloak.__new__(ModCloak))
-    stock = _stock_ship(_stock_cloak())
-    assert nrf.python_ships("cloak", [stock, mod]) == {mod}
-
-
-def test_patched_after_first_seen_runs_python(monkeypatch):
-    ship = _stock_ship(_stock_cloak())
-    assert nrf.python_ships("cloak", [ship]) == set()
-    monkeypatch.setattr(CloakingSubsystem, "GetTransitionFraction",
-                        lambda self: 1.0)
-    assert nrf.python_ships("cloak", [ship]) == {ship}
 
 
 def test_path_change_counted_once():

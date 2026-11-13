@@ -51,11 +51,9 @@ def _native_on(monkeypatch):
     items)."""
     monkeypatch.setenv("DAUNTLESS_NATIVE_RENDER_FEED", "1")
     nrf.reset_counts()
-    nrf.reset_seen()
     _IIDS.clear()
     yield
     nrf.reset_counts()
-    nrf.reset_seen()
     _IIDS.clear()
 
 
@@ -285,22 +283,6 @@ def test_other_hides_scope_and_spv(monkeypatch):
     _ok(rd.Scene(s, player=spv, hides=hides), 5, expect_python=1)
 
 
-def test_getter_overriding_cloak_class_runs_python():
-    class ModCloak(CloakingSubsystem):
-        def GetTransitionFraction(self):
-            return 0.25
-
-    s = _Session()
-    mod = ShipClass_Create("Mod")
-    c = ModCloak("Mod Cloak")
-    mod.SetCloakingSubsystem(c)
-    s.ship_instances[mod] = _iid(15)
-    s.ship_running_lights[_iid(15)] = 1.5
-    _ship(s, "Stock", 16, cloak=True)
-    # The mod ship: Python for both items; the stock ship native.
-    _ok(rd.Scene(s), 4, expect_python=2)
-
-
 def test_rowless_ship_runs_python():
     class Duck:
         def GetCloakingSubsystem(self):
@@ -341,46 +323,6 @@ def test_switch_off_runs_python_and_counts_nothing(monkeypatch):
         oracle.push_running_lights(ref, s)
     assert rec.calls == ref.calls
     assert all(v == 0 for c in nrf.counts().values() for v in c.values())
-
-
-def test_item_getters_cover_the_python_bodies():
-    """Spec §6 call 9: every method an item's Python body calls is in its
-    getter list (parsed from the bodies, not remembered)."""
-    import ast
-    import inspect
-
-    from engine.appc import running_lights, subsystem_glow
-
-    def called(fn):
-        tree = ast.parse(inspect.getsource(fn).lstrip())
-        out = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and \
-                    isinstance(node.func, ast.Attribute) and \
-                    node.func.attr[:1].isupper():
-                out.add(node.func.attr)
-            if isinstance(node, ast.Call) and \
-                    isinstance(node.func, ast.Name) and \
-                    node.func.id == "getattr" and \
-                    isinstance(node.args[1], ast.Constant):
-                out.add(node.args[1].value)
-        return out
-
-    from engine.appc import ship_death
-    from engine.systems import frames
-
-    ships = (called(host_loop._ship_render_python)
-             | called(host_loop._emissive_scale_for)
-             | called(ship_death._out_of_action)
-             | called(frames.containing_set))
-    assert ships <= set(nrf.ITEM_GETTERS["ships"]), ships
-    assert "GetScale" in ships and "GetContainingSet" in ships
-    cloak = called(host_loop._cloak_decision_python)
-    running = (called(host_loop._running_level_python)
-               | called(running_lights.level_for)
-               | called(subsystem_glow.condition_state))
-    assert cloak <= set(nrf.ITEM_GETTERS["cloak"]), cloak
-    assert running <= set(nrf.ITEM_GETTERS["running_lights"]), running
 
 
 # ── Item A: the ship render feed (Task 5) ───────────────────────────────────
@@ -593,15 +535,28 @@ def test_ships_warp_hide_stays(monkeypatch, make_iid):
     assert scene.nat.warp_hidden_iids == {io}
 
 
-def test_ships_getter_overriding_class_runs_python(make_iid):
+def test_python_override_of_an_appc_getter_is_not_seen_natively(
+        monkeypatch, make_iid):
+    """Mark's ruling 2026-11-13 (SIG-235): the contract is the ORIGINAL
+    Appc, whose renderer reads the engine's own C++ state, so a Python
+    override of an Appc getter on a ship class was never seen by BC's
+    renderer. A ship whose class overrides GetScale runs the item natively,
+    and its sim source follows the mirrored scale, not the override."""
     class ModShip(ShipClass):
         def GetScale(self):
             return 2.0
 
+    log = _NativeLog(monkeypatch)
     mod = ModShip()
-    stock = ShipClass_Create("Stock")
-    scene = rd.ShipScene({mod: make_iid(), stock: make_iid()})
-    _ships_ok(scene, 4, expect_python=1)
+    mod.SetScale(3.0)
+    im = make_iid()
+    scene = rd.ShipScene({mod: im, ShipClass_Create("Stock"): make_iid()})
+    nrf.reset_counts(keep_paths=True)
+    rd._ship_arm(scene, 0, native=True)
+    c = nrf.counts()["ships"]
+    assert (c["native_ships"], c["python_ships"]) == (2, 0), c
+    assert log.ops(0, im, "sim_source")[0][3] == (0.5 * 3.0).hex(), \
+        "the mirrored scale (3.0), never the override (2.0)"
 
 
 def test_ships_spv_player_runs_python(make_iid):
@@ -989,40 +944,6 @@ def test_glow_phaser_bank_on_an_unpowered_phaser_system(monkeypatch,
     assert dims(9) == [(0.0).hex()] and dims(12) == [(1.0).hex()]
 
 
-def test_glow_getter_override_of_power_runs_python(make_iid):
-    """A ship whose sensor class overrides GetPowerPercentageWanted takes
-    the glow's Python path (the getter gate)."""
-    class ModSensors(_ss.SensorSubsystem):
-        def GetPowerPercentageWanted(self):
-            return 0.0
-
-    mod, stock = _glow_ship("Mod"), _glow_ship("Stock")
-    mod.SetSensorSubsystem(_healthy(ModSensors("Mod Sensors")))
-    scene = rd.ShipScene({mod: make_iid(), stock: make_iid()}, player=stock)
-    _add_glow(scene, mod)
-    _add_glow(scene, stock)
-    _ships_ok(scene, 4, glow_python=1)
-
-
-def test_glow_getter_override_of_power_on_a_parent_runs_python(make_iid):
-    """The parent rule reads the region subsystem's SYSTEM: a warp system
-    class overriding GetPowerPercentageWanted (its nacelles carry the
-    regions) takes the glow's Python path too."""
-    class ModWarp(_ss.WarpEngineSubsystem):
-        def GetPowerPercentageWanted(self):
-            return 0.0
-
-    mod, stock = _glow_ship("Mod"), _glow_ship("Stock")
-    warp = ModWarp("Mod Warp")
-    mod.SetWarpEngineSubsystem(warp)
-    for n in ("Port Nacelle", "Star Nacelle"):
-        warp.AddChildSubsystem(_healthy(_ss.ShipSubsystem(n)))
-    scene = rd.ShipScene({mod: make_iid(), stock: make_iid()}, player=stock)
-    _add_glow(scene, mod)
-    _add_glow(scene, stock)
-    _ships_ok(scene, 4, glow_python=1)
-
-
 def test_glow_throttle_player_and_ai(monkeypatch, make_iid):
     """The player's notch (passed in) and an AI setpoint (from the mirror)
     re-base the impulse ease on each change; a full stop settles."""
@@ -1323,7 +1244,8 @@ def test_forced_preview_runs_python(monkeypatch, make_iid):
 
 def test_glow_getter_override_runs_python(make_iid):
     """A ship whose sensor class overrides IsDisabled takes the glow's
-    Python path (the getter gate over the region subsystems)."""
+    Python path: the registration's port-coverage check
+    (_glow_predicates_native), not the removed per-frame getter gate."""
     class ModSensors(_ss.SensorSubsystem):
         def IsDisabled(self):
             return 1
@@ -1334,35 +1256,6 @@ def test_glow_getter_override_runs_python(make_iid):
     _add_glow(scene, mod)
     _add_glow(scene, stock)
     _ships_ok(scene, 4, glow_python=1)
-
-
-def test_glow_region_class_patched_after_first_sight(monkeypatch,
-                                                     make_iid):
-    """A region subsystem's class patched after the native item registered
-    it (spec §6 call 8: "a class patched after first sight"): every ship
-    with such a region changes path once, to Python, and the patched method
-    is what decides its glow."""
-    log = _NativeLog(monkeypatch)
-    a, b = _glow_ship("A"), _glow_ship("B")
-    ia, ib = make_iid(), make_iid()
-    scene = rd.ShipScene({a: ia, b: ib}, player=a)
-    _add_glow(scene, a)
-    _add_glow(scene, b)
-    _ships_ok(scene, 3)
-    monkeypatch.setattr(_ss.SensorSubsystem, "IsDisabled",
-                        lambda self: 1)
-    for f in range(3, 6):
-        nrf.reset_counts(keep_paths=True)
-        got = rd.ship_pushes(scene, f)
-        c = nrf.counts()["glow"]
-        assert (c["native_ships"], c["python_ships"]) == (0, 2)
-        assert c["path_changes"] == (2 if f == 3 else 0)
-        if f == 3:
-            sensors = _region_idx(scene.nat.ship_glow_controllers[ia],
-                                  a.GetSensorSubsystem())
-            assert [op for op in got[(rd._key(ia), "glow")]
-                    if op[1] == sensors][0][2:5] == (
-                (0.0).hex(), (scene.t0 + 3 * rd.DT).hex(), (1.0).hex())
 
 
 def test_glow_row_unregister_resets_once(monkeypatch, make_iid):
@@ -1453,43 +1346,6 @@ def test_glow_removed_instance_forgets(monkeypatch, make_iid):
         assert _h.render_feed_glow_cached() == before
     finally:
         App.g_kSetManager._sets.pop("RfdGlowReuse", None)
-
-
-def test_glow_item_getters_cover_the_python_body():
-    """Spec §6 call 9 for item B: every method the controller's update and
-    its helpers call, on the ship and on a subsystem, is in the list."""
-    import ast
-    import inspect
-
-    def called(fn):
-        tree = ast.parse(inspect.getsource(fn).lstrip())
-        out = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and \
-                    isinstance(node.func, ast.Attribute) and \
-                    node.func.attr[:1].isupper():
-                out.add(node.func.attr)
-            if isinstance(node, ast.Call) and \
-                    isinstance(node.func, ast.Name) and \
-                    node.func.id in ("getattr", "hasattr",
-                                     "implements") and \
-                    isinstance(node.args[1], ast.Constant) and \
-                    node.args[1].value[:1].isupper():
-                # A method name; a field read (_radiation_out,
-                # _parent_subsystem) is mirrored, not gated.
-                out.add(node.args[1].value)
-        return out
-
-    sg = subsystem_glow
-    glow = (called(sg.ShipGlowController.update)
-            | called(sg.commanded_impulse_frac) | called(sg.glow_state)
-            | called(sg.unpowered) | called(sg._power_off)
-            | called(sg._condition_frac)
-            | called(_ss.ShipSubsystem.GetConditionPercentage))
-    assert glow <= set(nrf.ITEM_GETTERS["glow"]), glow
-    assert {"GetSpeedSetpoint", "GetAuthoredMaxSpeed", "IsDisabled",
-            "GetConditionPercentage", "GetMaxCondition",
-            "GetPowerPercentageWanted"} <= glow
 
 
 def test_glow_int_iid_takes_python():
@@ -1655,26 +1511,6 @@ def test_emitters_unpowered_and_radiation_outage(make_iid, viewed):
     ia = scene.ship_instances[ai]
     assert [len(_of(lights, f, ia)) for f in (0, 4, 7, 10, 13)] == \
         [4, 3, 1, 0, 4]
-
-
-def test_emitters_getter_override_of_power_runs_python(make_iid, viewed):
-    """A subsystem class overriding GetPowerPercentageWanted takes the
-    emitters' Python path (the getter gate)."""
-    class ModSensors(_ss.SensorSubsystem):
-        def GetPowerPercentageWanted(self):
-            return 0.0
-
-    scene = _emit_scene(make_iid, viewed, ("Stock", "ModSub"))
-    mod_sub = list(scene.ship_instances)[1]
-    sensors = _healthy(ModSensors("Mod Sensors"))
-    mod_sub.SetSensorSubsystem(sensors)
-    iid = scene.ship_instances[mod_sub]
-    scene.ship_emitters[iid] = host_loop._build_ship_emitter_cache(
-        mod_sub, specs_of=lambda sub: [_spec("point", (0.0, 1.0, 0.0))]
-        if sub is sensors else [])
-    lights = []
-    _emit_ok(scene, 3, expect_python=1, lights=lights)
-    assert _of(lights, 0, iid) == [], "slider 0.0: dark"
 
 
 def test_emitters_cross_the_cull_edge(make_iid, viewed, monkeypatch):
@@ -1884,13 +1720,13 @@ def test_emitters_dark_ship(make_iid, viewed):
 
 
 def test_emitters_getter_override_runs_python(make_iid, viewed):
+    """A subsystem class overriding IsDisabled fails the registration's
+    port-coverage check (_glow_predicates_native: render_feed.cc ports
+    ShipSubsystem's rule only), so its list stays on the Python path. Not
+    the removed per-frame getter gate (2026-11-13)."""
     class ModSensors(_ss.SensorSubsystem):
         def IsDisabled(self):
             return 1
-
-    class ModShip(ShipClass):
-        def GetWorldLocation(self):
-            return ShipClass.GetWorldLocation(self)
 
     scene = _emit_scene(make_iid, viewed, ("Stock", "ModSub"))
     mod_sub = list(scene.ship_instances)[1]
@@ -1900,17 +1736,8 @@ def test_emitters_getter_override_runs_python(make_iid, viewed):
     scene.ship_emitters[iid] = host_loop._build_ship_emitter_cache(
         mod_sub, specs_of=lambda sub: [_spec("point", (0.0, 1.0, 0.0))]
         if sub is sensors else [])
-    mod = ModShip()
-    viewed.AddObjectToSet(mod, "Mod")
-    ies = _healthy(_ss.ImpulseEngineSubsystem("Impulse"))
-    mod.SetImpulseEngineSubsystem(ies)
-    im = make_iid()
-    scene.ship_instances[mod] = im
-    scene.ship_emitters[im] = host_loop._build_ship_emitter_cache(
-        mod, specs_of=lambda sub: [_spec("point", (0.0, 0.0, 1.0))]
-        if sub is ies else [])
     lights = []
-    _emit_ok(scene, 3, expect_python=2, lights=lights)
+    _emit_ok(scene, 3, expect_python=1, lights=lights)
     assert len(_of(lights, 0, iid)) == 1, "IsDisabled 1: a flicker, lit"
 
 
@@ -1995,50 +1822,6 @@ def test_emitters_removed_instance_forgets(make_iid, viewed):
     nrf.forget_iid(list(scene.ship_instances.values())[0])
     assert _h.render_feed_emitters_cached() == base
     assert not nrf._emit_reg
-
-
-def test_emitters_item_getters_cover_the_python_body():
-    """Spec §6 call 9 for item E: every method the emitter body and its
-    helpers call on a ship or a subsystem is in the list."""
-    import ast
-    import inspect
-
-    def called(fn):
-        tree = ast.parse(inspect.getsource(fn).lstrip())
-        out = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and \
-                    isinstance(node.func, ast.Attribute) and \
-                    node.func.attr[:1].isupper():
-                out.add(node.func.attr)
-            if isinstance(node, ast.Call) and \
-                    isinstance(node.func, ast.Name) and \
-                    node.func.id in ("getattr", "hasattr",
-                                     "implements") and \
-                    isinstance(node.args[1], ast.Constant) and \
-                    node.args[1].value[:1].isupper():
-                # A method name; a field read (_radiation_out,
-                # _parent_subsystem) is mirrored, not gated.
-                out.add(node.args[1].value)
-        return out
-
-    from engine.systems import frames
-    body = (called(host_loop._build_emitter_light_render_data)
-            | called(subsystem_glow.commanded_impulse_frac)
-            | called(subsystem_glow.glow_state)
-            | called(subsystem_glow.unpowered)
-            | called(subsystem_glow._power_off)
-            | called(light_emitters.resolve_emitter_intensity)
-            | called(host_loop._articulate_emitter_light)
-            | called(host_loop._part_pose_at)
-            | called(hull_breakup._ship_scale)
-            | called(frames.containing_set))
-    # Not a ship's or a subsystem's: the game clock.
-    body -= {"GetGameTime"}
-    assert body <= set(nrf.ITEM_GETTERS["emitters"]), body
-    assert {"GetWorldLocation", "GetSpeedSetpoint", "GetAuthoredMaxSpeed",
-            "IsDestroyed", "IsDisabled", "GetContainingSet",
-            "GetPowerPercentageWanted"} <= body
 
 
 def _posed_before_leaf(make_iid, viewed):

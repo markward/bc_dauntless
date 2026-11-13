@@ -224,6 +224,15 @@ is severed; warp nacelle glow on a cross-system warp.
    `GetCloakingSubsystem`, `IsCloaked`, `GetWorldLocation`. The per-item
    getter list is written next to each native item and checked by a test
    against the Python body.
+   **Removed 2026-11-13.** The per-frame getter gate cost ~0.40 ms a frame
+   at 128 ships, about the whole native saving (SIG-235). Mark ruled that
+   the contract is the ORIGINAL Appc: BC's renderer read its own C++
+   state, so a Python override of an Appc getter was never seen by it, and
+   the native path that ignores one is the faithful one. Every rowed ship
+   now runs natively; the Python path is left for the switch, row-less
+   ships, the forced glow preview, the SPV's previewed player, binding
+   fallbacks and routine transients. `_glow_predicates_native`'s
+   once-per-registration port-coverage check stays.
 10. **While the Ship Property Viewer is open**, the player runs the Python
     path (its live edits, the forced-glow and running-light previews).
     Articulated running-light re-sends keep their small Python loop over
