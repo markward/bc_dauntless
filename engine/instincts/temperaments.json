@@ -1,0 +1,35 @@
+{
+  "Default": {},
+  "Federation": {
+    "score_mult": {"focus_face": 1.8, "envelop": 1.8, "disable": 1.4, "reinforce": 1.6},
+    "dials": {"secondary_share": 0.0, "ram_chance": 0.0, "desperate_hull": 0.3}
+  },
+  "Klingon": {
+    "score_mult": {"swarm_weakest": 2.0, "withdraw": 0.0, "protect": 0.5},
+    "dials": {"ram_chance": 0.85, "desperate_hull": 0.25, "rotate_out_shield": 0.05, "rotate_out_hull": 0.15, "guard_count": 0}
+  },
+  "Romulan": {
+    "score_mult": {"protect": 2.0, "flank": 1.6, "feint": 1.6, "swarm_commander": 1.3},
+    "dials": {"guard_count": 2, "heavy_fire_frac": 0.08, "heavy_fire_attackers": 2, "protect_member_frac": 0.8, "ram_chance": 0.05}
+  },
+  "Cardassian": {
+    "score_mult": {"regroup": 1.5},
+    "dials": {"leash_gu": 120, "leash_slack_gu": 50, "regroup_gather_gu": 60}
+  },
+  "Kessok": {
+    "score_mult": {"disable": 2.0, "swarm_weakest": 0.7},
+    "dials": {"disable_threat": 1.0, "ram_chance": 0.0}
+  },
+  "Ferengi": {
+    "score_mult": {"swarm_weakest": 2.0, "swarm_commander": 0.3, "withdraw": 1.5},
+    "dials": {"withdraw_odds": 0.9, "withdraw_wing_frac": 0.85, "odds_ratio": 1.2, "desperate_hull": 0.7, "ram_chance": 0.0}
+  },
+  "Dominion": {
+    "score_mult": {"withdraw": 0.0, "protect": 0.3},
+    "dials": {"rotate_out_shield": 0.0, "rotate_out_hull": 0.0, "rotate_cap_frac": 0.0, "ram_chance": 0.9, "desperate_hull": 0.3}
+  },
+  "Borg": {
+    "score_mult": {"withdraw": 0.0},
+    "dials": {"rotate_cap_frac": 0.0, "ram_chance": 0.0, "desperate_hull": 0.0}
+  }
+}
