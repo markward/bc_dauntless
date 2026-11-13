@@ -1,10 +1,13 @@
-"""The combat step with native can_detect is bit-identical to the Python
-(native combat phase 1a, Task 7; spec
-docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5).
+"""The native combat step is bit-identical to the kernels' frozen Python
+oracles (native combat phase 1a, Task 7; spec
+docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5;
+native App layer Stage 3b, Task 5: the reference arm is the oracles').
 
-Three fresh loads of combat_stress -- the Python reference
-(``DAUNTLESS_NATIVE_COMBAT=0``), native (``=1``) and native under the audit
-(``DAUNTLESS_NATIVE_AUDIT=1``) -- get the same seeded stream of operations,
+Three fresh loads of combat_stress -- the reference (the oracle arm: native
+combat on, with K0, K2, K3 and K4 run by their frozen oracles,
+tests/helpers/oracle_k*.py, where the engine runs the kernels), native and
+native under the audit (``DAUNTLESS_NATIVE_AUDIT=1``) -- get the same seeded
+stream of operations,
 all through public SDK calls: sensors TurnOff / TurnOn / SetCondition /
 SetPowerPercentageWanted (fractional, so a sensor range is a product of
 inexact factors and its operand order shows), StartCloaking / StopCloaking,
@@ -21,7 +24,7 @@ module ``random``): per frame, ops, N subsystem ticks, ops, then N combat
 ticks of host_loop._advance_weapons + host_loop._advance_combat (each one
 step_memo block), with a few ops between them, then the player's contact
 pass. With 6 ticks a frame, several combat steps run at the same final game
-time, so native answers must stay frozen exactly as long as the Python's
+time, so native answers must stay frozen exactly as long as the oracles'
 (review focus 4).
 """
 import random
@@ -46,6 +49,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
+from tests.helpers.k1_fight import install_oracles
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_can_detect"),
@@ -55,10 +59,10 @@ SHIPS = "6"
 TICKS = 600
 SEED = 20261031
 
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+ORACLE = {}        # native combat on; the kernels' oracles installed
+ON = {}
 AUDIT = {"DAUNTLESS_NATIVE_AUDIT": "1"}
-ARMS = (("off", OFF), ("on", ON), ("audit", AUDIT))
+ARMS = (("oracle", ORACLE), ("on", ON), ("audit", AUDIT))
 
 
 @pytest.fixture(autouse=True)
@@ -90,7 +94,8 @@ class _Scene:
         step_memo.forget()
         # After the load: constructing a GameLoop re-reads the environment.
         nc.configure(env)
-        assert nc.enabled() is (env is not OFF)
+        if env is ORACLE:
+            install_oracles(mp)
         self.player = App.Game_GetCurrentPlayer()
         self.ships = list(iter_ships())
         assert len(self.ships) == int(SHIPS) + 1
@@ -257,7 +262,7 @@ def _vec(p):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
-def test_combat_step_matches_python(monkeypatch, ticks_per_frame):
+def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
     runs, counts, effects, scopes = {}, {}, {}, {}
     failures = None
     for name, env in ARMS:
@@ -268,7 +273,7 @@ def test_combat_step_matches_python(monkeypatch, ticks_per_frame):
                 failures = list(nc.audit_failures())
             counts[name] = nc.counts()
             effects[name] = effect_queue.counts()
-    ref_log, ref_events, ref_queued = runs["off"]
+    ref_log, ref_events, ref_queued = runs["oracle"]
     # Torpedoes flew, so the per-tick torpedo rows compared something.
     assert any(isinstance(c, tuple) and str(c[0]).startswith("Torpedo@")
                for row in ref_log for c in row), "no torpedo in flight"
@@ -285,19 +290,20 @@ def test_combat_step_matches_python(monkeypatch, ticks_per_frame):
     # Firing banks were stopped, and their loop stops compared.
     assert effect_split.stops(ref_queued) > 0, ref_queued.rows[:20]
     assert failures == [], failures
-    # Both native arms delivered their weapon events at the tick boundary;
-    # the reference never opened the scope, so it queued only the damage
-    # kinds (native damage M2: both arms) and what K1's own sessions
-    # deferred (fire control is native in every arm: fire control native
-    # only, M9).
-    assert scopes["off"].opened == 0, scopes["off"].opened
-    assert effects["off"]["skipped_gone"] == effects["off"]["failed"] == 0
-    for name in ("on", "audit"):
+    # Every arm delivered its weapon events at the tick boundary: native
+    # combat is on in all three, the oracles' steps inside the tick's scope
+    # as the kernels are.
+    for name in ("oracle", "on", "audit"):
         assert scopes[name].opened > 0, (name, scopes[name].opened)
         assert effects[name]["delivered"] > effects[name]["damage"], effects
         assert effects[name]["skipped_gone"] == effects[name]["failed"] == 0
-    assert counts["off"]["native_calls"] == 0, counts
-    assert counts["off"]["k1_records"] > 0, counts      # M9: native K1
+    # The oracles stood in for K0, K2, K3 and K4 in the reference: none of
+    # the four kernels ran there; fire control did (M9: native K1).
+    c = counts["oracle"]
+    assert c["k0_records"]["DONE"] == 0, c
+    assert c["k2_native_pulses"] == c["k2_batched_contacts"] == 0, c
+    assert c["k3_runs"] == c["k4_runs"] == 0, c
+    assert c["k1_records"] > 0, c
     for name in ("on", "audit"):
         assert counts[name]["native_calls"] > 0, counts
         assert counts[name]["fallbacks"] == 0, counts

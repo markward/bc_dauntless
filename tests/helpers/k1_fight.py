@@ -70,6 +70,20 @@ SEED = 20261031
 #: runs K0, K2, K3, K4 and damage in Python, ON natively.
 OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
 ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+#: The oracle arm (Stage 3b, Task 5): native combat on (the default), with
+#: K0, K2, K3 and K4 run by their frozen Python oracles
+#: (tests/helpers/oracle_k*.py) where the engine runs the kernels; fire
+#: control, damage and everything else as in ON. A distinct object: arms
+#: are told apart by identity.
+ORACLE = {}
+
+
+def install_oracles(mp):
+    """The four kernels' frozen oracles in place of the kernels, for the
+    life of `mp` (a pytest monkeypatch)."""
+    from tests.helpers import oracle_k0, oracle_k2, oracle_k3, oracle_k4
+    for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4):
+        oracle.install(mp)
 
 # Weapon kinds (native_combat._weapon_kind): systems, then their leaves.
 PHASERS, PULSES, TORPEDOES = 1, 2, 4
@@ -155,9 +169,12 @@ class _Scene:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is ON)
+        assert nc.enabled() is (env is ON or env is ORACLE)
         assert nc.fire_control_native()
         self.native = env is ON
+        self.oracle = env is ORACLE
+        if self.oracle:
+            install_oracles(mp)
         self.firing = [g for s in self.ships for g in _groups(s)
                        if g is not s.GetTractorBeamSystem()]
         self.systems = [g for s in self.ships for g in _groups(s)]
@@ -781,11 +798,12 @@ def _loop_setup(mp, env, owns_boundary=True):
     installed, every RNG seeded. Returns (scene, GameLoop). A host-driven
     caller passes owns_boundary=False and runs the boundary itself."""
     scene = _Scene(mp, env)
-    mp.setenv("DAUNTLESS_NATIVE_COMBAT",
-               env["DAUNTLESS_NATIVE_COMBAT"])
+    if "DAUNTLESS_NATIVE_COMBAT" in env:
+        mp.setenv("DAUNTLESS_NATIVE_COMBAT",
+                   env["DAUNTLESS_NATIVE_COMBAT"])
     loop = game_loop.GameLoop(          # configure() reads the env
         owns_boundary=owns_boundary)
-    assert nc.enabled() is scene.native
+    assert nc.enabled() is (scene.native or scene.oracle)
     _deterministic_loop(mp)
     for ship in scene.ships:
         hull = ship.GetHull()

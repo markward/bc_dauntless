@@ -16,8 +16,14 @@ A headless GameLoop tick is the boundary the death check runs at
 (engine/appc/death_check.py), and where a write's events reach their
 handlers (native damage M2).
 
-Every beat runs with the native-combat switch off (the Python reference)
-and on (the native hit and condition chain), final review M-3.
+Every beat runs twice, final review M-3: as the Python reference and with
+the native hit and condition chain. The reference (native App layer Stage
+3b, Task 5: no longer ``DAUNTLESS_NATIVE_COMBAT=0``) runs the kernels' frozen
+oracles (tests/helpers/oracle_k*.py) in place of K0, K2, K3 and K4, and the
+engine's live Python damage path in place of the native chain: its entries
+(``native_combat.apply_hit``, ``set_condition``, ``damage_system``) refuse
+every call, so the body a refused call takes answers it (spec
+2026-11-13-native-app-stage3b-weapons-design.md §4.5).
 """
 import sys
 
@@ -28,6 +34,7 @@ from engine.appc import combat
 from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from tests.helpers import headless_mission
+from tests.helpers.k1_fight import install_oracles
 
 E3M1 = "Maelstrom.Episode3.E3M1.E3M1"
 E3M5 = "Maelstrom.Episode3.E3M5.E3M5"
@@ -36,27 +43,33 @@ E7M2 = "Maelstrom.Episode7.E7M2.E7M2"
 E8M2 = "Maelstrom.Episode8.E8M2.E8M2"
 
 
-@pytest.fixture(autouse=True, params=("off", "on"))
-def switch(request, monkeypatch):
-    """The native-combat switch, off and on. Each headless GameLoop re-reads
-    it (engine/core/loop.py). _load's nc.configure() runs AFTER the mission's
-    own creation-time script writes (they happen inside headless_mission.load,
-    with native still off), so those are never counted; a beat that wants the
-    native chain counted must write after _load. Repairs run in the native
-    subsystem stage and are deliberately not counted either. On, the native
-    chain must have done some of the work."""
-    on = request.param == "on"
-    if on and not nc.available():
+@pytest.fixture(autouse=True, params=("python", "native"))
+def arm(request, monkeypatch):
+    """The Python reference (the oracles and the Python damage path, for
+    the life of the test) and native. _load's nc.configure() runs AFTER the
+    mission's own creation-time script writes (they happen inside
+    headless_mission.load, with native still off), so those are never
+    counted; a beat that wants the native chain counted must write after
+    _load. Repairs run in the native subsystem stage and are deliberately
+    not counted either. Native, the native chain must have done some of the
+    work; the reference, none."""
+    native = request.param == "native"
+    if not nc.available():
         pytest.skip("native combat bindings not built")
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "1" if on else "0")
+    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
+    if not native:
+        install_oracles(monkeypatch)
+        for name in ("apply_hit", "set_condition", "damage_system"):
+            monkeypatch.setattr(nc, name, lambda *args, **kwargs: False)
     yield request.param
-    if on:
-        assert nc.enabled()
-        counts = nc.damage_counts()
-        assert (counts["hits"] + counts["conditions"]
-                + counts["damage_systems"]) > 0, counts
+    counts = nc.damage_counts()
+    done = counts["hits"] + counts["conditions"] + counts["damage_systems"]
+    if native:
+        assert done > 0, counts
+    else:
+        assert done == 0, counts
     nc.reset()
 
 
@@ -134,7 +147,7 @@ def test_e3m5_gondev_survives_creation_at_hull_zero():
     assert _alive(gondev)
     # KillGonDev's creation-time write ran before native was configured. Refill
     # the hull and run it again, now through the native condition chain, so the
-    # [on] arm genuinely exercises (and counts) native damage.
+    # [native] arm genuinely exercises (and counts) native damage.
     gondev.GetHull().SetCondition(gondev.GetHull().GetMaxCondition())
     assert gondev.GetHull().GetCondition() > 0.0
     mod.KillGonDev(gondev)

@@ -18,8 +18,8 @@ incoming-torpedo table's velocity writes (a per-tick multiset) and its
 incoming_ids answer -- plus what the phase adds: every ship's death, hull and
 shield faces, ``damage_eligibility._current`` (see eligibility_view: ids
 differ between the arms, so ties are named by rank) together with whether it
-equals select_eligible on the same objects, and every ship pair's can_detect
-lock-break latch; and the whole ordered event log with each weapon hit's
+equals K4's frozen oracle (tests/helpers/oracle_k4.py) on the same objects,
+and every ship pair's can_detect lock-break latch; and the whole ordered event log with each weapon hit's
 payload -- less the queued kinds (weapon events, bank sounds), which go to a
 per-tick ordered list of their own (``Recorder.queued``,
 tests/helpers/effect_split.py): with native on, the tick's effect scope
@@ -64,7 +64,7 @@ from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
-from tests.helpers import effect_split
+from tests.helpers import effect_split, oracle_k4
 
 _ZERO = (0.0, 0.0, 0.0)
 
@@ -165,9 +165,10 @@ def xyz(p):
 
 
 def _k4_scores(player, ships):
-    """{id(ship): score} for every listed ship but the player: select_eligible's
-    own arithmetic (read-only), or None without a player."""
-    de = damage_eligibility
+    """{id(ship): score} for every listed ship but the player: K4's frozen
+    oracle's own arithmetic (tests/helpers/oracle_k4.py, read-only), or None
+    without a player."""
+    de = oracle_k4
     if player is None:
         return None
     max_r = max((de._radius(s) for s in ships), default=0.0) or 1.0
@@ -190,7 +191,7 @@ def eligibility_view(player, ships, eligible, label):
     names another rank. Returns (sorted names, tie_at_cut, cross_frame):
     whether the cut fell inside an exact tie (only the tie-break decides who
     is in) and how many listed ships score no proximity (another frame)."""
-    de = damage_eligibility
+    de = oracle_k4
     ships = list(ships)
     scores = _k4_scores(player, ships)
     if scores is None:
@@ -604,9 +605,8 @@ class Recorder:
             view, tie, cross = eligibility_view(player, ships, current,
                                                 self.label)
             # The reference on the SAME objects (so the same ids): what
-            # select_eligible makes of this step's list.
-            same = current == damage_eligibility.select_eligible(player,
-                                                                  ships)
+            # K4's frozen oracle makes of this step's list.
+            same = current == oracle_k4.select_eligible(player, ships)
             self.eligible = (view, same)
             if tie:
                 self.k4["tie_at_cut"] += 1

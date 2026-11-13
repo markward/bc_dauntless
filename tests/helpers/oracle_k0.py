@@ -1,0 +1,104 @@
+"""THE FROZEN ORACLE of the native charging and reloading kernel K0 (native
+App layer Stage 3b, Task 5; spec docs/superpowers/specs/
+2026-11-13-native-app-stage3b-weapons-design.md §5).
+
+Copies, as they stood when Stage 3b retired the in-engine Python walk:
+
+* ``engine.appc.passive_weapons.step_every_weapon`` and its group list
+  ``_groups`` (the plain every-weapon walk: weapon sleep is deleted with the
+  switch, and K0 steps every weapon, so the oracle never sleeps one);
+* ``engine.appc.weapon_subsystems.TorpedoTube.UpdateReload``, as the
+  function ``update_reload(tube, dt)``: not Appc surface (it is not in the
+  SDK's App.py), so it leaves the class.
+
+``UpdateCharge`` (EnergyWeapon, PhaserBank, and the PulseWeapon and
+TractorBeam overrides) and ``TorpedoTube.ReloadTorpedo`` are bound in the
+SDK's App.py (6440, 6510, 6029): Appc surface, so they stay on the weapon
+classes (SDK-forced) and the oracle calls them.
+
+FROZEN (our design): nothing here is maintained alongside the engine. It is
+the reference the K0 differentials compare the native kernel against.
+⚠️ A change to K0's behaviour changes this oracle IN THE SAME COMMIT, or the
+differential no longer proves anything.
+"""
+from engine.appc import native_combat
+from engine.appc.weapon_subsystems import (
+    _SLOT_LOADED, TorpedoTube, _EnergyWeaponFireMixin, _game_time,
+)
+
+
+def _groups(ship):
+    """The weapon systems, in the walk's order."""
+    return (ship.GetPhaserSystem(), ship.GetPulseWeaponSystem(),
+            ship.GetTractorBeamSystem(), ship.GetTorpedoSystem())
+
+
+def step_every_weapon(ship, dt: float) -> None:
+    """The per-tick walk for one ship: every weapon, every tick."""
+    for group in _groups(ship):
+        if group is None:
+            continue
+        for i in range(group.GetNumWeapons()):
+            emitter = group.GetWeapon(i)
+            if emitter is None:
+                continue
+            if isinstance(emitter, TorpedoTube):
+                update_reload(emitter, dt)
+            elif isinstance(emitter, _EnergyWeaponFireMixin):
+                emitter.UpdateCharge(dt)
+
+
+def step_weapons(ships, dt: float) -> None:
+    """host_loop._advance_weapons(ships, dt): every weapon of every ship."""
+    for ship in ships:
+        step_every_weapon(ship, dt)
+
+
+def update_reload(tube, dt: float = 0.0) -> None:
+    """TorpedoTube.UpdateReload: integrate each cooling slot's reload
+    progress; reload one when it reaches ReloadDelay.
+
+    BC (weapon-firing-mechanics.md §2.6): TorpedoTube::Update advances every
+    charging slot by ``NormalPowerPercentage x dt`` per tick and reloads
+    when the timer exceeds ReloadDelay -- an integrator. `dt` is accepted
+    and DELIBERATELY IGNORED: each slot advances by
+    ``factor x (now - _reload_advanced_at[slot])``, the game-clock delta
+    since that slot was last advanced, which banks progress across a power
+    change. An unpowered (factor <= 0) system makes no progress, but the
+    advance-clock still moves forward."""
+    tube._ensure_slots()
+    if tube._num_ready >= tube._max_ready:
+        return
+    parent = tube.GetParentSubsystem()
+    factor = (parent.GetNormalPowerPercentage()
+              if parent is not None else 1.0)
+    # isinstance guard: a missing GetNormalPowerPercentage hands back a
+    # truthy _Stub (TGObject.__getattr__). No power, no progress.
+    if not isinstance(factor, (int, float)) or factor < 0.0:
+        factor = 0.0
+    now = _game_time()
+    for i in range(len(tube._reload_timers)):
+        prog = tube._reload_timers[i]
+        if prog == _SLOT_LOADED:
+            continue
+        game_dt = now - tube._reload_advanced_at[i]
+        if game_dt < 0.0:          # clock reset (e.g. mission swap)
+            game_dt = 0.0
+        tube._reload_timers[i] = prog + factor * game_dt
+        tube._reload_advanced_at[i] = now
+    if native_combat._enabled:
+        tube._push_slots()
+    for prog in tube._reload_timers:
+        if prog != _SLOT_LOADED and prog >= tube._reload_delay:
+            tube.ReloadTorpedo()      # loads the MOST-PROGRESSED cooling slot
+            return                    # one round per tick, as BC does
+
+
+def install(mp) -> None:
+    """Run this oracle where the engine runs K0 (`mp` a pytest
+    monkeypatch): host_loop._advance_weapons' native_combat.k0_weapons
+    steps every weapon here instead, and reports the step done."""
+    def k0_weapons(ships, dt):
+        step_weapons(ships, dt)
+        return True
+    mp.setattr(native_combat, "k0_weapons", k0_weapons)

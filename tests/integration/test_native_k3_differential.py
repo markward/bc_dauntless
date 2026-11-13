@@ -1,12 +1,15 @@
 """Native K3 torpedoes and K4 damage eligibility are bit-identical to the
-Python in a real torpedo fight (native combat phase 3, Task 6; spec
-docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md §7; plan
-docs/superpowers/plans/2026-11-01-native-combat-k3-k4.md).
+frozen Python oracles in a real torpedo fight (native combat phase 3,
+Task 6; spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
+§7; plan docs/superpowers/plans/2026-11-01-native-combat-k3-k4.md; native
+App layer Stage 3b, Task 5: the reference arm is the oracles').
 
-Two fresh loads of combat_stress -- the Python reference
-(``DAUNTLESS_NATIVE_COMBAT=0``) and native (``=1``: K4 decides
-``cb.eligibility``, K3 ``cb.projectiles``, with K1/K2 and native can_detect
-under them) -- each grown into a three-frame fight:
+Two fresh loads of combat_stress -- the reference (the oracle arm,
+``k1_fight.ORACLE``: native combat on, with K0, K2, K3 and K4 run by their
+frozen oracles, tests/helpers/oracle_k*.py, where the engine runs the
+kernels) and native (K4 decides ``cb.eligibility``, K3 ``cb.projectiles``)
+-- each with K1 and native can_detect under them, grown into a three-frame
+fight:
 
 * QuickBattleRegion: the player and 8 AI ships on combat_stress's ring
   (AI not ticked, as the K1 differential drives it);
@@ -35,8 +38,9 @@ shield hull box, so shots meet
 the bubble (the fallback tier: hit point, ``_bubble_entry`` and the hit's
 shield_point ONE object).
 
-K4: ``select_eligible``'s max_count is raised to 11 (player + the 8 ring ships
-+ 2), so its cut falls inside the cross-frame ships -- all prox 0, all the same
+K4: max_count is raised to 11 (player + the 8 ring ships + 2: the engine's
+``select_eligible`` default, which K4 reads, and the oracle's), so its cut
+falls inside the cross-frame ships -- all prox 0, all the same
 size: an exact tie every tick, which only the ``id()`` tie-break decides.
 
 Per tick both arms record everything tests/helpers/k3_fight.py lists (every
@@ -70,7 +74,8 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from engine.systems import frames
-from tests.helpers import bc_assets, headless_mission
+from tests.helpers import bc_assets, headless_mission, oracle_k4
+from tests.helpers.k1_fight import ORACLE, install_oracles
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals,
@@ -87,6 +92,8 @@ pytestmark = pytest.mark.skipif(
 
 TICKS = 600
 SEED = 20261101
+#: The other kernels' switch, OFF: the engine's Python copies (the frozen
+#: oracles' equality test, tests/unit/test_oracles_frozen.py, Task 6 deletes).
 OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
 ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 RADIUS = 4.0                # combat_stress's nominal hull, on every ship
@@ -226,10 +233,14 @@ class _Scene:
                 face(s, self.foe(random.Random(SEED + 2), s))
         mp.setitem(damage_eligibility.select_eligible.__kwdefaults__,
                    "max_count", MAX_ELIGIBLE)
+        mp.setitem(oracle_k4.select_eligible.__kwdefaults__,
+                   "max_count", MAX_ELIGIBLE)
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is ON)
+        assert nc.enabled() is (env is not OFF)
         self.native = env is ON
+        if env is ORACLE:
+            install_oracles(mp)
         self.torpedo_systems = [s.GetTorpedoSystem() for s in self.ships
                                 if s.GetTorpedoSystem() is not None]
         self.cloakers = [s for s in self.ships
@@ -467,7 +478,7 @@ class _Scene:
 def _both(monkeypatch, odd_hull_box, ticks_per_frame, ticks=TICKS,
           before_tick=None):
     runs = []
-    for env in (OFF, ON):
+    for env in (ORACLE, ON):
         with monkeypatch.context() as mp:
             scene = _Scene(mp, env, odd_hull_box)
             try:

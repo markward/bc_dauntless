@@ -1,18 +1,28 @@
-"""Sleeping weapons are bit-identical to stepping every weapon every tick
-(spec docs/superpowers/specs/2026-10-30-passive-subsystem-state-design.md §2.3,
-§7 "Seeded unit differentials").
+"""The weapons walk's op stream: the native charging kernel K0 is
+bit-identical to K0's frozen Python oracle (native App layer Stage 3b,
+Task 5: tests/helpers/oracle_k0.py, the every-weapon walk with
+TorpedoTube.UpdateReload).
 
-Two fresh loads of combat_stress, one per-tick and one passive with the sleep
-audit on, get the same seeded stream of operations and are compared tick by
-tick, floats by .hex() with their types: every weapon's charge, firing state,
-depletion latch, pulse cooldown, ready count and reload slots, plus the
-reload / fired / charge-toggle events in order.
+Born as the passive-weapons differential (spec docs/superpowers/specs/
+2026-10-30-passive-subsystem-state-design.md §2.3, §7 "Seeded unit
+differentials": sleeping weapons against stepping every weapon every
+tick). Weapon sleep is deleted with the switch in Stage 3b (K0 steps every
+weapon and puts none to sleep), so its seeded stream now compares the
+kernel against the oracle.
+
+Two fresh loads of combat_stress, native combat on in both: in the
+reference, oracle_k0 steps every weapon where the engine runs K0 (its
+install); in the other, K0 does. They get the same seeded stream of
+operations and are compared tick by tick, floats by .hex() with their types:
+every weapon's charge, firing state, depletion latch, pulse cooldown, ready
+count and reload slots, plus the reload / fired / charge-toggle events in
+order.
 
 Deterministic by construction: no GameLoop tick (AI draws on the unseeded
 module `random`), the game clock and the module `random` reset before each
 load, and frames run in the host's order -- ops, N subsystem ticks, ops, N
 weapon steps -- with a few ops between weapon steps where the host's combat
-step would fire. That puts wakes both before and after the weapons walk.
+step would fire. That puts writes both before and after the weapons walk.
 """
 import random
 import sys
@@ -22,14 +32,13 @@ import pytest
 
 from engine import host_loop
 from engine.appc import native_combat
-from engine.appc import passive_state
 from engine.appc.ship_iter import iter_ships
 from engine.appc.weapon_subsystems import (
     PulseWeapon, TorpedoTube, _EnergyWeaponFireMixin,
 )
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
-from tests.helpers import headless_mission
+from tests.helpers import headless_mission, oracle_k0
 
 SHIPS = "6"
 TICKS = 360
@@ -62,23 +71,17 @@ def _walk(ships):
 
 
 class _Scene:
-    def __init__(self, monkeypatch, passive, audit=True):
-        monkeypatch.delenv("DAUNTLESS_PASSIVE_STATE", raising=False)
-        monkeypatch.delenv("DAUNTLESS_PASSIVE_AUDIT", raising=False)
+    def __init__(self, monkeypatch, oracle):
+        monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
+        monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
-        # The passive model is the Python weapons walk: K0's Python arm,
-        # which only DAUNTLESS_NATIVE_COMBAT=0 runs now the switch defaults
-        # on (fire control native only, M1, R1).
-        monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "0")
         App.g_kTimerManager._time = 0.0
         random.seed(0)
         headless_mission.load("engine.dev_missions.combat_stress")
         native_combat.configure()
-        assert not native_combat.enabled()
-        # After the load: constructing a GameLoop re-reads the environment.
-        passive_state.configure(
-            ({"DAUNTLESS_PASSIVE_AUDIT": "1"} if audit else {}) if passive
-            else {"DAUNTLESS_PASSIVE_STATE": "0"})
+        self.counts_before = native_combat.counts()["k0_records"]["DONE"]
+        if oracle:
+            oracle_k0.install(monkeypatch)
         self.ships = list(iter_ships())
         self.weapons = _walk(self.ships)
         self.banks = [w for w in self.weapons
@@ -201,7 +204,8 @@ class _Scene:
                 # Where the host's combat step would fire, after the walk.
                 if rng.random() < 0.3:
                     self.op(rng, kinds)
-        return self.log, self.events
+        k0 = native_combat.counts()["k0_records"]["DONE"]
+        return self.log, self.events, k0 - self.counts_before
 
 
 ALL_OPS = ("fire", "fire", "stop", "charge", "drain", "recharge_all",
@@ -209,47 +213,37 @@ ALL_OPS = ("fire", "fire", "stop", "charge", "drain", "recharge_all",
            "off", "on")
 
 
-def _both(monkeypatch, seed, ticks_per_frame, kinds, audit=True):
+def _both(monkeypatch, seed, ticks_per_frame, kinds):
     with monkeypatch.context() as mp:
-        reference = _Scene(mp, passive=False).run(seed, ticks_per_frame, kinds)
+        reference = _Scene(mp, oracle=True).run(seed, ticks_per_frame, kinds)
     with monkeypatch.context() as mp:
-        passive = _Scene(mp, passive=True, audit=audit).run(seed, ticks_per_frame, kinds)
-    return reference, passive
+        native = _Scene(mp, oracle=False).run(seed, ticks_per_frame, kinds)
+    return reference, native
 
 
-def _assert_identical(reference, passive, audit=True):
-    ref_log, ref_events = reference
-    log, events = passive
+def _assert_identical(reference, native):
+    ref_log, ref_events, ref_k0 = reference
+    log, events, k0 = native
     assert len(log) == len(ref_log) == TICKS
     for tick, (row, ref_row) in enumerate(zip(log, ref_log), start=1):
         assert row == ref_row, "weapon state differs at tick %d" % tick
     assert events == ref_events
-    if audit:
-        assert passive_state.audit_failures() == []
-    counts = passive_state.counts()
-    assert counts["slept"] > 0 and counts["woke"] > 0
+    # K0 stepped every tick in the native load, never in the oracle's.
+    assert (ref_k0, k0) == (0, TICKS)
+    assert not any(native_combat.counts()["k0_refusals"].values())
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
 @pytest.mark.parametrize("seed", range(6))
-def test_weapons_match_per_tick(monkeypatch, seed, ticks_per_frame):
-    reference, passive = _both(monkeypatch, seed, ticks_per_frame, ALL_OPS)
+def test_k0_matches_the_oracle_walk(monkeypatch, seed, ticks_per_frame):
+    reference, native = _both(monkeypatch, seed, ticks_per_frame, ALL_OPS)
     assert reference[1], "the op stream produced no events to compare"
-    _assert_identical(reference, passive)
+    _assert_identical(reference, native)
 
 
-def test_weapons_match_per_tick_without_the_audit(monkeypatch):
-    """Production shape: the passive side runs with the audit off, so nothing
-    steps a sleeper behind the model's back."""
-    reference, passive = _both(monkeypatch, 3, 6, ALL_OPS, audit=False)
-    assert reference[1], "the op stream produced no events to compare"
-    _assert_identical(reference, passive, audit=False)
-
-
-def test_script_recharge_all_matches_per_tick(monkeypatch):
-    """Review focus 1: a mission refilling every bank (a same-value write on
-    the full ones) wakes them harmlessly; a drained bank recharges on the same
-    ticks as the per-tick model."""
+def test_script_recharge_all_matches_the_oracle(monkeypatch):
+    """A mission refilling every bank (a same-value write on the full ones);
+    a drained bank recharges on the same ticks as the oracle's walk."""
     kinds = ("drain", "drain", "drain", "recharge_all")
-    reference, passive = _both(monkeypatch, 7, 6, kinds)
-    _assert_identical(reference, passive)
+    reference, native = _both(monkeypatch, 7, 6, kinds)
+    _assert_identical(reference, native)

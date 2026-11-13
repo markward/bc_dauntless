@@ -83,6 +83,7 @@ from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission
 from tests.helpers.fight_audio import isolate_fight_audio
+from tests.helpers.k1_fight import install_oracles
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals, face, fire, hx,
                                     posed_branches, posed_fallbacks,
@@ -94,6 +95,10 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
 TICKS = 660
 OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
 ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+#: The reference arm (Stage 3b, Task 5): native combat on, with K0, K2, K3
+#: and K4 run by their frozen oracles (k1_fight.ORACLE, tests/helpers/
+#: oracle_k*.py). A distinct object: arms are told apart by identity.
+ORACLE = {}
 RADIUS = 4.0            # combat_stress's nominal hull (headless only)
 
 CRUISE_BOP, SWING_BOP = "Enemy-B", "Enemy-4"
@@ -323,7 +328,9 @@ class PosedFight:
             setup(self, mp)
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is self.native
+        assert nc.enabled() is (env is not OFF)
+        if env is ORACLE:
+            install_oracles(mp)
         self.systems = [g for s in self.ships for g in groups(s)]
         self.weapons = [g.GetWeapon(i) for g in self.systems
                         for i in range(g.GetNumWeapons())]
@@ -841,12 +848,12 @@ def ws_weapons(system):
 
 def both(monkeypatch, ticks_per_frame, seed, r=None, ticks=TICKS,
          setup=None, before_tick=None):
-    """The Python arm, then the native arm; each closed before the next.
+    """The oracle arm, then the native arm; each closed before the next.
     `setup(scene, mp)` runs before the native switch is set, `before_tick(
     scene)` after each tick's beats."""
     from tests.helpers.k3_fight import compare
     runs = []
-    for env in (OFF, ON):
+    for env in (ORACLE, ON):
         with monkeypatch.context() as mp:
             scene = PosedFight(mp, env, seed, r=r, setup=setup)
             try:
@@ -859,7 +866,7 @@ def both(monkeypatch, ticks_per_frame, seed, r=None, ticks=TICKS,
     assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     # Fire control is native in both arms (fire control native only, M9):
-    # the reference is the Python of K0, K2, K3, K4 and damage only.
+    # the reference is the frozen oracles of K0, K2, K3 and K4 only.
     assert ref.counts["k1_records"] > 0, ref.counts
     assert ref.counts["k2_records"] == 0, ref.counts
     # The sever happened alike (the native arm also checked its mounts).

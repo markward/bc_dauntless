@@ -441,10 +441,6 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
     nc.reset_beam_feed_counts()
     args = (ts.ship_instances, ts.ship_emitters, ts.player)
     assert nc.torpedo_feed(*args) is True
-    # The switch off no longer stands the feed down.
-    monkeypatch.setattr(nc, "_switch", False)
-    assert nc.torpedo_feed(*args) is True
-    monkeypatch.setattr(nc, "_switch", True)
     # The far set unframed: its torpedo is one skip, the rest is drawn.
     drop_from_frames(monkeypatch, ts.far_set)
     assert nc.torpedo_feed(*args) is True
@@ -563,6 +559,7 @@ def test_a_pending_torpedo_light_list_is_blended_once(torpedo_scene):
 # (tests/helpers/render_golden.py): UPDATE_RENDER_GOLDEN=1 fails.
 
 from tests.helpers import render_golden  # noqa: E402
+from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.host.test_native_beam_feed import (  # noqa: E402
     _record_or_check, golden_beam_frame)
 
@@ -709,9 +706,9 @@ KNOBS = {"TORPEDO_BRIGHTNESS": 0.7, "_TORPEDO_LIGHT_RADIUS_SCALE": 20.0,
 #
 # Task 1 recorded these frames from the Python builders, while the native
 # feeds of the day handed exactly those frames back to Python. They now
-# answer every case natively: no frame differs, under the switch on, off
-# (DAUNTLESS_NATIVE_COMBAT=0: K2 and K3 run their Python copies, the feeds
-# stay native) and the audit.
+# answer every case natively: no frame differs, with the kernels, with their
+# frozen oracles (tests/helpers/oracle_k*.py: K0, K2, K3 and K4 run in
+# Python, the feeds stay native; Stage 3b, Task 5) and under the audit.
 
 NON_SHIP = range(10, 30)
 LATE_BUMP = 40
@@ -719,21 +716,22 @@ POSE_AT = 30
 BARE_FROM = 50
 EDGE_FRAMES = 60
 BOP, BOP_FIRER = "Enemy-4", "Friend-1"
-OFF_ENV = {"DAUNTLESS_NATIVE_COMBAT": "0"}
 AUDIT_ENV = {"DAUNTLESS_NATIVE_AUDIT": "1"}
 
 
-def _edge_fixture(monkeypatch, host, env=None):
-    """The edge scene, the switch set by `env` (None: on) BEFORE any of the
-    scene's projectiles exist or a shot is fired."""
+def _edge_fixture(monkeypatch, host, env=None, oracles=False):
+    """The edge scene, configured by `env` (None: the default) and with the
+    kernels' oracles in place when `oracles`, BEFORE any of the scene's
+    projectiles exist or a shot is fired."""
     _first_torpedo_id(monkeypatch)
     scene = _Scene(monkeypatch, host, ON)
     ts = None
     try:
         if env is not None:
             nc.configure(env)
-            assert nc.enabled() is (env is AUDIT_ENV)
             assert nc.audit_enabled() is (env is AUDIT_ENV)
+        if oracles:
+            install_oracles(monkeypatch)
         ts = TorpedoScene(scene)
         ts._open_fire()
         for _ in range(30):
@@ -751,8 +749,8 @@ def edge_scene(monkeypatch, host):
 
 
 @pytest.fixture
-def edge_scene_off(monkeypatch, host):
-    yield from _edge_fixture(monkeypatch, host, OFF_ENV)
+def edge_scene_oracles(monkeypatch, host):
+    yield from _edge_fixture(monkeypatch, host, oracles=True)
 
 
 @pytest.fixture
@@ -887,9 +885,10 @@ def test_edge_cases_match_the_golden(edge_scene):
     _check_edge_frames(edge_scene)
 
 
-def test_feeds_draw_natively_with_native_combat_off(edge_scene_off):
-    assert not nc.enabled()
-    _check_edge_frames(edge_scene_off)
+def test_feeds_draw_natively_with_the_kernels_oracles(edge_scene_oracles):
+    from tests.helpers import oracle_k2
+    assert nc.k2_phasers.__module__ == oracle_k2.__name__
+    _check_edge_frames(edge_scene_oracles)
 
 
 def test_feeds_draw_natively_under_the_audit(edge_scene_audit):

@@ -3,10 +3,12 @@ headless fight (native weapon state, Task 6; spec
 docs/superpowers/specs/2026-11-02-native-weapon-state-design.md §5, plan
 docs/superpowers/plans/2026-11-02-native-weapon-state.md Review Focus 4).
 
-Two fresh loads of combat_stress -- the Python reference
-(``DAUNTLESS_NATIVE_COMBAT=0``: host_loop._advance_weapons' passive walk)
-and native (``=1``: K0 steps every weapon from the mirror, Python runs only
-its records; K1 / K2 / K3 run the fight around it) -- get the same seeded
+Two fresh loads of combat_stress -- the Python reference (the oracle arm,
+``k1_fight.ORACLE``: native combat on, with K0's frozen oracle,
+tests/helpers/oracle_k0.py, stepping every weapon where the engine runs K0,
+and K2 / K3 / K4's oracles theirs; native App layer Stage 3b, Task 5) and
+native (K0 steps every weapon from the mirror; K1 / K2 / K3 run the fight
+around it) -- get the same seeded
 stream of operations through public calls: the K1 differential's fight
 (tests/helpers/k1_fight.py, whose scene this
 extends) plus the writes K0's inputs see: charges set (NaN and -0.0
@@ -345,7 +347,7 @@ MID_OPS = tuple(k for k in OPS if k not in (
 def _both(monkeypatch, ticks_per_frame, seed, ops=OPS, mid_ops=MID_OPS,
           ticks=TICKS):
     runs = []
-    for env in (k1d.OFF, k1d.ON):
+    for env in (k1d.ORACLE, k1d.ON):
         with monkeypatch.context() as mp:
             mp.setattr(k1d, "SEED", seed)
             scene = _K0Scene(mp, env)
@@ -375,8 +377,9 @@ def _compare(ref, nat):
 
 
 def _check_native_ran(ref, nat, ticks=TICKS):
-    """K0 ran every tick in the native arm (never in the reference), with
-    each of its records, and the fight produced every event compared."""
+    """K0 ran every tick in the native arm (never in the reference, whose
+    oracle stood in for it), with each of its records, and the fight
+    produced every event compared."""
     c = nat.counts
     check_weapon_state_paths(c)
     assert ref.counts["k0_steps"] == 0, ref.counts
@@ -411,18 +414,14 @@ def _check_native_ran(ref, nat, ticks=TICKS):
     # the tick's step alike.
     assert {e[3] for e in ref.k0_produced} == {"op", "step"}, \
         ref.k0_produced[:5]
-    # The native arm's were queued and delivered at the tick boundary; the
-    # reference never opened the tick's scope, so its K0 producers acted at
-    # once and it queued only the damage kinds (native damage M2: both
-    # arms) and what K1's own sessions deferred (fire control is native in
-    # both arms: fire control native only, M9).
-    e = nat.effects
-    assert e["delivered"] > e["damage"], e
-    assert e["skipped_gone"] == e["failed"] == 0, e
-    assert nat.scopes.opened > 0, nat.scopes.opened
-    assert ref.scopes.opened == 0, ref.scopes.opened
-    assert ref.effects["skipped_gone"] == ref.effects["failed"] == 0, \
-        ref.effects
+    # Both arms queued their weapon events and delivered them at the tick
+    # boundary: the oracle arm runs with native combat on, so the tick's
+    # scope is open around its oracle steps as around the kernels.
+    for arm in (ref, nat):
+        e = arm.effects
+        assert e["delivered"] > e["damage"], e
+        assert e["skipped_gone"] == e["failed"] == 0, e
+        assert arm.scopes.opened == ticks, arm.scopes.opened
     # The odd charges were written, and kept ones reached the comparison.
     assert set(ref.odd) == {"nan", "-0.0", "0.0"}, ref.odd
     states = [s for _now, row in ref.k0_log for s in row]

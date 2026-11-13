@@ -3,10 +3,14 @@ reference for every NON-kernel caller (native damage, Task 3; spec
 docs/superpowers/specs/2026-11-02-native-damage-design.md §3 goals 1, 4, 5,
 §4.1-4.2).
 
-Two fresh worlds -- the Python reference (``DAUNTLESS_NATIVE_COMBAT=0``) and
-native (``=1``) -- run the same script of steps, each step one tick: its
-calls, then the tick boundary (``effect_queue.boundary``). The callers are
-the real ones: ``combat.apply_hit`` called directly (weapon, collision and
+Two fresh worlds, native combat on in both -- the Python reference (the
+engine's live Python damage path: ``native_combat.apply_hit``,
+``set_condition`` and ``damage_system`` stand aside, so every call takes the
+body that answers a call the native chain refuses, spec 2026-11-13-native-
+app-stage3b-weapons-design.md §4.5; Stage 3b, Task 5: no longer
+``DAUNTLESS_NATIVE_COMBAT=0``) and native -- run the same script of steps,
+each step one tick: its calls, then the tick boundary
+(``effect_queue.boundary``). The callers are the real ones: ``combat.apply_hit`` called directly (weapon, collision and
 splash keyword shapes), ``AddDamage``, the collision pass
 (``collisions.resolve_collisions``), the death splash at its SPLASH delivery
 (a chain: one death's splash kills a neighbour, whose splash lands too),
@@ -68,8 +72,11 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_effect_post_typed"),
     reason="native combat bindings not built")
 
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+#: The reference: native combat on, the native hit and condition chain
+#: standing aside (see _World). A distinct object: arms are told apart by
+#: identity.
+PYTHON_DAMAGE = {}
+ON = {}
 SEED = 20261102
 SET_NAME = "NativeDamageDifferential"
 
@@ -217,8 +224,12 @@ class _World:
         game.SetPlayer(self.ships["Player"])
         self.player = self.ships["Player"]
         nc.configure(env)
-        assert nc.enabled() is (env is ON)
         self.native = env is ON
+        if env is PYTHON_DAMAGE:
+            # The native entries refuse every call: the engine runs its
+            # Python body, the path a refused call takes (spec §4.5).
+            for name in ("apply_hit", "set_condition", "damage_system"):
+                mp.setattr(nc, name, lambda *args, **kwargs: False)
         self.labels = {}
         self.held = []
         self.rows = []
@@ -598,15 +609,15 @@ def _arm(monkeypatch, env):
         if w.native:
             nc.audit_mirror()
             w.audit = list(nc.audit_failures())
-            w.damage_counts = dict(getattr(nc, "damage_counts",
-                                           lambda: {})())
+        w.damage_counts = dict(getattr(nc, "damage_counts",
+                                       lambda: {})())
         App.g_kSetManager.DeleteSet(SET_NAME)
         return w
 
 
 def test_native_damage_matches_python_for_every_non_kernel_caller(
         monkeypatch):
-    ref = _arm(monkeypatch, OFF)
+    ref = _arm(monkeypatch, PYTHON_DAMAGE)
     nat = _arm(monkeypatch, ON)
     assert [n for n, _ in ref.rows] == [n for n, _ in nat.rows]
     for (name, a), (_n, b) in zip(ref.rows, nat.rows):
@@ -623,6 +634,10 @@ def test_native_damage_matches_python_for_every_non_kernel_caller(
     collided = [o for s, k, o in ref.entries
                 if s == "collision" and k == "WEAPON_HIT"]
     assert collided, "the collision pass applied a hit"
+    # The reference never reached the native chain.
+    counts = ref.damage_counts
+    for key in ("hits", "conditions", "damage_systems"):
+        assert counts.get(key, 0) == 0, counts
     # The native chain ran, for every caller, and never handed back.
     counts = nat.damage_counts
     assert counts.get("hits", 0) > 0, counts

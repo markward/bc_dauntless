@@ -1,6 +1,8 @@
-"""Native K3 torpedoes are bit-identical to the Python `cb.projectiles` step
-in a fight with REAL render instances (native combat phase 3, Task 6; spec
-docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md §7).
+"""Native K3 torpedoes are bit-identical to the frozen Python
+`cb.projectiles` step (tests/helpers/oracle_k3.py) in a fight with REAL
+render instances (native combat phase 3, Task 6; spec
+docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md §7; native
+App layer Stage 3b, Task 5: the reference arm is the oracles').
 
 The headless differential (tests/integration/test_native_k3_differential.py)
 has no instances, so every torpedo hit lands on its fallback tier. This one
@@ -13,8 +15,10 @@ natively through the renderer's compiled trace -- the mesh tier, the sphere
 tier when the ray misses the mesh but crosses the hull sphere, and the
 shield bubble on real boxes.
 
-Two fresh loads -- Python (``DAUNTLESS_NATIVE_COMBAT=0``) and native
-(``=1``) -- get the same seeded torpedo schedule (hand launches at close
+Two fresh loads -- the reference (the oracle arm, ``k1_fight.ORACLE``:
+native combat on, with K0, K2, K3 and K4 run by their frozen oracles,
+tests/helpers/oracle_k*.py, where the engine runs the kernels) and native --
+get the same seeded torpedo schedule (hand launches at close
 range from both sides, aimed at points scattered over each target's hull
 sphere, so some rays meet the mesh and some only the sphere; guided shots at
 the hull and at subsystems) and the same seeded op stream (the ships' real
@@ -63,6 +67,7 @@ from engine.core.loop import TICK_DELTA  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
+from tests.helpers.k1_fight import ORACLE, install_oracles  # noqa: E402
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E402
                                     check_no_refusals,
                                     check_native_attributions,
@@ -76,8 +81,7 @@ GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
 
 TICKS = 600
 SEED = 20261102
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+ON = {}
 VOLLEY_FROM, VOLLEY_TO, VOLLEY_EVERY = 70, 560, 5
 # Shields down on half the fleet for a stretch: hulls, not bubbles.
 BARE = ("Player", "Friend-1", "Friend-2", "Enemy-1", "Enemy-2")
@@ -156,8 +160,9 @@ class _Scene:
             face(ship, self.foe(face_rng, ship))
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is ON)
         self.native = env is ON
+        if env is ORACLE:
+            install_oracles(mp)
         self.torpedo_systems = [s.GetTorpedoSystem() for s in self.ships
                                 if s.GetTorpedoSystem() is not None]
         self.tick = 0
@@ -316,7 +321,7 @@ class _Scene:
 
 def _both(monkeypatch, r, ticks_per_frame, ticks=TICKS):
     runs = []
-    for env in (OFF, ON):
+    for env in (ORACLE, ON):
         with monkeypatch.context() as mp:
             scene = _Scene(mp, r, env)
             try:
@@ -332,8 +337,8 @@ def _both(monkeypatch, r, ticks_per_frame, ticks=TICKS):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k3_matches_python_with_real_instances(monkeypatch, host,
-                                               ticks_per_frame):
+def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
+                                                   ticks_per_frame):
     t0 = time.perf_counter()
     ref, nat = _both(monkeypatch, host, ticks_per_frame)
     elapsed = time.perf_counter() - t0

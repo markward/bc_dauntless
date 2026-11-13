@@ -1,7 +1,9 @@
-"""K2 beams are bit-identical to the Python `cb.phasers` step in a fight with
-REAL render instances (native combat phase 2, Task 6; plan
+"""K2 beams are bit-identical to the frozen Python `cb.phasers` step
+(tests/helpers/oracle_k2.py) in a fight with REAL render instances (native
+combat phase 2, Task 6; plan
 docs/superpowers/plans/2026-10-31-native-combat-k2-beams.md; spec §7; map
-§8.3.1).
+§8.3.1; native App layer Stage 3b, Task 5: the reference arm is the
+oracles').
 
 The 1a/1b differentials are headless: `ship_instances` is None, so every
 beam lands on its aim point (no hull trace, no sphere tier), and no hull box
@@ -15,8 +17,10 @@ instance, seeds its radius from the model and caches its shield hull box
 TrackedInstances, so K2 traces natively through the renderer's own compiled
 trace.
 
-Two fresh loads -- Python (``DAUNTLESS_NATIVE_COMBAT=0``) and native
-(``=1``) -- get the same seeded stream of public operations: fire, re-target,
+Two fresh loads -- the reference (the oracle arm, ``k1_fight.ORACLE``:
+native combat on, with K0, K2, K3 and K4 run by their frozen oracles,
+tests/helpers/oracle_k*.py, where the engine runs the kernels) and native --
+get the same seeded stream of public operations: fire, re-target,
 stop, single fire, systems off and on, damaged banks, ships moved and
 turned, shields off and on, cloaks started and stopped, a subsystem locked on
 a ship OTHER than the one fired at, Manual Aim on, moved and off, banks lit
@@ -105,6 +109,7 @@ from engine.core.loop import TICK_DELTA  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import effect_split, headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
+from tests.helpers.k1_fight import ORACLE, install_oracles  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     capture_native_shield_hits, compare_calls, contact_row, presented,
     spy_hits, spy_presentation)
@@ -114,8 +119,7 @@ GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
 
 TICKS = 600
 SEED = 20261031
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+ON = {}
 # A ship's sensors have no range (it detects nothing, so StartFiring holds
 # nothing) until its sensors' power comes up at 1.0 s of game time: the
 # opening volley is after that.
@@ -356,14 +360,8 @@ class _Tally:
 
 class _Scene:
     """combat_stress, loaded fresh and realized on the real host, with the
-    native switch set after the load; the op stream, the per-tick record,
-    the call log and the event log."""
-
-    # Record the RAW passive asleep flag of each bank (only meaningful with
-    # K0 stood down: K0 puts no weapon to sleep, so with it running the flag
-    # differs by design and the record keeps "asleep while NOT at rest"
-    # instead; as the K1 differential).
-    raw_asleep = False
+    arm's kernels (or their oracles) set after the load; the op stream, the
+    per-tick record, the call log and the event log."""
 
     def __init__(self, mp, r, env):
         mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
@@ -398,8 +396,9 @@ class _Scene:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is ON)
         self.native = env is ON
+        if env is ORACLE:
+            install_oracles(mp)
         self.systems = [s.GetPhaserSystem() for s in self.ships
                         if s.GetPhaserSystem() is not None]
         self.banks = [g.GetWeapon(i) for g in self.systems
@@ -835,18 +834,12 @@ class _Scene:
             # those writes are compared.
             # A missed wake (passive weapons): asleep while NOT at rest. A
             # `_firing` write, logged or not, wakes a sleeping bank
-            # (WakeField). K0 runs on the native arm (this scene's spies
-            # patch the stock PhaserBank / PhaserSystem StopFiring, which
-            # K0's guard looks for since it logs a drained bank's stop: the
-            # spy world re-takes K0's stock snapshot, see _spy) and puts no
-            # weapon to sleep (spec 2026-11-02-native-weapon-state-design.md §4.3),
-            # so the RAW flag differs by design; it is compared with K0
-            # stood down (test_k2_matches_python_with_k0_stood_down).
+            # (WakeField). Neither K0 nor its oracle puts a weapon to sleep
+            # (spec 2026-11-02-native-weapon-state-design.md §4.3).
             asleep = passive_state.is_asleep(b)
             row.append((self.label(b), _t(d.get("_dwell")),
                         _t(d.get("_firing")), self.label(d.get("_target")),
                         _t(d.get("_beam_on_countdown")),
-                        asleep if self.raw_asleep else
                         asleep and not b._passive_at_rest()))
         for g in self.systems:
             # What an offline stop writes (round trips Task 3: logged), and
@@ -947,18 +940,14 @@ def _compare(ref, nat):
         assert x == y, "event %d differs:\n python %r\n native %r" % (i, x, y)
     assert len(ref.events) == len(nat.events)
     effect_split.compare(ref.queued, nat.queued)
-    # The native arm's were delivered at the tick boundary; the reference
-    # never opened the scope, so its K0 and K2 producers acted at once and
-    # it queued only the damage kinds (native damage M2: both arms) and
-    # what K1's own sessions deferred (fire control is native in both arms:
-    # fire control native only, M9).
-    e = nat.effects
-    assert e["delivered"] > e["damage"], e
-    assert e["skipped_gone"] == e["failed"] == 0, e
-    assert nat.scopes.opened > 0, nat.scopes.opened
-    assert ref.scopes.opened == 0, ref.scopes.opened
-    assert ref.effects["skipped_gone"] == ref.effects["failed"] == 0, \
-        ref.effects
+    # Both arms delivered their weapon events at the tick boundary: native
+    # combat is on in both, the oracles' steps inside the tick's scope as
+    # the kernels are.
+    for arm in (ref, nat):
+        e = arm.effects
+        assert e["delivered"] > e["damage"], e
+        assert e["skipped_gone"] == e["failed"] == 0, e
+        assert arm.scopes.opened > 0, arm.scopes.opened
     assert nat.audit == [], nat.audit
     assert ref.counts.get("k2_records", 0) == 0, ref.counts
     assert nat.counts["k2_records"] > 0, nat.counts
@@ -968,7 +957,7 @@ def _compare(ref, nat):
 def _both(monkeypatch, r, ticks_per_frame, ops=OPS, ticks=TICKS,
           before_tick=None, setup=None):
     runs = []
-    for env in (OFF, ON):
+    for env in (ORACLE, ON):
         with monkeypatch.context() as mp:
             scene = _Scene(mp, r, env)
             try:
@@ -990,8 +979,8 @@ def _calls(scene, kind):
 # ── The differential ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k2_matches_python_with_real_instances(monkeypatch, host,
-                                               ticks_per_frame):
+def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
+                                                   ticks_per_frame):
     t0 = time.perf_counter()
     ref, nat = _both(monkeypatch, host, ticks_per_frame)
     # Firing banks were stopped, and their loop stops compared.
@@ -1067,23 +1056,7 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
     assert hits and all(e[4] is not None for e in hits)
 
 
-def test_k2_matches_python_with_k0_stood_down(monkeypatch, host):
-    """K0 stood down (native_combat.k0_weapons answers False, as native
-    combat off makes it: the passive walk runs on both arms and sleeps
-    at-rest banks),
-    so the RAW asleep flag is compared: a wake one of K2's C-applied writes
-    misses (a `_firing` stored without waking its sleeping bank) shows as a
-    difference. The default differential runs K0 on the native arm."""
-    monkeypatch.setattr(nc, "k0_weapons", lambda ships, dt: False)
-    monkeypatch.setattr(_Scene, "raw_asleep", True)
-    ref, nat = _both(monkeypatch, host, 1)
-    assert nat.counts["k0_steps"] == 0, nat.counts
-    banks = [r[5] for rows in ref.log for r in rows
-             if len(r) == 6 and isinstance(r[5], bool)]
-    assert True in banks and False in banks, "no bank slept"
-
-
-def test_no_host_bindings_matches_python(monkeypatch, host):
+def test_no_host_bindings_matches_the_oracle(monkeypatch, host):
     """host_io._h None (Ruling C2, item 3) with REAL instances: Python's
     ray_trace_mesh then traces nothing, so every beam on a realized hull
     takes the sphere tier, though the kernel's installed hooks could still
@@ -1140,7 +1113,7 @@ def test_handler_kills_target_mid_volley(monkeypatch, host):
     it, later kills it, each at a tick's boundary (native damage M2: before,
     in the middle of a step): the banks of the next step must see it
     shieldless and moved, then dead (a firing bank stops; a banked flush is
-    dropped), exactly as the Python step does."""
+    dropped), exactly as the oracle's step does."""
 
     on_dead = {}
 
