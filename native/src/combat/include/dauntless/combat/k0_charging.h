@@ -63,16 +63,18 @@
 //       delivery fires the checks crossed between them (ruling E3: the
 //       handler reads the committed value). A watcher the weapon does not
 //       own (`_watch_checks` -1, WATCH_ALWAYS) runs its own `_update`: the
-//       cannon is handed back whole (reason `watcher`) before any write.
+//       cannon is refused whole (reason `watcher`) before any write.
 //       A native WATCH names the WEAPON: delivery finds its watcher then
 //       (`weapon._charge_watcher`), where Python's WATCH names the watcher
 //       object it was produced by -- the two differ only if a handler
 //       replaces the cannon's watcher between production and delivery.
-// Each entry rides the next record with the writes (K0Record::entries, a
-// view of the session's log like `writes`; its `at` places it after the
-// writes logged before it); the binding appends them to the combat effect
-// queue (combat_effect_queue.h, which this library does not link) once the
-// record's writes are applied. A throw drops the call's entries with its
+// The entries ride the DONE record with the writes (K0Record::entries, a
+// view of the session's log like `writes`; each one's `at` places it after
+// the writes logged before it); the binding appends them to the combat
+// effect queue (combat_effect_queue.h, which this library does not link)
+// once the record's writes are applied -- also when that apply raises,
+// since it still applies every write (combat_write_apply.h EXCEPTIONS;
+// ruling F5). A throw from next() drops the call's entries with its
 // writes. The session runs inside the effect queue's deferral
 // (native_combat.run_k0), so one emission order holds.
 //

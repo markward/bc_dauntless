@@ -18733,13 +18733,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     }
                     ~Delivering() { k.set_delivering(false); }
                 } delivering(k);
-                if (!applier.apply(r.writes)) throw py::error_already_set();
+                if (!applier.apply(r.writes)) {
+                    // A raising apply still applied every write
+                    // (combat_write_apply.h EXCEPTIONS), so the walk's
+                    // entries are queued too (ruling F5: a depleted bank's
+                    // LOOP_STOP must follow its `_firing = False`), then the
+                    // error is re-raised. Constructing error_already_set
+                    // fetches the Python error first: the append runs with
+                    // none set.
+                    py::error_already_set err;
+                    k0_append_entries(r.entries);
+                    throw err;
+                }
             } else {
                 for (const cb::K0Write& w : r.writes)
                     writes.append(k0_write_tuple(w));
             }
-            // Its queue entries, once its writes are applied (a raising
-            // apply drops them, as K1's): THE EFFECT QUEUE, k0_charging.h.
+            // Its queue entries, once its writes are applied: THE EFFECT
+            // QUEUE, k0_charging.h.
             k0_append_entries(r.entries);
             py::list fresh;
             for (size_t i = 0; i < static_cast<size_t>(cb::K0Reason::kCount);

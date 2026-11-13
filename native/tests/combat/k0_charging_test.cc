@@ -346,7 +346,7 @@ TEST(K0Charging, IdleEarlyOut) {
     const int64_t ship = w.ship("ship");
     const int64_t sys = w.system("phasers", ship, 1);
     const int64_t b = w.weapon("b", sys);
-    // Not reached by Python, so never a hand-back.
+    // Not read by this branch, so never a refusal.
     w.m.set_ref(b, Field::_parent_subsystem, kRefUnrepresentable);
     const K0Step s = step_energy(w.m, b, kDt);
     EXPECT_FALSE(s.refusal);

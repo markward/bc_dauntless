@@ -583,14 +583,16 @@ def test_a_delivered_handler_starts_a_session_of_its_own(monkeypatch):
     assert "nested" not in nc.counts()["k0_python_step_reasons"]
 
 
-def test_a_raising_write_delivery_abandons_the_session(monkeypatch):
+def test_a_raising_write_delivery_abandons_the_session(monkeypatch, capsys):
     """The Python the binding runs while applying the session's writes
     (here passive_state.wake, for a WAKE-kind `_charge_level` write on a
     bank flagged asleep) raises: the session is abandoned and the exception
     propagates; every write was still applied (the applier's EXCEPTIONS
-    rule), so the mirror equals the Python, and the next tick runs. The
-    record's queue entries go with the raising apply (as K1's): the
-    depleted bank's LOOP_STOP is not delivered."""
+    rule), so the mirror equals the Python, and the next tick runs. Since
+    every write landed, the record's queue entries are queued too (ruling
+    F5): the depleted bank's LOOP_STOP is delivered at the scope's end, so
+    its loop sound stops with `_firing`. The tick's refusal (a dropped
+    bank) is still logged once."""
     class Boom(Exception):
         pass
 
@@ -619,12 +621,16 @@ def test_a_raising_write_delivery_abandons_the_session(monkeypatch):
 
             mp.setattr(passive_state, "wake", hook)
             later.__dict__["_passive_asleep"] = True
+            nc._drop(w.weapons("Galaxy", PHASER)[-1])   # a refusal
+            capsys.readouterr()
             with pytest.raises(Boom):
                 w.tick()
+            err = capsys.readouterr().err
+            assert [x for x in err.splitlines() if "k0_refusal" in x], err
             assert not _h.combat_k0_open()
             assert bank._depleted is True and bank._firing is False
             assert later.GetChargeLevel() > 0.0     # applied all the same
-            assert stops == []
+            assert stops == [1]                     # its LOOP_STOP too
             mp.setattr(passive_state, "wake", wake)
             later.__dict__["_passive_asleep"] = False
             nc.audit_mirror()

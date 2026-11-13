@@ -5985,6 +5985,16 @@ def _run_k0() -> None:
     except BaseException:
         if _h.combat_k0_open():
             _h.combat_k0_abandon()
+        # A raise after the walk (its write delivery) lost the record, whose
+        # refused_new bits the kernel has already marked reported: log
+        # every reason counted so far instead (_log_once keeps it to one
+        # line each). Never masks the exception being raised.
+        try:
+            _k0_log_refusals([k for k, n in
+                              _h.combat_k0_counts()["k0_refusals"].items()
+                              if n])
+        except Exception:
+            pass
         raise
     finally:
         if prev is not _UNSET:
