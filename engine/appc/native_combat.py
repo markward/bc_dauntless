@@ -177,7 +177,7 @@ _push_codes: dict = {}
 #: than this module (a stale build: configure raises, naming it).
 _REQUIRED_BINDINGS = (
     "combat_register", "combat_push_scalar", "combat_apply_reset_counts",
-    "combat_set_floats",
+    "combat_set_floats", "combat_get_scalar",
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
     "combat_torp_add", "combat_step_scan", "combat_step_serial",

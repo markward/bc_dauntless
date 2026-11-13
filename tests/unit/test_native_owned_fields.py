@@ -103,3 +103,8 @@ def test_get_scalar_raises_on_a_stale_handle():
     _h.combat_clear()
     with pytest.raises(ValueError):
         _h.combat_get_scalar(h, fid, code)
+
+
+def test_get_scalar_is_a_required_binding():
+    """A .so older than the module must fail configure(), not the first read."""
+    assert "combat_get_scalar" in nc._REQUIRED_BINDINGS
