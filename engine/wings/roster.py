@@ -49,6 +49,7 @@ class Wing:
     members: dict = field(default_factory=dict)
     chain: list = field(default_factory=list)
     commander: str | None = None
+    temperament: str = "Default"   # the commander's species (instincts)
     leaderless: bool = False
     away: bool = False           # command alive but outside the home set
     decision: str | None = None

@@ -657,3 +657,10 @@ def test_failed_difficulty_read_logged_once(world, monkeypatch, caplog):
             if "QB difficulty not read" in r.getMessage()]
     assert len(hits) == 1 and hits[0].levelname == "WARNING", caplog.text
     assert roster.member(escorts[0]).fire_script is not None
+
+
+def test_enemy_wing_takes_commander_temperament(world):
+    hl, _c, panel, QB = world
+    _group(panel, "enemy", "BirdOfPrey", "BirdOfPrey")
+    _go(hl, panel)
+    assert _wing_for(panel, 2).temperament == "Klingon"

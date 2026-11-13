@@ -12,6 +12,7 @@ import dataclasses
 import os
 import sys
 
+from engine.instincts import temperaments
 from engine.wings import (allies, assess, attack, chain, decisions, dials, plans,
                           protect, reserve, roster, rotate)
 
@@ -111,6 +112,8 @@ def arm_chain(wing) -> None:
     # Withdraw compares the live wing against this (spec §2).
     wing.armed_strength = armed
     wing.commander = wing.chain[0] if wing.chain else None
+    from engine.instincts import wing as _iw
+    _iw.refresh(wing, _find_anywhere(wing.commander) if wing.commander else None)
     _arm_reserve(wing, views)
 
 
@@ -312,6 +315,9 @@ def tick_wing(wing) -> None:
                 log("%s handover %s -> %s"
                     % (wing.wing_id, wing.commander, commander))
             wing.commander = commander
+            if commander is not None:
+                from engine.instincts import wing as _iw
+                _iw.refresh(wing, _find_anywhere(commander))
         if commander is None:
             _go_leaderless(wing)
 
@@ -378,7 +384,8 @@ def tick_wing(wing) -> None:
         screen_ally=wing.screen_ally,
         screen_done=frozenset(wing.screen_done),
         escorts_player=wing.wing_id == service.player_wing_id(),
-        opening=not wing.contacted)
+        opening=not wing.contacted,
+        score_mult=temperaments.get(wing.temperament).score_mult)
     decisions.seed_near(ctx, near)       # one engage-range filter a tick
     decision = decisions.pick(ctx)
     if decision.name != wing.decision:
@@ -1150,7 +1157,8 @@ def tick_safely(wing) -> None:
     """One wing's tick, an exception logged once (dev mode) and contained so
     it never stops the other wings."""
     try:
-        tick_wing(wing)
+        with dials.overlay(temperaments.get(wing.temperament).dials):
+            tick_wing(wing)
     except Exception as exc:  # noqa: BLE001 - one wing must not stop the rest
         wing.status = None            # allies never read a frozen status
         from engine import dev_mode

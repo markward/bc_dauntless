@@ -133,6 +133,9 @@ def arm(qb, plan) -> None:
     from engine.quickbattle import km_targeting, naming
     from engine.wings import roster, service
     reset()
+    if plan is not None:
+        from engine.instincts import switch
+        switch.set_battle(getattr(plan, "instincts", True))
     if (plan is None or not service.enabled()
             or not plan.wings):    # the setup's switch Off
         return
@@ -327,4 +330,6 @@ def reset() -> None:
     _first_wave.clear()
     global _difficulty_logged
     _difficulty_logged = False
+    from engine.instincts import switch
+    switch.reset()
     service.reset()
