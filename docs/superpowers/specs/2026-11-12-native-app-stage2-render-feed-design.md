@@ -306,10 +306,17 @@ these record what was built differently.
   `resolve_part_slots`. Hull pieces index the recorded names, so they
   always match the table the mirror holds. Before the fix, the late-leaf
   window had let a collision read the wrong part's pose for a hull piece.
-- **Glow vs the radiation outage** (ruling R5): neither path dims a region
-  for it. The behaviour is the same as before the stage. Mark ruled on
-  2026-11-13 that it stays: the systems keep working, so they keep their
-  glow.
+- **Glow vs power and the radiation outage** (ruling R5, revised by Mark
+  on 2026-11-13): the stage first kept the old rule, under which neither a
+  power slider at 0% nor a radiation outage dimmed a region. Mark then ruled
+  that an unpowered subsystem is offline and its lights go out. This is a
+  deliberate visible change, landed on this branch so that dragging a
+  system to 0% exercises the native glow path while testing. A new
+  `OFFLINE` state applies (the destroyed look) when the slider is at
+  exactly 0% on the subsystem or its system, or a radiation outage is live
+  on either. Precedence: destroyed, then offline, then disabled. It changes
+  the Python body, the native twin and the frozen oracle together. Running
+  lights keep the old condition-only rule.
 - **The differential runs the native arm first** in every loop, so the
   oracle's lazy pushes cannot repair the state it is judged on.
 - **The `combat_stress` lockstep drives the combat stage as the host does**
