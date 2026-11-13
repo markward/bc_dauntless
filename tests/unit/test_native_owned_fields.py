@@ -185,7 +185,7 @@ def test_ramp_reads_floats_and_nones_and_hands_back():
     nc.register(o, "Subsystem")
     o.ramp = [0.5, None, 1.0]
     assert "ramp" not in o.__dict__
-    assert o.ramp == [0.5, None, 1.0]
+    assert o.ramp == (0.5, None, 1.0)
     assert _h.combat_get_floats(_row(o), _fl("_ramp_set")) == (1.0, 0.0, 1.0)
     nc._drop(o)
     assert o.__dict__["ramp"] == [0.5, None, 1.0]
@@ -301,3 +301,23 @@ def test_power_battery_watcher_reads_owner_row():
     assert "_value" not in w.__dict__
     _h.combat_push_float_at(_row(p), _fl("power_watch_values"), 1, 0.625)
     assert w.GetWatchedVariable() == 0.625
+
+
+def test_ramp_reads_a_tuple_and_in_place_write_raises():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.ramp = [0.5, None, 1.0]
+    assert isinstance(o.ramp, tuple)
+    assert o.ramp == (0.5, None, 1.0)
+    with pytest.raises(TypeError):
+        o.ramp[0] = 0.1
+
+
+def test_ramp_set_at_pushes_one_index_value_and_none():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.ramp = [0.5, None, 1.0]
+    type(o).ramp.set_at(o, 1, 0.25)
+    assert o.ramp == (0.5, 0.25, 1.0)
+    type(o).ramp.set_at(o, 0, None)
+    assert o.ramp == (None, 0.25, 1.0)

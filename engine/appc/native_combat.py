@@ -1172,8 +1172,8 @@ def _set_at_queued(obj, arg) -> None:
 class OwnedRampField(_OwnedAggregate):
     """ShieldSubsystem._ramp_fraction as RampField, owned: a list of floats
     and Nones, pushed as `_ramp_fraction` (0.0 for None) and `_ramp_set`
-    (1.0 where a float). Reads a FRESH list, so an in-place edit is lost:
-    assign the whole value."""
+    (1.0 where a float). Reads a tuple (None kept), so an in-place edit
+    raises; assign the whole value or use `set_at`."""
 
     def __init__(self, key=None) -> None:
         super().__init__(list, key)
@@ -1182,6 +1182,36 @@ class OwnedRampField(_OwnedAggregate):
         vals = _h.combat_get_floats(h, _fid("_ramp_fraction"))
         sets = _h.combat_get_floats(h, _fid("_ramp_set"))
         return [v if st else None for v, st in zip(vals, sets)]
+
+    def _read_view(self, h):
+        return tuple(self._read(h))
+
+    def set_at(self, obj, index: int, value) -> None:
+        """`obj.<field>[index] = value` (a float, or None), as one pushed
+        element in each of the two row lists (IndexError past the end)."""
+        d = obj.__dict__
+        h = d.get("_nslot") if _enabled else None
+        if h is not None:
+            if _get_ident() != _MAIN_IDENT:
+                _queue_push(obj, _set_at_queued, (self, index, value),
+                            self._name)
+                return
+            try:
+                if index < 0:
+                    index += len(_h.combat_get_floats(
+                        h, _fid("_ramp_fraction")))
+                _h.combat_push_float_at(
+                    h, _fid("_ramp_fraction"), index,
+                    0.0 if value is None else float(value))
+                _h.combat_push_float_at(
+                    h, _fid("_ramp_set"), index, 0.0 if value is None else 1.0)
+                return
+            except ValueError:
+                _drop(obj)          # stale: hand back, then edit the copy
+        lst = d[self._name]
+        if type(lst) is not list:
+            lst = d[self._name] = list(lst)
+        lst[index] = value
 
     def _write(self, obj, h, value) -> None:
         if type(value) not in (list, tuple):
