@@ -108,3 +108,196 @@ def test_get_scalar_raises_on_a_stale_handle():
 def test_get_scalar_is_a_required_binding():
     """A .so older than the module must fail configure(), not the first read."""
     assert "combat_get_scalar" in nc._REQUIRED_BINDINGS
+
+
+# ── Task 2: owned lists, sets and watcher values ──────────────────────────
+
+class _OwnedLists:
+    faces = nc.OwnedFloatList(key="_reload_timers")
+    ramp = nc.OwnedRampField(key="_ramp_fraction")
+    seen = nc.OwnedNotifiedSet(key="_cannot_complete_notified")
+
+
+def _fl(key):
+    return nc._fid(key)
+
+
+def test_owned_float_list_reads_a_tuple():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.faces = [1.0, 2.0, 3.0]
+    assert isinstance(o.faces, tuple)
+    assert o.faces == (1.0, 2.0, 3.0)
+    assert "faces" not in o.__dict__
+
+
+def test_in_place_list_write_raises():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.faces = [1.0, 2.0]
+    with pytest.raises(TypeError):
+        o.faces[0] = 1.0
+
+
+def test_set_at_pushes_one_index():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.faces = [1.0, 2.0, 3.0, 4.0]
+    type(o).faces.set_at(o, 2, 9.0)
+    assert o.faces == (1.0, 2.0, 9.0, 4.0)
+
+
+def test_set_at_without_a_row_edits_the_plain_list():
+    o = _OwnedLists()
+    o.faces = [1.0, 2.0, 3.0]
+    type(o).faces.set_at(o, 1, 8.0)
+    assert o.faces == [1.0, 8.0, 3.0]
+
+
+def test_float_list_set_before_registration_moves_into_the_row():
+    o = _OwnedLists()
+    o.faces = [5.0, 6.0]
+    nc.register(o, "Subsystem")
+    assert "faces" not in o.__dict__
+    assert o.faces == (5.0, 6.0)
+
+
+def test_float_list_hands_back_as_a_list():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.faces = [1.5, 2.5]
+    nc._drop(o)
+    assert o.__dict__["faces"] == [1.5, 2.5]
+    assert type(o.__dict__["faces"]) is list
+
+
+def test_bad_float_list_write_drops_and_keeps_last_value():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.faces = [1.0, 2.0]
+    o.faces = ["bad"]
+    assert "_nslot" not in o.__dict__
+    assert list(o.faces) == [1.0, 2.0]
+
+
+def test_ramp_reads_floats_and_nones_and_hands_back():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.ramp = [0.5, None, 1.0]
+    assert "ramp" not in o.__dict__
+    assert o.ramp == [0.5, None, 1.0]
+    assert _h.combat_get_floats(_row(o), _fl("_ramp_set")) == (1.0, 0.0, 1.0)
+    nc._drop(o)
+    assert o.__dict__["ramp"] == [0.5, None, 1.0]
+
+
+def test_notified_set_reads_a_frozenset():
+    a, b, c = _OwnedLists(), _OwnedLists(), _OwnedLists()
+    for x in (a, b, c):
+        nc.register(x, "Subsystem")
+    a.seen = {_row(b), _row(c)}
+    assert isinstance(a.seen, frozenset)
+    assert a.seen == frozenset({_row(b), _row(c)})
+    assert "seen" not in a.__dict__
+    nc._drop(a)
+    assert a.__dict__["seen"] == {_row(b), _row(c)}
+
+
+def test_new_bindings_are_required():
+    for name in ("combat_get_floats", "combat_push_float_at",
+                 "combat_get_ids"):
+        assert name in nc._REQUIRED_BINDINGS
+
+
+def test_get_floats_and_push_float_at_bindings():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    fid = _fl("_reload_timers")
+    _h.combat_set_floats(_row(o), fid, [1.0, 2.0])
+    assert _h.combat_get_floats(_row(o), fid) == (1.0, 2.0)
+    _h.combat_push_float_at(_row(o), fid, 1, 7.0)
+    assert _h.combat_get_floats(_row(o), fid) == (1.0, 7.0)
+    with pytest.raises(IndexError):
+        _h.combat_push_float_at(_row(o), fid, 5, 7.0)
+
+
+def _shield():
+    from engine.appc.subsystems import ShieldSubsystem
+    s = ShieldSubsystem("Shields")
+    if "_nslot" not in s.__dict__:
+        nc.register(s, "Subsystem")
+    return s
+
+
+def test_adopted_watcher_value_reads_owner_row():
+    s = _shield()
+    w = s.GetShieldWatcher(1)
+    assert w._watch_owner is s
+    assert "_value" not in w.__dict__
+    _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 1, 0.375)
+    assert w.GetWatchedVariable() == 0.375
+
+
+def test_adopted_watcher_write_goes_to_the_owner_row():
+    s = _shield()
+    w = s.GetShieldWatcher(2)
+    w._update(0.25)
+    assert "_value" not in w.__dict__
+    assert _h.combat_get_floats(
+        _row(s), _fl("shield_watch_values"))[2] == 0.25
+    assert w.GetWatchedVariable() == 0.25
+
+
+def test_adopted_watcher_value_handed_back_on_drop():
+    s = _shield()
+    w = s.GetShieldWatcher(3)
+    _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 3, 0.5)
+    nc._drop(s)
+    assert w.__dict__["_value"] == 0.5
+    assert w.GetWatchedVariable() == 0.5
+
+
+def test_released_watcher_keeps_its_value():
+    s = _shield()
+    w = s.GetShieldWatcher(0)
+    _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 0, 0.125)
+    s._shield_watchers = [w] + [type(w)() for _ in range(6)]
+    w2 = s.GetShieldWatcher(4)
+    s._shield_watchers = [type(w)() for _ in range(7)]
+    assert w2._watch_owner is not s
+    assert w.GetWatchedVariable() == 0.125
+
+
+def test_unadopted_watcher_keeps_its_own_value():
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    w = FloatRangeWatcher()
+    w._update(0.3)
+    assert w.GetWatchedVariable() == 0.3
+    assert w.__dict__["_value"] == 0.3
+
+
+def test_watcher_shared_by_two_owners_reads_the_first():
+    s1, s2 = _shield(), _shield()
+    shared = s1.GetShieldWatcher(0)
+    s2._shield_watchers = [shared] + [type(shared)() for _ in range(6)]
+    assert shared._watch_owner is s1
+    ok2 = _h.combat_get_scalar(_row(s2), _fl("shield_watch_ok"),
+                               nc._push_code("PUSH_INT"))
+    assert ok2 == 0
+    ok1 = _h.combat_get_scalar(_row(s1), _fl("shield_watch_ok"),
+                               nc._push_code("PUSH_INT"))
+    assert ok1 == 1
+    _h.combat_push_float_at(_row(s1), _fl("shield_watch_values"), 0, 0.75)
+    assert shared.GetWatchedVariable() == 0.75
+
+
+def test_power_battery_watcher_reads_owner_row():
+    from engine.appc.subsystems import PowerSubsystem
+    p = PowerSubsystem("Warp Core")
+    if "_nslot" not in p.__dict__:
+        nc.register(p, "Subsystem")
+    w = p._backup_battery_watcher
+    assert w._watch_owner is p and w._watch_index == 1
+    assert "_value" not in w.__dict__
+    _h.combat_push_float_at(_row(p), _fl("power_watch_values"), 1, 0.625)
+    assert w.GetWatchedVariable() == 0.625

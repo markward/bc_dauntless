@@ -79,6 +79,40 @@ def _push_owner(sub, values_only: bool) -> None:
         _native_combat.push_owned_watch(sub, values_only)
 
 
+class _WatchedValue:
+    """`FloatRangeWatcher._value`. A data descriptor over the instance dict
+    (our design, native App layer Stage 3a): the watcher's own copy lives in
+    `__dict__["_value"]`; once its owner's row owns the value (native_combat.
+    _own_watch_values pops the copy) a read comes from the row and a write
+    goes to it. An unadopted watcher never leaves its dict."""
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        try:
+            return obj.__dict__["_value"]
+        except KeyError:
+            pass
+        if obj._watch_owner is not None:
+            return _native().watcher_row_value(obj)
+        raise AttributeError("_value")
+
+    def __set__(self, obj, value) -> None:
+        if obj._watch_owner is not None and _native().set_watcher_row_value(
+                obj, value):
+            obj.__dict__.pop("_value", None)
+        else:
+            obj.__dict__["_value"] = value
+
+
+def _native():
+    global _native_combat
+    if _native_combat is None:
+        from engine.appc import native_combat
+        _native_combat = native_combat
+    return _native_combat
+
+
 class FloatRangeWatcher:
     """Watches a single float; fires registered events on threshold crossings.
 
@@ -123,6 +157,8 @@ class FloatRangeWatcher:
     # defaults, so an unowned watcher's instance dict is unchanged.
     _watch_owner = None
     _watch_index = None
+    # Read from / written to the owner's row once it owns the value (above).
+    _value = _WatchedValue()
 
     def __init__(self, initial_value: float = 0.0, event_manager=None,
                  owner=None) -> None:

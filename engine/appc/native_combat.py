@@ -239,6 +239,8 @@ _REQUIRED_BINDINGS = (
     "render_feed_emitters_set", "render_feed_emitters_forget",
     "render_feed_emitters_clear", "render_feed_emitters_cached",
     "render_feed_emitter_lights",
+    # Owned lists, sets and watcher values (Stage 3a Task 2).
+    "combat_get_floats", "combat_push_float_at", "combat_get_ids",
 )
 
 
@@ -1020,6 +1022,14 @@ class OwnedField(NativeField):
             self._push_scalar(obj, h, value)
 
 
+    def _read(self, h):
+        """The field's value as the row holds it (ValueError: stale)."""
+        fast = self._fast
+        if fast is None:
+            fast = self._fast = (_fid(self._key), _push_code(self._scalar))
+        return _h.combat_get_scalar(h, fast[0], fast[1])
+
+
 def _push_owned_queued(obj, arg) -> None:
     field, value = arg
     h = obj.__dict__.get("_nslot")
@@ -1038,7 +1048,8 @@ def _owned_fields_of(cls) -> tuple:
 def hand_back_owned(obj) -> None:
     """Read every owned field of `obj` from its row into its __dict__, for a
     row about to be freed or forgotten. A name already in the dict stays (it
-    is the newer value: the mirror was off when it was written)."""
+    is the newer value: the mirror was off when it was written). The
+    watchers the object adopted hand their `_value` back too."""
     d = obj.__dict__
     h = d.get("_nslot")
     if h is None:
@@ -1046,13 +1057,158 @@ def hand_back_owned(obj) -> None:
     for name, field in _owned_fields_of(type(obj)):
         if name in d:
             continue
-        fast = field._fast
-        if fast is None:
-            fast = field._fast = (_fid(field._key), _push_code(field._scalar))
         try:
-            d[name] = _h.combat_get_scalar(h, fast[0], fast[1])
+            d[name] = field._read(h)
         except ValueError:
             pass            # a stale handle: nothing left to read
+    _hand_back_watchers(obj, h)
+
+
+class _OwnedAggregate(OwnedField):
+    """An OwnedField that is a list or set (native App layer Stage 3a; our
+    design): the row is the only copy while it lives; with no row, or the
+    mirror off, it is a plain __dict__ attribute. A subclass supplies
+    `_read(h)` (the value as the row holds it), `_write(obj, h, value)`
+    (raising TypeError / ValueError / OverflowError for a value the row
+    cannot hold: the object is then dropped and keeps its last value) and
+    `_hand` (what a row hands back as). A read is a fresh immutable value
+    (a tuple, a frozenset), so an in-place write raises rather than being
+    lost."""
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        if _enabled:
+            h = d.get("_nslot")
+            if h is not None:
+                try:
+                    return self._read_view(h)
+                except ValueError:
+                    pass            # a stale handle: the dict copy, if any
+        try:
+            return d[self._name]
+        except KeyError:
+            raise AttributeError(self._name) from None
+
+    def __set__(self, obj, value) -> None:
+        d = obj.__dict__
+        h = d.get("_nslot") if _enabled else None
+        if h is None:
+            d[self._name] = value
+        elif _get_ident() != _MAIN_IDENT:
+            _queue_push(obj, _push_owned_queued, (self, value), self._name)
+        else:
+            self._push_scalar(obj, h, value)
+
+    def _push(self, obj, h, value) -> None:
+        try:
+            self._write(obj, h, value)
+        except (TypeError, ValueError, OverflowError):
+            _drop(obj)      # not representable / stale: never a stale row
+
+    _push_scalar = _push
+
+    def _read_view(self, h):
+        return self._read(h)
+
+    def audit(self, value, row) -> bool:
+        return True     # the row is the only copy: nothing to compare
+
+
+class OwnedFloatList(_OwnedAggregate):
+    """An ordered list of floats the row owns (a shield generator's
+    `_charge_per_second`, a tube's `_reload_timers`). Reads a tuple; a
+    whole-value write pushes; `set_at` pushes one index. A write must be a
+    list or tuple of ints and floats; a value set before the row existed
+    moves into it at registration; a drop hands it back as a list."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(list, key)
+
+    def _read(self, h):
+        return list(_h.combat_get_floats(h, _fid(self._key)))
+
+    def _read_view(self, h):
+        return _h.combat_get_floats(h, _fid(self._key))
+
+    def _write(self, obj, h, value) -> None:
+        if type(value) not in (list, tuple):
+            raise TypeError("not a list: %r" % type(value).__name__)
+        out = []
+        for x in value:
+            if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
+                raise TypeError("not a number: %r" % type(x).__name__)
+            out.append(float(x))
+        _h.combat_set_floats(h, _fid(self._key), out)
+
+    def set_at(self, obj, index: int, value) -> None:
+        """`obj.<field>[index] = value`, as one pushed element (IndexError
+        past the end, as a list raises)."""
+        d = obj.__dict__
+        h = d.get("_nslot") if _enabled else None
+        if h is not None:
+            if _get_ident() != _MAIN_IDENT:
+                _queue_push(obj, _set_at_queued, (self, index, value),
+                            self._name)
+                return
+            try:
+                _h.combat_push_float_at(h, _fid(self._key), index,
+                                        float(value))
+                return
+            except ValueError:
+                _drop(obj)          # stale: hand back, then edit the copy
+        lst = d[self._name]
+        if type(lst) is not list:
+            lst = d[self._name] = list(lst)
+        lst[index] = value
+
+
+def _set_at_queued(obj, arg) -> None:
+    field, index, value = arg
+    field.set_at(obj, index, value)
+
+
+class OwnedRampField(_OwnedAggregate):
+    """ShieldSubsystem._ramp_fraction as RampField, owned: a list of floats
+    and Nones, pushed as `_ramp_fraction` (0.0 for None) and `_ramp_set`
+    (1.0 where a float). Reads a FRESH list, so an in-place edit is lost:
+    assign the whole value."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(list, key)
+
+    def _read(self, h):
+        vals = _h.combat_get_floats(h, _fid("_ramp_fraction"))
+        sets = _h.combat_get_floats(h, _fid("_ramp_set"))
+        return [v if st else None for v, st in zip(vals, sets)]
+
+    def _write(self, obj, h, value) -> None:
+        if type(value) not in (list, tuple):
+            raise TypeError("not a list: %r" % type(value).__name__)
+        vals, sets = RampField._encode(None, list(value))
+        _h.combat_set_floats(h, _fid("_ramp_fraction"), vals)
+        _h.combat_set_floats(h, _fid("_ramp_set"), sets)
+
+
+class OwnedNotifiedSet(_OwnedAggregate):
+    """RepairSubsystem._cannot_complete_notified, owned: reads a frozenset
+    of Subsystem handles (NotifiedSetField's encoding: a key the mirror has
+    no row for is not kept, so a drop hands back the handles only)."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(set, key)
+
+    def _read(self, h):
+        return set(_h.combat_get_ids(h, _fid(self._key)))
+
+    def _read_view(self, h):
+        return frozenset(_h.combat_get_ids(h, _fid(self._key)))
+
+    def _write(self, obj, h, value) -> None:
+        _h.combat_set_ids(h, _fid(self._key),
+                          NotifiedSetField._encode(None, value))
+
 
 class NativeRefField(NativeField):
     """A reference to another mirrored object: pushes the referent's handle,
@@ -2050,7 +2206,10 @@ def _owned_watch_state(sub, ws):
                 or wd.get("_owner") is not None
                 or wd.get("_cond_owner") is not None):
             return _NOT_READY
-        v = wd.get("_value")
+        try:
+            v = w._value        # its own, or the owner row's
+        except AttributeError:
+            return _NOT_READY
         cd = wd.get("_checks")
         if type(v) is not float or type(cd) is not dict:
             return _NOT_READY
@@ -2086,6 +2245,7 @@ def push_shield_watch(sub) -> None:
         if "_nslot" in sub.__dict__:
             _call(sub, _h.combat_set_floats, h, _fid("shield_watch_checks"),
                   checks)
+            _own_watch_values(sub, sub.__dict__["_shield_watchers"])
 
 
 def _push_shield_watch_arg(sub, _arg) -> None:
@@ -2105,7 +2265,8 @@ def push_shield_watch_values(sub) -> None:
         _queue_push(sub, _push_shield_watch_arg, None, "shield_watch")
         return
     try:
-        values = [float(w.__dict__["_value"]) for w in d["_shield_watchers"]]
+        ws = d["_shield_watchers"]
+        values = [float(w._value) for w in ws]
     except Exception:       # noqa: BLE001 -- the whole push decides
         push_shield_watch(sub)
         return
@@ -2113,36 +2274,137 @@ def push_shield_watch_values(sub) -> None:
         push_shield_watch(sub)
         return
     _call(sub, _h.combat_set_floats, h, _fid("shield_watch_values"), values)
+    _own_watch_values(sub, ws)
+
+
+def _watch_values_key(owner) -> str:
+    """The row field holding `owner`'s watcher values: a shield generator's
+    seven or a plant's two (the same test as push_owned_watch)."""
+    return ("shield_watch_values" if "_shield_watchers" in owner.__dict__
+            else "power_watch_values")
+
+
+def watcher_row_value(w):
+    """An adopted watcher's `_value` as its owner's row holds it (the row
+    owns the value once the owner's whole push succeeded: native App layer
+    Stage 3a, our design). AttributeError where there is none to read (not
+    adopted, no row, a stale handle, the row's list not pushed yet), which
+    is what a missing `_value` is. Reads whether or not the mirror is on:
+    the row outlives a switch-off until forget_rows hands it back."""
+    owner = w._watch_owner
+    if owner is None:
+        raise AttributeError("_value")
+    h = owner.__dict__.get("_nslot")
+    if h is None:
+        raise AttributeError("_value")
+    try:
+        return _h.combat_get_floats(h, _fid(_watch_values_key(owner)))[
+            w._watch_index]
+    except (ValueError, IndexError, TypeError):
+        raise AttributeError("_value") from None
+
+
+def set_watcher_row_value(w, value: float) -> bool:
+    """Write an adopted watcher's `_value` into its owner's row: True when
+    the row took it, False when the watcher keeps it in its own dict (not
+    adopted, mirror off, off the main thread, no row, list not pushed)."""
+    owner = w._watch_owner
+    if owner is None or not _enabled or _off_main():
+        return False
+    h = owner.__dict__.get("_nslot")
+    if h is None:
+        return False
+    try:
+        _h.combat_push_float_at(h, _fid(_watch_values_key(owner)),
+                                w._watch_index, value)
+    except (ValueError, IndexError):
+        return False
+    return True
+
+
+def _hand_back_value(w) -> None:
+    """Move an adopted watcher's value out of the row into its own dict,
+    before it leaves the row or changes index. A name already in the dict
+    is the newer value and stays."""
+    wd = w.__dict__
+    if "_value" in wd:
+        return
+    try:
+        wd["_value"] = watcher_row_value(w)
+    except AttributeError:
+        pass
+
+
+def _watchers_of(owner) -> list:
+    d = owner.__dict__
+    ws = d.get("_shield_watchers")
+    if ws is None:
+        ws = [d.get(name) for name in _BATTERY_WATCHERS]
+    return ws if type(ws) is list else []
+
+
+def _hand_back_watchers(owner, h) -> None:
+    """hand_back_owned's tail: each watcher `owner` adopted takes its value
+    out of the row about to be freed."""
+    for w in _watchers_of(owner):
+        wd = getattr(w, "__dict__", None)
+        if wd is not None and wd.get("_watch_owner") is owner:
+            _hand_back_value(w)
+
+
+def _own_watch_values(owner, ws) -> None:
+    """The owner's whole watcher push succeeded: the row owns each adopted
+    watcher's value now, so the watcher's own copy goes."""
+    if "_nslot" not in owner.__dict__:
+        return
+    for w in ws:
+        wd = getattr(w, "__dict__", None)
+        if wd is not None and wd.get("_watch_owner") is owner:
+            wd.pop("_value", None)
+
+
+def _adopt_one(sub, w, i) -> None:
+    """`w` becomes `sub`'s watcher at index `i` unless another owner has it.
+    An adopted watcher that moved takes its value out of the row first (the
+    row's list is by index)."""
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    if type(w) is not FloatRangeWatcher:
+        return
+    wd = w.__dict__
+    owner = wd.get("_watch_owner")
+    if owner is None or owner is sub:
+        if owner is sub and wd.get("_watch_index") != i:
+            _hand_back_value(w)
+        wd["_watch_owner"] = sub
+        wd["_watch_index"] = i
 
 
 def _adopt_watchers(sub, ws) -> None:
     """Each plain FloatRangeWatcher of `ws` nobody adopted: `sub`'s, at its
     index (an adopted one moved in the list takes its new index)."""
-    from engine.appc.float_range_watcher import FloatRangeWatcher
     if type(ws) is not list:
         return
     for i, w in enumerate(ws):
-        if type(w) is not FloatRangeWatcher:
-            continue
-        wd = w.__dict__
-        owner = wd.get("_watch_owner")
-        if owner is None or owner is sub:
-            wd["_watch_owner"] = sub
-            wd["_watch_index"] = i
+        _adopt_one(sub, w, i)
+
+
+def _release_one(sub, w) -> None:
+    wd = getattr(w, "__dict__", None)
+    if wd is not None and wd.get("_watch_owner") is sub:
+        _hand_back_value(w)
+        del wd["_watch_owner"]
+        wd.pop("_watch_index", None)
 
 
 def _release_watchers(sub, old, new) -> None:
     """The watchers of the `old` list that `sub` adopted and `new` no longer
-    holds: released."""
+    holds: released (their value comes out of the row first)."""
     if type(old) is not list:
         return
     keep = {id(w) for w in new} if type(new) is list else set()
     for w in old:
-        wd = getattr(w, "__dict__", None)
-        if (wd is not None and wd.get("_watch_owner") is sub
-                and id(w) not in keep):
-            del wd["_watch_owner"]
-            wd.pop("_watch_index", None)
+        if id(w) not in keep:
+            _release_one(sub, w)
 
 
 # The plant's two (THE POWER PIECE): `_main_battery_watcher` is index 0,
@@ -2177,6 +2439,7 @@ def push_power_watch(plant) -> None:
         if "_nslot" in plant.__dict__:
             _call(plant, _h.combat_set_floats, h, _fid("power_watch_checks"),
                   checks)
+            _own_watch_values(plant, _watchers_of(plant))
 
 
 def _push_power_watch_arg(plant, _arg) -> None:
@@ -2210,21 +2473,12 @@ class PowerWatcherField(NativeField):
         old = d.get(self._name)
         d[self._name] = value
         if old is not value:
-            wd = getattr(old, "__dict__", None)
-            if wd is not None and wd.get("_watch_owner") is obj:
-                del wd["_watch_owner"]
-                wd.pop("_watch_index", None)
+            _release_one(obj, old)
         self._adopt(obj, value)
         push_power_watch(obj)
 
     def _adopt(self, obj, w) -> None:
-        from engine.appc.float_range_watcher import FloatRangeWatcher
-        if type(w) is FloatRangeWatcher:
-            wd = w.__dict__
-            owner = wd.get("_watch_owner")
-            if owner is None or owner is obj:
-                wd["_watch_owner"] = obj
-                wd["_watch_index"] = self._index
+        _adopt_one(obj, w, self._index)
 
     def _push(self, obj, h, value) -> None:      # _push_all / resync
         self._adopt(obj, value)

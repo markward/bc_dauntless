@@ -17308,6 +17308,42 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("handle"), py::arg("field"), py::arg("values"),
               "A FloatList field (a tube's _reload_timers / "
               "_reload_advanced_at): the whole list, every bit kept.");
+        // The read twins for a C++-owned list or set (OwnedFloatList,
+        // OwnedNotifiedSet; native App layer Stage 3a). Tuples, so an
+        // in-place write on the result raises. A stale handle raises
+        // ValueError; an index past the list raises IndexError.
+        m.def("combat_get_floats",
+              [fld](std::int64_t h, int f) {
+                  const std::vector<double> v =
+                      cb::mirror().get_floats(h, fld(f));
+                  py::tuple t(v.size());
+                  for (size_t i = 0; i < v.size(); ++i)
+                      t[i] = py::float_(v[i]);
+                  return t;
+              },
+              py::arg("handle"), py::arg("field"),
+              "A FloatList field as a tuple of floats.");
+        m.def("combat_push_float_at",
+              [fld](std::int64_t h, int f, std::int64_t i, double v) {
+                  if (i < 0) throw std::out_of_range("negative index");
+                  cb::mirror().set_float_at(h, fld(f),
+                                            static_cast<size_t>(i), v);
+              },
+              py::arg("handle"), py::arg("field"), py::arg("index"),
+              py::arg("value"),
+              "Set ONE element of a FloatList field; IndexError past the "
+              "end.");
+        m.def("combat_get_ids",
+              [fld](std::int64_t h, int f) {
+                  const std::vector<std::int64_t> v =
+                      cb::mirror().get_ids(h, fld(f));
+                  py::tuple t(v.size());
+                  for (size_t i = 0; i < v.size(); ++i)
+                      t[i] = py::int_(v[i]);
+                  return t;
+              },
+              py::arg("handle"), py::arg("field"),
+              "An id-list field as a tuple of ints.");
         m.def("combat_set_id_lists",
               [fld](std::int64_t h, int f,
                     const std::vector<std::vector<std::int64_t>>& v) {
