@@ -59,8 +59,7 @@ def test_the_switch_has_no_effect(monkeypatch):
     one whatever the environment says."""
     from engine.core import loop as game_loop
     monkeypatch.setenv("DAUNTLESS_NATIVE_SUBSYSTEMS", "0")
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1",
-                  "DAUNTLESS_NATIVE_SUBSYSTEMS": "0"})
+    nc.configure({"DAUNTLESS_NATIVE_SUBSYSTEMS": "0"})
     native_subsystems.reset_counts()
     game_loop._update_ship_subsystems()
     assert native_subsystems.counts()["stages"] == 1

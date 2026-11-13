@@ -32,7 +32,7 @@ def _world(mp):
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     ships = list(iter_non_rock_ships())
     assert len(ships) == 3
     return ships

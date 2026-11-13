@@ -98,7 +98,7 @@ def test_report_error_shows_last_lines_and_names_side():
 
 def test_report_inherited_env_line_and_omission():
     r = format_report([SceneDiff("s", "identical")], [],
-                      ["DAUNTLESS_PASSIVE_STATE=0", "DAUNTLESS_X=1"])
-    assert r.splitlines()[0] == ("inherited env: DAUNTLESS_PASSIVE_STATE=0 "
+                      ["DAUNTLESS_WINGS=0", "DAUNTLESS_X=1"])
+    assert r.splitlines()[0] == ("inherited env: DAUNTLESS_WINGS=0 "
                                  "DAUNTLESS_X=1")
     assert "inherited" not in format_report([SceneDiff("s", "identical")], [], [])

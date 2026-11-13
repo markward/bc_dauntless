@@ -130,7 +130,6 @@ def _hermetic(monkeypatch, tmp_path):
 
 class _Scene:
     def __init__(self, mp, r, env):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models (realize), as live.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)

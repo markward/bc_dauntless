@@ -208,7 +208,7 @@ def run(mp, env, spec, frame_ticks, frames, ops):
     from tests.helpers import golden_fight as gf
     from tests.helpers import k1_fight as k1d
 
-    k1d._loop_arm(mp, k1d.OFF, ticks=gf.WARM_UP_TICKS)
+    k1d._loop_arm(mp, k1d.ON, ticks=gf.WARM_UP_TICKS)
     gc.collect()
     scene, loop = k1d._loop_setup(mp, env, owns_boundary=False)
     frame = {"first": 1, "gameloop": 0, "combat": 0, "ops": 0}

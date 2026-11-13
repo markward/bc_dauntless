@@ -2,10 +2,11 @@
 state, Task 5; spec docs/superpowers/specs/2026-11-02-native-weapon-state-
 design.md §4.3).
 
-Each scenario runs twice on fresh real ships -- native combat off (today's
-Python: `host_loop._advance_weapons` -> passive_weapons.advance) and on
-(native_combat.k0_weapons: K0 steps every weapon, or refuses one it cannot
-represent, with no Python mid-kernel) -- and compares, after every tick, every weapon's charging and
+Each scenario runs twice on fresh real ships -- the reference arm, with K0's
+frozen Python oracle (tests/helpers/oracle_k0.py, installed where the engine
+runs K0: native App layer Stage 3b) stepping every weapon, and the native
+arm (native_combat.k0_weapons: K0 steps every weapon, or refuses one it
+cannot represent, with no Python mid-kernel) -- and compares, after every tick, every weapon's charging and
 reload state by float.hex() (types kept: a bool written where Python writes
 an int differs) plus the ordered event log (ET_TORPEDO_RELOAD,
 ET_CHARGE_TOGGLE, ET_WEAPON_FIRED, ET_TORPEDO_FIRED).
@@ -32,7 +33,6 @@ from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGMatrix3
 from engine.core import step_memo
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
                  ("Vorcha", "vorcha", (10.0, 240.0, 5.0), math.pi))
@@ -73,8 +73,8 @@ class World:
     def __init__(self, mp, native, tag, ships=GALAXY_VORCHA):
         nc.reset()
         if native:
-            nc.configure(ON)
-            assert nc.enabled()
+            nc.configure({})
+            assert nc._enabled
         self.native = native
         self.mp = mp
         self.clock = [100.0]
@@ -171,24 +171,23 @@ class World:
         self.record()
 
 
-def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None,
-             passive=True):
-    """`script(world, tick)` before each of `ticks` ticks, native off then
-    on; every tick's state and the event log must be equal. Returns
-    (reference world, native world, native counts).
+def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None):
+    """`script(world, tick)` before each of `ticks` ticks, the oracle arm
+    then the native arm; every tick's state and the event log must be
+    equal. Returns (reference world, native world, native counts).
 
-    `passive=False` runs both arms with passive state off, so the reference
-    is the per-tick model K0 reproduces call for call (with passive state
-    on, an at-rest weapon's update is skipped, not called: the states are
-    the same, but a test counting calls of an override would differ)."""
-    from engine.appc import passive_state
+    The reference arm is K0's frozen oracle (oracle_k0.install: every weapon
+    stepped every tick, the per-tick model K0 reproduces call for call),
+    with the mirror live in both arms."""
+    from tests.helpers import oracle_k0
     worlds = []
     counts = None
     for native in (False, True):
         with mp_factory() as mp:
-            w = World(mp, native, "k0_%d" % native, ships)
-            passive_state.configure(
-                {} if passive else {"DAUNTLESS_PASSIVE_STATE": "0"})
+            w = World(mp, True, "k0_%d" % native, ships)
+            w.native = native       # the arm: False is the oracle's
+            if not native:
+                oracle_k0.install(mp)
             try:
                 if setup is not None:
                     setup(w)

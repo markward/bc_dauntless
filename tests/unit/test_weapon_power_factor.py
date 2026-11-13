@@ -21,6 +21,7 @@ from engine.appc.subsystems import (
 from engine.appc.weapon_subsystems import PhaserBank
 from engine.appc.ships import ShipClass_Create
 from engine.appc.properties import WeaponSystemProperty
+from tests.helpers import oracle_k0
 
 
 @pytest.fixture
@@ -175,7 +176,7 @@ def test_torpedo_reload_stalls_at_zero_factor(clock):
     clock(100.0 + 1000.0)
 
     # With factor 0.0 UpdateReload should return early without reloading.
-    tube.UpdateReload(0.0)
+    oracle_k0.update_reload(tube, 0.0)
     assert tube._num_ready == 0
 
 
@@ -192,7 +193,7 @@ def test_torpedo_reload_threshold_scales_with_factor(clock):
     # 50 s elapsed — beyond the stock 40 s but below the factor-scaled 80 s.
     # At factor 0.5 the tube should NOT reload.
     clock(150.0)
-    tube.UpdateReload(0.0)
+    oracle_k0.update_reload(tube, 0.0)
     assert tube._num_ready == 0, "Should not reload at half-power: 50 s < 80 s threshold"
 
 
@@ -208,7 +209,7 @@ def test_torpedo_reload_completes_at_full_factor(clock):
 
     # 50 s elapsed > 40 s delay, factor 1.0 ⇒ should reload
     clock(150.0)
-    tube.UpdateReload(0.0)
+    oracle_k0.update_reload(tube, 0.0)
     assert tube._num_ready == 1
 
 
@@ -223,7 +224,7 @@ def test_torpedo_reload_fast_at_boosted_factor(clock):
     assert tube._num_ready == 0
 
     clock(125.0)
-    tube.UpdateReload(0.0)
+    oracle_k0.update_reload(tube, 0.0)
     assert tube._num_ready == 1
 
 
@@ -248,5 +249,5 @@ def test_torpedo_reload_no_parent_uses_normal_delay(clock):
 
     # 50 s elapsed x factor 1.0 (no parent) = 50 >= 40 delay ⇒ should reload
     clock(150.0)
-    tube.UpdateReload(0.0)
+    oracle_k0.update_reload(tube, 0.0)
     assert tube._num_ready == 1

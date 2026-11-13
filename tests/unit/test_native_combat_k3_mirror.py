@@ -28,7 +28,6 @@ from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -43,8 +42,8 @@ def _switch():
 @pytest.fixture
 def on():
     """Native on, with a clean (rebuilt) torpedo table."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     nc.torpedo_table_rebuild(projectiles._active)
     assert not nc._k3_dirty
 
@@ -96,7 +95,7 @@ def _active_rows():
 def test_py_id_matches_id():
     from engine.appc.ships import ShipClass
     before = ShipClass()           # registered with the switch off
-    nc.configure(ON)
+    nc.configure({})
     after = ShipClass()            # registered with it on
     for ship in (before, after):
         assert _h.combat_dump(ship.__dict__["_nslot"])["py_id"] == id(ship)
@@ -378,31 +377,6 @@ def test_lead_accel_k_global_pushed(on):
     assert float(got).hex() == float(projectiles._LEAD_ACCEL_K).hex()
 
 
-# ── Switch off ───────────────────────────────────────────────────────────────
-
-def test_switch_off_still_keeps_the_table():
-    """K3's torpedo table follows the MIRROR, not the switch (phase 6
-    follow-up 4): with =0 the mirror is live (fire control native only, M9)
-    and the native render feed draws from the table, so every torpedo gets
-    a row and its writes reach it -- K3 itself does not run."""
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert not nc.enabled() and nc.fire_control_native()
-    nc.torpedo_table_rebuild(projectiles._active)
-    before = _h.combat_torp_size()
-    t = _fire()
-    assert "_k3_row" in t.__dict__
-    assert _h.combat_torp_size() == before + 1
-    t._age = 1.0
-    t.SetLifetime(3.0)
-    t._velocity = TGPoint3(1.0, 0.0, 0.0)
-    row = _row(t)
-    assert row["age"] == 1.0 and row["ttl"] == 3.0
-    assert tuple(row["vel"]) == (1.0, 0.0, 0.0)
-    projectiles.expire(t)
-    assert "_k3_row" not in t.__dict__
-    assert _h.combat_torp_size() == before
-
-
 # ── The visual record (native torpedo feed, Task 2) ─────────────────────────
 
 def TGColorA(r, g, b, a):
@@ -512,15 +486,16 @@ def test_a_disruptor_record_has_empty_textures(on):
 
 # ── Task 3 follow-ups: the record's lifetime and its audit ──────────────────
 
-def test_a_model_made_with_the_switch_off_is_recorded_for_a_switch_on_in_flight():
-    """Controller ruling: `_vis_native` is cached at Create*Model whatever
-    the switch, so turning native on with the torpedo in flight finds it."""
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
+def test_a_model_made_before_the_mirror_is_live_is_recorded_in_flight():
+    """Controller ruling: `_vis_native` is cached at Create*Model whether or
+    not the mirror is live, so a torpedo made before configure() (the
+    host's mission load) finds it once the mirror goes live in flight."""
+    nc.reset()
     t = _make_photon()
     projectiles.register(t)
     assert "_vis_native" in t.__dict__
     assert "_k3_row" not in t.__dict__
-    nc.configure(ON)
+    nc.configure({})
     nc.torpedo_table_rebuild(projectiles._active)
     _expect_visual(t, _row(t)["visual"])
 

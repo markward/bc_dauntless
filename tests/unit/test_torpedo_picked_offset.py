@@ -25,10 +25,10 @@ import App
 
 from engine.appc import articulation
 from engine.appc import part_severance
-from engine.appc import projectiles
 from engine.appc import subsystems
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.projectiles import Torpedo
+from tests.helpers import oracle_k3
 
 
 def _load_hardpoint(ship, name):
@@ -104,7 +104,7 @@ def _launch(target, offset):
 
 
 def _steer(t, target):
-    return projectiles._steer_point(t, target)
+    return oracle_k3._steer_point(t, target)
 
 
 def test_torpedo_at_pick_steers_to_body_point_all_flight(ships):
@@ -175,7 +175,7 @@ def test_an_unposed_target_is_byte_identical(ships):
         off = TGPoint3(*o)
         t = _launch(g, off)
         shift = rng.choice((None, (0.0, 0.0, 0.0), (100.0, -5.0, 0.25)))
-        got = projectiles._steer_point(t, g, shift)
-        want = projectiles._shifted(
+        got = oracle_k3._steer_point(t, g, shift)
+        want = oracle_k3._shifted(
             subsystems.target_offset_world(g, off, None), shift)
         assert _hx(got) == _hx(want), (i, o)

@@ -15,7 +15,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 class _Owned:
@@ -25,7 +24,7 @@ class _Owned:
 @pytest.fixture(autouse=True)
 def _live():
     nc.reset()
-    nc.configure(ON)
+    nc.configure({})
     yield
     nc.reset()
 
@@ -374,7 +373,7 @@ def _stage_world(mp):
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    nc.configure(ON)
+    nc.configure({})
     return list(iter_non_rock_ships())
 
 

@@ -88,11 +88,25 @@ def _ship(pSet, name, at=(0.0, 0.0, 0.0), radius=1.0):
     return s
 
 
+class _Cut:
+    """K4's cut as a mapping a test writes (``_kw()["max_count"] = n``):
+    damage_eligibility.DEFAULT_MAX_ELIGIBLE, which k4_update reads at each
+    call (Stage 3b moved it off the deleted select_eligible's keyword
+    default)."""
+
+    def __getitem__(self, key):
+        assert key == "max_count", key
+        return de.DEFAULT_MAX_ELIGIBLE
+
+    def __setitem__(self, key, value):
+        assert key == "max_count", key
+        de.DEFAULT_MAX_ELIGIBLE = value
+
+
 def _kw():
-    """The dict K4 reads max_count from: the stock select_eligible's
-    keyword defaults, as native_combat snapshotted them (k4_snapshot_stock).
-    A test changes the kernel's cut by writing it."""
-    return nc._k4_select.__kwdefaults__
+    """The cut K4 reads (_Cut). A test changes the kernel's cut by writing
+    it, and restores it."""
+    return _Cut()
 
 
 def _want(player, ships):
@@ -381,8 +395,8 @@ def test_k4_duplicate_ship_is_left_out(pool, monkeypatch):
     assert got == _want(player, ships)
 
 
-# The engine's select_eligible and _radius while they exist (Stage 3b Task
-# 6 may delete them: their patch then has nothing to stand for).
+# The engine's select_eligible and _radius were deleted in Stage 3b Task 6
+# (the oracle holds them): hasattr leaves them out.
 _PATCH_TARGETS = tuple((m, n) for m, n in (
     (de, "select_eligible"), (de, "_radius"), (frames, "system_distance"),
     (frames, "offset_between"), (frames, "frame_of"),

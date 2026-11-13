@@ -181,8 +181,7 @@ def _assets(monkeypatch, tmp_path):
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
 
 
-def test_compute_rows_nest_under_their_parents_with_the_switch_on(
-        monkeypatch, _assets):
+def test_compute_rows_nest_under_their_parents(monkeypatch, _assets):
     from tests.helpers import k1_fight as k1d
     frames = _fight(monkeypatch, k1d.ON)
     seen = set()
@@ -204,12 +203,13 @@ def test_compute_rows_nest_under_their_parents_with_the_switch_on(
     assert [_h.combat_compute_take(k) for k in range(6)] == [(0.0, 0)] * 6
 
 
-def test_only_k1_compute_rows_with_the_switch_off(monkeypatch, _assets):
-    """With DAUNTLESS_NATIVE_COMBAT=0 K0, K2, K3 and K4 run in Python, so
-    they record no compute row; fire control is native whatever the switch
-    (fire control native only, M9), so K1's rows still appear."""
+def test_only_k1_compute_rows_in_the_oracle_arm(monkeypatch, _assets):
+    """In the oracle arm (k1_fight.ORACLE) K0, K2, K3 and K4 are run by
+    their frozen Python oracles, so they record no compute row; fire
+    control is native in every arm (fire control native only, M9), so K1's
+    rows still appear: a row is recorded by the kernel that ran, only."""
     from tests.helpers import k1_fight as k1d
-    frames = _fight(monkeypatch, k1d.OFF)
+    frames = _fight(monkeypatch, k1d.ORACLE)
     seen = set()
     for raw, _ in frames:
         seen |= _compute_rows(raw)

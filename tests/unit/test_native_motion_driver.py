@@ -923,7 +923,6 @@ def test_audit_clean_with_native_motion(monkeypatch, tmp_path):
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     monkeypatch.delenv("DAUNTLESS_NATIVE_MOTION", raising=False)
     monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "8")

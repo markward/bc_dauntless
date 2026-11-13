@@ -32,7 +32,7 @@ from engine.appc.subsystems import (  # noqa: E402
 def _switch():
     nc.reset()
     nc.configure({})
-    assert nc.enabled()
+    assert nc._enabled
     yield
     nc.reset()
 

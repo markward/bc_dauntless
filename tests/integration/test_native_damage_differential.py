@@ -199,7 +199,6 @@ class _World:
     """One arm: the world, the script, the per-step record."""
 
     def __init__(self, mp, env):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         nc.reset()
         eq.reset()

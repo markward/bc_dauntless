@@ -1,6 +1,6 @@
 import App
 
-from engine.appc import native_combat, native_subsystems, passive_state
+from engine.appc import native_combat, native_subsystems
 from engine.core import frame_profiler as _prof
 
 TICK_RATE = 60
@@ -28,7 +28,6 @@ class GameLoop:
         death check among them (effect_queue.boundary). The host passes
         False: its boundaries are the per-tick combat flush and the frame's
         end (host_loop)."""
-        passive_state.configure()
         native_combat.configure()
         # Kernel M flies the motion stage (DAUNTLESS_NATIVE_MOTION, on
         # unless =0): after the mirror is live, which it needs.

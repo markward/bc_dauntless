@@ -413,12 +413,9 @@ def test_the_feed_counts_native_frames_and_skips(beam_scene, monkeypatch):
     # ... and back to the TrackedInstances: its table is sent again.
     ok, phasers, tractors = _native_feed(bs.ships, bs.ship_instances)
     assert ok and (phasers, tractors) == want
-    # The switch off: native too.
-    monkeypatch.setattr(nc, "_switch", False)
-    ok, phasers, tractors = _native_feed(bs.ships, bs.ship_instances)
-    assert ok and (phasers, tractors) == want
+    # (The switch-off arm went with the switch, Stage 3b.)
     assert nc.beam_feed_counts() == {
-        "native": 5, "skips": dict(zero, ship_row=2, blocker=pairs)}
+        "native": 4, "skips": dict(zero, ship_row=2, blocker=pairs)}
     nc.reset()
     assert nc.beam_feed_counts() == {"native": 0, "skips": zero}
 
@@ -507,13 +504,14 @@ def test_beam_scene_matches_the_golden(beam_scene):
 
 def _python_drawn_ends(ships, ship_instances):
     """Each firing phaser bank's end as the damage step's Python reference
-    picks its contact (host_loop._phaser_step_bank, beam_blockers): the
-    target's bubble entry or hull point, unless beam_blockers.first_blocker
-    finds something nearer -- then its bubble entry, else its point. In the
+    picks its contact (the former host_loop._phaser_step_bank, now K2's
+    frozen oracle tests/helpers/oracle_k2.py; beam_blockers): the target's
+    bubble entry or hull point, unless beam_blockers.first_blocker finds
+    something nearer -- then its bubble entry, else its point. In the
     feed's order (ship, firing bank), RENDER space; and how many were
     blocked, by tier. Every ship in one set (the scene's premise)."""
-    from engine import host_loop
     from engine.appc import beam_blockers, combat
+    from tests.helpers import oracle_k2
     from engine.appc.math import TGPoint3
     from engine.systems import frames
     view = frames.viewing_set()
@@ -528,7 +526,7 @@ def _python_drawn_ends(ships, ship_instances):
                 continue
             assert frames.containing_set(target) is \
                 frames.containing_set(ship), "premise: one set"
-            target_pos, _sub = host_loop._phaser_aim_point(ship, target)
+            target_pos, _sub = oracle_k2._phaser_aim_point(ship, target)
             emitter = bank._strip_emit_position(target_pos)
             dx = target_pos.x - emitter.x
             dy = target_pos.y - emitter.y

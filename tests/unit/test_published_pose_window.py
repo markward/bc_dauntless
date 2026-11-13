@@ -263,7 +263,7 @@ def synthetic():
     from engine.appc import native_combat as nc
     from engine.core import step_memo
     nc.reset()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     step_memo.forget()
     App.g_kTimerManager._time = 0.0
     yield nc

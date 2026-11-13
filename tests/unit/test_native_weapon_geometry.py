@@ -36,7 +36,6 @@ from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import k1_reference as ref  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261031
 CASES = 2000
 NAN = float("nan")
@@ -74,8 +73,8 @@ class World:
 
 @pytest.fixture
 def world():
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     w = World()
     w.set = App.SetClass_Create()
     App.g_kSetManager.AddSet(w.set, "native_geometry")

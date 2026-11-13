@@ -388,7 +388,6 @@ def _check_native_ran(ref, nat, ticks=TICKS):
     # playing, and those stops compared.
     assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
     assert c["k0_records"]["DONE"] == ticks, c["k0_records"]
-    assert not any(c["k0_python_step_reasons"].values()), c
     # Every owned watcher's value equalled its row's `_watch_value`, every
     # tick (the old value K0's WATCH carries).
     assert nat.watch_checked >= ticks, nat.watch_checked

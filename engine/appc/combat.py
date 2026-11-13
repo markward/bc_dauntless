@@ -626,12 +626,12 @@ def apply_hit(*args, **kwargs) -> None:
     from engine.core import step_memo
     step_memo.forget()
     try:
-        # With native combat on the native hit stands in (native damage
-        # Task 3; native_combat.apply_hit), else -- or when it hands back --
-        # the Python reference.
+        # The native hit stands in (native damage Task 3;
+        # native_combat.apply_hit); a call it refuses (a representability
+        # case) takes the Python path, so no SDK-forced hit becomes a
+        # silent no-op (Stage 3b spec §4.5; the damage state is 3d's).
         from engine.appc import native_combat
-        if native_combat._switch and native_combat.apply_hit(*args,
-                                                             **kwargs):
+        if native_combat.apply_hit(*args, **kwargs):
             return None
         return _apply_hit(*args, **kwargs)
     finally:

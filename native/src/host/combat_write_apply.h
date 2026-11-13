@@ -9,15 +9,14 @@
 // (class, field), same values and value types, same exceptions.
 //
 // THE CONTEXT (combat_set_applier). The driver hands the binding, once per
-// session, a 6-tuple
-//   (pins, registry, walk, kinds, wake, python_setters)
+// session, a 5-tuple
+//   (pins, registry, walk, kinds, python_setters)
 //   pins            the walk's handle -> object dict (`_K1Walk.pins`)
 //   registry        native_combat._registry (`.get(h)`: object or None)
 //   walk            the `_K1Walk` (its `materialise(n, h)`, its `walk`)
 //   kinds           a mapping (type, field) -> apply kind; the binding asks
 //                   it once per (type, field) and caches the answer until a
 //                   context with ANOTHER kinds object is set
-//   wake            passive_state.wake
 //   python_setters  (type, field) -> (setter, value kind PLAIN/REF/REFS),
 //                   read for a PYTHON-kind field
 // and restores the previous one when the session ends (the K1 sessions
@@ -29,15 +28,12 @@
 //   REF      value = walk.obj(value) (pins, else registry checked by
 //            `_nslot`; -1 is None), then PLAIN
 //   REFS     value = a NEW list [walk.obj(h) for h in value], then PLAIN
-//   WAKE     PLAIN, then passive_state.wake(obj) when
-//            obj.__dict__.get("_passive_asleep", False) is true
-//            (WakeField.__set__)
 //   PYTHON   the reference's quiet setter, setter(obj, value), its value
 //            converted first by the setter's value kind
 //   SLOT     in place: obj.__dict__[field][index] = value (K0)
 //   WATCHER  obj.__dict__[field].__dict__["_value"] = value, `field` the
 //            attribute holding the FloatRangeWatcher, "_charge_watcher" (K0)
-// The first five are a property of (type, field) (the kinds mapping); SLOT
+// The first four are a property of (type, field) (the kinds mapping); SLOT
 // and WATCHER are a property of the WRITE: its value is an ApplySlot or an
 // ApplyWatcher (below), whatever the field's descriptor. A walk-offset
 // marker (combat::K1WalkOffset) is a value too: walk.materialise(walk,
@@ -72,7 +68,7 @@
 // one being handled (as inside apply_writes' `except`).
 //
 // The GIL is held throughout; Python runs inside (materialise, the PYTHON
-// setters, wake's hook), exactly the Python the reference runs.
+// setters), exactly the Python the reference runs.
 //
 // THE LEAN K0 APPLY (phase 6 A2). A K0 record's log is applied by its own
 // path, write for write what the general one does:
@@ -80,17 +76,11 @@
 //     live object carrying the handle as its `_nslot`, and its __dict__,
 //     held for the run. No pins dict (the objects are held by the run);
 //   - the field's apply kind asked once per (type, field) and kept by type,
-//     not looked up per write; PLAIN and WAKE stores go straight into the
-//     dict, a slot into its list, a watcher value into its `_value`;
-//   - a WAKE field's wake check (`_passive_asleep`) always made: K0 never
-//     puts a weapon to sleep, but one the Python walk put to sleep (native
-//     combat switched on mid-run) may still be asleep. Within a run
-//     a falsy answer is kept until Python next runs (a wake, a general-path
-//     write);
+//     not looked up per write; PLAIN stores go straight into the dict, a
+//     slot into its list, a watcher value into its `_value`;
 //   - a write whose value Python already holds -- an exact float with the
 //     same bits (-0.0 is not 0.0), the same bool, the same exact int -- is
-//     not stored (K0ApplyStats::identical); a WAKE field's wake check still
-//     runs (WakeField.__set__ wakes on an equal value too). Python's object
+//     not stored (K0ApplyStats::identical). Python's object
 //     is the reference, not the mirror: an int equal to the float is
 //     replaced by the float, as Python's arithmetic replaces it.
 // Anything else -- a run whose handle the registry does not answer with a
@@ -120,7 +110,6 @@ enum class ApplyKind : int {
     PLAIN = 0,
     REF,
     REFS,
-    WAKE,
     PYTHON,
     SLOT,
     WATCHER,

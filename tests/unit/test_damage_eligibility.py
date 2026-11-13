@@ -1,8 +1,15 @@
 """Per-frame eligibility: player always included; remaining slots filled by a
-proximity+size score; capped at max_count. Deterministic for fixed inputs."""
+proximity+size score; capped at max_count. Deterministic for fixed inputs.
+
+The selection is the native K4 kernel's since native App layer Stage 3b; its
+rules are pinned here on K4's frozen Python oracle
+(tests/helpers/oracle_k4.py, select_eligible), which
+tests/unit/test_native_k4_eligibility.py proves K4 equal to on real ships.
+"""
 import pytest
 
 from engine.appc import damage_eligibility as de
+from tests.helpers import oracle_k4
 
 
 class _Pt:
@@ -50,7 +57,7 @@ def _clean():
 def test_player_always_eligible_even_if_far_and_small():
     player = _Ship(pos=(1000.0, 0.0, 0.0), radius=0.1)
     near_big = _Ship(pos=(1.0, 0.0, 0.0), radius=50.0)
-    ids = de.select_eligible(player, [player, near_big], max_count=1)
+    ids = oracle_k4.select_eligible(player, [player, near_big], max_count=1)
     assert id(player) in ids
     assert id(near_big) not in ids
 
@@ -58,7 +65,7 @@ def test_player_always_eligible_even_if_far_and_small():
 def test_cap_respected():
     player = _Ship()
     others = [_Ship(pos=(float(i), 0.0, 0.0), radius=1.0) for i in range(1, 10)]
-    ids = de.select_eligible(player, [player] + others, max_count=4)
+    ids = oracle_k4.select_eligible(player, [player] + others, max_count=4)
     assert len(ids) == 4
     assert id(player) in ids
 
@@ -67,7 +74,7 @@ def test_nearest_preferred_for_equal_size():
     player = _Ship(pos=(0.0, 0.0, 0.0))
     near = _Ship(pos=(2.0, 0.0, 0.0), radius=1.0)
     far = _Ship(pos=(500.0, 0.0, 0.0), radius=1.0)
-    ids = de.select_eligible(player, [player, near, far], max_count=2)
+    ids = oracle_k4.select_eligible(player, [player, near, far], max_count=2)
     assert id(near) in ids
     assert id(far) not in ids
 
@@ -76,7 +83,7 @@ def test_largest_preferred_for_equal_distance():
     player = _Ship(pos=(0.0, 0.0, 0.0))
     big = _Ship(pos=(10.0, 0.0, 0.0), radius=80.0)
     small = _Ship(pos=(10.0, 0.0, 0.0), radius=1.0)
-    ids = de.select_eligible(player, [player, big, small], max_count=2)
+    ids = oracle_k4.select_eligible(player, [player, big, small], max_count=2)
     assert id(big) in ids
     assert id(small) not in ids
 
@@ -84,7 +91,7 @@ def test_largest_preferred_for_equal_distance():
 def test_select_without_player_uses_size_only():
     big = _Ship(pos=(999.0, 0.0, 0.0), radius=50.0)
     small = _Ship(pos=(0.0, 0.0, 0.0), radius=1.0)
-    ids = de.select_eligible(None, [big, small], max_count=1)
+    ids = oracle_k4.select_eligible(None, [big, small], max_count=1)
     assert id(big) in ids
     assert id(small) not in ids
 
@@ -102,33 +109,31 @@ def test_player_always_wins_over_zero_cap():
     # Degenerate max_count=0: player-always (spec §4) overrides the cap.
     player = _Ship()
     other = _Ship(pos=(1.0, 0.0, 0.0))
-    ids = de.select_eligible(player, [player, other], max_count=0)
+    ids = oracle_k4.select_eligible(player, [player, other], max_count=0)
     assert ids == frozenset({id(player)})
 
 
 def test_all_zero_radii_no_divide_by_zero():
     player = _Ship(radius=0.0)
     other = _Ship(pos=(1.0, 0.0, 0.0), radius=0.0)
-    ids = de.select_eligible(player, [player, other], max_count=2)
+    ids = oracle_k4.select_eligible(player, [player, other], max_count=2)
     assert id(player) in ids and id(other) in ids
 
 
 def test_empty_ship_list_returns_player_only():
     player = _Ship()
-    assert de.select_eligible(player, [], max_count=4) == frozenset({id(player)})
+    assert oracle_k4.select_eligible(player, [], max_count=4) == frozenset({id(player)})
 
 
 @pytest.fixture
-def python_arm():
-    """update()'s Python arm (select_eligible), pinned: these ships are
-    fakes with no mirror row, which native K4 leaves out of the step (Stage
-    3b: K4 always decides; tests/unit/test_native_k4_eligibility.py covers
-    it on real ships)."""
-    from engine.appc import native_combat as nc
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
+def python_arm(monkeypatch):
+    """update()'s glue (the player resolved via App, the set stored) with
+    K4's frozen oracle selecting (oracle_k4.install): these ships are fakes
+    with no mirror row, which native K4 leaves out of the step (Stage 3b:
+    K4 always decides; tests/unit/test_native_k4_eligibility.py covers it
+    on real ships)."""
+    oracle_k4.install(monkeypatch)
     yield
-    nc.reset()
-    nc.configure()
 
 
 def test_update_falls_back_when_no_game(monkeypatch, python_arm):
@@ -182,7 +187,7 @@ def test_a_ship_in_another_frame_gets_no_proximity_credit():
         near_raw_only = _Ship(pos=(1.0, 0.0, 0.0), radius=10.0, pSet=qb)
         # Player-always claims one slot (spec §4); max_count=2 leaves exactly
         # one contested slot.
-        ids = de.select_eligible(player, [near_raw_only, far_in_frame], max_count=2)
+        ids = oracle_k4.select_eligible(player, [near_raw_only, far_in_frame], max_count=2)
         assert ids == frozenset({id(player), id(far_in_frame)})
     finally:
         # load_region() and AddSet() above register into the shared set

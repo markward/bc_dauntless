@@ -56,7 +56,6 @@ def arm(request, monkeypatch):
     native = request.param == "native"
     if not nc.available():
         pytest.skip("native combat bindings not built")
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
     if not native:

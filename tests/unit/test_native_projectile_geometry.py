@@ -4,7 +4,9 @@ K3, Task 3; native/src/combat/src/projectile_geometry.cc).
 Each test builds real ships and torpedoes with native combat on, randomises
 poses, velocities, guidance fields, sets and frames (seeded
 random.Random(20261101), 2,000 cases each) and compares the `combat_test_*`
-binding with the Python function it ports BY float.hex(): no tolerance
+binding with the Python function it ports -- K3's frozen oracle
+(tests/helpers/oracle_k3.py: `_guide`, `_steer_point`; the engine's copies
+went in native App layer Stage 3b) -- BY float.hex(): no tolerance
 anywhere. docs/reference/engine/native-combat/k3-k4-map.md sections A1.1-A1.3
 and A3 (B1, G1-G12, A1-A8) are the specification.
 
@@ -47,8 +49,8 @@ from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
+from tests.helpers import oracle_k3  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261101
 CASES = 2000
 NAN = float("nan")
@@ -116,8 +118,8 @@ class World:
 
 @pytest.fixture
 def world():
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     nc.torpedo_table_rebuild(projectiles._active)
     w = World()
     w.sets = {name: _make_set(name) for name in SET_NAMES}
@@ -220,7 +222,7 @@ def _native_guide(t, dt, use_memo=False):
         off = frames.offset_between(frames.containing_set(t),
                                     frames.containing_set(target))
         saved_key = t._mount_key
-        p = projectiles._steer_point(t, target, off)
+        p = oracle_k3._steer_point(t, target, off)
         r = _h.combat_test_guide_torpedo_resume(
             _row(t), dt, target_h, speed, torp_pos, _xyz(p))
         t._mount_key = saved_key
@@ -240,7 +242,7 @@ def _latch(t):
 
 def _python_guide(t, dt):
     before = {n: getattr(t, n) for n in GUIDE_FIELDS}
-    projectiles._guide(t, dt)
+    oracle_k3._guide(t, dt)
     writes = [(n, _hx(getattr(t, n))) for n in GUIDE_FIELDS
               if getattr(t, n) is not before[n]]
     return writes, _latch(t)
@@ -431,8 +433,8 @@ def test_steer_point_matches(world):
             t.SetTargetOffset(_rand_vec(rng, 3.0))
         # The first call attributes the mount (writes _mount_key); the
         # native function answers for an attributed shot.
-        projectiles._steer_point(t, target, off)
-        want = projectiles._steer_point(t, target, off)
+        oracle_k3._steer_point(t, target, off)
+        want = oracle_k3._steer_point(t, target, off)
         offset = t._target_offset
         mount = t._mount_key[4] if t._mount_key is not None else None
         got = _h.combat_test_steer_point(
@@ -483,7 +485,7 @@ def test_steer_point_posed_pick_matches(world):
         t._target_ship = target
         t.SetTargetOffset(TGPoint3(*off))
         t._mount_key = (target,) + off + (None,)
-        want = projectiles._steer_point(t, target, shift)
+        want = oracle_k3._steer_point(t, target, shift)
         got = _h.combat_test_steer_point(_slot(target), off, -1, shift)
         assert _hx(got) == _hx(want), (i, off)
         posed += i % 2
@@ -530,7 +532,7 @@ def _setup_guide_case(w, rng, i):
                           if rng.random() < 0.5 else _rand_vec(rng, 3.0))
         target._scale = rng.choice((1.0, rng.uniform(0.2, 4.0)))
         if mode == 1:                     # already attributed
-            projectiles._steer_point(t, target, (0.0, 0.0, 0.0))
+            oracle_k3._steer_point(t, target, (0.0, 0.0, 0.0))
     elif mode == 3 or mode == 4:          # cloaked: the last-seen point
         target = w.wb_a1
         w.cloak.InstantCloak()
@@ -731,7 +733,7 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
     t._velocity = TGPoint3(0.0, 10.0, 0.0)
     pick = (0.5, 1.0, -0.25)
     t.SetTargetOffset(TGPoint3(*pick))
-    projectiles._steer_point(t, target, (0.0, 0.0, 0.0))     # attributed
+    oracle_k3._steer_point(t, target, (0.0, 0.0, 0.0))     # attributed
     assert t._mount_key[4] is None
     try:
         drift, occ = _clocks()
@@ -743,7 +745,7 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
             got = _h.combat_test_steer_point(
                 _slot(target), pick, -1, (0.0, 0.0, 0.0))
             assert _hx(got) == _hx(want), deg
-            assert _hx(projectiles._steer_point(
+            assert _hx(oracle_k3._steer_point(
                 t, target, (0.0, 0.0, 0.0))) == _hx(want), deg
             _reset_sensors()
             r = _h.combat_test_guide_torpedo(_row(t), 1.0 / 60.0, False,

@@ -28,6 +28,7 @@ from engine.appc.ships import ShipClass
 from engine.appc import collisions
 from engine.systems import frames
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import oracle_k3
 
 
 @pytest.fixture(autouse=True)
@@ -170,7 +171,7 @@ def _torpedo_from(src, vx, vy, vz):
 
 
 def test_torpedo_does_not_hit_a_ship_at_its_coords_in_another_set():
-    from engine.appc.projectiles import update_all
+    from tests.helpers.oracle_k3 import update_all
     a_set, b_set = _set("A"), _set("B")
     src = _ship(-100.0, 0.0, 0.0)
     a_set.AddObjectToSet(src, "Src")
@@ -182,7 +183,7 @@ def test_torpedo_does_not_hit_a_ship_at_its_coords_in_another_set():
 
 
 def test_torpedo_does_hit_a_ship_at_its_coords_in_its_own_set():
-    from engine.appc.projectiles import update_all
+    from tests.helpers.oracle_k3 import update_all
     a_set = _set("A")
     src = _ship(-100.0, 0.0, 0.0)
     a_set.AddObjectToSet(src, "Src")
@@ -194,7 +195,7 @@ def test_torpedo_does_hit_a_ship_at_its_coords_in_its_own_set():
 
 
 def _homing_torpedo(target_set):
-    from engine.appc.projectiles import update_all
+    from tests.helpers.oracle_k3 import update_all
     a_set = _set("A")
     b_set = a_set if target_set == "A" else _set("B")
     src = _ship(0.0, 0.0, 0.0)
@@ -488,7 +489,6 @@ def test_same_set_collision_events_carry_the_identical_point(monkeypatch):
 # test runs in the SHIP's set-local coordinates, homing in the torpedo's.
 
 def test_torpedo_hits_a_ship_in_another_region_at_its_system_position():
-    from engine.appc import projectiles
     ona1 = load_region("Ona", "Ona1")
     ona2 = load_region("Ona", "Ona2")
     off = frames.offset_between(ona1, ona2)
@@ -498,12 +498,11 @@ def test_torpedo_hits_a_ship_in_another_region_at_its_system_position():
     assert t.GetContainingSet() is ona1
     target = _ship(-off[0] + 30.0, -off[1], -off[2], radius=20.0)
     ona2.AddObjectToSet(target, "Target")
-    hits = projectiles.update_all(1.0, [target])
+    hits = oracle_k3.update_all(1.0, [target])
     assert [(h[0], h[1]) for h in hits] == [(t, target)]
 
 
 def test_torpedo_homes_on_a_target_in_another_region_of_its_system():
-    from engine.appc import projectiles
     ona1 = load_region("Ona", "Ona1")
     ona2 = load_region("Ona", "Ona2")
     off = frames.offset_between(ona1, ona2)
@@ -515,13 +514,12 @@ def test_torpedo_homes_on_a_target_in_another_region_of_its_system():
     t._target_ship = target
     t._guidance_lifetime = 10.0
     t._max_angular_accel = 1.0
-    projectiles._guide(t, 0.1)
+    oracle_k3._guide(t, 0.1)
     assert t._velocity.x > 0.5
 
 
 def test_torpedo_resolves_through_its_own_set_after_its_source_leaves():
     """Review Focus 5."""
-    from engine.appc import projectiles
     ona1 = load_region("Ona", "Ona1")
     src = _ship(0.0, 0.0, 0.0)
     ona1.AddObjectToSet(src, "Src")
@@ -532,5 +530,5 @@ def test_torpedo_resolves_through_its_own_set_after_its_source_leaves():
     assert t.GetContainingSet() is ona1
     target = _ship(30.0, 0.0, 0.0, radius=20.0)
     ona1.AddObjectToSet(target, "Target")
-    hits = projectiles.update_all(1.0, [src, target])
+    hits = oracle_k3.update_all(1.0, [src, target])
     assert [(h[0], h[1]) for h in hits] == [(t, target)]

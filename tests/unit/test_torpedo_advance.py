@@ -7,7 +7,8 @@ import pytest
 
 from tests.helpers.one_set import InSet, one_set_for, share_one_set
 from engine.appc.math import TGPoint3, TGMatrix3
-from engine.appc.projectiles import Torpedo, register, update_all, _active, _guide
+from engine.appc.projectiles import Torpedo, register, _active
+from tests.helpers.oracle_k3 import _guide, update_all
 from engine.appc.subsystems import ShipSubsystem
 
 

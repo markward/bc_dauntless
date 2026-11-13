@@ -174,7 +174,6 @@ def _pods(ship):
 
 def _build(mp, env, ships):
     """combat_stress for its set and player, then the cast (module doc)."""
-    mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
     mp.setenv("DAUNTLESS_COMBAT_SHIPS", ships)

@@ -79,20 +79,20 @@ def test_a_torpedo_tube_aims_at_the_DRAWN_cannon():
 
 
 def test_a_torpedo_in_flight_steers_at_the_DRAWN_cannon():
-    from engine.appc.projectiles import _steer_point
+    from tests.helpers.oracle_k3 import _steer_point
     torp = types.SimpleNamespace(_target_offset=TGPoint3(*STAR_CANNON))
     assert _xyz(_steer_point(torp, _BoP())) == pytest.approx(_drawn(_BoP()))
 
 
 def test_wings_down_the_offset_resolves_exactly_as_before():
-    from engine.appc.projectiles import _steer_point
+    from tests.helpers.oracle_k3 import _steer_point
     torp = types.SimpleNamespace(_target_offset=TGPoint3(*STAR_CANNON))
     got = _xyz(_steer_point(torp, _BoP(wings_up=False)))
     assert got == pytest.approx(tuple(t + v for t, v in zip(TARGET_POS, STAR_CANNON)))
 
 
 def test_an_unrigged_target_is_unchanged():
-    from engine.appc.projectiles import _steer_point
+    from tests.helpers.oracle_k3 import _steer_point
     torp = types.SimpleNamespace(_target_offset=TGPoint3(*STAR_CANNON))
     got = _xyz(_steer_point(torp, _BoP(leaf="galaxy")))
     assert got == pytest.approx(tuple(t + v for t, v in zip(TARGET_POS, STAR_CANNON)))
@@ -134,7 +134,7 @@ def test_a_manual_pick_on_a_raised_wing_is_STORED_as_the_point_hit():
 def test_a_manual_pick_on_a_raised_wing_is_AIMED_where_it_was_picked():
     """Phasers under Manual Aim go through the same helper: the stored pick
     is a plain body point, so it lands where it was picked."""
-    from engine.host_loop import _phaser_aim_point
+    from tests.helpers.oracle_k2 import _phaser_aim_point
     target = _BoP()
     picked = _drawn(target)
     player = _pick(target, picked)

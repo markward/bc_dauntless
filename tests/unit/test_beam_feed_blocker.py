@@ -4,8 +4,9 @@ case 11).
 
 The scene is Task 2's (tests/integration/test_beam_blocking_python.py):
 shooter at the origin, blocker 50 GU up +Y, target 100 GU up +Y, in the
-viewed set. The native combat switch is off, so the Python phaser step runs
-and `host_loop._phaser_contact` (spied) receives the contact it lands; then
+viewed set. The Python phaser step runs -- K2's frozen oracle
+(tests/helpers/oracle_k2.py, installed by k1_fight.install_oracles) -- and
+its `_phaser_contact` (spied) receives the contact it lands; then
 the native beam feed (native_combat.beam_feed, no Python copy) draws the
 same bank. Headless the native mesh trace never hits, so the blocker is a
 shielded ship with a seeded hull box: it blocks at its shield bubble, as in
@@ -27,7 +28,9 @@ from engine.appc.subsystems import (
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from engine.systems import frames
 from tests.helpers import native_render_feeds
+from tests.helpers import oracle_k2
 from tests.helpers.beams import prime_lit_banks
+from tests.helpers.k1_fight import install_oracles
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.native_render_feeds import beam_dict, f32
 from tests.helpers.viewed_set import viewed  # noqa: F401  (fixture)
@@ -68,13 +71,15 @@ class Scene:
 
 @pytest.fixture
 def scene(viewed, monkeypatch):
-    # The Python phaser step (the mirror stays live: the feed reads it).
-    monkeypatch.setattr(nc, "_switch", False)
+    # The Python phaser step, K2's frozen oracle with the other oracles and
+    # the Python damage path (k1_fight.install_oracles; the mirror stays
+    # live: the feed reads it).
+    install_oracles(monkeypatch)
     frames.reset_render_origin()
     s = Scene()
     s.set = viewed
     s.contacts = []
-    real = host_loop._phaser_contact
+    real = oracle_k2._phaser_contact
 
     def spy(*a, **k):
         # (ship, sys_, bank, target, dist, dt, flush_dwell, level,
@@ -82,7 +87,7 @@ def scene(viewed, monkeypatch):
         s.contacts.append((a[2], a[3], a[8], a[10]))
         return real(*a, **k)
 
-    monkeypatch.setattr(host_loop, "_phaser_contact", spy)
+    monkeypatch.setattr(oracle_k2, "_phaser_contact", spy)
 
     def add(name, at, shielded=False, box=4.0):
         ship = ShipClass_Create(name)

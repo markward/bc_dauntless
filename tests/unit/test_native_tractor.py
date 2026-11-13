@@ -32,7 +32,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
@@ -45,10 +44,8 @@ AHEAD = 30.0            # GU: inside TRACTOR_MAX_RANGE_GU (120)
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -323,7 +320,7 @@ def test_tractor_events_are_queue_entries(world):
 
 def test_firing_write_and_the_starvation_stop(world):
     """A `_firing` write the kernels log goes through the beam's own setter
-    (NativeWakeField): K1's grip lights the beam, and K0's power-starvation
+    (a NativeField): K1's grip lights the beam, and K0's power-starvation
     stop puts it out natively."""
     g, v = world.ships["Galaxy"], world.ships["Vorcha"]
     tractors = g.GetTractorBeamSystem()

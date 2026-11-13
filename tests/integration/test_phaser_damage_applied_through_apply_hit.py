@@ -89,13 +89,14 @@ def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch
     it, not target.GetWorldLocation(). Task 4: the mesh trace routes through
     host_io, so the test patches that wrapper.
 
-    The Python loop body's (native combat off): the native kernel obeys
-    neither a patched trace nor a spy on apply_hit (the Appc contract,
-    Stage 3b §4.2; test_native_k2_refusals), and Stage 3b Task 6 makes this
-    loop body a test oracle."""
+    The Python loop body's, now K2's frozen oracle (tests/helpers/
+    oracle_k2.py, installed with the other oracles and the Python damage
+    path: k1_fight.install_oracles): the native kernel obeys neither a
+    patched trace nor a spy on apply_hit (the Appc contract, Stage 3b §4.2;
+    test_native_k2_refusals)."""
     from engine import host_io
-    from engine.appc import native_combat
-    native_combat.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
+    from tests.helpers.k1_fight import install_oracles
+    install_oracles(monkeypatch)
     ship = galaxy_red
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):

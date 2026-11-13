@@ -47,8 +47,8 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(autouse=True)
 def _native():
     nc.reset()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     yield
     nc.reset()
 

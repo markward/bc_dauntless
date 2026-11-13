@@ -27,7 +27,6 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers.subsystem_stage import tick_subsystem
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -97,8 +96,8 @@ def _assert_mirrored(obj, field):
 
 
 def test_every_sensor_field_writes_through():
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     ship = _warbird()
     other = _warbird("Other", reload=False)
     sensors = ship.GetSensorSubsystem()
@@ -224,7 +223,7 @@ def test_every_sensor_field_writes_through():
 
 
 def test_known_objects_clear_when_player_leaves_set(monkeypatch):
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc import sensor_contacts
     ship = _warbird()
     other = _warbird("Other", reload=False)
@@ -238,7 +237,7 @@ def test_known_objects_clear_when_player_leaves_set(monkeypatch):
 
 
 def test_property_max_condition_shared_template():
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc.properties import SensorProperty
     from engine.appc.subsystems import SensorSubsystem
     prop = SensorProperty("Sensor Array")
@@ -255,7 +254,7 @@ def test_property_max_condition_shared_template():
 
 
 def test_rock_reclassify_pushes():
-    nc.configure(ON)
+    nc.configure({})
     from engine.rocks.rock import maybe_become_rock, RockClass_Create
     ship = App.ShipClass_Create("Rock 1")
     assert _dump(ship)["is_rock"] == 0
@@ -288,7 +287,7 @@ def test_finalize_unregisters():
 def test_stale_handle_after_clear_unregisters_silently():
     """R2: after a test's combat_clear() every handle is stale. A push or the
     finalizer's unregister must drop the object's slot, never raise."""
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     from engine.core import ids
     sub = SensorSubsystem("Stale")
@@ -306,9 +305,8 @@ def test_stale_handle_after_clear_unregisters_silently():
 
 def test_unconfigured_pushes_nothing_then_resync_catches_up():
     """Before configure() (a fresh process; here, after reset()) objects
-    register but nothing is pushed; configure() resyncs every row. The
-    switch no longer stops the pushes: fire control reads the mirror
-    whatever it says (fire control native only, M9)."""
+    register but nothing is pushed; configure() resyncs every row, and
+    every write pushes from then on."""
     from engine.appc.subsystems import SensorSubsystem
     assert not nc._enabled                      # reset(): the mirror is off
     sub = SensorSubsystem("Off")
@@ -318,38 +316,32 @@ def test_unconfigured_pushes_nothing_then_resync_catches_up():
     row = _dump(sub)
     assert row["_base_sensor_range"] != 777.25
     assert row["_condition"] != 0.5
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert nc.fire_control_native() and not nc.enabled()
+    nc.configure({})
+    assert nc.fire_control_native()
     row = _dump(sub)
     assert row["_base_sensor_range"] == 777.25
     assert row["_condition"] == 0.5
     assert row["has_parent_ship_getter"] == 1
-    sub.SetBaseSensorRange(555.5)               # =0 still pushes
+    sub.SetBaseSensorRange(555.5)               # live: pushed at once
     assert _dump(sub)["_base_sensor_range"] == 555.5
 
 
-def test_configure_switch_values():
+def test_configure_audit_values():
+    """configure() makes the mirror live and reads only the audit (there
+    is no switch since Stage 3b: tests/unit/test_switch_deleted.py)."""
     nc.configure({})
-    assert nc.enabled() and not nc.audit_enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert not nc.enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-    assert nc.enabled() and not nc.audit_enabled()
+    assert nc._enabled and not nc.audit_enabled()
     nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert nc.enabled() and nc.audit_enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0",
-                  "DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert nc.enabled() and nc.audit_enabled()      # the audit implies on
+    assert nc._enabled and nc.audit_enabled()
+    nc.configure({})
+    assert nc._enabled and not nc.audit_enabled()
 
 
-def test_game_loop_reads_the_switch(monkeypatch):
+def test_game_loop_makes_the_mirror_live():
     from engine.core.loop import GameLoop
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "0")
+    assert not nc._enabled
     GameLoop()
-    assert not nc.enabled() and nc.fire_control_native()
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT")
-    GameLoop()
-    assert nc.enabled() and nc.fire_control_native()
+    assert nc._enabled and nc.fire_control_native()
 
 
 def test_self_check_passes_on_this_interpreter():
@@ -361,8 +353,8 @@ def test_self_check_names_the_mismatch(monkeypatch):
     monkeypatch.setattr(math, "dist",
                         lambda a, b: math.nextafter(real(a, b), math.inf))
     with pytest.raises(RuntimeError, match="dist3"):
-        nc.configure(ON)
-    assert not nc.enabled() and not nc._enabled
+        nc.configure({})
+    assert not nc._enabled
     reason = nc._self_check()
     assert reason is not None and "dist3" in reason
 
@@ -376,12 +368,12 @@ def test_failed_self_check_leaves_the_audit_off(monkeypatch):
                         lambda a, b: math.nextafter(real(a, b), math.inf))
     with pytest.raises(RuntimeError, match="self-check"):
         nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert not nc.enabled()
+    assert not nc._enabled
     assert not nc.audit_enabled()
 
 
 def test_audit_mirror_flags_a_bypassed_write():
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Bypassed")
     nc.audit_mirror()
@@ -393,11 +385,11 @@ def test_audit_mirror_flags_a_bypassed_write():
 
 def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
     """Under DAUNTLESS_NATIVE_AUDIT=1 every GameLoop.tick ends with
-    audit_mirror(); with the switch on but no audit, it does not."""
+    audit_mirror(); without the audit, it does not."""
     from engine.appc.subsystems import SensorSubsystem
     from engine.core.loop import GameLoop
     sub = SensorSubsystem("Bypassed")
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "1")
+    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     loop = GameLoop()
     sub.__dict__["_condition"] = 0.123
     loop.tick()
@@ -411,7 +403,7 @@ def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
 def test_unencodable_value_unregisters_the_object():
     """A value the mirror cannot hold must not leave a registered row with
     the previous value: the object is unregistered (Python path)."""
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Unencodable")
     h = _slot(sub)
@@ -423,7 +415,7 @@ def test_unencodable_value_unregisters_the_object():
 
 
 def test_unencodable_property_max_condition_unregisters_the_property():
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc.properties import SensorProperty
     from engine.appc.subsystems import SensorSubsystem
     prop = SensorProperty("Sensor Array")
@@ -443,7 +435,7 @@ class _FakeSensors:
 def test_unregistered_referent_is_unrepresentable_not_none():
     """R6: a non-None referent the mirror cannot name pushes -2, never -1
     (None): a ship whose sensors are a fake must not read as sensorless."""
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("Faked")
     ship._sensor_subsystem = _FakeSensors()
     assert _dump(ship)["_sensor_subsystem"] == -2
@@ -459,7 +451,7 @@ def test_unregistered_referent_is_unrepresentable_not_none():
 def test_containing_set_is_the_set_or_unrepresentable():
     """Sets register at SetClass init (Task 4), so an object in a set names
     its row; a set whose row was dropped reads -2 on its members."""
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("InSet")
     assert _dump(ship)["_containing_set"] == -1
     pSet = App.SetClass_Create()
@@ -474,7 +466,7 @@ def test_containing_set_is_the_set_or_unrepresentable():
 
 
 def test_wrong_kind_referent_is_unrepresentable():
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("WrongKind")
     other = App.ShipClass_Create("AnObject")
     ship._sensor_subsystem = other              # an Object, not a Subsystem
@@ -568,7 +560,7 @@ def _ref_hider():
 
 
 def test_hidden_ref_field_reads_unrepresentable():
-    nc.configure(ON)
+    nc.configure({})
     ship = _ref_hider()()
     assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
     pSet = App.SetClass_Create()
@@ -584,7 +576,7 @@ def test_hidden_ref_field_reads_unrepresentable():
 
 def test_hidden_ref_field_reads_unrepresentable_after_resync():
     ship = _ref_hider()()                      # registered while off
-    nc.configure(ON)
+    nc.configure({})
     assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
 
 
@@ -592,7 +584,7 @@ def test_hidden_scalar_field_takes_no_row():
     """A hidden scalar has no "cannot name" value: like an unencodable value
     (NativeField._push), the object gets no row and takes the Python path."""
     from engine.appc.projectiles import Torpedo
-    for env in ({}, ON):
+    for env in ({}, {"DAUNTLESS_NATIVE_AUDIT": "1"}):
         nc.configure(env)
         torp = Torpedo()
         assert "_nslot" not in torp.__dict__
@@ -612,24 +604,24 @@ def test_forget_rows_drops_every_stale_handle_at_once():
     _h.combat_clear()
     assert not any("_nslot" in s.__dict__ for s in ships)
     assert len(nc._registry) == 0
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
 
 
 def test_self_check_runs_once_per_set_of_compared_objects(monkeypatch):
     """The verdict is cached for the exact objects it compared: a repeat
     configure after reset() (the per-test reset's) skips it, and swapping
     one of them (math.dist here) runs it again."""
-    nc.configure(ON)                      # passes, and caches the verdict
+    nc.configure({})                      # passes, and caches the verdict
     ran = []
     real_check = nc._self_check
     monkeypatch.setattr(nc, "_self_check",
                         lambda: ran.append(1) or real_check())
     nc.reset()
-    nc.configure(ON)
+    nc.configure({})
     assert ran == []
     real = math.dist
     monkeypatch.setattr(math, "dist", lambda a, b: real(a, b))
     nc.reset()
-    nc.configure(ON)
+    nc.configure({})
     assert ran == [1]

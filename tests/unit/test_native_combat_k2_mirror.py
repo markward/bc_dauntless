@@ -25,7 +25,6 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -57,8 +56,8 @@ def _ship(name, hardpoint, at=(0.0, 0.0, 0.0)):
 @pytest.fixture
 def arena():
     """A Galaxy and a Bird of Prey in one set, native combat on."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "native_k2_mirror")
     galaxy = _ship("Galaxy1", "galaxy")
@@ -253,8 +252,8 @@ def test_unrepresentable_has_shields_at_row_build_drops_the_row():
     odd.SetMaxShields(0, 3.0)
     good = ShieldSubsystem("good")
     good.SetMaxShields(0, 3.0)
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     assert "_nslot" not in odd.__dict__
     assert _dump(good)["has_shields"] == 1
     nc.audit_mirror()
@@ -336,7 +335,6 @@ def test_audit_clean_on_combat_stress(monkeypatch, tmp_path):
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "6")
     nc.reset()
@@ -351,8 +349,8 @@ def test_audit_clean_on_combat_stress(monkeypatch, tmp_path):
     from engine.core.loop import TICK_DELTA
     host_loop._reset_sensor_state()
     step_memo.forget()
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == 7

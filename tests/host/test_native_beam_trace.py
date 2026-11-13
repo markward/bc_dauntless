@@ -41,7 +41,6 @@ from engine.systems import frames  # noqa: E402
 GALAXY_NIF = bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy" / "Galaxy.nif"
 GALAXY_TEX = bc_assets.GAME_ROOT / "data" / "Models" / "SharedTextures" / "FedShips" / "High"
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261031
 CASES = 3000
 NAN = float("nan")
@@ -102,8 +101,8 @@ def host(monkeypatch):
 def scene(host):
     model, iid = host
     nc.reset()
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     s = Scene()
     s.model, s.iid = model, iid
     stale = _h.create_instance(model)

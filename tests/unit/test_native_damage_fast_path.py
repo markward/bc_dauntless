@@ -26,7 +26,6 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +50,7 @@ def _ship(name="FastPath"):
 
 def test_a_native_write_restores_the_callers_applier_context():
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     outer = nc._applier_context(nc._K1Walk())
     prev = _h.combat_set_applier(outer)
     try:
@@ -70,7 +69,7 @@ def test_a_native_write_keeps_nothing_alive():
     the reused context's pins are emptied after each call, as a fresh
     walk's were dropped."""
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sensor.SetCondition(40.0)
     ship.DamageSystem(ship.GetHull(), 5.0)
     assert nc.damage_counts() == {"hits": 0, "conditions": 1,
@@ -80,7 +79,7 @@ def test_a_native_write_keeps_nothing_alive():
 
 def test_a_call_inside_the_reused_context_runs_with_its_own():
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     ctx = nc._dmg_context()
     ctx[0][12345] = ship                 # an enclosing call's pin
     prev = _h.combat_set_applier(ctx)
@@ -103,7 +102,7 @@ def test_the_reused_context_follows_a_replaced_quiet_setter(monkeypatch):
     the next native write's apply asks the new one, as a fresh context
     per call did."""
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sensor.SetCondition(40.0)                 # the context is made
     asked = []
     quiet = nc._quiet_setter

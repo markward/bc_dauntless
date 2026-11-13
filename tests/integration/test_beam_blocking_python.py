@@ -1,9 +1,12 @@
 """A phaser pulse lands on the first object in the beam's path (Python step).
 
 Spec: docs/superpowers/specs/2026-11-11-beam-blocking-design.md section 5.
-Shooter at the origin, blocker 50 GU up +Y, target 100 GU up +Y. The native
-combat switch is off, so the Python phaser step runs; the mesh trace is faked
-(``host_io.ray_trace_mesh``) so each test says what is hit.
+Shooter at the origin, blocker 50 GU up +Y, target 100 GU up +Y. The Python
+phaser step runs -- K2's frozen oracle (tests/helpers/oracle_k2.py),
+installed with the other oracles and the Python damage path by
+k1_fight.install_oracles, there being no switch since native App layer
+Stage 3b; the mesh trace is faked (``host_io.ray_trace_mesh``) so each test
+says what is hit.
 """
 import pytest
 
@@ -15,6 +18,7 @@ from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, PhaserBank, PhaserSystem
 from tests.helpers.beams import prime_lit_banks
+from tests.helpers.k1_fight import install_oracles
 
 DT = 1.0 / 60.0
 HULL = 1000.0
@@ -47,7 +51,7 @@ class Scene:
 
 @pytest.fixture
 def scene(monkeypatch):
-    monkeypatch.setattr(nc, "_switch", False)
+    install_oracles(monkeypatch)
     _events.clear()
     s = Scene()
     s.set = App.SetClass_Create()

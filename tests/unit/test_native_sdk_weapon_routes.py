@@ -37,7 +37,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
@@ -48,10 +47,8 @@ from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 def _switch():
     k1.recording_setup()
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
     k1.recording_teardown()
 

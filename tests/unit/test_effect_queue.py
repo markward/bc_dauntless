@@ -31,7 +31,6 @@ from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.actions import TGObjPtrEvent  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -174,13 +173,12 @@ def test_delivery_acts_at_once(monkeypatch, events):
     assert seen == [False, 1]
 
 
-def test_switch_off_never_opens_the_scope():
-    """host_loop's tick scope is the queue's only with native combat on."""
-    assert not nc.enabled()
-    with host_loop._combat_effect_scope():
-        assert not eq.deferring()
-    nc.configure(ON)
-    assert nc.enabled()
+def test_the_tick_scope_always_defers():
+    """host_loop's tick scope is the queue's (there is no switch since
+    Stage 3b): the scope defers while open, and only then."""
+    assert not eq.deferring()
+    nc.configure({})
+    assert nc._enabled
     with host_loop._combat_effect_scope():
         assert eq.deferring()
     assert not eq.deferring()
@@ -199,24 +197,17 @@ def profiler():
 
 def test_the_tick_flush_is_its_own_profiler_row(monkeypatch, profiler):
     """The delivery at the tick scope's close is timed as "sim.effects",
-    under the row the scope sits in; with the switch off there is no such
-    row (the scope is never opened)."""
+    under the row the scope sits in."""
     fp = profiler
     stack = []
     monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
                         lambda self: stack.append(list(fp._scope_stack)))
-    for native in (False, True):
-        if native:
-            nc.configure(ON)
-        fp.begin_frame()
-        with fp.scope("sim"):
-            with host_loop._combat_effect_scope():
-                _beam_edge(_bank("A"), _bank("T"))
-        fp.end_frame()
-        if not native:
-            assert "sim.effects" not in fp.calls(), fp.calls()
-            assert stack == [["sim"]]           # played at once, in "sim"
-            stack.clear()
+    nc.configure({})
+    fp.begin_frame()
+    with fp.scope("sim"):
+        with host_loop._combat_effect_scope():
+            _beam_edge(_bank("A"), _bank("T"))
+    fp.end_frame()
     assert fp.parents()["sim.effects"] == "sim"
     assert fp.calls()["sim.effects"] == 1
     assert stack == [["sim", "sim.effects"]]

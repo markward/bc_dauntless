@@ -1286,10 +1286,10 @@ class DamageableObject(PhysicsObjectClass):
         amt = float(amount)
         if amt <= 0.0:
             return
-        # Native combat on: the native DamageSystem stands in (native damage
-        # Task 3), else -- or when it hands back -- the reference below.
-        if native_combat._switch and native_combat.damage_system(
-                self, subsystem, amt, source):
+        # The native DamageSystem stands in (native damage Task 3); a call it
+        # refuses (a representability case) runs the body below, so an SDK
+        # DamageSystem never becomes a silent no-op (Stage 3b spec §4.5).
+        if native_combat.damage_system(self, subsystem, amt, source):
             return
         cur = subsystem.GetCondition()
         write_condition(self, subsystem, max(0.0, cur - amt), killer=source)

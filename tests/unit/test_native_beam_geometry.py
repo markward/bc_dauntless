@@ -25,14 +25,13 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_test_strip_emit_position"),
     reason="native beam geometry bindings not built")
 
-from engine import host_loop as hl  # noqa: E402
 from engine.appc import collisions  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
+from tests.helpers import oracle_k2  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261031
 CASES = 2000
 NAN = float("nan")
@@ -71,8 +70,8 @@ class World:
 
 @pytest.fixture
 def world():
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     w = World()
     w.set = App.SetClass_Create()
     App.g_kSetManager.AddSet(w.set, "native_beam_geometry")
@@ -300,7 +299,7 @@ def test_aim_point_matches(world):
         target = rng.choice((w.vorcha, w.warbird))
         pool = list(target._phaser_system._children)
         _aim_case(rng, w, w.galaxy, target, pool)
-        want_p, want_sub = hl._phaser_aim_point(w.galaxy, target)
+        want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(target), False)
         assert _hx(got_p) == _hx(want_p)
@@ -329,7 +328,7 @@ def test_lock_on_other_ship_aim_matches(world):
             saved = None
         w.galaxy.SetTargetSubsystem(sub)
         try:
-            want_p, want_sub = hl._phaser_aim_point(w.galaxy, target)
+            want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
             got_p, got_sub = _h.combat_test_phaser_aim_point(
                 _slot(w.galaxy), _slot(target), False)
             assert want_sub is sub
@@ -350,7 +349,7 @@ def test_manual_aim_point_matches(world):
         w.galaxy.set_manual_target_offset(_rand_vec(rng, 12.0))
         w.galaxy.SetTargetSubsystem(rng.choice(
             [None] + list(target._phaser_system._children)))
-        want_p, want_sub = hl._phaser_aim_point(w.galaxy, target)
+        want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(target), False)
         assert want_sub is None and got_sub == -1
@@ -431,19 +430,19 @@ def test_posed_lock_ship_throws(world):
     w.galaxy.SetTargetSubsystem(w.vorcha_banks[0])
     articulation.force_part_pose(w.warbird, "TestPart", hinge)
     try:
-        want_p, _ = hl._phaser_aim_point(w.galaxy, w.warbird)
+        want_p, _ = oracle_k2._phaser_aim_point(w.galaxy, w.warbird)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(w.warbird), False)
         assert _hx(got_p) == _hx(want_p)
         w.galaxy.SetTargetSubsystem(None)
-        want_p, _ = hl._phaser_aim_point(w.galaxy, w.warbird)
+        want_p, _ = oracle_k2._phaser_aim_point(w.galaxy, w.warbird)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(w.warbird), False)
         assert _hx(got_p) == _hx(want_p) and got_sub == -1
         # Manual Aim on a posed target: a pick no mount claims is a plain
         # body point, answered natively (fire control native only, M5).
         w.galaxy.set_manual_target_offset(TGPoint3(1.0, 2.0, 3.0))
-        want_p, _ = hl._phaser_aim_point(w.galaxy, w.warbird)
+        want_p, _ = oracle_k2._phaser_aim_point(w.galaxy, w.warbird)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(w.warbird), False)
         assert _hx(got_p) == _hx(want_p) and got_sub == -1

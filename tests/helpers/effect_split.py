@@ -109,12 +109,9 @@ def compare(ref, nat, what="queued"):
 class Scopes:
     """Counts the tick's effect scopes an arm opened (`opened`).
 
-    Fire control is native in both arms of a differential (fire control
-    native only, M9), so a reference arm (DAUNTLESS_NATIVE_COMBAT=0) also
-    queues: each K1 session defers what it produces and delivers it at its
-    own end (effect_queue.session). What still tells the reference apart is
-    that it never opens the tick's scope (host_loop._combat_effect_scope):
-    its K0, K2 and K3 producers act at once."""
+    The tick's scope (host_loop._combat_effect_scope) opens in every arm
+    since Stage 3b deleted the switch (the oracle arm's too: k1_fight.
+    ORACLE), so this counts the native host loop's scopes, not an arm."""
 
     def __init__(self, mp):
         from engine.appc import effect_queue

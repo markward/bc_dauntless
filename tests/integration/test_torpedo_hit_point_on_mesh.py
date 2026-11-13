@@ -1,6 +1,12 @@
 """Torpedo impact point is the mesh-trace return value when the renderer is
 wired, not the torpedo's post-advance position. Task 4: the mesh trace routes
-through host_io.ray_trace_mesh, so the test patches that wrapper."""
+through host_io.ray_trace_mesh, so the test patches that wrapper.
+
+The torpedo step here is the Python one -- K3's frozen oracle
+(tests/helpers/oracle_k3.py, installed with the other oracles by
+k1_fight.install_oracles; native App layer Stage 3b): these are fake ships
+the native K3 leaves out of its scan, and the native step obeys neither a
+patched trace nor a spy on apply_hit (the Appc contract)."""
 import pytest
 from unittest.mock import patch
 
@@ -42,6 +48,8 @@ def test_torpedo_hit_uses_mesh_trace_point(monkeypatch):
     register(t)
 
     monkeypatch.setattr(host_io, "ray_trace_mesh", _fake_ray_trace_mesh)
+    from tests.helpers.k1_fight import install_oracles
+    install_oracles(monkeypatch)
 
     captured = {}
     sentinel = object()

@@ -53,10 +53,8 @@ def _run(monkeypatch, audit):
     monkeypatch.setenv("OPEN_STBC_HOST_HEADLESS", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "16")
     if audit:
-        monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     else:
-        monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "1")
         monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
 
     from engine import host_loop as hl
@@ -99,7 +97,7 @@ def _run(monkeypatch, audit):
 
     native_combat.reset()
     assert hl.run("engine.dev_missions.combat_stress", max_ticks=120) == 0
-    assert native_combat.enabled(), "native combat was off for this run"
+    assert native_combat._enabled, "the mirror was not live for this run"
     assert native_combat.audit_enabled() is audit
     if not audit:
         audit_mirror()      # once, at the end
@@ -137,7 +135,6 @@ def test_combat_stress_runs_clean_under_the_native_audit(monkeypatch):
     # K0 does NOT stand down for the audit (Stage 3b, spec 2026-11-13
     # §4.5): it stepped every weapon every tick, refusing nothing.
     assert counts["k0_steps"] > 0, weapon_state_paths(counts)
-    assert not any(counts["k0_python_step_reasons"].values()), counts
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_records"]["DONE"] >= 120, counts
     # GameLoop.tick audits the whole mirror once a tick.
@@ -194,6 +191,5 @@ def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
     # were applied in C, and scalar mirror pushes went through the one-call
     # push.
     check_weapon_state_paths(counts)
-    assert not any(counts["k0_python_step_reasons"].values()), counts
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_records"]["DONE"] >= 120, counts

@@ -42,15 +42,13 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import oracle_k0  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
-from engine.appc import passive_weapons  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 
 _EVENT_NAMES = {
@@ -65,10 +63,8 @@ _EVENT_NAMES = {
 def _switch():
     recording_setup()
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
     recording_teardown()
 
@@ -225,8 +221,8 @@ class World:
         assert native, "fire control is native only"
         self.mp = mp        # the arm's patches (undone when the arm ends)
         nc.reset()
-        nc.configure(ON)
-        assert nc.enabled()
+        nc.configure({})
+        assert nc._enabled
         self.native = True
         self.clock = [100.0]
         mp.setattr(ws, "_game_time", lambda: self.clock[0])
@@ -328,7 +324,9 @@ class World:
         if before is not None:
             before(self)
         for s in self.order:
-            passive_weapons.step_every_weapon(s, DT)
+            # Both arms charge and reload with K0's frozen oracle walk
+            # (the walk this differential always ran; K1 is what differs).
+            oracle_k0.step_every_weapon(s, DT)
         with step_memo.combat_step():
             host_loop._pump_held_weapons(list(self.order), DT)
         self.record()
@@ -548,19 +546,16 @@ def test_start_firing_immediate_update_matches(monkeypatch):
     _no_fire_free(counts)
 
 
-def test_apply_writes_wakes_sleeping_bank(monkeypatch):
+def test_apply_writes_stores_without_pushing(monkeypatch):
     """apply_writes writes each value WITHOUT pushing (the kernel already
-    wrote the mirror), but a passive-state field still wakes its sleeping
-    owner; a ref field maps handles to objects; a plain field lands in the
-    instance dict."""
+    wrote the mirror); a ref field maps handles to objects; a plain field
+    lands in the instance dict."""
     ships = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
              ("Vorcha", "vorcha", (0.0, 240.0, 0.0), math.pi))
     w = World(monkeypatch, True, ships, "k1_wake")
     try:
         galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
-        passive_weapons.advance([galaxy], DT)       # full idle banks sleep
         bank = galaxy.GetPhaserSystem().GetWeapon(0)
-        assert passive_state.is_asleep(bank)
         h = bank.__dict__["_nslot"]
         mirrored = _h.combat_dump(h)["_charge_level"]
         new = bank._charge_level * 0.5
@@ -570,7 +565,6 @@ def test_apply_writes_wakes_sleeping_bank(monkeypatch):
                          (h, "_fire_timer", 0.25),
                          (h, "_target", vorcha.__dict__["_nslot"])])
 
-        assert not passive_state.is_asleep(bank)            # woke
         assert bank.__dict__["_charge_level"] == new
         assert bank.__dict__["_fire_timer"] == 0.25
         assert bank.__dict__["_target"] is vorcha
@@ -623,11 +617,9 @@ def test_unimportable_pulse_module_does_not_fire(monkeypatch):
 
 
 def test_apply_writes_store_quietly(monkeypatch):
-    """A logged write of a plain NativeField (`_is_on`) and of a
-    NativeWakeField (a tractor beam's `_firing`, which wakes the sleeping
-    weapon) land on the object without pushing either value (the kernel
+    """A logged write of a plain NativeField (`_is_on`, a tractor beam's
+    `_firing`) lands on the object without pushing the value (the kernel
     already holds it)."""
-    from engine.appc import passive_state
     ships = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),)
     w = World(monkeypatch, True, ships, "k1_quiet")
     try:
@@ -643,10 +635,8 @@ def test_apply_writes_store_quietly(monkeypatch):
         beam = tractors.GetWeapon(0)
         bh = beam.__dict__["_nslot"]
         assert not beam._firing
-        beam.__dict__["_passive_asleep"] = True
         nc.apply_writes([(bh, "_firing", True)])
         assert beam.__dict__["_firing"] is True
-        assert not passive_state.is_asleep(beam)              # woken
         assert _h.combat_dump(bh)["_firing"] == 0              # not pushed
     finally:
         w.close()
@@ -749,7 +739,7 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
         # Not a launch function (_K1_LAUNCH_FUNCS): the native arm's bolts
         # still spawn through SPAWN at the session's end, the same tick.
         v = torp._velocity
-        bolts[nc.enabled()].append((
+        bolts[True].append((                # the one (native) arm
             now[0], torp._source_ship.GetName(),
             tuple(float(c).hex() for c in (v.x, v.y, v.z))))
         return real_register(torp, *a, **kw)
@@ -1194,55 +1184,6 @@ def test_logged_target_offset_is_the_walk_object(monkeypatch):
     # Some launch read a stamp made in the same tick's pump.
     assert any(o[2] for o in seen[True] if o[0] > 1), seen[True][:20]
     assert counts["k1_logged"]["beam_sustain"] > 0, counts
-
-
-def _sleepy_duel(monkeypatch, ticks):
-    """The Galaxy holds its phasers (all banks, not single fire) on the
-    Vor'cha with bank 0 disabled (CanFire always refuses: idle stops).
-    Bank 0 is put to sleep right before each pump, after the passive
-    weapons walk, so only the pump's writes can wake it. Returns (per-tick
-    asleep-after-pump, world log, counts)."""
-    with monkeypatch.context() as mp:
-        w = World(mp, True, _DUEL, "k1_sleepy_1")
-        try:
-            galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
-            g = galaxy.GetPhaserSystem()
-            bank = g.GetWeapon(0)
-            bank.SetDisabledPercentage(1.5)
-            g.SetSingleFire(0)
-            g.StartFiring(vorcha)
-            asleep = []
-            for _t in range(ticks):
-                w.n += 1
-                w.clock[0] += DT
-                passive_weapons.advance(w.order, DT)
-                if not passive_state.is_asleep(bank):
-                    passive_state.put_to_sleep(bank)
-                with step_memo.combat_step():
-                    host_loop._pump_held_weapons(list(w.order), DT)
-                asleep.append(passive_state.is_asleep(bank))
-                w.record()
-            counts = nc.counts()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
-            return asleep, w.log, counts
-        finally:
-            w.close()
-
-
-def test_idle_bank_stop_wakes_sleeping_bank(monkeypatch):
-    """Review Focus 3: an idle bank's stop is logged writes now, and
-    `_firing` is a WakeField -- the logged write still wakes the sleeping
-    bank through apply_writes' quiet setter, exactly as Python's
-    `self._firing = False` in StopFiring did. Per tick equal to the
-    recorded Python."""
-    nat_asleep, nat_log, counts = _sleepy_duel(monkeypatch, 120)
-    want = _expect("sleepy", {"asleep": nat_asleep, "log": nat_log})
-    assert False in want["asleep"] and True in want["asleep"], want["asleep"]
-    assert nat_asleep == want["asleep"]
-    _same_log(want["log"], _norm(nat_log))
-    assert counts["k1_logged"]["idle_bank_stop"] > 0, counts
-    _no_fire_free(counts)
 
 
 class _Loop:
@@ -2178,7 +2119,7 @@ def test_launch_modules_are_released_with_their_rows(monkeypatch):
     """A row's launch module (an ammo type's, a cannon's) is an owned
     reference in the bindings: dropped when the row is unregistered, not
     kept until the mirror is cleared."""
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("Holder")
     _load_hardpoint(ship, "vorcha")
     cannon = ship.GetPulseWeaponSystem().GetWeapon(0)
@@ -2414,7 +2355,7 @@ def test_warp_engine_slot_write_pushes_arriving(monkeypatch):
     slide is under way, given to a ship (SetWarpEngineSubsystem), makes its
     row's `arriving` 1 (FireDumb's hold), and the audit agrees."""
     from engine.appc.subsystems import WarpEngineSubsystem
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("Arriver")
     h = ship.__dict__["_nslot"]
     assert _h.combat_dump(h)["arriving"] == 0

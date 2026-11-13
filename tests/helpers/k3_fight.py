@@ -209,7 +209,7 @@ def eligibility_view(player, ships, eligible, label):
             names[id(s)] = "tie%s#%d" % (score.hex(), rank)
     names[id(player)] = label(player)
     view = sorted(names.get(i, "?") for i in eligible)
-    max_count = de.select_eligible.__kwdefaults__["max_count"]
+    max_count = de.DEFAULT_MAX_ELIGIBLE
     ordered = sorted(scores.values(), reverse=True)
     cut = max_count - 1         # the player's slot first
     tie = 0 < cut < len(ordered) and ordered[cut - 1] == ordered[cut]
@@ -865,10 +865,10 @@ def weapon_rows(label, systems, weapons):
     """Every weapon system's and weapon's fire-control state (the K1
     fight's record, tests/helpers/k1_fight.py):
     floats by .hex(), objects by `label`, a weapon's `_target_offset` by its
-    hexes and by WHICH weapon first held that same object, and whether it is
-    asleep (passive weapons: a `_firing` write, a logged one included, wakes
-    it)."""
-    from engine.appc import passive_state
+    hexes and by WHICH weapon first held that same object, and the former
+    missed-wake column (always False since weapon sleep went, Stage 3b; kept
+    so the golden A/B's rows keep their shape against a base from before:
+    tests/helpers/golden_fight.py)."""
     from engine.appc import weapon_subsystems as ws
     rows = []
     for g in systems:
@@ -896,11 +896,7 @@ def weapon_rows(label, systems, weapons):
             hx(w.GetNumReady()) if tube else None,
             hx(off) if isinstance(off, TGPoint3) else repr(off),
             None if off is None else first[id(off)],
-            # A missed wake: asleep while NOT at rest (any write of a
-            # WakeField wakes). The raw asleep flag differs by design with
-            # native on: K0 steps every weapon and puts none to sleep
-            # (spec 2026-11-02-native-weapon-state-design.md §4.3).
-            passive_state.is_asleep(w) and not w._passive_at_rest()))
+            False))     # the former missed-wake column (see above)
     return rows
 
 

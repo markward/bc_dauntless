@@ -23,8 +23,10 @@ final state of both gameplay streams, they must be equal. Before the
 presentation generator existed, all of those cosmetic draws came from the
 gameplay streams and the second arm fought a different fight.
 
-The fight is the Python reference (native combat off): this phase is
-switch-independent, and the native arm is the differentials' business.
+The fight is the Python reference (the K1 differential's oracle arm,
+k1_fight.ORACLE: the kernels' frozen oracles and the Python damage path;
+there is no switch since Stage 3b): this phase is arm-independent, and the
+native arm is the differentials' business.
 """
 import random
 
@@ -103,10 +105,9 @@ def _arm(monkeypatch, ticks=TICKS, noisy=False):
     """One fresh combat_stress fought through GameLoop.tick (the K1
     differential's loop arm, without its native tallies)."""
     with monkeypatch.context() as mp:
-        scene = _Scene(mp, k1d.OFF)
-        mp.setenv("DAUNTLESS_NATIVE_COMBAT", "0")
+        scene = _Scene(mp, k1d.ORACLE)
         loop = game_loop.GameLoop()
-        assert not nc.enabled()
+        assert scene.oracle and nc._enabled
         k1d._deterministic_loop(mp)
         for ship in scene.ships:
             hull = ship.GetHull()

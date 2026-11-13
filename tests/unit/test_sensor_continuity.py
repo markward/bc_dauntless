@@ -25,13 +25,14 @@ from engine.appc.subsystems import SensorSubsystem
 from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
+from tests.helpers.native_push import setattr_pushed, setitem_pushed
+# A test marked python_sensor_rules pins a `_py_*` sensor rule with a double
+# only Python sees (a fake nebula, a patched concealment or field
+# strength): its ships reach the dispatchers row-less, as a script-made
+# object does (tests/helpers/py_sensor_rules.py). Every other test here
+# runs natively.
+from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
 
-# A test marked native_switch_zero checks the Python sensor rules with a
-# double only the Python sees (a monkeypatched flag or dial entry, a fake
-# nebula or cache spy): DAUNTLESS_NATIVE_COMBAT=0, now the switch defaults on
-# (fire control native only, R1; tests/helpers/native_off.py). Every other
-# test here runs on the default.
-from tests.helpers.native_off import native_switch_zero  # noqa: E402,F401
 
 # Several tests here put a bird "behind a rock" and assert the continuity
 # clock runs -- occlusion ships default On (sensor_occlusion.DEFAULT_ENABLED),
@@ -141,7 +142,7 @@ def test_hidden_for_the_window_loses_track_and_calls_helm_exitedset(helm):
 
 
 def test_window_is_a_dial(monkeypatch, helm):
-    monkeypatch.setitem(sensor_dials._dials, "continuity_window_s", 2.0)
+    setitem_pushed(monkeypatch, sensor_dials._dials, "continuity_window_s", 2.0)
     s, player, sensors, bird, rock = _known_bird_behind_rock()
     sensor_contacts.tick(player, 0.0)
     sensor_contacts.tick(player, 1.0)
@@ -170,7 +171,7 @@ def test_known_ship_hidden_beyond_range_keeps_running_the_clock(helm):
     assert sensor_detection.can_detect(player, bird) is False
 
 
-@pytest.mark.usefixtures("native_switch_zero")
+@pytest.mark.usefixtures("python_sensor_rules")
 def test_hidden_known_ship_that_goes_jammed_beyond_range_stops_the_clock(monkeypatch, helm):
     """Beyond range AND jammed is out of reach: not concealment, identity kept
     (roadmap decision 3)."""
@@ -255,7 +256,7 @@ def test_in_field_for_20s_stays_known_and_displays_unknown(monkeypatch, helm):
     assert c.subsystems_targetable is False
 
 
-@pytest.mark.usefixtures("native_switch_zero")
+@pytest.mark.usefixtures("python_sensor_rules")
 def test_in_dense_nebula_core_for_the_window_loses_track(monkeypatch, helm):
     """The dense core HIDES (not can_detect), so it still runs the clock."""
     s, player, sensors = _world()
@@ -378,7 +379,7 @@ def test_scan_glimpse_is_exactly_one_window_from_the_scan(monkeypatch, helm):
     assert helm == []
 
 
-@pytest.mark.usefixtures("native_switch_zero")
+@pytest.mark.usefixtures("python_sensor_rules")
 def test_scan_in_dense_core_gives_one_window_then_loses_track(monkeypatch, helm):
     """A HIDDEN contact's clock restarts from the scan: one window, then
     the track is lost (scans see through nebulae, only rocks block them)."""
@@ -414,7 +415,7 @@ def test_scan_of_a_rock_blocked_target_does_nothing(monkeypatch, helm):
 
 def test_scan_ignores_rocks_when_the_enhanced_contest_is_off(monkeypatch, helm):
     from engine.appc import sensor_detection
-    monkeypatch.setattr(sensor_detection, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sensor_detection, "ENHANCED_SENSOR_CONTEST", False)
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 1500.0)                  # far band: no passive id
     make_major_rock(s, "Rock", at=(750.0, 0.0, 0.0), radius_gu=3.0)
@@ -475,7 +476,7 @@ def test_list_reticle_and_science_agree_in_field(monkeypatch, helm):
 
 # ── state hygiene ───────────────────────────────────────────────────────────
 
-@pytest.mark.usefixtures("native_switch_zero")
+@pytest.mark.usefixtures("python_sensor_rules")
 def test_reset_and_exit_clear_continuity_state(monkeypatch, helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
@@ -501,7 +502,7 @@ def test_reset_and_exit_clear_continuity_state(monkeypatch, helm):
     assert len(sensor_contacts._shown_real) == 0
 
 
-@pytest.mark.usefixtures("native_switch_zero")
+@pytest.mark.usefixtures("python_sensor_rules")
 def test_player_swap_clears_continuity_state(monkeypatch, helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
@@ -580,7 +581,7 @@ def _on_identified(dest, event):
     _identified.append(event.GetDestination())
 
 
-@pytest.mark.usefixtures("native_switch_zero")
+@pytest.mark.usefixtures("python_sensor_rules")
 def test_rescan_armed_while_known_still_commits_after_the_track_is_lost(monkeypatch, helm):
     """Ruling 2A moved this from a field (which no longer loses the track) to
     the dense nebula core, which HIDES and so still runs the clock."""

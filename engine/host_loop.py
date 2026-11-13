@@ -116,7 +116,7 @@ import time as _time_mod
 # combat is imported as a module (not `from combat import apply_hit`) so call
 # sites read combat.apply_hit at call time — tests monkeypatch that attribute.
 from engine.core import step_memo
-from engine.appc.sensor_detection import can_detect, clear_undetectable_player_lock
+from engine.appc.sensor_detection import clear_undetectable_player_lock
 from engine import units as _units
 from engine.systems import frames as _frames
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -124,15 +124,8 @@ from engine.appc.ships import ShipClass
 from engine.appc.ship_death import _out_of_action as _oa
 from engine.appc import native_render_feed as _nrf
 from engine.appc import glow_maps as _glow_maps
-from engine.appc import passive_state, passive_weapons
 from engine.appc.ship_motion import _effective_motion, _cap_keep, step_vector_velocity, law_step_vector, _no_thrust
-from engine.appc.subsystems import (
-    _emitter_in_arc,
-    _is_offline,
-    _resolve_bank_aim_world,
-    impulse_online_fraction,
-)
-from engine.appc.weapon_subsystems import _same_set
+from engine.appc.subsystems import impulse_online_fraction
 
 
 def _project_root_for_cef():
@@ -1081,73 +1074,45 @@ def _cloak_decision_python(ship, player):
 
 
 def _advance_weapons(ships, dt: float) -> None:
-    """Per-frame charge / reload advancement for every weapon emitter.
-
-    Walks all ships × all four weapon groups × all child emitters and
-    calls UpdateCharge (energy) or UpdateReload (torpedo).  AI ships are
-    included — their AI scripts call StartFiring expecting charged
-    emitters.
-
-    Both walks live in engine/appc/passive_weapons.py, sharing one group list
-    and one dispatch. With passive state on (the default) it walks the same
-    weapons in the same order but skips the full idle banks and loaded
-    tubes, whose update would return at its first test, until a field that
-    test reads is written. DAUNTLESS_PASSIVE_STATE=0 steps every weapon.
-
-    With native combat on, the native charging kernel K0 steps every weapon
-    from the mirror instead (native_combat.k0_weapons; the per-tick model,
+    """Per-tick charge / reload advancement for every weapon emitter of
+    every ship, AI ships included (their AI scripts call StartFiring
+    expecting charged emitters): the native charging kernel K0 steps every
+    weapon from the mirror (native_combat.k0_weapons; the per-tick model,
     spec 2026-11-02-native-weapon-state-design.md §4.3), with no Python
     mid-kernel: a weapon or ship it cannot represent is a counted refusal,
-    not charged that tick (k0_refusals; Stage 3b spec 2026-11-13 §4.4). The
-    Python walk below runs only with native combat off.
+    not charged that tick (k0_refusals; Stage 3b spec 2026-11-13 §4.4).
+    There is no Python walk in the engine (its frozen oracle is
+    tests/helpers/oracle_k0.py).
     """
-    if _native_combat.enabled() and _native_combat.k0_weapons(ships, dt):
-        return
-    if passive_state.enabled():
-        passive_weapons.advance(ships, dt)
-        return
-    for ship in ships:
-        passive_weapons.step_every_weapon(ship, dt)
+    _native_combat.k0_weapons(ships, dt)
 
 
 def _combat_effect_scope():
-    """The tick's deferral scope around sim.weapons and sim.combat: with
-    native combat on, every weapon event and weapon sound they produce is
-    queued and delivered, in order, when it closes -- the tick boundary
-    (engine/appc/effect_queue.py, spec 2026-11-02-combat-fire-events §4.1).
-    Switch off it opens nothing and every producer acts at once. A caller
-    running _advance_weapons / _advance_combat by itself (a test, a tool)
-    gets no scope unless it opens this. The delivery at its close is its
-    own frame-profiler row, "sim.effects" (under "sim" in the host loop)."""
-    if _native_combat.enabled():
-        return _effect_queue.scope(profile="sim.effects")
-    return contextlib.nullcontext()
+    """The tick's deferral scope around sim.weapons and sim.combat: every
+    weapon event and weapon sound they produce is queued and delivered, in
+    order, when it closes -- the tick boundary (engine/appc/effect_queue.py,
+    spec 2026-11-02-combat-fire-events §4.1). A caller running
+    _advance_weapons / _advance_combat by itself (a test, a tool) gets no
+    scope unless it opens this. The delivery at its close is its own
+    frame-profiler row, "sim.effects" (under "sim" in the host loop)."""
+    return _effect_queue.scope(profile="sim.effects")
 
 
 def _combat_tick_boundary():
-    """The tick boundary, both switch states: right after the tick's
-    effect-queue scope has flushed (native combat on), every effect a
-    condition write or a hit reported since the last boundary is delivered
-    -- its events, its watcher crossings, the repair list, the death check
-    (zero crossings and deaths, unless the ship is invincible by now) and
-    the death splash (effect_queue.boundary; native damage M2, M5, R8).
-    With native combat off this is where the tick's hits are reported.
-    Writes made outside the combat step wait for a boundary: a GameLoop
-    tick's (a script) for this one, the frame's post-step pass's
-    (radiation, collisions, scenery, hull breakup) for the frame-end one.
-
-    Timed as "sim.effects" with the switch off, the row the switch-on
-    scope's exit flush uses (ruling I2): a tick's delivery reports under one
-    row in both states, so "sim.combat" compares like for like. With it on
-    this boundary is empty (the scope delivered) and is not timed again.
+    """The tick boundary: right after the tick's effect-queue scope has
+    flushed, every effect a condition write or a hit reported since the
+    last boundary is delivered -- its events, its watcher crossings, the
+    repair list, the death check (zero crossings and deaths, unless the
+    ship is invincible by now) and the death splash (effect_queue.boundary;
+    native damage M2, M5, R8). Writes made outside the combat step wait for
+    a boundary: a GameLoop tick's (a script) for this one, the frame's
+    post-step pass's (radiation, collisions, scenery, hull breakup) for the
+    frame-end one. Not timed: the scope's exit flush already reported the
+    tick's delivery as "sim.effects" (ruling I2).
 
     Then the mirror's pending frees and off-main pushes are applied
-    (native_combat.drain, both switch states; spec 2026-11-03 ruling R2)."""
-    if _native_combat.enabled():
-        _effect_queue.boundary()
-    else:
-        with frame_profiler.scope("sim.effects"):
-            _effect_queue.boundary()
+    (native_combat.drain; spec 2026-11-03 ruling R2)."""
+    _effect_queue.boundary()
     _native_combat.drain(boundary=True)
 
 
@@ -1195,192 +1160,22 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
     native only, M3) -- the stop gates (offline/powered-down, the held
     target dead or undetectable, the per-class range gate), then the walk.
     Python runs only the effects the walk queued. A TractorBeamSystem's tick
-    is the kernel's too (k1_fire_control.h, THE TRACTOR WALK). Never the
-    switch: DAUNTLESS_NATIVE_COMBAT=0 still walks K1 natively (M9); only K2
-    below follows it. Whatever the mirror cannot answer does not fire that
-    tick (k1_no_fire, logged once).
+    is the kernel's too (k1_fire_control.h, THE TRACTOR WALK). Whatever the
+    mirror cannot answer does not fire that tick (k1_no_fire, logged
+    once).
     """
     ships = ships_list if isinstance(ships_list, list) else list(ships_list)
     _native_combat.k1_pump(ships, dt)
 
 
-def _phaser_aim_point(ship, target):
-    """World point the firing `ship`'s phasers aim at on `target`, plus the
-    locked subsystem when the point IS that subsystem (else None).
-
-    Priority is BC's ShipClass target offset: Manual Aim's cursor pick
-    (ship.is_using_target_offset(), target-local & unscaled -> pos +
-    R·(offset·scale), the same transform a tube's aim applies),
-    else the locked subsystem's world position, else the target's centre.
-    ONE helper for both consumers -- the damage tick and the drawn beam --
-    so they can never disagree about where the beam lands."""
-    probe = getattr(type(ship), "is_using_target_offset", None)
-    if callable(probe) and ship.is_using_target_offset():
-        from engine.appc.subsystems import target_offset_world
-        return target_offset_world(target, ship.GetTargetOffsetTG()), None
-    target_sub = ship.GetTargetSubsystem() if hasattr(ship, "GetTargetSubsystem") else None
-    if target_sub is not None and hasattr(target_sub, "GetWorldLocation"):
-        return target_sub.GetWorldLocation(), target_sub
-    return target.GetWorldLocation(), None
-
-
-# Continuous phaser damage tick (`cb.phasers`).  Each ship's PhaserSystem has
-# banks set firing by the weapon tick (cb.held_weapons); advance them here:
-# re-check arc (auto-stop drifters), compute distance falloff, and route damage
-# through apply_hit (which routes shields → subsystem → hull, calls
-# hit_feedback.dispatch, and broadcasts WeaponHitEvent).
-#
-# ONE copy of the loop body: the Python step (native combat off) calls
-# _phaser_step_ship for every ship; the native K2 kernel
-# (engine.appc.native_combat.k2_phasers) walks the same loop over the mirror
-# and hands nothing back mid-walk (Stage 3b: what it cannot answer is a
-# refusal). After its walk the drained resting contacts are presented
-# through _phaser_contact (its beam_contact branch).
-
-def _phaser_step_ship(ship, dt: float, ship_instances) -> None:
-    """The `cb.phasers` loop body for one ship."""
-    sys_ = ship.GetPhaserSystem() if hasattr(ship, "GetPhaserSystem") else None
-    if sys_ is None:
-        return
-    # Disabled-weapons gate: parent aggregates child IsDisabled. When
-    # the system flips disabled mid-tick (incoming hit during the
-    # previous frame's damage routing), stop any active banks and
-    # skip the damage loop for this ship. Spec §4.2.
-    # Power-off gate: a system turned off via the power slider (IsOn()==0)
-    # must also stop any already-firing banks immediately.  _is_offline
-    # only checks IsDisabled/IsDestroyed and does NOT cover the powered-
-    # down case, so we gate on IsOn() here as a separate check.
-    if _is_offline(sys_) or not sys_.IsOn():
-        sys_.StopFiring()
-        return
-    # GetNumWeapons is read ONCE; GetWeapon(i) re-reads the children live.
-    for i in range(sys_.GetNumWeapons()):
-        _phaser_step_bank(ship, sys_, i, dt, ship_instances)
-
-
-def _phaser_step_bank(ship, sys_, i: int, dt: float, ship_instances) -> None:
-    """The `cb.phasers` loop body for `bank = sys_.GetWeapon(i)` (each
-    `continue` of the loop is a return here)."""
-    bank = sys_.GetWeapon(i)
-    if bank is None:
-        return
-    target = bank._target
-    if not bank.IsFiring():
-        # A bank that stopped (charge out) with dwell still
-        # banked delivers it as a final partial pulse — the rows
-        # show a 7.8 after the last 66-point quantum when the
-        # Galaxy's bank ran dry (`phaser_galaxy_front_57`).
-        dwell = bank.take_dwell() if hasattr(bank, "take_dwell") else 0.0
-        if dwell <= 0.0 or target is None or (
-                hasattr(target, "IsDead") and target.IsDead()):
-            return
-        flush_dwell = dwell
-    else:
-        if target is None or (hasattr(target, "IsDead") and target.IsDead()):
-            bank.StopFiring()
-            return
-        flush_dwell = None      # decided below, once the aim is known
-    # Sensor gate (authoritative): this is the per-tick chokepoint where
-    # continuous phaser damage is actually applied. A bank can be left
-    # IsFiring by an AI that stopped updating (e.g. the firing ship's
-    # own SelectTarget cleared its target once its sensors degraded, so
-    # FireScript bailed via PS_DONE without StopFiring), so gating only
-    # FireScript.TargetVisible isn't enough — stranded banks would keep
-    # dealing damage here. A ship that can't detect its target can't
-    # keep firing at it. See engine/appc/sensor_detection.can_detect.
-    if flush_dwell is None and not can_detect(ship, target):
-        bank.StopFiring()
-        return
-    # INTERIM cross-set guard (system-frames Plan 2, Ruling 5):
-    # everything below -- _phaser_aim_point, the emitter strip, the
-    # distance falloff, the hit trace -- is a raw set-local compare,
-    # so a bank left firing at a target in ANOTHER set (or a setless
-    # one) would deal damage wherever raw numbers coincide, invisibly
-    # (the native beam feed already drops cross-frame beams). No damage,
-    # no feedback; stop the bank, and drop any banked dwell. Stopgap
-    # until frame-aware weapon engagement lands (spec §6 widening
-    # list). Same-set pairs are untouched.
-    if not _same_set(ship, target):
-        if flush_dwell is None:
-            bank.StopFiring()
-        return
-    target_pos, target_sub = _phaser_aim_point(ship, target)
-    emitter_pos = bank._strip_emit_position(target_pos)
-    # Distance: emit point → target (drives damage falloff).
-    dx = target_pos.x - emitter_pos.x
-    dy = target_pos.y - emitter_pos.y
-    dz = target_pos.z - emitter_pos.z
-    dist = (dx * dx + dy * dy + dz * dz) ** 0.5
-    aim_unit = TGPoint3(dx / dist, dy / dist, dz / dist) if dist > 1e-6 else None
-    # Arc check: aim from bank Position → target (NOT emit_pos →
-    # target). The firing cone originates at the mount, not at
-    # the emit point. Mismatch between this site and StartFiring
-    # was Bug F — a bank could pass arc at fire-time and fail
-    # on the next tick because its emit point sat past the
-    # target on the strip. See research doc § Bug F.
-    arc_aim = _resolve_bank_aim_world(bank, target_sub or target)
-    beam_on = True
-    if flush_dwell is None:
-        beam_on = bank.IsBeamOn()        # before an arc fail stops the bank
-        if not _emitter_in_arc(bank, ship, arc_aim):
-            # Swept off: deliver the partial pulse, then stop.
-            flush_dwell = bank.take_dwell()
-            bank.StopFiring()
-        else:
-            flush_dwell = bank.accumulate_dwell(dt)
-    # The beam reaches its target when the beam-on delay ends: until then
-    # there is no contact to show, and a bank stopped inside the delay (its
-    # target swept out of the arc) never landed. Measured on the original
-    # (stbc-oracle AI duels, CombatTap weapon-hit rows against each bank's
-    # IsFiring): one zero-damage hit -- the shield impact -- 0.50-0.52 s
-    # before the first damaging one at every range, i.e. at the end of the
-    # delay. A pulse to flush (the stopped bank's partial pulse) still lands.
-    if flush_dwell <= 0.0 and not beam_on:
-        return
-    level = _phaser_level(sys_)
-    # Where the beam is touching, resolved EVERY contact frame —
-    # the per-frame impact feedback below needs it as much as the
-    # pulse does (and this is what the pre-pulse code did anyway).
-    impact_point, impact_normal = combat._resolve_hit_point(
-        ship_instances=ship_instances, ship=target,
-        ray_origin=emitter_pos,
-        ray_direction=(aim_unit if dist > 1e-6 else None),
-        max_dist=(dist * 1.5 if dist > 1e-6 else 0.0),
-        fallback_point=target_pos,
-    )
-    # Where the beam crossed the bubble — the same point the native
-    # beam feed (beam_feed.cc) stops the DRAWN beam at, so the flash lands on
-    # the beam's own tip instead of 236 NIF units behind it. None
-    # when no facing is up, which falls the flash back to the hull
-    # point inside dispatch.
-    bubble_entry = (
-        combat.shield_bubble_entry(target, emitter_pos, aim_unit,
-                                   dist * 1.5)
-        if (aim_unit is not None and combat.shields_block(target))
-        else None)
-    if aim_unit is not None:
-        # The first object in the beam's path takes the contact (spec 5).
-        b = beam_blockers.first_blocker(
-            ship, target, emitter_pos, aim_unit,
-            beam_blockers.contact_distance(emitter_pos, impact_point,
-                                           bubble_entry),
-            beam_blockers.step_ships(), beam_blockers.step_planets(),
-            ship_instances)
-        if b is not None:
-            if b.kind == "planet":
-                return
-            target, dist, impact_point, impact_normal, bubble_entry = (
-                b.obj, b.dist, b.point, b.normal, b.bubble)
-    _phaser_contact(ship, sys_, bank, target, dist, dt, flush_dwell, level,
-                    impact_point, impact_normal, bubble_entry, ship_instances)
-
-
-def _phaser_level(sys_):
-    """The firing system's power level, which indexes
-    PHASER_INTENSITY_SCALE."""
-    return (sys_.GetPowerLevel()
-            if hasattr(sys_, "GetPowerLevel") else sys_.PP_HIGH)
-
+# Continuous phaser damage tick (`cb.phasers`): the native K2 kernel
+# (engine.appc.native_combat.k2_phasers) walks every ship's phaser banks over
+# the mirror and hands nothing back mid-walk (Stage 3b: what it cannot answer
+# is a refusal). Its frozen Python oracle, the former loop body, is
+# tests/helpers/oracle_k2.py. After its walk the drained resting contacts are
+# presented through _phaser_contact (its beam_contact branch: the drain
+# never passes a pulse, so its damage branch has no engine caller; it stays
+# with the function the drain shares).
 
 _EVALUATE = object()
 
@@ -1514,12 +1309,13 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
         with frame_profiler.scope("cb.eligibility"):
             # The step scan K4 (here) and K3 (cb.projectiles) share: once a
             # step.
-            if _native_combat._switch:
-                _native_combat.step_scan(ships_list)
+            _native_combat.step_scan(ships_list)
             damage_eligibility.update(ships_list)
 
+        # K3 applies its own hits after its expiries (native damage Task 4;
+        # native_combat._k3_apply_hits).
         with frame_profiler.scope("cb.projectiles"):
-            hits = projectiles.update_all(
+            projectiles.update_all(
                 dt, ships_list,
                 ship_instances=ship_instances,
             )
@@ -1528,19 +1324,6 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
         # holds ships_list), and no later update_all may read it as current.
         if _native_combat._step is not None:
             _native_combat.clear_step()
-    # Only the hits a Python update_all step returns: the native K3 step
-    # applies its own after its expiries (native damage Task 4;
-    # native_combat._k3_apply_hits) and returns none.
-    for torpedo, ship, hit_point, hit_normal in hits:
-        combat.apply_hit(ship, torpedo._damage, hit_point,
-                  source=torpedo._source_ship,
-                  normal=hit_normal, ship_instances=ship_instances,
-                  weapon_type="torpedo",
-                  hardpoint_weapon=torpedo,
-                  # Where the torpedo's own segment crossed the bubble, for the
-                  # shield flash. update_all resolved it while it still had the
-                  # pre-advance position; None when the bubble did not stop it.
-                  shield_point=torpedo._bubble_entry)
 
     with frame_profiler.scope("cb.vfx"):
         hit_vfx.update_ages(dt)
@@ -1591,12 +1374,8 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
         # The ships and planets a beam may be stopped by (beam_blockers).
         beam_blockers.begin_step(ships_list, planet_instances or {})
         try:
-            if not (_native_combat.enabled()
-                    and _native_combat.k2_phasers(ships_list, dt,
-                                                  ship_instances,
-                                                  planet_instances)):
-                for ship in ships_list:
-                    _phaser_step_ship(ship, dt, ship_instances)
+            _native_combat.k2_phasers(ships_list, dt, ship_instances,
+                                      planet_instances)
         finally:
             beam_blockers.end_step()
 

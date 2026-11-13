@@ -28,7 +28,7 @@ no observable behaviour there -- but tests/integration drive
 see Task 4) with a STATIC App game time while moving rocks or ships between
 ticks, and App time alone would then never invalidate either cache on a move.
 
-NATIVE (engine/appc/native_combat.py): with the switch on, `blocked` for a
+NATIVE (engine/appc/native_combat.py): with the mirror live, `blocked` for a
 registered pair is answered by the C++ kernel, which owns its own copy of
 both caches with the same signatures; `begin_tick` and `reset` reach both
 copies. A call the kernel cannot answer (ValueError) runs `_py_blocked`,
@@ -150,7 +150,7 @@ def _contains(x, y, z, cx, cy, cz, r) -> bool:
 
 
 def blocked(observer, target) -> bool:
-    if native_combat.enabled():
+    if native_combat._enabled:
         a = native_combat.slot(observer)
         b = native_combat.slot(target) if a is not None else None
         if b is not None:

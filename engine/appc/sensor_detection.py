@@ -22,7 +22,8 @@ and the observer-publication globals they coordinate through; it was split out
 of this file, and nothing here reads back into it.
 
 NATIVE (engine/appc/native_combat.py; Task 6 of the native combat step).
-With the switch on, every public function here -- can_detect,
+With the mirror live (there is no switch since native App layer Stage 3b),
+every public function here -- can_detect,
 concealment_at, effective_sensor_range, in_reach, is_hidden_by_cloak,
 jammed -- is answered by the C++ kernel whenever every object it is asked
 about has a mirror row. The Python bodies are the `_py_<name>` functions,
@@ -31,8 +32,8 @@ None), for any call the kernel cannot answer (it raises ValueError), and for
 every can_detect / in_reach inside a probe walk (`_walking_probes`: the
 kernel's own probe guard cannot see the Python's). The lock-break latch has
 one owner per pair: the native latch for a registered pair while the mirror
-is live -- whatever the switch says, as K1's native can_detect latches too
-(`_latched` / `_set_latched` read and write it) -- `_broken` otherwise. Under the audit
+is live -- as K1's native can_detect latches too (`_latched` /
+`_set_latched` read and write it) -- `_broken` otherwise. Under the audit
 (`native_combat.audit_enabled()`) both run, a difference is recorded, and the
 PYTHON answer is returned, with the latch exactly where the Python alone
 leaves it.
@@ -167,12 +168,14 @@ _broken: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 def _native_pair(observer, target, *, latch=False):
     """(observer row, target row) when native answers for the pair, else
-    None. The queries follow the switch (native_combat.enabled); the LATCH
-    (`latch=True`) follows the mirror (native_combat.fire_control_native):
-    K1's native can_detect latches broken locks whatever the switch says,
-    so with DAUNTLESS_NATIVE_COMBAT=0 a registered pair's latch is still
-    the native one (ruling R7: one owner per pair)."""
-    if not (_nc.fire_control_native() if latch else _nc.enabled()):
+    None: both have rows and the mirror is live (there is no switch since
+    native App layer Stage 3b, spec 2026-11-13 §4.5). The queries need the
+    mirror live already (before configure() a registered row is not yet
+    pushed: the `_py_*` rule answers); the LATCH (`latch=True`) makes it
+    live (native_combat.fire_control_native), as K1's native can_detect
+    latches broken locks (ruling R7: one owner per pair). A row-less object
+    takes the `_py_*` rule."""
+    if not (_nc.fire_control_native() if latch else _nc._enabled):
         return None
     a = _nc.slot(observer)
     if a is None:
@@ -288,7 +291,7 @@ def _sensorless_range() -> float:
 
 def effective_sensor_range(ship) -> float:
     """See _py_effective_sensor_range; native for a registered ship."""
-    if _nc.enabled():
+    if _nc._enabled:
         a = _nc.slot(ship)
         if a is not None:
             if _nc.audit_enabled():
@@ -371,7 +374,7 @@ def _local_concealment(ship) -> float:
 
 def concealment_at(ship) -> float:
     """See _py_concealment_at; native for a registered ship."""
-    if _nc.enabled():
+    if _nc._enabled:
         a = _nc.slot(ship)
         if a is not None:
             if _nc.audit_enabled():
@@ -416,7 +419,7 @@ def _profile_concealment_cap() -> float:
 
 def is_hidden_by_cloak(target) -> bool:
     """See _py_is_hidden_by_cloak; native for a registered target."""
-    if _nc.enabled():
+    if _nc._enabled:
         b = _nc.slot(target)
         if b is not None:
             if _nc.audit_enabled():

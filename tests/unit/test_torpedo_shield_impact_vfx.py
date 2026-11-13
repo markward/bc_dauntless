@@ -185,7 +185,7 @@ def test_zero_absorption_does_not_flash(monkeypatch):
 # (stbc_reference spec/ShieldFacingDamage.md §3.1, §2.3).
 
 def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
-    from engine.appc.projectiles import update_all
+    from tests.helpers.oracle_k3 import update_all
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
@@ -204,7 +204,7 @@ def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
 
 
 def test_torpedo_with_shields_down_still_uses_the_hull_path():
-    from engine.appc.projectiles import update_all
+    from tests.helpers.oracle_k3 import update_all
     src, tgt = _shooter(), _target()
     tgt.GetShields().TurnOff()
     t = _torpedo_inbound(src, tgt)
@@ -223,7 +223,7 @@ def test_torpedo_with_shields_down_still_uses_the_hull_path():
 def test_dorsal_torpedo_reaches_the_thin_axis_of_the_bubble():
     """The dorsal bubble semi-axis (1.22 GU) is far inside the bounding sphere
     (4.03), so the old rule detonated the torpedo 2.81 GU short of the shield."""
-    from engine.appc.projectiles import update_all
+    from tests.helpers.oracle_k3 import update_all
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0

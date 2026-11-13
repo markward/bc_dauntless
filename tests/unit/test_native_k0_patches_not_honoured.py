@@ -7,8 +7,8 @@ K0 steps every weapon from the mirror. A test, tool or mod that replaces
 one of the charging walk's methods -- on the class, on an instance, on a
 base reached through super(), FloatRangeWatcher._update, a weapon system's
 IsOn, a ship's group getter, a magazine's GetAvailable -- is NOT called by
-the native stage: the Python reference (DAUNTLESS_NATIVE_COMBAT=0) calls it,
-K0 does not, and with a patch that only delegates the two arms still agree
+the native stage: the Python reference (K0's frozen oracle,
+tests/helpers/oracle_k0.py) calls it, K0 does not, and with a patch that only delegates the two arms still agree
 bit for bit. A patch that changes what the method answers is simply not
 seen by K0 (the native arm matches the unpatched native arm).
 
@@ -29,7 +29,6 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
@@ -41,10 +40,8 @@ PHASER, PULSE, TRACTOR, TORPEDO = range(4)
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -108,12 +105,6 @@ def _instance_update_charge(w):
         _LOG[-1].append("instance")
         real(dt)
     bank.UpdateCharge = patched
-
-
-def _stock_update_reload(w):
-    _reloading_tubes(w)
-    w.mp.setattr(ws.TorpedoTube, "UpdateReload",
-                 _spied(ws.TorpedoTube.UpdateReload))
 
 
 def _class_stop_firing(w):
@@ -187,7 +178,6 @@ def _magazine_get_available(w):
 PATCHES = {
     "class_update_charge": _class_update_charge,
     "instance_update_charge": _instance_update_charge,
-    "stock_update_reload": _stock_update_reload,
     "class_stop_firing": _class_stop_firing,
     "watcher_update": _watcher_update,
     "mixin_update_charge": _mixin_update_charge,
@@ -217,8 +207,7 @@ def _run(monkeypatch, patch_setup):
 
     try:
         _ref, _nat, counts = run_both(monkeypatch.context,
-                                      lambda w, t: None, 60, setup=setup,
-                                      passive=False)
+                                      lambda w, t: None, 60, setup=setup)
     finally:
         _LOG.clear()
     assert calls[False], "the Python reference never called the patch"

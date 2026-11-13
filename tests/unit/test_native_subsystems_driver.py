@@ -36,7 +36,7 @@ def _world(mp, audit=False):
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    env = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+    env = {}
     if audit:
         env["DAUNTLESS_NATIVE_AUDIT"] = "1"
     nc.configure(env)
@@ -216,7 +216,7 @@ def test_a_patched_roster_raises(monkeypatch, target):
     caller patched (a test feeding the stage its own ships) would be
     ignored -- the stage raises instead of silently running none of them.
     tests/helpers/subsystem_stage.py is how a test ticks its own ships."""
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     native_subsystems.reset_counts()
     monkeypatch.setattr(target, lambda *a, **k: iter(()))
     with pytest.raises(RuntimeError, match="roster .* is patched"):

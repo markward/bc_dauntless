@@ -17,13 +17,14 @@ kernel's stock answer is still right.
 import importlib
 import pkgutil
 
-#: WSM §7(a) A6, every weapon role, plus the walk's own names.
+#: WSM §7(a) A6, every weapon role, plus the walk's own names
+#: (UpdateReload and the passive-sleep hooks left the engine in Stage 3b).
 WEAPON_NAMES = (
-    "UpdateCharge", "UpdateReload", "_discharge_rate_per_second",
+    "UpdateCharge", "_discharge_rate_per_second",
     "GetParentSubsystem", "IsOn", "GetNormalPowerPercentage",
     "GetPowerPercentage", "GetNormalPowerWanted", "GetConditionPercentage",
     "GetMaxCondition", "GetPowerLevel", "GetChargePercentage",
-    "_passive_at_rest", "_ensure_slots", "ReloadTorpedo",
+    "_ensure_slots", "ReloadTorpedo",
     "_reload_denied_by_ammo", "_parent_ammo", "GetCurrentAmmoType",
     "GetCurrentAmmoSlot", "GetAvailable", "_rounds_loaded_systemwide",
     "GetNumReady", "GetNumWeapons", "GetWeapon", "GetNumChildSubsystems",

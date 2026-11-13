@@ -39,7 +39,7 @@ _ALL_BITS = (nm.K_SPEED | nm.K_ANG_VEL | nm.K_VELOCITY | nm.K_DRIFT_SET
 def _switch():
     nc.reset()
     nc.configure({})
-    assert nc.enabled()
+    assert nc._enabled
     yield
     nc.reset()
 

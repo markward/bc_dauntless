@@ -115,7 +115,8 @@ def test_torpedo_hits_a_scaled_rock_at_its_visible_surface():
     """A torpedo passing 4 GU from a rock of radius 1 drawn at scale 5 is
     inside the rock; the unscaled 1 GU sphere let it fly through."""
     from engine.appc import projectiles
-    from engine.appc.projectiles import Torpedo, register, update_all
+    from engine.appc.projectiles import Torpedo, register
+    from tests.helpers.oracle_k3 import update_all
     projectiles._active.clear()
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "ScaleTorp")

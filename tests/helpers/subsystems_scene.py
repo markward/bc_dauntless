@@ -18,7 +18,7 @@ import pytest
 
 from engine.appc import articulation, effect_queue
 from engine.appc import native_combat as nc
-from engine.appc import native_subsystems, passive_state
+from engine.appc import native_subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
 from engine.appc.subsystems import (ShipSubsystem, _notify_key,
                                     iter_subsystems)
@@ -93,14 +93,11 @@ TRACKED = (_SHIELD + _PLANT + _CONSUMER + _CLOAK + _SUBSYSTEM + _SHIP
 class _World:
     def __init__(self, mp):
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
-        mp.delenv("DAUNTLESS_PASSIVE_STATE", raising=False)
-        mp.delenv("DAUNTLESS_PASSIVE_AUDIT", raising=False)
         App.g_kTimerManager._time = 0.0
         random.seed(0)
         headless_mission.clear_in_flight()
         headless_mission.load("engine.dev_missions.combat_stress")
-        passive_state.configure({})
-        nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+        nc.configure({})
         self.tick = 0
         self.in_stage = False
         self.handled = {"in_stage": 0, "outside": 0}

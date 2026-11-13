@@ -24,7 +24,6 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import contact_index  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 ZERO = (0.0, 0.0, 0.0)
 
 
@@ -61,7 +60,7 @@ def _set(name=None):
 # ── Set membership ───────────────────────────────────────────────────────────
 
 def test_set_ship_order_matches_contact_index():
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set("world_order")
     a, b, c = (App.ShipClass_Create(n) for n in ("A", "B", "C"))
     for ship in (a, b, c):
@@ -88,7 +87,7 @@ def test_set_ship_order_matches_contact_index():
 
 def test_containing_set_is_the_set_handle():
     """Sets register at SetClass init, so an object in a set names it."""
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set("world_containing")
     ship = App.ShipClass_Create("Contained")
     pSet.AddObjectToSet(ship, "Contained")
@@ -100,7 +99,7 @@ def test_containing_set_is_the_set_handle():
 def test_a_dropped_ship_reads_unrepresentable_in_its_set_list():
     """A ship whose row was dropped (an unencodable value) stays in the
     Python bucket: the set list keeps its place with -2, never shortens."""
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set("world_dropped")
     a, b = App.ShipClass_Create("DA"), App.ShipClass_Create("DB")
     pSet.AddObjectToSet(a, "DA")
@@ -111,7 +110,7 @@ def test_a_dropped_ship_reads_unrepresentable_in_its_set_list():
 
 
 def test_a_dropped_set_reads_unrepresentable_on_its_members():
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set("world_dropped_set")
     ship = App.ShipClass_Create("Member")
     pSet.AddObjectToSet(ship, "Member")
@@ -123,7 +122,7 @@ def test_a_dropped_set_reads_unrepresentable_on_its_members():
 
 def test_nebula_spheres_and_seed():
     from engine.appc.nebula import DEFAULT_FBM_DIALS
-    nc.configure(ON)
+    nc.configure({})
     neb = App.MetaNebula_Create(0.5, 0.5, 0.5, 100.0, 0.6)
     row = _dump(neb)
     assert row["is_meta_nebula"] == 1
@@ -173,7 +172,7 @@ def _python_frame(pSet):
 
 def test_frame_follows_mark_mapped_and_rename():
     from engine.systems import profile, region_hooks
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set()
     row = _dump(pSet)
     assert (row["mapped"], row["profile"]) == (0, -1)
@@ -212,7 +211,7 @@ def test_frame_follows_mark_mapped_and_rename():
 
 
 def test_set_frame_rejects_a_bad_profile_handle():
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set()
     with pytest.raises(ValueError):
         _h.combat_set_frame(_slot(pSet), _slot(pSet), ZERO, ZERO)
@@ -255,7 +254,7 @@ def test_dials_push_on_step_and_reset(monkeypatch):
                         lambda d: None, raising=False)
     monkeypatch.setattr(dev_nebula_dials, "_dials",
                         dict(dev_nebula_dials.DEFAULTS))
-    nc.configure(ON)
+    nc.configure({})
     _assert_globals_match_python()
 
     for name in _SENSOR_DIALS:
@@ -369,10 +368,10 @@ def _normalised(world):
 
 def test_resync_matches_incremental():
     from engine.appc import sensor_dials
-    assert not nc.enabled()
+    assert not nc._enabled                            # the mirror is off
     off_world = _build_world("off")
     sensor_dials._step("cloak_bubble_cap_gu", +1)     # a dial moved while off
-    nc.configure(ON)                                  # resync
+    nc.configure({})                                  # resync
     assert _dump(off_world["a"])["_containing_set"] == _slot(
         off_world["plain"])
     on_world = _build_world("on")
@@ -383,7 +382,7 @@ def test_resync_matches_incremental():
 
 
 def test_audit_flags_a_bypassed_set_write():
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set("world_audit")
     ship = App.ShipClass_Create("Bypassed")
     import _dauntless_host as _h

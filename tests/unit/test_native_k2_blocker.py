@@ -37,15 +37,14 @@ from engine.appc import beam_blockers  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import object_lifetime, ship_death  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
 from engine.appc.planet import Planet  # noqa: E402
 from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
+from tests.helpers.k1_fight import install_oracles  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 HULL = 1000.0
 SHIELD = 1000.0
@@ -71,7 +70,6 @@ def _hx3(p):
 @pytest.fixture(autouse=True)
 def _switch(monkeypatch):
     nc.reset()
-    passive_state.reset()
     present = hit_feedback.present
 
     def present_spy(**kw):
@@ -85,7 +83,6 @@ def _switch(monkeypatch):
         _h.combat_k2_abandon()
     beam_blockers.end_step()
     nc.reset()
-    passive_state.reset()
 
 
 def _bank(name):
@@ -127,10 +124,8 @@ class Scene:
 
     def __init__(self, native, tag):
         nc.reset()
-        passive_state.reset()
-        if native:
-            nc.configure(ON)
-            assert nc.enabled()
+        nc.configure({})
+        assert nc._enabled
         self.native = native
         self.tag = tag
         self.set = App.SetClass_Create()
@@ -228,13 +223,18 @@ def _both(build, ticks=TICKS):
     out = []
     for native in (False, True):
         _fresh_arm()
-        s = Scene(native, "k2_blocker_%s" % ("nat" if native else "py"))
-        try:
-            build(s)
-            events, totals = s.run(ticks)
-            out.append((events, totals, s.counts))
-        finally:
-            s.close()
+        with pytest.MonkeyPatch.context() as mp:
+            s = Scene(native, "k2_blocker_%s" % ("nat" if native else "py"))
+            if not native:
+                # The Python reference (Stage 3b): the kernels' frozen
+                # oracles and the engine's Python damage path.
+                install_oracles(mp)
+            try:
+                build(s)
+                events, totals = s.run(ticks)
+                out.append((events, totals, s.counts))
+            finally:
+                s.close()
     (pe, pt, _pc), (ne, nt, nc_counts) = out
     return pe, pt, ne, nt, nc_counts
 

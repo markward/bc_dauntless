@@ -37,7 +37,6 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261031
 CASES = 1000
 NAN = float("nan")
@@ -75,8 +74,8 @@ class World:
 
 @pytest.fixture
 def world(monkeypatch):
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     w = World()
     w.clock = [0.0]
     monkeypatch.setattr(ws, "_game_time", lambda: w.clock[0])

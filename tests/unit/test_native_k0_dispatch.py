@@ -1,5 +1,5 @@
 """K0 dispatch: charging and reloading run through the native charging kernel
-when native combat is on (native weapon state, Task 5; spec
+(native weapon state, Task 5; spec
 docs/superpowers/specs/2026-11-02-native-weapon-state-design.md §4.3, plan
 docs/superpowers/plans/2026-11-02-native-weapon-state.md Review Focus 2-3).
 
@@ -11,9 +11,10 @@ or ship is not charged or reloaded this tick, and nothing is handed to
 Python. A depleted bank's stop, a reload and a pulse watcher's line are logged writes
 plus combat effect queue entries -- LOOP_STOP, TORPEDO_RELOAD, WATCH --
 delivered at the scope's end (combat fire events Task 4, spec
-2026-11-02-combat-fire-events §4.3). Every scenario is run with native off
-and on and compared tick by tick by float.hex() (tests/helpers/k0_fight.py,
-which opens the effect scope in both arms).
+2026-11-02-combat-fire-events §4.3). Every scenario is run with K0's frozen
+oracle (tests/helpers/oracle_k0.py) and with K0, and compared tick by tick
+by float.hex() (tests/helpers/k0_fight.py, which opens the effect scope in
+both arms).
 """
 import pytest
 
@@ -30,11 +31,11 @@ pytestmark = pytest.mark.skipif(
 
 from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
+from tests.helpers.apply_hook import hook_quiet_write  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from tests.helpers.k0_fight import (  # noqa: E402
-    DT, GALAXY_VORCHA, ON, World, charge_toggle_type, run_both,
+    DT, GALAXY_VORCHA, World, charge_toggle_type, run_both,
 )
 
 PHASER, PULSE, TRACTOR, TORPEDO = range(4)
@@ -44,10 +45,8 @@ RELOAD_DELAY_S = 0.5
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -90,15 +89,13 @@ def _watch(w, cannon, fraction=0.6):
 
 # ── The per-tick differential ────────────────────────────────────────────────
 
-@pytest.mark.parametrize("passive", [True, False],
-                         ids=["passive_walk", "per_tick_walk"])
-def test_k0_matches_python_per_tick(monkeypatch, passive):
+def test_k0_matches_python_per_tick(monkeypatch):
     """A Galaxy and a Vor'cha trade fire: phaser banks drain, deplete and
     recharge (power level 0 discharge, a TurnOff, damage), one pulse cannon
     with watcher checks and one without, tubes reloading with a finite
-    magazine that runs out. K0 must equal the Python walk every tick -- the
-    passive walk (today's default) and the per-tick one -- events included,
-    and must have run each native path."""
+    magazine that runs out. K0 must equal its frozen Python oracle's
+    per-tick walk every tick, events included, and must have run each
+    native path."""
 
     def setup(w):
         _fast_tubes(w)
@@ -138,8 +135,7 @@ def test_k0_matches_python_per_tick(monkeypatch, passive):
             for cannon in w.weapons("Vorcha", PULSE):
                 cannon.SetChargeLevel(0.0)
 
-    ref, nat, counts = run_both(monkeypatch.context, script, 420, setup=setup,
-                                passive=passive)
+    ref, nat, counts = run_both(monkeypatch.context, script, 420, setup=setup)
     kinds = {e[0] for e in ref.events}
     assert {"reload", "charge_toggle", "fired", "torpedo_fired"} <= kinds, kinds
     assert counts["k0_steps"] > 0, counts
@@ -354,7 +350,7 @@ def test_idle_tractors_step_natively(monkeypatch):
 
 
 def test_tractor_firing_is_mirrored(monkeypatch):
-    """K0 reads a tractor's `_firing` (NativeWakeField) from the
+    """K0 reads a tractor's `_firing` (a NativeField) from the
     mirror: every write pushes it."""
     with monkeypatch.context() as mp:
         w = World(mp, True, "k0_tractor_mirror")
@@ -452,8 +448,7 @@ def test_replaced_watcher_keeps_k0_exact(monkeypatch):
         calls[w.native] = _LoudWatcher.calls
 
     # Per-tick reference: a subclass's _update is counted call for call.
-    ref, _nat, counts = run_both(monkeypatch.context, script, 80, setup=setup,
-                                 passive=False)
+    ref, _nat, counts = run_both(monkeypatch.context, script, 80, setup=setup)
     assert any(e[0] == "charge_toggle" for e in ref.events), ref.events
     assert calls[True] == calls[False] == 0
     _no_converted_records(counts)
@@ -490,7 +485,7 @@ def test_unowned_watcher_cannon_is_refused(monkeypatch):
 
 
 def test_replacing_a_watcher_detaches_the_old_one():
-    nc.configure(ON)
+    nc.configure({})
     cannon = ws.PulseWeapon("c")
     old = cannon.GetChargeWatcher()
     cannon._charge_watcher = FloatRangeWatcher()
@@ -513,7 +508,7 @@ def test_unadopted_watcher_owned_by_the_weapon_is_released():
     cleared, so its later AddRangeCheck / RemoveRangeCheck cannot overwrite
     WATCH_ALWAYS (a 0 there would have K0 store `_value` and skip the
     subclass's `_update`)."""
-    nc.configure(ON)
+    nc.configure({})
     cannon = ws.PulseWeapon("c")
     loud = _LoudWatcher(owner=cannon)
     cannon._charge_watcher = loud
@@ -534,25 +529,7 @@ def test_unadopted_watcher_owned_by_the_weapon_is_released():
     assert nc.audit_failures() == []
 
 
-# ── Stand-downs ──────────────────────────────────────────────────────────────
-
-def test_switch_off_never_enters_k0(monkeypatch):
-    def boom(*a, **k):
-        raise AssertionError("K0 entered with native combat off")
-
-    with monkeypatch.context() as mp:
-        w = World(mp, False, "k0_off")
-        try:
-            mp.setattr(nc, "k0_weapons", boom)
-            mp.setattr(_h, "combat_k0_begin", boom)
-            bank = w.weapons("Galaxy", PHASER)[0]
-            bank.SetChargeLevel(0.5)
-            for _ in range(3):
-                w.tick()
-            assert bank.GetChargeLevel() > 0.5
-        finally:
-            w.close()
-
+# ── Delivery ───────────────────────────────────────────────────────────────
 
 def test_a_delivered_handler_starts_a_session_of_its_own(monkeypatch):
     """No Python runs inside a K0 session (Stage 3b: the RUN_PYTHON records
@@ -571,7 +548,10 @@ def test_a_delivered_handler_starts_a_session_of_its_own(monkeypatch):
 
             def hook(evt):
                 if evt.GetEventType() == App.ET_TORPEDO_RELOAD:
-                    delivered.append(nc.k0_weapons([], DT))
+                    done = _records(nc.counts())["DONE"]
+                    nc.k0_weapons([], DT)       # a session of its own
+                    delivered.append(
+                        _records(nc.counts())["DONE"] == done + 1)
             w.hooks.append(hook)
             for _ in range(40):
                 w.tick()
@@ -580,15 +560,14 @@ def test_a_delivered_handler_starts_a_session_of_its_own(monkeypatch):
     assert calls == []
     assert delivered and all(delivered)
     assert _reasons(nc.counts()) == {"unrepresentable": 40}, nc.counts()
-    assert "nested" not in nc.counts()["k0_python_step_reasons"]
 
 
 def test_a_raising_write_delivery_abandons_the_session(monkeypatch, capsys):
     """The Python the binding runs while applying the session's writes
-    (here passive_state.wake, for a WAKE-kind `_charge_level` write on a
-    bank flagged asleep) raises: the session is abandoned and the exception
-    propagates; every write was still applied (the applier's EXCEPTIONS
-    rule), so the mirror equals the Python, and the next tick runs. Since
+    (here a hook on the quiet write of `_charge_level`,
+    tests/helpers/apply_hook.py) raises: the session is abandoned and the
+    exception propagates; every write was still applied (the applier's
+    EXCEPTIONS rule), so the mirror equals the Python, and the next tick runs. Since
     every write landed, the record's queue entries are queued too (ruling
     F5): the depleted bank's LOOP_STOP is delivered at the scope's end, so
     its loop sound stops with `_firing`. The tick's refusal (a dropped
@@ -612,15 +591,12 @@ def test_a_raising_write_delivery_abandons_the_session(monkeypatch, capsys):
             bank._loop_handle = Handle()
             later = w.weapons("Vorcha", PHASER)[0]
             later.SetChargeLevel(0.0)       # recharging: K0 logs its charge
-            wake = passive_state.wake
 
-            def hook(obj):
+            def hook(obj, value):
                 if obj is later:
                     raise Boom()
-                return wake(obj)
 
-            mp.setattr(passive_state, "wake", hook)
-            later.__dict__["_passive_asleep"] = True
+            real = hook_quiet_write(mp, "_charge_level", hook)
             nc._drop(w.weapons("Galaxy", PHASER)[-1])   # a refusal
             capsys.readouterr()
             with pytest.raises(Boom):
@@ -631,8 +607,7 @@ def test_a_raising_write_delivery_abandons_the_session(monkeypatch, capsys):
             assert bank._depleted is True and bank._firing is False
             assert later.GetChargeLevel() > 0.0     # applied all the same
             assert stops == [1]                     # its LOOP_STOP too
-            mp.setattr(passive_state, "wake", wake)
-            later.__dict__["_passive_asleep"] = False
+            mp.setattr(nc, "_quiet_setter", real)
             nc.audit_mirror()
             assert nc.audit_failures() == []
             done = nc.counts()["k0_records"]["DONE"]
@@ -752,10 +727,9 @@ def test_python_kind_k0_writes_call_the_setter_once(monkeypatch):
 
 def test_reentrant_next_during_delivery_fails_loudly(monkeypatch):
     """A record's writes are applied by the binding from a view of the
-    session's log while Python runs (here passive_state.wake, called for a
-    WAKE-kind `_charge_level` write on a weapon flagged asleep). A
-    combat_k0_next from that Python would clear the log under the view: it
-    must raise the session's protocol error instead, the session must be
+    session's log while Python runs (here a hook on the quiet write of
+    `_charge_level`, tests/helpers/apply_hook.py). A combat_k0_next from
+    that Python would clear the log under the view: it must raise the session's protocol error instead, the session must be
     abandoned, and the next tick must run as normal."""
     seen = []
     with monkeypatch.context() as mp:
@@ -765,9 +739,8 @@ def test_reentrant_next_during_delivery_fails_loudly(monkeypatch):
             bank.SetChargeLevel(0.0)        # recharging: K0 logs its charge
             # The re-entrant next() comes from the Python the DONE record's
             # delivery runs: it would clear the log under the view.
-            wake = passive_state.wake
 
-            def hook(obj):
+            def hook(obj, value):
                 if obj is bank:
                     try:
                         _h.combat_k0_next()
@@ -775,16 +748,13 @@ def test_reentrant_next_during_delivery_fails_loudly(monkeypatch):
                         seen.append(str(e))
                         raise
                     seen.append("re-entered")
-                return wake(obj)
 
-            mp.setattr(passive_state, "wake", hook)
-            bank.__dict__["_passive_asleep"] = True
+            real = hook_quiet_write(mp, "_charge_level", hook)
             with pytest.raises(RuntimeError, match="deliver"):
                 w.tick()
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k0_open()
-            mp.setattr(passive_state, "wake", wake)
-            bank.__dict__["_passive_asleep"] = False
+            mp.setattr(nc, "_quiet_setter", real)
             nc.audit_mirror()
             assert nc.audit_failures() == []
             done = nc.counts()["k0_records"]["DONE"]
@@ -816,13 +786,11 @@ def test_counts_keys_and_reset(monkeypatch):
     assert set(c["k0_logged"]) == {"deplete_stop", "reload", "watch",
                                    "hold_stop"}
     assert set(c["k0_entries"]) == {"LOOP_STOP", "TORPEDO_RELOAD", "WATCH"}
-    assert set(c["k0_python_step_reasons"]) == {"off"}
     assert c["k0_steps"] > 0 and c["k0_records"]["DONE"] == 1
     assert isinstance(c["k0_logged_writes"], int)
     nc.reset()
     c = nc.counts()
     assert c["k0_steps"] == 0 and c["k0_records"]["DONE"] == 0
-    assert not any(c["k0_python_step_reasons"].values())
     assert not any(c["k0_refusals"].values())
     assert not any(c["k0_logged"].values())
     assert not any(c["k0_entries"].values())
@@ -831,7 +799,7 @@ def test_counts_keys_and_reset(monkeypatch):
 # ── Mirror: an INDEX push the row cannot hold (Task 3 review, Minor 1) ──────
 
 def test_index_beyond_int64_drops_the_row():
-    nc.configure(ON)
+    nc.configure({})
     system = ws.PhaserSystem("p")
     assert "_nslot" in system.__dict__
     system._power_level = 2 ** 64          # no exception: the row is dropped
@@ -897,7 +865,7 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
                 assert _h.combat_dump(h)["_watch_value"] == 0.3
 
     ref, nat, counts = run_both(monkeypatch.context, script, 30,
-                                setup=setup, passive=False)
+                                setup=setup)
     toggles = [e[3] for e in ref.events if e[0] == "charge_toggle"]
     # Up at 1 (the watcher starts at 0.0), then down (by hand) and up again
     # (the line, from the value Python committed) at 6 and at 21.
@@ -907,7 +875,7 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
 
 def test_watcher_adoption_pushes_its_value():
     """A plain watcher assigned to a cannon is adopted with its value."""
-    nc.configure(ON)
+    nc.configure({})
     cannon = ws.PulseWeapon("c")
     fresh = FloatRangeWatcher(0.625)
     cannon._charge_watcher = fresh

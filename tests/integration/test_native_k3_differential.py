@@ -93,10 +93,9 @@ pytestmark = pytest.mark.skipif(
 
 TICKS = 600
 SEED = 20261101
-#: The other kernels' switch, OFF: the engine's Python copies (the frozen
-#: oracles' equality test, tests/unit/test_oracles_frozen.py, Task 6 deletes).
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+#: The native arm (a distinct empty environment: arms are told apart by
+#: identity; there is no switch since Stage 3b).
+ON = {}
 RADIUS = 4.0                # combat_stress's nominal hull, on every ship
 # The player + the 8 ring ships + 2 of the cross-frame tie.
 MAX_ELIGIBLE = 11
@@ -190,7 +189,6 @@ def _move_to(ship, pSet, at):
 
 class _Scene:
     def __init__(self, mp, env, odd_hull_box):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
         nc.reset()
@@ -232,13 +230,12 @@ class _Scene:
         for s in self.ships:
             if s.GetContainingSet() is self.qb:
                 face(s, self.foe(random.Random(SEED + 2), s))
-        mp.setitem(damage_eligibility.select_eligible.__kwdefaults__,
-                   "max_count", MAX_ELIGIBLE)
+        mp.setattr(damage_eligibility, "DEFAULT_MAX_ELIGIBLE", MAX_ELIGIBLE)
         mp.setitem(oracle_k4.select_eligible.__kwdefaults__,
                    "max_count", MAX_ELIGIBLE)
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is not OFF)
+        assert nc._enabled
         self.native = env is ON
         if env is ORACLE:
             install_oracles(mp)

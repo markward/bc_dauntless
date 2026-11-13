@@ -1,4 +1,6 @@
-"""projectiles.update_all finds its torpedo/ship candidates in one store call.
+"""The K3 oracle's update_all (tests/helpers/oracle_k3.py, the former
+projectiles.update_all Python body, frozen in native App layer Stage 3b)
+finds its torpedo/ship candidates in one store call.
 
 Testing every torpedo against every ship in Python was ~45% of torpedo
 flight in a 64-ship fight (~100 torpedoes x 64 ships a tick, nearly all far
@@ -10,11 +12,12 @@ import random
 
 import pytest
 
-from engine.appc import projectiles
 from engine.appc.math import TGPoint3
-from engine.appc.projectiles import Torpedo, register, update_all, _active
+from engine.appc.projectiles import Torpedo, register, _active
 from engine.appc.transform_store import get_store
 from tests.helpers.one_set import InSet, one_set_for
+from tests.helpers import oracle_k3
+from tests.helpers.oracle_k3 import update_all
 
 
 class _Ship(InSet):
@@ -113,11 +116,11 @@ def test_far_torpedoes_test_no_pair_in_python(monkeypatch):
     for k in range(50):
         _torp(ships[0], 0.0, 10.0 * k, 0.0, 0.0, 0.0, 20.0)
     calls = []
-    real = projectiles._shifted
+    real = oracle_k3._shifted
 
     def counting(*a, **k):
         calls.append(1)
         return real(*a, **k)
-    monkeypatch.setattr(projectiles, "_shifted", counting)
+    monkeypatch.setattr(oracle_k3, "_shifted", counting)
     assert update_all(1.0 / 60.0, ships) == []
     assert calls == []

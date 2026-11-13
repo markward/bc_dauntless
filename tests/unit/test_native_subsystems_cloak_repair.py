@@ -48,7 +48,7 @@ def _world(mp):
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     ships = list(iter_non_rock_ships())
     assert len(ships) == SHIPS
     return ships
@@ -273,7 +273,7 @@ def test_every_queue_reordering_pushes_the_mirrored_order():
     reorderings list inherits -- sort, reverse, *= -- push it like every
     other mutator, and keep each member's _in_repair_queue."""
     from engine.appc.subsystems import RepairSubsystem, ShipSubsystem
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     bay = RepairSubsystem("Repair")
     subs = [ShipSubsystem("S%d" % i) for i in range(3)]
     bay._queue.extend(subs)

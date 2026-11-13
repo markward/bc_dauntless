@@ -37,7 +37,6 @@ from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261101
 CASES = 2000
 EPS = 1e-5
@@ -72,8 +71,8 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 @pytest.fixture
 def scene():
     """A Bird of Prey (rigged) and a Galaxy (no rig), one set, native on."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_authored_mount")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

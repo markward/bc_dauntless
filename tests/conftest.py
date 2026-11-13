@@ -1022,11 +1022,6 @@ def _reset_leakable_engine_globals():
     _stock.forget_failed_checks()
     if _stock.fixture_tgl_roots() != (_STOCK_FIXTURE_TGL,):
         _register_stock_fixtures()
-    try:
-        from engine.appc import passive_state as _passive_state
-        _passive_state.reset()
-    except Exception:
-        pass
     # Audio tab levels / boot mute / 3D switch: session state, so it is NOT in
     # reset_mission_state (a mission swap keeps the player's levels).
     from engine.audio import volume as _volume
@@ -1069,12 +1064,11 @@ def _reset_leakable_engine_globals():
         _host.combat_clear()
     except Exception:
         pass
-    # Then the mirror live again and the switch where configure() puts it
-    # from the environment (on unless DAUNTLESS_NATIVE_COMBAT=0): fire
-    # control is native in every test, as in the game (fire control native
-    # only, ruling R1). A test needing the Python arm of K0, K2, K3, K4 or
-    # damage pins =0 itself. NOT swallowed: a stale build or a failed
-    # self-check must fail loudly here too (M10).
+    # Then the mirror live again: every kernel is native in every test, as
+    # in the game (there is no switch since native App layer Stage 3b; a
+    # test comparing a kernel with its Python reference installs the frozen
+    # oracle, tests/helpers/oracle_k*.py). NOT swallowed: a stale build or a
+    # failed self-check must fail loudly here too (M10).
     from engine.appc import native_combat as _native_combat
     _native_combat.configure()
     # Native motion likewise (on unless DAUNTLESS_NATIVE_MOTION=0), so a test

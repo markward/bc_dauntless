@@ -9,7 +9,8 @@ import pytest
 
 from tests.helpers.one_set import InSet, one_set_for
 from engine.appc.math import TGPoint3
-from engine.appc.projectiles import Torpedo, register, update_all, _active
+from engine.appc.projectiles import Torpedo, register, _active
+from tests.helpers.oracle_k3 import update_all
 
 
 @pytest.fixture(autouse=True)

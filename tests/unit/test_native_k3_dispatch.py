@@ -53,7 +53,6 @@ from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import part_severance  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import sensor_detection  # noqa: E402
@@ -67,21 +66,20 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
+from tests.helpers import oracle_k3  # noqa: E402
+from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 
 
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     if _h.combat_k3_open():
         _h.combat_k3_abandon()
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -122,9 +120,12 @@ class World:
 
     def __init__(self, mp, native, ships, tag):
         nc.reset()
-        if native:
-            nc.configure(ON)
-            assert nc.enabled()
+        nc.configure({})
+        assert nc._enabled
+        if not native:
+            # The reference arm (Stage 3b): the kernels' frozen oracles and
+            # the engine's Python damage path (k1_fight.install_oracles).
+            install_oracles(mp)
         self.native = native
         isolate_fight_audio(mp)
         self.clock = [100.0]
@@ -287,8 +288,8 @@ class World:
 
 
 def _both(monkeypatch, script, ticks, ships=None, setup=None):
-    """Run `script(world, tick)` before each of `ticks` ticks, native off
-    then on; compare. Returns (reference world, native world, native
+    """Run `script(world, tick)` before each of `ticks` ticks, the oracle
+    arm then the native arm; compare. Returns (reference world, native world, native
     counts)."""
     worlds = []
     counts = None
@@ -506,28 +507,11 @@ def _patched_fn(module, name):
     return setup
 
 
-def test_a_patched_target_visible_is_not_honoured(monkeypatch):
-    """projectiles._target_visible patched (a spy): the step stays native
-    (spec Part A, phase 6 A3), so only the Python arm calls it."""
-    seen = []
-    real = projectiles._target_visible
-
-    def setup(w, mp):
-        def spy(torpedo, target):
-            seen.append(w.native)
-            return real(torpedo, target)
-        mp.setattr(projectiles, "_target_visible", spy)
-
-    _ref, _nat, counts = _both(monkeypatch, _volley, 40, setup=setup)
-    assert False in seen and True not in seen
-    _k3_ran(counts)
-
-
-# Every other function (and constant) K3 stands in for (map §A8.3.9): a
-# patch of one leaves the step native (Part A, phase 6 A3).
+# Every function (and constant) K3 stands in for (map §A8.3.9): a patch of
+# one leaves the step native (Part A, phase 6 A3). (projectiles' own
+# _guide, _steer_point, _target_visible, _broadphase and _shifted went with
+# the Python step, Stage 3b: tests/helpers/oracle_k3.py.)
 _SNAPSHOT_FUNCTIONS = (
-    (projectiles, "_guide"), (projectiles, "_steer_point"),
-    (projectiles, "_broadphase"), (projectiles, "_shifted"),
     (combat, "sphere_hit"), (combat, "_resolve_hit_point"),
     (combat, "shield_bubble_entry"), (combat, "shields_block"),
     (combat, "bubble_bound_radius"), (combat, "ray_sphere_entry"),
@@ -567,6 +551,10 @@ def test_a_changed_constant_reaches_the_kernel_when_pushed(
 
     def setup(w, mp):
         mp.setattr(module, name, value)
+        if module is projectiles:
+            # The reference arm's frozen oracle holds its own copy of the
+            # constant (tests/helpers/oracle_k3.py): changed with it.
+            mp.setattr(oracle_k3, name, value)
         nc.push_globals()
 
     _ref, _nat, counts = _both(monkeypatch, _volley, 12, setup=setup)
@@ -670,47 +658,13 @@ def test_write_log_keeps_scan_velocity(monkeypatch):
     _k3_ran(counts)
 
 
-def test_switch_off_unchanged_calls(monkeypatch):
-    """Switch off: update_all never reaches the driver or a K3 / step / torp
-    binding (byte-identical to before)."""
-    called = []
-    for name in dir(_h):
-        if name.startswith(("combat_k3", "combat_step", "combat_torp")):
-            real = getattr(_h, name)
-            monkeypatch.setattr(
-                _h, name,
-                lambda *a, _n=name, _r=real, **k: called.append(_n)
-                or _r(*a, **k))
-    monkeypatch.setattr(nc, "run_k3",
-                        lambda *a, **k: called.append("run_k3"),
-                        raising=False)
-    with monkeypatch.context() as mp:
-        w = World(mp, False, GALAXY_VORCHA, "k3_off")
-        # The free queue's drain asks combat_k3_open() whether a session is
-        # open -- a status read, not K3 dispatch. Garbage an EARLIER test
-        # left is collected at whatever moment the cyclic GC picks, and its
-        # finalizers queue frees: drain them now and hold the collector off
-        # for the window, so only this test's own switch-off path is seen.
-        nc.drain()
-        gc.disable()
-        del called[:]
-        try:
-            for t in range(40):
-                w.tick(before=lambda w, t=t: _volley(w, t))
-        finally:
-            gc.enable()
-            w.close()
-    assert called == []
-
-
 def test_audit_mode_runs_the_kernel(monkeypatch):
     """DAUNTLESS_NATIVE_AUDIT=1 no longer stands K3 down (Stage 3b §4.5):
     the kernel decides, equal to Python."""
 
     def setup(w, mp):
         if w.native:
-            nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1",
-                          "DAUNTLESS_NATIVE_AUDIT": "1"})
+            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
             assert nc.audit_enabled()
 
     _ref, _nat, counts = _both(monkeypatch, _volley, 30, setup=setup)
@@ -1145,7 +1099,7 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
                 articulation.force_pose(bop, "warp")
             # Python's own steer point: the pick itself, whatever the pose.
             p = seen["p"]
-            got = projectiles._steer_point(w.torps[0], bop)
+            got = oracle_k3._steer_point(w.torps[0], bop)
             seen.setdefault("plain", []).append(
                 _hx(got) == _hx(subsystems.body_point_world(bop, p)))
 
@@ -1276,8 +1230,7 @@ def test_unattributed_steer_is_native(monkeypatch):
     assert seen["row"] == (1, True, True) and seen["key"], seen
     assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 5, counts
-    # The Python arm's _steer_point pushed nothing (switch off); the native
-    # arm's write is quiet: no push from inside update_all.
+    # The native arm's write is quiet: no push from inside update_all.
     assert nat.mount_pushes == [], nat.mount_pushes
     expires = [c for c in ref.calls if c[0] == "expire"]
     assert expires and expires[0][3] is not None, expires

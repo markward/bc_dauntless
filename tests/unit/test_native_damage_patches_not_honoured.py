@@ -33,7 +33,6 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +52,7 @@ def _sensor(cls=SensorSubsystem, name="NotHonoured"):
     sensor = cls("Sensors")
     sensor.SetMaxCondition(100.0)
     ship.SetSensorSubsystem(sensor)
-    nc.configure(ON)
+    nc.configure({})
     return ship, sensor
 
 

@@ -19,6 +19,7 @@ import pytest
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc import projectiles
 from tests.helpers.one_set import InSet, share_one_set
+from tests.helpers import oracle_k3
 
 
 class _FakeTarget(InSet):
@@ -58,7 +59,7 @@ def _settle(torpedo, ticks=30):
     (max_angular_accel × dt), so a bearing change takes a few ticks; the
     torpedo does not move here, so it converges on the true bearing."""
     for _ in range(ticks):
-        projectiles._guide(torpedo, dt=1.0 / 60)
+        oracle_k3._guide(torpedo, dt=1.0 / 60)
 
 
 def _aim_elevation_deg(torpedo):

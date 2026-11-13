@@ -24,7 +24,7 @@ except ImportError:
 from engine import host_loop
 from engine.appc import beam_blockers
 from engine.appc import native_combat as nc
-from engine.appc import object_lifetime, passive_state, ship_death
+from engine.appc import object_lifetime, ship_death
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
@@ -35,7 +35,6 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k2_next"),
     reason="native combat bindings not built")
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 def _nonzero(d):
@@ -66,7 +65,6 @@ def _hermetic(monkeypatch, tmp_path):
         _h.combat_k2_abandon()
     beam_blockers.end_step()
     nc.reset()
-    passive_state.reset()
 
 
 #: Scenes with no weapon kernel in them (subsystem stage / motion only).
@@ -124,9 +122,8 @@ def test_stock_blocker_scene_reaches_no_handback():
     App.g_kSystemWrapper.SetRandomSeed(0)
     ship_death.reset()
     object_lifetime.reset()
-    passive_state.reset()
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     aset = App.SetClass_Create()
     App.g_kSetManager.AddSet(aset, "refusals_blocker")
     try:

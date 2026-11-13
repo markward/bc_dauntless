@@ -216,17 +216,24 @@ def _firing_ship_with_sensor(condition):
 
 
 def _run_advance_combat(ship, target):
-    """Run _advance_combat with apply_hit spied; return the call list."""
+    """Run _advance_combat; return the damage it applied: every Python
+    apply_hit call (spied) plus every damage pulse the native K2 walk
+    landed (k2_native_pulses: the kernel applies its pulses with no
+    combat.apply_hit call since Stage 3b, spec 2026-11-13 §4.2)."""
     from engine.host_loop import _advance_combat
+    from engine.appc import native_combat as nc
     import engine.appc.combat as combat_mod
     calls = []
     original = combat_mod.apply_hit
     combat_mod.apply_hit = lambda *a, **kw: calls.append((a, kw))
+    pulses = nc.counts()["k2_native_pulses"]
     try:
         _advance_combat([ship, target], dt=1.0 / 60,
                         ship_instances=None)
     finally:
         combat_mod.apply_hit = original
+    calls += [("k2_native_pulse",)] * (nc.counts()["k2_native_pulses"]
+                                         - pulses)
     return calls
 
 

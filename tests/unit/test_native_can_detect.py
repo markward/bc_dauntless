@@ -1,9 +1,11 @@
 """Every sensor-detection caller dispatches to the native kernel (Task 6).
 
 Each differential test builds the SAME world twice from real engine objects,
-once with ``DAUNTLESS_NATIVE_COMBAT=0`` (the Python path) and once with
-``=1`` (native whenever both objects are registered), and compares the
-answers, the lock-break latch and the floats (by ``float.hex()``, never a
+once on the Python path (``PY``: every object row-less to the sensor
+dispatchers, so the ``_py_*`` rules answer, the lock-break latch included;
+tests/helpers/py_sensor_rules.py -- there is no switch since native App
+layer Stage 3b) and once natively (``ON``: native whenever both objects are
+registered), and compares the answers, the lock-break latch and the floats (by ``float.hex()``, never a
 tolerance) step by step. World state changes only through real setters and
 public APIs, so the mirror sees every change the way it would in the game.
 
@@ -33,11 +35,18 @@ from engine.appc import sensor_occlusion as occ  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem  # noqa: E402
 from engine.core import step_memo  # noqa: E402
+from tests.helpers.py_sensor_rules import _RowlessToSensors  # noqa: E402
 from tests.helpers.rocks import make_major_rock  # noqa: E402
 
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+#: The arms (configure() environments, told apart by identity). PY: the
+#: Python sensor rules for every object (the dispatchers see no rows);
+#: ON: native; AUDIT: native with the audit, the Python's answer returned.
+PY = {}
+ON = {}
 AUDIT = {"DAUNTLESS_NATIVE_AUDIT": "1"}
+#: The PY arm's patches (undone by the next _fresh and after each test).
+_ARM_PATCH = pytest.MonkeyPatch()
+_ARM = [None]
 
 _QUERIES = ("combat_can_detect", "combat_concealment_at",
             "combat_effective_sensor_range", "combat_in_reach",
@@ -49,6 +58,8 @@ _QUERIES = ("combat_can_detect", "combat_concealment_at",
 def _switch():
     nc.reset()
     yield
+    _ARM_PATCH.undo()
+    _ARM[0] = None
     nc.reset()
 
 
@@ -69,18 +80,24 @@ def answered(monkeypatch):
 
 
 def _fresh(env):
-    """A clean engine for one arm: the switch, the latch, the occlusion
+    """A clean engine for one arm: the arm, the latch, the occlusion
     caches, the memo and the game clock."""
+    _ARM_PATCH.undo()
     nc.reset()
     sd.reset_concealment_state()
     occ.reset()
     step_memo.forget()
     App.g_kTimerManager._time = 0.0
     nc.configure(env)
-    assert nc.enabled() is (env is not OFF)
+    assert nc._enabled
+    _ARM[0] = env
+    if env is PY:
+        proxy = _RowlessToSensors(nc)
+        _ARM_PATCH.setattr(sd, "_nc", proxy)
+        _ARM_PATCH.setattr(occ, "native_combat", proxy)
 
 
-def _both(scenario, envs=(OFF, ON)):
+def _both(scenario, envs=(PY, ON)):
     """Run `scenario` once per arm; return the traces (all must be equal)."""
     traces = []
     for env in envs:
@@ -92,9 +109,9 @@ def _both(scenario, envs=(OFF, ON)):
 
 
 def _latch(observer, target) -> bool:
-    """The pair's latch from its owner: native while the mirror is live,
-    whatever the switch says (ruling R7; fire control native only, M9)."""
-    if nc.fire_control_native():
+    """The pair's latch from its owner (ruling R7): the Python's in the PY
+    arm (the pair row-less to the dispatchers), else native."""
+    if _ARM[0] is not PY and nc.fire_control_native():
         return _h.combat_latched(nc.slot(observer), nc.slot(target))
     targets = sd._broken.get(observer)
     return targets is not None and target in targets
@@ -251,7 +268,7 @@ def test_nebula_latch_sequence(answered):
 def test_nebula_latch_sequence_under_audit_matches_python_only():
     """Under audit both paths run: the answers and the latch must end exactly
     as the Python-only run's, and the two paths must agree."""
-    _both(_latch_walk, envs=(OFF, AUDIT))
+    _both(_latch_walk, envs=(PY, AUDIT))
     assert nc.audit_failures() == []
 
 
@@ -663,7 +680,7 @@ def test_audit_restores_probe_pair_latches(monkeypatch):
         return [sd.can_detect(obs, tgt), _latch(probe, tgt),
                 sd.can_detect(probe, tgt), _latch(probe, tgt)]
 
-    assert _both(scenario, envs=(OFF, AUDIT)) == [True, False, True, False]
+    assert _both(scenario, envs=(PY, AUDIT)) == [True, False, True, False]
     assert [f[0] for f in nc.audit_failures()] == ["can_detect"]
 
 
@@ -684,11 +701,10 @@ def test_a_dropped_row_hands_its_latch_to_python(side, answered):
         with step_memo.combat_step():
             trace.append(sd.can_detect(obs, tgt))
             victim = obs if side == "observer" else tgt
-            victim._radius = "not a float"            # drops its row (ON)
+            victim._radius = "not a float"            # drops its row
             trace.append(sd.can_detect(obs, tgt))
         trace += [sd.can_detect(obs, tgt), sd._latched(obs, tgt)]
-        if nc.enabled():
-            assert nc.slot(victim) is None
+        assert nc.slot(victim) is None
         return trace
 
     assert _both(scenario) == [False, True, False, False, False, True]
@@ -705,9 +721,9 @@ def _sensor_counts():
 
 def test_counts_native_answers_and_fallbacks():
     """`counts()` names the dispatched queries the kernel ANSWERED and the
-    ones that fell back to the Python; `reset()` zeroes both, and the switch
-    off counts nothing."""
-    _fresh(OFF)
+    ones that fell back to the Python; `reset()` zeroes both, and a
+    row-less pair (the PY arm) counts nothing."""
+    _fresh(PY)
     s = _set()
     obs = _ship(s, "obs", 0.0)
     tgt = _ship(s, "tgt", 100.0)

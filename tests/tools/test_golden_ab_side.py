@@ -93,10 +93,10 @@ def test_child_env_overrides_inherited_mods_dir(tmp_path):
 
 
 def test_inherited_dauntless_env_skips_what_the_tool_sets():
-    base = {"DAUNTLESS_PASSIVE_STATE": "0", "PATH": "/bin",
+    base = {"DAUNTLESS_WINGS": "0", "PATH": "/bin",
             "DAUNTLESS_MODS_DIR": "/m", "DAUNTLESS_DATA_DIR": "/d",
             paths.ENV_VARS["game"]: "/g", "DAUNTLESS_SDK_DIR": "/s"}  # paths-guard: ENV_VARS key
-    assert side.inherited_dauntless_env(base) == ["DAUNTLESS_PASSIVE_STATE=0"]
+    assert side.inherited_dauntless_env(base) == ["DAUNTLESS_WINGS=0"]
     assert side.inherited_dauntless_env({"PATH": "/bin"}) == []
 
 

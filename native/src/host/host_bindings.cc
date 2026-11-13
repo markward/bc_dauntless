@@ -4216,7 +4216,7 @@ PyObject* step_scan_ships(PyObject* ships, long long obj_kind,
 
 // ── C-applied write logs (combat_write_apply.h) ───────────────────────────
 // True while combat_k2_next applies a record's writes: the Python the apply
-// runs (wake hooks, setters) must not reach combat_k2_next / _end /
+// runs (setters) must not reach combat_k2_next / _end /
 // _abandon / _drain, which would step, free or drain the session under the
 // apply -- each throws instead (K0's delivery guard, k0_charging.h THE
 // DELIVERY).
@@ -5559,7 +5559,7 @@ int dmg_fast_float(PyObject* value, double* v) {
 }
 
 bool dmg_fast_ctx_ok(PyObject* ctx) {
-    return PyTuple_CheckExact(ctx) && PyTuple_GET_SIZE(ctx) == 6 &&
+    return PyTuple_CheckExact(ctx) && PyTuple_GET_SIZE(ctx) == 5 &&
            PyDict_CheckExact(PyTuple_GET_ITEM(ctx, 0)) &&
            dauntless::host::write_applier().context() != ctx;
 }
@@ -18673,7 +18673,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 dauntless::host::write_applier();
             if (applier.has_context()) {
                 // r.writes views the session's log: the Python the apply
-                // runs (wake hooks, setters) must not reach next() and
+                // runs (setters) must not reach next() and
                 // clear it (THE DELIVERY, k0_charging.h).
                 struct Delivering {
                     cb::K0Session& k;
@@ -20450,7 +20450,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("ctx"),
               "Install the applier context (pins, registry, walk, kinds, "
-              "wake, python_setters), or None; returns the previous one "
+              "python_setters), or None; returns the previous one "
               "(the driver restores it when its session ends).");
         m.def("combat_apply_log",
               [](py::handle writes) {

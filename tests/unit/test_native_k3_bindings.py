@@ -30,7 +30,6 @@ from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 SET = "K3BindSet"
 SET2 = "K3BindSet2"
@@ -39,8 +38,8 @@ SET2 = "K3BindSet2"
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     nc.torpedo_table_rebuild(projectiles._active)
     if _h.combat_k3_open():
         _h.combat_k3_abandon()

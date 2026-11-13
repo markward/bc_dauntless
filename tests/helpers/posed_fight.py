@@ -93,13 +93,13 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     seed_every_rng, weapon_rows, xyz)
 
 TICKS = 660
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
-#: The reference arm (Stage 3b, Task 5): native combat on, with K0, K2, K3
-#: and K4 run by their frozen oracles (tests/helpers/oracle_k*.py) and the
-#: engine's live Python damage path in place of the native chain
-#: (k1_fight.ORACLE, install_oracles). A distinct object: arms are told
-#: apart by identity.
+#: The arms, told apart by identity (distinct empty environments: there is
+#: no switch since Stage 3b). ON: every kernel native.
+ON = {}
+#: The reference arm (Stage 3b, Task 5): K0, K2, K3 and K4 run by their
+#: frozen oracles (tests/helpers/oracle_k*.py) and the engine's live Python
+#: damage path in place of the native chain (k1_fight.ORACLE,
+#: install_oracles).
 ORACLE = {}
 RADIUS = 4.0            # combat_stress's nominal hull (headless only)
 
@@ -227,7 +227,6 @@ class PosedFight:
     headless."""
 
     def __init__(self, mp, env, seed, r=None, setup=None):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         if r is not None:
             # Radii come from the models (realize), as live.
@@ -330,7 +329,7 @@ class PosedFight:
             setup(self, mp)
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is not OFF)
+        assert nc._enabled
         if env is ORACLE:
             install_oracles(mp)
         self.systems = [g for s in self.ships for g in groups(s)]

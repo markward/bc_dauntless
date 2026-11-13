@@ -23,7 +23,6 @@ const char* apply_kind_name(ApplyKind k) {
         case ApplyKind::PLAIN: return "PLAIN";
         case ApplyKind::REF: return "REF";
         case ApplyKind::REFS: return "REFS";
-        case ApplyKind::WAKE: return "WAKE";
         case ApplyKind::PYTHON: return "PYTHON";
         case ApplyKind::SLOT: return "SLOT";
         case ApplyKind::WATCHER: return "WATCHER";
@@ -42,7 +41,6 @@ namespace {
 constexpr int kPlain = static_cast<int>(ApplyKind::PLAIN);
 constexpr int kRef = static_cast<int>(ApplyKind::REF);
 constexpr int kRefs = static_cast<int>(ApplyKind::REFS);
-constexpr int kWake = static_cast<int>(ApplyKind::WAKE);
 constexpr int kPython = static_cast<int>(ApplyKind::PYTHON);
 
 // The applier runs once per logged write: its small helpers are forced
@@ -87,7 +85,6 @@ struct Names {
     PyObject* materialise;
     PyObject* walk;
     PyObject* nslot;
-    PyObject* asleep;
     PyObject* value;
     PyObject* add_note;
     PyObject* walk_offset;
@@ -115,7 +112,6 @@ const Names* make_names() {
     t->materialise = PyUnicode_InternFromString("materialise");
     t->walk = PyUnicode_InternFromString("walk");
     t->nslot = PyUnicode_InternFromString("_nslot");
-    t->asleep = PyUnicode_InternFromString("_passive_asleep");
     t->value = PyUnicode_InternFromString("_value");
     t->add_note = PyUnicode_InternFromString("add_note");
     t->walk_offset = PyUnicode_InternFromString("walk_offset");
@@ -129,7 +125,7 @@ const Names* make_names() {
     t->note_fmt =
         PyUnicode_FromString("combat K1: walk %d's offset also raised %r");
     for (PyObject* o : {t->dict, t->get, t->materialise, t->walk, t->nslot,
-                        t->asleep, t->value, t->add_note, t->walk_offset,
+                        t->value, t->add_note, t->walk_offset,
                         t->slot, t->watcher, t->data, t->minus_one,
                         t->handle_fmt, t->note_fmt}) {
         if (o == nullptr) return nullptr;  // error set; retried next call
@@ -202,14 +198,13 @@ struct Ctx {
     PyObject* registry;
     PyObject* walk;
     PyObject* kinds;
-    PyObject* wake;
     PyObject* setters;
 };
 
 Ctx unpack(PyObject* t) {
     return Ctx{PyTuple_GET_ITEM(t, 0), PyTuple_GET_ITEM(t, 1),
                PyTuple_GET_ITEM(t, 2), PyTuple_GET_ITEM(t, 3),
-               PyTuple_GET_ITEM(t, 4), PyTuple_GET_ITEM(t, 5)};
+               PyTuple_GET_ITEM(t, 4)};
 }
 
 // ── The (type, field) -> kind cache ──────────────────────────────────────
@@ -239,7 +234,7 @@ struct KindCache {
     PyObject* kinds = nullptr;  // owned: the mapping the entries came from
     std::unordered_map<KindKey, KindEntry, KindKeyHash> map;
     // A direct-mapped table in front of `map` for the kinds with no setter
-    // (PLAIN .. WAKE): an entry is valid while its epoch is the cache's
+    // (PLAIN .. REFS): an entry is valid while its epoch is the cache's
     // (every reset bumps it). Keys borrowed: `map` owns them.
     struct Front {
         PyObject* type = nullptr;
@@ -697,33 +692,9 @@ bool apply_watcher(PyObject* obj, PyObject* field, const ApplyWatcher& w) {
     return watcher_store(obj, field, box_scalar(w.value));
 }
 
-// The PLAIN / WAKE store: obj.__dict__[field] = v, then (WAKE)
-// WakeField.__set__'s `if obj.__dict__.get("_passive_asleep", False):
-// wake(obj)`.
-bool store_and_wake(const Ctx& c, PyObject* obj, PyObject* field,
-                    PyObject* v, bool wake) {
-    const Names* n = names();
-    Ref d;
-    if (!store(obj, field, v, &d)) return false;
-    if (!wake) return true;
-    // Owned: the truth test can run Python that mutates the dict.
-    Ref asleep;
-    if (PyDict_Check(d.get())) {
-        PyObject* a = PyDict_GetItemWithError(d.get(), n->asleep);
-        if (a == nullptr && PyErr_Occurred()) return false;
-        asleep = Ref(Py_NewRef(a != nullptr ? a : Py_False));
-    } else {
-        asleep = Ref(PyObject_CallMethodObjArgs(d.get(), n->get, n->asleep,
-                                                Py_False, nullptr));
-        if (!asleep) return false;
-    }
-    const int truth = PyObject_IsTrue(asleep.get());
-    if (truth < 0) return false;
-    if (truth) {
-        Ref r(PyObject_CallOneArg(c.wake, obj));
-        if (!r) return false;
-    }
-    return true;
+// The PLAIN store: obj.__dict__[field] = v.
+bool store_plain(PyObject* obj, PyObject* field, PyObject* v) {
+    return store(obj, field, v);
 }
 
 // ── One write: _apply_write ──────────────────────────────────────────────
@@ -751,7 +722,7 @@ bool apply_value_as(const Ctx& c, PyObject* obj, PyObject* field,
                                            nullptr));
         return static_cast<bool>(r);
     }
-    return store_and_wake(c, obj, field, v.get(), k.kind == kWake);
+    return store_plain(obj, field, v.get());
 }
 
 // `value` stored on `obj` (walk.obj(h), resolved) as _apply_write does.
@@ -803,7 +774,7 @@ ApplyValue k0_value(const cb::K0FieldWrite& w) {
 }
 
 // One K0 write: the same as apply_one on k0_value(w), without building the
-// variant for the kinds a K0 write meets (a PLAIN or WAKE scalar field, a
+// variant for the kinds a K0 write meets (a PLAIN scalar field, a
 // slot, the watcher); any other kind (a test's Python setter), and a stop's
 // Ref / Null write, takes the general path.
 bool apply_k0(const Ctx& c, const cb::K0Write& kw, KeyCache& kc) {
@@ -826,7 +797,7 @@ bool apply_k0(const Ctx& c, const cb::K0Write& kw, KeyCache& kc) {
             ok = kind_of(c, reinterpret_cast<PyObject*>(Py_TYPE(obj)), field,
                          &k);
             if (!ok) break;
-            if ((k.kind != kPlain && k.kind != kWake) ||
+            if (k.kind != kPlain ||
                 w.type == cb::K0FieldWrite::Type::Ref ||
                 w.type == cb::K0FieldWrite::Type::Null) {
                 // The general path with the kind already asked (once, as
@@ -840,7 +811,7 @@ bool apply_k0(const Ctx& c, const cb::K0Write& kw, KeyCache& kc) {
                     ? PyBool_FromLong(w.i != 0 ? 1 : 0)
                     : PyLong_FromLongLong(w.i);
             ok = v != nullptr &&
-                 store_and_wake(c, obj, field, v, k.kind == kWake);
+                 store_plain(obj, field, v);
             Py_XDECREF(v);
             break;
         }
@@ -1025,16 +996,12 @@ K0TypeKinds& k0_type_kinds(PyObject* type, PyObject* kinds) {
 // One run of consecutive writes to one handle: its object and its dict,
 // looked up once (the registry's live object carrying the handle as its
 // `_nslot`, as walk.obj answers it -- no pins dict: K0's apply runs no
-// Python between the kernel's write and this store but the wake hook,
-// which cannot free a row), or `slow`: the run takes apply_k0's path
+// Python between the kernel's write and this store), or `slow`: the run takes apply_k0's path
 // (walk.obj with its pins, its errors).
 struct K0Run {
     std::int64_t h = -1;
     bool open = false;
     bool slow = false;
-    // `_passive_asleep` read falsy and no Python run since (a wake, a
-    // general-path write): a later WAKE write of the run needs no probe.
-    bool awake = false;
     Ref obj;
     Ref dict;
     K0TypeKinds* kinds = nullptr;
@@ -1043,7 +1010,6 @@ struct K0Run {
 // The run's object's dict again, after Python ran (it may have replaced
 // it): false with nothing set and the run slow when it is no exact dict.
 void k0_refresh_dict(K0Run& r) {
-    r.awake = false;
     Ref d(PyObject_GetAttr(r.obj.get(), names()->dict));
     if (!d || !PyDict_CheckExact(d.get())) {
         PyErr_Clear();
@@ -1058,7 +1024,6 @@ void k0_open_run(const Ctx& c, std::int64_t h, K0Run& r, K0ApplyStats& st) {
     r.obj = Ref();
     r.dict = Ref();
     r.kinds = nullptr;
-    r.awake = false;
     r.h = h;
     r.open = true;
     ++st.runs;
@@ -1105,7 +1070,7 @@ APPLY_INLINE bool k0_same_float(PyObject* cur, double d) {
 }
 
 // The write's field kind for the run's type (asked once per type and
-// field): kPlain, kWake or kGeneral. False: a Python error is set.
+// field): kPlain or kGeneral. False: a Python error is set.
 bool k0_run_kind(const Ctx& c, K0Run& r, PyObject* field, cb::Field f,
                  int* out) {
     const size_t i = static_cast<size_t>(f);
@@ -1116,42 +1081,11 @@ bool k0_run_kind(const Ctx& c, K0Run& r, PyObject* field, cb::Field f,
                      field, &e))
             return false;
         Py_XDECREF(e.setter);
-        k = (e.kind == kPlain || e.kind == kWake)
-                ? static_cast<std::int8_t>(e.kind)
-                : kGeneral;
+        k = e.kind == kPlain ? static_cast<std::int8_t>(e.kind) : kGeneral;
         // Kept only while the cache owns the type (its mapping is this one).
         if (kind_cache().kinds == c.kinds) r.kinds->kind[i] = k;
     }
     *out = k;
-    return true;
-}
-
-// WakeField.__set__'s `if obj.__dict__.get("_passive_asleep", False):
-// wake(obj)`, on the run's dict.
-bool k0_wake(const Ctx& c, K0Run& r) {
-    if (r.awake) return true;
-    PyObject* a = PyDict_GetItemWithError(r.dict.get(), names()->asleep);
-    if (a == nullptr) {
-        if (PyErr_Occurred()) return false;
-        r.awake = true;
-        return true;
-    }
-    if (a == Py_False) {
-        r.awake = true;
-        return true;
-    }
-    Ref held(Py_NewRef(a));  // the truth test can run Python
-    const bool exact = PyBool_Check(a);
-    const int truth = PyObject_IsTrue(a);
-    if (truth < 0) return false;
-    if (!truth) {
-        if (exact) r.awake = true;
-        else k0_refresh_dict(r);
-        return true;
-    }
-    Ref res(PyObject_CallOneArg(c.wake, r.obj.get()));
-    if (!res) return false;
-    k0_refresh_dict(r);
     return true;
 }
 
@@ -1191,9 +1125,7 @@ bool apply_k0_lean(const Ctx& c, const cb::K0Write& kw, K0Run& r,
             PyObject* v = PyFloat_FromDouble(w.d);
             if (v == nullptr) return false;
             Ref held(Py_NewRef(list));
-            const bool ok = PyList_SetItem(list, i, v) == 0;  // steals v
-            r.awake = false;  // the old element's release could run Python
-            return ok;
+            return PyList_SetItem(list, i, v) == 0;  // steals v
         }
         case cb::K0FieldWrite::Type::Watcher: {
             PyObject* watcher = PyDict_GetItemWithError(d, field);
@@ -1214,7 +1146,6 @@ bool apply_k0_lean(const Ctx& c, const cb::K0Write& kw, K0Run& r,
             if (PyErr_Occurred()) return false;
             Ref v(PyFloat_FromDouble(w.d));
             if (!v) return false;
-            r.awake = false;
             return PyDict_SetItem(wd.get(), names()->value, v.get()) == 0;
         }
         case cb::K0FieldWrite::Type::Float:
@@ -1257,15 +1188,10 @@ bool apply_k0_lean(const Ctx& c, const cb::K0Write& kw, K0Run& r,
                           ? PyBool_FromLong(w.i != 0 ? 1 : 0)
                           : PyLong_FromLongLong(w.i);
         if (v == nullptr) return false;
-        // A scalar's release runs no Python; anything else's may.
-        const bool plain = cur == nullptr || PyFloat_CheckExact(cur) ||
-                           PyLong_CheckExact(cur) || PyBool_Check(cur);
         const bool ok = PyDict_SetItem(d, field, v) == 0;
         Py_DECREF(v);
         if (!ok) return false;
-        if (!plain) r.awake = false;
     }
-    if (kind == kWake) return k0_wake(c, r);
     return true;
 }
 
@@ -1394,20 +1320,15 @@ void WriteApplier::forget_kinds() { reset_kind_cache(Py_None); }
 PyObject* WriteApplier::set_context(PyObject* ctx) {
     PyObject* next = nullptr;
     if (ctx != Py_None) {
-        if (!PyTuple_Check(ctx) || PyTuple_GET_SIZE(ctx) != 6) {
+        if (!PyTuple_Check(ctx) || PyTuple_GET_SIZE(ctx) != 5) {
             PyErr_SetString(PyExc_TypeError,
                             "combat_set_applier: (pins, registry, walk, "
-                            "kinds, wake, python_setters) or None");
+                            "kinds, python_setters) or None");
             return nullptr;
         }
         if (!PyDict_CheckExact(PyTuple_GET_ITEM(ctx, 0))) {
             PyErr_SetString(PyExc_TypeError,
                             "combat_set_applier: pins must be a dict");
-            return nullptr;
-        }
-        if (!PyCallable_Check(PyTuple_GET_ITEM(ctx, 4))) {
-            PyErr_SetString(PyExc_TypeError,
-                            "combat_set_applier: wake must be callable");
             return nullptr;
         }
         if (names() == nullptr) return nullptr;

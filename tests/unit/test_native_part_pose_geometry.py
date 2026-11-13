@@ -34,7 +34,6 @@ from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261101
 CASES = 2000
 DT = 1.0 / 60.0
@@ -69,8 +68,8 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 def scene():
     """A Bird of Prey (rigged: both wings) and a Galaxy (no rig), one set,
     native combat on, the BoP's leaf known."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_part_pose_geometry")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

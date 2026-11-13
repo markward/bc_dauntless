@@ -3,8 +3,10 @@
 docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5).
 
 Each sweep loads a real SDK mission headless three times -- the Python
-reference (``DAUNTLESS_NATIVE_COMBAT=0``), native (``=1``) and native under
-the audit (``DAUNTLESS_NATIVE_AUDIT=1``) -- moves ships through it with
+reference ("off": every object row-less to the sensor dispatchers, so the
+``_py_*`` rules answer, latch included; tests/helpers/py_sensor_rules.py,
+there being no switch since native App layer Stage 3b), native and native
+under the audit (``DAUNTLESS_NATIVE_AUDIT=1``) -- moves ships through it with
 public SDK calls only (``SetTranslateXYZ``, ``StartCloaking``,
 ``SetCondition``, ``RemoveObjectFromSet`` / ``AddObjectToSet``), and at every
 step records, for the moving ship against every other ship in its set, in
@@ -15,9 +17,9 @@ is_hidden_by_cloak and occlusion. The three traces must be equal with
 few steps); the native arm must have answered natively with no fallback.
 
 Determinism: no GameLoop tick (AI draws on the unseeded module ``random``);
-the game clock and module ``random`` reset before each load; the native
-switch is configured AFTER the load, because constructing a GameLoop
-re-reads the environment.
+the game clock and module ``random`` reset before each load; the mirror is
+configured AFTER the load, because constructing a GameLoop re-reads the
+environment.
 
 Two clocks, deliberately as today: the nebula drift reads
 ``App.g_kTimerManager.GetGameTime()``, which the shim's TGTimerManager does
@@ -46,15 +48,18 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers.py_sensor_rules import _RowlessToSensors
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_can_detect"),
     reason="native combat bindings not built")
 
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+#: The arms, told apart by identity. PY ("off"): the Python reference;
+#: ON: native; AUDIT: native under the audit.
+PY = {}
+ON = {}
 AUDIT = {"DAUNTLESS_NATIVE_AUDIT": "1"}
-ARMS = (("off", OFF), ("on", ON), ("audit", AUDIT))
+ARMS = (("off", PY), ("on", ON), ("audit", AUDIT))
 
 STEPS = 500
 MIRROR_AUDIT_EVERY = 25
@@ -82,8 +87,8 @@ def _hex(v) -> str:
 
 
 def _load(mp, mission, env):
-    """A fresh load of `mission`, native configured per `env` after it."""
-    mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
+    """A fresh load of `mission`, the mirror configured per `env` after it
+    (and, for PY, every object row-less to the sensor dispatchers)."""
     mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -92,8 +97,12 @@ def _load(mp, mission, env):
     host_loop._reset_sensor_state()      # the mission-swap sensor resets
     step_memo.forget()
     nc.configure(env)
-    assert nc.enabled() is (env is not OFF)
+    assert nc._enabled
     assert nc.audit_enabled() is (env is AUDIT)
+    if env is PY:
+        proxy = _RowlessToSensors(nc)
+        mp.setattr(sd, "_nc", proxy)
+        mp.setattr(occ, "native_combat", proxy)
 
 
 def _move_to_set(obj, dest):

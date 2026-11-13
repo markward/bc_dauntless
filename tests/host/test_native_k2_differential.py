@@ -97,7 +97,6 @@ from engine.appc import effect_queue  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import sensor_contacts  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
@@ -365,7 +364,6 @@ class _Scene:
     per-tick record, the call log and the event log."""
 
     def __init__(self, mp, r, env):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models (realize), as live: not the headless
         # mission's nominal 4 GU.
@@ -833,15 +831,12 @@ class _Scene:
             # StopFiring writes; since round trips Tasks 2-3 K1's idle stops
             # and K2's offline stops LOG them (no call), so this row is where
             # those writes are compared.
-            # A missed wake (passive weapons): asleep while NOT at rest. A
-            # `_firing` write, logged or not, wakes a sleeping bank
-            # (WakeField). Neither K0 nor its oracle puts a weapon to sleep
-            # (spec 2026-11-02-native-weapon-state-design.md §4.3).
-            asleep = passive_state.is_asleep(b)
+            # The former missed-wake column: always False since weapon
+            # sleep went (Stage 3b), kept so the rows keep their shape.
             row.append((self.label(b), _t(d.get("_dwell")),
                         _t(d.get("_firing")), self.label(d.get("_target")),
                         _t(d.get("_beam_on_countdown")),
-                        asleep and not b._passive_at_rest()))
+                        False))
         for g in self.systems:
             # What an offline stop writes (round trips Task 3: logged), and
             # whether `_target_list` is a NEW object since the last record

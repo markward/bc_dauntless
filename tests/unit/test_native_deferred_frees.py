@@ -34,7 +34,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 _INDEX_MASK = 0xFFFFFFFF
 
 
@@ -128,7 +127,7 @@ def test_a_pending_handle_is_not_reused_before_the_drain():
 
 
 def test_no_drain_while_a_kernel_session_is_open():
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     t, use_memo, drift = nc._k1_clocks()
@@ -150,7 +149,7 @@ def test_a_main_thread_drop_frees_at_once():
     """A live object's row dropped mid-walk is the kernels' "row gone"
     protocol (test_native_k1_dispatch): never deferred on the main
     thread."""
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     nc._drop(obj)
@@ -162,7 +161,7 @@ def test_a_main_thread_drop_frees_at_once():
 def test_an_off_main_drop_is_queued_whole():
     """Off the main thread the drop itself waits for the drain: it frees
     the row and re-pushes its referrers, both mirror writes."""
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     _in_thread(lambda: nc._drop(obj))
@@ -222,7 +221,7 @@ def test_the_transform_slot_is_freed_with_its_row():
 # ── Off-main pushes are queued; main-thread pushes are direct (Focus 2) ─────
 
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
 
@@ -250,7 +249,7 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
 def test_a_queued_push_applies_the_current_value():
     """A main-thread write after a queued off-main one must not be undone by
     the drain: the drain pushes what the object holds then."""
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     _in_thread(lambda: setattr(obj, "_radius", 3.5))
@@ -261,7 +260,7 @@ def test_a_queued_push_applies_the_current_value():
 
 
 def test_an_off_main_condition_watch_push_is_queued():
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Watched")
     h = sub.__dict__["_nslot"]
@@ -274,7 +273,7 @@ def test_an_off_main_condition_watch_push_is_queued():
 
 
 def test_a_queued_push_for_a_collected_object_is_skipped():
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     _in_thread(lambda: setattr(obj, "_radius", 3.5))
     _forget(obj)
@@ -297,7 +296,7 @@ def test_a_drain_off_the_main_thread_applies_nothing():
 
 
 def test_a_main_thread_push_is_direct():
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     obj._radius = 4.0
@@ -308,7 +307,7 @@ def test_a_main_thread_push_is_direct():
 def test_a_main_thread_del_push_is_direct():
     """An SDK __del__ (ConditionPulseReady's RemoveRangeCheck, LM §2.2)
     collected on the main thread pushes at once, as today."""
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
 
@@ -324,7 +323,7 @@ def test_a_main_thread_del_push_is_direct():
 
 
 def test_frees_drain_before_pushes():
-    nc.configure(ON)
+    nc.configure({})
     live = _object()
     gone = _object()
     lh, gh = live.__dict__["_nslot"], gone.__dict__["_nslot"]
@@ -345,7 +344,7 @@ def test_frees_drain_before_pushes():
 # ── The drain points ────────────────────────────────────────────────────────
 
 def test_a_kernel_session_start_drains():
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     _forget(obj)
@@ -381,7 +380,7 @@ def test_the_game_loop_end_of_tick_drains():
 # ── Review Focus 4: reset, rebuilt mirror, mission swap ──────────────────────
 
 def test_reset_drains_the_pending_lists():
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     keep = _object()
@@ -397,7 +396,7 @@ def test_reset_drains_the_pending_lists():
 def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
     from engine.appc.transform_store import get_store
     store = get_store()
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     keep = _object()
     _in_thread(lambda: setattr(keep, "_radius", 2.0))
@@ -500,7 +499,7 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     """M2: before the queue, an off-main push that raised did so inside a
     __del__, where Python reports it and carries on. A drain does the same:
     the push is logged (once per site), the rest is applied."""
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
 
@@ -542,7 +541,7 @@ def test_an_unregistered_object_id_is_not_found_by_the_mirror():
     for the drain. So the row stops being findable at the unregister, and is
     findable again at ids.register: the two walks agree."""
     from engine.core import ids
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h, oid = obj.__dict__["_nslot"], obj.GetObjID()
     assert _h.combat_find_by_obj_id(oid) == h
@@ -585,7 +584,7 @@ def test_a_drain_skipped_at_the_tick_boundary_by_an_open_session_is_logged(
     throw) stops every drain. At a tick boundary no session should be open:
     a drain skipped there says so, once."""
     from engine import host_loop
-    nc.configure(ON)
+    nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     t, use_memo, drift = nc._k1_clocks()

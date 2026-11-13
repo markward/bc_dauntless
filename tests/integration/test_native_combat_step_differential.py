@@ -83,7 +83,6 @@ def _groups(ship):
 
 class _Scene:
     def __init__(self, mp, env):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
         nc.reset()

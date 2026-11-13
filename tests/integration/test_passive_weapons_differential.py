@@ -72,7 +72,6 @@ def _walk(ships):
 
 class _Scene:
     def __init__(self, monkeypatch, oracle):
-        monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
         App.g_kTimerManager._time = 0.0

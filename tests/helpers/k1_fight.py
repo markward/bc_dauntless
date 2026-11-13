@@ -47,7 +47,6 @@ from engine.appc import articulation
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import part_pose
-from engine.appc import passive_state
 from engine.appc import projectiles
 from engine.appc import sensor_contacts
 from engine.appc import weapon_subsystems as ws
@@ -66,16 +65,15 @@ from tests.helpers.k3_fight import (compare_calls, presented,
 TICKS = 600
 SEED = 20261031
 
-#: The other kernels' switch (fire control is native in both: M9): OFF
-#: runs K0, K2, K3, K4 and damage in Python, ON natively.
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
-#: The oracle arm (Stage 3b, Task 5): native combat on (the default), with
-#: K0, K2, K3 and K4 run by their frozen Python oracles
-#: (tests/helpers/oracle_k*.py) where the engine runs the kernels, and the
-#: engine's live Python damage path in place of the native hit and
-#: condition chain (install_oracles); fire control and everything else as
-#: in ON. A distinct object: arms are told apart by identity.
+#: The arms, told apart by identity (each a distinct empty environment for
+#: configure(): there is no switch since Stage 3b, spec 2026-11-13 §4.5).
+#: ON: every kernel native, as in the game.
+ON = {}
+#: The oracle arm (Stage 3b, Task 5): K0, K2, K3 and K4 run by their frozen
+#: Python oracles (tests/helpers/oracle_k*.py) where the engine runs the
+#: kernels, and the engine's live Python damage path in place of the native
+#: hit and condition chain (install_oracles); fire control and everything
+#: else as in ON.
 ORACLE = {}
 
 #: The native hit and condition chain's entries, which the oracle arm makes
@@ -94,6 +92,15 @@ def install_oracles(mp):
     from tests.helpers import oracle_k0, oracle_k2, oracle_k3, oracle_k4
     for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4):
         oracle.install(mp)
+    refuse_native_damage(mp)
+
+
+def refuse_native_damage(mp):
+    """The native hit and condition chain's entries refusing every call,
+    for the life of `mp`: every hit, condition write and DamageSystem takes
+    the engine's live Python body (the path a call the native chain refuses
+    for representability takes, spec 2026-11-13 §4.5). The Python damage
+    arm a test once got from DAUNTLESS_NATIVE_COMBAT=0."""
     for name in NATIVE_DAMAGE_ENTRIES:
         mp.setattr(nc, name, lambda *args, **kwargs: False)
 
@@ -152,17 +159,11 @@ def _seed_every_rng(seed):
 
 
 class _Scene:
-    """combat_stress, loaded fresh, with the native switch set after the
-    load; the op stream, the per-tick record and the full event log."""
-
-    # Record the RAW passive asleep flag of each weapon (only meaningful
-    # with K0 stood down: K0 puts no weapon to sleep, so with it running the
-    # flag differs by design and the record keeps "asleep while NOT at
-    # rest" instead).
-    raw_asleep = False
+    """combat_stress, loaded fresh, with the mirror made live after the
+    load (and the oracles installed in the ORACLE arm); the op stream, the
+    per-tick record and the full event log."""
 
     def __init__(self, mp, env, ships="8"):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models, as live: a leaked headless flag from
         # another test gives every ship a nominal radius and changes the fight.
@@ -187,7 +188,7 @@ class _Scene:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is ON or env is ORACLE)
+        assert nc._enabled
         assert nc.fire_control_native()
         self.native = env is ON
         self.oracle = env is ORACLE
@@ -503,15 +504,12 @@ class _Scene:
                 # What an energy bank's idle StopFiring writes with
                 # `_firing`; K1 logs those writes since round trips Task 2.
                 _t(d.get("_beam_on_countdown")) if energy else None,
-                # A missed wake (passive weapons): asleep while NOT at rest.
-                # Every `_firing` write, a logged one included, wakes a
-                # sleeping weapon (WakeField). The raw asleep flag differs
-                # by design with native on: K0 steps every weapon and puts
-                # none to sleep (spec 2026-11-02-native-weapon-state-design
-                # .md §4.3).
-                _t(passive_state.is_asleep(w)) if self.raw_asleep else
-                _t(passive_state.is_asleep(w)
-                   and not w._passive_at_rest()),
+                # The former missed-wake column (a weapon asleep while not
+                # at rest). Weapon sleep is deleted (Stage 3b, spec
+                # 2026-11-13 §3.4), so it is always ("bool", False): kept
+                # so the golden A/B's state rows keep their shape against
+                # a base from before (tests/helpers/golden_fight.py).
+                _t(False),
             ))
         for s in self.ships:
             hull = s.GetHull()
@@ -820,12 +818,9 @@ def _loop_setup(mp, env, owns_boundary=True):
     installed, every RNG seeded. Returns (scene, GameLoop). A host-driven
     caller passes owns_boundary=False and runs the boundary itself."""
     scene = _Scene(mp, env)
-    if "DAUNTLESS_NATIVE_COMBAT" in env:
-        mp.setenv("DAUNTLESS_NATIVE_COMBAT",
-                   env["DAUNTLESS_NATIVE_COMBAT"])
-    loop = game_loop.GameLoop(          # configure() reads the env
+    loop = game_loop.GameLoop(          # configure() again: still live
         owns_boundary=owns_boundary)
-    assert nc.enabled() is (scene.native or scene.oracle)
+    assert nc._enabled
     _deterministic_loop(mp)
     for ship in scene.ships:
         hull = ship.GetHull()

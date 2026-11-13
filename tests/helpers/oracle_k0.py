@@ -4,9 +4,10 @@ App layer Stage 3b, Task 5; spec docs/superpowers/specs/
 
 Copies, as they stood when Stage 3b retired the in-engine Python walk:
 
-* ``engine.appc.passive_weapons.step_every_weapon`` and its group list
-  ``_groups`` (the plain every-weapon walk: weapon sleep is deleted with the
-  switch, and K0 steps every weapon, so the oracle never sleeps one);
+* the plain every-weapon walk of the former ``passive_weapons`` module
+  (``step_every_weapon`` and its group list ``_groups``; weapon sleep is
+  deleted with the switch, and K0 steps every weapon, so the oracle never
+  sleeps one);
 * ``engine.appc.weapon_subsystems.TorpedoTube.UpdateReload``, as the
   function ``update_reload(tube, dt)``: not Appc surface (it is not in the
   SDK's App.py), so it leaves the class.
@@ -22,8 +23,9 @@ the reference the K0 differentials compare the native kernel against.
 differential no longer proves anything.
 """
 from engine.appc import native_combat
+from engine.appc import weapon_subsystems as _ws
 from engine.appc.weapon_subsystems import (
-    _SLOT_LOADED, TorpedoTube, _EnergyWeaponFireMixin, _game_time,
+    _SLOT_LOADED, TorpedoTube, _EnergyWeaponFireMixin,
 )
 
 
@@ -76,7 +78,9 @@ def update_reload(tube, dt: float = 0.0) -> None:
     # truthy _Stub (TGObject.__getattr__). No power, no progress.
     if not isinstance(factor, (int, float)) or factor < 0.0:
         factor = 0.0
-    now = _game_time()
+    # The clock as UpdateReload read it: weapon_subsystems' module global,
+    # looked up at the call (a test pinning ws._game_time pins this too).
+    now = _ws._game_time()
     for i in range(len(tube._reload_timers)):
         prog = tube._reload_timers[i]
         if prog == _SLOT_LOADED:

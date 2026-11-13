@@ -151,12 +151,13 @@ def test_the_code_operands_are_the_native_constants():
 
 # ── Python's entries fit the layout exactly (types included) ─────────────────
 
-def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set):
-    # PYTHON's entries: the Python damage arm, which only
-    # DAUNTLESS_NATIVE_COMBAT=0 runs now the switch defaults on (a native
+def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
+                                                           monkeypatch):
+    # PYTHON's entries: the Python damage arm -- the path a call the native
+    # chain refuses takes -- with every native entry refusing (a native
     # entry carries mirror handles, not objects).
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert not nc.enabled()
+    from tests.helpers.k1_fight import refuse_native_damage
+    refuse_native_damage(monkeypatch)
     ship = _ship()
     scratch_set.AddObjectToSet(ship, "Keldon")
     ship.SetSplashDamage(10.0, 1.0)

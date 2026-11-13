@@ -35,7 +35,6 @@ from engine import host_io  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers.k3_fight import capture_native_shield_hits  # noqa: E402
@@ -53,13 +52,11 @@ HULL_BOX = ((0.0, 0.5, 0.0), (1.2, 2.5, 0.6))
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     _h.combat_present_capture(None)
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 

@@ -38,7 +38,7 @@ DT = 1.0 / 60.0
 def _switch():
     nc.reset()
     nc.configure({})
-    assert nc.enabled()
+    assert nc._enabled
     yield
     nc.reset()
 
@@ -352,7 +352,6 @@ def test_audit_clean_after_a_headless_fight(monkeypatch, tmp_path):
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
     nc.reset()

@@ -236,7 +236,7 @@ def test_cli_rejects_head_root_that_is_not_the_tools_tree(monkeypatch, capsys):
 
 
 def test_cli_header_lists_inherited_env(monkeypatch, capsys):
-    monkeypatch.setenv("DAUNTLESS_PASSIVE_STATE", "0")
+    monkeypatch.setenv("DAUNTLESS_WINGS", "0")
     monkeypatch.setattr(golden_ab, "_default_base", lambda: "a" * 40)
     monkeypatch.setattr(golden_ab.build, "head_root",
                         lambda: golden_ab.side.PROJECT_ROOT)

@@ -17,7 +17,7 @@ import pytest
 
 import App
 from engine.appc import (
-    collisions, damage_eligibility, explosion_lights, hit_vfx, projectiles,
+    collisions, explosion_lights, hit_vfx, projectiles,
     splash_damage,
 )
 from engine.appc.lens_flare import LensFlare_Create, aggregate_lens_flares_for_renderer
@@ -26,6 +26,7 @@ from engine.appc.planet import Planet_Create, Sun
 from engine.appc.projectiles import Torpedo, register
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
+from tests.helpers import oracle_k4
 from engine.systems import frames, map as system_map
 import engine.host_loop as host_loop
 from tests.helpers import bc_assets, native_render_feeds
@@ -289,7 +290,7 @@ def test_damage_eligibility_never_ranks_cross_frame_above_same_frame(world):
 
     cross_frame = sentinels["Ona1"]              # radius 1.0 too -- equal size
 
-    eligible = damage_eligibility.select_eligible(
+    eligible = oracle_k4.select_eligible(
         player, [player, wingman, cross_frame], max_count=2)
     assert id(wingman) in eligible, "a same-frame ship of equal size lost out"
     assert id(cross_frame) not in eligible, (
@@ -475,7 +476,7 @@ def test_a_setless_object_does_not_interact_in_collisions_or_eligibility(world):
     wingman.SetRadius(1.0)
     sets["XiEntrades4"].AddObjectToSet(wingman, "Wingman2")
 
-    eligible = damage_eligibility.select_eligible(
+    eligible = oracle_k4.select_eligible(
         player, [player, wingman, loose], max_count=2)
     assert id(wingman) in eligible, "a same-frame ship of equal size lost out"
     assert id(loose) not in eligible, (

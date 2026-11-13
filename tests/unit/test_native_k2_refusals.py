@@ -38,7 +38,6 @@ from engine.appc import combat  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import object_lifetime, ship_death  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
 from engine.appc.planet import Planet  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
@@ -46,7 +45,6 @@ from engine.appc.subsystems import (  # noqa: E402
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 HULL = 1000.0
 
@@ -61,7 +59,6 @@ REASONS = {"unslotted_ship", "not_ship_class", "part_stale", "stale_row",
 @pytest.fixture(autouse=True)
 def _clean():
     nc.reset()
-    passive_state.reset()
     App.g_kSystemWrapper.SetRandomSeed(0)
     ship_death.reset()
     object_lifetime.reset()
@@ -70,7 +67,6 @@ def _clean():
         _h.combat_k2_abandon()
     beam_blockers.end_step()
     nc.reset()
-    passive_state.reset()
 
 
 def _bank(name, cls=PhaserBank):
@@ -90,8 +86,8 @@ class Scene:
     """One set, ships in step order, native combat on."""
 
     def __init__(self, tag):
-        nc.configure(ON)
-        assert nc.enabled()
+        nc.configure({})
+        assert nc._enabled
         self.tag = tag
         self.set = App.SetClass_Create()
         App.g_kSetManager.AddSet(self.set, tag)
@@ -455,8 +451,7 @@ def test_plain_dict_instances_run_natively(scene, nexts):
 
 
 def test_audit_does_not_stand_k2_down(scene, nexts):
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1",
-                  "DAUNTLESS_NATIVE_AUDIT": "1"})
+    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
     shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
     target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
     scene.fire(shooter, target)

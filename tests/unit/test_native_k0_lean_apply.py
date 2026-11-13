@@ -3,10 +3,9 @@ THE LEAN K0 APPLY).
 
 The binding applies each K0 record's write log itself: one registry lookup
 per run of writes to one weapon, a store straight into its instance dict
-(no pins dict, no per-write kind lookup), the WAKE fields' wake check kept
-(K0 never sleeps a weapon, but one put to sleep by the Python walk may still
-be asleep), and a scalar or slot write that would store the float the
-Python object already holds -- an exact float, the same bits -- skipped.
+(no pins dict, no per-write kind lookup), and a scalar or slot write that
+would store the float the Python object already holds -- an exact float,
+the same bits -- skipped.
 Python's value is the reference there, not the mirror: an int that equals
 the float is still replaced by the float, as Python's own arithmetic does.
 The kernel itself drops a pulse cannon's identical watcher line
@@ -26,7 +25,6 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from tests.helpers.k0_fight import World, run_both  # noqa: E402
 
 PHASER, PULSE, TRACTOR, TORPEDO = range(4)
@@ -35,10 +33,8 @@ PHASER, PULSE, TRACTOR, TORPEDO = range(4)
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -88,39 +84,10 @@ def test_an_int_equal_to_the_float_still_becomes_the_float(monkeypatch):
             assert type(bank.__dict__["_charge_level"]) is int
 
     ref, nat, _counts = run_both(monkeypatch.context, lambda w, t: None, 3,
-                                 setup=setup, passive=False)
+                                 setup=setup)
     for bank in nat.weapons("Galaxy", PHASER):
         assert type(bank.__dict__["_charge_level"]) is float
         assert bank.__dict__["_charge_level"] == 2.0
-
-
-def test_an_identical_wake_write_still_wakes_a_sleeping_weapon(monkeypatch):
-    """`_charge_level` is a WakeField: every write, even of an equal value,
-    wakes a sleeping owner (WakeField.__set__). The skipped store keeps the
-    wake."""
-    with monkeypatch.context() as mp:
-        w = World(mp, True, "k0_lean_wake")
-        try:
-            _unpowered(w)
-            bank = w.weapons("Galaxy", PHASER)[0]
-            bank.SetChargeLevel(0.5)
-            before = bank.__dict__["_charge_level"]
-            bank.__dict__["_passive_asleep"] = True
-            woken = []
-            wake = passive_state.wake
-
-            def spy(obj):
-                woken.append(obj)
-                wake(obj)
-            mp.setattr(passive_state, "wake", spy)
-            _h.combat_k0_reset_counts()
-            w.tick()
-            assert bank.__dict__["_charge_level"] is before
-            assert woken.count(bank) == 1, woken
-            assert not passive_state.is_asleep(bank)
-            assert _stats()["identical"] >= 1
-        finally:
-            w.close()
 
 
 def test_a_run_of_writes_to_one_weapon_stores_every_field(monkeypatch):
@@ -138,7 +105,7 @@ def test_a_run_of_writes_to_one_weapon_stores_every_field(monkeypatch):
             _h.combat_k0_reset_counts()
 
     _ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 5,
-                                 setup=setup, passive=False)
+                                 setup=setup)
     s = _stats()
     cannons = len(nat.weapons("Vorcha", PULSE))
     assert cannons

@@ -1,16 +1,14 @@
-"""The native switch's semantics after fire control went native only
-(spec docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md
-§4.1, rulings M1, M2, M9, M10 and R1).
+"""native_combat.configure() and the mirror going live (spec
+docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1,
+rulings M2, M9, M10 and R1; born as the switch's tests, whose switch native
+App layer Stage 3b deleted: tests/unit/test_switch_deleted.py).
 
-* The switch (``DAUNTLESS_NATIVE_COMBAT``) is on unless ``=0`` (M1).
-* Fire control (K1, tractors included) is native whenever the module is
-  available and its self-check passed, whatever the switch says (M2, M9);
-  the switch governs only K0, K2, K3, K4, native damage and the effect
-  scope.
+* Every kernel is native whenever the module is available and its
+  self-check passed (M2, M9).
 * A stale build (a missing binding) or a failed self-check raises at
   ``configure()`` instead of quietly leaving native off (M10).
-* The per-test reset in tests/conftest.py leaves fire control native and
-  the switch where ``configure()`` puts it from the environment (R1).
+* The per-test reset in tests/conftest.py leaves the mirror live (R1).
+* A fire-control call before configure() makes the mirror live itself.
 
 No local reset fixture on purpose: the conftest test needs to see exactly
 what the autouse reset left.
@@ -18,8 +16,6 @@ what the autouse reset left.
 import math
 
 import pytest
-
-import App
 
 try:
     import _dauntless_host as _h
@@ -30,12 +26,8 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k1_next"),
     reason="native combat bindings not built")
 
-from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.core import step_memo  # noqa: E402
-from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 
-ZERO = {"DAUNTLESS_NATIVE_COMBAT": "0"}
 DT = 1.0 / 60.0
 
 
@@ -52,61 +44,6 @@ class _Without:
         return getattr(self._real, name)
 
 
-def test_switch_on_unless_zero():
-    nc.reset()
-    nc.configure({})
-    assert nc.enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert not nc.enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-    assert nc.enabled()
-
-
-def test_fire_control_native_with_switch_zero(monkeypatch):
-    """With ``=0`` a Galaxy holds phasers and tubes on a Vor'cha: K1 walks
-    natively (its records), while K0, K2, K3, K4 and damage take their
-    Python paths (their kernels never run) -- and the Vor'cha is hit."""
-    ships = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
-             ("Vorcha", "vorcha", (20.0, 160.0, 15.0), math.pi))
-    with monkeypatch.context() as mp:
-        w = k1.World(mp, True, ships, "k1_zero")
-        try:
-            for s in w.order:
-                s.SetRadius(4.0)    # headless hulls are 0: let torpedoes hit
-            nc.configure(ZERO)
-            assert nc.fire_control_native()
-            assert not nc.enabled()
-            galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
-            hull = vorcha.GetHull().GetCondition()
-            shields = vorcha.GetShields()
-            before = [shields.GetCurShields(i) for i in range(6)]
-            galaxy.GetPhaserSystem().StartFiring(vorcha)
-            galaxy.GetTorpedoSystem().StartFiring(vorcha)
-            for _ in range(240):
-                w.clock[0] += DT
-                App.g_kTimerManager._time += DT
-                with host_loop._combat_effect_scope():
-                    host_loop._advance_weapons(w.order, DT)
-                    host_loop._advance_combat(w.order, DT,
-                                              push_render_data=False)
-                host_loop._combat_tick_boundary()
-            counts = nc.counts()
-            after = [shields.GetCurShields(i) for i in range(6)]
-            assert counts["k1_records"] > 0, counts
-            assert not any(counts["k1_no_fire"].values()), counts
-            assert counts["k0_steps"] == 0, counts
-            assert counts["k2_records"] == 0, counts
-            assert counts["k3_runs"] == 0, counts
-            assert counts["k4_runs"] == 0, counts
-            assert nc.damage_counts()["hits"] == 0, nc.damage_counts()
-            assert (after != before
-                    or vorcha.GetHull().GetCondition() < hull), \
-                "the Vor'cha was never hit"
-        finally:
-            w.close()
-            step_memo.forget()
-
-
 def test_missing_binding_raises_at_configure(monkeypatch):
     nc.reset()
     monkeypatch.setattr(nc, "_h", _Without(_h, "combat_k1_begin_tractor"))
@@ -114,9 +51,6 @@ def test_missing_binding_raises_at_configure(monkeypatch):
     with pytest.raises(RuntimeError,
                        match="stale build.*combat_k1_begin_tractor"):
         nc.configure({})
-    with pytest.raises(RuntimeError,
-                       match="stale build.*combat_k1_begin_tractor"):
-        nc.configure(ZERO)              # the switch does not excuse it
     assert not nc._enabled
     with pytest.raises(RuntimeError, match="stale build"):
         nc.fire_control_native()        # nor a fire-control call (M10)
@@ -198,7 +132,7 @@ def test_failed_self_check_raises(monkeypatch):
     with pytest.raises(RuntimeError, match="self-check.*dist3"):
         nc.configure({})
     assert not nc._enabled
-    assert not nc.enabled() and not nc.audit_enabled()
+    assert not nc.audit_enabled()
     with pytest.raises(RuntimeError, match="self-check.*dist3"):
         nc.fire_control_native()
     with pytest.raises(RuntimeError, match="self-check.*dist3"):
@@ -206,31 +140,24 @@ def test_failed_self_check_raises(monkeypatch):
     assert not nc.audit_enabled()
 
 
-def test_conftest_reset_keeps_fire_control_native(monkeypatch):
-    """At a test's start (the autouse reset just ran, the environment has
-    no switch) fire control is native and so is the switch; with ``=0`` in
-    the environment the reset leaves the switch off and fire control
-    native."""
+def test_conftest_reset_keeps_the_mirror_live(monkeypatch):
+    """At a test's start (the autouse reset just ran) the mirror is live and
+    fire control native."""
     from tests.conftest import _reset_leakable_engine_globals
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     _reset_leakable_engine_globals()
+    assert nc._enabled
     assert nc.fire_control_native()
-    assert nc.enabled()
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "0")
-    _reset_leakable_engine_globals()
-    assert nc.fire_control_native()
-    assert not nc.enabled()
+    assert not nc.audit_enabled()
 
 
-def test_lock_latch_has_one_owner_with_switch_zero():
-    """With ``=0`` the sensor queries answer in Python but K1's native
-    can_detect still latches broken locks: a registered pair's latch stays
-    the native one (ruling R7's one owner), so a lock the Python breaks is
-    the one K1 reads, and the other way round."""
+def test_lock_latch_has_one_owner():
+    """A registered pair's broken-lock latch is the native one (ruling R7's
+    one owner), so a lock Python's _set_latched breaks is the one K1 reads,
+    and the other way round; the Python dict holds nothing for it."""
     from tests.unit import test_native_can_detect as ncd
     from engine.appc import sensor_detection as sd
-    ncd._fresh(ncd.OFF)
+    ncd._fresh(ncd.ON)
     s = ncd._set()
     a, b = ncd._ship(s, "A", 0.0), ncd._bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
@@ -240,10 +167,10 @@ def test_lock_latch_has_one_owner_with_switch_zero():
     assert sd._latched(a, b) is False
 
 
-def test_tractors_are_native_with_switch_zero(monkeypatch):
-    """A tractor is fire control (k1_tractor_start, tractor_force_step):
-    with ``=0`` the Galaxy's StartFiring still engages natively, the pump
-    sustains the beam and the native force pulls the Vor'cha in."""
+def test_tractors_are_native(monkeypatch):
+    """A tractor is fire control (k1_tractor_start, tractor_force_step): the
+    Galaxy's StartFiring engages natively, the pump sustains the beam and
+    the native force pulls the Vor'cha in."""
     from engine.appc import tractor
     from engine.appc import weapon_subsystems as ws
     from tests.helpers.k0_fight import World
@@ -252,8 +179,8 @@ def test_tractors_are_native_with_switch_zero(monkeypatch):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]
         v.SetTranslateXYZ(0.0, 30.0, 0.0)
         g.GetTractorBeamSystem().TurnOn()
-        nc.configure(ZERO)
-        assert nc.fire_control_native() and not nc.enabled()
+        nc.configure({})
+        assert nc.fire_control_native()
         tractors = g.GetTractorBeamSystem()
         tractors.SetMode(ws.TractorBeamSystem.TBS_PULL)
         tractors.StartFiring(v)
@@ -277,7 +204,7 @@ def test_fire_control_before_configure_takes_the_native_path(monkeypatch):
     """The host loads the mission (whose Initialize, handlers or mod scripts
     may fire) before it builds the GameLoop that calls configure(). A
     fire-control call in that window is native: it makes the mirror live
-    itself. It leaves the switch where it was (configure()'s alone)."""
+    itself."""
     from tests.helpers.k0_fight import World
     w = World(monkeypatch, False, "before_configure")    # nc.reset() only
     try:
@@ -286,7 +213,6 @@ def test_fire_control_before_configure_takes_the_native_path(monkeypatch):
         tube = g.GetTorpedoSystem().GetWeapon(0)
         assert tube.CanFire() in (0, 1)
         assert nc._enabled, "CanFire ran before the mirror was live"
-        assert not nc.enabled()          # the switch: configure()'s alone
         logged = nc.counts()["k1_logged"]
         assert logged["sdk_can_fire"] == 1, logged
         nc.reset()

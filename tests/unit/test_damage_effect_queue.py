@@ -524,16 +524,19 @@ class _Tube:
 
 @pytest.mark.parametrize("arm", ["python", "native"])
 def test_damage_held_across_a_sessions_end_keeps_its_order(arm, delivered,
-                                                          events):
+                                                          events,
+                                                          monkeypatch):
     """Review M1: a whole killing hit is held across a native session's end
     and delivered at the boundary in emission order -- its death (ZERO_CROSS,
     ET_OBJECT_EXPLODING) before its ET_WEAPON_HIT (R2). Both damage arms:
-    the Python producer (DAUNTLESS_NATIVE_COMBAT=0) and native damage (the
-    default), whose entries name objects by mirror handle."""
+    the Python producer (every native damage entry refusing: the path a
+    refused call takes) and native damage, whose entries name objects by
+    mirror handle."""
     from engine.appc import native_combat as nc
-    from tests.helpers.native_off import ZERO
-    nc.configure(ZERO if arm == "python" else {})
-    assert nc.enabled() is (arm == "native")
+    from tests.helpers.k1_fight import refuse_native_damage
+    nc.configure({})
+    if arm == "python":
+        refuse_native_damage(monkeypatch)
     before = nc.damage_counts()["hits"]
     ship = _ship()
     ship.SetSplashDamage(100.0, 5.0)
@@ -575,13 +578,15 @@ def profiler():
     fp.reset()
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_the_tick_boundary_is_timed_as_sim_effects_in_both_switch_states(
+@pytest.mark.parametrize("native", [False, True],
+                         ids=("python_damage", "native_damage"))
+def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
         native, profiler, monkeypatch):
-    """Ruling I2: a tick's hits report under "sim.effects" whichever the
-    switch, once per tick -- with it off that is _combat_tick_boundary's own
-    row, with it on the scope's exit flush (the boundary after it is then
-    empty) -- so "sim.combat" is like for like in both states."""
+    """Ruling I2: a tick's hits report under "sim.effects" once per tick,
+    the scope's exit flush (the boundary after it is then empty), whether
+    the hit took the Python damage path (the mirror not live, so the native
+    entry refuses it) or the native one -- so "sim.combat" is like for
+    like."""
     from engine import host_loop
     from engine.appc import native_combat as nc
     fp = profiler
@@ -594,7 +599,7 @@ def test_the_tick_boundary_is_timed_as_sim_effects_in_both_switch_states(
                           real(*ops)),) + eq._DELIVER[eq.WEAPON_HIT + 1:])
     nc.reset()
     if native:
-        nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+        nc.configure({})
     try:
         ship = _ship()
         fp.begin_frame()

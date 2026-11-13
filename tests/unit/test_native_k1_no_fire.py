@@ -193,7 +193,7 @@ def test_no_fire_logged_once_per_reason(monkeypatch, capsys):
         c = nc.counts()["k1_no_fire"]
         assert c["launch"] == 3 and c["unnamed_target"] == 3, c
         nc.reset()
-        nc.configure(k1.ON)
+        nc.configure({})
         assert nc.counts()["k1_no_fire"]["launch"] == 0
         assert a.Fire(w.ships["Ahead"]) is False
         err = capsys.readouterr().err

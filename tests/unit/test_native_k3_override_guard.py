@@ -171,9 +171,9 @@ def test_step_scan_leaves_a_non_ship_out():
     from engine.appc import native_combat as nc
     from engine.appc.objects import DamageableObject
     nc.reset()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     try:
-        assert nc.enabled()
+        assert nc._enabled
         rock = DamageableObject()
         st = nc.step_scan([rock])
         assert st.ok

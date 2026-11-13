@@ -33,13 +33,9 @@ from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem, _get_xyz
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
 
 import test_nebula_concealment as _tnc
+from engine.appc import native_combat as _nc
+from tests.helpers.native_push import setattr_pushed
 
-# A test marked native_switch_zero checks the Python sensor rules with a
-# double only the Python sees (a monkeypatched flag or dial entry, a fake
-# nebula or cache spy): DAUNTLESS_NATIVE_COMBAT=0, now the switch defaults on
-# (fire control native only, R1; tests/helpers/native_off.py). Every other
-# test here runs on the default.
-from tests.helpers.native_off import native_switch_zero  # noqa: E402,F401
 
 
 def _contact(pSet, name, x, y, z, cloaked=False):
@@ -155,7 +151,7 @@ def test_toggle_off_restores_the_pre_stage_4_ui_rule(monkeypatch):
     the pre-stage-4 rule wholesale: range + absolute cloak + distance, no
     concealment term.
     """
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sd, "ENHANCED_SENSOR_CONTEST", False)
     _pSet, observer, hidden, clear = _scene()
 
     assert _record_for(observer, hidden).perceivable is True
@@ -175,18 +171,19 @@ def test_weapons_still_apply_nebula_concealment_with_the_toggle_off():
     import pytest as _pytest
     _pSet, observer, hidden, _clear = _scene()
     with _pytest.MonkeyPatch.context() as mp:
-        mp.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+        setattr_pushed(mp, sd, "ENHANCED_SENSOR_CONTEST", False)
         # UI: perceivable (nebula ignored).
         assert _record_for(observer, hidden).perceivable is True
         # Weapons/AI: still blocked by the same nebula, on the same frame.
         assert can_detect(observer, hidden) is False
+    _nc.push_globals()          # the restored flag, for the native side
 
 
 def test_toggle_off_leaves_the_hysteresis_latch_untouched_by_the_ui(monkeypatch):
     """Restoring the pre-stage-4 UI rule means the UI stops being a WRITER of
     the shared latch too — before stage 4 it never touched it. Pinning this
     keeps the off-state a true rollback rather than a partial one."""
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sd, "ENHANCED_SENSOR_CONTEST", False)
     _pSet, observer, hidden, _clear = _scene()
 
     perceived_by(observer)
@@ -214,7 +211,6 @@ def _pre_stage_4_rule(observer, ship):
             and dist_sq <= range_sq)
 
 
-@pytest.mark.usefixtures("native_switch_zero")
 @pytest.mark.parametrize("condition", [100.0, 50.0, 20.0])
 def test_toggle_off_agrees_with_the_pre_stage_4_rule_everywhere(monkeypatch,
                                                                 condition):
@@ -227,7 +223,7 @@ def test_toggle_off_agrees_with_the_pre_stage_4_rule_everywhere(monkeypatch,
     threshold) sensor condition. Every contact's `perceivable` must equal what
     the pre-stage-4 expression would have returned.
     """
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sd, "ENHANCED_SENSOR_CONTEST", False)
     contact_index.reset()
     pSet, _neb = _tnc._set_with_dense_nebula()
     observer = _observer(pSet, 0.0, 0.0, 300.0, base_range=2000.0)
@@ -287,11 +283,10 @@ def test_a_cloaked_ship_beyond_the_bubble_is_still_hidden():
     assert _record_for(observer, target).perceivable is False
 
 
-@pytest.mark.usefixtures("native_switch_zero")
 def test_toggle_off_restores_absolute_cloak_in_the_ui(monkeypatch):
     """Stock BC: flipping ENHANCED_SENSOR_CONTEST off makes cloak absolute for
     the UI as well as for the weapons — one rule, one toggle."""
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sd, "ENHANCED_SENSOR_CONTEST", False)
     observer, target = _cloak_scene(inside_gu())
 
     assert _record_for(observer, target).perceivable is False

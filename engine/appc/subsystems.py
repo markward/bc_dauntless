@@ -22,7 +22,6 @@ from engine.core import step_memo
 from engine.core.ids import implements
 import engine.dev_mode as dev_mode
 from engine.appc import ship_death as _ship_death
-from engine.appc import passive_weapons
 from engine.appc import native_combat
 from engine.appc import death_check as _death_check
 from engine.appc import effect_queue as _effect_queue
@@ -110,10 +109,11 @@ def target_offset_world(target, offset, mount_sub=_RESOLVE):
     within `authored_mount_subsystem`'s 1e-5 of a mount but not on it: M8.5)
     is a plain body-frame xyz, `body_point_world(target, offset)`.
 
-    The Python copy of this transform: in-flight steering
-    (`projectiles._steer_point`) and Manual Aim phasers
-    (`host_loop._phaser_aim_point`) call it; a tube's aim is native. Its
-    native twin is `weapon_geometry.cc` target_offset_world: CHANGE BOTH.
+    The Python copy of this transform: the frozen K2 and K3 oracles'
+    `_phaser_aim_point` and `_steer_point` (tests/helpers/oracle_k2.py,
+    oracle_k3.py) call it -- the engine's own steering and aim are native
+    since Stage 3b, as a tube's aim was. Its native twin is
+    `weapon_geometry.cc` target_offset_world: CHANGE BOTH.
 
     `mount_sub`: the caller's own `authored_mount_subsystem(target, offset)`
     answer, when it has one (None: no mount) -- in-flight steering asks
@@ -826,11 +826,11 @@ class ShipSubsystem(TGEventHandlerObject):
         the write is charged to, default the owning ship) come from
         DamageableObject.DamageSystem via objects.write_condition.
 
-        With native combat on the native condition chain stands in
-        (native damage Task 3; native_combat.set_condition), else -- or when
-        it hands back -- this body, the reference."""
-        if native_combat._switch and native_combat.set_condition(
-                self, value, killer, ship):
+        The native condition chain stands in (native damage Task 3;
+        native_combat.set_condition); a call it refuses (a representability
+        case) runs this body, so an SDK SetCondition never becomes a silent
+        no-op (Stage 3b spec §4.5)."""
+        if native_combat.set_condition(self, value, killer, ship):
             return
         before = self._condition
         self._condition = max(0.0, float(value))
@@ -1294,12 +1294,10 @@ class ShipSubsystem(TGEventHandlerObject):
         sub._parent_subsystem = self
         self._children.append(sub)
         native_combat.push_field(self, "_children")   # an in-place append
-        # A new weapon under a weapon system: the passive weapons walk's cached
-        # list for the owning ship is stale (engine/appc/passive_weapons.py).
-        # A system not yet attached has no ship; attaching it invalidates.
+        # A system not yet attached has no ship; attaching it pushes the
+        # order then.
         ship = self._climb_to_ship()
         if ship is not None:
-            passive_weapons.invalidate(ship)
             native_combat.push_mount_order(ship)     # combat._iter_subsystems
 
     def GetCritical(self) -> int:                       return self._critical

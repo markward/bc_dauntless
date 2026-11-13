@@ -38,7 +38,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import damage_eligibility  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from engine.systems import frames  # noqa: E402
@@ -62,12 +61,10 @@ BOP = ("Bop", "birdofprey", (-20.0, 60.0, 5.0), 0.0)
 @pytest.fixture(autouse=True)
 def _clean():
     nc.reset()
-    passive_state.reset()
     yield
     if _h.combat_k3_open():
         _h.combat_k3_abandon()
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -448,20 +445,16 @@ def test_k3_hit_damage_lands_in_the_post_walk_batch(monkeypatch):
 def test_k4_refusal_means_hull_only(monkeypatch):
     """A player the mirror cannot name (its row dropped): K4 refuses
     (`player`) and decides that no ship is eligible for subsystem damage
-    (hull only), instead of running select_eligible."""
+    (hull only)."""
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k4_refusal")
         try:
             g = w.ships["Galaxy"]
             damage_eligibility.set_current({id(g), id(w.ships["Vorcha"])})
             nc._drop(g)
-            called = []
-            mp.setattr(damage_eligibility, "select_eligible",
-                       lambda *a, **k: called.append(a) or set())
             nc.step_scan(w.listed)
             nc.k4_update(g, w.listed)
             assert damage_eligibility.current() == frozenset()
-            assert called == []
             c = nc.counts()
             assert _nonzero(c["k4_refusals"]) == {"player": 1}, c
             assert ("k4_refusal", "player") in nc._logged_once
@@ -491,18 +484,14 @@ def test_k4_reads_an_excluded_ship_as_ineligible(monkeypatch):
             w.close()
 
 
-def test_k4_does_not_run_select_eligible(monkeypatch):
-    """With native combat on, damage_eligibility.update no longer calls
-    select_eligible: K4 decides every step."""
+def test_k4_decides_every_step(monkeypatch):
+    """damage_eligibility.update is K4's every step (the Python selection
+    is deleted: tests/helpers/oracle_k4.py)."""
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k4_always")
         try:
-            called = []
-            mp.setattr(damage_eligibility, "select_eligible",
-                       lambda *a, **k: called.append(a) or set())
             for _ in range(3):
                 w.tick()
-            assert called == []
             assert nc.counts()["k4_runs"] == 3
         finally:
             w.close()

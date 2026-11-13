@@ -34,7 +34,6 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -82,7 +81,7 @@ def test_off_nothing_native_runs():
 
 def test_on_every_entry_point_runs_native():
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     _hit(ship)
     ship.GetSensorSubsystem().SetCondition(10.0)
     ship.DamageSystem(ship.GetHull(), 5.0)
@@ -97,7 +96,7 @@ def test_a_patched_function_is_not_honoured(monkeypatch):
     """A module function the native hit stands in for, patched: the hit
     stays native (spec Part A, phase 6 A3) and the patch is not called."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     seen = []
     weight = combat._splash_weight
 
@@ -114,7 +113,7 @@ def test_a_patched_stock_method_is_not_honoured(monkeypatch):
     """A stock-class method the condition chain stands in for, patched: the
     write stays native (Part A, phase 6 A3)."""
     sensor = _ship().GetSensorSubsystem()
-    nc.configure(ON)
+    nc.configure({})
     calls = []
     orig = ShipSubsystem.GetMaxCondition
 
@@ -132,7 +131,7 @@ def test_an_instance_patch_on_the_ship_is_not_honoured():
     ShipClass method the hit stands in for is not obeyed -- the hit stays
     native and the patch is never called."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     got = []
     ship.DamageSystem = lambda sub, amt, src=None: got.append(amt)
     _hit(ship, 40.0)
@@ -150,7 +149,7 @@ def test_an_instance_patch_on_a_reachable_subsystem_is_not_honoured(where):
     hull, the shield generator -- is not looked for: the hit stays native
     and never calls it."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sub = {"sensors": ship.GetSensorSubsystem(), "hull": ship.GetHull(),
            "shields": ship.GetShields()}[where]
     got = []
@@ -178,7 +177,7 @@ def test_apply_hit_hands_back_an_unrepresentable_target():
     native hit itself would never walk the mount order: only the
     representability check hands it back."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sensor = ship.GetSensorSubsystem()
     nc._drop(sensor)
     assert "_nslot" not in sensor.__dict__
@@ -199,7 +198,7 @@ def test_a_foreign_subsystem_class_is_not_honoured():
             return 0.25
     odd = Odd("odd")
     odd.SetMaxCondition(100.0)
-    nc.configure(ON)
+    nc.configure({})
     odd.GetConditionWatcher()
     odd.SetCondition(80.0)
     assert odd.GetConditionWatcher()._value == 0.8      # the stock reading
@@ -211,7 +210,7 @@ def test_a_foreign_watcher_runs_the_reference():
     class Loud(FloatRangeWatcher):
         pass
     sensor = _ship().GetSensorSubsystem()
-    nc.configure(ON)
+    nc.configure({})
     sensor._condition_watcher = Loud(1.0)
     sensor.SetCondition(30.0)
     assert sensor._condition_watcher._value == 0.3
@@ -224,7 +223,7 @@ def test_a_fallback_changes_nothing_natively(monkeypatch):
     mirror and the queue as they were: the reference then does the hit
     once, and the audit agrees."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     _h.combat_set_mount_order(ship.__dict__["_nslot"],
                               [nc.REF_UNREPRESENTABLE])
     _hit(ship, 30.0)
@@ -240,7 +239,7 @@ def test_a_fallback_changes_nothing_natively(monkeypatch):
 
 def test_no_hit_point_runs_the_reference():
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     with pytest.raises(AttributeError):     # the reference's own error
         combat.apply_hit(ship, 10.0, None, None, bypass_shields=True)
     assert nc.damage_counts()["hits"] == 0
@@ -251,7 +250,7 @@ def test_the_instances_map_is_set_for_the_delivery(monkeypatch):
     presents with."""
     from engine.appc import hit_feedback
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     instances = {ship: 7}
     got = []
     monkeypatch.setattr(hit_feedback, "present",
@@ -289,7 +288,7 @@ def test_a_subclass_predicate_patched_after_its_rows_is_not_honoured(
     A, phase 6 A3; the final review's probe asked for the opposite while a
     guard existed)."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     _hit(ship, 1.0)
     assert nc.damage_counts()["hits"] == 1
     calls = []
@@ -307,7 +306,7 @@ def test_a_subclass_predicate_patched_after_its_rows_is_not_honoured(
 def test_a_condition_write_ignores_a_subclass_patched_after_its_rows(
         monkeypatch):
     sensor = _ship().GetSensorSubsystem()
-    nc.configure(ON)
+    nc.configure({})
     sensor.SetCondition(90.0)
     assert nc.damage_counts()["conditions"] == 1
     monkeypatch.setattr(SensorSubsystem, "IsDisabled", lambda self: 1)
@@ -329,7 +328,7 @@ def test_the_cloak_class_patched_after_the_first_hit_is_not_honoured(
     the mirrored cloak state (Part A, phase 6 A3): the shields still bite."""
     from engine.appc.subsystems import CloakingSubsystem
     ship = _cloaked_ship(CloakingSubsystem("Cloak"))
-    nc.configure(ON)
+    nc.configure({})
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     assert nc.damage_counts()["hits"] == 1
     faces = _shield_faces(ship)
@@ -348,7 +347,7 @@ def test_a_cloak_subclass_with_its_own_predicate_is_not_honoured():
         def IsCloaking(self):
             return 1
     ship = _cloaked_ship(Fading("Cloak"))
-    nc.configure(ON)
+    nc.configure({})
     faces = _shield_faces(ship)
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     assert nc.damage_counts()["hits"] == 1
@@ -363,7 +362,7 @@ def test_an_instance_patch_on_the_cloak_is_not_honoured():
     from engine.appc.subsystems import CloakingSubsystem
     cloak = CloakingSubsystem("Cloak")
     ship = _cloaked_ship(cloak)
-    nc.configure(ON)
+    nc.configure({})
     got = []
     cloak.IsDecloaking = lambda: got.append(1) or 1
     faces = _shield_faces(ship)
@@ -373,29 +372,34 @@ def test_an_instance_patch_on_the_cloak_is_not_honoured():
     assert _shield_faces(ship) != faces
 
 
-def _faces_after_one_hit(env, box):
+def _faces_after_one_hit(box):
     nc.reset()
     eq.reset()
     ship = _ship()
     ship._shield_hull_box = box
-    nc.configure(env)
+    nc.configure({})
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     return _shield_faces(ship)
 
 
-def test_a_nan_hull_box_half_extent_picks_the_references_face():
+def test_a_nan_hull_box_half_extent_picks_the_references_face(monkeypatch):
     """_hull_box_for rejects only a half-extent <= 0, so a NaN one keeps
     the box (its deltas NaN: the last face); the native face choice reads
-    it the same way (final review M-1)."""
+    it the same way (final review M-1). The reference: the Python damage
+    path, every native entry refusing (k1_fight.refuse_native_damage)."""
+    from tests.helpers.k1_fight import refuse_native_damage
     box = ((0.0, 0.0, 0.0), (float("nan"), 1.0, 1.0))
-    off = _faces_after_one_hit({}, box)
-    on = _faces_after_one_hit(ON, box)
+    with monkeypatch.context() as mp:
+        refuse_native_damage(mp)
+        off = _faces_after_one_hit(box)
+    on = _faces_after_one_hit(box)
     assert nc.damage_counts()["hits"] == 1
     assert on == off
 
 
-@pytest.mark.parametrize("env", ({}, ON), ids=("off", "on"))
-def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(env):
+@pytest.mark.parametrize("python", (True, False), ids=("off", "on"))
+def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(
+        monkeypatch, python):
     """_apply_hit calls each subsystem's GetPosition() unguarded, so one
     that raises raises out of the hit; the mount order the native hit walks
     (part_severance._mounted_subsystems) used to skip it, and the native hit
@@ -404,7 +408,10 @@ def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(env):
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
     sensor.__dict__["_position"] = "not a point"   # GetPosition() raises
-    nc.configure(env)
+    nc.configure({})
+    if python:          # the reference: the Python damage path
+        from tests.helpers.k1_fight import refuse_native_damage
+        refuse_native_damage(monkeypatch)
     with pytest.raises(AttributeError):
         _hit(ship)
     assert nc.damage_counts()["hits"] == 0

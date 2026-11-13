@@ -42,7 +42,6 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 SEED = 20261031
 
@@ -75,8 +74,8 @@ def scene():
     """A Bird of Prey (rigged: both wings) and a Galaxy (no rig), one set,
     native combat on. The Bird of Prey has the Galaxy as its target: an NPC
     with a target is in "red"."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_posed_flag")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

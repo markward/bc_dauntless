@@ -112,7 +112,7 @@ def _galaxy_target_at(x, y, z):
 
 
 def test_phaser_aim_point_is_the_locked_subsystem_when_no_manual_offset():
-    from engine.host_loop import _phaser_aim_point
+    from tests.helpers.oracle_k2 import _phaser_aim_point
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
     ship = ShipClass()
@@ -131,7 +131,7 @@ def test_phaser_aim_point_is_the_locked_subsystem_when_no_manual_offset():
 
 
 def test_phaser_aim_point_is_target_centre_with_no_lock():
-    from engine.host_loop import _phaser_aim_point
+    from tests.helpers.oracle_k2 import _phaser_aim_point
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
@@ -143,7 +143,7 @@ def test_phaser_aim_point_is_target_centre_with_no_lock():
 def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
     """Manual offset is target-local & unscaled: world = pos + R·(o·scale).
     Yaw the target 90° about Z so a body +X offset lands on world +Y."""
-    from engine.host_loop import _phaser_aim_point
+    from tests.helpers.oracle_k2 import _phaser_aim_point
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
     from engine.appc.math import TGMatrix3

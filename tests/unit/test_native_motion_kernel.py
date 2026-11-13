@@ -50,7 +50,7 @@ def _switch():
     _set_current_game(None)
     nc.reset()
     nc.configure({})
-    assert nc.enabled()
+    assert nc._enabled
     yield
     nc.reset()
     _set_current_game(None)

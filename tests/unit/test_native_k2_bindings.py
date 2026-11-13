@@ -20,23 +20,19 @@ pytestmark = pytest.mark.skipif(
     reason="native K2 bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 
 
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 

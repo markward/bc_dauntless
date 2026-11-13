@@ -52,9 +52,10 @@ from engine.appc import combat  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import oracle_k0  # noqa: E402
+from tests.helpers.apply_hook import hook_quiet_write  # noqa: E402
+from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
-from engine.appc import passive_weapons  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
@@ -65,19 +66,16 @@ from tests.helpers.k3_fight import (  # noqa: E402
     ShieldedContact, capture_native_shield_hits, compare_calls, contact_row,
     spy_hits)
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 
 
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -141,9 +139,12 @@ class World:
 
     def __init__(self, mp, native, ships, tag, instances=None):
         nc.reset()
-        if native:
-            nc.configure(ON)
-            assert nc.enabled()
+        nc.configure({})
+        assert nc._enabled
+        if not native:
+            # The reference arm (Stage 3b): the kernels' frozen oracles and
+            # the engine's Python damage path (k1_fight.install_oracles).
+            install_oracles(mp)
         self.native = native
         self.clock = [100.0]
         mp.setattr(ws, "_game_time", lambda: self.clock[0])
@@ -334,7 +335,9 @@ class World:
             with effect_queue.scope():
                 before(self)
         for s in self.order:
-            passive_weapons.step_every_weapon(s, DT)
+            # Both arms charge with K0's frozen oracle walk (K2 is what
+            # differs).
+            oracle_k0.step_every_weapon(s, DT)
         with effect_queue.scope():
             host_loop._advance_combat(list(self.order), DT,
                                       ship_instances=self.instances,
@@ -343,8 +346,8 @@ class World:
 
 
 def _both(monkeypatch, ships, script, ticks, instances=None, setup=None):
-    """Run `script(world, tick)` before each of `ticks` ticks, native off
-    then on; compare. Returns (reference world, native world, native
+    """Run `script(world, tick)` before each of `ticks` ticks, the oracle
+    arm then the native arm; compare. Returns (reference world, native world, native
     counts)."""
     worlds = []
     counts = None
@@ -747,8 +750,7 @@ def test_audit_mode_runs_the_kernel(monkeypatch):
 
     def setup(w, mp):
         if w.native:
-            nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1",
-                          "DAUNTLESS_NATIVE_AUDIT": "1"})
+            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
             assert nc.audit_enabled()
 
     def script(w, t):
@@ -965,14 +967,8 @@ STOOD_IN = [
     ("engine.appc.combat", "_hull_box_for"),
     ("engine.appc.combat", "_body_frame_delta"),
     ("engine.appc.collisions", "world_radius"),
-    ("engine.host_loop", "_phaser_aim_point"),
-    ("engine.host_loop", "_phaser_step_ship"),
-    ("engine.host_loop", "_phaser_step_bank"),
-    ("engine.host_loop", "can_detect"),
-    ("engine.host_loop", "_same_set"),
-    ("engine.host_loop", "_emitter_in_arc"),
-    ("engine.host_loop", "_resolve_bank_aim_world"),
-    ("engine.host_loop", "_is_offline"),
+    # (host_loop's `cb.phasers` loop body and its imports went with the
+    # Python step, Stage 3b: tests/helpers/oracle_k2.py.)
     ("engine.systems.frames", "view_offset"),
     ("engine.systems.frames", "shifted"),
     ("engine.systems.frames", "containing_set"),
@@ -1044,7 +1040,7 @@ def _one_native_step(monkeypatch, patch):
             w.tick()
             assert nc.counts().get("k2_records", 0) > 0, nc.counts()
             nc.reset()
-            nc.configure(ON)
+            nc.configure({})
             patch(mp, w)
             w.tick()
             return nc.counts()
@@ -1484,7 +1480,7 @@ def test_forget_rows_forgets_the_seen_classes():
         def GetWorldRotation(self):     # a stood-in name, from a test
             return ShipClass.GetWorldRotation(self)
 
-    nc.configure(ON)
+    nc.configure({})
     _TestOnlyShip()
     assert _TestOnlyShip in nc._k2_seen
     assert _TestOnlyShip in nc._k2_seen_set
@@ -2076,7 +2072,7 @@ def test_drained_rest_naming_a_freed_object_is_skipped(monkeypatch):
     its queueing and the drain (its handle names no pinned or live object)
     is skipped and counted, never raised: Python would have presented it
     before the free. The other entries still present."""
-    nc.configure(ON)
+    nc.configure({})
     ran = []
     monkeypatch.setattr(nc, "_k2_present_rest",
                         lambda e, *a, **kw: ran.append(e[0]))
@@ -2097,7 +2093,7 @@ def test_batch_reraises_the_first_raise_noting_the_later_ones(monkeypatch):
     """Review Focus 2. Two of three presentations raise: all three run, the
     first exception is re-raised, and the later one rides on it as a note
     (its type and message), never dropped silently."""
-    nc.configure(ON)
+    nc.configure({})
     ran = []
 
     def run(e, *a, **kw):
@@ -2177,15 +2173,12 @@ def _stop_value(w, name, value):
 
 def _offline_run(monkeypatch, native, ticks, off_at):
     """The Galaxy holds its phasers on the Vor'cha, then its phaser system is
-    switched off (tick off_at + 1) and stays off. From then on bank 0 is put
-    to sleep before each combat step, after the passive weapons walk, so
-    only the stop's `_firing` write can wake it. Traces every write of the
+    switched off (tick off_at + 1) and stays off. Traces every write of the
     stop's fields on the system and its banks during the combat step:
     Python's through the class __setattr__, the kernels' logged ones
     through apply_writes' quiet setters. Returns (traces, per-tick
-    `_target_list` objects, per-tick asleep-after-step, world log, calls,
-    counts or None)."""
-    traces, lists, asleep = [], [], []
+    `_target_list` objects, world log, calls, counts or None)."""
+    traces, lists = [], []
     with monkeypatch.context() as mp:
         w = World(mp, native, GALAXY_VORCHA, "k2_offline_%d" % native)
         try:
@@ -2217,7 +2210,6 @@ def _offline_run(monkeypatch, native, ticks, off_at):
                     note(self, name, value)
                     _real(self, name, value)
                 mp.setattr(cls, "__setattr__", setattr_)
-            bank0 = system.GetWeapon(0)
             system.SetSingleFire(0)
             system.StartFiring(v)
             for t in range(ticks):
@@ -2225,9 +2217,8 @@ def _offline_run(monkeypatch, native, ticks, off_at):
                 w.clock[0] += DT
                 if t == off_at:
                     system.TurnOff()
-                passive_weapons.advance(w.order, DT)
-                if t > off_at and not passive_state.is_asleep(bank0):
-                    passive_state.put_to_sleep(bank0)
+                for s in w.order:
+                    oracle_k0.step_every_weapon(s, DT)
                 state["on"] = True
                 try:
                     host_loop._advance_combat(list(w.order), DT,
@@ -2235,7 +2226,6 @@ def _offline_run(monkeypatch, native, ticks, off_at):
                                               push_render_data=False)
                 finally:
                     state["on"] = False
-                asleep.append(passive_state.is_asleep(bank0))
                 lists.append(system.__dict__["_target_list"])  # held
                 w.record()
             counts = None
@@ -2243,7 +2233,7 @@ def _offline_run(monkeypatch, native, ticks, off_at):
                 counts = nc.counts()
                 nc.audit_mirror()
                 assert nc.audit_failures() == [], nc.audit_failures()
-            return traces, lists, asleep, w.log, w.calls, counts
+            return traces, lists, w.log, w.calls, counts
         finally:
             w.close()
 
@@ -2252,18 +2242,15 @@ def test_offline_system_stop_logged_new_list_every_tick(monkeypatch):
     """Review Focus 5. An offline phaser system whose banks are all idle is
     stopped EVERY tick with logged writes, no record: the system's five
     (`_target_list` a NEW empty list each tick, as Python's StopFiring
-    builds one), then each bank's, in Python's order and with its values.
-    The bank `_firing` write still wakes a sleeping bank."""
+    builds one), then each bank's, in Python's order and with its values."""
     ticks, off_at = 60, 20
     ref = _offline_run(monkeypatch, False, ticks, off_at)
     nat = _offline_run(monkeypatch, True, ticks, off_at)
-    r_traces, r_lists, r_asleep, r_log, r_calls, _ = ref
-    n_traces, n_lists, n_asleep, n_log, n_calls, counts = nat
+    r_traces, r_lists, r_log, r_calls, _ = ref
+    n_traces, n_lists, n_log, n_calls, counts = nat
     assert n_log == r_log
     assert n_calls == r_calls
     assert n_traces == r_traces
-    assert n_asleep == r_asleep
-    assert False in r_asleep[off_at + 2:], r_asleep
     for lists in (r_lists, n_lists):
         after = lists[off_at + 1:]
         assert all(a is not b for a, b in zip(after, after[1:]))
@@ -2436,8 +2423,8 @@ def test_raise_in_a_batch_presentation_presents_the_rest_then_raises(
 def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry,
                                                         firing):
     """A record's writes are applied by the binding while Python runs (here
-    passive_state.wake, for the Vor'cha offline stop's WAKE-kind `_firing`
-    write on a sleeping bank), inside combat_k2_next. `firing`: the Galaxy
+    a hook on the quiet write of the Vor'cha offline stop's `_firing`,
+    tests/helpers/apply_hook.py), inside combat_k2_next. `firing`: the Galaxy
     fires too, so resting contacts are queued for the drain. A
     combat_k2_next / _end / _abandon / _drain from that Python would step,
     free or drain the session under the apply: each must raise the
@@ -2456,9 +2443,9 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry,
             for _ in range(39):
                 w.tick()
             vbank = vsys.GetWeapon(0)
-            wake = passive_state.wake
+            real = []
 
-            def hook(obj):
+            def hook(obj, value):
                 if obj is vbank and not seen:
                     try:
                         getattr(_h, entry)()
@@ -2466,19 +2453,14 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry,
                         seen.append(str(e))
                         raise
                     seen.append("re-entered")
-                return wake(obj)
 
-            def sleep(_w):
-                if "_passive_slot" not in vbank.__dict__:
-                    passive_weapons._build(v)   # the passive walk's registry
-                passive_state.put_to_sleep(vbank)
-                mp.setattr(passive_state, "wake", hook)
+            def arm(_w):
+                real.append(hook_quiet_write(mp, "_firing", hook))
             with pytest.raises(RuntimeError, match="deliver"):
-                w.tick(before=sleep)
+                w.tick(before=arm)
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k2_open()
-            mp.setattr(passive_state, "wake", wake)
-            passive_state.wake(vbank)
+            mp.setattr(nc, "_quiet_setter", real[0])
             nc.audit_mirror()
             assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_records"]

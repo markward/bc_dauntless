@@ -23,7 +23,6 @@ pytestmark = pytest.mark.skipif(
 import App  # noqa: E402
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
 
@@ -37,27 +36,32 @@ REASONS = {"no_row", "not_weapon_system", "stale_row", "slot_heal",
 @pytest.fixture(autouse=True)
 def _clean():
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
 @pytest.fixture
 def spy(monkeypatch):
-    """Every UpdateCharge / UpdateReload Python runs, by weapon."""
+    """Every UpdateCharge / ReloadTorpedo Python runs, by weapon (the
+    per-tick Python step methods left on the classes: UpdateReload left the
+    engine in Stage 3b, the K0 oracle's update_reload)."""
     calls = []
     for cls, name in ((ws._EnergyWeaponFireMixin, "UpdateCharge"),
                       (ws.PulseWeapon, "UpdateCharge"),
-                      (ws.TractorBeam, "UpdateCharge"),
-                      (ws.TorpedoTube, "UpdateReload")):
+                      (ws.TractorBeam, "UpdateCharge")):
         real = getattr(cls, name)
 
         def wrapped(self, dt, _real=real):
             calls.append(self)
             return _real(self, dt)
         monkeypatch.setattr(cls, name, wrapped)
+    real_reload = ws.TorpedoTube.ReloadTorpedo
+
+    def reload(self, _real=real_reload):
+        calls.append(self)
+        return _real(self)
+    monkeypatch.setattr(ws.TorpedoTube, "ReloadTorpedo", reload)
     return calls
 
 
@@ -142,22 +146,18 @@ def test_refusal_is_logged_once_per_reason(monkeypatch, capsys):
     assert _refusals() == {"unrepresentable": 4}, nc.counts()
 
 
-@pytest.mark.parametrize("env", [{"DAUNTLESS_NATIVE_AUDIT": "1"}, None],
-                         ids=["native_audit", "passive_audit"])
-def test_audit_does_not_stand_k0_down(monkeypatch, env):
+def test_audit_does_not_stand_k0_down(monkeypatch):
     """An audit no longer stands K0 down (spec §4.5): K0 runs."""
     with monkeypatch.context() as mp:
         w = World(mp, False, "k0_audit_runs")
         try:
-            if env is not None:
-                nc.configure(env)
-            else:
-                nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-                passive_state.configure({"DAUNTLESS_PASSIVE_AUDIT": "1"})
-            assert nc.enabled()
+            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
+            assert nc._enabled and nc.audit_enabled()
             bank = w.weapons("Galaxy", PHASER)[0]
             was = _half(bank)
-            assert nc.k0_weapons(list(w.order), DT) is True
+            done = nc.counts()["k0_records"]["DONE"]
+            nc.k0_weapons(list(w.order), DT)
+            assert nc.counts()["k0_records"]["DONE"] == done + 1
             assert bank.GetChargeLevel() > was
             assert nc.counts()["k0_steps"] > 0
         finally:
@@ -174,8 +174,9 @@ def test_counts_name_refusals():
     c = nc.counts()
     assert "k0_python_reasons" not in c, sorted(c)
     assert set(c["k0_refusals"]) == REASONS
-    assert set(c["k0_python_step_reasons"]) == {"off"}
-    assert nc._K0_STEP_REASONS == ("off",)
+    # K0's "off" stand-down went with the switch (Stage 3b).
+    assert "k0_python_step_reasons" not in c, sorted(c)
+    assert not hasattr(nc, "_K0_STEP_REASONS")
     assert not hasattr(nc, "_k0_weapon")
     assert not hasattr(nc, "_k0_ship_python")
 

@@ -28,7 +28,6 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import ship_motion  # noqa: E402
 from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
@@ -48,10 +47,8 @@ def _clean():
     App.g_kSetManager._sets.clear()
     _set_current_game(None)
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
     App.g_kModelPropertyManager.ClearLocalTemplates()

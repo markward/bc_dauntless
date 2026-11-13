@@ -24,10 +24,8 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -60,8 +58,8 @@ def _ship(name, hardpoint, at=(0.0, 0.0, 0.0)):
 def arena():
     """A Galaxy (phasers, tubes, tractors), a Klingon Vorcha (pulse
     disruptors) and a Warbird, in one set, native combat on."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "native_weapons_mirror")
     galaxy = _ship("Galaxy1", "galaxy")
@@ -470,26 +468,20 @@ def test_reclassify_repushes_the_flags(arena):
     assert _dump(galaxy)["has_real_is_dead"] == 1
 
 
-def test_wake_and_thaw_unchanged(arena):
+def test_weapon_fields_and_is_on_push(arena):
+    """The fields weapon sleep used to watch (WakeField until Stage 3b)
+    push as plain NativeFields: a charge, firing and ready-count write,
+    and a consumer's _is_on."""
     galaxy, _, _ = arena
-    passive_state.reset()
     bank = galaxy.GetPhaserSystem().GetWeapon(0)
-    # Asleep by the flag alone: the weapons registry is not under test.
-    bank.__dict__["_passive_asleep"] = True
-    assert passive_state.is_asleep(bank)
     bank.SetChargeLevel(bank._max_charge - 0.5)      # a _charge_level write
-    assert not passive_state.is_asleep(bank)
     _assert_field(bank, "_charge_level")
-    bank.__dict__["_passive_asleep"] = True
-    bank._firing = True                              # a _firing write wakes too
-    assert not passive_state.is_asleep(bank)
+    bank._firing = True
     _assert_field(bank, "_firing")
     bank._firing = False
 
     tube = galaxy.GetTorpedoSystem().GetWeapon(0)
-    tube.__dict__["_passive_asleep"] = True
     tube._num_ready = 0
-    assert not passive_state.is_asleep(tube)
     _assert_field(tube, "_num_ready")
 
     # A consumer's _is_on pushes.
@@ -497,7 +489,6 @@ def test_wake_and_thaw_unchanged(arena):
     phasers.TurnOn()
     phasers.TurnOff()
     _assert_field(phasers, "_is_on")
-    passive_state.reset()
 
 
 def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
@@ -506,7 +497,6 @@ def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "6")
     nc.reset()
@@ -521,8 +511,8 @@ def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
     from engine.core.loop import TICK_DELTA
     host_loop._reset_sensor_state()
     step_memo.forget()
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == 7
@@ -553,7 +543,7 @@ def test_posed_flag_does_not_cache_a_rigless_leaf_for_a_scriptless_ship():
     """A fresh ship has _articulation_leaf = None (not yet resolved) and no
     script: computing the flag must not call leaf_for, which would cache ""
     for good."""
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("Scriptless")
     assert ship.__dict__["_articulation_leaf"] is None
     assert nc._posed_flag(ship) == 0

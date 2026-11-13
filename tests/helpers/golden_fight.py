@@ -5,7 +5,7 @@ decision M7, rulings R9 and R10; the proposal and its rows are
 docs/reference/engine/native-combat/k1-retirement-map.md §5.5).
 
 A scene is one of the former native-vs-Python differentials' fights, run
-as ONE arm: "native" (``DAUNTLESS_NATIVE_COMBAT=1``), the only one since
+as ONE arm: "native" (every kernel native), the only one since
 fire control's Python copy was deleted (fire control native only, Task 6,
 M3; scenes 1-5 were recorded from that Python arm, then checked native).
 Every scene also asserts that nothing failed to fire for want of the
@@ -328,7 +328,7 @@ WARM_UP_TICKS = k1d.LOOP_TICKS
 
 
 def _k1_gameloop_ai(mp, env, spec):
-    k1d._loop_arm(mp, k1d.OFF, ticks=WARM_UP_TICKS)
+    k1d._loop_arm(mp, k1d.ON, ticks=WARM_UP_TICKS)
     gc.collect()
     scene = k1d._loop_arm(mp, env, ticks=spec.ticks)
     _check_native(scene)
@@ -347,8 +347,10 @@ def _k1_midwalk_handler(mp, env, spec):
 # ── Scene 4: the posed fight ─────────────────────────────────────────────────
 
 def _posed(mp, env, spec):
-    # posed_fight tells its arms apart by ITS constants (`env is ON`).
-    env = posed_fight.ON if env is k1d.ON else posed_fight.OFF
+    # posed_fight tells its arms apart by ITS constants (`env is ON`); both
+    # golden arms run its native arm (its Python-kernel arm went with the
+    # switch, Stage 3b).
+    env = posed_fight.ON
     scene = posed_fight.PosedFight(mp, env, spec.seed)
     try:
         scene.run(spec.tpf, ticks=spec.ticks)
@@ -628,7 +630,7 @@ def _sdk_dumb_fire(mp, env, spec):
     90 degrees of the target."""
     from engine.dev_missions import combat_stress
     mp.setattr(combat_stress, "_AI_DIFFICULTY", DUMB_DIFFICULTY)
-    k1d._loop_arm(mp, k1d.OFF, ticks=WARM_UP_TICKS)
+    k1d._loop_arm(mp, k1d.ON, ticks=WARM_UP_TICKS)
     gc.collect()
     # The scene is what it claims: the SDK's FireDumb ran (past its warp-in
     # hold) and launched, counted by the kernel's dumb-fire sessions (fire

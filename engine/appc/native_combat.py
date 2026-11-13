@@ -12,8 +12,8 @@ contact_index's own buckets after every mutation, and its RESOLVED profile
 frame (``push_set_frame``): native never sees a set name (CDM §9.15).
 
 How a row stays in sync: every mirrored attribute is a data descriptor with a
-``__set__`` and NO ``__get__`` -- reads stay plain instance-dict reads, exactly
-like passive_state.WakeField -- and each write is pushed into the row at once.
+``__set__`` and NO ``__get__`` -- reads stay plain instance-dict reads -- and
+each write is pushed into the row at once.
 A write that does not go through ``__set__`` (an in-place ``.add`` on a set, a
 ``list.append``, a direct ``obj.__dict__[...] =``) is NOT seen: those sites
 call ``push_ids`` themselves, and ``audit_mirror`` exists to catch a missed one.
@@ -31,21 +31,23 @@ registered whenever the bindings are built, even before ``configure()``;
 nothing is PUSHED until it has run, and then it resyncs every row.
 
 ``configure()`` (called by ``GameLoop.__init__``) makes the mirror live and
-reads the switch (fire control native only, spec
+reads the audit (fire control native only, spec
 docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
 
 - The module is REQUIRED (M2, M10): a missing binding (a stale build) or a
   failed ``_self_check()`` raises there, naming what is missing or what
-  differed. Once it has run, the mirror is live and fire control (K1, the
-  tractors with it) is native, whatever the switch says
-  (``fire_control_native``, M9). A fire-control call before it (the host
-  loads the mission before it builds the GameLoop) makes the mirror live
-  itself, or raises the same way.
-- The switch, ``DAUNTLESS_NATIVE_COMBAT``, is on unless ``=0`` (M1). It
-  governs only the other kernels (``enabled``): K0, K2, K3 and its torpedo
-  table, K4, native damage, the tick's effect scope and the dispatched
-  sensor queries. ``DAUNTLESS_NATIVE_AUDIT=1`` turns the audit on and
-  implies the switch on.
+  differed. Once it has run, the mirror is live and every kernel is native:
+  fire control (K1, the tractors with it; ``fire_control_native``, M9), K0,
+  K2, K3 and its torpedo table, K4, native damage, the tick's effect scope
+  and the dispatched sensor queries. A fire-control call before it (the
+  host loads the mission before it builds the GameLoop) makes the mirror
+  live itself, or raises the same way.
+- There is no switch (native App layer Stage 3b, spec
+  docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
+  §4.5, Mark's ruling 1): the kernels have no Python copy in the engine
+  (their frozen oracles are tests/helpers/oracle_k*.py).
+  ``DAUNTLESS_NATIVE_AUDIT=1`` audits the mirror fields that still have a
+  Python copy; it stands no kernel down.
 """
 import collections
 import importlib
@@ -61,9 +63,7 @@ from typing import Mapping
 
 from engine.appc import proximity_cache
 from engine.appc import effect_queue as _effect_queue
-from engine.appc import passive_state as _passive_state
 from engine.appc.math import TGPoint3
-from engine.appc.passive_state import WakeField
 from engine.core import frame_profiler as _prof
 from engine.core import ids as _ids
 from engine.core.ids import implements
@@ -74,16 +74,13 @@ except ImportError:
     _h = None  # bindings not built: nothing registers, Python answers.
 
 # The mirror is live: configure() found every binding and the self-check
-# passed. Fire control is native exactly then (fire_control_native).
+# passed. Every kernel is native exactly then (fire_control_native).
 _enabled = False
-# The switch (DAUNTLESS_NATIVE_COMBAT, on unless =0) as configure() last set
-# it, never True while the mirror is not live: the other kernels (enabled).
-_switch = False
 _audit = False
 _failures: list = []
 # Dispatched queries (sensor_detection, sensor_occlusion) the kernel answered,
-# and the ones that fell back to the Python on its ValueError. Counted only on
-# the native path, so the switch-off path pays nothing.
+# and the ones that fell back to the Python on its ValueError (a row-less
+# object: the `_py_*` rules answer it).
 _counts = {"native_calls": 0, "fallbacks": 0}
 # Fire control's no-fires found by this driver, not the kernel (fire control
 # native only, R2, R3; k1_no_fire, summed with the kernel's by name, and each
@@ -257,26 +254,24 @@ def available() -> bool:
 
 
 def configure(environ: Mapping[str, str] = os.environ) -> None:
-    """Make the mirror live (_go_live) and set the switch from `environ`
+    """Make the mirror live (_go_live) and read the audit from `environ`
     (module docstring). Raises RuntimeError when the bindings are missing or
     stale (naming every missing one) or the self-check fails (naming what
-    differed): fire control has no other copy to fall back to (M2, M10).
-    Neither the switch nor the audit excuses it."""
-    global _switch, _audit
+    differed): no kernel has another copy to fall back to (M2, M10). The
+    audit does not excuse it."""
+    global _audit
     audit = environ.get("DAUNTLESS_NATIVE_AUDIT") == "1"
-    switch = audit or environ.get("DAUNTLESS_NATIVE_COMBAT") != "0"
-    # The audit is on only when the switch ended up on: auditing rows that
-    # were never pushed would record every field of every row, every tick.
+    # The audit is on only once the mirror is live: auditing rows that were
+    # never pushed would record every field of every row, every tick.
     _audit = False
     _go_live()
-    _switch = switch
     _audit = audit
 
 
 def _go_live() -> None:
     """The mirror live: every binding present, the self-check passed, every
     registered row resynced. Raises RuntimeError otherwise (configure's
-    message). A no-op once live. Leaves the switch alone: configure()'s."""
+    message). A no-op once live. Leaves the audit alone: configure()'s."""
     global _enabled
     missing = missing_bindings()
     if missing:
@@ -326,20 +321,13 @@ def _self_check_passed_for(key) -> bool:
             and all(a is b for a, b in zip(_self_check_passed, key)))
 
 
-def enabled() -> bool:
-    """The switch: whether K0, K2, K3, K4, native damage, the tick's effect
-    scope and the dispatched sensor queries run natively (M9). Fire control
-    does not read it (fire_control_native)."""
-    return _switch
-
-
 def fire_control_native() -> bool:
     """Whether fire control (K1) runs natively: the ONE predicate every
     fire-control entry gates on -- the held-weapon pump
     (host_loop._pump_held_weapons), WeaponSystem.StartFiring's session,
     the SDK's own weapon calls (Weapon.FireDumb, CanFire, Fire: fire
     control native only, M8.1, M8.6) and the tractors (k1_tractor_start,
-    tractor_force_step). Always true (M9), never the switch: the first call
+    tractor_force_step). Always true (M9): the first call
     before configure() makes the mirror live itself (_go_live), so a call
     in the host's mission load -- which runs before the GameLoop that calls
     configure() -- is native too, or raises RuntimeError naming the missing
@@ -351,14 +339,24 @@ def fire_control_native() -> bool:
     return True
 
 
+def _require_live() -> None:
+    """A weapon kernel's entry (k0_weapons, k2_phasers, step_scan,
+    k4_update, run_k3) before configure() makes the mirror live itself, as
+    fire control does (fire_control_native, M10), or raises the same way:
+    no kernel has a Python copy to stand in since Stage 3b (our design;
+    spec 2026-11-13 §4.5). The host only steps weapons after the GameLoop
+    exists, so in the game this is a no-op."""
+    if not _enabled:
+        _go_live()
+
+
 def audit_enabled() -> bool:
     return _audit
 
 
 def reset() -> None:
-    global _enabled, _switch, _audit
+    global _enabled, _audit
     _enabled = False
-    _switch = False
     _audit = False
     for k in _k1_no_fire_py:
         _k1_no_fire_py[k] = 0
@@ -405,8 +403,6 @@ def reset() -> None:
     reset_torpedo_feed_counts()
     global _apply_kinds
     _apply_kinds = None
-    for k in _K0_STEP_REASONS:
-        _k0_step_reasons[k] = 0
     # Entries a previous test left queued, and a scope it left open, go
     # undelivered (tests/conftest.py resets between tests; nothing in the
     # engine calls reset()).
@@ -491,9 +487,7 @@ def counts() -> dict:
     native only) and
     "k0_entries" ({LOOP_STOP, TORPEDO_RELOAD, WATCH}: the queue entries K0
     produced; a throw in next() restores these counters with the session,
-    so they do not overcount), plus the driver's "k0_python_steps" /
-    "k0_python_step_reasons" ({off}: whole steps k0_weapons left to the
-    Python walk because native combat is off).
+    so they do not overcount).
 
     K2 (`cb.phasers`): the kernel's {"k2_records" (DONE records: one a
     session), "k2_refusals" ({K2Refusal name: n}, k2_beams.h REFUSALS,
@@ -548,8 +542,6 @@ def counts() -> dict:
     instance is the resolve_hit refusal)."""
     c = dict(_counts)
     c.update(_k2_steps)
-    c["k0_python_step_reasons"] = dict(_k0_step_reasons)
-    c["k0_python_steps"] = sum(_k0_step_reasons.values())
     if available():
         c.update(_h.combat_k0_counts())
         c.update(_h.combat_apply_counts())
@@ -573,9 +565,8 @@ def counts() -> dict:
 
 
 def _disable(reason: str) -> str:
-    global _enabled, _switch
+    global _enabled
     _enabled = False
-    _switch = False
     return reason
 
 
@@ -726,7 +717,7 @@ def _drop(obj) -> None:
     # posts for this live object: they name the object instead (combat fire
     # events Task 4). A FREED object (the finalizer's unregister) has none.
     # Guarded like the other optional bindings: a .so without it has no
-    # queue to rebind (and runs with the switch off).
+    # queue to rebind.
     if hasattr(_h, "combat_effect_rebind"):
         _h.combat_effect_rebind(h, obj)
     _apply_free(h, None)
@@ -851,7 +842,8 @@ class NativeField:
     """A mirrored attribute. ``type_``: float, int, bool (truthiness),
     IS_TRUE (``is True``), list (ordered ids) or set (unordered ids). ``key``
     names the mirror field when it differs from the attribute (the subsystem
-    radius is "Subsystem._radius"). Like WakeField: no __get__.
+    radius is "Subsystem._radius"). No __get__: reads stay plain
+    instance-dict reads.
 
     A scalar type (float, int, bool, IS_TRUE, OPT_INT) pushes in ONE call,
     combat_push_scalar, which encodes in C++ by _encode's rules
@@ -1704,9 +1696,13 @@ class NativeSlotMap(NativeRefList):
 
 
 class NativeWrapped:
-    """Mixin for a passive_state descriptor that also pushes: the base
-    descriptor's wake first, then the push. ``_native`` is the NativeField
-    that knows the type and the row key."""
+    """Mixin for a descriptor with its own __set__ that also pushes: the
+    base descriptor's store first, then the push (`_after_set`).
+    ``_native`` is the NativeField that knows the type and the row key. No
+    engine field uses it since weapon sleep went (Stage 3b; its last user
+    was NativeWakeField); the write applier's PYTHON kind still serves one
+    (its quiet setter, `_quiet_setter`) until Stage 3b Task 8 narrows the
+    applier."""
 
     def _init_native(self, type_, key) -> None:
         self._native = NativeField(type_, key)
@@ -1726,17 +1722,6 @@ class NativeWrapped:
                     native._push(obj, h, value)
                 else:
                     native._push_scalar(obj, h, value)
-
-
-class NativeWakeField(NativeWrapped, WakeField):
-    """WakeField's wake (passive_state), then the push."""
-
-    def __init__(self, type_=float, key=None) -> None:
-        self._init_native(type_, key)
-
-    def __set__(self, obj, value) -> None:
-        WakeField.__set__(self, obj, value)
-        self._after_set(obj, value)
 
 
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
@@ -1792,8 +1777,8 @@ class ChargeWatcherField:
     never stands in for it, it refuses the cannon (one naming this weapon
     as its owner is released, so its checks cannot push here). A previous
     watcher this weapon owned is released (its checks no longer push here).
-    Cost: only at assignment; the switch-off path stores the same
-    values."""
+    Cost: only at assignment; with the mirror not live it stores the
+    same values."""
 
     def __set_name__(self, owner, name) -> None:
         self._name = name
@@ -1995,8 +1980,8 @@ class PartKeyRefField(NativeRefField):
 class MountSlotField:
     """A ship's top-level subsystem slot (`ShipClass.GetSubsystems`) that is
     not otherwise mirrored: a write re-pushes the ship's mount order
-    (`push_mount_order`). Like WakeField: no __get__, reads stay plain
-    instance-dict reads."""
+    (`push_mount_order`). No __get__: reads stay plain instance-dict
+    reads."""
 
     def __set_name__(self, owner, name) -> None:
         self._name = name
@@ -4308,12 +4293,12 @@ def push_globals() -> None:
 
 
 def resync() -> None:
-    """Push every registered row and the globals (the switch just turned
-    on). Sets go first, so their frames' profile rows exist; every object's
+    """Push every registered row and the globals (the mirror just went
+    live). Sets go first, so their frames' profile rows exist; every object's
     _containing_set is re-pushed with them, including objects whose set
     registered after them."""
     push_globals()
-    # Slots resolved before the switch went off are not trusted: the
+    # Slots resolved before the mirror went off are not trusted: the
     # generation moves on (and is pushed), and every ship re-resolves.
     _forget_part_caches()
     bump_part_gen()
@@ -4341,10 +4326,8 @@ def resync() -> None:
 # list mutation marks the table dirty (torpedo_table_mark_dirty), which
 # EMPTIES it until torpedo_table_rebuild re-reads `_active` from Python.
 #
-# The table follows the MIRROR (`_enabled`), not the switch: the render feed
-# (torpedo_feed) draws from it whatever the switch, so it is kept current
-# with K3 off too (phase 6 follow-up 4); K3 itself still runs only with the
-# switch on.
+# The table follows the MIRROR (`_enabled`): the render feed (torpedo_feed)
+# and K3 both read it.
 #
 # A torpedo's row handle is `_k3_row` in its __dict__. Every field the kernel
 # reads pushes while the torpedo has one: the plain fields through
@@ -4548,7 +4531,7 @@ class TorpedoField:
     """A Torpedo attribute the K3 kernel reads: like NativeField (no
     __get__, the value lives in the instance dict) but pushed into the
     torpedo's TABLE row, `_k3_row`, while the mirror is live (the table
-    follows the mirror, not the switch: the render feed reads it).
+    follows the mirror: the render feed and K3 read it).
 
     With no __get__, reading a field never set on the instance returns
     this descriptor object (the class attribute) instead of raising
@@ -5363,8 +5346,8 @@ def _quiet_setter(cls, name) -> tuple:
     """(setter(obj, value), value kind) writing `name` on a `cls` instance
     WITHOUT the mirror push: a NativeField (and its ref kinds) or a plain
     attribute goes straight into the instance dict, exactly what its
-    __set__ does before pushing; a Native wake/thaw descriptor runs its
-    passive-state base's __set__, so the wake or thaw still happens."""
+    __set__ does before pushing; a NativeWrapped descriptor runs its base's
+    __set__ (the applier's PYTHON kind)."""
     key = (cls, name)
     hit = _quiet_setters.get(key)
     if hit is not None:
@@ -5426,17 +5409,14 @@ def apply_writes(writes, walk=None) -> None:
     the bank keeps its previous offset object; a later walk's is fetched as
     usual. The
     plain writes cannot raise: the logged fields are a fixed set
-    on pinned rows -- plain NativeFields, whose quiet write is a dict store,
-    and a bank's `_firing` (round trips Task 2), a NativeWakeField whose
-    quiet write is WakeField.__set__: a dict store, then passive_state.wake
-    on a sleeping bank, whose hook (passive_weapons.on_wake) is a dict read
-    and an insort. A field added to the kernel's log must keep its quiet
-    write unable to raise. K2's log (run_k2) uses the same
+    on pinned rows -- plain NativeFields, whose quiet write is a dict store
+    (a bank's `_firing` too, round trips Task 2). A field added to the
+    kernel's log must keep its quiet write unable to raise. K2's log (run_k2) uses the same
     encoding: `_dwell`, and an offline phaser
     system's stop (round trips Task 3) -- the system's `_fire_held`,
     `_held_target`, `_held_offset`, `_target_list` (a NEW list every time,
     built here) and `_last_group_fired`, each bank's `_firing` and
-    `_beam_on_countdown`: plain NativeFields and the same WakeField. K1's
+    `_beam_on_countdown`: plain NativeFields. K1's
     beam edge and pump stop (combat fire events Task 3) log only those
     fields too: a bank's `_beam_on_countdown` and `_dwell`, the system
     stop's five."""
@@ -5501,15 +5481,14 @@ def _apply_rest(writes, walk, failed, exc) -> None:
 # apply every record's write log themselves, exactly as apply_writes above
 # (kept: the reference, and the path with no context). The apply kinds
 # (combat_apply_kinds):
-APPLY_PLAIN, APPLY_REF, APPLY_REFS, APPLY_WAKE, APPLY_PYTHON, APPLY_SLOT, \
-    APPLY_WATCHER = range(7)
+APPLY_PLAIN, APPLY_REF, APPLY_REFS, APPLY_PYTHON, APPLY_SLOT, \
+    APPLY_WATCHER = range(6)
 
 
 class _ApplyKinds(dict):
     """(class, field) -> apply kind, computed on first ask from the
     `_quiet_setter` in force when this mapping was made (`source`): its
-    plain store is PLAIN / REF / REFS by its value kind, a WakeField's own
-    __set__ is WAKE (C stores, then passive_state.wake), any other setter
+    plain store is PLAIN / REF / REFS by its value kind, any other setter
     PYTHON, kept in `setters` as (setter, value kind) for the binding to
     call. A lookup that raises (no quiet write) is not cached, as in
     _quiet_setter."""
@@ -5528,10 +5507,6 @@ class _ApplyKinds(dict):
                 APPLY_REFS if vkind is _REFS else APPLY_PLAIN)
         if getattr(setter, "_plain_store", False):
             kind = conv
-        elif (conv == APPLY_PLAIN
-              and getattr(setter, "__func__", None) is WakeField.__set__
-              and getattr(setter.__self__, "_name", None) == name):
-            kind = APPLY_WAKE
         else:
             kind = APPLY_PYTHON
             self.setters[key] = (setter, conv)
@@ -5544,7 +5519,7 @@ _apply_kinds = None
 
 def _applier_context(walk) -> tuple:
     """combat_set_applier's context for a session walking with `walk`:
-    (pins, registry, walk, kinds, wake, python_setters). The kinds mapping
+    (pins, registry, walk, kinds, python_setters). The kinds mapping
     lives until reset() or until `_quiet_setter` is replaced (a test's
     tracing wrapper); the binding caches its answers per (type, field)
     until it is handed another one.
@@ -5557,8 +5532,7 @@ def _applier_context(walk) -> tuple:
     kinds = _apply_kinds
     if kinds is None or kinds.source is not _quiet_setter:
         kinds = _apply_kinds = _ApplyKinds(_quiet_setter)
-    return (walk.pins, _registry, walk, kinds, _passive_state.wake,
-            kinds.setters)
+    return (walk.pins, _registry, walk, kinds, kinds.setters)
 
 
 # run_k1's `offset` when the session has no pre-made walk.
@@ -5671,8 +5645,8 @@ def k1_tractor_start(system, target, offset) -> None:
     re-acquires when the geometry allows -- and the engage itself is a
     native system session: the range check, the engage at `offset`, the
     firing edge's event (an effect-queue entry, ruling R8). Every write the
-    kernel logs lands on the live objects (a projector's `_firing` through
-    its NativeWakeField setter: the passive weapons wake). A system with no
+    kernel logs lands on the live objects (a projector's `_firing`). A
+    system with no
     mirror row engages nothing (k1_no_fire tractor_row, logged once)."""
     system._add_target(target)
     system._fire_held = True
@@ -5797,8 +5771,8 @@ def tractor_force_step(ships, dt) -> None:
     the engage geometry it captured (`_engage_state`, stored quietly: the
     mirror already holds it). A ship with no Object row does nothing
     (k1_no_fire tractor_row, logged once); a tractor the mirror cannot name
-    moves nothing (logged once). Never the switch: the mirror is made live
-    first (fire_control_native)."""
+    moves nothing (logged once). The mirror is made live first
+    (fire_control_native)."""
     fire_control_native()
     handles = []
     for ship in ships:
@@ -5863,15 +5837,13 @@ def _k1_system_ships(system) -> list:
 # logged once (_log_once). It is never handed to Python.
 #
 # NO OVERRIDE GUARD (phase 6 A2; the Appc contract): a class or instance
-# patch of a method the walk stands in for (UpdateCharge, UpdateReload,
+# patch of a method the walk stands in for (UpdateCharge, ReloadTorpedo,
 # StopFiring, _broadcast_reload, a system's IsOn, a ship's group getters,
 # FloatRangeWatcher._update, ...) is not called while K0 runs. BC's
 # per-tick update was internal C++ no script could override.
 
-# k0_weapons' own stand-down: "off" (native off; the switch goes in Stage
-# 3b Task 6). An audit no longer stands K0 down (spec §4.5).
-_K0_STEP_REASONS = ("off",)
-_k0_step_reasons = dict.fromkeys(_K0_STEP_REASONS, 0)
+# k0_weapons has no stand-down (Stage 3b spec §4.5: no switch; an audit
+# stands no kernel down).
 _k0_done_id = None
 
 #: What each K0 refusal means, for its one log line (k0_charging.h
@@ -5908,14 +5880,10 @@ def _k0_log_refusals(names) -> None:
                   % (_K0_REFUSAL_TEXT.get(name, name), name))
 
 
-def k0_weapons(ships, dt) -> bool:
-    """host_loop._advance_weapons(ships, dt) through K0. False: native
-    combat is off (counts()["k0_python_step_reasons"]["off"]) and the caller
-    runs the Python walk; True: every weapon of every ship was stepped or
-    refused (counts()["k0_refusals"])."""
-    if not _switch:
-        _k0_step_reasons["off"] += 1
-        return False
+def k0_weapons(ships, dt) -> None:
+    """host_loop._advance_weapons(ships, dt) through K0: every weapon of
+    every ship is stepped or refused (counts()["k0_refusals"])."""
+    _require_live()
     drain()                     # a session start (ruling R2)
     global _ws, _step_memo
     if _ws is None:
@@ -5928,7 +5896,6 @@ def k0_weapons(ships, dt) -> bool:
     # own _game_time (its failure is its 0.0 and its log, WSM A10).
     _h.combat_k0_begin(ships, dt, _ws._game_time())
     run_k0()
-    return True
 
 
 def run_k0() -> None:
@@ -5984,8 +5951,8 @@ def _run_k0() -> None:
 # ── K2: the native beam kernel's driver (phase 2) ───────────────────────────
 #
 # native/src/combat/include/dauntless/combat/k2_beams.h is the contract. The
-# kernel walks host_loop's `cb.phasers` loop (host_loop._phaser_step_ship)
-# over the mirror in ONE combat_k2_next() call, which returns DONE (native
+# kernel walks the `cb.phasers` loop (its frozen Python oracle:
+# tests/helpers/oracle_k2.py, _phaser_step_ship) over the mirror in ONE combat_k2_next() call, which returns DONE (native
 # App layer Stage 3b: no Python mid-kernel). The binding applies the walk's
 # write log (the `_dwell` writes the kernel already made in the mirror, and
 # the stops it logged), then every damage pulse's writes in one batch (spec
@@ -6524,6 +6491,7 @@ def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
     step, and the audit runs the kernel. `planet_instances` is host_loop's
     (Planet -> InstanceId): THE BLOCKER's planets read their instance from
     it (k2_beams.h)."""
+    _require_live()
     drain()                     # a session start (ruling R2)
     if _k2_hl is None:          # host_loop's import takes the snapshot
         import engine.host_loop  # noqa: F401
@@ -6559,8 +6527,8 @@ def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
 # native/src/combat/include/dauntless/combat/beam_feed.h is the contract.
 # host_loop._push_combat_render_data calls beam_feed once a frame: both beam
 # render feeds built from the mirror, with no Python fallback and no
-# stand-down (phase 6 follow-up 4) -- the switch off, the audit and a
-# ship_instances that is a plain dict all draw natively; the only early
+# stand-down (phase 6 follow-up 4) -- the audit and a ship_instances that
+# is a plain dict draw natively; the only early
 # return is host_io with no native module (nothing to draw into). A patched
 # getter or helper is NOT obeyed (spec Part A). An item the mirror cannot
 # answer (a ship with no row, a set missing from the frames table, an unset
@@ -6742,8 +6710,8 @@ def beam_feed_counts() -> dict:
 # Create*Model), the lights blended with the Python explosion and emitter
 # lights under the per-category budget (set_dynamic_lights_budgeted;
 # torpedo_feed.h budget_lights). There is no Python copy of either feed and
-# no stand-down (phase 6 follow-up 4): the table follows the mirror, not the
-# switch, so the switch off and the audit draw natively; the only early
+# no stand-down (phase 6 follow-up 4): the table follows the mirror, so the
+# audit draws natively; the only early
 # return is host_io with no native module. A dirty table is rebuilt first,
 # as K3 rebuilds it; a `projectiles._active` replaced by a plain list (no
 # hooks keep the table in step) is rebuilt every frame and left dirty for
@@ -6933,6 +6901,7 @@ def step_scan(ships) -> _StepScan:
     logged once. A frame_of that raises leaves that set out of the table
     (a compare that needs it is the kernels' `frame` refusal)."""
     global _step
+    _require_live()
     # A step boundary: K3 (and the kernels after it) read fresh part slots.
     resolve_stale_part_slots(ships)
     st = _StepScan(ships)
@@ -6986,16 +6955,16 @@ def clear_step() -> None:
 #
 # native/src/combat/include/dauntless/combat/k4_eligibility.h is the
 # contract. damage_eligibility.update resolves the player as it always has,
-# then (switch on) calls k4_update, which always decides (Stage 3b spec
-# 2026-11-13 §4.4): the kernel returns the indices of the ships
-# select_eligible would add after the player, and this builds the same id
-# set. What it cannot decide -- a player with no mirror row (`player`), a
+# then calls k4_update, which always decides (Stage 3b spec 2026-11-13
+# §4.4): the kernel returns the indices of the ships the selection
+# (tests/helpers/oracle_k4.py, select_eligible, the frozen oracle) would add
+# after the player, and this builds the same id set. What it cannot decide -- a player with no mirror row (`player`), a
 # non-finite radius, position or score, a set with no frame or an
 # unnameable one -- is a counted refusal (counts()["k4_refusals"], logged
 # once) whose outcome is NO ship eligible this step: hull only (our design,
 # the do-nothing outcome). A ship the step scan left out is never eligible.
-# The stock select_eligible's max_count default and damage_eligibility's
-# weights are read at each call.
+# damage_eligibility's DEFAULT_MAX_ELIGIBLE and weights are read at each
+# call.
 
 #: The driver's own refusals (the kernel counts the rest: k4_eligibility.h
 #: K4Refusal), summed into counts()["k4_refusals"].
@@ -7009,18 +6978,15 @@ _K4_REFUSAL_TEXT = {
     "set": "a set it must compare has no mirror row",
 }
 _k4_de = None
-_k4_select = None
 _K4_EXACT = float(2 ** 53)
 
 
 def k4_snapshot_stock(de_module) -> None:
     """Called by engine.appc.damage_eligibility once it is defined: the
-    module k4_update reads its weights from, and the stock select_eligible
-    whose max_count default it reads (a select_eligible patched since is
-    not obeyed)."""
-    global _k4_de, _k4_select
+    module k4_update reads its cap (DEFAULT_MAX_ELIGIBLE) and weights
+    from."""
+    global _k4_de
     _k4_de = de_module
-    _k4_select = de_module.select_eligible
 
 
 def _k4_weight(w):
@@ -7061,6 +7027,7 @@ def _k4_refused(why: str) -> None:
 def k4_update(player, ships) -> None:
     """damage_eligibility.update's body through K4: the eligible set is
     always stored (counts()["k4_runs"]); a refusal stores the empty set."""
+    _require_live()
     if _k4_de is None:
         from engine.appc import damage_eligibility  # noqa: F401 (snapshot)
     de = _k4_de
@@ -7088,8 +7055,7 @@ def k4_update(player, ships) -> None:
         _k4_refused(why)
         de.set_current(frozenset())
         return
-    kw = _k4_select.__kwdefaults__
-    max_count = kw.get("max_count") if kw else None
+    max_count = de.DEFAULT_MAX_ELIGIBLE
     pw, sw = _k4_weight(de.PROX_WEIGHT), _k4_weight(de.SIZE_WEIGHT)
     if type(max_count) is not int or pw is None or sw is None:
         # Our own module's constants: a value no stock code can produce.
@@ -7115,7 +7081,7 @@ def k4_update(player, ships) -> None:
 # ── K3: the native torpedo kernel's driver (phase 3) ────────────────────────
 #
 # native/src/combat/include/dauntless/combat/k3_projectiles.h is the contract.
-# projectiles.update_all (switch on, `_active` not empty) calls run_k3: the
+# projectiles.update_all (`_active` not empty) calls run_k3: the
 # kernel walks update_all's decision steps 0-3 over the torpedo table and this
 # step's scan (the one `cb.eligibility` took for the same ships_list) in ONE
 # call that returns DONE, which this applies: the write log into the
@@ -7253,6 +7219,7 @@ def run_k3(dt, all_ships, ship_instances) -> list:
     raise inside the session but a protocol error, which abandons it; an
     exception from expire() (an ET_TORPEDO_EXITED_SET handler) comes after
     every write was applied, as in Python."""
+    _require_live()
     drain()                     # a session start (ruling R2)
     if _k3_proj is None:
         k3_snapshot_stock()
@@ -7428,8 +7395,8 @@ def _dmg_ship(cls) -> int:
 
 # ── Native damage: the callers (spec 2026-11-02-native-damage §3 goal 4) ─────
 #
-# With the switch on, every NON-kernel caller of the hit and the condition
-# chain runs the native one (damage.h) through these, synchronously: the
+# Every NON-kernel caller of the hit and the condition chain runs the
+# native one (damage.h) through these, synchronously: the
 # hit (combat.apply_hit: collisions, AddDamage and the death cascade, the
 # death splash at its SPLASH delivery, scenery contact, direct calls), the
 # DamageSystem (radiation, the SDK), the condition write (SetCondition,
@@ -7491,15 +7458,15 @@ def _dmg_context() -> tuple:
     """The native damage calls' applier context, made once and reused
     (each call used to make its own _K1Walk's): rebuilt whenever what
     _applier_context reads has changed since -- the kinds mapping (reset(),
-    a replaced _quiet_setter), the registry, passive_state.wake. Its pins
+    a replaced _quiet_setter), the registry. Its pins
     are emptied after every call (_dmg_call; the binding's THE FAST DAMAGE
     ENTRIES), so between calls it holds nothing alive and each call
     resolves its handles afresh, as a fresh walk did."""
     ctx = _dmg_ctx[0]
     kinds = _apply_kinds
     if (ctx is None or kinds is None or ctx[3] is not kinds
-            or kinds.source is not _quiet_setter or ctx[1] is not _registry
-            or ctx[4] is not _passive_state.wake):
+            or kinds.source is not _quiet_setter
+            or ctx[1] is not _registry):
         ctx = _dmg_ctx[0] = _applier_context(_K1Walk())
     return ctx
 
@@ -7541,7 +7508,14 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     """combat._apply_hit natively (its arguments; True: done). The values
     the native hit takes as given are computed here exactly as the
     reference computes them: R_hit (weapon_splash_radius, the splash_radius
-    override), the player, the cheats, each operand's float()/bool()."""
+    override), the player, the cheats, each operand's float()/bool().
+
+    Before the mirror is live (configure(): the host's mission load runs
+    first) the rows hold nothing yet, so the call is refused and the
+    Python body applies it, as it did before Stage 3b (our design; the
+    same for set_condition and damage_system)."""
+    if not _enabled:
+        return False
     if hit_point is None:
         _dmg_counts["fallbacks"] += 1
         return False
@@ -7611,7 +7585,10 @@ _dmg_ship_subsystem = [None]
 def set_condition(sub, value, killer=None, ship=None) -> bool:
     """ShipSubsystem._set_condition natively (True: done): the binding's
     one-call path (THE FAST DAMAGE ENTRIES), else -- None: a case it does
-    not decide -- _set_condition_py, the same steps in Python."""
+    not decide -- _set_condition_py, the same steps in Python. Refused
+    before the mirror is live (apply_hit)."""
+    if not _enabled:
+        return False
     done = _h.combat_dmg_set_condition(sub, value, killer, ship,
                                        _dmg_context(), _DMG_SUB_PATCHES)
     if done is None:
@@ -7644,7 +7621,10 @@ def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
 def damage_system(ship, sub, amount: float, source=None) -> bool:
     """DamageableObject.DamageSystem natively, past its None and `amt <= 0`
     returns (`amount` already float()); True: done. The binding's one-call
-    path, else (None) _damage_system_py."""
+    path, else (None) _damage_system_py. Refused before the mirror is live
+    (apply_hit)."""
+    if not _enabled:
+        return False
     cls = _dmg_ship_subsystem[0]
     if cls is None:
         from engine.appc.subsystems import ShipSubsystem

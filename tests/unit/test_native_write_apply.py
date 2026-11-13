@@ -24,7 +24,6 @@ pytestmark = pytest.mark.skipif(
 import App  # noqa: E402
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 
@@ -34,12 +33,10 @@ DT = 1.0 / 60.0
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -87,8 +84,9 @@ class _PySetField(nc.NativeWrapped, _Thawing):
 
 class Leaf:
     """Every apply kind the reference knows, on one class: NativeFields
-    (plain), a ref, a ref list, a wake field, a Python-setter field
-    (_PySetField: its setter runs Python) and a field with no quiet write."""
+    (plain), a ref, a ref list, a Python-setter field (_PySetField: its
+    setter runs Python) and a field with no quiet write. (The wake kind
+    went with weapon sleep, Stage 3b.)"""
 
     _f = nc.NativeField(float)
     _i = nc.NativeField(int)
@@ -96,16 +94,12 @@ class Leaf:
     _off = nc.NativeField(nc.OFFSET)
     _ref = nc.NativeRefField("Object")
     _target_list = nc.NativeRefList("Object")
-    _wake = nc.NativeWakeField(bool)
     _frozen = _PySetField(float)
     _slots = nc.NativeSlotMap()
 
     def __init__(self, arm, idx, h):
         d = self.__dict__
         d["_arm"], d["_idx"], d["_nslot"] = arm, idx, h
-
-    def _passive_on_wake(self):
-        _EVENTS[self._arm].append(("wake", self._idx))
 
     def _passive_power_thaw(self):
         d = self.__dict__
@@ -198,7 +192,7 @@ class _Canon:
         return _canon_scalar(v)
 
 
-def _state(arm, woke):
+def _state(arm):
     c = _Canon()
     objs = []
     for o in arm.objs:
@@ -207,7 +201,7 @@ def _state(arm, woke):
     w = arm.walk
     pins = tuple((h, c(o)) for h, o in sorted(w.pins.items()))
     return (tuple(objs), pins, w.walk, c(w.offset), c(w.walked),
-            tuple(_EVENTS[arm.arm]), woke)
+            tuple(_EVENTS[arm.arm]))
 
 
 def _exc(e):
@@ -220,19 +214,17 @@ def _exc(e):
 
 def _apply_py(arm, log, mp):
     mp.setattr(nc, "_registry", arm.registry)
-    woke = passive_state.counts()["woke"]
     try:
         nc.apply_writes(log, arm.walk)
         err = None
     except BaseException as e:      # noqa: BLE001 - compared below
         err = e
-    return err, passive_state.counts()["woke"] - woke
+    return err
 
 
 def _apply_c(arm, log, mp):
     # The arm's registry: the context's, and materialise's (walk.obj).
     mp.setattr(nc, "_registry", arm.registry)
-    woke = passive_state.counts()["woke"]
     prev = _h.combat_set_applier(nc._applier_context(arm.walk))
     try:
         _h.combat_apply_log(log)
@@ -241,17 +233,17 @@ def _apply_c(arm, log, mp):
         err = e
     finally:
         _h.combat_set_applier(prev)
-    return err, passive_state.counts()["woke"] - woke
+    return err
 
 
 def _both(log, py, c, mp):
     with mp.context() as m:
-        perr, pwoke = _apply_py(py, log, m)
+        perr = _apply_py(py, log, m)
     with mp.context() as m:
-        cerr, cwoke = _apply_c(c, log, m)
+        cerr = _apply_c(c, log, m)
     assert _exc(cerr) == _exc(perr), log
     assert type(cerr) is type(perr)
-    assert _state(c, cwoke) == _state(py, pwoke), log
+    assert _state(c) == _state(py), log
     return perr, cerr
 
 
@@ -263,8 +255,8 @@ def _twins():
 
 # ── The random-log equivalence ───────────────────────────────────────────────
 
-_FIELDS = ("_f", "_i", "_b", "_off", "_ref", "_target_list", "_wake",
-           "_frozen", "_plain", "_passive_asleep", "_power_frozen",
+_FIELDS = ("_f", "_i", "_b", "_off", "_ref", "_target_list",
+           "_frozen", "_plain", "_power_frozen",
            "_thaw_boom", "_offset_boom", "_slots")
 
 
@@ -324,11 +316,11 @@ def _rand_log(rng, n, systems):
 
 def test_c_apply_equals_python_apply_random_logs(monkeypatch):
     """2,000 seeded logs over every kind the reference knows (plain, ref,
-    ref list, wake, Python setter, the walk-offset marker), bad handles,
-    a field with no quiet write, raising materialises and setters: the C
-    path leaves every object's dict, the walk (pins, offset, walked), the
-    wake count and the hook order equal to apply_writes', and raises the
-    same exception (type, message, notes, context)."""
+    ref list, Python setter, the walk-offset marker), bad handles, a field
+    with no quiet write, raising materialises and setters: the C path
+    leaves every object's dict, the walk (pins, offset, walked) and the
+    hook order equal to apply_writes', and raises the same exception
+    (type, message, notes, context)."""
     rng = random.Random(20261102)
     py, c = _twins()
     n = len(py.objs)
@@ -361,30 +353,16 @@ def test_ref_list_write_is_new_list_each_time(monkeypatch):
     assert second == first and second is not first
 
 
-def test_wake_kind_wakes_sleeping_bank(monkeypatch):
-    """A WakeField write (a bank's `_firing`) stores, then wakes a sleeping
-    owner through passive_state.wake (its hook runs); an awake one is only
-    stored. The real bank classes classify as the reference writes them:
-    a phaser bank's `_firing` WAKE, a tractor's WAKE too (the mixin's wake
-    field: its parent power thaw went with the power draw program, phase 6
-    Task 8), a tube's PLAIN, a system's `_target` REF and `_target_list`
-    REFS."""
+def test_real_weapon_fields_classify_as_the_reference_writes_them():
+    """The real classes' apply kinds: a phaser bank's and a tractor's
+    `_firing` PLAIN (plain NativeFields since weapon sleep went, Stage 3b),
+    a tube's PLAIN, a system's `_target` REF and `_target_list` REFS."""
     kinds = nc._applier_context(nc._K1Walk())[3]
-    assert kinds[(ws.PhaserBank, "_firing")] == nc.APPLY_WAKE
-    assert kinds[(ws.TractorBeam, "_firing")] == nc.APPLY_WAKE
+    assert kinds[(ws.PhaserBank, "_firing")] == nc.APPLY_PLAIN
+    assert kinds[(ws.TractorBeam, "_firing")] == nc.APPLY_PLAIN
     assert kinds[(ws.TorpedoTube, "_firing")] == nc.APPLY_PLAIN
     assert kinds[(ws.PhaserSystem, "_target")] == nc.APPLY_REF
     assert kinds[(ws.PhaserSystem, "_target_list")] == nc.APPLY_REFS
-    py, c = _twins()
-    h0, h1 = _handle(0), _handle(1)
-    for arm in (py, c):
-        passive_state.put_to_sleep(arm.objs[0])
-    log = [(h0, "_wake", True), (h1, "_wake", False)]
-    _both(log, py, c, monkeypatch)
-    assert not passive_state.is_asleep(c.objs[0])
-    assert c.objs[0].__dict__["_wake"] is True
-    assert c.objs[1].__dict__["_wake"] is False
-    assert _EVENTS["c"] == [("wake", 0)]
 
 
 def test_bool_values_stay_bool(monkeypatch):
@@ -392,11 +370,11 @@ def test_bool_values_stay_bool(monkeypatch):
     floats keep their sign of zero."""
     py, c = _twins()
     h0 = _handle(0)
-    log = [(h0, "_b", True), (h0, "_wake", False), (h0, "_i", 1),
-           (h0, "_plain", 0), (h0, "_f", -0.0)]
+    log = [(h0, "_b", True), (h0, "_i", 1), (h0, "_plain", 0),
+           (h0, "_f", -0.0)]
     _both(log, py, c, monkeypatch)
     d = c.objs[0].__dict__
-    assert d["_b"] is True and d["_wake"] is False
+    assert d["_b"] is True
     assert type(d["_i"]) is int and type(d["_plain"]) is int
     assert d["_f"].hex() == "-0x0.0p+0"
 
@@ -495,13 +473,13 @@ def test_slot_and_watcher_writes(monkeypatch):
     assert type(timers[1]) is float
     assert d["_flags"] is flags and flags[0] is True
     assert d["_charge_watcher"] is watcher and watcher._value == 0.75
-    err, _ = _apply_c(c, [(h0, "_reload_timers", ("slot", 9, 0.0)),
-                          (h1, "_i", 4)], monkeypatch)
+    err = _apply_c(c, [(h0, "_reload_timers", ("slot", 9, 0.0)),
+                      (h1, "_i", 4)], monkeypatch)
     assert type(err) is IndexError
     assert c.objs[1].__dict__["_i"] == 4
     kinds = _h.combat_apply_kinds()
     assert kinds == {"PLAIN": nc.APPLY_PLAIN, "REF": nc.APPLY_REF,
-                     "REFS": nc.APPLY_REFS, "WAKE": nc.APPLY_WAKE,
+                     "REFS": nc.APPLY_REFS,
                      "PYTHON": nc.APPLY_PYTHON, "SLOT": nc.APPLY_SLOT,
                      "WATCHER": nc.APPLY_WATCHER}
 
@@ -529,7 +507,7 @@ def _world(mp, tag):
 def test_reset_clears_a_leaked_applier_context():
     """native_combat.reset() removes an applier context a driver left
     installed (its walk's pins and registry must not outlive the reset)."""
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     _h.combat_set_applier(nc._applier_context(nc._K2Walk()))
     nc.reset()
     assert _h.combat_set_applier(None) is None
@@ -551,7 +529,7 @@ def test_reset_releases_the_classes_the_native_kind_cache_holds(monkeypatch):
     obj = LocalLeaf("c", 0, _handle(0))
     arm.objs.append(obj)
     arm.registry[_handle(0)] = obj
-    err, _ = _apply_c(arm, [(_handle(0), "_f", 1.5)], monkeypatch)
+    err = _apply_c(arm, [(_handle(0), "_f", 1.5)], monkeypatch)
     assert err is None
     assert obj.__dict__["_f"] == 1.5
     dead = weakref.ref(LocalLeaf)
@@ -604,7 +582,7 @@ def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
             nc.reset()
             assert not _h.combat_k2_open()
             assert _h.combat_k2_drain() == []
-            nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+            nc.configure({})
             before = nc.counts()["k2_records"]
             w.tick()                        # begins, and next() may run
             assert nc.counts()["k2_records"] > before
@@ -789,34 +767,35 @@ _SWAP = {}
 
 
 class _SwapLeaf(Leaf):
-    """Its wake hook re-pins its handle to another object of the arm (Python
-    run between two writes on the same handle)."""
+    """Its thaw (a PYTHON-kind setter's Python) re-pins its handle to
+    another object of the arm (Python run between two writes on the same
+    handle)."""
 
-    def _passive_on_wake(self):
-        Leaf._passive_on_wake(self)
+    def _passive_power_thaw(self):
+        Leaf._passive_power_thaw(self)
         walk, h, other = _SWAP[self._arm]
         walk.pins[h] = other
 
 
 def test_handle_re_resolved_after_python_changes_the_pins(monkeypatch):
     """Consecutive writes on one handle reuse the object walk.obj found only
-    while the pins dict is unchanged: a wake hook that re-pins the handle
-    between them sends the next write to the new object, as apply_writes
+    while the pins dict is unchanged: a setter's Python that re-pins the
+    handle between them sends the next write to the new object, as apply_writes
     (walk.obj per write) does."""
     py, c = _twins()
     h = _handle(0)
     for arm in (py, c):
         o = arm.objs[0]
         o.__class__ = _SwapLeaf
-        o.__dict__["_passive_asleep"] = True
+        o.__dict__["_power_frozen"] = True
         _SWAP[arm.arm] = (arm.walk, h, arm.objs[1])
     try:
-        log = [(h, "_f", 1.0), (h, "_wake", True), (h, "_f", 2.0),
+        log = [(h, "_f", 1.0), (h, "_frozen", 0.5), (h, "_f", 2.0),
                (h, "_i", 3)]
         _both(log, py, c, monkeypatch)
         assert py.objs[0].__dict__["_f"] == 1.0
         assert py.objs[1].__dict__["_f"] == 2.0
-        assert ("wake", 0) in _EVENTS["c"]
+        assert [e[:2] for e in _EVENTS["c"]] == [("thaw", 0)]
     finally:
         _SWAP.clear()
 

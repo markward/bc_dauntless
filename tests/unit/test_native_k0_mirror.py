@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
+from tests.helpers import oracle_k0  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
@@ -33,17 +33,14 @@ from engine.appc.subsystems import (  # noqa: E402
     TorpedoTube,
 )
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SLOT_FIELDS = ("_reload_timers", "_reload_advanced_at")
 
 
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
 
 
 @pytest.fixture
@@ -128,7 +125,10 @@ def _setup_loaded(tube, clock):
 def _setup_cooling_progress(tube, clock):
     _cool_both(tube, clock)
     clock(6.0)
-    tube.UpdateReload(0.0)          # 5 s banked, nothing reloads (delay 40)
+    # 5 s banked, nothing reloads (delay 40): the reload step as K0's
+    # frozen oracle runs it (TorpedoTube.UpdateReload left the engine in
+    # Stage 3b; K0 is the reload step's only engine writer, in the mirror).
+    oracle_k0.update_reload(tube, 0.0)
 
 
 def _setup_mismatch(tube, clock):
@@ -153,12 +153,6 @@ WRITERS = [
      lambda t, c: t._resize_slots()),
     ("ReloadTorpedo", _setup_cooling_progress,
      lambda t, c: t.ReloadTorpedo()),
-    ("UpdateReload advance", _cool_both,
-     lambda t, c: (c(7.5), t.UpdateReload(0.0))),
-    ("UpdateReload reload", _cool_both,
-     lambda t, c: (c(100.0), t.UpdateReload(0.0))),
-    ("UpdateReload self-heal", _setup_mismatch,
-     lambda t, c: t.UpdateReload(0.0)),
     ("UnloadTorpedo", _setup_loaded,
      lambda t, c: (c(9.5), t.UnloadTorpedo())),
 ]
@@ -167,8 +161,8 @@ WRITERS = [
 @pytest.mark.parametrize("setup,write", [(s, w) for _, s, w in WRITERS],
                          ids=[n for n, _, _ in WRITERS])
 def test_each_writer_pushes(clock, setup, write):
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     tube = _tube()
     setup(tube, clock)
     _assert_lists(tube)
@@ -188,7 +182,7 @@ def test_each_writer_pushes(clock, setup, write):
 
 
 def test_scalar_inputs_push(clock):
-    nc.configure(ON)
+    nc.configure({})
     tube = _tube(reload_delay=33.25)
     _assert_scalar(tube, "_reload_delay")
     tube._reload_delay = -0.0
@@ -213,7 +207,7 @@ def test_power_level_is_an_index(clock):
     """PHASER_DISCHARGE_BY_POWER_LEVEL[level] indexes a tuple: a float level
     raises TypeError in Python (rate 0.0), so the mirror must not read it as
     an int. It drops the row (the kernel hands that system to Python)."""
-    nc.configure(ON)
+    nc.configure({})
     system = PhaserSystem("Phasers")
     system._power_level = True                  # a bool indexes: 1
     assert _dump(system)["_power_level"] == 1
@@ -225,7 +219,7 @@ def test_ship_property_copy_pushes():
     """ships.py copies RechargeRate / ReloadDelay off the hardpoint."""
     import importlib
     import sys
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("Galaxy K0")
     App.g_kModelPropertyManager.ClearLocalTemplates()
     try:
@@ -253,20 +247,20 @@ def test_ship_property_copy_pushes():
         App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
-# ── Review Focus 5: the switch turned on after in-place writes ───────────────
+# ── Review Focus 5: the mirror made live after in-place writes ───────────────
 
 def test_resync_pushes_in_place_slot_lists(clock):
-    assert not nc.enabled()
+    assert not nc._enabled
     tube = _tube(max_ready=3)
     clock(2.0)
-    tube.UnloadTorpedo()                        # in place, switch off
+    tube.UnloadTorpedo()                        # in place, mirror off
     tube._reload_timers[1] = 0.0
     tube._reload_advanced_at[1] = -0.0          # sign must survive
     clock(5.0)
-    tube.UpdateReload(0.0)
+    oracle_k0.update_reload(tube, 0.0)          # the reload step, mirror off
     tube._reload_delay = 17.5
-    nc.configure(ON)                            # -> resync
-    assert nc.enabled()
+    nc.configure({})                            # -> resync
+    assert nc._enabled
     _assert_lists(tube)
     _assert_scalar(tube, "_reload_delay")
     nc.audit_mirror()
@@ -276,7 +270,7 @@ def test_resync_pushes_in_place_slot_lists(clock):
 # ── The audit sees a missed push ─────────────────────────────────────────────
 
 def test_audit_flags_missing_slot_push(clock):
-    nc.configure(ON)
+    nc.configure({})
     tube = _tube()
     clock(3.0)
     tube.UnloadTorpedo()
@@ -297,7 +291,7 @@ def test_audit_flags_missing_slot_push(clock):
 
 
 def test_unrepresentable_slot_list_drops_the_row():
-    nc.configure(ON)
+    nc.configure({})
     tube = _tube()
     tube._reload_timers = ("not", "a list")
     assert "_nslot" not in tube.__dict__
@@ -309,7 +303,7 @@ def test_unrepresentable_slot_list_drops_the_row():
 # ── The pulse watcher's check count ──────────────────────────────────────────
 
 def test_watch_checks_follows_add_remove():
-    nc.configure(ON)
+    nc.configure({})
     system = PulseWeaponSystem("Disruptors")
     weapon = PulseWeapon("Disruptor 1")
     system.AddChildSubsystem(weapon)
@@ -343,12 +337,12 @@ def test_watcher_without_owner_unchanged():
     assert w._checks == {}
 
 
-def test_switch_off_never_pushes(clock, monkeypatch):
+def test_mirror_off_never_pushes(clock, monkeypatch):
     """Before the mirror is live (reset(), no configure()) no K0 write
     pushes. The "Fire" writer is left out: Fire is a fire-control call,
     which makes the mirror live itself (fire control native only, I1;
-    test_native_switch_default.py::test_fire_control_before_configure_takes_
-    the_native_path)."""
+    test_native_configure.py::test_fire_control_before_configure_takes_the_
+    native_path)."""
     calls = []
 
     def _rec(name):
@@ -356,7 +350,7 @@ def test_switch_off_never_pushes(clock, monkeypatch):
     for name in ("combat_set_floats", "combat_push_scalar", "combat_set_f",
                  "combat_set_i"):
         monkeypatch.setattr(_h, name, _rec(name))
-    assert not nc.enabled() and not nc._enabled
+    assert not nc._enabled
     tube = _tube()
     for name, setup, write in WRITERS:
         if name == "Fire":
@@ -378,7 +372,7 @@ def test_switch_off_never_pushes(clock, monkeypatch):
 # ── The discharge table ──────────────────────────────────────────────────────
 
 def test_discharge_table_global(monkeypatch):
-    nc.configure(ON)
+    nc.configure({})
     g = _h.combat_dump_globals()
     table = ws.PHASER_DISCHARGE_BY_POWER_LEVEL
     assert g["PHASER_DISCHARGE_LEN"] == len(table) == 3

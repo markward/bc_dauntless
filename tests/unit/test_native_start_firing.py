@@ -16,23 +16,20 @@ _h = pytest.importorskip("_dauntless_host")
 
 import App
 from engine.appc import native_combat as nc
-from engine.appc import passive_state, sensor_detection
+from engine.appc import sensor_detection
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.subsystems import CloakingSubsystem
 from engine.core import ids
 from tests.helpers.start_firing_oracle import start_firing_py
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
 def _reset():
     nc.reset()
-    passive_state.reset()
     yield
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -53,7 +50,7 @@ class _World:
 
     def __init__(self, mp, vorcha_at=(0.0, 230.0, 0.0)):
         nc.reset()
-        nc.configure(ON)
+        nc.configure({})
         mp.setattr(ws, "_game_time", lambda: 100.0)
         self.tag = "start_firing_%d" % id(self)
         self.set = App.SetClass_Create()

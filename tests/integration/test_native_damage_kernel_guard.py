@@ -64,8 +64,8 @@ def test_no_kernel_hands_damage_back(monkeypatch):
     headless_mission.load("engine.dev_missions.combat_stress")
     host_loop._reset_sensor_state()
     step_memo.forget()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._enabled
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == int(SHIPS) + 1
@@ -94,10 +94,8 @@ def test_no_kernel_hands_damage_back(monkeypatch):
 
     monkeypatch.setattr(projectiles, "update_all", update_spy)
 
-    # Constructing a GameLoop re-reads the environment.
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "1")
     loop = game_loop.GameLoop()
-    assert nc.enabled()
+    assert nc._enabled
     random.seed(SEED)
     for tick in range(TICKS):
         loop.tick()

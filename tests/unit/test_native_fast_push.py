@@ -23,16 +23,13 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 _INT64 = (-(1 << 63), (1 << 63) - 1)
 
 
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     for h in _ROWS:
         try:
@@ -41,7 +38,6 @@ def _switch():
             pass
     _ROWS.clear()
     nc.reset()
-    passive_state.reset()
 
 
 _ROWS: list = []
@@ -68,21 +64,41 @@ class Probe:
             _h.combat_set_i(h, nc._fid(key), 12345)
 
 
+class _Stored:
+    """A descriptor with its own store and Python (it notes each write),
+    as the deleted NativeWakeField's base was."""
+
+    def __set_name__(self, owner, name) -> None:
+        self._name = name
+
+    def __set__(self, obj, value) -> None:
+        obj.__dict__[self._name] = value
+        obj.events.append(("set", self._name))
+
+
+class _WrappedField(nc.NativeWrapped, _Stored):
+    """_Stored's store, then the push (NativeWrapped._after_set)."""
+
+    def __init__(self, type_=float, key=None) -> None:
+        self._init_native(type_, key)
+
+    def __set__(self, obj, value) -> None:
+        _Stored.__set__(self, obj, value)
+        self._after_set(obj, value)
+
+
 class Waker:
     """The wrapped descriptors (NativeWrapped._after_set)."""
 
-    _c = nc.NativeWakeField(float, key="_charge_level")
-    _n = nc.NativeWakeField(int, key="_power_setting")
-    _p = nc.NativeWakeField(float, key="_condition")
+    _c = _WrappedField(float, key="_charge_level")
+    _n = _WrappedField(int, key="_power_setting")
+    _p = _WrappedField(float, key="_condition")
 
     def __init__(self):
         h = _h.combat_register(nc._kind("Subsystem"))
         _ROWS.append(h)
         self.__dict__["_nslot"] = h
         self.events = []
-
-    def _passive_on_wake(self):
-        self.events.append("wake")
 
 
 
@@ -238,7 +254,7 @@ def test_push_codes_are_the_bindings():
 
 @pytest.mark.parametrize("attr", _ATTRS)
 def test_fast_push_encodes_like_encode(attr):
-    nc.configure(ON)
+    nc.configure({})
     field = _field(Probe, attr)
     for value in _VALUES:
         want = _expected(field, value)
@@ -255,7 +271,7 @@ def test_fast_push_encodes_like_encode(attr):
 
 
 def test_int_beyond_int64_drops_the_row():
-    nc.configure(ON)
+    nc.configure({})
     for attr in ("_i", "_o"):
         for value in (1 << 63, -(1 << 63) - 1, 10 ** 400):
             p = Probe()
@@ -267,7 +283,7 @@ def test_int_beyond_int64_drops_the_row():
 
 
 def test_unencodable_drops_row():
-    nc.configure(ON)
+    nc.configure({})
     p = Probe()
     h = p.__dict__["_nslot"]
     p._f = "not a float"
@@ -296,11 +312,11 @@ def test_unencodable_drops_row():
     assert "_nslot" in s.__dict__
 
 
-def test_switch_off_never_calls_binding(monkeypatch):
+def test_mirror_off_never_calls_binding(monkeypatch):
     calls = []
     monkeypatch.setattr(_h, "combat_push_scalar",
                         lambda *a: calls.append(a))
-    assert not nc.enabled()
+    assert not nc._enabled
     p, w = Probe(), Waker()
     for attr in _ATTRS:
         setattr(p, attr, 1)
@@ -310,8 +326,8 @@ def test_switch_off_never_calls_binding(monkeypatch):
     assert _h.combat_dump(p.__dict__["_nslot"])["_condition"] == 0.125
 
 
-def test_wake_field_push_uses_fast_path(monkeypatch):
-    nc.configure(ON)
+def test_wrapped_field_push_uses_fast_path(monkeypatch):
+    nc.configure({})
     w = Waker()
     h = w.__dict__["_nslot"]
 
@@ -319,7 +335,6 @@ def test_wake_field_push_uses_fast_path(monkeypatch):
         raise AssertionError("old push binding called: %r" % (a,))
     monkeypatch.setattr(_h, "combat_set_f", _old)
     monkeypatch.setattr(_h, "combat_set_i", _old)
-    w.__dict__["_passive_asleep"] = True
     before = _fast_pushes()
     w._c = -0.0
     w._n = True
@@ -329,8 +344,9 @@ def test_wake_field_push_uses_fast_path(monkeypatch):
     assert _bits(row["_charge_level"]) == _bits(-0.0)
     assert row["_power_setting"] == 1
     assert row["_condition"] == 0.75
-    assert w.events == ["wake"]         # woken once, by the first write
-    # Unencodable through a wrapped field: the wake ran, then the drop.
+    # Each write: the base's store and Python, then the push.
+    assert w.events == [("set", "_c"), ("set", "_n"), ("set", "_p")]
+    # Unencodable through a wrapped field: the store ran, then the drop.
     w._c = "x"
     assert "_nslot" not in w.__dict__
     assert w.__dict__["_c"] == "x"
@@ -357,7 +373,7 @@ def test_raw_entry_rejects_caller_bugs_with_system_error():
     # None of them stored anything.
     assert _h.combat_dump(h)["_condition"] == 0.125
     # Through the descriptor: propagated, the row kept.
-    nc.configure(ON)
+    nc.configure({})
     field = _field(Probe, "_f")
     field._fast = (fid, 99)
     try:
@@ -381,8 +397,8 @@ def test_stale_so_without_a_binding_is_unavailable(monkeypatch, name):
     monkeypatch.delattr(_h, name)
     assert not nc.available()
     with pytest.raises(RuntimeError, match=name):
-        nc.configure(ON)
-    assert not nc.enabled() and not nc._enabled
+        nc.configure({})
+    assert not nc._enabled
     with pytest.raises(RuntimeError, match=name):
         nc.fire_control_native()
     nc.reset()                                  # no AttributeError

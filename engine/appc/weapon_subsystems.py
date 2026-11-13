@@ -16,10 +16,10 @@ bottom of subsystems.py guarantees the normal load order).
 import math as _math
 
 from engine.core import ids
-from engine.appc import effect_queue, native_combat, passive_weapons
+from engine.appc import effect_queue, native_combat
 from engine.appc.native_combat import (
     NativeField, NativeFloatList, NativeRefField, NativeRefList,
-    NativeSlotMap, NativeWakeField)
+    NativeSlotMap)
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import (
@@ -62,7 +62,7 @@ def _game_time() -> float:
 
     The 0.0 fallback is silent by design (a per-frame weapon loop must never
     raise), but silent-and-permanent is dangerous here: CanFire's gate
-    (0 - 0 = 0 < ImmediateDelay) and UpdateReload's gate (0 - 0 = 0 <
+    (0 - 0 = 0 < ImmediateDelay) and the reload step's gate (0 - 0 = 0 <
     ReloadDelay) both stay false forever once every stamp is 0.0, bricking
     every torpedo tube with no exception anywhere. Route the swallow through
     dev_mode.log_swallowed (same idiom as _broadcast_reload below) so a
@@ -732,17 +732,11 @@ class _EnergyWeaponFireMixin:
     # PhaserBank overrides to 0.6. See the guide §8 constants above.
     REMOTE_FIRE_PRIORITY = REMOTE_PULSE_PRIORITY
 
-    # ── Passive state (engine/appc/passive_weapons.py) ──────────────────────
-    # The three fields UpdateCharge's idle early-out reads. A full idle bank
-    # sleeps out of the weapons walk; any write to one of these (Fire,
-    # SetChargeLevel, a property copy, a drain) wakes it. Reads stay plain
-    # instance-dict reads: WakeField has no __get__.
-    #
-    # Mirrored into the native combat row on every write (native_combat): the
-    # push comes after the wake, so nothing about waking changes.
-    _charge_level = NativeWakeField(float)
-    _firing = NativeWakeField(bool)
-    _max_charge = NativeWakeField(float)
+    # Mirrored into the native combat row on every write (native_combat).
+    # Reads stay plain instance-dict reads: a NativeField has no __get__.
+    _charge_level = NativeField(float)
+    _firing = NativeField(bool)
+    _max_charge = NativeField(float)
     _min_firing_charge = NativeField(float)
     _depleted = NativeField(bool)
     _normal_discharge_rate = NativeField(float)
@@ -753,19 +747,6 @@ class _EnergyWeaponFireMixin:
     _dwell = NativeField(float)
     # K0 (the charging kernel) reads the recharge rate.
     _recharge_rate = NativeField(float)
-
-    def _passive_at_rest(self) -> bool:
-        """True when UpdateCharge, run now, would return at its idle
-        early-out -- the same test, on the same fields. TractorBeam's
-        override reaches the same early-out when not firing (it only adds a
-        firing branch), so the rule holds for it too."""
-        return not self._firing and self._max_charge - self._charge_level <= 0.0
-
-    def _passive_on_sleep(self) -> None:
-        passive_weapons.on_sleep(self)
-
-    def _passive_on_wake(self) -> None:
-        passive_weapons.on_wake(self)
 
     # ── Weapon AI surface ────────────────────────────────────────────────────
     # BC's PhaserBank / PulseWeapon / TractorBeam ARE Weapons; ours derive from
@@ -2453,11 +2434,8 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     call sites.  Inherits Fire/CanFire/StopFiring/UpdateCharge from the mixin.
     """
     # UpdateCharge also counts the cooldown down and drives the charge
-    # watcher every tick, so a pulse weapon sleeps only once the cooldown is
-    # spent. The watcher's update while asleep re-sends the fraction it
-    # already holds (nothing a sleeper reads has been written), so no range
-    # check can cross; the audit snapshots the watcher to prove it.
-    _cooldown_remaining = NativeWakeField(float)
+    # watcher every tick.
+    _cooldown_remaining = NativeField(float)
     _cooldown_time = NativeField(float)
     # The charge watcher's check count (K0 queues a WATCH entry only when
     # it has checks; WATCH_ALWAYS -1: an unowned watcher, the cannon is
@@ -2467,14 +2445,9 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     # Assigning a watcher (construction, or a later replacement) re-derives
     # _watch_checks from it (native_combat.ChargeWatcherField).
     _charge_watcher = native_combat.ChargeWatcherField()
-    _passive_audit_children = ("_charge_watcher",)
     # K1's native launch reads the cannon's DamageRadiusFactor override
     # (written by ShipSubsystem's property copy), as a tube's.
     _damage_radius_factor = NativeField(float)
-
-    def _passive_at_rest(self) -> bool:
-        return (_EnergyWeaponFireMixin._passive_at_rest(self)
-                and self._cooldown_remaining <= 0.0)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -2496,7 +2469,7 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     def SetProperty(self, prop) -> None:
         super().SetProperty(prop)
         # The projectile module is named by the property: resolve it for the
-        # native mirror now (no-op with the switch off).
+        # native mirror now (no-op while the mirror is not live).
         native_combat.push_pulse_params(self)
 
     def GetMaxCharge(self) -> float:                return self._max_charge
@@ -2702,39 +2675,24 @@ class TorpedoTube(Weapon):
     ImmediateDelay), not a fire-to-launch latency. ReloadDelay is the per-slot
     cooldown after firing.
     """
-    # Passive state (engine/appc/passive_weapons.py): a fully loaded tube
-    # sleeps out of the weapons walk until a launch, a Set/Inc/DecNumReady,
-    # an unload or a MaxReady change writes one of these.
-    _num_ready = NativeWakeField(int)
-    _max_ready = NativeWakeField(int)
     # Mirrored into the native combat row on every write (native_combat).
+    _num_ready = NativeField(int)
+    _max_ready = NativeField(int)
     _last_fire_time = NativeField(float)
     _immediate_delay = NativeField(float)
     _skew_fire = NativeField(bool)
     # K0 (the charging kernel) reads the reload delay and the per-slot lists.
     # The lists are mostly written IN PLACE (list[i] = v), which no
     # descriptor sees: every such writer calls _push_slots after mutating
-    # (_start_slot_cooldown, _sync_slots_to_num_ready, UpdateReload,
-    # ReloadTorpedo); a rebind (_resize_slots) pushes by itself.
+    # (_start_slot_cooldown, _sync_slots_to_num_ready, ReloadTorpedo, and
+    # the K0 oracle's update_reload); a rebind (_resize_slots) pushes by
+    # itself.
     _reload_delay = NativeField(float)
     _reload_timers = NativeFloatList()
     _reload_advanced_at = NativeFloatList()
     # K1's native launch reads the launcher's DamageRadiusFactor override
     # (written by ShipSubsystem's property copy).
     _damage_radius_factor = NativeField(float)
-
-    def _passive_at_rest(self) -> bool:
-        """True when UpdateReload, run now, would return at its
-        `num_ready >= max_ready` test. The _ensure_slots() before that test
-        is a no-op too: the step that put the tube to sleep just ran it, and
-        the slot arrays only change length with _max_ready."""
-        return self._num_ready >= self._max_ready
-
-    def _passive_on_sleep(self) -> None:
-        passive_weapons.on_sleep(self)
-
-    def _passive_on_wake(self) -> None:
-        passive_weapons.on_wake(self)
 
     def __init__(self, name: str = ""):
         super().__init__(name)          # Weapon.__init__ seeds _firing/_target
@@ -2749,8 +2707,9 @@ class TorpedoTube(Weapon):
         # One slot per MaxReady. Value = ACCUMULATED reload progress in game-seconds
         # (BC's per-slot timer at TorpedoTube+0xAC, counting UP toward ReloadDelay);
         # _SLOT_LOADED (-1.0) = ready. This is an INTEGRATOR, not a start stamp:
-        # UpdateReload advances each cooling slot by factor x elapsed game time, so
-        # progress banked at one power level survives a later power change
+        # the reload step (K0) advances each cooling slot by factor x elapsed
+        # game time, so progress banked at one power level survives a later
+        # power change
         # (weapon-firing-mechanics.md §2.6). _reload_advanced_at[i] holds the game
         # time slot i was last advanced, so each call credits only the interval
         # since the previous one — the game-clock delta, never the passed render dt.
@@ -2774,7 +2733,7 @@ class TorpedoTube(Weapon):
         ships.py:_copy_torpedo_tube_fields, but _max_ready is real SDK/test
         surface that can be set directly (six unit-test fixtures do exactly
         that) — without this, a tube that fires would stamp NO slot and
-        UpdateReload would find nothing cooling, bricking the tube forever
+        the reload step would find nothing cooling, bricking the tube forever
         with no exception raised.  Called at the top of every method that
         reads or writes _reload_timers."""
         if (len(self._reload_timers) != self._max_ready
@@ -2785,7 +2744,7 @@ class TorpedoTube(Weapon):
         """Put one loaded slot into cooldown: zero progress, advance-clock at `now`.
 
         A cooling slot's timer counts UP from 0.0; seeding the last-advanced-at
-        stamp to `now` means its FIRST UpdateReload call credits only the interval
+        stamp to `now` means its FIRST reload step credits only the interval
         since firing, not the whole game clock.
 
         K1 logs a native launch's call as slot writes (k1_fire_control.cc,
@@ -2825,7 +2784,7 @@ class TorpedoTube(Weapon):
         SetNumReady/IncNumReady/DecNumReady are real SDK surface (App.py:
         6018-6020) — a mission can call them directly, bypassing Fire/
         ReloadTorpedo.  Without this, the slot array and _num_ready silently
-        disagree: e.g. SetNumReady(0) left every slot LOADED, so UpdateReload
+        disagree: e.g. SetNumReady(0) left every slot LOADED, so the reload step
         found nothing cooling and the tube never refilled.
 
         Demotes/promotes the minimum number of slots needed to make exactly
@@ -2864,7 +2823,7 @@ class TorpedoTube(Weapon):
         the field — so a 1-slot tube told SetNumReady(5) would launch FOUR
         torpedoes (Fire kept decrementing and spawning while
         _start_slot_cooldown found no loaded slot and silently no-op'd), and
-        then never reload again (UpdateReload's `num_ready >= max_ready` guard
+        then never reload again (the reload step's `num_ready >= max_ready` guard
         held forever).  Neither failure raised.
         """
         self._num_ready = max(0, min(int(v), int(self._max_ready)))
@@ -3058,69 +3017,6 @@ class TorpedoTube(Weapon):
 
     # FireDumb is inherited from Weapon — it was a byte-identical duplicate here,
     # and keeping the override would have skipped the base's new CanFire() gate.
-
-    def UpdateReload(self, dt: float = 0.0) -> None:
-        """Integrate each cooling slot's reload progress; reload one when it
-        reaches ReloadDelay.
-
-        BC (weapon-firing-mechanics.md §2.6): TorpedoTube::Update advances every
-        charging slot by ``NormalPowerPercentage x dt`` per tick and reloads when
-        the timer exceeds ReloadDelay. It is an INTEGRATOR — progress banked at one
-        power level is never re-valued when power later changes. The prior
-        start-stamp + ``reload_delay / factor`` scheme retroactively rescaled the
-        WHOLE elapsed interval against the current factor on every call, so a
-        mid-reload power change snapped a nearly-loaded tube back toward empty
-        (drop) or finished it far too early (rise).
-
-        `dt` is accepted for call-site compatibility (host_loop._advance_weapons)
-        and DELIBERATELY IGNORED. _advance_weapons runs once per RENDER frame with
-        a constant TICK_DT = 1/60 (host_loop.py:6054, :5525) — it is NOT inside the
-        fixed-timestep sim loop, so the passed dt is a lie (a fixed 1/60, not the
-        real frame delta). Integrating it would make reload frame-rate dependent:
-        a Galaxy tube would reload in 20 s on a 120 Hz display. Instead each slot
-        advances by ``factor x (now - _reload_advanced_at[slot])`` — the GAME-CLOCK
-        delta since that slot was last advanced — which is frame-rate independent
-        (the game clock ticks at a fixed rate regardless of render cadence) AND
-        banks progress across a power change. This is BC's per-tick integral
-        re-expressed for our variable render-frame cadence.
-
-        Power throttles the reload: a half-powered torpedo system reloads at half
-        rate. An unpowered (factor <= 0) system makes no progress, but the
-        advance-clock still moves forward so the unpowered interval is never
-        retroactively banked once power returns.
-        """
-        self._ensure_slots()
-        if self._num_ready >= self._max_ready:
-            return
-        parent = self.GetParentSubsystem()
-        factor = (parent.GetNormalPowerPercentage()
-                  if parent is not None else 1.0)
-        # isinstance guard: a missing GetNormalPowerPercentage hands back a truthy
-        # _Stub (TGObject.__getattr__), and _Stub comparisons don't behave like
-        # numbers. Coerce anything non-numeric or negative to 0.0 — no power, no
-        # progress. NOTE we no longer early-return here: the advance-clock below
-        # must still move forward at factor 0 so a later power-up doesn't credit
-        # the unpowered gap (the old code's `40.0 / _Stub == 0.0` divisor made a
-        # zero delay reload EVERY frame — that class of bug is gone with the
-        # divisor).
-        if not isinstance(factor, (int, float)) or factor < 0.0:
-            factor = 0.0
-        now = _game_time()
-        for i in range(len(self._reload_timers)):
-            prog = self._reload_timers[i]
-            if prog == _SLOT_LOADED:
-                continue
-            game_dt = now - self._reload_advanced_at[i]
-            if game_dt < 0.0:          # clock reset (e.g. mission swap) — don't credit
-                game_dt = 0.0
-            self._reload_timers[i] = prog + factor * game_dt
-            self._reload_advanced_at[i] = now
-        if native_combat._enabled:
-            self._push_slots()
-        for prog in self._reload_timers:
-            if prog != _SLOT_LOADED and prog >= self._reload_delay:
-                self.ReloadTorpedo()      # loads the MOST-PROGRESSED cooling slot
-                return                    # one round per tick, as BC does
 
     def ReloadTorpedo(self) -> None:
         """Load one round into the longest-cooling slot. BC TorpedoTube::

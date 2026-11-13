@@ -41,7 +41,7 @@ def _world(mp):
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     ships = list(iter_non_rock_ships())
     assert len(ships) == SHIPS
     return ships
@@ -209,7 +209,7 @@ def test_an_instance_power_mode_reaches_the_native_step():
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import PowerSubsystem, SensorSubsystem
     from tests.helpers.subsystem_stage import tick_subsystems
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     ship = ShipClass()
     ship.SetName("Backup Only")
     plant = PowerSubsystem("Warp Core")

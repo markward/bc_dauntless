@@ -41,7 +41,6 @@ from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 LEAF = "birdofprey"
 
@@ -71,8 +70,8 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 
 def _make_scene(native_on=True):
     if native_on:
-        nc.configure(ON)
-        assert nc.enabled()
+        nc.configure({})
+        assert nc._enabled
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_part_slots")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -225,8 +224,8 @@ def test_resync_pushes_tables_and_mount_order():
     bop, _galaxy = _make_scene(native_on=False)
     try:
         _cruise(bop)
-        nc.configure(ON)
-        assert nc.enabled()
+        nc.configure({})
+        assert nc._enabled
         _assert_table_matches(bop)
         assert _row(bop)["mount_order"] == [
             s.__dict__["_nslot"] for s in combat._iter_subsystems(bop)]
