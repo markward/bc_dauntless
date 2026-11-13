@@ -290,13 +290,20 @@ these record what was built differently.
   edits. The emitter item needs no rule, because the viewer freezes the sim
   and the build runs only on sim frames. The forced glow preview sends the
   whole emitter frame to Python.
-- **Item E keeps three cases on Python** (counted):
+- **Item E keeps two cases on Python** (counted):
   - a hull with a severed structure part (the labels stay Python);
-  - a rig until `resolve_part_slots` has pushed its pose table in
-    `posed_part_names` order (`native_combat._slot_names`);
   - a detached part the table cannot show.
+
+  A third case, a rig waiting until `resolve_part_slots` pushed its pose
+  table in `posed_part_names` order, was retired on 2026-11-13. Learning a
+  ship's leaf now re-pushes the table in that order at once, and any later
+  push in another order moves the part generation
+  (`native_combat._leaf_learned`, `_slot_names`). The same window had let
+  a collision read the wrong part's pose for a hull piece.
 - **Glow vs the radiation outage** (ruling R5): neither path dims a region
-  for it. The behaviour is the same as before the stage.
+  for it. The behaviour is the same as before the stage. Mark ruled on
+  2026-11-13 that it stays: the systems keep working, so they keep their
+  glow.
 - **The differential runs the native arm first** in every loop, so the
   oracle's lazy pushes cannot repair the state it is judged on.
 - **The `combat_stress` lockstep drives the combat stage as the host does**

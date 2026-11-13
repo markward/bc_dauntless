@@ -2848,14 +2848,13 @@ def push_posed_parts(ship) -> None:
 # never-resolved slot (stamp 0) is stale.
 
 _part_gen = 1
-# ship handle -> the posed_part_names its slots were last resolved against.
-# ⚠️ Also read by native_render_feed._emit_split (the emitter-light guard):
-# a rig's lights run natively only while this entry EQUALS their
-# registration's posed_part_names, i.e. while the mirror's pose table is
-# known to be in that order. That relies on two rules here: the entry is
-# set only when resolve_part_slots pushes the table in that order, and any
-# later push in another order deletes it (and moves _part_gen). Change
-# either and change that guard (our design).
+# ship handle -> the names of the pose table last pushed for it, recorded
+# once its leaf is known (_push_pose_table). The mirror's table is always
+# in posed_part_names order from the moment the leaf is known -- learning
+# it re-pushes the table (PartLeafField) -- and a push in another order
+# moves _part_gen. So every reader resolved against those names (part
+# slots, hull piece slots, an emitter registration) either indexes the
+# table the mirror holds or reads stale (our design).
 _slot_names: dict = {}
 # ship handle -> the _part_gen its slots were last resolved at
 _resolved_gen: dict = {}
@@ -3006,12 +3005,42 @@ class PartLeafField:
     def __set__(self, obj, value) -> None:
         obj.__dict__[self._name] = value
         _part_mark(obj)
+        _leaf_learned(obj)
 
     def __delete__(self, obj) -> None:
         try:
             del obj.__dict__[self._name]
         except KeyError:
             raise AttributeError(self._name) from None
+
+
+def _leaf_learned(obj) -> None:
+    """A registered ship's leaf became known: re-push its pose table now.
+    Before the leaf it went in sorted(poses) order (_pose_names); from now
+    on it must be in posed_part_names order, which the hull pieces (synced
+    by the same push) and an emitter registration index at once. Waiting
+    for the next step boundary's resolve_part_slots left a window in which
+    a collision read the wrong part's pose (our design)."""
+    if not _enabled or _leaf_known(obj) is None:
+        return
+    h = obj.__dict__.get("_nslot")
+    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
+        return
+    from engine.appc.ships import ShipClass
+    if not isinstance(obj, ShipClass):  # _push_extras' is_ship_class rule
+        return
+    if _off_main():
+        _queue_push(obj, _repush_leaf_table, None, "part_leaf")
+        return
+    _repush_leaf_table(obj, None)
+
+
+def _repush_leaf_table(obj, _arg) -> None:
+    h = obj.__dict__.get("_nslot")
+    if _enabled and h is not None:
+        # drop=False: a leaf may be learned mid-walk; an unencodable table
+        # stays as last pushed (the slots stay stale, the kernels' fallback).
+        _push_pose_table(obj, h, _posed_flag(obj), drop=False)
 
 
 def _leaf_known(ship):
@@ -3054,13 +3083,22 @@ def _pose_table(ship, names) -> list:
 
 def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
     """Push the pose table: empty while `flag` (has_posed_parts) is 0 --
-    the kernel never reads it then. A non-empty table whose names differ
-    from the ones the ship's slots were resolved against bumps the
-    generation first (R11): those slots index another table. A table that
-    cannot be encoded drops the ship's row -- unless `drop` is False (the
-    mid-walk heal): then nothing is pushed. True when it was pushed."""
+    the kernel never reads it then. Once the ship's leaf is known, every
+    push records its names in `_slot_names` (flag 0 too: they are what a
+    slot resolved now would index), and names that differ from the last
+    recorded ones bump the generation first (R11): anything resolved
+    against them -- part slots, an emitter registration -- indexes another
+    table. A table that cannot be encoded drops the ship's row -- unless
+    `drop` is False (the mid-walk heal): then nothing is pushed. True when
+    it was pushed."""
+    leafed = _leaf_known(ship) is not None
     if not flag:
         entries = []
+        if leafed and names is None:
+            try:
+                names = _pose_names(ship)
+            except (TypeError, ValueError, OverflowError, IndexError):
+                names = None    # not recorded; nothing indexes an empty table
     else:
         try:
             if names is None:
@@ -3070,9 +3108,11 @@ def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
             if drop:
                 _drop(ship)     # not representable: never leave a stale row
             return False
+    if leafed and names is not None:
+        names = tuple(names)
         prev = _slot_names.get(h)
+        _slot_names[h] = names
         if prev is not None and prev != names:
-            del _slot_names[h]
             bump_part_gen()
     _call(ship, _h.combat_set_part_poses, h, entries)
     if "_nslot" in ship.__dict__:
@@ -3147,14 +3187,14 @@ def resolve_part_slots(ship, drop=True) -> None:
             _part_pending.pop(h, None)
         return
     from engine.appc import articulation
-    gen = _part_gen
     names = articulation.posed_part_names(ship)
-    _slot_names[h] = names
     if not _push_pose_table(ship, h, _posed_flag(ship), names, drop):
-        _slot_names.pop(h, None)
         return
     if ship.__dict__.get("_nslot") != h:
         return
+    # After the push: a table in a new order moved the generation, and the
+    # slots below index that table.
+    gen = _part_gen
     raised = False
     if names:
         sub_kind = _kind("Subsystem")

@@ -133,8 +133,8 @@ def note_path(ship, item: str, native: bool, quiet: bool = False,
     state); the first sighting is not a change. Counts the change; logs
     once per ship when a ship is on the Python path.
 
-    `quiet` (our design): a routine, transient Python frame (a rigged ship
-    before its part names match; a part severed). It is not a path change
+    `quiet` (our design): a routine, transient Python frame (a part
+    severed or detached, stale part slots). It is not a path change
     in either direction and never logs: it leaves the ship's recorded path
     as it was (so a later real native -> Python change still counts, and
     turning native again counts nothing). Real changes (getter gate,
@@ -800,15 +800,13 @@ def _detached_unseen(ship, rec) -> bool:
             and not native_combat._posed_flag(ship))
 
 
-def _emit_split(pairs, ship_emitters, transient=None):
+def _emit_split(pairs, ship_emitters):
     """`pairs` [(ship, iid)] -> rowed [(pairs index, ship, iid, handle,
     detached_unseen, registration)]: the ships whose lights the binding
     may build. The
     rest take the Python path: an iid that is not an InstanceId, a row-less
     ship, a list that could not register, and the getter gate on the ship,
-    its impulse engine and every class its emitters' subsystems read.
-    `transient`, when given, collects the ships sent to Python only because
-    a rigged ship's part names have not matched yet (routine, quiet)."""
+    its impulse engine and every class its emitters' subsystems read."""
     slot = native_combat.slot
     instance_id = native_combat._h.InstanceId
     gen = native_combat._part_gen
@@ -826,17 +824,11 @@ def _emit_split(pairs, ship_emitters, transient=None):
             rec = _emit_reg[iid] = _emit_register(ship, iid, h, entries)
         if not rec.ok:
             continue
-        # A rig's slots index posed_part_names; the mirror's pose table is
-        # in that order once resolve_part_slots has pushed it against those
-        # names (native_combat._slot_names; any later push in another
-        # order deletes the entry and moves the generation). Before that --
-        # a ship posed before its leaf was known has its table in
-        # sorted(poses) order until the next step boundary -- the Python
-        # path.
-        if rec.rigged and native_combat._slot_names.get(h) != rec.names:
-            if transient is not None:
-                transient.add(ship)
-            continue
+        # A rig's slots index posed_part_names, and the mirror's pose table
+        # is in that order from the moment the leaf is known (learning it
+        # re-pushes the table); a push in another order moves the
+        # generation, so `rec` re-registers above (native_combat
+        # _slot_names).
         rowed.append((k, ship, iid, h, _detached_unseen(ship, rec), rec))
     if not rowed:
         return rowed
@@ -883,14 +875,13 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
     from engine import dev_light_preview
     rowed = []
     view = -1
-    transient = set()
     if _live() and dev_light_preview.forced_glow_state() is None:
         ok, view = _view_handle()
         if ok:
-            rowed = _emit_split(pairs, ship_emitters, transient)
+            rowed = _emit_split(pairs, ship_emitters)
     if not rowed:
         for ship, _iid in pairs:
-            note_path(ship, "emitters", False, ship in transient)
+            note_path(ship, "emitters", False)
         return python(pairs)
     import App
     player_row = -1
@@ -924,17 +915,13 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
             note_path(ship, "emitters", True)
             out.extend(got)
         else:
-            # Our design: a binding fallback here is the detached-part
-            # one (a severed structure part), routine and quiet.
-            # Quiet: the rigged-before-names case, an unregistered row
-            # (re-registers next frame) and the binding's routine
-            # transients (severed/detached part, stale slots). Any other
-            # binding reason is loud, with its text.
+            # Our design. Quiet: an unregistered row (re-registers next
+            # frame) and the binding's routine transients (severed or
+            # detached part, stale slots). Any other binding reason is
+            # loud, with its text.
             n = rowed_idx.get(k)
             why = reasons.get(n) if n is not None else None
             note_path(ship, "emitters", False,
-                      ship in transient
-                      or (n is not None and why is None),
-                      why or "")
+                      n is not None and why is None, why or "")
             out.extend(python([(ship, iid)]))
     return out

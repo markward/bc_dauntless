@@ -782,3 +782,46 @@ def test_a_mount_order_push_resolves_its_ship(scene, resolved):
     nc.push_mount_order(galaxy)
     nc.resolve_stale_part_slots([bop, galaxy])
     assert galaxy in resolved
+
+
+# ── A leaf learned late ──────────────────────────────────────────────────────
+
+def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
+    """A ship posed BEFORE its leaf was known has its table pushed in
+    sorted(poses) order. Learning the leaf re-pushes it AT ONCE in
+    posed_part_names order -- what the hull pieces (synced by that push)
+    and an emitter registration index -- not at the next step boundary.
+    Nothing was resolved against the sorted table: no generation bump."""
+    bop, _galaxy = scene
+    late = _ship("BoP4", "birdofprey", "ships.BirdOfPrey",
+                 at=(0.0, -300.0, 0.0))
+    parts = articulation.parts_for_ship(bop)
+    late._articulation_poses = {
+        "left wing": articulation.target_pose(parts[0], "cruise"),
+        "left wing01": articulation.target_pose(parts[1], "cruise"),
+        "aaa": part_pose.IDENTITY}
+    assert nc._posed_flag(late) == 1
+    assert late.__dict__.get("_articulation_leaf") is None
+    gen = nc.part_gen()
+    late._articulation_leaf = LEAF
+    names = articulation.posed_part_names(late)
+    assert names == ("left wing", "left wing01", "aaa")
+    _assert_table_matches(late)
+    assert nc._slot_names[late.__dict__["_nslot"]] == names
+    assert nc.part_gen() == gen
+
+
+def test_a_new_order_before_any_resolution_bumps_the_generation(scene):
+    """Once the leaf is known, every pose-table push records its names, not
+    only resolve_part_slots: a later push in another order moves the
+    generation even for a ship never resolved, so anything registered
+    against the first order (an emitter's slots) reads stale."""
+    late = _ship("BoP5", "birdofprey", "ships.BirdOfPrey",
+                 at=(0.0, -300.0, 0.0))
+    assert articulation.leaf_for(late) == LEAF
+    _cruise(late)
+    assert late.__dict__["_nslot"] not in nc._resolved_gen
+    gen = nc.part_gen()
+    _forced_name(late, None, None)
+    assert nc.part_gen() == gen + 1
+    _assert_table_matches(late)

@@ -1638,26 +1638,6 @@ def test_emitters_part_severed(make_iid, viewed):
     assert len(_of(lights, 7, iid)) == 1
 
 
-def test_emitters_rigged_ship_before_part_names_match_is_quiet(
-        make_iid, viewed, capsys, monkeypatch):
-    """A rigged ship whose part slots have not resolved yet takes the
-    Python path routinely: no log line, no counted path change, and none
-    when it turns native."""
-    s, iid, entries = _bop("BoP", viewed, make_iid)
-    capsys.readouterr()
-    nrf.reset_counts()
-    real = dict(native_combat._slot_names)
-    monkeypatch.setattr(native_combat, "_slot_names", {})
-    for _ in range(2):
-        nrf.emitter_lights({s: iid}, {iid: entries}, None)
-    monkeypatch.setattr(native_combat, "_slot_names", real)
-    nrf.emitter_lights({s: iid}, {iid: entries}, None)
-    c = nrf.counts()["emitters"]
-    assert c["python_ships"] == 2 and c["native_ships"] == 1
-    assert c["path_changes"] == 0
-    assert "[native-render-feed]" not in capsys.readouterr().err
-
-
 def test_emitters_non_routine_binding_fallback_is_loud(
         make_iid, viewed, capsys, monkeypatch):
     """A binding fallback that is not a routine transient logs once with
@@ -1899,11 +1879,12 @@ def _posed_before_leaf(make_iid, viewed):
     return rd.EmitterScene({s: iid}, {iid: entries}), s, iid
 
 
-def test_emitters_wait_for_the_pose_table_in_their_order(make_iid, viewed):
-    """A ship posed BEFORE its leaf was known has its pose table pushed in
+def test_emitters_native_as_soon_as_the_leaf_is_known(make_iid, viewed):
+    """A ship posed BEFORE its leaf was known had its pose table pushed in
     sorted(poses) order, not posed_part_names' (rig order, then the
-    extras): its lights take the Python path until a step boundary's
-    resolve_part_slots pushes the table in that order, then go native."""
+    extras). Learning the leaf re-pushes it in that order at once, so its
+    lights are native on the very next frame, with no step boundary in
+    between, and agree with the oracle."""
     scene, s, iid = _posed_before_leaf(make_iid, viewed)
     # The production arm FIRST: the oracle's is_detached would re-push the
     # table (detached_parts' first call), hiding the order.
@@ -1914,8 +1895,8 @@ def test_emitters_wait_for_the_pose_table_in_their_order(make_iid, viewed):
             scene.ship_instances, scene.ship_emitters, None)
     assert [rd._enc_light(d, labels) for d in got] == \
         [rd._enc_light(d, labels) for d in ref]
-    assert nrf.counts()["emitters"]["python_ships"] == 1
-    native_combat.resolve_stale_part_slots([s])
+    c = nrf.counts()["emitters"]
+    assert c["native_ships"] == 1 and c["python_ships"] == 0
     lights = []
     _emit_ok(scene, 2, lights=lights)
     assert _of(lights, 0, iid)[0]["position"] != STAR_TIP
@@ -1927,12 +1908,13 @@ def test_run_emitters_runs_the_native_arm_first(monkeypatch, make_iid,
     frozen oracle, so the oracle cannot repair the native state it is
     compared against: its is_detached -> detached_parts() re-pushes the
     pose table in posed_part_names order on its first call, which hid
-    Task 7's table-order bug. Here the guard is fooled on purpose (the
-    table claimed in order while it is still sorted(poses)): the native
-    item then reads the wrong part's pose, and run_emitters must say so."""
+    Task 7's table-order bug. Here the mirror's table is put back in
+    sorted(poses) order behind the record's back: the native item then
+    reads the wrong part's pose, and run_emitters must say so."""
     scene, s, _iid = _posed_before_leaf(make_iid, viewed)
-    monkeypatch.setitem(native_combat._slot_names, native_combat.slot(s),
-                        articulation.posed_part_names(s))
+    wrong = tuple(sorted(articulation.posed_part_names(s)))
+    native_combat._h.combat_set_part_poses(
+        native_combat.slot(s), native_combat._pose_table(s, wrong))
     diff = rd.run_emitters(scene, 1)
     assert diff is not None and "frame 0 light 0 differs" in diff, diff
 
