@@ -223,8 +223,9 @@ class FloatRangeWatcher:
         `_watch_value`, which every commit here pushes): change both. The
         native shield and power pieces stand in for it on an adopted shield
         or battery watcher with no check crossed (subsystem_step.h THE
-        WATCHERS, THE POWER PIECE: they write the value; a crossing comes
-        back here): change both.
+        WATCHERS, THE POWER PIECE: they write the value; a crossing is
+        queued as SHIELD_CROSS / BATTERY_CROSS and delivered through
+        _fire_crossed, not through here): change both.
         """
         new_value = float(new_value)
         owner = self._owner

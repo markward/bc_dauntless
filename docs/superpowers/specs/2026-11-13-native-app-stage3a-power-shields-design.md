@@ -113,6 +113,14 @@ roadmap) already accepts a one-tick lag for handler effects. The cases:
   The weapon `WATCH` path already commits first.
 - **A check added or removed between the crossing and its delivery** is
   judged as registered at delivery (ruling E3, as for weapons).
+- **A check added by an earlier delivery in the same flush** (our design).
+  A stage crossing (SHIELD_CROSS / BATTERY_CROSS) is queued only when the
+  walk sees a crossing against the checks registered AT WALK TIME
+  (`subsystem_step.cc`); unlike K0's WATCH (queued whenever checks exist,
+  `k0_charging.cc`), a check that an earlier delivery adds to a watcher with
+  no walk-time crossing does not see this tick's crossing. Before 3a the
+  synchronous walk would have. Stock conditions read `GetWatchedVariable()`
+  at setup, so they are unaffected.
 
 ### 2.4 What the walk no longer hands back
 

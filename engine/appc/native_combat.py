@@ -1151,6 +1151,8 @@ class OwnedFloatList(_OwnedAggregate):
                             self._name)
                 return
             try:
+                if index < 0:       # as a list accepts [-1]
+                    index += len(_h.combat_get_floats(h, _fid(self._key)))
                 _h.combat_push_float_at(h, _fid(self._key), index,
                                         float(value))
                 return

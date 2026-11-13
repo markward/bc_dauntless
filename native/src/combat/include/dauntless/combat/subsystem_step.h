@@ -46,7 +46,12 @@
 //                 new value crosses one of its checks. The new value is
 //                 committed to the row first (the watcher's value is its
 //                 owner's row); delivery fires the checks crossed between
-//                 old and new as registered THEN (ruling E3).
+//                 old and new as registered THEN (ruling E3). Queued only
+//                 when the walk sees a crossing against the checks
+//                 registered AT WALK TIME (our design): unlike K0's WATCH,
+//                 a check an earlier delivery in the same flush adds to a
+//                 watcher with no walk-time crossing misses this tick's
+//                 crossing (the pre-3a synchronous walk would not).
 //   BATTERY_CROSS (plant, 0 main / 1 backup, old, new): the same, on a
 //                 battery watcher.
 //   BREACH        (plant): _breach_fired latched; delivery runs

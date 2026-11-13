@@ -4,6 +4,11 @@ layer Stage 3a; our design). Reading or writing `obj.__dict__["_x"]` (or
 a stale or missing value, silently. Only engine/appc/native_combat.py (the
 descriptor itself) may touch it. Parses with `ast`, like
 test_path_indirection.py. A line carrying `# owned-guard: <reason>` is exempt.
+
+Blind spots (a hole is not a licence): aliases (`d = obj.__dict__;
+d["_x"]`), `vars(obj)[...]`, non-literal keys, an `in` test only on the
+first Compare operator, an adopted watcher's `_value` (not a listed name),
+and it does not scan tools/.
 """
 import ast
 import inspect

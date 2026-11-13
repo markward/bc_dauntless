@@ -2200,10 +2200,11 @@ class ShieldSubsystem(PoweredSubsystem):
             FloatRangeWatcher() for _ in range(self.NUM_SHIELDS + 1)
         ]
         # Carry for BC's 0.5 s charge cadence (see Update). Declared HERE, not
-        # conjured by a `getattr(self, ..., 0.0)` default in Update: an
-        # attribute that is absent from a fresh instance's __dict__ is
-        # invisible to anything that serialises by walking it, and 39 SDK
-        # classes round-trip through __getstate__/__setstate__.
+        # conjured by a `getattr(self, ..., 0.0)` default in Update. While
+        # the native mirror is live the row owns it and it is NOT in
+        # __dict__ (Stage 3a): future persistent-save work must read it
+        # through the attribute or native_combat.hand_back_owned, never by
+        # walking __dict__.
         self._charge_accum: float = 0.0
 
     def GetShieldWatcher(self, face: int):

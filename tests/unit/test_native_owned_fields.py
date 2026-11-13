@@ -147,6 +147,14 @@ def test_set_at_pushes_one_index():
     assert o.faces == (1.0, 2.0, 9.0, 4.0)
 
 
+def test_set_at_negative_index_writes_from_the_end():
+    o = _OwnedLists()
+    nc.register(o, "Subsystem")
+    o.faces = [1.0, 2.0, 3.0, 4.0]
+    type(o).faces.set_at(o, -1, 9.0)
+    assert o.faces == (1.0, 2.0, 3.0, 9.0)
+
+
 def test_set_at_without_a_row_edits_the_plain_list():
     o = _OwnedLists()
     o.faces = [1.0, 2.0, 3.0]

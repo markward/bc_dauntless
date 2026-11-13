@@ -174,10 +174,21 @@ def step_all(dt: float) -> None:
     try:
         for ships in iter_non_rock_ship_sets():
             _step_set(ships, dt)
-    finally:
+    except BaseException:
         # Once, after every set: what the walks queued was produced, so it
         # is delivered even when a set raised (as the tick scope flushes).
-        effect_queue.flush(boundary=False)
+        # The ORIGINAL error is the one that propagates: a flush error here
+        # is logged, never raised over it (our design).
+        try:
+            effect_queue.flush(boundary=False)
+        except Exception as flush_err:
+            native_combat._log_once(
+                ("subsystems-flush", repr(flush_err)),
+                "native subsystems: the closing flush raised %r while a "
+                "walk error was propagating; the walk error is kept"
+                % (flush_err,))
+        raise
+    effect_queue.flush(boundary=False)
 
 
 def _step_set(ships, dt) -> None:

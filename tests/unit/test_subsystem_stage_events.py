@@ -424,6 +424,59 @@ def test_handler_change_does_not_reach_a_later_ship_this_stage():
 
 
 @pytest.mark.usefixtures("_stage")
+def test_flush_is_once_per_stage_not_per_set():
+    """Two sets: ship A (set 1) crosses a check whose handler sets ship B's
+    (set 2) sensor slider. One flush per STAGE (spec section 4) means B's
+    walk this stage still drew with the old slider; a flush per set would
+    have delivered the handler before set 2's walk."""
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        a, b = ships[0], ships[1]
+        sensors = b.GetSensorSubsystem()
+        old = sensors.GetPowerPercentageWanted()
+        new = 0.5 if old != 0.5 else 0.25
+        _tick(70)
+        et = App.Game_GetNextEventType()
+        _cross_on_charge(a, et)
+        effect_queue.boundary()
+        mp.setattr(native_subsystems, "iter_non_rock_ship_sets",
+                   lambda: iter([[a], [b] + ships[2:]]))
+        fired = []
+
+        def on_cross(e):
+            sensors.SetPowerPercentageWanted(new)
+            return "crossed"
+        _spy_events(mp, (et,), fired, on_cross)
+        for _ in range(2 * CHARGE_TICK):
+            _tick(1)
+            if fired:
+                break
+        assert fired == ["crossed"]
+        got_then = sensors._power_received
+        normal = sensors._normal_power
+    assert normal > 0.0
+    assert got_then == (normal * game_loop.TICK_DELTA) * old
+
+
+@pytest.mark.usefixtures("_stage")
+def test_flush_error_does_not_mask_the_walk_error():
+    """A set's walk raises and the closing flush raises too: the caller
+    sees the WALK's error (the flush's is logged, not raised over it)."""
+    with pytest.MonkeyPatch.context() as mp:
+        _world(mp)
+
+        def bad_step(ships, dt):
+            raise ValueError("walk")
+
+        def bad_flush(*a, **k):
+            raise KeyError("flush")
+        mp.setattr(native_subsystems, "_step_set", bad_step)
+        mp.setattr(effect_queue, "flush", bad_flush)
+        with pytest.raises(ValueError, match="walk"):
+            native_subsystems.step_all(game_loop.TICK_DELTA)
+
+
+@pytest.mark.usefixtures("_stage")
 def test_forced_decloak_state_is_native():
     """A cloaked ship's reserve runs dry: the walk itself snaps the cloak
     DECLOAKED (IsCloaked() is False right after it, before any delivery);
