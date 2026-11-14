@@ -1192,7 +1192,14 @@ def _tick_all_ai_python(game_time: float) -> None:
         if defensive_cloak.is_defensive(ship):
             continue
         if max_sleep:
-            due = ship.__dict__.get("_ai_next_walk_due")
+            # Stage 3c Task 9: the stamp is the owned attribute; NaN (the
+            # row's unset) and absence both read as "no stamp".
+            # A ship with no row stores no stamp and is walked every tick
+            # (spec 2026-11-14 5.1: the native roster's rule).
+            due = (getattr(ship, "_ai_next_walk_due", None)
+                   if "_nslot" in ship.__dict__ else None)
+            if due is not None and due != due:
+                due = None
             # Bounded ABOVE as well as below. The stamp is an absolute game
             # time and game time is zeroed on every mission (re)load
             # (host_loop.reset_sdk_globals), so a ship object that survives a
@@ -1209,11 +1216,11 @@ def _tick_all_ai_python(game_time: float) -> None:
         if ai is not None:
             _walk_min_due_reset()
             status = tick_ai(ai, game_time)
-            if max_sleep:
+            if max_sleep and "_nslot" in ship.__dict__:
                 # Never sleep past the soonest gate this walk saw, and never
                 # past the cap -- see AI_MAX_SLEEP_TICKS on why the cap is the
                 # part holding this together.
-                ship.__dict__["_ai_next_walk_due"] = min(
+                ship._ai_next_walk_due = min(
                     _walk_min_due_get(),
                     game_time + max_sleep * _TICK_SECONDS)
             # Root-tree completion: announce the end (SDK: so orbit/helm state

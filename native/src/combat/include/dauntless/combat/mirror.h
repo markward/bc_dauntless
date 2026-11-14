@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -317,6 +318,12 @@ enum class Field : int32_t {
     // (ShipClass._steer_turn_goal, and kernel M's steer when it commits),
     // cleared by any other write of the setpoint and by a new goal.
     turn_goal_owns_setpoint,
+    // Stage 3c Task 9 (spec 5.1). Object: ShipClass._ai_next_walk_due, the
+    // AI roster's due stamp (an absolute game time), OWNED by the row: only
+    // aitree.cc and native_combat.OwnedField touch it. NaN = no stamp yet
+    // (the ship is walked: `game_time < NaN` is false, exactly the old
+    // "no stamp" outcome). An integer written from Python reads back a float.
+    ai_next_walk_due,
     kCount
 };
 
@@ -384,6 +391,7 @@ struct ObjectRow {
     // Kernel M's inputs (Field comment above). A *_state of 0 or 2 leaves
     // its vector zero.
     double _current_speed = 0.0;
+    double ai_next_walk_due = std::numeric_limits<double>::quiet_NaN();
     Vec3 _current_angular_velocity{0, 0, 0}, _drift_velocity{0, 0, 0},
         _target_angular_velocity_setpoint{0, 0, 0}, _angular_velocity{0, 0, 0};
     int64_t _current_angular_velocity_state = 0, _drift_velocity_state = 0,

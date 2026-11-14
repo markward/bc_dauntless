@@ -423,12 +423,16 @@ class _Recorder:
 
     def snapshot(self):
         from engine.appc import ai_driver
+
+        def _walk_due_of(ship):
+            # The owned attribute (Stage 3c Task 9); NaN is the row's unset.
+            due = getattr(ship, "_ai_next_walk_due", _ABSENT)
+            return _ABSENT if due != due else due
         ships = {}
         for ship in self.scene.ships() + self.scene.extra_ships:
             ai = ship.GetAI() if hasattr(ship, "GetAI") else None
             row = {"ai": _norm(ai),
-                   "walk_due": _norm(ship.__dict__.get("_ai_next_walk_due",
-                                                       _ABSENT))}
+                   "walk_due": _norm(_walk_due_of(ship))}
             nodes = {}
             if ai is not None:
                 for node in self.nodes(ai):

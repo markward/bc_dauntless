@@ -28,6 +28,9 @@ def assert_stock_counters(motion: dict, combat: dict) -> None:
     assert motion["motion_python_rows"] == {"no_row": 0,
                                             "dropped_ref": 0}, motion
     assert not any(motion["motion_refusals"].values()), motion
+    from engine.appc import ai_driver
+    assert ai_driver.roster_refusals() == {"no_row": 0}, \
+        ai_driver.roster_refusals()
     k3 = {k: n for k, n in (combat["k3_refusals"] or {}).items() if n}
     assert not k3, combat["k3_refusals"]
 

@@ -724,10 +724,10 @@ def _stale_stamp_scene(mp):
     _install(ship, _plist(ship, "Root", (1, _leaf(ship, "L", interval=0.5))))
 
     def stale():
-        ship.__dict__["_ai_next_walk_due"] = 300.0
+        ship._ai_next_walk_due = 300.0
 
     def inside():
-        ship.__dict__["_ai_next_walk_due"] = 31 / 60.0 + 3.5 / 60.0
+        ship._ai_next_walk_due = 31 / 60.0 + 3.5 / 60.0
     return _scene_of(mp, [ship], {0: stale, 10: stale, 30: inside})
 
 
@@ -828,7 +828,8 @@ def test_scheduler_clear_ai_fires_ai_done_once():
 
 def _roster_glue_scene(mp):
     """The defensive-cloak skip, a monkeypatched sleep cap and tick length,
-    and an int stamp (min() keeps the int when it is the smaller)."""
+    and an int due time (the owned stamp is a double, so it reads back as a
+    float: spec 2026-11-14 section 8 item 3)."""
     from engine.appc import defensive_cloak
     drv = _driver()
     hidden = _ship("Hidden")
@@ -854,20 +855,22 @@ def _roster_glue_scene(mp):
     return awd.synthetic_scene(mp, [hidden, timed], step)
 
 
-def test_scheduler_defensive_skip_patched_cap_and_int_stamp():
+def test_scheduler_defensive_skip_patched_cap_and_int_due_time():
     rec = awd.run_walk_diff(_roster_glue_scene, 60)
     hidden = _walked_ticks(rec, "Hidden")
     assert not set(range(5, 12)) & set(hidden), hidden
     assert set(range(0, 5)) <= set(hidden), hidden
     stamps = [s["ships"][repr(("obj", "ShipClass", "Timed"))]["walk_due"]
               for _l, s in rec.ticks]
-    assert ("int", 1) in stamps, stamps
+    assert ("f", (1.0).hex()) in stamps, stamps
+    assert not any(st[0] == "int" for st in stamps if st), stamps
 
 
 def _min_tie_scene(mp):
     """The stamp's min() on a tie: an int due time equal to the float cap is
     kept (builtin min returns its FIRST argument unless the second is
-    smaller), so the stamp is the int 1, not 1.0."""
+    smaller). The owned stamp is a double since Stage 3c Task 9, so it reads
+    back as 1.0 on both sides."""
     drv = _driver()
     ship = _ship("Tie")
     leaf = _leaf(ship, "L", interval=0.5)
@@ -884,7 +887,9 @@ def _min_tie_scene(mp):
 def test_scheduler_min_keeps_the_noted_due_on_a_tie():
     rec = awd.run_walk_diff(_min_tie_scene, 2)
     stamp = rec.ticks[0][1]["ships"][repr(("obj", "ShipClass", "Tie"))]
-    assert stamp["walk_due"] == ("int", 1), stamp["walk_due"]
+    # Stage 3c Task 9 (spec section 8 item 3): the owned stamp is a double,
+    # so the int due time reads back as a float.
+    assert stamp["walk_due"] == ("f", (1.0).hex()), stamp["walk_due"]
 
 
 def _roster_escape_scene(mp):
@@ -1037,9 +1042,9 @@ def _lifetime_scene(mp):
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
 
     def stamp(ship, i):
-        st = _Stamp(0.0)
-        st.owner, st.tag = owner, "%s%d" % (ship.GetName(), i)
-        ship.__dict__["_ai_next_walk_due"] = st
+        # A past stamp so the ship is walked. The row holds a double now
+        # (Stage 3c Task 9), so no probe object can be the stamp.
+        ship._ai_next_walk_due = 0.0
 
     def step(i):
         clock["i"] = i
@@ -1053,7 +1058,7 @@ def test_roster_locals_are_released_where_python_releases_them():
     rec = awd.run_walk_diff(_lifetime_scene, 6)
     marks = [e[1:] for e in rec.log() if e[0] == "mark"]
     kinds = {m[0] for m in marks}
-    assert kinds == {"del status", "del stamp", "del root"}, marks
+    assert kinds == {"del status", "del root"}, marks
     # B's tick-0 status lives until the NEXT walked ship's status (C's) is
     # stored, so it is released after C's is_defensive call, not at the end of
     # B's iteration.
@@ -2586,7 +2591,7 @@ def _negative_scene(kind):
                     leaf.ForceUpdate()
             drv.tick_all_ai((i + 1) / 60.0)
             if awd.is_native() and kind == "stamp" and i == 11:
-                ship.__dict__["_ai_next_walk_due"] += 1 / 120.0
+                ship._ai_next_walk_due += 1 / 120.0
         return awd.synthetic_scene(mp, [ship], step)
     return build
 

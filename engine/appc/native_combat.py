@@ -369,6 +369,9 @@ def audit_enabled() -> bool:
 
 def reset() -> None:
     global _enabled, _audit
+    if hasattr(_h, "aitree_roster_no_row"):
+        from engine.appc import ai_driver
+        ai_driver.reset_roster_refusals()
     _enabled = False
     _audit = False
     for k in _k1_no_fire_py:

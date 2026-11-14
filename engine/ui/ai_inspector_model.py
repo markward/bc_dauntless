@@ -604,8 +604,9 @@ def collect_all_ship_ai() -> List[dict]:
             row["target_subsystem"] = None
         # The sleep scheduler's stamp: if this sits far ahead of game time the
         # whole tree is being skipped, which no per-node status reveals.
-        due = ship.__dict__.get("_ai_next_walk_due")
-        if isinstance(due, (int, float)):
+        due = getattr(ship, "_ai_next_walk_due", None)
+        # NaN is the owned row's "no stamp yet".
+        if isinstance(due, (int, float)) and due == due:
             row["ai_next_walk_due"] = float(due)
             if now is not None:
                 row["ai_walk_due_in"] = float(due) - now

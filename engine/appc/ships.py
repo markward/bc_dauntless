@@ -142,6 +142,14 @@ class ShipClass(DamageableObject):
     _speed_setpoint = native_combat.SpeedSetpointField()
     _turn_goal = native_combat.TurnGoalField()
     _stationary = native_combat.NativeField(bool)
+    # The AI roster's due stamp (an absolute game time), OWNED by the row
+    # (native App layer Stage 3c Task 9, spec 5.1; our design): aitree.cc
+    # reads and writes it, the row is the only copy while the ship has one.
+    # An unstamped ship reads NaN (the walk's "no stamp"). With no row it is
+    # a plain attribute the native roster never reads: a row-less ship is
+    # walked every tick (counted, ai_driver.roster_refusals).
+    _ai_next_walk_due = native_combat.OwnedField(
+        float, key="ai_next_walk_due")
     _insystem_warp_transit = native_combat.PresenceField()
 
     def __init__(self):

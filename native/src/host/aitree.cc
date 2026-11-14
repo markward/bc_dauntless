@@ -13,7 +13,11 @@
 
 #include "aitree.h"
 
+#include "dauntless/combat/mirror.h"
+
 #include <algorithm>
+#include <cmath>
+#include <stdexcept>
 #include <new>
 #include <string_view>
 #include <utility>
@@ -56,7 +60,7 @@ private:
 struct Names {
     PyObject* dict;                 // "__dict__"
     PyObject* get;                  // "get"
-    PyObject* walk_due;             // "_ai_next_walk_due"
+    PyObject* nslot;                // "_nslot"
     PyObject* get_ai;               // "GetAI"
     PyObject* clear_ai;             // "ClearAI"
     PyObject* done_fired;           // "_done_event_fired"
@@ -203,7 +207,7 @@ const Names* names() {
     const S strs[] = {
         {&n->dict, "__dict__"},
         {&n->get, "get"},
-        {&n->walk_due, "_ai_next_walk_due"},
+        {&n->nslot, "_nslot"},
         {&n->get_ai, "GetAI"},
         {&n->clear_ai, "ClearAI"},
         {&n->done_fired, "_done_event_fired"},
@@ -490,17 +494,65 @@ PyObject* cap_of(PyObject* game_time, PyObject* max_sleep, PyObject* globals) {
     return PyNumber_Add(game_time, prod.get());
 }
 
-// `ship.__dict__.get("_ai_next_walk_due")`, owned (None when absent).
-PyObject* walk_due_of(PyObject* ship, const Names* n) {
+// The ship's mirror row (its `__dict__["_nslot"]` as an exact int handle),
+// or -1: no dict, no handle, a non-int one. Stage 3c Task 9 (spec 5.1; our
+// design): the AI due stamp lives in that Object row, never in the dict, so
+// a row-less ship stores no stamp and is walked every tick.
+std::int64_t ship_row(PyObject* ship, const Names* n) {
     Ref d(PyObject_GetAttr(ship, n->dict));
-    if (!d) return nullptr;
-    if (PyDict_CheckExact(d.get())) {
-        PyObject* v = PyDict_GetItemWithError(d.get(), n->walk_due);
-        if (v != nullptr) return Py_NewRef(v);
-        if (PyErr_Occurred()) return nullptr;
-        Py_RETURN_NONE;
+    if (!d) {
+        PyErr_Clear();
+        return -1;
     }
-    return PyObject_CallMethodOneArg(d.get(), n->get, n->walk_due);
+    if (!PyDict_CheckExact(d.get())) return -1;
+    PyObject* h = PyDict_GetItemWithError(d.get(), n->nslot);
+    if (h == nullptr) {
+        PyErr_Clear();
+        return -1;
+    }
+    if (!PyLong_CheckExact(h)) return -1;
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
+    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
+        PyErr_Clear();
+        return -1;
+    }
+    return v;
+}
+
+// Rosters that met a ship with no row (walked every tick, no stamp kept).
+unsigned long long g_no_row = 0;
+
+// The ship's due stamp as a Python float, or None when it has none (NaN in
+// the row, or no row: counted), owned. A stale handle reads as no row.
+PyObject* walk_due_of(PyObject* ship, const Names* n) {
+    const std::int64_t h = ship_row(ship, n);
+    if (h >= 0) {
+        try {
+            const double v = dauntless::combat::mirror().get_f(
+                h, dauntless::combat::Field::ai_next_walk_due);
+            if (std::isnan(v)) Py_RETURN_NONE;
+            return PyFloat_FromDouble(v);
+        } catch (const std::invalid_argument&) {
+        }
+    }
+    ++g_no_row;
+    Py_RETURN_NONE;
+}
+
+// Store `v` (a number) as the ship's due stamp; a ship without a row stores
+// nothing. Returns false with a Python error set when `v` is no number.
+bool set_walk_due(PyObject* ship, PyObject* v, const Names* n) {
+    const double d = PyFloat_AsDouble(v);
+    if (d == -1.0 && PyErr_Occurred()) return false;
+    const std::int64_t h = ship_row(ship, n);
+    if (h < 0) return true;
+    try {
+        dauntless::combat::mirror().set_f(
+            h, dauntless::combat::Field::ai_next_walk_due, d);
+    } catch (const std::invalid_argument&) {
+    }
+    return true;
 }
 
 // The Python roster's frame locals, in its co_varnames order (game_time, the
@@ -587,7 +639,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             if (t) continue;
         }
         // if max_sleep:
-        //     due = ship.__dict__.get("_ai_next_walk_due")
+        //     due = ship._ai_next_walk_due (the row; None when unset)
         //     if due is not None and (
         //             game_time < due <= game_time + max_sleep * _TICK_SECONDS):
         //         continue
@@ -640,7 +692,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             f.status = std::move(value);
         }
         // if max_sleep:
-        //     ship.__dict__["_ai_next_walk_due"] = min(
+        //     ship._ai_next_walk_due = min(
         //         _walk_min_due[0], game_time + max_sleep * _TICK_SECONDS)
         {
             const int ms = PyObject_IsTrue(f.max_sleep.get());
@@ -658,9 +710,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
                     if (lt < 0) return nullptr;
                     v = Ref(Py_NewRef(lt ? cap.get() : cur.get()));
                 }
-                Ref d(PyObject_GetAttr(f.ship.get(), n->dict));
-                if (!d) return nullptr;
-                if (PyObject_SetItem(d.get(), n->walk_due, v.get()) < 0) return nullptr;
+                if (!set_walk_due(f.ship.get(), v.get(), n)) return nullptr;
             }
         }
         // if status == US_DONE and not getattr(ai, "_done_event_fired", False):
@@ -4030,6 +4080,20 @@ PyObject* walk_min_due_reset(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+PyObject* roster_no_row(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1) {
+        PyErr_SetString(PyExc_TypeError, "aitree_roster_no_row(reset=False)");
+        return nullptr;
+    }
+    const unsigned long long v = g_no_row;
+    if (nargs == 1) {
+        const int t = PyObject_IsTrue(args[0]);
+        if (t < 0) return nullptr;
+        if (t) g_no_row = 0;
+    }
+    return PyLong_FromUnsignedLongLong(v);
+}
+
 PyObject* roster_count(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_roster_count()");
@@ -4123,6 +4187,9 @@ PyMethodDef kDefs[] = {
      "aitree_walk_min_due() -> the earliest due time noted since the reset."},
     {"aitree_walk_min_due_reset", fast<walk_min_due_reset>(), METH_FASTCALL,
      "aitree_walk_min_due_reset(): the slot back to float('inf')."},
+    {"aitree_roster_no_row", fast<roster_no_row>(), METH_FASTCALL,
+     "aitree_roster_no_row(reset=False) -> (zeroed after, when reset) ships the roster walked without a due stamp "
+     "because they had no mirror row (ai_roster_refusals no_row)."},
     {"aitree_roster_count", fast<roster_count>(), METH_FASTCALL,
      "aitree_roster_count() -> how many native rosters have started."},
     {"aitree_refresh_conditional", fast<refresh_conditional>(), METH_FASTCALL,

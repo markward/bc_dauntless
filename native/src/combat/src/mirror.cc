@@ -260,6 +260,7 @@ constexpr FieldInfo kInfo[] = {
     {"_warp_engine_subsystem", Kind::Object, FieldType::Ref},
     {"_warp_state", Kind::Subsystem, FieldType::I},
     {"turn_goal_owns_setpoint", Kind::Object, FieldType::I},
+    {"ai_next_walk_due", Kind::Object, FieldType::F},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -428,6 +429,7 @@ double* fptr(ObjectRow& r, Field f) {
         case Field::_splash_damage_radius: return &r._splash_damage_radius;
         case Field::_mass: return &r._mass;
         case Field::_current_speed: return &r._current_speed;
+        case Field::ai_next_walk_due: return &r.ai_next_walk_due;
         default: return nullptr;
     }
 }

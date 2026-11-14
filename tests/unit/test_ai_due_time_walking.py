@@ -21,10 +21,11 @@ import pytest
 
 from engine.appc import ai_driver
 from tests.helpers import ai_walker_oracle as oracle
+from tests.helpers.ai_rows import OwnsDue, give_row
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
 
 
-class _Ship:
+class _Ship(OwnsDue):
     def __init__(self, name, ai):
         self._name = name
         self._ai = ai
@@ -91,6 +92,7 @@ def scene(monkeypatch, request):
         node = _Node(interval)
         ship = _Ship("S", node)
         node._ship = ship
+        give_row(ship)
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
         ai_driver._DISPATCH_BY_TYPE[_Node] = _handler
         monkeypatch.setattr(ai_driver, "iter_ships", lambda: [ship],
@@ -164,6 +166,31 @@ def test_a_ship_seen_for_the_first_time_is_walked_immediately(scene):
     assert node.runs == 1
 
 
+def test_due_stamp_owned(scene):
+    """Stage 3c Task 9 (spec 5.1; our design): the due stamp lives in the
+    ship's mirror row, never in its __dict__, and reads back as the slot's
+    minimum (the handler notes the node's due time 0.0 before it runs)."""
+    node, ship = scene(interval=10.0, max_sleep=4)
+    _run(1)
+    assert "_ai_next_walk_due" not in ship.__dict__
+    assert ship._ai_next_walk_due == 0.0
+
+
+def test_a_row_less_ship_is_walked_every_tick_and_counted(scene, request):
+    """Stage 3c Task 9 (spec 5.1; our design): the stamp lives in the mirror
+    row, so a ship with no row stores none and is never slept. The native
+    roster counts each such walk (ai_roster_refusals no_row; stock = 0)."""
+    from engine.appc import native_combat
+    node, ship = scene(interval=10.0, max_sleep=4)
+    native_combat._drop(ship)
+    assert "_nslot" not in ship.__dict__
+    before = ai_driver.roster_refusals()["no_row"]
+    _run(30)
+    assert node.walks == 30, "a row-less ship slept"
+    if request.node.callspec.params["scene"] == "native":
+        assert ai_driver.roster_refusals()["no_row"] - before == 30
+
+
 def test_sleeping_actually_skips_walks(scene):
     """Guard on the saving itself. Every test above passes if sleeping never
     engages -- the correctness properties are all satisfied by walking always.
@@ -191,7 +218,7 @@ def test_a_due_stamp_from_a_previous_mission_cannot_freeze_a_ship(scene):
 
     # Run out at a late epoch so a real due stamp is written.
     _run(60, start=300.0)
-    stale = ship.__dict__.get("_ai_next_walk_due")
+    stale = ship._ai_next_walk_due
     assert stale is not None and stale > 100.0, (
         f"expected a due stamp in the old epoch, got {stale!r}")
 

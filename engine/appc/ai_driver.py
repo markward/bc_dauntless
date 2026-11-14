@@ -840,6 +840,18 @@ def tick_all_ai(game_time: float) -> None:
     _aitree_tick_all(game_time, _GLOBALS)
 
 
+def reset_roster_refusals() -> None:
+    """Zero roster_refusals() (native_combat.reset calls this)."""
+    _aitree("aitree_roster_no_row")(True)
+
+
+def roster_refusals() -> dict:
+    """What the native roster could not do natively (native App layer Stage 3c
+    Task 9; our design). `no_row`: ship-walks that found no mirror row to hold
+    the due stamp, so the ship was walked every tick. Stock play: 0."""
+    return {"no_row": int(_aitree("aitree_roster_no_row")())}
+
+
 def release_root_scratch() -> None:
     """Reset the per-root-tick scratch the walk leaves behind, exactly as the
     next root tick's start does (aitree.cc, `if is_root:`). Nothing reads it
