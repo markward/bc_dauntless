@@ -152,8 +152,12 @@ def test_dirty_table_reorders_and_keeps_rows(on, mutate):
     for t in projectiles._active:
         if id(t) in handles:
             assert t.__dict__["_k3_row"] == handles[id(t)]   # the row kept
-        assert _row(t)["age"].hex() == float(t._age).hex()
-    assert float(torps[1]._age).hex() == (2.5).hex()
+    # The dirty-time write is in its row (or, if it left the list, was
+    # handed back with it).
+    t1 = torps[1]
+    got = (_row(t1)["age"] if "_k3_row" in t1.__dict__
+           else t1.__dict__["_age"])
+    assert float(got).hex() == (2.5).hex()
     # A torpedo no longer in the list keeps no row, and keeps its values.
     for t in torps:
         if t not in projectiles._active:
@@ -161,6 +165,29 @@ def test_dirty_table_reorders_and_keeps_rows(on, mutate):
             assert "_age" in t.__dict__ and "_velocity" in t.__dict__
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
+
+
+def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
+    """A torpedo launched while the table is dirty gets no row: its owned
+    values wait in __dict__, and the rebuild moves exactly those values
+    into its new row (and out of __dict__)."""
+    _fire()
+    nc.torpedo_table_mark_dirty()
+    t = Torpedo()
+    t._velocity = TGPoint3(0.0, 7.0, 0.0)
+    t._age = 1.5
+    t._last_target_vel = TGPoint3(0.25, -0.5, 0.125)
+    projectiles.register(t)
+    assert "_k3_row" not in t.__dict__
+    assert t.__dict__["_age"] == 1.5
+    nc.torpedo_table_rebuild(projectiles._active)
+    d = _row(t)
+    assert d["age"].hex() == (1.5).hex()
+    assert _vec(d["vel"]) == _hex(0.0, 7.0, 0.0)
+    assert _vec(d["last_tvel"]) == _hex(0.25, -0.5, 0.125)
+    assert d["last_seen"] is None
+    for name in nc._TORP_OWNED:
+        assert name not in t.__dict__, name
 
 
 def test_append_twice_marks_dirty(on):

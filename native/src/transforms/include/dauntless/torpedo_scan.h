@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <optional>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -13,7 +15,8 @@ namespace dauntless {
 // ("which torpedoes are coming at me?"). engine/appc/projectiles.py keeps it in
 // step with its `_active` list: a row per torpedo, added and removed with the
 // list, its velocity, source and set group updated whenever the torpedo's own
-// change. Positions are NOT copied: each row holds the torpedo's transform
+// change -- a velocity K3 steers is written here by the kernel itself
+// (k3_projectiles.cc DONE, native App layer Stage 3c §3.3). Positions are NOT copied: each row holds the torpedo's transform
 // handle and reads the store live, so motion needs no sync at all.
 //
 // Why native: every NPC asks this every 0.15 s and the answer walks every
@@ -53,6 +56,9 @@ public:
     void set_velocity(std::int64_t id, double vx, double vy, double vz);
     void set_source(std::int64_t id, bool has_source, std::int64_t source);
     void set_group(std::int64_t id, std::int64_t group);
+    // The row's velocity, nullopt for an id not in the table (tests: the
+    // native K3 write and the Python setter keep it in step).
+    std::optional<std::array<double, 3>> velocity(std::int64_t id) const;
     void clear();
     std::size_t size() const { return index_.size(); }
 

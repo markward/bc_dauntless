@@ -257,14 +257,10 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
                                   ("Ona2", "Ona3", "XiEntrades4", "Starbase12")]
     # With native combat on, K3 applies its hits itself (update_all returns
     # none): see them where the driver applies them, as update_all's.
-    from engine.appc import native_combat as nc
+    from tests.helpers.k3_fight import spy_k3_hits
     landed = []
-    apply_hits = nc._k3_apply_hits
-
-    def spy(hits, ship_instances, walk):
-        landed.extend(hits)
-        return apply_hits(hits, ship_instances, walk)
-    monkeypatch.setattr(nc, "_k3_apply_hits", spy)
+    spy_k3_hits(monkeypatch, lambda t, ship, point, normal:
+                landed.append((t, ship, point, normal)))
     hits = projectiles.update_all(1.0, [victim] + ships_that_must_not_be_hit)
     hits = list(hits) + landed
     hit_by_torpedo = {id(torp): ship for torp, ship, _pt, _n in hits}

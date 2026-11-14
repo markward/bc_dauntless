@@ -8,8 +8,9 @@ lookups, offsets and vector allocations per torpedo -- was over half of all AI
 time (perf register, 2026-10-29 cProfile of combat_stress at 64 ships).
 
 So the walk is a table: one row per torpedo (id, transform handle, velocity,
-source id, set group), kept in step by engine/appc/projectiles.py, scanned in
-one call. Positions are NOT in the row -- it holds the transform handle and
+source id, set group), kept in step by engine/appc/projectiles.py (and, for a
+velocity the K3 kernel steers, by the kernel itself: native App layer Stage
+3c), scanned in one call. Positions are NOT in the row -- it holds the transform handle and
 reads the store live, so motion needs no sync. The answer is the walk's, id
 for id and in order; tests/unit/test_torpedo_scan_conformance.py runs the
 two against each other.
@@ -54,6 +55,11 @@ class PythonTorpedoScan:
         row = self._rows.get(tid)
         if row is not None:
             row[2:5] = [float(vx), float(vy), float(vz)]
+
+    def velocity(self, tid):
+        """The row's (vx, vy, vz), or None for an id not in the table."""
+        row = self._rows.get(tid)
+        return None if row is None else tuple(row[2:5])
 
     def set_source(self, tid, has_source, source) -> None:
         row = self._rows.get(tid)
@@ -129,6 +135,9 @@ class NativeTorpedoScan:
 
     def set_velocity(self, tid, vx, vy, vz) -> None:
         self._h.torpedo_scan_set_velocity(tid, float(vx), float(vy), float(vz))
+
+    def velocity(self, tid):
+        return self._h.torpedo_scan_velocity(tid)
 
     def set_source(self, tid, has_source, source) -> None:
         self._h.torpedo_scan_set_source(tid, bool(has_source), int(source))

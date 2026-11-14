@@ -137,6 +137,7 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
 
     hits: list = []
     expired: list = []
+    _bubble_entries.clear()
 
     # Nothing in flight => the per-ship cache below has no reader. Building it
     # anyway costs N x (IsDead + GetWorldLocation + bubble_bound_radius, which
@@ -263,7 +264,6 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
                 # position is written back in ITS frame.
                 seg_cur = bubble_entry
                 cur_pos = _shifted(bubble_entry, off, -1.0)
-            t._bubble_entry = bubble_entry
 
             # Cast from OUTSIDE the hull along the travel direction, long
             # enough to cross it. A one-tick segment (prev_pos, seg_len) is
@@ -294,6 +294,11 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
                 fallback_point=seg_cur,
             )
             hits.append((t, ship, hit_point, hit_normal))
+            # Where the segment crossed the bubble (None: the bubble did not
+            # stop it), the hit's shield point: kept here for apply_hits,
+            # not on the torpedo (native App layer Stage 3c: Torpedo has no
+            # `_bubble_entry`).
+            _bubble_entries[id(t)] = bubble_entry
             expired.append(t)
             break
 
@@ -304,6 +309,10 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
 
     return hits
 
+
+# The last update_all's hits' shield points, by id() of the hit torpedo
+# (each still referenced by that call's hits list).
+_bubble_entries: dict = {}
 
 _LEAD_ACCEL_K = 0.5   # BC _DAT_008887A8 ≈ 0.5 — second-order lead term
 
@@ -472,7 +481,7 @@ def apply_hits(hits, ship_instances) -> None:
                          # Where the torpedo's own segment crossed the
                          # bubble, for the shield flash; None when the
                          # bubble did not stop it.
-                         shield_point=torpedo._bubble_entry)
+                         shield_point=_bubble_entries.get(id(torpedo)))
 
 
 def install(mp) -> None:

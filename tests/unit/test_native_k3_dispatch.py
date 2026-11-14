@@ -8,18 +8,18 @@ Each scenario runs twice on fresh real ships and torpedoes -- native off
 native_combat.run_k3 applies its DONE) -- through the whole combat step
 (host_loop._advance_combat), and compares after every tick:
 
-- every torpedo's position, velocity, age, guidance fields, mount key and
-  bubble entry (floats by .hex()), and whether it is still in flight;
-- the step's hits (points by .hex(), and whether the hit point IS the
-  torpedo's `_bubble_entry` object: update_all's returned ones, or those the
+- every torpedo's position, velocity, age, guidance fields and mount key
+  (floats by .hex()), and whether it is still in flight;
+- the step's hits (points by .hex(): the oracle's applied ones, or those the
   native step applies itself, native damage Task 4), and every hit as its
   HIT_PRESENT delivers it (all inputs by .hex(), and whether `shield_point
-  is point`);
+  is point`: a hit's shield point is read there, native App layer Stage 3c
+  deleted `_bubble_entry`);
 - the full ordered event log (every AddEvent: type, source, destination,
   tick; a weapon hit's damage, point and normal by .hex());
-- the incoming-torpedo table's velocity writes (torpedo_scan set_velocity,
-  per tick as a sorted multiset: only the per-tick set is the contract) and
-  its answer to incoming_ids.
+- the incoming-torpedo table's velocity for each torpedo while the table is
+  live (the Python setter writes it in the reference arm, the K3 kernel in
+  the native one, Stage 3c §3.3) and its answer to incoming_ids.
 
 The native arm must also show that K3 really ran (its run count, no
 refusal) -- and its mirror (torpedo rows included) must still equal the
@@ -159,7 +159,7 @@ class World:
         self.calls = []
         self.events = []
         self.after_hit = []
-        self.scan_writes = {}
+        self.scan_rows = 0      # scan velocities compared (_scan_row)
         projectiles._active.clear()
         # The incoming-torpedo table live (as the AI's incoming_ids keeps it
         # in a fight), so velocity writes reach it.
@@ -178,8 +178,7 @@ class World:
         def hit_row(t, ship, point, normal):
             self.calls.append((
                 "hit", self.n, self.label(t), self.label(ship),
-                _hx(point), _hx(normal), _hx(t._bubble_entry),
-                point is t._bubble_entry))
+                _hx(point), _hx(normal)))
 
         def update_spy(dt, ships, *, ship_instances=None):
             hits = update_all(dt, ships, ship_instances=ship_instances)
@@ -189,17 +188,6 @@ class World:
 
         mp.setattr(projectiles, "update_all", update_spy)
         spy_k3_hits(mp, hit_row)
-
-        scan_cls = type(torpedo_scan.get_scan())
-        set_velocity = scan_cls.set_velocity
-
-        def set_velocity_spy(scan, tid, vx, vy, vz, _orig=set_velocity):
-            label = self.by_objid.get(tid, tid)
-            self.scan_writes.setdefault(self.n, []).append(
-                (label, _hx((float(vx), float(vy), float(vz)))))
-            return _orig(scan, tid, vx, vy, vz)
-
-        mp.setattr(scan_cls, "set_velocity", set_velocity_spy)
 
         orig = App.g_kEventManager.AddEvent
 
@@ -249,24 +237,37 @@ class World:
         App.g_kSetManager.DeleteSet(self.tag)
 
     def _torp_row(self, t):
-        d = t.__dict__
         p = t.GetTranslate()
-        key = d.get("_mount_key")
+        key = t._mount_key
         if key is not None:
             key = (self.label(key[0]), _hx(key[1]), _hx(key[2]),
                    _hx(key[3]), self.label(key[4]))
         return (self.label(t), t in projectiles._active, _hx(p),
                 _hx(t._velocity), _hx(t._age),
                 _hx(t._last_seen_target_pos),
-                _hx(t._last_target_vel), key,
-                _hx(t._bubble_entry))
+                _hx(t._last_target_vel), key)
+
+    def _scan_row(self):
+        """Each in-flight torpedo's incoming-torpedo scan velocity, while
+        the table is live (a dirty table's rows wait for its rebuild)."""
+        if projectiles._scan_dirty:
+            return None
+        scan = torpedo_scan.get_scan()
+        out = []
+        for t in projectiles._active:
+            if isinstance(t, Torpedo):
+                v = scan.velocity(t.GetObjID())
+                out.append((self.label(t), None if v is None else _hx(
+                    tuple(float(c) for c in v))))
+                self.scan_rows += v is not None
+        return out
 
     def record(self):
         row = [self._torp_row(t) for t in self.torps]
         for s in self.order:
             row.append((self.label(s),
                         _hx(float(s.GetHull().GetCondition()))))
-        row.append(("scan_writes", sorted(self.scan_writes.get(self.n, []))))
+        row.append(("scan", self._scan_row()))
         observer = self.ships.get("Vorcha")
         if observer is not None and type(projectiles._active) is \
                 projectiles._ActiveList:
@@ -407,7 +408,7 @@ def test_volley_matches(monkeypatch):
     assert _calls(ref, "hit") and _calls(ref, "hit_present")
     assert any(e[0] == App.ET_WEAPON_HIT for e in ref.events)
     assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in ref.events)
-    assert any(ref.scan_writes.values())
+    assert ref.scan_rows > 0
     _k3_ran(counts)
     # The offset shots' mounts attributed natively (round trips, Task 4).
     assert counts["k3_refusals"]["steer_point"] == 0, counts
@@ -439,9 +440,9 @@ def _shield_box(w, mp):
 
 
 def test_bubble_hit_point_is_shield_point(monkeypatch):
-    """A shot into a raised bubble detonates ON it: update_all's hit point,
-    the torpedo's `_bubble_entry` and the hit's shield_point are ONE
-    object (the fallback tier, headless), in both arms."""
+    """A shot into a raised bubble detonates ON it: the hit's point and its
+    shield_point are ONE object as its HIT_PRESENT delivers them (the
+    fallback tier, headless), in both arms."""
 
     def script(w, t):
         if t == 0:
@@ -450,8 +451,7 @@ def test_bubble_hit_point_is_shield_point(monkeypatch):
             w.fire(g, (p.x + 0.2, p.y - 12.0, p.z), (0.0, 60.0, 0.0))
 
     ref, nat, counts = _both(monkeypatch, script, 20, setup=_shield_box)
-    (hit,) = _calls(ref, "hit")
-    assert hit[6] is not None and hit[7] is True, hit
+    assert len(_calls(ref, "hit")) == 1
     (applied,) = _calls(ref, "hit_present")
     assert applied[9] is not None and applied[10] is True, applied
     _k3_ran(counts)
@@ -632,10 +632,12 @@ def test_forced_part_pose_target_steers_natively(monkeypatch):
 
 def test_write_log_keeps_scan_velocity(monkeypatch):
     """A guided shot's velocity reaches the incoming-torpedo table at DONE
-    exactly as the `_velocity` setter would (the per-tick writes and the
-    table's incoming_ids answers compare), with no extra or missing write;
-    a target outside the step's ships_list included (guided natively from
-    its row since Stage 3b, §4.3)."""
+    (the kernel writes the scan row itself, Stage 3c §3.3) exactly as the
+    `_velocity` setter does in the reference arm: every torpedo's scan
+    velocity and the table's incoming_ids answers compare per tick, and
+    both shots' turned velocities reach it in the native arm; a target
+    outside the step's ships_list included (guided natively from its row
+    since Stage 3b, §4.3)."""
 
     def setup(w, mp):
         # The Bird of Prey is in the set but NOT in ships_list.
@@ -651,10 +653,13 @@ def test_write_log_keeps_scan_velocity(monkeypatch):
 
     ships = GALAXY_VORCHA + (("Bop", "birdofprey", (-20.0, -150.0, 5.0),
                               0.0),)
-    ref, _nat, counts = _both(monkeypatch, script, 90, ships=ships,
-                              setup=setup)
-    writes = [lbl for n in ref.scan_writes for lbl, _v in ref.scan_writes[n]]
-    assert "T1" in writes and "T2" in writes
+    ref, nat, counts = _both(monkeypatch, script, 90, ships=ships,
+                             setup=setup)
+    launch = {"T1": _hx((6.0, 59.0, 2.0)), "T2": _hx((5.0, -59.0, 1.0))}
+    turned = {lbl for row in nat.log for r in row
+              if r[0] == "scan" and r[1] is not None
+              for lbl, v in r[1] if v is not None and v != launch.get(lbl)}
+    assert {"T1", "T2"} <= turned, turned
     _k3_ran(counts)
 
 
@@ -1121,23 +1126,23 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
 # A shot's first guided tick at a new (target, offset) attributes the mount
 # (`_steer_point`: `_mount_key = (target, x, y, z,
 # authored_mount_subsystem(...))`). The kernel does it natively for a
-# ShipClass target whose mount order it can read, and logs the `_mount_key`
-# write for `_k3_apply` (quiet: no push echo). A mount it cannot tell
+# ShipClass target whose mount order it can read, and the row takes the
+# `_mount_key` at DONE (owned, Stage 3c: no Python write). A mount it cannot tell
 # (kMountUnknown), or a non-ShipClass target's, is the steer_point refusal.
 
 
 def _quiet_mount_pushes(w, mp):
-    """Count the `_mount_key` pushes made INSIDE update_all (a Python
-    `_steer_point` writing the key through the TorpedoField setter)."""
+    """Count the Python `_mount_key` writes made INSIDE update_all (a
+    Python `_steer_point` writing the key through its owned setter)."""
     w.mount_pushes = []
     inside = [False]
-    push = nc._torp_push
+    setter = nc.OwnedMountKey.__set__
     update_all = projectiles.update_all
 
-    def push_spy(t, h, name, value):
-        if inside[0] and name == "_mount_key":
+    def push_spy(field, t, value):
+        if inside[0]:
             w.mount_pushes.append((w.n, w.label(t)))
-        return push(t, h, name, value)
+        return setter(field, t, value)
 
     def update_spy(dt, ships, *, ship_instances=None):
         inside[0] = True
@@ -1146,7 +1151,7 @@ def _quiet_mount_pushes(w, mp):
         finally:
             inside[0] = False
 
-    mp.setattr(nc, "_torp_push", push_spy)
+    mp.setattr(nc.OwnedMountKey, "__set__", push_spy)
     mp.setattr(projectiles, "update_all", update_spy)
 
 
@@ -1156,7 +1161,7 @@ def _expire_reads_mount_key(w, mp):
     expire = projectiles.expire
 
     def expire_spy(t):
-        key = t.__dict__.get("_mount_key")
+        key = t._mount_key
         w.calls.append(("expire", w.n, w.label(t), None if key is None else (
             w.label(key[0]), _hx(key[1]), _hx(key[2]), _hx(key[3]),
             w.label(key[4]))))
@@ -1168,8 +1173,9 @@ def _expire_reads_mount_key(w, mp):
 def test_unattributed_steer_is_native(monkeypatch):
     """Shots at a subsystem's mount and at a spot no mount claims, from both
     ships: no steer_point ASK at all -- the kernel attributes each mount
-    itself and `_k3_apply` writes Python's tuple quietly: the target and
-    mount OBJECTS (identity), the offset's own floats, the row's mount
+    itself and the row holds the key (owned: read back as Python's tuple
+    of the target and mount OBJECTS, identity, and the offset's own
+    floats), the row's mount
     fields in step (no re-attribution next tick). One shot reaches its TTL
     on its first guided tick: expire() already sees its `_mount_key`.
     Per tick equal to Python."""
@@ -1230,7 +1236,7 @@ def test_unattributed_steer_is_native(monkeypatch):
     assert seen["row"] == (1, True, True) and seen["key"], seen
     assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 5, counts
-    # The native arm's write is quiet: no push from inside update_all.
+    # The native arm's key is the row's: no Python write inside update_all.
     assert nat.mount_pushes == [], nat.mount_pushes
     expires = [c for c in ref.calls if c[0] == "expire"]
     assert expires and expires[0][3] is not None, expires
@@ -1270,7 +1276,7 @@ def test_an_unknown_mount_is_refused_steer_point(monkeypatch):
     assert why == 20, counts
     assert counts["k3_refusals"]["steer_point"] == why, counts
     assert counts["k3_native_attributions"] == 0, counts
-    assert nat.torps[0].__dict__.get("_mount_key") is None
+    assert nat.torps[0]._mount_key is None
 
 
 def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
@@ -1308,7 +1314,7 @@ def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
                     w.tick(before=lambda w, t=t: script(w, t))
                 logs[native] = [[r[:7] for r in row if r[0] == "T1"]
                                 for row in w.log]
-                key = w.torps[0].__dict__.get("_mount_key")
+                key = w.torps[0]._mount_key
                 if native:
                     counts = nc.counts()
                     assert key is None, key

@@ -267,7 +267,7 @@ def _compare_guide(t, dt, use_memo=False):
     asked for the steer point). `_compare_guide.attributed` counts the
     native attributions."""
     _reset_sensors()
-    key = t.__dict__.get("_mount_key")
+    key = t._mount_key
     status, writes, latch, asked, mount = _native_guide(t, dt, use_memo)
     assert status == "done", (status, writes)
     _reset_sensors()
@@ -276,8 +276,8 @@ def _compare_guide(t, dt, use_memo=False):
     assert latch == py_latch
     if mount is not None:
         _compare_guide.attributed += 1
-        new = t.__dict__.get("_mount_key")
-        assert new is not key and new[0] is t._target_ship
+        new = t._mount_key      # owned (Stage 3c): a fresh tuple each read
+        assert new != key and new[0] is t._target_ship
         assert _slot(new[4]) == mount
     return writes, asked
 

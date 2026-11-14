@@ -310,7 +310,7 @@ TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
     EXPECT_EQ(ask.n_writes, 0);
     EXPECT_EQ(ask.resume.target, tgt);
     // Attributed (no mount subsystem): answered natively.
-    w.m.set_torpedo_mount(h, true, -1, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, -1, {0.0, 1.0, 0.0});
     const GuideResult direct = w.guide(h);
     ASSERT_EQ(direct.status, St::done);
     const Vec3 p = steer_point_native(w.m, tgt, Vec3{0.0, 1.0, 0.0}, -1,
@@ -324,11 +324,11 @@ TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
         EXPECT_EQ(resumed.writes[i].value, direct.writes[i].value);
     }
     // A mount the mirror cannot name: ask again.
-    w.m.set_torpedo_mount(h, true, kRefUnrepresentable, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, kRefUnrepresentable, {0.0, 1.0, 0.0});
     EXPECT_EQ(w.guide(h).status, St::need_steer_point);
     // A posed target's picked spot is a plain body point (no pose, no
     // bake): answered natively, the same point as unposed.
-    w.m.set_torpedo_mount(h, true, -1, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, -1, {0.0, 1.0, 0.0});
     w.m.set_i(tgt, Field::has_posed_parts, 1);
     const GuideResult posed = w.guide(h);
     ASSERT_EQ(posed.status, St::done);
@@ -339,7 +339,7 @@ TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
     // A NaN offset never matches its key (Python's != is True).
     w.m.set_i(tgt, Field::has_posed_parts, 0);
     w.m.torpedoes().set_v(h, TorpField::_target_offset, true, {kNan, 1.0, 0.0});
-    w.m.set_torpedo_mount(h, true, -1, {kNan, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, -1, {kNan, 1.0, 0.0});
     EXPECT_EQ(w.guide(h).status, St::need_steer_point);
 }
 
@@ -365,10 +365,10 @@ TEST(ProjectileGeometry, GuideAttributesTheMountNatively) {
     EXPECT_TRUE(g.attributed);
     EXPECT_EQ(g.mount, a);
     // Already attributed: nothing to attribute.
-    w.m.set_torpedo_mount(h, true, a, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, a, {0.0, 1.0, 0.0});
     EXPECT_FALSE(w.guide(h).attributed);
     // Not a ShipClass: the body point, natively, not attributed.
-    w.m.set_torpedo_mount(h, false, -1, {0.0, 0.0, 0.0});
+    w.m.set_torpedo_mount(h, false, -1, -1, {0.0, 0.0, 0.0});
     w.m.set_i(tgt, Field::is_ship_class, 0);
     const GuideResult body = w.guide(h);
     ASSERT_EQ(body.status, St::done);

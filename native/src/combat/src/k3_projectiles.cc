@@ -199,9 +199,11 @@ uint32_t report(K3Kernel::Counts& c, uint32_t seen) {
 // The walk: runs the cursor to DONE.
 class Walker {
 public:
-    Walker(Mirror& m, TransformStore& store, StepScan& scan, Session& s,
+    Walker(Mirror& m, TransformStore& store, StepScan& scan,
+           dauntless::TorpedoScan* incoming, Session& s,
            const K2Context& ctx, K3Kernel::Counts& c)
-        : m_(m), store_(store), scan_(scan), s_(s), ctx_(ctx), c_(c) {}
+        : m_(m), store_(store), scan_(scan), incoming_(incoming), s_(s),
+          ctx_(ctx), c_(c) {}
 
     K3Record run();
 
@@ -252,6 +254,7 @@ private:
     Mirror& m_;
     TransformStore& store_;
     StepScan& scan_;
+    dauntless::TorpedoScan* incoming_;
     Session& s_;
     const K2Context& ctx_;
     K3Kernel::Counts& c_;
@@ -487,9 +490,12 @@ K3Record Walker::finish() {
         slots.push_back({xi, xg});
     }
     // t._age += dt; _guide's _last_seen_target_pos, _last_target_vel,
-    // _velocity (owned by the row since native App layer Stage 3c: Python
-    // reads them at the getter, combat_torp_get_f / _get_v). `_mount_key`
-    // is still copied into Python by native_combat._k3_apply.
+    // _velocity; _steer_point's `_mount_key` (all owned by the row since
+    // native App layer Stage 3c: Python reads them at the getters,
+    // combat_torp_get_f / _get_v / _get_mount). A new velocity also goes to
+    // the torpedo's incoming-torpedo scan row (Stage 3c §3.3, our design):
+    // an id the scan does not hold (not in the scan table) is no write, and
+    // a write to a row a dirty scan still holds is replaced by its rebuild.
     for (const K3TorpWrite& w : s_.writes) {
         tt.set_f(w.torp, TorpField::_age, w.age);
         if (w.last_seen)
@@ -497,11 +503,18 @@ K3Record Walker::finish() {
                      *w.last_seen);
         if (w.last_tvel)
             tt.set_v(w.torp, TorpField::_last_target_vel, true, *w.last_tvel);
-        if (w.vel) tt.set_v(w.torp, TorpField::_velocity, true, *w.vel);
-        // `_mount_key`: its target IS the torpedo's `_target_ship` (the
-        // attributed flag), key[1:4] the offset, key[4] the mount.
+        if (w.vel) {
+            tt.set_v(w.torp, TorpField::_velocity, true, *w.vel);
+            const std::optional<int64_t>& id = row(w.torp).scan_id;
+            if (incoming_ && id)
+                incoming_->set_velocity(*id, (*w.vel)[0], (*w.vel)[1],
+                                        (*w.vel)[2]);
+        }
+        // `_mount_key = (target, x, y, z, mount)`: its target IS the
+        // torpedo's `_target_ship`, so the row reads it attributed.
         if (w.mount)
-            tt.set_mount(w.torp, true, w.mount->sub, w.mount->offset);
+            tt.set_mount(w.torp, true, w.mount->target, w.mount->sub,
+                         w.mount->offset);
     }
     // t.SetTranslateXYZ(cur_pos.x, cur_pos.y, cur_pos.z): ObjectClass's,
     // store.set_position(*self._xform, float(x), float(y), float(z)).
@@ -748,8 +761,9 @@ K3Record Walker::run() {
 
 // ── K3Kernel ─────────────────────────────────────────────────────────────────
 
-K3Kernel::K3Kernel(Mirror& m, TransformStore& store, StepScan& scan)
-    : m_(m), store_(store), scan_(scan) {
+K3Kernel::K3Kernel(Mirror& m, TransformStore& store, StepScan& scan,
+                   dauntless::TorpedoScan* incoming)
+    : m_(m), store_(store), scan_(scan), incoming_(incoming) {
     if (&store != &m.store())
         throw std::logic_error(
             "combat K3: the kernel must write the store the mirror reads");
@@ -855,7 +869,7 @@ K3Record K3Kernel::next() {
     // writes are made at DONE, after every check).
     Session before = s;
     try {
-        Walker w(m_, store_, scan_, s, ctx_, counts_);
+        Walker w(m_, store_, scan_, incoming_, s, ctx_, counts_);
         K3Record r = w.run();
         hits_ = r.hits;  // THE HITS
         return r;
@@ -881,7 +895,8 @@ void K3Kernel::abandon() {
 //       combat.apply_hit(ship, torpedo._damage, hit_point,
 //           source=torpedo._source_ship, normal=hit_normal,
 //           ship_instances=ship_instances, weapon_type="torpedo",
-//           hardpoint_weapon=torpedo, shield_point=torpedo._bubble_entry)
+//           hardpoint_weapon=torpedo, shield_point=<the hit's bubble
+//           entry>)  (tests/helpers/oracle_k3.py apply_hits)
 // every hit; one the chain cannot apply is refused (not applied; its
 // torpedo was spent by the driver's expire()).
 uint32_t K3Kernel::apply_hits(const K2PulseCtx& p,
@@ -910,8 +925,8 @@ uint32_t K3Kernel::apply_hits(const K2PulseCtx& p,
         in.damage_hull = true;
         in.has_shield_point = h.bubble.has_value();
         if (in.has_shield_point) in.shield_point = *h.bubble;
-        // On a fallback-tier bubble hit the hit point, seg_cur and
-        // `_bubble_entry` are one object (projectiles.py).
+        // On a fallback-tier bubble hit the hit point, seg_cur and the
+        // bubble entry are one object (oracle_k3.update_all).
         in.shield_point_is_point = h.hit_is_bubble;
         in.hit_weapon = p.hit_weapon;
         in.weapon_hit_type = p.weapon_hit_type;
@@ -936,7 +951,8 @@ uint32_t K3Kernel::apply_hits(const K2PulseCtx& p,
 }
 
 K3Kernel& k3_kernel() {
-    static K3Kernel k(mirror(), transform_store(), step_scan());
+    static K3Kernel k(mirror(), transform_store(), step_scan(),
+                      &dauntless::torpedo_scan());
     return k;
 }
 

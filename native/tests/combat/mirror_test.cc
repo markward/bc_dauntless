@@ -568,6 +568,55 @@ TEST(TorpedoTable, OwnedGetters) {
     EXPECT_THROW(t.get_f(h + 1, TorpField::_age), std::invalid_argument);
 }
 
+// `_mount_key` (native App layer Stage 3c, owned): the row keeps the key's
+// target handle, and its attributed flag is Python's `key[0] is
+// _target_ship`, recomputed by the row on a write of either.
+TEST(TorpedoTable, MountKeyAttributedFollowsTarget) {
+    TorpedoTable t;
+    const int64_t h = t.add(1, 0);
+    t.set_ref(h, TorpField::_target_ship, 7);
+    EXPECT_FALSE(t.get_mount(h).has_value());
+    t.set_mount(h, true, 7, 5, {1, 2, 3});
+    EXPECT_TRUE(t.find(h)->mount_attributed);
+    auto k = t.get_mount(h);
+    ASSERT_TRUE(k.has_value());
+    EXPECT_EQ(k->target, 7);
+    EXPECT_EQ(k->sub, 5);
+    EXPECT_EQ(k->offset, (Vec3{1, 2, 3}));
+    t.set_ref(h, TorpField::_target_ship, 8);       // retarget
+    EXPECT_FALSE(t.find(h)->mount_attributed);
+    EXPECT_EQ(t.get_mount(h)->target, 7);           // the key is kept
+    t.set_ref(h, TorpField::_target_ship, 7);
+    EXPECT_TRUE(t.find(h)->mount_attributed);
+    t.set_ref(h, TorpField::_source_ship, 8);       // another ref: no effect
+    EXPECT_TRUE(t.find(h)->mount_attributed);
+    // None is None.
+    t.set_ref(h, TorpField::_target_ship, -1);
+    t.set_mount(h, true, -1, -1, {0, 0, 0});
+    EXPECT_TRUE(t.find(h)->mount_attributed);
+    // An unnamed target is never attributed: the row cannot tell.
+    t.set_ref(h, TorpField::_target_ship, kRefUnrepresentable);
+    t.set_mount(h, true, kRefUnrepresentable, -1, {0, 0, 0});
+    EXPECT_FALSE(t.find(h)->mount_attributed);
+    // No key.
+    t.set_ref(h, TorpField::_target_ship, 7);
+    t.set_mount(h, false, -1, -1, {0, 0, 0});
+    EXPECT_FALSE(t.find(h)->mount_attributed);
+    EXPECT_FALSE(t.get_mount(h).has_value());
+    EXPECT_THROW(t.get_mount(h + 1), std::invalid_argument);
+}
+
+// The incoming-torpedo scan key (the torpedo's GetObjID), set at add.
+TEST(TorpedoTable, ScanIdSetAtAdd) {
+    TorpedoTable t;
+    const int64_t a = t.add(1, 0, 42);
+    const int64_t b = t.add(2, 0);
+    EXPECT_EQ(t.find(a)->scan_id, std::optional<int64_t>{42});
+    EXPECT_FALSE(t.find(b)->scan_id.has_value());
+    t.reorder({b, a});
+    EXPECT_EQ(t.find(a)->scan_id, std::optional<int64_t>{42});
+}
+
 TEST(TorpedoTable, ReorderKeepsRowsDropsAbsent) {
     TorpedoTable t;
     int64_t a = t.add(1, 0), b = t.add(2, 0), c = t.add(3, 0);
@@ -610,9 +659,16 @@ TEST(MirrorK3, PyIdAndTorpedoRefs) {
     int64_t h = tt.add(9, 1);
     f.m.set_torpedo_ref(h, TorpField::_target_ship, o);
     f.m.set_torpedo_ref(h, TorpField::_containing_set, s);
-    f.m.set_torpedo_mount(h, true, sub, {1, 2, 3});
+    f.m.set_torpedo_mount(h, true, o, sub, {1, 2, 3});
     EXPECT_EQ(f.m.torpedo_ref(*tt.find(h), TorpField::_target_ship), o);
     EXPECT_EQ(f.m.torpedo_ref(*tt.find(h), TorpField::_mount_key), sub);
+    EXPECT_EQ(f.m.torpedo_mount_target(*tt.find(h)), o);
+    EXPECT_TRUE(tt.find(h)->mount_attributed);
+    // The key's target is an Object, its mount a Subsystem.
+    EXPECT_THROW(f.m.set_torpedo_mount(h, true, s, sub, {1, 2, 3}),
+                 std::invalid_argument);
+    EXPECT_THROW(f.m.set_torpedo_mount(h, true, o, s, {1, 2, 3}),
+                 std::invalid_argument);
     // Kinds are checked: a Set is not a target, an Object is not a set.
     EXPECT_THROW(f.m.set_torpedo_ref(h, TorpField::_target_ship, s),
                  std::invalid_argument);
@@ -627,6 +683,7 @@ TEST(MirrorK3, PyIdAndTorpedoRefs) {
     f.m.unregister_row(o);
     EXPECT_EQ(f.m.torpedo_ref(*tt.find(h), TorpField::_target_ship),
               kRefUnrepresentable);
+    EXPECT_EQ(f.m.torpedo_mount_target(*tt.find(h)), kRefUnrepresentable);
     f.m.set_torpedo_ref(h, TorpField::_target_ship, -1);
     EXPECT_EQ(f.m.torpedo_ref(*tt.find(h), TorpField::_target_ship), -1);
     // The globals carry the lead term; clear() empties the table.

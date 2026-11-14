@@ -41,6 +41,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from engine.systems import frames  # noqa: E402
+from tests.helpers import k3_fight  # noqa: E402
 from tests.unit.test_native_k3_dispatch import (  # noqa: E402
     DT, GALAXY_VORCHA, World, _Unnamed, _both, _calls, _hx)
 
@@ -353,7 +354,11 @@ def test_k3_walk_makes_no_python_call(monkeypatch):
         real_next, real_end = _h.combat_k3_next, _h.combat_k3_end
 
         def hook(frame, event, arg):
-            if event == "call" and frame.f_code not in skip:
+            # The test's own wrappers, and the hit spy the World installs
+            # (k3_fight.spy_k3_hits reads the DONE record as it returns),
+            # are not the engine's Python.
+            if event == "call" and frame.f_code not in skip and \
+                    frame.f_code.co_filename != k3_fight.__file__:
                 calls.append(frame.f_code.co_name)
 
         def wrapped_next():

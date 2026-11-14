@@ -28,6 +28,7 @@
 #include "dauntless/combat/sensor_detect.h"
 #include "dauntless/combat/step_scan.h"
 #include "dauntless/combat/torpedo_table.h"
+#include "dauntless/torpedo_scan.h"
 #include "dauntless/transform_store.h"
 
 using namespace dauntless::combat;
@@ -64,7 +65,9 @@ struct World {
     TransformStore store;
     Mirror m{store};
     StepScan scan;
-    K3Kernel k{m, store, scan};
+    // The incoming-torpedo scan K3 keeps in step (Stage 3c §3.3).
+    dauntless::TorpedoScan incoming{store};
+    K3Kernel k{m, store, scan, &incoming};
     FakeHost host;
     int64_t set = -1;
     int64_t next_id = 1;
@@ -142,11 +145,12 @@ struct World {
     // A torpedo row (BC's ctor defaults), appended to `_active`.
     int64_t torp(const std::string& name, const Vec3& pos, const Vec3& v,
                  int64_t target = -1, int64_t source = -1,
-                 int64_t in_set = -3) {
+                 int64_t in_set = -3,
+                 std::optional<int64_t> scan_id = std::nullopt) {
         auto [i, g] = store.alloc();
         store.set_position(i, g, pos[0], pos[1], pos[2]);
         auto& t = m.torpedoes();
-        const int64_t h = t.add(i, g);
+        const int64_t h = t.add(i, g, scan_id);
         t.set_f(h, TorpField::_age, 0.0);
         t.set_f(h, TorpField::_ttl, 60.0);
         t.set_f(h, TorpField::_guidance_lifetime, 4.0);
@@ -517,7 +521,7 @@ TEST(K3Projectiles, PickSteersAtPlainPointNatively) {
         if (posed) w.m.set_part_poses(x, {shift});
         const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x);
         w.m.torpedoes().set_v(t, TorpField::_target_offset, true, {1, 0, 0});
-        w.m.set_torpedo_mount(t, true, -1, {1, 0, 0});
+        w.m.set_torpedo_mount(t, true, x, -1, {1, 0, 0});
         const GuideResult want = guide_torpedo_resume(
             w.m, w.row(t), kDt, GuideResume{x, 60.0, {0, 0, 0}},
             Vec3{1.0, 100.0, 0.0});
@@ -558,7 +562,7 @@ TEST(K3Projectiles, PosedTargetMountSteersNatively) {
         if (c == kStale) w.m.set_part_gen(w.m.part_gen() + 1);
         const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x);
         w.m.torpedoes().set_v(t, TorpField::_target_offset, true, {1, 0, 0});
-        w.m.set_torpedo_mount(t, true, mnt, {1, 0, 0});
+        w.m.set_torpedo_mount(t, true, x, mnt, {1, 0, 0});
         w.begin();
         const auto& n = w.k.counts();
         if (c == kNative || c == kOffMount) {
@@ -610,7 +614,7 @@ TEST(K3Projectiles, UnattributedMountAttributedNatively) {
     const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, x);
     w.m.torpedoes().set_v(t, TorpField::_target_offset, true, off);
     // A stale key: another offset.
-    w.m.set_torpedo_mount(t, true, b, {2.0, 0.0, 0.0});
+    w.m.set_torpedo_mount(t, true, x, b, {2.0, 0.0, 0.0});
     const GuideResult want = guide_torpedo_resume(
         w.m, w.row(t), kDt, GuideResume{x, 60.0, {0, 0, 0}},
         steer_point_native(w.m, x, off, a, {0, 0, 0}));
@@ -624,8 +628,9 @@ TEST(K3Projectiles, UnattributedMountAttributedNatively) {
     EXPECT_EQ(wt.mount->target, x);
     EXPECT_EQ(wt.mount->offset, off);
     EXPECT_EQ(wt.mount->sub, a);
-    // The row holds the key now (Python copies it without pushing).
+    // The row holds the key now (owned: Python reads it at the getter).
     EXPECT_TRUE(w.row(t).mount_attributed);
+    EXPECT_EQ(w.row(t).mount_target, x);
     EXPECT_EQ(w.row(t).mount_sub, a);
     EXPECT_EQ(w.row(t).mount_offset, off);
     w.k.end();
@@ -638,6 +643,35 @@ TEST(K3Projectiles, UnattributedMountAttributedNatively) {
     w.k.end();
     EXPECT_EQ(w.k.counts().native_attributions, 1);
     EXPECT_TRUE(w.refused().empty());
+}
+
+// The incoming-torpedo scan's velocity (Stage 3c §3.3): DONE writes each
+// stepped torpedo's new velocity into its scan row, keyed by the row's scan
+// id; a row with no scan id leaves the scan alone, and an id the scan does
+// not hold is nothing to write.
+TEST(K3Projectiles, DoneWritesTheIncomingScanVelocity) {
+    World w;
+    const int64_t x = w.listed("X", 0, 100, 0);
+    const int64_t t = w.torp("T", {50, 0, 0}, {0, 60, 0}, x, -1, -3, 42);
+    const int64_t u = w.torp("U", {-50, 0, 0}, {0, 60, 0}, x);
+    const int64_t v = w.torp("V", {0, 0, 50}, {0, 60, 0}, x, -1, -3, 99);
+    for (const int64_t h : {t, u}) {
+        const TorpedoRow& r = w.row(h);
+        w.incoming.add(h == t ? 42 : 43,
+                       static_cast<uint32_t>(r.xform_index),
+                       static_cast<uint32_t>(r.xform_gen), 0, 60, 0, false,
+                       0, 7);
+    }
+    w.begin();
+    const K3Record r = w.done();
+    const K3TorpWrite& wt = w.write_of(r, t);
+    const K3TorpWrite& wu = w.write_of(r, u);
+    ASSERT_TRUE(wt.vel && wu.vel && w.write_of(r, v).vel);
+    ASSERT_NE(*wt.vel, (Vec3{0, 60, 0}));
+    EXPECT_EQ(w.incoming.velocity(42), std::optional<Vec3>(*wt.vel));
+    EXPECT_EQ(w.incoming.velocity(43), std::optional<Vec3>(Vec3{0, 60, 0}));
+    EXPECT_FALSE(w.incoming.velocity(99).has_value());
+    w.k.end();
 }
 
 // A mount order entry the mirror cannot name (or a freed row) before any

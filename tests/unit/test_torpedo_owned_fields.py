@@ -180,3 +180,137 @@ def test_off_main_write_is_queued_until_the_drain(src, monkeypatch):
     assert _hex(t._age) == _hex(3.25)
     assert _hex(t._last_target_vel) == _hex(TGPoint3(1.0, 0.0, 0.0))
     assert "_age" not in t.__dict__
+
+
+# ── Task 3: `_mount_key` owned, the scan velocity native ────────────────────
+
+def _guided(src, at=(0.0, 100.0, 50.0), name="TorpOwnedTarget"):
+    """A torpedo at the origin aimed at a target-local offset of a ship in
+    the source's set (K3 attributes the offset's mount natively)."""
+    target = App.ShipClass_Create(name)
+    App.g_kSetManager._sets[SET].AddObjectToSet(target, name)
+    target.SetTranslateXYZ(*at)
+    t = Torpedo()
+    t._source_ship = src
+    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    t._target_ship = target
+    t.SetTargetOffset(TGPoint3(0.5, 1.0, -0.25))
+    projectiles.register(t)
+    return t, target
+
+
+def test_mount_key_owned(src):
+    t, target = _guided(src)
+    assert t._mount_key is None
+    _step()
+    key = t._mount_key
+    assert key is not None and key[0] is target
+    assert tuple(float(c).hex() for c in key[1:4]) == (
+        (0.5).hex(), (1.0).hex(), (-0.25).hex())
+    assert "_mount_key" not in t.__dict__
+    # A Python write is owned too, and an object the mirror cannot name
+    # reads back as itself.
+    stranger = object()
+    t._mount_key = (stranger, 1, 2.5, 3, None)
+    assert "_mount_key" not in t.__dict__
+    key = t._mount_key
+    assert key[0] is stranger and key[4] is None
+    assert tuple(float(c).hex() for c in key[1:4]) == (
+        (1.0).hex(), (2.5).hex(), (3.0).hex())
+    # Expiry hands the row's key back to __dict__.
+    t._mount_key = (target, 0.5, 1.0, -0.25, None)
+    projectiles.expire(t)
+    assert t.__dict__["_mount_key"][0] is target
+
+
+def test_mount_key_rejects_a_malformed_key(src):
+    t, _target = _guided(src)
+    for bad in ((1, 2), "key", (None, "x", 0.0, 0.0, None)):
+        with pytest.raises(TypeError):
+            t._mount_key = bad
+    assert t._mount_key is None
+
+
+def test_retarget_clears_attribution(src):
+    t, target = _guided(src)
+    other = App.ShipClass_Create("TorpOwnedOther")
+    App.g_kSetManager._sets[SET].AddObjectToSet(other, "TorpOwnedOther")
+    other.SetTranslateXYZ(0.0, 100.0, -50.0)
+    _step()
+    assert t._mount_key[0] is target
+    assert _h.combat_torp_dump(t.__dict__["_k3_row"])["mount_attributed"] == 1
+    t._target_ship = other
+    assert _h.combat_torp_dump(t.__dict__["_k3_row"])["mount_attributed"] == 0
+    assert t._mount_key[0] is target            # the key itself is kept
+    _step()
+    assert t._mount_key[0] is other             # re-attributed
+    assert "_mount_key" not in t.__dict__
+    # The flag follows `_target_ship` writes, decided by the row alone.
+    t._target_ship = target
+    assert _h.combat_torp_dump(t.__dict__["_k3_row"])["mount_attributed"] == 0
+    t._target_ship = other
+    assert _h.combat_torp_dump(t.__dict__["_k3_row"])["mount_attributed"] == 1
+
+
+def _scan_spy(monkeypatch):
+    from engine.appc import torpedo_scan
+    calls = []
+    cls = type(torpedo_scan.get_scan())
+    orig = cls.set_velocity
+
+    def spy(scan, tid, vx, vy, vz):
+        calls.append(tid)
+        return orig(scan, tid, vx, vy, vz)
+    monkeypatch.setattr(cls, "set_velocity", spy)
+    return calls
+
+
+def test_scan_velocity_written_natively(src, monkeypatch):
+    """K3 steers a torpedo flying across an observer onto it; the incoming
+    query sees the new heading the tick after, with no Python
+    `set_velocity` (K3 writes the scan row itself)."""
+    observer = App.ShipClass_Create("TorpOwnedObserver")
+    App.g_kSetManager._sets[SET].AddObjectToSet(observer, "TorpOwnedObserver")
+    observer.SetTranslateXYZ(0.0, 0.0, 0.0)
+    t = Torpedo()
+    t._source_ship = src
+    t.SetTranslateXYZ(0.0, 100.0, 0.0)
+    t._velocity = TGPoint3(10.0, 0.0, 0.0)      # across, not closing
+    t._target_ship = observer
+    t.SetMaxAngularAccel(10.0)
+    projectiles.register(t)
+    ask = lambda: App.AIScriptAssist_GetIncomingTorpIDsInSet(  # noqa: E731
+        observer, None, 1.0e6, 0, 0)
+    assert ask() == []                          # the scan is live from here
+    calls = _scan_spy(monkeypatch)
+    rebuilt = []
+    monkeypatch.setattr(projectiles, "_scan_rebuild",
+                        lambda scan, _r=projectiles._scan_rebuild:
+                        rebuilt.append(1) or _r(scan))
+    _step()
+    assert t._velocity.y < 0.0                  # K3 turned it inward
+    assert ask() == [t.GetObjID()]
+    assert calls == [] and rebuilt == []
+
+
+def test_python_velocity_write_off_main_reaches_the_scan_at_the_drain(
+        src, monkeypatch):
+    """The K3 row and the scan row take a Python `_velocity` write at the
+    same moment: off the main thread both wait for the drain."""
+    t = _fire(src)
+    projectiles.incoming_ids(src, 1.0, 0, False)     # the scan live
+    calls = _scan_spy(monkeypatch)
+    real = nc._get_ident
+    monkeypatch.setattr(nc, "_get_ident", lambda: -1)
+    t._velocity = TGPoint3(0.0, 0.0, 5.0)
+    monkeypatch.setattr(nc, "_get_ident", real)
+    assert calls == []
+    assert _hex(t._velocity) == _hex(TGPoint3(0.0, 10.0, 0.0))
+    nc.drain()
+    assert calls == [t.GetObjID()]
+    assert _hex(t._velocity) == _hex(TGPoint3(0.0, 0.0, 5.0))
+
+
+def test_no_bubble_entry():
+    assert not hasattr(Torpedo, "_bubble_entry")
+    assert not hasattr(Torpedo(), "_bubble_entry")

@@ -1405,14 +1405,25 @@ void Mirror::set_torpedo_ref(int64_t torp, TorpField f, int64_t ref) {
     torpedoes_.set_ref(torp, f, ref);
 }
 
-void Mirror::set_torpedo_mount(int64_t torp, bool attributed, int64_t sub,
-                               const Vec3& offset) {
-    if (sub != -1 && sub != kRefUnrepresentable &&
-        !ref_live(sub, Kind::Subsystem))
-        throw std::invalid_argument(
-            "torpedo table: ref target stale or wrong kind (field "
-            "_mount_key)");
-    torpedoes_.set_mount(torp, attributed, sub, offset);
+void Mirror::set_torpedo_mount(int64_t torp, bool set, int64_t target,
+                               int64_t sub, const Vec3& offset) {
+    if (set) {
+        auto bad_ref = [this](int64_t ref, Kind want) {
+            return ref != -1 && ref != kRefUnrepresentable &&
+                   !ref_live(ref, want);
+        };
+        if (bad_ref(target, Kind::Object) || bad_ref(sub, Kind::Subsystem))
+            throw std::invalid_argument(
+                "torpedo table: ref target stale or wrong kind (field "
+                "_mount_key)");
+    }
+    torpedoes_.set_mount(torp, set, target, sub, offset);
+}
+
+int64_t Mirror::torpedo_mount_target(const TorpedoRow& row) const {
+    const int64_t t = row.mount_target;
+    if (t >= 0 && !ref_live(t, Kind::Object)) return kRefUnrepresentable;
+    return t;
 }
 
 int64_t Mirror::torpedo_ref(const TorpedoRow& row, TorpField f) const {

@@ -16761,6 +16761,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("torpedo_scan_set_group", [](std::int64_t id, std::int64_t group) {
               dauntless::torpedo_scan().set_group(id, group);
           });
+    m.def("torpedo_scan_velocity", [](std::int64_t id) -> py::object {
+              auto v = dauntless::torpedo_scan().velocity(id);
+              if (!v) return py::none();
+              return py::make_tuple((*v)[0], (*v)[1], (*v)[2]);
+          });
     m.def("torpedo_scan_clear", []() { dauntless::torpedo_scan().clear(); });
     m.def("torpedo_scan_size", []() { return dauntless::torpedo_scan().size(); });
     m.def("torpedo_scan_incoming",
@@ -17615,11 +17620,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 return d;
             });
             m.def("combat_torp_add",
-                  [](std::int64_t xi, std::int64_t xg) {
-                      return cb::mirror().torpedoes().add(xi, xg);
+                  [](std::int64_t xi, std::int64_t xg,
+                     std::optional<std::int64_t> scan_id) {
+                      return cb::mirror().torpedoes().add(xi, xg, scan_id);
                   },
                   py::arg("xform_index"), py::arg("xform_gen"),
-                  "Append a row (the torpedo's transform handle); returns "
+                  py::arg("scan_id") = py::none(),
+                  "Append a row (the torpedo's transform handle and its "
+                  "incoming-torpedo scan id, GetObjID, or None); returns "
                   "its handle.");
             m.def("combat_torp_drop", [](std::int64_t h) {
                 return cb::mirror().torpedoes().drop(h);
@@ -17645,12 +17653,27 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   [tfld](std::int64_t h, int f, std::int64_t ref) {
                       cb::mirror().set_torpedo_ref(h, tfld(f), ref);
                   });
+            // `_mount_key` (owned, Stage 3c): set False for None; target
+            // an Object handle, sub a Subsystem handle (each -1 None or
+            // -2). The row decides the attributed flag.
             m.def("combat_torp_set_mount",
-                  [](std::int64_t h, bool attributed, std::int64_t sub,
-                     double x, double y, double z) {
-                      cb::mirror().set_torpedo_mount(h, attributed, sub,
+                  [](std::int64_t h, bool set, std::int64_t target,
+                     std::int64_t sub, double x, double y, double z) {
+                      cb::mirror().set_torpedo_mount(h, set, target, sub,
                                                      {x, y, z});
                   });
+            // None, or (attributed, target, x, y, z, sub): the handles
+            // re-checked (a since-freed row reads -2). ValueError: a stale
+            // torpedo handle.
+            m.def("combat_torp_get_mount", [](std::int64_t h) -> py::object {
+                auto& mi = cb::mirror();
+                const cb::TorpedoRow& r = mi.torpedoes().checked(h);
+                if (!r.mount_set) return py::none();
+                return py::make_tuple(
+                    r.mount_attributed, mi.torpedo_mount_target(r),
+                    r.mount_offset[0], r.mount_offset[1], r.mount_offset[2],
+                    mi.torpedo_ref(r, cb::TorpField::_mount_key));
+            });
             m.def("combat_torp_set_unrepresentable",
                   [tfld](std::int64_t h, int f) {
                       cb::mirror().torpedoes().set_unrepresentable(h, tfld(f));
@@ -17757,9 +17780,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 d["cset"] = mi.torpedo_ref(r, cb::TorpField::_containing_set);
                 d["last_seen"] = opt(r.last_seen_set, r.last_seen);
                 d["last_tvel"] = opt(r.last_tvel_set, r.last_tvel);
+                d["mount_set"] = r.mount_set ? 1 : 0;
+                d["mount_target"] = mi.torpedo_mount_target(r);
                 d["mount_sub"] = mi.torpedo_ref(r, cb::TorpField::_mount_key);
                 d["mount_attributed"] = r.mount_attributed ? 1 : 0;
                 d["mount_offset"] = vec(r.mount_offset);
+                d["scan_id"] = r.scan_id ? py::object(py::int_(*r.scan_id))
+                                         : py::object(py::none());
                 py::list bad;
                 for (int i = 0; i < static_cast<int>(cb::TorpField::kCount);
                      ++i)

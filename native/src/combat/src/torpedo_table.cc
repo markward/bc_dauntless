@@ -4,6 +4,8 @@
 
 #include "dauntless/combat/torpedo_table.h"
 
+#include "dauntless/combat/mirror.h"  // kRefUnrepresentable
+
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -25,6 +27,12 @@ static_assert(sizeof(kNames) / sizeof(kNames[0]) ==
 
 uint32_t bit(TorpField f) { return 1u << static_cast<uint32_t>(f); }
 
+// Python's `key[0] is _target_ship` by handle (torpedo_table.h).
+void attribute(TorpedoRow& r) {
+    r.mount_attributed = r.mount_set && r.mount_target == r.target &&
+                         r.mount_target != kRefUnrepresentable;
+}
+
 [[noreturn]] void bad(const char* what, TorpField f) {
     throw std::invalid_argument(std::string("torpedo table: ") + what +
                                 " (field " + torp_field_name(f) + ")");
@@ -40,12 +48,14 @@ const char* torp_field_name(TorpField f) {
     return kNames[i];
 }
 
-int64_t TorpedoTable::add(int64_t xform_index, int64_t xform_gen) {
+int64_t TorpedoTable::add(int64_t xform_index, int64_t xform_gen,
+                          std::optional<int64_t> scan_id) {
     TorpedoRow row;
     const int64_t h = next_++;
     row.handle = h;
     row.xform_index = xform_index;
     row.xform_gen = xform_gen;
+    row.scan_id = scan_id;
     index_.emplace(h, rows_.size());
     rows_.push_back(std::move(row));
     return h;
@@ -149,7 +159,10 @@ void TorpedoTable::set_v(int64_t h, TorpField f, bool is_set, const Vec3& v) {
 void TorpedoTable::set_ref(int64_t h, TorpField f, int64_t ref) {
     TorpedoRow& r = checked(h);
     switch (f) {
-        case TorpField::_target_ship: r.target = ref; break;
+        case TorpField::_target_ship:
+            r.target = ref;
+            attribute(r);
+            break;
         case TorpField::_source_ship: r.source = ref; break;
         case TorpField::_containing_set: r.cset = ref; break;
         default: bad("not a ref field", f);
@@ -157,13 +170,25 @@ void TorpedoTable::set_ref(int64_t h, TorpField f, int64_t ref) {
     r.unrepresentable &= ~bit(f);
 }
 
-void TorpedoTable::set_mount(int64_t h, bool attributed, int64_t sub,
-                             const Vec3& off) {
+void TorpedoTable::set_mount(int64_t h, bool set, int64_t target,
+                             int64_t sub, const Vec3& off) {
     TorpedoRow& r = checked(h);
-    r.mount_attributed = attributed;
-    r.mount_sub = sub;
-    r.mount_offset = off;
+    r.mount_set = set;
+    r.mount_target = set ? target : -1;
+    r.mount_sub = set ? sub : -1;
+    r.mount_offset = set ? off : Vec3{0, 0, 0};
+    attribute(r);
     r.unrepresentable &= ~bit(TorpField::_mount_key);
+}
+
+std::optional<TorpedoTable::MountKey> TorpedoTable::get_mount(
+        int64_t h) const {
+    const TorpedoRow* r = find(h);
+    if (!r)
+        throw std::invalid_argument("torpedo table: stale or unknown handle " +
+                                    std::to_string(h));
+    if (!r->mount_set) return std::nullopt;
+    return MountKey{r->mount_target, r->mount_offset, r->mount_sub};
 }
 
 double TorpedoTable::get_f(int64_t h, TorpField f) const {

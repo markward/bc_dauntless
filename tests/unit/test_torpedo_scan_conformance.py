@@ -119,6 +119,19 @@ def test_order_survives_removal(backend):
     assert scan.size() == 101
 
 
+def test_velocity_reads_the_row(backend):
+    """A row's velocity, read back (the K3 kernel's scan write and the
+    `_velocity` setter's are compared through it)."""
+    scan, _store, torp = backend
+    torp(1, (0, 10, 0), (1.0, 2.0, 3.0))
+    assert scan.velocity(1) == (1.0, 2.0, 3.0)
+    scan.set_velocity(1, 4, 5, 6)
+    assert scan.velocity(1) == (4.0, 5.0, 6.0)
+    assert scan.velocity(2) is None
+    scan.remove(1)
+    assert scan.velocity(1) is None
+
+
 def test_updates_and_live_positions(backend):
     scan, store, torp = backend
     h = torp(1, (0, 1000, 0), (0, 50, 0))
@@ -266,7 +279,10 @@ def test_expire_and_every_list_mutation_are_seen(space):
     assert _ids(ship) == []
 
 
-def test_a_replaced_list_falls_back_to_the_walk(space, monkeypatch):
+def test_a_replaced_list_rebuilds_the_table(space, monkeypatch):
+    """`_active` replaced by a plain list: nothing keeps the table in step,
+    so every query rebuilds it from the list (native App layer Stage 3c
+    §3.4: no Python walk answers instead)."""
     ship = _ship(space, 0, 0, 0)
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(0, 100, 0)
@@ -274,6 +290,14 @@ def test_a_replaced_list_falls_back_to_the_walk(space, monkeypatch):
     space.AddObjectToSet(t, "Loose")
     monkeypatch.setattr(projectiles, "_active", [t])
     assert _ids(ship) == [t.GetObjID()]
+    # A change no hook sees (the list is plain) is still answered.
+    u = projectiles.Torpedo()
+    u.SetTranslateXYZ(0, -100, 0)
+    u._velocity = TGPoint3(0, 50, 0)
+    space.AddObjectToSet(u, "Loose2")
+    projectiles._active[:] = [u]           # same length: no size mismatch
+    assert _ids(ship) == [u.GetObjID()]
+    assert not hasattr(projectiles, "_walk_incoming_ids")
 
 
 def test_the_backend_follows_the_transform_store():

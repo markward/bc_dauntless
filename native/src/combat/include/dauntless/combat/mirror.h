@@ -773,9 +773,14 @@ public:
     // _containing_set: Set). Throws std::invalid_argument for a stale
     // torpedo handle or a live ref of the wrong kind / a stale ref.
     void set_torpedo_ref(int64_t torp, TorpField f, int64_t ref);
-    // `_mount_key`: `sub` a Subsystem handle, -1 or kRefUnrepresentable.
-    void set_torpedo_mount(int64_t torp, bool attributed, int64_t sub,
-                           const Vec3& offset);
+    // `_mount_key` (`set` false: None): `target` an Object handle and
+    // `sub` a Subsystem handle, each -1 or kRefUnrepresentable too. The
+    // row recomputes its attributed flag (torpedo_table.h).
+    void set_torpedo_mount(int64_t torp, bool set, int64_t target,
+                           int64_t sub, const Vec3& offset);
+    // The key's target, re-checked as torpedo_ref (a since-freed row reads
+    // kRefUnrepresentable).
+    int64_t torpedo_mount_target(const TorpedoRow& row) const;
     // A torpedo row's ref (the three refs and _mount_key's subsystem),
     // re-checked: a since-freed row reads kRefUnrepresentable (-2), NOT -1
     // as get_ref does -- the torpedo holds its referents strongly, so a dead

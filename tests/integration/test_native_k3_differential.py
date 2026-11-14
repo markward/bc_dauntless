@@ -35,8 +35,8 @@ mount attributed and the posed steer point computed natively), a target
 inside a dense MetaNebula with guided shots at it (every can_detect at it
 breaks its lock: the latch the record compares). Half the ships carry a
 shield hull box, so shots meet
-the bubble (the fallback tier: hit point, ``_bubble_entry`` and the hit's
-shield_point ONE object).
+the bubble (the fallback tier: the hit point and the hit's shield_point ONE
+object, as its HIT_PRESENT delivers them).
 
 K4: max_count is raised to 11 (player + the 8 ring ships + 2: the engine's
 ``select_eligible`` default, which K4 reads, and the oracle's), so its cut
@@ -565,7 +565,7 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     hits = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert hits and all(e[4] is not None for e in hits)
     assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in ref.rec.events)
-    assert any(ref.rec.scan_writes.values())
+    assert ref.rec.scan_rows > 0 and nat.rec.scan_rows > 0
 
 
 def test_two_hits_on_one_ship_same_tick(monkeypatch, odd_hull_box):

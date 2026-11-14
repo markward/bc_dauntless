@@ -8,14 +8,14 @@ recorder labels every ship and torpedo by first sight (the two arms create
 them in the same order), spies on the calls a torpedo step makes, and
 records after every tick everything Task 5's dispatch test compares
 (tests/unit/test_native_k3_dispatch.py) -- every torpedo in flight (or that
-left flight this tick): position, velocity, age, guidance fields, mount key,
-bubble entry (floats by .hex()); the K3 step's hits; every hit as its
-HIT_PRESENT delivers it (spy_hits), and in
+left flight this tick): position, velocity, age, guidance fields, mount key
+(floats by .hex()); the K3 step's hits; every hit as its
+HIT_PRESENT delivers it (spy_hits: its shield point too), and in
 the same log every beam contact, hit VFX spawn and shield hit (the
 presentation: spy_presentation, round trips Task 5; compared per tick as a
 multiset, compare_calls); the
-incoming-torpedo table's velocity writes (a per-tick multiset) and its
-incoming_ids answer -- plus what the phase adds: every ship's death, hull and
+incoming-torpedo table's velocity per torpedo (while the table is live)
+and its incoming_ids answer -- plus what the phase adds: every ship's death, hull and
 shield faces, ``damage_eligibility._current`` (see eligibility_view: ids
 differ between the arms, so ties are named by rank) together with whether it
 equals K4's frozen oracle (tests/helpers/oracle_k4.py) on the same objects,
@@ -326,17 +326,36 @@ def spy_hits(mp, calls, tick, label, hexer=None, after=None):
 
 
 def spy_k3_hits(mp, row):
-    """The native K3 step's hits as _k3_walk hands them to _k3_apply_hits
-    (after the expiries), and the K3 oracle's as its install hands them to
-    oracle_k3.apply_hits, each through `row(torpedo, ship, point, normal)`
-    -- the row an update_all spy logs for Python's returned hits."""
+    """The native K3 step's hits and the K3 oracle's, each through
+    `row(torpedo, ship, point, normal)` -- the row an update_all spy logs
+    for Python's returned hits. Native: read off the DONE record as
+    combat_k3_next returns it (torpedoes resolved before any expire drops
+    their rows; a bubble hit's point is the bubble, the fallback tier's
+    hit_is_bubble) and logged when _k3_walk hands the step to
+    _k3_apply_hits, after the expiries. The oracle: as its install hands
+    them to oracle_k3.apply_hits. The shield point a hit is presented with
+    is the HIT_PRESENT row's (spy_hits; Stage 3c: no `_bubble_entry`)."""
     from tests.helpers import oracle_k3
+    pending = []
+    real_next = _h.combat_k3_next
+
+    def next_spy():
+        rec = real_next()
+        rows = nc._k3_rows
+        pending[:] = [(rows[th], sh, bubble if is_bubble else point, normal)
+                      for th, sh, point, _tier, normal, bubble, is_bubble
+                      in rec[3]]
+        return rec
+
+    mp.setattr(_h, "combat_k3_next", next_spy)
     apply = nc._k3_apply_hits
 
-    def apply_spy(hits, ship_instances, walk, _orig=apply):
-        for t, ship, point, normal in hits:
-            row(t, ship, point, normal)
-        return _orig(hits, ship_instances, walk)
+    def apply_spy(ship_instances, walk, _orig=apply):
+        for t, sh, point, normal in pending:
+            row(t, walk.obj(sh), TGPoint3(*point),
+                None if normal is None else TGPoint3(*normal))
+        pending.clear()
+        return _orig(ship_instances, walk)
 
     mp.setattr(nc, "_k3_apply_hits", apply_spy)
     oracle_apply = oracle_k3.apply_hits
@@ -512,7 +531,7 @@ class Recorder:
         self.log = []
         self.calls = []
         self.events = []
-        self.scan_writes = {}
+        self.scan_rows = 0       # scan velocities compared (_scan_rows)
         self.k4 = {"tie_at_cut": 0, "cross_frame": 0}
         self.eligible = None
         self.tally = None
@@ -575,8 +594,7 @@ class Recorder:
         def hit_row(t, ship, point, normal):
             self.calls.append((
                 "hit", self.tick, self.label(t), self.label(ship),
-                hx(point), hx(normal), hx(t._bubble_entry),
-                point is t._bubble_entry))
+                hx(point), hx(normal)))
 
         def update_spy(dt, ships, *, ship_instances=None):
             hits = update_all(dt, ships, ship_instances=ship_instances)
@@ -626,18 +644,8 @@ class Recorder:
 
         mp.setattr(damage_eligibility, "update", eligibility_spy)
 
-        scan_cls = type(torpedo_scan.get_scan())
-        set_velocity = scan_cls.set_velocity
         by_objid = {}
         self._by_objid = by_objid
-
-        def set_velocity_spy(scan, tid, vx, vy, vz, _orig=set_velocity):
-            label = by_objid.get(tid, tid)
-            self.scan_writes.setdefault(self.tick, []).append(
-                (label, hx((float(vx), float(vy), float(vz)))))
-            return _orig(scan, tid, vx, vy, vz)
-
-        mp.setattr(scan_cls, "set_velocity", set_velocity_spy)
 
         orig = App.g_kEventManager.AddEvent
 
@@ -672,15 +680,33 @@ class Recorder:
 
     def _torp_row(self, t):
         d = t.__dict__
-        key = d.get("_mount_key")
+        key = t._mount_key
         if key is not None:
             key = (self.label(key[0]), hx(key[1]), hx(key[2]), hx(key[3]),
                    self.label(key[4]))
         return (self.label(t), t in projectiles._active,
                 hx(t.GetTranslate()), hx(t._velocity), hx(t._age),
                 hx(t._last_seen_target_pos),
-                hx(t._last_target_vel), key, hx(t._bubble_entry),
+                hx(t._last_target_vel), key,
                 self.label(d.get("_target_ship")))
+
+    def _scan_rows(self):
+        """Each in-flight torpedo's incoming-torpedo scan velocity, while
+        the scan is live (not dirty: a dirty scan's rows wait for their
+        rebuild): Python's setter writes it in the reference arm, the K3
+        kernel in the native one (Stage 3c §3.3)."""
+        if projectiles._scan_dirty:
+            return None
+        scan = torpedo_scan.get_scan()
+        out = []
+        for t in projectiles._active:
+            if isinstance(t, Torpedo):
+                v = scan.velocity(t.GetObjID())
+                out.append((self.label(t), None if v is None else hx(
+                    tuple(float(c) for c in v))))
+                if v is not None:
+                    self.scan_rows += 1
+        return out
 
     def record(self):
         for t in projectiles._active:
@@ -705,8 +731,7 @@ class Recorder:
                    for b in self.ships if a is not b]
         self.latched += sum(1 for v in latched if v)
         row.append(("latched", latched))
-        row.append(("scan_writes", sorted(self.scan_writes.get(self.tick,
-                                                               []))))
+        row.append(("scan", self._scan_rows()))
         if type(projectiles._active) is projectiles._ActiveList:
             row.append(("incoming", [
                 self._by_objid.get(i, i) for i in projectiles.incoming_ids(

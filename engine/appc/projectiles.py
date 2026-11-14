@@ -30,12 +30,15 @@ from engine.appc.objects import ObjectClass, _point_copy
 class _TorpVelocity(_nc.OwnedTorpPoint):
     """`Torpedo._velocity`: owned by the K3 table row (always a TGPoint3),
     and kept in step with the incoming-torpedo scan row (torpedo_scan.py)
-    while this torpedo is in the scan table."""
+    while this torpedo is in the scan table. A PYTHON write (the launch, a
+    fixture, the frozen oracle) updates the scan row here, at the moment
+    the K3 row takes it (`_written`: off the main thread both wait for the
+    drain); a velocity K3 steers is written into the scan row by the kernel
+    itself, at DONE (Stage 3c §3.3; our design)."""
 
     __slots__ = ()
 
-    def __set__(self, obj, v) -> None:
-        super().__set__(obj, v)
+    def _written(self, obj, v) -> None:
         if obj._scan_live == _scan_gen and not _scan_dirty:
             _scan_table().set_velocity(obj.GetObjID(), v.x, v.y, v.z)
 
@@ -71,15 +74,16 @@ class Torpedo(ObjectClass):
     the ObjectClass chain declares slots, so every torpedo carries a __dict__
     regardless. The fields the native K3 kernel reads (`_ttl`,
     `_guidance_*`, `_max_angular_accel`, `_target_ship`, `_target_offset`,
-    `_mount_key`, `_damage`, `_damage_radius_factor`) are NOT slots:
+    `_damage`, `_damage_radius_factor`) are NOT slots:
     they are `native_combat.TorpedoField` descriptors (a slot and a
     descriptor cannot share a name), so their values live in the instance
     __dict__ and every write reaches the torpedo's table row. The fields
     the kernel WRITES (`_age`, `_velocity`, `_last_seen_target_pos`,
-    `_last_target_vel`) are owned by the row while the torpedo has one
-    (`native_combat.OwnedTorpFloat` / `OwnedTorpPoint`, native App layer
-    Stage 3c): a read is built from the row, and only a row-less torpedo
-    keeps them in its __dict__. The rest keep
+    `_last_target_vel`, `_mount_key`) are owned by the row while the
+    torpedo has one (`native_combat.OwnedTorpFloat` / `OwnedTorpPoint` /
+    `OwnedMountKey`, native App layer Stage 3c): a read is built from the
+    row, and only a row-less torpedo keeps them in its __dict__. The rest
+    keep
     their slots, which still bind to real descriptors and document the
     projectile's own state. If torpedo count ever becomes a memory problem,
     this is where it starts. `_position` is deliberately NOT in either list
@@ -87,7 +91,7 @@ class Torpedo(ObjectClass):
     """
     __slots__ = (
         "_src", "_cset", "_scan_live", "_rad",
-        "_id", "_bubble_entry",
+        "_id",
         "_core_texture", "_core_color", "_core_size_a", "_core_size_b",
         "_glow_texture", "_glow_color", "_glow_size_a", "_glow_size_b", "_glow_size_c",
         "_flares_texture", "_flares_color", "_num_flares",
@@ -100,7 +104,8 @@ class Torpedo(ObjectClass):
     # torpedo table): each write is pushed into the torpedo's table row while
     # it has one. Not slots: a descriptor and a slot cannot share a name.
     # `_source_ship` and `_containing_set` push from their properties below.
-    # Owned by the row (Stage 3c): `_age`, `_velocity` and the guide points.
+    # Owned by the row (Stage 3c): `_age`, `_velocity`, the guide points and
+    # `_mount_key`.
     _age = _nc.OwnedTorpFloat()
     _velocity = _TorpVelocity(optional=False)
     _ttl = _nc.TorpedoField()
@@ -111,7 +116,7 @@ class Torpedo(ObjectClass):
     _target_offset = _nc.TorpedoField()
     _last_seen_target_pos = _nc.OwnedTorpPoint(optional=True)
     _last_target_vel = _nc.OwnedTorpPoint(optional=True)
-    _mount_key = _nc.TorpedoField()
+    _mount_key = _nc.OwnedMountKey()
     # The hit K3 applies itself (native damage Task 4).
     _damage = _nc.TorpedoField()
     _damage_radius_factor = _nc.TorpedoField()
@@ -148,11 +153,6 @@ class Torpedo(ObjectClass):
         self._last_target_vel = None
         self._source_ship = None
         self._id = 0
-        # World point where this torpedo's segment crossed the target's
-        # shield bubble, resolved at impact by update_all; None when the
-        # bubble did not stop it. Read by host_loop as the shield-flash
-        # anchor -- see combat.shield_bubble_entry.
-        self._bubble_entry = None
         self._core_texture   = ""
         self._core_color     = None
         self._core_size_a    = 0.0
@@ -362,8 +362,8 @@ class _ActiveList(list):
     removal updates one row; anything that reorders the list or replaces a
     slice marks the table dirty, and the next query rebuilds it in list
     order. incoming_ids also rebuilds whenever the row count and the list
-    length disagree, and walks instead if `_active` was replaced by a plain
-    list (monkeypatch)."""
+    length disagree, and on every query if `_active` was replaced by a
+    plain list (monkeypatch)."""
 
     __slots__ = ()
 
@@ -750,11 +750,15 @@ def incoming_ids(observer, danger_threshold, firing_object_id, match_source):
     """Object ids of every in-flight torpedo incoming on `observer`, applying
     the source filter. Backs AIScriptAssist_GetIncomingTorpIDsInSet.
 
-    Asks the incoming-torpedo table (engine/appc/torpedo_scan.py) -- the same
-    answer as _walk_incoming_ids, in the same order, without a Python step per
-    torpedo: the walk was over half of all AI time at 64 ships. Each set the
-    table's torpedoes are in gets ONE frames.offset_between from the
-    observer's set; a set with none is another frame, never incoming.
+    Asks the incoming-torpedo table (engine/appc/torpedo_scan.py) -- the
+    answer of is_incoming per torpedo in `_active` order, without a Python
+    step per torpedo: that walk was over half of all AI time at 64 ships.
+    Each set the table's torpedoes are in gets ONE frames.offset_between
+    from the observer's set; a set with none is another frame, never
+    incoming. `_active` replaced by a plain list (a test's monkeypatch):
+    nothing keeps the table in step, so it is rebuilt for every query, as
+    K3's torpedo table is (native App layer Stage 3c §3.4: the Python walk
+    that answered instead is gone).
 
     Scope note: BC scopes this to the ship's containing SetClass. Torpedoes
     join their source's set at launch (_join_source_set), and _closing_time
@@ -762,8 +766,7 @@ def incoming_ids(observer, danger_threshold, firing_object_id, match_source):
     torpedo in another frame is never incoming, and one in another region of
     the same star system is judged at its system position."""
     if type(_active) is not _ActiveList:
-        return _walk_incoming_ids(observer, danger_threshold,
-                                  firing_object_id, match_source)
+        _scan_mark_dirty()
     if match_source and firing_object_id is None:
         return []
     scan = _scan_table()
@@ -785,14 +788,6 @@ def incoming_ids(observer, danger_threshold, firing_object_id, match_source):
     return scan.incoming((o.x, o.y, o.z), (ov.x, ov.y, ov.z),
                          danger_threshold, match_source,
                          firing_object_id if match_source else 0, offsets)
-
-
-def _walk_incoming_ids(observer, danger_threshold, firing_object_id,
-                       match_source):
-    """The reference: is_incoming per torpedo, in list order."""
-    return [t.GetObjID() for t in list(_active)
-            if is_incoming(observer, t, danger_threshold, firing_object_id,
-                           match_source)]
 
 
 def update_all(dt: float, all_ships, *, ship_instances=None) -> list:

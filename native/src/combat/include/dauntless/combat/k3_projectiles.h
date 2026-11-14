@@ -14,6 +14,7 @@
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/projectile_geometry.h"
 #include "dauntless/combat/step_scan.h"
+#include "dauntless/torpedo_scan.h"
 #include "dauntless/transform_store.h"
 
 // K3, the native torpedo kernel (native combat phase 3, Task 4; Stage 3b
@@ -86,9 +87,11 @@
 // applies every stepped torpedo's row fields (age; and for a natively
 // guided one last_seen / last_tvel / velocity / mount, as written) and its
 // final position into the store (TTL expiries at cur_pos, the rest at
-// cur_pos or ON the bubble), then returns the write log for Python to copy
-// into its own attributes WITHOUT pushing them back (torpedo write-back
-// stays post-kernel until Stage 3c, spec §4.7). The native can_detect latch
+// cur_pos or ON the bubble), and each new velocity into the torpedo's
+// incoming-torpedo scan row (its scan_id; Stage 3c §3.3). The row owns
+// those fields (native App layer Stage 3c, our design): Python reads them
+// at the getters, and the write log is informational (tests tally it); no
+// Python copies it. The native can_detect latch
 // and memo ARE written live, in torpedo list order, exactly as Python's own
 // calls write them.
 //
@@ -104,23 +107,21 @@
 //              last_tvel, velocity), None where _guide did not write that
 //              field this tick (not guided, a ballistic/early return, the
 //              invisible branch, the dist < 1e-6 return, or a refusal).
-//              A `vel` write must also reach torpedo_scan.set_velocity,
-//              exactly as the `_velocity` setter does today.
+//              A `vel` write also reaches the torpedo's scan row (DONE
+//              writes it natively; the `_velocity` setter does the same for
+//              a Python write).
 //              `mount` (target, offset_xyz, sub | -1): the kernel attributed
-//              the shot's mount (round trips, Task 4): the driver writes
-//              Python's `_mount_key = (target, x, y, z, sub or None)` of the
-//              live objects WITHOUT a push (the row took it at DONE),
-//              before any expire(). None otherwise.
+//              the shot's mount (round trips, Task 4) and the row took
+//              `_mount_key = (target, x, y, z, sub or None)` at DONE.
+//              None otherwise.
 //     expired  [torp, ...]: TTL expiries in list order, then hits in list
 //              order -- the order Python calls expire(t).
 //     hits     [(torp, ship, hit_xyz, tier, normal_xyz | None,
 //                bubble_xyz | None, hit_is_bubble), ...] in list order.
 //              tier "mesh" | "sphere" | "fallback" | "origin" (beam_trace).
 //              hit_is_bubble: the fallback tier on a bubble hit, where
-//              Python's hit_point, seg_cur and torpedo._bubble_entry are ONE
-//              TGPoint3 (build one object for all three); otherwise each is
-//              its own fresh TGPoint3. `t._bubble_entry` is written (bubble
-//              or None) for every hit torpedo, and only for those.
+//              the hit point and the shield point are ONE point (the hit's
+//              presentation receives one object for both, apply_hits).
 //     refused_new  the K3Refusal names counted for the first time (begin's
 //              and the walk's).
 //
@@ -228,8 +229,11 @@ struct K3Record {
 class K3Kernel {
 public:
     // `store` must be the store `m` reads (the kernel writes torpedo
-    // positions into it at DONE); `scan` is the step scan K4 used this step.
-    K3Kernel(Mirror& m, TransformStore& store, StepScan& scan);
+    // positions into it at DONE); `scan` is the step scan K4 used this step;
+    // `incoming` the incoming-torpedo scan whose rows DONE keeps in step
+    // with each new velocity (none: not written).
+    K3Kernel(Mirror& m, TransformStore& store, StepScan& scan,
+             dauntless::TorpedoScan* incoming = nullptr);
 
     // Opens the walk over this step's torpedo table. `ctx` is K2's
     // per-step context (npc_shields_off, player, view_offsets for every
@@ -291,6 +295,7 @@ private:
     Mirror& m_;
     TransformStore& store_;
     StepScan& scan_;
+    dauntless::TorpedoScan* incoming_;
     K2Context ctx_;
     std::unique_ptr<Session> session_;
     Counts counts_;
@@ -302,7 +307,8 @@ public:
     K3Kernel& operator=(const K3Kernel&) = delete;
 };
 
-// The process-wide kernel over mirror(), transform_store() and step_scan().
+// The process-wide kernel over mirror(), transform_store(), step_scan() and
+// torpedo_scan().
 K3Kernel& k3_kernel();
 
 }  // namespace dauntless::combat

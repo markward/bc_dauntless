@@ -46,6 +46,14 @@ void TorpedoScan::set_velocity(std::int64_t id, double vx, double vy,
     }
 }
 
+std::optional<std::array<double, 3>> TorpedoScan::velocity(
+        std::int64_t id) const {
+    auto it = index_.find(id);
+    if (it == index_.end()) return std::nullopt;
+    const Row& r = rows_[it->second];
+    return std::array<double, 3>{r.vel[0], r.vel[1], r.vel[2]};
+}
+
 void TorpedoScan::set_source(std::int64_t id, bool has_source,
                              std::int64_t source) {
     if (Row* r = find(id)) {
