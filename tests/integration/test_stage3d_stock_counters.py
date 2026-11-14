@@ -26,6 +26,7 @@ SCENES = ("motion_branches", "k1_ops_tpf1", "posed_fight")
 def test_stock_scenes_take_no_python_damage_path(scene):
     golden_fight.run_scene(scene, "native")
     calls = nc.damage_python_calls()
-    assert set(calls) >= {"no_row", "class", "unrepresentable", "reentrant"}
+    assert set(calls) >= {"no_row", "class", "unrepresentable", "reentrant",
+                          "off_main"}
     assert not any(calls.values()), calls
     assert_stock_counters(native_motion.counts(), nc.counts())

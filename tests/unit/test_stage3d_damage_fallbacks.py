@@ -24,7 +24,8 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
 
-REASONS = {"no_row": 0, "class": 0, "unrepresentable": 0, "reentrant": 0}
+REASONS = {"no_row": 0, "class": 0, "unrepresentable": 0, "reentrant": 0,
+           "off_main": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +54,7 @@ def _moved(key):
     return want
 
 
-def test_damage_python_calls_has_exactly_the_four_reasons():
+def test_damage_python_calls_has_exactly_the_five_reasons():
     assert nc.damage_python_calls() == REASONS
 
 
@@ -218,3 +219,118 @@ def test_set_max_condition_row_less_runs_python_and_counts():
     sensor.SetMaxCondition(40.0)
     assert sensor.GetMaxCondition() == 40.0
     assert nc.damage_python_calls() == _moved("no_row")
+
+
+# ── Off-main calls are deferred to the drain (final review I1; our design) ──
+#
+# A damage call made on a thread other than the main one never touches the
+# mirror there (a released compute may be writing the same rows): the whole
+# call is queued for the main thread's drain, counted `off_main`, and its
+# Python body does not run on the thread. The drain replays it: the same
+# row state and the same delivered entries as the call made on the main
+# thread.
+
+def _call_set_condition(ship, sensor):
+    sensor.SetCondition(10.0)
+
+
+def _call_set_max_condition(ship, sensor):
+    sensor.SetMaxCondition(5.0)
+
+
+def _call_damage_system(ship, sensor):
+    ship.DamageSystem(sensor, 90.0)
+
+
+def _call_apply_hit(ship, sensor):
+    combat.apply_hit(ship, 40.0, TGPoint3(0.0, 1.0, 0.0), None,
+                     bypass_shields=True)
+
+
+OFF_MAIN_CALLS = {
+    "set_condition": _call_set_condition,
+    "set_max_condition": _call_set_max_condition,
+    "damage_system": _call_damage_system,
+    "apply_hit": _call_apply_hit,
+}
+
+
+#: The entry kinds each call delivers (the threshold change of the probe:
+#: SetCondition(10) disables the sensor, SUBSYS_EVENT).
+OFF_MAIN_KINDS = {
+    "set_condition": {"COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD"},
+    "set_max_condition": {"COND_WATCH"},
+    "damage_system": {"COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD"},
+    "apply_hit": {"REPAIR_ADD", "HIT_PRESENT", "WEAPON_HIT"},
+}
+
+
+def _off_main_arm(monkeypatch, call, on_thread):
+    """One arm: a fresh ship (sensor max 100, both watchers handed out, a
+    range check on the condition one), `call` on the main thread or on a
+    thread then the drain; the rows (float.hex), threshold states and the
+    delivered entries, plus what the rows held before the drain."""
+    import threading
+    nc.reset()
+    eq.reset()
+    ship, sensor = _ship("OffMain")
+    nc.configure({})
+    w = sensor.GetConditionWatcher()
+    w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, None)
+    sensor.GetCombinedPercentageWatcher()
+    hull = ship.GetHull()
+
+    def rows():
+        return (_row(sensor, "_condition").hex(),
+                _row(sensor, "_max_condition").hex(),
+                _row(hull, "_condition").hex(),
+                sensor._threshold_state, hull._threshold_state,
+                sensor.IsDisabled(),
+                sensor.GetConditionWatcher()._value.hex(),
+                sensor.GetCombinedPercentageWatcher()._value.hex())
+    entries = []
+    with monkeypatch.context() as mp:
+        mp.setattr(eq, "_DELIVER", tuple(
+            (lambda fn, k: (lambda *ops: entries.append(
+                (eq.KIND_NAMES[k], tuple(
+                    o.hex() if isinstance(o, float) else
+                    (o.GetName() if hasattr(o, "GetName") else o)
+                    for o in ops)))))(fn, k)
+            for k, fn in enumerate(eq._DELIVER)))
+        before = rows()
+        if on_thread:
+            err = []
+
+            def run():
+                try:
+                    call(ship, sensor)
+                except BaseException as e:      # surfaced on the main thread
+                    err.append(e)
+            t = threading.Thread(target=run)
+            t.start()
+            t.join()
+            assert not err, err
+            held = rows()
+            nc.drain()
+        else:
+            call(ship, sensor)
+            held = None
+        state = rows()
+        eq.boundary()
+    return before, held, state, entries, nc.damage_python_calls()
+
+
+@pytest.mark.parametrize("name", sorted(OFF_MAIN_CALLS))
+def test_off_main_damage_call_is_deferred_to_the_drain(monkeypatch, name):
+    call = OFF_MAIN_CALLS[name]
+    _b, _h0, ref, ref_entries, ref_reasons = _off_main_arm(
+        monkeypatch, call, on_thread=False)
+    before, held, state, entries, reasons = _off_main_arm(
+        monkeypatch, call, on_thread=True)
+    assert ref_reasons == REASONS
+    assert ref != before, "the call changes the rows"
+    assert held == before, "nothing reached the mirror on the thread"
+    assert state == ref
+    assert entries == ref_entries
+    assert {k for k, _ops in ref_entries} >= OFF_MAIN_KINDS[name], ref_entries
+    assert reasons == _moved("off_main")

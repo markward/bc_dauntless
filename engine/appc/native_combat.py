@@ -8614,17 +8614,37 @@ def _dmg_ship(cls) -> int:
 # made before configure() (the first mission load) runs the Python body
 # and is not counted: the owned fields sit in `__dict__` until register
 # moves them in. Every reason reads 0 in stock play.
+#
+# OFF THE MAIN THREAD (Stage 3d final review I1; our design). A call made
+# on a thread other than the main one (an SDK finaliser, a mod's thread)
+# never touches the mirror there: a released compute (THE GIL RELEASE in
+# the bindings) may be writing the same rows, and the reused applier
+# context is process-wide. Checked after `_enabled` and before the context
+# is made, the whole call is queued for the main thread's drain (keyed on
+# the subsystem, the ship for a hit, so a call aimed at a collected object
+# is dropped, as is everything pending at forget_rows), counted `off_main`,
+# and answers True: the caller's Python body does NOT run on the thread.
+# It could not run there correctly: its owned writes queue while its owned
+# reads see the row, so _condition_changed would compute the threshold
+# from the old condition and the state machine would fall out of step. The
+# drain replays the caller (the class's method, never an instance's) on
+# the main thread: the native path, or its refusal and the Python body.
 
 _dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
 _dmg_python = {"no_row": 0, "class": 0, "unrepresentable": 0,
-               "reentrant": 0}
+               "reentrant": 0, "off_main": 0}
 
 
 def damage_python_calls() -> dict:
-    """Since the last reset(): the non-kernel damage calls the native chain
-    refused, which ran their Python body, by reason (REFUSED CALLS,
-    COUNTED). A call before configure() is not counted."""
+    """Since the last reset(): the non-kernel damage calls that did not take
+    the native chain directly, by reason (REFUSED CALLS, COUNTED). A
+    `no_row`, `class` or `unrepresentable` call ran its Python body; a
+    `reentrant` one went to the Python steps (_set_condition_py,
+    _damage_system_py), which may still finish natively; an `off_main` one
+    was deferred to the drain (OFF THE MAIN THREAD), and its Python body
+    did not run on the thread. A call before configure() is not
+    counted."""
     return dict(_dmg_python)
 
 
@@ -8634,6 +8654,46 @@ def _dmg_refused(reason: str) -> bool:
     _dmg_counts["fallbacks"] += 1
     _dmg_python[reason] += 1
     return False
+
+
+def _dmg_defer(obj, replay, arg) -> bool:
+    """OFF THE MAIN THREAD: queue the whole call for the main thread's drain
+    (keyed on `obj`, so a call aimed at a collected object is dropped),
+    count it `off_main`; True, so the caller does not run its Python body
+    on this thread."""
+    _queue_push(obj, replay, arg, "dmg")
+    _dmg_python["off_main"] += 1
+    return True
+
+
+def _replay_apply_hit(_ship, arg) -> None:
+    """The drain's replay of an off-main hit: combat.apply_hit, the caller,
+    whole (the native hit, or its refusal and the Python body)."""
+    from engine.appc import combat
+    args, kwargs = arg
+    combat.apply_hit(*args, **kwargs)
+
+
+def _replay_set_condition(sub, arg) -> None:
+    """The drain's replay of an off-main condition write: the caller's body,
+    ShipSubsystem._set_condition (the class's, never an instance's)."""
+    from engine.appc.subsystems import ShipSubsystem
+    ShipSubsystem._set_condition(sub, *arg)
+
+
+def _replay_damage_system(sub, arg) -> None:
+    """The drain's replay of an off-main DamageSystem: the caller,
+    DamageableObject.DamageSystem (the class's)."""
+    from engine.appc.objects import DamageableObject
+    ship, amount, source = arg
+    DamageableObject.DamageSystem(ship, sub, amount, source)
+
+
+def _replay_set_max_condition(sub, value) -> None:
+    """The drain's replay of an off-main SetMaxCondition: the caller,
+    ShipSubsystem.SetMaxCondition (the class's)."""
+    from engine.appc.subsystems import ShipSubsystem
+    ShipSubsystem.SetMaxCondition(sub, value)
 
 
 def damage_counts() -> dict:
@@ -8730,6 +8790,17 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     same for set_condition and damage_system)."""
     if not _enabled:
         return False
+    if _off_main():
+        return _dmg_defer(ship, _replay_apply_hit, (
+            (ship, damage, hit_point, source),
+            dict(normal=normal, ship_instances=ship_instances,
+                 weapon_type=weapon_type, hardpoint_weapon=hardpoint_weapon,
+                 payload_template=payload_template,
+                 splash_radius=splash_radius, damage_hull=damage_hull,
+                 bypass_shields=bypass_shields, shield_point=shield_point,
+                 hit_tangent=hit_tangent, decal_radius=decal_radius,
+                 decal_dent=decal_dent, single_impact=single_impact,
+                 shield_radius=shield_radius)))
     if hit_point is None:
         return _dmg_refused("unrepresentable")
     # No instance attribute is looked for (spec Part A): the binding hands
@@ -8797,9 +8868,12 @@ def set_condition(sub, value, killer=None, ship=None) -> bool:
     one-call path (THE FAST DAMAGE ENTRIES), its refusal counted by the
     reason it answers; else -- None: a case it does not decide, counted
     `reentrant` -- _set_condition_py, the same steps in Python. Refused
-    before the mirror is live (apply_hit)."""
+    before the mirror is live (apply_hit); deferred off the main thread
+    (OFF THE MAIN THREAD)."""
     if not _enabled:
         return False
+    if _off_main():
+        return _dmg_defer(sub, _replay_set_condition, (value, killer, ship))
     done = _h.combat_dmg_set_condition(sub, value, killer, ship,
                                        _dmg_context())
     if done is True:
@@ -8834,9 +8908,11 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     """DamageableObject.DamageSystem natively, past its None and `amt <= 0`
     returns (`amount` already float()); True: done. The binding's one-call
     path, else (None) _damage_system_py. Refused before the mirror is live
-    (apply_hit)."""
+    (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     if not _enabled:
         return False
+    if _off_main():
+        return _dmg_defer(sub, _replay_damage_system, (ship, amount, source))
     cls = _dmg_ship_subsystem[0]
     if cls is None:
         from engine.appc.subsystems import ShipSubsystem
@@ -8878,9 +8954,11 @@ def set_max_condition(sub, value) -> bool:
     counted by its reason; None (a case the binding does not decide) is
     counted `reentrant`; either way the caller runs its Python body. Not
     counted in damage_counts(). Refused before the mirror is live
-    (apply_hit)."""
+    (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     if not _enabled:
         return False
+    if _off_main():
+        return _dmg_defer(sub, _replay_set_max_condition, value)
     done = _h.combat_dmg_set_max_condition(sub, value, _dmg_context())
     if done is True:
         return True

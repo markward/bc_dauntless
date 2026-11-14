@@ -196,6 +196,7 @@ as for 3a-3c.
 | `class` | `DMG_PYTHON` (a Subsystem row that is not a `ShipSubsystem`) or `dmg_ship == 0` (a hit on a non-ship Object) (NC 8577-8591) | 0 |
 | `unrepresentable` | `hit_point is None`, a `float()` refusal, `dmg_target_representable`, a chain `std::invalid_argument`, a foreign watcher (NC 8717-8763; DMG 44-57, 365-377) | 0 |
 | `reentrant` | a call refused by the fast entry (counted even if its follow-on finishes natively), the "decide in Python" `None` returns: no plain dict, a non-int `_nslot`, the reused context in use (HB 5433-5507, 5588-5592) | 0 |
+| `off_main` | a call from a thread other than the main one (an SDK finaliser, a mod's thread), checked after `_enabled` and before the applier context is made | 0; **deferred** to the main thread's drain, not a Python body: the whole call is queued (keyed on the subsystem, the ship for a hit) and replayed there through the caller (native path or its refusal path). A Python body run off-main would read the row while its owned writes queue, leaving the threshold state out of step (final review I1) |
 
 Ruling: the Python bodies (`combat._apply_hit`, `ShipSubsystem._set_condition`
 body and `_condition_changed`, `DamageSystem` body, `objects.write_condition`,
