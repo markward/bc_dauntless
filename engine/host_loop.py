@@ -4512,11 +4512,19 @@ def _reset_timers(keep=None) -> None:
         if keep is None:
             mgr._timers.clear()
             continue
-        for obj_id, timer in list(mgr._timers.items()):
+        # The keys copied (no allocation while it walks), and a timer gone
+        # before it is reached skipped: a timer cyclic GC deletes mid-walk
+        # (SDK ConditionTimer.__del__ -> DeleteTimer) must not break the walk
+        # (TGTimerManager.tick).
+        timers = mgr._timers
+        for obj_id in list(timers):
+            timer = timers.get(obj_id)
+            if timer is None:
+                continue
             ev = timer.GetEvent()
             dest = ev.GetDestination() if ev is not None else None
             if dest is None or id(dest) not in keep:
-                del mgr._timers[obj_id]
+                timers.pop(obj_id, None)
     # Deferred-completion timers just died with the managers above; drop the
     # matching skip-candidate registry so Backspace can't "skip" stale actions
     # from the prior mission.

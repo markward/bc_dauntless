@@ -95,7 +95,18 @@ class TGTimerManager:
 
     def tick(self, delta: float) -> None:
         self._time += delta
-        for obj_id, timer in list(self._timers.items()):
+        # SDK ConditionTimer.__del__ calls DeleteTimer, and cyclic GC can
+        # run it in the middle of a walk that allocates GC-tracked objects:
+        # list(items()) builds a 2-tuple per timer ("dictionary changed size
+        # during iteration"), and even dict.copy() reads the size after
+        # allocating the new dict (CPython 3.11). Copying the KEYS allocates
+        # nothing while it walks; each timer is then looked up, so one
+        # deleted before it is reached is skipped.
+        timers = self._timers
+        for obj_id in list(timers):
+            timer = timers.get(obj_id)
+            if timer is None:
+                continue
             timer._fire_pending = False
             timer._advance(self._time)
             if timer._fire_pending and timer._event is not None:
