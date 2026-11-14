@@ -12,14 +12,17 @@
 #endif
 
 #include "aitree.h"
+#include "native_roster.h"
 
 #include "dauntless/combat/mirror.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <new>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -64,9 +67,6 @@ struct Names {
     PyObject* get_ai;               // "GetAI"
     PyObject* clear_ai;             // "ClearAI"
     PyObject* done_fired;           // "_done_event_fired"
-    PyObject* is_defensive;         // "is_defensive"
-    PyObject* iter_non_rock_ships;  // "iter_non_rock_ships"
-    PyObject* defensive_cloak;      // "defensive_cloak"
     PyObject* max_sleep;            // "AI_MAX_SLEEP_TICKS"
     PyObject* tick_seconds;         // "_TICK_SECONDS"
     PyObject* tick_ai;              // "tick_ai"
@@ -75,11 +75,6 @@ struct Names {
     PyObject* ai_breakdown;         // "_AI_BREAKDOWN"
     PyObject* ai_ticks;             // "_AI_TICKS"
     PyObject* builtins;             // "__builtins__"
-    PyObject* name;                 // "__name__"
-    PyObject* ship_iter_mod;        // "engine.appc.ship_iter"
-    PyObject* appc_pkg;             // "engine.appc"
-    PyObject* fromlist_iter;        // ("iter_non_rock_ships",)
-    PyObject* fromlist_cloak;       // ("defensive_cloak",)
     // S2, the condition evaluation.
     PyObject* evaluation_function;  // "_evaluation_function"
     PyObject* conditions;           // "_conditions"
@@ -211,9 +206,6 @@ const Names* names() {
         {&n->get_ai, "GetAI"},
         {&n->clear_ai, "ClearAI"},
         {&n->done_fired, "_done_event_fired"},
-        {&n->is_defensive, "is_defensive"},
-        {&n->iter_non_rock_ships, "iter_non_rock_ships"},
-        {&n->defensive_cloak, "defensive_cloak"},
         {&n->max_sleep, "AI_MAX_SLEEP_TICKS"},
         {&n->tick_seconds, "_TICK_SECONDS"},
         {&n->tick_ai, "tick_ai"},
@@ -222,9 +214,6 @@ const Names* names() {
         {&n->ai_breakdown, "_AI_BREAKDOWN"},
         {&n->ai_ticks, "_AI_TICKS"},
         {&n->builtins, "__builtins__"},
-        {&n->name, "__name__"},
-        {&n->ship_iter_mod, "engine.appc.ship_iter"},
-        {&n->appc_pkg, "engine.appc"},
         {&n->evaluation_function, "_evaluation_function"},
         {&n->conditions, "_conditions"},
         {&n->status, "_status"},
@@ -333,8 +322,6 @@ const Names* names() {
         *s.slot = PyUnicode_InternFromString(s.text);
         if (*s.slot == nullptr) return nullptr;  // leaks a partial table: once
     }
-    n->fromlist_iter = PyTuple_Pack(1, n->iter_non_rock_ships);
-    n->fromlist_cloak = PyTuple_Pack(1, n->defensive_cloak);
     n->inf = PyFloat_FromDouble(Py_HUGE_VAL);
     n->zero = PyLong_FromLong(0);
     n->one = PyLong_FromLong(1);
@@ -342,7 +329,7 @@ const Names* names() {
     n->fzero = PyFloat_FromDouble(0.0);
     n->fone = PyFloat_FromDouble(1.0);
     n->whole_slice = PySlice_New(Py_None, Py_None, nullptr);
-    if (!n->fromlist_iter || !n->fromlist_cloak || !n->inf || !n->zero || !n->one || !n->two ||
+    if (!n->inf || !n->zero || !n->one || !n->two ||
         !n->fzero || !n->fone || !n->whole_slice)
         return nullptr;
     g_names = n;
@@ -444,34 +431,6 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
     return nullptr;
 }
 
-// `from <module> import <attr>` as the function body runs it, each time:
-// the import (IMPORT_NAME: sys.modules, or a real import), then the
-// attribute (IMPORT_FROM: getattr, else the submodule in sys.modules).
-// Owned.
-PyObject* import_from(PyObject* module, PyObject* fromlist, PyObject* attr,
-                      PyObject* globals) {
-    Ref mod(PyImport_ImportModuleLevelObject(module, globals, Py_None, fromlist, 0));
-    if (!mod) return nullptr;
-    PyObject* x = PyObject_GetAttr(mod.get(), attr);
-    if (x != nullptr) return x;
-    if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return nullptr;
-    PyErr_Clear();
-    const Names* n = names();
-    if (n == nullptr) return nullptr;
-    Ref pkg(PyObject_GetAttr(mod.get(), n->name));
-    if (pkg && PyUnicode_Check(pkg.get())) {
-        Ref full(PyUnicode_FromFormat("%U.%U", pkg.get(), attr));
-        if (!full) return nullptr;
-        x = PyImport_GetModule(full.get());
-        if (x != nullptr) return x;
-        if (PyErr_Occurred()) return nullptr;
-    } else {
-        PyErr_Clear();
-    }
-    PyErr_Format(PyExc_ImportError, "cannot import name '%U' from '%U'", attr, module);
-    return nullptr;
-}
-
 // `game_time + max_sleep * _TICK_SECONDS`, `_TICK_SECONDS` read from the
 // module now. Plain float / int / float is the double arithmetic float_mul
 // and float_add do (the int converted by PyLong_AsDouble, as theirs is);
@@ -555,20 +514,48 @@ bool set_walk_due(PyObject* ship, PyObject* v, const Names* n) {
     return true;
 }
 
+// Stage 3c Task 10 (spec 5.2; our design): defensive_cloak._defensive, the
+// id() set of the ships the defensive-cloak controller hides, mirrored whole
+// by every write of it (aitree_set_defensive, from defensive_cloak's set
+// subclass). An id() is the object's address, so the roster's test is the
+// very `id(ship) in _defensive` the Python roster made, for a ship with a
+// row or without one. A set of ids rather than a row flag because the
+// controller drops ids of ships that left play (`intersection_update`),
+// where only the id is at hand, and tests write the set directly.
+std::unordered_set<std::uintptr_t> g_defensive;
+
+bool is_defensive(PyObject* ship) {
+    return !g_defensive.empty() &&
+           g_defensive.count(reinterpret_cast<std::uintptr_t>(ship)) != 0;
+}
+
+// The ship's has_ai row flag (ShipClass._ai is not None, pushed by every
+// write of the slot): 1 or 0, or -1 when the ship has no row (or a stale
+// handle), whose AI the roster then asks Python for, as before Task 10.
+int has_ai(PyObject* ship, const Names* n) {
+    const std::int64_t h = ship_row(ship, n);
+    if (h < 0) return -1;
+    try {
+        return dauntless::combat::mirror().get_i(
+                   h, dauntless::combat::Field::has_ai) != 0;
+    } catch (const std::invalid_argument&) {
+        return -1;
+    }
+}
+
 // The Python roster's frame locals, in its co_varnames order (game_time, the
-// parameter, is borrowed; still_installed is a bool and never held). Each
-// keeps its object until the statement that rebinds that name, as a Python
-// local does: rebinding is a move-assign, which stores the new object and
-// THEN releases the old one (STORE_FAST's order), so a finaliser (SDK
-// conditions tear down in __del__) runs at the same point. At a normal
-// return they are released in index order, as _PyFrame_Clear does.
+// parameter, is borrowed; still_installed is a bool and never held), less
+// the two imported names (iter_non_rock_ships, defensive_cloak) the native
+// roster no longer uses. Each keeps its object until the statement that
+// rebinds that name, as a Python local does: rebinding is a move-assign,
+// which stores the new object and THEN releases the old one (STORE_FAST's
+// order), so a finaliser (SDK conditions tear down in __del__) runs at the
+// same point. At a normal return they are released in index order, as
+// _PyFrame_Clear does.
 struct Frame {
-    Ref iter_non_rock_ships, defensive_cloak, max_sleep, ship, due, ai, status, get_ai,
-        clear;
+    Ref max_sleep, ship, due, ai, status, get_ai, clear;
 
     void release() {
-        iter_non_rock_ships = Ref();
-        defensive_cloak = Ref();
         max_sleep = Ref();
         ship = Ref();
         due = Ref();
@@ -580,19 +567,57 @@ struct Frame {
     ~Frame() { release(); }
 };
 
-// The roster: the oracle's `_tick_all_ai_python`, statement for statement.
+// Stage 3c Task 10 (our design): the native roster reads the set order the
+// REGISTERED set manager pushes (engine/appc/sets.py), so a replaced
+// App.g_kSetManager (a mission harness, a test) must be registered first,
+// as every stage reading the native roster does through
+// sets.current_manager_sync(). The identity test is made here with dict
+// reads only (no Python call in the usual case): App.g_kSetManager against
+// sets._current_manager. Anything this cannot read as plain module dicts
+// (a stand-in App object, no g_kSetManager in its dict) calls the Python
+// function, which decides. Not in the oracle: its roster reads the Python
+// sets themselves. -1: an error is set.
+int manager_sync() {
+    static PyObject* s_app = PyUnicode_InternFromString("App");
+    static PyObject* s_sets = PyUnicode_InternFromString("engine.appc.sets");
+    static PyObject* s_mgr = PyUnicode_InternFromString("g_kSetManager");
+    static PyObject* s_cur = PyUnicode_InternFromString("_current_manager");
+    static PyObject* s_sync = PyUnicode_InternFromString("current_manager_sync");
+    if (!s_app || !s_sets || !s_mgr || !s_cur || !s_sync) return -1;
+    PyObject* modules = PyImport_GetModuleDict();  // borrowed
+    PyObject* sets_mod = PyDict_GetItemWithError(modules, s_sets);
+    if (sets_mod == nullptr) return PyErr_Occurred() ? -1 : 0;  // no manager yet
+    PyObject* app = PyDict_GetItemWithError(modules, s_app);
+    if (app == nullptr) return PyErr_Occurred() ? -1 : 0;  // getattr(None, ...)
+    if (PyModule_CheckExact(app) && PyModule_CheckExact(sets_mod)) {
+        PyObject* mgr = PyDict_GetItemWithError(PyModule_GetDict(app), s_mgr);
+        if (mgr == nullptr && PyErr_Occurred()) return -1;
+        PyObject* cur = PyDict_GetItemWithError(PyModule_GetDict(sets_mod), s_cur);
+        if (cur == nullptr && PyErr_Occurred()) return -1;
+        if (mgr == Py_None || (mgr != nullptr && mgr == cur)) return 0;
+    }
+    Ref fn(PyObject_GetAttr(sets_mod, s_sync));
+    if (!fn) return -1;
+    Ref r(PyObject_CallNoArgs(fn.get()));
+    return r ? 0 : -1;
+}
+
+// The roster: the oracle's `_tick_all_ai_python`, statement for statement,
+// except where it reads Python to decide a skip (Stage 3c Task 10, spec 5.2;
+// our design). The ships come from the native set index in
+// iter_non_rock_ships' order, its lazy per-set snapshot included
+// (native_roster.h); `defensive_cloak.is_defensive(ship)` is the mirrored id
+// set; a ship whose row says it has no AI is skipped as `ai = None` would
+// skip it, with no GetAI call (an overridden GetAI is ignored: the Appc
+// contract). So in the roster a skipped ship -- a rock, a hiding one, an
+// asleep one, one with no AI -- costs no Python call; only an awake ship
+// with an AI (or with no row: the no_row count) crosses into Python.
 PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
     const Names* n = names();
     if (n == nullptr) return nullptr;
+    if (manager_sync() < 0) return nullptr;
     ++g_roster_runs;
     Frame f;
-    // from engine.appc.ship_iter import iter_non_rock_ships
-    f.iter_non_rock_ships =
-        Ref(import_from(n->ship_iter_mod, n->fromlist_iter, n->iter_non_rock_ships, g));
-    if (!f.iter_non_rock_ships) return nullptr;
-    // from engine.appc import defensive_cloak
-    f.defensive_cloak = Ref(import_from(n->appc_pkg, n->fromlist_cloak, n->defensive_cloak, g));
-    if (!f.defensive_cloak) return nullptr;
     // if _AI_BREAKDOWN is not None: _AI_TICKS[0] += 1
     {
         Ref bd(load_global(g, n->ai_breakdown));
@@ -610,34 +635,18 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
     // max_sleep = AI_MAX_SLEEP_TICKS
     f.max_sleep = Ref(load_global(g, n->max_sleep));
     if (!f.max_sleep) return nullptr;
-    // for ship in iter_non_rock_ships():   (the call's result is dropped once
-    // GET_ITER has its iterator; the iterator lives on the value stack)
-    Ref it;
-    {
-        Ref roster(PyObject_CallNoArgs(f.iter_non_rock_ships.get()));
-        if (!roster) return nullptr;
-        it = Ref(PyObject_GetIter(roster.get()));
-        if (!it) return nullptr;
-    }
+    // for ship in iter_non_rock_ships():   (the native set index; the
+    // cursor holds the set order and the reached set's members, owned, as
+    // the generator's frames held their lists)
+    native_roster::NonRockShips roster;
     for (;;) {
         {
-            Ref next(PyIter_Next(it.get()));
-            if (!next) {
-                if (PyErr_Occurred()) return nullptr;
-                break;
-            }
-            f.ship = std::move(next);  // the previous ship released here
+            PyObject* next = roster.next();
+            if (next == nullptr) break;
+            f.ship = Ref(next);  // the previous ship released here
         }
         // if defensive_cloak.is_defensive(ship): continue
-        {
-            Ref fn(PyObject_GetAttr(f.defensive_cloak.get(), n->is_defensive));
-            if (!fn) return nullptr;
-            Ref r(PyObject_CallOneArg(fn.get(), f.ship.get()));
-            if (!r) return nullptr;
-            const int t = PyObject_IsTrue(r.get());
-            if (t < 0) return nullptr;
-            if (t) continue;
-        }
+        if (is_defensive(f.ship.get())) continue;
         // if max_sleep:
         //     due = ship._ai_next_walk_due (the row; None when unset)
         //     if due is not None and (
@@ -666,6 +675,12 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             }
         }
         // ai = ship.GetAI() if hasattr(ship, "GetAI") else None
+        // A row saying "no AI" is that None, with no Python call (the
+        // rebinding still releases the last ship's AI here, as Python's).
+        if (has_ai(f.ship.get(), n) == 0) {
+            f.ai = Ref(Py_NewRef(Py_None));
+            continue;
+        }
         {
             PyObject* probe = nullptr;
             const int has = lookup_attr(f.ship.get(), n->get_ai, &probe);
@@ -763,9 +778,9 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             if (!r) return nullptr;
         }
     }
-    // FOR_ITER's exhaustion drops the iterator; the return then clears the
-    // frame's locals in index order.
-    it = Ref();
+    // The cursor's exhaustion released the last set's members, then the set
+    // order (the generators' lists, as FOR_ITER's exhaustion drops them); the
+    // return then clears the frame's locals in index order.
     f.release();
     Py_RETURN_NONE;
 }
@@ -4094,6 +4109,53 @@ PyObject* roster_no_row(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return PyLong_FromUnsignedLongLong(v);
 }
 
+// aitree_set_defensive(ids): defensive_cloak._defensive is now exactly
+// `ids` (an iterable of id() ints). Built aside and swapped in, so a bad
+// item (TypeError, OverflowError) leaves the mirror as it was.
+PyObject* set_defensive(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "aitree_set_defensive(ids)");
+        return nullptr;
+    }
+    Ref it(PyObject_GetIter(args[0]));
+    if (!it) return nullptr;
+    std::unordered_set<std::uintptr_t> next;
+    for (;;) {
+        Ref item(PyIter_Next(it.get()));
+        if (!item) {
+            if (PyErr_Occurred()) return nullptr;
+            break;
+        }
+        if (!PyLong_Check(item.get())) {
+            PyErr_SetString(PyExc_TypeError, "aitree_set_defensive: ids are ints");
+            return nullptr;
+        }
+        const unsigned long long v = PyLong_AsUnsignedLongLong(item.get());
+        if (v == static_cast<unsigned long long>(-1) && PyErr_Occurred()) return nullptr;
+        next.insert(static_cast<std::uintptr_t>(v));
+    }
+    g_defensive.swap(next);
+    Py_RETURN_NONE;
+}
+
+// aitree_defensive(): the mirrored ids, sorted (tests).
+PyObject* defensive(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_defensive()");
+        return nullptr;
+    }
+    std::vector<std::uintptr_t> ids(g_defensive.begin(), g_defensive.end());
+    std::sort(ids.begin(), ids.end());
+    Ref out(PyList_New(static_cast<Py_ssize_t>(ids.size())));
+    if (!out) return nullptr;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        PyObject* v = PyLong_FromUnsignedLongLong(ids[i]);
+        if (v == nullptr) return nullptr;
+        PyList_SET_ITEM(out.get(), static_cast<Py_ssize_t>(i), v);
+    }
+    return out.steal();
+}
+
 PyObject* roster_count(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_roster_count()");
@@ -4190,6 +4252,11 @@ PyMethodDef kDefs[] = {
     {"aitree_roster_no_row", fast<roster_no_row>(), METH_FASTCALL,
      "aitree_roster_no_row(reset=False) -> (zeroed after, when reset) ships the roster walked without a due stamp "
      "because they had no mirror row (ai_roster_refusals no_row)."},
+    {"aitree_set_defensive", fast<set_defensive>(), METH_FASTCALL,
+     "aitree_set_defensive(ids): mirror defensive_cloak._defensive (the id() "
+     "set of hiding ships) whole; the AI roster skips those ships natively."},
+    {"aitree_defensive", fast<defensive>(), METH_FASTCALL,
+     "aitree_defensive() -> the mirrored defensive ids, sorted."},
     {"aitree_roster_count", fast<roster_count>(), METH_FASTCALL,
      "aitree_roster_count() -> how many native rosters have started."},
     {"aitree_refresh_conditional", fast<refresh_conditional>(), METH_FASTCALL,

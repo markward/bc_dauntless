@@ -324,6 +324,11 @@ enum class Field : int32_t {
     // (the ship is walked: `game_time < NaN` is false, exactly the old
     // "no stamp" outcome). An integer written from Python reads back a float.
     ai_next_walk_due,
+    // Stage 3c Task 10 (spec 5.2). Object: ShipClass._ai is not None, pushed
+    // by every write of the AI slot (native_combat.PresenceField): the AI
+    // roster skips a ship with 0 without a Python GetAI (an overridden GetAI
+    // is ignored: the Appc contract).
+    has_ai,
     kCount
 };
 
@@ -392,6 +397,7 @@ struct ObjectRow {
     // its vector zero.
     double _current_speed = 0.0;
     double ai_next_walk_due = std::numeric_limits<double>::quiet_NaN();
+    int64_t has_ai = 0;
     Vec3 _current_angular_velocity{0, 0, 0}, _drift_velocity{0, 0, 0},
         _target_angular_velocity_setpoint{0, 0, 0}, _angular_velocity{0, 0, 0};
     int64_t _current_angular_velocity_state = 0, _drift_velocity_state = 0,

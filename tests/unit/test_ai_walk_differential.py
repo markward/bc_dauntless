@@ -55,7 +55,7 @@ def _k1_scene(dumb_fire=False, wrap_status=True, wrap_activation=True):
             host_loop._combat_tick_boundary()
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        return awd.Scene(lambda: list(iter_ships()), step, wrap_roster=False,
+        return awd.Scene(lambda: list(iter_ships()), step,
                          wrap_condition_status=wrap_status,
                          wrap_node_activation=wrap_activation)
     return build
@@ -786,23 +786,16 @@ def _done_scene(mp):
                      on_update=hand_over))
     _install(handed, seq2)
 
-    class Bare:
-        """A test double without ClearAI (the fire_ai_done fallback)."""
+    from engine.appc.ships import ShipClass
+
+    class Bare(ShipClass):
+        """A ship whose ClearAI is not callable (the fire_ai_done fallback).
+        A ShipClass: the native roster only walks the set index's ships."""
+        ClearAI = None
+
         def __init__(self, name):
-            self._n = name
-            self._ai = None
-
-        def GetName(self):
-            return self._n
-
-        def GetAI(self):
-            return self._ai
-
-        def IsDying(self):
-            return False
-
-        def IsDead(self):
-            return False
+            super().__init__()
+            self.SetName(name)
     bare = Bare("Bare")
     bare_root = _ai().SequenceAI_Create(None, "BareRoot")
     bare_root.SetLoopCount(1)
@@ -827,9 +820,10 @@ def test_scheduler_clear_ai_fires_ai_done_once():
 
 
 def _roster_glue_scene(mp):
-    """The defensive-cloak skip, a monkeypatched sleep cap and tick length,
-    and an int due time (the owned stamp is a double, so it reads back as a
-    float: spec 2026-11-14 section 8 item 3)."""
+    """The defensive-cloak skip (the controller's own id() set, which the
+    native roster mirrors: Stage 3c Task 10), a monkeypatched sleep cap and
+    tick length, and an int due time (the owned stamp is a double, so it
+    reads back as a float: spec 2026-11-14 section 8 item 3)."""
     from engine.appc import defensive_cloak
     drv = _driver()
     hidden = _ship("Hidden")
@@ -837,15 +831,13 @@ def _roster_glue_scene(mp):
     timed = _ship("Timed")
     leaf = _leaf(timed, "TL", interval=0.5)
     _install(timed, _plist(timed, "TRoot", (1, leaf)))
-    real = defensive_cloak.is_defensive
-    mp.setattr(defensive_cloak, "is_defensive",
-               lambda ship: (ship is hidden and 5 <= clock["i"] < 12)
-               or real(ship))
     mp.setattr(drv, "AI_MAX_SLEEP_TICKS", 6)
-    clock = {"i": 0}
 
     def step(i):
-        clock["i"] = i
+        if i == 5:
+            defensive_cloak._defensive.add(id(hidden))
+        if i == 12:
+            defensive_cloak._defensive.discard(id(hidden))
         if i == 20:
             mp.setattr(drv, "_TICK_SECONDS", 1.0 / 30.0)
         if i == 40:
@@ -893,22 +885,15 @@ def test_scheduler_min_keeps_the_noted_due_on_a_tie():
 
 
 def _roster_escape_scene(mp):
-    """Exceptions escaping the roster itself: is_defensive raising for the
-    second ship, GetAI raising, a ClearAI raising after US_DONE. Each skips
-    the stamp (where reached) and every later ship for that tick."""
-    from engine.appc import defensive_cloak
+    """Exceptions escaping the roster itself: GetAI raising for the second
+    ship, a ClearAI raising after US_DONE. Each skips the stamp (where
+    reached) and every later ship for that tick. (The roster calls no Python
+    is_defensive since Stage 3c Task 10, so nothing there can raise.)"""
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     for s in (a, b, c):
         _install(s, _plist(s, s.GetName() + "Root",
                            (1, _leaf(s, s.GetName() + "L", interval=0.0))))
-    real = defensive_cloak.is_defensive
     clock = {"i": 0}
-
-    def flaky(ship):
-        if ship is b and clock["i"] == 3:
-            raise _Boom("is_defensive")
-        return real(ship)
-    mp.setattr(defensive_cloak, "is_defensive", flaky)
     real_get = b.GetAI
     raised = []
 
@@ -942,10 +927,181 @@ def _roster_escape_scene(mp):
 def test_scheduler_exceptions_escaping_the_roster():
     rec = awd.run_walk_diff(_roster_escape_scene, 14)
     escaped = [e[2] for e in rec.log() if e[0] == "escaped"]
-    assert escaped == ["is_defensive", "GetAI", "ClearAI"], escaped
+    assert escaped == ["GetAI", "ClearAI"], escaped
     c_walked = _walked_ticks(rec, "C")
-    assert 3 not in c_walked and 6 not in c_walked and 9 not in c_walked
-    assert 4 in c_walked and 7 in c_walked
+    assert 6 not in c_walked and 9 not in c_walked
+    assert 3 in c_walked and 7 in c_walked
+
+
+# ── the native roster (native App layer Stage 3c Task 10, spec 5.2) ─────────
+#
+# The roster is read from the native set index, and the rock, defensive-cloak,
+# no-AI and sleep skips are decided in C++: in the roster, a skipped ship
+# costs no Python call. The tick's only Python is ai_driver's forwarder (the
+# set-manager check is native too); an awake ship with an AI then crosses
+# into Python (GetAI, the walk).
+
+_FORWARDER_CALLS = {"tick_all_ai"}
+
+
+def _python_calls(fn, *args):
+    """The Python functions entered while `fn(*args)` runs (sys.setprofile
+    "call" events, `fn` itself included), the cyclic collector held off so
+    no finaliser runs inside the window."""
+    calls = []
+
+    def prof(frame, event, _arg):
+        if event == "call":
+            calls.append(frame.f_code.co_name)
+    gc.collect()
+    gc.disable()
+    sys.setprofile(prof)
+    try:
+        fn(*args)
+    finally:
+        sys.setprofile(None)
+        gc.enable()
+    return calls
+
+
+def _counting_ship(name, interval):
+    ship = _ship(name)
+    leaf = _leaf(ship, name + "L", interval=interval)
+    _install(ship, _plist(ship, name + "Root", (1, leaf)))
+    return ship, leaf._script_instance
+
+
+def test_sleeping_ship_costs_no_python(monkeypatch):
+    """A roster tick in which every ship sleeps makes no Python call but the
+    forwarder's own: no generator step, no is_defensive, no GetAI."""
+    from tests.helpers.ai_rows import roster_sets
+    drv = _driver()
+    monkeypatch.setattr(drv, "AI_MAX_SLEEP_TICKS", 4)
+    a, a_leaf = _counting_ship("SleepA", 0.5)
+    b, b_leaf = _counting_ship("SleepB", 0.5)
+    roster_sets(monkeypatch, [("S1", [a]), ("S2", [b])])
+    drv.tick_all_ai(1 / 60.0)                   # walked once: stamped
+    assert (a_leaf.n, b_leaf.n) == (1, 1)
+    assert a._ai_next_walk_due > 1 / 60.0 and b._ai_next_walk_due > 1 / 60.0
+    calls = _python_calls(drv.tick_all_ai, 2 / 60.0)
+    assert (a_leaf.n, b_leaf.n) == (1, 1)       # both slept
+    assert set(calls) <= _FORWARDER_CALLS, calls
+
+
+def test_ai_less_ship_skipped_natively(monkeypatch):
+    """The player (no AI) is skipped from the row's has-AI flag, without a
+    Python GetAI; a ship with an AI beside it is still walked."""
+    from tests.helpers.ai_rows import roster_sets
+    drv = _driver()
+    player = _ship("Player")
+    roster_sets(monkeypatch, [("S1", [player])])
+    calls = _python_calls(drv.tick_all_ai, 1 / 60.0)
+    assert set(calls) <= _FORWARDER_CALLS, calls
+    # An overridden GetAI is ignored (the Appc contract): the flag decides.
+    player.GetAI = lambda: (_ for _ in ()).throw(AssertionError("GetAI"))
+    drv.tick_all_ai(2 / 60.0)
+
+
+def test_defensive_ship_skipped_natively(monkeypatch):
+    """A ship the defensive-cloak controller hides (``_defensive``, an id()
+    set) is skipped natively: no is_defensive call, its tree not walked;
+    walked again once it leaves."""
+    from engine.appc import defensive_cloak
+    from tests.helpers.ai_rows import roster_sets
+    drv = _driver()
+    monkeypatch.setattr(drv, "AI_MAX_SLEEP_TICKS", 0)
+    ship, leaf = _counting_ship("Hiding", 0.0)
+    roster_sets(monkeypatch, [("S1", [ship])])
+    defensive_cloak._defensive.add(id(ship))
+    try:
+        calls = _python_calls(drv.tick_all_ai, 1 / 60.0)
+        assert leaf.n == 0
+        assert set(calls) <= _FORWARDER_CALLS, calls
+    finally:
+        defensive_cloak._defensive.discard(id(ship))
+    drv.tick_all_ai(2 / 60.0)
+    assert leaf.n == 1
+
+
+def _mid_roster_scene(mp):
+    """Spec 5.2 / recon Q5, the lazy per-set snapshot: A's Update on its third
+    walk (tick 2) adds X to S2 and to S3, sets the roster has not reached, and
+    removes Y from S2. X is ticked in that same tick, once per set holding it
+    (multiplicity), and Y is not; a set is read when the roster reaches it."""
+    from tests.helpers.ai_rows import roster_sets
+    a, x, y = _ship("A"), _ship("X"), _ship("Y")
+    for s in (x, y):
+        _install(s, _plist(s, s.GetName() + "Root",
+                           (1, _leaf(s, s.GetName() + "L"))))
+    made = {}
+
+    def on_update(n):
+        if n == 3:
+            made["S2"].AddObjectToSet(x, "X")
+            made["S3"].AddObjectToSet(x, "X")
+            made["S2"].RemoveObjectFromSet("Y")
+    _install(a, _plist(a, "ARoot", (1, _leaf(a, "AL", on_update=on_update))))
+    made.update(roster_sets(mp, [("S1", [a]), ("S2", [y]), ("S3", [])]))
+    return awd.Scene([a, x, y])
+
+
+def test_ship_added_mid_roster_ticked_this_tick():
+    rec = awd.run_walk_diff(_mid_roster_scene, 5)
+    assert _walked_ticks(rec, "X")[:1] == [2], _walked_ticks(rec, "X")
+    tick2 = rec.ticks[2][0]
+    x_walks = [e for e in tick2 if e[:2] == ("call", "_out_of_action")
+               and e[2] == ("obj", "ShipClass", "X")]
+    assert len(x_walks) == 2, tick2              # once per set
+    assert _walked_ticks(rec, "Y") == [0, 1], _walked_ticks(rec, "Y")
+
+
+def _reclassify_mid_set_scene(mp):
+    """A member's class is tested when the roster REACHES that member, as the
+    generator's isinstance was: A's Update on its third walk (tick 2) turns
+    R, later in A's own (already snapshotted) set, into a rock with its AI
+    still installed, so R is not ticked from that tick on; B after it is."""
+    from engine.appc import native_combat
+    from engine.rocks.rock import RockClass
+    from tests.helpers.ai_rows import roster_sets
+    a, r, b = _ship("A"), _ship("R"), _ship("B")
+    for s in (r, b):
+        _install(s, _plist(s, s.GetName() + "Root",
+                           (1, _leaf(s, s.GetName() + "L"))))
+
+    def on_update(n):
+        if n == 3:
+            r.__class__ = RockClass
+            native_combat.reclassify(r)
+    _install(a, _plist(a, "ARoot", (1, _leaf(a, "AL", on_update=on_update))))
+    roster_sets(mp, [("S1", [a, r, b])])
+    return awd.Scene([a, r, b])
+
+
+def test_a_member_reclassified_mid_set_is_tested_when_reached():
+    rec = awd.run_walk_diff(_reclassify_mid_set_scene, 4)
+    walked_r = [t for t, (log, _s) in enumerate(rec.ticks)
+                if any(e[:2] == ("call", "_out_of_action")
+                       and e[2][-1] == "R" for e in log)]
+    assert walked_r == [0, 1], walked_r
+    assert _walked_ticks(rec, "B") == [0, 1, 2, 3]
+
+
+def test_a_replaced_set_manager_is_seen_by_the_ai_roster(monkeypatch):
+    """tick_all_ai first registers a REPLACED App.g_kSetManager (a mission
+    harness, a test) and pushes its set order (sets.current_manager_sync),
+    so the native roster walks the new manager's sets."""
+    import App
+    from engine.appc.sets import SetManager
+    drv = _driver()
+    ship, leaf = _counting_ship("New", 0.0)
+    mgr = SetManager()
+    pSet = App.SetClass_Create()
+    pSet.SetName("NS")
+    mgr._sets["NS"] = pSet
+    pSet.AddObjectToSet(ship, "New")
+    monkeypatch.setattr(App, "g_kSetManager", mgr)
+    drv.tick_all_ai(1 / 60.0)
+    assert leaf.n == 1
 
 
 # ── frame-local lifetimes: when the roster's locals let go ──────────────────
@@ -1060,15 +1216,15 @@ def test_roster_locals_are_released_where_python_releases_them():
     kinds = {m[0] for m in marks}
     assert kinds == {"del status", "del root"}, marks
     # B's tick-0 status lives until the NEXT walked ship's status (C's) is
-    # stored, so it is released after C's is_defensive call, not at the end of
-    # B's iteration.
+    # stored, so it is released after C's walk, not at the end of B's
+    # iteration.
     tick0 = rec.ticks[0][0]
     names = [(e[0], e[1], e[2] if len(e) > 2 else None) for e in tick0]
     del_b0 = names.index(("mark", "del status", "B0"))
-    c_def = next(k for k, e in enumerate(tick0)
-                 if e[:2] == ("call", "is_defensive")
-                 and e[2] == ("obj", "ShipClass", "C"))
-    assert c_def < del_b0, tick0
+    c_walk = next(k for k, e in enumerate(tick0)
+                  if e[:2] == ("call", "_out_of_action")
+                  and e[2] == ("obj", "ShipClass", "C"))
+    assert c_walk < del_b0, tick0
     assert ("del root", "PA") in marks and ("del root", "PB") in marks
 
 
@@ -1104,13 +1260,50 @@ def test_roster_releases_a_cleared_or_replaced_root_where_python_does():
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
     # Python's `ai` holds A's cleared root until B's GetAI rebinds it: after
-    # B's is_defensive, not at the end of A's iteration.
-    b_def = next(k for k, e in enumerate(tick0)
-                 if e[:2] == ("call", "is_defensive")
-                 and e[2] == ("obj", "ShipClass", "B"))
-    assert b_def < del_pa, tick0
+    # A's ClearAI returned, before B's root (walked next) calls SetAI.
+    a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
+                           None))
+    b_set = next(k for k, e in enumerate(tick0)
+                 if e[:3] == ("call", "ship.SetAI", ("tuple", "ship", "B")))
+    assert a_clear < del_pa < b_set, tick0
     marks = [e[1:] for e in rec.log() if e[0] == "mark"]
     assert ("del root", "PB0") in marks, marks
+
+
+def _ai_less_lifetime_scene(mp):
+    """The `ai` local at an AI-less ship. A: its probe root ends and is
+    ClearAI'd. B: no AI at all (the player's case), skipped by the native
+    roster from its has_ai row flag with no GetAI call (Stage 3c Task 10).
+    C: a real tree whose GetAI marks itself. Python rebinds `ai` to B's
+    GetAI() (None), releasing A's root before C's GetAI; the native skip
+    rebinds it too."""
+    drv = _driver()
+    real_tick_ai = drv.tick_ai
+    a, b, c = _ship("A"), _ship("B"), _ship("C")
+    owner = awd.current()
+
+    def tick_ai(ai, game_time):
+        if not isinstance(ai, _ProbeRoot):
+            return real_tick_ai(ai, game_time)
+        return US_DONE
+    mp.setattr(drv, "tick_ai", tick_ai)
+    a.SetAI(_ProbeRoot(9_300_001, "PA", None))
+    _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
+    real_get = c.GetAI
+
+    def get_ai():
+        awd.mark(owner, "C.GetAI")
+        return real_get()
+    c.GetAI = get_ai
+    return _scene_of(mp, [a, b, c])
+
+
+def test_roster_releases_the_ai_local_at_an_ai_less_ship():
+    rec = awd.run_walk_diff(_ai_less_lifetime_scene, 2)
+    tick0 = rec.ticks[0][0]
+    del_pa = tick0.index(("mark", "del root", "PA"))
+    c_get = tick0.index(("mark", "C.GetAI"))
+    assert del_pa < c_get, tick0
 
 
 # ── condition evaluation (S2) ────────────────────────────────────────────────

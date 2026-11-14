@@ -21,26 +21,19 @@ import pytest
 
 from engine.appc import ai_driver
 from tests.helpers import ai_walker_oracle as oracle
-from tests.helpers.ai_rows import OwnsDue, give_row
+from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
+from engine.appc.ships import ShipClass
 
 
-class _Ship(OwnsDue):
+class _Ship(ShipClass):
+    """A real ShipClass (the native roster reads the set index, whose ship
+    flag is isinstance ShipClass) carrying a test node as its AI."""
+
     def __init__(self, name, ai):
-        self._name = name
+        super().__init__()
+        self.SetName(name)
         self._ai = ai
-
-    def GetName(self):
-        return self._name
-
-    def GetAI(self):
-        return self._ai
-
-    def IsDying(self):
-        return False
-
-    def IsDead(self):
-        return False
 
 
 class _Node:
@@ -92,15 +85,11 @@ def scene(monkeypatch, request):
         node = _Node(interval)
         ship = _Ship("S", node)
         node._ship = ship
-        give_row(ship)
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
         ai_driver._DISPATCH_BY_TYPE[_Node] = _handler
-        monkeypatch.setattr(ai_driver, "iter_ships", lambda: [ship],
-                            raising=False)
-        import engine.appc.ship_iter as ship_iter
-        # tick_all_ai now walks iter_non_rock_ships, which calls
-        # iter_ships(verbose=...) -- accept the kwarg (rock-class Task 1).
-        monkeypatch.setattr(ship_iter, "iter_ships", lambda **kw: [ship])
+        # The roster is the real sets (both rosters read them: the oracle
+        # through iter_non_rock_ships, the native one through the set index).
+        roster_sets(monkeypatch, [("S", [ship])])
         made["node"] = node
         made["ship"] = ship
         return node, ship
@@ -229,3 +218,40 @@ def test_a_due_stamp_from_a_previous_mission_cannot_freeze_a_ship(scene):
     assert node.walks > walks_before, (
         "the AI tree was never walked again after the clock was zeroed "
         f"(stale due={stale!r}); the ship is frozen for the rest of the session")
+
+
+def _has_ai(ship):
+    import _dauntless_host as h
+    return h.combat_dump(ship.__dict__["_nslot"])["has_ai"]
+
+
+def test_the_has_ai_row_flag_follows_every_ai_writer():
+    """Stage 3c Task 10 (spec 5.2; our design): the native roster skips a ship
+    with no AI from its row's has_ai flag, so every writer of the AI slot
+    pushes it: SetAI, ClearAI, the death teardown, the delete teardown, a
+    rock's conversion, and a row registered after the slot was written."""
+    from engine.appc import ai_teardown, native_combat, ship_death
+    from engine.appc.ai import PlainAI
+    from engine.appc.ships import ShipClass
+    from engine.rocks.rock import RockClass
+    ship = ShipClass()
+    assert _has_ai(ship) == 0
+    ship.SetAI(PlainAI())
+    assert _has_ai(ship) == 1
+    ship.ClearAI()
+    assert _has_ai(ship) == 0
+    ship.SetAI(PlainAI())
+    ai_teardown.tear_down(ship)
+    assert ship.GetAI() is None and _has_ai(ship) == 0
+    ship.SetAI(PlainAI())
+    ship_death._mark_dead(ship)
+    assert ship.GetAI() is None and _has_ai(ship) == 0
+    ship.SetAI(PlainAI())
+    native_combat._drop(ship)
+    native_combat.register(ship, "Object")
+    assert _has_ai(ship) == 1
+    rock = ShipClass()
+    rock.SetAI(PlainAI())
+    rock.__class__ = RockClass
+    rock._become_rock()
+    assert _has_ai(rock) == 0

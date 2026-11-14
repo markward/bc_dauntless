@@ -26,7 +26,7 @@ import pytest
 
 from engine.appc import ai_driver
 from tests.helpers import ai_walker_oracle as oracle
-from tests.helpers.ai_rows import OwnsDue, give_row
+from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai import (PlainAI, PreprocessingAI, PriorityListAI)
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE, US_DORMANT
 from engine.core import ids as core_ids
@@ -35,23 +35,14 @@ from engine.core import ids as core_ids
 TICK = 1.0 / 60.0
 
 
-class _Ship(OwnsDue):
-    """Just enough ShipClass surface for tick_all_ai + the out-of-action gate."""
-
-    def __init__(self, ai):
-        self._ai = ai
-
-    def GetAI(self):
-        return self._ai
-
-    def GetName(self):
-        return "S"
-
-    def IsDying(self):
-        return False
-
-    def IsDead(self):
-        return False
+def _Ship(ai):
+    """A real ShipClass named "S" carrying `ai` (the native roster reads the
+    set index, whose ship flag is isinstance ShipClass)."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    ship.SetName("S")
+    ship._ai = ai
+    return ship
 
 
 class _Script:
@@ -94,13 +85,11 @@ def drive(monkeypatch, request):
 
     def run(ai, ticks, max_sleep, start=0.0):
         ship = _Ship(ai)
-        give_row(ship)
         ai._ship = ship
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
-        import engine.appc.ship_iter as ship_iter
-        # tick_all_ai now walks iter_non_rock_ships, which calls
-        # iter_ships(verbose=...) -- accept the kwarg (rock-class Task 1).
-        monkeypatch.setattr(ship_iter, "iter_ships", lambda **kw: [ship])
+        # The roster is the real sets (both rosters read them: the oracle
+        # through iter_non_rock_ships, the native one through the set index).
+        roster_sets(monkeypatch, [("S", [ship])])
         t = start
         for _ in range(ticks):
             t += TICK

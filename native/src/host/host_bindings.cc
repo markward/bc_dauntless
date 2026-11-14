@@ -11,6 +11,7 @@
 
 #include "host_bindings.h"
 #include "aitree.h"
+#include "native_roster.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
 
@@ -6256,8 +6257,10 @@ bool contact_nonempty(Host& h, Key set) {
 // from that set's snapshot (rescan_after), as native_motion._step_set did.
 // Members are OWNED references (the set-index contract: a borrowed key is
 // turned into one with no Python allocation in between), so a Python stop
-// may delete, add or reclassify anything. AI's roster (Task 10) is this
-// cursor with Kind::NonRockShips.
+// may delete, add or reclassify anything. The AI roster (Task 10) shares
+// these rules with one difference, its own cursor (native_roster.h): it
+// tests each member's flags when it reaches that member, as the AI walk runs
+// Python between every two ships.
 namespace roster {
 
 enum class Kind : int { Ships = 0, NonRockShips = 1, Rocks = 2 };
@@ -6299,6 +6302,40 @@ std::int64_t nslot(PyObject* o) {
     return v;
 }
 
+// Whether `mb` is a row of a `kind` roster: its flags read from the index
+// now, or kept from its snapshot when no set holds it any more.
+bool admits(Kind kind, Member& mb) {
+    const auto f = si::host().ix.flags(si::key_of(mb.obj));
+    if (f) {
+        mb.ship = f->is_ship;
+        mb.rock = f->is_rock;
+    }
+    if (kind == Kind::Rocks) return mb.ship && mb.rock;  // iter_rocks
+    return mb.ship && (kind == Kind::Ships || !mb.rock);
+}
+
+// Replace `members` with set `s`'s snapshot: the old members are released
+// BEFORE the index is read (a release can run a finaliser that changes it),
+// then the keys become owned references with no Python in between.
+void snapshot(si::Key s, std::vector<Member>& members) {
+    {
+        std::vector<Member> old = std::move(members);
+        members.clear();
+    }
+    auto& h = si::host();
+    const std::vector<si::Key> keys = h.ix.members(s);
+    members.reserve(keys.size());
+    for (si::Key k : keys) {
+        Member mb;
+        mb.obj = py::reinterpret_borrow<py::object>(si::member(k));
+        if (const auto f = h.ix.flags(k)) {
+            mb.ship = f->is_ship;
+            mb.rock = f->is_rock;
+        }
+        members.push_back(std::move(mb));
+    }
+}
+
 struct Cursor {
     Kind kind = Kind::NonRockShips;
     std::vector<py::object> sets;       // the set order as the walk began
@@ -6327,19 +6364,9 @@ struct Cursor {
         at = -1;
     }
 
-    bool admits(Member& mb) const {
-        const auto f = si::host().ix.flags(si::key_of(mb.obj));
-        if (f) {
-            mb.ship = f->is_ship;
-            mb.rock = f->is_rock;
-        }
-        if (kind == Kind::Rocks) return mb.ship && mb.rock;  // iter_rocks
-        return mb.ship && (kind == Kind::Ships || !mb.rock);
-    }
-
     void rows_from(std::size_t first) {
         for (std::size_t i = first; i < members.size(); ++i)
-            if (admits(members[i])) {
+            if (admits(kind, members[i])) {
                 pos.push_back(i);
                 handles.push_back(nslot(members[i].obj.ptr()));
             }
@@ -6348,27 +6375,11 @@ struct Cursor {
     // Reach the next set with at least one row (sets with none are passed);
     // false when no set is left (the cursor then holds no member).
     bool next_set() {
-        auto& h = si::host();
         while (next < sets.size()) {
             const si::Key s = si::key_of(sets[next++]);
-            {
-                std::vector<Member> old = std::move(members);
-                members.clear();
-            }  // the last set's members released BEFORE the index is read
             pos.clear();
             handles.clear();
-            // Keys to owned references with no Python in between.
-            const std::vector<si::Key> keys = h.ix.members(s);
-            members.reserve(keys.size());
-            for (si::Key k : keys) {
-                Member mb;
-                mb.obj = py::reinterpret_borrow<py::object>(si::member(k));
-                if (const auto f = h.ix.flags(k)) {
-                    mb.ship = f->is_ship;
-                    mb.rock = f->is_rock;
-                }
-                members.push_back(std::move(mb));
-            }
+            snapshot(s, members);
             rows_from(0);
             if (!pos.empty()) return true;
         }
@@ -6438,6 +6449,54 @@ Handles handles_of(Kind kind, bool object_rows_only) {
 constexpr int kMotionWalkStart = 0, kMotionWalkNext = 1,
               kMotionWalkResumeAt = 2, kMotionWalkEnd = 3;
 }  // namespace
+
+// ── The AI roster's ship list (native_roster.h; Stage 3c Task 10) ───────────
+namespace dauntless::host::native_roster {
+
+struct NonRockShips::Impl {
+    std::vector<py::object> sets;           // the set order as the roster began
+    std::size_t next_set = 0;               // the next set to reach
+    std::vector<roster::Member> members;    // the reached set's snapshot
+    std::size_t at = 0;                     // the next member to test
+
+    // Released references can run finalisers: each vector is moved out
+    // before it is released, so a finaliser finds the cursor consistent.
+    void release_all() {
+        {
+            std::vector<roster::Member> m = std::move(members);
+            members.clear();
+            at = 0;
+        }
+        std::vector<py::object> s = std::move(sets);
+        sets.clear();
+        next_set = 0;
+    }
+};
+
+NonRockShips::NonRockShips() : impl_(std::make_unique<Impl>()) {
+    impl_->sets = si::host().order;  // owned copies: Py_INCREF only
+}
+
+NonRockShips::~NonRockShips() { impl_->release_all(); }
+
+PyObject* NonRockShips::next() {
+    Impl& c = *impl_;
+    for (;;) {
+        while (c.at < c.members.size()) {
+            roster::Member& mb = c.members[c.at++];
+            if (roster::admits(roster::Kind::NonRockShips, mb))
+                return Py_NewRef(mb.obj.ptr());
+        }
+        if (c.next_set >= c.sets.size()) {
+            c.release_all();
+            return nullptr;
+        }
+        c.at = 0;
+        roster::snapshot(si::key_of(c.sets[c.next_set++]), c.members);
+    }
+}
+
+}  // namespace dauntless::host::native_roster
 
 // ── The AI memos: version guard, self-test and switch ───────────────────────
 // The native AI keeps three memos of verdicts Python decided (`stockmemo`,

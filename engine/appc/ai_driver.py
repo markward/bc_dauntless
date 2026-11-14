@@ -836,6 +836,11 @@ def tick_all_ai(game_time: float) -> None:
     (aitree_tick_all). Called once per frame from GameLoop.tick(). Q2 closed at
     AI-first within the tick so this fires before physics + render. Rocks are
     excluded -- a rock has no attached AI to tick (rock-class spec section 1).
+
+    The roster reads the native set index (native App layer Stage 3c Task 10,
+    spec 2026-11-14 5.2); aitree_tick_all first checks, with no Python call,
+    that App.g_kSetManager is still the registered manager, and calls
+    sets.current_manager_sync() only when it is not.
     """
     _aitree_tick_all(game_time, _GLOBALS)
 

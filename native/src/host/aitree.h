@@ -14,7 +14,9 @@
 // `_native_walker` flag any more; the walk is always this one.
 //
 // Task 2 (S1): the per-tick ROSTER and its sleep scheduling, i.e.
-// `_tick_all_ai_python` in C++, plus the walk's
+// `_tick_all_ai_python` in C++ (since native App layer Stage 3c Task 10
+// its ship list, rock, defensive-cloak, no-AI and sleep skips decided with
+// no Python call: see the roster divergence below), plus the walk's
 // min-due slot that `_note_due` writes. Each root walk goes through
 // `tick_ai`'s stock gate (native from Task 4). Task 3 (S2): the CONDITION
 // EVALUATION,
@@ -36,6 +38,8 @@
 //   aitree_walk_min_due()                 the slot's value
 //   aitree_walk_min_due_reset()           slot = float("inf")
 //   aitree_roster_count()                 how many rosters have started
+//   aitree_set_defensive(ids)             mirror defensive_cloak._defensive
+//   aitree_defensive()                    the mirrored ids, sorted (tests)
 //   aitree_refresh_conditional(ai, globals)
 //   aitree_eval_conditional(ai, eval_fn, args, globals) -> pre-fold status
 //   aitree_condition_statuses(ai, globals) -> [c.GetStatus() for c in ...]
@@ -175,10 +179,16 @@
 //    directly, not looked up through LOAD_GLOBAL, so a module-level shadow of
 //    one of those names in ai_driver is ignored natively (Python would call
 //    the shadow). Nothing defines one.
-//  - The two `from ... import` statements call
-//    PyImport_ImportModuleLevelObject directly, so an overridden
-//    builtins.__import__ is not consulted (Python's IMPORT_NAME would call
-//    it). Nothing overrides it.
+//  - The roster (native App layer Stage 3c Task 10, spec 2026-11-14 5.2;
+//    our design) imports nothing and calls neither iter_non_rock_ships nor
+//    defensive_cloak.is_defensive: the ships come from the native set index
+//    (native_roster.h), the hiding ships from the mirrored id set
+//    (aitree_set_defensive), and a ship whose row's has_ai is 0 is skipped
+//    as `ai = None` would skip it, with no GetAI call. So a patched or
+//    wrapped iter_non_rock_ships / is_defensive, a non-ShipClass object, or
+//    an overridden GetAI answering an AI for a ship with an empty slot, is
+//    not seen (the Appc contract); the oracle still calls all three. A ship
+//    with an AI (or with no row) still has its GetAI called, as before.
 //  - Likewise `tuple`, `int`, `any`, `all`, `type` and `Exception` in S2:
 //    the builtins' own operations (PySequence_Tuple, PyNumber_Long, ...),
 //    never a module-level shadow.

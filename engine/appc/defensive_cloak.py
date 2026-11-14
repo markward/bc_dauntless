@@ -34,8 +34,84 @@ CLOAK_REENTRY_RESERVE_FRACTION: float = 0.5
 DEFENSIVE_CLOAK_TIMEOUT_S: float = 60.0
 DEFENSIVE_CLOAK_COOLDOWN_S: float = 60.0
 
+class _DefensiveIds(set):
+    """``_defensive``: a set of id()s whose every write pushes the whole set
+    to the native AI roster (aitree_set_defensive; native App layer Stage 3c
+    Task 10, spec 2026-11-14 5.2; our design), which skips those ships with
+    no Python ``is_defensive`` call. Whole, because writes are rare (a ship
+    hides or comes out) and the set is small; ``intersection_update`` runs
+    every tick, so it pushes only when it dropped something. A set of ids,
+    not a per-row flag: ids of ships that left play are dropped where only
+    the id is at hand, and tests write the set directly."""
+
+    __slots__ = ()
+
+    def _push(self) -> None:
+        _aitree_set_defensive(tuple(self))
+
+    def add(self, sid) -> None:
+        super().add(sid)
+        self._push()
+
+    def discard(self, sid) -> None:
+        super().discard(sid)
+        self._push()
+
+    def remove(self, sid) -> None:
+        super().remove(sid)
+        self._push()
+
+    def pop(self):
+        out = super().pop()
+        self._push()
+        return out
+
+    def clear(self) -> None:
+        super().clear()
+        self._push()
+
+    def update(self, *others) -> None:
+        super().update(*others)
+        self._push()
+
+    def intersection_update(self, *others) -> None:
+        n = len(self)
+        super().intersection_update(*others)
+        if len(self) != n:
+            self._push()
+
+    def difference_update(self, *others) -> None:
+        super().difference_update(*others)
+        self._push()
+
+    def symmetric_difference_update(self, other) -> None:
+        super().symmetric_difference_update(other)
+        self._push()
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def __iand__(self, other):
+        self.intersection_update(other)
+        return self
+
+    def __isub__(self, other):
+        self.difference_update(other)
+        return self
+
+    def __ixor__(self, other):
+        self.symmetric_difference_update(other)
+        return self
+
+
+def _aitree_set_defensive(ids) -> None:
+    import _dauntless_host
+    _dauntless_host.aitree_set_defensive(ids)
+
+
 # Per-ship mode: ships present in this set are DEFENSIVE (hiding). Absent == NORMAL.
-_defensive: set = set()
+_defensive: set = _DefensiveIds()
 # id(ship) -> seconds spent in the current DEFENSIVE episode (timeout accrual).
 _elapsed: dict = {}
 # id(ship) -> seconds remaining before a timed-out ship may re-enter DEFENSIVE.

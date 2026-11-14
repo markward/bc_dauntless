@@ -1180,6 +1180,13 @@ def _tick_all_ai_python(game_time: float) -> None:
     Called once per frame from GameLoop.tick(). Q2 closed at AI-first
     within the tick so this fires before physics + render. Rocks are
     excluded — a rock has no attached AI to tick (rock-class spec §1).
+
+    THE REFERENCE for the native roster's ORDER and SKIPS (native App layer
+    Stage 3c Task 10): the native roster reads the set index in this
+    generator's order (its lazy per-set snapshot included), the mirrored
+    ``_defensive`` id set and each row's has_ai flag, where this body calls
+    iter_non_rock_ships, is_defensive and GetAI. Kept Python on purpose: for
+    stock ships both answer the same, which the walk differentials prove.
     """
     from engine.appc.ship_iter import iter_non_rock_ships
     from engine.appc import defensive_cloak

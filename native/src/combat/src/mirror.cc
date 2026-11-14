@@ -261,6 +261,7 @@ constexpr FieldInfo kInfo[] = {
     {"_warp_state", Kind::Subsystem, FieldType::I},
     {"turn_goal_owns_setpoint", Kind::Object, FieldType::I},
     {"ai_next_walk_due", Kind::Object, FieldType::F},
+    {"has_ai", Kind::Object, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -472,6 +473,7 @@ int64_t* iptr(ObjectRow& r, Field f) {
             return &r._target_angular_velocity_fraction_state;
         case Field::turn_goal_owns_setpoint:
             return &r.turn_goal_owns_setpoint;
+        case Field::has_ai: return &r.has_ai;
         default: return nullptr;
     }
 }

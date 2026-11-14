@@ -151,6 +151,13 @@ class ShipClass(DamageableObject):
     _ai_next_walk_due = native_combat.OwnedField(
         float, key="ai_next_walk_due")
     _insystem_warp_transit = native_combat.PresenceField()
+    # The AI slot, mirrored as the row's has_ai (native App layer Stage 3c
+    # Task 10, spec 5.2; our design): every write of `_ai` pushes whether it
+    # holds an AI, so the native AI roster skips a ship without one (the
+    # player, stations, derelicts) with no Python GetAI. Reads stay plain
+    # __dict__ reads. A write straight into __dict__ would bypass it: write
+    # the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks do).
+    _ai = native_combat.PresenceField(key="has_ai")
 
     def __init__(self):
         super().__init__()

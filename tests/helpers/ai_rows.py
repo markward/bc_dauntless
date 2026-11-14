@@ -1,19 +1,33 @@
-"""A fake ship that holds the AI due stamp the way ShipClass does (Stage 3c
-Task 9, spec 2026-11-14 5.1): an owned row field. The native roster stores
-and reads the stamp only on a ship with a mirror row, so a scheduler test's
-fake ship needs one, or it is walked every tick.
+"""Real sets as the AI roster, for scheduler and walk tests.
 
-Use `OwnsDue` as a base class and call `give_row(ship)` once built."""
-from engine.appc import native_combat
-
-
-class OwnsDue:
-    _ai_next_walk_due = native_combat.OwnedField(
-        float, key="ai_next_walk_due")
-
-    def GetObjID(self):         # native_combat.register names the row by it
-        return id(self) & 0x7FFFFFFF
+Since native App layer Stage 3c Task 10 (spec 2026-11-14 5.2) the AI roster
+is read from the native set index, in ``iter_non_rock_ships``' order: a ship
+is ticked only while a set in ``App.g_kSetManager._sets`` holds it, and only
+a ShipClass (the index's ship flag) that is not a rock. So a test's ship must
+be a real ShipClass in a real set; a patched ``iter_non_rock_ships`` or a
+fake ship object is no longer seen by the native roster (the frozen oracle,
+tests/helpers/ai_walker_oracle.py, still walks ``iter_non_rock_ships``,
+which reads the same sets)."""
 
 
-def give_row(ship) -> None:
-    native_combat.register(ship, "Object")
+def roster_sets(mp, layout):
+    """Make `layout`, ``((set name, [ship, ...]), ...)``, the whole of
+    ``App.g_kSetManager._sets``, in that order, for the length of `mp` (a
+    MonkeyPatch; its undo restores the manager's own dict and pushes its
+    order again). Each ship is added under its own name. Returns
+    ``{set name: SetClass}``."""
+    import App
+    made = {}
+    for name, _ships in layout:
+        pSet = App.SetClass_Create()
+        pSet.SetName(name)
+        made[name] = pSet
+    mp.setattr(App.g_kSetManager, "_sets", dict(made))
+    for name, ships in layout:
+        for ship in ships:
+            ident = ship.GetName()
+            if ident in made[name]._objects:
+                raise ValueError("roster_sets: two ships named %r in set %r"
+                                 % (ident, name))
+            made[name].AddObjectToSet(ship, ident)
+    return made

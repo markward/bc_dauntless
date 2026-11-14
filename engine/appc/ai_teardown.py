@@ -51,7 +51,9 @@ def tear_down(ship) -> None:
                 continue
             owners.append(inst)
             cd["_instance"] = None
-    ship.__dict__["_ai"] = None
+    # The attribute, not __dict__: ShipClass._ai pushes the row's has_ai
+    # (native App layer Stage 3c Task 10), which the AI roster reads.
+    ship._ai = None
     silence(owners)
 
 

@@ -1,0 +1,49 @@
+// native/src/host/native_roster.h
+//
+// The AI roster's ship list (native App layer Stage 3c Task 10, spec
+// 2026-11-14 section 5.2), read from the native set index that
+// host_bindings.cc holds, for aitree.cc's roster. Defined in
+// host_bindings.cc, beside the motion walk's cursor (roster::Cursor), whose
+// rules it shares (our design: the order the AI roster ran in when Python
+// built the list, engine/appc/ship_iter.iter_non_rock_ships, exactly):
+//  - the sets in g_kSetManager._sets order as the roster begins (pushed by
+//    every write of that dict; copied, owned);
+//  - each set's _objects entries in dict slot order, with multiplicity (a
+//    ship under two identifiers, or in two sets, is ticked twice),
+//    snapshotted when the roster REACHES that set (owned references, taken
+//    with no Python in between): a ship an earlier ship's AI tick adds to a
+//    set not yet reached is ticked this tick, one it removes is not;
+//  - a member is yielded when its class flags in the index (pushed at add
+//    and by native_combat.reclassify, never an isinstance here) say it is a
+//    ship and not a rock, read when the member is reached, one at a time, as
+//    the generator's isinstance tests were (the motion cursor reads a set's
+//    rows when it reaches the set; the AI walk runs Python between every two
+//    ships, so this one does not).
+// The AI walk runs arbitrary SDK Python between two next() calls; nothing
+// here is borrowed across one.
+#pragma once
+
+#include <Python.h>
+
+#include <memory>
+
+namespace dauntless::host::native_roster {
+
+class NonRockShips {
+public:
+    NonRockShips();
+    ~NonRockShips();
+    NonRockShips(const NonRockShips&) = delete;
+    NonRockShips& operator=(const NonRockShips&) = delete;
+
+    // The next ship, a NEW reference; nullptr once no set is left (no error
+    // is set; everything held is released by then, the reached set's members
+    // first, then the set order). Throws std::bad_alloc only.
+    PyObject* next();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace dauntless::host::native_roster

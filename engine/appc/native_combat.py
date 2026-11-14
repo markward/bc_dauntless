@@ -2149,11 +2149,12 @@ class AngularSpaceField(NativeOptionalField):
 
 class PresenceField(NativeField):
     """An attribute the kernel reads only as ``is not None``
-    (ShipClass._insystem_warp_transit, the in-system warp flight): pushes
-    ``0 if value is None else 1``."""
+    (ShipClass._insystem_warp_transit, the in-system warp flight;
+    ShipClass._ai as the row's ``has_ai``, which the AI roster reads):
+    pushes ``0 if value is None else 1``."""
 
-    def __init__(self) -> None:
-        super().__init__(int)
+    def __init__(self, key=None) -> None:
+        super().__init__(int, key)
 
     def _encode(self, value):
         return 0 if value is None else 1

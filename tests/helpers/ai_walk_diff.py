@@ -44,10 +44,15 @@ reaches:
 * BuilderAI: each ``BuilderCreateN`` in its module.
 
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
-``ship_death._out_of_action``, ``defensive_cloak.is_defensive``,
-``ship_iter.iter_non_rock_ships``, ``ai_driver._ensure_select_target_initialized``,
+``ship_death._out_of_action``, ``ai_driver._ensure_select_target_initialized``,
 ``ai_driver._sync_fire_script_target_subsystem``, ``ai_driver.fire_ai_done``
 and ``random.choice``. ``ClearAI`` / ``SetAI`` are wrapped on each ship.
+The roster's own glue is not: since native App layer Stage 3c Task 10 the
+native roster reads the set index and decides the defensive-cloak, no-AI and
+sleep skips in C++, calling neither ``iter_non_rock_ships`` nor
+``defensive_cloak.is_defensive`` (the oracle still calls both, unrecorded),
+so the roster ORDER and its skips are compared through what each walked ship
+then calls, in order, and the per-ship state.
 Entries are ``("call", name, who, args, kwargs)``, then ``("ret", name, who,
 value)`` or ``("raise", name, who, exception type)``: nesting is visible.
 
@@ -368,7 +373,7 @@ class _Recorder:
         """Wrap the module-level callables the driver reaches. Done once,
         before the first tick, so a native walker that resolves them through
         the module sees the wrappers."""
-        from engine.appc import ai_driver, defensive_cloak, ship_death, ship_iter
+        from engine.appc import ai_driver, ship_death
         mp = self.mp
 
         def glue(mod, attr, name, who_of):
@@ -392,8 +397,6 @@ class _Recorder:
                 return record("_out_of_action", ship,
                               ship_death._out_of_action, (ship,), {})
         mp.setattr(ai_driver, "ship_death", _DeathProxy())
-        glue(defensive_cloak, "is_defensive", "is_defensive",
-             lambda a: a[0] if a else None)
         glue(ai_driver, "_ensure_select_target_initialized",
              "_ensure_select_target_initialized", lambda a: None)
         glue(ai_driver, "_sync_fire_script_target_subsystem",
@@ -401,16 +404,6 @@ class _Recorder:
         glue(ai_driver, "fire_ai_done", "fire_ai_done",
              lambda a: a[1] if len(a) > 1 else None)
         glue(random, "choice", "random.choice", lambda a: None)
-
-        if not self.scene.wrap_roster:
-            return
-        orig_iter = ship_iter.iter_non_rock_ships
-
-        def iter_wrapped(*args, **kwargs):
-            ships = list(orig_iter(*args, **kwargs))
-            self.log.append(("roster", tuple(_norm(s) for s in ships)))
-            return iter(ships)
-        mp.setattr(ship_iter, "iter_non_rock_ships", iter_wrapped)
 
     # ── the state ────────────────────────────────────────────────────────────
     _NODE_FIELDS = (
@@ -512,7 +505,7 @@ class Scene:
     ``ships()`` the current roster; ``step(i)`` runs tick ``i`` (default:
     ``tick_all_ai`` at game time ``(i + 1) / 60``)."""
 
-    def __init__(self, ships, step=None, wrap_roster=True, extra_ships=(),
+    def __init__(self, ships, step=None, extra_ships=(),
                  wrap_condition_status=True, wrap_node_activation=True):
         self._ships = ships
         self._step = step
@@ -529,10 +522,6 @@ class Scene:
         #: Ships outside the walked roster whose trees the scene ticks itself
         #: (a nested walk); instrumented and snapshotted like the roster.
         self.extra_ships = list(extra_ships)
-        #: Wrap ship_iter.iter_non_rock_ships to log the roster. Off for the
-        #: real fights: the native motion stage declines to run when that
-        #: function is patched, which would change the scene.
-        self.wrap_roster = wrap_roster
 
     def ships(self):
         s = self._ships
@@ -547,11 +536,23 @@ class Scene:
 
 def synthetic_scene(mp, ships, step=None, extra_ships=(),
                     wrap_condition_status=True, wrap_node_activation=True):
-    """A :class:`Scene` over hand-built `ships`: the roster the driver walks
-    (``iter_non_rock_ships``) is exactly them."""
-    from engine.appc import ship_iter
+    """A :class:`Scene` over hand-built `ships`. Both rosters read the real
+    sets (the native one through the set index, Stage 3c Task 10), so: when
+    no ship is in a set yet, one set holding exactly `ships`, in order,
+    becomes the whole of ``App.g_kSetManager._sets`` (for the side); when
+    each is already in a registered set (a scene that built its own world),
+    the sets are left as they are and the roster is everything they hold."""
+    import App
+    from tests.helpers.ai_rows import roster_sets
     roster = list(ships)
-    mp.setattr(ship_iter, "iter_non_rock_ships", lambda *a, **k: iter(roster))
+    registered = list(App.g_kSetManager._sets.values())
+    held = [any(s is ship for p in registered
+                for s in getattr(p, "_objects", {}).values())
+            for ship in roster]
+    if not any(held):
+        roster_sets(mp, [("AIWalkDiff", roster)])
+    elif not all(held):
+        raise ValueError("synthetic_scene: some ships are in a set, some not")
     return Scene(roster, step, extra_ships=extra_ships,
                  wrap_condition_status=wrap_condition_status,
                  wrap_node_activation=wrap_node_activation)
