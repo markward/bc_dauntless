@@ -1,0 +1,67 @@
+"""Stage 3c, Task 1 (spec 2026-11-14-native-app-stage3c-motion): pin today's
+stock counters, so the later tasks (native motion/torpedo/AI-due/articulation
+ownership) cannot regress them.
+
+`assert_stock_counters` is the one place that names today's counters; later
+tasks rename keys inside it as they add counters (motion_refusals,
+motion_python_rows, articulation_refusals, articulation_python_ticks,
+ai_roster_refusals).
+"""
+import pytest
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+from engine.appc import native_combat as nc
+from engine.appc import native_motion, native_subsystems
+from tests.helpers import bc_assets, golden_fight
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_k1_next"),
+    reason="native K1 bindings not built")
+
+
+def assert_stock_counters(motion: dict, combat: dict) -> None:
+    """A stock scene hands nothing to Python and refuses nothing."""
+    assert not motion["python_rows"], motion
+    assert motion["patched_stages"] == 0, motion
+    assert motion["raised"] == 0, motion
+    k3 = {k: n for k, n in (combat["k3_refusals"] or {}).items() if n}
+    assert not k3, combat["k3_refusals"]
+
+
+@pytest.fixture(autouse=True)
+def _hermetic(monkeypatch, tmp_path):
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
+    nc.reset()
+    yield
+    if _h.combat_k3_open():
+        _h.combat_k3_abandon()
+    if _h.combat_k2_open():
+        _h.combat_k2_abandon()
+    nc.reset()
+
+
+def test_motion_fight_hands_nothing_to_python():
+    golden_fight.run_scene("motion_branches", "native")
+    motion = native_motion.counts()
+    assert motion["native_calls"] > 0, motion
+    assert_stock_counters(motion, nc.counts())
+
+
+def test_k3_fight_refuses_nothing():
+    golden_fight.run_scene("k1_ops_tpf1", "native")
+    combat = nc.counts()
+    assert combat["k3_runs"] > 0, combat
+    assert_stock_counters(native_motion.counts(), combat)
+
+
+def test_posed_fight_counts():
+    golden_fight.run_scene("posed_fight", "native")
+    assert_stock_counters(native_motion.counts(), nc.counts())
+    # Today's value, recorded (Task 12 changes it).
+    assert native_subsystems.counts()["articulation"] == 1328, \
+        native_subsystems.counts()
