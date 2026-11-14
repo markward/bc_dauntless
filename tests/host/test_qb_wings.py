@@ -259,6 +259,51 @@ def test_later_wave_not_in_chain(world):
     assert wings_qb.owns("Galor-late")
 
 
+# ── an empty wing target group (issue #36) ──────────────────────────────────
+
+def test_every_enemy_late_friendly_wing_gets_its_ai(world):
+    """Every enemy warps in late, so pEnemies is empty when the wings arm
+    inside GenerateShips. The SDK attack AIs read their group's first name
+    (FedAttack: GetNameTuple()[0]); BC adds a placeholder to pEnemies after
+    GenerateShips for exactly this. The friendly wing's group must get the
+    same placeholder, or CreateAI raises and StartSimulation2 stops before
+    red alert and the win flag (issue #36)."""
+    hl, _c, panel, QB = world
+    from engine.wings import brain
+    friends = _name_list(_group(panel, "friendly", "Akira", "Akira"))
+    late = _name_list(_group(panel, "enemy", "Galor", "Galor", warp_in=1))
+    _go(hl, panel)
+    ships = _ships(QB)
+    fw = _wing_for(panel, 2)
+    assert set(fw.members) == set(friends)
+    for name in friends:
+        assert _is_wing_tree(ships[name])
+        assert _target_group(ships[name]) is fw.target_group
+    # StartSimulation2 ran to its end: the win flag is armed.
+    assert QB.bWonOrLost == 0
+    _arrive_late()
+    brain.tick_wing(fw)
+    # The brain's first write drops the placeholder for the real enemies.
+    assert set(fw.target_group.GetNameTuple()) == set(late)
+
+
+def test_late_member_joins_while_its_wing_group_is_empty(world):
+    """A withdrawing or feinting wing writes an empty target group; a late
+    member whose AI is built then must still get the wing tree."""
+    hl, _c, panel, QB = world
+    from engine.wings import brain
+    _enemies(panel, "Warbird")
+    late = _name_list(_group(panel, "friendly", "Akira", "Akira", warp_in=1))
+    _go(hl, panel)
+    fw = _wing_for(panel, 2)
+    brain._write_group(fw.target_group, {})      # the withdraw / feint write
+    _arrive_late()
+    ships = _ships(QB)
+    for name in late:
+        assert _is_wing_tree(ships[name])
+        assert _target_group(ships[name]) is fw.target_group
+
+
 # ── listed ships keep their pull with wings on ──────────────────────────────
 
 @pytest.mark.parametrize("allegiance,ship", [("neutral", "Transport"),
