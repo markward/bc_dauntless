@@ -70,6 +70,23 @@ def _slot(obj):
     return obj.__dict__["_nslot"]
 
 
+def _hexed(v):
+    """`v` with every float as float.hex, nested: bit-exact, and a NaN
+    (an unstamped ai_next_walk_due, Stage 3c Task 9) equals itself."""
+    if isinstance(v, float):
+        return v.hex()
+    if isinstance(v, (list, tuple)):
+        return type(v)(_hexed(x) for x in v)
+    if isinstance(v, dict):
+        return {k: _hexed(x) for k, x in v.items()}
+    return v
+
+
+def _row_dump(obj):
+    """The object's mirror row, comparable with == (`_hexed`)."""
+    return _hexed(_h.combat_dump(_slot(obj)))
+
+
 def _rotate(ship, angle=0.7, axis=(0.267, 0.534, 0.801)):
     R = TGMatrix3()
     R.MakeRotation(angle, TGPoint3(*axis))
@@ -499,10 +516,10 @@ def test_unrepresentable_goal_is_refused():
     _differential([ship], ticks=2)
     ship._turn_goal_owns_setpoint = True
     before = _state(ship)
-    row = _h.combat_dump(_slot(ship))
+    row = _row_dump(ship)
     assert _native([ship]) == (nm.DONE, 1, "None", [(0, "TurnGoal")])
     assert _state(ship) == before
-    assert _h.combat_dump(_slot(ship)) == row
+    assert _row_dump(ship) == row
 
 
 def test_a_turn_goal_without_a_setpoint_is_flown():
@@ -718,10 +735,10 @@ def test_rows_python_raises_on_are_refused_untouched():
     drifter.SetAngularVelocity(TGPoint3(1e-200, 0.0, 0.0), WORLD)
     for ship, exc in ((spinner, ValueError), (drifter, ZeroDivisionError)):
         before = _state(ship)
-        row = _h.combat_dump(_slot(ship))
+        row = _row_dump(ship)
         assert _native([ship]) == (nm.DONE, 1, "None", [(0, "FallBack")])
         assert _state(ship) == before
-        assert _h.combat_dump(_slot(ship)) == row
+        assert _row_dump(ship) == row
         with pytest.raises(exc):
             oracle_motion._step_ship_motion(ship, DT)
 
@@ -741,10 +758,10 @@ def test_unrepresentable_angular_velocity_is_refused_and_writes_nothing():
     ship, _ = _ship()
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _unrepresentable_cav(ship)
-    row = _h.combat_dump(_slot(ship))
+    row = _row_dump(ship)
     assert _native([ship]) == (nm.DONE, 1, "None",
                                [(0, "Unrepresentable")])
-    assert _h.combat_dump(_slot(ship)) == row
+    assert _row_dump(ship) == row
 
 
 def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
@@ -787,12 +804,12 @@ def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
         s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
     _unrepresentable_cav(b)
     snap_a, snap_c = _Snap(a), _Snap(c)
-    row_b = _h.combat_dump(_slot(b))
+    row_b = _row_dump(b)
     assert _native([a, b, c]) == (nm.DONE, 3, "None",
                                   [(1, "Unrepresentable")])
     got = [_state(a), _state(c)]
     assert got[0] != snap_a.state and got[1] != snap_c.state  # committed
-    assert _h.combat_dump(_slot(b)) == row_b
+    assert _row_dump(b) == row_b
     snap_a.restore()
     snap_c.restore()
     oracle_motion._step_ship_motion(a, DT)
@@ -862,10 +879,10 @@ def test_tuple_velocity_is_refused_and_a_state_2_row_is_refused():
         drifter._velocity = (1.0, 2.0, 3.0)
     assert _h.combat_dump(_slot(drifter))["_velocity_state"] == 1
     _h.combat_set_i(_slot(drifter), nc._fid("_velocity_state"), 2)
-    row = _h.combat_dump(_slot(drifter))
+    row = _row_dump(drifter)
     assert _native([drifter]) == (nm.DONE, 1, "None",
                                   [(0, "Unrepresentable")])
-    assert _h.combat_dump(_slot(drifter)) == row
+    assert _row_dump(drifter) == row
 
 
 def test_large_angle_drift_differential():
