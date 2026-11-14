@@ -181,7 +181,9 @@ the live Python reference row (`_step_ship_motion`, `drift.step`), its fields
 handed back into `__dict__` as 3b's owned fields are; counted
 `motion_python_rows`, 0 in stock. It is added to the programme's 3e debt list
 (deleted with `_drop`, alongside `collisions._tick_python` and the render
-feed's per-ship fallback). The same rule covers a row-less ship's
+feed's per-ship fallback). A ship whose impulse-engine or pod row was
+dropped (its ref reads -2) is treated the same way, counted
+`motion_python_rows["dropped_ref"]` (Task 6 ruling). The same rule covers a row-less ship's
 articulation (§6.3) and AI stamp (§5.1).
 
 ### 4.4 In-system warp rows stay Python (our design; deferred)
@@ -374,6 +376,13 @@ The live `part_pose` module stays (the SPV and geometry use it).
    changes one degenerate case: a "turn toward a point" goal within 1e-9 GU of
    the ship, which the old kernel flew uncapped and Python capped; it is now
    capped as Python does.
+7. A pushed motion input the kernel cannot represent (an int or string speed,
+   an angular space that is not 0 or 1) holds the ship still that tick
+   (counted refusal) instead of flying Python's branch. No stock writer can
+   store one (SetSpeed stores floats, the angular space is `int()`ed).
+8. The render feed's impulse glow reads the engine's `_max_speed` even when a
+   mod's impulse-engine class overrides `GetAuthoredMaxSpeed` (the deleted
+   per-class stock flag; Appc contract). Stock classes override nothing.
 
 Expected test/A-B differences: the `python_motion` golden arm runs the frozen
 oracle instead of the switch; owned fields leave `__dict__`-reading test rows;
