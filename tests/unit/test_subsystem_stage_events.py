@@ -4,7 +4,8 @@ layer Stage 3a, spec 2026-11-13-native-app-stage3a-power-shields-design.md
 (handles as ints), and delivers them through effect_queue; the second half
 (THE WALK) runs the real stage: one native call per set runs the whole walk
 with no Python call, the events it reports are queued in walk order, and
-``step_all`` delivers them once, after every set and its articulation."""
+``step_all`` delivers them once, after every set and its articulation
+(the walk's last piece, and its after-walk Python)."""
 import random
 import sys
 
@@ -548,11 +549,14 @@ def test_unfinishable_repair_item_is_skipped():
 
 
 @pytest.mark.usefixtures("_stage")
-def test_articulation_runs_after_the_walk():
-    """Each set's articulation runs in Python after its walk returned, for
-    every rigged ship in roster order."""
+def test_articulation_side_effects_run_after_the_walk():
+    """Each set's articulation is the walk's last piece (native, Stage 3c
+    Task 12); what is left to Python of it -- the render push of a ship
+    whose parts moved (pose_sink) -- runs after the walk returned, for every
+    rigged ship in roster order, and no Python tick_ship runs for a ship
+    with a row."""
     from tests.helpers.rig_all_ships import rig_all_ships
-    from engine.appc import articulated_part
+    from engine.appc import articulated_part, pose_sink
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
         rig_all_ships()
@@ -562,11 +566,13 @@ def test_articulation_runs_after_the_walk():
             real = articulation.tick_ship
 
             def tick_ship(ship, dt, _real=real):
-                log.append(ship.GetName())
+                log.append(("tick_ship", ship.GetName()))
                 return _real(ship, dt)
             mp.setattr(articulation, "tick_ship", tick_ship)
+            pose_sink.set(lambda ship: log.append(ship.GetName()))
             _tick(1)
         finally:
+            pose_sink.reset()
             articulated_part.reset()
     assert log == ["walk", "walked"] + [s.GetName() for s in ships], log
 

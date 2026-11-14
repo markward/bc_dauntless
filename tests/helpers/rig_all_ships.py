@@ -1,6 +1,7 @@
-"""Give every ship in the scene a rig, so the native subsystem stage hands
-its ARTICULATION piece to Python every tick (a rigless ship's is skipped
-natively once tick_ship has found it rigless; Task 6)."""
+"""Give every ship in the scene a rig, so the native subsystem stage's
+ARTICULATION piece steps every ship (native since Stage 3c Task 12; a
+rigless ship's piece does nothing) and the driver's after-walk Python (the
+render push, pose_sink) runs for each while its parts swing."""
 import App
 
 from engine.appc import articulated_part, articulation

@@ -36,6 +36,7 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/impulse.cc
     src/motion_step.cc
     src/published_poses.cc
+    src/articulation_step.cc
     src/subsystem_step.cc
     src/beam_feed.cc
     src/torpedo_feed.cc

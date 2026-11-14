@@ -970,6 +970,7 @@ void Mirror::clear() {
     leaf_names_.clear();
     leaf_ids_.clear();
     rigs_.clear();
+    rig_bad_.clear();
     clear_owned_state();
     ++epoch_;
 }
@@ -1295,7 +1296,48 @@ const std::string* Mirror::leaf_name(int32_t id) const {
 void Mirror::set_rig(const std::string& leaf, Rig parts) {
     const auto id = static_cast<size_t>(leaf_id(leaf));
     rigs_[id] = std::move(parts);
+    if (id < rig_bad_.size()) rig_bad_[id] = 0;
     ++epoch_;
+}
+
+void Mirror::set_rig_unrepresentable(const std::string& leaf) {
+    const auto id = static_cast<size_t>(leaf_id(leaf));
+    rigs_[id].clear();
+    if (rig_bad_.size() <= id) rig_bad_.resize(id + 1, 0);
+    rig_bad_[id] = 1;
+    ++epoch_;
+}
+
+bool Mirror::rig_unrepresentable(int32_t id) const {
+    return id >= 0 && static_cast<size_t>(id) < rig_bad_.size() &&
+           rig_bad_[static_cast<size_t>(id)] != 0;
+}
+
+std::vector<std::string> Mirror::rig_leaves() const {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < leaf_names_.size(); ++i)
+        if (!rigs_[i].empty() ||
+            rig_unrepresentable(static_cast<int32_t>(i)))
+            out.push_back(leaf_names_[i]);
+    return out;
+}
+
+void Mirror::set_art_state(int64_t h, ArtShipState state) {
+    checked(objects_, h, Kind::Object).art = std::move(state);
+    ++epoch_;
+}
+
+const ArtShipState& Mirror::art_state(int64_t h) const {
+    const ObjectRow* r = find(objects_, h, Kind::Object);
+    if (!r)
+        throw std::invalid_argument(
+            "combat mirror: articulation state of a stale or non-Object "
+            "handle");
+    return r->art;
+}
+
+ArtShipState& Mirror::art_state_mut(int64_t h) {
+    return checked(objects_, h, Kind::Object).art;
 }
 
 const Rig* Mirror::rig(int32_t id) const {

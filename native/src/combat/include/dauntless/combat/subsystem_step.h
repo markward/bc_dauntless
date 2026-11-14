@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "dauntless/combat/damage.h"
@@ -29,11 +30,10 @@
 //     when its pump runs relative to the tick is not reconstructed): the
 //     delivery point is our design. A handler's change therefore reaches
 //     no later ship or piece of the same stage (spec §2.3);
-//   * articulation.tick_ship stays Python, run by the driver after the
-//     walk, for the ships run() lists (THE ARTICULATION DECISION). No
-//     native piece reads part poses or articulation state, so moving it
-//     after the walk changes nothing they compute (checked, Stage 3a
-//     Task 5);
+//   * articulation is the fifth piece of each ship (THE ARTICULATION
+//     PIECE), native since Stage 3c Task 12. No other piece reads part
+//     poses or articulation state, so its place changes nothing they
+//     compute (checked, Stage 3a Task 5);
 //   * the repair piece's condition writes (`dmg`) are applied by the
 //     binding after the walk, in one batch (spec §3.4).
 //
@@ -228,21 +228,25 @@
 //           the same share;
 //   the completions, in item order: REPAIR_DONE queued for each.
 //
-// THE ARTICULATION DECISION (Task 6): articulation.tick_ship's
-// `_rigless_key` early-out, decided natively once the four pieces of every
-// ship ran. tick_ship records `_rigless_gen` = the articulated-part
-// generation + 1 on a ship it finds rigless (its first call still runs in
-// Python: it caches the leaf and the key); the ship is left out of
-// SubsystemSession::articulation iff that equals Global ARTICULATION_GEN + 1
-// (the generation, re-pushed on every bump) and the ship's row is live.
-// Anything else (rigged, never ticked, generation moved, no row) is listed:
-// the driver runs tick_ship for it, in roster order, after the walk.
+// THE ARTICULATION PIECE (native App layer Stage 3c, Task 12; spec
+// 2026-11-14-native-app-stage3c-motion-design.md §6.1): the native port of
+// articulation.tick_ship (articulation_step.h), the last piece of each ship
+// with a row, in roster order -- where the driver ran tick_ship before. It
+// writes the ship's articulation state, and for a ship whose pose moved its
+// has_posed_parts and pose table; the session lists, by row handle in
+// roster order, the ships whose pose moved (pose_changed: the driver's
+// render push), whose flag flipped (flag_flipped: the driver's hull-piece
+// sync) and whose state changed at all (art_written: TEMPORARY, the
+// driver's read-back into the Python dicts until Task 13 owns them), and
+// the refusals (art_refusals). A ship with no row keeps the Python
+// tick_ship until Stage 3e (spec §4.3): the driver runs it for a NO_ROW
+// skip's ship. `articulate` false (the frozen oracle's arm only, tests/
+// helpers/oracle_articulation.py) leaves the piece out.
 
 namespace dauntless::combat {
 
-// The pieces of one ship, in the walk's order; ARTICULATION is the
-// driver's Python, after the walk (THE ARTICULATION DECISION), and has no
-// skips.
+// The pieces of one ship, in the walk's order; ARTICULATION (THE
+// ARTICULATION PIECE) has no skips: a ship it cannot step is a refusal.
 enum class SubsystemPiece : int32_t {
     SHIELD = 0,
     POWER = 1,
@@ -315,9 +319,14 @@ struct SubsystemSession {
     std::vector<SubsystemEntry> entries;
     // THE SKIPS, in walk order.
     std::vector<SubsystemSkipRecord> skips;
-    // THE ARTICULATION DECISION: the positions (in `ships`) whose
-    // articulation.tick_ship runs, in roster order.
-    std::vector<int64_t> articulation;
+    // THE ARTICULATION PIECE: row handles in roster order. pose_changed: a
+    // part's pose moved; flag_flipped: has_posed_parts flipped; art_written:
+    // the state changed at all (TEMPORARY, Task 13 deletes it). The
+    // refusals as (ship position, articulation::ArtRefusal), and how many
+    // ships the step ran for (a rig, no refusal).
+    std::vector<int64_t> pose_changed, flag_flipped, art_written;
+    std::vector<std::pair<int64_t, int32_t>> art_refusals;
+    int64_t art_stepped = 0;
     // The repair piece's condition writes (damage.h set_condition), every
     // ship's, in walk order: their Python writes and effect-queue entries,
     // applied by the binding after the walk (spec §3.4).
@@ -327,11 +336,12 @@ struct SubsystemSession {
 namespace subsystems {
 
 // One stage over `ship_handles` (roster order; -1: a ship with no row) for
-// a tick of `dt`: the whole walk, every ship's four pieces, then THE
-// ARTICULATION DECISION. Writes the mirror (the owned fields); queues
-// nothing itself (the binding appends `entries` and applies `dmg`).
+// a tick of `dt`: the whole walk, every ship's five pieces (articulation
+// left out when `articulate` is false: the oracle arm). Writes the mirror
+// (the owned fields); queues nothing itself (the binding appends `entries`
+// and applies `dmg`).
 SubsystemSession run(Mirror& m, std::span<const int64_t> ship_handles,
-                     double dt);
+                     double dt, bool articulate = true);
 
 // THE SKIPS, process-wide: how many of (piece, reason) since the last
 // reset_skip_counts().

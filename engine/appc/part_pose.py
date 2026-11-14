@@ -18,8 +18,22 @@ IDENTITY = (((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
             (0.0, 0.0, 0.0))
 
 
+def _sum(values):
+    """Left-to-right float sum from 0.0 (platform, spec 2026-11-14
+    native-app-stage3c-motion §6.5). NOT the builtin `sum`: CPython 3.12+
+    sums floats with compensation, so its bits depend on the Python version
+    (pyproject allows 3.11+). This loop is bit-identical to 3.11's `sum`
+    (which starts at int 0, and 0 + x == 0.0 + x) on every version, and is
+    what the native articulation step (articulation_step.cc) and the frozen
+    oracle (tests/helpers/oracle_articulation.py) do."""
+    total = 0.0
+    for v in values:
+        total = total + v
+    return total
+
+
 def _mat_mul(a, b):
-    return tuple(tuple(sum(a[i][k] * b[k][j] for k in range(3))
+    return tuple(tuple(_sum(a[i][k] * b[k][j] for k in range(3))
                        for j in range(3)) for i in range(3))
 
 
@@ -92,7 +106,7 @@ def is_identity(pose, eps=1e-9):
 
 
 def _axis_angle_matrix(axis, degrees):
-    n = math.sqrt(sum(float(a) * float(a) for a in axis))
+    n = math.sqrt(_sum(float(a) * float(a) for a in axis))
     if n <= 0.0:
         return IDENTITY[0]
     x, y, z = (float(a) / n for a in axis)
@@ -138,7 +152,7 @@ def _from_quat(q):
 
 
 def _slerp(q0, q1, u):
-    d = sum(a * b for a, b in zip(q0, q1))
+    d = _sum(a * b for a, b in zip(q0, q1))
     if d < 0.0:
         q1, d = tuple(-c for c in q1), -d
     if d > 0.9995:
@@ -148,7 +162,7 @@ def _slerp(q0, q1, u):
         s0 = math.sin((1.0 - u) * th) / math.sin(th)
         s1 = math.sin(u * th) / math.sin(th)
         q = tuple(s0 * a + s1 * b for a, b in zip(q0, q1))
-    n = math.sqrt(sum(c * c for c in q))
+    n = math.sqrt(_sum(c * c for c in q))
     return tuple(c / n for c in q)
 
 

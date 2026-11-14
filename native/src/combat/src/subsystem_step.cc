@@ -11,6 +11,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "dauntless/combat/articulation_step.h"
 #include "dauntless/combat/py_math.h"
 #include "dauntless/combat/sensor_detect.h"
 
@@ -780,21 +781,26 @@ void repair_piece(SubsystemSession& s, Mirror& m, size_t i) {
         queue_entry(s, SubsystemEffect::REPAIR_DONE, bh, h);
 }
 
-// THE ARTICULATION DECISION for ship i: tick_ship's `_rigless_key`
-// early-out. A ship tick_ship has found rigless at the current
-// articulated-part generation is left out; every other ship (rigged, never
-// ticked, generation bumped since, no row) is Python's.
-bool articulation_runs(const SubsystemSession& s, const Mirror& m, size_t i) {
+// THE ARTICULATION PIECE for ship i (subsystem_step.h): the native step
+// (articulation_step.h), its results recorded for the driver. A ship with no
+// row has none (its Python tick_ship is the driver's: a NO_ROW skip).
+void articulation_piece(SubsystemSession& s, Mirror& m, size_t i) {
     const int64_t h = s.ships[i];
-    if (h < 0 || !m.valid(h)) return true;
-    const int64_t g = m.object(h)->_rigless_gen;
-    return !(g != 0 && g == m.globals().ARTICULATION_GEN + 1);
+    const articulation::ArtStepResult r = articulation::step(m, h, s.dt);
+    if (r.refusal >= 0) {
+        s.art_refusals.push_back({static_cast<int64_t>(i), r.refusal});
+        return;
+    }
+    if (r.stepped) ++s.art_stepped;
+    if (r.written) s.art_written.push_back(h);
+    if (r.moved) s.pose_changed.push_back(h);
+    if (r.flag_flipped) s.flag_flipped.push_back(h);
 }
 
 }  // namespace
 
 SubsystemSession run(Mirror& m, std::span<const int64_t> ship_handles,
-                     double dt) {
+                     double dt, bool articulate) {
     SubsystemSession s;
     s.ships.assign(ship_handles.begin(), ship_handles.end());
     s.dt = dt;
@@ -813,10 +819,8 @@ SubsystemSession run(Mirror& m, std::span<const int64_t> ship_handles,
         power_piece(s, m, i);
         cloak_piece(s, m, i);
         repair_piece(s, m, i);
+        if (articulate) articulation_piece(s, m, i);
     }
-    for (size_t i = 0; i < s.ships.size(); ++i)
-        if (articulation_runs(s, m, i))
-            s.articulation.push_back(static_cast<int64_t>(i));
     return s;
 }
 

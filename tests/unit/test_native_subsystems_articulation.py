@@ -1,9 +1,12 @@
-"""The native articulation decision (phase 6 A1, Task 6; subsystem_step.h
-THE ARTICULATION DECISION): ``articulation.tick_ship``'s ``_rigless_key``
-early-out decided by the native stage, so a rigless ship costs no Python
-call (tick_ship itself runs after the walk, Stage 3a). A rigged
-ship, a ship never ticked, and a ship whose articulated-part generation moved
-since it was found rigless still run ``tick_ship``, unchanged.
+"""The articulation piece of the native subsystem stage (native App layer
+Stage 3c, Task 12; subsystem_step.h THE ARTICULATION PIECE,
+articulation_step.h): ``articulation.tick_ship`` ported to C++, run as each
+ship's last piece. A ship with a row never runs the Python tick_ship: a
+rigged ship's parts swing natively (its Python pose dicts read back after
+the walk until Task 13), a rigless one costs nothing, and a rig that
+appears or goes at runtime (a generation bump, as every ship spawn makes)
+is picked up or dropped with no Python step. Bit-exactness against the
+frozen oracle: tests/integration/test_native_articulation_differential.py.
 """
 import random
 
@@ -62,15 +65,15 @@ def _add_rig(leaf):
     part = articulated_part.ArticulatedPartProperty_Create("test wing")
     part.SetStateAngle("cruise", 10.0)
     part.SetStateAngle("red", 40.0)
-    App.g_kModelPropertyManager.RegisterLocalTemplate(part)
-    articulated_part.snapshot_for_leaf(leaf)
+    articulated_part.restore({**articulated_part._BY_LEAF, leaf: (part,)})
 
 
 def _rigged(ship):
     return bool(articulation.rig_for(articulation.leaf_for(ship)))
 
 
-def test_rigged_ship_still_runs_tick_ship(monkeypatch):
+def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
+        monkeypatch):
     ships = _world(monkeypatch)
     calls = _spy(monkeypatch)
     snap = dict(articulated_part._BY_LEAF)
@@ -78,41 +81,50 @@ def test_rigged_ship_still_runs_tick_ship(monkeypatch):
     assert len(set(leaves)) >= 2, leaves
     _add_rig(leaves[0])
     try:
-        _check_rigged_vs_rigless(ships, calls)
+        rigged = [s for s in ships if _rigged(s)]
+        rigless = [s for s in ships if not _rigged(s)]
+        assert rigged and rigless, "the scene needs both kinds of ship"
+        native_subsystems.reset_counts()
+        _tick(4)
+        counts = native_subsystems.counts()
+        assert calls == []      # no Python tick_ship for a ship with a row
+        assert counts["articulation"] == 4 * len(rigged), counts
+        for ship in rigged:
+            # Its part is on its way (the dicts are the native state, read
+            # back), and the mirror's table says so.
+            assert "test wing" in ship._articulation_poses
+            assert "test wing" in ship._articulation_transitions
+            assert _h_row(ship)["has_posed_parts"] == 1
+        for ship in rigless:
+            assert "_articulation_poses" not in ship.__dict__
+            assert "_articulation_transitions" not in ship.__dict__
     finally:
         articulated_part.restore(snap)
 
 
-def _check_rigged_vs_rigless(ships, calls):
-    rigged = [s.GetName() for s in ships if _rigged(s)]
-    rigless = [s.GetName() for s in ships if not _rigged(s)]
-    assert rigged and rigless, "the scene needs both kinds of ship"
-    _tick(4)
-    for name in rigged:
-        assert calls.count(name) == 4, name
-    # A rigless ship runs once (tick_ship finds it rigless), then never.
-    for name in rigless:
-        assert calls.count(name) == 1, name
+def _h_row(ship):
+    import _dauntless_host as _h
+    return _h.combat_dump(ship.__dict__["_nslot"])
 
 
-def test_rig_added_at_runtime_starts_articulating(monkeypatch):
+def test_a_rig_added_or_removed_at_runtime_needs_no_python_step(
+        monkeypatch):
     ships = _world(monkeypatch)
     calls = _spy(monkeypatch)
     ship = next(s for s in ships if not _rigged(s))
-    name = ship.GetName()
     _tick(3)
-    assert calls.count(name) == 1
     leaf = articulation.leaf_for(ship)
     snap = dict(articulated_part._BY_LEAF)
     try:
-        _add_rig(leaf)
+        _add_rig(leaf)          # a generation bump, as a ship spawn makes
         assert _rigged(ship)
         _tick(2)
-        assert calls.count(name) == 3
-        assert "test wing" in ship._articulation_poses or \
-            ship._articulation_transitions is not None
+        assert "test wing" in ship._articulation_poses
+        moving = dict(ship._articulation_poses)
     finally:
         articulated_part.restore(snap)
-    # The rig is gone again: found rigless once more, then skipped.
+    # The rig is gone again: the part holds where it was, as tick_ship's
+    # "no parts" return left it.
     _tick(3)
-    assert calls.count(name) == 4
+    assert ship._articulation_poses == moving
+    assert calls == []

@@ -25,6 +25,10 @@ pytestmark = pytest.mark.skipif(
 
 def assert_stock_counters(motion: dict, combat: dict) -> None:
     """A stock scene hands nothing to Python and refuses nothing."""
+    stage = native_subsystems.counts()
+    assert stage["articulation_python_ticks"] == 0, stage
+    assert not any(native_subsystems.articulation_refusals().values()), \
+        native_subsystems.articulation_refusals()
     assert motion["motion_python_rows"] == {"no_row": 0,
                                             "dropped_ref": 0}, motion
     assert not any(motion["motion_refusals"].values()), motion
@@ -65,6 +69,9 @@ def test_k3_fight_refuses_nothing():
 def test_posed_fight_counts():
     golden_fight.run_scene("posed_fight", "native")
     assert_stock_counters(native_motion.counts(), nc.counts())
-    # Today's value, recorded (Task 12 changes it).
-    assert native_subsystems.counts()["articulation"] == 1328, \
+    # Since Task 12 "articulation" counts the ships the NATIVE step ran for
+    # (a rigged ship, each stage): both Birds of Prey every tick of the
+    # fight. Before, it counted Python tick_ship calls: 1328 = those 1320
+    # plus each rigless ship's first tick (8), which no longer exists.
+    assert native_subsystems.counts()["articulation"] == 1320, \
         native_subsystems.counts()

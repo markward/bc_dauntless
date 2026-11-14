@@ -11,10 +11,12 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "dauntless/combat/mirror.h"
+#include "dauntless/combat/articulation_step.h"
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/transform_store.h"
 
@@ -32,8 +34,8 @@ struct World {
 
     // A ship whose four subsystems the mirror cannot name
     // (kRefUnrepresentable): each of its SHIELD, POWER, CLOAK and REPAIR
-    // pieces is a REF skip, and only its articulation is Python's (the
-    // walk-order tests below).
+    // pieces is a REF skip, and it has no leaf, so no articulation
+    // (the walk-order tests below).
     int64_t ship() {
         const int64_t h = bare_ship();
         m.set_ref(h, Field::_shield_subsystem, kRefUnrepresentable);
@@ -44,7 +46,7 @@ struct World {
     }
 
     // A ship with no subsystems at all (every ref None: no call); shield()
-    // gives it a generator. Its articulation is Python's.
+    // gives it a generator. No leaf: no articulation.
     int64_t bare_ship() {
         auto [xi, xg] = store.alloc();
         return m.register_row(Kind::Object, xi, xg);
@@ -60,8 +62,8 @@ struct World {
     }
 
     // A ShipClass row with no shield generator, plant, cloak or bay (all
-    // None: no call); cloak() and bay() give it the last two. Its
-    // articulation is Python's.
+    // None: no call); cloak() and bay() give it the last two. No
+    // leaf: no articulation.
     int64_t stage_ship() {
         auto [xi, xg] = store.alloc();
         const int64_t h = m.register_row(Kind::Object, xi, xg);
@@ -273,8 +275,8 @@ TEST(SubsystemStep, UnnamedSubsystemsAreSkippedShipThenPiece) {
     const SubsystemSession s = run(w, ships, kDt);
     EXPECT_EQ(s.dt, kDt);
     EXPECT_EQ(s.ships, ships);
-    // Every ship's articulation is Python's (none found rigless).
-    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1, 2}));
+    // No ship has a leaf: the articulation piece steps none.
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
     EXPECT_TRUE(s.entries.empty());
     // THE SKIPS: in walk order, each with the ref it could not name.
     ASSERT_EQ(s.skips.size(), 12u);
@@ -293,13 +295,13 @@ TEST(SubsystemStep, UnnamedSubsystemsAreSkippedShipThenPiece) {
 
 TEST(SubsystemStep, AShipWithNoRowIsSkipped) {
     // A ship the mirror has no row for (-1 or a handle already stale when
-    // the walk starts): its four pieces are NO_ROW skips; its articulation
-    // is still Python's.
+    // the walk starts): its four pieces are NO_ROW skips (its articulation
+    // is the driver's Python tick_ship).
     World w;
     const int64_t gone = w.ship();
     w.m.unregister_row(gone);
     const SubsystemSession s = run(w, {-1, gone}, kDt);
-    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1}));
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
     ASSERT_EQ(s.skips.size(), 8u);
     expect_four_skips(s, 0, 0, SubsystemSkip::NO_ROW);
     expect_four_skips(s, 4, 1, SubsystemSkip::NO_ROW);
@@ -309,7 +311,7 @@ TEST(SubsystemStep, AnEmptyListDoesNothing) {
     World w;
     const uint64_t e0 = w.m.epoch();
     const SubsystemSession s = run(w, {}, kDt);
-    EXPECT_TRUE(s.articulation.empty());
+    EXPECT_EQ(s.art_stepped, 0);
     EXPECT_TRUE(s.entries.empty());
     EXPECT_TRUE(s.skips.empty());
     EXPECT_EQ(w.m.epoch(), e0);
@@ -349,7 +351,7 @@ TEST(SubsystemStep, EntriesAreInWalkOrder) {
                        entry(SubsystemEffect::REPAIR_CANNOT, bay, dead),
                        entry(SubsystemEffect::SHIELD_CROSS, sh1, 0, 0.05,
                              v1)});
-    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1}));
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
 }
 
 // ── The shield piece (Task 3; subsystem_step.h THE SHIELD PIECE) ──────────
@@ -367,8 +369,8 @@ TEST(ShieldStep, ChargesOnTheThirtiethOrThirtyFirstTick) {
     double accum = 0.0;
     for (int tick = 1; tick <= kChargeTick; ++tick) {
         const SubsystemSession s = run(w, {ship}, kDt);
-        // The shield piece is native; the articulation is Python's.
-        EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+        // The shield piece is native; no leaf, no articulation.
+        EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
         EXPECT_TRUE(s.entries.empty());
         accum = accum + kDt;
         if (tick < kChargeTick) {
@@ -496,7 +498,7 @@ TEST(ShieldStep, ACrossingCommitsItsValueAndIsQueued) {
     const std::vector<double> took =
         w.m.get_floats(sh, Field::shield_watch_values);
     for (int f = 0; f < 6; ++f) EXPECT_EQ(took[f], faces[f] / 100.0) << f;
-    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
 }
 
 TEST(ShieldStep, CheckDirectionsAndUncrossedChecksWrite) {
@@ -539,7 +541,7 @@ TEST(ShieldStep, NoShieldIsNoCallAndUnreadyIsSkipped) {
     w.m.set_f(sh, Field::_charge_accum, 0.49);
     const uint64_t e0 = w.m.epoch();
     const SubsystemSession s = run(w, {none, foreign}, kDt);
-    EXPECT_EQ(s.articulation, (std::vector<int64_t>{0, 1}));
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
     EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     ASSERT_EQ(s.skips.size(), 1u);
     EXPECT_EQ(s.skips[0].ship_pos, 1);
@@ -571,7 +573,7 @@ TEST(ShieldStep, AnUnanswerableOfflineQuestionWritesNothing) {
     w.m.set_f(sh, Field::_charge_accum, 0.49);
     const uint64_t e0 = w.m.epoch();
     const SubsystemSession s = run(w, {ship}, kDt);
-    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
     EXPECT_EQ(w.m.epoch(), e0);     // nothing written
     EXPECT_EQ(w.m.get_f(sh, Field::_charge_accum), 0.49);
     ASSERT_EQ(s.skips.size(), 1u);
@@ -589,7 +591,7 @@ TEST(PowerStep, IntervalResetNotSubtract) {
     const int64_t prop = w.power_prop(100.0, 1000.0, 1000.0, 1000.0, 1000.0);
     const int64_t ps = w.plant(ship, prop, 500.0, 500.0, 0.75);
     const SubsystemSession s = run(w, {ship}, kHalf);
-    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
     EXPECT_TRUE(s.entries.empty());
     // 0.75 + 0.5 = 1.25 >= 1.0: elapsed 1.25, the clock RESET to 0 (a
     // subtract would leave 0.25).
@@ -645,7 +647,7 @@ TEST(PowerStep, NoPropertySkipsPump) {
     w.m.set_f(c, Field::_power_wanted, 7.0);
     const uint64_t e0 = w.m.epoch();
     const SubsystemSession s = run(w, {ship}, kHalf);
-    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+    EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
     EXPECT_TRUE(s.skips.empty());
     // Update returned at `prop is None`: no clock, no pump, no watchers --
     // nothing written at all.
@@ -794,7 +796,7 @@ TEST(PowerStep, AnUnreadyPlantIsSkippedWithNothingWritten) {
     const auto skipped = [&](SubsystemSkip why) {
         const uint64_t e0 = w.m.epoch();
         const SubsystemSession s = run(w, {ship}, kHalf);
-        EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+        EXPECT_EQ(s.art_stepped, 0);   // rigless: no leaf
         EXPECT_EQ(w.m.epoch(), e0);     // nothing written
         ASSERT_EQ(s.skips.size(), 1u);
         EXPECT_EQ(s.skips[0].piece, SubsystemPiece::POWER);
@@ -828,7 +830,7 @@ TEST(PowerStep, AnUnreadyPlantIsSkippedWithNothingWritten) {
     // No plant at all: no call, no skip.
     w.m.set_ref(ship, Field::_power_subsystem, -1);
     const SubsystemSession none = run(w, {ship}, kHalf);
-    EXPECT_EQ(none.articulation, std::vector<int64_t>{0});
+    EXPECT_EQ(none.art_stepped, 0);   // rigless: no leaf
     EXPECT_TRUE(none.skips.empty());
 }
 
@@ -905,7 +907,7 @@ TEST(CloakStep, CompletesAtDuration) {
     expect_entries(t, {entry(SubsystemEffect::CLOAK_DONE, cl, 1)});
     EXPECT_EQ(w.m.get_i(cl, Field::_cloak_state), 2);
     EXPECT_EQ(w.m.get_f(cl, Field::_transition_elapsed), 0.0);
-    EXPECT_EQ(t.articulation, std::vector<int64_t>{0});
+    EXPECT_EQ(t.art_stepped, 0);   // rigless: no leaf
 
     // CLOAKED holds: nothing moves.
     bool u = true;
@@ -1187,32 +1189,58 @@ TEST(RepairStep, AnItemTheMirrorCannotRepairIsSkipped) {
     EXPECT_EQ(u.skips[0].why, SubsystemSkip::PROPERTY);
 }
 
-// ── The articulation decision (Task 6; subsystem_step.h THE ARTICULATION
-// DECISION) ─────────────────────────────────────────────────────────────
+// ── The articulation piece (Stage 3c Task 12; subsystem_step.h THE
+// ARTICULATION PIECE; the step itself: articulation_step_test.cc) ────────
 
-TEST(ArticulationStep, RiglessShipsAreLeftOut) {
+TEST(ArticulationPiece, ARiggedShipIsSteppedLastAndListed) {
     World w;
-    const int64_t rigged = w.stage_ship();
     const int64_t rigless = w.stage_ship();
-    const int64_t unknown = w.stage_ship();
-    w.m.set_global_i(Global::ARTICULATION_GEN, 4);
-    w.m.set_i(rigless, Field::_rigless_gen, 5);   // found rigless at gen 4
-    // `rigged` and `unknown`: tick_ship has not found them rigless (0).
-    EXPECT_EQ(run(w, {rigged, rigless, unknown}, kHalf).articulation,
-              (std::vector<int64_t>{0, 2}));
-    // A generation bump wakes the rigless ship: its key is stale.
-    w.m.set_global_i(Global::ARTICULATION_GEN, 5);
-    EXPECT_EQ(run(w, {rigged, rigless, unknown}, kHalf).articulation,
-              (std::vector<int64_t>{0, 1, 2}));
+    const int64_t rigged = w.stage_ship();
+    RigPart part;
+    part.name = "wing";
+    part.transition_seconds = 2.0;
+    part.poses[static_cast<int>(ArtState::Cruise)].t[0] = 1.0;
+    part.trans_spread = 1.0;
+    w.m.set_rig("bop", Rig{part});
+    const std::string leaf = "bop";
+    w.m.set_art_leaf(rigged, &leaf);
+    const SubsystemSession s = run(w, {rigless, rigged}, kHalf);
+    EXPECT_EQ(s.art_stepped, 1);
+    EXPECT_EQ(s.pose_changed, std::vector<int64_t>{rigged});
+    EXPECT_EQ(s.flag_flipped, std::vector<int64_t>{rigged});
+    EXPECT_EQ(s.art_written, std::vector<int64_t>{rigged});
+    EXPECT_TRUE(s.art_refusals.empty());
+    EXPECT_EQ(w.m.get_i(rigged, Field::has_posed_parts), 1);
+    // The oracle's arm leaves the piece out.
+    const SubsystemSession t =
+        subsystems::run(w.m, std::vector<int64_t>{rigless, rigged}, kHalf,
+                        false);
+    EXPECT_EQ(t.art_stepped, 0);
+    EXPECT_TRUE(t.pose_changed.empty());
 }
 
-TEST(ArticulationStep, ANoRowShipStillTicksInPython) {
-    // articulation.tick_ship is kept: a ship with no row still gets its
-    // Python articulation, while its other four pieces are skipped.
+TEST(ArticulationPiece, ANoRowShipIsOnlyANoRowSkip) {
+    // Its Python tick_ship is the driver's (until Stage 3e): the session
+    // lists no articulation for it, only its four NO_ROW skips.
     World w;
     const SubsystemSession s = run(w, {-1}, kHalf);
-    EXPECT_EQ(s.articulation, std::vector<int64_t>{0});
+    EXPECT_EQ(s.art_stepped, 0);
+    EXPECT_TRUE(s.art_refusals.empty());
     EXPECT_EQ(s.skips.size(), 4u);
+}
+
+TEST(ArticulationPiece, AnUnrepresentableRigIsRefused) {
+    World w;
+    const int64_t ship = w.stage_ship();
+    const std::string leaf = "bad";
+    w.m.set_rig_unrepresentable(leaf);
+    w.m.set_art_leaf(ship, &leaf);
+    const SubsystemSession s = run(w, {ship}, kHalf);
+    ASSERT_EQ(s.art_refusals.size(), 1u);
+    EXPECT_EQ(s.art_refusals[0].first, 0);
+    EXPECT_EQ(s.art_refusals[0].second,
+              static_cast<int32_t>(articulation::ArtRefusal::RIG));
+    EXPECT_EQ(s.art_stepped, 0);
 }
 
 // The stage writes every value it computes, an unchanged one too (the

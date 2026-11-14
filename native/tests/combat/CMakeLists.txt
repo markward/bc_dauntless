@@ -19,6 +19,7 @@ add_executable(combat_tests
     impulse_test.cc
     motion_step_test.cc
     published_poses_test.cc
+    articulation_step_test.cc
     subsystem_step_test.cc
     beam_feed_test.cc
     torpedo_feed_test.cc

@@ -443,6 +443,14 @@ def tick_ship(ship, dt: float) -> None:
 
     A ship with no parts is skipped before any allocation, so the
     overwhelming majority of hulls pay one leaf lookup.
+
+    NATIVE SINCE STAGE 3c TASK 12: a ship with a mirror row is stepped by
+    the subsystem stage's ARTICULATION piece (articulation_step.h, the C++
+    port of this function, bit-exact against its frozen copy
+    tests/helpers/oracle_articulation.py), never by this function. This
+    stays the live step of a ship with NO row (native_subsystems runs it,
+    counted articulation_python_ticks) until Stage 3e (spec 2026-11-14
+    §4.3). ⚠️ A change here is a change to the C++ step: change both.
     """
     from engine.appc import articulated_part
     leaf = leaf_for(ship)
@@ -552,12 +560,13 @@ def time_to_reach(ship, state: str) -> float:
 
 def _rot_angle(R0, R1) -> float:
     """Angle (radians) of R0^T . R1."""
-    tr = sum(R0[i][j] * R1[i][j] for i in range(3) for j in range(3))
+    tr = part_pose._sum(R0[i][j] * R1[i][j]
+                        for i in range(3) for j in range(3))
     return math.acos(max(-1.0, min(1.0, (tr - 1.0) / 2.0)))
 
 
 def _dist(a, b) -> float:
-    return math.sqrt(sum((a[i] - b[i]) ** 2 for i in range(3)))
+    return math.sqrt(part_pose._sum((a[i] - b[i]) ** 2 for i in range(3)))
 
 
 _SPREAD_EPS = 1e-9

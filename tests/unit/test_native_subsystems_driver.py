@@ -1,16 +1,17 @@
 """The native subsystem stage's driver (phase 6 A1; engine/appc/
 native_subsystems.py): the shield, power, cloak and repair pieces are
 native only (Task 8) and walk each set in one call (Stage 3a), articulation
-runs in Python after the walk for each rigged ship, and a piece the mirror
-cannot run is skipped, counted and logged once (subsystem_step.h THE SKIPS;
-rulings R8-1, R8-2).
+is each ship's last piece (native, Stage 3c Task 12) with its render push
+in Python after the walk, a ship with no row keeps the Python tick_ship
+(until Stage 3e), and a piece the mirror cannot run is skipped, counted and
+logged once (subsystem_step.h THE SKIPS; rulings R8-1, R8-2).
 """
 import random
 
 import App
 import pytest
 
-from engine.appc import articulation
+from engine.appc import articulation, pose_sink
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
 from engine.core import loop as game_loop
@@ -40,9 +41,9 @@ def _world(mp, audit=False):
     if audit:
         env["DAUNTLESS_NATIVE_AUDIT"] = "1"
     nc.configure(env)
-    # Every ship rigged: its ARTICULATION piece is Python's every tick (a
-    # rigless ship's is skipped natively: test_native_subsystems_
-    # articulation.py).
+    # Every ship rigged: its native ARTICULATION piece steps it every tick,
+    # and its parts swing (the after-walk render push runs) for the first
+    # two seconds.
     rig_all_ships()
 
 
@@ -57,10 +58,11 @@ def _spy(mp, calls):
     mp.setattr(articulation, "tick_ship", tick_ship)
 
 
-def test_only_articulation_comes_back_to_python():
-    """Every shield, power, cloak and repair piece is native: one Python
-    articulation per rigged ship per stage, in roster order, and no
-    skip."""
+def test_nothing_comes_back_to_python():
+    """Every shield, power, cloak, repair and articulation piece is native:
+    each rigged ship is articulated natively every stage, no Python
+    tick_ship runs for a ship with a row, and nothing is skipped or
+    refused."""
     from engine.appc.ship_iter import iter_non_rock_ships
     calls = []
     with pytest.MonkeyPatch.context() as mp:
@@ -75,19 +77,29 @@ def test_only_articulation_comes_back_to_python():
     assert len(names) == 3, names
     assert counts["stages"] == TICKS, counts
     assert counts["articulation"] == 3 * TICKS, counts
+    assert counts["articulation_python_ticks"] == 0, counts
     assert counts["sessions"] == TICKS, counts
-    assert calls == [("articulation", n, game_loop.TICK_DELTA)
-                     for _ in range(TICKS) for n in names]
+    assert calls == []
     assert native_subsystems.skip_counts() == {}
+    assert native_subsystems.articulation_refusals() == {
+        "rig": 0, "state": 0, "math": 0}
+
+
+def _after_walk_hook(mp, fn):
+    """Run `fn(ship)` in the driver's after-walk Python (the render push of
+    a ship whose parts moved: pose_sink), the place tick_ship's side effects
+    ran before Stage 3c Task 12."""
+    mp.setattr(pose_sink, "_sink", fn)   # restored with the patch
 
 
 def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
-    """Articulation runs after the walk (Stage 3a): a detach it makes lands
-    for the next stage -- the walk reads the ship's ref then (the detach
-    pushed it). Here the first ship's articulation detaches the next ship's
-    cloak and bay while the cloak is mid-transition and the bay has work:
-    both moved in that tick's walk, neither moves the next tick, and
-    nothing is skipped (a None ref is no call)."""
+    """Python after the walk (Stage 3a; the articulation render push since
+    Stage 3c Task 12): a detach it makes lands for the next stage -- the
+    walk reads the ship's ref then (the detach pushed it). Here the first
+    ship's render push detaches the next ship's cloak and bay while the
+    cloak is mid-transition and the bay has work: both moved in that tick's
+    walk, neither moves the next tick, and nothing is skipped (a None ref
+    is no call)."""
     from engine.appc.ship_iter import iter_non_rock_ships
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
@@ -102,14 +114,12 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
         cloak.StartCloaking()
         game_loop._update_ship_subsystems()
         before = (cloak._transition_elapsed, sub._condition)
-        orig_tick = articulation.tick_ship
 
-        def tick_ship(ship, dt, _orig=orig_tick):
-            _orig(ship, dt)
+        def detach(ship):
             if ship is ships[0]:
                 victim._cloaking_subsystem = None
                 victim._repair_subsystem = None
-        mp.setattr(articulation, "tick_ship", tick_ship)
+        _after_walk_hook(mp, detach)
         game_loop._update_ship_subsystems()
         during = (cloak._transition_elapsed, sub._condition)
         game_loop._update_ship_subsystems()
@@ -125,11 +135,12 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     """Ruling R8-2: a ship whose row was freed while it lives on
     (native_combat._drop: a value the mirror cannot hold) has no Python
     stage to go to: its shield, power, cloak and repair pieces are SKIPPED,
-    counted and logged once; its articulation, whose Python is kept, still
-    runs. Ship 0's articulation (after the walk, Stage 3a) drops ship 0's
-    own row and a later ship's: nothing is skipped that tick (the walk was
-    over), and both are NO_ROW the next (no Python runs inside a walk, so no
-    row is ever lost mid-walk)."""
+    counted and logged once; its articulation runs the live Python
+    tick_ship instead (until Stage 3e; counted articulation_python_ticks).
+    Ship 0's render push (after the walk) drops ship 0's own row and a
+    later ship's: nothing is skipped that tick (the walk was over), and
+    both are NO_ROW the next (no Python runs inside a walk, so no row is
+    ever lost mid-walk)."""
     from engine.appc.ship_iter import iter_non_rock_ships
     calls = []
     with pytest.MonkeyPatch.context() as mp:
@@ -137,28 +148,33 @@ def test_a_dropped_row_skips_its_pieces(capsys):
         ships = list(iter_non_rock_ships())
         assert all(isinstance(s.__dict__.get("_nslot"), int) for s in ships)
         _spy(mp, calls)
-        spied = articulation.tick_ship
         dropped = []
 
-        def tick_ship(ship, dt, _orig=spied):
-            _orig(ship, dt)
+        def drop(ship):
             if ship is ships[0] and not dropped:
                 for s in (ships[0], ships[2]):
                     nc._drop(s)
                     dropped.append(s.__dict__.get("_nslot"))
-        mp.setattr(articulation, "tick_ship", tick_ship)
+        _after_walk_hook(mp, drop)
         native_subsystems.reset_counts()
         for _ in range(2):
             game_loop._update_ship_subsystems()
         skips = native_subsystems.skip_counts()
+        counts = native_subsystems.counts()
     assert dropped == [None, None]      # the rows are gone
     four = ("SHIELD", "POWER", "CLOAK", "REPAIR")
     # Ships 0 and 2 on tick 1 (NO_ROW). A piece the ship lacks entirely (no
     # cloak) is still one skip: the ship's row is what the walk could not
     # read.
     assert skips == dict([((p, "NO_ROW"), 2) for p in four]), skips
-    # Articulation still ran for every ship on both ticks.
-    assert len(calls) == 2 * len(ships)
+    # Articulation ran for every ship on both ticks: natively for every row,
+    # in Python for the two row-less ships on tick 2, in roster order.
+    assert counts["articulation"] == len(ships) + 1, counts
+    assert counts["articulation_python_ticks"] == 2, counts
+    assert calls == [("articulation", ships[0].GetName(),
+                      game_loop.TICK_DELTA),
+                     ("articulation", ships[2].GetName(),
+                      game_loop.TICK_DELTA)], calls
     err = capsys.readouterr().err
     assert err.count("skip NO_ROW)") == len(four), err
     # Logged ONCE per (piece, reason), however often it recurs -- and the

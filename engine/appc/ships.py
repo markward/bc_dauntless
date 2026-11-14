@@ -84,12 +84,8 @@ class ShipClass(DamageableObject):
     # The native repair piece's bay (subsystem_step.h THE REPAIR PIECE).
     _repair_subsystem = native_combat.NativeMountRefField("Subsystem")
     # articulation.tick_ship's rigless early-out, as generation + 1 (0:
-    # not known rigless); the native ARTICULATION piece skips a ship whose
-    # value equals the pushed ARTICULATION_GEN + 1. ⚠️ The native skip never
-    # re-reads the ship's rig: code that changes what tick_ship would find
-    # (reassigning `_articulation_leaf`, a new rig) after a rigless verdict
-    # must bump the articulated-part generation (native_combat.
-    # bump_part_gen) or set `_rigless_gen = 0`, or the ship stays skipped.
+    # not known rigless). Read by nothing native since the articulation
+    # step went native (Stage 3c Task 12); Task 13 deletes it.
     _rigless_gen = native_combat.NativeField(int)
     # What the K2 beam kernel reads: the lock, the Manual Aim offset, the
     # shield generator and the cached hull box (all rebound, never mutated).
@@ -106,8 +102,11 @@ class ShipClass(DamageableObject):
     # delivery, in Python. A Subsystem field has the name, so the key is
     # qualified.
     _invincible = native_combat.NativeField(bool, key="Object._invincible")
-    # A rebind may change has_posed_parts (native_combat.PosedPartsField).
+    # A rebind may change has_posed_parts (native_combat.PosedPartsField);
+    # either dict's rebind is pushed into the native articulation state
+    # (Stage 3c Task 12; native_combat.TransitionsField).
     _articulation_poses = native_combat.PosedPartsField()
+    _articulation_transitions = native_combat.TransitionsField()
     # The motion fields kernel M writes, OWNED by the C++ mirror row (native
     # App layer Stage 3c, spec 2026-11-14 section 4.1; our design): the row
     # is the only copy while the ship has one, a read is the row's value (a

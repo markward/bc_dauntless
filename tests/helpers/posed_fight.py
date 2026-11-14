@@ -82,6 +82,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission
+from tests.helpers import oracle_articulation
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k1_fight import install_oracles, native_damage_done
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
@@ -99,7 +100,8 @@ ON = {}
 #: The reference arm (Stage 3b, Task 5): K0, K2, K3 and K4 run by their
 #: frozen oracles (tests/helpers/oracle_k*.py) and the engine's live Python
 #: damage path in place of the native chain (k1_fight.ORACLE,
-#: install_oracles).
+#: install_oracles), and the articulation step by its frozen oracle
+#: (tests/helpers/oracle_articulation.py; Stage 3c Task 12).
 ORACLE = {}
 RADIUS = 4.0            # combat_stress's nominal hull (headless only)
 
@@ -332,6 +334,9 @@ class PosedFight:
         assert nc._enabled
         if env is ORACLE:
             install_oracles(mp)
+            # The articulation step's frozen oracle too (Stage 3c Task 12):
+            # the reference arm steps every ship's parts in Python.
+            oracle_articulation.install(mp)
         self.systems = [g for s in self.ships for g in groups(s)]
         self.weapons = [g.GetWeapon(i) for g in self.systems
                         for i in range(g.GetNumWeapons())]

@@ -49,6 +49,7 @@
 #include "dauntless/combat/motion_step.h"
 #include "dauntless/combat/published_poses.h"
 #include "dauntless/combat/render_feed.h"
+#include "dauntless/combat/articulation_step.h"
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
@@ -17946,6 +17947,116 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"), py::arg("names"),
               "An Object row's severed part names.");
+        // ── The articulation step's state (Stage 3c Task 12; mirror.h
+        // ArtShipState, articulation_step.h) ─────────────────────────────
+        m.def("combat_set_rig_unrepresentable",
+              [](const std::string& leaf) {
+                  cb::mirror().set_rig_unrepresentable(leaf);
+              },
+              py::arg("leaf"),
+              "A leaf whose rig Python could not encode: its ships are "
+              "refused (articulation_refusals 'rig') until combat_set_rig.");
+        m.def("combat_rig_unrepresentable",
+              [](const std::string& leaf) {
+                  auto& mi = cb::mirror();
+                  return mi.rig_unrepresentable(mi.leaf_id(leaf));
+              },
+              py::arg("leaf"));
+        m.def("combat_rig_leaves", [] { return cb::mirror().rig_leaves(); },
+              "Every leaf the mirror holds a rig (or an unrepresentable "
+              "mark) for.");
+        m.def("combat_art_refusal_names", [] {
+                  py::list out;
+                  using cb::articulation::ArtRefusal;
+                  for (int i = 0; i < static_cast<int>(ArtRefusal::kCount);
+                       ++i)
+                      out.append(cb::articulation::art_refusal_name(
+                          static_cast<ArtRefusal>(i)));
+                  return out;
+              },
+              "The articulation piece's refusal reasons, in code order.");
+        m.def("combat_set_art_state",
+              [](std::int64_t h, const py::object& poses,
+                 const py::object& transitions) {
+                  using R9 = std::array<double, 9>;
+                  using T3 = std::array<double, 3>;
+                  // Everything parsed before anything is stored.
+                  cb::ArtShipState st;
+                  auto fill = [](cb::RigPose& p, const R9& r, const T3& t) {
+                      for (int i = 0; i < 9; ++i) p.r[i] = r[i];
+                      for (int i = 0; i < 3; ++i) p.t[i] = t[i];
+                  };
+                  if (!poses.is_none()) {
+                      st.poses_set = true;
+                      for (auto item : py::cast<py::list>(poses)) {
+                          auto [name, r, t] = py::cast<
+                              std::tuple<std::string, R9, T3>>(item);
+                          cb::ArtPoseEntry e;
+                          e.name = std::move(name);
+                          fill(e.pose, r, t);
+                          st.poses.push_back(std::move(e));
+                      }
+                  }
+                  if (!transitions.is_none()) {
+                      st.transitions_set = true;
+                      for (auto item : py::cast<py::list>(transitions)) {
+                          auto [name, r, t, state, u, dur] = py::cast<
+                              std::tuple<std::string, R9, T3, std::string,
+                                         double, double>>(item);
+                          cb::ArtTransition e;
+                          e.name = std::move(name);
+                          fill(e.pose0, r, t);
+                          e.state = cb::art_state_by_name(state);
+                          if (e.state < 0)
+                              throw std::invalid_argument(
+                                  "combat_set_art_state: unknown state " +
+                                  state);
+                          e.u = u;
+                          e.duration = dur;
+                          st.transitions.push_back(std::move(e));
+                      }
+                  }
+                  cb::mirror().set_art_state(h, std::move(st));
+              },
+              py::arg("handle"), py::arg("poses"), py::arg("transitions"),
+              "A ship's articulation state, whole: `poses` [(name, r9 "
+              "row-major, t3)] and `transitions` [(name, r9, t3, state, u, "
+              "duration)] in dict order, each None for an absent dict.");
+        m.def("combat_set_art_state_unrepresentable",
+              [](std::int64_t h) {
+                  // The last representable state is kept (the ship holds
+                  // it); only the mark is set.
+                  cb::mirror().art_state_mut(h).unrepresentable = true;
+              },
+              py::arg("handle"),
+              "Python's dicts could not be encoded: the step refuses the "
+              "ship ('state') until a representable push.");
+        m.def("combat_art_state",
+              [](std::int64_t h) {
+                  const cb::ArtShipState& st = cb::mirror().art_state(h);
+                  auto r9 = [](const cb::RigPose& p) {
+                      return py::make_tuple(p.r[0], p.r[1], p.r[2], p.r[3],
+                                            p.r[4], p.r[5], p.r[6], p.r[7],
+                                            p.r[8]);
+                  };
+                  auto t3 = [](const cb::RigPose& p) {
+                      return py::make_tuple(p.t[0], p.t[1], p.t[2]);
+                  };
+                  py::list poses, trs;
+                  for (const cb::ArtPoseEntry& e : st.poses)
+                      poses.append(py::make_tuple(e.name, r9(e.pose),
+                                                  t3(e.pose)));
+                  for (const cb::ArtTransition& e : st.transitions)
+                      trs.append(py::make_tuple(
+                          e.name, r9(e.pose0), t3(e.pose0),
+                          cb::art_state_name(e.state), e.u, e.duration));
+                  return py::make_tuple(st.poses_set, st.transitions_set,
+                                        st.unrepresentable, poses, trs);
+              },
+              py::arg("handle"),
+              "A ship's articulation state: (poses_set, transitions_set, "
+              "unrepresentable, [(name, r9, t3)], [(name, r9, t3, state, u, "
+              "duration)]), dict order.");
         m.def("combat_set_globals",
               [](const py::dict& d) {
                   // Every key is checked before any value is stored.
@@ -19441,6 +19552,25 @@ PYBIND11_MODULE(_dauntless_host, m) {
         }, "(pieces, entry kinds, skip reasons): name -> int.");
         py::class_<cb::SubsystemSession>(m, "combat_SubsystemSession")
             .def_readonly("dt", &cb::SubsystemSession::dt)
+            // THE ARTICULATION PIECE (subsystem_step.h): row handles in
+            // roster order.
+            .def_readonly("pose_changed", &cb::SubsystemSession::pose_changed)
+            .def_readonly("flag_flipped", &cb::SubsystemSession::flag_flipped)
+            .def_readonly("art_written", &cb::SubsystemSession::art_written)
+            .def_readonly("art_stepped", &cb::SubsystemSession::art_stepped)
+            .def_property_readonly(
+                "art_refusals",
+                [](const cb::SubsystemSession& s) {
+                    py::list out;
+                    for (const auto& [pos, why] : s.art_refusals)
+                        out.append(py::make_tuple(
+                            pos, cb::articulation::art_refusal_name(
+                                     static_cast<cb::articulation::ArtRefusal>(
+                                         why))));
+                    return out;
+                },
+                "The articulation piece's refusals: (ship position, reason "
+                "name), walk order.")
             .def_property_readonly(
                 "entry_counts",
                 [](const cb::SubsystemSession& s) {
@@ -19454,9 +19584,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 "kinds()'s entry kinds index it).");
         m.def("combat_subsys_run",
               [](const std::vector<std::int64_t>& ships, double dt,
-                 py::object dmg_ctx) {
+                 py::object dmg_ctx, bool articulate) {
                   cb::SubsystemSession s =
-                      cb::subsystems::run(cb::mirror(), ships, dt);
+                      cb::subsystems::run(cb::mirror(), ships, dt,
+                                          articulate);
                   // THE ENTRIES, in walk order: their state is already in
                   // the mirror (the rows own it), so they are queued now,
                   // whatever happens to the repair writes below (rule F5).
@@ -19489,18 +19620,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return s;
               },
               py::arg("ships"), py::arg("dt"), py::arg("dmg_ctx"),
+              py::arg("articulate") = true,
               "One subsystem stage over `ships` (Object handles in roster "
               "order, -1 for a ship with no row) for a tick of `dt`: the "
-              "whole walk, its entries appended to the effect queue in walk "
+              "whole walk (each ship's articulation piece last; "
+              "`articulate=False` leaves it out -- the frozen oracle's arm "
+              "only), its entries appended to the effect queue in walk "
               "order, then the repair piece's condition writes applied "
               "under `dmg_ctx` (native_combat._dmg_context()) and their "
               "entries queued.");
-        m.def("combat_subsys_articulation",
-              [](const cb::SubsystemSession& s) { return s.articulation; },
-              py::arg("session"),
-              "The positions (in the session's ships) whose "
-              "articulation.tick_ship runs in Python, roster order "
-              "(subsystem_step.h THE ARTICULATION DECISION).");
         m.def("combat_subsys_skips",
               [](const cb::SubsystemSession& s) {
                   py::list out;

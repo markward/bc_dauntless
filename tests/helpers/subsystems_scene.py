@@ -104,8 +104,8 @@ class _World:
         self.events = []
         self.dynamic = {}
         self.ships = list(iter_non_rock_ships())
-        # Rigged ships run tick_ship every tick; a rigless ship's is found
-        # rigless once and then skipped natively (Task 6).
+        # Rigged ships are articulated natively every tick (Stage 3c Task
+        # 12); a rigless ship's piece does nothing.
         self.rigged = sum(1 for s in self.ships
                           if articulation.rig_for(articulation.leaf_for(s)))
         assert len(self.ships) == int(SHIPS) + 1

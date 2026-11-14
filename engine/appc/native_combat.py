@@ -212,7 +212,12 @@ _REQUIRED_BINDINGS = (
     # before it has the record protocol (combat_subsys_begin / _next)
     # instead, so the stale build is named here rather than the first stage
     # failing on a missing name.
-    "combat_subsys_run", "combat_subsys_articulation", "combat_subsys_kinds",
+    "combat_subsys_run", "combat_subsys_kinds",
+    # The native articulation step (Stage 3c Task 12).
+    "combat_art_state", "combat_set_art_state",
+    "combat_set_art_state_unrepresentable", "combat_set_rig_unrepresentable",
+    "combat_rig_unrepresentable", "combat_rig_leaves",
+    "combat_art_refusal_names",
     # The skips (Task 8: the four pieces are native only).
     "combat_subsys_skips", "combat_subsys_skip_counts",
     "combat_subsys_skip_counts_reset",
@@ -2613,6 +2618,17 @@ class PosedPartsField:
         push_posed_parts(obj)
 
 
+class TransitionsField(PosedPartsField):
+    """``ShipClass._articulation_transitions``: a rebind (the force_*
+    writers' {}, tick_ship's first dict) is pushed into the native
+    articulation state with the poses (push_art_state; Stage 3c Task 12).
+    ABSENT until first written, as PosedPartsField."""
+
+    def __set__(self, obj, value) -> None:
+        obj.__dict__[self._name] = value
+        push_art_state(obj)
+
+
 class HullBoxField(NativeField):
     """``ShipClass._shield_hull_box``: ``((cx, cy, cz), (hx, hy, hz))`` or
     absent/None. Pushed as two vectors plus ``hull_box_set``, which is 1 only
@@ -3713,6 +3729,8 @@ def push_posed_parts(ship) -> None:
             _call(ship, _h.combat_set_i, h, _fid("has_posed_parts"), flag)
             if "_nslot" in ship.__dict__:
                 _push_pose_table(ship, h, flag)
+            # The articulation step's own copy (Stage 3c Task 12).
+            push_art_state(ship)
 
 
 # ── Posed parts: pose tables, part slots, mount order ────────────────────────
@@ -4514,6 +4532,9 @@ def _push_extras(obj, h) -> None:
         # parts, and the player handle when this row is the player's.
         push_art_leaf(obj)
         push_art_detached(obj)
+        d = obj.__dict__
+        if "_articulation_poses" in d or "_articulation_transitions" in d:
+            push_art_state(obj)
         if obj is _current_player() and "_nslot" in obj.__dict__:
             push_player()
     elif k == _kind("Property"):
@@ -4918,8 +4939,11 @@ def _rig_entry(part):
 def push_rig(leaf, parts) -> None:
     """Push `leaf`'s rig (its snapshot's parts, () for none). A rig the
     push cannot encode (a pose whose math raises: an infinite angle, say)
-    is logged once and pushed as no rig -- today's Python tick would raise
-    on it every tick instead (our design: the load must not fail)."""
+    is logged once and marked unrepresentable: every ship on that leaf is a
+    counted refusal of the articulation step
+    (native_subsystems.articulation_refusals()["rig"]) and holds its pose --
+    the Python tick would have raised on it every tick instead (our
+    design: the load must not fail; Stage 3c Task 12)."""
     if not _enabled:
         return
     if _off_main():
@@ -4929,9 +4953,10 @@ def push_rig(leaf, parts) -> None:
         entries = [_rig_entry(p) for p in parts]
     except (TypeError, ValueError, OverflowError, ZeroDivisionError) as e:
         _log_once(("rig", leaf), "articulation: the rig of leaf %r cannot "
-                  "be pushed (%r); the native mirror holds no rig for it"
-                  % (leaf, e))
-        entries = []
+                  "be pushed (%r); its ships are refused (they hold their "
+                  "pose)" % (leaf, e))
+        _h.combat_set_rig_unrepresentable(str(leaf))
+        return
     _h.combat_set_rig(str(leaf), entries)
 
 
@@ -5017,8 +5042,10 @@ def push_art_leaf(obj) -> None:
         _queue_push(obj, _push_art_leaf_queued, None, "art_leaf")
         return
     leaf = obj.__dict__.get("_articulation_leaf")
+    # Lowercased: articulation.rig_for looks the rig up lowercased (a leaf
+    # written directly may be mixed-case; leaf_for's never is).
     _call(obj, _h.combat_set_art_leaf, h,
-          leaf if isinstance(leaf, str) else None)
+          leaf.lower() if isinstance(leaf, str) else None)
 
 
 def _push_art_leaf_queued(obj, _arg) -> None:
@@ -5047,6 +5074,126 @@ def push_art_detached(ship) -> None:
 
 def _push_art_detached_queued(ship, _arg) -> None:
     push_art_detached(ship)
+
+
+# ── The articulation step's state (Stage 3c Task 12; mirror.h ArtShipState)
+# C++ steps a ship with a row (articulation_step.h). Until Task 13 makes the
+# two dicts owned, Python's `_articulation_poses` / `_articulation_transitions`
+# stay the readers' copy: every Python write of them is pushed whole
+# (push_art_state: PosedPartsField, TransitionsField, push_posed_parts, a
+# row registering), and after each set's walk the driver reads the native
+# state back into them for the ships whose state changed (art_read_back).
+# ⚠️ TEMPORARY (our design): Task 13 deletes the read-back and the push.
+
+def _art_pose(pose) -> tuple:
+    R, t = pose
+    if len(R) != 3 or len(t) != 3 or any(len(row) != 3 for row in R):
+        raise ValueError("not a 3x3 + 3 pose")
+    return (tuple(float(R[i][j]) for i in range(3) for j in range(3)),
+            (float(t[0]), float(t[1]), float(t[2])))
+
+
+def _art_name(name) -> str:
+    if not isinstance(name, str):
+        raise TypeError("a part name that is not a str: %r" % (name,))
+    return str(name)
+
+
+def _art_state_args(ship) -> tuple:
+    """(poses, transitions) as combat_set_art_state takes them, each None
+    for an absent (or None) dict. Raises (TypeError, ValueError, ...) for a
+    value it cannot encode."""
+    from engine.appc.articulated_part import STATES
+    d = ship.__dict__
+    poses = d.get("_articulation_poses")
+    trs = d.get("_articulation_transitions")
+    pe = None
+    if poses is not None:
+        pe = [(_art_name(n),) + _art_pose(p) for n, p in poses.items()]
+    te = None
+    if trs is not None:
+        te = []
+        for n, tr in trs.items():
+            pose0, state, u, duration = tr
+            if not isinstance(state, str) or state not in STATES:
+                raise ValueError("not an articulation state: %r" % (state,))
+            te.append((_art_name(n),) + _art_pose(pose0)
+                      + (str(state), float(u), float(duration)))
+    return pe, te
+
+
+def push_art_state(ship) -> None:
+    """Push `ship`'s two articulation dicts, whole, into its Object row. A
+    value that cannot be encoded marks the state unrepresentable: the step
+    refuses the ship (articulation_refusals()["state"]) until a
+    representable write."""
+    if not _enabled:
+        return
+    h = ship.__dict__.get("_nslot")
+    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
+        return
+    if _off_main():
+        _queue_push(ship, _push_art_state_queued, None, "art_state")
+        return
+    try:
+        poses, trs = _art_state_args(ship)
+    except (TypeError, ValueError, OverflowError, AttributeError) as e:
+        _log_once(("art-state", type(ship).__name__),
+                  "articulation: %s's pose dicts cannot be encoded (%r); "
+                  "the native step refuses it until they can"
+                  % (type(ship).__name__, e))
+        _call(ship, _h.combat_set_art_state_unrepresentable, h)
+        return
+    _call(ship, _h.combat_set_art_state, h, poses, trs)
+
+
+def _push_art_state_queued(ship, _arg) -> None:
+    push_art_state(ship)
+
+
+def _art_pose_value(r, t) -> tuple:
+    return (((r[0], r[1], r[2]), (r[3], r[4], r[5]), (r[6], r[7], r[8])),
+            (t[0], t[1], t[2]))
+
+
+def art_read_back(ship, h) -> None:
+    """TEMPORARY (Task 13 deletes it): the native articulation state of
+    `ship` (row `h`) into its two Python dicts, which the readers
+    (pose_for_part, posed_part_names, time_to_reach, _posed_flag, the
+    tests' rows) still read. In place when the dict is there (as tick_ship
+    wrote it), straight into the instance dict (the native state is the
+    source: no push back)."""
+    poses_set, trs_set, _bad, poses, trs = _h.combat_art_state(h)
+    d = ship.__dict__
+    for key, present, value in (
+            ("_articulation_poses", poses_set,
+             {n: _art_pose_value(r, t) for n, r, t in poses}),
+            ("_articulation_transitions", trs_set,
+             {n: (_art_pose_value(r, t), st, u, dur)
+              for n, r, t, st, u, dur in trs})):
+        if not present:
+            continue
+        have = d.get(key)
+        if type(have) is dict:
+            have.clear()
+            have.update(value)
+        else:
+            d[key] = value
+
+
+def art_after_step(ship, h, flipped: bool) -> None:
+    """What push_posed_parts did after Python's tick for a ship whose pose
+    moved (now natively, Stage 3c Task 12), less what C++ derived itself
+    (the flag and the table): the table's names recorded for a ship whose
+    leaf is known (never changed by a step, so only when not recorded yet),
+    and on a flag flip the hull pieces re-synced against the new table
+    (hull_bounds.sync_native_pieces, Python until Task 13 moves it)."""
+    if _leaf_known(ship) is not None and h not in _slot_names:
+        _slot_names[h] = tuple(_pose_names(ship))
+    if flipped:
+        from engine.appc import hull_bounds
+        hull_bounds.sync_native_pieces(
+            ship, tuple(_pose_names(ship)) if _posed_flag(ship) else ())
 
 
 # ── K3: the torpedo table ────────────────────────────────────────────────────
@@ -6021,6 +6168,7 @@ def audit_mirror() -> None:
         elif (h >> _KIND_SHIFT) == _kind("Object"):
             if expected.get("is_ship_class"):
                 _audit_posed(obj, row, name, expected["has_posed_parts"])
+            _audit_art(obj, h, row, name)
         elif (h >> _KIND_SHIFT) == _kind("Subsystem"):
             _audit_slot(obj, row, name)
             if "_watch_checks" in d:
@@ -6032,8 +6180,74 @@ def audit_mirror() -> None:
                 _audit_power_watch(obj, row, name)
     _audit_torpedoes()
     _audit_globals()
+    _audit_rigs()
     if _h.combat_part_gen() != _part_gen:
         _failures.append(("globals", "part_gen"))
+
+
+def _hexed(value):
+    """`value` with every float as .hex() (tuples and lists alike), so a
+    compare is bit-exact."""
+    if isinstance(value, float):
+        return value.hex()
+    if isinstance(value, (tuple, list)):
+        return tuple(_hexed(v) for v in value)
+    if isinstance(value, dict):
+        return {k: _hexed(v) for k, v in value.items()}
+    return value
+
+
+def _audit_art(obj, h, row, name) -> None:
+    """Articulation's per-ship inputs and state (Stage 3c Tasks 11-12): the
+    leaf, the severed parts, and the step's state against the two Python
+    dicts (which the step's read-back keeps equal)."""
+    d = obj.__dict__
+    leaf = d.get("_articulation_leaf")
+    if row["art_leaf"] != (leaf.lower() if isinstance(leaf, str) else None):
+        _failures.append((name, "art_leaf"))
+    try:
+        detached = sorted({str(n) for n in (d.get("_parts_detached") or ())})
+    except TypeError:
+        detached = []
+    if row["art_detached"] != detached:
+        _failures.append((name, "art_detached"))
+    poses_set, trs_set, bad, poses, trs = _h.combat_art_state(h)
+    try:
+        want_poses, want_trs = _art_state_args(obj)
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        if not bad:
+            _failures.append((name, "art_state"))
+        return
+    got = (None if not poses_set else [tuple(p) for p in poses],
+           None if not trs_set else [tuple(t) for t in trs])
+    flat = (None if want_poses is None else [tuple(p) for p in want_poses],
+            None if want_trs is None else [tuple(t) for t in want_trs])
+    if bad or _hexed(got) != _hexed(flat):
+        _failures.append((name, "art_state"))
+
+
+def _audit_rigs() -> None:
+    """Every snapshotted rig against the mirror's (articulated_part's
+    store, pushed by value; Stage 3c Tasks 11-12): the same parts, or the
+    unrepresentable mark for one push_rig could not encode, and no rig the
+    store no longer holds."""
+    from engine.appc import articulated_part
+    store = dict(articulated_part._BY_LEAF)
+    for leaf, parts in store.items():
+        key = str(leaf)
+        try:
+            want = [_rig_entry(p) for p in parts]
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+            if not _h.combat_rig_unrepresentable(key):
+                _failures.append(("rig", key))
+            continue
+        got = _h.combat_get_rig(key)
+        if _hexed(want or None) != _hexed(got):
+            _failures.append(("rig", key))
+    known = {str(leaf) for leaf in store}
+    for leaf in _h.combat_rig_leaves():
+        if leaf not in known:
+            _failures.append(("rig", leaf))
 
 
 def _pose_rows(entries) -> list:

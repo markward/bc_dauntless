@@ -7,11 +7,11 @@ combat_stress at 16 ships gets the seeded op stream below, and the stage:
 
 * skips nothing (subsystem_step.h THE SKIPS; ruling R8-1: every skip count
   is 0 at the end);
-* ran every shield, power, cloak and repair piece natively (articulation:
-  one Python tick_ship per rigged ship per stage, one per rigless ship in
-  all) and queued the SDK events -- the cloak's completions and forced
-  decloaks, the bay's cannot-complete and completions, the watchers'
-  crossings -- delivered after the stage's walks (Stage 3a, spec §2);
+* ran every shield, power, cloak, repair and articulation piece natively
+  (articulation: each rigged ship stepped every stage, no Python tick_ship
+  for a ship with a row; Stage 3c Task 12) and queued the SDK events --
+  the cloak's completions and forced decloaks, the bay's cannot-complete
+  and completions, the watchers' crossings -- delivered after the stage's walks (Stage 3a, spec §2);
 * leaves the mirror agreeing with every Python object (the audit).
 
 * does all of that over the per-tick log of every field it writes and
@@ -53,14 +53,14 @@ def test_combat_scene_runs_every_piece_natively():
     assert len(log) == TICKS
     assert skips == {}, skips
     assert audit == [], audit
-    # Every shield, power, cloak and repair piece ran natively
-    # (articulation: one Python tick_ship per rigged ship per stage, one per
-    # rigless ship in all), and their SDK events were queued and delivered
-    # inside the stage, after its walks (the handler's writes among them).
+    # Every shield, power, cloak, repair and articulation piece ran
+    # natively (articulation: each rigged ship every stage, no Python
+    # tick_ship), and their SDK events were queued and delivered inside the
+    # stage, after its walks (the handler's writes among them).
     ships = int(SHIPS) + 1
     assert rigged < ships, "the scene needs rigless ships too"
-    assert counts["articulation"] == (ships - rigged) + rigged * TICKS, \
-        (counts, rigged)
+    assert counts["articulation"] == rigged * TICKS, (counts, rigged)
+    assert counts["articulation_python_ticks"] == 0, counts
     assert counts["entries"] > 0, counts
     for kind in ("CLOAK_DONE", "DECLOAK", "REPAIR_CANNOT",
                  "REPAIR_DONE", "SHIELD_CROSS", "BATTERY_CROSS"):

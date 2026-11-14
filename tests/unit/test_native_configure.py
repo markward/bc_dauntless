@@ -60,16 +60,18 @@ def test_missing_binding_raises_at_configure(monkeypatch):
 
 
 @pytest.mark.parametrize("name", ("combat_subsys_run",
-                                  "combat_subsys_articulation",
+                                  "combat_art_state",
+                                  "combat_set_art_state",
                                   "combat_subsys_kinds",
                                   "combat_subsys_skips",
                                   "combat_subsys_skip_counts",
                                   "combat_subsys_skip_counts_reset"))
 def test_each_subsystem_stage_binding_is_required(monkeypatch, name):
     """A .so from before the walk ran without Python (Stage 3a) lacks
-    combat_subsys_run and combat_subsys_articulation (it has the record
-    protocol instead): configure() names the stale build instead of the
-    first stage failing."""
+    combat_subsys_run (it has the record protocol instead), and one from
+    before the articulation step went native (Stage 3c Task 12) lacks its
+    state bindings: configure() names the stale build instead of the first
+    stage failing."""
     nc.reset()
     monkeypatch.setattr(nc, "_h", _Without(_h, name))
     assert name in nc.missing_bindings()
