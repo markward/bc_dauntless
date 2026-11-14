@@ -3894,26 +3894,39 @@ class _NoObject:
 _NO_OBJECT = _NoObject()
 
 
-def _main_or_queue(label):
+def _main_or_queue(label, replay=None):
     """Decorator for a module-level mirror push (Stage 3e spec §2.6; our
     design): called on the main thread it runs; called off it (a finalizer
-    or an SDK __del__ that ran on another thread) it is queued WHOLE for the
-    drain, which re-runs it there with the same arguments. So it writes what
-    the objects hold at the drain -- the row state a main-thread call at the
-    drain makes -- and never writes a row on the other thread, where a
-    released compute may be reading it. The entry is held by the first
-    argument, weakly (a collected object's push is skipped), or by
-    _NO_OBJECT for a push with none; a None first argument runs as called
-    (every decorated push does nothing for None)."""
+    or an SDK __del__ that ran on another thread) it is queued for the
+    drain and writes nothing on the other thread, where a released compute
+    may be reading the rows. The drain runs, on the main thread, `replay`
+    if given, else the push itself, with the queued call's arguments.
+
+    Every decorated push reads the state it writes from its objects when it
+    runs (its other arguments only name WHAT to push: a field, a which), so
+    re-running it at the drain writes what they hold THEN -- the row state
+    a main-thread call at the drain makes, never an older value over a
+    newer main-thread write. A push whose arguments carry state or order
+    (push_ids' ids, push_torpedo_field's value, the torpedo table's
+    append/remove) has a `replay` that reads it at the drain instead.
+
+    The entry is held by the first argument, weakly (a collected object's
+    push is skipped), or by _NO_OBJECT for a push with none. A None first
+    argument is not queued: the push runs as called, so it must not write
+    for None (push_arriving's None is a no-op; every other decorated push
+    is never given None). A queued push that meets a stale handle at the
+    drain is logged once there, as every queued push (drain)."""
     def wrap(fn):
+        run = fn if replay is None else replay
+
         @functools.wraps(fn)
         def push(*args):
             if _get_ident() != _MAIN_IDENT:
                 if not args:
-                    _queue_push(_NO_OBJECT, _run_queued, (fn, None), label)
+                    _queue_push(_NO_OBJECT, _run_queued, (run, None), label)
                     return None
                 if args[0] is not None:
-                    _queue_push(args[0], _run_queued, (fn, args[1:]), label)
+                    _queue_push(args[0], _run_queued, (run, args[1:]), label)
                     return None
             return fn(*args)
         return push
@@ -4490,9 +4503,10 @@ def _push_pose_table(ship, h, flag, names=None) -> bool:
     against them -- part slots, an emitter registration -- indexes another
     table. A table that cannot be encoded pushes nothing and keeps the row
     (Stage 3e; our design: before it, every caller but the mid-walk heal
-    dropped the row): the table stays as last pushed, so slots resolved
-    against it stay stale and the kernels' fallback holds (k1_no_fire
-    part_stale), logged once per class. True when it was pushed."""
+    dropped the row): the table stays as last pushed and the part-map
+    generation moves on, so every slot resolved against it reads stale
+    and the kernels' fallback holds (k1_no_fire part_stale), logged once
+    per class. True when it was pushed."""
     leafed = _leaf_known(ship) is not None
     if not flag:
         entries = []
@@ -4511,6 +4525,10 @@ def _push_pose_table(ship, h, flag, names=None) -> bool:
                       "a %s's pose table cannot be encoded (%r): nothing "
                       "pushed, its part slots stay stale"
                       % (type(ship).__name__, e))
+            # The slots resolved against the table last pushed must not
+            # read fresh: the generation moves on (they re-resolve, and
+            # meet this again, at each step boundary).
+            bump_part_gen()
             return False
     if leafed and names is not None:
         names = tuple(names)
@@ -4760,6 +4778,7 @@ def _ammo_module(ammo, state):
     return ws._projectile_modules.get(ammo.__dict__.get("_script"))
 
 
+@_main_or_queue("push_ammo_launch")
 def push_ammo_launch(ammo) -> None:
     """Push the ammo type's launch (_ammo_launch) at its creation, a new
     script, a cache re-read: its script's launch is cached first
@@ -4788,6 +4807,7 @@ def _cache_tube_launch(script) -> None:
             ws._tube_launch_cache[script] = launch
 
 
+@_main_or_queue("_push_ammo_row")
 def _push_ammo_row(ammo) -> None:
     """Push the ammo type's launch as cached now, resolving nothing."""
     if _enabled:
@@ -4824,6 +4844,7 @@ def _slot0_launch(prop) -> tuple:
     return (state, speed, mod)
 
 
+@_main_or_queue("push_slot0_launch")
 def push_slot0_launch(prop) -> None:
     """Push a torpedo system property's slot-0 launch (_slot0_launch), its
     script's launch cached first (_cache_tube_launch, as an ammo type's):
@@ -4835,6 +4856,7 @@ def push_slot0_launch(prop) -> None:
         _push_slot0_row(prop)
 
 
+@_main_or_queue("_push_slot0_row")
 def _push_slot0_row(prop) -> None:
     """Push the property's slot-0 launch as cached now, resolving nothing."""
     if _enabled:
@@ -5130,7 +5152,16 @@ def push_field(obj, name: str) -> None:
         _repush_field(obj, name)
 
 
-@_main_or_queue("push_ids")
+def _push_ids_at_drain(obj, field: str, _ids) -> None:
+    """push_ids queued off the main thread: the id container the object
+    holds AT THE DRAIN (its attribute is the mirror field's name at every
+    caller: _known_objects, _probe_ids), never the ids the call carried --
+    a main-thread AddKnownObject in between must not be undone."""
+    if field in obj.__dict__:
+        push_ids.__wrapped__(obj, field, obj.__dict__[field])
+
+
+@_main_or_queue("push_ids", replay=_push_ids_at_drain)
 def push_ids(obj, field: str, ids) -> None:
     """An id list or set was mutated IN PLACE (``.add``, ``.append``,
     ``.clear``), which a descriptor cannot see: push the whole thing."""
@@ -6125,9 +6156,35 @@ class TorpedoField:
         if _enabled:
             h = d.get("_k3_row")
             if h is not None:
-                _torp_push(obj, h, self._name, value)
+                if _get_ident() != _MAIN_IDENT:     # Stage 3e §2.6
+                    _queue_push(obj, _repush_torp_field, self, self._name)
+                else:
+                    _torp_push(obj, h, self._name, value)
 
 
+def _repush_torp_field(t, field) -> None:
+    """A TorpedoField write queued off the main thread: the value the
+    torpedo holds AT THE DRAIN, into the row it has then (none, or one no
+    longer its own: nothing to push; a rebuild pushes every field)."""
+    d = t.__dict__
+    h = d.get("_k3_row")
+    if (_enabled and h is not None and _k3_rows.get(h) is t
+            and field._name in d):
+        _torp_push(t, h, field._name, d[field._name])
+
+
+def _push_torpedo_field_at_drain(t, name: str, _value) -> None:
+    """push_torpedo_field queued off the main thread: the property's value
+    AT THE DRAIN (_torp_value), into the row the torpedo has then."""
+    h = t.__dict__.get("_k3_row")
+    if not _enabled or h is None or _k3_rows.get(h) is not t:
+        return
+    value = _torp_value(t, name)
+    if value is not _UNSET_FIELD:
+        _torp_push(t, h, name, value)
+
+
+@_main_or_queue("push_torpedo_field", replay=_push_torpedo_field_at_drain)
 def push_torpedo_field(t, name: str, value) -> None:
     """A Torpedo property (`_source_ship`, `_containing_set`) was written:
     push it if the torpedo has a row. Callers test `_enabled`
@@ -6295,6 +6352,17 @@ def torpedo_visual_changed(t) -> None:
         _torp_push_visual(t, h)
 
 
+def _torp_table_dirty_at_drain(_t) -> None:
+    """torpedo_row_add / torpedo_row_drop queued off the main thread: the
+    drain does not replay the append or remove (out of order with the main
+    thread's own, it would put the rows out of the list's order) but marks
+    the table dirty, so the next read rebuilds it from `_active` as it is
+    then (_k3_table_current also rebuilds on a row-count mismatch before
+    the drain). Stage 3e §2.6; our design."""
+    torpedo_table_mark_dirty()
+
+
+@_main_or_queue("torpedo_row_add", replay=_torp_table_dirty_at_drain)
 def torpedo_row_add(t) -> None:
     """`_active.append(t)`: a row at the end, unless the table is dirty (the
     rebuild will include it) or `t` already has one (appended twice: the
@@ -6308,6 +6376,7 @@ def torpedo_row_add(t) -> None:
     _torp_put(t)
 
 
+@_main_or_queue("torpedo_row_drop", replay=_torp_table_dirty_at_drain)
 def torpedo_row_drop(t) -> None:
     """`_active.remove(t)` / `pop`: hand its owned values back, then drop
     its row."""

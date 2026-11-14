@@ -4476,15 +4476,28 @@ private:
 // (native_combat; our design unless marked), each kept off a released
 // compute:
 //   [x] owned/native field, point and watcher pushes (OwnedScalar,
-//       NativeField, the owned aggregates' set_at, push_cond_watch,
-//       obj_id_findable): made off the main thread they are queued for the
-//       drain ("Deferred frees and off-main pushes");
+//       NativeField, the owned aggregates' set_at, OwnedPoseMap, the
+//       torpedo fields -- TorpedoField and the owned _OwnedTorp ones --,
+//       the watcher pushes push_watch_value, push_cond_watch(_value),
+//       push_shield_watch(_values), push_power_watch and the watcher row
+//       values, obj_id_findable, bump_part_gen, and the articulation
+//       inputs push_rig, push_player, push_art_dev_override,
+//       push_art_leaf, push_art_detached): made off the main thread they
+//       are queued for the drain ("Deferred frees and off-main pushes");
 //   [x] the module-level pushes (push_mount_order, push_arriving,
 //       push_set_members, push_set_frame, push_property, push_ids,
 //       push_field, reclassify, push_posed_parts, push_pulse_params,
-//       resolve_part_slots, push_globals): each is @_main_or_queue, so an
-//       off-main call is queued whole and re-run at the drain (Stage 3e
-//       spec §2.6; before 3e they wrote on the calling thread);
+//       resolve_part_slots, push_globals, push_ammo_launch,
+//       _push_ammo_row, push_slot0_launch, _push_slot0_row,
+//       push_torpedo_field, torpedo_row_add, torpedo_row_drop): each is
+//       @_main_or_queue, so an off-main call writes nothing there and the
+//       drain re-runs it (or its replay: push_ids and push_torpedo_field
+//       re-read their value, the torpedo table's add / drop mark it
+//       dirty for a rebuild), reading the state it writes at the drain
+//       (Stage 3e spec §2.6; before 3e they wrote on the calling thread);
+//   [x] a queued push that meets a stale handle at the drain is logged
+//       once there and the drain carries on (drain()), not raised: the
+//       thread that made it is gone;
 //   [x] row frees (finalizers) and an off-main _drop: deferred to the drain;
 //   [x] the four non-kernel damage entries (apply_hit, set_condition,
 //       damage_system, set_max_condition): an off-main call is deferred

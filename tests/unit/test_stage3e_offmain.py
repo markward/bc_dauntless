@@ -170,7 +170,10 @@ def test_unencodable_pose_table_keeps_the_row(monkeypatch):
         raise TypeError("no table")
     monkeypatch.setattr(nc, "_pose_table", boom)
     monkeypatch.setattr(nc, "_posed_flag", lambda _s: 1)
+    gen = nc._part_gen
     assert nc._push_pose_table(ship, h, 1) is False
+    # Slots resolved against the table last pushed read stale now.
+    assert nc._part_gen == gen + 1
     nc.push_posed_parts(ship)
     _assert_kept(ship, h)
     assert _h.combat_dump(h)["has_posed_parts"] == 1
@@ -256,7 +259,8 @@ def _writes(calls):
 
 
 def _ship_scene():
-    from engine.appc.properties import SensorProperty
+    from engine.appc.properties import SensorProperty, TorpedoSystemProperty
+    from engine.appc.weapon_subsystems import TorpedoAmmoType, TorpedoSystem
     ship = App.ShipClass_Create("Queued")
     sub = _sensors("Queued sensors")
     prop = SensorProperty("Queued array")
@@ -265,7 +269,12 @@ def _ship_scene():
     App.g_kSetManager.AddSet(pSet, "stage3e_offmain_set")
     pSet.AddObjectToSet(ship, "Queued")
     ship.__dict__["_articulation_leaf"] = "stage3e_no_such_leaf"
-    return ship, sub, prop, pSet
+    ammo = TorpedoAmmoType("Queued photon", script="Tactical.Projectiles.PhotonTorpedo")
+    tprop = TorpedoSystemProperty("Queued torpedoes")
+    tsys = TorpedoSystem("Queued tubes")
+    tsys.SetProperty(tprop)
+    tprop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
+    return ship, sub, prop, pSet, ammo, tprop
 
 
 # (function name = the label it queues under, its args from the scene)
@@ -275,13 +284,18 @@ _PUSHES = [
     ("push_set_members", lambda s: (s[3],)),
     ("push_set_frame", lambda s: (s[3],)),
     ("push_property", lambda s: (s[2],)),
-    ("push_ids", lambda s: (s[1], "_known_objects", [7, 8])),
+    # Its own container: the drain pushes what the object holds then.
+    ("push_ids", lambda s: (s[1], "_known_objects", s[1]._known_objects)),
     ("push_field", lambda s: (s[1], "_radius")),
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
     ("push_pulse_params", lambda s: (s[1],)),
     ("resolve_part_slots", lambda s: (s[0],)),
     ("push_globals", lambda s: ()),
+    ("push_ammo_launch", lambda s: (s[4],)),
+    ("_push_ammo_row", lambda s: (s[4],)),
+    ("push_slot0_launch", lambda s: (s[5],)),
+    ("_push_slot0_row", lambda s: (s[5],)),
 ]
 
 
@@ -341,3 +355,127 @@ def test_the_gil_release_checklist_names_no_unqueued_push():
     block = src[start:src.index("enum class ComputeSite")]
     assert "_main_or_queue" in block
     assert "[ ] register" not in block
+
+
+def test_a_queued_push_ids_pushes_the_ids_held_at_the_drain():
+    """Review I1: sensor_contacts' clear pushes `()`; a main-thread
+    AddKnownObject before the drain must not be undone by it."""
+    sub = _sensors("Ids")
+    other = App.ShipClass_Create("Known")
+    out = _on_thread(lambda: nc.push_ids(sub, "_known_objects", ()))
+    assert "error" not in out, out
+    sub.AddKnownObject(other)
+    nc.drain()
+    row = _h.combat_dump(_slot(sub))["_known_objects"]
+    assert sorted(row) == sorted(sub._known_objects) != []
+
+
+# ── The torpedo table's writers (review I2) ──────────────────────────────────
+
+_TSET = "stage3e_offmain_torps"
+
+
+@pytest.fixture
+def torps():
+    from engine.appc import projectiles
+    from engine.appc.sets import SetClass
+    nc.torpedo_table_rebuild(projectiles._active)
+    s = SetClass()
+    s.SetName(_TSET)
+    App.g_kSetManager._sets[_TSET] = s
+    ship = App.ShipClass_Create("TorpSrc")
+    s.AddObjectToSet(ship, "TorpSrc")
+    yield projectiles, ship
+    for t in list(projectiles._active):
+        projectiles.expire(t)
+    App.g_kSetManager._sets.pop(_TSET, None)
+
+
+def _torpedo(projectiles, src):
+    from engine.appc.math import TGPoint3
+    from engine.appc.projectiles import Torpedo
+    t = Torpedo()
+    t._source_ship = src
+    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    projectiles.register(t)
+    return t
+
+
+def _torp_row(t):
+    return _h.combat_torp_dump(t.__dict__["_k3_row"])
+
+
+def _recording(monkeypatch):
+    rec = _Recorder(_h)
+    monkeypatch.setattr(nc, "_h", rec)
+    return rec
+
+
+def _thread_writes(rec):
+    return [c for c in _writes(rec.calls) if c[0] != _MAIN]
+
+
+def test_a_queued_torpedo_field_pushes_the_value_held_at_the_drain(
+        torps, monkeypatch):
+    projectiles, src = torps
+    t = _torpedo(projectiles, src)
+    rec = _recording(monkeypatch)
+    out = _on_thread(lambda: setattr(t, "_damage", 5.0))
+    assert "error" not in out, out
+    assert _thread_writes(rec) == []
+    t._damage = 7.0                         # main thread, before the drain
+    nc.drain()
+    assert _thread_writes(rec) == []
+    assert _torp_row(t)["damage"] == 7.0
+
+
+def test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain(
+        torps, monkeypatch):
+    projectiles, src = torps
+    t = _torpedo(projectiles, src)
+    other = App.ShipClass_Create("TorpSrc2")
+    rec = _recording(monkeypatch)
+    out = _on_thread(lambda: setattr(t, "_source_ship", other))
+    assert "error" not in out, out
+    assert _thread_writes(rec) == []
+    assert [label for _o, label in nc.pending_pushes()] == [
+        "push_torpedo_field"]
+    nc.drain()
+    assert _torp_row(t)["source"] == _slot(other)
+
+
+@pytest.mark.parametrize("op", ["append", "remove"])
+def test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read(
+        torps, monkeypatch, op):
+    """torpedo_row_add / torpedo_row_drop off the main thread write nothing
+    there; the drain marks the table dirty, and the next read rebuilds it
+    from `_active` as it is then: the rows a main-thread call gives."""
+    projectiles, src = torps
+    a = _torpedo(projectiles, src)
+    from engine.appc.math import TGPoint3
+    from engine.appc.projectiles import Torpedo
+    b = Torpedo()
+    b._source_ship = src
+    b._velocity = TGPoint3(0.0, 5.0, 0.0)
+    if op == "remove":
+        projectiles.register(b)
+    nc._k3_table_current()
+    rec = _recording(monkeypatch)
+    if op == "append":
+        out = _on_thread(lambda: projectiles._active.append(b))
+    else:
+        out = _on_thread(lambda: projectiles._active.remove(b))
+    assert "error" not in out, out
+    assert _thread_writes(rec) == []
+    assert [label for _o, label in nc.pending_pushes()] == [
+        "torpedo_row_add" if op == "append" else "torpedo_row_drop"]
+    nc.drain()
+    assert nc._k3_dirty
+    nc._k3_table_current()
+    assert not nc._k3_dirty
+    want = [t.__dict__["_k3_row"] for t in projectiles._active]
+    assert list(_h.combat_torp_handles()) == want
+    assert (a in projectiles._active, b in projectiles._active) == (
+        True, op == "append")
+    if op == "remove":
+        assert "_k3_row" not in b.__dict__
