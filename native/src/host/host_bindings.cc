@@ -4468,12 +4468,33 @@ private:
 // (tests/unit/test_native_k1_holds_gil.py guards the source). K4 and
 // can_detect keep the GIL: single short calls (lock map 5.2).
 //
+// Any other CPython thread may run while the GIL is released (platform).
 // Safe because no Python another thread runs meanwhile mutates what compute
-// reads: a finalizer's free waits for a drain, and a push made off the main
-// thread is queued (native_combat, "Deferred frees and off-main pushes");
-// the main thread itself is in compute. The combat library has no CPython
-// (lock map 0), and its hooks (the trace hooks) read C++
-// state only.
+// reads or writes; the main thread itself is in compute. The combat library
+// has no CPython (lock map 0), and its hooks (the trace hooks) read C++
+// state only. The checklist, one line per mirror mutator Python can reach
+// (native_combat; our design unless marked), each kept off a released
+// compute:
+//   [x] owned/native field, point and watcher pushes (push_field,
+//       OwnedScalar, push_cond_watch, push_mount_order, obj_id_findable):
+//       made off the main thread they are queued for the drain
+//       ("Deferred frees and off-main pushes");
+//   [x] row frees (finalizers) and an off-main _drop: deferred to the drain;
+//   [x] the four non-kernel damage entries (apply_hit, set_condition,
+//       damage_system, set_max_condition): an off-main call is deferred
+//       whole to the drain, before it installs the process-wide applier
+//       context, and counted `off_main` (OFF THE MAIN THREAD; Stage 3d
+//       final review I1);
+//   [ ] register -> combat_register off the main thread is NOT guarded:
+//       it can grow the row table under a compute's row references.
+//       Accepted, Stage 3e's to close (our design): no engine Python
+//       thread constructs or registers a mirror object;
+//   [ ] off-main READS of rows a released compute writes are unsupported,
+//       whole-vector re-assigns included (RepairSubsystem.
+//       _cannot_complete_notified, the part poses): a reader could see a
+//       torn value. No engine Python thread reads them (our design): the
+//       only Python thread engine/ starts is log_tee's follower, which
+//       touches no mirror; a mod's own thread is outside this contract.
 //
 // The release is declared BEFORE the span, so the compute timer closes
 // before the GIL is re-acquired and never counts the wait for it. A throw
