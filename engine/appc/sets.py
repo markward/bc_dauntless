@@ -727,11 +727,11 @@ def register_current_manager(mgr) -> None:
 
 
 def current_manager_sync() -> None:
-    """Called at the start of every stage that reads the native roster
-    (motion, rock drift, tractors, publish): if App.g_kSetManager was
-    REPLACED (a test's monkeypatch, a mission harness), register the new one
-    and push its order whole. A module attribute's assignment cannot be
-    hooked, so the stages look; one identity compare."""
+    """If App.g_kSetManager was REPLACED (a test's monkeypatch, a mission
+    harness), register the new one and push its order whole. A module
+    attribute's assignment cannot be hooked, so the native rosters check the
+    identity themselves at the start of every stage (motion, rock drift,
+    tractors, publish, the AI roster) and call this only on a mismatch."""
     app = sys.modules.get("App")
     mgr = getattr(app, "g_kSetManager", None)
     if mgr is not None and mgr is not _current_manager \

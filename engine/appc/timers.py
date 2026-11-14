@@ -1,3 +1,5 @@
+import gc
+
 from engine.core.ids import TGObject
 from engine.core.ids import hold_weakly as _hold_weakly
 from engine.appc.events import TGEvent, TGEventManager
@@ -96,17 +98,21 @@ class TGTimerManager:
     def tick(self, delta: float) -> None:
         self._time += delta
         # SDK ConditionTimer.__del__ calls DeleteTimer, and cyclic GC can
-        # run it in the middle of a walk that allocates GC-tracked objects:
-        # list(items()) builds a 2-tuple per timer ("dictionary changed size
-        # during iteration"), and even dict.copy() reads the size after
-        # allocating the new dict (CPython 3.11). Copying the KEYS allocates
-        # nothing while it walks; each timer is then looked up, so one
-        # deleted before it is reached is skipped.
+        # run it in the middle of list(items()), which builds a 2-tuple per
+        # timer ("dictionary changed size during iteration"; dict.copy()
+        # races the same way on CPython 3.11). So the snapshot is taken with
+        # the collector paused (platform). The walk itself is today's: every
+        # timer in the snapshot is stepped, including one an earlier timer's
+        # handler deleted this tick (SDK-visible order; like for like).
         timers = self._timers
-        for obj_id in list(timers):
-            timer = timers.get(obj_id)
-            if timer is None:
-                continue
+        was = gc.isenabled()
+        gc.disable()
+        try:
+            snapshot = list(timers.items())
+        finally:
+            if was:
+                gc.enable()
+        for obj_id, timer in snapshot:
             timer._fire_pending = False
             timer._advance(self._time)
             if timer._fire_pending and timer._event is not None:

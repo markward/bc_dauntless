@@ -405,7 +405,8 @@ suspected subsystem fault can no longer be A/B'd against a Python copy. Look
 instead at `native_subsystems.skip_counts()` and the stderr `native subsystems:
 ... skipped` lines. A piece the mirror cannot run (a dropped row, an unnamed
 subsystem) is skipped, not run, and is counted and logged once per (piece,
-reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit failure. The
+reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit failure. (Articulation is the exception: a ship with no mirror row runs the
+Python `tick_ship` until Stage 3e, counted `articulation_python_ticks`.) The
 scene invariants assert zero skips; nothing records the stage; a unit test ticks
 its own ships through `tests/helpers/subsystem_stage.py`, which fails on any
 skip. The shield cadence above is unchanged.

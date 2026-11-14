@@ -240,8 +240,9 @@ def test_a_timer_deleted_by_gc_mid_tick_does_not_break_the_tick():
     """SDK ConditionTimer.__del__ calls DeleteTimer, and cyclic GC can run
     it while TGTimerManager.tick walks its timers: copying them with
     `list(self._timers.items())` raised "dictionary changed size during
-    iteration" and broke the tick. The tick walks a C-level copy and skips
-    a timer deleted before it is reached; the rest fire."""
+    iteration" and broke the tick. The snapshot is now taken with the
+    collector paused; the walk keeps today's semantics, so every timer in
+    the snapshot is stepped and fires, even one deleted mid-walk."""
     em, tm, _dest, _ev = _make_stack()
     by_event, ids, reach = _due_timers(tm, _MANY)
     victims = ids[1::4]
@@ -251,17 +252,11 @@ def test_a_timer_deleted_by_gc_mid_tick_does_not_break_the_tick():
     with deleter:
         tm.tick(TICK)
     assert deleter.deleted, "no collection ran during the tick"
-    never = float("inf")
-    for obj_id in ids:
-        if obj_id not in deleter.deleted:
-            assert obj_id in deleter.fired, obj_id      # the rest fire
-        # A timer deleted before the walk reached it is skipped (one the
-        # collector deletes while it is being advanced has been reached).
-        if obj_id in deleter.reached:
-            assert deleter.reached[obj_id] < deleter.deleted.get(
-                obj_id, never), obj_id
-    assert any(deleter.deleted[v] < deleter.reached.get(v, never)
+    assert any(deleter.deleted[v] < deleter.reached.get(v, float("inf"))
                for v in deleter.deleted), "no deletion ahead of the walk"
+    for obj_id in ids:                    # the snapshot is walked whole
+        assert obj_id in deleter.reached, obj_id
+        assert obj_id in deleter.fired, obj_id
     assert tm._timers == {}                             # one-shots: all gone
 
 
