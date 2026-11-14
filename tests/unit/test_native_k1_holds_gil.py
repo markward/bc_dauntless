@@ -119,7 +119,11 @@ def _bindings(source):
 
 
 def _norm(s):
-    return re.sub(r"\s+", " ", s).strip()
+    """Whitespace collapsed to one space, and none kept just inside a
+    bracket, so a reflowed call (a break after "(") reads like its one-line
+    form. Only layout is tolerated: any extra token still shows."""
+    s = re.sub(r"\s+", " ", s).strip()
+    return re.sub(r"([(\[]) | ([)\]])", r"\1\2", s)
 
 
 @pytest.mark.parametrize("name", sorted(RELEASED))
