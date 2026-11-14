@@ -318,4 +318,4 @@ def test_zero_acceleration_rows_hold_zero_in_the_row():
             assert s._acceleration == (0.0, 0.0, 0.0)
             assert _h.combat_dump(s.__dict__["_nslot"])["_acceleration"] == \
                 [0.0, 0.0, 0.0]
-            assert "_acceleration" not in s.__dict__
+            assert "_acceleration" not in s.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)

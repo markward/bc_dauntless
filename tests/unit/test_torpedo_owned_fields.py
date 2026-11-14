@@ -91,7 +91,7 @@ def test_age_reads_row(src):
     t = _fire(src)
     _step()
     assert _hex(t._age) == _hex(DT)
-    assert "_age" not in t.__dict__
+    assert "_age" not in t.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
 
 
 def test_guide_points_fresh_copies(src):
@@ -101,7 +101,7 @@ def test_guide_points_fresh_copies(src):
     b = t._last_seen_target_pos
     assert _hex(a) == _hex(b) == _hex(TGPoint3(1.0, 2.0, 3.0))
     assert a is not b
-    assert "_last_seen_target_pos" not in t.__dict__
+    assert "_last_seen_target_pos" not in t.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     # Editing a copy changes nothing.
     a.x = 99.0
     assert _hex(t._last_seen_target_pos) == _hex(TGPoint3(1.0, 2.0, 3.0))
@@ -125,12 +125,12 @@ def test_reshape_keeps_owned_values(src):
     for t in (b, c):
         assert t.__dict__["_k3_row"] == handles[id(t)]    # the row kept
         assert (_hex(t._age), _hex(t._velocity)) == before[id(t)]
-        assert "_age" not in t.__dict__ and "_velocity" not in t.__dict__
+        assert "_age" not in t.__dict__ and "_velocity" not in t.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     assert list(_h.combat_torp_handles()) == [handles[id(b)], handles[id(c)]]
     # The torpedo that left the list has no row and kept its values.
     assert "_k3_row" not in a.__dict__
     assert _hex(a._age) == _hex(DT)
-    assert _hex(a.__dict__["_age"]) == _hex(DT)
+    assert _hex(a.__dict__["_age"]) == _hex(DT)  # owned-guard: a row-less or handed-back value, or a test fixture
 
 
 def test_forget_rows_hands_back(src):
@@ -142,11 +142,11 @@ def test_forget_rows_hands_back(src):
     nc.forget_rows()
     _h.combat_clear()
     assert "_k3_row" not in t.__dict__
-    assert _hex(t.__dict__["_age"]) == _hex(4.5)
-    assert _hex(t.__dict__["_velocity"]) == _hex(TGPoint3(0.0, 4.0, 0.0))
-    assert _hex(t.__dict__["_last_target_vel"]) == _hex(
+    assert _hex(t.__dict__["_age"]) == _hex(4.5)  # owned-guard: a row-less or handed-back value, or a test fixture
+    assert _hex(t.__dict__["_velocity"]) == _hex(TGPoint3(0.0, 4.0, 0.0))  # owned-guard: a row-less or handed-back value, or a test fixture
+    assert _hex(t.__dict__["_last_target_vel"]) == _hex(  # owned-guard: a row-less or handed-back value, or a test fixture
         TGPoint3(0.5, 0.25, 0.125))
-    assert t.__dict__["_last_seen_target_pos"] is None
+    assert t.__dict__["_last_seen_target_pos"] is None  # owned-guard: a row-less or handed-back value, or a test fixture
     assert _hex(t._age) == _hex(4.5)
 
 
@@ -179,7 +179,7 @@ def test_off_main_write_is_queued_until_the_drain(src, monkeypatch):
     nc.drain()
     assert _hex(t._age) == _hex(3.25)
     assert _hex(t._last_target_vel) == _hex(TGPoint3(1.0, 0.0, 0.0))
-    assert "_age" not in t.__dict__
+    assert "_age" not in t.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
 
 
 # ── Task 3: `_mount_key` owned, the scan velocity native ────────────────────
@@ -207,12 +207,12 @@ def test_mount_key_owned(src):
     assert key is not None and key[0] is target
     assert tuple(float(c).hex() for c in key[1:4]) == (
         (0.5).hex(), (1.0).hex(), (-0.25).hex())
-    assert "_mount_key" not in t.__dict__
+    assert "_mount_key" not in t.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     # A Python write is owned too, and an object the mirror cannot name
     # reads back as itself.
     stranger = object()
     t._mount_key = (stranger, 1, 2.5, 3, None)
-    assert "_mount_key" not in t.__dict__
+    assert "_mount_key" not in t.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     key = t._mount_key
     assert key[0] is stranger and key[4] is None
     assert tuple(float(c).hex() for c in key[1:4]) == (
@@ -220,7 +220,7 @@ def test_mount_key_owned(src):
     # Expiry hands the row's key back to __dict__.
     t._mount_key = (target, 0.5, 1.0, -0.25, None)
     projectiles.expire(t)
-    assert t.__dict__["_mount_key"][0] is target
+    assert t.__dict__["_mount_key"][0] is target  # owned-guard: a row-less or handed-back value, or a test fixture
 
 
 def test_mount_key_rejects_a_malformed_key(src):
@@ -244,7 +244,7 @@ def test_retarget_clears_attribution(src):
     assert t._mount_key[0] is target            # the key itself is kept
     _step()
     assert t._mount_key[0] is other             # re-attributed
-    assert "_mount_key" not in t.__dict__
+    assert "_mount_key" not in t.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     # The flag follows `_target_ship` writes, decided by the row alone.
     t._target_ship = target
     assert _h.combat_torp_dump(t.__dict__["_k3_row"])["mount_attributed"] == 0

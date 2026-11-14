@@ -154,6 +154,6 @@ def test_a_row_less_ship_keeps_its_fields_in_its_dict():
     speed = ship._current_speed
     nc._drop(ship)
     assert "_nslot" not in ship.__dict__
-    assert ship.__dict__["_current_speed"] == speed
+    assert ship.__dict__["_current_speed"] == speed  # owned-guard: a row-less or handed-back value, or a test fixture
     assert ship._current_speed == speed
     assert ship._drift_velocity is None

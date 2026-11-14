@@ -39,6 +39,20 @@ OWNED_NAMES = frozenset({
     "_cooldown_remaining", "_reload_timers", "_reload_advanced_at",
     "_num_ready", "_last_fire_time", "_last_system_fire_time", "_available",
     "_next_emitter_index", "_was_firing", "_engage_state",
+    # Stage 3c: ship motion, the AI due and the articulation pose state
+    # (ships.py, objects.py).
+    "_current_speed", "_current_angular_velocity", "_velocity",
+    "_drift_velocity", "_motion_vel", "_acceleration",
+    "_target_angular_velocity_setpoint", "_target_angular_velocity_fraction",
+    "_turn_goal_owns_setpoint", "_ai_next_walk_due",
+    "_articulation_poses", "_articulation_transitions",
+    # Stage 3c: the torpedo fields the row owns (projectiles.py; the
+    # _OwnedTorp descriptors are not OwnedField, so listed apart).
+    "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
+})
+_TORPEDO_OWNED = frozenset({
+    "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",
+    "_mount_key",
 })
 
 
@@ -76,13 +90,19 @@ def violations(source: str):
 
 def test_owned_name_list_matches_the_code():
     """Every owned field of every class in the modules that declare them:
-    the subsystems (3a) and the weapons (3b)."""
-    from engine.appc import native_combat, subsystems, weapon_subsystems
+    the subsystems (3a), the weapons (3b), the ships and objects (3c) and
+    the torpedoes' row-owned descriptors (3c)."""
+    from engine.appc import (native_combat, objects, projectiles, ships,
+                             subsystems, weapon_subsystems)
     derived = set()
-    for module in (subsystems, weapon_subsystems):
+    for module in (subsystems, weapon_subsystems, ships, objects):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             derived.update(n for n, _f in native_combat._owned_fields_of(cls)
                            if n != "_value")
+    torp = {n for n, v in vars(projectiles.Torpedo).items()
+            if isinstance(v, native_combat._OwnedTorp)}
+    assert torp == _TORPEDO_OWNED - {"_velocity"} | {"_velocity"}
+    derived |= torp
     assert derived == OWNED_NAMES
 
 
@@ -106,7 +126,10 @@ def test_the_scan_catches_each_shape():
     for snippet in ('o.__dict__["_main_battery_power"]',
                     'o.__dict__.get("_cloak_state")',
                     'o.__dict__.pop("_efficiency", 0)',
-                    '"_breach_fired" in o.__dict__'):
+                    '"_breach_fired" in o.__dict__',
+                    's.__dict__["_current_speed"]',
+                    't.__dict__.get("_mount_key")',
+                    '"_articulation_poses" in s.__dict__'):
         assert violations(snippet), snippet
     assert not violations('o.__dict__["_nslot"]')
     assert not violations(

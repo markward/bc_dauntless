@@ -347,4 +347,4 @@ def test_a_row_dropped_after_the_walk_keeps_a_later_ships_push(
     assert seen["after"] == seen["stepped"]
     # The state is a plain __dict__ value now: the row-less ship's own
     # Python tick_ship (until Stage 3e) goes on from it.
-    assert "_articulation_poses" in late.__dict__
+    assert "_articulation_poses" in late.__dict__  # owned-guard: a row-less or handed-back value, or a test fixture

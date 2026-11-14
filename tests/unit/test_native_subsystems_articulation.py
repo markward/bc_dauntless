@@ -97,8 +97,8 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
             assert "test wing" in ship._articulation_transitions
             assert _h_row(ship)["has_posed_parts"] == 1
         for ship in rigless:
-            assert "_articulation_poses" not in ship.__dict__
-            assert "_articulation_transitions" not in ship.__dict__
+            assert "_articulation_poses" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
+            assert "_articulation_transitions" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     finally:
         articulated_part.restore(snap)
 

@@ -504,7 +504,7 @@ class _Scene:
             elif accel_mode == "none" or isinstance(self.target, ShipClass):
                 self.target._acceleration = None
             else:
-                self.target.__dict__.pop("_acceleration", None)
+                self.target.__dict__.pop("_acceleration", None)  # owned-guard: a row-less or handed-back value, or a test fixture
         if opt.get("aliasing"):
             self.target.__dict__.pop("_cached_loc", None)
         if opt.get("visibility"):

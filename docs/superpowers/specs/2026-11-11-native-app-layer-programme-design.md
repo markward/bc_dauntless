@@ -147,9 +147,16 @@ phases 0-5a took about three days).
    instead of handing it to Python, K2 and K3 damage applies in one batch
    after the walk, and frozen Python oracles live in
    `tests/helpers/oracle_k{0,2,3,4}.py` (spec
-   `2026-11-13-native-app-stage3b-weapons-design.md`). Torpedo fields (age,
-   velocity, last-seen target, mount key) still write back after K3 until 3c.
-   3c-3e not started. Status: not yet merged.
+   `2026-11-13-native-app-stage3b-weapons-design.md`). 3c (motion, torpedo
+   fields, AI due stamp, articulation) is built on its branch: C++ owns every
+   field kernel M writes, the torpedo's age, velocity, guide points and mount
+   key, the AI due stamp and the articulation pose state;
+   `DAUNTLESS_NATIVE_MOTION` and its patch gates are deleted, the motion,
+   AI and tractor rosters come from the native set index, rocks drift in
+   kernel M, and articulation is a native step with frozen oracles in
+   `tests/helpers/oracle_{motion,articulation}.py` (spec
+   `2026-11-14-native-app-stage3c-motion-design.md`). 3d-3e not started.
+   Status: not yet merged, not live-checked.
 
    ⚠️ **Stage 3 does not close until this is done (a debt left by Stage 1).**
    Stage 1 kept the Python collision loop, `collisions._tick_python`, as a
@@ -175,6 +182,15 @@ phases 0-5a took about three days).
    dev-only tool still needs them: the forced glow preview and the Ship
    Property Viewer's previewed player. Keep the frozen oracle
    `tests/helpers/render_feed_oracle.py`.
+
+   Stage 3c adds three more paths that exist only for a ship with no mirror
+   row (or a dropped subsystem ref), to delete with `_drop`: the row-less
+   motion Python row (`native_motion` counter `motion_python_rows`, reasons
+   `no_row` and `dropped_ref`: `_step_ship_motion` / `drift.step`), the
+   row-less articulation `tick_ship` (`articulation_python_ticks`), and the
+   row-less AI stamp (walked every tick, counted). The in-system warp rows
+   (`motion_warp_rows`: `warp_flight.step` stops the motion walk) are the
+   warp-stage item (item 6), not 3e.
 4. **SDK-called App methods** (`GetWorldLocation`, `GetShip`, property reads,
    ...) become thin reads of C++ state. The calls stay (SDK-forced); only
    their cost can go.

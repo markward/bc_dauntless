@@ -1,7 +1,9 @@
 """Where a ship's articulated part poses go when they CHANGE (phase 3a).
 
-`articulation` calls `notify(ship)` whenever `ship._articulation_poses` is
-written (the sim tick's `tick_ship`, the SPV's forced-pose edges). The live
+`notify(ship)` is called whenever `ship._articulation_poses` changes: by the
+native articulation step's after-walk handler (`native_subsystems`, Stage 3c:
+C++ owns the pose state and reports which ships moved), by `tick_ship` for a
+row-less ship, and by the SPV's forced-pose edges. The live
 host installs a sink that pushes the poses to the ship's render instance as
 node overrides, which the mesh trace reads; headless, no sink is set and
 `notify` does nothing. Kept free of host and renderer imports, so the sim

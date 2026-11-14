@@ -185,7 +185,7 @@ def test_point_or_none_states():
     state 2 from Python, no drop). `_angular_velocity`, a pushed input, still
     mirrors a non-TGPoint3 as state 2."""
     ship = App.ShipClass_Create("Points")
-    assert "_drift_velocity" not in ship.__dict__
+    assert "_drift_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     assert ship._drift_velocity is None
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
@@ -286,7 +286,7 @@ def _cav_matches(ship, want):
     row = _dump(ship)
     assert row["_current_angular_velocity_state"] == 1
     assert _hex(row["_current_angular_velocity"]) == _hex(want)
-    assert "_current_angular_velocity" not in ship.__dict__
+    assert "_current_angular_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     assert float(row["_current_speed"]).hex() == \
         float(ship._current_speed).hex()
 
@@ -407,4 +407,4 @@ def test_velocity_state_beside_the_vec3():
         _hex((1.5, -2.5, 3.5)), 1)
     v = ship._velocity
     assert (v.x, v.y, v.z) == (1.5, -2.5, 3.5)
-    assert "_velocity" not in ship.__dict__
+    assert "_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)

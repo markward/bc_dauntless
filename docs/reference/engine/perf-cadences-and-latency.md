@@ -173,7 +173,12 @@ cadence missing.
 ## 4. A ship's AI tree may sleep up to `AI_MAX_SLEEP_TICKS`
 
 Default 4 ticks (~66 ms at 60 Hz). **`ForceUpdate` is therefore no longer
-"next tick."**
+"next tick."** Since Stage 3c the due stamp (`_ai_next_walk_due`) is C++-owned
+and the roster that decides sleep (set order, rock skip, defensive-cloak skip,
+no-AI skip) is native, so a sleeping or AI-less ship costs no Python call.
+`defensive_cloak.tick_defensive_cloak` still runs as a Python loop before it.
+A ship with no mirror row has no stamp and is walked every tick (counted).
+The stamp reads back as a float.
 
 ## 5. The contact list is re-derived on the sensor sweep and on events
 
@@ -419,6 +424,21 @@ power-down on a breach, a shield warning) that used to land on a neighbour
 the same tick lands one tick later (about 17 ms). Stock handlers do not
 depend on the same-walk order. A handler reading `GetWatchedVariable()` now
 sees the NEW value (the value commits natively before the handler runs).
+
+**Stage 3c (native App layer): motion, torpedo fields, AI due and
+articulation are C++-owned; no switch.** Our design, not SDK-forced.
+`DAUNTLESS_NATIVE_MOTION` is gone, so a suspected motion fault can no longer
+be A/B'd against a Python copy; compare against `tests/helpers/oracle_motion.py`
+(and `oracle_articulation.py`, `oracle_k3.py`). Rocks drift inside kernel M
+(profiler scope `motion.drift`, under `gl.motion`). Articulation is a native
+step at the end of the subsystem walk; its render push (node overrides) and
+hull-piece sync run after the set's walk, still the same tick. Counters:
+`motion_refusals`, `motion_python_rows` (`no_row`, `dropped_ref`),
+`motion_warp_rows`, `articulation_refusals`, `articulation_python_ticks`,
+`ai roster_refusals`; each reads 0 in stock scenes except the warp rows during
+an in-system warp. A motion input the kernel cannot represent (an int or
+string speed) holds the ship still that tick instead of flying Python's
+branch. The full list of behaviour changes is the stage spec's section 8.
 
 **Stage 3b (native App layer): no weapon sleep; beam and torpedo damage is
 batched after the walk.** Every weapon of every ship is stepped every tick: the

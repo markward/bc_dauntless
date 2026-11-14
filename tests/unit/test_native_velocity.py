@@ -29,7 +29,7 @@ def _phys(v):
     registered a mirror row) whose `_velocity` is the plain attribute `v`:
     the only place a value that is not an exact TGPoint3 can be held."""
     o = PhysicsObjectClass.__new__(PhysicsObjectClass)
-    o.__dict__["_velocity"] = v
+    o.__dict__["_velocity"] = v  # owned-guard: a row-less or handed-back value, or a test fixture
     return o
 
 
@@ -47,7 +47,7 @@ def test_velocity_copy_equals_the_old_body(name):
         o = PhysicsObjectClass()
         _h.combat_set_fv(o.__dict__["_nslot"], nc._fid("_velocity"),
                          [4.0, 5.0, 6.0])
-        assert "_velocity" not in o.__dict__
+        assert "_velocity" not in o.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
         new = getattr(o, name)()
         assert (new.x, new.y, new.z) == (4.0, 5.0, 6.0)
     finally:

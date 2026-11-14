@@ -9827,8 +9827,10 @@ def _sync_ship_articulation(session, ship, iid) -> None:
     """Push `ship`'s articulated part poses (BoP wings) to its render instance.
 
     READ-ONLY on game state: each part's pose is advanced on the sim tick by
-    engine.appc.articulation.tick_ship and read back here via
-    `articulation.pose_for_part`. Called when the pose CHANGES (phase 3a):
+    the native articulation step (a row-less ship by
+    engine.appc.articulation.tick_ship) and owned by C++ (Stage 3c); it is
+    read here via `articulation.pose_for_part`. Called when the pose
+    CHANGES (phase 3a):
     articulation notifies `pose_sink`, whose live sink is
     `_push_articulation`, plus once at realize and by the SPV sweep -- never
     per frame from `_sync_instance_transforms`, so the node overrides the

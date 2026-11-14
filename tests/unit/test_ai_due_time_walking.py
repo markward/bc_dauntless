@@ -161,7 +161,7 @@ def test_due_stamp_owned(scene):
     minimum (the handler notes the node's due time 0.0 before it runs)."""
     node, ship = scene(interval=10.0, max_sleep=4)
     _run(1)
-    assert "_ai_next_walk_due" not in ship.__dict__
+    assert "_ai_next_walk_due" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     assert ship._ai_next_walk_due == 0.0
 
 

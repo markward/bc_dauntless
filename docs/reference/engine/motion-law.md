@@ -5,7 +5,14 @@ ported the law. It was then finished on main (2026-11-06). The Python
 reference is `engine/appc/ship_motion.py` (`step_vector_velocity`) and
 `engine/appc/ships.py` (`_steer_turn_goal`). Kernel M
 (`native/src/combat/src/motion_step.cc`) flies the same law bit for bit
-(the golden fights and the 40-seed differential check this).
+(the golden fights and the 40-seed differential check this against the
+frozen `tests/helpers/oracle_motion.py`). Since Stage 3c (our design) C++ owns
+the fields the kernel writes (`_current_speed`, `_velocity`, `_motion_vel`,
+`_acceleration`, the setpoint and its fraction, `_turn_goal_owns_setpoint`);
+Python reads and writes them only through their descriptors. A ship with no
+mirror row, or whose impulse-engine or pod row was dropped, runs the Python
+reference row until Stage 3e. A ship dropped and later re-registered keeps
+unnamed subsystems (its subsystem refs stay at -2).
 
 Evidence tiers: **measured** = measured on the original through
 stbc-oracle (per PR #14: the `motion_*`, `turnto`, `impulse_matrix` and
@@ -80,9 +87,9 @@ A = live MaxAngularAccel. A Galaxy turns 45 / 90 / 180° in 6.3 / 8.9 /
 12.5 s. It peaks **past** its MaxAngularVelocity (0.37 rad/s on the
 about-face, against a max of 0.28), and the plan does not cap it. This matched
 within 1% on every run. Any other angular command ends the goal.
-`CompleteStop` clears it too. Kernel M steers stored goals itself. A row is
-handed back to Python (reason `TurnGoal`) only when the mirror cannot hold
-the goal, and the golden fights assert none are.
+`CompleteStop` clears it too. Kernel M steers stored goals itself, only while the goal owns the setpoint
+(`_turn_goal_owns_setpoint`); a case it cannot hold is a counted refusal
+(`motion_refusals`), and the golden fights assert none occur.
 
 ## Acceleration is the controller's output (designed — Mark, 2026-11-06)
 

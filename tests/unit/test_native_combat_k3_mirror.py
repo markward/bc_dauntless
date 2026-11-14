@@ -156,13 +156,13 @@ def test_dirty_table_reorders_and_keeps_rows(on, mutate):
     # handed back with it).
     t1 = torps[1]
     got = (_row(t1)["age"] if "_k3_row" in t1.__dict__
-           else t1.__dict__["_age"])
+           else t1.__dict__["_age"])  # owned-guard: a row-less or handed-back value, or a test fixture
     assert float(got).hex() == (2.5).hex()
     # A torpedo no longer in the list keeps no row, and keeps its values.
     for t in torps:
         if t not in projectiles._active:
             assert "_k3_row" not in t.__dict__
-            assert "_age" in t.__dict__ and "_velocity" in t.__dict__
+            assert "_age" in t.__dict__ and "_velocity" in t.__dict__  # owned-guard: a row-less or handed-back value, or a test fixture
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 
@@ -179,7 +179,7 @@ def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
     t._last_target_vel = TGPoint3(0.25, -0.5, 0.125)
     projectiles.register(t)
     assert "_k3_row" not in t.__dict__
-    assert t.__dict__["_age"] == 1.5
+    assert t.__dict__["_age"] == 1.5  # owned-guard: a row-less or handed-back value, or a test fixture
     nc.torpedo_table_rebuild(projectiles._active)
     d = _row(t)
     assert d["age"].hex() == (1.5).hex()
@@ -401,7 +401,7 @@ def test_audit_compares_torpedo_rows(on):
     assert ("Torpedo", "_ttl") in nc.audit_failures()
     nc.audit_failures().clear()
     a._ttl = 9.0
-    a.__dict__["_age"] = 9.0             # owned: the row is the only copy
+    a.__dict__["_age"] = 9.0             # owned: the row is the only copy  # owned-guard: a row-less or handed-back value, or a test fixture
     nc.audit_mirror()
     assert nc.audit_failures() == []
     list.append(projectiles._active, Torpedo())   # bypasses the hook
