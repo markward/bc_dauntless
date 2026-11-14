@@ -192,7 +192,9 @@ CollBody coll_snapshot(const CollCtx& c, int kind, int64_t key) {
             // GetVelocity: a copy of _velocity, which must be a TGPoint3.
             if (o._velocity_state != 1) fall_back("_velocity is not a TGPoint3");
             v = o._velocity;
-            // obj.__dict__.get("_current_angular_velocity"): body frame.
+            // getattr(obj, "_current_angular_velocity", None): body frame
+            // (owned by this row since Stage 3c: state 2 only from a
+            // direct native write).
             const int64_t st = o._current_angular_velocity_state;
             if (st == 1) {
                 const Vec3& cav = o._current_angular_velocity;

@@ -5954,9 +5954,10 @@ static PyMethodDef g_point_copy_def = {
 // combat_get_point(h, fid): an owned point field (native_combat.OwnedPoint,
 // native App layer Stage 3c: `_velocity`, `_current_angular_velocity`, ...)
 // as a FRESH TGPoint3 built here (make_point: no __init__ runs, programme
-// spec section 5.4), or None when the row holds it unset. A stale handle, or
-// a field that reads neither 0 nor 3 doubles (a point-or-none in state 2),
-// raises ValueError; a caller bug raises SystemError. Raw METH_FASTCALL.
+// spec section 5.4), or None when the row holds it unset. A point-or-none
+// in state 2 (unrepresentable) raises TypeError; a stale handle, or a field
+// that is not a point, raises ValueError; a caller bug raises SystemError.
+// Raw METH_FASTCALL.
 static PyObject* combat_get_point_fn(PyObject*, PyObject* const* args,
                                      Py_ssize_t nargs) {
     namespace cb = dauntless::combat;
@@ -5975,6 +5976,15 @@ static PyObject* combat_get_point_fn(PyObject*, PyObject* const* args,
         return nullptr;
     }
     if (v.empty()) Py_RETURN_NONE;
+    if (v.size() == 4) {
+        // A point-or-none in state 2: a row value no Python point stands
+        // for (the owned setter never writes one; only a direct native
+        // write can). Not a stale handle: said so, as its own error.
+        PyErr_SetString(PyExc_TypeError,
+                        "combat_get_point: the row holds an unrepresentable "
+                        "point (state 2)");
+        return nullptr;
+    }
     if (v.size() != 3) {
         PyErr_SetString(PyExc_ValueError,
                         "combat_get_point: not a point field");
@@ -5998,8 +6008,9 @@ static PyMethodDef g_get_point_def = {
         reinterpret_cast<void (*)()>(&combat_get_point_fn)),
     METH_FASTCALL,
     "combat_get_point(h, fid): an owned point field as a fresh TGPoint3, or "
-    "None when unset. A stale handle or a non-point field raises "
-    "ValueError; a caller bug raises SystemError."};
+    "None when unset. An unrepresentable (state 2) point raises TypeError; "
+    "a stale handle or a non-point field raises ValueError; a caller bug "
+    "raises SystemError."};
 
 // ── The native set index (engine/appc/set_index.py) ─────────────────────────
 // One SetIndex (native/src/combat/.../set_index.h) mirrors every
@@ -8449,7 +8460,8 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 //     own dict does not shadow it (ai_native.reader_contract; rating::
 //     reads_stock) -- GetWorldLocation and GetWorldRotation (the transform
 //     store), GetVelocityTG (`_velocity`), GetAccelerationTG
-//     (`__dict__["_acceleration"]`), GetPredictedPosition (ShipClass's
+//     (`_acceleration`: a ship's mirror row, read_acceleration),
+//     GetPredictedPosition (ShipClass's
 //     kinematic forecast), a subsystem's GetPositionTG (`_position`) and a
 //     tube's GetDirection (`_direction`) -- and the TGPoint3 / TGMatrix3
 //     arithmetic on them (dauntless/combat/ai_fire.h, where every float

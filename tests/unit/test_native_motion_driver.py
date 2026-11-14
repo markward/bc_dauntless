@@ -45,6 +45,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem, WarpEngineSubsystem,
 )
 from engine.core.game import _set_current_game  # noqa: E402
+from tests.helpers.attr_view import AttrView  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -131,16 +132,22 @@ def _vec(p):
 
 
 def _state(ship):
-    d = ship.__dict__
+    """The motion fields, read through their descriptors: kernel M's are
+    owned by the row (Stage 3c) and live in no __dict__ while it has one."""
+    a = AttrView(ship)
     p = ship.GetTranslate()
-    speed = d.get("_current_speed")
+    speed = a.get("_current_speed")
+    goal = a.get("_turn_goal")
     return (ship.GetName(), (_hx(p.x), _hx(p.y), _hx(p.z)),
             tuple(_hx(v) for v in ship.GetWorldRotation().as_tuple()),
             (type(speed).__name__, repr(speed)),
-            _vec(d.get("_current_angular_velocity")),
-            _vec(d.get("_velocity")),
-            "_drift_velocity" in d, _vec(d.get("_drift_velocity")),
-            _floats(d.get("_motion_vel")), _floats(d.get("_acceleration")))
+            _vec(a.get("_current_angular_velocity")),
+            _vec(a.get("_velocity")),
+            _vec(a.get("_drift_velocity")),
+            _floats(a.get("_motion_vel")), _floats(a.get("_acceleration")),
+            _vec(a.get("_target_angular_velocity_setpoint")),
+            _vec(a.get("_target_angular_velocity_fraction")),
+            None if goal is None else a.get("_turn_goal_owns_setpoint"))
 
 
 def _floats(t):

@@ -219,3 +219,18 @@ def test_off_main_write_queues_until_the_drain(monkeypatch):
     assert o.mv == (5.0, 6.0, 7.0, 8.0)
     assert _xyz(o.drift) == (2.0, 2.0, 2.0)
     assert "ang" not in o.__dict__
+
+
+def test_a_state_2_row_reads_a_clear_type_error():
+    """A point-or-none in state 2 (unrepresentable: the setter never writes
+    one, only a direct native write can) reads TypeError naming it, never a
+    stale handle's fall back to the dict, and never None; a drop hands back
+    nothing for it."""
+    o = _obj()
+    o.ang = TGPoint3(1.0, 2.0, 3.0)
+    _h.combat_set_fv(_row(o), nc._fid("_current_angular_velocity"),
+                     [0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(TypeError, match="unrepresentable"):
+        o.ang
+    nc._drop(o)
+    assert "_nslot" not in o.__dict__ and "ang" not in o.__dict__

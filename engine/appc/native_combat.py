@@ -1676,7 +1676,10 @@ class OwnedPoint(_OwnedValue):
     components are ints or floats (None too when `optional`) and raises
     TypeError otherwise, unlike OwnedOffset, which maps any non-TGPoint3 to
     "unset". A non-optional field the row holds as unset reads
-    AttributeError, as a never-set attribute."""
+    AttributeError, as a never-set attribute. A row holding the point as
+    unrepresentable (point-or-none state 2: only a direct native write can
+    make one) reads TypeError, saying so: never a stale handle's fall back to
+    the dict, and never None."""
 
     def __init__(self, key=None, optional: bool = False) -> None:
         super().__init__(OFFSET, key)
@@ -1723,8 +1726,10 @@ class OwnedPoint(_OwnedValue):
     def _hand_back(self, obj, h) -> None:
         try:
             super()._hand_back(obj, h)
-        except AttributeError:
-            pass            # a non-optional field the row holds unset
+        except (AttributeError, TypeError):
+            # A non-optional field the row holds unset, or an unrepresentable
+            # point (state 2): no Python value stands for either.
+            pass
 
 
 class OwnedOptTuple(_OwnedValue):

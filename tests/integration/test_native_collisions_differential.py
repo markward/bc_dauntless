@@ -578,28 +578,32 @@ def test_nan_scale_shielded_ship_vs_rock():
     assert _impacts(), "no NaN bubble hit: the scene lost its point"
 
 
-def test_unrepresentable_body_runs_the_frame_in_python():
-    """A body the native snapshot cannot take (here a spin the row holds as
-    unrepresentable, state 2): the native step applies the overlays, then
-    the frame's pairs run in Python (python_frames). Since Stage 3c the spin
-    is owned by the row and Python can only write a TGPoint3 (anything else
-    raises TypeError), so the state is written natively, as only C++ could
-    now."""
+def test_unrepresentable_body_hands_the_pairs_to_python_which_fails_loudly():
+    """A body the native snapshot cannot take (a spin the row holds as
+    unrepresentable, state 2) sends the frame's pairs to Python
+    (python_frames). Since Stage 3c the spin is owned by the row and Python
+    writes only a TGPoint3 (anything else raises TypeError), so the state
+    can come only from a direct native write; Python's read of it then
+    raises a clear TypeError, never a silent "no spin". (Before 3c a
+    non-TGPoint3 spin was a Python value Python could read, and the frame
+    ran there; that value can no longer exist.)"""
+    from engine.appc import native_collisions
     from engine.appc import native_combat as nc
-
-    def build(rng):
-        s = _set()
-        a = _ship(s, "A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
-        with pytest.raises(TypeError):
-            a._current_angular_velocity = (0.0, 0.0, 0.7)
-        _h.combat_set_fv(a.__dict__["_nslot"],
-                           nc._fid("_current_angular_velocity"),
-                           [0.0, 0.0, 0.0, 0.0])
-        b = _ship(s, "B", (3.1, 0.0, 0.0), (-2.0, 0.0, 0.0))
-        return cd.Scene([a, b], beat=_drive([a, b]),
-                        expect_python_frames=20)
-    _ok(build, 20)
-    assert _impacts()
+    s = _set()
+    a = _ship(s, "A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    b = _ship(s, "B", (3.1, 0.0, 0.0), (-2.0, 0.0, 0.0))
+    with pytest.raises(TypeError):
+        a._current_angular_velocity = (0.0, 0.0, 0.7)
+    _h.combat_set_fv(a.__dict__["_nslot"],
+                     nc._fid("_current_angular_velocity"),
+                     [0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(TypeError, match="unrepresentable"):
+        a._current_angular_velocity
+    native_collisions.reset_counts()
+    with pytest.raises(TypeError, match="unrepresentable"):
+        native_collisions.tick(DT)
+    assert native_collisions.counts()["python_frames"] == 1
+    assert b._current_angular_velocity.z == 0.0     # its neighbour reads
 
 
 def test_combat_stress_64(monkeypatch, tmp_path):

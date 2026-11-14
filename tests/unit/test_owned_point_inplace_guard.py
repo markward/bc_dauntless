@@ -155,17 +155,22 @@ def test_owned_motion_names_match_the_code():
 
 
 def test_no_dict_access_or_inplace_edit_of_an_owned_motion_field():
-    bad = []
+    bad, unparsed = [], []
     for path in (PROJECT_ROOT / "engine").rglob("*.py"):
         if path == _AUTHORITY:
             continue
+        rel = path.relative_to(PROJECT_ROOT)
         try:
             src = path.read_text(encoding="utf-8")
             found = violations(src)
-        except (SyntaxError, UnicodeDecodeError):
+        except (SyntaxError, UnicodeDecodeError) as e:
+            # engine/ is modern Python: a file the scan cannot read is a
+            # hole in the guard, never a silent skip.
+            unparsed.append(f"{rel}: {type(e).__name__}: {e}")
             continue
-        bad += [f"{path.relative_to(PROJECT_ROOT)}:{ln} {what}"
-                for ln, what in found]
+        bad += [f"{rel}:{ln} {what}" for ln, what in found]
+    assert not unparsed, ("engine/ files the guard cannot parse:\n"
+                          + "\n".join(unparsed))
     assert not bad, ("owned motion field read through __dict__ or edited "
                      "in place:\n" + "\n".join(bad))
 
