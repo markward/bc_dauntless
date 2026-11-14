@@ -553,6 +553,53 @@ TEST(TorpedoTable, FieldsAndUnrepresentable) {
     EXPECT_STREQ(torp_field_name(TorpField::_age), "_age");
 }
 
+TEST(TorpedoTable, OwnedGetters) {
+    TorpedoTable t;
+    int64_t h = t.add(1, 0);
+    t.set_f(h, TorpField::_age, 0.25);
+    t.set_v(h, TorpField::_velocity, true, {1, 2, 3});
+    t.set_v(h, TorpField::_last_target_vel, true, {4, 5, 6});
+    EXPECT_EQ(t.get_f(h, TorpField::_age), 0.25);
+    EXPECT_EQ(*t.get_v(h, TorpField::_velocity), (Vec3{1, 2, 3}));
+    EXPECT_EQ(*t.get_v(h, TorpField::_last_target_vel), (Vec3{4, 5, 6}));
+    EXPECT_FALSE(t.get_v(h, TorpField::_last_seen_target_pos).has_value());
+    EXPECT_THROW(t.get_f(h, TorpField::_velocity), std::invalid_argument);
+    EXPECT_THROW(t.get_v(h, TorpField::_age), std::invalid_argument);
+    EXPECT_THROW(t.get_f(h + 1, TorpField::_age), std::invalid_argument);
+}
+
+TEST(TorpedoTable, ReorderKeepsRowsDropsAbsent) {
+    TorpedoTable t;
+    int64_t a = t.add(1, 0), b = t.add(2, 0), c = t.add(3, 0);
+    t.set_f(b, TorpField::_age, 1.5);
+    t.set_v(c, TorpField::_velocity, true, {7, 8, 9});
+    t.set_v(a, TorpField::_last_seen_target_pos, true, {1, 1, 1});
+    // c, b in that order; a absent: dropped.
+    t.reorder({c, b});
+    EXPECT_EQ(t.handles(), (std::vector<int64_t>{c, b}));
+    EXPECT_EQ(t.size(), 2u);
+    EXPECT_EQ(t.find(a), nullptr);
+    EXPECT_EQ(t.get_f(b, TorpField::_age), 1.5);
+    EXPECT_EQ(t.find(b)->xform_index, 2);
+    EXPECT_EQ(*t.get_v(c, TorpField::_velocity), (Vec3{7, 8, 9}));
+    // New rows append after a reorder; handles are still never reused.
+    int64_t d = t.add(4, 0);
+    EXPECT_GT(d, c);
+    t.reorder({d, c, b});
+    EXPECT_EQ(t.handles(), (std::vector<int64_t>{d, c, b}));
+    // A stale or repeated handle throws and changes nothing.
+    EXPECT_THROW(t.reorder({a, b}), std::invalid_argument);
+    EXPECT_THROW(t.reorder({b, b}), std::invalid_argument);
+    EXPECT_EQ(t.handles(), (std::vector<int64_t>{d, c, b}));
+    // Reorder compacts tombstones away: a drop then reorder keeps order.
+    EXPECT_TRUE(t.drop(c));
+    t.reorder({b, d});
+    EXPECT_EQ(t.handles(), (std::vector<int64_t>{b, d}));
+    EXPECT_EQ(t.rows().size(), 2u);
+    t.reorder({});
+    EXPECT_EQ(t.size(), 0u);
+}
+
 TEST(MirrorK3, PyIdAndTorpedoRefs) {
     Fixture f;
     int64_t o = f.m.register_row(Kind::Object, 1, 2, 3, 0xFFFF000012345678ull);

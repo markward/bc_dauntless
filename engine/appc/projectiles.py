@@ -27,6 +27,19 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass, _point_copy
 
 
+class _TorpVelocity(_nc.OwnedTorpPoint):
+    """`Torpedo._velocity`: owned by the K3 table row (always a TGPoint3),
+    and kept in step with the incoming-torpedo scan row (torpedo_scan.py)
+    while this torpedo is in the scan table."""
+
+    __slots__ = ()
+
+    def __set__(self, obj, v) -> None:
+        super().__set__(obj, v)
+        if obj._scan_live == _scan_gen and not _scan_dirty:
+            _scan_table().set_velocity(obj.GetObjID(), v.x, v.y, v.z)
+
+
 class Torpedo(ObjectClass):
     """Runtime projectile.  Torpedo-style visual fields populated by
     CreateTorpedoModel (textured core+glow+flares quads); disruptor-style
@@ -56,20 +69,23 @@ class Torpedo(ObjectClass):
 
     `__slots__` below is now advisory rather than load-bearing: no class in
     the ObjectClass chain declares slots, so every torpedo carries a __dict__
-    regardless. The fields the native K3 kernel reads (`_age`, `_ttl`,
+    regardless. The fields the native K3 kernel reads (`_ttl`,
     `_guidance_*`, `_max_angular_accel`, `_target_ship`, `_target_offset`,
-    `_last_seen_target_pos`, `_last_target_vel`, `_mount_key`,
-    `_damage`, `_damage_radius_factor`) are NOT slots:
+    `_mount_key`, `_damage`, `_damage_radius_factor`) are NOT slots:
     they are `native_combat.TorpedoField` descriptors (a slot and a
     descriptor cannot share a name), so their values live in the instance
-    __dict__ and every write reaches the torpedo's table row. The rest keep
+    __dict__ and every write reaches the torpedo's table row. The fields
+    the kernel WRITES (`_age`, `_velocity`, `_last_seen_target_pos`,
+    `_last_target_vel`) are owned by the row while the torpedo has one
+    (`native_combat.OwnedTorpFloat` / `OwnedTorpPoint`, native App layer
+    Stage 3c): a read is built from the row, and only a row-less torpedo
+    keeps them in its __dict__. The rest keep
     their slots, which still bind to real descriptors and document the
     projectile's own state. If torpedo count ever becomes a memory problem,
     this is where it starts. `_position` is deliberately NOT in either list
     -- it lives in the store, not on the instance.
     """
     __slots__ = (
-        "_vel",
         "_src", "_cset", "_scan_live", "_rad",
         "_id", "_bubble_entry",
         "_core_texture", "_core_color", "_core_size_a", "_core_size_b",
@@ -83,17 +99,18 @@ class Torpedo(ObjectClass):
     # What the native K3 kernel reads (engine/appc/native_combat.py, the
     # torpedo table): each write is pushed into the torpedo's table row while
     # it has one. Not slots: a descriptor and a slot cannot share a name.
-    # `_velocity`, `_source_ship` and `_containing_set` push from their
-    # properties below.
-    _age = _nc.TorpedoField()
+    # `_source_ship` and `_containing_set` push from their properties below.
+    # Owned by the row (Stage 3c): `_age`, `_velocity` and the guide points.
+    _age = _nc.OwnedTorpFloat()
+    _velocity = _TorpVelocity(optional=False)
     _ttl = _nc.TorpedoField()
     _guidance_lifetime = _nc.TorpedoField()
     _guidance_initial = _nc.TorpedoField()
     _max_angular_accel = _nc.TorpedoField()
     _target_ship = _nc.TorpedoField()
     _target_offset = _nc.TorpedoField()
-    _last_seen_target_pos = _nc.TorpedoField()
-    _last_target_vel = _nc.TorpedoField()
+    _last_seen_target_pos = _nc.OwnedTorpPoint(optional=True)
+    _last_target_vel = _nc.OwnedTorpPoint(optional=True)
     _mount_key = _nc.TorpedoField()
     # The hit K3 applies itself (native damage Task 4).
     _damage = _nc.TorpedoField()
@@ -264,24 +281,12 @@ class Torpedo(ObjectClass):
 
     # ── Write-through state for the incoming-torpedo table ─────────────────
     # Velocity, source and set are what a row of engine/appc/torpedo_scan.py
-    # copies (position it reads live from the store), so each is a property
-    # whose setter updates the row while this torpedo is in the table. Every
-    # write -- the launch, _guide's steering, SetClass membership, a fixture
-    # -- is an attribute assignment, so none can leave the row stale. An
-    # in-place mutation of the velocity vector would; nothing does one, and
-    # GetVelocityTG hands out a copy.
-
-    @property
-    def _velocity(self):
-        return self._vel
-
-    @_velocity.setter
-    def _velocity(self, v):
-        self._vel = v
-        if self._scan_live == _scan_gen and not _scan_dirty:
-            _scan_table().set_velocity(self.GetObjID(), v.x, v.y, v.z)
-        if _nc._enabled:
-            _nc.push_torpedo_field(self, "_velocity", v)
+    # copies (position it reads live from the store), so each setter updates
+    # the scan row while this torpedo is in the scan table. Every write --
+    # the launch, a guide step, SetClass membership, a fixture -- is an
+    # attribute assignment, so none can leave the row stale. The velocity
+    # (_TorpVelocity, before the class) is owned by the K3 table row and
+    # reads a fresh TGPoint3, so an in-place edit of one changes nothing.
 
     @property
     def _source_ship(self):
@@ -332,7 +337,8 @@ class Torpedo(ObjectClass):
         load-bearing: SDK EvadeTorps.UpdateTorpInfo:114-115 does
         ``vVelocity = pTorp.GetVelocityTG(); vVelocity.Subtract(pShip...)`` --
         handing back the live vector would let that in-place Subtract corrupt
-        the torpedo's real velocity."""
+        the torpedo's real velocity. (With a row the getter already builds a
+        fresh point; a row-less torpedo's is its __dict__ value, so copied.)"""
         return _point_copy(self._velocity)
 
     def GetNode(self):
@@ -496,7 +502,7 @@ def _group_leave(pSet) -> None:
 
 
 def _scan_put(scan, t) -> None:
-    v = t._vel
+    v = t._velocity
     scan.add(t.GetObjID(), t._xform[0], t._xform[1], v.x, v.y, v.z,
              *_source_key(t._src), _group_join(t._cset))
     t._scan_live = _scan_gen

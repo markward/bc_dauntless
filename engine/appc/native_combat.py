@@ -193,6 +193,9 @@ _REQUIRED_BINDINGS = (
     # follow-up 1b, torpedo_feed).
     "combat_torp_set_visual", "combat_torpedo_feed",
     "set_dynamic_lights_budgeted",
+    # The torpedo table's owned fields and its reorder (native App layer
+    # Stage 3c, Task 2).
+    "combat_torp_get_f", "combat_torp_get_v", "combat_torp_reorder",
     # The SDK routes and the walk offset (fire control native only, M8).
     "combat_k1_begin_dumb", "combat_k1_begin_fire", "combat_k1_result",
     "combat_k1_can_fire", "combat_k1_walk_manual_offset",
@@ -394,7 +397,7 @@ def reset() -> None:
     _k2_present_sent[0] = None
     global _k2_drop_epoch
     _k2_drop_epoch += 1
-    torpedo_table_mark_dirty()
+    torpedo_table_clear()
     global _step
     _step = None
     for k in _K4_PY_REFUSALS:
@@ -3164,7 +3167,7 @@ def forget_rows() -> None:
     _part_leafed.clear()
     _part_polled.clear()
     bump_part_gen()     # the cleared mirror's generation is back at 1
-    torpedo_table_mark_dirty()
+    torpedo_table_clear()   # owned torpedo values handed back first
     _k2_seen.clear()
     _k2_seen_set.clear()
     # Kernel M's class watch reads _k2_seen too: it rebuilds on a new
@@ -4765,8 +4768,9 @@ def resync() -> None:
     # generation moves on (and is pushed), and every ship re-resolves.
     _forget_part_caches()
     bump_part_gen()
-    # Torpedoes in flight have no rows yet: K3 rebuilds the table first.
-    torpedo_table_mark_dirty()
+    # Torpedoes in flight have no rows yet (no value is owned before go-
+    # live): K3 rebuilds the table first.
+    torpedo_table_clear()
     rows = [(h, obj) for h, obj in list(_registry.items())
             if obj.__dict__.get("_nslot") == h]
     set_kind = _kind("Set")
@@ -4786,18 +4790,24 @@ def resync() -> None:
 # `_containing_set` behind properties, _hidden_fields), so they are their own
 # kind, synced at the _ActiveList hooks beside the TorpedoScan rows:
 # torpedo_row_add at append, torpedo_row_drop at remove/pop, and every other
-# list mutation marks the table dirty (torpedo_table_mark_dirty), which
-# EMPTIES it until torpedo_table_rebuild re-reads `_active` from Python.
+# list mutation marks the table dirty (torpedo_table_mark_dirty). A dirty
+# table KEEPS its rows; torpedo_table_rebuild reorders them into list order
+# (combat_torp_reorder) before K3 or the feed reads it (native App layer
+# Stage 3c §3.2, our design). Only go-live, reset and forget_rows empty it
+# (torpedo_table_clear), handing the owned values back first.
 #
 # The table follows the MIRROR (`_enabled`): the render feed (torpedo_feed)
 # and K3 both read it.
 #
-# A torpedo's row handle is `_k3_row` in its __dict__. Every field the kernel
-# reads pushes while the torpedo has one: the plain fields through
-# TorpedoField, `_velocity` / `_source_ship` / `_containing_set` from their
-# Torpedo properties (push_torpedo_field). A value the row cannot hold sets
-# the field's "unrepresentable" bit instead (the kernel hands such a torpedo
-# to Python); a later good push clears it.
+# A torpedo's row handle is `_k3_row` in its __dict__. The row OWNS what the
+# kernel writes (`_age`, `_velocity`, `_last_seen_target_pos`,
+# `_last_target_vel`: OwnedTorpFloat / OwnedTorpPoint, Stage 3c §3.1).
+# Every other field the kernel reads pushes while the torpedo has a row: the
+# plain fields through TorpedoField, `_source_ship` / `_containing_set` from
+# their Torpedo properties (push_torpedo_field). A pushed value the row
+# cannot hold sets the field's "unrepresentable" bit instead (the kernel
+# refuses such a torpedo); a later good push clears it. An owned field
+# refuses such a value at its setter (TypeError).
 
 _k3_dirty = True
 # handle -> torpedo, for every row in the table.
@@ -4847,16 +4857,16 @@ def _enc_velocity(t, v):
 
 
 def _enc_offset(t, v):
-    """Read by `isinstance(v, TGPoint3)` (`_target_offset` in _steer_point,
-    `_last_target_vel` in _guide): anything else is unset."""
+    """Read by `isinstance(v, TGPoint3)` (`_target_offset` in
+    _steer_point): anything else is unset."""
     if isinstance(v, TGPoint3):
         return (True,) + _point(v)
     return (False,) + _NO_POINT
 
 
 def _enc_none_or_point(t, v):
-    """`_last_seen_target_pos`: _guide tests `is None`, then does point
-    arithmetic on anything else, which only a TGPoint3 matches."""
+    """`_last_seen_target_pos`, `_last_target_vel` (owned, Stage 3c: their
+    setters already refused anything but None or a TGPoint3)."""
     if v is None:
         return (False,) + _NO_POINT
     return (True,) + _point(v)
@@ -4894,7 +4904,7 @@ _TORP_FIELDS = {
     "_velocity": (_enc_velocity, "v", "vel"),
     "_target_offset": (_enc_offset, "v", "target_offset"),
     "_last_seen_target_pos": (_enc_none_or_point, "v", "last_seen"),
-    "_last_target_vel": (_enc_offset, "v", "last_tvel"),
+    "_last_target_vel": (_enc_none_or_point, "v", "last_tvel"),
     "_target_ship": (_enc_ref("Object"), "r", "target"),
     "_source_ship": (_enc_ref("Object"), "r", "source"),
     "_containing_set": (_enc_ref("Set"), "r", "cset"),
@@ -4904,20 +4914,19 @@ _TORP_FIELDS = {
     "_damage_radius_factor": (lambda t, v: _num(v), "f",
                               "damage_radius_factor"),
 }
-# The fields kept in the torpedo's __dict__ (TorpedoField); the other three
-# are Torpedo properties over the `_vel` / `_src` / `_cset` slots.
-_TORP_DICT_FIELDS = tuple(n for n in _TORP_FIELDS
-                          if n not in ("_velocity", "_source_ship",
-                                       "_containing_set"))
+# The fields the ROW owns while the torpedo has one (native App layer Stage
+# 3c, spec §3.1; our design): OwnedTorpFloat / OwnedTorpPoint descriptors,
+# whose value is in the torpedo's __dict__ only while it has no row.
+_TORP_OWNED = ("_age", "_velocity", "_last_seen_target_pos",
+               "_last_target_vel")
 
 
 _UNSET_FIELD = object()
 
 
 def _torp_value(t, name):
-    """The Python value a field mirrors, or _UNSET_FIELD."""
-    if name == "_velocity":
-        return getattr(t, "_vel", None)
+    """The Python value a field mirrors (for an owned field, the row-less
+    value in __dict__), or _UNSET_FIELD."""
     if name == "_source_ship":
         return getattr(t, "_src", None)
     if name == "_containing_set":
@@ -4934,8 +4943,9 @@ def _torp_live(h: int) -> bool:
 
 
 def _torp_lost(t) -> None:
-    """The torpedo's row is gone under it (a combat_clear): it has no row,
-    and the table no longer matches the list."""
+    """The torpedo's row is gone under it (a combat_clear without
+    forget_rows): it has no row, its owned values went with it, and the
+    table no longer matches the list."""
     h = t.__dict__.pop("_k3_row", None)
     if _k3_rows.get(h) is t:
         del _k3_rows[h]
@@ -4990,6 +5000,146 @@ def _torp_push_mount(t, h, key, v) -> None:
         _h.combat_torp_set_mount(h, v[0], REF_UNREPRESENTABLE, *v[2:])
 
 
+class _OwnedTorp:
+    """A Torpedo field the torpedo's TABLE row owns (native App layer Stage
+    3c, spec §3.1; our design), the torpedo flavour of 3b's OwnedField: the
+    row is keyed by `_k3_row`, not the Object row `_nslot` (torpedoes have
+    none). While the torpedo has a row the row is the only copy: a read is
+    built from the row at the getter, a write pushes and stores nothing in
+    __dict__. With no row it is a plain __dict__ attribute (AttributeError
+    if never set); `_torp_put` moves the value into a new row, and
+    `_torp_hand_back` moves it out before the row is dropped or cleared. A
+    value the row cannot hold raises TypeError at the setter, row or not
+    (Stage 3c §4.1's rule: the engine writers store only representable
+    values). Off the main thread a write is queued with its value, as
+    OwnedField's. `_enabled` is not read: a torpedo has a row only while the
+    mirror is live (every clear hands back first)."""
+
+    __slots__ = ("_name", "_fid")
+
+    def __set_name__(self, owner, name) -> None:
+        self._name = name
+        self._fid = None
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        h = d.get("_k3_row")
+        if h is not None:
+            try:
+                return self._read(h)
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
+        try:
+            return d[self._name]
+        except KeyError:
+            raise AttributeError(self._name) from None
+
+    def __set__(self, obj, value) -> None:
+        enc = self._encode(value)
+        d = obj.__dict__
+        h = d.get("_k3_row")
+        if h is None:
+            d[self._name] = value
+        elif _get_ident() != _MAIN_IDENT:
+            _queue_push(obj, _push_torp_owned_queued, (self, value),
+                        self._name)
+        else:
+            self._push(obj, h, value, enc)
+
+    def _push(self, obj, h, value, enc) -> None:
+        try:
+            self._write(h, enc)
+        except ValueError:
+            _torp_lost(obj)     # the row is gone: the value stays Python's
+            obj.__dict__[self._name] = value
+
+    def _f(self) -> int:
+        f = self._fid
+        if f is None:
+            f = self._fid = _tfid(self._name)
+        return f
+
+    def _hand_back(self, obj, h) -> None:
+        """The row's value into __dict__ (ValueError: a stale handle)."""
+        obj.__dict__[self._name] = self._read(h)
+
+
+class OwnedTorpFloat(_OwnedTorp):
+    """A float the torpedo row owns (`_age`). A write must be a number the
+    row holds exactly (_num): anything else raises TypeError."""
+
+    __slots__ = ()
+
+    def _encode(self, value):
+        try:
+            return _num(value)
+        except _Unrepresentable:
+            raise TypeError("%s: %r is not a number the torpedo row can "
+                            "hold" % (self._name, value)) from None
+
+    def _read(self, h):
+        return _h.combat_torp_get_f(h, self._f())
+
+    def _write(self, h, v) -> None:
+        _h.combat_torp_set_f(h, self._f(), v)
+
+
+class OwnedTorpPoint(_OwnedTorp):
+    """A point the torpedo row owns: `_velocity` (`optional=False`: always
+    a TGPoint3) and the guide points `_last_seen_target_pos`,
+    `_last_target_vel` (`optional=True`: a TGPoint3 or None). A read is a
+    FRESH TGPoint3 built at the getter (programme §5.4: points stay Python
+    values), or None, so editing the point read changes nothing. Anything
+    else written raises TypeError (the old encoding marked it
+    unrepresentable)."""
+
+    __slots__ = ("_optional",)
+
+    def __init__(self, optional: bool) -> None:
+        self._optional = optional
+
+    def _encode(self, value):
+        if value is None and self._optional:
+            return (False,) + _NO_POINT
+        try:
+            return (True,) + _point(value)
+        except _Unrepresentable:
+            raise TypeError("%s: %r is not a TGPoint3%s" % (
+                self._name, value,
+                " or None" if self._optional else "")) from None
+
+    def _read(self, h):
+        xyz = _h.combat_torp_get_v(h, self._f())
+        return None if xyz is None else TGPoint3(*xyz)
+
+    def _write(self, h, v) -> None:
+        _h.combat_torp_set_v(h, self._f(), *v)
+
+
+def _push_torp_owned_queued(obj, arg) -> None:
+    field, value = arg
+    h = obj.__dict__.get("_k3_row")
+    if h is None or _k3_rows.get(h) is not obj:
+        obj.__dict__[field._name] = value
+    else:
+        field._push(obj, h, value, field._encode(value))
+
+
+def _torp_hand_back(t, h) -> None:
+    """Every owned field of torpedo `t` from row `h` into its __dict__, for
+    a row about to be dropped or cleared. A stale row: nothing to read."""
+    cls = type(t)
+    for name in _TORP_OWNED:
+        field = getattr(cls, name, None)
+        if isinstance(field, _OwnedTorp):
+            try:
+                field._hand_back(t, h)
+            except ValueError:
+                return
+
+
 class TorpedoField:
     """A Torpedo attribute the K3 kernel reads: like NativeField (no
     __get__, the value lives in the instance dict) but pushed into the
@@ -4998,7 +5148,7 @@ class TorpedoField:
 
     With no __get__, reading a field never set on the instance returns
     this descriptor object (the class attribute) instead of raising
-    AttributeError. Torpedo.__init__ sets all ten, so a real
+    AttributeError. Torpedo.__init__ sets every one, so a real
     torpedo never reads one unset; code that hasattr/getattr-probes a
     half-built torpedo must not rely on AttributeError."""
 
@@ -5027,14 +5177,21 @@ def push_torpedo_field(t, name: str, value) -> None:
 
 
 def _torp_put(t) -> None:
-    xi, xg = t.__dict__.get("_xform", (-1, -1))
+    """A new row for `t`, every field pushed from Python; the owned fields'
+    values then live in the row only."""
+    d = t.__dict__
+    xi, xg = d.get("_xform", (-1, -1))
     h = _h.combat_torp_add(xi, xg)
-    t.__dict__["_k3_row"] = h
+    d["_k3_row"] = h
     _k3_rows[h] = t
     for name in _TORP_FIELDS:
         value = _torp_value(t, name)
-        if value is not _UNSET_FIELD and t.__dict__.get("_k3_row") == h:
+        if value is not _UNSET_FIELD and d.get("_k3_row") == h:
             _torp_push(t, h, name, value)
+    if d.get("_k3_row") != h:
+        return                  # lost on the way: Python keeps every value
+    for name in _TORP_OWNED:
+        d.pop(name, None)
     _torp_push_visual(t, h)
 
 
@@ -5174,45 +5331,65 @@ def torpedo_row_add(t) -> None:
 
 
 def torpedo_row_drop(t) -> None:
-    """`_active.remove(t)` / `pop`: drop its row."""
+    """`_active.remove(t)` / `pop`: hand its owned values back, then drop
+    its row."""
     d = getattr(t, "__dict__", None)
     if d is None:
         return
-    h = d.pop("_k3_row", None)
+    h = d.get("_k3_row")
     if h is None:
         return
     if _k3_rows.get(h) is t:
+        _torp_hand_back(t, h)
         del _k3_rows[h]
         _h.combat_torp_drop(h)
+    d.pop("_k3_row", None)
 
 
 def torpedo_table_mark_dirty() -> None:
-    """`_active` changed in a way the rows cannot follow one at a time:
-    empty the table; torpedo_table_rebuild refills it in list order."""
+    """`_active` changed in a way the rows cannot follow one at a time: the
+    table's order is no longer the list's. Its rows are KEPT, with every
+    value they own (Stage 3c §3.2, our design); torpedo_table_rebuild
+    reorders them before anything reads the table again."""
     global _k3_dirty
-    if _k3_dirty and not _k3_rows:
-        return          # already empty (always so with the mirror off)
     _k3_dirty = True
-    for t in _k3_rows.values():
-        t.__dict__.pop("_k3_row", None)
+
+
+def torpedo_table_clear() -> None:
+    """Empty the table: the mirror went live (resync), was switched off
+    (reset) or is about to be cleared (forget_rows). Every row's owned
+    values are handed back first, while the rows are still readable, so a
+    torpedo keeps them in its __dict__ (rows are made again by the next
+    rebuild)."""
+    global _k3_dirty
+    _k3_dirty = True
+    ok = available()
+    for h, t in list(_k3_rows.items()):
+        d = t.__dict__
+        if d.get("_k3_row") == h:
+            if ok:
+                _torp_hand_back(t, h)
+            d.pop("_k3_row", None)
     _k3_rows.clear()
-    if available():
+    if ok:
         _h.combat_torp_clear()
 
 
 def torpedo_table_rebuild(active, dedupe=False) -> int:
-    """Refill the table from `active` (projectiles._active), in list order.
-    A no-op with the mirror off. A torpedo in the list TWICE (update_all
-    advances it twice a tick) leaves the table dirty and empty: one row
-    cannot stand for it. `dedupe` (the render feed's and K3's,
-    _k3_table_current): give each torpedo one row, at its first place, and
-    leave the table NOT dirty (K3 steps it once and refuses the repeated
-    entry, `table`). Returns how many entries of `active` were left out as
-    repeats."""
+    """Make the table hold `active`'s torpedoes (projectiles._active), in
+    list order: rows of torpedoes still in the list are KEPT (data
+    untouched), torpedoes with no row get one (_torp_put), rows of
+    torpedoes no longer in it are handed back and dropped, then one
+    combat_torp_reorder puts the rows in list order. A no-op with the
+    mirror off. A torpedo in the list TWICE (update_all advances it twice a
+    tick) leaves the table dirty, rows untouched: one row cannot stand for
+    it. `dedupe` (the render feed's and K3's, _k3_table_current): give each
+    torpedo one row, at its first place, and leave the table NOT dirty (K3
+    steps it once and refuses the repeated entry, `table`). Returns how
+    many entries of `active` were left out as repeats."""
     global _k3_dirty
     if not _enabled:
         return 0
-    torpedo_table_mark_dirty()
     from engine.appc.projectiles import Torpedo
     torps, seen = [], set()
     repeats = 0
@@ -5220,14 +5397,42 @@ def torpedo_table_rebuild(active, dedupe=False) -> int:
         if isinstance(t, Torpedo):
             if id(t) in seen:
                 if not dedupe:
+                    _k3_dirty = True
                     return 0
                 repeats += 1
                 continue
             seen.add(id(t))
             torps.append(t)
+    # A row a combat_clear freed under its torpedo is gone with its values:
+    # the torpedo is row-less (it gets a new row below).
+    live = set(_h.combat_torp_handles())
+    keep = set()
+    for t in torps:
+        d = t.__dict__
+        h = d.get("_k3_row")
+        if h is None:
+            continue
+        if h in live and _k3_rows.get(h) is t:
+            keep.add(h)
+            continue
+        d.pop("_k3_row", None)
+        if _k3_rows.get(h) is t:
+            del _k3_rows[h]
+    for h, t in list(_k3_rows.items()):
+        if h in keep:
+            continue
+        del _k3_rows[h]
+        d = t.__dict__
+        if d.get("_k3_row") == h:
+            if h in live:
+                _torp_hand_back(t, h)
+            d.pop("_k3_row", None)
     _k3_dirty = False
     for t in torps:
-        _torp_put(t)
+        if "_k3_row" not in t.__dict__:
+            _torp_put(t)
+    _h.combat_torp_reorder([h for h in (t.__dict__.get("_k3_row")
+                                        for t in torps) if h is not None])
     return repeats
 
 
@@ -5255,6 +5460,8 @@ def _audit_torpedoes() -> None:
             _failures.append(("Torpedo", "row"))
             continue
         for name, (enc, how, key) in _TORP_FIELDS.items():
+            if name in _TORP_OWNED:
+                continue        # the row is the only copy
             value = _torp_value(t, name)
             if value is _UNSET_FIELD:
                 continue
@@ -7611,34 +7818,28 @@ def _k3_walk(ship_instances, walk) -> list:
 
 
 def _k3_apply(writes, rows, walk) -> None:
-    """The DONE write log into the torpedoes' Python attributes, WITHOUT the
-    TorpedoField / `_velocity` pushes (the row holds every value already) --
-    except the incoming-torpedo table's velocity, which gets exactly the
-    write the `_velocity` setter makes (projectiles.Torpedo._velocity).
+    """What of the DONE write log the row does not own yet. `_age`,
+    `_velocity` and the guide points are owned by the row (Stage 3c §3.1),
+    which the kernel already wrote; left here are `_mount_key` (written
+    into __dict__, without its push) and the incoming-torpedo table's
+    velocity, which gets exactly the write the `_velocity` setter makes
+    (projectiles.Torpedo._velocity).
 
     A `mount` (the kernel attributed the shot's mount: round trips, Task 4)
     is `_steer_point`'s `_mount_key = (target, x, y, z, mount or None)` of
     the live objects; x, y, z are the offset's own doubles (a TGPoint3
-    stores float()s, pushed as they are). Written before every other
-    field, as `_steer_point` runs first in `_guide`, and -- like them --
-    before run_k3 calls any expire()."""
+    stores float()s, pushed as they are). Written before run_k3 calls any
+    expire()."""
     proj = _k3_proj
-    for h, age, seen, tvel, vel, mount in writes:
+    for h, _age, _seen, _tvel, vel, mount in writes:
         t = rows[h]
-        d = t.__dict__
         if mount is not None:
             target, (x, y, z), sub = mount
-            d["_mount_key"] = (walk.obj(target), x, y, z, walk.obj(sub))
-        if seen is not None:
-            d["_last_seen_target_pos"] = TGPoint3(*seen)
-        if tvel is not None:
-            d["_last_target_vel"] = TGPoint3(*tvel)
-        if vel is not None:
-            v = TGPoint3(*vel)
-            t._vel = v
-            if t._scan_live == proj._scan_gen and not proj._scan_dirty:
-                proj._scan_table().set_velocity(t.GetObjID(), v.x, v.y, v.z)
-        d["_age"] = age
+            t.__dict__["_mount_key"] = (walk.obj(target), x, y, z,
+                                        walk.obj(sub))
+        if vel is not None and t._scan_live == proj._scan_gen \
+                and not proj._scan_dirty:
+            proj._scan_table().set_velocity(t.GetObjID(), *vel)
 
 
 # ── Native damage: the class rules (spec 2026-11-02-native-damage §4.2) ─────

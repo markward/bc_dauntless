@@ -17655,6 +17655,30 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   [tfld](std::int64_t h, int f) {
                       cb::mirror().torpedoes().set_unrepresentable(h, tfld(f));
                   });
+            // The owned fields' getters (native App layer Stage 3c): the
+            // row is the only copy of `_age`, `_velocity` and the guide
+            // points while the torpedo has one. ValueError: a stale handle
+            // or a field of another type.
+            m.def("combat_torp_get_f",
+                  [tfld](std::int64_t h, int f) {
+                      return cb::mirror().torpedoes().get_f(h, tfld(f));
+                  });
+            m.def("combat_torp_get_v",
+                  [tfld](std::int64_t h, int f) -> py::object {
+                      auto v = cb::mirror().torpedoes().get_v(h, tfld(f));
+                      if (!v) return py::none();
+                      return py::make_tuple((*v)[0], (*v)[1], (*v)[2]);
+                  });
+            // A reshape of `_active`: the table becomes exactly `handles`
+            // in that order, every kept row with its data; rows not named
+            // are dropped. New torpedoes are added (combat_torp_add)
+            // first. ValueError, nothing changed: a stale or repeated
+            // handle.
+            m.def("combat_torp_reorder",
+                  [](const std::vector<std::int64_t>& handles) {
+                      cb::mirror().torpedoes().reorder(handles);
+                  },
+                  py::arg("handles"));
             // The visual record (torpedo_table.h TorpedoVisual) as one
             // 21-tuple: core/glow/flares texture, core/glow/flares/shell/
             // bolt-core colour (4 floats each), core a/b, glow a/b/c, num

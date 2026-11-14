@@ -677,9 +677,9 @@ class Recorder:
             key = (self.label(key[0]), hx(key[1]), hx(key[2]), hx(key[3]),
                    self.label(key[4]))
         return (self.label(t), t in projectiles._active,
-                hx(t.GetTranslate()), hx(t._vel), hx(d.get("_age")),
-                hx(d.get("_last_seen_target_pos")),
-                hx(d.get("_last_target_vel")), key, hx(t._bubble_entry),
+                hx(t.GetTranslate()), hx(t._velocity), hx(t._age),
+                hx(t._last_seen_target_pos),
+                hx(t._last_target_vel), key, hx(t._bubble_entry),
                 self.label(d.get("_target_ship")))
 
     def record(self):
@@ -751,6 +751,9 @@ class K3Tally:
         self.n[key] = self.n.get(key, 0) + by
 
     def __call__(self):
+        # The ages before the walk: the row owns `_age` (Stage 3c), and the
+        # walk's DONE has already advanced it when the record comes back.
+        self.ages = {h: t._age for h, t in nc._k3_rows.items()}
         rec = self.orig()
         self.on_done(rec)
         return rec
@@ -803,7 +806,7 @@ class K3Tally:
         if target is None:
             self.bump("unguided")
             return
-        if not d["_age"] < d["_guidance_lifetime"]:
+        if not self.ages[h] < d["_guidance_lifetime"]:
             self.bump("window_end")
             return
         tset = frames.containing_set(t)

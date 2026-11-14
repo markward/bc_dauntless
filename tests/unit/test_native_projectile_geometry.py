@@ -241,10 +241,22 @@ def _latch(t):
 
 
 def _python_guide(t, dt):
-    before = {n: getattr(t, n) for n in GUIDE_FIELDS}
-    oracle_k3._guide(t, dt)
-    writes = [(n, _hx(getattr(t, n))) for n in GUIDE_FIELDS
-              if getattr(t, n) is not before[n]]
+    # The guide fields are owned by the row (Stage 3c): every read is a
+    # fresh point, so a write is seen at the setter, not by identity.
+    written = set()
+    orig = nc._OwnedTorp.__set__
+
+    def spy(field, obj, value):
+        if obj is t:
+            written.add(field._name)
+        return orig(field, obj, value)
+
+    nc._OwnedTorp.__set__ = spy
+    try:
+        oracle_k3._guide(t, dt)
+    finally:
+        nc._OwnedTorp.__set__ = orig
+    writes = [(n, _hx(getattr(t, n))) for n in GUIDE_FIELDS if n in written]
     return writes, _latch(t)
 
 
@@ -663,7 +675,12 @@ def test_guide_unvouched_inputs_need_guide(world):
     t._source_ship = object()                 # a source the mirror cannot name
     assert ask() == "guide"
     t._source_ship = w.src_a1
-    t._last_seen_target_pos = (1.0, 2.0, 3.0)  # neither None nor a TGPoint3
+    # An owned field refuses such a value at the setter (Stage 3c); the
+    # kernel's rule for a field flagged unrepresentable still holds.
+    with pytest.raises(TypeError):
+        t._last_seen_target_pos = (1.0, 2.0, 3.0)  # neither None nor a point
+    _h.combat_torp_set_unrepresentable(
+        _row(t), _h.combat_torp_field_names()["_last_seen_target_pos"])
     assert ask() == "guide"
     t._last_seen_target_pos = None
     _h.combat_set_i(_slot(w.tgt_a1), nc._fid("has_real_is_dead"), 0)

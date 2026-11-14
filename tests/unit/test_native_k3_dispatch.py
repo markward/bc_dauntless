@@ -256,9 +256,9 @@ class World:
             key = (self.label(key[0]), _hx(key[1]), _hx(key[2]),
                    _hx(key[3]), self.label(key[4]))
         return (self.label(t), t in projectiles._active, _hx(p),
-                _hx(t._vel), _hx(d.get("_age")),
-                _hx(d.get("_last_seen_target_pos")),
-                _hx(d.get("_last_target_vel")), key,
+                _hx(t._velocity), _hx(t._age),
+                _hx(t._last_seen_target_pos),
+                _hx(t._last_target_vel), key,
                 _hx(t._bubble_entry))
 
     def record(self):

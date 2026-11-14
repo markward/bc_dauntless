@@ -487,8 +487,9 @@ K3Record Walker::finish() {
         slots.push_back({xi, xg});
     }
     // t._age += dt; _guide's _last_seen_target_pos, _last_target_vel,
-    // _velocity (kernel-owned: the row takes them here, Python copies them
-    // without pushing).
+    // _velocity (owned by the row since native App layer Stage 3c: Python
+    // reads them at the getter, combat_torp_get_f / _get_v). `_mount_key`
+    // is still copied into Python by native_combat._k3_apply.
     for (const K3TorpWrite& w : s_.writes) {
         tt.set_f(w.torp, TorpField::_age, w.age);
         if (w.last_seen)

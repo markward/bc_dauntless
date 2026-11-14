@@ -6,6 +6,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 namespace dauntless::combat {
@@ -163,6 +164,66 @@ void TorpedoTable::set_mount(int64_t h, bool attributed, int64_t sub,
     r.mount_sub = sub;
     r.mount_offset = off;
     r.unrepresentable &= ~bit(TorpField::_mount_key);
+}
+
+double TorpedoTable::get_f(int64_t h, TorpField f) const {
+    const TorpedoRow* r = find(h);
+    if (!r)
+        throw std::invalid_argument("torpedo table: stale or unknown handle " +
+                                    std::to_string(h));
+    switch (f) {
+        case TorpField::_age: return r->age;
+        case TorpField::_ttl: return r->ttl;
+        case TorpField::_guidance_lifetime: return r->guidance_lifetime;
+        case TorpField::_guidance_initial: return r->guidance_initial;
+        case TorpField::_max_angular_accel: return r->max_angular_accel;
+        case TorpField::_damage: return r->damage;
+        case TorpField::_damage_radius_factor: return r->damage_radius_factor;
+        default: bad("not a double field", f);
+    }
+}
+
+std::optional<TorpedoTable::Vec3> TorpedoTable::get_v(int64_t h,
+                                                      TorpField f) const {
+    const TorpedoRow* r = find(h);
+    if (!r)
+        throw std::invalid_argument("torpedo table: stale or unknown handle " +
+                                    std::to_string(h));
+    switch (f) {
+        case TorpField::_velocity: return r->vel;
+        case TorpField::_target_offset:
+            if (!r->target_offset_set) return std::nullopt;
+            return r->target_offset;
+        case TorpField::_last_seen_target_pos:
+            if (!r->last_seen_set) return std::nullopt;
+            return r->last_seen;
+        case TorpField::_last_target_vel:
+            if (!r->last_tvel_set) return std::nullopt;
+            return r->last_tvel;
+        default: bad("not a 3-vector field", f);
+    }
+}
+
+void TorpedoTable::reorder(const std::vector<int64_t>& hs) {
+    std::unordered_set<int64_t> seen;
+    seen.reserve(hs.size());
+    for (int64_t h : hs) {
+        if (index_.find(h) == index_.end())
+            throw std::invalid_argument(
+                "torpedo table: reorder of a stale or unknown handle " +
+                std::to_string(h));
+        if (!seen.insert(h).second)
+            throw std::invalid_argument(
+                "torpedo table: reorder repeats handle " + std::to_string(h));
+    }
+    std::vector<TorpedoRow> out;
+    out.reserve(hs.size());
+    for (int64_t h : hs) out.push_back(std::move(rows_[index_.at(h)]));
+    rows_ = std::move(out);
+    index_.clear();
+    for (std::size_t i = 0; i < rows_.size(); ++i)
+        index_.emplace(rows_[i].handle, i);
+    dead_ = 0;
 }
 
 void TorpedoTable::set_unrepresentable(int64_t h, TorpField f) {

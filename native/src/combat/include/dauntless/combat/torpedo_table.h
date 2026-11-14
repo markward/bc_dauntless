@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -12,9 +13,12 @@
 // engine/appc/projectiles.py's `_active`, holding every Torpedo field the K3
 // kernel reads. Torpedoes have no Object row (they hide mirrored fields
 // behind properties, native_combat._hidden_fields), so they are a separate
-// table, synced exactly like TorpedoScan: a row is added at `_active.append`,
-// dropped at remove, and any other list mutation empties the table and marks
-// it dirty, to be rebuilt from Python in list order before K3 reads it.
+// table, synced like TorpedoScan: a row is added at `_active.append`,
+// dropped at remove, and any other list mutation marks the table dirty, to
+// be REORDERED into list order (reorder: rows kept with their data, absent
+// ones dropped) before K3 reads it. The row owns `_age`, `_velocity`,
+// `_last_seen_target_pos` and `_last_target_vel` (native App layer Stage
+// 3c, our design): Python reads them through get_f / get_v.
 //
 // Handles are int64 counted up from 1 and never reused, so a handle a Python
 // torpedo still holds after a clear or drop fails at once. Removal tombstones
@@ -136,6 +140,18 @@ public:
     void set_ref(int64_t h, TorpField f, int64_t ref);
     void set_mount(int64_t h, bool attributed, int64_t sub, const Vec3& off);
     void set_unrepresentable(int64_t h, TorpField f);
+    // The owned fields' reads (Stage 3c): get_f a double field, get_v a
+    // 3-vector one (nullopt: unset; the velocity is always set). Each
+    // throws std::invalid_argument for a stale handle or a field of another
+    // type.
+    double get_f(int64_t h, TorpField f) const;
+    std::optional<Vec3> get_v(int64_t h, TorpField f) const;
+    // The table becomes exactly `hs`, in that order: the rows of those
+    // handles are kept with all their data, every other row is dropped (and
+    // the tombstones compacted). A new torpedo is added (add) first. Throws
+    // std::invalid_argument, changing nothing, for a stale or repeated
+    // handle.
+    void reorder(const std::vector<int64_t>& hs);
     // Throws std::invalid_argument for a stale handle.
     void set_visual(int64_t h, const TorpedoVisual& v);
     // The row holds no visual record (a record the binding could not take

@@ -5,7 +5,8 @@ engine/appc/native_combat.py).
 Two things: every Object row carries its Python object's ``id()``
 (``py_id``), and in-flight torpedoes get rows in a TORPEDO TABLE kept in
 ``projectiles._active`` order -- added at append, dropped at remove, and
-rebuilt from Python after any other list mutation (the TorpedoScan sync).
+REORDERED after any other list mutation, keeping the rows of torpedoes
+still listed with every value they own (native App layer Stage 3c §3.2).
 
 Each test drives a field through its public API and reads the row back with
 ``combat_torp_dump``; floats compare by ``float.hex()``, never a tolerance.
@@ -135,24 +136,29 @@ def test_remove_drops_row(on):
     lambda lst, ts: lst.reverse(),
     lambda lst, ts: lst.__delitem__(1),
 ], ids=["clear", "insert", "slice", "sort", "reverse", "del"])
-def test_dirty_table_rebuilds_from_python(on, mutate):
+def test_dirty_table_reorders_and_keeps_rows(on, mutate):
     torps = [_fire() for _ in range(3)]
+    handles = {id(t): t.__dict__["_k3_row"] for t in torps}
     mutate(projectiles._active, torps)
     assert nc._k3_dirty
-    # A dirty table holds nothing a kernel could read in the wrong order.
-    assert _h.combat_torp_size() == 0
-    # Writes while dirty do not raise; the rebuild reads them from Python.
+    # A dirty table KEEPS its rows, with the values they own; nothing reads
+    # it before the reorder (_k3_table_current, the feed).
+    assert _h.combat_torp_size() == 3
+    # A write while dirty reaches the torpedo's row.
     torps[1]._age = 2.5
     nc.torpedo_table_rebuild(projectiles._active)
     assert not nc._k3_dirty
     assert _order() == _active_rows()
     for t in projectiles._active:
+        if id(t) in handles:
+            assert t.__dict__["_k3_row"] == handles[id(t)]   # the row kept
         assert _row(t)["age"].hex() == float(t._age).hex()
-    # A torpedo no longer in the list keeps no row.
+    assert float(torps[1]._age).hex() == (2.5).hex()
+    # A torpedo no longer in the list keeps no row, and keeps its values.
     for t in torps:
         if t not in projectiles._active:
-            assert "_k3_row" not in t.__dict__ or \
-                t.__dict__["_k3_row"] not in _order()
+            assert "_k3_row" not in t.__dict__
+            assert "_age" in t.__dict__ and "_velocity" in t.__dict__
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 
@@ -163,20 +169,20 @@ def test_append_twice_marks_dirty(on):
     assert nc._k3_dirty
     nc.torpedo_table_rebuild(projectiles._active)
     assert nc._k3_dirty                     # see the duplicate test below
-    assert _h.combat_torp_size() == 0
+    assert _h.combat_torp_size() == 1       # its row kept, unordered
 
 
 def test_duplicate_in_active_leaves_the_table_dirty(on):
-    """While a torpedo is in `_active` twice (Python's update_all advances
-    it twice a tick), the table cannot stand for the list: the rebuild
-    leaves it dirty and empty, so K3 hands the step to Python. Once one copy
-    is removed, the next rebuild succeeds."""
+    """While a torpedo is in `_active` twice, the table cannot stand for the
+    list: a rebuild without `dedupe` leaves it dirty, its rows (and their
+    values) untouched (K3's and the feed's rebuild dedupe instead). Once one
+    copy is removed, the next rebuild succeeds."""
     a, t = _fire(), _fire()
     projectiles._active.insert(0, t)        # [t, a, t]
     nc.torpedo_table_rebuild(projectiles._active)
     assert nc._k3_dirty
-    assert _h.combat_torp_size() == 0
-    assert "_k3_row" not in t.__dict__ and "_k3_row" not in a.__dict__
+    assert _h.combat_torp_size() == 2
+    assert "_k3_row" in t.__dict__ and "_k3_row" in a.__dict__
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
     projectiles._active.remove(t)           # [a, t]: one copy left
@@ -340,10 +346,11 @@ def test_unrepresentable_value_flags_the_field(on):
     t.SetLifetime(5)
     d = _row(t)
     assert d["unrepresentable"] == [] and d["ttl"].hex() == (5.0).hex()
-    t._last_seen_target_pos = (1.0, 2.0, 3.0)   # not None, not a TGPoint3
-    assert "_last_seen_target_pos" in _row(t)["unrepresentable"]
-    t._last_seen_target_pos = None
-    assert _row(t)["unrepresentable"] == []
+    # An owned field (Stage 3c) refuses such a value at the setter.
+    with pytest.raises(TypeError):
+        t._last_seen_target_pos = (1.0, 2.0, 3.0)   # not None, no TGPoint3
+    d = _row(t)
+    assert d["unrepresentable"] == [] and d["last_seen"] is None
 
 
 def test_no_baked_offset_field(on):
@@ -362,11 +369,14 @@ def test_audit_compares_torpedo_rows(on):
     a, b = _fire(), _fire()
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    a.__dict__["_age"] = 9.0             # bypasses the descriptor
+    a.__dict__["_ttl"] = 9.0             # bypasses the descriptor
     nc.audit_mirror()
-    assert ("Torpedo", "_age") in nc.audit_failures()
+    assert ("Torpedo", "_ttl") in nc.audit_failures()
     nc.audit_failures().clear()
-    a._age = 9.0
+    a._ttl = 9.0
+    a.__dict__["_age"] = 9.0             # owned: the row is the only copy
+    nc.audit_mirror()
+    assert nc.audit_failures() == []
     list.append(projectiles._active, Torpedo())   # bypasses the hook
     nc.audit_mirror()
     assert ("Torpedo", "order") in nc.audit_failures()
@@ -463,6 +473,12 @@ def test_a_rebuilt_table_keeps_visual_records(on):
     c = _fire()
     old = [t.__dict__["_k3_row"] for t in (a, b, c)]
     nc.torpedo_table_mark_dirty()
+    nc.torpedo_table_rebuild(projectiles._active)
+    assert [t.__dict__["_k3_row"] for t in (a, b, c)] == old   # rows kept
+    _expect_visual(a, _row(a)["visual"])
+    _expect_visual(b, _row(b)["visual"])
+    # A full clear (go-live, reset): new rows, the records pushed again.
+    nc.torpedo_table_clear()
     nc.torpedo_table_rebuild(projectiles._active)
     assert [t.__dict__["_k3_row"] for t in (a, b, c)] != old   # new handles
     _expect_visual(a, _row(a)["visual"])
