@@ -479,6 +479,36 @@ def test_handler_changes_the_player_mid_stage(_warp_handler):
     assert counts["motion_python_rows"] == NO_ROW
 
 
+def test_handler_reclassifies_a_later_ship_mid_stage(_warp_handler):
+    """The handler turns a later ship of the same set into a rock: Python's
+    re-scan of the set's tail leaves it out from that row on, and so does
+    the native walk (Stage 3c Task 7: the set index's rock flag, pushed by
+    native_combat.reclassify, read again when the tail is re-scanned)."""
+    from engine.rocks.rock import RockClass
+
+    def build():
+        pSet = _set("S")
+        a = _ship("A", pSet, (0.01, 0.0, 0.0))
+        w = _ship("W", pSet, (0.0, 0.01, 0.0))
+        l1 = _ship("L1", pSet, (0.0, 0.0, 0.01))
+        l2 = _ship("L2", pSet, (0.02, 0.0, 0.0))
+        for s in (a, w, l1, l2):
+            _fly(s)
+        w._insystem_warp_transit = _Flight()
+
+        def act():
+            l1.__class__ = RockClass
+            nc.reclassify(l1)
+        del _handler_actions[:]
+        _handler_actions.append(act)
+        return [a, w, l1, l2]
+
+    counts = _both(build, ticks=3)
+    assert counts["motion_warp_rows"] == 1
+    assert counts["native_calls"] == 4
+    assert counts["motion_python_rows"] == NO_ROW
+
+
 # ── Review Focus 4: odd values are refused ───────────────────────────────────
 
 def _odd_scene(write):
@@ -743,21 +773,78 @@ def test_kernel_time_is_recorded_as_motion_kernel_under_gl_motion():
     assert nm.counts()["native_calls"] == 3
 
 
-def test_roster_matches_iter_non_rock_ships():
-    """The driver's own per-set roster is iter_non_rock_ships' order."""
+def _roster_scene():
+    """Three sets whose ``_sets`` order is not the order the set index first
+    saw them; a ship under two identifiers of one set and in a second set; a
+    rock made before its set held it, a ship reclassified to a rock while
+    held; a member that is not a ship."""
+    from engine.rocks.rock import RockClass, RockClass_Create
+    s3 = _set("S3")                     # first in _sets, filled last
     s1, s2 = _set("S1"), _set("S2")
-    made = [_ship("A", s1, (0.0, 0.0, 0.0)), _ship("B", s2, (1.0, 0.0, 0.0)),
-            _ship("C", s1, (2.0, 0.0, 0.0))]
-    assert made
-    roster = [s for pSet in nm._sets_now()
-              for s in nm._ships_of(nm._set_objects(pSet))]
-    assert roster == list(iter_non_rock_ships())
+    a = _ship("A", s1, (0.0, 0.0, 0.0))
+    b = _ship("B", s2, (1.0, 0.0, 0.0))
+    rock = RockClass_Create(1.0, name="Rock")
+    s1.AddObjectToSet(rock, "Rock")
+    c = _ship("C", s1, (2.0, 0.0, 0.0))
+    s1.AddObjectToSet(a, "A2")           # A under two identifiers
+    s3.AddObjectToSet(b, "B3")           # B in a second set
+    thing = PhysicsObjectClass()
+    s3.AddObjectToSet(thing, "Thing")
+    d = _ship("D", s3, (3.0, 0.0, 0.0))
+    turned = _ship("Turned", s2, (4.0, 0.0, 0.0))
+    turned.__class__ = RockClass
+    nc.reclassify(turned)
+    # S1 popped and re-added: last in _sets; S2 overwritten: keeps its slot.
+    App.g_kSetManager._sets.pop("S1")
+    App.g_kSetManager._sets["S1"] = s1
+    App.g_kSetManager._sets["S2"] = s2
+    return a, b, c, d, rock, turned
+
+
+def _nslot(obj):
+    h = obj.__dict__.get("_nslot", -1)
+    return h if type(h) is int else -1
+
+
+def test_roster_matches_python_order():
+    """The native rosters (combat_roster) are iter_ships' and
+    iter_non_rock_ships' own: g_kSetManager._sets order, then each set's
+    _objects slot order with multiplicity, rocks and non-ships left out by
+    the set index's per-object flags (spec 2026-11-14 section 4.5), each
+    row's handle its _nslot."""
+    from engine.appc.ship_iter import iter_ships
+    a, b, c, d, rock, turned = _roster_scene()
+    want = list(iter_non_rock_ships())
+    assert want == [b, d, b, a, c, a]   # S3, S2, S1: the scene is what it says
+    got = _h.combat_roster("non_rock_ships")
+    assert [o for o, _h_ in got] == want
+    assert [h for _o, h in got] == [_nslot(o) for o in want]
+    every = list(iter_ships())
+    assert rock in every and turned in every
+    got = _h.combat_roster("ships")
+    assert [o for o, _h_ in got] == every
+    assert [h for _o, h in got] == [_nslot(o) for o in every]
+
+
+def test_motion_walk_follows_the_native_roster(monkeypatch):
+    """The motion stage's rows are the non-rock roster's, in its order:
+    every ship of the roster scene stepped (a ship listed twice, twice),
+    the rocks never, bit-equal to the oracle's stage."""
+    def build():
+        ships = list(_roster_scene()[:4])
+        for i, s in enumerate(ships):
+            _fly(s, speed=1.0 + i, spin=(0.1 * i, -0.2, 0.05))
+        return ships
+
+    counts = _both(build, ticks=3)
+    assert counts["native_calls"] == 9, counts       # one per set, per tick
 
 
 def test_stage_rows_split_the_driver_cost():
-    """gl.motion's children name where the driver's time goes: the prep
-    walk, the binding (motion.step), the kernel's compute, the tractor step
-    and the publish."""
+    """gl.motion's children name where the driver's time goes: the binding
+    (motion.step: the native roster walk and the kernel calls), the
+    kernel's compute, the tractor step and the publish. The Python prep walk
+    (motion.prep) is gone with the Python roster (Stage 3c, Task 7)."""
     from engine.core import frame_profiler as fp
     _warp_scene()[1]._insystem_warp_transit = None
     nm.reset()
@@ -772,10 +859,11 @@ def test_stage_rows_split_the_driver_cost():
     finally:
         fp.set_enabled(False, native=False)
         fp.reset()
-    for row in ("motion.prep", "motion.step", "motion.kernel",
-                "motion.tractors", "motion.publish"):
+    for row in ("motion.step", "motion.kernel", "motion.tractors",
+                "motion.publish"):
         assert parents.get(row) == "gl.motion", (row, parents)
     assert "motion.check" not in parents
+    assert "motion.prep" not in parents
 
 
 def test_a_refusal_says_so_once(capsys):
@@ -925,20 +1013,21 @@ def test_row_less_ship_mid_set():
     counts = _both(build, ticks=5)
     assert counts["motion_python_rows"]["no_row"] == 5, counts
     assert counts["native_calls"] == 10, counts
-    # One tick, the walked rows of each kernel call counted.
+    # One tick: the walk stops at the row-less ship, then goes on after it,
+    # so After is walked in the second segment alone (one kernel call each).
     ships = build()
-    after = ships[2].__dict__["_nslot"]
-    walked = []
+    seen = []
     real = _h.combat_motion_step
 
-    def spy(handles, player, dt, begin, resume):
-        out = real(handles, player, dt, begin, resume)
-        stop, at = out[0], out[1]
-        end = at if stop != nm.DONE else len(handles)
-        walked.extend(handles[begin:end])
+    def spy(player, dt, mode):
+        out = real(player, dt, mode)
+        stop, ship, _reason, _refused, calls, _resumed = out
+        seen.append((mode, stop, None if ship is None else ship.GetName(),
+                     calls))
         return out
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_h, "combat_motion_step", spy)
         ship_motion.tick_all_ship_motion(DT)
-    assert walked.count(after) == 1, walked
+    assert seen == [(nm._START, nm.PYTHON_ROW, "Odd", 1),
+                    (nm._NEXT, nm.DONE, None, 1)], seen

@@ -3,7 +3,8 @@ Task 7; Mark, 2026-11-04).
 
 ``ship_motion.tick_all_ship_motion`` is: every motion row, then
 ``tick_tractors`` (the native tractor force step,
-``tractor.advance_tractors`` over the whole ``iter_ships()`` roster), then
+``tractor.advance_tractors`` over the native roster of every ship, in
+``iter_ships()`` order; Stage 3c Task 7), then
 the publish -- so motion is the only ship-pose writer, the published buffer
 holds the tractor-moved poses, and a headless ``GameLoop.tick`` moves a
 tractored ship. ``host_loop._advance_combat`` no longer runs it
@@ -133,8 +134,7 @@ def test_tractor_runs_after_every_motion_row_and_before_publish(
     orig_tractors = tractor.advance_tractors
 
     def advance(ships, dt):
-        ships = list(ships)
-        calls.append(("tractors", tuple(s.GetName() for s in ships), dt))
+        calls.append(("tractors", ships, dt))
         return orig_tractors(ships, dt)
     monkeypatch.setattr(tractor, "advance_tractors", advance)
     orig_publish = nm.publish_stage
@@ -146,9 +146,11 @@ def test_tractor_runs_after_every_motion_row_and_before_publish(
 
     ship_motion.tick_all_ship_motion(DT)
     rows = ["rows"] if native else ["row", "row"]
-    # The whole iter_ships() roster (rocks included), as cb.tractors had.
-    assert calls == rows + [("tractors", ("Galaxy", "Vorcha"), DT),
-                            "publish"]
+    # The native roster (None: read in C++, Stage 3c Task 7): the whole
+    # iter_ships() roster (rocks included), as cb.tractors had.
+    assert calls == rows + [("tractors", None, DT), "publish"]
+    assert [o.GetName() for o, _h_ in _h.combat_roster("ships")] == \
+        ["Galaxy", "Vorcha"]
 
 
 def test_published_buffer_holds_the_tractored_pose(world):
@@ -189,3 +191,34 @@ def test_pull_starts_one_tick_after_the_k1_walk_engages(world):
 
     loop.tick()                                 # tick 2: the first pull
     assert v.GetWorldLocation().y < AHEAD
+
+
+def test_tractor_hold_zeroes_velocity_natively(world, monkeypatch):
+    """HOLD damps its target's velocity with a row write inside
+    combat_tractor_force_step (native App layer Stage 3c, spec 2026-11-14
+    section 4.5): no Python SetVelocity is called (a spy on every class
+    that defines it), and the target reads a zero velocity after the
+    stage."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.objects import PhysicsObjectClass
+    from engine.appc.ships import ShipClass
+    g, v = world.ships["Galaxy"], world.ships["Vorcha"]
+    v.SetVelocity(TGPoint3(0.5, -0.25, 0.125))
+    tractors = g.GetTractorBeamSystem()
+    tractors.SetMode(TBS.TBS_HOLD)
+    tractors.StartFiring(v)
+    assert tractors.IsFiring()
+    calls = []
+    for cls in {PhysicsObjectClass, ShipClass, type(v)}:
+        orig = cls.__dict__.get("SetVelocity")
+        if orig is None:
+            continue
+
+        def spy(self, vel, _orig=orig):
+            calls.append(self.GetName())
+            return _orig(self, vel)
+        monkeypatch.setattr(cls, "SetVelocity", spy)
+    ship_motion.tick_all_ship_motion(DT)
+    assert calls == []
+    vel = v.GetVelocityTG()
+    assert (vel.x, vel.y, vel.z) == (0.0, 0.0, 0.0)

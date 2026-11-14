@@ -21,7 +21,12 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
 - **Class test.** `isinstance`, when a bucket is created, when a member is
   added, and again for every bucket holding an object whose `__class__`
   changed (`on_reclassified`, from `native_combat.reclassify`: the rock
-  conversion in engine/rocks/rock.py is the only `__class__` swap).
+  conversion in engine/rocks/rock.py is the only `__class__` swap). The
+  same two points push each object's ship and ROCK flags, which the native
+  rosters read (native App layer Stage 3c).
+- **Set order.** `App.g_kSetManager._sets`' values, pushed whole by every
+  write of that dict (`push_set_order`, from sets._SetDict): the native
+  rosters walk the sets in it.
 
 Kept in step by exactly three doors in engine/appc/sets.py
 (AddObjectToSet, RemoveObjectFromSet, DeleteObjectFromSet), the only writers
@@ -84,9 +89,9 @@ def on_added(pSet, identifier: str, obj, previous=None) -> None:
     own_id = target_id(obj)  # the id other ships' targets count it under
     if isinstance(obj, _ShipClass):
         _h.set_index_add(pSet, identifier, obj, True, target_id(obj.GetTarget()),
-                         own_id)
+                         own_id, isinstance(obj, _rock_class()))
     else:
-        _h.set_index_add(pSet, identifier, obj, False, -1, own_id)
+        _h.set_index_add(pSet, identifier, obj, False, -1, own_id, False)
     if ((contact_new and not seen_new)
             or (seen_prev and not _h.set_index_visible(pSet, previous))):
         _push(pSet)
@@ -114,8 +119,29 @@ def on_removed(pSet, identifier: str, removed) -> None:
 
 
 def on_reclassified(obj) -> None:
-    """`obj.__class__` changed (native_combat.reclassify)."""
-    _h.set_index_reclassified(obj, isinstance(obj, _ShipClass))
+    """`obj.__class__` changed (native_combat.reclassify): its buckets, and
+    its ship and rock flags (the native rosters read them)."""
+    _h.set_index_reclassified(obj, isinstance(obj, _ShipClass),
+                              isinstance(obj, _rock_class()))
+
+
+def push_set_order(sets: list) -> None:
+    """``App.g_kSetManager._sets`` changed (sets._SetDict): its values, in
+    its order, for the native rosters (native App layer Stage 3c, spec
+    2026-11-14 section 4.5)."""
+    _h.set_index_set_order(sets)
+
+
+_ROCK = []
+
+
+def _rock_class():
+    """RockClass, imported on first use (engine.rocks.rock imports the ship
+    classes, which import the sets)."""
+    if not _ROCK:
+        from engine.rocks.rock import RockClass
+        _ROCK.append(RockClass)
+    return _ROCK[0]
 
 
 def on_target_changed(ship) -> None:

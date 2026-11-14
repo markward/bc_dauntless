@@ -389,3 +389,40 @@ TEST(SetIndex, HasDuplicatesFollowsObjectsHeldByMoreThanOneEntry) {
     ix.forget_set(S);
     EXPECT_FALSE(ix.has_duplicates(S));
 }
+
+// The native rosters' reads (native App layer Stage 3c, Task 7): members in
+// dict slot order with multiplicity (LEAVING included: still in _objects),
+// and the class flags as last pushed, gone with the object's last entry.
+TEST(SetIndex, MembersAndClassFlags) {
+    SetIndex ix;
+    ix.add(S, "a", A, true);
+    ix.add(S, "r", B, true, kNoTarget, kNoId, /*is_rock=*/true);
+    ix.add(S, "c", C, false);
+    ix.add(S, "a2", A, true);
+    ix.add(S2, "d", D, true);
+    ix.mark_leaving(S, "c");
+    EXPECT_EQ(ix.members(S), (Keys{A, B, C, A}));
+    EXPECT_EQ(ix.members(S2), (Keys{D}));
+    EXPECT_TRUE(ix.members(CLS).empty());  // an unknown set
+    ix.remove(S, "a");
+    ix.add(S, "a", A, true);  // popped and re-added: the end
+    EXPECT_EQ(ix.members(S), (Keys{B, C, A, A}));
+    auto fb = ix.flags(B);
+    ASSERT_TRUE(fb.has_value());
+    EXPECT_TRUE(fb->is_ship);
+    EXPECT_TRUE(fb->is_rock);
+    auto fc = ix.flags(C);
+    ASSERT_TRUE(fc.has_value());
+    EXPECT_FALSE(fc->is_ship);
+    EXPECT_FALSE(fc->is_rock);
+    ix.set_is_rock(A, true);  // reclassified while held
+    EXPECT_TRUE(ix.flags(A)->is_rock);
+    ix.set_is_rock(A, false);
+    EXPECT_FALSE(ix.flags(A)->is_rock);
+    ix.remove(S2, "d");
+    EXPECT_FALSE(ix.flags(D).has_value());  // no set holds it
+    ix.set_is_rock(D, true);                 // nothing to change
+    EXPECT_FALSE(ix.flags(D).has_value());
+    ix.add(S2, "d", D, true);                // add brings the flags
+    EXPECT_FALSE(ix.flags(D)->is_rock);
+}

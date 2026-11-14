@@ -200,6 +200,9 @@ _REQUIRED_BINDINGS = (
     "combat_torp_get_mount",
     # ... and the owned motion points, built as TGPoint3 natively (Task 5).
     "combat_get_point",
+    # The native rosters: the motion walk over the set index, its set order
+    # (Task 7; combat_motion_step's old explicit-rows form is _rows now).
+    "combat_roster", "combat_motion_step_rows", "set_index_set_order",
     # The SDK routes and the walk offset (fire control native only, M8).
     "combat_k1_begin_dumb", "combat_k1_begin_fire", "combat_k1_result",
     "combat_k1_can_fire", "combat_k1_walk_manual_offset",
@@ -6456,30 +6459,33 @@ def tractor_force_step(ships, dt) -> None:
     """engine.appc.tractor.advance_tractors(ships, dt): one native step of
     the tractor force (tractor_force.h; fire control native only, R7), in
     the motion stage (`motion.tractors`, ship_motion.tick_tractors). The
-    kernel writes the transform store itself, and the engage geometry it
-    captured into the system's row, which owns `_engage_state` (Stage 3b);
-    Python then applies HOLD's damped targets (SetVelocity(0)). A ship with
-    no Object row does nothing
-    (k1_no_fire tractor_row, logged once); a tractor the mirror cannot name
-    moves nothing (logged once). The mirror is made live first
-    (fire_control_native)."""
+    kernel writes the transform store itself, the engage geometry it
+    captured into the system's row, which owns `_engage_state` (Stage 3b),
+    and the zero velocity of each target HOLD damps into the target's row,
+    which owns `_velocity` (Stage 3c, Task 7). `ships` None (the stage): the
+    native roster, every ship of every set, rocks included (iter_ships'
+    order; native App layer Stage 3c, Task 7), read in C++; a list: those
+    ships. A ship with no Object row does nothing (k1_no_fire tractor_row,
+    logged once); a tractor the mirror cannot name moves nothing (logged
+    once). The mirror is made live first (fire_control_native)."""
     fire_control_native()
-    handles = []
-    for ship in ships:
-        h = ship.__dict__.get("_nslot") if hasattr(ship, "__dict__") else None
-        if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
-            if getattr(ship, "GetTractorBeamSystem", None) is not None:
-                _k1_no_fire("tractor_row", "a ship with no mirror row: its "
-                            "tractor moves nothing")
-            continue
-        handles.append(h)
-    zero, _captures, _applied, skipped = _h.combat_tractor_force_step(
-        handles, dt)
-    for h in zero:
-        obj = _registry.get(h)
-        if obj is not None and obj.__dict__.get("_nslot") == h \
-                and hasattr(obj, "SetVelocity"):
-            obj.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    handles = None
+    row_less = 0
+    if ships is not None:
+        handles = []
+        for ship in ships:
+            h = ship.__dict__.get("_nslot") if hasattr(ship, "__dict__") \
+                else None
+            if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
+                if getattr(ship, "GetTractorBeamSystem", None) is not None:
+                    row_less += 1
+                continue
+            handles.append(h)
+    _zero, _captures, _applied, skipped, native_row_less = \
+        _h.combat_tractor_force_step(handles, dt)
+    for _ in range(row_less + native_row_less):
+        _k1_no_fire("tractor_row", "a ship with no mirror row: its "
+                    "tractor moves nothing")
     if skipped:
         _log_once("tractor_force_skipped", "a tractor the mirror cannot "
                   "name moved nothing")

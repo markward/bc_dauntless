@@ -372,3 +372,31 @@ TEST(TractorForce, StandoffUsesScaledRadius) {
         EXPECT_EQ(c, d);
     }
 }
+
+// HOLD damps its target's velocity in the row that owns it (native App layer
+// Stage 3c, Task 7: was Python's SetVelocity(TGPoint3(0, 0, 0)) after the
+// step); no other mode touches a velocity.
+TEST(TractorForce, HoldZeroesTheTargetsVelocityRow) {
+    for (const TractorMode mode : {TractorMode::Hold, TractorMode::Pull}) {
+        World w;
+        const int64_t s = w.object(kSource, 120.0, 4.0, true, kRot);
+        const int64_t t = w.object(kTarget, 37.5, 2.5);
+        w.m.set_fv(s, Field::_velocity, {1.0, 2.0, 3.0});
+        w.m.set_fv(t, Field::_velocity, {0.5, -0.25, 0.125});
+        w.tractor(s, t, mode);
+        tractor_force_step(w.m, w.store, {s, t}, kDt);
+        const ObjectRow& ro = *w.m.object(t);
+        EXPECT_EQ(ro._velocity_state, 1);
+        if (mode == TractorMode::Hold) {
+            EXPECT_EQ(hexes(ro._velocity),
+                      "{0x0.0p+0, 0x0.0p+0, 0x0.0p+0}");
+        } else {
+            EXPECT_EQ(hexes(ro._velocity),
+                      "{0x1.0000000000000p-1, -0x1.0000000000000p-2, "
+                      "0x1.0000000000000p-3}");
+        }
+        EXPECT_EQ(hexes(w.m.object(s)->_velocity),
+                  "{0x1.0000000000000p+0, 0x1.0000000000000p+1, "
+                  "0x1.8000000000000p+1}");
+    }
+}

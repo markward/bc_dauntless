@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 from functools import lru_cache
 
 import engine.dev_mode as dev_mode
@@ -710,10 +711,86 @@ class SetClass(TGEventHandlerObject):
         return results
 
 
+class _SetDict(dict):
+    """``SetManager._sets``: a dict whose every write pushes the set order
+    (its values in slot order, with multiplicity) to the native rosters
+    (set_index.push_set_order; native App layer Stage 3c, spec 2026-11-14
+    section 4.5), so the motion walk, the tractor step and the publish walk
+    the sets in iter_ships' order with no Python generator (our design).
+    Only the CURRENT manager's dict pushes (``App.g_kSetManager``; a test's
+    own SetManager does not), and the dict is never swapped unseen:
+    ``SetManager._sets`` assignments wrap a plain dict in one and push.
+    Writes are rare (a set added or removed), so the whole list is pushed."""
+
+    __slots__ = ("_owner",)
+
+    def __init__(self, owner, *args) -> None:
+        super().__init__(*args)
+        self._owner = owner
+
+    def _push(self) -> None:
+        # Not _get_set_manager: this also runs while App.py is being imported
+        # (its g_kSetManager's __init__), before the name exists.
+        app = sys.modules.get("App")
+        mgr = getattr(app, "g_kSetManager", None)
+        if mgr is self._owner and mgr.__dict__.get("_set_dict") is self:
+            from engine.appc import set_index
+            set_index.push_set_order(list(dict.values(self)))
+
+    def __setitem__(self, key, value) -> None:
+        super().__setitem__(key, value)
+        self._push()
+
+    def __delitem__(self, key) -> None:
+        super().__delitem__(key)
+        self._push()
+
+    def pop(self, *args):
+        out = super().pop(*args)
+        self._push()
+        return out
+
+    def popitem(self):
+        out = super().popitem()
+        self._push()
+        return out
+
+    def clear(self) -> None:
+        super().clear()
+        self._push()
+
+    def update(self, *args, **kwargs) -> None:
+        super().update(*args, **kwargs)
+        self._push()
+
+    def setdefault(self, key, default=None):
+        out = super().setdefault(key, default)
+        self._push()
+        return out
+
+    def __ior__(self, other):
+        super().__ior__(other)
+        self._push()
+        return self
+
+
 class SetManager:
     def __init__(self):
         self._sets: dict[str, SetClass] = {}
         self._rendered_set_name: "str | None" = None
+
+    @property
+    def _sets(self) -> "_SetDict":
+        return self.__dict__["_set_dict"]
+
+    @_sets.setter
+    def _sets(self, value) -> None:
+        """Any dict assigned (a test's monkeypatch included) becomes this
+        manager's _SetDict, and the native set order follows it."""
+        if not (isinstance(value, _SetDict) and value._owner is self):
+            value = _SetDict(self, value)
+        self.__dict__["_set_dict"] = value
+        value._push()
 
     def AddSet(self, pSet: SetClass, name: str) -> None:
         pSet.SetName(name)

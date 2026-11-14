@@ -853,3 +853,93 @@ def test_reset_and_forget_hide_the_view_but_not_the_class_lists():
     t.RemoveObjectFromSet("B")  # a hidden entry: nothing to change
     assert contact_index.ships_in(t) == ()
     assert t.GetClassObjectList(App.CT_SHIP) == []
+
+
+# ── The set order and the rock flag (native App layer Stage 3c, Task 7) ─────
+
+def _order():
+    return [id(s) for s in _h.set_index_set_order_now()]
+
+
+def _values():
+    return [id(s) for s in App.g_kSetManager._sets.values()]
+
+
+def test_set_order_follows_every_write_of_the_managers_dict(monkeypatch):
+    """g_kSetManager._sets' values, in order with multiplicity, reach the
+    native rosters on every kind of write: the manager's methods, direct
+    dict writes (tests and host_loop write it directly), and a whole new
+    dict assigned (a monkeypatch); a SetManager that is not the current one
+    pushes nothing."""
+    from engine.appc.sets import SetManager
+    sets = App.g_kSetManager._sets
+    saved = dict(sets)
+    try:
+        sets.clear()
+        assert _order() == []
+        a, b, c = SetClass(), SetClass(), SetClass()
+        writes = [
+            lambda: App.g_kSetManager.AddSet(a, "A"),
+            lambda: sets.__setitem__("B", b),
+            lambda: sets.setdefault("C", c),
+            lambda: sets.__setitem__("A", a),   # an overwrite keeps its slot
+            lambda: sets.pop("B"),
+            lambda: sets.__setitem__("B", b),   # popped, re-added: the end
+            lambda: sets.__setitem__("A2", a),  # one set under two names
+            lambda: sets.__delitem__("A2"),
+            lambda: App.g_kSetManager.DeleteSet("C"),
+            lambda: App.g_kSetManager.RemoveSet("B"),
+            lambda: sets.update({"D": c, "B": b}),
+            lambda: sets.__ior__({"E": a}),
+            lambda: sets.popitem(),
+        ]
+        for i, write in enumerate(writes):
+            write()
+            assert _order() == _values(), i
+        assert _values() == [id(a), id(c), id(b)]
+        sets.clear()
+        assert _order() == []
+        sets.update({"A": a, "C": c, "B": b})
+        other = SetManager()
+        other.AddSet(SetClass(), "Elsewhere")
+        assert _order() == _values()        # not the current manager
+        monkeypatch.setattr(App.g_kSetManager, "_sets", {"Z": c})
+        assert _order() == [id(c)]
+        App.g_kSetManager._sets["Y"] = b    # the wrapped dict pushes too
+        assert _order() == [id(c), id(b)]
+        monkeypatch.undo()
+        assert App.g_kSetManager._sets is sets
+        assert _order() == _values()
+    finally:
+        sets.clear()
+        sets.update(saved)
+    assert _order() == _values()
+
+
+def test_rock_flag_at_add_and_reclassify():
+    """The index's rock flag (the native rosters' rock test) is
+    isinstance(obj, RockClass) at add, and after native_combat.reclassify;
+    the ship flag likewise."""
+    from engine.appc import native_combat
+    from engine.rocks.rock import RockClass, RockClass_Create
+    sets = App.g_kSetManager._sets
+    saved = dict(sets)
+    try:
+        sets.clear()
+        s = SetClass()
+        sets["R"] = s
+        rock = RockClass_Create(1.0, name="Rock")
+        ship = _ship("Turned")
+        s.AddObjectToSet(rock, "Rock")
+        s.AddObjectToSet(ship, "Turned")
+        assert [o for o, _h_ in _h.combat_roster("ships")] == [rock, ship]
+        assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
+        ship.__class__ = RockClass
+        native_combat.reclassify(ship)
+        assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == []
+        ship.__class__ = ShipClass
+        native_combat.reclassify(ship)
+        assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
+    finally:
+        sets.clear()
+        sets.update(saved)

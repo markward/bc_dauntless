@@ -44,6 +44,9 @@ RELEASED = {
     "combat_motion_step": (
         "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
                   "rows, player, dt, begin, resume)"),
+    "combat_motion_step_rows": (
+        "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
+                  "rows, player, dt, begin, resume)"),
 }
 
 # Any of these inside a binding would release (or let pybind release) the
@@ -162,11 +165,12 @@ def test_motion_step_writes_no_python_object(source):
     """Kernel M commits the motion fields to the mirror rows, which own them
     (native App layer Stage 3c, Task 5): the binding is the released compute
     and its result tuple, with no write-back into a Python object."""
-    code, _raw = _bindings(source)["combat_motion_step"]
-    assert "released_compute(" in code
-    for token in ("apply_motion_writes", "PySequence", "PyObject_Set",
-                  "py::object ships"):
-        assert token not in code, token
+    for name in ("combat_motion_step", "combat_motion_step_rows"):
+        code, _raw = _bindings(source)[name]
+        assert "released_compute(" in code
+        for token in ("apply_motion_writes", "PySequence", "PyObject_Set",
+                      "py::object ships"):
+            assert token not in code, (name, token)
 
 
 def test_no_other_combat_binding_releases_the_gil(source):

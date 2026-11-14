@@ -247,6 +247,14 @@ TractorForceResult tractor_force_step(Mirror& m, TransformStore& store,
             ++out.skipped;
         }
     }
+    // HOLD's damped targets: `_velocity` = TGPoint3(0, 0, 0), written to the
+    // row, which owns it (native App layer Stage 3c, spec 2026-11-14 section
+    // 4.5; it was Python's SetVelocity after the step, an override of which
+    // BC's engine never saw: the Appc contract). After every tractor, as
+    // Python's was; nothing in the step reads a velocity.
+    for (const int64_t h : out.zero_velocity)
+        if (m.object(h) != nullptr)
+            m.set_fv(h, Field::_velocity, {0.0, 0.0, 0.0});
     return out;
 }
 

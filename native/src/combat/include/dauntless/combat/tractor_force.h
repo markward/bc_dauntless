@@ -22,7 +22,8 @@
 // TRACTOR_STANDOFF_MARGIN_GU:
 //   HOLD   the target moves toward the point it held when grabbed (captured
 //          on the first step), at most speed*dt, snapping when within one
-//          step; its velocity is zeroed. The source is not moved.
+//          step; its velocity is zeroed (its row's `_velocity`, after every
+//          tractor of the step). The source is not moved.
 //   TOW    the target moves toward the offset it held when grabbed, in the
 //          source's body frame (captured on the first step), rotated by the
 //          source now; the source is displaced along u by
@@ -43,11 +44,12 @@
 //
 // OUTPUTS: the pose writes, made in `store` as they are computed (a later
 // tractor of the same step reads the moved pose, as Python's did) and
-// listed in order; the targets HOLD damps (Python then calls
-// SetVelocity(TGPoint3(0, 0, 0))); and the engage geometry captured (also
-// written to the mirror; Python stores it as `_engage_state`). So a later
-// motion thread can own this step: it touches no Python and no state but
-// these.
+// listed in order; the targets HOLD damps, their row `_velocity` set to
+// (0, 0, 0) after every tractor (the row owns it since Stage 3c; Python's
+// SetVelocity used to do it after the step), and listed; and the engage
+// geometry captured (also written to the mirror, which owns
+// `_engage_state`). So a later motion thread can own this step: it touches
+// no Python and no state but these.
 //
 // A tractor whose rows the mirror cannot name (an unrepresentable ref, a
 // stale row, the source with no transform) does nothing that step and is

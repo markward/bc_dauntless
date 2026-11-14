@@ -54,9 +54,14 @@ public:
     // `obj_id` is the object's own GetObjID() (kNoId for none): the id other
     // ships' targets are counted under, so a native reader holding only the
     // candidate's key can ask popularity_by_key.
+    //
+    // `is_rock` is isinstance(obj, RockClass), kept like `is_ship`: pushed at
+    // add and by native_combat.reclassify (set_is_rock). It counts nothing;
+    // the native rosters read it (flags) to leave rocks out (native App
+    // layer Stage 3c, spec 2026-11-14 section 4.5).
     std::optional<IndexKey> add(IndexKey set, std::string_view ident, IndexKey obj,
                                 bool is_ship = false, int64_t target_id = kNoTarget,
-                                int64_t obj_id = kNoId);
+                                int64_t obj_id = kNoId, bool is_rock = false);
     void mark_leaving(IndexKey set, std::string_view ident);
     std::optional<IndexKey> remove(IndexKey set, std::string_view ident);
     // Marks every current entry of `set` LEAVING (the contact view empties;
@@ -69,6 +74,19 @@ public:
 
     void set_target(IndexKey ship, int64_t target_id);
     void set_is_ship(IndexKey obj, bool is_ship);
+    void set_is_rock(IndexKey obj, bool is_rock);
+
+    // An object's class flags as last pushed, while some set holds it;
+    // nullopt for an object no set holds (its record is gone).
+    struct ClassFlags {
+        bool is_ship = false;
+        bool is_rock = false;
+    };
+    std::optional<ClassFlags> flags(IndexKey obj) const;
+    // Every entry of `set` in dict slot order, with multiplicity, LEAVING
+    // entries included: `list(set._objects.values())`. Empty for an unknown
+    // set.
+    std::vector<IndexKey> members(IndexKey set) const;
 
     bool has_set(IndexKey set) const { return sets_.count(set) != 0; }
     bool has_bucket(IndexKey set, IndexKey cls) const;
@@ -134,6 +152,7 @@ private:
     };
     struct ObjInfo {
         bool is_ship = false;
+        bool is_rock = false;
         int64_t target = kNoTarget;
         int64_t id = kNoId;
         std::vector<std::pair<IndexKey, int64_t>> held;  // (set, multiplicity), first-entry order

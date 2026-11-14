@@ -303,3 +303,94 @@ def test_native_equals_python_on_random_scripted_ships():
     # plenty were steered.
     assert totals["turn_goal"] == 0
     assert totals["steered"] > 0
+
+
+# ── A warp row mid-set (Stage 3c Task 7, Review Focus 2) ─────────────────────
+
+WARP_SEED = 20261114
+WARP_TICKS = 120
+
+
+class _Flight:
+    """A stand-in in-system warp flight (warp_flight.step is replaced),
+    with what motion_fight's row reads."""
+    target = "point"
+    speed_policy = "fixed"
+    ended_reason = None
+    _parts_hold = 0.0
+    _held = 0.0
+
+
+def _warp_step(ship, dt):
+    """The stand-in flight, in Python: a fixed hop, a velocity, and a write
+    to the NEXT ship of the set (which the native walk must read after
+    this row); on call 7 it takes the LAST ship out of the set (still
+    stepped this tick: the set was snapshotted when the stage reached it)
+    and on call 9 puts it back; every third call it holds for its parts
+    (False: the row's impulse orders fly, resumed past its warp check)."""
+    _warp_step.calls += 1
+    pSet = ship.GetContainingSet()
+    last = _warp_step.ships[3]
+    if _warp_step.calls == 7:
+        pSet.RemoveObjectFromSet("W3")
+    elif _warp_step.calls == 9:
+        pSet.AddObjectToSet(last, "W3")
+    p = ship.GetTranslate()
+    ship.SetTranslateXYZ(p.x + 0.125 * dt, p.y - 0.0625, p.z + dt)
+    ship.SetVelocity(TGPoint3(0.75, 0.5 * dt, -0.25))
+    nxt = _warp_step.ships[2]
+    nxt.SetSpeed(1.0 + (_warp_step.calls % 5), TGPoint3(0.0, 1.0, 0.0),
+                 MODEL)
+    return _warp_step.calls % 3 != 0
+
+
+def _run_warp(oracle):
+    with pytest.MonkeyPatch.context() as mp:
+        if oracle:
+            oracle_motion.install(mp)
+        from engine.appc import warp_flight
+        mp.setattr(warp_flight, "step", _warp_step)
+        App.g_kSetManager._sets.clear()
+        _set_current_game(None)
+        rng = random.Random(WARP_SEED)
+        pSet = App.SetClass_Create()
+        pSet.SetName("Warp")
+        App.g_kSetManager._sets["Warp"] = pSet
+        ships = []
+        for i in range(4):
+            ship = _galaxy("W%d" % i)
+            p = _position(rng, i)
+            ship.SetTranslateXYZ(p.x, p.y, p.z)
+            pSet.AddObjectToSet(ship, "W%d" % i)
+            ship.SetSpeed(_speed(rng, [False]), _vec(rng, 2.0), MODEL)
+            ship.SetTargetAngularVelocityDirect(_rate(rng))
+            ships.append(ship)
+        ships[1]._insystem_warp_transit = _Flight()
+        _warp_step.calls = 0
+        _warp_step.ships = ships
+        nm.reset()
+        nan_left = [False]
+        rows = []
+        for _t in range(WARP_TICKS):
+            for _ in range(rng.randrange(3)):
+                _beat(rng, [ships[0], ships[2], ships[3]], nan_left)
+            ship_motion.tick_all_ship_motion(rng.choice(DTS))
+            rows.append(golden_fight._pose_rows(ships)
+                        + motion_fight.motion_rows(ships) + _law_rows(ships))
+        return rows, nm.counts()
+
+
+def test_warp_row_mid_set():
+    """Ship 2 of 4 in one set is in an in-system warp transit: the walk
+    stops there for Python (the flight writes the next ship), then resumes
+    on a re-read of the set's tail, so ships 3 and 4 (and every other
+    field) are bit-equal to the oracle arm's, every tick."""
+    native, counts = _run_warp(False)
+    python, p_counts = _run_warp(True)
+    assert p_counts["native_calls"] == 0
+    assert native == python, _first_difference(native, python)
+    assert counts["motion_warp_rows"] == WARP_TICKS, counts
+    assert counts["native_calls"] == 2 * WARP_TICKS, counts
+    assert counts["motion_python_rows"] == {
+        "no_row": 0, "dropped_ref": 0}, counts
+    assert not any(counts["motion_refusals"].values()), counts

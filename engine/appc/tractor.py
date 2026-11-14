@@ -61,6 +61,7 @@ _EPS = 1e-6     # coincident centres: no beam direction, no force that tick
 
 def advance_tractors(ships, dt: float) -> None:
     """Apply every firing tractor's mode physics to its target for one tick
-    (the native tractor force step)."""
+    (the native tractor force step). `ships` None: the native roster, every
+    ship of every set (the motion stage's); a list: those ships."""
     from engine.appc import native_combat
     native_combat.tractor_force_step(ships, dt)

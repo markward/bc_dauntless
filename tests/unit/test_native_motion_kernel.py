@@ -6,8 +6,10 @@ Each differential takes a snapshot of the ships (pose, `_current_speed`,
 `_current_angular_velocity`, `_velocity`, `_drift_velocity`, the motion
 law's `_motion_vel` and its commanded `_acceleration`, the angular setpoint
 and turn fraction, and whether the turn goal owns the setpoint), runs the
-kernel through its binding (``combat_motion_step``: it commits to the mirror
-rows, which own these fields since Stage 3c), reads the result through the
+kernel through its explicit-rows binding (``combat_motion_step_rows``; the
+stage's ``combat_motion_step`` walks the native roster: it commits to the
+mirror rows, which own these fields since Stage 3c), reads the result
+through the
 descriptors, restores the snapshot through the real setters, runs the
 Python step, and compares. Every float compares by ``float.hex()``, never a
 tolerance: a mismatch is a bug in the port.
@@ -198,8 +200,8 @@ def _native(ships, player=None, dt=DT, begin=0, resume=False):
     """(stop, at, reason, [(row, refusal reason), ...]), reasons by name."""
     handles = [_slot(s) for s in ships]
     ph = -1 if player is None else _slot(player)
-    stop, at, reason, refused = _h.combat_motion_step(handles, ph, dt, begin,
-                                                      resume)
+    stop, at, reason, refused = _h.combat_motion_step_rows(
+        handles, ph, dt, begin, resume)
     return (stop, at, nm.REASONS[reason],
             [(i, nm.REASONS[r]) for i, r in refused])
 
@@ -807,7 +809,7 @@ def test_rows_before_a_no_row_stop_are_committed_and_after_untouched():
     for s in (a, c):
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     snap_a, before_c = _Snap(a), _state(c)
-    stop, at, reason, refused = _h.combat_motion_step(
+    stop, at, reason, refused = _h.combat_motion_step_rows(
         [_slot(a), -1, _slot(c)], -1, DT, 0, False)
     assert (stop, at, nm.REASONS[reason], refused) == (nm.PYTHON_ROW, 1,
                                                        "NoRow", [])
@@ -818,7 +820,7 @@ def test_rows_before_a_no_row_stop_are_committed_and_after_untouched():
 def test_handles_out_of_range_begin_raises():
     ship, _ = _ship()
     with pytest.raises(ValueError):
-        _h.combat_motion_step([_slot(ship)], -1, DT, 2, False)
+        _h.combat_motion_step_rows([_slot(ship)], -1, DT, 2, False)
 
 
 def test_constants():

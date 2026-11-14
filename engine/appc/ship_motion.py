@@ -271,18 +271,18 @@ def tick_all_ship_motion(dt: float) -> None:
 
 def tick_tractors(dt: float) -> None:
     """The tractor force step for one tick (``tractor.advance_tractors``:
-    the native step, tractor_force.h), over the whole ``iter_ships()``
-    roster, rocks included -- the roster the host's combat step passed when
-    the force ran there (``cb.tractors``, after K2). It runs here, in the
+    the native step, tractor_force.h), over the whole native ship roster,
+    rocks included, in ``iter_ships()`` order (read in C++: native App layer
+    Stage 3c, Task 7) -- the roster the host's combat step passed when the
+    force ran there (``cb.tractors``, after K2). It runs here, in the
     motion stage, so motion is the only ship-pose writer (Mark 2026-11-04):
     a beam the K1 tractor walk grips in a tick's combat step first pulls in
     the next tick's motion stage, and a headless GameLoop moves tractored
     ships too. In the host that is the NEXT FRAME: a frame runs all its
     GameLoop ticks before its combat steps (perf-cadences-and-latency.md).
     No-op for ships without a firing tractor."""
-    from engine.appc.ship_iter import iter_ships
     with _prof.scope("motion.tractors"):
-        tractor.advance_tractors(list(iter_ships()), dt)
+        tractor.advance_tractors(None, dt)
 
 
 def _ramp_toward(current: float, target: float, step: float) -> float:

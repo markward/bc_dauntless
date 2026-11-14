@@ -72,7 +72,8 @@ bool SetIndex::has_duplicates(IndexKey set) const {
 }
 
 std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, IndexKey obj,
-                                      bool is_ship, int64_t target_id, int64_t obj_id) {
+                                      bool is_ship, int64_t target_id, int64_t obj_id,
+                                      bool is_rock) {
     if (objs_.count(obj)) {
         // Held elsewhere: equal to the stored values whenever the facade's
         // contract holds; applied through the re-counting path regardless.
@@ -102,6 +103,7 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
     link_entry(sd, obj, seq);
     ObjInfo& oi = objs_[obj];
     oi.is_ship = is_ship;
+    oi.is_rock = is_rock;
     oi.target = target_id;
     oi.id = obj_id;
     add_entry_contrib(sd, set, obj);
@@ -171,6 +173,27 @@ void SetIndex::set_is_ship(IndexKey obj, bool is_ship) {
     for (auto& [set, mult] : oi.held)
         bump(sets_[set], oi.target, is_ship ? mult : -mult);
     oi.is_ship = is_ship;
+}
+
+void SetIndex::set_is_rock(IndexKey obj, bool is_rock) {
+    auto found = objs_.find(obj);
+    if (found == objs_.end()) return;  // held by no set: add brings it
+    found->second.is_rock = is_rock;
+}
+
+std::optional<SetIndex::ClassFlags> SetIndex::flags(IndexKey obj) const {
+    auto oi = objs_.find(obj);
+    if (oi == objs_.end()) return std::nullopt;
+    return ClassFlags{oi->second.is_ship, oi->second.is_rock};
+}
+
+std::vector<IndexKey> SetIndex::members(IndexKey set) const {
+    std::vector<IndexKey> out;
+    auto si = sets_.find(set);
+    if (si == sets_.end()) return out;
+    out.reserve(si->second.entries.size());
+    for (auto& [seq, e] : si->second.entries) out.push_back(e.obj);
+    return out;
 }
 
 bool SetIndex::has_bucket(IndexKey set, IndexKey cls) const {
