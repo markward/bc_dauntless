@@ -203,14 +203,11 @@ constexpr FieldInfo kInfo[] = {
     {"_stationary", Kind::Object, FieldType::I},
     {"_insystem_warp_transit", Kind::Object, FieldType::I},
     {"_impulse_engine_subsystem", Kind::Object, FieldType::Ref},
-    {"motion_stock", Kind::Object, FieldType::I},
     {"_power_percentage_wanted", Kind::Subsystem, FieldType::F},
     {"_max_speed", Kind::Subsystem, FieldType::F},
     {"_max_accel", Kind::Subsystem, FieldType::F},
     {"_max_angular_velocity", Kind::Subsystem, FieldType::F},
     {"_max_angular_accel", Kind::Subsystem, FieldType::F},
-    {"motion_ies_stock", Kind::Subsystem, FieldType::I},
-    {"motion_pod_stock", Kind::Subsystem, FieldType::I},
     {"_velocity_state", Kind::Object, FieldType::I},
     {"_charge_per_second", Kind::Subsystem, FieldType::FloatList},
     {"_charge_accum", Kind::Subsystem, FieldType::F},
@@ -468,7 +465,6 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::_static: return &r._static;
         case Field::_stationary: return &r._stationary;
         case Field::_insystem_warp_transit: return &r._insystem_warp_transit;
-        case Field::motion_stock: return &r.motion_stock;
         case Field::_velocity_state: return &r._velocity_state;
         case Field::_target_angular_velocity_fraction_state:
             return &r._target_angular_velocity_fraction_state;
@@ -640,8 +636,6 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::_was_firing: return &r._was_firing;
         case Field::_next_emitter_index: return &r._next_emitter_index;
         case Field::engage_kind: return &r.engage_kind;
-        case Field::motion_ies_stock: return &r.motion_ies_stock;
-        case Field::motion_pod_stock: return &r.motion_pod_stock;
         case Field::shield_watch_ok: return &r.shield_watch_ok;
         case Field::_breach_fired: return &r._breach_fired;
         case Field::power_watch_ok: return &r.power_watch_ok;

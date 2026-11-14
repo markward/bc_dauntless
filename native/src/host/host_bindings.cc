@@ -17940,7 +17940,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // released_compute around motion_step alone. The kernel commits the
         // fields it writes to the mirror rows, which own them (native App
         // layer Stage 3c, spec 2026-11-14 section 4.1): nothing is written
-        // back into a Python object. ValueError: `begin` out of range.
+        // back into a Python object. A row it cannot answer is a refusal
+        // (section 4.3), returned with its reason for the count; only a
+        // row-less ship stops it (PythonRow). ValueError: `begin` out of
+        // range.
         m.def("combat_motion_constants",
               [] {
                   return py::make_tuple(cb::kFallbackMaxAccel,
@@ -17956,14 +17959,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       released_compute(ComputeSite::Motion, [&] {
                           return cb::motion_step(cb::mirror(), dauntless::transform_store(), rows, player, dt, begin, resume);
                       });
+                  py::list refused;
+                  for (const cb::MotionRefusal& f : r.refused)
+                      refused.append(py::make_tuple(
+                          f.at, static_cast<int>(f.reason)));
                   return py::make_tuple(static_cast<int>(r.stop), r.at,
-                                        static_cast<int>(r.reason));
+                                        static_cast<int>(r.reason), refused);
               },
               py::arg("handles"), py::arg("player"), py::arg("dt"),
               py::arg("begin"), py::arg("resume_past_warp"),
               "Kernel M from rows[begin], committed to the mirror rows: "
-              "(stop, at, reason) (native_motion.DONE / WARP_ROW / "
-              "PYTHON_ROW, native_motion.REASONS).");
+              "(stop, at, reason, refused) (native_motion.DONE / WARP_ROW / "
+              "PYTHON_ROW, native_motion.REASONS; refused: [(row, reason)] "
+              "rows passed over, nothing of them written).");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
         // with the tick. GIL held: one short copy, mirror unwritten.

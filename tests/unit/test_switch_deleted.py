@@ -11,8 +11,9 @@ docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
   ``engine.appc.passive_state`` (``WakeField``) are deleted, with
   ``DAUNTLESS_PASSIVE_STATE`` / ``DAUNTLESS_PASSIVE_AUDIT``.
 * No engine module reads the switch or the passive env vars (an AST scan,
-  ruling 2: native_combat's switch only -- another module's unrelated
-  ``_switch``, native_motion's, is not it).
+  ruling 2). Native App layer Stage 3c (Task 6) deleted the motion switch
+  too: ``DAUNTLESS_NATIVE_MOTION`` is a deleted env string, and
+  native_motion has no ``_switch``, ``configure`` or ``enabled``.
 * The SDK-surface step methods stay on the weapon classes (SDK-forced: they
   are bound in the SDK's App.py): ``UpdateCharge`` and
   ``TorpedoTube.ReloadTorpedo``. ``TorpedoTube.UpdateReload`` (not in
@@ -33,7 +34,8 @@ from engine.appc import native_combat as nc
 
 ENGINE = Path(__file__).resolve().parents[2] / "engine"
 # The env strings no engine module may name any more.
-_GONE_ENV = ("DAUNTLESS_NATIVE_COMBAT", "DAUNTLESS_PASSIVE_")
+_GONE_ENV = ("DAUNTLESS_NATIVE_COMBAT", "DAUNTLESS_PASSIVE_",
+             "DAUNTLESS_NATIVE_MOTION")
 # How a module other than native_combat reaches it (`from engine.appc import
 # native_combat`, `... as _nc` / `as _native_combat`, `import ... as nc`).
 _NC_NAMES = ("native_combat", "_native_combat", "_nc", "nc")
@@ -62,8 +64,9 @@ def test_passive_modules_are_gone():
 
 def _switch_reads(path: Path, tree: ast.AST) -> list:
     """Where `tree` (the module at `path`) reads native_combat's switch or
-    names a deleted env var."""
-    own = path.name == "native_combat.py"
+    names a deleted env var; in native_combat or native_motion, any
+    `_switch` / `enabled` (both switches are gone)."""
+    own = path.name in ("native_combat.py", "native_motion.py")
     out = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -107,9 +110,12 @@ def test_the_scan_sees_a_switch_read():
     own = "_switch = False\ndef enabled():\n    return _switch\n"
     got = _switch_reads(Path("engine/appc/native_combat.py"), ast.parse(own))
     assert sorted(line for line, _ in got) == [1, 2, 3]
-    # Another module's own `_switch` (native_motion's) is not the switch.
-    assert _switch_reads(Path("engine/appc/native_motion.py"),
-                         ast.parse("_switch = False\n")) == []
+    got = _switch_reads(Path("engine/appc/native_motion.py"),
+                        ast.parse(own))
+    assert sorted(line for line, _ in got) == [1, 2, 3]
+    got = _switch_reads(Path("engine/x.py"),
+                        ast.parse("y = 'DAUNTLESS_NATIVE_MOTION'\n"))
+    assert [line for line, _ in got] == [1]
 
 
 def test_sdk_surface_methods_stay():

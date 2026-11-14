@@ -1,5 +1,15 @@
 """Per-tick kinematic integrator for AI-controlled ships.
 
+Native App layer Stage 3c: kernel M (native_motion, motion_step.cc) flies
+every ship that has a mirror row. What stays live here: the motion LAW the
+player's helm shares (step_vector_velocity, law_step_vector,
+_effective_motion, _cap_keep, _no_thrust, _ramp_toward), and the reference
+row (_step_ship_motion, _step_after_warp, _integrate_rotation) for a
+ROW-LESS ship only, until Stage 3e deletes native_combat._drop. The frozen
+copy the differentials compare kernel M against is
+tests/helpers/oracle_motion.py. The description below is the law, which
+the kernel ports bit for bit.
+
 Reads each ship's `_speed_setpoint` / `_target_angular_velocity_setpoint`
 and ramps `_current_speed` / `_current_angular_velocity` toward them under the
 impulse subsystem's LIVE limits — `GetMaxSpeed` / `GetMaxAccel` /
@@ -238,31 +248,23 @@ def _no_thrust(ship) -> None:
 
 
 def tick_all_ship_motion(dt: float) -> None:
-    """Iterate every live ship and advance its motion by `dt` seconds.
+    """Advance every live ship's motion by `dt` seconds.
 
-    Rocks are excluded from the motion rows — a rock's motion is never
-    AI-driven (rock-class spec §1) — but the tractor step's roster includes
-    them.
-
-    While native_motion.enabled() (DAUNTLESS_NATIVE_MOTION, on unless =0;
-    the mirror live; the motion surface stock) kernel M flies the stage
-    instead (native_motion.step_all), bit-exact with the loop below, which
-    stays the reference.
+    Kernel M flies the stage (native_motion.step_all); there is no switch
+    (native App layer Stage 3c). Rocks are excluded from the motion rows --
+    a rock's motion is never AI-driven (rock-class spec §1) -- but the
+    tractor step's roster includes them. A row-less ship runs
+    ``_step_ship_motion`` below, the live Python reference row, until Stage
+    3e; its frozen copy for the differentials is
+    tests/helpers/oracle_motion.py.
 
     Then the tractor force (tick_tractors), then the publish.
     """
-    with _prof.scope("motion.check"):
-        native = native_motion.enabled()
-    if native:
-        native_motion.step_all(dt)
-    else:
-        from engine.appc.ship_iter import iter_non_rock_ships
-        for ship in iter_non_rock_ships():
-            _step_ship_motion(ship, dt)
+    native_motion.step_all(dt)
     # After every row, before the publish: the tractor force is the stage's
     # other pose writer (Mark 2026-11-04), so the published poses hold it.
     tick_tractors(dt)
-    # Last, in both switch states: the tick's poses, for later phases.
+    # Last: the tick's poses, for later phases.
     with _prof.scope("motion.publish"):
         native_motion.publish_stage()
 
@@ -333,9 +335,9 @@ def _step_ship_motion(ship, dt: float) -> None:
 
 def _step_after_warp(ship, dt: float) -> None:
     """The rest of `_step_ship_motion`, past its in-system warp check: what a
-    row runs once warp_flight.step returned False (native_motion's driver
-    calls it for that row when the kernel hands it back), and what every
-    other mobile row runs."""
+    row-less row runs once warp_flight.step returned False (native_motion's
+    driver calls it for that row), and what every other row-less mobile row
+    runs."""
     # A warp-in arrival is flown by its warp engine's dewarp drive
     # (WarpEngineSubsystem.step_dewarp_drive): it holds its heading and
     # slides onto its placement whatever setpoint its AI writes meanwhile.
@@ -487,7 +489,7 @@ def _integrate_rotation(ship, dt: float) -> None:
         ship.SetMatrixRotation(R)
 
 
-# At the bottom, not with the imports above: native_motion snapshots this
-# module's functions at its own import (the stock surface kernel M stands
-# in for), so they must exist by then whichever module is imported first.
+# At the bottom, not with the imports above: native_motion imports this
+# module (the row-less path, _no_thrust), so the cycle resolves whichever
+# module is imported first.
 from engine.appc import native_motion  # noqa: E402

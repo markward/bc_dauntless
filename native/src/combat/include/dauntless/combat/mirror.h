@@ -194,19 +194,19 @@ enum class Field : int32_t {
     // ([] None, [speed, dx, dy, dz, frame], or 6 zeros: unrepresentable);
     // _angular_space (row default 1, DIRECTION_WORLD_SPACE); _static,
     // _stationary; _insystem_warp_transit (1 while a flight is set);
-    // _impulse_engine_subsystem; and motion_stock, a class flag (1: a
-    // ShipClass whose motion surface is ShipClass's own). Subsystem:
-    // PoweredSubsystem._power_percentage_wanted, ImpulseEngineSubsystem's
-    // authored limits, and the class flags motion_ies_stock and
-    // motion_pod_stock (native_combat._flags).
+    // and _impulse_engine_subsystem. Subsystem:
+    // PoweredSubsystem._power_percentage_wanted and ImpulseEngineSubsystem's
+    // authored limits. (The motion class flags motion_stock,
+    // motion_ies_stock and motion_pod_stock were deleted in Stage 3c: the
+    // kernel reads the engine's own state, the Appc contract.)
     _current_speed, _current_angular_velocity, _drift_velocity,
     _target_angular_velocity_setpoint, _angular_velocity,
     _current_angular_velocity_state, _drift_velocity_state,
     _target_angular_velocity_setpoint_state, _angular_velocity_state,
     _speed_setpoint, _angular_space, _static, _stationary,
-    _insystem_warp_transit, _impulse_engine_subsystem, motion_stock,
+    _insystem_warp_transit, _impulse_engine_subsystem,
     _power_percentage_wanted, _max_speed, _max_accel, _max_angular_velocity,
-    _max_angular_accel, motion_ies_stock, motion_pod_stock,
+    _max_angular_accel,
     // Object: what PhysicsObjectClass._velocity holds, beside its Vec3 (which
     // every kernel reads, unchanged): 0 never pushed, 1 a TGPoint3 (any
     // 3-double set_fv of _velocity sets it), 2 unrepresentable. Owned by the
@@ -393,7 +393,6 @@ struct ObjectRow {
             _insystem_warp_transit = 0;
     int64_t _impulse_engine_subsystem = -1;
     int64_t _warp_engine_subsystem = -1;
-    int64_t motion_stock = 0;
     int64_t _velocity_state = 0;
     // The motion law's inputs (Field comment above).
     std::vector<double> _motion_vel;
@@ -506,7 +505,6 @@ struct SubsystemRow {
     // Kernel M's inputs (Field comment above).
     double _power_percentage_wanted = 0.0, _max_speed = 0.0, _max_accel = 0.0,
            _max_angular_velocity = 0.0, _max_angular_accel = 0.0;
-    int64_t motion_ies_stock = 0, motion_pod_stock = 0;
     int64_t _warp_state = 0;
     // Posed parts: the index into the owning ship's part_poses of the part
     // Python resolved for this subsystem's own mount (detachment ignored;

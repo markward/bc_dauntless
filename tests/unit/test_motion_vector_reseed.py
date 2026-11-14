@@ -15,7 +15,8 @@
   re-seeded along the nose and a turning ship's sideways velocity vanished.
   The helm now resumes the vector's own speed.
 
-Stage scenes run with kernel M on (``{}``) and off (the Python reference).
+Stage scenes run with kernel M and with the frozen oracle installed
+(tests/helpers/oracle_motion.py, the Python reference).
 """
 import math
 
@@ -41,21 +42,29 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
+from tests.helpers import oracle_motion  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL = 0
-ON, OFF = {}, {"DAUNTLESS_NATIVE_MOTION": "0"}
+#: The arms: kernel M, and the frozen oracle installed (the Python stage).
+ON, OFF = "native", "python"
 ARMS = pytest.mark.parametrize("env", [ON, OFF], ids=["native", "python"])
 MAX_ACCEL = 1.5
 
 
+#: The test's monkeypatch, for _arm's oracle install (undone at teardown).
+_MP = []
+
+
 @pytest.fixture(autouse=True)
-def _clean():
+def _clean(monkeypatch):
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
+    _MP[:] = [monkeypatch]
     yield
+    del _MP[:]
     App.g_kSetManager._sets.clear()
     nc.reset()
     _set_current_game(None)
@@ -97,8 +106,10 @@ def _ship(name, pSet, pos=(0.0, 0.0, 0.0), engine=True):
 
 
 def _arm(env):
+    """Counts zeroed; OFF: the frozen oracle flies the motion stage."""
     nm.reset()
-    nm.configure(env)
+    if env == OFF:
+        oracle_motion.install(_MP[0])
 
 
 def _vec(p):

@@ -322,7 +322,7 @@ def test_angular_velocity_writers_write_whole_values():
     assert nc.audit_failures() == [], nc.audit_failures()
 
 
-# ── Class flags ──────────────────────────────────────────────────────────────
+# ── No class flags (Stage 3c) ────────────────────────────────────────────────
 
 class _ModShip(ShipClass):
     def SetVelocity(self, v) -> None:
@@ -339,19 +339,16 @@ class _ModPod(ShipSubsystem):
         return super().GetConditionPercentage()
 
 
-def test_motion_stock_flags():
-    from engine.appc.objects import PhysicsObjectClass
-    assert _dump(App.ShipClass_Create("Stock"))["motion_stock"] == 1
-    assert _dump(_ModShip())["motion_stock"] == 0
-    assert _dump(PhysicsObjectClass())["motion_stock"] == 0  # not a ship
-
-    stock = ImpulseEngineSubsystem("Impulse")
-    assert _dump(stock)["motion_ies_stock"] == 1
-    assert _dump(stock)["motion_pod_stock"] == 1
-    assert _dump(_ModImpulse("Impulse"))["motion_ies_stock"] == 0
-    assert _dump(ShipSubsystem("Pod"))["motion_ies_stock"] == 0  # not an IES
-    assert _dump(ShipSubsystem("Pod"))["motion_pod_stock"] == 1
-    assert _dump(_ModPod("Pod"))["motion_pod_stock"] == 0
+def test_no_motion_class_flags():
+    """The motion class flags (motion_stock, motion_ies_stock,
+    motion_pod_stock) are gone with kernel M's override gates (the Appc
+    contract, native App layer Stage 3c spec section 4.3): no row holds
+    one, stock or mod class."""
+    gone = {"motion_stock", "motion_ies_stock", "motion_pod_stock"}
+    for obj in (App.ShipClass_Create("Stock"), _ModShip(),
+                ImpulseEngineSubsystem("Impulse"), _ModImpulse("Impulse"),
+                ShipSubsystem("Pod"), _ModPod("Pod")):
+        assert not gone & set(_dump(obj)), type(obj).__name__
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 

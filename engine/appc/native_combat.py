@@ -3250,10 +3250,6 @@ def forget_rows() -> None:
     torpedo_table_clear()   # owned torpedo values handed back first
     _k2_seen.clear()
     _k2_seen_set.clear()
-    # Kernel M's class watch reads _k2_seen too: it rebuilds on a new
-    # generation (native_motion._watch_classes).
-    global _seen_gen
-    _seen_gen += 1
 
 
 # ── Deferred frees and off-main pushes (spec 2026-11-03-kernels-off-the-lock
@@ -3574,46 +3570,6 @@ def _posed_flag(ship) -> int:
     return 0
 
 
-#: Kernel M's class flags (native motion phase 2): the methods motion calls on
-#: a ship, on its impulse engine and on the engine's pods. A class whose
-#: method is not the stock class's own function object reads 0, and the
-#: kernel hands that row to Python, where the override runs. IsDying /
-#: IsDead: subsystems._is_offline(ies) -> ship_death._out_of_action(ship)
-#: asks them (the kernel reads the row's dying / dead state instead);
-#: GetWarpEngineSubsystem: warp_state.is_arriving asks it (the kernel reads
-#: the row's `arriving`). _steer_turn_goal, _turn_goal_vectors,
-#: _turn_rotation, GetWorldLocation: the stored turn goal's steering, which
-#: the kernel ports (a "loc" goal reads GetWorldLocation).
-_MOTION_SHIP_NAMES = ("IsImmobile", "IsStatic", "IsStationary",
-                      "GetImpulseEngineSubsystem", "GetTranslate",
-                      "SetTranslateXYZ", "GetWorldRotation",
-                      "SetMatrixRotation", "SetVelocity", "IsDying",
-                      "IsDead", "GetWarpEngineSubsystem",
-                      "_steer_turn_goal", "_turn_goal_vectors",
-                      "_turn_rotation", "GetWorldLocation")
-_MOTION_IES_NAMES = ("IsDisabled", "IsDestroyed", "IsOn",
-                     "GetNumChildSubsystems", "GetChildSubsystem",
-                     "GetPowerPercentageWanted", "GetParentShip",
-                     "GetAuthoredMaxSpeed", "GetAuthoredMaxAccel",
-                     "GetAuthoredMaxAngularVelocity",
-                     "GetAuthoredMaxAngularAccel")
-_MOTION_POD_NAMES = ("IsDisabled", "IsDestroyed", "GetConditionPercentage",
-                     "GetMaxCondition")
-_NO_ATTR = object()
-
-
-def _stock_surface(cls, base, names) -> int:
-    """1 when `cls` is `base` or a subclass whose every name in `names` is
-    `base`'s own attribute (the same function object), else 0. Computed at
-    every call (never cached), so the audit sees a class patched since."""
-    if not issubclass(cls, base):
-        return 0
-    for name in names:
-        if getattr(cls, name, _NO_ATTR) is not getattr(base, name, None):
-            return 0
-    return 1
-
-
 def _flags(obj, h) -> dict:
     k = h >> _KIND_SHIFT
     if k == _kind("Object"):
@@ -3639,24 +3595,14 @@ def _flags(obj, h) -> dict:
             "arriving": _arriving_flag(obj),
             # The native hit stands in for this ship class's (damage).
             "dmg_ship": _dmg_ship(type(obj)),
-            # Kernel M flies this class's ships (native motion phase 2).
-            "motion_stock": _stock_surface(type(obj), ShipClass,
-                                           _MOTION_SHIP_NAMES),
         }
     if k == _kind("Subsystem"):
-        from engine.appc.subsystems import ImpulseEngineSubsystem, \
-            ShipSubsystem
         return {"has_parent_ship_getter": int(implements(obj,
                                                          "GetParentShip")),
                 "weapon_kind": _weapon_kind(obj),
                 "has_shields": _has_shields_flag(obj),
                 # The condition chain's rules for this class (damage).
                 "dmg_class": _dmg_class(type(obj)),
-                # Kernel M reads this impulse engine, or this pod, natively.
-                "motion_ies_stock": _stock_surface(
-                    type(obj), ImpulseEngineSubsystem, _MOTION_IES_NAMES),
-                "motion_pod_stock": _stock_surface(
-                    type(obj), ShipSubsystem, _MOTION_POD_NAMES),
                 # The native power piece's rules for this class.
                 "power_kind": _power_kind(type(obj)),
                 # The native repair piece runs this class's Update.
@@ -6770,9 +6716,6 @@ _k2_host_io = None
 # class not in _k2_seen_set has stale class flags).
 _k2_seen: list = []
 _k2_seen_set: set = set()
-# Bumped whenever _k2_seen is cleared (forget_rows): a reader that keeps a
-# position in it (native_motion's class watch) starts again.
-_seen_gen = 0
 # [ship_instances, its version, _k2_drop_epoch, the iids table built on them]
 _k2_iids_cache = [None, -1, -1, None]
 _k2_drop_epoch = 0

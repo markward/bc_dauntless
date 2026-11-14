@@ -33,6 +33,7 @@ from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from engine.core.loop import GameLoop  # noqa: E402
+from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
 
 TBS = ws.TractorBeamSystem
@@ -56,10 +57,9 @@ def _clean():
 
 @pytest.fixture
 def world(monkeypatch):
-    """Native on (combat and motion); the Vor'cha AHEAD GU in front of the
+    """Native combat and kernel M; the Vor'cha AHEAD GU in front of the
     Galaxy; the Galaxy's tractors on, in PULL."""
     w = World(monkeypatch, True, "tractor_motion_stage")
-    nm.configure({})
     g, v = w.ships["Galaxy"], w.ships["Vorcha"]
     v.SetTranslateXYZ(0.0, AHEAD, 0.0)
     tractors = g.GetTractorBeamSystem()
@@ -122,13 +122,14 @@ def test_tractor_runs_after_every_motion_row_and_before_publish(
             return orig_step(dt)
         monkeypatch.setattr(nm, "step_all", step_all)
     else:
-        nm.configure({"DAUNTLESS_NATIVE_MOTION": "0"})
-        orig_row = ship_motion._step_ship_motion
+        # The frozen oracle's stage (tests/helpers/oracle_motion.py).
+        oracle_motion.install(monkeypatch)
+        orig_row = oracle_motion._step_ship_motion
 
         def step_row(ship, dt):
             calls.append("row")
             return orig_row(ship, dt)
-        monkeypatch.setattr(ship_motion, "_step_ship_motion", step_row)
+        monkeypatch.setattr(oracle_motion, "_step_ship_motion", step_row)
     orig_tractors = tractor.advance_tractors
 
     def advance(ships, dt):

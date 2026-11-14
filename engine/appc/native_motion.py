@@ -12,69 +12,54 @@ by the rows (native App layer Stage 3c, spec 2026-11-14 section 4.1; our
 design), so Python reads them there through their descriptors and no write
 reaches a Python object. Its binding: ``combat_motion_step``.
 
-THE DRIVER (Task 5). ``ship_motion.tick_all_ship_motion`` calls ``step_all``
-while ``enabled()``: the switch (``DAUNTLESS_NATIVE_MOTION``, on unless
-``=0``, set by ``configure``), the mirror live, the native transform store,
-and the stock snapshot holding. Python stays the authority and the Python
-loop the reference.
+THE DRIVER. ``ship_motion.tick_all_ship_motion`` calls ``step_all`` every
+tick: there is no switch (native App layer Stage 3c deleted the motion
+environment switch; spec 2026-11-14 section 4.3). The Python copy of
+the step is a frozen oracle, tests/helpers/oracle_motion.py, that the
+differentials install.
 
 * The roster is ``iter_non_rock_ships``' own, taken as lazily: the sets as
   the stage begins, each set's objects when the stage reaches it, each
   object's class when its row is reached. Kernel M runs one set at a time,
   in segments, from ``begin``:
-    - ``WARP_ROW``: ``warp_flight.step(ship, dt)`` in Python. True: the
-      flight owned the tick (``ship_motion._no_thrust``, as
-      ``_step_ship_motion``); resume at the next row. False (an "ai" flight
-      holding for its parts): resume AT the row, past its warp check
-      (``resume_past_warp``), where the kernel's law records the
-      acceleration.
-    - ``PYTHON_ROW``: ``_step_after_warp`` for the resumed row, else
-      ``_step_ship_motion``; resume at the next row. ``TurnGoal``: the row's
-      stored turn goal is one the mirror cannot represent
-      (native_combat.TurnGoalField); a representable one the kernel steers.
+    - ``WARP_ROW``: ``warp_flight.step(ship, dt)`` in Python, counted
+      ``motion_warp_rows`` (section 4.4: the one Python stop left in the
+      walk, open for the warp stage). True: the flight owned the tick
+      (``ship_motion._no_thrust``); resume at the next row. False (an "ai"
+      flight holding for its parts): resume AT the row, past its warp check
+      (``resume_past_warp``).
+    - ``PYTHON_ROW``: only a ROW-LESS ship (NoRow: ``native_combat._drop``
+      removed its row, or it never had one). It runs the live Python
+      reference row (``_step_after_warp`` for the resumed row, else
+      ``_step_ship_motion``), its fields in its ``__dict__`` as the owned
+      descriptors keep them with no row; counted
+      ``motion_python_rows["no_row"]``, 0 in stock. Deleted with ``_drop``
+      in Stage 3e (our design; the Stage 1 and 2 precedent).
   The player's handle is read before every call. After any Python ran
   (either stop), the rest of the set is re-read from that set's object
-  snapshot (class, handle, per-instance scan) and the stage guards are
-  checked again, so a handler inside a Python-owned row that deletes,
-  retargets or creates a ship, or changes the player, is seen by the later
-  rows exactly as the Python loop sees it. Later sets are read when reached.
+  snapshot (class, handle), so a handler inside a warp row's Python that
+  deletes, retargets or creates a ship, or changes the player, is seen by
+  the later rows exactly as the Python loop sees it. Later sets are read
+  when reached.
 
-* Rows the driver itself hands to Python (handle -1, counted "Instance"): an
-  instance attribute shadowing a motion method on the ship, its impulse
-  engine or a pod (``ship.SetVelocity = f``).
+* REFUSALS (section 4.3, our design). A row the kernel cannot answer as
+  Python would (Unrepresentable, FallBack -- where Python would raise --,
+  BadTransform, TurnGoal) is passed over with nothing of it written: the
+  ship does not move this tick. Counted ``motion_refusals`` by reason and
+  logged once per reason; the walk goes on natively.
 
-* The whole stage runs Python (``patched_stages``) when the STOCK SNAPSHOT,
-  taken at import, differs: the functions kernel M stands in for (and the
-  roster's iterators), and the motion METHOD surface as the stock classes
-  resolve it (ShipClass's, so a patch on ObjectClass shows too; the impulse
-  engine's; the pods'; TGPoint3/TGMatrix3's). A SUBCLASS is watched
-  instead (every class with a mirror row, native_combat._k2_seen): when a
-  class is first seen, or one of its motion names resolves to something
-  else since, the motion class flags of its rows are pushed again, so the
-  kernel hands exactly those rows back (NotStock). A patch made after the
-  ships registered is therefore seen.
+* No override gate (the Appc contract, Mark 2026-11-13): a Python subclass,
+  instance attribute or patch of the motion surface (the ship's, its impulse
+  engine's, the pods', the warp engine's, ship_motion's or drift's
+  functions) was never seen by BC's engine, and kernel M ignores it.
 
-* A RAISE out of ``combat_motion_step`` (anything that is not a stop: a
-  bad_alloc mid-walk, the GIL probe's throw) leaves the rows the kernel
-  committed as committed (the rows own their fields). The rule: every row of
-  that call from ``begin`` is resynced from Python (its pushed inputs; the
-  owned fields stay the row's), nothing more runs this tick, natively or in
-  Python (no row is ever moved twice), and the exception propagates, as a
-  raise in the Python loop does (``raised``).
+* A RAISE out of ``combat_motion_step`` (a bad_alloc mid-walk, the GIL
+  probe's throw) propagates; the rows the kernel committed stay committed
+  (the rows own their fields) and nothing more runs this tick.
 """
-import operator
-import os
-from typing import Mapping
-
 import App
-from engine.appc import drift, native_combat, ship_death, ship_iter
-from engine.appc import ship_motion, subsystems, warp_flight, warp_state
-from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc import ships as ships_module
+from engine.appc import native_combat, ship_iter, ship_motion, warp_flight
 from engine.appc.ships import ShipClass
-from engine.appc.subsystems import (ImpulseEngineSubsystem, ShipSubsystem,
-                                    WarpEngineSubsystem)
-from engine.appc.transform_store import NativeTransformStore, get_store
 from engine.core import frame_profiler as _prof
 
 try:
@@ -85,67 +70,33 @@ except ImportError:
 # MotionResult.stop (motion_step.h MotionStop)
 DONE, WARP_ROW, PYTHON_ROW = 0, 1, 2
 
-# MotionResult.reason, by its int (motion_step.h MotionReason)
-REASONS = ("None", "NoRow", "NotStock", "Unrepresentable", "FallBack",
-           "BadTransform", "TurnGoal")
-#: The driver's own reason: an instance attribute shadows a motion method.
-INSTANCE = "Instance"
+# MotionResult.reason, by its int (motion_step.h MotionReason): None and
+# NoRow (a PYTHON_ROW stop), the rest a refusal's.
+REASONS = ("None", "NoRow", "Unrepresentable", "FallBack", "BadTransform",
+           "TurnGoal")
+#: A refusal's counter key, by its reason.
+_REFUSAL_KEYS = {"Unrepresentable": "unrepresentable",
+                 "FallBack": "fall_back", "BadTransform": "bad_transform",
+                 "TurnGoal": "turn_goal"}
 
 # The compute timer's kernel index (host_bindings.cc compute_kernel).
 _KERNEL_M = 5
 
 
-# ── The switch and the counts ────────────────────────────────────────────────
+# ── The counts ───────────────────────────────────────────────────────────────
 
-_switch = False
-_counts = {"native_calls": 0, "warp_rows": 0, "patched_stages": 0,
-           "raised": 0}
-_python_rows: dict = {}
-
-
-def configure(environ: Mapping[str, str] = os.environ) -> None:
-    """The switch from `environ`: DAUNTLESS_NATIVE_MOTION, on unless "0".
-    Called by GameLoop.__init__ after native_combat.configure()."""
-    global _switch
-    _switch = environ.get("DAUNTLESS_NATIVE_MOTION") != "0"
-
-
-def enabled() -> bool:
-    """Kernel M flies the motion stage: the switch is on, the mirror is live
-    (native_combat._enabled), the transform store is the native one, and the
-    stock snapshot holds (else ``patched_stages`` counts the stage)."""
-    if not _switch or not native_combat._enabled or _h is None:
-        return False
-    if not isinstance(get_store(), NativeTransformStore):
-        return False
-    if not _stock_holds():
-        _note_patched()
-        return False
-    return True
-
-
-def _note_patched() -> None:
-    """A stage runs in Python because the motion surface is patched: count
-    it, and say so once per patched name on stderr."""
-    _counts["patched_stages"] += 1
-    name = _patched_name()
-    native_combat._log_once(
-        ("motion-patched", name),
-        "kernel M: %s is patched; the motion stage runs in Python while it "
-        "is" % name)
+_counts = {"native_calls": 0, "motion_warp_rows": 0}
+_python_rows = {"no_row": 0}
+_refusals = {k: 0 for k in _REFUSAL_KEYS.values()}
 
 
 def reset() -> None:
-    """The switch off, the counts zeroed, the class watch forgotten, kernel
-    M's compute timer drained (native_combat.reset calls this)."""
-    global _switch
-    _switch = False
-    for k in _counts:
-        _counts[k] = 0
-    _python_rows.clear()
+    """The counts zeroed, kernel M's compute timer drained
+    (native_combat.reset calls this)."""
+    for d in (_counts, _python_rows, _refusals):
+        for k in d:
+            d[k] = 0
     _tick_reset()
-    _watch.clear()
-    _watch_seen[:] = [0, -1]
     if _h is not None and hasattr(_h, "combat_compute_take"):
         _h.combat_compute_take(_KERNEL_M)
 
@@ -193,8 +144,8 @@ def close_published() -> None:
 
 
 def publish_stage() -> None:
-    """The end of ``ship_motion.tick_all_ship_motion``, in both switch
-    states, whenever the mirror is live: publish the roster's ships."""
+    """The end of ``ship_motion.tick_all_ship_motion`` (the oracle's stage
+    too), whenever the mirror is live: publish the roster's ships."""
     if not native_combat._enabled or _h is None:
         return
     handles = []
@@ -207,165 +158,26 @@ def publish_stage() -> None:
 
 def counts() -> dict:
     """Since the last reset(): ``native_calls`` (combat_motion_step calls),
-    ``warp_rows`` (warp_flight.step run for a warp row), ``python_rows``
-    ({reason: rows run in Python}, only reasons that happened),
-    ``patched_stages`` (stages run whole in Python: the snapshot differed),
-    ``raised`` (combat_motion_step raised: resynced, re-raised)."""
+    ``motion_warp_rows`` (warp_flight.step run for a warp row),
+    ``motion_python_rows`` ({"no_row": row-less rows run in Python}) and
+    ``motion_refusals`` ({"unrepresentable" | "fall_back" | "bad_transform"
+    | "turn_goal": rows refused}), every key present."""
     out = dict(_counts)
-    out["python_rows"] = dict(_python_rows)
+    out["motion_python_rows"] = dict(_python_rows)
+    out["motion_refusals"] = dict(_refusals)
     return out
 
 
-# ── The stock snapshot ───────────────────────────────────────────────────────
-
-def _getter(names):
-    """A callable giving the tuple of `names` read off its argument."""
-    get = operator.attrgetter(*names)
-    if len(names) == 1:
-        return lambda owner, _g=get: (_g(owner),)
-    return get
-
-
-_SHIP_NAMES = native_combat._MOTION_SHIP_NAMES
-_IES_NAMES = native_combat._MOTION_IES_NAMES
-_POD_NAMES = native_combat._MOTION_POD_NAMES
-
-#: (owner, names): the functions and constants kernel M stands in for, the
-#: roster's iterators, and the method surface as the stock classes resolve
-#: it (through their MRO: a patch on ObjectClass shows on ShipClass).
-_SURFACE = (
-    (ship_motion, ("_step_ship_motion", "_step_after_warp",
-                   "_integrate_rotation", "_effective_motion", "_cap_keep",
-                   "_ramp_toward", "step_vector_velocity",
-                   "law_step_vector", "_no_thrust", "impulse_fractions",
-                   "impulse_output_fraction", "FALLBACK_MAX_ACCEL",
-                   "BC_IMPULSE_TAU")),
-    (drift, ("step",)),
-    (warp_state, ("is_arriving",)),
-    (subsystems, ("_is_offline",)),
-    (ship_death, ("_out_of_action",)),
-    (ship_iter, ("iter_ships", "iter_non_rock_ships", "iter_set_objects")),
-    # The steering's methods (_steer_turn_goal, _turn_goal_vectors,
-    # _turn_rotation, GetWorldLocation) are among _SHIP_NAMES, so a
-    # subclass or an instance overriding one is seen too (_ROLES,
-    # _overridden); its module functions are ships_module's below.
-    (ShipClass, _SHIP_NAMES),
-    (ImpulseEngineSubsystem, _IES_NAMES),
-    (ShipSubsystem, _POD_NAMES),
-    (WarpEngineSubsystem, ("is_dewarp_driving",)),
-    (ships_module, ("_frame_rotation", "_to_body")),
-    (TGMatrix3, ("MakeRotation", "MultMatrix", "GetCol")),
-    (TGPoint3, ("MultMatrixLeft", "Unitize", "Length", "Cross", "Dot",
-                "Scale")),
-)
-
-
-def _take_snapshot() -> list:
-    out = []
-    for owner, names in _SURFACE:
-        get = _getter(names)
-        out.append((owner, get, get(owner)))
-    return out
-
-
-#: Taken at import, before any test, tool or mod can replace a name.
-_SNAPSHOT = _take_snapshot()
-
-
-def _stock_holds() -> bool:
-    """Every name of the surface is what it was at import. A tuple compare:
-    identity first, and a function equals only itself."""
-    for owner, get, values in _SNAPSHOT:
-        try:
-            if get(owner) != values:
-                return False
-        except AttributeError:              # a name was deleted
-            return False
-    return True
-
-
-def _patched_name() -> str:
-    """The first surface name that is not what it was at import."""
-    for owner, _get, values in _SNAPSHOT:
-        names = next(n for o, n in _SURFACE if o is owner)
-        for name, value in zip(names, values):
-            if getattr(owner, name, _GONE) is not value:
-                return "%s.%s" % (getattr(owner, "__name__", owner), name)
-    return "?"
-
-
-# ── The class watch: subclasses of the motion roles ──────────────────────────
-
-#: (role base, its names, their getter, the class flags it decides)
-_ROLES = (
-    (ShipClass, native_combat._MOTION_SHIP_NAMES,
-     _getter(native_combat._MOTION_SHIP_NAMES)),
-    (ImpulseEngineSubsystem, _IES_NAMES, _getter(_IES_NAMES)),
-    (ShipSubsystem, _POD_NAMES, _getter(_POD_NAMES)),
-)
-#: [cls, getter, the resolution its rows' flags were last pushed from]
-_watch: list = []
-#: [len(native_combat._k2_seen) watched, native_combat._seen_gen it was]
-_watch_seen = [0, -1]
-_GONE = object()
-
-
-def _resolve(get, cls):
-    try:
-        return get(cls)
-    except AttributeError:
-        return _GONE
-
-
-def _watch_classes() -> None:
-    """Classes first seen, or whose motion names resolve to something else
-    since their rows' flags were pushed: push those flags again (the
-    kernel then hands exactly their rows back)."""
-    seen = native_combat._k2_seen
-    n = len(seen)
-    fresh = set()
-    start = _watch_seen[0]
-    gen = native_combat._seen_gen
-    if gen != _watch_seen[1] or n < start:
-        _watch.clear()          # the seen list was rebuilt (forget_rows)
-        start = 0
-    for cls in seen[start:n]:
-        for base, _names, get in _ROLES:
-            if cls is not base and issubclass(cls, base):
-                _watch.append([cls, get, _resolve(get, cls)])
-                fresh.add(cls)
-    _watch_seen[:] = [n, gen]
-    for entry in _watch:
-        now = _resolve(entry[1], entry[0])
-        if now != entry[2]:
-            entry[2] = now
-            fresh.add(entry[0])
-    if fresh:
-        _repush_motion_flags(fresh)
-
-
-def _repush_motion_flags(classes) -> None:
-    """The motion class flags of every live row whose object's class is in
-    `classes`, pushed as native_combat._flags computes them."""
-    nc = native_combat
-    obj_kind, sub_kind = nc._kind("Object"), nc._kind("Subsystem")
-    set_i = _h.combat_set_i
-    for h, obj in list(nc._registry.items()):
-        if type(obj) not in classes or obj.__dict__.get("_nslot") != h:
-            continue
-        cls = type(obj)
-        k = h >> nc._KIND_SHIFT
-        if k == obj_kind:
-            nc._call(obj, set_i, h, nc._fid("motion_stock"),
-                     nc._stock_surface(cls, ShipClass,
-                                       nc._MOTION_SHIP_NAMES))
-        elif k == sub_kind:
-            nc._call(obj, set_i, h, nc._fid("motion_ies_stock"),
-                     nc._stock_surface(cls, ImpulseEngineSubsystem,
-                                       _IES_NAMES))
-            if obj.__dict__.get("_nslot") == h:
-                nc._call(obj, set_i, h, nc._fid("motion_pod_stock"),
-                         nc._stock_surface(cls, ShipSubsystem, _POD_NAMES))
+def _refused(ships, refused) -> None:
+    """Count the kernel's refusals and say so once per reason."""
+    for at, reason in refused:
+        why = REASONS[reason]
+        key = _REFUSAL_KEYS[why]
+        _refusals[key] += 1
+        native_combat._log_once(
+            ("motion-refusal", key),
+            "kernel M: refused %r (%s): the ship does not move this tick"
+            % (ships[at].GetName(), why))
 
 
 # ── The roster ───────────────────────────────────────────────────────────────
@@ -399,57 +211,9 @@ def _ships_of(objs) -> list:
     return [o for o in objs if _is_motion_ship(o, rock)]
 
 
-_SHIP_SET = frozenset(_SHIP_NAMES)
-_IES_SET = frozenset(_IES_NAMES)
-_POD_SET = frozenset(_POD_NAMES)
-#: warp_state.is_arriving's last call, as WarpEngineSubsystem resolves it
-#: (the snapshot holds it too: a patch of the base sends the stage).
-_DEWARP = "is_dewarp_driving"
-_STOCK_DEWARP = WarpEngineSubsystem.is_dewarp_driving
-
-
-def _overridden(d) -> bool:
-    """The row's motion surface is not stock where the class flags cannot
-    see it: an instance attribute shadowing a motion method on the ship (its
-    __dict__ `d`), its impulse engine or one of the engine's pods; or a warp
-    engine whose ``is_dewarp_driving`` (warp_state.is_arriving's question,
-    which the kernel answers from the row's `arriving`) is not the stock one,
-    by its class or by an instance attribute."""
-    if not d.keys().isdisjoint(_SHIP_SET):
-        return True
-    we = d.get("_warp_engine_subsystem")
-    if we is not None:
-        t = type(we)
-        if t is not WarpEngineSubsystem and \
-                getattr(t, _DEWARP, None) is not _STOCK_DEWARP:
-            return True
-        wd = getattr(we, "__dict__", None)
-        if wd is not None and _DEWARP in wd:
-            return True
-    ies = d.get("_impulse_engine_subsystem")
-    if ies is None:
-        return False
-    idd = getattr(ies, "__dict__", None)
-    if idd is None:
-        return False
-    if not idd.keys().isdisjoint(_IES_SET):
-        return True
-    for pod in idd.get("_children", ()):
-        pdd = getattr(pod, "__dict__", None)
-        if pdd is not None and not pdd.keys().isdisjoint(_POD_SET):
-            return True
-    return False
-
-
-def _handle(ship, i, forced) -> int:
-    d = ship.__dict__
-    h = d.get("_nslot", -1)
-    if type(h) is not int:
-        return -1
-    if h != -1 and _overridden(d):
-        forced.add(i)
-        return -1
-    return h
+def _handle(ship) -> int:
+    h = ship.__dict__.get("_nslot", -1)
+    return h if type(h) is int else -1
 
 
 def _player_handle() -> int:
@@ -467,14 +231,9 @@ def step_all(dt: float) -> None:
     """One motion stage by kernel M (module docstring)."""
     try:
         with _prof.scope("motion.prep"):
-            _watch_classes()
             sets = _sets_now()
-        for k, pSet in enumerate(sets):
-            if not _step_set(_set_objects(pSet), dt):
-                # The surface changed mid-stage: the rest is Python's.
-                for later in sets[k + 1:]:
-                    _python_rest(_set_objects(later), 0, dt)
-                return
+        for pSet in sets:
+            _step_set(_set_objects(pSet), dt)
     finally:
         ms, n = _h.combat_compute_take(_KERNEL_M)
         if n and _prof._enabled:
@@ -483,93 +242,51 @@ def step_all(dt: float) -> None:
                          else "motion.kernel@%s" % where, ms, n)
 
 
-def _step_set(objs, dt) -> bool:
-    """One set's rows. False: the stock surface changed while a Python row
-    ran; the rest of this set has been run in Python, and so must the rest
-    of the stage be."""
+def _step_set(objs, dt) -> None:
+    """One set's rows."""
     rock = _rock_class()
     pos = [i for i, o in enumerate(objs) if _is_motion_ship(o, rock)]
     if not pos:
-        return True
+        return
     ships = [objs[i] for i in pos]
-    forced: set = set()
     with _prof.scope("motion.prep"):
-        handles = [_handle(s, i, forced) for i, s in enumerate(ships)]
+        handles = [_handle(s) for s in ships]
     begin, resume = 0, False
     step = _h.combat_motion_step
     while True:
-        try:
-            # Includes the kernel's compute (motion.kernel).
-            with _prof.scope("motion.step"):
-                stop, at, reason = step(handles, _player_handle(), dt,
-                                        begin, resume)
-        except BaseException:
-            _counts["raised"] += 1
-            _resync(ships[begin:])
-            raise
+        # Includes the kernel's compute (motion.kernel).
+        with _prof.scope("motion.step"):
+            stop, at, _reason, refused = step(handles, _player_handle(), dt,
+                                              begin, resume)
         _counts["native_calls"] += 1
+        if refused:
+            _refused(ships, refused)
         if stop == DONE:
-            return True
+            return
         ship = ships[at]
         if stop == WARP_ROW:
-            _counts["warp_rows"] += 1
+            _counts["motion_warp_rows"] += 1
             if warp_flight.step(ship, dt):
                 ship_motion._no_thrust(ship)
                 begin, resume = at + 1, False
             else:
                 begin, resume = at, True
         else:
-            why = INSTANCE if at in forced else REASONS[reason]
-            _python_rows[why] = _python_rows.get(why, 0) + 1
+            # NoRow: the live Python reference row, until Stage 3e.
+            _python_rows["no_row"] += 1
             if resume and at == begin:
                 ship_motion._step_after_warp(ship, dt)
             else:
                 ship_motion._step_ship_motion(ship, dt)
             begin, resume = at + 1, False
-        # Python ran: what it may have changed is read again -- the stock
-        # surface, the classes, and the rest of this set from its object
-        # snapshot (each object's class, handle and instance attributes).
-        if not _stock_holds():
-            _note_patched()
-            if resume:
-                ship_motion._step_after_warp(ship, dt)
-            _python_rest(objs, pos[at] + 1, dt)
-            return False
-        _watch_classes()
+        # Python ran: the rest of this set is read again from its object
+        # snapshot (each object's class and handle).
         keep = at + 1           # rows [0, keep) stay; the resumed row too
         tail = [i for i in range(pos[at] + 1, len(objs))
                 if _is_motion_ship(objs[i], rock)]
         del ships[keep:], pos[keep:], handles[keep:]
         ships.extend(objs[i] for i in tail)
         pos.extend(tail)
-        forced = {i for i in forced if i < at}
         if resume:
-            handles[at] = _handle(ship, at, forced)
-        handles.extend(_handle(ships[i], i, forced)
-                       for i in range(keep, len(ships)))
-
-
-def _python_rest(objs, start, dt) -> None:
-    """objs[start:] run as the Python loop runs them: each object's class
-    tested when its turn comes."""
-    rock = _rock_class()
-    for i in range(start, len(objs)):
-        if _is_motion_ship(objs[i], rock):
-            ship_motion._step_ship_motion(objs[i], dt)
-
-
-def _resync(ships) -> None:
-    """Every row of `ships` pushed again from its Python object, its owned
-    fields left as the row holds them (a raise out of combat_motion_step:
-    module docstring)."""
-    nc = native_combat
-    for ship in ships:
-        h = ship.__dict__.get("_nslot")
-        if h is None or nc._registry.get(h) is not ship:
-            continue
-        try:
-            nc._push_all(ship, h, owned=False)
-        except Exception as e:      # noqa: BLE001 -- the raise in flight wins
-            nc._log_once(("motion-resync", type(e)),
-                         "native motion: a resync after a kernel raise "
-                         "raised %r" % (e,))
+            handles[at] = _handle(ship)
+        handles.extend(_handle(ships[i]) for i in range(keep, len(ships)))

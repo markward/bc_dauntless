@@ -32,7 +32,9 @@ using Mat3 = std::array<double, 9>;  // row-major, TGMatrix3's m00..m22
 constexpr double kModelSpace = 0.0;
 constexpr int64_t kModelSpaceI = 0;
 
-// The row is Python's: stop PythonRow at it with `reason`.
+// The row is not the kernel's: NoRow stops PythonRow at it (the live
+// Python reference row flies a row-less ship until Stage 3e); every other
+// reason is a refusal (the row is passed over, nothing of it written).
 struct ToPython {
     MotionReason reason;
 };
@@ -46,7 +48,7 @@ bool truthy(const Vec3& v) {
 
 // TGMatrix3.MakeRotation (math.py): the full Rodrigues form. math.cos /
 // math.sin raise ValueError on an infinity, so Python's row raises there:
-// the kernel hands it back.
+// the kernel refuses the row (FallBack).
 Mat3 make_rotation(double angle, const Vec3& axis) {
     if (std::isinf(angle)) to_python(MotionReason::FallBack);
     const double c = py_cos(angle);
@@ -147,7 +149,7 @@ double clamped_acos(double c) {
 }
 
 // Python `a / b` on floats: ZeroDivisionError when b == 0.0 (-0.0 too,
-// whatever a is), which is Python's row to raise.
+// whatever a is), where Python's row raises: a refusal (FallBack).
 double py_div(double a, double b) {
     if (b == 0.0) to_python(MotionReason::FallBack);
     return a / b;
@@ -156,8 +158,8 @@ double py_div(double a, double b) {
 // Python `x ** 2` on a float (CPython 3.11 float_pow): a NaN is returned
 // as it is, an infinity as its magnitude, a zero as 0.0, a magnitude of 1
 // as 1.0; otherwise libm pow(|x|, 2.0) (the even exponent drops the sign),
-// and a finite x whose square overflows raises OverflowError: Python's
-// row.
+// and a finite x whose square overflows raises OverflowError there: a
+// refusal (FallBack).
 double py_square(double x) {
     if (std::isnan(x)) return x;
     if (std::isinf(x)) return std::fabs(x);
@@ -387,7 +389,7 @@ constexpr Vec3 kNoThrust{0.0, 0.0, 0.0};
 // (kAccel) only when `a` differs BITWISE from the mirror's (-0.0 is not
 // 0.0) or the mirror's is None; equal bits leave the row as it is, which is
 // what Python's write would store. A value the mirror cannot represent (4
-// zeros) is Python's.
+// zeros) is a refusal (Unrepresentable).
 void record_accel(const ObjectRow& o, const Vec3& a, MotionWrite& w) {
     const std::vector<double>& held = o._acceleration;
     if (!(held.empty() || held.size() == 3))
@@ -416,48 +418,48 @@ void integrate_rotation(const Vec3& cav, double dt, const Mat3& R, Plan& p) {
 void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
                 Plan& p) {
     // `v = obj._velocity`: a value that is not a TGPoint3 (a tuple) is
-    // Python's, which raises reading v.x.
+    // refused (Python raises reading v.x).
     if (o._velocity_state != 1) to_python(MotionReason::Unrepresentable);
     const Vec3& v = o._velocity;
     if (truthy(v)) {
         p.pos = {pos[0] + v[0] * dt, pos[1] + v[1] * dt, pos[2] + v[2] * dt};
         p.pos_set = true;
     }
-    // `w = obj._angular_velocity`: None or a non-TGPoint3 is Python's (it
+    // `w = obj._angular_velocity`: None or a non-TGPoint3 is refused (Python
     // raises reading w.x there, or reads an object the mirror cannot).
     if (o._angular_velocity_state != 1) to_python(MotionReason::Unrepresentable);
     const Vec3& w = o._angular_velocity;
     if (!truthy(w)) return;
     const double rate = py_pow(w[0] * w[0] + w[1] * w[1] + w[2] * w[2], 0.5);
     // `w.x / rate`: Python raises ZeroDivisionError when the squares
-    // underflow to a zero rate.
+    // underflow to a zero rate: refused (FallBack).
     if (rate == 0.0) to_python(MotionReason::FallBack);
     const Vec3 axis{w[0] / rate, w[1] / rate, w[2] / rate};
     const Mat3 D = make_rotation(rate * dt, axis);
     // `getattr(obj, "_angular_space", WORLD) == MODEL_SPACE`: the row holds
     // that test's answer for an int or a bool (0 model, 1 world); any other
-    // value (0.5, "0") is 2, Python's to compare (native_combat
-    // AngularSpaceField).
+    // value (0.5, "0") is 2, which only Python could compare: refused
+    // (native_combat AngularSpaceField).
     if (o._angular_space != 0 && o._angular_space != 1)
         to_python(MotionReason::Unrepresentable);
     p.rot = o._angular_space == kModelSpaceI ? mult(R, D) : mult(D, R);
     p.rot_set = true;
 }
 
-// The row's subsystem refs the walk reads, checked before it reads them:
-// the IES is ImpulseEngineSubsystem's own surface, and so is every pod.
-const SubsystemRow* stock_ies(const Mirror& m, const ObjectRow& o) {
+// The row's subsystem refs the walk reads, checked before it reads them.
+// The kernel reads the engine's own state, whatever a Python class or
+// instance overrides (the Appc contract, native App layer Stage 3c spec
+// section 4.3: an override was never seen by BC's engine).
+const SubsystemRow* ies_of(const Mirror& m, const ObjectRow& o) {
     const int64_t ref = o._impulse_engine_subsystem;
     if (ref == -1) return nullptr;
     if (ref == kRefUnrepresentable) to_python(MotionReason::Unrepresentable);
     const SubsystemRow* ies = m.subsystem(ref);
     if (!ies) to_python(MotionReason::Unrepresentable);
-    if (!ies->motion_ies_stock) to_python(MotionReason::NotStock);
     for (const int64_t c : ies->_children) {
         if (c == kRefUnrepresentable) to_python(MotionReason::Unrepresentable);
         const SubsystemRow* pod = m.subsystem(c);
         if (!pod) to_python(MotionReason::Unrepresentable);
-        if (!pod->motion_pod_stock) to_python(MotionReason::NotStock);
     }
     return ies;
 }
@@ -468,7 +470,6 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     const ObjectRow* row = h < 0 ? nullptr : m.object(h);
     if (!row) to_python(MotionReason::NoRow);
     const ObjectRow& o = *row;
-    if (!o.motion_stock) to_python(MotionReason::NotStock);
     if (o.xform_index < 0 || o.xform_gen < 0 ||
         o.xform_index > std::numeric_limits<uint32_t>::max() ||
         o.xform_gen > std::numeric_limits<uint32_t>::max() ||
@@ -537,7 +538,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
         }
     }
 
-    const SubsystemRow* ies = stock_ies(m, o);
+    const SubsystemRow* ies = ies_of(m, o);
     const ImpulseFractions fr =
         impulse_fractions(m, ies ? o._impulse_engine_subsystem : -1);
     const double f = fr.online;
@@ -769,7 +770,7 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
         throw std::invalid_argument("combat motion: begin " +
                                     std::to_string(begin) + " outside the " +
                                     std::to_string(n) + " rows");
-    MotionResult r{MotionStop::Done, n, MotionReason::None, {}};
+    MotionResult r{MotionStop::Done, n, MotionReason::None, {}, {}};
     // Traced: at most one write per row, reserved up front, so commit's
     // append never allocates (and never throws) after a row's store and
     // mirror writes.
@@ -780,16 +781,19 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
             p = plan_step(m, store, rows[static_cast<size_t>(i)], player, dt,
                          resume_past_warp && i == begin);
         } catch (const ToPython& e) {
-            r.stop = MotionStop::PythonRow;
-            r.at = i;
-            r.reason = e.reason;
-            return r;
+            if (e.reason == MotionReason::NoRow) {
+                r.stop = MotionStop::PythonRow;
+                r.at = i;
+                r.reason = e.reason;
+                return r;
+            }
+            r.refused.push_back({i, e.reason});
+            continue;
         } catch (const std::invalid_argument&) {
-            // A helper's "answer in Python" (impulse_fractions).
-            r.stop = MotionStop::PythonRow;
-            r.at = i;
-            r.reason = MotionReason::FallBack;
-            return r;
+            // A helper's "answer in Python" (impulse_fractions): Python
+            // would raise there.
+            r.refused.push_back({i, MotionReason::FallBack});
+            continue;
         }
         if (p.warp) {
             r.stop = MotionStop::WarpRow;

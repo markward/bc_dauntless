@@ -19,11 +19,12 @@ origin (where a mis-ordered product in the translate survives the add) and
 thousands of GU out; rates are large and small, and the stage's dt is long or
 short, tick by tick, all in the same scene.
 
-Each seed runs fresh with the switch on, then off; the per-tick
-golden_fight._pose_rows + motion_fight.motion_rows, plus each ship's
-`_motion_vel`, commanded `_acceleration`, angular setpoint and whether its
-turn goal still owns it, must be equal, and the native arm hands no row to
-Python at all.
+Each seed runs fresh with kernel M, then with the frozen oracle installed
+(tests/helpers/oracle_motion.py, native App layer Stage 3c: the stage all in
+Python); the per-tick golden_fight._pose_rows + motion_fight.motion_rows,
+plus each ship's `_motion_vel`, commanded `_acceleration`, angular setpoint
+and whether its turn goal still owns it, must be equal, and the native arm
+hands no row to Python and refuses none.
 """
 import random
 
@@ -48,6 +49,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import golden_fight, motion_fight  # noqa: E402
+from tests.helpers import oracle_motion  # noqa: E402
 
 SEEDS = range(20261104, 20261104 + 40)
 TICKS = 180
@@ -219,22 +221,24 @@ def _beat(rng, ships, nan_left):
                                         _vec(rng, 1.0), _vec(rng, 1.0))
 
 
-def _run(seed, env):
-    App.g_kSetManager._sets.clear()
-    _set_current_game(None)
-    rng = random.Random(seed)
-    ships = _build(rng)
-    nm.reset()
-    nm.configure(env)
-    nan_left = [True]
-    rows = []
-    for _t in range(TICKS):
-        for _ in range(rng.randrange(4)):
-            _beat(rng, ships, nan_left)
-        ship_motion.tick_all_ship_motion(rng.choice(DTS))
-        rows.append(golden_fight._pose_rows(ships)
-                    + motion_fight.motion_rows(ships) + _law_rows(ships))
-    return rows, nm.counts()
+def _run(seed, oracle):
+    with pytest.MonkeyPatch.context() as mp:
+        if oracle:
+            oracle_motion.install(mp)
+        App.g_kSetManager._sets.clear()
+        _set_current_game(None)
+        rng = random.Random(seed)
+        ships = _build(rng)
+        nm.reset()
+        nan_left = [True]
+        rows = []
+        for _t in range(TICKS):
+            for _ in range(rng.randrange(4)):
+                _beat(rng, ships, nan_left)
+            ship_motion.tick_all_ship_motion(rng.choice(DTS))
+            rows.append(golden_fight._pose_rows(ships)
+                        + motion_fight.motion_rows(ships) + _law_rows(ships))
+        return rows, nm.counts()
 
 
 def _hexes(t):
@@ -273,29 +277,28 @@ def _first_difference(a, b):
 
 
 def test_native_equals_python_on_random_scripted_ships():
-    totals = {"native_calls": 0, "warp_rows": 0, "turn_goal_rows": 0,
+    totals = {"native_calls": 0, "motion_warp_rows": 0, "turn_goal": 0,
               "steered": 0}
     for seed in SEEDS:
-        native, counts = _run(seed, {})
-        python, p_counts = _run(seed, {"DAUNTLESS_NATIVE_MOTION": "0"})
+        native, counts = _run(seed, False)
+        python, p_counts = _run(seed, True)
         assert p_counts["native_calls"] == 0
         assert native == python, (seed, _first_difference(native, python))
-        assert counts["python_rows"] == {}, (seed, counts)
-        assert counts["patched_stages"] == 0, (seed, counts)
-        # One call a tick, and one more after each row handed to Python.
-        assert counts["native_calls"] == TICKS + sum(
-            counts["python_rows"].values()), (seed, counts)
+        assert counts["motion_python_rows"] == {"no_row": 0}, (seed, counts)
+        assert not any(counts["motion_refusals"].values()), (seed, counts)
+        # One call a tick: no row stopped the walk.
+        assert counts["native_calls"] == TICKS, (seed, counts)
         nc.audit_mirror()
         assert nc.audit_failures() == [], seed
         totals["native_calls"] += counts["native_calls"]
-        totals["warp_rows"] += counts["warp_rows"]
-        totals["turn_goal_rows"] += counts["python_rows"].get("TurnGoal", 0)
+        totals["motion_warp_rows"] += counts["motion_warp_rows"]
+        totals["turn_goal"] += counts["motion_refusals"]["turn_goal"]
         # Ship-ticks a turn goal owned the setpoint at the end of.
         totals["steered"] += sum(1 for tick in native for r in tick
                                  if r[0] == "law" and r[-1])
     print("differential:", len(SEEDS), "seeds x", TICKS, "ticks x", SHIPS,
           "ships;", totals)
-    # Kernel M steered the turn goals itself: none was handed back, and
+    # Kernel M steered the turn goals itself: none was refused, and
     # plenty were steered.
-    assert totals["turn_goal_rows"] == 0
+    assert totals["turn_goal"] == 0
     assert totals["steered"] > 0

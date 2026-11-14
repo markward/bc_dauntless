@@ -59,13 +59,13 @@ def _invariants(name):
 
 
 def _no_turn_goal_hand_backs():
-    """Kernel M steers every stored turn goal itself: no row went back to
-    Python for one (PR #14 finish, Task 2). Vacuous for posed_fight:
+    """Kernel M steers every stored turn goal itself: none was refused (PR
+    #14 finish, Task 2; a refusal since Stage 3c). Vacuous for posed_fight:
     PosedFight resets native_combat (and with it these counters) as it
     builds the scene and its ticks never run the motion stage, so its counts
     read zero; the real guards are motion_branches and k1_gameloop_ai."""
-    rows = native_motion.counts()["python_rows"]
-    assert rows.get("TurnGoal", 0) == 0, rows
+    refused = native_motion.counts()["motion_refusals"]
+    assert refused["turn_goal"] == 0, refused
 
 
 def _no_subsystem_skips():
@@ -122,29 +122,31 @@ def test_golden_arm_is_native_only():
     """Fire control is native in every arm (fire control native only, M3):
     asking for "python" fails loudly instead of running native rows as
     Python's. The one
-    other arm is the native arm with the motion stage in Python (native
-    motion phase 2)."""
+    other arm is the native arm with the motion stage in Python: the frozen
+    motion oracle installed (native App layer Stage 3c)."""
     on = golden_fight.k1d.ON
-    assert golden_fight.ARMS == {
-        "native": on,
-        "python_motion": dict(on, DAUNTLESS_NATIVE_MOTION="0")}
+    assert golden_fight.ARMS == {"native": on, "python_motion": on}
+    assert golden_fight.ORACLES == {
+        "python_motion": golden_fight.oracle_motion.install}
     with pytest.raises(ValueError, match="native only"):
         golden_fight.run_scene("k1_ops_tpf1", "python")
 
 
 def test_motion_branches():
-    """Native motion (the switch's default): kernel M flew the stage."""
+    """Kernel M flew the stage; no row went to Python and none was
+    refused."""
     _invariants("motion_branches")
     counts = native_motion.counts()
     assert counts["native_calls"] > 0, counts
-    assert counts["patched_stages"] == 0, counts
+    assert counts["motion_python_rows"] == {"no_row": 0}, counts
+    assert not any(counts["motion_refusals"].values()), counts
 
 
 def test_motion_branches_python_motion_arm():
-    """The same scene with the motion stage in Python
-    (DAUNTLESS_NATIVE_MOTION=0) against the native motion arm, live in one
-    process: kernel M is bit-exact with the Python reference (native motion
-    phase 2, Task 5)."""
+    """The same scene with the motion stage in Python (the frozen oracle,
+    tests/helpers/oracle_motion.py) against the native motion arm, live in
+    one process: kernel M is bit-exact with the Python reference (native
+    motion phase 2, Task 5; native App layer Stage 3c)."""
     nat = golden_fight.run_scene("motion_branches", "native")
     py = golden_fight.run_scene("motion_branches", "python_motion")
     assert native_motion.counts()["native_calls"] == 0

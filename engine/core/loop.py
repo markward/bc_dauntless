@@ -29,10 +29,6 @@ class GameLoop:
         False: its boundaries are the per-tick combat flush and the frame's
         end (host_loop)."""
         native_combat.configure()
-        # Kernel M flies the motion stage (DAUNTLESS_NATIVE_MOTION, on
-        # unless =0): after the mirror is live, which it needs.
-        from engine.appc import native_motion
-        native_motion.configure()
         self.owns_boundary = owns_boundary
 
     def tick(self) -> None:

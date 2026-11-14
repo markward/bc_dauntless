@@ -7,7 +7,7 @@ import pytest
 
 _h = pytest.importorskip("_dauntless_host")
 
-from engine.appc import ai_native, native_motion, objects
+from engine.appc import ai_native, objects
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.transform_store import (
@@ -95,8 +95,7 @@ def test_fresh_point_each_call():
         assert getattr(o, name)().x == 1.0 and b.x == 1.0
 
 
-def test_kernel_m_and_reader_snapshots_still_hold():
-    assert native_motion._stock_holds() is True
+def test_reader_snapshots_still_hold():
     from engine.appc.ships import ShipClass
     ship = ShipClass.__new__(ShipClass)
     contract = ai_native.reader_contract("GetWorldLocation")

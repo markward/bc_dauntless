@@ -87,7 +87,8 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
-from tests.helpers import k3_fight, posed_fight, subsystems_scene
+from tests.helpers import k3_fight, oracle_motion, posed_fight
+from tests.helpers import subsystems_scene
 from tests.helpers import k1_fight as k1d
 from tests.helpers.attr_view import AttrView
 from tests.helpers.golden_rows import (  # noqa: F401  re-exported
@@ -95,12 +96,14 @@ from tests.helpers.golden_rows import (  # noqa: F401  re-exported
     first_difference, norm)
 
 #: The arms a scene can run as: native fire control always (it has no
-#: Python copy, M3; a scene runs as one arm).
-#: "python_motion" is the native arm with the motion stage in Python
-#: (DAUNTLESS_NATIVE_MOTION=0, native motion phase 2): the reference kernel
-#: M is checked against, live, in one process.
-ARMS = {"native": k1d.ON,
-        "python_motion": {**k1d.ON, "DAUNTLESS_NATIVE_MOTION": "0"}}
+#: Python copy, M3; a scene runs as one arm), as {arm: environment}.
+#: "python_motion" is the native arm with the motion stage in Python: the
+#: frozen oracle installed (ORACLES; tests/helpers/oracle_motion.py, native
+#: App layer Stage 3c deleted the motion switch), the reference kernel M is
+#: checked against, live, in one process.
+ARMS = {"native": k1d.ON, "python_motion": k1d.ON}
+#: {arm: install(mp)}: the oracles an arm installs before its scene runs.
+ORACLES = {"python_motion": oracle_motion.install}
 
 
 class Scene(NamedTuple):
@@ -781,8 +784,8 @@ def run_scene(name: str, arm: str) -> list:
     env = ARMS[arm]
     gc.collect()
     with pytest.MonkeyPatch.context() as mp:
-        # The motion switch is the arm's, never the caller's shell's.
-        mp.delenv("DAUNTLESS_NATIVE_MOTION", raising=False)
+        if arm in ORACLES:
+            ORACLES[arm](mp)
         _patch_records(mp)
         random.seed(spec.seed)
         take = spec.run(mp, env, spec)

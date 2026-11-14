@@ -25,9 +25,8 @@ pytestmark = pytest.mark.skipif(
 
 def assert_stock_counters(motion: dict, combat: dict) -> None:
     """A stock scene hands nothing to Python and refuses nothing."""
-    assert not motion["python_rows"], motion
-    assert motion["patched_stages"] == 0, motion
-    assert motion["raised"] == 0, motion
+    assert motion["motion_python_rows"] == {"no_row": 0}, motion
+    assert not any(motion["motion_refusals"].values()), motion
     k3 = {k: n for k, n in (combat["k3_refusals"] or {}).items() if n}
     assert not k3, combat["k3_refusals"]
 

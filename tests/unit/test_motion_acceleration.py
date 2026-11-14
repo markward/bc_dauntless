@@ -8,8 +8,9 @@ the motion stage) reports its real acceleration, and kernel M writes back an
 acceleration only when it changed (a drifting or immobile row appends no
 write, as before the motion law).
 
-Every scene runs with kernel M on (``{}``) and off (the Python reference);
-both must report the same.
+Every scene runs with kernel M and with the frozen oracle installed
+(tests/helpers/oracle_motion.py, the Python reference); both must report
+the same.
 """
 import math
 
@@ -35,20 +36,28 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
+from tests.helpers import oracle_motion  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
-ON, OFF = {}, {"DAUNTLESS_NATIVE_MOTION": "0"}
+#: The arms: kernel M, and the frozen oracle installed (the Python stage).
+ON, OFF = "native", "python"
 ARMS = pytest.mark.parametrize("env", [ON, OFF], ids=["native", "python"])
 
 
+#: The test's monkeypatch, for _arm's oracle install (undone at teardown).
+_MP = []
+
+
 @pytest.fixture(autouse=True)
-def _clean():
+def _clean(monkeypatch):
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
+    _MP[:] = [monkeypatch]
     yield
+    del _MP[:]
     App.g_kSetManager._sets.clear()
     nc.reset()
     _set_current_game(None)
@@ -95,8 +104,10 @@ def _ship(name, pSet, pos=(0.01, 0.02, -0.005), engine=True):
 
 
 def _arm(env):
+    """Counts zeroed; OFF: the frozen oracle flies the motion stage."""
     nm.reset()
-    nm.configure(env)
+    if env == OFF:
+        oracle_motion.install(_MP[0])
 
 
 def _accel(ship):
@@ -203,7 +214,6 @@ def test_player_helm_records_controller_acceleration():
     App.Game_SetCurrentPlayer(player)
     assert App.Game_GetCurrentPlayer() is player
     _arm(ON)
-    assert nm.enabled()
     pc = _PlayerControl()
     reader = _Reader()
     reader.pressed_once.add(reader.keys.KEY_9)
@@ -300,8 +310,10 @@ def test_zero_acceleration_rows_hold_zero_in_the_row():
     handles = [s.__dict__["_nslot"] for s in ships]
     assert [s._acceleration for s in ships] == [None] * 4
     for _ in range(2):
-        stop, at, reason = _h.combat_motion_step(handles, -1, DT, 0, False)
-        assert (stop, at, nm.REASONS[reason]) == (nm.DONE, len(ships), "None")
+        stop, at, reason, refused = _h.combat_motion_step(handles, -1, DT, 0,
+                                                          False)
+        assert (stop, at, nm.REASONS[reason], refused) == (
+            nm.DONE, len(ships), "None", [])
         for s in ships:
             assert s._acceleration == (0.0, 0.0, 0.0)
             assert _h.combat_dump(s.__dict__["_nslot"])["_acceleration"] == \

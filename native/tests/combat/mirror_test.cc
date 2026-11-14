@@ -900,7 +900,6 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     EXPECT_EQ(r->_current_angular_velocity_state, 0);
     EXPECT_TRUE(r->_speed_setpoint.empty());
     EXPECT_EQ(f.m.get_ref(o, Field::_impulse_engine_subsystem), -1);
-    EXPECT_EQ(r->motion_stock, 0);
 
     f.m.set_f(o, Field::_current_speed, -0.0);
     f.m.set_fv(o, Field::_current_angular_velocity, {0.1, -0.2, 0.3});
@@ -914,7 +913,6 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     f.m.set_i(o, Field::_stationary, 1);
     f.m.set_i(o, Field::_insystem_warp_transit, 1);
     f.m.set_ref(o, Field::_impulse_engine_subsystem, s);
-    f.m.set_i(o, Field::motion_stock, 1);
     EXPECT_TRUE(std::signbit(r->_current_speed));
     EXPECT_EQ(r->_current_angular_velocity, (Vec3{0.1, -0.2, 0.3}));
     EXPECT_EQ(r->_current_angular_velocity_state, 1);
@@ -932,7 +930,6 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     EXPECT_EQ(r->_insystem_warp_transit, 1);
     EXPECT_EQ(r->_impulse_engine_subsystem, s);
     EXPECT_EQ(f.m.get_ref(o, Field::_impulse_engine_subsystem), s);
-    EXPECT_EQ(r->motion_stock, 1);
     // The ref checks its target kind and reads a freed IES as none.
     EXPECT_THROW(f.m.set_ref(o, Field::_impulse_engine_subsystem, o),
                  std::invalid_argument);
@@ -945,16 +942,12 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     f.m.set_f(ies, Field::_max_accel, 1.7);
     f.m.set_f(ies, Field::_max_angular_velocity, 0.31);
     f.m.set_f(ies, Field::_max_angular_accel, 0.11);
-    f.m.set_i(ies, Field::motion_ies_stock, 1);
-    f.m.set_i(ies, Field::motion_pod_stock, 1);
     const SubsystemRow* q = f.m.subsystem(ies);
     EXPECT_EQ(q->_power_percentage_wanted, 1.25);
     EXPECT_EQ(q->_max_speed, 6.3);
     EXPECT_EQ(q->_max_accel, 1.7);
     EXPECT_EQ(q->_max_angular_velocity, 0.31);
     EXPECT_EQ(q->_max_angular_accel, 0.11);
-    EXPECT_EQ(q->motion_ies_stock, 1);
-    EXPECT_EQ(q->motion_pod_stock, 1);
 
     // Typed and kinded: an Object field on a Subsystem row, a scalar setter
     // on the setpoint list, and the other way round, all throw.

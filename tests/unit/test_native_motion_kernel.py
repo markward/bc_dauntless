@@ -1,6 +1,6 @@
 """Kernel M (native motion phase 2, Task 4) against Python's
-``ship_motion._step_ship_motion`` (the law's acceleration included), one
-branch per test.
+``ship_motion._step_ship_motion`` (its frozen copy, the oracle; the law's
+acceleration included), one branch per test.
 
 Each differential takes a snapshot of the ships (pose, `_current_speed`,
 `_current_angular_velocity`, `_velocity`, `_drift_velocity`, the motion
@@ -11,6 +11,11 @@ rows, which own these fields since Stage 3c), reads the result through the
 descriptors, restores the snapshot through the real setters, runs the
 Python step, and compares. Every float compares by ``float.hex()``, never a
 tolerance: a mismatch is a bug in the port.
+
+The Python step is the frozen oracle's (tests/helpers/oracle_motion.py,
+native App layer Stage 3c). A row the kernel cannot answer is a REFUSAL
+(spec 2026-11-14 section 4.3): passed over with nothing written, returned
+with its reason; only a row-less ship stops the walk (PYTHON_ROW, NoRow).
 
 These call the binding directly; the driver is
 tests/unit/test_native_motion_driver.py. What the kernel commits, field by
@@ -33,6 +38,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import ship_motion  # noqa: E402
 from engine.appc import warp_flight  # noqa: E402
+from tests.helpers import oracle_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
@@ -189,10 +195,13 @@ class _Snap:
 
 
 def _native(ships, player=None, dt=DT, begin=0, resume=False):
+    """(stop, at, reason, [(row, refusal reason), ...]), reasons by name."""
     handles = [_slot(s) for s in ships]
     ph = -1 if player is None else _slot(player)
-    stop, at, reason = _h.combat_motion_step(handles, ph, dt, begin, resume)
-    return stop, at, nm.REASONS[reason]
+    stop, at, reason, refused = _h.combat_motion_step(handles, ph, dt, begin,
+                                                      resume)
+    return (stop, at, nm.REASONS[reason],
+            [(i, nm.REASONS[r]) for i, r in refused])
 
 
 _OWNED = ("_current_speed", "_current_angular_velocity", "_velocity",
@@ -217,12 +226,12 @@ def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False,
     `ticks` ticks (continuing from the Python result, which equals the
     kernel's) and compare. Returns the kernel's states per tick (one list
     of _state per tick)."""
-    python = python or ship_motion._step_ship_motion
+    python = python or oracle_motion._step_ship_motion
     log = []
     for t in range(ticks):
         snaps = [_Snap(s) for s in ships]
-        stop, at, reason = _native(ships, player, dt, begin, resume)
-        assert (stop, at, reason) == (nm.DONE, len(ships), "None"), t
+        got = _native(ships, player, dt, begin, resume)
+        assert got == (nm.DONE, len(ships), "None", []), t
         got = [_state(s) for s in ships]
         for s in ships:
             _assert_mirror(s)
@@ -436,10 +445,10 @@ def test_a_half_turn_frame_is_steered_natively():
     assert _steered(log)
 
 
-def test_patched_steering_hands_back(monkeypatch):
-    """A patch of the steering the kernel stands in for: the stage runs
-    Python, so the patch is called for the steering row, and every row is
-    Python's."""
+def test_patched_steering_is_ignored(monkeypatch):
+    """A patch of the steering the kernel stands in for was never seen by
+    BC's engine (the Appc contract, Stage 3c): kernel M steers the goal
+    itself, the patch is never called, and no row goes to Python."""
     saved = dict(App.g_kSetManager._sets)
     App.g_kSetManager._sets.clear()
     pSet = App.SetClass_Create()
@@ -454,7 +463,6 @@ def test_patched_steering_hands_back(monkeypatch):
         other.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         ship.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
         nm.reset()
-        nm.configure({})
         real = ShipClass._steer_turn_goal
         calls = []
 
@@ -465,18 +473,19 @@ def test_patched_steering_hands_back(monkeypatch):
         monkeypatch.setattr(ShipClass, "_steer_turn_goal", wrapper)
         for _ in range(3):
             ship_motion.tick_all_ship_motion(DT)
-        assert calls == ["Steerer"] * 3
+        assert calls == []
         counts = nm.counts()
-        assert counts["patched_stages"] == 3, counts
-        assert counts["native_calls"] == 0, counts
+        assert counts["native_calls"] == 3, counts
+        assert counts["motion_python_rows"] == {"no_row": 0}, counts
+        assert ship._turn_goal_owns_setpoint is True
     finally:
         App.g_kSetManager._sets.clear()
         App.g_kSetManager._sets.update(saved)
 
 
-def test_unrepresentable_goal_hands_back():
+def test_unrepresentable_goal_is_refused():
     """A goal that owns the setpoint and that the mirror cannot represent
-    is Python's (TurnGoal), with nothing written. One that does not own it
+    is a refusal (TurnGoal), with nothing written. One that does not own it
     is not steered by either side: the kernel flies the row."""
     ship, _ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
@@ -488,7 +497,7 @@ def test_unrepresentable_goal_hands_back():
     ship._turn_goal_owns_setpoint = True
     before = _state(ship)
     row = _h.combat_dump(_slot(ship))
-    assert _native([ship]) == (nm.PYTHON_ROW, 0, "TurnGoal")
+    assert _native([ship]) == (nm.DONE, 1, "None", [(0, "TurnGoal")])
     assert _state(ship) == before
     assert _h.combat_dump(_slot(ship)) == row
 
@@ -692,11 +701,11 @@ def test_nan_setpoint_takes_pythons_branch():
         _differential([ship], ticks=3)
 
 
-def test_rows_python_raises_on_are_handed_back_untouched():
+def test_rows_python_raises_on_are_refused_untouched():
     """Review Focus 4: math.cos(inf) raises ValueError (an infinite spin
     angle), and a spin whose squares underflow divides by a zero rate
-    (ZeroDivisionError). The kernel hands each such row to Python with
-    nothing written, so Python raises there as it does today."""
+    (ZeroDivisionError). The kernel refuses each such row (FallBack) with
+    nothing written (spec section 8 item 1), where Python raises."""
     # A ship with no angular limits keeps the per-axis ramp, so an infinite
     # rate stays infinite (under the law's vector step it becomes a NaN).
     spinner = ShipClass()
@@ -707,11 +716,11 @@ def test_rows_python_raises_on_are_handed_back_untouched():
     for ship, exc in ((spinner, ValueError), (drifter, ZeroDivisionError)):
         before = _state(ship)
         row = _h.combat_dump(_slot(ship))
-        assert _native([ship]) == (nm.PYTHON_ROW, 0, "FallBack")
+        assert _native([ship]) == (nm.DONE, 1, "None", [(0, "FallBack")])
         assert _state(ship) == before
         assert _h.combat_dump(_slot(ship)) == row
         with pytest.raises(exc):
-            ship_motion._step_ship_motion(ship, DT)
+            oracle_motion._step_ship_motion(ship, DT)
 
 
 def _unrepresentable_cav(ship):
@@ -725,12 +734,13 @@ def _unrepresentable_cav(ship):
         "_current_angular_velocity_state"] == 2
 
 
-def test_unrepresentable_angular_velocity_stops_python_row_and_writes_nothing():
+def test_unrepresentable_angular_velocity_is_refused_and_writes_nothing():
     ship, _ = _ship()
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _unrepresentable_cav(ship)
     row = _h.combat_dump(_slot(ship))
-    assert _native([ship]) == (nm.PYTHON_ROW, 0, "Unrepresentable")
+    assert _native([ship]) == (nm.DONE, 1, "None",
+                               [(0, "Unrepresentable")])
     assert _h.combat_dump(_slot(ship)) == row
 
 
@@ -742,13 +752,13 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
         heading=(0.0, 1.0, 0.0), speed_policy="heading"))
     assert _h.combat_dump(_slot(ship))["_insystem_warp_transit"] == 1
     before = _state(ship)
-    assert _native([ship]) == (nm.WARP_ROW, 0, "None")
+    assert _native([ship]) == (nm.WARP_ROW, 0, "None", [])
     assert _state(ship) == before
     # Resumed past the warp check (Python's warp_flight.step returned
     # False): the rest of the row is the ordinary step.
     monkeypatch.setattr(warp_flight, "step", lambda s, dt: False)
     _differential([ship], ticks=3, resume=True,
-                  python=ship_motion._step_after_warp)
+                  python=oracle_motion._step_after_warp)
     assert _moved(before, ship)[0]
     # resume_past_warp covers only the row it resumes at.
     other, _ = _ship("Warper2")
@@ -757,13 +767,15 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
         heading=(0.0, 1.0, 0.0), speed_policy="heading"))
     before = _state(ship)
     before_other = _state(other)
-    stop, at, reason = _native([ship, other], resume=True)
-    assert (stop, at, reason) == (nm.WARP_ROW, 1, "None")
+    assert _native([ship, other], resume=True) == (nm.WARP_ROW, 1, "None",
+                                                   [])
     assert _state(ship) != before               # committed
     assert _state(other) == before_other
 
 
-def test_rows_before_a_stop_are_committed_and_after_untouched():
+def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
+    """A refusal stops nothing: the rows before and after it are the
+    kernel's, each equal to Python's; the refused row is untouched."""
     a, _ = _ship("A")
     b, _ = _ship("B")
     c, _ = _ship("C")
@@ -771,19 +783,35 @@ def test_rows_before_a_stop_are_committed_and_after_untouched():
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
     _unrepresentable_cav(b)
-    snap_a = _Snap(a)
-    row_b, before_c = _h.combat_dump(_slot(b)), _state(c)
-    stop, at, reason = _native([a, b, c])
-    assert (stop, at, reason) == (nm.PYTHON_ROW, 1, "Unrepresentable")
-    got_a = _state(a)
-    assert got_a != snap_a.state                    # committed
-    assert _h.combat_dump(_slot(b)) == row_b and _state(c) == before_c
+    snap_a, snap_c = _Snap(a), _Snap(c)
+    row_b = _h.combat_dump(_slot(b))
+    assert _native([a, b, c]) == (nm.DONE, 3, "None",
+                                  [(1, "Unrepresentable")])
+    got = [_state(a), _state(c)]
+    assert got[0] != snap_a.state and got[1] != snap_c.state  # committed
+    assert _h.combat_dump(_slot(b)) == row_b
     snap_a.restore()
-    ship_motion._step_ship_motion(a, DT)
-    assert got_a == _state(a)
-    # The driver resumes past Python's row: C alone is the kernel's.
-    b._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
-    _differential([a, b, c], begin=2)
+    snap_c.restore()
+    oracle_motion._step_ship_motion(a, DT)
+    oracle_motion._step_ship_motion(c, DT)
+    assert got == [_state(a), _state(c)]
+
+
+def test_rows_before_a_no_row_stop_are_committed_and_after_untouched():
+    """A row-less ship (handle -1, or a dropped row) is the one stop:
+    PYTHON_ROW at it, NoRow; the rows before it committed, after it
+    untouched (the driver runs it in Python and resumes past it)."""
+    a, _ = _ship("A")
+    c, _ = _ship("C")
+    for s in (a, c):
+        s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    snap_a, before_c = _Snap(a), _state(c)
+    stop, at, reason, refused = _h.combat_motion_step(
+        [_slot(a), -1, _slot(c)], -1, DT, 0, False)
+    assert (stop, at, nm.REASONS[reason], refused) == (nm.PYTHON_ROW, 1,
+                                                       "NoRow", [])
+    assert _state(a) != snap_a.state
+    assert _state(c) == before_c
 
 
 def test_handles_out_of_range_begin_raises():
@@ -794,8 +822,8 @@ def test_handles_out_of_range_begin_raises():
 
 def test_constants():
     assert (nm.DONE, nm.WARP_ROW, nm.PYTHON_ROW) == (0, 1, 2)
-    assert nm.REASONS == ("None", "NoRow", "NotStock", "Unrepresentable",
-                          "FallBack", "BadTransform", "TurnGoal")
+    assert nm.REASONS == ("None", "NoRow", "Unrepresentable", "FallBack",
+                          "BadTransform", "TurnGoal")
 
 
 def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
@@ -821,18 +849,19 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
 
 # ── Review fix round 1 ───────────────────────────────────────────────────────
 
-def test_tuple_velocity_is_refused_and_a_state_2_row_is_pythons():
+def test_tuple_velocity_is_refused_and_a_state_2_row_is_refused():
     """`_velocity` is owned since Stage 3c: a tuple raises TypeError at the
     setter (the row keeps its TGPoint3). A row in state 2 (only C++ can
-    write one now) is still Python's for a drifter -- the one branch that
-    READS `_velocity` -- with nothing written."""
+    write one now) is refused for a drifter -- the one branch that READS
+    `_velocity` -- with nothing written."""
     drifter = App.ShipClass_Create("TupleV")
     with pytest.raises(TypeError):
         drifter._velocity = (1.0, 2.0, 3.0)
     assert _h.combat_dump(_slot(drifter))["_velocity_state"] == 1
     _h.combat_set_i(_slot(drifter), nc._fid("_velocity_state"), 2)
     row = _h.combat_dump(_slot(drifter))
-    assert _native([drifter]) == (nm.PYTHON_ROW, 0, "Unrepresentable")
+    assert _native([drifter]) == (nm.DONE, 1, "None",
+                                  [(0, "Unrepresentable")])
     assert _h.combat_dump(_slot(drifter)) == row
 
 

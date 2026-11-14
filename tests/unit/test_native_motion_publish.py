@@ -1,7 +1,7 @@
 """The published-pose buffer (native motion phase 2, Task 6).
 
-The motion stage's last act (``ship_motion.tick_all_ship_motion``, in both
-switch states) copies every ship row's pose and ``_velocity`` into a native
+The motion stage's last act (``ship_motion.tick_all_ship_motion``, kernel
+M's or the frozen oracle's stage) copies every ship row's pose and ``_velocity`` into a native
 buffer tagged with the stage's tick number. Nothing reads it in play yet.
 """
 import pytest
@@ -21,10 +21,10 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import ship_motion  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
-from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
+from tests.helpers import oracle_motion  # noqa: E402
 from tests.unit.test_native_motion_driver import (  # noqa: E402
-    DT, OFF, _Flight, _ModShip, _drifting, _engine, _fly, _set, _ship)
+    DT, _Flight, _drifting, _fly, _set, _ship)
 from engine.appc import warp_flight  # noqa: E402
 
 
@@ -35,7 +35,6 @@ def _clean():
     nc.reset()
     nc.configure({})
     nm.reset()
-    nm.configure({})
     yield
     App.g_kSetManager._sets.clear()
     nc.reset()
@@ -126,10 +125,10 @@ def _assert_all_fields(ship, buf):
         assert [x.hex() for x in g] == [x.hex() for x in w]
 
 
-def test_published_with_the_switch_off_too():
+def test_published_with_the_oracle_installed_too(monkeypatch):
     _, a, b = _scene()
     nm.reset()
-    nm.configure(OFF)
+    oracle_motion.install(monkeypatch)
     ship_motion.tick_all_ship_motion(DT)
     tick, buf = _published()
     assert tick == 1
@@ -155,7 +154,7 @@ def test_python_owned_warp_row_publishes_its_python_pose(monkeypatch):
 
     monkeypatch.setattr(warp_flight, "step", step)
     ship_motion.tick_all_ship_motion(DT)
-    assert nm.counts()["warp_rows"] == 1
+    assert nm.counts()["motion_warp_rows"] == 1
     _, buf = _published()
     assert len(buf) == 3
     assert buf[w.__dict__["_nslot"]][0] == (7.25, -3.5, 1.125)
@@ -164,18 +163,24 @@ def test_python_owned_warp_row_publishes_its_python_pose(monkeypatch):
         _assert_all_fields(s, buf)
 
 
-def test_row_handed_back_to_python_publishes_its_python_pose():
+def test_a_row_less_ship_flies_in_python_and_is_left_out():
+    """A ship whose row was dropped flies on the Python reference row
+    (NoRow, until Stage 3e); with no row it has no handle to publish, and
+    its neighbours are published as ever."""
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.02, -0.005))
-    m = _ship("M", pSet, (0.3, -0.1, 0.05), cls=_ModShip)
+    m = _ship("M", pSet, (0.3, -0.1, 0.05))
     _fly(a)
     _drifting(m)
+    nc._drop(m)
+    p0 = m.GetTranslate()
     ship_motion.tick_all_ship_motion(DT)
-    assert nm.counts()["python_rows"]       # M ran in Python
+    assert nm.counts()["motion_python_rows"] == {"no_row": 1}
+    p1 = m.GetTranslate()
+    assert (p1.x, p1.y, p1.z) != (p0.x, p0.y, p0.z)     # M ran in Python
     _, buf = _published()
-    assert len(buf) == 2
-    for s in (a, m):
-        _assert_all_fields(s, buf)
+    assert len(buf) == 1
+    _assert_all_fields(a, buf)
 
 
 def test_a_non_tgpoint3_velocity_row_is_skipped():

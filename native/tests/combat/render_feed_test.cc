@@ -531,7 +531,6 @@ struct GlowWorld {
     GlowWorld() {
         ship = slotted_ship(w);
         ies = w.sub(0);
-        w.m.set_i(ies, Field::motion_ies_stock, 1);
         w.m.set_f(ies, Field::_max_speed, 6.0);
         w.m.set_ref(ship, Field::_impulse_engine_subsystem, ies);
     }
@@ -588,15 +587,22 @@ TEST(render_feed, GlowCommandedImpulseFrac) {
     EXPECT_EQ(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
                                      std::nullopt),
               0.0);
-    // An impulse engine whose class is not stock: Python's question.
+    // Any impulse engine's own authored max speed is read, whatever its
+    // Python class (the Appc contract: native App layer Stage 3c deleted
+    // the motion class flag this was gated on).
     g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem, g.ies);
     g.w.m.set_f(g.ies, Field::_max_speed, 6.0);
-    g.w.m.set_i(g.ies, Field::motion_ies_stock, 0);
+    EXPECT_GT(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
+                                     std::nullopt),
+              0.0);
+    // An impulse-engine ref the mirror cannot name: Python's question.
+    g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem,
+                  kRefUnrepresentable);
     EXPECT_THROW(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
                                         std::nullopt),
                  RenderUnanswerable);
+    g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem, g.ies);
     // SpeedSetpointField's unrepresentable encoding.
-    g.w.m.set_i(g.ies, Field::motion_ies_stock, 1);
     g.w.m.set_floats(g.ship, Field::_speed_setpoint,
                      {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
     EXPECT_THROW(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
@@ -894,7 +900,6 @@ struct EmitWorld {
         w.m.set_i(ship, Field::has_real_is_dead, 1);
         w.m.set_f(ship, Field::_life_time, 1.0e9);
         ies = w.sub(0);
-        w.m.set_i(ies, Field::motion_ies_stock, 1);
         w.m.set_f(ies, Field::_max_speed, 6.0);
         w.m.set_ref(ship, Field::_impulse_engine_subsystem, ies);
         set = w.m.register_row(Kind::Set);
@@ -1141,11 +1146,11 @@ TEST(render_feed, EmitterFallsBack) {
     // unanswerable impulse engine, a ship outside the frames table.
     EXPECT_TRUE(g.frame(store, g.inputs(), &fb, false, 4u).empty());
     EXPECT_EQ(fb, (std::vector<P>{{0, F::Routine}}));
-    g.w.m.set_i(g.ies, Field::motion_ies_stock, 0);
-    g.w.m.set_floats(g.ship, Field::_speed_setpoint, {1.0, 0.0, 1.0, 0.0, 0.0});
+    g.w.m.set_floats(g.ship, Field::_speed_setpoint,
+                     {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
     EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());
     EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
-    g.w.m.set_i(g.ies, Field::motion_ies_stock, 1);
+    g.w.m.set_floats(g.ship, Field::_speed_setpoint, {1.0, 0.0, 1.0, 0.0, 0.0});
     g.w.m.unregister_row(a);
     EXPECT_TRUE(g.frame(store, g.inputs(), &fb).empty());
     EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));

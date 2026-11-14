@@ -22,6 +22,22 @@ namespace {
 
 constexpr double kDt = 1.0 / 60.0;
 
+// The walk ran to the end, refusing exactly row `at` for `why` (a refusal
+// stops nothing: native App layer Stage 3c, spec section 4.3).
+::testing::AssertionResult refused_one(const MotionResult& r, int64_t at,
+                                       MotionReason why) {
+    if (r.stop != MotionStop::Done)
+        return ::testing::AssertionFailure() << "stopped";
+    if (r.refused.size() != 1u)
+        return ::testing::AssertionFailure()
+               << r.refused.size() << " refusals";
+    if (r.refused[0].at != at || r.refused[0].reason != why)
+        return ::testing::AssertionFailure()
+               << "refused row " << r.refused[0].at << " reason "
+               << static_cast<int>(r.refused[0].reason);
+    return ::testing::AssertionSuccess();
+}
+
 struct World {
     TransformStore store;
     Mirror m{store};
@@ -36,7 +52,6 @@ struct World {
         xf.emplace_back(xi, xg);
         const int64_t h = m.register_row(Kind::Object, xi, xg,
                                          static_cast<int64_t>(xf.size()));
-        m.set_i(h, Field::motion_stock, 1);
         m.set_i(h, Field::is_ship_class, 1);
         m.set_fv(h, Field::_current_angular_velocity, {0.0, 0.0, 0.0});
         m.set_fv(h, Field::_angular_velocity, {0.0, 0.0, 0.0});
@@ -80,11 +95,7 @@ TEST(MotionStep, BranchOrder) {
     ASSERT_EQ(r.writes.size(), 1u);
     EXPECT_EQ(r.writes[0].what, kAccel);
     EXPECT_EQ(r.writes[0].accel, (Vec3{0.0, 0.0, 0.0}));
-    // ... but the stock check comes first of all.
-    w.m.set_i(a, Field::motion_stock, 0);
-    r = w.step({a});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.reason, MotionReason::NotStock);
+    EXPECT_TRUE(r.refused.empty());
     // A warp beats an arrival.
     const int64_t b = w.ship();
     w.setpoints(b, 5.0);
@@ -107,50 +118,74 @@ TEST(MotionStep, BranchOrder) {
     EXPECT_EQ(w.pos(2)[0], 0.0);
     r = w.step({c});
     EXPECT_EQ(w.pos(2)[0], 1.0 * kDt);
-    // No row, a dead row, a bad transform.
+    // No row (or a dead one): the one stop, PythonRow (NoRow).
     r = w.step({-1});
+    EXPECT_EQ(r.stop, MotionStop::PythonRow);
+    EXPECT_EQ(r.at, 0);
     EXPECT_EQ(r.reason, MotionReason::NoRow);
+    EXPECT_TRUE(r.refused.empty());
+    // A bad transform: a refusal.
     const int64_t d = w.ship();
     w.store.free(w.xf[3].first, w.xf[3].second);
     r = w.step({d});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.reason, MotionReason::BadTransform);
+    EXPECT_TRUE(refused_one(r, 0, MotionReason::BadTransform));
+    EXPECT_EQ(r.at, 1);
+    EXPECT_EQ(r.reason, MotionReason::None);
 }
 
-TEST(MotionStep, StopsBeforeWritingTheRow) {
+// A refusal writes nothing of its row and the walk goes on: the rows after
+// it are the kernel's too (native App layer Stage 3c, spec section 4.3).
+TEST(MotionStep, RefusalWritesNothingAndTheWalkGoesOn) {
     World w;
     const int64_t a = w.ship(), b = w.ship(100.0), c = w.ship(200.0);
     for (int64_t h : {a, b, c}) w.setpoints(h, 5.0);
     w.m.set_fv(b, Field::_current_angular_velocity, {0.0, 0.0, 0.0, 0.0});
     const MotionResult r = w.step({a, b, c});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.at, 1);
-    EXPECT_EQ(r.reason, MotionReason::Unrepresentable);
-    ASSERT_EQ(r.writes.size(), 1u);
+    EXPECT_TRUE(refused_one(r, 1, MotionReason::Unrepresentable));
+    EXPECT_EQ(r.at, 3);
+    ASSERT_EQ(r.writes.size(), 2u);
     EXPECT_EQ(r.writes[0].row, 0u);
+    EXPECT_EQ(r.writes[1].row, 2u);
     EXPECT_EQ(w.m.object(a)->_current_speed, 5.0);   // the snap, committed
     EXPECT_NE(w.pos(0)[1], 0.0);
-    // Nothing of row 1, nor of row 2, was written.
+    // Nothing of row 1 was written; row 2 is committed.
     EXPECT_EQ(w.m.object(b)->_current_speed, 0.0);
     EXPECT_EQ(w.pos(1)[1], 0.0);
-    EXPECT_EQ(w.m.object(c)->_current_speed, 0.0);
-    EXPECT_EQ(w.pos(2)[1], 0.0);
-    // A throw inside the row stops it the same way, as FallBack: here
+    EXPECT_EQ(w.m.object(c)->_current_speed, 5.0);
+    EXPECT_NE(w.pos(2)[1], 0.0);
+    // A throw inside the row is refused the same way, as FallBack: here
     // impulse_fractions meets an impulse engine whose parent subsystem the
     // mirror cannot name.
     const int64_t ies = w.m.register_row(Kind::Subsystem);
-    w.m.set_i(ies, Field::motion_ies_stock, 1);
     w.m.set_ref(ies, Field::_parent_subsystem, kRefUnrepresentable);
     w.m.set_ref(c, Field::_impulse_engine_subsystem, ies);
+    const double speed = w.m.object(c)->_current_speed;
+    const auto pos = w.pos(2);
     const MotionResult r2 = w.step({c});
-    EXPECT_EQ(r2.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r2.at, 0);
-    EXPECT_EQ(r2.reason, MotionReason::FallBack);
+    EXPECT_TRUE(refused_one(r2, 0, MotionReason::FallBack));
     EXPECT_TRUE(r2.writes.empty());
-    EXPECT_EQ(w.m.object(c)->_current_speed, 0.0);
+    EXPECT_EQ(w.m.object(c)->_current_speed, speed);
+    EXPECT_EQ(w.pos(2), pos);
     // An impulse-engine ref the mirror cannot name is Unrepresentable.
     w.m.set_ref(c, Field::_impulse_engine_subsystem, kRefUnrepresentable);
-    EXPECT_EQ(w.step({c}).reason, MotionReason::Unrepresentable);
+    EXPECT_TRUE(refused_one(w.step({c}), 0, MotionReason::Unrepresentable));
+}
+
+// A row-less ship stops the walk (PythonRow, NoRow: the driver flies it in
+// Python until Stage 3e); the rows before it committed, after it untouched.
+TEST(MotionStep, NoRowStopsBeforeTheRestOfTheWalk) {
+    World w;
+    const int64_t a = w.ship(), c = w.ship(200.0);
+    for (int64_t h : {a, c}) w.setpoints(h, 5.0);
+    const MotionResult r = w.step({a, -1, c});
+    EXPECT_EQ(r.stop, MotionStop::PythonRow);
+    EXPECT_EQ(r.at, 1);
+    EXPECT_EQ(r.reason, MotionReason::NoRow);
+    ASSERT_EQ(r.writes.size(), 1u);
+    EXPECT_EQ(r.writes[0].row, 0u);
+    EXPECT_NE(w.pos(0)[1], 0.0);
+    EXPECT_EQ(w.m.object(c)->_current_speed, 0.0);
+    EXPECT_EQ(w.pos(1)[1], 0.0);
 }
 
 TEST(MotionStep, ResumePastWarpOnlyForBegin) {
@@ -201,31 +236,28 @@ TEST(MotionStep, DriftWritesOnlyPose) {
     EXPECT_EQ(o->_drift_velocity_state, 0);
     // Its zeros now held, the next drift step logs nothing at all.
     EXPECT_TRUE(w.step({a}).writes.empty());
-    // A `_velocity` that is not a TGPoint3 (state 2) is Python's: drift.step
+    // A `_velocity` that is not a TGPoint3 (state 2) is refused: drift.step
     // reads v.x there and raises.
     w.m.set_i(a, Field::_velocity_state, 2);
-    const MotionResult rv = w.step({a});
-    EXPECT_EQ(rv.stop, MotionStop::PythonRow);
-    EXPECT_EQ(rv.reason, MotionReason::Unrepresentable);
+    EXPECT_TRUE(refused_one(w.step({a}), 0, MotionReason::Unrepresentable));
     w.m.set_fv(a, Field::_velocity, {1.0, 2.0, 3.0});
-    // A spin whose rate underflows to zero is Python's ZeroDivisionError.
+    // A spin whose rate underflows to zero is Python's ZeroDivisionError:
+    // refused (FallBack).
     w.m.set_fv(a, Field::_angular_velocity, {1e-200, 0.0, 0.0});
-    const MotionResult r2 = w.step({a});
-    EXPECT_EQ(r2.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r2.reason, MotionReason::FallBack);
+    EXPECT_TRUE(refused_one(w.step({a}), 0, MotionReason::FallBack));
 }
 
 TEST(MotionStep, UnrepresentableAngularSpace) {
     // _angular_space is pushed as Python's own test, `value == 0` (0 model,
     // 1 world), for an int or a bool; anything else (0.5, "0") is 2, and a
-    // spinning drifter with it is Python's (Task 5, Review Focus 4).
+    // spinning drifter with it is refused (Task 5, Review Focus 4; a
+    // refusal since Stage 3c).
     World w;
     const int64_t a = w.ship();
     w.m.set_fv(a, Field::_angular_velocity, {0.0, 0.0, 0.5});
     w.m.set_i(a, Field::_angular_space, 2);
     const MotionResult r = w.step({a});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.reason, MotionReason::Unrepresentable);
+    EXPECT_TRUE(refused_one(r, 0, MotionReason::Unrepresentable));
     EXPECT_EQ(w.rot(0)[0], 1.0);         // nothing written
     // Not spinning: the frame is never read, so the row is ours.
     w.m.set_fv(a, Field::_angular_velocity, {0.0, 0.0, 0.0});
@@ -271,7 +303,6 @@ TEST(MotionStep, FallbackAccelOnZeroLimits) {
     World w;
     const int64_t a = w.ship();
     const int64_t ies = w.m.register_row(Kind::Subsystem);
-    w.m.set_i(ies, Field::motion_ies_stock, 1);
     w.m.set_i(ies, Field::_is_on, 1);
     w.m.set_f(ies, Field::_power_percentage_wanted, 1.0);
     w.m.set_f(ies, Field::_max_speed, 6.3);
@@ -298,7 +329,6 @@ TEST(MotionStep, VelocityVectorLaw) {
     const int64_t a = w.ship();
     // A bare ship's limits are the snap; give it a real engine.
     const int64_t ies = w.m.register_row(Kind::Subsystem);
-    w.m.set_i(ies, Field::motion_ies_stock, 1);
     w.m.set_i(ies, Field::_is_on, 1);
     w.m.set_f(ies, Field::_power_percentage_wanted, 1.0);
     w.m.set_f(ies, Field::_max_condition, 100.0);
@@ -328,12 +358,11 @@ TEST(MotionStep, VelocityVectorLaw) {
     ASSERT_EQ(mv.size(), 4u);
     EXPECT_EQ(mv[0], x.velocity[0]);
     // A turn goal that owns the setpoint and that the mirror cannot
-    // represent is Python's, nothing written.
+    // represent is refused, nothing written.
     w.m.set_floats(a, Field::_turn_goal, {0.0});
     w.m.set_i(a, Field::turn_goal_owns_setpoint, 1);
     const MotionResult g = w.step({a});
-    EXPECT_EQ(g.stop, MotionStop::PythonRow);
-    EXPECT_EQ(g.reason, MotionReason::TurnGoal);
+    EXPECT_TRUE(refused_one(g, 0, MotionReason::TurnGoal));
     EXPECT_TRUE(g.writes.empty());
 }
 
@@ -355,7 +384,6 @@ TEST(MotionStep, SteersLocGoalFromRest) {
     World w;
     const int64_t a = w.ship();
     const int64_t ies = w.m.register_row(Kind::Subsystem);
-    w.m.set_i(ies, Field::motion_ies_stock, 1);
     w.m.set_i(ies, Field::_is_on, 1);
     w.m.set_f(ies, Field::_power_percentage_wanted, 1.0);
     w.m.set_f(ies, Field::_max_condition, 100.0);
@@ -395,7 +423,6 @@ TEST(MotionStep, AccelIsLawStepAndSkipsWhenUnchanged) {
     World w;
     const int64_t a = w.ship();
     const int64_t ies = w.m.register_row(Kind::Subsystem);
-    w.m.set_i(ies, Field::motion_ies_stock, 1);
     w.m.set_i(ies, Field::_is_on, 1);
     w.m.set_f(ies, Field::_power_percentage_wanted, 1.0);
     w.m.set_f(ies, Field::_max_condition, 100.0);
@@ -434,18 +461,17 @@ TEST(MotionStep, AccelIsLawStepAndSkipsWhenUnchanged) {
     EXPECT_EQ(r.writes[0].accel[0], 0.0);
     EXPECT_EQ(r.writes[0].accel[1], r.writes[0].velocity[1] / kDt);
     EXPECT_EQ(r.writes[0].accel[2], 0.0);
-    // A held acceleration the mirror cannot represent is Python's.
+    // A held acceleration the mirror cannot represent is refused.
     w.m.set_floats(a, Field::_acceleration, {0.0, 0.0, 0.0, 0.0});
     r = w.step({a});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.reason, MotionReason::Unrepresentable);
+    EXPECT_TRUE(refused_one(r, 0, MotionReason::Unrepresentable));
     EXPECT_TRUE(r.writes.empty());
 }
 
 // A stored goal steers only while it OWNS the setpoint (the row bit, Python's
 // former `goal[1] is setpoint`): a goal whose setpoint was written by anyone
-// else flies that setpoint, capped, and is never handed to Python even when
-// the mirror cannot represent it (Python would not steer it either).
+// else flies that setpoint, capped, and is never refused even when the
+// mirror cannot represent it (Python would not steer it either).
 TEST(MotionStep, GoalNotOwningTheSetpointIsNotSteered) {
     World w;
     const int64_t a = w.ship();
@@ -462,10 +488,10 @@ TEST(MotionStep, GoalNotOwningTheSetpointIsNotSteered) {
     w.m.set_floats(a, Field::_turn_goal, {0.0});  // unrepresentable
     r = w.step({a});
     EXPECT_EQ(r.stop, MotionStop::Done);
+    EXPECT_TRUE(r.refused.empty());
     w.m.set_i(a, Field::turn_goal_owns_setpoint, 1);
     r = w.step({a});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.reason, MotionReason::TurnGoal);
+    EXPECT_TRUE(refused_one(r, 0, MotionReason::TurnGoal));
 }
 
 // Untraced (the process), a commit still writes the row, and logs nothing.

@@ -35,7 +35,6 @@ except ImportError:
 from engine import host_loop
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
-from engine.appc import native_motion as nm
 from engine.appc import ship_motion
 from engine.appc.ship_iter import iter_ships
 from engine.core import frame_profiler as fp
@@ -83,8 +82,6 @@ class _Fight:
         # apply_hits computes.
         for s in self.scene.ships:
             s.SetRadius(RADIUS)
-        # Kernel M flies the motion stage (GameLoop.__init__ would).
-        nm.configure({})
 
     def tick(self):
         """One frame of one tick. An exception (the probe's throw) still

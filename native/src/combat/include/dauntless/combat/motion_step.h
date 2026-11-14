@@ -15,8 +15,10 @@
 // with the GIL released.
 //
 // The walk starts at rows[begin] and, per row, in Python's order:
-//   1. no live Object row, motion_stock 0, or an invalid transform: stop
-//      PythonRow (the row is Python's);
+//   1. no live Object row: stop PythonRow (NoRow: the live Python reference
+//      row flies a row-less ship until Stage 3e deletes native_combat._drop;
+//      spec 2026-11-14-native-app-stage3c-motion section 4.3, our design);
+//      an invalid transform: a refusal (BadTransform);
 //   2. immobile (_static or _stationary): next row;
 //   3. an in-system warp flight: stop WarpRow (Python runs
 //      warp_flight.step), unless resume_past_warp and this is rows[begin]
@@ -35,22 +37,27 @@
 //      "loc" goal reads the position after this tick's translate, the
 //      rotation before this tick's spin; the new setpoint (kSteer) feeds
 //      the angular law uncapped, and the goal keeps owning it. An owning
-//      goal the mirror cannot represent ([0]) stops PythonRow (TurnGoal);
+//      goal the mirror cannot represent ([0]) is a refusal (TurnGoal);
 //   7. the acceleration is the law's own output (Mark 2026-11-06), not
 //      dv/dt: step_vector_velocity's (v - v0) / dt on the powered step,
 //      zero (_no_thrust) on every other exit but the setpoint-less player
 //      (its helm owns it: nothing written). It is written to the mirror
 //      (kAccel) only when it differs bitwise from the mirror's
 //      _acceleration (or that is None); one the mirror cannot represent is
-//      Python's (Unrepresentable).
+//      a refusal (Unrepresentable).
 //
 // Each row is computed into locals and committed at its end. Anything the
 // kernel cannot answer as Python would -- an unrepresentable input (a
 // point-or-none state 2, a -2 ref, a 6-float setpoint), a Python exception
 // it would raise (math.cos of an infinity, a zero spin rate, the steering's
 // float division by zero or `x ** 2` overflow), a throw from
-// a helper (std::invalid_argument, "answer in Python") -- stops PythonRow at
-// that row with NOTHING of it written. A commit writes the store pose and
+// a helper (std::invalid_argument, "answer in Python") -- is a REFUSAL
+// (native App layer Stage 3c, spec section 4.3; our design): NOTHING of
+// that row is written (the ship does not move this tick), the row and its
+// reason are recorded in MotionResult::refused, and the walk goes on. No
+// row is handed to Python for a refusal, and none for a Python override or
+// patch of the motion surface (the Appc contract: the kernel reads the
+// engine's own state). A commit writes the store pose and
 // the mirror's _current_speed, _current_angular_velocity, _velocity,
 // _drift_velocity, _motion_vel, _acceleration and (steering)
 // _target_angular_velocity_setpoint, _fraction and turn_goal_owns_setpoint
@@ -70,9 +77,10 @@
 namespace dauntless::combat {
 
 enum class MotionStop : int32_t { Done = 0, WarpRow = 1, PythonRow = 2 };
+// None and NoRow (a PythonRow stop) or a refusal's reason (the rest).
 enum class MotionReason : int32_t {
-    None = 0, NoRow, NotStock, Unrepresentable, FallBack, BadTransform,
-    TurnGoal, kCount
+    None = 0, NoRow, Unrepresentable, FallBack, BadTransform, TurnGoal,
+    kCount
 };
 enum MotionWhat : uint8_t {
     kSpeed = 1, kAngVel = 2, kVelocity = 4, kDriftSet = 8, kDriftClear = 16,
@@ -94,11 +102,18 @@ struct MotionWrite {
     Vec3 setpoint;
 };
 
+// A row the walk refused: its position in `rows` and why.
+struct MotionRefusal {
+    int64_t at;
+    MotionReason reason;
+};
+
 struct MotionResult {
     MotionStop stop;
     int64_t at;
-    MotionReason reason;
+    MotionReason reason;              // None, or NoRow for a PythonRow stop
     std::vector<MotionWrite> writes;  // traced only (the tests')
+    std::vector<MotionRefusal> refused;  // in walk order, from `begin`
 };
 
 // ship_motion.FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU.

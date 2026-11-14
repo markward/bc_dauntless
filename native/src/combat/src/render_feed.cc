@@ -421,9 +421,10 @@ double commanded_impulse_frac(const Mirror& m, const ObjectRow& ship,
     if (ref != -1) {
         const SubsystemRow* ies =
             (ref == kRefUnrepresentable) ? nullptr : m.subsystem(ref);
-        // Our design: only the stock class's GetAuthoredMaxSpeed is read
-        // here (kernel M's own flag, native_combat._MOTION_IES_NAMES).
-        if (!ies || !ies->motion_ies_stock)
+        // The engine's own authored max speed, whatever a Python class
+        // overrides (the Appc contract; native App layer Stage 3c deleted
+        // the motion class flag this read was gated on).
+        if (!ies)
             throw RenderUnanswerable("impulse engine is not answerable");
         max_speed = ies->_max_speed;
     }

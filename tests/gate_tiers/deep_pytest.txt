@@ -774,9 +774,6 @@ tests/unit/test_native_k4_eligibility.py::test_k4_matches_select_eligible_with_s
 tests/unit/test_native_k4_eligibility.py::test_k4_nan_or_inf_is_refused_hull_only
 tests/unit/test_native_motion_differential.py
 tests/unit/test_native_motion_driver.py::test_audit_clean_with_native_motion
-tests/unit/test_native_motion_driver.py::test_patched_function_runs_the_stage_in_python
-tests/unit/test_native_motion_driver.py::test_subclass_row_runs_python
-tests/unit/test_native_motion_driver.py::test_switch_toggled_between_ticks_is_continuous
 tests/unit/test_native_motion_kernel.py::test_angular_caps
 tests/unit/test_native_motion_kernel.py::test_dirs_goals_are_steered_natively
 tests/unit/test_native_motion_mirror.py::test_audit_clean_after_a_headless_fight

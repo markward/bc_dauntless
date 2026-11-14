@@ -284,7 +284,6 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
     from tests.helpers import k1_fight as k1d
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.delenv("DAUNTLESS_NATIVE_MOTION", raising=False)
         golden_fight._patch_records(mp)
         import random
         random.seed(k1d.SEED)
