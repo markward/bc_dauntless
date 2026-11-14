@@ -77,7 +77,9 @@ def test_optional_point_none_round_trip():
 def test_bad_point_write_raises_type_error_and_keeps_value():
     o = _obj()
     o.ang = TGPoint3(1.0, 2.0, 3.0)
-    for bad in ((1.0, 2.0, 3.0), "x", 5, None):
+    numeric_string = TGPoint3(1.0, 2.0, 3.0)
+    numeric_string.y = "2.0"                # float() would take it: refused
+    for bad in ((1.0, 2.0, 3.0), "x", 5, None, numeric_string):
         with pytest.raises(TypeError):
             o.ang = bad                     # non-optional: None is bad too
     assert "_nslot" in o.__dict__
@@ -169,8 +171,10 @@ def test_row_less_storage_is_a_plain_attribute():
     o = _Pts()
     with pytest.raises(AttributeError):
         o.ang
-    with pytest.raises(AttributeError):
-        o.drift
+    # An optional point never written reads None with no row too, as it does
+    # with one (one behaviour for every reader; Stage 3c Task 5).
+    assert o.drift is None
+    assert "drift" not in o.__dict__
     o.ang = TGPoint3(1.0, 2.0, 3.0)
     o.mv = (1.0, 2.0, 3.0, 4.0)
     assert _xyz(o.ang) == (1.0, 2.0, 3.0)

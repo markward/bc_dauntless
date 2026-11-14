@@ -53,7 +53,7 @@ from dataclasses import dataclass
 import App
 import math
 
-from engine.appc import drift, native_combat, tractor, warp_flight, warp_state
+from engine.appc import drift, tractor, warp_flight, warp_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.subsystems import impulse_fractions, impulse_output_fraction
@@ -176,8 +176,8 @@ def step_vector_velocity(ship, forward, current_speed: float, target_speed: floa
     course 32 deg off the nose.
 
     The vector lives on the ship, ``_motion_vel = (vx, vy, vz, speed)``
-    (mirrored for kernel M), so the AI integrator and the player's helm
-    share it across hand-offs. Returns (vx, vy, vz, speed): speed is the
+    (owned by its mirror row, which kernel M writes too), so the AI
+    integrator and the player's helm share it across hand-offs. Returns (vx, vy, vz, speed): speed is the
     vector's length, negative when it points behind the nose, or exactly
     ``target_speed`` once the vector lands on its target.
 
@@ -201,7 +201,7 @@ def step_vector_velocity(ship, forward, current_speed: float, target_speed: floa
     ``snap``: a ship with no authored linear limits takes the whole gap in
     one step (``accel * dt``, accel = FALLBACK_MAX_ACCEL), as the scalar
     ramp did; a ship whose live accel is 0 still closes at gap / tau."""
-    mv = ship.__dict__.get("_motion_vel")
+    mv = ship._motion_vel
     if mv is None or current_speed != mv[3]:
         vel = (forward.x * current_speed, forward.y * current_speed, forward.z * current_speed)
     else:
@@ -431,12 +431,15 @@ def _step_after_warp(ship, dt: float) -> None:
     # A stored turn goal (TurnToward* / TurnDirectionsToDirections) re-plans
     # every tick while it still owns the setpoint, as the original's does; its
     # rate is not capped at MaxAngularVelocity (ShipClass._steer_turn_goal).
-    goal = ship.__dict__.get("_turn_goal")
-    steering = goal is not None and av is not None and goal[1] is av
+    # The goal owns the setpoint while _turn_goal_owns_setpoint holds (the
+    # row bit that replaced `goal[1] is av`: owned points are fresh copies).
+    goal = ship._turn_goal
+    steering = (goal is not None and av is not None
+                and ship._turn_goal_owns_setpoint)
     if steering:
         ship._steer_turn_goal(dt, em.max_ang_accel if em.has_angular else 0.0)
         av = ship._target_angular_velocity_setpoint
-    frac = ship.__dict__.get("_target_angular_velocity_fraction")
+    frac = ship._target_angular_velocity_fraction
     if frac is not None and em.has_angular:
         tx, ty, tz = (frac.x * em.max_ang_vel, frac.y * em.max_ang_vel, frac.z * em.max_ang_vel)
     elif av is None:
@@ -456,14 +459,14 @@ def _step_after_warp(ship, dt: float) -> None:
         # 5.05 s, stop mirrored, every axis and power level; a diagonal turn's
         # TOTAL rate follows the same curve, 0.707 of it per axis --
         # stbc-oracle motion2 / motion_check / motion3).
-        cav.x, cav.y, cav.z = law_step_vector((cav.x, cav.y, cav.z), (tx, ty, tz), aa, dt)
+        nx, ny, nz = law_step_vector((cav.x, cav.y, cav.z), (tx, ty, tz), aa, dt)
     else:
         ang_step = FALLBACK_MAX_ACCEL * dt
-        cav.x = _ramp_toward(cav.x, tx, ang_step)
-        cav.y = _ramp_toward(cav.y, ty, ang_step)
-        cav.z = _ramp_toward(cav.z, tz, ang_step)
-    # In place, so the descriptor never saw it: the mirror is a copy.
-    native_combat.push_field(ship, "_current_angular_velocity")
+        nx = _ramp_toward(cav.x, tx, ang_step)
+        ny = _ramp_toward(cav.y, ty, ang_step)
+        nz = _ramp_toward(cav.z, tz, ang_step)
+    # A whole value: the field is owned by the row (a read is a copy).
+    ship._current_angular_velocity = TGPoint3(nx, ny, nz)
 
     _integrate_rotation(ship, dt)
 

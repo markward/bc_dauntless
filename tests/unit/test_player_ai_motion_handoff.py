@@ -139,8 +139,8 @@ def test_ai_removal_resyncs_angular_rates_with_sign_mapping():
     player = _player_with_ies()
     player.SetAI(object())
     pc.apply(player, _DT, _Host())
-    cav = player._current_angular_velocity
-    cav.x, cav.y, cav.z = 0.6, -0.9, 0.9
+    # A whole value: the field is owned by the row, a read is a copy.
+    player._current_angular_velocity = TGPoint3(0.6, -0.9, 0.9)
 
     player.ClearAI()
     pc.apply(player, _DT, _Host())

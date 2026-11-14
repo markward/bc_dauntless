@@ -47,6 +47,7 @@ from engine.appc.subsystems import ImpulseEngineSubsystem
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from tests.helpers import effect_split, headless_mission
+from tests.helpers.attr_view import AttrView
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k1_fight import _seed_every_rng
 
@@ -105,18 +106,21 @@ def _flight(ship):
 
 def _motion_row(ship):
     d = ship.__dict__
+    # The fields kernel M writes are owned by the row since Stage 3c: read
+    # through their descriptors (AttrView), never the instance dict.
+    a = AttrView(ship)
     ies = ship.GetImpulseEngineSubsystem()
     online, output = subsystems.impulse_fractions(ies)
     em = _effective_motion(ship)
     consumed = d.get("_warp_consumed")
     space = d.get("_angular_space")
-    speed = d.get("_current_speed")
+    speed = a.get("_current_speed")
     return ["motion", ship.GetName(),
             None if speed is None else _f(speed),
-            _vec(d.get("_current_angular_velocity")),
-            _vec(d.get("_drift_velocity")),
+            _vec(a.get("_current_angular_velocity")),
+            _vec(a.get("_drift_velocity")),
             _setpoint(d.get("_speed_setpoint")),
-            _vec(d.get("_target_angular_velocity_setpoint")),
+            _vec(a.get("_target_angular_velocity_setpoint")),
             _vec(d.get("_angular_velocity")),
             None if space is None else int(space),
             _flight(ship),
@@ -393,7 +397,7 @@ def run(mp, env, ticks):
         if warp_state.is_arriving(cast["Arriver"]):
             seen["arriving"] += 1
         seen["drift_set"].append(
-            cast["Cripple"].__dict__.get("_drift_velocity") is not None)
+            cast["Cripple"]._drift_velocity is not None)
         (player_before if t < TICK_PLAYER else player_after).add(
             _pos(player))
         ramp = cast["Ramp"]

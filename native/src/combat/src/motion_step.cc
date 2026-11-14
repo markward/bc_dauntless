@@ -383,11 +383,11 @@ struct Plan {
 
 constexpr Vec3 kNoThrust{0.0, 0.0, 0.0};
 
-// `ship._acceleration = a` (step_vector_velocity, _no_thrust): logged
+// `ship._acceleration = a` (step_vector_velocity, _no_thrust): committed
 // (kAccel) only when `a` differs BITWISE from the mirror's (-0.0 is not
-// 0.0) or the mirror's is None; equal bits leave Python's value as it is,
-// which is what Python's write would store. A value the mirror cannot
-// represent (4 zeros) is Python's.
+// 0.0) or the mirror's is None; equal bits leave the row as it is, which is
+// what Python's write would store. A value the mirror cannot represent (4
+// zeros) is Python's.
 void record_accel(const ObjectRow& o, const Vec3& a, MotionWrite& w) {
     const std::vector<double>& held = o._acceleration;
     if (!(held.empty() || held.size() == 3))
@@ -660,15 +660,15 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     w.what |= kVelocity;
 
     // -- Angular: the law on the rate vector --
-    // `steering = goal is not None and av is not None and goal[1] is av`.
-    // The mirror holds the goal's spec, not whose setpoint goal[1] is: a
-    // stored goal with a setpoint steers, which agrees with Python because
-    // every other writer that rebinds the setpoint to an object clears the
-    // goal (native_combat.TurnGoalField). The steering runs after the
-    // translate (a "loc" goal reads the moved position) and before the
-    // spin, and its setpoint is not capped at MaxAngularVelocity.
+    // `steering = goal is not None and av is not None and goal owns av`:
+    // the row's turn_goal_owns_setpoint, which Python sets where it steered
+    // (goal[1] = setpoint, before Stage 3c) and clears where it rebinds the
+    // setpoint or the goal. The steering runs after the translate (a "loc"
+    // goal reads the moved position) and before the spin, and its setpoint
+    // is not capped at MaxAngularVelocity.
     const std::vector<double>& goal = o._turn_goal;
-    const bool steering = !goal.empty() && av_state == 1;
+    const bool steering =
+        !goal.empty() && av_state == 1 && o.turn_goal_owns_setpoint != 0;
     Vec3 av = o._target_angular_velocity_setpoint;
     int64_t frac_state = o._target_angular_velocity_fraction_state;
     if (steering) {
@@ -678,7 +678,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
                             o._current_angular_velocity, dt, max_ang_accel,
                             sp)) {
             // `_target_angular_velocity_setpoint = target`, the fraction
-            // None, `goal[1] = target`.
+            // None, the goal still owning it.
             av = sp;
             frac_state = 0;
             w.setpoint = sp;
@@ -717,10 +717,10 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     return p;
 }
 
-// Write a computed row: the store pose, the mirror's motion fields, and
-// its log entry.
+// Write a computed row: the store pose and the mirror's motion fields (the
+// row owns them: nothing goes back to Python), and, traced, its log entry.
 void commit(Mirror& m, TransformStore& store, int64_t h, uint32_t row,
-            const Plan& p, std::vector<MotionWrite>& writes) {
+            const Plan& p, std::vector<MotionWrite>* writes) {
     const ObjectRow& o = *m.object(h);
     const auto xi = static_cast<uint32_t>(o.xform_index);
     const auto xg = static_cast<uint32_t>(o.xform_gen);
@@ -750,26 +750,30 @@ void commit(Mirror& m, TransformStore& store, int64_t h, uint32_t row,
         m.set_fv(h, Field::_target_angular_velocity_setpoint,
                  {w.setpoint[0], w.setpoint[1], w.setpoint[2]});
         m.set_fv(h, Field::_target_angular_velocity_fraction, {});
+        m.set_i(h, Field::turn_goal_owns_setpoint, 1);
     }
-    writes.push_back(w);
-    writes.back().row = row;
+    if (writes != nullptr) {
+        writes->push_back(w);
+        writes->back().row = row;
+    }
 }
 
 }  // namespace
 
 MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
                          const std::vector<int64_t>& rows, int64_t player,
-                         double dt, int64_t begin, bool resume_past_warp) {
+                         double dt, int64_t begin, bool resume_past_warp,
+                         bool trace) {
     const auto n = static_cast<int64_t>(rows.size());
     if (begin < 0 || begin > n)
         throw std::invalid_argument("combat motion: begin " +
                                     std::to_string(begin) + " outside the " +
                                     std::to_string(n) + " rows");
     MotionResult r{MotionStop::Done, n, MotionReason::None, {}};
-    // At most one write per row: reserved up front, so commit's append
-    // never allocates (and never throws) after a row's store and mirror
-    // writes.
-    r.writes.reserve(static_cast<size_t>(n - begin));
+    // Traced: at most one write per row, reserved up front, so commit's
+    // append never allocates (and never throws) after a row's store and
+    // mirror writes.
+    if (trace) r.writes.reserve(static_cast<size_t>(n - begin));
     for (int64_t i = begin; i < n; ++i) {
         Plan p;
         try {
@@ -794,7 +798,7 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
         }
         if (p.commit)
             commit(m, store, rows[static_cast<size_t>(i)],
-                   static_cast<uint32_t>(i), p, r.writes);
+                   static_cast<uint32_t>(i), p, trace ? &r.writes : nullptr);
     }
     return r;
 }

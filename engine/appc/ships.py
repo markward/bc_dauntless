@@ -108,32 +108,38 @@ class ShipClass(DamageableObject):
     _invincible = native_combat.NativeField(bool, key="Object._invincible")
     # A rebind may change has_posed_parts (native_combat.PosedPartsField).
     _articulation_poses = native_combat.PosedPartsField()
-    # The native motion kernel's inputs (native motion phase 2). Python
-    # stays the authority. `_current_angular_velocity` is ramped IN PLACE
-    # (ship_motion, host_loop._PlayerControl): each such writer pushes
-    # (native_combat.push_field) after its component writes.
-    # KNOWN, NOT GUARDED: the mirror float()s what it is given, so a string
-    # written straight into `_current_speed` (or into a component of one of
-    # the points below) mirrors as a number the kernel flies, where Python
-    # would raise in the ramp. No engine writer does this (every setter
-    # stores a float); no behaviour change is made for it.
-    _current_speed = native_combat.NativeField(float)
-    _current_angular_velocity = native_combat.NativeField(
-        native_combat.POINT_OR_NONE)
-    _drift_velocity = native_combat.NativeOptionalField(
-        native_combat.POINT_OR_NONE, absent=None)
-    _target_angular_velocity_setpoint = native_combat.NativeField(
-        native_combat.POINT_OR_NONE)
+    # The motion fields kernel M writes, OWNED by the C++ mirror row (native
+    # App layer Stage 3c, spec 2026-11-14 section 4.1; our design): the row
+    # is the only copy while the ship has one, a read is the row's value (a
+    # point is a FRESH TGPoint3: edit a copy and nothing changes, so every
+    # writer writes a whole value) and a write of a value the row cannot
+    # hold raises TypeError at the setter. With no row they are plain
+    # attributes (native_combat.OwnedField). `_current_speed` is a float;
+    # `_current_angular_velocity` (the body rate) a TGPoint3; the inertial
+    # drift snapshot, the angular setpoint and the keyboard turn fraction
+    # TGPoint3 or None; the motion law's velocity vector `(vx, vy, vz,
+    # speed)` and commanded acceleration `(ax, ay, az)` (GetAccelerationTG)
+    # tuples or None.
+    _current_speed = native_combat.OwnedField(float)
+    _current_angular_velocity = native_combat.OwnedPoint()
+    _drift_velocity = native_combat.OwnedPoint(optional=True)
+    _target_angular_velocity_setpoint = native_combat.TurnGoalSetpoint(
+        optional=True)
+    _motion_vel = native_combat.OwnedOptTuple(4)
+    _acceleration = native_combat.OwnedOptTuple(3)
+    _target_angular_velocity_fraction = native_combat.OwnedPoint(
+        optional=True)
+    # The stored turn goal still owns the angular setpoint (it steers it):
+    # Python's former `_turn_goal[1] is _target_angular_velocity_setpoint`,
+    # which fresh-copy reads cannot keep. Set by the goal's steering
+    # (_steer_turn_goal; kernel M's steer in C++), cleared by any other
+    # setpoint write and by a new goal (native_combat.TurnGoalSetpoint,
+    # TurnGoalField).
+    _turn_goal_owns_setpoint = native_combat.OwnedField(
+        bool, key="turn_goal_owns_setpoint")
+    # Kernel M's pushed inputs: SetSpeed's command, and the stored turn
+    # goal's spec (kernel M steers it: native_combat.TurnGoalField).
     _speed_setpoint = native_combat.SpeedSetpointField()
-    # The motion law's state (ship_motion.step_vector_velocity, the angular
-    # law): the velocity vector, `(vx, vy, vz, speed)` or None; its
-    # commanded acceleration, `(ax, ay, az)` or None (GetAccelerationTG);
-    # the keyboard turn fraction; and the stored turn goal's spec (kernel M
-    # steers it: native_combat.TurnGoalField).
-    _motion_vel = native_combat.MotionVelField()
-    _acceleration = native_combat.AccelerationField()
-    _target_angular_velocity_fraction = native_combat.NativeField(
-        native_combat.POINT_OR_NONE)
     _turn_goal = native_combat.TurnGoalField()
     _stationary = native_combat.NativeField(bool)
     _insystem_warp_transit = native_combat.PresenceField()
@@ -263,6 +269,7 @@ class ShipClass(DamageableObject):
         self._acceleration = None
         self._target_angular_velocity_fraction = None
         self._turn_goal = None
+        self._turn_goal_owns_setpoint = False
         self._current_speed: float = 0.0
         self._current_angular_velocity: TGPoint3 = TGPoint3(0.0, 0.0, 0.0)
         # Active in-system warp: a warp_flight.WarpFlight while the ship is
@@ -449,7 +456,7 @@ class ShipClass(DamageableObject):
         self._target_angular_velocity_setpoint = TGPoint3(vec.x, vec.y, vec.z)
         self._target_angular_velocity_fraction = None
         # Any other angular command ends a stored turn goal (it steered only
-        # while it owned the setpoint), so kernel M flies the row again.
+        # while it owned the setpoint).
         self._turn_goal = None
 
     def GetAngularVelocityTG(self) -> TGPoint3:
@@ -459,8 +466,8 @@ class ShipClass(DamageableObject):
         it read (0, 0, 0) mid-turn. The original reports the live rate
         (stbc-oracle telemetry xm `w`); the drop-and-watch camera predicts the
         target's rotation from it."""
-        cav = self.__dict__.get("_current_angular_velocity")
-        if cav is None or not (cav.x or cav.y or cav.z):
+        cav = self._current_angular_velocity
+        if not (cav.x or cav.y or cav.z):
             # Not turning under its own controller: a drifter or rock spins by
             # SetAngularVelocity (engine.appc.drift, rocks.motion) -- that field.
             return super().GetAngularVelocityTG()
@@ -469,8 +476,8 @@ class ShipClass(DamageableObject):
         return v
 
     def GetAngularVelocity(self, space: int = None) -> TGPoint3:
-        cav = self.__dict__.get("_current_angular_velocity")
-        if cav is None or not (cav.x or cav.y or cav.z):
+        cav = self._current_angular_velocity
+        if not (cav.x or cav.y or cav.z):
             return super().GetAngularVelocity() if space is None else super().GetAngularVelocity(space)
         import App
         if space == getattr(App.PhysicsObjectClass, "DIRECTION_MODEL_SPACE", 1):
@@ -523,10 +530,9 @@ class ShipClass(DamageableObject):
         # Zero-speed setpoint (model-forward dir) so the integrator holds at 0.
         self._speed_setpoint = (0.0, TGPoint3(0.0, 1.0, 0.0), 0)
         self._target_angular_velocity_setpoint = TGPoint3(0.0, 0.0, 0.0)
-        # The fresh setpoint is no goal's: a stored turn goal can never own
-        # it again (ship_motion steers only while `goal[1] is` the setpoint),
-        # so it ends here, as every other angular command ends it -- and
-        # kernel M, which steers any stored goal with a setpoint, agrees.
+        # The fresh setpoint is no goal's (its write cleared
+        # _turn_goal_owns_setpoint): the stored goal ends here, as every other
+        # angular command ends it.
         self._turn_goal = None
         self._end_in_system_warp("stopped")     # see SetAI
 
@@ -774,14 +780,15 @@ class ShipClass(DamageableObject):
         Returns (primary_angle, roll_angle).
         """
         import math as _math
-        goal = self.__dict__.get("_turn_goal")
+        goal = self._turn_goal
         vecs = self._turn_goal_vectors(goal[0]) if goal is not None else None
         if vecs is None:
             return 0.0, 0.0
         av_x, av_y, av_z, primary_angle, roll_angle = self._turn_rotation(*vecs)
         R = self.GetWorldRotation()
-        cav = self.__dict__.get("_current_angular_velocity")
-        w = TGPoint3(cav.x, cav.y, cav.z) if cav is not None else TGPoint3(0.0, 0.0, 0.0)
+        # A copy: a row-less ship's read is its own stored point.
+        cav = self._current_angular_velocity
+        w = TGPoint3(cav.x, cav.y, cav.z)
         w.MultMatrixLeft(R)                                  # world
         theta = (av_x * av_x + av_y * av_y + av_z * av_z) ** 0.5
         if not max_aa or max_aa <= 0.0:
@@ -805,11 +812,12 @@ class ShipClass(DamageableObject):
         target = _to_body(R, TGPoint3(w.x + ax * BC_IMPULSE_TAU, w.y + ay * BC_IMPULSE_TAU,
                                       w.z + az * BC_IMPULSE_TAU))
         # Written directly, not through SetTargetAngularVelocityDirect: the goal
-        # owns this setpoint object, and any other angular command replaces it
-        # (ship_motion only re-steers while they are still the same object).
+        # owns this setpoint, and any other angular command replaces it (the
+        # step re-steers only while _turn_goal_owns_setpoint holds: the
+        # setpoint write clears it, so it is set after).
         self._target_angular_velocity_setpoint = target
         self._target_angular_velocity_fraction = None
-        goal[1] = target
+        self._turn_goal_owns_setpoint = True
         return primary_angle, roll_angle
 
     def TurnTowardOrientation(self, vForward, vUp):

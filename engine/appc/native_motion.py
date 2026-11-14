@@ -4,14 +4,13 @@ The kernel (native/src/combat/src/motion_step.cc) is a bit-exact port of
 ``ship_motion._step_ship_motion`` (the motion law's acceleration included:
 ``step_vector_velocity``, ``_no_thrust``; a stored turn goal's steering:
 ``ShipClass._steer_turn_goal``) and ``drift.step``; it writes the
-transform store and the mirror itself, and logs the Python attributes the
-step would have written -- an acceleration only when it differs bitwise
-from the one the ship holds, so a drifting or immobile row logs nothing
-once it holds its zero (its first tick logs that zero, over the ``None``
-a new ship starts with). Its two bindings: ``combat_motion_compute``
-returns that log (``_apply_writes_py`` below is THE REFERENCE applier),
-``combat_motion_step`` applies it by C
-(native/src/host/motion_write_apply.cc, store for store the reference's).
+transform store and the mirror rows itself, and nothing more: the motion
+fields it writes (``_current_speed``, ``_current_angular_velocity``,
+``_velocity``, ``_drift_velocity``, ``_motion_vel``, ``_acceleration``, the
+angular setpoint and turn fraction, ``_turn_goal_owns_setpoint``) are OWNED
+by the rows (native App layer Stage 3c, spec 2026-11-14 section 4.1; our
+design), so Python reads them there through their descriptors and no write
+reaches a Python object. Its binding: ``combat_motion_step``.
 
 THE DRIVER (Task 5). ``ship_motion.tick_all_ship_motion`` calls ``step_all``
 while ``enabled()``: the switch (``DAUNTLESS_NATIVE_MOTION``, on unless
@@ -56,13 +55,12 @@ loop the reference.
   ships registered is therefore seen.
 
 * A RAISE out of ``combat_motion_step`` (anything that is not a stop: a
-  bad_alloc mid-walk, the GIL probe's throw, a store the C applier could not
-  make) may have left rows the kernel committed -- store and mirror written
-  -- without their Python attributes. The rule: every row of that call from
-  ``begin`` is resynced from Python (mirror := Python; poses stay where the
-  store has them, which is where Python sees them), nothing more runs this
-  tick, natively or in Python (no row is ever moved twice), and the
-  exception propagates, as a raise in the Python loop does (``raised``).
+  bad_alloc mid-walk, the GIL probe's throw) leaves the rows the kernel
+  committed as committed (the rows own their fields). The rule: every row of
+  that call from ``begin`` is resynced from Python (its pushed inputs; the
+  owned fields stay the row's), nothing more runs this tick, natively or in
+  Python (no row is ever moved twice), and the exception propagates, as a
+  raise in the Python loop does (``raised``).
 """
 import operator
 import os
@@ -93,111 +91,8 @@ REASONS = ("None", "NoRow", "NotStock", "Unrepresentable", "FallBack",
 #: The driver's own reason: an instance attribute shadows a motion method.
 INSTANCE = "Instance"
 
-# MotionWrite.what bits (motion_step.h MotionWhat)
-K_SPEED, K_ANG_VEL, K_VELOCITY, K_DRIFT_SET, K_DRIFT_CLEAR = 1, 2, 4, 8, 16
-K_MOTION_VEL, K_ACCEL, K_STEER = 32, 64, 128
-
 # The compute timer's kernel index (host_bindings.cc compute_kernel).
 _KERNEL_M = 5
-
-
-# ── The reference applier (Task 4) ───────────────────────────────────────────
-
-def _store_speed(ship, speed, _cav, _vel, _drift, _mv, _acc, _sp) -> None:
-    ship.__dict__["_current_speed"] = speed
-
-
-def _store_motion_vel(ship, _speed, _cav, _vel, _drift, mv, _acc,
-                      _sp) -> None:
-    ship.__dict__["_motion_vel"] = tuple(mv)
-
-
-def _store_accel(ship, _speed, _cav, _vel, _drift, _mv, acc, _sp) -> None:
-    ship.__dict__["_acceleration"] = tuple(acc)
-
-
-def _store_cav(ship, _speed, cav, _vel, _drift, _mv, _acc, _sp) -> None:
-    # In place, on the existing object: Python's step ramps it in place, and
-    # anything holding it (host_loop._PlayerControl's seed) must see it.
-    c = ship.__dict__["_current_angular_velocity"]
-    c.x, c.y, c.z = cav
-
-
-def _store_velocity(ship, _speed, _cav, vel, _drift, _mv, _acc,
-                    _sp) -> None:
-    ship.__dict__["_velocity"] = TGPoint3(*vel)
-
-
-def _store_drift_set(ship, _speed, _cav, _vel, drift, _mv, _acc,
-                     _sp) -> None:
-    ship.__dict__["_drift_velocity"] = TGPoint3(*drift)
-
-
-def _store_drift_clear(ship, _speed, _cav, _vel, _drift, _mv, _acc,
-                       _sp) -> None:
-    ship.__dict__["_drift_velocity"] = None
-
-
-def _store_steer(ship, _speed, _cav, _vel, _drift, _mv, _acc,
-                 setpoint) -> None:
-    # ShipClass._steer_turn_goal's three writes: the setpoint, a new point
-    # the goal owns (goal[1] is it, so Python's next step steers it too),
-    # and the keyboard turn fraction cleared.
-    sp = TGPoint3(*setpoint)
-    ship.__dict__["_target_angular_velocity_setpoint"] = sp
-    ship.__dict__["_target_angular_velocity_fraction"] = None
-    ship.__dict__["_turn_goal"][1] = sp
-
-
-# (bit, store), in the order Python's step writes them -- near enough: Python
-# writes `_acceleration` inside step_vector_velocity, before the speed, and
-# the steered setpoint after the velocity, as here. The order decides only
-# which exception surfaces first when a store raises (every store is
-# applied either way); the final state is identical.
-_STORES = ((K_DRIFT_CLEAR, _store_drift_clear), (K_DRIFT_SET, _store_drift_set),
-           (K_MOTION_VEL, _store_motion_vel), (K_SPEED, _store_speed),
-           (K_VELOCITY, _store_velocity), (K_STEER, _store_steer),
-           (K_ANG_VEL, _store_cav), (K_ACCEL, _store_accel))
-_NO_VALUES = ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-_NO_SETPOINT = (0.0, 0.0, 0.0)
-
-
-def _apply_writes_py(ships, writes) -> None:
-    """Store the kernel's writes into the Python objects, THE REFERENCE.
-
-    `writes` is combat_motion_compute's log, [(row, what, speed, (cx, cy,
-    cz), (vx, vy, vz), (dx, dy, dz), (mx, my, mz, mspeed), (ax, ay, az),
-    (sx, sy, sz)), ...] (a 6-tuple leaves the last three zero, an 8-tuple
-    the setpoint); `ships[row]` is the ship. Each store is a quiet
-    ``__dict__`` write (no push: the kernel already wrote the mirror, and
-    the pose is in the transform store): ``_motion_vel = (mx, my, mz,
-    mspeed)``; ``_current_speed``; ``_current_angular_velocity``'s x/y/z
-    set in place on its existing object; ``_velocity = TGPoint3(...)``;
-    ``_drift_velocity = TGPoint3(...)`` or ``None``; the steered setpoint
-    (``_target_angular_velocity_setpoint = sp = TGPoint3(sx, sy, sz)``,
-    the fraction ``None``, ``_turn_goal[1] = sp``); ``_acceleration = (ax,
-    ay, az)``.
-
-    A RAISE PART-WAY (as the damage applier, combat_write_apply.h): the kernel has
-    already written every value to the mirror, so when one store raises the
-    rest are still applied, in order, and the first exception is then
-    re-raised -- the Python objects still equal the mirror except for the
-    store that raised."""
-    first = None
-    for entry in writes:
-        row, what, speed, cav, vel, drift = entry[:6]
-        mv, acc = entry[6:8] if len(entry) >= 8 else _NO_VALUES
-        sp = entry[8] if len(entry) == 9 else _NO_SETPOINT
-        ship = ships[row]
-        for bit, store in _STORES:
-            if what & bit:
-                try:
-                    store(ship, speed, cav, vel, drift, mv, acc, sp)
-                except BaseException as e:       # noqa: BLE001 -- re-raised
-                    if first is None:
-                        first = e
-    if first is not None:
-        raise first
 
 
 # ── The switch and the counts ────────────────────────────────────────────────
@@ -604,10 +499,9 @@ def _step_set(objs, dt) -> bool:
     step = _h.combat_motion_step
     while True:
         try:
-            # Includes the kernel's compute (motion.kernel) and the C
-            # write-back into each ship's __dict__.
+            # Includes the kernel's compute (motion.kernel).
             with _prof.scope("motion.step"):
-                stop, at, reason = step(ships, handles, _player_handle(), dt,
+                stop, at, reason = step(handles, _player_handle(), dt,
                                         begin, resume)
         except BaseException:
             _counts["raised"] += 1
@@ -665,15 +559,16 @@ def _python_rest(objs, start, dt) -> None:
 
 
 def _resync(ships) -> None:
-    """Every row of `ships` pushed again from its Python object (a raise out
-    of combat_motion_step: module docstring)."""
+    """Every row of `ships` pushed again from its Python object, its owned
+    fields left as the row holds them (a raise out of combat_motion_step:
+    module docstring)."""
     nc = native_combat
     for ship in ships:
         h = ship.__dict__.get("_nslot")
         if h is None or nc._registry.get(h) is not ship:
             continue
         try:
-            nc._push_all(ship, h)
+            nc._push_all(ship, h, owned=False)
         except Exception as e:      # noqa: BLE001 -- the raise in flight wins
             nc._log_once(("motion-resync", type(e)),
                          "native motion: a resync after a kernel raise "

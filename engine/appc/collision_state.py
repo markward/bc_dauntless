@@ -136,7 +136,7 @@ def push_chunk(chunk) -> None:
     if ck is None:
         return
     loc, vel = chunk._loc, chunk._vel
-    cav = chunk.__dict__.get("_current_angular_velocity")
+    cav = chunk._current_angular_velocity
     s = chunk.__dict__.get("_containing_set")
     sh = s.__dict__.get("_nslot", -1) if s is not None else -1
     _h().combat_coll_chunk_push(

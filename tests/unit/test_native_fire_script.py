@@ -443,7 +443,7 @@ class _Scene:
         if isinstance(self.target, PhysicsObjectClass):
             self.target.SetVelocity(TGPoint3(60.0 * ((k % 3) - 1),
                                              45.0 * ((k % 2) * 2 - 1), 7.0))
-            self.target.__dict__["_acceleration"] = (0.0, 0.0, 9.0 * (k % 4))
+            self.target._acceleration = (0.0, 0.0, 9.0 * (k % 4))
         return self.ours
 
     # A side effect with an effect of its own (Review Focus 4).
@@ -496,10 +496,13 @@ class _Scene:
             self.target.SetAngleAxisRotation(angle, axis)
         if isinstance(self.target, PhysicsObjectClass):
             self.target.SetVelocity(velocity)
+            # A ship's `_acceleration` is owned by its row (Stage 3c): an
+            # attribute write; "missing" is a ship's None, and a plain
+            # physics object's absent attribute (the class default).
             if accel_mode == "tuple":
-                self.target.__dict__["_acceleration"] = accel
-            elif accel_mode == "none":
-                self.target.__dict__["_acceleration"] = None
+                self.target._acceleration = accel
+            elif accel_mode == "none" or isinstance(self.target, ShipClass):
+                self.target._acceleration = None
             else:
                 self.target.__dict__.pop("_acceleration", None)
         if opt.get("aliasing"):
@@ -1290,3 +1293,24 @@ def test_a_target_with_a_non_dict___dict___is_read_through_python(
     stats = ai_native.stats()["fire"]
     assert stats["native"] == 6, stats
     assert stats["object_fallbacks"].get("surface", 0) > 0, stats
+
+
+def test_fire_script_reads_row_acceleration():
+    """Review Focus 5 (Stage 3c Task 5): the native FireScript's
+    GetAccelerationTG read (PredictTargetLocation's input) sees what the
+    ship holds. `_acceleration` is owned by the C++ row, so a read of the
+    instance __dict__ would see nothing and silently aim with zero
+    acceleration (objects.py's GetAccelerationTG docstring: the AI then
+    fires 21-32% more torpedoes than BC)."""
+    from engine.appc import native_combat as nc
+    nc.reset()
+    nc.configure({})
+    try:
+        ship = App.ShipClass_Create("Accel")
+        assert "_nslot" in ship.__dict__
+        ship._acceleration = (1.0, 2.0, 3.0)
+        assert _h.combat_ai_fire_read_acceleration(ship) == (1.0, 2.0, 3.0)
+        ship._acceleration = None
+        assert _h.combat_ai_fire_read_acceleration(ship) == (0.0, 0.0, 0.0)
+    finally:
+        nc.reset()

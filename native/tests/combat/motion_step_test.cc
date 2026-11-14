@@ -57,7 +57,9 @@ struct World {
     }
     MotionResult step(const std::vector<int64_t>& rows, int64_t player = -1,
                       int64_t begin = 0, bool resume = false) {
-        return motion_step(m, store, rows, player, kDt, begin, resume);
+        // Traced: the tests read what each row committed.
+        return motion_step(m, store, rows, player, kDt, begin, resume,
+                           /*trace=*/true);
     }
 };
 
@@ -325,8 +327,10 @@ TEST(MotionStep, VelocityVectorLaw) {
     const std::vector<double> mv = w.m.get_floats(a, Field::_motion_vel);
     ASSERT_EQ(mv.size(), 4u);
     EXPECT_EQ(mv[0], x.velocity[0]);
-    // A turn goal the mirror cannot represent is Python's, nothing written.
+    // A turn goal that owns the setpoint and that the mirror cannot
+    // represent is Python's, nothing written.
     w.m.set_floats(a, Field::_turn_goal, {0.0});
+    w.m.set_i(a, Field::turn_goal_owns_setpoint, 1);
     const MotionResult g = w.step({a});
     EXPECT_EQ(g.stop, MotionStop::PythonRow);
     EXPECT_EQ(g.reason, MotionReason::TurnGoal);
@@ -363,11 +367,13 @@ TEST(MotionStep, SteersLocGoalFromRest) {
     w.m.set_ref(a, Field::_impulse_engine_subsystem, ies);
     w.setpoints(a, 0.0);
     w.m.set_floats(a, Field::_turn_goal, {1.0, 100.0, 0.0, 0.0});
+    w.m.set_i(a, Field::turn_goal_owns_setpoint, 1);
     const MotionResult r = w.step({a});
     ASSERT_EQ(r.stop, MotionStop::Done);
     ASSERT_EQ(r.writes.size(), 1u);
     const MotionWrite& x = r.writes[0];
     EXPECT_TRUE(x.what & kSteer);
+    EXPECT_EQ(w.m.get_i(a, Field::turn_goal_owns_setpoint), 1);
     const Vec3 want{0.0, 0.0, -0x1.eb851eb851eb6p-4};
     EXPECT_EQ(x.setpoint, want);
     const ObjectRow& o = *w.m.object(a);
@@ -434,4 +440,43 @@ TEST(MotionStep, AccelIsLawStepAndSkipsWhenUnchanged) {
     EXPECT_EQ(r.stop, MotionStop::PythonRow);
     EXPECT_EQ(r.reason, MotionReason::Unrepresentable);
     EXPECT_TRUE(r.writes.empty());
+}
+
+// A stored goal steers only while it OWNS the setpoint (the row bit, Python's
+// former `goal[1] is setpoint`): a goal whose setpoint was written by anyone
+// else flies that setpoint, capped, and is never handed to Python even when
+// the mirror cannot represent it (Python would not steer it either).
+TEST(MotionStep, GoalNotOwningTheSetpointIsNotSteered) {
+    World w;
+    const int64_t a = w.ship();
+    w.setpoints(a, 0.0);
+    w.m.set_fv(a, Field::_target_angular_velocity_setpoint, {0.0, 0.0, 0.1});
+    w.m.set_floats(a, Field::_turn_goal, {1.0, 100.0, 0.0, 0.0});
+    MotionResult r = w.step({a});
+    ASSERT_EQ(r.stop, MotionStop::Done);
+    ASSERT_EQ(r.writes.size(), 1u);
+    EXPECT_FALSE(r.writes[0].what & kSteer);
+    EXPECT_EQ(w.m.object(a)->_target_angular_velocity_setpoint,
+              (Vec3{0.0, 0.0, 0.1}));
+    EXPECT_EQ(w.m.get_i(a, Field::turn_goal_owns_setpoint), 0);
+    w.m.set_floats(a, Field::_turn_goal, {0.0});  // unrepresentable
+    r = w.step({a});
+    EXPECT_EQ(r.stop, MotionStop::Done);
+    w.m.set_i(a, Field::turn_goal_owns_setpoint, 1);
+    r = w.step({a});
+    EXPECT_EQ(r.stop, MotionStop::PythonRow);
+    EXPECT_EQ(r.reason, MotionReason::TurnGoal);
+}
+
+// Untraced (the process), a commit still writes the row, and logs nothing.
+TEST(MotionStep, UntracedWritesTheRowAndLogsNothing) {
+    World w;
+    const int64_t a = w.ship();
+    w.setpoints(a, 3.0);
+    const MotionResult r =
+        motion_step(w.m, w.store, {a}, -1, kDt, 0, false);
+    ASSERT_EQ(r.stop, MotionStop::Done);
+    EXPECT_TRUE(r.writes.empty());
+    EXPECT_GT(w.m.get_f(a, Field::_current_speed), 0.0);
+    EXPECT_EQ(w.m.get_floats(a, Field::_motion_vel).size(), 4u);
 }

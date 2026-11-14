@@ -2581,7 +2581,7 @@ def _drop_motion_vel(ship) -> None:
     nose when it next flies the ship. Through the descriptor, so kernel M's
     mirror drops it too; written only when one stands, so a long warp burst
     or dash pushes once."""
-    if ship.__dict__.get("_motion_vel") is not None:
+    if getattr(ship, "_motion_vel", None) is not None:
         ship._motion_vel = None
 
 
@@ -2741,13 +2741,11 @@ class _PlayerControl:
         # saucer 180 degrees through a Warbird with no contact -- rotation had
         # zero slip, so no grind, no impulse, no scuff -- while the first bit
         # of thrust (v_cm != 0) collided at once.
-        cav = player.__dict__.get("_current_angular_velocity")
-        if cav is not None:
-            cav.x = pitch_rate
-            cav.z = -yaw_rate
-            cav.y = -roll_rate
-            # In place: re-push the native combat mirror's copy.
-            _native_combat.push_field(player, "_current_angular_velocity")
+        # A whole value: the field is owned by the C++ row, and a read is a
+        # fresh copy, so an in-place edit would be lost (Stage 3c).
+        if getattr(player, "_current_angular_velocity", None) is not None:
+            player._current_angular_velocity = TGPoint3(
+                pitch_rate, -roll_rate, -yaw_rate)
         if not (pitch_rate or yaw_rate or roll_rate):
             return
         R = player.GetWorldRotation()
@@ -2810,13 +2808,11 @@ class _PlayerControl:
         player-control state so the AI ramp starts from the ship's actual
         motion instead of a stale value from a previous AI period."""
         player._current_speed = self._current_speed
-        cav = getattr(player, "_current_angular_velocity", None)
-        if cav is not None:
-            cav.x = self._current_pitch_rate
-            cav.z = -self._current_yaw_rate
-            cav.y = -self._current_roll_rate
-            # In place: re-push the native combat mirror's copy.
-            _native_combat.push_field(player, "_current_angular_velocity")
+        # A whole value (the field is owned by the C++ row; a read is a copy).
+        if getattr(player, "_current_angular_velocity", None) is not None:
+            player._current_angular_velocity = TGPoint3(
+                self._current_pitch_rate, -self._current_roll_rate,
+                -self._current_yaw_rate)
 
     def _sync_control_from_ship(self, player) -> None:
         """AI → manual handoff: resume player control from the ship's actual
@@ -2832,7 +2828,7 @@ class _PlayerControl:
         its course lag instead of snapping onto the nose at |v| cos(lag).
         With no vector (never stepped, or dropped by a warp or a dash) it is
         the published velocity on the nose, as before the motion law."""
-        mv = player.__dict__.get("_motion_vel")
+        mv = getattr(player, "_motion_vel", None)
         if type(mv) is tuple and len(mv) == 4:
             self._current_speed = mv[3]
         else:

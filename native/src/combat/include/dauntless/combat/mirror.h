@@ -178,14 +178,19 @@ enum class Field : int32_t {
     // ammo type launches (_spawn_torpedo's `GetTorpedoScript(0)` fallback),
     // 0 not cached yet, 1 cached, 2 no module (or no script); its speed.
     slot0_launch_state, slot0_launch_speed,
-    // Kernel M's inputs (native motion phase 2, Task 2), all pushed by
-    // Python, which stays the authority. Object: ShipClass._current_speed;
+    // Kernel M's inputs (native motion phase 2, Task 2). Those kernel M
+    // also writes are OWNED by the row since Stage 3c (Python reads them
+    // here; native_combat.OwnedField / OwnedPoint): _current_speed,
+    // _current_angular_velocity, _drift_velocity,
+    // _target_angular_velocity_setpoint; the rest are pushed by Python.
+    // Object: ShipClass._current_speed;
     // four TGPoint3-or-None vectors (ShipClass._current_angular_velocity,
     // _drift_velocity, _target_angular_velocity_setpoint and
     // PhysicsObjectClass._angular_velocity), each with its read-only
     // <name>_state beside it (0 None or absent, 1 a TGPoint3, 2 anything
-    // else: unrepresentable, the kernel takes the Python path), written by
-    // set_fv from 0, 3 or 4 doubles; _speed_setpoint as a FloatList
+    // else: unrepresentable, the kernel takes the Python path; an owned
+    // point's setter never writes it), written by set_fv from 0, 3 or 4
+    // doubles; _speed_setpoint as a FloatList
     // ([] None, [speed, dx, dy, dz, frame], or 6 zeros: unrepresentable);
     // _angular_space (row default 1, DIRECTION_WORLD_SPACE); _static,
     // _stationary; _insystem_warp_transit (1 while a flight is set);
@@ -204,9 +209,10 @@ enum class Field : int32_t {
     _max_angular_accel, motion_ies_stock, motion_pod_stock,
     // Object: what PhysicsObjectClass._velocity holds, beside its Vec3 (which
     // every kernel reads, unchanged): 0 never pushed, 1 a TGPoint3 (any
-    // 3-double set_fv of _velocity sets it), 2 anything else the Vec3
-    // encoding accepts (a tuple; native_combat.VelocityField pushes it).
-    // Kernel M's drift reads `v.x` only on a 1.
+    // 3-double set_fv of _velocity sets it), 2 unrepresentable. Owned by the
+    // row since Stage 3c (native_combat.OwnedPoint), whose setter takes only
+    // a TGPoint3, so only a direct native write makes a 2. Kernel M's drift
+    // reads `v.x` only on a 1.
     _velocity_state,
     // Shields native (phase 6 A1, Task 3; subsystem_step.h THE SHIELD
     // PIECE). Subsystem: ShieldSubsystem._charge_per_second (written IN
@@ -294,14 +300,23 @@ enum class Field : int32_t {
     // kernel hands the row to Python). _acceleration, the
     // acceleration the law last commanded (ShipClass._acceleration,
     // GetAccelerationTG), as a FloatList ([] None, [ax, ay, az], or 4
-    // zeros: unrepresentable); kernel M writes it back only when its new
-    // value differs bitwise.
+    // zeros: unrepresentable); kernel M writes it only when its new value
+    // differs bitwise. _motion_vel, _target_angular_velocity_fraction and
+    // _acceleration are OWNED by the row since Stage 3c (the Python setters
+    // take only representable values); _turn_goal is pushed.
     _motion_vel, _target_angular_velocity_fraction,
     _target_angular_velocity_fraction_state, _turn_goal, _acceleration,
     // Stage 1 collisions (collision_frames.h). Object: ShipClass's
     // _warp_engine_subsystem, a Subsystem ref (-1 none). Subsystem:
     // WarpEngineSubsystem._warp_state, the WES_* int (0 not warping).
     _warp_engine_subsystem, _warp_state,
+    // Stage 3c (kernel M's owned fields). Object: 1 while the stored turn
+    // goal owns the angular setpoint -- it steers it, Python's former
+    // `_turn_goal[1] is _target_angular_velocity_setpoint` -- else 0.
+    // ShipClass._turn_goal_owns_setpoint: set by the goal's steering
+    // (ShipClass._steer_turn_goal, and kernel M's steer when it commits),
+    // cleared by any other write of the setpoint and by a new goal.
+    turn_goal_owns_setpoint,
     kCount
 };
 
@@ -386,6 +401,7 @@ struct ObjectRow {
     int64_t _target_angular_velocity_fraction_state = 0;
     std::vector<double> _turn_goal;
     std::vector<double> _acceleration;
+    int64_t turn_goal_owns_setpoint = 0;  // (Field comment)
     // Posed parts: the pose table (empty while has_posed_parts is 0) and the
     // ship's subsystems in combat._iter_subsystems order (Subsystem handles;
     // kRefUnrepresentable for one the mirror cannot name). Not Fields: set

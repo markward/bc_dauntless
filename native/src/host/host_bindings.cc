@@ -13,7 +13,6 @@
 #include "aitree.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
-#include "motion_write_apply.h"
 
 #include <algorithm>
 #include <cstring>
@@ -5952,6 +5951,56 @@ static PyMethodDef g_point_copy_def = {
     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&point_copy_fn)),
     METH_FASTCALL, "point_copy(p): a fresh TGPoint3 copy of p."};
 
+// combat_get_point(h, fid): an owned point field (native_combat.OwnedPoint,
+// native App layer Stage 3c: `_velocity`, `_current_angular_velocity`, ...)
+// as a FRESH TGPoint3 built here (make_point: no __init__ runs, programme
+// spec section 5.4), or None when the row holds it unset. A stale handle, or
+// a field that reads neither 0 nor 3 doubles (a point-or-none in state 2),
+// raises ValueError; a caller bug raises SystemError. Raw METH_FASTCALL.
+static PyObject* combat_get_point_fn(PyObject*, PyObject* const* args,
+                                     Py_ssize_t nargs) {
+    namespace cb = dauntless::combat;
+    long long h = 0;
+    cb::Field field{};
+    if (!owned_get_args("combat_get_point", args, nargs, &h, &field))
+        return nullptr;
+    std::vector<double> v;
+    try {
+        v = cb::mirror().get_fv(h, field);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+    if (v.empty()) Py_RETURN_NONE;
+    if (v.size() != 3) {
+        PyErr_SetString(PyExc_ValueError,
+                        "combat_get_point: not a point field");
+        return nullptr;
+    }
+    try {
+        return make_point(v[0], v[1], v[2]);
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_SystemError, e.what());
+        return nullptr;
+    }
+}
+static PyMethodDef g_get_point_def = {
+    "combat_get_point",
+    reinterpret_cast<PyCFunction>(
+        reinterpret_cast<void (*)()>(&combat_get_point_fn)),
+    METH_FASTCALL,
+    "combat_get_point(h, fid): an owned point field as a fresh TGPoint3, or "
+    "None when unset. A stale handle or a non-point field raises "
+    "ValueError; a caller bug raises SystemError."};
+
 // ── The native set index (engine/appc/set_index.py) ─────────────────────────
 // One SetIndex (native/src/combat/.../set_index.h) mirrors every
 // SetClass._objects. Keys are object addresses. Its lifetime per set is the
@@ -8982,8 +9031,14 @@ Vec velocity(PyObject* o) {
     return vec_py(call0(o, h.s_GetVelocityTG));
 }
 
-// PhysicsObjectClass.GetAccelerationTG: `self.__dict__.get("_acceleration")`,
-// zeros for None, else TGPoint3(a[0], a[1], a[2]).
+// PhysicsObjectClass.GetAccelerationTG: `self._acceleration`, zeros for
+// None, else TGPoint3(a[0], a[1], a[2]). A ship's `_acceleration` is owned by
+// its mirror row (native App layer Stage 3c, spec 2026-11-14 section 4.2; our
+// design): with a live Object row the value is the row's, [] (None) or three
+// doubles. Only without one is it a plain instance attribute, read from the
+// instance dict as before (a row-less ship, or a physics object that is not
+// a ship and has no such field: absent reads zeros). False: not readable
+// natively (the caller calls the Python getter).
 bool read_acceleration(PyObject* o, cb::FireVec& out) {
     PyObject* d = PyObject_GetAttr(o, host().s_dict);
     if (d == nullptr) {
@@ -8992,6 +9047,20 @@ bool read_acceleration(PyObject* o, cb::FireVec& out) {
     }
     py::object keep = py::reinterpret_steal<py::object>(d);
     if (!PyDict_CheckExact(d)) return false;
+    const std::int64_t h =
+        k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
+    if (h >= 0) {
+        if (const cb::ObjectRow* row = cb::mirror().object(h)) {
+            const std::vector<double>& a = row->_acceleration;
+            if (a.empty()) {
+                out = cb::FireVec{0.0, 0.0, 0.0};
+                return true;
+            }
+            if (a.size() != 3) return false;
+            out = cb::FireVec{a[0], a[1], a[2]};
+            return true;
+        }
+    }
     PyObject* a = PyDict_GetItemWithError(d, host().s_acceleration);
     if (a == nullptr) {
         if (PyErr_Occurred()) {
@@ -17015,6 +17084,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "FireScript.Update for a stock instance, statement for statement "
           "(the `fire` namespace): the PS_* code the SDK returns, its "
           "exceptions raised unchanged.");
+    // Test only: FireScript's native GetAccelerationTG read
+    // (fire::read_acceleration) of `obj`, as (ax, ay, az), or None where it
+    // declines (the Python getter would be called).
+    m.def("combat_ai_fire_read_acceleration",
+          [](py::handle obj) -> py::object {
+              dauntless::combat::FireVec v;
+              if (!fire::read_acceleration(obj.ptr(), v)) return py::none();
+              return py::make_tuple(v.x, v.y, v.z);
+          },
+          py::arg("obj"));
     // ── AvoidObstacles' obstacle scan (the `avoid` namespace above) ──────
     m.def("combat_ai_avoid_scan",
           [](py::handle inst, py::handle ship, py::handle psr_obj,
@@ -17306,6 +17385,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.add_object("combat_get_offset",
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          &g_get_offset_def, nullptr,
+                         m.attr("__name__").ptr())));
+        m.add_object("combat_get_point",
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         &g_get_point_def, nullptr,
                          m.attr("__name__").ptr())));
         m.def("combat_push_counts", [] {
             py::dict d;
@@ -17842,9 +17925,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(online, output) of subsystems.impulse_fractions; -1 is no IES.");
 
         // Kernel M, the ship-motion step (motion_step.h): one
-        // released_compute around motion_step alone; the write tuples are
-        // built after it, with the GIL held. ValueError: `begin` out of
-        // range.
+        // released_compute around motion_step alone. The kernel commits the
+        // fields it writes to the mirror rows, which own them (native App
+        // layer Stage 3c, spec 2026-11-14 section 4.1): nothing is written
+        // back into a Python object. ValueError: `begin` out of range.
         m.def("combat_motion_constants",
               [] {
                   return py::make_tuple(cb::kFallbackMaxAccel,
@@ -17853,69 +17937,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(kFallbackMaxAccel, kBcImpulseTau): motion_step.h's twins of "
               "ship_motion.FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU (pinned "
               "equal by tests/unit/test_native_motion_kernel.py).");
-        m.def("combat_motion_compute",
+        m.def("combat_motion_step",
               [](const std::vector<std::int64_t>& rows, std::int64_t player,
                  double dt, std::int64_t begin, bool resume) {
                   cb::MotionResult r =
                       released_compute(ComputeSite::Motion, [&] {
                           return cb::motion_step(cb::mirror(), dauntless::transform_store(), rows, player, dt, begin, resume);
                       });
-                  py::list writes;
-                  for (const cb::MotionWrite& w : r.writes) {
-                      auto v3 = [](const cb::Vec3& v) {
-                          return py::make_tuple(v[0], v[1], v[2]);
-                      };
-                      const auto& mv = w.motion_vel;
-                      writes.append(py::make_tuple(
-                          w.row, static_cast<int>(w.what), w.speed, v3(w.cav),
-                          v3(w.velocity), v3(w.drift),
-                          py::make_tuple(mv[0], mv[1], mv[2], mv[3]),
-                          v3(w.accel), v3(w.setpoint)));
-                  }
-                  return py::make_tuple(static_cast<int>(r.stop), r.at,
-                                        static_cast<int>(r.reason), writes);
-              },
-              py::arg("handles"), py::arg("player"), py::arg("dt"),
-              py::arg("begin"), py::arg("resume_past_warp"),
-              "Kernel M from rows[begin]: (stop, at, reason, writes), writes "
-              "[(row, what, speed, cav, velocity, drift, motion_vel, accel, "
-              "setpoint), ...] for "
-              "native_motion's applier. stop 0 done, 1 a warp row, 2 a "
-              "Python row (native_motion.DONE / WARP_ROW / PYTHON_ROW).");
-
-        // Kernel M driven (native motion phase 2, Task 5): the compute
-        // released, as combat_motion_compute's, then the write log applied
-        // by C under the GIL (motion_write_apply.h), so no write tuple is
-        // ever built. `ships` is the Python list the handles were read from
-        // (ships[i] is rows[i]'s object). ValueError: `begin` out of range,
-        // or `ships` and `handles` of different lengths (checked before the
-        // kernel runs). A store that raised: every other store applied, the
-        // first exception raised (native_motion's driver resyncs then).
-        m.def("combat_motion_step",
-              [](py::object ships, const std::vector<std::int64_t>& rows,
-                 std::int64_t player, double dt, std::int64_t begin,
-                 bool resume) {
-                  const Py_ssize_t n = PySequence_Size(ships.ptr());
-                  if (n < 0) throw py::error_already_set();
-                  if (static_cast<std::size_t>(n) != rows.size())
-                      throw py::value_error(
-                          "combat_motion_step: " + std::to_string(n) +
-                          " ships for " + std::to_string(rows.size()) +
-                          " handles");
-                  cb::MotionResult r =
-                      released_compute(ComputeSite::Motion, [&] {
-                          return cb::motion_step(cb::mirror(), dauntless::transform_store(), rows, player, dt, begin, resume);
-                      });
-                  if (!dauntless::host::apply_motion_writes(ships.ptr(),
-                                                            r.writes))
-                      throw py::error_already_set();
                   return py::make_tuple(static_cast<int>(r.stop), r.at,
                                         static_cast<int>(r.reason));
               },
-              py::arg("ships"), py::arg("handles"), py::arg("player"),
-              py::arg("dt"), py::arg("begin"), py::arg("resume_past_warp"),
-              "Kernel M from rows[begin], its writes applied into `ships` by "
-              "C: (stop, at, reason) (native_motion.DONE / WARP_ROW / "
+              py::arg("handles"), py::arg("player"), py::arg("dt"),
+              py::arg("begin"), py::arg("resume_past_warp"),
+              "Kernel M from rows[begin], committed to the mirror rows: "
+              "(stop, at, reason) (native_motion.DONE / WARP_ROW / "
               "PYTHON_ROW, native_motion.REASONS).");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
@@ -17967,49 +18002,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(pos3, rot9): the pose the combat kernels read for Object "
               "handle h right now -- published inside the read window, "
               "else live (tests).");
-        // Test only: the C applier alone on a Python-encoded log
-        // (combat_motion_compute's: [(row, what, speed, cav3, vel3,
-        // drift3, motion_vel4, accel3, setpoint3), ...]; a 6-tuple leaves
-        // the last three zero, an 8-tuple the setpoint), for
-        // tests/unit/test_native_motion_apply.py.
-        m.def("combat_motion_apply",
-              [](py::object ships, py::list log) {
-                  std::vector<cb::MotionWrite> w;
-                  w.reserve(log.size());
-                  for (py::handle e : log) {
-                      auto t = e.cast<py::tuple>();
-                      if (t.size() != 6 && t.size() != 8 && t.size() != 9)
-                          throw py::value_error(
-                              "combat_motion_apply: a write is a 6-, 8- or "
-                              "9-tuple");
-                      auto v3 = [](py::handle o) {
-                          auto v = o.cast<py::tuple>();
-                          return cb::Vec3{v[0].cast<double>(),
-                                          v[1].cast<double>(),
-                                          v[2].cast<double>()};
-                      };
-                      cb::MotionWrite x{};
-                      x.row = t[0].cast<std::uint32_t>();
-                      x.what = t[1].cast<std::uint8_t>();
-                      x.speed = t[2].cast<double>();
-                      x.cav = v3(t[3]);
-                      x.velocity = v3(t[4]);
-                      x.drift = v3(t[5]);
-                      if (t.size() >= 8) {
-                          auto mv = t[6].cast<py::tuple>();
-                          for (std::size_t i = 0; i < 4; ++i)
-                              x.motion_vel[i] = mv[i].cast<double>();
-                          x.accel = v3(t[7]);
-                      }
-                      if (t.size() == 9) x.setpoint = v3(t[8]);
-                      w.push_back(x);
-                  }
-                  if (!dauntless::host::apply_motion_writes(ships.ptr(), w))
-                      throw py::error_already_set();
-              },
-              py::arg("ships"), py::arg("writes"),
-              "Test only: apply a kernel M write log by the C path.");
-
         // ── The detection kernel (sensor_detect.h) ───────────────────────
         // Each answers from the mirror exactly as the Python function of the
         // same name would. ValueError means "ask the Python": a ref the

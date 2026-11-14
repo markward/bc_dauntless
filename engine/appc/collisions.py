@@ -297,10 +297,11 @@ def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":
         # is BODY frame -- ship_motion._integrate_rotation post-multiplies the
         # delta (R . D), per CLAUDE.md's rotation convention -- so it has to be
         # rotated into world space before it can be crossed with a world-space
-        # contact arm. obj.__dict__ lookup, not getattr: TGObject.__getattr__
-        # hands back a truthy _Stub for any unknown attribute, which would slip
-        # a non-vector into the cross product.
-        cav = obj.__dict__.get("_current_angular_velocity")
+        # contact arm. A ship's is owned by its mirror row (Stage 3c: the read
+        # is the descriptor's); a DebrisChunk's is its own attribute. getattr
+        # with a default is safe: TGObject.__getattr__ raises AttributeError
+        # for a `_` name (engine/core/ids.py), it never hands back a _Stub.
+        cav = getattr(obj, "_current_angular_velocity", None)
         if cav is not None and (cav.x or cav.y or cav.z):
             w = TGPoint3(cav.x, cav.y, cav.z)
             w.MultMatrixLeft(obj.GetWorldRotation())

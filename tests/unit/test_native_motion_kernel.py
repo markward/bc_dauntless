@@ -3,18 +3,18 @@
 branch per test.
 
 Each differential takes a snapshot of the ships (pose, `_current_speed`,
-`_current_angular_velocity`'s components, `_velocity`, `_drift_velocity`,
-the motion law's `_motion_vel` and its commanded `_acceleration`),
-runs the kernel through its binding (``combat_motion_compute``) and the
-reference applier (``native_motion._apply_writes_py``), reads the result,
-restores the snapshot through the real setters (so the mirror is restored
-too), runs the Python step, and compares. Every float compares by
-``float.hex()``, never a tolerance: a mismatch is a bug in the port. Which
-attributes were REBOUND (a new `_velocity` / `_drift_velocity` object) is
-compared too, and `_current_angular_velocity` must keep its object.
+`_current_angular_velocity`, `_velocity`, `_drift_velocity`, the motion
+law's `_motion_vel` and its commanded `_acceleration`, the angular setpoint
+and turn fraction, and whether the turn goal owns the setpoint), runs the
+kernel through its binding (``combat_motion_step``: it commits to the mirror
+rows, which own these fields since Stage 3c), reads the result through the
+descriptors, restores the snapshot through the real setters, runs the
+Python step, and compares. Every float compares by ``float.hex()``, never a
+tolerance: a mismatch is a bug in the port.
 
-The kernel is not wired into the game loop yet (Task 5), so these call the
-binding directly.
+These call the binding directly; the driver is
+tests/unit/test_native_motion_driver.py. What the kernel commits, field by
+field, is pinned in C++ (native/tests/combat/motion_step_test.cc, traced).
 """
 import pytest
 
@@ -120,158 +120,119 @@ def _vec(p):
 
 
 def _state(ship):
-    d = ship.__dict__
+    """Every motion field, read through its descriptor (the row's value)."""
     p = ship.GetTranslate()
+    goal = ship._turn_goal
     return {
         "pos": (_hx(p.x), _hx(p.y), _hx(p.z)),
         "rot": tuple(_hx(v) for v in ship.GetWorldRotation().as_tuple()),
-        "_current_speed": _hx(d["_current_speed"]),
-        "_current_angular_velocity": _vec(d["_current_angular_velocity"]),
-        "_velocity": _vec(d["_velocity"]),
-        "has_drift": "_drift_velocity" in d,
-        "_drift_velocity": _vec(d.get("_drift_velocity")),
-        "_motion_vel": _floats(d.get("_motion_vel")),
-        "_acceleration": _floats(d.get("_acceleration")),
+        "_current_speed": _hx(ship._current_speed),
+        "_current_angular_velocity": _vec(ship._current_angular_velocity),
+        "_velocity": _vec(ship._velocity),
+        "_drift_velocity": _vec(ship._drift_velocity),
+        "_motion_vel": _floats(ship._motion_vel),
+        "_acceleration": _floats(ship._acceleration),
         "_target_angular_velocity_setpoint": _vec(
-            d.get("_target_angular_velocity_setpoint")),
+            ship._target_angular_velocity_setpoint),
         "_target_angular_velocity_fraction": _vec(
-            d.get("_target_angular_velocity_fraction")),
-        "goal_owns_setpoint": _goal_owns(d),
+            ship._target_angular_velocity_fraction),
+        "goal_owns_setpoint": (None if goal is None
+                               else ship._turn_goal_owns_setpoint),
     }
-
-
-def _goal_owns(d):
-    """`goal[1] is av`: the stored turn goal still owns the setpoint (it
-    steers it), or None with no goal."""
-    goal = d.get("_turn_goal")
-    if goal is None:
-        return None
-    return goal[1] is d.get("_target_angular_velocity_setpoint")
 
 
 def _floats(t):
     return None if t is None else tuple(_hx(v) for v in t)
 
 
+def _copy(p):
+    return None if p is None else TGPoint3(p.x, p.y, p.z)
+
+
 class _Snap:
-    """A ship's motion state, restorable through the real setters (each
-    pushes, so the mirror is restored with it)."""
+    """A ship's motion state, restorable through the real setters (the
+    owned fields' rows, and the pushed inputs' mirror copies, with them)."""
 
     def __init__(self, ship):
-        d = ship.__dict__
         self.ship = ship
         p = ship.GetTranslate()
         self.pos = (p.x, p.y, p.z)
         self.rot = ship.GetWorldRotation()
-        self.speed = d["_current_speed"]
-        self.cav = d["_current_angular_velocity"]
-        self.cav_xyz = ((self.cav.x, self.cav.y, self.cav.z)
-                        if isinstance(self.cav, TGPoint3) else None)
-        self.vel = d["_velocity"]
-        self.has_drift = "_drift_velocity" in d
-        self.drift = d.get("_drift_velocity")
-        self.motion_vel = d.get("_motion_vel")
-        self.has_accel = "_acceleration" in d
-        self.accel = d.get("_acceleration")
-        self.av = d.get("_target_angular_velocity_setpoint")
-        self.frac = d.get("_target_angular_velocity_fraction")
-        self.goal = d.get("_turn_goal")
-        self.goal_owner = None if self.goal is None else self.goal[1]
+        self.speed = ship._current_speed
+        self.cav = _copy(ship._current_angular_velocity)
+        self.vel = _copy(ship._velocity)
+        self.drift = _copy(ship._drift_velocity)
+        self.motion_vel = ship._motion_vel
+        self.accel = ship._acceleration
+        self.av = _copy(ship._target_angular_velocity_setpoint)
+        self.frac = _copy(ship._target_angular_velocity_fraction)
+        self.goal = ship._turn_goal
+        self.owns = ship._turn_goal_owns_setpoint
         self.state = _state(ship)
-
-    def objects(self):
-        d = self.ship.__dict__
-        return (d["_current_angular_velocity"] is self.cav,
-                d["_velocity"] is self.vel,
-                d.get("_drift_velocity") is self.drift,
-                d.get("_target_angular_velocity_setpoint") is self.av)
 
     def restore(self):
         s = self.ship
         s.SetTranslateXYZ(*self.pos)
         s.SetMatrixRotation(self.rot)
         s._current_speed = self.speed
-        if self.cav_xyz is not None:
-            self.cav.x, self.cav.y, self.cav.z = self.cav_xyz
         s._current_angular_velocity = self.cav
         s._velocity = self.vel
-        if self.has_drift:
-            s._drift_velocity = self.drift
-        elif "_drift_velocity" in s.__dict__:
-            del s._drift_velocity
+        s._drift_velocity = self.drift
         s._motion_vel = self.motion_vel
-        if self.has_accel:
-            s._acceleration = self.accel
-        else:
-            s.__dict__.pop("_acceleration", None)
-        # The goal list itself is the same object; its owned setpoint is
-        # put back in place (a steer rebinds only goal[1]).
+        s._acceleration = self.accel
         s._target_angular_velocity_setpoint = self.av
         s._target_angular_velocity_fraction = self.frac
-        if self.goal is not None:
-            self.goal[1] = self.goal_owner
         s._turn_goal = self.goal
+        # Last: the setpoint and goal writes above clear it.
+        s._turn_goal_owns_setpoint = self.owns
         assert _state(s) == self.state
 
 
 def _native(ships, player=None, dt=DT, begin=0, resume=False):
     handles = [_slot(s) for s in ships]
     ph = -1 if player is None else _slot(player)
-    stop, at, reason, writes = _h.combat_motion_compute(
-        handles, ph, dt, begin, resume)
-    nm._apply_writes_py(ships, writes)
-    return stop, at, nm.REASONS[reason], writes
+    stop, at, reason = _h.combat_motion_step(handles, ph, dt, begin, resume)
+    return stop, at, nm.REASONS[reason]
+
+
+_OWNED = ("_current_speed", "_current_angular_velocity", "_velocity",
+          "_drift_velocity", "_motion_vel", "_acceleration",
+          "_target_angular_velocity_setpoint",
+          "_target_angular_velocity_fraction", "_turn_goal_owns_setpoint")
 
 
 def _assert_mirror(ship):
-    """The row agrees with the Python attributes the kernel writes (a
-    value the mirror cannot represent dumps as four zeros)."""
+    """The row owns what the kernel writes (no copy in __dict__), and the
+    pushed turn goal spec is the goal's encoding."""
+    assert [n for n in _OWNED if n in ship.__dict__] == []
     row = _h.combat_dump(_slot(ship))
-    d = ship.__dict__
-    assert _hx(row["_current_speed"]) == _hx(d["_current_speed"])
-    want_mv = d.get("_motion_vel")
-    assert [_hx(v) for v in row["_motion_vel"]] == (
-        [] if want_mv is None else [_hx(v) for v in want_mv])
-    want_acc = d.get("_acceleration")
-    assert [_hx(v) for v in row["_acceleration"]] == (
-        [] if want_acc is None else [_hx(v) for v in want_acc])
     goal = [_hx(v) for v in row["_turn_goal"]]
     assert goal == [_hx(v) for v in vars(ShipClass)["_turn_goal"]._encode(
-        d.get("_turn_goal"))]
-    for name in ("_current_angular_velocity", "_velocity",
-                 "_drift_velocity", "_target_angular_velocity_setpoint",
-                 "_target_angular_velocity_fraction"):
-        got = row[name]
-        got = None if got is None else tuple(_hx(v) for v in got)
-        want = d.get(name)
-        if want is None or isinstance(want, TGPoint3):
-            want = _vec(want)
-        else:
-            want = (_hx(0.0),) * 4
-        assert got == want, name
+        ship._turn_goal)]
 
 
 def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False,
                   python=None):
     """Run the kernel and the Python step from the same snapshot for
     `ticks` ticks (continuing from the Python result, which equals the
-    kernel's) and compare. Returns the kernel's writes per tick."""
+    kernel's) and compare. Returns the kernel's states per tick (one list
+    of _state per tick)."""
     python = python or ship_motion._step_ship_motion
     log = []
     for t in range(ticks):
         snaps = [_Snap(s) for s in ships]
-        stop, at, reason, writes = _native(ships, player, dt, begin, resume)
+        stop, at, reason = _native(ships, player, dt, begin, resume)
         assert (stop, at, reason) == (nm.DONE, len(ships), "None"), t
-        got = [(_state(s), sn.objects()) for s, sn in zip(ships, snaps)]
+        got = [_state(s) for s in ships]
         for s in ships:
             _assert_mirror(s)
         for sn in reversed(snaps):
             sn.restore()
         for s in ships[begin:]:
             python(s, dt)
-        want = [(_state(s), sn.objects()) for s, sn in zip(ships, snaps)]
+        want = [_state(s) for s in ships]
         assert got == want, "tick %d" % t
-        log.append(writes)
+        log.append(got)
     return log
 
 
@@ -283,9 +244,11 @@ def _motion(ship):
     return st
 
 
-def _kinds(log):
-    """Each tick's writes as their `what` bits."""
-    return [[w[1] for w in writes] for writes in log]
+def _steered(log, i=0):
+    """Ship `i`'s goal owned the setpoint after every tick: the kernel
+    steered it each tick (the differential pins the setpoint to Python's
+    steering)."""
+    return all(tick[i]["goal_owns_setpoint"] is True for tick in log)
 
 
 def _moved(before, ship):
@@ -362,7 +325,7 @@ def test_turning_at_speed_the_course_lags_the_nose():
     ship._current_speed = 6.3
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.31))
     log = _differential([ship], ticks=240)
-    assert all(w[1] & nm.K_MOTION_VEL for writes in log for w in writes)
+    assert all(tick[0]["_motion_vel"] is not None for tick in log)
     nose = ship.GetWorldRotation().GetCol(1)
     v = ship._velocity
     along = v.x * nose.x + v.y * nose.y + v.z * nose.z
@@ -392,30 +355,26 @@ def test_keyboard_turn_fraction_of_the_live_rate():
     assert cav.x > 0.0 > cav.z
 
 
-def _steering(ship):
-    """The kernel steers this row's goal: every tick logs K_STEER."""
-    return ship.__dict__["_turn_goal"][1] is \
-        ship.__dict__["_target_angular_velocity_setpoint"]
-
-
 def test_a_loc_goal_is_steered_natively():
     """A stored TurnTowardLocation goal is the kernel's (kernel M ports
-    ShipClass._steer_turn_goal): each tick re-plans the setpoint, written
-    as K_STEER, bit-exact with Python's step -- at speed, so the direction
-    to the point is re-taken from the moved ship."""
+    ShipClass._steer_turn_goal): each tick re-plans the setpoint, the goal
+    still owning it, bit-exact with Python's step -- at speed, so the
+    direction to the point is re-taken from the moved ship."""
     ship, _ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
     assert _h.combat_dump(_slot(ship))["_turn_goal"] == [1.0, 100.0, 0.0,
                                                          0.0]
     log = _differential([ship], ticks=240)
-    assert all(w[1] & nm.K_STEER for writes in log for w in writes)
-    assert _steering(ship)
-    # Another angular command ends the goal: no more K_STEER.
+    assert _steered(log)
+    assert ship._turn_goal_owns_setpoint is True
+    # Another angular command ends the goal: no more steering.
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.1))
     assert _h.combat_dump(_slot(ship))["_turn_goal"] == []
     log = _differential([ship], ticks=3)
-    assert not any(w[1] & nm.K_STEER for writes in log for w in writes)
+    assert all(tick[0]["goal_owns_setpoint"] is None for tick in log)
+    sp = ship._target_angular_velocity_setpoint
+    assert (sp.x, sp.y, sp.z) == (0.0, 0.0, 0.1)
 
 
 def test_an_about_face_is_steered_natively():
@@ -428,7 +387,7 @@ def test_an_about_face_is_steered_natively():
     ship.TurnTowardLocation(TGPoint3(p.x - 50.0 * f.x, p.y - 50.0 * f.y,
                                      p.z - 50.0 * f.z))
     log = _differential([ship], ticks=120)
-    assert all(w[1] & nm.K_STEER for writes in log for w in writes)
+    assert _steered(log)
 
 
 def test_dirs_goals_are_steered_natively():
@@ -451,7 +410,7 @@ def test_dirs_goals_are_steered_natively():
         turn(ship)
         assert _h.combat_dump(_slot(ship))["_turn_goal"][0] == 2.0, k
         log = _differential([ship], ticks=150)
-        assert all(w[1] & nm.K_STEER for writes in log for w in writes), k
+        assert _steered(log), k
     bare = App.ShipClass_Create("Bare")
     bare.SetTranslateXYZ(0.01, -0.02, 0.005)
     _rotate(bare)
@@ -474,7 +433,7 @@ def test_a_half_turn_frame_is_steered_natively():
     f, u = R.GetCol(1), R.GetCol(2)
     ship.TurnTowardOrientation(TGPoint3(-f.x, -f.y, -f.z), u)
     log = _differential([ship], ticks=60)
-    assert all(w[1] & nm.K_STEER for writes in log for w in writes)
+    assert _steered(log)
 
 
 def test_patched_steering_hands_back(monkeypatch):
@@ -516,16 +475,20 @@ def test_patched_steering_hands_back(monkeypatch):
 
 
 def test_unrepresentable_goal_hands_back():
-    """A goal the mirror cannot represent is Python's (TurnGoal), with
-    nothing written."""
+    """A goal that owns the setpoint and that the mirror cannot represent
+    is Python's (TurnGoal), with nothing written. One that does not own it
+    is not steered by either side: the kernel flies the row."""
     ship, _ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.1))
     ship._turn_goal = [("loc", "not a point"), None]
     assert _h.combat_dump(_slot(ship))["_turn_goal"] == [0.0]
+    assert ship._turn_goal_owns_setpoint is False
+    _differential([ship], ticks=2)
+    ship._turn_goal_owns_setpoint = True
     before = _state(ship)
     row = _h.combat_dump(_slot(ship))
-    assert _native([ship]) == (nm.PYTHON_ROW, 0, "TurnGoal", [])
+    assert _native([ship]) == (nm.PYTHON_ROW, 0, "TurnGoal")
     assert _state(ship) == before
     assert _h.combat_dump(_slot(ship)) == row
 
@@ -540,27 +503,29 @@ def test_a_turn_goal_without_a_setpoint_is_flown():
     _differential([ship], ticks=3)
 
 
-def test_unrepresentable_acceleration_is_pythons():
-    """A held `_acceleration` the mirror cannot represent (ints, a list):
-    the kernel cannot tell whether Python's write would change it, so the
-    row is Python's."""
+def test_odd_acceleration_and_motion_vel_are_normalised_or_refused():
+    """Owned since Stage 3c: `_acceleration` / `_motion_vel` take None or a
+    tuple or list of ints and floats, stored as a float tuple (so no
+    unrepresentable value reaches the row: the kernel flies it), and refuse
+    anything else with TypeError, changing nothing."""
     for odd in ((1, 2, 3), [0.0, 0.0, 0.0]):
         ship, _ies = _ship()
         ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         ship._acceleration = odd
-        assert len(_h.combat_dump(_slot(ship))["_acceleration"]) == 4
-        assert _native([ship]) == (nm.PYTHON_ROW, 0, "Unrepresentable", [])
-        ship_motion._step_ship_motion(ship, DT)
-        assert type(ship._acceleration) is tuple
+        assert ship._acceleration == tuple(float(v) for v in odd)
+        assert len(_h.combat_dump(_slot(ship))["_acceleration"]) == 3
         _differential([ship], ticks=2)
-
-
-def test_unrepresentable_motion_vel_is_pythons():
     ship, _ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship._motion_vel = (1, 2, 3, 4)            # ints: not the kernel's
-    assert len(_h.combat_dump(_slot(ship))["_motion_vel"]) == 5
-    assert _native([ship]) == (nm.PYTHON_ROW, 0, "Unrepresentable", [])
+    ship._motion_vel = (1, 2, 3, 4)
+    assert ship._motion_vel == (1.0, 2.0, 3.0, 4.0)
+    _differential([ship], ticks=2)
+    for bad in ((1.0, 2.0), ("1", 2.0, 3.0), 7):
+        with pytest.raises(TypeError):
+            ship._acceleration = bad
+    with pytest.raises(TypeError):
+        ship._motion_vel = (1.0, 2.0, 3.0)
+    assert "_nslot" in ship.__dict__
 
 
 # ── Every pod out: inertial drift ────────────────────────────────────────────
@@ -571,14 +536,14 @@ def test_total_loss_snapshot_then_hold():
     ship._current_speed = 3.0
     ship._current_angular_velocity = TGPoint3(0.01, 0.02, -0.03)
     _kill_pods(ies)
-    assert "_drift_velocity" not in ship.__dict__
+    assert ship._drift_velocity is None
     log = _differential([ship], ticks=3)
-    kinds = [[w[1] for w in writes] for writes in log]
-    # The zero acceleration is written once (the mirror's was None), then
-    # held: never written back again.
-    snap = nm.K_DRIFT_SET | nm.K_VELOCITY | nm.K_ACCEL
-    held = nm.K_VELOCITY
-    assert kinds == [[snap], [held], [held]]
+    # The snapshot is taken on the first tick, then held; the velocity is
+    # it and the acceleration zero throughout.
+    drifts = [tick[0]["_drift_velocity"] for tick in log]
+    assert drifts[0] is not None and drifts == [drifts[0]] * 3
+    assert all(tick[0]["_velocity"] == drifts[0] for tick in log)
+    assert all(tick[0]["_acceleration"] == (_hx(0.0),) * 3 for tick in log)
     assert isinstance(ship._drift_velocity, TGPoint3)
 
 
@@ -598,11 +563,11 @@ def test_repair_reseeds_speed_from_drift_length():
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship._drift_velocity = TGPoint3(1.0, 2.0, 2.0)      # length 3
     log = _differential([ship], ticks=2)
-    first = log[0][0][1]
-    assert first & nm.K_DRIFT_CLEAR and first & nm.K_SPEED
-    assert "_drift_velocity" in ship.__dict__
+    # The first tick clears the snapshot and re-seeds the speed from its
+    # length (3), then the law ramps it toward 5.
+    assert log[0][0]["_drift_velocity"] is None
+    assert 3.0 < ship._current_speed <= 5.0
     assert ship._drift_velocity is None
-    assert not log[1][0][1] & nm.K_DRIFT_CLEAR
 
 
 # ── No real limits: the FALLBACK_MAX_ACCEL snap ──────────────────────────────
@@ -647,9 +612,15 @@ def test_setpointless_drift_model_and_world_spin():
         ship.SetAngularVelocity(TGPoint3(0.1, 0.2, 0.3), space)
         before = _state(ship)
         log = _differential([ship], ticks=5)
-        # drift.step sets no attribute: only the zero acceleration, once
-        # (the mirror's was None); then nothing at all.
-        assert _kinds(log) == [[nm.K_ACCEL]] + [[]] * 4
+        # drift.step sets no attribute: only the zero acceleration (the
+        # mirror's was None), the pose moving.
+        for tick in log:
+            assert {k: v for k, v in tick[0].items()
+                    if k not in ("pos", "rot", "_acceleration")} == \
+                {k: v for k, v in before.items()
+                 if k not in ("pos", "rot", "_acceleration")}
+            assert tick[0]["_acceleration"] == (_hx(0.0),) * 3
+        assert before["_acceleration"] is None
         assert _moved(before, ship) == (True, True)
 
 
@@ -664,7 +635,7 @@ def test_setpointless_player_is_untouched():
     before = _state(player)
     log = _differential([player], ticks=2, player=player)
     # Its helm owns the acceleration: nothing written, not even zeros.
-    assert _kinds(log) == [[]] * 2
+    assert log == [[before]] * 2
     assert _state(player) == before
     assert player._acceleration is None
 
@@ -681,9 +652,9 @@ def test_immobile_skips():
         s.SetTargetAngularVelocityDirect(TGPoint3(0.1, 0.0, 0.0))
         s.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
     before = [_motion(a), _motion(b)]
-    log = _differential([a, b], ticks=2)
-    assert _kinds(log) == [[nm.K_ACCEL] * 2, []]
+    _differential([a, b], ticks=2)
     assert [_motion(a), _motion(b)] == before
+    assert a._acceleration == b._acceleration == (0.0, 0.0, 0.0)
 
 
 def test_arriving_skips():
@@ -695,9 +666,9 @@ def test_arriving_skips():
     assert _h.combat_dump(_slot(ship))["arriving"] == 1
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     before = _motion(ship)
-    log = _differential([ship], ticks=2)
-    assert _kinds(log) == [[nm.K_ACCEL], []]
+    _differential([ship], ticks=2)
     assert _motion(ship) == before
+    assert ship._acceleration == (0.0, 0.0, 0.0)
 
 
 # ── Odd values ───────────────────────────────────────────────────────────────
@@ -736,25 +707,30 @@ def test_rows_python_raises_on_are_handed_back_untouched():
     for ship, exc in ((spinner, ValueError), (drifter, ZeroDivisionError)):
         before = _state(ship)
         row = _h.combat_dump(_slot(ship))
-        assert _native([ship]) == (nm.PYTHON_ROW, 0, "FallBack", [])
+        assert _native([ship]) == (nm.PYTHON_ROW, 0, "FallBack")
         assert _state(ship) == before
         assert _h.combat_dump(_slot(ship)) == row
         with pytest.raises(exc):
             ship_motion._step_ship_motion(ship, DT)
 
 
+def _unrepresentable_cav(ship):
+    """State 2 in the row (Python can no longer write it: the owned
+    setter raises TypeError, Stage 3c)."""
+    with pytest.raises(TypeError):
+        ship._current_angular_velocity = (0.1, 0.2, 0.3)
+    _h.combat_set_fv(_slot(ship), nc._fid("_current_angular_velocity"),
+                     [0.0, 0.0, 0.0, 0.0])
+    assert _h.combat_dump(_slot(ship))[
+        "_current_angular_velocity_state"] == 2
+
+
 def test_unrepresentable_angular_velocity_stops_python_row_and_writes_nothing():
     ship, _ = _ship()
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship._current_angular_velocity = (0.1, 0.2, 0.3)   # not a TGPoint3
-    assert _h.combat_dump(_slot(ship))[
-        "_current_angular_velocity_state"] == 2
-    before = _state(ship)
+    _unrepresentable_cav(ship)
     row = _h.combat_dump(_slot(ship))
-    stop, at, reason, writes = _native([ship])
-    assert (stop, at, reason, writes) == (
-        nm.PYTHON_ROW, 0, "Unrepresentable", [])
-    assert _state(ship) == before
+    assert _native([ship]) == (nm.PYTHON_ROW, 0, "Unrepresentable")
     assert _h.combat_dump(_slot(ship)) == row
 
 
@@ -766,7 +742,7 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
         heading=(0.0, 1.0, 0.0), speed_policy="heading"))
     assert _h.combat_dump(_slot(ship))["_insystem_warp_transit"] == 1
     before = _state(ship)
-    assert _native([ship]) == (nm.WARP_ROW, 0, "None", [])
+    assert _native([ship]) == (nm.WARP_ROW, 0, "None")
     assert _state(ship) == before
     # Resumed past the warp check (Python's warp_flight.step returned
     # False): the rest of the row is the ordinary step.
@@ -779,9 +755,12 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
     other.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     other.begin_warp_flight(warp_flight.WarpFlight(
         heading=(0.0, 1.0, 0.0), speed_policy="heading"))
-    stop, at, reason, writes = _native([ship, other], resume=True)
+    before = _state(ship)
+    before_other = _state(other)
+    stop, at, reason = _native([ship, other], resume=True)
     assert (stop, at, reason) == (nm.WARP_ROW, 1, "None")
-    assert [w[0] for w in writes] == [0]
+    assert _state(ship) != before               # committed
+    assert _state(other) == before_other
 
 
 def test_rows_before_a_stop_are_committed_and_after_untouched():
@@ -791,34 +770,32 @@ def test_rows_before_a_stop_are_committed_and_after_untouched():
     for s in (a, b, c):
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
-    b._current_angular_velocity = (0.0, 0.0, 0.0)   # unrepresentable
+    _unrepresentable_cav(b)
     snap_a = _Snap(a)
-    before_b, before_c = _state(b), _state(c)
-    stop, at, reason, writes = _native([a, b, c])
+    row_b, before_c = _h.combat_dump(_slot(b)), _state(c)
+    stop, at, reason = _native([a, b, c])
     assert (stop, at, reason) == (nm.PYTHON_ROW, 1, "Unrepresentable")
-    assert [w[0] for w in writes] == [0]
     got_a = _state(a)
-    assert _state(b) == before_b and _state(c) == before_c
+    assert got_a != snap_a.state                    # committed
+    assert _h.combat_dump(_slot(b)) == row_b and _state(c) == before_c
     snap_a.restore()
     ship_motion._step_ship_motion(a, DT)
     assert got_a == _state(a)
     # The driver resumes past Python's row: C alone is the kernel's.
+    b._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
     _differential([a, b, c], begin=2)
 
 
 def test_handles_out_of_range_begin_raises():
     ship, _ = _ship()
     with pytest.raises(ValueError):
-        _h.combat_motion_compute([_slot(ship)], -1, DT, 2, False)
+        _h.combat_motion_step([_slot(ship)], -1, DT, 2, False)
 
 
 def test_constants():
     assert (nm.DONE, nm.WARP_ROW, nm.PYTHON_ROW) == (0, 1, 2)
     assert nm.REASONS == ("None", "NoRow", "NotStock", "Unrepresentable",
                           "FallBack", "BadTransform", "TurnGoal")
-    assert (nm.K_SPEED, nm.K_ANG_VEL, nm.K_VELOCITY, nm.K_DRIFT_SET,
-            nm.K_DRIFT_CLEAR, nm.K_MOTION_VEL, nm.K_ACCEL, nm.K_STEER) == (
-                1, 2, 4, 8, 16, 32, 64, 128)
 
 
 def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
@@ -844,29 +821,19 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
 
 # ── Review fix round 1 ───────────────────────────────────────────────────────
 
-def test_tuple_velocity_takes_pythons_path_and_raises():
-    """Review Focus 4: `_velocity` holding a tuple mirrors its vector for
-    the other kernels (VEC3 is unchanged) with `_velocity_state` 2, so a
-    drifter -- the one branch that READS `_velocity` -- is Python's, where
-    `v.x` raises as today. A powered ship only rebinds `_velocity`, so the
-    kernel flies it and leaves a TGPoint3 (state 1), as Python does."""
+def test_tuple_velocity_is_refused_and_a_state_2_row_is_pythons():
+    """`_velocity` is owned since Stage 3c: a tuple raises TypeError at the
+    setter (the row keeps its TGPoint3). A row in state 2 (only C++ can
+    write one now) is still Python's for a drifter -- the one branch that
+    READS `_velocity` -- with nothing written."""
     drifter = App.ShipClass_Create("TupleV")
-    drifter._velocity = (1.0, 2.0, 3.0)
+    with pytest.raises(TypeError):
+        drifter._velocity = (1.0, 2.0, 3.0)
+    assert _h.combat_dump(_slot(drifter))["_velocity_state"] == 1
+    _h.combat_set_i(_slot(drifter), nc._fid("_velocity_state"), 2)
     row = _h.combat_dump(_slot(drifter))
-    assert row["_velocity_state"] == 2
-    assert row["_velocity"] == (1.0, 2.0, 3.0)
-    before = _state(drifter)
-    assert _native([drifter]) == (nm.PYTHON_ROW, 0, "Unrepresentable", [])
-    assert _state(drifter) == before
+    assert _native([drifter]) == (nm.PYTHON_ROW, 0, "Unrepresentable")
     assert _h.combat_dump(_slot(drifter)) == row
-    with pytest.raises(AttributeError):
-        ship_motion._step_ship_motion(drifter, DT)
-    powered, _ = _ship("TupleP")
-    powered.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    powered._velocity = (1.0, 2.0, 3.0)
-    _differential([powered], ticks=1)
-    assert isinstance(powered._velocity, TGPoint3)
-    assert _h.combat_dump(_slot(powered))["_velocity_state"] == 1
 
 
 def test_large_angle_drift_differential():

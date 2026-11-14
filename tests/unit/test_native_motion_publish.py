@@ -58,7 +58,7 @@ def _published():
 
 def _expect(ship):
     p = ship.GetTranslate()
-    v = ship.__dict__["_velocity"]
+    v = ship._velocity
     return ((p.x, p.y, p.z),
             tuple(ship.GetWorldRotation().as_tuple()),
             (v.x, v.y, v.z))
@@ -98,7 +98,7 @@ def test_a_later_teleport_does_not_change_the_buffer_until_the_next_stage():
 
 def test_ship_with_no_row_is_absent():
     pSet, a, b = _scene()
-    a.__dict__["_nslot"] = -1
+    nc._drop(a)                 # row-less: its owned fields handed back
     ship_motion.tick_all_ship_motion(DT)
     _, buf = _published()
     assert len(buf) == 1
@@ -179,11 +179,15 @@ def test_row_handed_back_to_python_publishes_its_python_pose():
 
 
 def test_a_non_tgpoint3_velocity_row_is_skipped():
-    """A row whose _velocity is not a TGPoint3 (state 2: a tuple) has no
-    velocity the buffer can hold, so it is left out; its neighbours stay."""
+    """A row whose _velocity is not a TGPoint3 (state 2) has no velocity the
+    buffer can hold, so it is left out; its neighbours stay. Python can no
+    longer write one (the owned field's setter raises TypeError, Stage 3c),
+    so the state is set in the row directly."""
     pSet, a, b = _scene()
     b._stationary = True        # immobile: motion passes it over untouched
-    b._velocity = (1.0, 2.0, 3.0)
+    with pytest.raises(TypeError):
+        b._velocity = (1.0, 2.0, 3.0)
+    _h.combat_set_i(b.__dict__["_nslot"], nc._fid("_velocity_state"), 2)
     ship_motion.tick_all_ship_motion(DT)
     _, buf = _published()
     assert b.__dict__["_nslot"] not in buf

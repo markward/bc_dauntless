@@ -1,8 +1,10 @@
 """Every input the native motion kernel (kernel M, native motion phase 2)
 reads, written through to the native combat mirror
-(engine/appc/native_combat.py). Python stays the authority: the mirror is a
-copy, kept current by the descriptors and by an explicit push after each
-in-place write.
+(engine/appc/native_combat.py). The fields kernel M writes are OWNED by the
+row since Stage 3c (Task 5): the row is the only copy, a Python read is the
+row's value, and a writer writes a whole value (a read point is a copy);
+the kernel's other inputs are pushed copies kept current by their
+descriptors.
 
 Each test writes through the real setter (or the engine's own in-place
 writer) and reads the row back with combat_dump. Floats compare by
@@ -86,10 +88,10 @@ def _ship_expect(ship):
     d = ship.__dict__
     out = {}
     for name in POINTS:
-        vec, state = _point(d.get(name))
+        vec, state = _point(getattr(ship, name, None))
         out[name] = vec
         out[name + "_state"] = state
-    out["_current_speed"] = float(d["_current_speed"]).hex()
+    out["_current_speed"] = float(ship._current_speed).hex()
     out["_speed_setpoint"] = _setpoint(d.get("_speed_setpoint"))
     out["_angular_space"] = int(d.get("_angular_space", 1))
     out["_static"] = 1 if d["_static"] else 0
@@ -178,54 +180,62 @@ def test_each_motion_input_is_pushed_on_write():
 
 
 def test_point_or_none_states():
+    """The owned points (Stage 3c) take a TGPoint3, or None where optional;
+    anything else raises TypeError at the setter and changes nothing (no
+    state 2 from Python, no drop). `_angular_velocity`, a pushed input, still
+    mirrors a non-TGPoint3 as state 2."""
     ship = App.ShipClass_Create("Points")
     assert "_drift_velocity" not in ship.__dict__
+    assert ship._drift_velocity is None
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
     ship._drift_velocity = TGPoint3(1.5, -2.5, 3.5)
     assert _hex(_dump(ship)["_drift_velocity"]) == _hex((1.5, -2.5, 3.5))
     assert _dump(ship)["_drift_velocity_state"] == 1
-    ship._drift_velocity = (1.0, 2.0, 3.0)      # not a TGPoint3
-    assert _dump(ship)["_drift_velocity_state"] == 2
-    assert _hex(_dump(ship)["_drift_velocity"]) == _hex((0.0,) * 4)
+    with pytest.raises(TypeError):
+        ship._drift_velocity = (1.0, 2.0, 3.0)      # not a TGPoint3
+    assert _dump(ship)["_drift_velocity_state"] == 1
     ship._drift_velocity = None
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
-    # Never a drop: every value is representable as one of the states.
     assert "_nslot" in ship.__dict__
     for name in POINTS:
-        setattr(ship, name, (0.0, 0.0, 0.0))
-        assert _dump(ship)[name + "_state"] == 2
+        if name == "_angular_velocity":
+            setattr(ship, name, (0.0, 0.0, 0.0))
+            assert _dump(ship)[name + "_state"] == 2
+        else:
+            with pytest.raises(TypeError):
+                setattr(ship, name, (0.0, 0.0, 0.0))
         setattr(ship, name, TGPoint3(0.0, 0.0, 0.0))
         assert _dump(ship)[name + "_state"] == 1
+    assert "_nslot" in ship.__dict__
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_absent_optional_fields_read_like_plain_attributes():
-    """`_drift_velocity` and `_angular_space` are ABSENT until first written,
-    and their readers use getattr's default: the descriptor must not answer
-    such a read itself (it did, once: ship_motion called .Length() on it).
-    `del` returns the row to the absent value."""
+    """`_angular_space` is ABSENT until first written, and its reader uses
+    getattr's default: the descriptor must not answer such a read itself.
+    `del` returns the row to the absent value. `_drift_velocity`, owned
+    since Stage 3c, reads None until written (its readers' default), and
+    has no `del`."""
     from engine.appc.objects import PhysicsObjectClass
     ship = App.ShipClass_Create("Absent")
-    for name, default in (("_drift_velocity", None), ("_angular_space", 7)):
-        assert name not in ship.__dict__
-        assert getattr(ship, name, default) == default
-        assert not hasattr(ship, name)
+    assert "_angular_space" not in ship.__dict__
+    assert getattr(ship, "_angular_space", 7) == 7
+    assert not hasattr(ship, "_angular_space")
+    assert ship._drift_velocity is None
     ship._drift_velocity = TGPoint3(1.0, 2.0, 3.0)
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1),
                             PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     assert _dump(ship)["_drift_velocity_state"] == 1
     assert _dump(ship)["_angular_space"] == 0
-    del ship._drift_velocity
     del ship._angular_space
-    assert getattr(ship, "_drift_velocity", None) is None
-    assert _dump(ship)["_drift_velocity_state"] == 0
     assert _dump(ship)["_angular_space"] == \
         PhysicsObjectClass.DIRECTION_WORLD_SPACE
     with pytest.raises(AttributeError):
         del ship._drift_velocity
+    assert _dump(ship)["_drift_velocity_state"] == 1
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 
@@ -268,43 +278,46 @@ def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
     assert nc.audit_failures() == [], nc.audit_failures()
 
 
-# ── In-place writers push ────────────────────────────────────────────────────
+# ── Angular velocity writers write whole values ─────────────────────────────
 
-def _cav_matches(ship):
-    cav = ship.__dict__["_current_angular_velocity"]
+def _cav_matches(ship, want):
+    cav = ship._current_angular_velocity
+    assert _hex((cav.x, cav.y, cav.z)) == _hex(want)
     row = _dump(ship)
     assert row["_current_angular_velocity_state"] == 1
-    assert _hex(row["_current_angular_velocity"]) == _hex((cav.x, cav.y, cav.z))
+    assert _hex(row["_current_angular_velocity"]) == _hex(want)
+    assert "_current_angular_velocity" not in ship.__dict__
     assert float(row["_current_speed"]).hex() == \
-        float(ship.__dict__["_current_speed"]).hex()
+        float(ship._current_speed).hex()
 
 
-def test_in_place_angular_velocity_writes_are_pushed():
+def test_angular_velocity_writers_write_whole_values():
+    """`_current_angular_velocity` is owned by the row (Stage 3c) and read
+    as a fresh copy, so the helm and the Python step write a whole TGPoint3
+    (an in-place edit of a copy would be lost); the row holds it."""
     from engine import host_loop
     from engine.appc import ship_motion
-    ship = App.ShipClass_Create("InPlace")
-    cav = ship.__dict__["_current_angular_velocity"]
+    ship = App.ShipClass_Create("Whole")
+    first = ship._current_angular_velocity
+    assert first is not ship._current_angular_velocity  # a fresh copy
 
     host_loop._PlayerControl._apply_body_rotation(ship, 0.1, 0.2, 0.3, DT)
-    assert ship.__dict__["_current_angular_velocity"] is cav    # in place
-    assert (cav.x, cav.y, cav.z) == (0.1, -0.3, -0.2)
-    _cav_matches(ship)
+    _cav_matches(ship, (0.1, -0.3, -0.2))
 
     control = types.SimpleNamespace(
         _current_speed=1.5, _current_pitch_rate=-0.05,
         _current_yaw_rate=0.07, _current_roll_rate=0.11)
     host_loop._PlayerControl._sync_ship_integrator_from_control(control, ship)
-    assert ship.__dict__["_current_angular_velocity"] is cav
-    assert (cav.x, cav.y, cav.z) == (-0.05, -0.11, -0.07)
-    _cav_matches(ship)
+    _cav_matches(ship, (-0.05, -0.11, -0.07))
 
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.4, 0.5, -0.6))
     ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), 0)
+    cav = ship._current_angular_velocity
     before = (cav.x, cav.y, cav.z)
     ship_motion._step_ship_motion(ship, DT)
-    assert ship.__dict__["_current_angular_velocity"] is cav
+    cav = ship._current_angular_velocity
     assert (cav.x, cav.y, cav.z) != before                      # it ramped
-    _cav_matches(ship)
+    _cav_matches(ship, (cav.x, cav.y, cav.z))
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 
@@ -369,35 +382,32 @@ def test_audit_clean_after_a_headless_fight(monkeypatch, tmp_path):
     assert nc.audit_enabled()
     ships = list(iter_ships())
     assert len(ships) >= 8
-    speeds = {id(s): s.__dict__["_current_speed"] for s in ships}
+    speeds = {id(s): s._current_speed for s in ships}
     for _ in range(120):
         loop.tick()
     assert nc.audit_failures() == [], nc.audit_failures()
     # The fight moved ships: the audit saw motion inputs change.
-    assert any(s.__dict__["_current_speed"] != speeds[id(s)] for s in ships)
+    assert any(s._current_speed != speeds[id(s)] for s in ships)
 
 
 def test_velocity_state_beside_the_vec3():
     """`_velocity` keeps its VEC3 encoding (the other kernels read the
-    vector) and gains `_velocity_state` beside it for kernel M: 1 for a
-    TGPoint3, 2 for anything else the VEC3 accepts (a tuple). The row is
-    kept, and the audit checks both."""
+    vector) and `_velocity_state` beside it for kernel M. Owned since Stage
+    3c: Python writes only a TGPoint3 (state 1); anything else raises
+    TypeError at the setter and keeps the row as it was."""
     ship = App.ShipClass_Create("Vel")
     assert _dump(ship)["_velocity_state"] == 1
     ship.SetVelocity(TGPoint3(1.5, -2.5, 3.5))
     row = _dump(ship)
     assert (_hex(row["_velocity"]), row["_velocity_state"]) == (
         _hex((1.5, -2.5, 3.5)), 1)
-    ship._velocity = (4.0, 5.0, 6.0)
+    for bad in ((4.0, 5.0, 6.0), None):
+        with pytest.raises(TypeError):
+            ship._velocity = bad
     row = _dump(ship)
     assert "_nslot" in ship.__dict__
     assert (_hex(row["_velocity"]), row["_velocity_state"]) == (
-        _hex((4.0, 5.0, 6.0)), 2)
-    nc.audit_mirror()
-    assert list(nc.audit_failures()) == []
-    ship.SetVelocity(TGPoint3(0.0, 1.0, 0.0))
-    assert _dump(ship)["_velocity_state"] == 1
-    # A row whose state disagrees is an audit failure.
-    _h.combat_set_i(_slot(ship), nc._fid("_velocity_state"), 2)
-    nc.audit_mirror()
-    assert ("ShipClass", "_velocity") in list(nc.audit_failures())
+        _hex((1.5, -2.5, 3.5)), 1)
+    v = ship._velocity
+    assert (v.x, v.y, v.z) == (1.5, -2.5, 3.5)
+    assert "_velocity" not in ship.__dict__

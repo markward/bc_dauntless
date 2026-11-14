@@ -124,11 +124,36 @@ def test_player_control_publishes_body_angular_velocity_for_collisions():
 
     pc.apply(player, 1.0 / 60.0, _HoldPitchDown())
     assert pc._current_pitch_rate < 0.0, "fixture inert: pitch key not seen"
-    cav = player.__dict__["_current_angular_velocity"]
+    cav = player._current_angular_velocity
     assert cav.x == pc._current_pitch_rate and cav.y == 0.0 and cav.z == 0.0
 
     # Releasing the key must zero it again (the fallback ramp is instant), or
     # a parked ship would keep "spinning" against a neighbour forever.
     pc.apply(player, 1.0 / 60.0, _FakeHost())
-    cav = player.__dict__["_current_angular_velocity"]
+    cav = player._current_angular_velocity
     assert (cav.x, cav.y, cav.z) == (0.0, 0.0, 0.0)
+
+
+def test_helm_turn_updates_angular_velocity():
+    """Review Focus 1 (Stage 3c Task 5): the helm writes the player's body
+    rate as a WHOLE value. `_current_angular_velocity` is owned by the C++
+    row and read as a fresh TGPoint3, so an in-place `cav.x = ...` on a read
+    copy would be lost silently: GetAngularVelocityTG (world frame, the
+    drop-and-watch camera's and the SDK's read) must change with yaw."""
+    from engine.host_loop import _PlayerControl
+
+    pc = _PlayerControl()
+    player = _player()
+    before = player.GetAngularVelocityTG()
+    assert (before.x, before.y, before.z) == (0.0, 0.0, 0.0)
+
+    class _HoldYawRight(_FakeHost):
+        def key_state(self, code):
+            return code == pc._input_map.code("yaw_right")
+
+    pc.apply(player, 1.0 / 60.0, _HoldYawRight())
+    assert pc._current_yaw_rate != 0.0, "fixture inert: yaw key not seen"
+    w = player.GetAngularVelocityTG()
+    assert (w.x, w.y, w.z) != (0.0, 0.0, 0.0)
+    body = player.GetAngularVelocity(App.PhysicsObjectClass.DIRECTION_MODEL_SPACE)
+    assert (body.x, body.y, body.z) == (0.0, 0.0, -pc._current_yaw_rate)

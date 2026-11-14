@@ -41,9 +41,6 @@ RELEASED = {
     "combat_k3_next": ("K3", "cb::k3_kernel().next()"),
     "combat_k3_apply_hits": (
         "K3Hits", "cb::k3_kernel().apply_hits(p, out)"),
-    "combat_motion_compute": (
-        "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
-                  "rows, player, dt, begin, resume)"),
     "combat_motion_step": (
         "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
                   "rows, player, dt, begin, resume)"),
@@ -161,14 +158,15 @@ def test_k2_and_k3_cpython_stays_outside_the_release(source):
         assert code.index(after) > at, after
 
 
-def test_motion_step_applies_after_the_release(source):
-    """Kernel M driven (native motion phase 2, Task 5): the C applier
-    (apply_motion_writes, CPython) runs after the released compute, and the
-    ships/handles length check before it."""
+def test_motion_step_writes_no_python_object(source):
+    """Kernel M commits the motion fields to the mirror rows, which own them
+    (native App layer Stage 3c, Task 5): the binding is the released compute
+    and its result tuple, with no write-back into a Python object."""
     code, _raw = _bindings(source)["combat_motion_step"]
-    at = code.index("released_compute(")
-    assert code.index("PySequence_Size(") < at
-    assert code.index("apply_motion_writes(") > at
+    assert "released_compute(" in code
+    for token in ("apply_motion_writes", "PySequence", "PyObject_Set",
+                  "py::object ships"):
+        assert token not in code, token
 
 
 def test_no_other_combat_binding_releases_the_gil(source):

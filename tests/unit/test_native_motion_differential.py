@@ -248,15 +248,18 @@ def _point(p):
 def _law_rows(ships):
     """The motion law's state the motion rows do not carry: the velocity
     vector, the commanded acceleration, the angular setpoint, and whether
-    the stored turn goal still owns it (``goal[1] is setpoint``)."""
+    the stored turn goal still owns it (the row bit
+    ``_turn_goal_owns_setpoint``, Python's former ``goal[1] is setpoint``).
+    Read through the descriptors: the row owns them (Stage 3c)."""
     rows = []
     for s in ships:
-        d = s.__dict__
-        av = d.get("_target_angular_velocity_setpoint")
-        goal = d.get("_turn_goal")
-        rows.append(["law", s.GetName(), _hexes(d.get("_motion_vel")),
-                     _hexes(d.get("_acceleration")), _point(av),
-                     goal is not None, goal is not None and goal[1] is av])
+        av = s._target_angular_velocity_setpoint
+        goal = s._turn_goal
+        rows.append(["law", s.GetName(), _hexes(s._motion_vel),
+                     _hexes(s._acceleration), _point(av),
+                     goal is not None,
+                     goal is not None and av is not None
+                     and s._turn_goal_owns_setpoint])
     return rows
 
 

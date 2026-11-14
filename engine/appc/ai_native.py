@@ -320,8 +320,9 @@ def _take_reader_bodies() -> dict:
     from engine.appc.subsystems import ShipSubsystem
     from engine.core.ids import TGObject
     return {
-        # FireScript (Task 4): the store rotation, `__dict__["_acceleration"]`,
-        # the kinematic forecast, a subsystem's `_position` / `_direction`.
+        # FireScript (Task 4): the store rotation, `_acceleration` (a ship's
+        # from its mirror row, Stage 3c), the kinematic forecast, a
+        # subsystem's `_position` / `_direction`.
         "GetWorldRotation": ObjectClass.__dict__["GetWorldRotation"],
         "GetAccelerationTG": PhysicsObjectClass.__dict__["GetAccelerationTG"],
         "GetPredictedPosition": ShipClass.__dict__["GetPredictedPosition"],

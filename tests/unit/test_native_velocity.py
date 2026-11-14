@@ -1,13 +1,17 @@
 """GetVelocityTG / GetVelocity copy the velocity natively (phase 6 AI part 3,
 task 3): same values, type, errors as `TGPoint3(v.x, v.y, v.z)`, and a fresh
-object on every call."""
+object on every call. Since Stage 3c (Task 5) `_velocity` is owned by the
+C++ mirror row (native_combat.OwnedPoint): with a row it is the row's,
+built as a TGPoint3 in C++; only a row-less object holds an arbitrary
+value in its __dict__ for the copy to convert."""
 import struct
 
 import pytest
 
 _h = pytest.importorskip("_dauntless_host")
 
-from engine.appc import native_motion, objects, projectiles
+from engine.appc import native_combat as nc
+from engine.appc import objects, projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 
@@ -21,7 +25,10 @@ def _old(v):
 
 
 def _phys(v):
-    o = PhysicsObjectClass()
+    """A ROW-LESS PhysicsObjectClass (built without __init__, so it never
+    registered a mirror row) whose `_velocity` is the plain attribute `v`:
+    the only place a value that is not an exact TGPoint3 can be held."""
+    o = PhysicsObjectClass.__new__(PhysicsObjectClass)
     o.__dict__["_velocity"] = v
     return o
 
@@ -33,11 +40,18 @@ def test_velocity_copy_equals_the_old_body(name):
         new = getattr(o, name)()
         assert type(new) is TGPoint3
         assert _bits(new) == _bits(_old(o._velocity))
-    # a vector written by kernel M
-    o = PhysicsObjectClass()
-    native_motion._store_velocity(o, 0, 0, (4.0, 5.0, 6.0), 0, 0, 0, 0)
-    new = getattr(o, name)()
-    assert (new.x, new.y, new.z) == (4.0, 5.0, 6.0)
+    # a vector written by kernel M: into the row, which owns it
+    nc.reset()
+    nc.configure({})
+    try:
+        o = PhysicsObjectClass()
+        _h.combat_set_fv(o.__dict__["_nslot"], nc._fid("_velocity"),
+                         [4.0, 5.0, 6.0])
+        assert "_velocity" not in o.__dict__
+        new = getattr(o, name)()
+        assert (new.x, new.y, new.z) == (4.0, 5.0, 6.0)
+    finally:
+        nc.reset()
 
 
 @pytest.mark.parametrize("name", ["GetVelocityTG", "GetVelocity"])
@@ -104,10 +118,7 @@ def test_copy_is_native(monkeypatch, fn):
     assert hasattr(_h, "point_copy")
     is_torp = fn is projectiles.Torpedo.GetVelocityTG
     owner = projectiles.Torpedo() if is_torp else PhysicsObjectClass()
-    if is_torp:
-        owner._velocity = TGPoint3(1.0, 2.0, 3.0)
-    else:
-        owner.__dict__["_velocity"] = TGPoint3(1.0, 2.0, 3.0)
+    owner._velocity = TGPoint3(1.0, 2.0, 3.0)
 
     def boom(*a, **k):
         raise AssertionError("went through TGPoint3.__init__")

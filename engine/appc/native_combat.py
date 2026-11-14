@@ -198,6 +198,8 @@ _REQUIRED_BINDINGS = (
     "combat_torp_get_f", "combat_torp_get_v", "combat_torp_reorder",
     # ... and its owned `_mount_key` (Task 3).
     "combat_torp_get_mount",
+    # ... and the owned motion points, built as TGPoint3 natively (Task 5).
+    "combat_get_point",
     # The SDK routes and the walk offset (fire control native only, M8).
     "combat_k1_begin_dumb", "combat_k1_begin_fire", "combat_k1_result",
     "combat_k1_can_fire", "combat_k1_walk_manual_offset",
@@ -1667,11 +1669,14 @@ class _OwnedValue(_OwnedAggregate):
 class OwnedPoint(_OwnedValue):
     """A TGPoint3 the row OWNS (`_velocity`, `_current_angular_velocity`,
     `_drift_velocity`...). Reads a FRESH TGPoint3 per read (programme 5.4:
-    points stay Python values; editing a returned point changes nothing),
-    or None when `optional` and unset. The setter takes a TGPoint3 (None
-    too when `optional`) and raises TypeError otherwise, unlike OwnedOffset,
-    which maps any non-TGPoint3 to "unset". A non-optional field the row
-    holds as unset reads AttributeError, as a never-set attribute."""
+    points stay Python values; editing a returned point changes nothing, so
+    a writer writes a whole value), or None when `optional` and unset -- with
+    or without a row (a row-less object that never set it reads None too,
+    so every reader sees one behaviour). The setter takes a TGPoint3 whose
+    components are ints or floats (None too when `optional`) and raises
+    TypeError otherwise, unlike OwnedOffset, which maps any non-TGPoint3 to
+    "unset". A non-optional field the row holds as unset reads
+    AttributeError, as a never-set attribute."""
 
     def __init__(self, key=None, optional: bool = False) -> None:
         super().__init__(OFFSET, key)
@@ -1684,22 +1689,26 @@ class OwnedPoint(_OwnedValue):
             raise TypeError("%s is not optional" % self._name)
         if not isinstance(value, TGPoint3):
             raise TypeError("not a TGPoint3: %r" % type(value).__name__)
-        try:
-            float(value.x), float(value.y), float(value.z)
-        except (TypeError, ValueError, OverflowError):
-            raise TypeError("TGPoint3 component is not a number") from None
+        for c in (value.x, value.y, value.z):
+            # As OwnedOptTuple: a number, never a numeric string.
+            if isinstance(c, (str, bytes)) or not isinstance(c, (int, float)):
+                raise TypeError("TGPoint3 component is not a number: %r"
+                                % type(c).__name__)
         return value
+
+    def _off_row(self, d):
+        if self._optional and "_nslot" not in d:
+            return None             # never set, no row: unset reads None
+        return super()._off_row(d)
 
     def _read(self, h):
         f = self._fast
         if f is None:
             f = self._fast = _fid(self._key)
-        xyz = _h.combat_get_offset(h, f)
-        if xyz is None:
-            if self._optional:
-                return None
+        p = _h.combat_get_point(h, f)       # a fresh TGPoint3, built in C++
+        if p is None and not self._optional:
             raise AttributeError(self._name)
-        return TGPoint3(*xyz)
+        return p
 
     _read_view = _read
 
@@ -1756,6 +1765,21 @@ class OwnedOptTuple(_OwnedValue):
         if f is None:
             f = self._fast = _fid(self._key)
         _h.combat_set_floats(h, f, [] if value is None else list(value))
+
+
+class TurnGoalSetpoint(OwnedPoint):
+    """ShipClass._target_angular_velocity_setpoint: an optional OwnedPoint
+    whose every Python write clears `_turn_goal_owns_setpoint` (native App
+    layer Stage 3c, spec section 4.1; our design). Python's step steered a
+    stored goal only while ``goal[1] is setpoint``; fresh-copy reads end
+    identity, so the relation is the row bit, and a rebind of the setpoint
+    by anyone but the goal's steering (ShipClass._steer_turn_goal, which
+    sets the bit after its write; kernel M's steer, which sets it in C++)
+    is no goal's, as a new object was not goal[1]."""
+
+    def __set__(self, obj, value) -> None:
+        super().__set__(obj, value)
+        obj._turn_goal_owns_setpoint = False
 
 
 def _unname_owned_referrers(dropped, dh) -> None:
@@ -1921,32 +1945,6 @@ class NativeFloatList(NativeField):
         return _hexes(v) == _hexes(mirrored)
 
 
-class VelocityField(NativeField):
-    """PhysicsObjectClass._velocity: the VEC3 every kernel reads, unchanged
-    (a TGPoint3 or anything unpacking to x, y, z; None still drops the
-    row), plus ``_velocity_state`` beside it for kernel M (native motion
-    phase 2): 1 for a TGPoint3, 2 for anything else. The VEC3 push itself
-    marks 1 (set_fv); a non-TGPoint3 value is re-marked 2 after it, so
-    kernel M hands a drifter whose `_velocity` is, say, a tuple to Python,
-    which raises reading v.x there. The audit checks both."""
-
-    def __init__(self) -> None:
-        super().__init__(VEC3)
-
-    @staticmethod
-    def _state(value) -> int:
-        return 1 if isinstance(value, TGPoint3) else 2
-
-    def _push(self, obj, h, value) -> None:
-        super()._push(obj, h, value)
-        if self._state(value) != 1 and obj.__dict__.get("_nslot") == h:
-            _call(obj, _h.combat_set_i, h, _fid("_velocity_state"), 2)
-
-    def audit(self, value, row) -> bool:
-        return (self._matches(value, row[self._dump_key])
-                and row["_velocity_state"] == self._state(value))
-
-
 class NativeOptionalField(NativeField):
     """A mirrored attribute that may be ABSENT from the instance (its readers
     use ``getattr(obj, name, default)``: ShipClass._drift_velocity,
@@ -2045,63 +2043,6 @@ class SpeedSetpointField(NativeField):
         return _hexes(self._encode(value)) == _hexes(mirrored)
 
 
-class MotionVelField(NativeField):
-    """ShipClass._motion_vel, the motion law's velocity vector
-    (ship_motion.step_vector_velocity): None, or ``(vx, vy, vz, speed)``,
-    the vector and the speed it was last stepped to. Pushed as a float list
-    in one ``combat_set_floats`` call: None is [], a tuple of four floats
-    its four values, and anything else [0.0] * 5 (unrepresentable: the
-    kernel takes the Python path). Never drops the row. Always rebound,
-    never mutated."""
-
-    def __init__(self) -> None:
-        super().__init__(list)
-
-    def _encode(self, value):
-        if value is None:
-            return []
-        if type(value) is tuple and len(value) == 4 and \
-                all(type(x) is float for x in value):
-            return list(value)
-        return [0.0] * 5
-
-    def _push(self, obj, h, value) -> None:
-        _call(obj, _h.combat_set_floats, h, _fid(self._key),
-              self._encode(value))
-
-    def _matches(self, value, mirrored) -> bool:
-        return _hexes(self._encode(value)) == _hexes(mirrored)
-
-
-class AccelerationField(NativeField):
-    """ShipClass._acceleration, the motion law's commanded acceleration
-    (ship_motion.step_vector_velocity / _no_thrust; GetAccelerationTG):
-    None, or ``(ax, ay, az)``. Pushed as a float list in one
-    ``combat_set_floats`` call: None is [], a tuple of three floats its
-    three values, and anything else [0.0] * 4 (unrepresentable: the kernel
-    takes the Python path). Kernel M writes it back only when its new value
-    differs bitwise from this one. Never drops the row. Always rebound,
-    never mutated."""
-
-    def __init__(self) -> None:
-        super().__init__(list)
-
-    def _encode(self, value):
-        if value is None:
-            return []
-        if type(value) is tuple and len(value) == 3 and \
-                all(type(x) is float for x in value):
-            return list(value)
-        return [0.0] * 4
-
-    def _push(self, obj, h, value) -> None:
-        _call(obj, _h.combat_set_floats, h, _fid(self._key),
-              self._encode(value))
-
-    def _matches(self, value, mirrored) -> bool:
-        return _hexes(self._encode(value)) == _hexes(mirrored)
-
-
 def _goal_point(p) -> bool:
     """A TGPoint3 whose three components are floats (what kernel M reads)."""
     return (type(p) is TGPoint3 and type(p.x) is float
@@ -2110,9 +2051,11 @@ def _goal_point(p) -> bool:
 
 class TurnGoalField(NativeField):
     """ShipClass._turn_goal, the stored turn goal kernel M steers
-    (ShipClass._steer_turn_goal): None, or ``[spec, owned_setpoint]``.
-    Only the SPEC is mirrored, as a float list pushed in one
-    ``combat_set_floats`` call:
+    (ShipClass._steer_turn_goal): None, or ``[spec, None]`` (the second slot
+    once held the setpoint the goal owned; since Stage 3c that relation is
+    the row bit ShipClass._turn_goal_owns_setpoint, and the slot is unused).
+    A pushed INPUT, not owned: only the SPEC is mirrored, as a float list
+    pushed in one ``combat_set_floats`` call:
 
       []                                  None
       [1, px, py, pz]                     ("loc", TGPoint3)
@@ -2122,18 +2065,18 @@ class TurnGoalField(NativeField):
                                           the kernel hands the row back
                                           (reason TurnGoal)
 
-    The goal must be a list of two (Python stores ``goal[1] = target``),
-    the spec a tuple of exactly that shape, every point a TGPoint3 of
-    floats. Pushed on rebind only: the steering's ``goal[1] = target`` is
-    in place and never changes the spec. The kernel steers a goal whenever
-    it is representable and the row has a setpoint, where Python's step
-    asks ``goal[1] is setpoint``; the two agree because every writer that
-    rebinds the setpoint to a non-None object other than the steering
-    itself also clears the goal (ShipClass.SetTargetAngularVelocityDirect,
-    SetTargetAngularVelocityFraction, CompleteStop). Never drops the row."""
+    The goal must be a list of two, the spec a tuple of exactly that
+    shape, every point a TGPoint3 of floats. Pushed on rebind only. A
+    rebind (a new goal, or None) clears `_turn_goal_owns_setpoint`: a new
+    goal owns no setpoint until it steers one (Python's former ``goal[1] is
+    setpoint`` was False for ``[spec, None]``). Never drops the row."""
 
     def __init__(self) -> None:
         super().__init__(list)
+
+    def __set__(self, obj, value) -> None:
+        super().__set__(obj, value)
+        obj._turn_goal_owns_setpoint = False
 
     def _encode(self, value):
         if value is None:

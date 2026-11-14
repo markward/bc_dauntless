@@ -262,6 +262,7 @@ constexpr FieldInfo kInfo[] = {
     {"_acceleration", Kind::Object, FieldType::FloatList},
     {"_warp_engine_subsystem", Kind::Object, FieldType::Ref},
     {"_warp_state", Kind::Subsystem, FieldType::I},
+    {"turn_goal_owns_setpoint", Kind::Object, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -471,6 +472,8 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::_velocity_state: return &r._velocity_state;
         case Field::_target_angular_velocity_fraction_state:
             return &r._target_angular_velocity_fraction_state;
+        case Field::turn_goal_owns_setpoint:
+            return &r.turn_goal_owns_setpoint;
         default: return nullptr;
     }
 }
@@ -1110,8 +1113,8 @@ void Mirror::set_fv(int64_t h, Field f, const std::vector<double>& v) {
             if (f == Field::_seed) row.seed_set = !v.empty();
             if (f == Field::_manual_target_offset)
                 row.manual_offset_set = !v.empty();
-            // A TGPoint3 is what every native writer stores; Python
-            // re-marks a non-TGPoint3 value 2 (VelocityField).
+            // A TGPoint3 is what every writer stores (the owned field's
+            // setter refuses anything else, Stage 3c).
             if (f == Field::_velocity) row._velocity_state = 1;
         }
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>) {

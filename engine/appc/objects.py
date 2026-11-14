@@ -747,10 +747,16 @@ class PhysicsObjectClass(ObjectClass):
     DIRECTION_MODEL_SPACE = 0
     DIRECTION_WORLD_SPACE = 1
 
-    # Mirrored into the native combat row on every write (native_combat).
-    # Always rebound (SetVelocity), never mutated in place. Its row keeps
-    # `_velocity_state` beside the vector (native_combat.VelocityField).
-    _velocity = native_combat.VelocityField()
+    # OWNED by the C++ mirror row (native App layer Stage 3c, spec
+    # 2026-11-14 section 4.1; our design): kernel M writes it there, a read
+    # is a fresh TGPoint3 built from the row, and a write (SetVelocity) is a
+    # whole TGPoint3 (anything else raises TypeError at the setter). With no
+    # row it is a plain attribute (native_combat.OwnedPoint).
+    _velocity = native_combat.OwnedPoint()
+    # The motion law's commanded acceleration (GetAccelerationTG): a ship's
+    # is owned by its row (ShipClass._acceleration); any other physics
+    # object never has one, and reads this class default.
+    _acceleration = None
     # GetMass: the native tractor force's input (tractor_force.h).
     _mass = native_combat.NativeField(float)
     # The native motion kernel's inputs (native motion phase 2): the
@@ -800,7 +806,7 @@ class PhysicsObjectClass(ObjectClass):
         its current one and the AI's 10-degree torpedo window opens less often;
         a constant zero made the AI fire 21-32% more torpedoes than BC's.
         Returns a fresh vec so callers can mutate without leaking state."""
-        a = self.__dict__.get("_acceleration")
+        a = self._acceleration
         if a is None:
             return TGPoint3(0.0, 0.0, 0.0)
         return TGPoint3(a[0], a[1], a[2])

@@ -772,7 +772,6 @@ tests/unit/test_native_k4_eligibility.py::test_k4_a_patched_function_is_not_hono
 tests/unit/test_native_k4_eligibility.py::test_k4_matches_select_eligible
 tests/unit/test_native_k4_eligibility.py::test_k4_matches_select_eligible_with_scaled_ships
 tests/unit/test_native_k4_eligibility.py::test_k4_nan_or_inf_is_refused_hull_only
-tests/unit/test_native_motion_apply.py::test_c_apply_equals_the_reference
 tests/unit/test_native_motion_differential.py
 tests/unit/test_native_motion_driver.py::test_audit_clean_with_native_motion
 tests/unit/test_native_motion_driver.py::test_patched_function_runs_the_stage_in_python

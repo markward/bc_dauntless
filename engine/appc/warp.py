@@ -861,7 +861,7 @@ class _PlacePlayerAction(TGAction):
         # contract) still holds the pre-warp course: drop it, through the
         # descriptor so kernel M's mirror drops it too, and the law re-seeds
         # along the new nose.
-        if "_motion_vel" in ship.__dict__:
+        if getattr(ship, "_motion_vel", None) is not None:
             ship._motion_vel = None
 
 

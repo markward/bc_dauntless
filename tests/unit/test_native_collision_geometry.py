@@ -161,7 +161,12 @@ def _ship(rng, pos=None, rock=False, immobile=False):
     if rng.random() < 0.2:
         v = (-0.0, v[1], -0.0)      # -0.0 + a zero overlay is +0.0
     s.SetVelocity(TGPoint3(*v))
-    s._current_angular_velocity = _spin(rng)
+    spin = _spin(rng)
+    # A ship's spin is owned by its row (Stage 3c) and never None (the setter
+    # raises TypeError): the None draw keeps the default zero point, which
+    # every reader treats as None's no spin. (A DebrisChunk keeps None.)
+    if spin is not None:
+        s._current_angular_velocity = spin
     if immobile:
         if rng.random() < 0.5:
             s.SetStatic(1)

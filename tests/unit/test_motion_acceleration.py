@@ -277,12 +277,14 @@ def test_player_helm_dash_reports_zero(monkeypatch):
     _then_stage_stays_zero(player)
 
 
-# ── No zero write-backs ──────────────────────────────────────────────────────
+# ── Zero rows ────────────────────────────────────────────────────────────────
 
-def test_zero_acceleration_rows_append_no_write():
-    """Kernel M: an acceleration equal to the mirror's is not written back,
-    so after the first tick 3 setpoint-less drifters and 1 immobile ship
-    append no entry at all."""
+def test_zero_acceleration_rows_hold_zero_in_the_row():
+    """Kernel M: 3 setpoint-less drifters and 1 immobile ship hold a zero
+    acceleration from their first tick (over the None a new ship starts
+    with), in the row that owns it (Stage 3c), and never in a __dict__.
+    That an unchanged zero is not written again is the kernel's own detail,
+    pinned by the gtest MotionStep.AccelIsLawStepAndSkipsWhenUnchanged."""
     pSet = _set()
     ships = []
     for i in range(3):
@@ -296,16 +298,12 @@ def test_zero_acceleration_rows_append_no_write():
     anchor.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ships.append(anchor)
     handles = [s.__dict__["_nslot"] for s in ships]
-    logs = []
+    assert [s._acceleration for s in ships] == [None] * 4
     for _ in range(2):
-        stop, at, reason, writes = _h.combat_motion_compute(
-            handles, -1, DT, 0, False)
+        stop, at, reason = _h.combat_motion_step(handles, -1, DT, 0, False)
         assert (stop, at, nm.REASONS[reason]) == (nm.DONE, len(ships), "None")
-        nm._apply_writes_py(ships, writes)
-        logs.append(writes)
-    # Tick 1: each row's zeros differ from the mirror's None.
-    assert [w[1] for w in logs[0]] == [nm.K_ACCEL] * 4
-    # Tick 2: nothing changed, nothing written.
-    assert logs[1] == []
-    for s in ships:
-        assert s._acceleration == (0.0, 0.0, 0.0)
+        for s in ships:
+            assert s._acceleration == (0.0, 0.0, 0.0)
+            assert _h.combat_dump(s.__dict__["_nslot"])["_acceleration"] == \
+                [0.0, 0.0, 0.0]
+            assert "_acceleration" not in s.__dict__
