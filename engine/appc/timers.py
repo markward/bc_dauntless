@@ -1,10 +1,19 @@
 from engine.core.ids import TGObject
+from engine.core.ids import hold_weakly as _hold_weakly
 from engine.appc.events import TGEvent, TGEventManager
 
 
 class TGTimer(TGObject):
     def __init__(self):
         super().__init__()
+        # Held weakly, like TGEvent: a pending timer is kept alive by its
+        # manager's _timers dict, which also drops it once it has fired, so
+        # a fired timer nothing else holds is freed and leaves the registry.
+        # Held strongly, every timer ever fired (ConditionTimer, sequence
+        # step timers, HelmMenuHandlers.ShipIdentified) stayed registered for
+        # the session. Nothing in the SDK looks a timer up by id: DeleteTimer
+        # and RemoveTimer work on the manager's dict.
+        _hold_weakly(self)
         self._start: float = 0.0
         self._delay: float = -1.0
         self._duration: float = -1.0

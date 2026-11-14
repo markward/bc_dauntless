@@ -16,6 +16,7 @@ import sys
 import traceback
 import weakref
 from engine.appc.events import TGEventHandlerObject, TGEvent
+from engine.core import ids as _ids
 from engine.core.ids import get_object_by_id, register, unregister
 
 # Private event types used only by the TGSequence scheduler. They are delivered
@@ -631,6 +632,34 @@ def TGSequence_Cast(obj) -> "TGSequence | None":
     obj if it's a TGSequence, else None.  Used in MissionLib for sequence
     flattening — checking whether an inner action is itself a sub-sequence."""
     return obj if isinstance(obj, TGSequence) else None
+
+
+def release_unplayed(root) -> None:
+    """Drop a built-but-never-played action tree from the id registry: the
+    root, every nested sequence and every action in them.
+
+    For our own throwaway walks of an SDK animation builder (crew hit
+    reactions, idle gestures, PlayAnimation, the captured breathe/turn
+    clips): we read the clip names and drop the result, never Play it. A
+    TGSequence leaves the registry only when it completes, aborts or stops
+    (TGSequence.Completed/Abort/Stop), so without this every reaction left
+    its sequence and actions registered for the session. In BC a sequence a
+    script builds and drops is deleted with its actions.
+
+    Only entries that ARE these objects are dropped. `root` may be None or a
+    single action (some builders return one TGAnimAction)."""
+    stack = [root]
+    seen = set()
+    while stack:
+        action = stack.pop()
+        if action is None or id(action) in seen:
+            continue
+        seen.add(id(action))
+        if isinstance(action, TGSequence):
+            stack.extend(step.action for step in action._steps)
+        obj_id = getattr(action, "__dict__", {}).get("_obj_id")
+        if obj_id is not None and _ids._registry.get(obj_id) is action:
+            unregister(obj_id)
 
 
 class TGTimedAction(TGAction):

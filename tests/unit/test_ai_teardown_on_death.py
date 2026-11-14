@@ -39,3 +39,30 @@ def test_marking_a_ship_dead_dispatches_lost_focus_and_detaches_the_tree():
     assert leaf.lost == 1, "LostFocus never reached the leaf"
     assert ship.GetAI() is None
     assert done_events == [], "ET_AI_DONE must not be announced for a ship that died"
+
+
+def test_a_dying_ships_condition_timers_stop_at_death_not_at_gc():
+    """_mark_dead detaches the tree, so the delete a wreck-linger later finds
+    no AI to tear down. Left to the cyclic GC (an SDK ConditionTimer and its
+    condition hold each other), the dead tree's timers kept firing
+    ET_AI_TIMER until a collection that allocation noise can move. The
+    tree is released at death: the ConditionTimer's own __del__ deletes its
+    timer, with the GC off."""
+    import gc
+    from engine.appc.ai import ConditionalAI_Create, ConditionScript_Create
+    App.g_kSetManager._sets.clear(); ship_death.reset()
+    pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
+    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    pSet.AddObjectToSet(ship, "Doomed")
+    cond = ConditionScript_Create("Conditions.ConditionTimer", "ConditionTimer", 15.0)
+    timer_id = cond._instance.pTimer.GetObjID()
+    node = ConditionalAI_Create(ship, "Timed")
+    node.AddCondition(cond)
+    ship.SetAI(node)
+    assert timer_id in App.g_kTimerManager._timers
+    gc.disable()
+    try:
+        ship_death._mark_dead(ship)
+        assert timer_id not in App.g_kTimerManager._timers
+    finally:
+        gc.enable()

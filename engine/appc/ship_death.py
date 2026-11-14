@@ -221,6 +221,14 @@ def _mark_dead(ship) -> None:
             ship._deactivate_ai_tree(ai)
         except Exception as _e:
             dev_mode.log_swallowed("deactivate AI tree on death", _e)
+        # And release it here, as the delete does (ai_teardown): the delete
+        # comes a WRECK_LINGER later and finds _ai already None, so the
+        # dead tree was left to the cyclic GC. Until a collection, its
+        # ConditionTimers (each in a cycle with its condition) kept firing
+        # ET_AI_TIMER, so allocation noise moved events in a fight
+        # (tests/integration/test_presentation_rng_falsifier.py).
+        from engine.appc import ai_teardown
+        ai_teardown.tear_down(ship)
         ship._ai = None
     # Any in-system warp dies with the ship -- through _end_in_system_warp so
     # a player dash still runs its drop-out (ruling R10). Outside the AI

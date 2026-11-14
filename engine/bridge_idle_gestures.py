@@ -38,6 +38,16 @@ def build_sequence_clips(module_path, character, anim_mgr):
             seq = func(character)
     except Exception:
         return []
+    # We only read the built tree, never Play it: release it from the id
+    # registry once read, on the exception path too (release_unplayed).
+    from engine.appc.actions import release_unplayed
+    try:
+        return _flatten_clips(seq, anim_mgr)
+    finally:
+        release_unplayed(seq)
+
+
+def _flatten_clips(seq, anim_mgr):
     from engine.appc.actions import TGAnimAction, TGSequence_Cast
     from engine.appc.ai import CharacterAction, CharacterAction_Cast
 
