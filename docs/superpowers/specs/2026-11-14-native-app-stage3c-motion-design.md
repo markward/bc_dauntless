@@ -369,6 +369,11 @@ The live `part_pose` module stays (the SPV and geometry use it).
    `IsWarping` no longer steer articulation; overrides and patches of the
    motion surface no longer send a ship to Python (Appc contract).
 5. `_bubble_entry` is gone from torpedoes.
+6. Kernel M steers a turn goal only while the goal owns the setpoint (the
+   Python reference's rule, now a row bit). Against the old native path this
+   changes one degenerate case: a "turn toward a point" goal within 1e-9 GU of
+   the ship, which the old kernel flew uncapped and Python capped; it is now
+   capped as Python does.
 
 Expected test/A-B differences: the `python_motion` golden arm runs the frozen
 oracle instead of the switch; owned fields leave `__dict__`-reading test rows;
