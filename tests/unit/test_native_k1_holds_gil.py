@@ -15,7 +15,8 @@ A released GIL around the wrong code cannot be caught by a behavioural test
 (the race needs a second thread to run at the wrong microsecond), so this
 guards the source:
 
-- each of K0-K3's next() bindings, and K3's apply_hits, makes ONE
+- each of K0-K3's next() bindings, K3's apply_hits, kernel M's steps and
+  the subsystem stage's walk (combat_subsys_run, Stage 3d) makes ONE
   released_compute call whose lambda is nothing but the kernel call;
 - the helper releases the GIL before it opens the compute timer (the span
   never counts the re-acquire) and runs only the compute under it;
@@ -50,6 +51,10 @@ RELEASED = {
     "combat_motion_step_rows": (
         "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
                   "rows, player, dt, begin, resume)"),
+    # The subsystem stage's walk (native App layer Stage 3d, Task 5).
+    "combat_subsys_run": (
+        "Subsystems", "cb::subsystems::run(cb::mirror(), ships, dt, "
+                      "articulate)"),
 }
 
 # Any of these inside a binding would release (or let pybind release) the
@@ -181,6 +186,20 @@ def test_motion_step_writes_no_python_object(source):
         for token in ("apply_motion_writes", "PySequence", "PyObject_Set",
                       "py::object ships"):
             assert token not in code, (name, token)
+
+
+def test_subsystem_stage_cpython_stays_outside_the_release(source):
+    """The subsystem stage (Stage 3d, Task 5): only the walk is released;
+    its entry appends and the repair piece's condition-entry batch (the
+    damage applier context, the queue) run after it with the GIL held, and
+    nothing is written back into a Python object."""
+    code, _raw = _bindings(source)["combat_subsys_run"]
+    at = code.index("released_compute(")
+    s, e = _call_span(code, at)
+    for after in ("subsys_append_entries(", "dmg_fast_ctx_ok(",
+                  "dmg_fast_run(", "damage_append_entries("):
+        assert code.index(after) > e, after
+    assert ".apply(" not in code
 
 
 def test_no_other_combat_binding_releases_the_gil(source):

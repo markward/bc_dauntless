@@ -4420,7 +4420,8 @@ struct K2Delivering {
 // 2026-11-03-kernels-off-the-lock-design.md goal 1): a steady_clock span
 // around exactly each kernel's compute call -- K0-K3's next(), K3's
 // apply_hits (counted as K3's) and K4's k4_eligible -- accumulated per
-// kernel (index 0-4; 5 is kernel M, the motion step) and read-and-reset by
+// kernel (index 0-4; 5 is kernel M, the motion step; 6 the subsystem
+// stage's walk, native App layer Stage 3d) and read-and-reset by
 // combat_compute_take. Pure C++
 // inside the span (no CPython): the GIL release (THE GIL RELEASE, below)
 // encloses it. A throwing compute still closes its span (RAII) and counts.
@@ -4428,7 +4429,7 @@ struct ComputeTimer {
     std::int64_t ns = 0;
     std::int64_t calls = 0;
 };
-constexpr int kComputeKernels = 6;
+constexpr int kComputeKernels = 7;
 
 std::array<ComputeTimer, kComputeKernels>& compute_timers() {
     static std::array<ComputeTimer, kComputeKernels> t;
@@ -4455,8 +4456,12 @@ private:
 };
 
 // THE GIL RELEASE (kernels off the lock, Task 3; spec goal 3): a kernel's
-// compute -- K0-K3's next() and K3's apply_hits (its hits' native damage) --
-// runs with the GIL released, and only the compute: everything before and
+// compute -- K0-K3's next(), K3's apply_hits (its hits' native damage),
+// kernel M's motion step and, since native App layer Stage 3d (spec
+// 2026-11-14-native-app-stage3d-conditions-design.md §4.2), the subsystem
+// stage's walk (subsystems::run: its repair piece's condition writes are
+// the rows' own, nothing goes back into Python) -- runs with the GIL
+// released, and only the compute: everything before and
 // after it in a binding is CPython (the scans, the
 // resolver, the queue appends, the record build) and keeps the lock. Each
 // site is one released_compute call whose lambda is the kernel call alone
@@ -4475,13 +4480,17 @@ private:
 // re-acquires the GIL as it unwinds (the release's destructor), before
 // pybind translates it; the driver then abandons its session as for any
 // exception.
-enum class ComputeSite : int { K0, K1, K2, K3, K3Hits, Motion, kCount };
+enum class ComputeSite : int {
+    K0, K1, K2, K3, K3Hits, Motion, Subsystems, kCount
+};
 constexpr int kComputeSites = static_cast<int>(ComputeSite::kCount);
 
-// The timer index: K0-K3 0-3 (K3Hits is K3's), K4 4, kernel M 5.
+// The timer index: K0-K3 0-3 (K3Hits is K3's), K4 4, kernel M 5, the
+// subsystem stage's walk 6.
 constexpr int compute_kernel(ComputeSite s) {
     if (s == ComputeSite::K3Hits) return 3;
     if (s == ComputeSite::Motion) return 5;
+    if (s == ComputeSite::Subsystems) return 6;
     return static_cast<int>(s);
 }
 
@@ -19718,9 +19727,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_subsys_run",
               [](const std::vector<std::int64_t>& ships, double dt,
                  py::object dmg_ctx, bool articulate) {
-                  cb::SubsystemSession s =
-                      cb::subsystems::run(cb::mirror(), ships, dt,
-                                          articulate);
+                  // The walk alone runs released (THE GIL RELEASE): it
+                  // reads and writes the mirror only, and logs no write
+                  // into Python; the entry appends and the repair batch
+                  // below are CPython and keep the GIL.
+                  cb::SubsystemSession s = released_compute(
+                      ComputeSite::Subsystems, [&] {
+                          return cb::subsystems::run(cb::mirror(), ships, dt,
+                                                     articulate);
+                      });
                   // THE ENTRIES, in walk order: their state is already in
                   // the mirror (the rows own it), so they are queued now,
                   // whatever happens to the repair writes below (rule F5).
@@ -21878,7 +21893,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](int kernel) {
                   if (kernel < 0 || kernel >= kComputeKernels)
                       throw py::value_error(
-                          "combat_compute_take: kernel 0-5 (K0-K4, M)");
+                          "combat_compute_take: kernel 0-6 (K0-K4, M, "
+                          "the subsystem walk)");
                   ComputeTimer& t =
                       compute_timers()[static_cast<size_t>(kernel)];
                   const ComputeTimer taken = t;
@@ -21895,7 +21911,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](bool armed, int holds, double hold_ms, int throw_site) {
                   if (throw_site < -1 || throw_site >= kComputeSites)
                       throw py::value_error(
-                          "combat_gil_probe_arm: throw_site -1 or 0-5");
+                          "combat_gil_probe_arm: throw_site -1 or 0-6");
                   GilProbe& p = gil_probe();
                   p.holds = holds;
                   p.hold_ns = static_cast<std::int64_t>(hold_ms * 1e6);
@@ -21905,7 +21921,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("armed"), py::arg("holds") = 0,
               py::arg("hold_ms") = 0.0, py::arg("throw_site") = -1,
               "Test only. Arm (or disarm) the GIL probe: count each released "
-              "compute call per site (K0, K1, K2, K3 next(), K3 apply_hits) "
+              "compute call per site (K0, K1, K2, K3 next(), K3 apply_hits, "
+              "the motion step, the subsystem walk) "
               "and whether the GIL was released in it; hold the next "
               "`holds` calls until another thread steps (up to hold_ms); "
               "throw from inside the next call at `throw_site`.");

@@ -36,6 +36,9 @@ pytestmark = pytest.mark.skipif(
 
 HOME = {0: "sim.weapons", 1: "cb.held_weapons", 2: "cb.phasers",
         3: "cb.projectiles", 4: "cb.eligibility"}
+# The accumulators: K0-K4, kernel M (5), the subsystem stage's walk (6).
+KERNELS = 7
+SUBSYSTEMS = 6
 
 
 @pytest.fixture(autouse=True)
@@ -78,18 +81,19 @@ def test_k4_eligible_is_timed_and_take_resets():
 
 
 def test_each_kernel_has_its_own_accumulator():
-    for k in range(6):
+    for k in range(KERNELS):
         _h.combat_compute_take(k)
     with pytest.raises(Exception):
         _h.combat_k2_next()
-    # Kernel M (5, native motion phase 2) has its own accumulator too.
-    assert [_h.combat_compute_take(k)[1] for k in range(6)] == \
-        [0, 0, 1, 0, 0, 0]
+    # Kernel M (5, native motion phase 2) and the subsystem stage's walk (6,
+    # Stage 3d Task 5) have their own accumulators too.
+    assert [_h.combat_compute_take(k)[1] for k in range(KERNELS)] == \
+        [0, 0, 1, 0, 0, 0, 0]
 
 
 def test_take_rejects_an_unknown_kernel():
     with pytest.raises(ValueError):
-        _h.combat_compute_take(6)
+        _h.combat_compute_take(KERNELS)
     with pytest.raises(ValueError):
         _h.combat_compute_take(-1)
 
@@ -155,7 +159,8 @@ def _fight(monkeypatch, env):
                     scene.op(rng, k1d.OPS)
             for _ in range(TICKS_PER_FRAME):
                 App.g_kTimerManager._time += TICK_DELTA
-                game_loop._update_ship_subsystems()
+                with fp.scope("gl.subsystems"):
+                    game_loop._update_ship_subsystems()
                 ships = list(iter_ships())
                 with host_loop._combat_effect_scope():
                     with fp.scope("sim.weapons"):
@@ -199,8 +204,14 @@ def test_compute_rows_nest_under_their_parents(monkeypatch, _assets):
     assert {"k%d.compute" % k for k in range(5)} <= seen, sorted(seen)
     # ...and the AI-started K1 sessions (StartFiring in gl.ai) are apart.
     assert "k1.compute@gl.ai" in seen, sorted(seen)
+    # The subsystem stage's walk (Stage 3d Task 5), under its stage's row
+    # and never more than it, every frame.
+    for raw, parents in frames:
+        assert parents["subsystems.kernel"] == "gl.subsystems", parents
+        assert raw["subsystems.kernel"] <= raw["gl.subsystems"], raw
     # Every session drained its kernel's accumulator into the profiler.
-    assert [_h.combat_compute_take(k) for k in range(6)] == [(0.0, 0)] * 6
+    assert [_h.combat_compute_take(k) for k in range(KERNELS)] == \
+        [(0.0, 0)] * KERNELS
 
 
 def test_only_k1_compute_rows_in_the_oracle_arm(monkeypatch, _assets):
@@ -216,4 +227,5 @@ def test_only_k1_compute_rows_in_the_oracle_arm(monkeypatch, _assets):
     assert frames and seen, seen
     assert all(name.partition("@")[0] == "k1.compute" for name in seen), \
         sorted(seen)
-    assert [_h.combat_compute_take(k) for k in range(6)] == [(0.0, 0)] * 6
+    assert [_h.combat_compute_take(k) for k in range(KERNELS)] == \
+        [(0.0, 0)] * KERNELS

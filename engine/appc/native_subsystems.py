@@ -65,6 +65,7 @@ import sys
 from engine.appc import articulation, effect_queue, native_combat, pose_sink
 from engine.appc import ship_iter
 from engine.appc.ship_iter import iter_non_rock_ship_sets
+from engine.core import frame_profiler as _prof
 
 try:
     import _dauntless_host as _h
@@ -114,12 +115,33 @@ def _roster_is_stock() -> bool:
     return patched is None or patched is _STOCK_ROSTER[1]
 
 
+#: The walk's compute timer (host_bindings.cc THE COMPUTE TIMERS): the
+#: subsystem stage's own accumulator (Stage 3d Task 5).
+_KERNEL_SUBSYSTEMS = 6
+
+
 def reset() -> None:
-    """The counts zeroed, the native skip counts too (native_combat.reset
-    calls this)."""
+    """The counts zeroed, the native skip counts too, the walk's compute
+    timer drained (native_combat.reset calls this)."""
     reset_counts()
     if _h is not None and hasattr(_h, "combat_subsys_skip_counts_reset"):
         _h.combat_subsys_skip_counts_reset()
+    if _h is not None and hasattr(_h, "combat_compute_take"):
+        _h.combat_compute_take(_KERNEL_SUBSYSTEMS)
+
+
+def _compute_taken() -> None:
+    """A set's walk is over (or raised): its compute -- the walk alone, run
+    with the GIL released (Stage 3d Task 5) -- to the profiler as
+    ``subsystems.kernel`` under ``gl.subsystems`` (else
+    ``subsystems.kernel@<scope>``), as kernel M reports ``motion.kernel``.
+    The take runs whether the profiler is on or not, so the accumulator
+    never carries one walk's time into another's report."""
+    ms, n = _h.combat_compute_take(_KERNEL_SUBSYSTEMS)
+    if n and _prof._enabled:
+        where = _prof.open_scope()
+        _prof.record("subsystems.kernel" if where == "gl.subsystems"
+                     else "subsystems.kernel@%s" % where, ms, n)
 
 
 def reset_counts() -> None:
@@ -243,6 +265,8 @@ def _step_set(ships, dt) -> None:
     except BaseException:
         _resync(ships)
         raise
+    finally:
+        _compute_taken()
     _counts["sessions"] += 1
     for kind, n in enumerate(session.entry_counts):
         if n:

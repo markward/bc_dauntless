@@ -493,6 +493,10 @@ ships at lower frequency; (c) move hot paths to C++.
   `k1.compute@gl.ai`, the AI's StartFiring sessions -- so no row has two
   parents. The parent minus its compute row is the Python and binding work
   around the kernel.
+  `subsystems.kernel` under `gl.subsystems` is the subsystem stage's walk
+  (`combat_subsys_run`'s `subsystems::run`, compute timer 6), the only part
+  of that stage run with the GIL released (native App layer Stage 3d); it
+  reports apart as `subsystems.kernel@<scope>` under any other scope.
   `planet_detail` (clipmap bake for the planet surface detail pass) is a
   top-level, GPU-timed scope — a sibling of `space`/`bloom`/`post`, not
   nested under any of them.

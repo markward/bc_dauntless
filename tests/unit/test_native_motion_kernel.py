@@ -862,7 +862,8 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
     finally:
         _h.combat_gil_probe_arm(False)
     got = _h.combat_gil_probe_take()
-    assert got["calls"] == [0, 0, 0, 0, 0, 1], got
+    # Index 6 is the subsystem stage's walk (Stage 3d Task 5): not run.
+    assert got["calls"] == [0, 0, 0, 0, 0, 1, 0], got
     assert got["released"] == got["calls"], got
     assert _h.combat_compute_take(5)[1] == 1
 

@@ -458,6 +458,12 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     # drives no GameLoop tick), so its count is 0.
     assert p["calls"][:4] == p["released"][:4] and all(p["calls"][:5]), p
     assert p["released"][4] == p["calls"][4] > 0, p
+    # Index 6 is the subsystem stage's walk (Stage 3d Task 5): this loop
+    # runs that stage every tick, released each time, and the churn thread
+    # ran Python inside its releases -- the matched fight above is its
+    # evidence too.
+    assert p["released"][6] == p["calls"][6] > 0, p
+    assert p["ran"][6] > 0, p
     assert sum(p["ran"]) >= TICKS, p
     # ... and stepped across the compute call itself (thousands a run; the
     # hold guarantees only the release window).

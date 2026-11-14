@@ -4,8 +4,9 @@ plan Review Focus 3).
 
 host_bindings.cc's released_compute releases the GIL around exactly each
 compute call -- K0-K3's next(), K3's apply_hits (the native damage of its
-hits) and kernel M's motion step (native motion phase 2: the fight runs the
-motion stage too) -- and its source guard is
+hits), kernel M's motion step (native motion phase 2: the fight runs the
+motion stage too) and the subsystem stage's walk (native App layer Stage
+3d, Task 5) -- and its source guard is
 tests/unit/test_native_k1_holds_gil.py. This
 file is the behavioural half, through the test-only GIL probe
 (combat_gil_probe_*): armed, each released compute call records whether
@@ -47,9 +48,10 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 # The probe's sites (host_bindings.cc ComputeSite), in order; "motion" is
-# kernel M's (native motion phase 2), driven by the motion stage.
-SITES = ("k0", "k1", "k2", "k3", "k3_hits", "motion")
-K0, K1, K2, K3, K3_HITS, MOTION = range(6)
+# kernel M's (native motion phase 2), driven by the motion stage;
+# "subsystems" the subsystem stage's walk (Stage 3d, Task 5).
+SITES = ("k0", "k1", "k2", "k3", "k3_hits", "motion", "subsystems")
+K0, K1, K2, K3, K3_HITS, MOTION, SUBSYSTEMS = range(7)
 RADIUS = 4.0
 
 
@@ -127,11 +129,11 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         for _ in range(10):                 # unarmed: the probe is idle
             fight.tick()
         idle = _h.combat_gil_probe_take()
-        assert idle["calls"] == [0] * 6, idle
+        assert idle["calls"] == [0] * len(SITES), idle
         spied = _spy_calls(mp, ("combat_k0_next", "combat_k1_next",
                                 "combat_k2_next", "combat_k3_next",
                                 "combat_k3_apply_hits",
-                                "combat_motion_step"))
+                                "combat_motion_step", "combat_subsys_run"))
         _h.combat_gil_probe_arm(True)
         for _ in range(240):
             fight.tick()
@@ -142,7 +144,8 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     assert got["calls"] == [spied["combat_k0_next"], spied["combat_k1_next"],
                             spied["combat_k2_next"], spied["combat_k3_next"],
                             spied["combat_k3_apply_hits"],
-                            spied["combat_motion_step"]], (got, spied)
+                            spied["combat_motion_step"],
+                            spied["combat_subsys_run"]], (got, spied)
     assert all(n > 0 for n in got["calls"]), got
     assert got["released"] == got["calls"], got
 
@@ -223,3 +226,33 @@ def test_apply_hits_compute_is_k3_compute(monkeypatch):
         fp.set_enabled(False, native=False)
     assert spied["combat_k3_apply_hits"] > 0, spied
     assert effect_queue.counts()["failed"] == 0
+
+
+def test_subsystem_walk_runs_without_gil(monkeypatch):
+    """The subsystem stage's walk (native App layer Stage 3d, Task 5; spec
+    2026-11-14-native-app-stage3d-conditions-design.md §4.2): its repair
+    piece writes nothing back into Python, so combat_subsys_run computes
+    the walk released, at its own probe site, once a set. The scene has a
+    repairing subsystem: the player's sensors set below max, queued in its
+    repair bay, and repaired by the walks the probe counts."""
+    with monkeypatch.context() as mp:
+        fight = _Fight(mp)
+        sensors = fight.scene.player.GetSensorSubsystem()
+        sensors.SetCondition(sensors.GetMaxCondition() * 0.5)
+        host_loop._combat_tick_boundary()   # its REPAIR_ADD delivered
+        bay = fight.scene.player.GetRepairSubsystem()
+        assert sensors in list(bay._queue)
+        before = sensors.GetCondition()
+        spied = _spy_calls(mp, ("combat_subsys_run",))
+        _h.combat_gil_probe_arm(True)
+        for _ in range(10):
+            App.g_kTimerManager._time += TICK_DELTA
+            game_loop._update_ship_subsystems()
+            host_loop._combat_tick_boundary()
+        _h.combat_gil_probe_arm(False)
+        got = _h.combat_gil_probe_take()
+    assert sensors.GetCondition() > before
+    assert len(got["calls"]) == len(SITES), got
+    n = got["calls"][SUBSYSTEMS]
+    assert n == spied["combat_subsys_run"] >= 1, (got, spied)
+    assert got["released"][SUBSYSTEMS] == n, got
