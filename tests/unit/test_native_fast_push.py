@@ -4,8 +4,10 @@ docs/superpowers/specs/2026-11-02-native-weapon-state-design.md §4.2).
 A scalar NativeField (float, int, bool, IS_TRUE, OPT_INT) pushes through
 one binding, combat_push_scalar, which encodes in C++. NativeField._encode /
 _push stay the reference: every input must land the same mirror value
-(floats bit for bit), or drop the row where _encode raises TypeError /
-ValueError / OverflowError, or propagate any other exception unchanged.
+(floats bit for bit), or raise TypeError at the setter where _encode raises
+TypeError / ValueError / OverflowError or yields an int beyond int64 (Stage
+3e: before it the row dropped), or propagate any other exception unchanged;
+a write that raises changes nothing (no dict write, the row kept).
 """
 import decimal
 import fractions
@@ -160,26 +162,15 @@ def _expected(field, value):
     try:
         enc = field._encode(value)
     except (TypeError, ValueError, OverflowError):
-        return ("dropped",)
+        return ("raised", TypeError)    # the setter's validation (Stage 3e)
     except BaseException as e:      # noqa: BLE001 -- propagated unchanged
         return ("raised", type(e))
     if isinstance(enc, float):
         return ("row", _bits(enc))
     if not _INT64[0] <= enc <= _INT64[1]:
-        # Not representable in the int64 row: dropped (the old path let
-        # pybind's TypeError escape the setter and left a stale row).
-        return ("dropped",)
+        # Not representable in the int64 row: refused at the setter.
+        return ("raised", TypeError)
     return ("row", enc)
-
-
-def _beyond_int64(field, value):
-    """An int encoding the int64 row cannot hold: the one input where the
-    fast path deliberately differs from the old one (test below)."""
-    try:
-        enc = field._encode(value)
-    except BaseException:           # noqa: BLE001
-        return False
-    return isinstance(enc, int) and not _INT64[0] <= enc <= _INT64[1]
 
 
 def _write(obj, attr, value):
@@ -226,35 +217,42 @@ def test_fast_push_encodes_like_encode(attr):
         assert got == want, (attr, value)
         assert _fast_pushes() - before == (1 if want[0] == "row" else 0), \
             (attr, value)
-        assert fast.__dict__[attr] is value     # the dict write comes first
-        if not _beyond_int64(field, value):
-            ref = Probe()
-            assert _reference_write(ref, attr, value) == got, (attr, value)
+        if want[0] == "row":
+            assert fast.__dict__[attr] is value     # the dict write first
+        else:
+            assert attr not in fast.__dict__, (attr, value)  # nothing
+        ref = Probe()
+        assert _reference_write(ref, attr, value) == got, (attr, value)
 
 
-def test_int_beyond_int64_drops_the_row():
+def test_int_beyond_int64_raises_and_keeps_the_row():
+    """Stage 3e: refused at the setter (TypeError), the row untouched (before
+    it the row dropped)."""
     nc.configure({})
-    for attr in ("_i", "_o"):
+    for attr, key in (("_i", "_cloak_state"), ("_o", "_selected_slot")):
         for value in (1 << 63, -(1 << 63) - 1, 10 ** 400):
             p = Probe()
             h = p.__dict__["_nslot"]
-            setattr(p, attr, value)
-            assert "_nslot" not in p.__dict__
-            with pytest.raises(ValueError):
-                _h.combat_dump(h)
+            with pytest.raises(TypeError):
+                setattr(p, attr, value)
+            assert p.__dict__["_nslot"] == h
+            assert attr not in p.__dict__
+            assert _h.combat_dump(h)[key] == 12345
 
 
-def test_unencodable_drops_row():
+def test_unencodable_raises_and_keeps_row():
     nc.configure({})
     p = Probe()
     h = p.__dict__["_nslot"]
-    p._f = "not a float"
-    assert "_nslot" not in p.__dict__
-    with pytest.raises(ValueError):
-        _h.combat_dump(h)
-    p._f = 0.5                                  # no slot: nothing to push
-    assert p.__dict__["_f"] == 0.5
-    # A stale handle (the row freed behind the object's back) drops too.
+    with pytest.raises(TypeError):
+        p._f = "not a float"
+    assert p.__dict__["_nslot"] == h            # Stage 3e: no drop
+    assert "_f" not in p.__dict__
+    assert _h.combat_dump(h)["_condition"] == 0.125
+    p._f = 0.5
+    assert _h.combat_dump(h)["_condition"] == 0.5
+    # A stale handle (the row freed behind the object's back) drops, until
+    # Stage 3e Task 4 makes it raise.
     q = Probe()
     _h.combat_unregister(q.__dict__["_nslot"])
     q._i = 3
@@ -290,8 +288,8 @@ def test_mirror_off_never_calls_binding(monkeypatch):
 def test_raw_entry_rejects_caller_bugs_with_system_error():
     """A wrong argument count, an unknown push code or a field id out of
     range is a bug in the CALLER, not an unencodable value: SystemError, so
-    _push_scalar (which drops the row on TypeError / ValueError /
-    OverflowError) lets it propagate instead of silently dropping a row."""
+    _push_scalar (which drops the row on a stale handle's ValueError) lets
+    it propagate instead of silently dropping a row."""
     p = Probe()
     h = p.__dict__["_nslot"]
     fid = nc._fid("_condition")

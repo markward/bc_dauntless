@@ -686,7 +686,8 @@ def test_audit_restores_probe_pair_latches(monkeypatch):
 
 @pytest.mark.parametrize("side", ["observer", "target"])
 def test_a_dropped_row_hands_its_latch_to_python(side, answered):
-    """A row dropped mid-session (an unrepresentable value) moves the pair
+    """A row dropped mid-session (`_drop`; since Stage 3e an unrepresentable
+    value raises at the setter instead, so the drop is direct) moves the pair
     from the native latch to the Python's: a broken lock stays broken, so
     the hysteresis band answers as in a Python-only game. Asked inside a
     combat step too: the native memo entry goes with the row, and the Python
@@ -701,7 +702,7 @@ def test_a_dropped_row_hands_its_latch_to_python(side, answered):
         with step_memo.combat_step():
             trace.append(sd.can_detect(obs, tgt))
             victim = obs if side == "observer" else tgt
-            victim._radius = "not a float"            # drops its row
+            nc._drop(victim)
             trace.append(sd.can_detect(obs, tgt))
         trace += [sd.can_detect(obs, tgt), sd._latched(obs, tgt)]
         assert nc.slot(victim) is None

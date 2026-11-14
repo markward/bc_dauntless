@@ -18,8 +18,8 @@ import math as _math
 from engine.core import ids
 from engine.appc import effect_queue, native_combat
 from engine.appc.native_combat import (
-    NativeField, NativeSlotMap, OwnedField, OwnedFloatList, OwnedOffset,
-    OwnedRef, OwnedRefList)
+    NativeField, NativeSlotMap, OwnedFloatList, OwnedOffset, OwnedRef,
+    OwnedRefList, OwnedScalar)
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import (
@@ -736,17 +736,17 @@ class _EnergyWeaponFireMixin:
     # The fields the kernels write (K0, K1, K2) are OWNED by the row (native
     # App layer Stage 3b, spec 2026-11-13 §3; our design): a read is the
     # row's value, a write pushes, and no copy is kept in __dict__.
-    _charge_level = OwnedField(float)
-    _firing = OwnedField(bool)
+    _charge_level = OwnedScalar(float)
+    _firing = OwnedScalar(bool)
     _max_charge = NativeField(float)
     _min_firing_charge = NativeField(float)
-    _depleted = OwnedField(bool)
+    _depleted = OwnedScalar(bool)
     _normal_discharge_rate = NativeField(float)
     _power_setting = NativeField(int)
     # K2 reads the beam-on countdown (UpdateCharge counts it down every tick)
     # and the damage dwell.
-    _beam_on_countdown = OwnedField(float)
-    _dwell = OwnedField(float)
+    _beam_on_countdown = OwnedScalar(float)
+    _dwell = OwnedScalar(float)
     # K0 (the charging kernel) reads the recharge rate.
     _recharge_rate = NativeField(float)
 
@@ -1113,10 +1113,10 @@ class Weapon(ShipSubsystem):
 
     # Owned by the native combat row (Stage 3b, spec 2026-11-13 §3): the
     # kernels write them in the row only.
-    _firing = OwnedField(bool)
+    _firing = OwnedScalar(bool)
     _target = OwnedRef("Object")
     _target_offset = OwnedOffset()
-    _fire_timer = OwnedField(float)
+    _fire_timer = OwnedScalar(float)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -1230,16 +1230,16 @@ class WeaponSystem(PoweredSubsystem):
     # TGPoint3.
     _target = OwnedRef("Object")
     _target_offset = OwnedOffset()
-    _fire_timer = OwnedField(float)
-    _fire_held = OwnedField(bool)
+    _fire_timer = OwnedScalar(float)
+    _fire_held = OwnedScalar(bool)
     _held_target = OwnedRef("Object")
     _held_offset = OwnedOffset()
     _target_list = OwnedRefList("Object")
-    _force_update = OwnedField(bool)
-    _last_weapon_idx = OwnedField(int)
-    _last_group_fired = OwnedField(int)
+    _force_update = OwnedScalar(bool)
+    _last_weapon_idx = OwnedScalar(int)
+    _last_group_fired = OwnedScalar(int)
     _firing_chain_mode = NativeField(int)
-    _group_fire_mode = OwnedField(int)
+    _group_fire_mode = OwnedScalar(int)
     _single_fire = NativeField(int)
 
     def __init__(self, name: str = ""):
@@ -1510,7 +1510,7 @@ class TorpedoAmmoType:
     # _max_torpedoes is AddAvailable's clamp (K1's native launch debits).
     _unlimited = NativeField(bool)
     # Owned by the row (Stage 3b): K1's native launch debits it.
-    _available = OwnedField(int)
+    _available = OwnedScalar(int)
     _max_torpedoes = NativeField(int)
 
     def __init__(self, name: str, launch_speed: float = 0.0, power_cost: float = 0.0,
@@ -1600,7 +1600,7 @@ class TorpedoSystem(WeaponSystem):
     # Mirrored into the native combat row on every write (native_combat).
     # _ammo_by_slot is mutated in place by AddAmmoType / RemoveAmmoType, which
     # call native_combat.push_field.
-    _last_system_fire_time = OwnedField(float)     # owned (Stage 3b): K1
+    _last_system_fire_time = OwnedScalar(float)     # owned (Stage 3b): K1
     _selected_slot = NativeField(native_combat.OPT_INT)
     _ammo_by_slot = NativeSlotMap()
 
@@ -2220,8 +2220,8 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
     # Mirrored: what the K1 tractor walk and the tractor force read and
     # write. The written ones are owned by the row (Stage 3b).
     _mode = NativeField(int)
-    _was_firing = OwnedField(bool)
-    _next_emitter_index = OwnedField(int)
+    _was_firing = OwnedScalar(bool)
+    _next_emitter_index = OwnedScalar(int)
     _engage_state = native_combat.EngageStateField()
 
     def __init__(self, name: str = ""):
@@ -2444,7 +2444,7 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     """
     # UpdateCharge also counts the cooldown down and drives the charge
     # watcher every tick. Owned by the row (Stage 3b): K0 and K1 write it.
-    _cooldown_remaining = OwnedField(float)
+    _cooldown_remaining = OwnedScalar(float)
     _cooldown_time = NativeField(float)
     # The charge watcher's check count (K0 queues a WATCH entry only when
     # it has checks; WATCH_ALWAYS -1: an unowned watcher, the cannon is
@@ -2689,12 +2689,12 @@ class TorpedoTube(Weapon):
     # §3; our design): `_num_ready`, `_last_fire_time` and the two per-slot
     # lists, which read a tuple; one slot is written with `_set_slot`
     # (OwnedFloatList.set_at).
-    _num_ready = OwnedField(int)
+    _num_ready = OwnedScalar(int)
     # Its setter resizes both slot lists in the same main-thread block
     # (_MaxReadyField), so no kernel meets lists of another length (spec
     # §4.4: K0's `slot_heal` refusal stays 0).
     _max_ready = native_combat.MaxReadyField()
-    _last_fire_time = OwnedField(float)
+    _last_fire_time = OwnedScalar(float)
     _immediate_delay = NativeField(float)
     _skew_fire = NativeField(bool)
     # K0 (the charging kernel) reads the reload delay and the per-slot lists.

@@ -160,6 +160,15 @@ _INT64_LIMIT = 1 << 63
 # other type keeps NativeField._push.
 _PUSH_CODE_NAMES = {float: "PUSH_FLOAT", int: "PUSH_INT", bool: "PUSH_BOOL",
                     IS_TRUE: "PUSH_IS_TRUE", OPT_INT: "PUSH_OPT_INT"}
+
+# Setter validation (Stage 3e, spec 2026-11-14 §2.1; our design): the value
+# types a NativeField of each type accepts with no check, because its row
+# encodes every value of them. A type absent here is checked by the field's
+# _validate; a type in _TOTAL_TYPES encodes every value (OFFSET, RGBA and
+# POINT_OR_NONE map any other value to unset / unrepresentable, IS_TRUE
+# tests `is True`), so it is never checked.
+_TRUSTED = {float: (float, bool), bool: (bool, int, float, type(None))}
+_TOTAL_TYPES = (IS_TRUE, OFFSET, POINT_OR_NONE, RGBA)
 _push_codes: dict = {}
 
 
@@ -867,6 +876,19 @@ def _call(obj, fn, *args) -> None:
         _drop(obj)
 
 
+def _cannot_hold(field, value, e) -> TypeError:
+    """The TypeError a mirrored setter raises for a value its row cannot
+    hold (Stage 3e; our design): nothing has been written."""
+    return TypeError("%s cannot hold %r: %s"
+                     % (field._name, type(value).__name__, e))
+
+
+def _int64(v) -> None:
+    """OverflowError for an int the int64 row cannot hold."""
+    if not -_INT64_LIMIT <= v < _INT64_LIMIT:
+        raise OverflowError("%d does not fit the int64 row" % v)
+
+
 # ── Descriptors ──────────────────────────────────────────────────────────────
 
 class NativeField:
@@ -879,11 +901,28 @@ class NativeField:
     A scalar type (float, int, bool, IS_TRUE, OPT_INT) pushes in ONE call,
     combat_push_scalar, which encodes in C++ by _encode's rules
     (`_push_scalar`); _encode / _push stay the reference, and a subclass
-    with its own _encode or _push keeps _push."""
+    with its own _encode or _push keeps _push.
+
+    A write is VALIDATED (Stage 3e, spec 2026-11-14 §2.1; our design): a
+    value the row cannot hold raises TypeError at the assignment, with or
+    without a row, before anything is written (before 3e it dropped the
+    object's row). What a field accepts is exactly what its encoding takes
+    (`_validate`): float() for float, int() within int64 for int and
+    OPT_INT (None too), a truth value for bool, operator.index within int64
+    for INDEX, x/y/z or three items of float()s (or None) for VEC3, (x, y,
+    z, r) float()s for SPHERES, an iterable of int()s within int64 for list
+    and set; IS_TRUE, OFFSET, POINT_OR_NONE and RGBA, and a subclass whose
+    encoding is total (`_total`), take every value. The value is stored as
+    given."""
+
+    #: The field's encoding takes every value: its writes are never checked.
+    _total = False
 
     def __init__(self, type_=float, key=None) -> None:
         self._type = type_
         self._key = key
+        self._trusted = (None if self._total or type_ in _TOTAL_TYPES
+                         else _TRUSTED.get(type_, ()))
 
     def __set_name__(self, owner, name) -> None:
         self._name = name
@@ -900,6 +939,9 @@ class NativeField:
         self._fast = None           # (field id, push code), at first push
 
     def __set__(self, obj, value) -> None:
+        tr = self._trusted
+        if tr is not None and type(value) not in tr:
+            self._validate(value)
         obj.__dict__[self._name] = value
         if _enabled:
             h = obj.__dict__.get("_nslot")
@@ -911,18 +953,34 @@ class NativeField:
                 else:
                     self._push_scalar(obj, h, value)
 
+    def _validate(self, value):
+        """`value` if the row can hold it (by _encode's rules, int64 range
+        included), else TypeError."""
+        try:
+            v = self._encode(value)
+            t = self._type
+            if t is int or t is OPT_INT:
+                _int64(v)
+            elif (t is list or t is set) \
+                    and type(self)._encode is NativeField._encode:
+                for i in v:
+                    _int64(i)
+        except (TypeError, ValueError, OverflowError, AttributeError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
+
     def _push_scalar(self, obj, h, value) -> None:
-        """_push for a scalar type in one binding call: the binding raises
-        TypeError / ValueError / OverflowError where _encode does, and
-        ValueError for a stale handle, so the drop is _push's. (An int
-        beyond int64 drops too; through _push it escaped as pybind's
-        TypeError and left the row stale.)"""
+        """_push for a scalar type in one binding call. The setter validated
+        the value by _encode's rules, which the binding encodes by, so the
+        binding's ValueError is a stale handle: the drop (Stage 3e Task 4
+        makes it raise). A TypeError or OverflowError (a value that reached
+        the row without its setter) raises."""
         fast = self._fast
         if fast is None:
             fast = self._fast = (_fid(self._key), _push_code(self._scalar))
         try:
             _h.combat_push_scalar(h, fast[0], fast[1], value)
-        except (TypeError, ValueError, OverflowError):
+        except ValueError:
             _drop(obj)
 
     def _encode(self, value):
@@ -978,9 +1036,10 @@ class NativeField:
     def _push(self, obj, h, value) -> None:
         try:
             v = self._encode(value)
-        except (TypeError, ValueError, OverflowError):
-            _drop(obj)  # not representable: never leave a stale row
-            return
+        except (TypeError, ValueError, OverflowError, AttributeError) as e:
+            # The setter validated it: a value that reached the dict without
+            # it (an in-place edit before push_field) raises, never drops.
+            raise _cannot_hold(self, value, e) from None
         t = self._type
         if t is SPHERES:
             _call(obj, _h.combat_set_spheres, h, v)
@@ -1032,7 +1091,11 @@ class OwnedField(NativeField):
     the row's (_off_row). `register` moves a
     value set earlier into the row; `_drop` / `hand_back_owned` move it back
     out before the row is freed. Off the main thread a write is queued with
-    its value (a main-thread read sees it after the next drain)."""
+    its value (a main-thread read sees it after the next drain). A write is
+    validated first, as NativeField's (Stage 3e): a value the row cannot
+    hold raises TypeError and changes nothing. Every engine declaration is
+    the stricter OwnedScalar (Stage 3e): this base is the descriptor
+    machinery its kin share."""
 
     def __get__(self, obj, owner=None):
         if obj is None:
@@ -1055,6 +1118,14 @@ class OwnedField(NativeField):
             return self._off_row(d)
 
     def __set__(self, obj, value) -> None:
+        tr = self._trusted
+        if tr is not None and type(value) not in tr:
+            self._validate(value)
+        self._store(obj, value)
+
+    def _store(self, obj, value) -> None:
+        """A validated value into the row, the queue, or (no row, or the
+        mirror off) the dict."""
         d = obj.__dict__
         h = d.get("_nslot") if _enabled else None
         if h is None:
@@ -1063,7 +1134,6 @@ class OwnedField(NativeField):
             _queue_push(obj, _push_owned_queued, (self, value), self._name)
         else:
             self._push_scalar(obj, h, value)
-
 
     def _off_row(self, d):
         """A read the dict cannot answer. With the mirror switched off (a
@@ -1108,13 +1178,14 @@ class OwnedField(NativeField):
 class OwnedScalar(OwnedField):
     """An OwnedField whose write is VALIDATED (native App layer Stage 3c,
     spec sections 4.1 and 8.2; our design): the motion scalars
-    `_current_speed` and `_turn_goal_owns_setpoint` and the AI due stamp. A
-    value the row cannot hold raises TypeError at the assignment, with or
-    without a row, and changes nothing, as OwnedPoint and OwnedOptTuple do;
-    the 3a/3b OwnedField drops the object's row instead, which would stop
-    the ship. Four kinds, each what it accepts and what it stores (with
-    no row the value as stored sits in __dict__; with one, the row's
-    encoding, _encode):
+    `_current_speed` and `_turn_goal_owns_setpoint` and the AI due stamp;
+    since Stage 3e every owned scalar (the 3a/3b power, shield, cloak and
+    weapon state too). A value the row cannot hold raises TypeError at the
+    assignment, with or without a row, and changes nothing, as OwnedPoint
+    and OwnedOptTuple do (before 3e the 3a/3b OwnedField dropped the
+    object's row instead, which would stop the ship). Four kinds, each what
+    it accepts and what it stores (with no row the value as stored sits in
+    __dict__; with one, the row's encoding, _encode):
       float    what float() takes but a string (a number, never a numeric
                string, as OwnedPoint); stored as given, the row a double;
       bool     what has a truth value; stored as given, the row 0 / 1;
@@ -1157,10 +1228,13 @@ class OwnedScalar(OwnedField):
                             % (self._name, type(value).__name__, e)) from None
 
     def __set__(self, obj, value) -> None:
-        self._validate(value)
+        t = type(value)
+        # A bool is valid for every kind, a float for all but int.
+        if t is not bool and (t is not float or self._type is int):
+            self._validate(value)
         if self._type is int:
             value = int(value)
-        super().__set__(obj, value)
+        self._store(obj, value)
 
 
 def _push_owned_queued(obj, arg) -> None:
@@ -1199,12 +1273,12 @@ class _OwnedAggregate(OwnedField):
     """An OwnedField that is a list or set (native App layer Stage 3a; our
     design): the row is the only copy while it lives; with no row, or the
     mirror off, it is a plain __dict__ attribute. A subclass supplies
-    `_read(h)` (the value as the row holds it), `_write(obj, h, value)`
-    (raising TypeError / ValueError / OverflowError for a value the row
-    cannot hold: the object is then dropped and keeps its last value) and
-    `_hand` (what a row hands back as). A read is a fresh immutable value
-    (a tuple, a frozenset), so an in-place write raises rather than being
-    lost."""
+    `_validate(value)` (Stage 3e: the value to store, or TypeError for one
+    the row cannot hold, raised at the assignment with or without a row,
+    before anything is written; the default takes every value), `_read(h)`
+    (the value as the row holds it), `_write(obj, h, value)` and
+    `_hand_back`. A read is a fresh immutable value (a tuple, a frozenset),
+    so an in-place write raises rather than being lost."""
 
     def __get__(self, obj, owner=None):
         if obj is None:
@@ -1223,20 +1297,16 @@ class _OwnedAggregate(OwnedField):
             return self._off_row(d)
 
     def __set__(self, obj, value) -> None:
-        d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
-        if h is None:
-            d[self._name] = value
-        elif _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _push_owned_queued, (self, value), self._name)
-        else:
-            self._push_scalar(obj, h, value)
+        self._store(obj, self._validate(value))
+
+    def _validate(self, value):
+        return value
 
     def _push(self, obj, h, value) -> None:
         try:
             self._write(obj, h, value)
-        except (TypeError, ValueError, OverflowError):
-            _drop(obj)      # not representable / stale: never a stale row
+        except ValueError:
+            _drop(obj)      # stale (a validated value always encodes)
 
     _push_scalar = _push
 
@@ -1254,8 +1324,10 @@ class OwnedFloatList(_OwnedAggregate):
     """An ordered list of floats the row owns (a shield generator's
     `_charge_per_second`, a tube's `_reload_timers`). Reads a tuple; a
     whole-value write pushes; `set_at` pushes one index. A write must be a
-    list or tuple of ints and floats; a value set before the row existed
-    moves into it at registration; a drop hands it back as a list.
+    list or tuple of ints and floats (not a str): anything else raises
+    TypeError at the setter, with or without a row (Stage 3e); `set_at`
+    takes what float() takes. A value set before the row existed moves into
+    it at registration; a drop hands it back as a list.
 
     A whole-value write of another length resizes the row in the same call
     (combat_set_floats replaces the row's list), so a kernel reading the
@@ -1285,7 +1357,10 @@ class OwnedFloatList(_OwnedAggregate):
     def _read_view(self, h):
         return _h.combat_get_floats(h, _fid(self._key))
 
-    def _write(self, obj, h, value) -> None:
+    @staticmethod
+    def _floats(value) -> list:
+        """The row's list for `value` (TypeError: not a list or tuple of
+        ints and floats)."""
         if type(value) not in (list, tuple):
             raise TypeError("not a list: %r" % type(value).__name__)
         out = []
@@ -1293,11 +1368,26 @@ class OwnedFloatList(_OwnedAggregate):
             if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
                 raise TypeError("not a number: %r" % type(x).__name__)
             out.append(float(x))
-        _h.combat_set_floats(h, _fid(self._key), out)
+        return out
+
+    def _validate(self, value):
+        try:
+            self._floats(value)
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
+
+    def _write(self, obj, h, value) -> None:
+        _h.combat_set_floats(h, _fid(self._key), self._floats(value))
 
     def set_at(self, obj, index: int, value) -> None:
         """`obj.<field>[index] = value`, as one pushed element (IndexError
-        past the end, as a list raises)."""
+        past the end, as a list raises). `value` is what float() takes;
+        anything else raises TypeError first, with or without a row."""
+        try:
+            f = float(value)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
         d = obj.__dict__
         h = d.get("_nslot") if _enabled else None
         if h is not None:
@@ -1308,8 +1398,7 @@ class OwnedFloatList(_OwnedAggregate):
             try:
                 if index < 0:       # as a list accepts [-1]
                     index += len(_h.combat_get_floats(h, _fid(self._key)))
-                _h.combat_push_float_at(h, _fid(self._key), index,
-                                        float(value))
+                _h.combat_push_float_at(h, _fid(self._key), index, f)
                 return
             except ValueError:
                 _drop(obj)          # stale: hand back, then edit the copy
@@ -1325,10 +1414,14 @@ def _set_at_queued(obj, arg) -> None:
 
 
 class OwnedRampField(_OwnedAggregate):
-    """ShieldSubsystem._ramp_fraction as RampField, owned: a list of floats
-    and Nones, pushed as `_ramp_fraction` (0.0 for None) and `_ramp_set`
-    (1.0 where a float). Reads a tuple (None kept), so an in-place edit
-    raises; assign the whole value or use `set_at`."""
+    """ShieldSubsystem._ramp_fraction, owned: a list of floats or None (no
+    charge tick yet: ApplyDamage reads the face live), pushed as
+    `_ramp_fraction` (0.0 for None) and `_ramp_set` (1.0 where a float).
+    Reads a tuple (None kept), so an in-place edit raises; assign the whole
+    value or use `set_at`. A write must be a list or tuple of ints, floats
+    and Nones (not a str): anything else raises TypeError at the setter,
+    with or without a row (Stage 3e); `set_at` takes None or what float()
+    takes."""
 
     def __init__(self, key=None) -> None:
         super().__init__(list, key)
@@ -1343,7 +1436,13 @@ class OwnedRampField(_OwnedAggregate):
 
     def set_at(self, obj, index: int, value) -> None:
         """`obj.<field>[index] = value` (a float, or None), as one pushed
-        element in each of the two row lists (IndexError past the end)."""
+        element in each of the two row lists (IndexError past the end). A
+        value float() does not take raises TypeError first, with or without
+        a row."""
+        try:
+            f = 0.0 if value is None else float(value)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
         d = obj.__dict__
         h = d.get("_nslot") if _enabled else None
         if h is not None:
@@ -1355,9 +1454,7 @@ class OwnedRampField(_OwnedAggregate):
                 if index < 0:
                     index += len(_h.combat_get_floats(
                         h, _fid("_ramp_fraction")))
-                _h.combat_push_float_at(
-                    h, _fid("_ramp_fraction"), index,
-                    0.0 if value is None else float(value))
+                _h.combat_push_float_at(h, _fid("_ramp_fraction"), index, f)
                 _h.combat_push_float_at(
                     h, _fid("_ramp_set"), index, 0.0 if value is None else 1.0)
                 return
@@ -1368,10 +1465,33 @@ class OwnedRampField(_OwnedAggregate):
             lst = d[self._name] = list(lst)
         lst[index] = value
 
-    def _write(self, obj, h, value) -> None:
+    @staticmethod
+    def _encode(value):
+        """(the `_ramp_fraction` list, the `_ramp_set` list) for `value`
+        (TypeError: not a list or tuple of ints, floats and Nones)."""
         if type(value) not in (list, tuple):
             raise TypeError("not a list: %r" % type(value).__name__)
-        vals, sets = RampField._encode(None, list(value))
+        vals, sets = [], []
+        for x in value:
+            if x is None:
+                vals.append(0.0)
+                sets.append(0.0)
+                continue
+            if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
+                raise TypeError("not a number: %r" % type(x).__name__)
+            vals.append(float(x))
+            sets.append(1.0)
+        return vals, sets
+
+    def _validate(self, value):
+        try:
+            self._encode(value)
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
+
+    def _write(self, obj, h, value) -> None:
+        vals, sets = self._encode(value)
         _h.combat_set_floats(h, _fid("_ramp_fraction"), vals)
         _h.combat_set_floats(h, _fid("_ramp_set"), sets)
 
@@ -1379,10 +1499,19 @@ class OwnedRampField(_OwnedAggregate):
 class OwnedNotifiedSet(_OwnedAggregate):
     """RepairSubsystem._cannot_complete_notified, owned: reads a frozenset
     of Subsystem handles (NotifiedSetField's encoding: a key the mirror has
-    no row for is not kept, so a drop hands back the handles only)."""
+    no row for is not kept, so a drop hands back the handles only). A write
+    must be iterable: anything else raises TypeError at the setter (Stage
+    3e)."""
 
     def __init__(self, key=None) -> None:
         super().__init__(set, key)
+
+    def _validate(self, value):
+        try:
+            iter(value)
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
 
     def _read(self, h):
         return set(_h.combat_get_ids(h, _fid(self._key)))
@@ -1631,6 +1760,15 @@ class OwnedRefList(_OwnedRefKind):
                 out.append(x)
         return tuple(out)
 
+    def _validate(self, value):
+        """Any iterable (each member is a handle or -2); anything else
+        raises TypeError (Stage 3e)."""
+        try:
+            iter(value)
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
+
     def _write(self, obj, h, value) -> None:
         values = list(value)
         ids = [_handle_of(v, self._target) for v in values]
@@ -1705,11 +1843,11 @@ class _OwnedValue(_OwnedAggregate):
     """A value the row OWNS whose write is VALIDATED (native App layer Stage
     3c, spec section 4.1; our design): a value of the wrong shape raises
     TypeError at the assignment, with or without a row, and changes nothing
-    (the Stage 3a/3b aggregates drop the object instead). With a row the row
-    is the only copy; with none, or the mirror off, it is a plain
-    `__dict__` attribute holding the normalised value. A subclass supplies
-    `_validate(value)` (the normalised value, or TypeError), `_read(h)` and
-    `_write(h, value)`."""
+    (before Stage 3e the 3a/3b aggregates dropped the object instead). With
+    a row the row is the only copy; with none, or the mirror off, it is a
+    plain `__dict__` attribute holding the normalised value. A subclass
+    supplies `_validate(value)` (the normalised value, or TypeError),
+    `_read(h)` and `_write(h, value)`."""
 
     def _validate(self, value):
         raise NotImplementedError
@@ -1728,8 +1866,8 @@ class _OwnedValue(_OwnedAggregate):
     def _push(self, obj, h, value) -> None:
         try:
             self._write(h, value)
-        except (TypeError, ValueError, OverflowError):
-            _drop(obj)      # not representable / stale: never a stale row
+        except ValueError:
+            _drop(obj)      # stale (a validated value always encodes)
 
     _push_scalar = _push
 
@@ -1881,7 +2019,10 @@ class NativeRefField(NativeField):
     -1 for None, or -2 (REF_UNREPRESENTABLE) for a referent the mirror cannot
     name: unregistered, or of another kind.
     ``lazy``: register an unregistered TGModelProperty referent on first push
-    (subsystem properties are shared templates with no ``__init__`` hook)."""
+    (subsystem properties are shared templates with no ``__init__`` hook).
+    Every value is representable (-2), so a write is never checked."""
+
+    _total = True
 
     def __init__(self, target: str, lazy: bool = False) -> None:
         super().__init__(None)
@@ -1938,7 +2079,9 @@ class NativeRefList(NativeField):
     (WeaponSystem._target_list, ShipSubsystem._children). Each entry pushes
     its handle, or -2 for a referent the mirror cannot name. An in-place
     ``append`` is invisible to a descriptor: the site calls ``push_field``.
-    A ``_children`` push bumps ``_children_gen``."""
+    A ``_children`` push bumps ``_children_gen``. A write must be iterable
+    (every member then encodes): anything else raises TypeError at the
+    setter (Stage 3e; before it the write dropped the row)."""
 
     def __init__(self, target: str) -> None:
         super().__init__(list)
@@ -1947,21 +2090,28 @@ class NativeRefList(NativeField):
     def _encode(self, value):
         return [_handle_of(v, self._target) for v in value]
 
+    def _validate(self, value):
+        # iter(), not _encode: a one-shot iterator is not consumed here.
+        try:
+            iter(value)
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
+
     def _push(self, obj, h, value) -> None:
         if self._key == "_children":
             global _children_gen
             _children_gen += 1
         try:
             v = self._encode(value)
-        except (TypeError, ValueError, OverflowError):
-            _drop(obj)
-            return
+        except (TypeError, ValueError, OverflowError, AttributeError) as e:
+            raise _cannot_hold(self, value, e) from None
         _call(obj, _h.combat_set_ids, h, _fid(self._key), v)
 
     def _matches(self, value, mirrored) -> bool:
         try:
             return self._encode(value) == mirrored
-        except (TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError, AttributeError):
             return False
 
 
@@ -1987,10 +2137,13 @@ class NotifiedSetField(NativeField):
 class NativeFloatList(NativeField):
     """An ordered list of floats (TorpedoTube._reload_timers /
     _reload_advanced_at), pushed whole, every bit kept. The value must be a
-    list (its readers store into it by index) of ints and floats (its
-    readers do arithmetic on them); anything else drops the row. An
+    list (its readers store into it by index: a tuple is refused, not
+    converted) of ints and floats (its readers do arithmetic on them; a str
+    is refused); anything else raises TypeError at the setter, with or
+    without a row (Stage 3e; before it the write dropped the row). An
     in-place ``list[i] = v`` is invisible to a descriptor: each such
-    writer calls ``push_field`` after mutating."""
+    writer calls ``push_field`` after mutating (a bad element raises
+    there)."""
 
     def __init__(self, key=None) -> None:
         super().__init__(list, key)
@@ -2008,9 +2161,8 @@ class NativeFloatList(NativeField):
     def _push(self, obj, h, value) -> None:
         try:
             v = self._encode(value)
-        except (TypeError, ValueError, OverflowError):
-            _drop(obj)
-            return
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
         _call(obj, _h.combat_set_floats, h, _fid(self._key), v)
 
     def _matches(self, value, mirrored) -> bool:
@@ -2073,7 +2225,7 @@ class TruthField(NativeField):
         if name in d:
             try:
                 same = (not d[name]) == (not value)
-            except Exception:  # noqa: BLE001 - the push decides (drops)
+            except Exception:  # noqa: BLE001 - the setter's check raises
                 same = False
             if same:
                 d[name] = value
@@ -2112,7 +2264,10 @@ class SpeedSetpointField(NativeField):
     [float(speed), float(d.x), float(d.y), float(d.z), float(frame)], and
     anything that does not unpack and convert so is [0.0] * 6
     (unrepresentable: kernel M refuses the row, Stage 3c). Never drops the
-    row. Always rebound, never mutated."""
+    row; every value is representable, so a write is never checked. Always
+    rebound, never mutated."""
+
+    _total = True
 
     def __init__(self) -> None:
         super().__init__(list)
@@ -2171,7 +2326,10 @@ class TurnGoalField(NativeField):
     shape, every point a TGPoint3 of floats. Pushed on rebind only. A
     rebind (a new goal, or None) clears `_turn_goal_owns_setpoint`: a new
     goal owns no setpoint until it steers one (Python's former ``goal[1] is
-    setpoint`` was False for ``[spec, None]``). Never drops the row."""
+    setpoint`` was False for ``[spec, None]``). Never drops the row; every
+    value is representable, so a write is never checked."""
+
+    _total = True
 
     def __init__(self) -> None:
         super().__init__(list)
@@ -2222,7 +2380,10 @@ class AngularSpaceField(NativeOptionalField):
     any size. Anything else (0.5, "0": an int() would read model where
     Python's == reads world) is 2, unrepresentable: kernel M refuses a
     spinning drifter's row (Stage 3c; native motion phase 2, Task 5, Review
-    Focus 4). Never drops the row."""
+    Focus 4). Never drops the row; every value is representable, so a
+    write is never checked."""
+
+    _total = True
 
     def __init__(self) -> None:
         super().__init__(int, absent=1)
@@ -2237,7 +2398,9 @@ class PresenceField(NativeField):
     """An attribute the kernel reads only as ``is not None``
     (ShipClass._insystem_warp_transit, the in-system warp flight;
     ShipClass._ai as the row's ``has_ai``, which the AI roster reads):
-    pushes ``0 if value is None else 1``."""
+    pushes ``0 if value is None else 1``, for every value."""
+
+    _total = True
 
     def __init__(self, key=None) -> None:
         super().__init__(int, key)
@@ -2251,10 +2414,20 @@ class NativeSlotMap(NativeRefList):
     interleaved list [slot, Ammo handle, slot, Ammo handle, ...] in dict
     order; a slot holding None pushes -1 (GetCurrentAmmoType() reads None:
     no ammo, never exhausted). An in-place ``d[k] = v`` / ``del d[k]``
-    calls ``push_field``."""
+    calls ``push_field``. A write must have ``items()`` whose slots int()
+    within int64: anything else raises TypeError at the setter (Stage 3e;
+    before it a non-dict's AttributeError escaped the push)."""
 
     def __init__(self) -> None:
         super().__init__("Ammo")
+
+    def _validate(self, value):
+        try:
+            for i in self._encode(value)[0::2]:
+                _int64(i)
+        except (TypeError, ValueError, OverflowError, AttributeError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
 
     def _encode(self, value):
         out = []
@@ -2615,49 +2788,6 @@ class CondWatcherField:
         push_cond_watch(obj, self._which)
 
 
-class RampField(NativeField):
-    """A list of floats or None (no charge tick yet: ApplyDamage reads the
-    face live), pushed as `_ramp_fraction` (0.0 for None) and `_ramp_set`
-    (1.0 where a float). Its encoding is OwnedRampField's, which is what
-    ShieldSubsystem._ramp_fraction is since Stage 3a (the row owns it)."""
-
-    def __init__(self) -> None:
-        super().__init__(list)
-
-    def _encode(self, value):
-        if type(value) is not list:
-            raise TypeError("not a list: %r" % type(value).__name__)
-        vals, sets = [], []
-        for x in value:
-            if x is None:
-                vals.append(0.0)
-                sets.append(0.0)
-                continue
-            if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
-                raise TypeError("not a number: %r" % type(x).__name__)
-            vals.append(float(x))
-            sets.append(1.0)
-        return vals, sets
-
-    def _push(self, obj, h, value) -> None:
-        try:
-            vals, sets = self._encode(value)
-        except (TypeError, ValueError, OverflowError):
-            _drop(obj)
-            return
-        _call(obj, _h.combat_set_floats, h, _fid("_ramp_fraction"), vals)
-        if "_nslot" in obj.__dict__:
-            _call(obj, _h.combat_set_floats, h, _fid("_ramp_set"), sets)
-
-    def audit(self, value, row) -> bool:
-        try:
-            vals, sets = self._encode(value)
-        except (TypeError, ValueError, OverflowError):
-            return False
-        return (_hexes(vals) == _hexes(row["_ramp_fraction"])
-                and _hexes(sets) == _hexes(row["_ramp_set"]))
-
-
 class PartKeyField(NativeField):
     """A subsystem attribute the part-slot resolution reads (``_position``:
     `part_for_mount` keys on the mount point): a write pushes like any
@@ -2838,7 +2968,7 @@ class OwnedPoseMap(_OwnedAggregate):
     def _push(self, obj, h, value) -> None:
         try:
             self._write(obj, h, value)
-        except (TypeError, ValueError, OverflowError):
+        except ValueError:
             _drop(obj)      # stale (a validated value always encodes)
             return
         if not self._transitions:
@@ -2943,7 +3073,11 @@ class HullBoxField(NativeField):
     calls as ``combat._hull_box_for``, so anything that function rejects as
     malformed reads unset here. (The degenerate-extent and scale rules stay
     in the reader; the raw numbers are what is mirrored.) The attribute may
-    be absent, so unlike the other fields this one needs a __get__."""
+    be absent, so unlike the other fields this one needs a __get__. Every
+    value is representable (malformed reads unset), so a write is never
+    checked."""
+
+    _total = True
 
     def __init__(self) -> None:
         super().__init__(None)
@@ -3017,8 +3151,9 @@ class EngageStateField(_OwnedAggregate):
     Stage 3b, spec 2026-11-13 §3; our design): stored as engage_kind
     (ENGAGE_*) and engage_point, and a read builds a FRESH dict and point
     from them, so the tractor force's capture and a native StopFiring's
-    clear (both mirror writes) are what Python reads. Anything else is not
-    representable and drops the row (the object keeps it in __dict__)."""
+    clear (both mirror writes) are what Python reads. Anything else raises
+    TypeError at the setter, with or without a row, and changes nothing
+    (Stage 3e; before it the write dropped the row)."""
 
     def __init__(self) -> None:
         super().__init__(None, "engage_kind")
@@ -3030,6 +3165,13 @@ class EngageStateField(_OwnedAggregate):
             return None
         xyz = _h.combat_get_offset(h, _fid("engage_point"))
         return {_ENGAGE_KEYS[kind]: TGPoint3(*xyz)}
+
+    def _validate(self, value):
+        try:
+            self._parse(value)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
 
     def _write(self, obj, h, value) -> None:
         kind, point = self._parse(value)

@@ -404,20 +404,22 @@ def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
     assert ("SensorSubsystem", "_base_sensor_range") in nc.audit_failures()
 
 
-def test_unencodable_value_unregisters_the_object():
-    """A value the mirror cannot hold must not leave a registered row with
-    the previous value: the object is unregistered (Python path)."""
+def test_unencodable_value_raises_and_keeps_the_row():
+    """A value the mirror cannot hold raises TypeError at the setter and
+    changes nothing: the row keeps the previous value and the object its
+    row (Stage 3e; before it the object was unregistered)."""
     nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Unencodable")
     h = _slot(sub)
-    # A plain mirrored field: `_condition` is owned since Stage 3d, and an
-    # owned scalar raises instead (test_stage3d_owned_conditions.py).
-    sub._base_sensor_range = "not a float"
-    assert "_nslot" not in sub.__dict__
-    with pytest.raises(ValueError):
-        _h.combat_dump(h)
-    sub._base_sensor_range = 0.5                # no slot: nothing to push
+    sub._base_sensor_range = 0.25
+    with pytest.raises(TypeError):
+        sub._base_sensor_range = "not a float"
+    assert _slot(sub) == h
+    assert sub._base_sensor_range == 0.25
+    assert _dump(sub)["_base_sensor_range"] == 0.25
+    sub._base_sensor_range = 0.5
+    assert _dump(sub)["_base_sensor_range"] == 0.5
 
 
 def test_unencodable_property_max_condition_unregisters_the_property():

@@ -314,16 +314,20 @@ def test_bubble_bound_matches(world):
 
 
 def test_bubble_bound_unreadable_radius_is_python_inf(world):
-    """An unreadable radius makes Python's bound inf -- and the same value
-    drops the ship's row (NativeField._push), so the native bound refuses
-    (the step scan sends such a step to Python)."""
+    """An unreadable radius makes Python's bound inf. Since Stage 3e the
+    setter refuses such a value (TypeError) and the row keeps its radius, so
+    the native bound is unchanged; only a value that bypassed the setter
+    reaches Python's bound (before 3e the write dropped the row and the
+    native bound refused)."""
     w = world
     h = _slot(w.tgt_none)
-    w.tgt_none._radius = "unreadable"
+    want = _h.combat_test_bubble_bound_radius(h)
+    with pytest.raises(TypeError):
+        w.tgt_none._radius = "unreadable"
+    assert _slot(w.tgt_none) == h
+    assert _h.combat_test_bubble_bound_radius(h) == want
+    w.tgt_none.__dict__["_radius"] = "unreadable"   # bypasses the setter
     assert combat.bubble_bound_radius(w.tgt_none) == INF
-    assert "_nslot" not in w.tgt_none.__dict__
-    with pytest.raises(ValueError):
-        _h.combat_test_bubble_bound_radius(h)
 
 
 # ── A8: sphere_hit ───────────────────────────────────────────────────────────

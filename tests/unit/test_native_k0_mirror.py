@@ -200,13 +200,17 @@ def test_scalar_inputs_push(clock):
 def test_power_level_is_an_index(clock):
     """PHASER_DISCHARGE_BY_POWER_LEVEL[level] indexes a tuple: a float level
     raises TypeError in Python (rate 0.0), so the mirror must not read it as
-    an int. It drops the row (the kernel hands that system to Python)."""
+    an int. The setter refuses it (TypeError) and changes nothing (Stage 3e;
+    before it the row dropped). SetPowerLevel int()s first."""
     nc.configure({})
     system = PhaserSystem("Phasers")
     system._power_level = True                  # a bool indexes: 1
     assert _dump(system)["_power_level"] == 1
-    system._power_level = 1.0
-    assert "_nslot" not in system.__dict__
+    with pytest.raises(TypeError):
+        system._power_level = 1.0
+    assert "_nslot" in system.__dict__
+    assert system._power_level is True
+    assert _dump(system)["_power_level"] == 1
 
 
 def test_ship_property_copy_pushes():
@@ -282,14 +286,22 @@ def test_slot_lists_cannot_be_written_in_place(clock):
     assert not _failures_for("TorpedoTube", "_reload_advanced_at")
 
 
-def test_unrepresentable_slot_list_drops_the_row():
+def test_unrepresentable_slot_list_raises_and_keeps_the_row():
+    """Stage 3e: refused at the setter, nothing changed (before it the row
+    was dropped)."""
     nc.configure({})
     tube = _tube()
-    tube._reload_timers = ("not", "a list")
-    assert "_nslot" not in tube.__dict__
+    timers = tube._reload_timers
+    with pytest.raises(TypeError):
+        tube._reload_timers = ("not", "a list")
+    assert "_nslot" in tube.__dict__
+    assert tube._reload_timers == timers
     other = _tube()
-    other._reload_advanced_at = [0.0, "1.5"]    # Python would raise on it
-    assert "_nslot" not in other.__dict__
+    advanced = other._reload_advanced_at
+    with pytest.raises(TypeError):
+        other._reload_advanced_at = [0.0, "1.5"]    # Python would raise on it
+    assert "_nslot" in other.__dict__
+    assert other._reload_advanced_at == advanced
 
 
 # ── The pulse watcher's check count ──────────────────────────────────────────

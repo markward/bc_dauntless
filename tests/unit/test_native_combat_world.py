@@ -97,14 +97,15 @@ def test_containing_set_is_the_set_handle():
 
 
 def test_a_dropped_ship_reads_unrepresentable_in_its_set_list():
-    """A ship whose row was dropped (an unencodable value) stays in the
-    Python bucket: the set list keeps its place with -2, never shortens."""
+    """A ship whose row was dropped (`_drop`; since Stage 3e an unencodable
+    value raises at the setter instead) stays in the Python bucket: the set
+    list keeps its place with -2, never shortens."""
     nc.configure({})
     pSet = _set("world_dropped")
     a, b = App.ShipClass_Create("DA"), App.ShipClass_Create("DB")
     pSet.AddObjectToSet(a, "DA")
     pSet.AddObjectToSet(b, "DB")
-    a._radius = "not a float"                   # drops a's row
+    nc._drop(a)
     assert "_nslot" not in a.__dict__
     assert _dump(pSet)["ships"] == [-2, _slot(b)]
 

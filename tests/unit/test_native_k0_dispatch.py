@@ -662,13 +662,18 @@ def test_counts_keys_and_reset(monkeypatch):
 
 # ── Mirror: an INDEX push the row cannot hold (Task 3 review, Minor 1) ──────
 
-def test_index_beyond_int64_drops_the_row():
+def test_index_beyond_int64_raises_and_keeps_the_row():
+    """Stage 3e: refused at the setter, nothing changed (before it the row
+    was dropped)."""
     nc.configure({})
     system = ws.PhaserSystem("p")
-    assert "_nslot" in system.__dict__
-    system._power_level = 2 ** 64          # no exception: the row is dropped
-    assert "_nslot" not in system.__dict__
-    assert system._power_level == 2 ** 64
+    h = system.__dict__["_nslot"]
+    level = system._power_level
+    with pytest.raises(TypeError):
+        system._power_level = 2 ** 64
+    assert system.__dict__["_nslot"] == h
+    assert system._power_level == level
+    assert _h.combat_dump(h)["_power_level"] == level
 
 
 def test_reload_and_watcher_crossing_delivered_at_the_boundary(monkeypatch):

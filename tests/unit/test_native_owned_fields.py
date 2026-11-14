@@ -67,12 +67,15 @@ def test_drop_hands_owned_values_back():
     assert o.x == 3.0
 
 
-def test_non_number_write_drops_and_keeps_last_value():
+def test_non_number_write_raises_and_keeps_row_and_value():
+    """Stage 3e: refused at the setter (before it the row dropped)."""
     o = _Owned()
     nc.register(o, "Subsystem")
+    h = _row(o)
     o.x = 4.0
-    o.x = "bad"
-    assert "_nslot" not in o.__dict__
+    with pytest.raises(TypeError):
+        o.x = "bad"
+    assert _row(o) == h
     assert o.x == 4.0
 
 
@@ -178,12 +181,15 @@ def test_float_list_hands_back_as_a_list():
     assert type(o.__dict__["faces"]) is list
 
 
-def test_bad_float_list_write_drops_and_keeps_last_value():
+def test_bad_float_list_write_raises_and_keeps_row_and_value():
+    """Stage 3e: refused at the setter (before it the row dropped)."""
     o = _OwnedLists()
     nc.register(o, "Subsystem")
+    h = _row(o)
     o.faces = [1.0, 2.0]
-    o.faces = ["bad"]
-    assert "_nslot" not in o.__dict__
+    with pytest.raises(TypeError):
+        o.faces = ["bad"]
+    assert _row(o) == h
     assert list(o.faces) == [1.0, 2.0]
 
 

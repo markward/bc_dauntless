@@ -404,11 +404,15 @@ def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(
     that raises raises out of the hit; the mount order the native hit walks
     (part_severance._mounted_subsystems) used to skip it, and the native hit
     went on without it (final review M-2). It now names it
-    REF_UNREPRESENTABLE, and the hit is the reference's."""
+    REF_UNREPRESENTABLE, and the hit is the reference's. (Only a value
+    that bypassed the setter can be one; since Stage 3e resync raises on it
+    instead of dropping the row, so the row-less sensor is made by `_drop`
+    directly.)"""
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
-    sensor.__dict__["_position"] = "not a point"   # GetPosition() raises
     nc.configure({})
+    sensor.__dict__["_position"] = "not a point"   # GetPosition() raises
+    nc._drop(sensor)
     if python:          # the reference: the Python damage path
         from tests.helpers.k1_fight import refuse_native_damage
         refuse_native_damage(monkeypatch)

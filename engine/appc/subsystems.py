@@ -1455,10 +1455,10 @@ class PoweredSubsystem(ShipSubsystem):
     _power_percentage_wanted = native_combat.NativeField(float)
     # Owned by the C++ row (native App layer Stage 3a; our design): the
     # power piece writes them and Python reads them back from the row.
-    _power_wanted = native_combat.OwnedField(float)
-    _power_received = native_combat.OwnedField(float)
-    _efficiency = native_combat.OwnedField(float)
-    _power_factor = native_combat.OwnedField(float)
+    _power_wanted = native_combat.OwnedScalar(float)
+    _power_received = native_combat.OwnedScalar(float)
+    _efficiency = native_combat.OwnedScalar(float)
+    _power_factor = native_combat.OwnedScalar(float)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -2178,7 +2178,7 @@ class ShieldSubsystem(PoweredSubsystem):
     # (adopted, so each value and check they take reaches the row; their
     # values live in the row).
     _charge_per_second = native_combat.NativeFloatList()
-    _charge_accum = native_combat.OwnedField(float)
+    _charge_accum = native_combat.OwnedScalar(float)
     _shield_watchers = native_combat.ShieldWatchersField()
 
     def __init__(self, name: str = ""):
@@ -2480,15 +2480,15 @@ class PowerSubsystem(ShipSubsystem):
     # Owned by the C++ row (native App layer Stage 3a; our design): the
     # native power piece (subsystem_step.h THE POWER PIECE) writes them, and
     # Python reads them back from the row.
-    _available_power = native_combat.OwnedField(float)
-    _main_battery_power = native_combat.OwnedField(float)
-    _backup_battery_power = native_combat.OwnedField(float)
-    _main_conduit_current = native_combat.OwnedField(float)
-    _backup_conduit_current = native_combat.OwnedField(float)
-    _interval_elapsed = native_combat.OwnedField(float)
-    _power_dispensed = native_combat.OwnedField(float)
-    _power_wanted_total = native_combat.OwnedField(float)
-    _breach_fired = native_combat.OwnedField(bool)
+    _available_power = native_combat.OwnedScalar(float)
+    _main_battery_power = native_combat.OwnedScalar(float)
+    _backup_battery_power = native_combat.OwnedScalar(float)
+    _main_conduit_current = native_combat.OwnedScalar(float)
+    _backup_conduit_current = native_combat.OwnedScalar(float)
+    _interval_elapsed = native_combat.OwnedScalar(float)
+    _power_dispensed = native_combat.OwnedScalar(float)
+    _power_wanted_total = native_combat.OwnedScalar(float)
+    _breach_fired = native_combat.OwnedScalar(bool)
     # Adopted, pushing the plant's watcher state (native_combat); their
     # values live in the plant's row.
     _main_battery_watcher = native_combat.PowerWatcherField(0)
@@ -3050,8 +3050,8 @@ class CloakingSubsystem(PoweredSubsystem):
     # Owned by the C++ row (native App layer Stage 3a; our design): the
     # native cloak piece (subsystem_step.h THE CLOAK PIECE) writes the state
     # and its transition clock, and Python reads them back from the row.
-    _cloak_state = native_combat.OwnedField(int)
-    _transition_elapsed = native_combat.OwnedField(float)
+    _cloak_state = native_combat.OwnedScalar(int)
+    _transition_elapsed = native_combat.OwnedScalar(float)
     _transition_duration = NativeField(float)
 
     # Cloak runs off the backup grid only — it is locked off the main conduit
@@ -3080,7 +3080,7 @@ class CloakingSubsystem(PoweredSubsystem):
         float, 1000.0)
     # The native power piece's reserve snapshot (THE POWER PIECE), owned by
     # the C++ row (Stage 3a).
-    _backup_reserve = native_combat.OwnedField(float)
+    _backup_reserve = native_combat.OwnedScalar(float)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
