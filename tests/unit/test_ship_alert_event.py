@@ -45,6 +45,21 @@ def _green_player():
     return player
 
 
+def _bridge_with_xo(monkeypatch):
+    """A "bridge" set with an XO in it, for MissionLib.RedAlert's
+    CharacterClass_GetObject(GetSet("bridge"), "XO"). Owned by the test:
+    sets persist across tests on purpose (tests/conftest.py), and a
+    "bridge" set an earlier test left behind with no XO made the lookup
+    return None (BC-faithful for a real set), so the XO said nothing."""
+    from engine.appc.characters import CharacterClass
+    bridge = SetClass()
+    xo = CharacterClass()
+    xo.SetCharacterName("XO")
+    bridge.AddObjectToSet(xo, "XO")
+    monkeypatch.setitem(App.g_kSetManager._sets, "bridge", bridge)
+    return xo
+
+
 def _xo_red_alert_button():
     menu = App.STMenu_CreateW("Commander")
     menu.AddPythonFuncHandlerForInstance(App.ET_SET_ALERT_LEVEL,
@@ -191,6 +206,7 @@ def test_missionlib_red_alert_from_green_says_shields_up(monkeypatch):
         return real_create(*args)
 
     monkeypatch.setattr(App, "CharacterAction_Create", _record)
+    _bridge_with_xo(monkeypatch)
     player = _green_player()
     assert not player.GetShields().IsOn()
 
