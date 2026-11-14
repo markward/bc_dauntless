@@ -442,25 +442,23 @@ rows during an in-system warp. A motion input the kernel cannot represent (an
 int or string speed) holds the ship still that tick instead of flying Python's
 branch. The full list of behaviour changes is the stage spec's section 8.
 
-**Stage 3b (native App layer): no weapon sleep; beam and torpedo damage is
-batched after the walk.** Every weapon of every ship is stepped every tick: the
-sleeping-weapons stage (`passive_weapons`, `WakeField`,
-`DAUNTLESS_PASSIVE_STATE`) is gone, so a weapon never waits for a wake. K2's
-phaser pulses and K3's torpedo hits no longer apply damage inside the walk:
-each kernel finishes the walk, then the binding applies ALL its damage in one
-batch (counters `k2_damage_batches` / `k3_damage_batches`). Our design, not
-SDK-forced. The damage chain writes the owned condition fields INSIDE the walk
-(damage.h), so a later pulse or hit in the same walk sees the post-damage
-state; since Stage 3d nothing is copied back (the condition fields are
-C++-owned), and what lags until the batch lands is the delivered events. Death timing is unchanged (it is at the tick boundary,
-since native damage). How to recognise it: a Python reader of a ship's
-condition mid-tick (a handler) still sees the pre-walk value. There is no
-switch or Python copy
-to A/B against; the frozen oracles `tests/helpers/oracle_k{0,2,3,4}.py` are
-what the differentials compare to. A case a kernel cannot decide is a counted
-refusal (`k0_refusals`, `k1_no_fire`, `k2_refusals`, `k3_refusals`,
-`k4_refusals`, logged once per reason), never a
-hand-back to Python.
+**Stage 3b (native App layer): no weapon sleep; beam and torpedo damage
+lands in the walk, its events after it.** Every weapon of every ship is
+stepped every tick: the sleeping-weapons stage (`passive_weapons`,
+`WakeField`, `DAUNTLESS_PASSIVE_STATE`) is gone, so a weapon never waits for
+a wake. K2's phaser pulses and K3's torpedo hits apply their damage to the
+mirror INSIDE the walk (damage.h), so a later pulse or hit in the same walk
+sees the post-damage state; since Stage 3d the condition fields are
+C++-owned and nothing is copied back, so a Python reader sees the row. What
+lags is only the events (the subsystem events, the watchers' range checks,
+the repair queueing, the hit presentation): they are delivered after the
+walk, the same tick. Our design, not SDK-forced. Death timing is unchanged
+(it is at the tick boundary, since native damage). There is no switch or
+Python copy to A/B against; the frozen oracles
+`tests/helpers/oracle_k{0,2,3,4}.py` are what the differentials compare to.
+A case a kernel cannot decide is a counted refusal (`k0_refusals`,
+`k1_no_fire`, `k2_refusals`, `k3_refusals`, `k4_refusals`, logged once per
+reason), never a hand-back to Python.
 
 ---
 
