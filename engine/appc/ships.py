@@ -158,6 +158,15 @@ class ShipClass(DamageableObject):
     # __dict__ reads. A write straight into __dict__ would bypass it: write
     # the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks do).
     _ai = native_combat.PresenceField(key="has_ai")
+    # What the articulation state rule reads (articulation.state_for; native
+    # App layer Stage 3c Task 11, spec 6.2; our design): the NPC rule's "has
+    # a target" as the row's has_target (`_target`'s truthiness, GetTarget()
+    # as state_for tests it) and the player rule's alert level as its
+    # alert_level. Every write of either attribute pushes (SetTarget's three
+    # resolutions, SetAlertLevel, __init__, a test's direct write). Reads
+    # stay plain __dict__ reads.
+    _target = native_combat.NativeField(bool, key="has_target")
+    _alert_level = native_combat.NativeField(int, key="alert_level")
 
     def __init__(self):
         super().__init__()
@@ -1902,6 +1911,26 @@ class ShipClass(DamageableObject):
         rad = prop.GetRadius()
         if rad:
             subsystem.SetRadius(rad)
+
+    # ── Script ───────────────────────────────────────────────────────────────
+    def SetScript(self, script: str) -> None:
+        """ObjectClass.SetScript, then resolve the hardpoint leaf: the edge
+        where the ship's script becomes known (native App layer Stage 3c
+        Task 11, spec 6.2; our design). SDK loadspacehelper.CreateShip and
+        Multiplayer.SpeciesToShip.CreateShip both call SetScript before the
+        hardpoint reload, SetupProperties and AddObjectToSet (SDK-forced
+        order), so a ship has its leaf before its first subsystem stage and
+        the native articulation step never has to call SDK script code
+        (GetShipStats) per tick.
+
+        Resolved once per ship, as articulation.leaf_for always was: a ship
+        whose leaf is already resolved keeps it. An empty script resolves
+        nothing -- leaf_for on a ship with no script would cache "" for
+        good (MAP R5)."""
+        super().SetScript(script)
+        if script and self.__dict__.get("_articulation_leaf") is None:
+            from engine.appc import articulation
+            articulation.leaf_for(self)
 
     # ── Targeting ────────────────────────────────────────────────────────────
     def GetTarget(self):                          return self._target

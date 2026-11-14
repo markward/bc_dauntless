@@ -11,6 +11,14 @@ def Game_GetCurrentGame() -> "Game | None":
 def _set_current_game(game: "Game | None") -> None:
     global _current_game
     _current_game = game
+    _push_player()
+
+
+def _push_player() -> None:
+    """The current game's player into the native mirror (native App layer
+    Stage 3c Task 11: articulation's player rule reads it there)."""
+    from engine.appc import native_combat
+    native_combat.push_player()
 
 
 class Mission(TGEventHandlerObject):
@@ -390,6 +398,8 @@ class Game(TGObject):
 
     def SetPlayer(self, player) -> None:
         self._player = player
+        if self is _current_game:
+            _push_player()
         from engine.appc import contact_refresh
         contact_refresh.mark_dirty("set_player")
         # Camera.MakePlayerCamera_PlayerChanged's table (Camera.py:685-703):

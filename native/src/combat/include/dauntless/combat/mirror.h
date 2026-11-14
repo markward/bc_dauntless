@@ -329,6 +329,14 @@ enum class Field : int32_t {
     // roster skips a ship with 0 without a Python GetAI (an overridden GetAI
     // is ignored: the Appc contract).
     has_ai,
+    // Stage 3c Task 11 (spec 6.2): what the articulation state rule reads of
+    // a ship (articulation.state_for). Object: has_target, ShipClass._target's
+    // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), pushed by
+    // every write of `_target` (a NativeField(bool) keyed has_target);
+    // alert_level, ShipClass._alert_level (the player rule), pushed by every
+    // write of `_alert_level`. Python stays the authority for both; an
+    // overridden GetTarget / GetAlertLevel is not read (the Appc contract).
+    has_target, alert_level,
     kCount
 };
 
@@ -346,6 +354,43 @@ using Vec4 = std::array<double, 4>;
 // each decides what it does instead (kernel M: motion_step.h). Stored and
 // read back as is.
 constexpr int64_t kRefUnrepresentable = -2;
+
+// ── Articulation inputs (native App layer Stage 3c, Task 11; spec
+// 2026-11-14-native-app-stage3c-motion-design.md §6.2) ───────────────────
+// Everything the articulation step reads, pushed by value at the edge where
+// it changes (our design). The four states, in articulated_part.STATES order
+// (our design: the state names are the rig authoring surface's).
+enum class ArtState : int32_t { Cruise = 0, Yellow, Red, Warp, kCount };
+constexpr int kArtStates = static_cast<int>(ArtState::kCount);
+// "cruise" / "yellow" / "red" / "warp" -> 0..3; -1 for any other name.
+int32_t art_state_by_name(const std::string& name);
+const char* art_state_name(int32_t state);
+
+// One state pose of a rig part, precomputed by Python (`part.pose_for(state)`,
+// the NIF pose -- identity -- for a state its author left unset): r is
+// R[i][j] at r[3i+j] (row-major, as PartPose), t the translation; ship units,
+// body frame.
+struct RigPose {
+    double r[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    double t[3] = {0, 0, 0};
+};
+
+// One ArticulatedPartProperty of a leaf's rig snapshot, by value: its name
+// (the NIF node), anchor (has_anchor false: Python's None, the swing centre
+// is the origin), transition_seconds, its four state poses and its full
+// swing (articulation._swing_spreads: the largest pairwise rotation angle and
+// anchor travel among IDENTITY and its authored poses), unclamped.
+struct RigPart {
+    std::string name;
+    bool has_anchor = false;
+    Vec3 anchor{0, 0, 0};
+    double transition_seconds = 0.0;
+    std::array<RigPose, kArtStates> poses{};
+    double rot_spread = 0.0, trans_spread = 0.0;
+};
+// A leaf's parts in rig order (articulated_part.parts_for_leaf). Empty: no
+// rig (an unrigged leaf and an absent one read the same, as in Python).
+using Rig = std::vector<RigPart>;
 
 // One entry of a ship's pose table (posed parts, spec 2026-11-01 §4.1): the
 // current pose of one name of articulation.posed_part_names(ship), in that
@@ -429,6 +474,15 @@ struct ObjectRow {
     int64_t _repair_subsystem = -1;
     // Articulation native (Field comment above).
     int64_t _rigless_gen = 0;
+    // Articulation inputs (Stage 3c Task 11; Field comment above).
+    int64_t has_target = 0, alert_level = 0;
+    // Not Fields (set by set_art_leaf / set_art_detached, shown by
+    // combat_dump): the ship's hardpoint leaf as an interned leaf id
+    // (Mirror::leaf_id; -1: not resolved -- ObjectClass._articulation_leaf is
+    // None; "" is a resolved leaf with no rig), and the names of its severed
+    // parts (part_severance: `ship._parts_detached`), sorted and unique.
+    int32_t art_leaf = -1;
+    std::vector<std::string> art_detached;
 };
 
 struct SubsystemRow {
@@ -646,6 +700,14 @@ enum class Global : int32_t {
     // Articulation native (phase 6 A1, Task 6): articulated_part.generation(),
     // pushed on every bump, so a rig change wakes every ship's tick_ship.
     ARTICULATION_GEN,
+    // Articulation inputs (Stage 3c Task 11, spec 6.2): the current game's
+    // player (engine.core.game: `_current_game._player`) as its Object
+    // handle, -1 for none or a row-less player (read through
+    // Mirror::player(), which re-checks it); the dev override
+    // (articulation._dev_override) as an ArtState, -1 for none; and the two
+    // alert levels state_for compares the player's against (ShipClass.
+    // RED_ALERT, YELLOW_ALERT), pushed like every constant.
+    player_handle, art_dev_override, RED_ALERT, YELLOW_ALERT,
     kCount
 };
 
@@ -654,13 +716,16 @@ bool global_is_int(Global g);
 // Throws std::invalid_argument (Python ValueError) for an unknown name.
 Global global_by_name(const std::string& name);
 
-// Zero until Python first pushes (a cleared mirror reads zero too).
+// Zero until Python first pushes (a cleared mirror reads zero too), except
+// player_handle and art_dev_override, which read -1 (none).
 struct Globals {
     double sensorless_range_gu = 0.0, cloak_bubble_cap_gu = 0.0,
            overboost_threshold = 0.0, min_blocker_radius_gu = 0.0,
            conceal_cap = 0.0;
     int64_t dev_mode = 0, occ_enabled = 0, enhanced_sensor_contest = 0;
     int64_t ARTICULATION_GEN = 0;
+    int64_t player_handle = -1, art_dev_override = -1, RED_ALERT = 0,
+            YELLOW_ALERT = 0;
     double CONCEAL_K = 0.0, LOCK_BREAK_T = 0.0, HYSTERESIS = 0.0,
            PROFILE_CONCEALMENT_CAP = 0.0, CLOAK_RANGE_FACTOR = 0.0,
            CLOAK_DETECTION_BASE_GU = 0.0;
@@ -765,6 +830,22 @@ public:
     void set_part_gen(uint64_t gen);
     uint64_t part_gen() const { return part_gen_; }
 
+    // Articulation inputs (Stage 3c Task 11). A leaf is interned once per
+    // mirror (leaf_id: its id, new on first sight); clear() forgets them.
+    // set_rig replaces the leaf's rig (empty: none); rig() reads it, nullptr
+    // for none. set_art_leaf: an Object row's leaf (nullptr: not resolved).
+    // set_art_detached: its severed part names (sorted, unique on store).
+    // player(): the player_handle global if it names a live Object row, else
+    // -1. Each throws std::invalid_argument for a stale or wrong-kind handle.
+    int32_t leaf_id(const std::string& leaf);
+    const std::string* leaf_name(int32_t id) const;
+    void set_rig(const std::string& leaf, Rig parts);
+    const Rig* rig(int32_t leaf_id) const;
+    const Rig* rig(const std::string& leaf) const;
+    void set_art_leaf(int64_t object, const std::string* leaf);
+    void set_art_detached(int64_t object, std::vector<std::string> names);
+    int64_t player() const;
+
     // Globals: throw std::invalid_argument on a type mismatch.
     void set_global_f(Global g, double v);
     void set_global_i(Global g, int64_t v);
@@ -861,6 +942,10 @@ private:
     // SubsystemRow::held_offset_stamp's source: never reused, clear()
     // included.
     uint64_t offset_stamp_ = 0;
+    // Articulation inputs: the interned leaves and each one's rig (by id).
+    std::vector<std::string> leaf_names_;
+    std::unordered_map<std::string, int32_t> leaf_ids_;
+    std::vector<Rig> rigs_;
 };
 
 Mirror& mirror();  // process-wide; reads positions from transform_store()

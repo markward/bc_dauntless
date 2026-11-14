@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "dauntless/combat/mirror.h"
@@ -1026,4 +1027,61 @@ TEST(Mirror, VelocityState) {
               (std::vector<double>{1.0, 2.0, 3.0}));
     f.m.set_fv(o, Field::_velocity, {4.0, 5.0, 6.0});
     EXPECT_EQ(f.m.get_i(o, Field::_velocity_state), 1);
+}
+
+// Articulation inputs (native App layer Stage 3c, Task 11): the rig store by
+// interned leaf, an Object row's leaf and severed parts, the player handle
+// re-checked at read, and clear() forgetting all of it.
+TEST(Mirror, ArticulationInputs) {
+    Fixture f;
+    EXPECT_EQ(art_state_by_name("cruise"), 0);
+    EXPECT_EQ(art_state_by_name("warp"), 3);
+    EXPECT_EQ(art_state_by_name("green"), -1);
+    EXPECT_STREQ(art_state_name(2), "red");
+    EXPECT_THROW(art_state_name(4), std::invalid_argument);
+
+    EXPECT_EQ(f.m.rig("birdofprey"), nullptr);
+    RigPart wing;
+    wing.name = "left wing";
+    wing.transition_seconds = 2.0;
+    wing.poses[1].t[0] = 0.5;
+    f.m.set_rig("birdofprey", {wing});
+    const Rig* rig = f.m.rig("birdofprey");
+    ASSERT_NE(rig, nullptr);
+    ASSERT_EQ(rig->size(), 1u);
+    EXPECT_EQ((*rig)[0].name, "left wing");
+    EXPECT_EQ((*rig)[0].poses[1].t[0], 0.5);
+    EXPECT_EQ((*rig)[0].poses[0].r[4], 1.0);  // unset: identity
+    const int32_t id = f.m.leaf_id("birdofprey");
+    EXPECT_EQ(f.m.rig(id), rig);
+    EXPECT_EQ(*f.m.leaf_name(id), "birdofprey");
+    EXPECT_EQ(f.m.leaf_name(id + 1), nullptr);
+    f.m.set_rig("birdofprey", {});           // empty: no rig
+    EXPECT_EQ(f.m.rig("birdofprey"), nullptr);
+
+    int64_t o = f.m.register_row(Kind::Object, 3, 4, 77);
+    EXPECT_EQ(f.m.object(o)->art_leaf, -1);
+    const std::string leaf = "galaxy";
+    f.m.set_art_leaf(o, &leaf);
+    EXPECT_EQ(*f.m.leaf_name(f.m.object(o)->art_leaf), "galaxy");
+    f.m.set_art_leaf(o, nullptr);
+    EXPECT_EQ(f.m.object(o)->art_leaf, -1);
+    f.m.set_art_detached(o, {"b", "a", "b"});
+    EXPECT_EQ(f.m.object(o)->art_detached,
+              (std::vector<std::string>{"a", "b"}));
+    int64_t s = f.m.register_row(Kind::Subsystem);
+    EXPECT_THROW(f.m.set_art_leaf(s, &leaf), std::invalid_argument);
+
+    EXPECT_EQ(f.m.player(), -1);
+    f.m.set_global_i(Global::player_handle, o);
+    EXPECT_EQ(f.m.player(), o);
+    f.m.unregister_row(o);
+    EXPECT_EQ(f.m.player(), -1);             // a freed row is no player
+    EXPECT_EQ(f.m.globals().art_dev_override, -1);
+
+    f.m.set_rig("birdofprey", {wing});
+    f.m.clear();
+    EXPECT_EQ(f.m.rig("birdofprey"), nullptr);
+    EXPECT_EQ(f.m.leaf_name(0), nullptr);
+    EXPECT_EQ(f.m.globals().player_handle, -1);
 }

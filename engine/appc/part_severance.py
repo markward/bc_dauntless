@@ -248,6 +248,7 @@ def detached_parts(ship) -> set:
         except Exception:  # noqa: BLE001
             return set()
         native_combat.push_posed_parts(ship)    # the table's detached bits
+        native_combat.push_art_detached(ship)
     return d
 
 
@@ -449,6 +450,9 @@ def sever(ship, iid, part_name):
     # The native pose table's detached bit, synchronously: a mount on this
     # part reads its REST point on the very next query (MAP R6).
     native_combat.push_posed_parts(ship)
+    # ... and the row's severed names, whatever its posed flag (the native
+    # articulation step's input; Stage 3c Task 11).
+    native_combat.push_art_detached(ship)
     # ...and the severed part's hull pieces leave the native collision store
     # (the table may be empty, with no detached bit to carry it).
     from engine.appc import hull_bounds
@@ -568,3 +572,4 @@ def reset_ship(ship) -> None:
     from engine.appc import hull_bounds
     hull_bounds.push_native_pieces(ship)        # severed pieces return
     native_combat.push_posed_parts(ship)        # the table's detached bits
+    native_combat.push_art_detached(ship)

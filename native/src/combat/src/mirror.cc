@@ -262,6 +262,8 @@ constexpr FieldInfo kInfo[] = {
     {"turn_goal_owns_setpoint", Kind::Object, FieldType::I},
     {"ai_next_walk_due", Kind::Object, FieldType::F},
     {"has_ai", Kind::Object, FieldType::I},
+    {"has_target", Kind::Object, FieldType::I},
+    {"alert_level", Kind::Object, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -334,6 +336,10 @@ constexpr GlobalInfo kGlobals[] = {
     {"MIN_RESERVE_TO_HOLD_CLOAK", false, &Globals::MIN_RESERVE_TO_HOLD_CLOAK,
      nullptr},
     {"ARTICULATION_GEN", true, nullptr, &Globals::ARTICULATION_GEN},
+    {"player_handle", true, nullptr, &Globals::player_handle},
+    {"art_dev_override", true, nullptr, &Globals::art_dev_override},
+    {"RED_ALERT", true, nullptr, &Globals::RED_ALERT},
+    {"YELLOW_ALERT", true, nullptr, &Globals::YELLOW_ALERT},
 };
 static_assert(sizeof(kGlobals) / sizeof(kGlobals[0]) ==
               static_cast<size_t>(Global::kCount));
@@ -474,6 +480,8 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::turn_goal_owns_setpoint:
             return &r.turn_goal_owns_setpoint;
         case Field::has_ai: return &r.has_ai;
+        case Field::has_target: return &r.has_target;
+        case Field::alert_level: return &r.alert_level;
         default: return nullptr;
     }
 }
@@ -959,6 +967,9 @@ void Mirror::clear() {
     torpedoes_.clear();
     globals_ = Globals{};
     part_gen_ = 1;
+    leaf_names_.clear();
+    leaf_ids_.clear();
+    rigs_.clear();
     clear_owned_state();
     ++epoch_;
 }
@@ -1243,6 +1254,78 @@ void Mirror::set_mount_order(int64_t h, const std::vector<int64_t>& order) {
 void Mirror::set_part_gen(uint64_t gen) {
     part_gen_ = gen;
     ++epoch_;
+}
+
+// ── Articulation inputs (Stage 3c Task 11) ───────────────────────────────
+
+namespace {
+constexpr const char* kArtStateNames[kArtStates] = {"cruise", "yellow", "red",
+                                                    "warp"};
+}  // namespace
+
+int32_t art_state_by_name(const std::string& name) {
+    for (int32_t i = 0; i < kArtStates; ++i)
+        if (name == kArtStateNames[i]) return i;
+    return -1;
+}
+
+const char* art_state_name(int32_t state) {
+    if (state < 0 || state >= kArtStates)
+        throw std::invalid_argument("combat mirror: unknown articulation "
+                                    "state " + std::to_string(state));
+    return kArtStateNames[state];
+}
+
+int32_t Mirror::leaf_id(const std::string& leaf) {
+    auto it = leaf_ids_.find(leaf);
+    if (it != leaf_ids_.end()) return it->second;
+    const auto id = static_cast<int32_t>(leaf_names_.size());
+    leaf_names_.push_back(leaf);
+    leaf_ids_.emplace(leaf, id);
+    rigs_.emplace_back();
+    return id;
+}
+
+const std::string* Mirror::leaf_name(int32_t id) const {
+    if (id < 0 || static_cast<size_t>(id) >= leaf_names_.size())
+        return nullptr;
+    return &leaf_names_[static_cast<size_t>(id)];
+}
+
+void Mirror::set_rig(const std::string& leaf, Rig parts) {
+    const auto id = static_cast<size_t>(leaf_id(leaf));
+    rigs_[id] = std::move(parts);
+    ++epoch_;
+}
+
+const Rig* Mirror::rig(int32_t id) const {
+    if (id < 0 || static_cast<size_t>(id) >= rigs_.size()) return nullptr;
+    const Rig& r = rigs_[static_cast<size_t>(id)];
+    return r.empty() ? nullptr : &r;
+}
+
+const Rig* Mirror::rig(const std::string& leaf) const {
+    auto it = leaf_ids_.find(leaf);
+    return it == leaf_ids_.end() ? nullptr : rig(it->second);
+}
+
+void Mirror::set_art_leaf(int64_t h, const std::string* leaf) {
+    ObjectRow& r = checked(objects_, h, Kind::Object);
+    r.art_leaf = leaf ? leaf_id(*leaf) : -1;
+    ++epoch_;
+}
+
+void Mirror::set_art_detached(int64_t h, std::vector<std::string> names) {
+    ObjectRow& r = checked(objects_, h, Kind::Object);
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    r.art_detached = std::move(names);
+    ++epoch_;
+}
+
+int64_t Mirror::player() const {
+    const int64_t h = globals_.player_handle;
+    return find(objects_, h, Kind::Object) ? h : -1;
 }
 
 void Mirror::set_global_f(Global g, double v) {

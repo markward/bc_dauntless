@@ -248,6 +248,10 @@ _REQUIRED_BINDINGS = (
     "combat_get_floats", "combat_push_float_at", "combat_get_ids",
     # Owned refs and offsets (Stage 3b Task 7).
     "combat_get_ref", "combat_get_offset",
+    # Articulation's inputs, pushed by value (Stage 3c Task 11).
+    "combat_set_rig", "combat_get_rig", "combat_set_player",
+    "combat_set_art_dev_override", "combat_set_art_leaf",
+    "combat_set_art_detached",
 )
 
 
@@ -764,6 +768,8 @@ def _drop(obj) -> None:
             push_set_members(pSet)
     if k in (_kind("Object"), _kind("Subsystem"), _kind("Ammo")):
         _repush_referrers(obj)
+    if k == _kind("Object") and obj is _current_player():
+        push_player()       # the player is row-less now: -1 (Task 11)
 
 
 def _drop_queued(obj, _arg) -> None:
@@ -3865,6 +3871,7 @@ class PartLeafField:
         obj.__dict__[self._name] = value
         _part_mark(obj)
         _leaf_learned(obj)
+        push_art_leaf(obj)
 
     def __delete__(self, obj) -> None:
         try:
@@ -4478,6 +4485,12 @@ def _push_extras(obj, h) -> None:
     if k == _kind("Object"):
         if flags.get("is_ship_class") and "_nslot" in obj.__dict__:
             _push_pose_table(obj, h, flags["has_posed_parts"])
+        # Articulation's inputs (Stage 3c Task 11): the leaf, the severed
+        # parts, and the player handle when this row is the player's.
+        push_art_leaf(obj)
+        push_art_detached(obj)
+        if obj is _current_player() and "_nslot" in obj.__dict__:
+            push_player()
     elif k == _kind("Property"):
         push_property(obj)
         if "_nslot" in obj.__dict__:
@@ -4786,6 +4799,13 @@ def _globals() -> dict:
     # The native articulation piece's rigless key (phase 6 A1, Task 6).
     from engine.appc import articulated_part
     g["ARTICULATION_GEN"] = int(articulated_part.generation())
+    # Articulation's state inputs (Stage 3c Task 11): the player, the dev
+    # override and the alert levels state_for compares against.
+    g["player_handle"] = _player_handle()
+    g["art_dev_override"] = _art_dev_override_code()
+    from engine.appc.ships import ShipClass
+    g["RED_ALERT"] = int(ShipClass.RED_ALERT)
+    g["YELLOW_ALERT"] = int(ShipClass.YELLOW_ALERT)
     return g
 
 
@@ -4802,6 +4822,7 @@ def resync() -> None:
     _containing_set is re-pushed with them, including objects whose set
     registered after them."""
     push_globals()
+    push_all_rigs()
     # Slots resolved before the mirror went off are not trusted: the
     # generation moves on (and is pushed), and every ship re-resolves.
     _forget_part_caches()
@@ -4820,6 +4841,187 @@ def resync() -> None:
     for h, obj in rows:
         if obj.__dict__.get("_nslot") == h and isinstance(obj, ShipClass):
             push_mount_order(obj)
+
+
+# ── Articulation's inputs, by value (native App layer Stage 3c, Task 11) ────
+# Spec docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
+# §6.2 (our design). Everything the native articulation step will read is
+# pushed at the edge where it changes, never polled per tick:
+#   * each leaf's RIG (push_rig), by every writer of articulated_part's
+#     snapshot store (a dict that pushes on write) and by every pose-shaping
+#     setter of a template the store holds;
+#   * a ship's has-target bit and alert level (ShipClass._target /
+#     _alert_level are NativeFields keyed has_target / alert_level);
+#   * the player (push_player): Game.SetPlayer on the current game, a switch
+#     of the current game, and the player's row registering;
+#   * the dev override (push_art_dev_override);
+#   * a ship's leaf (push_art_leaf, from PartLeafField) and its severed parts
+#     (push_art_detached, from part_severance).
+# The warp flag is mirrored already (_warp_engine_subsystem / _warp_state).
+
+
+class _ArtOwner:
+    """The weakly referenceable owner of a queued global articulation push
+    (a rig, the player, the dev override) made off the main thread."""
+
+
+_ART = _ArtOwner()
+
+
+def _rig_entry(part):
+    """One part of a rig, as combat_set_rig takes it: (name, anchor or
+    None, transition_seconds, {state: (r9 row-major, t3)}, (rotation spread,
+    anchor-travel spread)), read the way articulation.tick_ship reads the
+    template (`target_pose` is `part.pose_for(state)`, identity when unset;
+    the spreads are `_swing_spreads`, before tick_ship's noise clamp)."""
+    from engine.appc import articulation
+    from engine.appc.articulated_part import STATES
+    poses = {}
+    for state in STATES:
+        R, t = articulation.target_pose(part, state)
+        poses[state] = (tuple(float(R[i][j]) for i in range(3)
+                              for j in range(3)),
+                        (float(t[0]), float(t[1]), float(t[2])))
+    anchor = part.anchor
+    if anchor is not None:
+        anchor = (float(anchor[0]), float(anchor[1]), float(anchor[2]))
+    rot, trans = articulation._swing_spreads(part)
+    return (articulation._part_name(part), anchor,
+            float(part.transition_seconds), poses, (float(rot), float(trans)))
+
+
+def push_rig(leaf, parts) -> None:
+    """Push `leaf`'s rig (its snapshot's parts, () for none). A rig the
+    push cannot encode (a pose whose math raises: an infinite angle, say)
+    is logged once and pushed as no rig -- today's Python tick would raise
+    on it every tick instead (our design: the load must not fail)."""
+    if not _enabled:
+        return
+    if _off_main():
+        _queue_push(_ART, _push_rig_queued, leaf, "rig")
+        return
+    try:
+        entries = [_rig_entry(p) for p in parts]
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError) as e:
+        _log_once(("rig", leaf), "articulation: the rig of leaf %r cannot "
+                  "be pushed (%r); the native mirror holds no rig for it"
+                  % (leaf, e))
+        entries = []
+    _h.combat_set_rig(str(leaf), entries)
+
+
+def _push_rig_queued(_owner, leaf) -> None:
+    from engine.appc import articulated_part
+    push_rig(leaf, articulated_part._BY_LEAF.get(leaf, ()))
+
+
+def push_all_rigs() -> None:
+    """Every snapshotted rig (the mirror just went live)."""
+    from engine.appc import articulated_part
+    for leaf, parts in list(articulated_part._BY_LEAF.items()):
+        push_rig(leaf, parts)
+
+
+def _current_player():
+    """The current game's player as articulation._is_player reads it,
+    from the field (an overridden GetPlayer is not read: the Appc
+    contract)."""
+    from engine.core import game
+    g = game._current_game
+    return None if g is None else getattr(g, "_player", None)
+
+
+def _player_handle() -> int:
+    """The player's Object row handle, -1 for no player or a row-less one."""
+    p = _current_player()
+    if p is None:
+        return -1
+    h = p.__dict__.get("_nslot") if hasattr(p, "__dict__") else None
+    if type(h) is not int or (h >> _KIND_SHIFT) != _kind("Object"):
+        return -1
+    return h
+
+
+def push_player() -> None:
+    """The current game's player changed (Game.SetPlayer on it, a switch
+    of the current game) or its row registered: push its handle."""
+    if not _enabled:
+        return
+    if _off_main():
+        _queue_push(_ART, _push_player_queued, None, "player")
+        return
+    _h.combat_set_player(_player_handle())
+
+
+def _push_player_queued(_owner, _arg) -> None:
+    push_player()
+
+
+def _art_dev_override_code() -> int:
+    from engine.appc import articulation
+    from engine.appc.articulated_part import STATES
+    state = articulation.dev_override()
+    return -1 if state is None else STATES.index(state)
+
+
+def push_art_dev_override() -> None:
+    """articulation's dev override changed (set_dev_override, reset)."""
+    if not _enabled:
+        return
+    if _off_main():
+        _queue_push(_ART, _push_dev_override_queued, None, "art_override")
+        return
+    from engine.appc import articulation
+    _h.combat_set_art_dev_override(articulation.dev_override())
+
+
+def _push_dev_override_queued(_owner, _arg) -> None:
+    push_art_dev_override()
+
+
+def push_art_leaf(obj) -> None:
+    """`obj`'s hardpoint leaf (ObjectClass._articulation_leaf: None until
+    resolved) into its Object row. A non-string leaf (a test double's) is
+    pushed as not resolved."""
+    if not _enabled:
+        return
+    h = obj.__dict__.get("_nslot")
+    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
+        return
+    if _off_main():
+        _queue_push(obj, _push_art_leaf_queued, None, "art_leaf")
+        return
+    leaf = obj.__dict__.get("_articulation_leaf")
+    _call(obj, _h.combat_set_art_leaf, h,
+          leaf if isinstance(leaf, str) else None)
+
+
+def _push_art_leaf_queued(obj, _arg) -> None:
+    push_art_leaf(obj)
+
+
+def push_art_detached(ship) -> None:
+    """`ship`'s severed part names (part_severance: `_parts_detached`,
+    None or a set of names) into its Object row: sever and reset_ship call
+    this after each change."""
+    if not _enabled:
+        return
+    h = ship.__dict__.get("_nslot")
+    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
+        return
+    if _off_main():
+        _queue_push(ship, _push_art_detached_queued, None, "art_detached")
+        return
+    names = ship.__dict__.get("_parts_detached") or ()
+    try:
+        names = [str(n) for n in names]
+    except TypeError:
+        names = []
+    _call(ship, _h.combat_set_art_detached, h, names)
+
+
+def _push_art_detached_queued(ship, _arg) -> None:
+    push_art_detached(ship)
 
 
 # ── K3: the torpedo table ────────────────────────────────────────────────────

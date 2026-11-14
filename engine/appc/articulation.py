@@ -272,6 +272,8 @@ def set_dev_override(state: "str | None") -> None:
             "unknown articulation state %r; expected one of %r"
             % (state, STATES))
     _dev_override = state
+    # The native mirror's global (native App layer Stage 3c Task 11).
+    native_combat.push_art_dev_override()
 
 
 def dev_override() -> "str | None":
@@ -387,6 +389,7 @@ def reset() -> None:
     mission swap in a live run."""
     global _dev_override
     _dev_override = None
+    native_combat.push_art_dev_override()
 
 
 # ── Per-tick ─────────────────────────────────────────────────────────────────

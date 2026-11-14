@@ -17831,6 +17831,121 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](std::uint64_t gen) { cb::mirror().set_part_gen(gen); },
               py::arg("gen"));
         m.def("combat_part_gen", [] { return cb::mirror().part_gen(); });
+        // ── Articulation inputs (native App layer Stage 3c, Task 11; spec
+        // 2026-11-14-native-app-stage3c-motion-design.md §6.2) ───────────
+        // Pushed by engine/appc/native_combat.py (push_rig, push_player,
+        // push_art_dev_override, push_art_leaf, push_art_detached).
+        m.def("combat_set_rig",
+              [](const std::string& leaf, const py::list& parts) {
+                  // Every part is parsed before the rig is stored.
+                  cb::Rig rig;
+                  rig.reserve(parts.size());
+                  for (auto item : parts) {
+                      auto t = py::cast<py::tuple>(item);
+                      if (t.size() != 5)
+                          throw std::invalid_argument(
+                              "combat_set_rig: a part is (name, anchor, "
+                              "transition_seconds, poses, spreads)");
+                      cb::RigPart p;
+                      p.name = py::cast<std::string>(t[0]);
+                      if (!t[1].is_none()) {
+                          auto a = py::cast<std::array<double, 3>>(t[1]);
+                          p.has_anchor = true;
+                          p.anchor = {a[0], a[1], a[2]};
+                      }
+                      p.transition_seconds = py::cast<double>(t[2]);
+                      for (auto kv : py::cast<py::dict>(t[3])) {
+                          const auto st = cb::art_state_by_name(
+                              py::cast<std::string>(kv.first));
+                          if (st < 0)
+                              throw std::invalid_argument(
+                                  "combat_set_rig: unknown state " +
+                                  py::cast<std::string>(kv.first));
+                          auto [r, tr] = py::cast<std::tuple<
+                              std::array<double, 9>, std::array<double, 3>>>(
+                              kv.second);
+                          cb::RigPose& pose = p.poses[st];
+                          for (int i = 0; i < 9; ++i) pose.r[i] = r[i];
+                          for (int i = 0; i < 3; ++i) pose.t[i] = tr[i];
+                      }
+                      auto sp = py::cast<std::array<double, 2>>(t[4]);
+                      p.rot_spread = sp[0];
+                      p.trans_spread = sp[1];
+                      rig.push_back(std::move(p));
+                  }
+                  cb::mirror().set_rig(leaf, std::move(rig));
+              },
+              py::arg("leaf"), py::arg("parts"),
+              "A leaf's rig by value: per part, in rig order, (name, anchor "
+              "xyz or None, transition_seconds, {state: (r9 row-major, t3)}, "
+              "(rotation spread, anchor-travel spread)); a state left out is "
+              "identity. An empty list: no rig.");
+        m.def("combat_get_rig",
+              [](const std::string& leaf) -> py::object {
+                  const cb::Rig* rig = cb::mirror().rig(leaf);
+                  if (!rig) return py::none();
+                  py::list out;
+                  for (const auto& p : *rig) {
+                      py::dict poses;
+                      for (int s = 0; s < cb::kArtStates; ++s) {
+                          const cb::RigPose& q = p.poses[s];
+                          poses[py::str(cb::art_state_name(s))] =
+                              py::make_tuple(
+                                  py::make_tuple(q.r[0], q.r[1], q.r[2],
+                                                 q.r[3], q.r[4], q.r[5],
+                                                 q.r[6], q.r[7], q.r[8]),
+                                  py::make_tuple(q.t[0], q.t[1], q.t[2]));
+                      }
+                      py::object anchor = py::none();
+                      if (p.has_anchor)
+                          anchor = py::make_tuple(p.anchor[0], p.anchor[1],
+                                                  p.anchor[2]);
+                      out.append(py::make_tuple(
+                          p.name, anchor, p.transition_seconds, poses,
+                          py::make_tuple(p.rot_spread, p.trans_spread)));
+                  }
+                  return out;
+              },
+              py::arg("leaf"),
+              "The rig combat_set_rig stored for `leaf`, same shape, every "
+              "state present; None for none.");
+        m.def("combat_set_player",
+              [](std::int64_t h) {
+                  if (h != -1 &&
+                      (h < 0 || cb::Mirror::kind_of(h) != cb::Kind::Object))
+                      throw std::invalid_argument(
+                          "combat_set_player: not an Object handle or -1");
+                  cb::mirror().set_global_i(cb::Global::player_handle, h);
+              },
+              py::arg("handle"),
+              "The current game's player as its Object handle, -1 for none.");
+        m.def("combat_set_art_dev_override",
+              [](const std::optional<std::string>& state) {
+                  std::int64_t v = -1;
+                  if (state) {
+                      v = cb::art_state_by_name(*state);
+                      if (v < 0)
+                          throw std::invalid_argument(
+                              "combat_set_art_dev_override: unknown state " +
+                              *state);
+                  }
+                  cb::mirror().set_global_i(cb::Global::art_dev_override, v);
+              },
+              py::arg("state"),
+              "articulation's dev override: a state name, or None.");
+        m.def("combat_set_art_leaf",
+              [](std::int64_t h, const std::optional<std::string>& leaf) {
+                  cb::mirror().set_art_leaf(h, leaf ? &*leaf : nullptr);
+              },
+              py::arg("handle"), py::arg("leaf"),
+              "An Object row's hardpoint leaf (lowercase), None: not "
+              "resolved yet.");
+        m.def("combat_set_art_detached",
+              [](std::int64_t h, std::vector<std::string> names) {
+                  cb::mirror().set_art_detached(h, std::move(names));
+              },
+              py::arg("handle"), py::arg("names"),
+              "An Object row's severed part names.");
         m.def("combat_set_globals",
               [](const py::dict& d) {
                   // Every key is checked before any value is stored.
@@ -17939,6 +18054,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                      ? x
                                      : cb::kRefUnrepresentable);
                 d["mount_order"] = order;
+                // Articulation inputs (Stage 3c Task 11).
+                const std::string* leaf = mi.leaf_name(row.art_leaf);
+                d["art_leaf"] = leaf ? py::object(py::str(*leaf))
+                                     : py::object(py::none());
+                py::list detached;
+                for (const auto& n : row.art_detached) detached.append(n);
+                d["art_detached"] = detached;
             } else if (kind == cb::Kind::Subsystem) {
                 const cb::SubsystemRow& row = *mi.subsystem(h);
                 d["part_slot"] = row.part_slot;

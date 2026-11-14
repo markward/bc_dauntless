@@ -54,8 +54,13 @@ def _switch():
 
 
 def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
+    """`script` None: a ship whose leaf is not known yet. ShipClass.SetScript
+    resolves the leaf (Stage 3c Task 11), so the only ship with an unknown
+    leaf is one whose script is not set: the tests of a leaf learned after
+    register set it later (SetScript, or a direct write)."""
     ship = App.ShipClass_Create(name)
-    ship.SetScript(script)
+    if script is not None:
+        ship.SetScript(script)
     mod_name = "ships.Hardpoints." + hardpoint
     App.g_kModelPropertyManager.ClearLocalTemplates()
     if mod_name in sys.modules:
@@ -650,12 +655,12 @@ def test_a_bump_during_a_sweep_leaves_the_earlier_ships_pending(
 def test_a_leaf_learned_after_register_is_resolved(scene, resolved):
     bop, galaxy = scene
     _settle(bop, galaxy)
-    late = _ship("BoP2", "birdofprey", "ships.BirdOfPrey",
-                 at=(0.0, -300.0, 0.0))
+    late = _ship("BoP2", "birdofprey", None, at=(0.0, -300.0, 0.0))
     assert late.__dict__.get("_articulation_leaf") is None
     _settle(bop, galaxy, late)          # no leaf: nothing to resolve yet
     resolved.clear()
-    assert articulation.leaf_for(late) == LEAF
+    late.SetScript("ships.BirdOfPrey")  # the leaf is learned here
+    assert late.__dict__["_articulation_leaf"] == LEAF
     nc.resolve_stale_part_slots([bop, galaxy, late])
     nc.resolve_stale_part_slots([bop, galaxy, late])
     assert resolved == [late]
@@ -665,8 +670,7 @@ def test_a_leaf_learned_after_register_is_resolved(scene, resolved):
 def test_a_leaf_assigned_directly_is_resolved(scene, resolved):
     bop, galaxy = scene
     _settle(bop, galaxy)
-    late = _ship("BoP3", "birdofprey", "ships.BirdOfPrey",
-                 at=(0.0, -300.0, 0.0))
+    late = _ship("BoP3", "birdofprey", None, at=(0.0, -300.0, 0.0))
     _settle(bop, galaxy, late)
     resolved.clear()
     late._articulation_leaf = LEAF
@@ -712,11 +716,11 @@ def _late_bop(name, *settled):
     """A Bird of Prey added after the scene, everything settled, then its
     leaf learned: its row alone is pending, at the current generation (no
     bump involved)."""
-    late = _ship(name, "birdofprey", "ships.BirdOfPrey",
-                 at=(0.0, -300.0, 0.0))
+    late = _ship(name, "birdofprey", None, at=(0.0, -300.0, 0.0))
     _settle(*settled, late)
     gen = nc.part_gen()
-    assert articulation.leaf_for(late) == LEAF
+    late.SetScript("ships.BirdOfPrey")
+    assert late.__dict__["_articulation_leaf"] == LEAF
     assert nc.part_gen() == gen
     return late
 
@@ -770,8 +774,7 @@ def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
     and an emitter registration index -- not at the next step boundary.
     Nothing was resolved against the sorted table: no generation bump."""
     bop, _galaxy = scene
-    late = _ship("BoP4", "birdofprey", "ships.BirdOfPrey",
-                 at=(0.0, -300.0, 0.0))
+    late = _ship("BoP4", "birdofprey", None, at=(0.0, -300.0, 0.0))
     parts = articulation.parts_for_ship(bop)
     late._articulation_poses = {
         "left wing": articulation.target_pose(parts[0], "cruise"),

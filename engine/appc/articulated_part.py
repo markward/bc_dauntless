@@ -35,9 +35,11 @@ class ArticulatedPartProperty:
     # ---- BC-style setters (what a hardpoint file calls) ----------------
     def SetPivot(self, x, y, z):
         self._pivot = (float(x), float(y), float(z))
+        _repush_holding(self)
 
     def SetAxis(self, x, y, z):
         self._axis = (float(x), float(y), float(z))
+        _repush_holding(self)
 
     def SetStateAngle(self, state, degrees):
         if state not in STATES:
@@ -45,6 +47,7 @@ class ArticulatedPartProperty:
                 "unknown articulation state %r; expected one of %r"
                 % (state, STATES))
         self._angles[state] = float(degrees)
+        _repush_holding(self)
 
     def SetDetachFraction(self, fraction):
         self._detach = float(fraction)
@@ -55,9 +58,11 @@ class ArticulatedPartProperty:
     # ---- the pose surface (spec 2026-09-25) -------------------------------
     def SetAnchor(self, x, y, z):
         self._anchor = (float(x), float(y), float(z))
+        _repush_holding(self)
 
     def SetTransitionSeconds(self, seconds):
         self._transition = float(seconds)
+        _repush_holding(self)
 
     def SetStatePose(self, state, tx, ty, tz, rx, ry, rz):
         if state not in STATES:
@@ -65,6 +70,7 @@ class ArticulatedPartProperty:
                 "unknown articulation state %r; expected one of %r"
                 % (state, STATES))
         self._poses[state] = tuple(float(v) for v in (tx, ty, tz, rx, ry, rz))
+        _repush_holding(self)
 
     def SetBreakFraction(self, fraction):
         self._detach = float(fraction)
@@ -137,7 +143,71 @@ def ArticulatedPartProperty_Create(name):
 # load last. Templates are load-time scaffolding, consumed at construction;
 # per-ship data has to be copied out of the manager at the moment it exists,
 # which is what snapshot_for_leaf does.
-_BY_LEAF: dict = {}
+class _RigStore(dict):
+    """The per-leaf snapshots: a dict that pushes every change to the
+    native mirror's rig store (native App layer Stage 3c Task 11, spec 6.2;
+    our design), so no writer is missed -- snapshot_for_leaf, restore,
+    reset, and a direct write (the test fixture's seed). Reads are plain
+    dict reads."""
+
+    def __setitem__(self, leaf, parts) -> None:
+        super().__setitem__(leaf, parts)
+        _push(leaf)
+
+    def __delitem__(self, leaf) -> None:
+        super().__delitem__(leaf)
+        _push(leaf)
+
+    def pop(self, leaf, *default):
+        had = leaf in self
+        value = super().pop(leaf, *default)
+        if had:
+            _push(leaf)
+        return value
+
+    def popitem(self):
+        leaf, parts = super().popitem()
+        _push(leaf)
+        return leaf, parts
+
+    def setdefault(self, leaf, default=None):
+        if leaf in self:
+            return self[leaf]
+        self[leaf] = default
+        return default
+
+    def update(self, *args, **kwargs) -> None:
+        for leaf, parts in dict(*args, **kwargs).items():
+            self[leaf] = parts
+
+    def clear(self) -> None:
+        leaves = list(self)
+        super().clear()
+        for leaf in leaves:
+            _push(leaf)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+
+def _push(leaf) -> None:
+    from engine.appc import native_combat
+    native_combat.push_rig(leaf, _BY_LEAF.get(leaf, ()))
+
+
+def _repush_holding(part) -> None:
+    """A pose-shaping setter ran on `part`: re-push the rig of every leaf
+    whose snapshot holds it. The snapshot holds the template OBJECTS, so a
+    setter after the snapshot changes live behaviour today; the native rig
+    follows (like for like). A template no snapshot holds yet (a hardpoint
+    file still registering) pushes nothing."""
+    for leaf, parts in list(_BY_LEAF.items()):
+        if any(p is part for p in parts):
+            _push(leaf)
+
+
+_BY_LEAF: dict = _RigStore()
 
 # Bumped wherever _BY_LEAF changes (snapshot_for_leaf, reset, restore) so a
 # caller can cache "this leaf has no rig" and know exactly when to look again.
