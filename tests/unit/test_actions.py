@@ -1387,6 +1387,72 @@ def test_aborted_sequence_id_no_longer_resolves():
     assert App.TGObject_GetTGObjectPtr(sid) is None
 
 
+# Every action follows the sequence rule: findable by id until it completes,
+# findable again while it is replayed. A completed action left registered was
+# kept for the session: QuickBattle.StartSimulation plays a standalone
+# CharacterAction (Saffi's menu down) and a sequence of one TGScriptAction
+# each battle. OUR design: BC's TGAction lifetime is in Appc; the SDK's own
+# lookups (E2M0 CheckSub*Done, MissionLib.ViewscreenOn) only ever ask for an
+# action still playing, and E1M1's text banner lookup guards for None.
+
+def test_completed_standalone_action_id_no_longer_resolves():
+    for action in (App.TGAction_CreateNull(),
+                   App.TGScriptAction_Create("m", "f"),
+                   App.CharacterAction_Create(None, App.CharacterAction.AT_MENU_DOWN)):
+        aid = action.GetObjID()
+        assert App.TGObject_GetTGObjectPtr(aid) is action     # built, unplayed
+        action.Play()
+        assert not action.IsPlaying()
+        assert App.TGObject_GetTGObjectPtr(aid) is None, type(action).__name__
+
+
+def test_deferred_action_resolves_until_it_completes():
+    """A script action returning 1 stays playing (E2M0 CheckSubOneDone and
+    MissionLib.ViewscreenOn look such an action up by id to complete it)."""
+    import sys
+    import types
+    mod = types.ModuleType("_deferred_probe")
+    mod.f = lambda pAction: 1
+    sys.modules["_deferred_probe"] = mod
+    try:
+        a = App.TGScriptAction_Create("_deferred_probe", "f")
+        aid = a.GetObjID()
+        a.Play()
+        assert App.TGObject_GetTGObjectPtr(aid) is a
+        App.TGAction_Cast(App.TGObject_GetTGObjectPtr(aid)).Completed()
+        assert App.TGObject_GetTGObjectPtr(aid) is None
+    finally:
+        del sys.modules["_deferred_probe"]
+
+
+def test_completed_sequence_members_no_longer_resolve():
+    s = App.TGSequence_Create()
+    a = App.TGScriptAction_Create("m", "f")
+    b = App.TGAction_CreateNull()
+    s.AppendAction(a)
+    s.AppendAction(b)
+    ids_ = (a.GetObjID(), b.GetObjID())
+    s.Play()
+    assert not s.IsPlaying()
+    assert [App.TGObject_GetTGObjectPtr(i) for i in ids_] == [None, None]
+
+
+def test_replayed_sequence_member_resolves_while_it_plays():
+    s = App.TGSequence_Create()
+    cond = App.TGConditionAction_Create()          # stays pending
+    first = App.TGAction_CreateNull()
+    s.AppendAction(first)
+    s.AppendAction(cond)
+    s.Play()
+    assert App.TGObject_GetTGObjectPtr(first.GetObjID()) is None  # done
+    s.Abort()
+    seen = []
+    first._do_play = lambda: seen.append(
+        App.TGObject_GetTGObjectPtr(first.GetObjID()))
+    s.Play()                                        # replay
+    assert seen == [first]
+
+
 def test_queueactiontoplay_starts_fresh_master_after_previous_completes(monkeypatch):
     """MissionLib.QueueActionToPlay must open a NEW playing master once the
     previous master has completed (its id gone invalid) — not append onto the

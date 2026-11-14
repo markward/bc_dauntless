@@ -2,6 +2,8 @@
 The CEF Engineering panel snapshots live subsystem state directly; these
 exist so Bridge/PowerDisplay.py runs unmodified."""
 from engine.appc.tg_ui.widgets import TGPane
+from engine.core import ids
+from engine.core.game import Game_GetCurrentPlayer
 
 
 class STNumericBar(TGPane):
@@ -52,6 +54,8 @@ def set_engineering_open_check(fn) -> None:
 
 def _reset_eng_power_singletons() -> None:
     global _power_ctrl_singleton, _power_display_singleton
+    if _power_ctrl_singleton is not None:
+        _power_ctrl_singleton._release_bars()
     _power_ctrl_singleton = None
     _power_display_singleton = None
     # NOTE: _engineering_open_check is intentionally NOT reset here — it is a
@@ -61,13 +65,48 @@ def _reset_eng_power_singletons() -> None:
 # ── EngPowerCtrl ──────────────────────────────────────────────────────────────
 
 class EngPowerCtrl(TGPane):
+    """A bar per player subsystem the SDK asks about (PowerDisplay.AdjustPower,
+    E1M2's boost tutorial), stable per subsystem.
+
+    Bars belong to ONE player ship. When the current player changes (Quick
+    Battle's RecreatePlayer, any SetPlayer), the bars of every other ship are
+    dropped and unregistered on the next call, so neither the old subsystems
+    (and through them the old ship) nor their registered bars outlive it. A
+    replaced control (EngPowerCtrl_Create runs again on every
+    PowerDisplay.Init) releases all of its bars. BC's EngPowerCtrl is C++
+    (Appc) and the SDK does not show how it drops bars: this is OUR design.
+    """
+
     def __init__(self, width: float = 0.0):
         super().__init__(width, 0.0)
         self._bars: dict = {}      # id(subsystem) -> (subsystem, STNumericBar)
+        # ObjID of the player the bars were built for. ObjIDs are never
+        # reused, unlike id(), so a new ship can't pass for a freed one.
+        self._player_id = None
+
+    def _forget_other_ships(self) -> None:
+        """Drop the bars of every ship but the current player once the player
+        has changed. O(1) while it hasn't."""
+        player = Game_GetCurrentPlayer()
+        player_id = player.GetObjID() if player is not None else None
+        if player_id == self._player_id:
+            return
+        self._player_id = player_id
+        for key, (subsystem, bar) in list(self._bars.items()):
+            if player is None or subsystem.GetParentShip() is not player:
+                del self._bars[key]
+                ids.unregister(bar.GetObjID())
+
+    def _release_bars(self) -> None:
+        """This control is being replaced: unregister and drop every bar."""
+        for _subsystem, bar in self._bars.values():
+            ids.unregister(bar.GetObjID())
+        self._bars.clear()
 
     def GetBarForSubsystem(self, subsystem):
         if subsystem is None:
             return None
+        self._forget_other_ships()
         key = id(subsystem)
         entry = self._bars.get(key)
         if entry is None:
@@ -78,12 +117,15 @@ class EngPowerCtrl(TGPane):
         return entry[1]
 
     def Refresh(self) -> None:
+        self._forget_other_ships()
         for subsystem, bar in self._bars.values():
             bar.SetValue(subsystem.GetPowerPercentageWanted())
 
 
 def EngPowerCtrl_Create(width: float = 0.0) -> "EngPowerCtrl":
     global _power_ctrl_singleton
+    if _power_ctrl_singleton is not None:
+        _power_ctrl_singleton._release_bars()
     _power_ctrl_singleton = EngPowerCtrl(width)
     return _power_ctrl_singleton
 

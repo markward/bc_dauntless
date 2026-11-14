@@ -161,6 +161,101 @@ def test_crew_hit_reactions_and_fired_timers_do_not_pile_up(world):
     assert third[0] <= second[0] + 50, (first, second, third)
 
 
-# Never played (our builder walks) or fired and dropped (timers): none of
-# these may survive a battle in the strong registry.
-_LEAKED_KINDS = ("TGTimer", "TGSequence", "TGAnimAction")
+# Never played (our builder walks), fired and dropped (timers) or played to
+# completion (QuickBattle.StartSimulation's standalone CharacterAction and its
+# one-TGScriptAction sequence): none of these may pile up across battles in
+# the strong registry.
+_LEAKED_KINDS = ("TGTimer", "TGSequence", "TGAnimAction", "CharacterAction",
+                 "TGScriptAction")
+
+
+def test_engineering_power_bars_do_not_pile_up(world):
+    """Bridge/PowerDisplay.AdjustPower asks the engineering power control
+    for a bar per player subsystem. The control kept one per subsystem it
+    had ever seen, so every End/Restart (RecreatePlayer builds a new player
+    ship) added the new ship's bars and kept the old ones, each holding its
+    subsystem, and through it the old ship, alive (~+6 STNumericBar a
+    battle). Only the current player's bars may survive a battle."""
+    import App
+    import Bridge.PowerDisplay as PD
+    from engine.appc.tg_ui import eng_power
+    from engine.core import ids
+    hl, _c, panel, QB = world
+    _do(panel, "add:Warbird")
+    eng_power.set_engineering_open_check(lambda: True)   # Engineering open
+    adjusted = []
+    real_adjust = PD.AdjustPower
+
+    def counting_adjust(systems):
+        adjusted.append(len(systems))
+        return real_adjust(systems)
+
+    PD.AdjustPower = counting_adjust
+    old_players = []
+    try:
+        def battle():
+            _go(hl, panel)
+            player = App.Game_GetCurrentPlayer()
+            old_players.append(weakref.ref(player))
+            del player
+            before = len(adjusted)
+            PD.Update(1)                     # the refresh timer's call
+            assert len(adjusted) > before, "AdjustPower never ran"
+            ctrl = App.EngPowerCtrl_GetPowerCtrl()
+            assert ctrl._bars, "AdjustPower asked for no bars"
+            _fight(1.0)
+            _end(hl, QB)
+            PD.Update(1)                     # the home ship's display
+            bars = sum(1 for v in list(ids._registry.values())
+                       if type(v).__name__ == "STNumericBar")
+            return bars, len(App.EngPowerCtrl_GetPowerCtrl()._bars)
+
+        first = battle()
+        second = battle()
+        third = battle()
+    finally:
+        PD.AdjustPower = real_adjust
+    # Measured 2026-11-14 on release/0.4 before the fix: +6 registered
+    # STNumericBar per battle.
+    assert second == first, (first, second, third)
+    assert third == first, (first, second, third)
+    gc.collect()
+    alive = [r for r in old_players if r() is not None
+             and r() is not App.Game_GetCurrentPlayer()]
+    assert alive == [], "an earlier battle's player ship is still alive"
+
+
+def test_freed_condition_wrappers_do_not_pile_up(world):
+    """A freed condition's broadcast handlers go with it. Each battle frees
+    the previous battle's DynamicMusic and helm-orbit conditions, whose
+    handlers sit under event types that rarely fire (StartedOrbit,
+    Entered/ExitedSet, Entered/ExitedNebula, GroupChanged, ObjectDeleted).
+    Dropped only when that type was next posted, their wrappers stayed
+    alive: +8 a battle (measured 2026-11-14). Now the next event posted
+    prunes them."""
+    import App
+    from engine.appc.events import TGPythonInstanceWrapper
+    from engine.core import ids
+    hl, _c, panel, QB = world
+    _do(panel, "add:Warbird", "add:BirdOfPrey")
+
+    def battle():
+        _go(hl, panel)
+        _fight(3.0)
+        _end(hl, QB)
+        evt = App.TGEvent_Create()          # the game always posts more
+        evt.SetEventType(App.ET_AI_TIMER)
+        App.g_kEventManager.AddEvent(evt)
+        del evt
+        gc.collect()
+        wrappers = [w for w in (r() for r in list(ids._weak_registry.values()))
+                    if isinstance(w, TGPythonInstanceWrapper)]
+        counts = (len(wrappers), sum(1 for w in wrappers if w._owner_gone()))
+        del wrappers
+        return counts
+
+    first = battle()
+    second = battle()
+    third = battle()
+    assert first[1] == second[1] == third[1] == 0, (first, second, third)
+    assert second[0] == first[0] and third[0] == first[0], (first, second, third)

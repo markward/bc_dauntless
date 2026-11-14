@@ -712,6 +712,9 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
         # _Stub (not None) for missing attrs, so the lazy `getattr(..., None)`
         # idiom would silently mis-route registrations into a throwaway Stub.
         self._method_handlers: dict[int, list[str]] = {}
+        # Event types this wrapper has broadcast handlers for: where its
+        # entries are to be pruned once a weakly held owner is freed.
+        self._broadcast_types: set[int] = set()
 
     def SetPyWrapper(self, instance) -> None:
         """Point the wrapper at `instance`.
@@ -732,7 +735,8 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
         held = getattr(instance, "__dict__", None)
         if isinstance(held, dict) and any(v is self for v in held.values()):
             try:
-                self._py_ref = weakref.ref(instance)
+                self._py_ref = weakref.ref(
+                    instance, _owner_freed_callback(self))
                 return
             except TypeError:
                 pass                    # not weakly referenceable
@@ -776,6 +780,40 @@ def _owner_gone(wrapper) -> bool:
     the method (a stub, a test double) is never treated as dead."""
     gone = getattr(type(wrapper), "_owner_gone", None)
     return gone is not None and gone(wrapper)
+
+
+# Freed owners' event types, waiting for the next AddEvent to prune them:
+# {event_type: deaths since that list was last pruned}. Rebound, never
+# mutated, by the sweep, so a callback during the sweep lands in the new one.
+_freed_types: dict = {}
+# Deaths counted against a list too large to prune yet (TGEventManager.
+# _sweep_freed_owners); consulted again only when another owner dies.
+_freed_carry: dict = {}
+# A list this short is pruned on any death; a longer one once half of it is
+# dead, so pruning stays amortised O(1) per death (AI teardowns free tens of
+# conditions on lists that can hold thousands of entries).
+_SWEEP_SMALL = 64
+
+
+def _owner_freed_callback(wrapper):
+    """The weakref callback for `wrapper`'s owner: record the event types
+    the wrapper's broadcast handlers are under. Records only. It runs
+    wherever a collection happens, including inside code that walks a
+    handler list by index (RemoveBroadcastHandler), so the pruning waits
+    for TGEventManager.AddEvent."""
+    wrapper_ref = weakref.ref(wrapper)
+
+    def freed(_ref):
+        w = wrapper_ref()
+        if w is None:
+            return              # gone too: no entry can hold it
+        types = w.__dict__.get("_broadcast_types")
+        if not types:
+            return
+        pending = _freed_types
+        for et in types:
+            pending[et] = pending.get(et, 0) + 1
+    return freed
 
 
 _WeakRef = weakref.ref
@@ -951,6 +989,9 @@ class TGEventManager(TGObject):
             dedupe = _reindex(handlers)
         entry = (wrapper, method_name, _weak_filter(target))
         handlers.append(entry)
+        types = getattr(wrapper, "__dict__", {}).get("_broadcast_types")
+        if types is not None:
+            types.add(event_type)
         dedupe[1][key] = entry
         dedupe[0] = len(handlers)
 
@@ -1003,6 +1044,8 @@ class TGEventManager(TGObject):
         they kept its ships and ObjectGroups (with their handlers) alive.
         A holder that keeps the event (a TGTimer, a button) still has it and
         can post it again; only the id lookup goes, as in dispatch_passes."""
+        if _freed_types:
+            self._sweep_freed_owners()
         try:
             self._dispatch(event)
         finally:
@@ -1078,6 +1121,26 @@ class TGEventManager(TGObject):
                         self._log_broadcast_failure(
                             "%s.%s" % (type(py).__name__, method_name), event
                         )
+
+    def _sweep_freed_owners(self) -> None:
+        """Prune the handler lists of owners freed since the last event.
+
+        Without it a dead wrapper waited for its event type to be posted
+        again, and types that rarely fire (StartedOrbit, Entered/ExitedSet,
+        Entered/ExitedNebula, GroupChanged, ObjectDeleted) kept every
+        earlier Quick Battle's music and helm-orbit condition wrappers. OUR
+        design: BC drops a handler with its destination object, in C++."""
+        global _freed_types
+        pending, _freed_types = _freed_types, {}
+        for et, deaths in pending.items():
+            deaths += _freed_carry.pop(et, 0)
+            handlers = self._method_handlers.get(et)
+            if not handlers:
+                continue
+            if len(handlers) <= _SWEEP_SMALL or 2 * deaths >= len(handlers):
+                self._drop_dead_method_handlers(et)
+            else:
+                _freed_carry[et] = deaths
 
     def _drop_dead_method_handlers(self, event_type: int) -> None:
         """Drop every handler of `event_type` whose owner has been freed."""
