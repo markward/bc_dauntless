@@ -251,12 +251,14 @@ def test_unencodable_raises_and_keeps_row():
     assert _h.combat_dump(h)["_condition"] == 0.125
     p._f = 0.5
     assert _h.combat_dump(h)["_condition"] == 0.5
-    # A stale handle (the row freed behind the object's back) drops, until
-    # Stage 3e Task 4 makes it raise.
+    # A stale handle (the row freed behind the object's back) raises the
+    # binding's ValueError and keeps the handle (Stage 3e Task 4: no drop).
     q = Probe()
-    _h.combat_unregister(q.__dict__["_nslot"])
-    q._i = 3
-    assert "_nslot" not in q.__dict__
+    hq = q.__dict__["_nslot"]
+    _h.combat_unregister(hq)
+    with pytest.raises(ValueError):
+        q._i = 3
+    assert q.__dict__["_nslot"] == hq
     # An exception _encode does not swallow propagates and keeps the row.
     r = Probe()
     with pytest.raises(RuntimeError):

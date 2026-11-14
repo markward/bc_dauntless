@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -804,6 +805,19 @@ struct Globals {
     double POWER_INTERVAL = 0.0;
     double MIN_RESERVE_TO_HOLD_CLOAK = 0.0;
 };
+
+// THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec
+// 2026-11-14-native-app-stage3e-close-design.md §2.5; our design): how many
+// kernel computes are running with the GIL released (host_bindings.cc's
+// released_compute counts itself in and out, unwinding included). A
+// released compute holds row references across the release, so while this
+// is > 0 Mirror::register_row and unregister_row throw std::logic_error
+// instead of growing or shrinking a row table under them. The main thread is
+// inside the compute then, so a hit is always another thread's call (Python
+// guards register on the main thread already; this catches what it misses).
+std::atomic<int>& compute_depth();
+// Throws std::logic_error naming `what` while compute_depth() > 0.
+void refuse_during_compute(const char* what);
 
 struct ProfileRowSet {
     std::vector<ProfileRow> rows;

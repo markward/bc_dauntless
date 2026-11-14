@@ -52,6 +52,7 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   Python copy; it stands no kernel down.
 """
 import collections
+import functools
 import importlib
 import math
 import operator
@@ -871,10 +872,11 @@ def _live(h: int) -> bool:
 
 
 def _call(obj, fn, *args) -> None:
-    try:
-        fn(*args)
-    except ValueError:
-        _drop(obj)
+    """A mirror write: `fn(*args)`. A stale handle raises the binding's
+    ValueError (Stage 3e spec §2.2; our design): it is a test's bug (a
+    combat_clear without forget_rows), never a reason to drop `obj`'s
+    row. `obj` names the object the write is for."""
+    fn(*args)
 
 
 def _cannot_hold(field, value, e) -> TypeError:
@@ -971,18 +973,17 @@ class NativeField:
         return value
 
     def _push_scalar(self, obj, h, value) -> None:
-        """_push for a scalar type in one binding call. The setter validated
-        the value by _encode's rules, which the binding encodes by, so the
-        binding's ValueError is a stale handle: the drop (Stage 3e Task 4
-        makes it raise). A TypeError or OverflowError (a value that reached
-        the row without its setter) raises."""
+        """_push for a scalar type in one binding call. It raises what the
+        binding raises (Stage 3e; our design): ValueError for a stale
+        handle, or for a value that reached the row without its setter and
+        that the binding's float()/int() refuses; TypeError or
+        OverflowError for other such values. The setter validates by
+        _encode's rules, which the binding encodes by, so a value written
+        through it raises only for a stale handle. Nothing is dropped."""
         fast = self._fast
         if fast is None:
             fast = self._fast = (_fid(self._key), _push_code(self._scalar))
-        try:
-            _h.combat_push_scalar(h, fast[0], fast[1], value)
-        except ValueError:
-            _drop(obj)
+        _h.combat_push_scalar(h, fast[0], fast[1], value)
 
     def _encode(self, value):
         t = self._type
@@ -1304,10 +1305,9 @@ class _OwnedAggregate(OwnedField):
         return value
 
     def _push(self, obj, h, value) -> None:
-        try:
-            self._write(obj, h, value)
-        except ValueError:
-            _drop(obj)      # stale (a validated value always encodes)
+        # A validated value always encodes: a ValueError is a stale handle,
+        # and raises (Stage 3e).
+        self._write(obj, h, value)
 
     _push_scalar = _push
 
@@ -1396,13 +1396,11 @@ class OwnedFloatList(_OwnedAggregate):
                 _queue_push(obj, _set_at_queued, (self, index, value),
                             self._name)
                 return
-            try:
-                if index < 0:       # as a list accepts [-1]
-                    index += len(_h.combat_get_floats(h, _fid(self._key)))
-                _h.combat_push_float_at(h, _fid(self._key), index, f)
-                return
-            except ValueError:
-                _drop(obj)          # stale: hand back, then edit the copy
+            # A stale handle raises ValueError (Stage 3e).
+            if index < 0:       # as a list accepts [-1]
+                index += len(_h.combat_get_floats(h, _fid(self._key)))
+            _h.combat_push_float_at(h, _fid(self._key), index, f)
+            return
         lst = d[self._name]
         if type(lst) is not list:
             lst = d[self._name] = list(lst)
@@ -1451,16 +1449,14 @@ class OwnedRampField(_OwnedAggregate):
                 _queue_push(obj, _set_at_queued, (self, index, value),
                             self._name)
                 return
-            try:
-                if index < 0:
-                    index += len(_h.combat_get_floats(
-                        h, _fid("_ramp_fraction")))
-                _h.combat_push_float_at(h, _fid("_ramp_fraction"), index, f)
-                _h.combat_push_float_at(
-                    h, _fid("_ramp_set"), index, 0.0 if value is None else 1.0)
-                return
-            except ValueError:
-                _drop(obj)          # stale: hand back, then edit the copy
+            # A stale handle raises ValueError (Stage 3e).
+            if index < 0:
+                index += len(_h.combat_get_floats(
+                    h, _fid("_ramp_fraction")))
+            _h.combat_push_float_at(h, _fid("_ramp_fraction"), index, f)
+            _h.combat_push_float_at(
+                h, _fid("_ramp_set"), index, 0.0 if value is None else 1.0)
+            return
         lst = d[self._name]
         if type(lst) is not list:
             lst = d[self._name] = list(lst)
@@ -1618,14 +1614,9 @@ class OwnedRef(_OwnedRefKind):
 
     def _write(self, obj, h, value) -> None:
         t = REF_NONE if value is None else _handle_of(value, self._target)
-        try:
-            _h.combat_set_ref(h, self._id(), t)
-        except ValueError:
-            if t < 0 or not _live(h):
-                raise
-            _drop(value)            # the referent is the stale one
-            t = REF_UNREPRESENTABLE
-            _h.combat_set_ref(h, self._id(), t)
+        # A stale holder or referent raises ValueError, nothing written
+        # (Stage 3e; before it a stale referent was dropped).
+        _h.combat_set_ref(h, self._id(), t)
         d = obj.__dict__
         if t == REF_UNREPRESENTABLE:
             d[self._name] = value
@@ -1865,10 +1856,9 @@ class _OwnedValue(_OwnedAggregate):
             self._push_scalar(obj, h, value)
 
     def _push(self, obj, h, value) -> None:
-        try:
-            self._write(h, value)
-        except ValueError:
-            _drop(obj)      # stale (a validated value always encodes)
+        # A validated value always encodes: a ValueError is a stale handle,
+        # and raises (Stage 3e).
+        self._write(h, value)
 
     _push_scalar = _push
 
@@ -2042,16 +2032,9 @@ class NativeRefField(NativeField):
         return t
 
     def _push(self, obj, h, value) -> None:
-        t = self._ref(value)
-        try:
-            _h.combat_set_ref(h, _fid(self._key), t)
-        except ValueError:
-            if t >= 0 and _live(h):
-                _drop(value)    # the referent is the stale one
-                _call(obj, _h.combat_set_ref, h, _fid(self._key),
-                      REF_UNREPRESENTABLE)
-            else:
-                _drop(obj)
+        # A stale holder or referent raises ValueError (Stage 3e; before it
+        # the stale one was dropped).
+        _h.combat_set_ref(h, _fid(self._key), self._ref(value))
 
     def _matches(self, value, mirrored) -> bool:
         return self._ref(value) == mirrored
@@ -2984,11 +2967,9 @@ class OwnedPoseMap(_OwnedAggregate):
                 (n,) + _art_pose_flat(p) for n, p in value.items()])
 
     def _push(self, obj, h, value) -> None:
-        try:
-            self._write(obj, h, value)
-        except ValueError:
-            _drop(obj)      # stale (a validated value always encodes)
-            return
+        # A validated value always encodes: a ValueError is a stale handle,
+        # and raises (Stage 3e).
+        self._write(obj, h, value)
         if not self._transitions:
             push_posed_parts(obj)
 
@@ -3683,9 +3664,21 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     "Set"; Profile rows are owned by this module, one per system map).
     Always registers when the bindings are built; pushes only when enabled.
     `finalize=False` when the caller's own finalizer unregisters the row
-    (ObjectClass frees its transform slot and its row in one finalizer)."""
+    (ObjectClass frees its transform slot and its row in one finalizer).
+
+    Off the main thread it raises RuntimeError and gives no row (Stage 3e
+    spec §2.5; our design): mirror objects are built on the main thread.
+    Queueing it would leak the row (ObjectClass's finalizer captures
+    `_nslot` at construction) and leave a row-less window; a row table
+    growing under a released compute's row references is what THE COMPUTE
+    TRIPWIRE (mirror.h compute_depth) throws for natively."""
     if not available():
         return
+    if _get_ident() != _MAIN_IDENT:
+        raise RuntimeError(
+            "native_combat.register(%s, %r) off the main thread: mirror "
+            "objects are built on the main thread"
+            % (type(obj).__name__, kind))
     d = obj.__dict__
     if "_nslot" in d:
         return
@@ -3891,6 +3884,48 @@ def defer_free(h=None, store=None, xform=None) -> None:
 def _queue_push(obj, fn, arg, label) -> None:
     """A push `fn(obj, arg)` made off the main thread, for the drain."""
     _pending_pushes.append((weakref.ref(obj), fn, arg, label))
+
+
+class _NoObject:
+    """The weakly referenceable owner of a queued push that takes no object
+    (push_globals)."""
+
+
+_NO_OBJECT = _NoObject()
+
+
+def _main_or_queue(label):
+    """Decorator for a module-level mirror push (Stage 3e spec §2.6; our
+    design): called on the main thread it runs; called off it (a finalizer
+    or an SDK __del__ that ran on another thread) it is queued WHOLE for the
+    drain, which re-runs it there with the same arguments. So it writes what
+    the objects hold at the drain -- the row state a main-thread call at the
+    drain makes -- and never writes a row on the other thread, where a
+    released compute may be reading it. The entry is held by the first
+    argument, weakly (a collected object's push is skipped), or by
+    _NO_OBJECT for a push with none; a None first argument runs as called
+    (every decorated push does nothing for None)."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def push(*args):
+            if _get_ident() != _MAIN_IDENT:
+                if not args:
+                    _queue_push(_NO_OBJECT, _run_queued, (fn, None), label)
+                    return None
+                if args[0] is not None:
+                    _queue_push(args[0], _run_queued, (fn, args[1:]), label)
+                    return None
+            return fn(*args)
+        return push
+    return wrap
+
+
+def _run_queued(obj, arg) -> None:
+    fn, rest = arg
+    if rest is None:
+        fn()
+    else:
+        fn(obj, *rest)
 
 
 def _repush_native(obj, field) -> None:
@@ -4169,6 +4204,7 @@ def _power_kind(cls) -> int:
     return k
 
 
+@_main_or_queue("push_posed_parts")
 def push_posed_parts(ship) -> None:
     """Re-push the ship's has_posed_parts flag (`_posed_flag`) and its pose
     table (`_push_pose_table`), read from its pose state: a Python write of
@@ -4402,9 +4438,9 @@ def _leaf_learned(obj) -> None:
 def _repush_leaf_table(obj, _arg) -> None:
     h = obj.__dict__.get("_nslot")
     if _enabled and h is not None:
-        # drop=False: a leaf may be learned mid-walk; an unencodable table
-        # stays as last pushed (the slots stay stale, the kernels' fallback).
-        _push_pose_table(obj, h, _posed_flag(obj), drop=False)
+        # A leaf may be learned mid-walk; an unencodable table stays as last
+        # pushed (the slots stay stale, the kernels' fallback).
+        _push_pose_table(obj, h, _posed_flag(obj))
 
 
 def _leaf_known(ship):
@@ -4445,16 +4481,18 @@ def _pose_table(ship, names) -> list:
     return out
 
 
-def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
+def _push_pose_table(ship, h, flag, names=None) -> bool:
     """Push the pose table: empty while `flag` (has_posed_parts) is 0 --
     the kernel never reads it then. Once the ship's leaf is known, every
     push records its names in `_slot_names` (flag 0 too: they are what a
     slot resolved now would index), and names that differ from the last
     recorded ones bump the generation first (R11): anything resolved
     against them -- part slots, an emitter registration -- indexes another
-    table. A table that cannot be encoded drops the ship's row -- unless
-    `drop` is False (the mid-walk heal): then nothing is pushed. True when
-    it was pushed."""
+    table. A table that cannot be encoded pushes nothing and keeps the row
+    (Stage 3e; our design: before it, every caller but the mid-walk heal
+    dropped the row): the table stays as last pushed, so slots resolved
+    against it stay stale and the kernels' fallback holds (k1_no_fire
+    part_stale), logged once per class. True when it was pushed."""
     leafed = _leaf_known(ship) is not None
     if not flag:
         entries = []
@@ -4468,9 +4506,11 @@ def _push_pose_table(ship, h, flag, names=None, drop=True) -> bool:
             if names is None:
                 names = _pose_names(ship)
             entries = _pose_table(ship, names)
-        except (TypeError, ValueError, OverflowError, IndexError):
-            if drop:
-                _drop(ship)     # not representable: never leave a stale row
+        except (TypeError, ValueError, OverflowError, IndexError) as e:
+            _log_once(("pose_table", type(ship).__name__),
+                      "a %s's pose table cannot be encoded (%r): nothing "
+                      "pushed, its part slots stay stale"
+                      % (type(ship).__name__, e))
             return False
     if leafed and names is not None:
         names = tuple(names)
@@ -4532,12 +4572,13 @@ def _part_slot(leaf, names, sub):
     return names.index(name)
 
 
+@_main_or_queue("resolve_part_slots")
 def resolve_part_slots(ship) -> None:
     """Resolve and push the part slot of every subsystem of `ship`, stamped
     with the current generation, with the pose table built from the SAME
     `posed_part_names` call (R11). Only for a ship whose leaf is already
     cached (R5); an unrigged ship has no names and pushes no slot. A table
-    it cannot encode drops the ship's row (the "unrepresentable" rule)."""
+    it cannot encode pushes nothing (`_push_pose_table`): no slot either."""
     if not _enabled:
         return
     h = ship.__dict__.get("_nslot")
@@ -4548,7 +4589,7 @@ def resolve_part_slots(ship) -> None:
         return
     from engine.appc import articulation
     names = articulation.posed_part_names(ship)
-    if not _push_pose_table(ship, h, _posed_flag(ship), names, True):
+    if not _push_pose_table(ship, h, _posed_flag(ship), names):
         return
     if ship.__dict__.get("_nslot") != h:
         return
@@ -4618,6 +4659,7 @@ def _mount_order(ship) -> list:
     return out
 
 
+@_main_or_queue("push_mount_order")
 def push_mount_order(ship) -> None:
     """Push the ship's mount order: a subsystem slot of the ship was written
     (MountSlotField / NativeMountRefField) or a subsystem gained a child
@@ -4635,6 +4677,7 @@ def push_mount_order(ship) -> None:
     bump_part_gen()
 
 
+@_main_or_queue("push_pulse_params")
 def push_pulse_params(bank) -> None:
     """A pulse weapon's projectile module, resolved by Python (ruling P6):
     module_ok, launch_speed and lifetime, cached per script in
@@ -4854,6 +4897,7 @@ def _arriving_flag(ship) -> int:
                and sub.__dict__.get("_dewarp_drive") is not None)
 
 
+@_main_or_queue("push_arriving")
 def push_arriving(ship) -> None:
     """The ship's warp-in slide began or ended
     (WarpEngineSubsystem._begin_dewarp_drive / _end_dewarp_drive)."""
@@ -5061,6 +5105,7 @@ def _push_all(obj, h, owned: bool = True) -> None:
             field._release(obj, h)  # the row owns it now
 
 
+@_main_or_queue("reclassify")
 def reclassify(ship) -> None:
     """`ship.__class__` changed (engine.rocks.rock): re-push its class flags,
     and re-file it in the set index's class buckets."""
@@ -5077,6 +5122,7 @@ def reclassify(ship) -> None:
             _push_extras(ship, h)
 
 
+@_main_or_queue("push_field")
 def push_field(obj, name: str) -> None:
     """A mirrored attribute was mutated IN PLACE (MetaNebula._spheres'
     ``append``): re-push its current value through its descriptor."""
@@ -5084,6 +5130,7 @@ def push_field(obj, name: str) -> None:
         _repush_field(obj, name)
 
 
+@_main_or_queue("push_ids")
 def push_ids(obj, field: str, ids) -> None:
     """An id list or set was mutated IN PLACE (``.add``, ``.append``,
     ``.clear``), which a descriptor cannot see: push the whole thing."""
@@ -5093,12 +5140,13 @@ def push_ids(obj, field: str, ids) -> None:
             _call(obj, _h.combat_set_ids, h, _fid(field), [int(i) for i in ids])
 
 
+@_main_or_queue("push_property")
 def push_property(prop) -> None:
     """A property value the mirror holds was written: a data-bag entry of
     MIRRORED_PROPERTY_FIELDS (MaxCondition, the five power values, the two
     repair values), SetGroups or SetFiringChainString. A value the row
     cannot hold is stored neutral with its ok flag 0 (_property_values), and
-    the row is kept (Stage 3e): only a stale handle drops it (_call)."""
+    the row is kept (Stage 3e): a stale handle raises ValueError (_call)."""
     if _enabled:
         h = prop.__dict__.get("_nslot")
         if h is None:
@@ -5145,6 +5193,7 @@ def _members(pSet) -> tuple:
             [_list_entry(o) for o in contact_index.nebulae_in(pSet)])
 
 
+@_main_or_queue("push_set_members")
 def push_set_members(pSet) -> None:
     """Push the set's ordered ship and nebula lists, exactly
     contact_index.ships_in / nebulae_in. engine/appc/set_index.py calls this
@@ -5213,6 +5262,7 @@ def _profile_handle(system: str, prof) -> int:
     return ph
 
 
+@_main_or_queue("push_set_frame")
 def push_set_frame(pSet) -> None:
     """Push the set's RESOLVED profile frame. Called whenever an input of
     frames.frame_of changes: SetClass.SetName and region_hooks.mark_mapped."""
@@ -5233,12 +5283,11 @@ def push_set_frame(pSet) -> None:
     try:
         _h.combat_set_frame(h, ph, anchor, star)
     except ValueError:
-        if ph >= 0 and _live(h):
-            _profiles.pop(system, None)   # the profile row is the stale one
-            ph = _profile_handle(system, prof)
-            _call(pSet, _h.combat_set_frame, h, ph, anchor, star)
-        else:
-            _drop(pSet)
+        if not (ph >= 0 and _live(h)):
+            raise           # the set's own handle is stale (Stage 3e)
+        _profiles.pop(system, None)   # the profile row is the stale one
+        ph = _profile_handle(system, prof)
+        _h.combat_set_frame(h, ph, anchor, star)
 
 
 _SENSOR_DIALS = ("sensorless_range_gu", "cloak_bubble_cap_gu",
@@ -5331,6 +5380,7 @@ def _globals() -> dict:
     return g
 
 
+@_main_or_queue("push_globals")
 def push_globals() -> None:
     """Push every dial, flag and constant. Called by each writer of a dial
     (sensor_dials, dev_nebula_dials, sensor_occlusion) and by resync."""
@@ -5771,35 +5821,39 @@ def _torp_push(t, h, name, value) -> None:
             _torp_push_ref(t, h, fid, value, v)
         else:
             _torp_push_mount(t, h, value, v)
+    except _StaleReferent:
+        raise
     except ValueError:
         _torp_lost(t)
+
+
+class _StaleReferent(ValueError):
+    """A torpedo field's referent (a ship, a set) has a stale handle (Stage
+    3e; our design): a ValueError, as every stale handle raises, that the
+    torpedo pushes re-raise -- they lose the torpedo's row (_torp_lost)
+    only for the torpedo's OWN stale handle."""
 
 
 def _torp_push_ref(t, h, fid, value, ref) -> None:
     try:
         _h.combat_torp_set_ref(h, fid, ref)
-    except ValueError:
+    except ValueError as e:
         if ref < 0 or not _torp_live(h):
             raise
-        _drop(value)            # the referent's handle is the stale one
-        _h.combat_torp_set_ref(h, fid, REF_UNREPRESENTABLE)
+        raise _StaleReferent(e) from e      # the referent's handle is stale
 
 
 def _torp_push_mount(t, h, key, v) -> None:
-    """`v` is _enc_mount's. A referent whose handle went stale under it (a
-    combat_clear without forget_rows) is dropped and pushed as -2, as
-    _torp_push_ref does; a stale torpedo row raises (ValueError)."""
+    """`v` is _enc_mount's. A stale torpedo row raises ValueError (the
+    caller loses the row); a referent whose handle went stale under it (a
+    combat_clear without forget_rows) raises it too, past the caller
+    (Stage 3e; before it the referent was dropped)."""
     try:
         _h.combat_torp_set_mount(h, *v)
-    except ValueError:
+    except ValueError as e:
         if not _torp_live(h):
             raise
-        v = list(v)
-        for i, obj in ((1, key[0]), (2, key[4])):
-            if v[i] >= 0 and not _live(v[i]):
-                _drop(obj)
-                v[i] = REF_UNREPRESENTABLE
-        _h.combat_torp_set_mount(h, *v)
+        raise _StaleReferent(e) from e
 
 
 class _OwnedTorp:
@@ -5985,6 +6039,8 @@ class OwnedMountKey(_OwnedTorp):
     def _push(self, obj, h, value, enc) -> None:
         try:
             _torp_push_mount(obj, h, enc, _enc_mount(obj, enc))
+        except _StaleReferent:
+            raise
         except ValueError:
             _torp_lost(obj)     # the row is gone: the value stays Python's
             obj.__dict__[self._name] = value

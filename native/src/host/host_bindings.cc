@@ -4475,20 +4475,29 @@ private:
 // state only. The checklist, one line per mirror mutator Python can reach
 // (native_combat; our design unless marked), each kept off a released
 // compute:
-//   [x] owned/native field, point and watcher pushes (push_field,
-//       OwnedScalar, push_cond_watch, push_mount_order, obj_id_findable):
-//       made off the main thread they are queued for the drain
-//       ("Deferred frees and off-main pushes");
+//   [x] owned/native field, point and watcher pushes (OwnedScalar,
+//       NativeField, the owned aggregates' set_at, push_cond_watch,
+//       obj_id_findable): made off the main thread they are queued for the
+//       drain ("Deferred frees and off-main pushes");
+//   [x] the module-level pushes (push_mount_order, push_arriving,
+//       push_set_members, push_set_frame, push_property, push_ids,
+//       push_field, reclassify, push_posed_parts, push_pulse_params,
+//       resolve_part_slots, push_globals): each is @_main_or_queue, so an
+//       off-main call is queued whole and re-run at the drain (Stage 3e
+//       spec §2.6; before 3e they wrote on the calling thread);
 //   [x] row frees (finalizers) and an off-main _drop: deferred to the drain;
 //   [x] the four non-kernel damage entries (apply_hit, set_condition,
 //       damage_system, set_max_condition): an off-main call is deferred
 //       whole to the drain, before it installs the process-wide applier
 //       context, and counted `off_main` (OFF THE MAIN THREAD; Stage 3d
 //       final review I1);
-//   [ ] register -> combat_register off the main thread is NOT guarded:
-//       it can grow the row table under a compute's row references.
-//       Accepted, Stage 3e's to close (our design): no engine Python
-//       thread constructs or registers a mirror object;
+//   [x] register -> combat_register: native_combat.register raises
+//       RuntimeError off the main thread (Stage 3e spec §2.5: queueing it
+//       would leak the row, the finalizer capturing _nslot at
+//       construction), and THE COMPUTE TRIPWIRE (mirror.h compute_depth,
+//       counted by released_compute) makes register_row, unregister_row
+//       and combat_unregister throw std::logic_error while a compute is
+//       released, whoever calls them;
 //   [ ] off-main READS of rows a released compute writes are unsupported,
 //       whole-vector re-assigns included (RepairSubsystem.
 //       _cannot_complete_notified, the part poses): a reader could see a
@@ -4573,8 +4582,24 @@ auto gil_probe_compute(ComputeSite site, F& compute) {
     return r;
 }
 
+// THE COMPUTE TRIPWIRE's count (mirror.h compute_depth; Stage 3e): in
+// BEFORE the release and out after the GIL is back, so no other thread can
+// run Python inside the window without seeing it; a throw unwinds it too.
+class ComputeDepth {
+public:
+    ComputeDepth() {
+        dauntless::combat::compute_depth().fetch_add(1, std::memory_order_acq_rel);
+    }
+    ~ComputeDepth() {
+        dauntless::combat::compute_depth().fetch_sub(1, std::memory_order_acq_rel);
+    }
+    ComputeDepth(const ComputeDepth&) = delete;
+    ComputeDepth& operator=(const ComputeDepth&) = delete;
+};
+
 template <class F>
 auto released_compute(ComputeSite site, F&& compute) {
+    const ComputeDepth depth;
     const py::gil_scoped_release release;
     const ComputeSpan span(compute_kernel(site));
     if (gil_probe().armed.load(std::memory_order_relaxed)) [[unlikely]]
@@ -17765,6 +17790,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "combat_dump's 'py_id').");
         m.def("combat_unregister",
               [](std::int64_t h) {
+                  // THE COMPUTE TRIPWIRE first (mirror.h): nothing below
+                  // may change while a released compute runs.
+                  cb::refuse_during_compute("combat_unregister");
                   // Its launch module first, so a throwing unregister (a
                   // freed or stale handle) cannot keep the reference.
                   k1_launch_module_release(h);
@@ -21961,6 +21989,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { gil_probe().steps.fetch_add(1); },
               "Test only. A churning thread's progress mark (it holds the "
               "GIL as it calls this).");
+        m.def("combat_compute_depth",
+              [] { return cb::compute_depth().load(); },
+              "Test only. How many released computes are running now (THE "
+              "COMPUTE TRIPWIRE, mirror.h): register_row and unregister_row "
+              "throw while it is > 0.");
         m.def("combat_gil_probe_check", [] { return PyGILState_Check(); },
               "Test only. PyGILState_Check() here: 1 (a binding holds the "
               "GIL), the probe's negative control.");

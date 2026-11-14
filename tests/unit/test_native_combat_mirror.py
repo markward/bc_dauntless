@@ -284,8 +284,11 @@ def test_finalize_unregisters():
 
 
 def test_stale_handle_after_clear_unregisters_silently():
-    """R2: after a test's combat_clear() every handle is stale. A push or the
-    finalizer's unregister must drop the object's slot, never raise."""
+    """R2: after a test's combat_clear() every handle is stale. The
+    finalizer's unregister fails quietly (at the drain); a push RAISES the
+    binding's ValueError and keeps the handle (Stage 3e Task 4: a stale
+    handle is the test's bug, never a reason to drop the row), so a test
+    calls forget_rows first, as the conftest does."""
     nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     from engine.core import ids
@@ -299,7 +302,11 @@ def test_stale_handle_after_clear_unregisters_silently():
     assert "_nslot" not in sub.__dict__
     sub.SetBaseSensorRange(10.0)                # no slot: no push at all
     other = SensorSubsystem("Stale 2")
+    h = other.__dict__["_nslot"]
     _h.combat_clear()
+    with pytest.raises(ValueError):
+        other.SetBaseSensorRange(10.0)
+    assert other.__dict__["_nslot"] == h        # no drop
     ids.unregister(other.GetObjID())
     del other
     gc.collect()                                # finalizer records it

@@ -911,8 +911,23 @@ bool Mirror::valid(int64_t h) const {
     return ref_live(h, static_cast<Kind>(k));
 }
 
+std::atomic<int>& compute_depth() {
+    static std::atomic<int> depth{0};
+    return depth;
+}
+
+void refuse_during_compute(const char* what) {
+    if (compute_depth().load(std::memory_order_acquire) > 0)
+        throw std::logic_error(
+            std::string("combat mirror: ") + what +
+            " while a released compute holds row references (another "
+            "thread's call; mirror rows are built and freed on the main "
+            "thread)");
+}
+
 int64_t Mirror::register_row(Kind kind, int64_t xform_index, int64_t xform_gen,
                              int64_t obj_id, uint64_t py_id) {
+    refuse_during_compute("register_row");
     int64_t h;
     switch (kind) {
         case Kind::Object: {
@@ -937,6 +952,7 @@ int64_t Mirror::register_row(Kind kind, int64_t xform_index, int64_t xform_gen,
 }
 
 void Mirror::unregister_row(int64_t h) {
+    refuse_during_compute("unregister_row");
     Kind kind = kind_of(h);
     switch (kind) {
         case Kind::Object: {

@@ -256,3 +256,50 @@ def test_subsystem_walk_runs_without_gil(monkeypatch):
     n = got["calls"][SUBSYSTEMS]
     assert n == spied["combat_subsys_run"] >= 1, (got, spied)
     assert got["released"][SUBSYSTEMS] == n, got
+
+
+def test_a_row_registered_while_a_compute_is_released_throws(monkeypatch):
+    """THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec §2.5; our
+    design): while a released compute holds row references, register_row
+    and unregister_row throw std::logic_error (RuntimeError here), so a
+    mirror object built or freed by another thread cannot grow or shrink a
+    row table under it. The probe holds the tick's first compute call; a
+    thread waits for the compute depth, tries both, then lets it go."""
+    with monkeypatch.context() as mp:
+        fight = _Fight(mp)
+        spare = _h.combat_register(nc._kind("Set"))   # in no roster
+        out = {}
+
+        def other():
+            import time
+            until = time.monotonic() + 10.0
+            while (_h.combat_compute_depth() == 0
+                   and time.monotonic() < until):
+                time.sleep(0.0005)
+            out["depth"] = _h.combat_compute_depth()
+            for name, call in (
+                    ("register", lambda: _h.combat_register(nc._kind("Set"))),
+                    ("unregister", lambda: _h.combat_unregister(spare))):
+                try:
+                    call()
+                    out[name] = None
+                except RuntimeError as e:
+                    out[name] = str(e)
+            _h.combat_gil_probe_step()
+
+        th = threading.Thread(target=other)
+        _h.combat_gil_probe_arm(True, holds=1, hold_ms=10000.0)
+        th.start()
+        for _ in range(10):
+            if not th.is_alive():
+                break
+            fight.tick()
+        th.join(10.0)
+        _h.combat_gil_probe_arm(False)
+        _h.combat_gil_probe_take()
+        assert out.get("depth", 0) >= 1, out
+        assert "released compute" in (out.get("register") or ""), out
+        assert "released compute" in (out.get("unregister") or ""), out
+        assert _h.combat_compute_depth() == 0     # unwound with the compute
+        _h.combat_dump(spare)                      # never freed under it
+        _h.combat_unregister(spare)                # the main thread can

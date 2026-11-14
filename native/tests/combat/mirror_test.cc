@@ -50,6 +50,25 @@ TEST(Mirror, RegisterSetReadBack) {
     EXPECT_THROW(f.m.set_f(o, Field::_dead, 1.0), std::invalid_argument);
 }
 
+// THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec §2.5; our design):
+// while a released compute runs (compute_depth() > 0), a row table must not
+// grow or shrink under the compute's row references.
+TEST(Mirror, RegisterAndUnregisterThrowWhileAComputeIsReleased) {
+    Fixture f;
+    const int64_t s = f.m.register_row(Kind::Set);
+    const uint64_t epoch = f.m.epoch();
+    compute_depth().fetch_add(1);
+    EXPECT_THROW(f.m.register_row(Kind::Subsystem), std::logic_error);
+    EXPECT_THROW(f.m.register_row(Kind::Object, 1, 1, 5), std::logic_error);
+    EXPECT_THROW(f.m.unregister_row(s), std::logic_error);
+    compute_depth().fetch_sub(1);
+    EXPECT_EQ(f.m.epoch(), epoch);      // nothing changed
+    EXPECT_TRUE(f.m.valid(s));
+    EXPECT_LT(f.m.find_by_obj_id(5), 0);
+    f.m.unregister_row(s);              // depth 0: allowed again
+    EXPECT_FALSE(f.m.valid(s));
+}
+
 TEST(Mirror, StaleHandleRejected) {
     Fixture f;
     int64_t a = f.m.register_row(Kind::Subsystem);
