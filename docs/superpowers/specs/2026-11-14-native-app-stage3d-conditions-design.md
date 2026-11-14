@@ -1,6 +1,6 @@
 # Native App layer Stage 3d: subsystem conditions owned by C++
 
-**Status:** design. Mark, 2026-11-14: "Yes continue on through 3d"; the
+**Status:** built (Tasks 1-6), live check owed. Mark, 2026-11-14: "Yes continue on through 3d"; the
 standing ruling for Stage 3 parts is that like-for-like migrations need no
 spec or plan approval. Branch `ws/native-app-stage3d-state` (from the Stage
 3c tip 9539829ea, worktree `.claude/worktrees/native-app-stage0`; 3a, 3b and
@@ -192,10 +192,10 @@ as for 3a-3c.
 
 | Reason | Trigger | Stock play |
 |---|---|---|
-| `no_row` | the target or subsystem has no row (dropped, or a class that never gets one) | 0 (deleted with `_drop` in 3e) |
+| `no_row` | the target or subsystem has no row (dropped, or a class that never gets one), including a hit on a ship with no handle | 0 (deleted with `_drop` in 3e) |
 | `class` | `DMG_PYTHON` (a Subsystem row that is not a `ShipSubsystem`) or `dmg_ship == 0` (a hit on a non-ship Object) (NC 8577-8591) | 0 |
-| `unrepresentable` | `hit_point is None`, an unnamed ship or player, a `float()` refusal, `dmg_target_representable`, a chain `std::invalid_argument`, a foreign watcher (NC 8717-8763; DMG 44-57, 365-377) | 0 |
-| `reentrant` | the "decide in Python" `None` returns: no plain dict, a non-int `_nslot`, the reused context in use (HB 5433-5507, 5588-5592) | 0 |
+| `unrepresentable` | `hit_point is None`, a `float()` refusal, `dmg_target_representable`, a chain `std::invalid_argument`, a foreign watcher (NC 8717-8763; DMG 44-57, 365-377) | 0 |
+| `reentrant` | a call refused by the fast entry (counted even if its follow-on finishes natively), the "decide in Python" `None` returns: no plain dict, a non-int `_nslot`, the reused context in use (HB 5433-5507, 5588-5592) | 0 |
 
 Ruling: the Python bodies (`combat._apply_hit`, `ShipSubsystem._set_condition`
 body and `_condition_changed`, `DamageSystem` body, `objects.write_condition`,

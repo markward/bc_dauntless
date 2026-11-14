@@ -449,10 +449,10 @@ sleeping-weapons stage (`passive_weapons`, `WakeField`,
 phaser pulses and K3's torpedo hits no longer apply damage inside the walk:
 each kernel finishes the walk, then the binding applies ALL its damage in one
 batch (counters `k2_damage_batches` / `k3_damage_batches`). Our design, not
-SDK-forced. The damage chain writes the mirror INSIDE the walk (damage.h), so
-a later pulse or hit in the same walk sees the post-damage state; only
-Python's own copy (`_condition`, `_threshold_state`) lags until the batch
-lands after the walk. Death timing is unchanged (it is at the tick boundary,
+SDK-forced. The damage chain writes the owned condition fields INSIDE the walk
+(damage.h), so a later pulse or hit in the same walk sees the post-damage
+state; since Stage 3d nothing is copied back (the condition fields are
+C++-owned), and what lags until the batch lands is the delivered events. Death timing is unchanged (it is at the tick boundary,
 since native damage). How to recognise it: a Python reader of a ship's
 condition mid-tick (a handler) still sees the pre-walk value. There is no
 switch or Python copy

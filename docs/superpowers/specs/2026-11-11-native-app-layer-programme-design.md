@@ -155,7 +155,15 @@ phases 0-5a took about three days).
    AI and tractor rosters come from the native set index, rocks drift in
    kernel M, and articulation is a native step with frozen oracles in
    `tests/helpers/oracle_{motion,articulation}.py` (spec
-   `2026-11-14-native-app-stage3c-motion-design.md`). 3d-3e not started.
+   `2026-11-14-native-app-stage3c-motion-design.md`). 3d (conditions) is built on its branch: every condition field and the
+   condition watchers' values are C++-owned, `DamageOut::writes` and the
+   write half of `combat_write_apply` are deleted (nothing is copied back),
+   the damage instance-patch gate is deleted, non-kernel damage calls the
+   chain refuses are counted by reason in `native_combat.damage_python_calls()`,
+   and the subsystem stage walk runs without the GIL (spec
+   `2026-11-14-native-app-stage3d-conditions-design.md`). 3e not started; its
+   list gains the roster handle-at-add item (3d spec §2 ruling 2) and the
+   `damage_python_calls` `no_row` path (delete with `_drop`).
    Status: not yet merged, not live-checked.
 
    ⚠️ **Stage 3 does not close until this is done (a debt left by Stage 1).**
