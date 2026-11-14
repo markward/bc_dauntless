@@ -410,15 +410,16 @@ def _damage_state(ship):
 
 
 def test_k3_hit_damage_lands_in_the_post_walk_batch(monkeypatch):
-    """Ruling 1b: the hit's damage writes are applied by ONE post-walk
-    batch (k3_damage_batches / k3_damage_batch_writes), not during the
-    walk: the Vor'cha is untouched when combat_k3_next returns DONE, and
-    damaged once the step is over."""
+    """Ruling 1b: the hit's damage is computed by ONE post-walk call
+    (combat_k3_apply_hits), not during the walk: the Vor'cha is untouched
+    when combat_k3_next returns DONE, and damaged once the step is over.
+    No write is applied: the row owns every value the hit writes (Stage
+    3d)."""
     seen = {}
 
     def setup(w, mp):
-        # Shields down: the hit lands on the hull (a plain mirrored field,
-        # written back by the batch; the shield faces are owned by the row).
+        # Shields down: the hit lands on the hull (the row owns its
+        # condition, Stage 3d, as it owns the shield faces).
         w.ships["Vorcha"].GetShields().TurnOff()
         real_next = _h.combat_k3_next
 
@@ -440,10 +441,8 @@ def test_k3_hit_damage_lands_in_the_post_walk_batch(monkeypatch):
     assert seen["at_done"] == seen["before"], seen
     assert _damage_state(nat.ships["Vorcha"]) != seen["before"], seen
     assert counts["k3_native_hits"] == 1, counts
-    assert counts["k3_damage_batches"] == 1, counts
-    # No write applied: the row owns `_condition` and `_threshold_state`
-    # (Stage 3d) and the Vorcha's hull hands out no condition watcher.
-    assert counts["k3_damage_batch_writes"] == 0, counts
+    assert "k3_damage_batches" not in counts
+    assert "k3_damage_batch_writes" not in counts
     assert _refusals(counts) == {}, counts["k3_refusals"]
 
 

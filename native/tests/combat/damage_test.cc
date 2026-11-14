@@ -206,9 +206,7 @@ TEST(Damage, AWriteEmitsWatchersThenTheEventThenTheRepair) {
     EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 1);
     // The row OWNS the watchers' values too (Stage 3d; our design): a
     // mirror write each, with its undo, in the Python's order (the
-    // condition, the combined watcher, the condition watcher, the state),
-    // and nothing logged for Python.
-    EXPECT_TRUE(out.writes.empty());
+    // condition, the combined watcher, the condition watcher, the state).
     std::vector<Field> fields;
     for (const DamageUndo& u : out.undo) fields.push_back(u.f);
     EXPECT_EQ(fields, (std::vector<Field>{
@@ -219,17 +217,26 @@ TEST(Damage, AWriteEmitsWatchersThenTheEventThenTheRepair) {
     EXPECT_EQ(w.m.get_f(w.sensor, Field::cond_watch_value), 1.0);
 }
 
+// Nothing a damage call does is delivered to Python as a write (Stage 3d:
+// the rows own every value the chain writes), so DamageOut carries only the
+// entries and the undo log.
+template <class T>
+constexpr bool kHasWrites = requires(T t) { t.writes; };
+
+TEST(Damage, DamageOutCarriesNoWrites) {
+    EXPECT_FALSE(kHasWrites<DamageOut>);
+}
+
 TEST(Damage, AConditionWriteIsNotLoggedForPythonAndKeepsItsUndo) {
     // The row OWNS `_condition` and `_threshold_state` (native App layer
     // Stage 3d; our design): the mirror write is the whole write, never
-    // logged for a copy-back into Python; the undo still holds the old
-    // value, so a fallback restores it.
+    // logged for a copy-back into Python (DamageOut has no writes); the
+    // undo still holds the old value, so a fallback restores it.
     World w;                                            // no watchers
     DamageOut out;
     set_condition(w.m, w.sensor, 40.0, -1, -1, out);    // 20%: disabled
     EXPECT_EQ(w.cond(w.sensor), 40.0);
     EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 1);
-    EXPECT_TRUE(out.writes.empty());
     ASSERT_EQ(out.undo.size(), 2u);
     EXPECT_EQ(out.undo[0].h, w.sensor);
     EXPECT_EQ(out.undo[0].f, Field::_condition);
@@ -312,7 +319,7 @@ TEST(Damage, AnUnhurtableShipTakesNothingAndStillReportsTheHit) {
     DamageOut out;
     apply_hit(w.m, w.hit(300.0, {0.0, 2.0, 0.0}), {}, out);
     EXPECT_EQ(w.face(0), 1000.0);
-    EXPECT_TRUE(out.writes.empty());
+    EXPECT_TRUE(out.undo.empty());                      // nothing written
     ASSERT_EQ(kinds(out), (std::vector<K>{K::HIT_PRESENT, K::WEAPON_HIT}));
     EXPECT_FALSE(out.entries[0].ops[18].boolean);       // persist_decal
     EXPECT_EQ(out.entries[0].ops[12].number, 300.0);    // absorbed, as shown
@@ -344,8 +351,7 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
     World w;
     DamageOut out;
     set_condition(w.m, w.sensor, 150.0, -1, -1, out);
-    const size_t writes = out.writes.size(), entries = out.entries.size(),
-                 undo = out.undo.size();
+    const size_t entries = out.entries.size(), undo = out.undo.size();
     // The hull is written first, then the walk meets a row it cannot name.
     w.m.set_mount_order(w.ship, {w.sensor, kRefUnrepresentable});
     HitInput in = w.hit(100.0, {0.0, 1.0, 0.0});
@@ -354,7 +360,6 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
     EXPECT_EQ(w.cond(w.hull), 1000.0);
     EXPECT_EQ(w.cond(w.sensor), 150.0);
     EXPECT_EQ(w.m.get_i(w.hull, Field::_threshold_state), 0);
-    EXPECT_EQ(out.writes.size(), writes);
     EXPECT_EQ(out.entries.size(), entries);
     EXPECT_EQ(out.undo.size(), undo);
 }
@@ -362,9 +367,9 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
 TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     // K2's pulse is rolled back with its walk (k2_beams.h): the undo log a
     // call leaves in `out` restores every value it wrote, faces included.
-    // No write here is logged for Python (the row owns `_current_shields`,
-    // Stage 3a, and `_condition` / `_threshold_state`, Stage 3d; there is
-    // no watcher): every undo record stands for a mirror write alone.
+    // No write is delivered to Python (the row owns `_current_shields`,
+    // Stage 3a, and every condition value, Stage 3d): every undo record
+    // stands for a mirror write alone.
     World w;
     w.m.set_float_at(w.shields, Field::_current_shields, 0, 450.0);
     w.m.set_float_at(w.shields, Field::_ramp_fraction, 0, 0.45);
@@ -375,7 +380,6 @@ TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     EXPECT_EQ(first, 1u);                               // the condition
     apply_hit(w.m, w.hit(100.0, {0.0, 2.0, 0.0}), {}, out);
     EXPECT_GT(out.undo.size(), first + 1);              // face 0, the hull
-    EXPECT_TRUE(out.writes.empty());
     EXPECT_NE(w.face(0), 450.0);
     EXPECT_NE(w.cond(w.hull), 1000.0);
     undo_damage(w.m, out.undo, first);

@@ -761,8 +761,7 @@ void repair_piece(SubsystemSession& s, Mirror& m, size_t i) {
     const double per_item = raw / static_cast<double>(worked.size());
     std::vector<int64_t> completed;
     for (const int64_t h : worked) {
-        const size_t writes0 = s.dmg.writes.size(),
-                     entries0 = s.dmg.entries.size(),
+        const size_t entries0 = s.dmg.entries.size(),
                      undo0 = s.dmg.undo.size();
         try {
             if (repair_item(s, m, h, per_item)) completed.push_back(h);
@@ -772,7 +771,6 @@ void repair_piece(SubsystemSession& s, Mirror& m, size_t i) {
             // hand-back; our design, Stage 3a).
             undo_damage(m, s.dmg.undo, undo0);
             s.dmg.undo.resize(undo0);
-            s.dmg.writes.resize(writes0);
             s.dmg.entries.resize(entries0);
             skip(s, i, kRepair, SubsystemSkip::REPAIR_ITEM, h);
         }

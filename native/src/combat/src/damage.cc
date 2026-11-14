@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
-#include <string_view>
 #include <vector>
 
 #include "dauntless/combat/beam_geometry.h"
@@ -69,12 +68,12 @@ DamageOperand bool_op(bool v) {
 // restore it (damage.h, FALLBACK). The row OWNS every value the chain
 // writes -- `_condition`, `_threshold_state`, a condition watcher's value
 // (native App layer Stage 3d) and a face (Stage 3a; all our design) -- so
-// the mirror write is the whole write: nothing is logged for Python.
+// the mirror write is the whole write: nothing is delivered to Python.
 class Session {
 public:
     Session(Mirror& m, DamageOut& out)
-        : m_(m), out_(out), writes0_(out.writes.size()),
-          entries0_(out.entries.size()), undo0_(out.undo.size()) {}
+        : m_(m), out_(out), entries0_(out.entries.size()),
+          undo0_(out.undo.size()) {}
 
     Mirror& m() { return m_; }
 
@@ -108,14 +107,13 @@ public:
     void rollback() {
         undo_damage(m_, out_.undo, undo0_);
         out_.undo.resize(undo0_);
-        out_.writes.resize(writes0_);
         out_.entries.resize(entries0_);
     }
 
 private:
     Mirror& m_;
     DamageOut& out_;
-    size_t writes0_, entries0_, undo0_;
+    size_t entries0_, undo0_;
 };
 
 // Runs `body` in a Session; a throw rolls the session back first.

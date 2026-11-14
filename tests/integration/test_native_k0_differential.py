@@ -435,13 +435,13 @@ def test_k0_matches_python_in_a_fight(monkeypatch, ticks_per_frame, seed):
     ref, nat = _both(monkeypatch, ticks_per_frame, seed)
     _check_native_ran(ref, nat)
     print("k0 differential (tpf=%d seed=%d): k0 %r logged %r entries %r "
-          "refusals %r, c_applied %d, fast pushes %d, k0 events %d, "
+          "refusals %r, fast pushes %d, k0 events %d, "
           "launches posted %d"
           % (ticks_per_frame, seed,
              {k: v for k, v in nat.counts["k0_records"].items() if v},
              nat.counts["k0_logged"], nat.counts["k0_entries"],
              {k: v for k, v in nat.counts["k0_refusals"].items() if v},
-             nat.counts["c_applied_writes"], nat.counts["fast_pushes"],
+             nat.counts["fast_pushes"],
              len(ref.k0_events), len(ref.k0_produced)))
 
 

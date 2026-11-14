@@ -852,21 +852,14 @@ def test_unnameable_target_reads_back_on_the_real_classes():
 
 
 def test_kernels_log_no_weapon_write():
-    """Over a fight every write the applier stores is a damage write: no
-    weapon field (each (class, field) the applier asks _quiet_setter for is
-    traced), and the kernels' records carry no write."""
-    asked = set()
-    real = nc._quiet_setter
-
-    def tracing(cls, name):
-        asked.add(name)
-        return real(cls, name)
-
+    """Over a fight the kernels' records carry no write (Stage 3b), and
+    nothing is left to apply one: since Stage 3d the binding has no write
+    applier at all (combat_write_apply.h resolves entries only)."""
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(nc, "_quiet_setter", tracing)
         scene = _fight(mp, 60)
         c = scene.counts
-    assert not (asked & _OWNED_WEAPON_NAMES), sorted(asked)
+    assert not hasattr(nc, "_quiet_setter")
+    assert not hasattr(_h, "combat_apply_log")
     assert c["k0_logged_writes"] == 0
     assert c["k1_records"] > 0 and c["k0_records"]["DONE"] > 0
 

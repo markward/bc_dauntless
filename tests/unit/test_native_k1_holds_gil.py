@@ -150,18 +150,21 @@ def test_k1_applies_after_the_release(source):
 
 
 def test_k2_and_k3_cpython_stays_outside_the_release(source):
+    """K2's and K3's CPython -- the entry appends, their operands resolved
+    -- runs after the release; no write apply is left (Stage 3d: the rows
+    own every value a pulse or hit writes)."""
     b = _bindings(source)
     code = b["combat_k2_next"][0]
     at = code.index("released_compute(")
     assert code.index("k2_not_delivering(") < at
-    for after in ("applier.apply(", "k1_append_entries(",
-                  "damage_append_held("):
+    for after in ("k1_append_entries(", "damage_append_held("):
         assert code.index(after) > at, after
     code = b["combat_k3_apply_hits"][0]
     at = code.index("released_compute(")
     assert code.index("k2_pulse_ctx(") < at
-    for after in ("applier.apply(", "damage_append_held("):
-        assert code.index(after) > at, after
+    assert code.index("damage_append_held(") > at
+    for name in ("combat_k2_next", "combat_k3_apply_hits"):
+        assert ".apply(" not in b[name][0], name
 
 
 def test_motion_step_writes_no_python_object(source):

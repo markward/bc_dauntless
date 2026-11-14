@@ -34,8 +34,9 @@
 //     PIECE), native since Stage 3c Task 12. No other piece reads part
 //     poses or articulation state, so its place changes nothing they
 //     compute (checked, Stage 3a Task 5);
-//   * the repair piece's condition writes (`dmg`) are applied by the
-//     binding after the walk, in one batch (spec §3.4).
+//   * the repair piece's condition writes are made in the mirror (the row
+//     owns every value they write, Stage 3d); their effect-queue entries
+//     (`dmg`) are queued by the binding after the walk, in one batch.
 //
 // THE ENTRIES (SubsystemEntry; the binding appends each to the combat
 // effect queue, combat_effect_queue.h, as the EffectKind of the same name,
@@ -89,8 +90,8 @@
 // row -- Python reads it back from the row (engine/appc/native_combat.py
 // OwnedField, OwnedFloatList, OwnedRampField, OwnedNotifiedSet, and an
 // adopted watcher's `_value`), with no copy back. Since Stage 3d the row
-// owns the repair piece's `_condition` and `_threshold_state` too; a
-// condition watcher's `_value` in `dmg` (below) is the one copy back left.
+// owns the repair piece's `_condition`, `_threshold_state` and condition
+// watcher values too: nothing is copied back.
 //
 // THE SHIELD PIECE (Task 3): the generator's regen (the deleted Python
 // ShieldSubsystem.Update's, bit for bit; native only since Task 8), on the
@@ -328,9 +329,9 @@ struct SubsystemSession {
     std::vector<std::pair<int64_t, int32_t>> art_refusals;
     int64_t art_stepped = 0;
     // The repair piece's condition writes (damage.h set_condition), every
-    // ship's, in walk order: their Python writes (a condition watcher's
-    // `_value` only, Stage 3d) and effect-queue entries, applied by the
-    // binding after the walk (spec §3.4).
+    // ship's, in walk order: their effect-queue entries, queued by the
+    // binding after the walk, and their undo log (no Python write: the row
+    // owns every value, Stage 3d).
     DamageOut dmg;
 };
 
@@ -340,7 +341,7 @@ namespace subsystems {
 // a tick of `dt`: the whole walk, every ship's five pieces (articulation
 // left out when `articulate` is false: the oracle arm). Writes the mirror
 // (the owned fields); queues nothing itself (the binding appends `entries`
-// and applies `dmg`).
+// and `dmg`'s entries).
 SubsystemSession run(Mirror& m, std::span<const int64_t> ship_handles,
                      double dt, bool articulate = true);
 

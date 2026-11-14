@@ -975,23 +975,18 @@ def round_trips(counts):
 
 def weapon_state_paths(counts):
     """The native weapon-state counters (spec 2026-11-02-native-weapon-
-    state-design.md §5): weapons K0 stepped natively, writes the bindings
-    applied in C (K0, K1, K2 logs), scalar mirror pushes made in one call."""
+    state-design.md §5): weapons K0 stepped natively and scalar mirror
+    pushes made in one call. (No write is applied in C any more: the rows
+    own every field the kernels write, Stage 3b, and every value the damage
+    chain writes, Stage 3d.)"""
     return {"k0_steps": counts["k0_steps"],
-            "c_applied_writes": counts["c_applied_writes"],
             "fast_pushes": counts["fast_pushes"]}
 
 
 def check_weapon_state_paths(counts):
-    """Each native weapon-state path ran in the native arm of a fight.
-    `c_applied_writes` is reported but not required: since Stage 3d the
-    rows own `_condition` and `_threshold_state`, so the C applier sees only
-    a condition watcher's `_value`, and a fight whose ships hand out no
-    condition watcher applies none (Stage 3d Task 3 removes the write half)."""
+    """Each native weapon-state path ran in the native arm of a fight."""
     paths = weapon_state_paths(counts)
     for key, n in paths.items():
-        if key == "c_applied_writes":
-            continue
         assert n > 0, (key, paths)
 
 

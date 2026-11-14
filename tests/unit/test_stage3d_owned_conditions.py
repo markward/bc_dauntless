@@ -323,3 +323,20 @@ def test_preconfigure_watcher_value_moves_into_row():
     assert "_value" not in w.__dict__
     assert _watch_row(sub, eq.WATCH_CONDITION) == (0, 0.625)
     assert w._value == 0.625
+
+
+def test_write_applier_writes_no_python_object():
+    """combat_write_apply.cc resolves handles only (Stage 3d): no store
+    into an object's attributes or __dict__ is left. Its one mutation is
+    the pin of a resolved object in the walk's own pins dict."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "native" / "src" / "host"
+           / "combat_write_apply.cc").read_text()
+    code = re.sub(r"//[^\n]*", "", src)
+    for banned in ("PyObject_SetAttr", "PyObject_SetItem",
+                   "PyObject_GenericSetAttr", '"_value"', '"_condition"',
+                   '"_threshold_state"'):
+        assert banned not in code, banned
+    sets = re.findall(r"PyDict_SetItem\w*\(([^,]*),", code)
+    assert sets == ["c.pins"], sets

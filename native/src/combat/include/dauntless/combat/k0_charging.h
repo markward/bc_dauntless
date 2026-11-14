@@ -222,7 +222,7 @@ K0Step step_energy(const Mirror& m, int64_t weapon, double dt);
 // line: the cooldown, then the mixin. `weapon`: a live kind-6 row.
 K0Step step_pulse(const Mirror& m, int64_t weapon, double dt);
 
-// The watcher line on the mirror as it is now: the WatcherWrite of
+// The watcher line on the mirror as it is now: the Watcher write of
 // GetChargePercentage() (WS:2841: 0.0 if `_max_charge <= 0.0` else
 // `_charge_level / _max_charge`), and WATCH (from the mirrored
 // `_watch_value` to it) when the watcher has checks. A row gone or a

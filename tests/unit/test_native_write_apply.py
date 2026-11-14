@@ -1,17 +1,20 @@
-"""The damage-write applier (native/src/host/combat_write_apply.h).
+"""The queue entries' handle -> object resolver
+(native/src/host/combat_write_apply.h).
 
-Since native App layer Stage 3b (spec
-docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md §3.2)
-the kernels K0, K1 and K2 deliver no write to Python: the mirror rows own
-every weapon field they write. Since Stage 3d the row owns `_condition` and
-`_threshold_state` too, so the native damage chain logs only a condition
-watcher's `_value`; the applier's plain, ref and Python kinds are still
-there until Stage 3d Task 3 removes its write half. These tests drive it
-through combat_apply_log (a Python-encoded damage log, the same C path the
-damage calls take) on test-only Subsystem-kind objects whose plain fields
-(`_plain`, `_state`) are keyed onto the condition rows, and check that the
+It was the damage-write applier. Since native App layer Stage 3b the kernels
+K0, K1 and K2 deliver no write to Python, and since Stage 3d (spec
+docs/superpowers/specs/2026-11-14-native-app-stage3d-conditions-design.md
+§4.1) neither does the native damage chain: the rows own every value it
+writes, so the write half is deleted. What stays resolves the handles a
+damage call's (or a kernel's) queue entries name into the objects the
+entries hold: the context's pins first, then native_combat's registry,
+checked by the object's `_nslot`, pinning what it finds. These tests drive
+it through a native condition write (combat_set_condition) under a context
+of their own, and check the context install, its reset, and that the
 kernels' records carry no write.
 """
+import weakref
+
 import pytest
 
 try:
@@ -20,157 +23,129 @@ except ImportError:
     _h = None
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_apply_log"),
+    _h is None or not hasattr(_h, "combat_set_applier"),
     reason="native combat bindings not built")
 
 import App  # noqa: E402
 
+from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import weapon_subsystems as ws  # noqa: E402
-from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def _live():
     nc.reset()
     nc.configure({})
+    eq.reset()
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
+    eq.reset()
     nc.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
-class Sub:
-    """A test-only Subsystem-kind object with two plain (dict-held) fields,
-    an owned one and a ref."""
-    _plain = nc.NativeField(float, key="_condition")
-    _state = nc.NativeField(int, key="_threshold_state")
-    _owned = nc.OwnedField(float, key="_charge_level")
-    _parent_subsystem = nc.NativeRefField("Subsystem")
-
-    def __init__(self):
-        self._combined_watcher = FloatRangeWatcher()
-        nc.register(self, "Subsystem")
+def _sensor():
+    from engine.appc.ships import ShipClass_Create
+    from engine.appc.subsystems import SensorSubsystem
+    ship = ShipClass_Create("Resolve")
+    sensor = SensorSubsystem("Sensors")
+    sensor.SetMaxCondition(100.0)
+    ship.SetSensorSubsystem(sensor)
+    _h.combat_effect_take()                 # anything setup queued
+    return ship, sensor
 
 
-def _h_of(obj):
-    return obj.__dict__["_nslot"]
-
-
-def _apply(log, walk=None):
-    """combat_apply_log under an applier context, as a damage call runs."""
-    prev = _h.combat_set_applier(nc._applier_context(walk or nc._K1Walk()))
+def _disable(sensor, ctx):
+    """A native condition write that disables `sensor` (SUBSYS_EVENT and
+    REPAIR_ADD, each naming it by handle), under `ctx`; the entries it
+    queued, as (kind name, operands)."""
+    prev = _h.combat_set_applier(ctx)
     try:
-        _h.combat_apply_log(log)
+        assert _h.combat_set_condition(sensor.__dict__["_nslot"], 10.0, -1,
+                                       -1, None) is True
     finally:
         _h.combat_set_applier(prev)
+    return [(eq.KIND_NAMES[k], ops) for k, _native, ops
+            in _h.combat_effect_take()]
 
 
-def test_plain_damage_writes_store_in_the_dict():
-    s = Sub()
-    h = _h_of(s)
-    _apply([(h, "_plain", 0.5), (h, "_state", 2)])
-    assert s.__dict__["_plain"] == 0.5
-    assert type(s.__dict__["_state"]) is int
-    _apply([(h, "_state", True)])
-    assert s.__dict__["_state"] is True     # a bool stays a bool
+def _subject(entries, kind):
+    (ops,) = [ops for k, ops in entries if k == kind]
+    return ops[0]
 
 
-def test_watcher_write_sets_the_watchers_value():
-    s = Sub()
-    _apply([(_h_of(s), "_combined_watcher", ("watcher", 0.25))])
-    assert s._combined_watcher.__dict__["_value"] == 0.25
-
-
-def test_ref_kind_resolves_the_handle():
-    a, b = Sub(), Sub()
-    _apply([(_h_of(a), "_parent_subsystem", _h_of(b))])
-    assert a.__dict__["_parent_subsystem"] is b
-    _apply([(_h_of(a), "_parent_subsystem", -1)])
-    assert a.__dict__["_parent_subsystem"] is None
-
-
-def test_an_owned_field_has_no_quiet_write():
-    """3a §3.2's hazard, deleted: an owned name is never stored into
-    __dict__, where no read would see it (our design)."""
-    with pytest.raises(TypeError):
-        nc._quiet_setter(Sub, "_owned")
-    for cls, name in ((ws.PhaserBank, "_charge_level"),
-                      (ws.PhaserSystem, "_target_list"),
-                      (ws.TorpedoTube, "_reload_timers"),
-                      (ws.TractorBeamSystem, "_engage_state")):
+def test_set_context_takes_pins_and_registry_only():
+    for bad in ((), ({}, nc._registry, None), ([], nc._registry), 5):
         with pytest.raises(TypeError):
-            nc._quiet_setter(cls, name)
-    s = Sub()
-    s._owned = 1.0
-    with pytest.raises(TypeError):
-        _apply([(_h_of(s), "_owned", 2.0)])
-    assert "_owned" not in s.__dict__
-    assert s._owned == 1.0
+            _h.combat_set_applier(bad)
+    ctx = ({}, nc._registry)
+    assert _h.combat_set_applier(ctx) is None
+    assert _h.combat_set_applier(None) is ctx
 
 
-def test_a_raise_applies_the_rest_then_reraises():
-    s = Sub()
-    h = _h_of(s)
-    with pytest.raises(TypeError):
-        _apply([(h, "_owned", 2.0), (h, "_plain", 0.75)])
-    assert s.__dict__["_plain"] == 0.75
+def test_an_entry_resolves_through_the_registry_and_pins_it():
+    _ship, sensor = _sensor()
+    pins = {}
+    entries = _disable(sensor, (pins, nc._registry))
+    assert _subject(entries, "SUBSYS_EVENT") is sensor
+    assert _subject(entries, "REPAIR_ADD") is sensor
+    assert pins == {sensor.__dict__["_nslot"]: sensor}
 
 
-def test_python_kind_setter_called_in_order(monkeypatch):
-    """A test's replaced _quiet_setter (tests/helpers/apply_hook.py) gives
-    the PYTHON kind: its setter runs for each write, in log order."""
-    seen = []
-    real = nc._quiet_setter
-
-    def quiet_setter(cls, name):
-        setter, kind = real(cls, name)
-
-        def traced(obj, value, _store=setter, _name=name):
-            seen.append((_name, value))
-            _store(obj, value)
-        return traced, kind
-
-    monkeypatch.setattr(nc, "_quiet_setter", quiet_setter)
-    s = Sub()
-    h = _h_of(s)
-    _apply([(h, "_plain", 0.5), (h, "_state", 1),
-            (h, "_plain", 0.25)])
-    assert seen == [("_plain", 0.5), ("_state", 1),
-                    ("_plain", 0.25)]
-    assert s.__dict__["_plain"] == 0.25
+def test_the_pins_win_over_the_registry():
+    _ship, sensor = _sensor()
+    stand_in = object()
+    pins = {sensor.__dict__["_nslot"]: stand_in}
+    entries = _disable(sensor, (pins, nc._registry))
+    assert _subject(entries, "SUBSYS_EVENT") is stand_in
 
 
-def test_kernel_log_values_are_not_damage_writes():
-    """The kernels' trace values (a handle list, a slot element, a walk
-    offset) never reach the applier: the parser refuses them."""
-    s = Sub()
-    h = _h_of(s)
-    for value in ([1, 2], ("slot", 0, 1.0), ("walk_offset", 1, h)):
-        with pytest.raises(TypeError):
-            _apply([(h, "_plain", value)])
+def test_a_handle_naming_no_live_object_stays_a_handle():
+    """A registry entry whose `_nslot` is not the handle (a row freed and
+    its handle reused, as the stale check reads it) names nothing: the
+    entry keeps the handle (skipped at delivery if gone), nothing pinned."""
+    _ship, sensor = _sensor()
+    h = sensor.__dict__["_nslot"]
+
+    class Other:
+        pass
+    other = Other()
+    other._nslot = h + 1
+    pins = {}
+    entries = _disable(sensor, (pins, {h: other}))
+    assert _subject(entries, "SUBSYS_EVENT") == h
+    assert pins == {}
 
 
-def test_unknown_handle_raises():
-    with pytest.raises(RuntimeError):
-        _apply([((3 << 60) + 999, "_plain", 0.5)])
+def test_a_registry_that_is_not_exact_is_asked_through_get():
+    """The real registry (an exact WeakValueDictionary) is read in C; any
+    other is asked through its `.get`, as the reference asks it."""
+    _ship, sensor = _sensor()
+    asked = []
+
+    class Asked(weakref.WeakValueDictionary):
+        def get(self, key, default=None):
+            asked.append(key)
+            return super().get(key, default)
+
+    registry = Asked(nc._registry)
+    entries = _disable(sensor, ({}, registry))
+    assert _subject(entries, "SUBSYS_EVENT") is sensor
+    assert asked == [sensor.__dict__["_nslot"]]
 
 
-def test_c_applied_counter():
-    s = Sub()
-    h = _h_of(s)
-    assert nc.counts()["c_applied_writes"] == 0
-    _apply([(h, "_plain", 1.0), (h, "_state", 2)])
-    assert nc.counts()["c_applied_writes"] == 2
-    nc.reset()
-    assert nc.counts()["c_applied_writes"] == 0
-
-
-def test_apply_kinds_are_the_damage_kinds():
-    assert _h.combat_apply_kinds() == {
-        "PLAIN": nc.APPLY_PLAIN, "REF": nc.APPLY_REF,
-        "PYTHON": nc.APPLY_PYTHON, "WATCHER": nc.APPLY_WATCHER}
+def test_the_damage_chain_writes_no_python_object():
+    """Every value the condition write made is in the row: no binding
+    applies a write (Stage 3d), so none is left to call."""
+    for name in ("combat_apply_log", "combat_apply_kinds",
+                 "combat_apply_counts", "combat_apply_reset_counts",
+                 "combat_apply_reset_kinds"):
+        assert not hasattr(_h, name), name
+    _ship, sensor = _sensor()
+    _disable(sensor, ({}, nc._registry))
+    assert "_condition" not in sensor.__dict__  # owned-guard: no copy
+    assert sensor.GetCondition() == 10.0
 
 
 def test_kernel_records_carry_no_writes(monkeypatch):
@@ -209,31 +184,6 @@ def test_reset_clears_a_leaked_applier_context():
     _h.combat_set_applier(nc._applier_context(nc._K2Walk()))
     nc.reset()
     assert _h.combat_set_applier(None) is None
-
-
-def test_reset_releases_the_classes_the_native_kind_cache_holds():
-    """The binding caches each (type, field) apply kind, and the kinds
-    mapping, with strong references until it is handed another mapping.
-    native_combat.reset() drops that cache, so a class a test defined and
-    wrote through the C path does not outlive the test (a later
-    __subclasses__() walk would see it: test_subsystem_obj_type)."""
-    import gc
-    import weakref
-
-    class LocalSub:
-        _plain = nc.NativeField(float, key="_condition")
-
-    obj = LocalSub()            # unregistered: pinned under a made-up handle
-    h = (3 << 60) + 7
-    walk = nc._K1Walk()
-    walk.pins[h] = obj
-    _apply([(h, "_plain", 1.5)], walk)
-    assert obj.__dict__["_plain"] == 1.5
-    dead = weakref.ref(LocalSub)
-    del obj, LocalSub, walk
-    nc.reset()
-    gc.collect()
-    assert dead() is None, "the native kind cache kept the class alive"
 
 
 def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):

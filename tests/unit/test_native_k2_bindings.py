@@ -150,7 +150,6 @@ def test_done_record_layout(scene):
                            "k2_logged_firing_system_stop",
                            "k2_logged_bank_stop", "k2_entries",
                            "k2_present_native", "k2_native_pulses",
-                           "k2_damage_batches", "k2_damage_batch_writes",
                            "k2_blocked"}
     assert counts["k2_records"] == 2, counts
     assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
@@ -163,7 +162,6 @@ def test_done_record_layout(scene):
     assert {r: n for r, n in counts["k2_refusals"].items() if n} == {
         "pulse_context": 1}
     assert counts["k2_native_pulses"] == 0, counts
-    assert counts["k2_damage_batches"] == 0, counts
     # K1Effect's names (K2 appends only LOOP_STOP; SPAWN and AMMO_CONSUMED
     # are K1's launch entries, launch deferral; TRACTOR_STARTED / _STOPPED
     # its tractor walk's, fire control native only R8).

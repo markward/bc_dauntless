@@ -65,7 +65,7 @@ def test_a_native_write_restores_the_callers_applier_context():
 
 
 def test_a_native_write_keeps_nothing_alive():
-    """The applier pins every object it resolves for the call's writes;
+    """The resolver pins every object it resolves for the call's entries;
     the reused context's pins are emptied after each call, as a fresh
     walk's were dropped."""
     ship, sensor = _ship()
@@ -96,27 +96,25 @@ def test_a_call_inside_the_reused_context_runs_with_its_own():
     assert sensor.GetCondition() == 25.0
 
 
-def test_the_reused_context_follows_a_replaced_quiet_setter(monkeypatch):
-    """_applier_context's kinds follow `_quiet_setter` (a test's tracing
-    wrapper replaces it); the reused context is rebuilt when it does, as a
-    fresh context per call was. Since Stage 3d a native condition write
-    asks it nothing: the row owns `_condition` and `_threshold_state`, so
-    no plain write is applied (only a watcher's `_value`, its own kind)."""
+def test_the_reused_context_is_a_resolver_that_follows_the_registry(
+        monkeypatch):
+    """_dmg_context is (pins, registry): the resolver of the entries'
+    operands, with nothing about writes in it (Stage 3d: the row owns every
+    value a condition write makes, so none is applied). It is made once and
+    reused, and rebuilt when native_combat's registry is another one, as a
+    fresh context per call would see it."""
+    import weakref
     ship, sensor = _ship()
     nc.configure({})
     sensor.SetCondition(40.0)                 # the context is made
     first = nc._dmg_context()
-    asked = []
-    quiet = nc._quiet_setter
-
-    def tracing(cls, name):
-        asked.append(name)
-        return quiet(cls, name)
-    monkeypatch.setattr(nc, "_quiet_setter", tracing)
+    assert len(first) == 2
+    assert type(first[0]) is dict and first[1] is nc._registry
     sensor.SetCondition(30.0)
+    assert nc._dmg_context() is first
+    monkeypatch.setattr(nc, "_registry",
+                        weakref.WeakValueDictionary(nc._registry))
     rebuilt = nc._dmg_context()
-    assert rebuilt is not first
-    assert rebuilt[3].source is tracing
-    assert asked == []
+    assert rebuilt is not first and rebuilt[1] is nc._registry
     assert nc.damage_counts()["conditions"] == 2
     assert sensor.GetCondition() == 30.0

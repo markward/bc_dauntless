@@ -168,7 +168,7 @@ _push_codes: dict = {}
 #: Every binding a current build has; one missing means the .so is older
 #: than this module (a stale build: configure raises, naming it).
 _REQUIRED_BINDINGS = (
-    "combat_register", "combat_push_scalar", "combat_apply_reset_counts",
+    "combat_register", "combat_push_scalar", "combat_set_applier",
     "combat_set_floats", "combat_get_scalar",
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
@@ -402,7 +402,6 @@ def reset() -> None:
     # __subclasses__() walk would see it).
     _class_fields.clear()
     _class_hidden.clear()
-    _quiet_setters.clear()
     _repair_bay_by_type.clear()
     _power_kind_by_type.clear()
     _dmg_classes.clear()
@@ -430,14 +429,11 @@ def reset() -> None:
     _beam_iids_sent[:] = [_K2_UNSENT, -1, -1]
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
-    global _apply_kinds
-    _apply_kinds = None
     # Entries a previous test left queued, and a scope it left open, go
     # undelivered (tests/conftest.py resets between tests; nothing in the
     # engine calls reset()).
     _effect_queue.reset()
     if available():
-        _h.combat_apply_reset_counts()
         _h.combat_push_reset_counts()
         _h.combat_k1_reset_counts()
         # A leaked K2 session and its record's pending writes (the binding
@@ -446,10 +442,6 @@ def reset() -> None:
             _h.combat_k2_abandon()
         _h.combat_k2_reset_counts()
         _h.combat_set_applier(None)
-        # ... and the binding's (type, field) kind cache, which keys every
-        # class it applied to strongly (a test's local class would outlive
-        # the test, as the Python caches above would).
-        _h.combat_apply_reset_kinds()
         _h.combat_k4_reset_counts()
         _h.combat_step_reset_counts()
         _h.combat_sensor_reset_skip_counts()
@@ -496,9 +488,7 @@ def counts() -> dict:
     per session on stderr). A launch the kernel could not make is counted
     in both k1_launch_reasons and k1_no_fire["launch"].
 
-    "c_applied_writes": the damage writes the bindings applied (the damage
-    applier, _applier_context: since Stage 3b no kernel delivers a weapon
-    write). "fast_pushes": scalar NativeField pushes stored by
+    "fast_pushes": scalar NativeField pushes stored by
     combat_push_scalar. "owned_refs" ({"ref_list_mismatch": n}): owned ref
     list reads whose unnamed entries did not match their side list
     (OwnedRefList; each logged once).
@@ -531,10 +521,8 @@ def counts() -> dict:
     them "k2_logged_firing_system_stop" those with a bank firing, and
     "k2_logged_bank_stop" the walk's stops of a firing bank, with
     "k2_entries" ({K1 effect name: n}: their LOOP_STOP entries; combat fire
-    events Task 4), "k2_native_pulses" (damage pulses applied in the walk),
-    "k2_damage_batches" / "k2_damage_batch_writes" (the post-walk batches
-    that applied the pulses' writes, spec 2026-11-13 §3.2) and
-    "k2_blocked" ({"ship", "planet"}: THE BLOCKER). k2_batched_contacts,
+    events Task 4), "k2_native_pulses" (damage pulses applied in the walk)
+    and "k2_blocked" ({"ship", "planet"}: THE BLOCKER). k2_batched_contacts,
     k2_logged_*, k2_entries and k2_native_pulses are counted when made, so
     a kernel throw (which restores the session), an abandoned session or a
     refused ship or bank (which undo the writes and entries they counted)
@@ -567,18 +555,15 @@ def counts() -> dict:
     "k3_guide_reasons" / "k3_steer_reasons" ({why: n}: the guide and
     steer_point refusals by detail; projectile_geometry.h SteerWhy, zeros
     included), "k3_posed_steers": n (a posed target's mount or picked spot
-    steered natively), "k3_native_attributions", "k3_native_hits" (hits
-    applied natively) and "k3_damage_batches" / "k3_damage_batch_writes"
-    (the post-walk batches that applied the hits' writes, spec 2026-11-13
-    §3.2)}, and the driver's "k3_view_offset_skips" (scan sets whose view
-    offset raised: omitted from the context, so a hit there with an
-    instance is the resolve_hit refusal)."""
+    steered natively), "k3_native_attributions" and "k3_native_hits" (hits
+    applied natively)}, and the driver's "k3_view_offset_skips" (scan sets
+    whose view offset raised: omitted from the context, so a hit there with
+    an instance is the resolve_hit refusal)."""
     c = dict(_counts)
     c.update(_k2_steps)
     c["owned_refs"] = owned_ref_counts()
     if available():
         c.update(_h.combat_k0_counts())
-        c.update(_h.combat_apply_counts())
         c.update(_h.combat_push_counts())
         k1 = _h.combat_k1_counts()
         why = k1["k1_no_fire"]
@@ -6736,13 +6721,14 @@ def _k1_clocks() -> tuple:
 
 class _K1Walk:
     """A kernel session's pin set: handle -> object, holding every object a
-    queue entry or a damage write names alive until the queue holds it or
-    the write is applied (k1_fire_control.h, PINNING; the bindings resolve
-    them through the applier context's `live`). Since Stage 3b no weapon
-    write reaches Python: the row owns every weapon field the kernels write
-    (spec 2026-11-13 §3), so the walk offset object, its materialisation
-    and the system pinning that served the write-back are gone. K2 and K3
-    use it too (_K2Walk); `result` is a K1 session's (combat_k1_result)."""
+    queue entry names alive until the queue holds it (k1_fire_control.h,
+    PINNING; the bindings resolve them through the applier context's
+    `live`). Since Stage 3b no weapon write reaches Python: the row owns
+    every weapon field the kernels write (spec 2026-11-13 §3), so the walk
+    offset object, its materialisation and the system pinning that served
+    the write-back are gone; since Stage 3d no damage write reaches Python
+    either. K2 and K3 use it too (_K2Walk); `result` is a K1 session's
+    (combat_k1_result)."""
 
     __slots__ = ("pins", "result")
 
@@ -6778,103 +6764,19 @@ class _K1Walk:
         return o
 
 
-# ── The damage applier (native/src/host/combat_write_apply.h) ─────────────
+# ── The queue entries' resolver (native/src/host/combat_write_apply.h) ────
 #
 # Since Stage 3b (spec 2026-11-13 §3.2) the kernels K0, K1 and K2 deliver no
-# write to Python: every weapon field they write is owned by the row. What
-# remains is the native damage chain's writes (`_condition`,
-# `_threshold_state`, a condition watcher's `_value`: plain NativeFields
-# Stage 3d owns), applied by the binding through the applier context below,
-# for a damage call (_dmg_call), K2's pulse batch and K3's hits. The apply
-# kinds (combat_apply_kinds):
-APPLY_PLAIN, APPLY_REF, APPLY_PYTHON, APPLY_WATCHER = range(4)
-
-_REF, _RAW = "ref", "raw"
-_quiet_setters: dict = {}
-
-
-def _quiet_setter(cls, name) -> tuple:
-    """(setter(obj, value), value kind) writing `name` on a `cls` instance
-    WITHOUT the mirror push (the damage chain already wrote the row): a
-    NativeField (and a NativeRefField) or a plain attribute goes straight
-    into the instance dict, exactly what its __set__ does before pushing.
-
-    An OWNED field has no quiet write (TypeError): its value lives in the
-    row only, so a dict store would be a shadow copy no read ever sees (3a
-    §3.2's hazard; our design). Nor does any other descriptor with its own
-    __set__. A test may replace this function (tests/helpers/apply_hook.py):
-    its setters then take the PYTHON kind."""
-    key = (cls, name)
-    hit = _quiet_setters.get(key)
-    if hit is not None:
-        return hit
-    attr = None
-    for klass in cls.__mro__:
-        if name in vars(klass):
-            attr = vars(klass)[name]
-            break
-    if isinstance(attr, OwnedField) or (
-            attr is not None and not isinstance(attr, NativeField)
-            and hasattr(type(attr), "__set__")) \
-            or isinstance(attr, (NativeRefList, NativeSlotMap)):
-        raise TypeError("combat apply: no quiet write for %s.%s"
-                        % (cls.__name__, name))
-    kind = _REF if isinstance(attr, NativeRefField) else _RAW
-
-    def setter(obj, value, _name=name):
-        obj.__dict__[_name] = value
-    setter._plain_store = True      # _ApplyKinds: the C path's store
-    hit = _quiet_setters[key] = (setter, kind)
-    return hit
-
-
-class _ApplyKinds(dict):
-    """(class, field) -> apply kind, computed on first ask from the
-    `_quiet_setter` in force when this mapping was made (`source`): its
-    plain store is PLAIN or REF by its value kind, any other setter PYTHON,
-    kept in `setters` as (setter, value kind) for the binding to call. A
-    lookup that raises (no quiet write) is not cached, as in
-    _quiet_setter."""
-
-    __slots__ = ("source", "setters")
-
-    def __init__(self, source) -> None:
-        super().__init__()
-        self.source = source
-        self.setters = {}
-
-    def __missing__(self, key):
-        cls, name = key
-        setter, vkind = self.source(cls, name)
-        conv = APPLY_REF if vkind is _REF else APPLY_PLAIN
-        if getattr(setter, "_plain_store", False):
-            kind = conv
-        else:
-            kind = APPLY_PYTHON
-            self.setters[key] = (setter, conv)
-        self[key] = kind
-        return kind
-
-
-_apply_kinds = None
-
+# write to Python, and since Stage 3d (spec 2026-11-14 §4.1) neither does the
+# native damage chain: the rows own every value it writes. What the binding
+# still needs from Python is the objects the queue entries hold from
+# emission, resolved from handles through the context below.
 
 def _applier_context(walk) -> tuple:
     """combat_set_applier's context for a session walking with `walk`:
-    (pins, registry, walk, kinds, python_setters). The kinds mapping
-    lives until reset() or until `_quiet_setter` is replaced (a test's
-    tracing wrapper); the binding caches its answers per (type, field)
-    until it is handed another one.
-
-    So the apply kinds are FIXED for the session (in practice for the
-    process): a descriptor patched onto a class after its (type, field)
-    was first asked keeps the old kind, exactly as `_quiet_setters` caches
-    the old setter per class."""
-    global _apply_kinds
-    kinds = _apply_kinds
-    if kinds is None or kinds.source is not _quiet_setter:
-        kinds = _apply_kinds = _ApplyKinds(_quiet_setter)
-    return (walk.pins, _registry, walk, kinds, kinds.setters)
+    (pins, registry). The binding resolves a handle through the walk's pins,
+    then the registry (pinning what it finds), as `walk.live` does."""
+    return (walk.pins, _registry)
 
 
 def run_k1(dt, system=None) -> int:
@@ -7465,8 +7367,8 @@ def _k2_ship_handles(ships) -> list:
 
 class _K2Walk(_K1Walk):
     """run_k2's pin set (k2_beams.h, PINNING): what a damage pulse's
-    writes and entries name (the binding's applier pins them) and what a
-    drained rest names."""
+    entries name (the binding's resolver pins them) and what a drained rest
+    names."""
 
     __slots__ = ()
 
@@ -8702,9 +8604,9 @@ def _dmg_ship(cls) -> int:
 # Python reference (a class flagged DMG_PYTHON, an instance attribute
 # shadowing a method the chain stands in for, an object the mirror cannot
 # name, a value it cannot hold -- the native call then changed nothing).
-# The binding applies the writes through an applier context installed here,
-# and queues the entries holding their objects (damage.h, Held; the
-# bindings' damage_append_entries).
+# The rows own every value the chain writes (Stage 3d): the binding queues
+# the entries holding their objects, resolved through an applier context
+# installed here (damage.h, Held; the bindings' damage_append_entries).
 
 _dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
@@ -8752,18 +8654,15 @@ _dmg_ctx = [None]
 
 
 def _dmg_context() -> tuple:
-    """The native damage calls' applier context, made once and reused
-    (each call used to make its own _K1Walk's): rebuilt whenever what
-    _applier_context reads has changed since -- the kinds mapping (reset(),
-    a replaced _quiet_setter), the registry. Its pins
-    are emptied after every call (_dmg_call; the binding's THE FAST DAMAGE
-    ENTRIES), so between calls it holds nothing alive and each call
-    resolves its handles afresh, as a fresh walk did."""
+    """The native damage calls' applier context (the resolver of their
+    entries' operands), made once and reused (each call used to make its
+    own _K1Walk's): rebuilt after reset() and whenever the registry it
+    holds is no longer native_combat's. Its pins are emptied after every
+    call (_dmg_call; the binding's THE FAST DAMAGE ENTRIES), so between
+    calls it holds nothing alive and each call resolves its handles afresh,
+    as a fresh walk did."""
     ctx = _dmg_ctx[0]
-    kinds = _apply_kinds
-    if (ctx is None or kinds is None or ctx[3] is not kinds
-            or kinds.source is not _quiet_setter
-            or ctx[1] is not _registry):
+    if ctx is None or ctx[1] is not _registry:
         ctx = _dmg_ctx[0] = _applier_context(_K1Walk())
     return ctx
 
@@ -9045,10 +8944,9 @@ def _kernel_hits_landed(ship_instances) -> None:
 def _k3_apply_hits(ship_instances, walk) -> None:
     """THE HITS (k3_projectiles.h): host_loop's hit loop, natively, after
     the step's expiries: the kernel's own hits() (the last DONE's). ONE
-    binding call: every hit computed, then their writes applied in one
-    batch and their entries appended (Stage 3b spec §3.2); a hit the damage
-    chain refuses is not applied (its torpedo is already spent), counted
-    and logged once."""
+    binding call: every hit computed (the rows own what it writes, Stage
+    3d), then their entries appended; a hit the damage chain refuses is not
+    applied (its torpedo is already spent), counted and logged once."""
     pulse = _kdmg_ctx("torpedo", ship_instances)
     prev = _h.combat_set_applier(_applier_context(walk))
     try:

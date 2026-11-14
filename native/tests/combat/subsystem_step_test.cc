@@ -1043,9 +1043,8 @@ TEST(RepairStep, SplitsPointsAcrossWorkedItems) {
     EXPECT_EQ(cond(w, d), 300.0);
     EXPECT_EQ(cond(w, gone), 0.0);
     // The condition writes are set_condition's (damage.h), in item order:
-    // mirror writes only (the row owns `_condition`, Stage 3d), so nothing
-    // is logged for Python and the undo log names them.
-    EXPECT_TRUE(s.dmg.writes.empty());
+    // mirror writes only (the row owns `_condition`, Stage 3d), so the undo
+    // log names them.
     ASSERT_EQ(s.dmg.undo.size(), 2u);
     EXPECT_EQ(s.dmg.undo[0].h, a);
     EXPECT_EQ(s.dmg.undo[1].h, c);
@@ -1170,7 +1169,6 @@ TEST(RepairStep, AnItemTheMirrorCannotRepairIsSkipped) {
     EXPECT_EQ(cond(w, a), 105.0);
     EXPECT_EQ(cond(w, b), 200.0);
     EXPECT_EQ(cond(w, c), 305.0);
-    EXPECT_TRUE(s.dmg.writes.empty());         // the row owns them
     ASSERT_EQ(s.dmg.undo.size(), 2u);           // b's undone with b
     EXPECT_EQ(s.dmg.undo[0].h, a);
     EXPECT_EQ(s.dmg.undo[1].h, c);

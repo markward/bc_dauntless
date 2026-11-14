@@ -4226,12 +4226,16 @@ PyObject* step_scan_ships(PyObject* ships, long long obj_kind,
     return result;
 }
 
-// ── C-applied write logs (combat_write_apply.h) ───────────────────────────
-// True while combat_k2_next applies a record's writes: the Python the apply
-// runs (setters) must not reach combat_k2_next / _end /
-// _abandon / _drain, which would step, free or drain the session under the
-// apply -- each throws instead (K0's delivery guard, k0_charging.h THE
-// DELIVERY).
+// ── K2's post-walk delivery ──────────────────────────────────────────────
+// True while combat_k2_next appends a record's queue entries: resolving
+// their operands (combat_write_apply.h, WriteApplier::live) may run Python
+// (a registry that is not an exact WeakValueDictionary is asked through
+// `.get`), which must not reach combat_k2_next / _end / _abandon / _drain,
+// which would step, free or drain the session under the append -- each
+// throws instead (K0's delivery guard, k0_charging.h THE DELIVERY). Until
+// Stage 3d this covered the damage pulses' write apply; the rows own those
+// values now (spec 2026-11-14 §4.1), and the entry append is the delivery
+// left.
 bool& k2_delivering() {
     static bool delivering = false;
     return delivering;
@@ -4246,32 +4250,12 @@ std::vector<K2LastHit>& k2_last_hits() {
     return hits;
 }
 
-// The post-walk damage batches combat_k2_next applied (k2_beams.h THE
-// DAMAGE PULSE): DONE records that carried a pulse, and the pulse writes
-// they applied ("k2_damage_batches" / "k2_damage_batch_writes",
-// combat_k2_counts).
-struct K2Batch {
-    std::int64_t batches = 0, writes = 0;
-};
-K2Batch& k2_batch() {
-    static K2Batch b;
-    return b;
-}
-
-// ... and K3's: the post-walk hit batches combat_k3_apply_hits applied
-// (k3_projectiles.h THE HITS: "k3_damage_batches" /
-// "k3_damage_batch_writes", combat_k3_counts).
-K2Batch& k3_batch() {
-    static K2Batch b;
-    return b;
-}
-
 void k2_not_delivering(const char* call) {
     if (k2_delivering())
         throw std::runtime_error(
             std::string("combat K2: ") + call +
-            " while a record's writes are being delivered (re-entered from "
-            "the Python they run)");
+            " while a record's entries are being delivered (re-entered from "
+            "the Python their resolution runs)");
 }
 
 // A drained rest's contact fields, from `bank` to `flush_dwell`
@@ -4483,7 +4467,7 @@ private:
 // compute -- K0-K3's next() and K3's apply_hits (its hits' native damage) --
 // runs with the GIL released, and only the compute: everything before and
 // after it in a binding is CPython (the scans, the
-// applier, the queue appends, the record build) and keeps the lock. Each
+// resolver, the queue appends, the record build) and keeps the lock. Each
 // site is one released_compute call whose lambda is the kernel call alone
 // (tests/unit/test_native_k1_holds_gil.py guards the source). K4 and
 // can_detect keep the GIL: single short calls (lock map 5.2).
@@ -4814,9 +4798,10 @@ void subsys_append_entries(
 
 // ── Native damage (spec 2026-11-02-native-damage-design.md §4.2) ─────────
 // damage.h computes a hit or a condition write on the mirror; these turn
-// its result into Python's: the writes applied by the session's applier
-// (combat_write_apply.h), the entries appended to the effect queue under
-// THE FROZEN ENTRY CONTRACT (combat_effect_queue.h, effect_queue.py).
+// its result into Python's: the entries appended to the effect queue under
+// THE FROZEN ENTRY CONTRACT (combat_effect_queue.h, effect_queue.py), their
+// operands resolved by the session's applier context (combat_write_apply.h).
+// No write is applied: the rows own every value it writes (Stage 3d).
 
 // The combat library's damage kinds and codes are the queue's.
 static_assert(dauntless::combat::kWatchCondition ==
@@ -4933,10 +4918,11 @@ void damage_append_entries(const std::vector<dauntless::combat::DamageEntry>& en
     }
 }
 
-// The DamageOut buffers damage_run reuses: one per nesting depth (an
-// applied write's Python may make another native damage call), each
-// cleared before use and keeping its capacity, so a call allocates (and
-// moves its writes through a vector's regrowth) only the first time.
+// The DamageOut buffers damage_run reuses: one per nesting depth (the
+// Python an entry's resolution may run -- a test's registry -- may make
+// another native damage call), each cleared before use and keeping its
+// capacity, so a call allocates (and moves its entries through a vector's
+// regrowth) only the first time.
 struct DamageOutPool {
     std::vector<std::unique_ptr<dauntless::combat::DamageOut>> outs;
     size_t depth = 0;
@@ -4948,8 +4934,9 @@ DamageOutPool& damage_out_pool() {
 }
 
 // Run a damage.h call: false when it fell back (the mirror is as it was,
-// nothing applied, nothing queued: the caller runs the Python); else its
-// writes applied through the session's applier, then its entries queued.
+// nothing queued: the caller runs the Python); else its entries queued,
+// their operands resolved through the session's applier context. Its
+// writes are the mirror's alone: the rows own every value (Stage 3d).
 template <class Fn>
 bool damage_run(Fn&& fn, PyObject* held) {
     namespace cb = dauntless::combat;
@@ -4969,9 +4956,6 @@ bool damage_run(Fn&& fn, PyObject* held) {
     } catch (const std::invalid_argument&) {
         return false;
     }
-    if (!out.writes.empty() &&
-        !hq::write_applier().apply(out.writes, 0, out.writes.size()))
-        throw py::error_already_set();
     damage_append_entries(out.entries, held);
     return true;
 }
@@ -5458,7 +5442,8 @@ bool k0_ship_handles(PyObject* ships, std::vector<std::int64_t>& out) {
 // decides as before.
 //
 // THE REUSED CONTEXT. `ctx` is native_combat's one damage applier context
-// (_dmg_context: a _K1Walk's pins, the registry, the kinds), installed for
+// (_dmg_context: a _K1Walk's pins and the registry, the resolver of the
+// entries' operands; combat_write_apply.h), installed for
 // the call and the caller's restored after, as _dmg_call does; its pins
 // are emptied after every call, so it holds nothing alive between calls
 // and every call resolves its handles afresh, as a fresh walk would.
@@ -5601,7 +5586,7 @@ int dmg_fast_float(PyObject* value, double* v) {
 }
 
 bool dmg_fast_ctx_ok(PyObject* ctx) {
-    return PyTuple_CheckExact(ctx) && PyTuple_GET_SIZE(ctx) == 5 &&
+    return PyTuple_CheckExact(ctx) && PyTuple_GET_SIZE(ctx) == 2 &&
            PyDict_CheckExact(PyTuple_GET_ITEM(ctx, 0)) &&
            dauntless::host::write_applier().context() != ctx;
 }
@@ -19389,8 +19374,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "ValueError when the mirror cannot answer.");
         m.def("combat_k1_next", [] {
             // The kernel's compute runs with the GIL released, and only it
-            // (THE GIL RELEASE): it makes no CPython call. The applier and
-            // the appends after it keep the lock.
+            // (THE GIL RELEASE): it makes no CPython call. The appends after
+            // it (their operands resolved) keep the lock.
             // tests/unit/test_native_k1_holds_gil.py guards it.
             cb::K1Record r = released_compute(ComputeSite::K1, [] {
                 return cb::k1_kernel().next();
@@ -19684,11 +19669,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // whatever happens to the repair writes below (rule F5).
                   subsys_append_entries(s.entries);
                   // The repair piece's condition writes (damage.h
-                  // set_condition, killer None), every ship's, in one
-                  // batch: applied and their entries queued as
-                  // combat_dmg_set_condition applies its own, under
-                  // native_combat's damage applier context (spec §3.4).
-                  if (!s.dmg.writes.empty() || !s.dmg.entries.empty()) {
+                  // set_condition, killer None), every ship's: the rows
+                  // own their values (Stage 3d), so only their entries are
+                  // queued, in one batch, as combat_dmg_set_condition
+                  // queues its own, under native_combat's damage applier
+                  // context (its resolver).
+                  if (!s.dmg.entries.empty()) {
                       PyObject* ctx = dmg_ctx.ptr();
                       if (!dmg_fast_ctx_ok(ctx)) {
                           s.dmg.clear();
@@ -19697,10 +19683,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                               "is not usable (in use, or malformed)");
                       }
                       PyObject* done = dmg_fast_run(ctx, [&] {
-                          if (!s.dmg.writes.empty() &&
-                              !dauntless::host::write_applier().apply(
-                                  s.dmg.writes, 0, s.dmg.writes.size()))
-                              throw py::error_already_set();
                           damage_append_entries(s.dmg.entries, nullptr);
                           return true;
                       });
@@ -20214,15 +20196,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // the whole walk and returns one record
         //   (DONE, refused_new)
         // (Stage 3b: no Python mid-kernel; what the mirror cannot answer
-        // is a refusal, k2_beams.h REFUSALS). No weapon write goes to Python
-        // (the rows own those fields); every damage pulse's writes are
-        // applied here in one batch after the walk, through the applier
-        // context (k2_beams.h THE DAMAGE PULSE). Its queue entries (a
-        // firing bank's LOOP_STOP, each pulse's damage entries, in walk
-        // order) go into the combat effect queue once the batch is applied,
-        // also when an apply raised (ruling F5). refused_new: the K2Refusal names
-        // counted for the first time since the counts' reset (the driver
-        // logs each once). After DONE, combat_k2_drain presents the resting
+        // is a refusal, k2_beams.h REFUSALS). No write goes to Python (the
+        // rows own the weapon fields and, since Stage 3d, every value a
+        // damage pulse writes: k2_beams.h THE DAMAGE PULSE). Its queue
+        // entries (a firing bank's LOOP_STOP, each pulse's damage entries,
+        // in walk order) go into the combat effect queue after the walk,
+        // their operands resolved through the applier context.
+        // refused_new: the K2Refusal names counted for the first time since
+        // the counts' reset (the driver logs each once). After DONE,
+        // combat_k2_drain presents the resting
         // contacts queued for the drain that it can (the shield splash,
         // k2_present_rest) and hands over the rest (k2_beams.h, RESTING
         // CONTACTS). A drained rest's layout (handles -1 = None, xyz = a
@@ -21070,38 +21052,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
             cb::K2Record r = released_compute(ComputeSite::K2, [] {
                 return cb::k2_kernel().next();
             });
-            // No weapon write goes to Python (native App layer Stage 3b: the
-            // rows own every field K2 writes, k2_beams.h THE TRACE). Every
-            // damage pulse's writes are applied here in one batch, after
-            // the walk is DONE (k2_beams.h THE DAMAGE PULSE; spec 2026-11-13
-            // §3.2: the damage-write exception, until Stage 3d), through
-            // the session's applier context.
-            dauntless::host::WriteApplier& applier =
-                dauntless::host::write_applier();
-            if (!r.hits.empty() && !applier.has_context())
+            // No write goes to Python (native App layer Stage 3b: the rows
+            // own every field K2 writes, k2_beams.h THE TRACE; Stage 3d:
+            // and every value a damage pulse writes, spec 2026-11-14 §4.1).
+            // The queue entries resolve their operands through the
+            // session's applier context.
+            if (!r.hits.empty() &&
+                !dauntless::host::write_applier().has_context())
                 throw std::logic_error(
                     "combat K2: a damage pulse needs the applier context");
-            // A raising apply still applied every write of its range
-            // (combat_write_apply.h EXCEPTIONS); the batch and the entries
-            // follow it all the same (ruling F5: the mirror holds every
-            // write, and an entry follows its writes), then the FIRST error
-            // is re-raised (a later one is dropped). Constructing
-            // error_already_set fetches the error, so no error is set while
-            // the rest runs.
-            std::optional<py::error_already_set> err;
-            if (!r.hits.empty()) {
-                for (const cb::K2Hit& h : r.hits) {
-                    if (!applier.apply(h.out.writes, 0, h.out.writes.size())) {
-                        if (!err)
-                            err.emplace();
-                        else
-                            PyErr_Clear();
-                    }
-                }
-            }
-            // The queue entries in walk order (a firing bank's LOOP_STOP:
-            // k2_beams.h, THE EFFECT QUEUE), each damage pulse's after the
-            // entries made before it.
             k2_last_hits().clear();
             for (const cb::K2Hit& h : r.hits) {
                 // HIT_PRESENT's has_shield_point (op 20): a bubble entry.
@@ -21112,9 +21071,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 k2_last_hits().push_back(
                     {h.bank, h.target, bubble, static_cast<int>(h.tier)});
             }
-            // Their resolution may run Python (a test's registry): THE
-            // DELIVERY guard is up meanwhile (Stage 3d: the entry append is
-            // the delivery left).
+            // The queue entries in walk order (a firing bank's LOOP_STOP:
+            // k2_beams.h, THE EFFECT QUEUE), each damage pulse's after the
+            // entries made before it. Their resolution may run Python (a
+            // test's registry): THE DELIVERY guard is up meanwhile.
             {
                 const K2Delivering delivering;
                 const std::span<const cb::K1Entry> all(r.entries);
@@ -21126,11 +21086,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 }
                 k1_append_entries(all.subspan(done));
             }
-            k2_batch().batches += r.hits.empty() ? 0 : 1;
-            for (const cb::K2Hit& h : r.hits)
-                k2_batch().writes +=
-                    static_cast<std::int64_t>(h.out.writes.size());
-            if (err) throw *err;
             py::list fresh;
             for (size_t i = 0; i < static_cast<size_t>(cb::K2Refusal::kCount);
                  ++i)
@@ -21245,12 +21200,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["k2_entries"] = entries;
             // Drained rests the drain presented itself (the shield splash).
             d["k2_present_native"] = k2_present().presented;
-            // THE DAMAGE PULSE: pulses applied in the walk, and the
-            // post-walk batches that applied their writes (DONE records
-            // carrying a pulse) with the writes they applied.
+            // THE DAMAGE PULSE: pulses applied in the walk.
             d["k2_native_pulses"] = c.native_pulses;
-            d["k2_damage_batches"] = k2_batch().batches;
-            d["k2_damage_batch_writes"] = k2_batch().writes;
             // THE BLOCKER: contacts a ship in the way took, banks a planet
             // stopped.
             py::dict blocked;
@@ -21283,18 +21234,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k2_reset_counts", [] {
             cb::k2_kernel().reset_counts();
             k2_present().presented = 0;
-            k2_batch() = K2Batch{};
         });
 
-        // ── The damage-write applier (combat_write_apply.h) ──────────────
-        m.def("combat_apply_kinds", [] {
-            py::dict d;
-            for (int i = 0;
-                 i < static_cast<int>(dauntless::host::ApplyKind::kCount); ++i)
-                d[dauntless::host::apply_kind_name(
-                    static_cast<dauntless::host::ApplyKind>(i))] = i;
-            return d;
-        });
+        // ── The queue entries' resolver (combat_write_apply.h) ───────────
         m.def("combat_set_applier",
               [](py::handle ctx) {
                   PyObject* prev =
@@ -21303,33 +21245,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return py::reinterpret_steal<py::object>(prev);
               },
               py::arg("ctx"),
-              "Install the applier context (pins, registry, walk, kinds, "
-              "python_setters), or None; returns the previous one "
-              "(the driver restores it when its session ends).");
-        m.def("combat_apply_log",
-              [](py::handle writes) {
-                  std::vector<dauntless::host::ApplyWrite> w;
-                  if (!dauntless::host::WriteApplier::parse_log(writes.ptr(),
-                                                                &w) ||
-                      !dauntless::host::write_applier().apply(w, 0, w.size()))
-                      throw py::error_already_set();
-              },
-              py::arg("writes"),
-              "Apply a Python-encoded damage write log [(handle, field, "
-              "value), ...] through the applier (values None, bool, int, "
-              "float, or (\"watcher\", value)): test-only, the encoding "
-              "of the damage chain's writes (combat_write_apply.h).");
-        m.def("combat_apply_counts", [] {
-            py::dict d;
-            d["c_applied_writes"] = dauntless::host::write_applier().applied();
-            return d;
-        });
-        m.def("combat_apply_reset_counts",
-              [] { dauntless::host::write_applier().reset_counts(); });
-        m.def("combat_apply_reset_kinds",
-              [] { dauntless::host::write_applier().forget_kinds(); },
-              "Drop the applier's (type, field) kind cache and its strong "
-              "references (native_combat.reset).");
+              "Install the resolver context (pins, registry), or None; "
+              "returns the previous one (the driver restores it when its "
+              "session ends).");
 
         // ── The combat effect queue (combat_effect_queue.h) ──────────────
         // Entries come out as (kind, native, operands): a kernel's operands
@@ -21727,12 +21645,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](const py::dict& pulse) {
                   // THE HITS (k3_projectiles.h): every hit of the last
                   // DONE, computed natively (a hit the chain cannot apply
-                  // is refused); then ONE post-walk batch: every applied
-                  // hit's writes through the session's applier, then their
-                  // entries in order. A raising apply still applies the
-                  // rest and appends every entry (ruling F5), then the
-                  // FIRST error is re-raised. Returns the K3Refusal names
-                  // counted for the first time.
+                  // is refused); the rows own every value a hit writes
+                  // (Stage 3d, spec 2026-11-14 §4.1), so what follows is
+                  // the hits' entries, in order, their operands resolved
+                  // through the session's applier context. Returns the
+                  // K3Refusal names counted for the first time.
                   cb::K2PulseCtx p = k2_pulse_ctx(pulse);
                   std::vector<cb::K3Applied> out;
                   // Its compute released and timed as K3's (k3.compute).
@@ -21740,31 +21657,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       ComputeSite::K3Hits, [&] {
                           return cb::k3_kernel().apply_hits(p, out);
                       });
-                  auto& applier = dauntless::host::write_applier();
-                  if (!out.empty() && !applier.has_context())
+                  if (!out.empty() &&
+                      !dauntless::host::write_applier().has_context())
                       throw std::logic_error(
                           "combat K3: applying hits needs the applier "
                           "context");
-                  std::optional<py::error_already_set> err;
-                  std::int64_t writes = 0;
-                  for (const cb::K3Applied& a : out) {
-                      writes += static_cast<std::int64_t>(a.out.writes.size());
-                      if (!a.out.writes.empty() &&
-                          !applier.apply(a.out.writes, 0,
-                                         a.out.writes.size())) {
-                          if (!err)
-                              err.emplace();
-                          else
-                              PyErr_Clear();
-                      }
-                  }
                   for (const cb::K3Applied& a : out)
                       damage_append_held(a.out.entries, a.source);
-                  if (!out.empty()) {
-                      k3_batch().batches += 1;
-                      k3_batch().writes += writes;
-                  }
-                  if (err) throw *err;
                   py::list fresh;
                   for (size_t i = 0;
                        i < static_cast<size_t>(cb::K3Refusal::kCount); ++i)
@@ -21799,16 +21698,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["k3_steer_reasons"] = steer;
             d["k3_posed_steers"] = c.posed_steers;
             d["k3_native_attributions"] = c.native_attributions;
-            // THE HITS: hits applied natively, and the post-walk batches
-            // that applied their writes.
+            // THE HITS: hits applied natively.
             d["k3_native_hits"] = c.native_hits;
-            d["k3_damage_batches"] = k3_batch().batches;
-            d["k3_damage_batch_writes"] = k3_batch().writes;
             return d;
         });
         m.def("combat_k3_reset_counts", [] {
             cb::k3_kernel().reset_counts();
-            k3_batch() = K2Batch{};
         });
 
         // ── The per-step scan and frame table (K3/K4, step_scan.h) ──────

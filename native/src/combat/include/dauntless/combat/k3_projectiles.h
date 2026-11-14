@@ -145,10 +145,10 @@
 // bubble entry (the hit point itself on a fallback-tier bubble hit,
 // `hit_is_bubble`), the torpedo codes, `p.has_instances`) with `p.dc`, the
 // step memo cleared before and after each. A hit it cannot apply is refused
-// (hit_*, above) and the next one applied. Each applied hit's writes and
-// entries (its Held operands: the source ship) go to `out`, in order: the
-// binding applies every hit's writes in ONE batch, then appends their
-// entries (rule F5), so no Python object is written while the hits are
+// (hit_*, above) and the next one applied. Each applied hit's entries (its
+// Held operands: the source ship) and undo go to `out`, in order: the rows
+// own every value a hit writes (Stage 3d), so the binding only appends the
+// entries (rule F5), and no Python object is written while the hits are
 // computed. The hits are kept until the next begin() or clear().
 
 namespace dauntless::combat {

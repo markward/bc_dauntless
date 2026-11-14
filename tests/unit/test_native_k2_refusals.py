@@ -384,10 +384,10 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
 
 
 def test_pulse_damage_lands_after_the_walk(scene, monkeypatch):
-    """The session is one combat_k2_next call: the pulse's damage is in
-    Python only once it returns DONE (the post-walk batch), the record
-    carries the pulse, and its HIT_PRESENT and WEAPON_HIT entries are
-    queued with it."""
+    """The session is one combat_k2_next call: the pulse's damage is
+    readable once it returns DONE (the walk wrote the row, which owns it),
+    the record carries the pulse, and its HIT_PRESENT and WEAPON_HIT
+    entries are queued with it."""
     shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
     target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
     scene.fire(shooter, target)
@@ -409,12 +409,11 @@ def test_pulse_damage_lands_after_the_walk(scene, monkeypatch):
     assert after < HULL
     assert len(hits) == 1, hits
     assert queued >= 2, log           # HIT_PRESENT and WEAPON_HIT
-    # The binding's post-walk batch ran; it applied no write: the row owns
-    # `_condition` and `_threshold_state` (Stage 3d), and the target's hull
-    # has no condition watcher handed out (whose `_value` would be logged).
+    # No write is applied after the walk: the row owns every value the
+    # pulse wrote (Stage 3d), so the counts carry no batch.
     c = nc.counts()
-    assert c["k2_damage_batches"] == 1, c
-    assert c["k2_damage_batch_writes"] == 0, c
+    assert c["k2_native_pulses"] == 1, c
+    assert "k2_damage_batches" not in c and "k2_damage_batch_writes" not in c
     assert _refusals() == {}
 
 

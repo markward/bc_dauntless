@@ -730,7 +730,7 @@ def test_reset_clears_the_per_class_caches(monkeypatch):
 
 def test_reset_lets_go_of_a_class_the_field_caches_saw():
     """nc.reset() drops the class-keyed field caches (`_class_fields`,
-    `_class_hidden`, `_quiet_setters`, `_repair_bay_by_type`,
+    `_class_hidden`, `_repair_bay_by_type`,
     `_power_kind_by_type`) too, so a class a test defined
     is freed once the test is done with it. A strong key there kept a
     test-local PhaserSystem subclass alive for the rest of the process,
@@ -744,7 +744,6 @@ def test_reset_lets_go_of_a_class_the_field_caches_saw():
 
     nc._fields_of(Local)
     nc._hidden_fields(Local)
-    nc._quiet_setter(Local, "_firing_chain_mode")
     # The subsystem stage's per-class answers (phase 6 A1) key it too.
     nc._is_repair_bay(Local)
     nc._power_kind(Local)

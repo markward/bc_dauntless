@@ -109,11 +109,11 @@
 // `pulse.dc`. The step memo is cleared before and after it (combat.
 // apply_hit's step_memo.forget, DM H13). The mirror holds the result at
 // once, so the next bank on the same target reads it (ruling P1). Its
-// writes and entries ride DONE as a K2Hit (`at_entry`: where its entries go
-// among the walk's own). THE DAMAGE WRITES ARE APPLIED AFTER THE WALK (spec
-// §3.2, our design, as Stage 3a's repair piece): the binding applies DONE's
-// weapon writes, then every pulse's writes in one batch, then appends the
-// queue entries in walk order (rule F5). A damage of 0 (or NaN) does
+// entries and undo ride DONE as a K2Hit (`at_entry`: where its entries go
+// among the walk's own). No damage write goes to Python: the rows own every
+// value the pulse writes (Stage 3d, spec 2026-11-14 §4.1; our design); the
+// binding appends the queue entries in walk order after the walk (rule
+// F5). A damage of 0 (or NaN) does
 // nothing, as Python's `if damage > 0`. The kernel never decides a death
 // (M5): a pulse that zeroes a critical subsystem leaves the target alive
 // for the rest of the step. A pulse the kernel cannot apply -- the context
@@ -195,8 +195,8 @@
 //
 // PINNING. The kernel holds only handles. The driver resolves a handle
 // through its walk's pin set, then the weak registry (_K1Walk.obj / .live):
-// the step's ship list keeps the ships alive, the binding's applier pins
-// what DONE's writes name, and a drained rest naming an object freed or
+// the step's ship list keeps the ships alive, the binding's resolver pins
+// what DONE's entries name, and a drained rest naming an object freed or
 // unregistered since it was queued is skipped.
 //
 // A THROW from next() (a protocol error, or a non-std exception from a
@@ -206,12 +206,9 @@
 // Caveat: can_detect's memo and lock-break latch writes and the mount memo
 // are not undone: they are the writes Python's own calls make at the same
 // point (sensor_detect.h, weapon_geometry.h). Once DONE is returned its
-// writes are in the mirror and their undo is gone, so the binding applies
-// them all before it returns it, and applying a write must not fail
-// part-way (the write-apply's quiet setters: plain fields on pinned rows, and
-// owned weapon fields). A raise in a drained rest's presentation comes
-// after all of the step's writes were applied. abandon() itself only ends
-// the session: it undoes nothing.
+// writes are in the mirror (the rows own them: nothing is applied to
+// Python) and their undo is gone. abandon() itself only ends the session:
+// it undoes nothing.
 //
 // THE CONTEXT (K2Context): per-step Python state that is not mirrored, set
 // whole at begin (nothing changes it mid-session: no Python runs in the
@@ -321,11 +318,10 @@ struct K2Contact {
     bool point_is_bubble = false;
 };
 
-// A damage pulse applied in the walk (THE DAMAGE PULSE): its writes and
-// entries. Its entries go after DONE's first `at_entry` entries (walk
-// order); its writes are applied with every other pulse's, after DONE's
-// own writes (the post-walk batch). `at_write` is where the walk made it
-// among DONE's writes (tests). `source` is the Held operands' handle (the
+// A damage pulse applied in the walk (THE DAMAGE PULSE): its entries and
+// undo (its writes are the mirror's: the rows own them, Stage 3d). Its
+// entries go after DONE's first `at_entry` entries (walk order). `at_write`
+// is where the walk made it among DONE's writes (tests). `source` is the Held operands' handle (the
 // ship); `bank`, `target` and the trace's `tier` describe the contact
 // (combat_k2_last_hits).
 struct K2Hit {
@@ -415,8 +411,8 @@ struct K2Context {
 // the kernel writes the mirror rows, which own every field it writes, and
 // delivers NO write to Python. A kernel built with `trace` true (the tests';
 // the process-wide k2_kernel() never) keeps each write in order as the
-// record's `writes`. A hit's own damage writes (K2Hit::out) are not traced:
-// they are the post-walk damage batch, applied to Python until Stage 3d.
+// record's `writes`. A hit's own damage writes (K2Hit::out's undo) are not
+// traced: the rows own them (Stage 3d).
 class K2Kernel {
 public:
     explicit K2Kernel(Mirror& m, bool trace = false);

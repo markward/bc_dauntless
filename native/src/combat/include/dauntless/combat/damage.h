@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "dauntless/combat/mirror.h"
-#include "dauntless/combat/write_log.h"
 
 // The native hit and condition chain (native damage, spec docs/superpowers/
 // specs/2026-11-02-native-damage-design.md §4.2; damage-map.md §2-§3 is the
@@ -24,15 +23,11 @@
 //                  and death_check.note_write (ZERO_CROSS).
 //
 // NO PYTHON. They read and write the Mirror only (and its TransformStore),
-// so a kernel may call them without the GIL. What a Python object must be
-// told is returned in a DamageOut:
-//   writes   the Python attribute writes, in order, in the kernels' write-log
-//            form (write_log.h): only a condition watcher's `_value`
-//            (WatcherWrite on "_combined_watcher" / "_condition_watcher").
-//            The mirror already holds every value. The row OWNS `_condition`
-//            and `_threshold_state` (Stage 3d) and a face
-//            (`_current_shields`, Stage 3a; all our design): each is written
-//            to the mirror only, so it has an undo entry and no write;
+// so a kernel may call them without the GIL. The row OWNS every value they
+// write -- `_condition`, `_threshold_state` and a condition watcher's value
+// (Stage 3d), a face (`_current_shields`, Stage 3a; all our design) -- so
+// no write is delivered to Python: each is a mirror write with an undo
+// entry. What Python must be told is returned in a DamageOut:
 //   entries  the damage kinds' effect-queue entries (combat_effect_queue.h,
 //            THE FROZEN ENTRY CONTRACT, effect_queue.py OPERANDS), in the
 //            Python reference's emission order: per condition write
@@ -120,13 +115,11 @@ struct DamageUndo {
 };
 
 struct DamageOut {
-    std::vector<LoggedWrite> writes;
     std::vector<DamageEntry> entries;
-    // One per mirror write (logged or not), in write order: what it
-    // replaced. A fallback truncates it with the rest.
+    // One per mirror write, in write order: what it replaced. A fallback
+    // truncates it with the rest.
     std::vector<DamageUndo> undo;
     void clear() {
-        writes.clear();
         entries.clear();
         undo.clear();
     }
