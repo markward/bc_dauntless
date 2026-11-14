@@ -1,11 +1,12 @@
 # Native App layer Stage 3c: motion, torpedo fields, AI scheduling and articulation, owned by C++
 
-**Status:** design. Mark, 2026-11-14: "spec, plan and implement 3c subagent
-driven"; "You don't need to verify the spec or plan with me as this is just
-about migrating like for like." Branch `ws/native-app-stage3c-motion` (from the
-Stage 3b tip 2299ac296, worktree `.claude/worktrees/native-app-stage0`; 3a and
-3b are built and reviewed, not yet live-checked or merged). Merges into the
-project branch after 3a and 3b, after Mark's live check.
+**Status:** built (Tasks 1-14), live check owed. Mark, 2026-11-14: "spec, plan
+and implement 3c subagent driven"; "You don't need to verify the spec or plan
+with me as this is just about migrating like for like." Branch
+`ws/native-app-stage3c-motion` (from the Stage 3b tip 2299ac296, worktree
+`.claude/worktrees/native-app-stage0`; 3a and 3b are built and reviewed, not
+yet live-checked or merged). Merges into the project branch after 3a and 3b,
+after Mark's live check.
 
 **Programme:** `2026-11-11-native-app-layer-programme-design.md` §4 item 3
 (c) motion and (d) the AI tree's scheduling fields; 3a's spec adds
@@ -90,9 +91,11 @@ torpedo-owned values back to Python first (torpedoes are not in
 
 The incoming-torpedo `TorpedoScan` (transforms) keeps its own velocity copy,
 kept in step from Python today. K3 `finish()` writes the scan row's velocity
-natively as well (the torpedo row carries the scan key and a generation that
-stands in for `_scan_live`). The scan keeps its own order contract
-(insertion order); folding the two tables is not in scope.
+natively as well (the torpedo row carries the scan key, its `GetObjID`).
+There is no scan generation (Task 3 ruling): an id the scan does not hold
+is no write, and a write to a row a dirty scan still holds is replaced by
+its rebuild. The scan keeps its own order contract (insertion order);
+folding the two tables is not in scope.
 
 ### 3.4 Deleted
 
@@ -115,7 +118,9 @@ C++ owns every field kernel M writes back (`MotionWhat`): `_current_speed`,
 
 Kinds:
 
-- `_current_speed`: `OwnedField(float)`.
+- `_current_speed`: `OwnedScalar(float)` (an `OwnedField` that validates:
+  the final fix wave, review M-4; `_turn_goal_owns_setpoint` and the AI due
+  stamp are `OwnedScalar` too).
 - **`OwnedPoint`** (new): a `TGPoint3` built fresh at the getter, a whole
   `TGPoint3` at the setter. For `_velocity` and `_current_angular_velocity`.
   An **optional variant** (None allowed, and absent for `_drift_velocity`) for
@@ -183,7 +188,10 @@ handed back into `__dict__` as 3b's owned fields are; counted
 (deleted with `_drop`, alongside `collisions._tick_python` and the render
 feed's per-ship fallback). A ship whose impulse-engine or pod row was
 dropped (its ref reads -2) is treated the same way, counted
-`motion_python_rows["dropped_ref"]` (Task 6 ruling). The same rule covers a row-less ship's
+`motion_python_rows["dropped_ref"]` (Task 6 ruling), and so is a ref the
+impulse fractions meet past those (a subsystem's `_parent_subsystem`,
+`_parent_ship` or `_property` reading -2 or naming a row that is gone:
+the final fix wave, review M-5). The same rule covers a row-less ship's
 articulation (§6.3) and AI stamp (§5.1).
 
 ### 4.4 In-system warp rows stay Python (our design; deferred)
@@ -241,8 +249,10 @@ are decided in C++, so **in the roster, a sleeping or AI-less ship costs no
 Python call**: ships from the native set
 index in today's `iter_non_rock_ships` order (§4.5 rules, including its lazy
 per-set snapshot: a ship added to a not-yet-reached set during an earlier
-ship's AI tick is ticked this tick); `defensive_cloak._defensive` mirrored as
-a per-ship flag pushed when the set changes; **AI presence** mirrored as a
+ship's AI tick is ticked this tick); `defensive_cloak._defensive` mirrored
+natively as the id set itself (Task 10 ruling: `_DefensiveIds` pushes the
+whole set on a real change, read by id as Python's; not a per-ship flag);
+**AI presence** mirrored as a
 per-ship flag pushed by every `_ai` writer (`SetAI`, `ClearAI`, teardown), so
 the player, stations and derelicts skip natively (an overridden `GetAI` is
 ignored: Appc contract). Only an awake ship with an AI then crosses into
@@ -302,8 +312,9 @@ Bit-exact against the oracle; `#pragma clang fp contract(off)` as in
   scenes read 0. The plan checks where the script is set; if no edge precedes
   the first step, a once-per-ship Python resolution in the driver before the
   set's run is acceptable (it never repeats for a ship).
-- **Detached parts** (severance): pushed to C++ so the step and the render
-  push skip them.
+- **Detached parts** (severance): pushed to C++ so the render push skips
+  them. The step still steps a severed part, as `tick_ship` did (Task 12,
+  like for like): only the render push leaves it out.
 
 ### 6.3 Owned pose state
 

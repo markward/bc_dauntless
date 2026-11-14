@@ -397,7 +397,7 @@ NPC warps never wait.
 ## The native subsystem stage (native only)
 
 The per-tick subsystem stage (shields, power plant and consumers, cloak,
-repair, rigless-ship articulation skip) runs in C++ only
+repair, articulation) runs in C++ only
 (`engine/appc/native_subsystems.py` driving `native/src/combat/`
 `subsystem_step.cc`). It is not a cadence and changes no timing. Phase 6 Task 8
 deleted the Python loop and its `DAUNTLESS_NATIVE_SUBSYSTEMS` switch, so a
@@ -430,14 +430,15 @@ articulation are C++-owned; no switch.** Our design, not SDK-forced.
 `DAUNTLESS_NATIVE_MOTION` is gone, so a suspected motion fault can no longer
 be A/B'd against a Python copy; compare against `tests/helpers/oracle_motion.py`
 (and `oracle_articulation.py`, `oracle_k3.py`). Rocks drift inside kernel M
-(profiler scope `motion.drift`, under `gl.motion`). Articulation is a native
+(profiler scope `motion.drift`, with `motion.kernel@gl.rock_motion` inside
+it, under `gl.rock_motion`). Articulation is a native
 step at the end of the subsystem walk; its render push (node overrides) and
 hull-piece sync run after the set's walk, still the same tick. Counters:
 `motion_refusals`, `motion_python_rows` (`no_row`, `dropped_ref`),
 `motion_warp_rows`, `articulation_refusals`, `articulation_python_ticks`,
-`ai roster_refusals`; each reads 0 in stock scenes except the warp rows during
-an in-system warp. A motion input the kernel cannot represent (an int or
-string speed) holds the ship still that tick instead of flying Python's
+`ai_driver.roster_refusals()`; each reads 0 in stock scenes except the warp
+rows during an in-system warp. A motion input the kernel cannot represent (an
+int or string speed) holds the ship still that tick instead of flying Python's
 branch. The full list of behaviour changes is the stage spec's section 8.
 
 **Stage 3b (native App layer): no weapon sleep; beam and torpedo damage is

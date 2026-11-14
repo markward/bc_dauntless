@@ -7,12 +7,15 @@ reference is `engine/appc/ship_motion.py` (`step_vector_velocity`) and
 (`native/src/combat/src/motion_step.cc`) flies the same law bit for bit
 (the golden fights and the 40-seed differential check this against the
 frozen `tests/helpers/oracle_motion.py`). Since Stage 3c (our design) C++ owns
-the fields the kernel writes (`_current_speed`, `_velocity`, `_motion_vel`,
+the fields the kernel writes (`_current_speed`, `_velocity`,
+`_current_angular_velocity`, `_drift_velocity`, `_motion_vel`,
 `_acceleration`, the setpoint and its fraction, `_turn_goal_owns_setpoint`);
 Python reads and writes them only through their descriptors. A ship with no
-mirror row, or whose impulse-engine or pod row was dropped, runs the Python
-reference row until Stage 3e. A ship dropped and later re-registered keeps
-unnamed subsystems (its subsystem refs stay at -2).
+mirror row, or whose impulse engine, a pod, or a ref the impulse fractions
+read (a `_parent_subsystem`, `_parent_ship` or `_property`) lost its row,
+runs the Python reference row until Stage 3e. A ship dropped and later
+re-registered keeps unnamed subsystems (its subsystem refs stay at -2), so
+it too runs the Python row.
 
 Evidence tiers: **measured** = measured on the original through
 stbc-oracle (per PR #14: the `motion_*`, `turnto`, `impulse_matrix` and
