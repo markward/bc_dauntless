@@ -67,7 +67,7 @@ differentials install.
   this tick, and the walk's snapshot is dropped (``_END``).
 """
 import App
-from engine.appc import native_combat, ship_motion, warp_flight
+from engine.appc import native_combat, sets, ship_motion, warp_flight
 from engine.core import frame_profiler as _prof
 
 try:
@@ -160,6 +160,7 @@ def publish_stage() -> None:
     (no Python roster; native App layer Stage 3c, Task 7)."""
     if not native_combat._enabled or _h is None:
         return
+    sets.current_manager_sync()
     publish(None)
 
 
@@ -209,6 +210,7 @@ def _player_handle() -> int:
 def step_all(dt: float) -> None:
     """One motion stage by kernel M over the native roster (module
     docstring)."""
+    sets.current_manager_sync()
     step = _h.combat_motion_step
     mode = _START
     finished = False
@@ -249,3 +251,38 @@ def step_all(dt: float) -> None:
             where = _prof.open_scope()
             _prof.record("motion.kernel" if where == "gl.motion"
                          else "motion.kernel@%s" % where, ms, n)
+
+
+def drift_rocks(dt: float) -> None:
+    """The rock drift stage (``gl.rock_motion``; native App layer Stage 3c,
+    Task 8, spec 2026-11-14 section 4.5): kernel M's ``drift_step`` over the
+    native Rocks roster (``iter_rocks``' order, each set snapshotted when
+    reached), one kernel call per set segment, committed to the rows. A
+    ROW-LESS rock runs the live ``drift.step`` (our design until Stage 3e,
+    section 4.3), counted ``motion_python_rows["no_row"]``; a row the kernel
+    cannot answer is a counted refusal, as in the motion stage."""
+    from engine.appc import drift
+    sets.current_manager_sync()
+    step = _h.combat_rock_drift_step
+    mode = _START
+    finished = False
+    try:
+        while True:
+            with _prof.scope("motion.drift"):
+                stop, rock, refused, calls = step(dt, mode)
+            _counts["native_calls"] += calls
+            if refused:
+                _refused(refused)
+            if stop == DONE:
+                finished = True
+                return
+            _python_rows["no_row"] += 1
+            drift.step(rock, dt)
+            mode = _NEXT
+    finally:
+        if not finished:
+            step(dt, _END)
+        ms, n = _h.combat_compute_take(_KERNEL_M)
+        if n and _prof._enabled:
+            where = _prof.open_scope()
+            _prof.record("motion.kernel@%s" % where, ms, n)

@@ -44,6 +44,9 @@ RELEASED = {
     "combat_motion_step": (
         "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
                   "rows, player, dt, begin, resume)"),
+    "combat_rock_drift_step": (
+        "Motion", "cb::drift_rows(cb::mirror(), dauntless::transform_store(), "
+                  "rows, dt, begin)"),
     "combat_motion_step_rows": (
         "Motion", "cb::motion_step(cb::mirror(), dauntless::transform_store(), "
                   "rows, player, dt, begin, resume)"),

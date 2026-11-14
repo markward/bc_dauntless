@@ -203,6 +203,7 @@ _REQUIRED_BINDINGS = (
     # The native rosters: the motion walk over the set index, its set order
     # (Task 7; combat_motion_step's old explicit-rows form is _rows now).
     "combat_roster", "combat_motion_step_rows", "set_index_set_order",
+    "combat_rock_drift_step",
     # The SDK routes and the walk offset (fire control native only, M8).
     "combat_k1_begin_dumb", "combat_k1_begin_fire", "combat_k1_result",
     "combat_k1_can_fire", "combat_k1_walk_manual_offset",

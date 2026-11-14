@@ -16,6 +16,8 @@ def step(rock, dt: float) -> None:
 
 
 def tick_all(dt: float) -> None:
-    from engine.appc.ship_iter import iter_rocks
-    for rock in iter_rocks():
-        step(rock, dt)
+    """Every rock's drift and spin for one tick: kernel M's drift step over
+    the native rock roster (``native_motion.drift_rocks``); ``step`` above
+    stays the live row for a rock with no mirror row (Stage 3c, Task 8)."""
+    from engine.appc import native_motion
+    native_motion.drift_rocks(dt)

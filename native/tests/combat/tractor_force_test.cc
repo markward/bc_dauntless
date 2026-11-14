@@ -400,3 +400,17 @@ TEST(TractorForce, HoldZeroesTheTargetsVelocityRow) {
                   "0x1.8000000000000p+1}");
     }
 }
+
+// A held target the old Python path never wrote (a Planet or Sun: an
+// ObjectClass with no SetVelocity, whose row records no velocity: state 0)
+// keeps no velocity: the HOLD write is for objects that had one (Task 7
+// review item).
+TEST(TractorForce, HoldLeavesAnObjectWithNoVelocityAlone) {
+    World w;
+    const int64_t s = w.object(kSource, 120.0, 4.0, true, kRot);
+    const int64_t t = w.object(kTarget, 37.5, 2.5);
+    w.m.set_i(t, Field::_velocity_state, 0);
+    w.tractor(s, t, TractorMode::Hold);
+    tractor_force_step(w.m, w.store, {s, t}, kDt);
+    EXPECT_EQ(w.m.object(t)->_velocity_state, 0);
+}

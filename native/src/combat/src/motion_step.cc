@@ -726,6 +726,34 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     return p;
 }
 
+// drift.step as a stage of its own (a rock's: gl.rock_motion), over a row:
+// the transform check plan_step makes, `IsImmobile`, then drift_step. Unlike
+// a ship's setpoint-less branch it neither checks the warp flight nor the
+// arrival slide, never writes the acceleration and has no player exception
+// -- drift.step has none (spec 2026-11-14 section 4.5).
+Plan plan_drift(const Mirror& m, const TransformStore& store, int64_t h,
+                double dt) {
+    Plan p;
+    const ObjectRow* row = h < 0 ? nullptr : m.object(h);
+    if (!row) to_python(MotionReason::NoRow);
+    const ObjectRow& o = *row;
+    if (o.xform_index < 0 || o.xform_gen < 0 ||
+        o.xform_index > std::numeric_limits<uint32_t>::max() ||
+        o.xform_gen > std::numeric_limits<uint32_t>::max() ||
+        !store.valid(static_cast<uint32_t>(o.xform_index),
+                     static_cast<uint32_t>(o.xform_gen)))
+        to_python(MotionReason::BadTransform);
+    const TransformStore::Transform& t =
+        store.at(static_cast<uint32_t>(o.xform_index));
+    const Vec3 pos{t.pos[0], t.pos[1], t.pos[2]};
+    Mat3 R;
+    for (int i = 0; i < 9; ++i) R[i] = t.rot[i];
+    if (o._static || o._stationary) return p;
+    drift_step(o, pos, R, dt, p);
+    p.commit = p.pos_set || p.rot_set;
+    return p;
+}
+
 // Write a computed row: the store pose and the mirror's motion fields (the
 // row owns them: nothing goes back to Python), and, traced, its log entry.
 void commit(Mirror& m, TransformStore& store, int64_t h, uint32_t row,
@@ -769,10 +797,13 @@ void commit(Mirror& m, TransformStore& store, int64_t h, uint32_t row,
 
 }  // namespace
 
-MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
-                         const std::vector<int64_t>& rows, int64_t player,
-                         double dt, int64_t begin, bool resume_past_warp,
-                         bool trace) {
+namespace {
+
+// The walk both stages share: `plan_row(i)` plans rows[i].
+template <class PlanRow>
+MotionResult walk_rows(Mirror& m, dauntless::TransformStore& store,
+                       const std::vector<int64_t>& rows, int64_t begin,
+                       bool trace, PlanRow&& plan_row) {
     const auto n = static_cast<int64_t>(rows.size());
     if (begin < 0 || begin > n)
         throw std::invalid_argument("combat motion: begin " +
@@ -786,8 +817,7 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
     for (int64_t i = begin; i < n; ++i) {
         Plan p;
         try {
-            p = plan_step(m, store, rows[static_cast<size_t>(i)], player, dt,
-                         resume_past_warp && i == begin);
+            p = plan_row(i);
         } catch (const ToPython& e) {
             if (e.reason == MotionReason::NoRow ||
                 e.reason == MotionReason::DroppedRef) {
@@ -818,6 +848,26 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
                    static_cast<uint32_t>(i), p, trace ? &r.writes : nullptr);
     }
     return r;
+}
+
+}  // namespace
+
+MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
+                         const std::vector<int64_t>& rows, int64_t player,
+                         double dt, int64_t begin, bool resume_past_warp,
+                         bool trace) {
+    return walk_rows(m, store, rows, begin, trace, [&](int64_t i) {
+        return plan_step(m, store, rows[static_cast<size_t>(i)], player, dt,
+                         resume_past_warp && i == begin);
+    });
+}
+
+MotionResult drift_rows(Mirror& m, dauntless::TransformStore& store,
+                        const std::vector<int64_t>& rows, double dt,
+                        int64_t begin, bool trace) {
+    return walk_rows(m, store, rows, begin, trace, [&](int64_t i) {
+        return plan_drift(m, store, rows[static_cast<size_t>(i)], dt);
+    });
 }
 
 }  // namespace dauntless::combat

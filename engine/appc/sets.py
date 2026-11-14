@@ -711,6 +711,34 @@ class SetClass(TGEventHandlerObject):
         return results
 
 
+# The manager whose dict feeds the native set order (our design): the
+# module's own g_kSetManager from import, and whatever `current_manager_sync`
+# last found App.g_kSetManager to be.
+_current_manager = None
+
+
+def register_current_manager(mgr) -> None:
+    """Make `mgr` the manager whose _sets pushes the native set order, and
+    push its order now."""
+    global _current_manager
+    _current_manager = mgr
+    if mgr is not None:
+        mgr._sets._push()
+
+
+def current_manager_sync() -> None:
+    """Called at the start of every stage that reads the native roster
+    (motion, rock drift, tractors, publish): if App.g_kSetManager was
+    REPLACED (a test's monkeypatch, a mission harness), register the new one
+    and push its order whole. A module attribute's assignment cannot be
+    hooked, so the stages look; one identity compare."""
+    app = sys.modules.get("App")
+    mgr = getattr(app, "g_kSetManager", None)
+    if mgr is not None and mgr is not _current_manager \
+            and isinstance(mgr, SetManager):
+        register_current_manager(mgr)
+
+
 class _SetDict(dict):
     """``SetManager._sets``: a dict whose every write pushes the set order
     (its values in slot order, with multiplicity) to the native rosters
@@ -729,10 +757,11 @@ class _SetDict(dict):
         self._owner = owner
 
     def _push(self) -> None:
-        # Not _get_set_manager: this also runs while App.py is being imported
-        # (its g_kSetManager's __init__), before the name exists.
-        app = sys.modules.get("App")
-        mgr = getattr(app, "g_kSetManager", None)
+        # The REGISTERED manager (_current_manager), not a lookup of
+        # App.g_kSetManager: this also runs while App.py is being imported,
+        # and while sys.modules["App"] is swapped (hardpoint_override_writer
+        # records against a stand-in), when a lookup would answer wrongly.
+        mgr = _current_manager
         if mgr is self._owner and mgr.__dict__.get("_set_dict") is self:
             from engine.appc import set_index
             set_index.push_set_order(list(dict.values(self)))

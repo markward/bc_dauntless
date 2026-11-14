@@ -205,3 +205,18 @@ def test_reset_clears_the_buffer():
     assert _published()[1]
     nm.reset()
     assert _published() == (0, {})
+
+
+def test_default_roster_leaves_rocks_out():
+    """The publish's default roster (handles None) is the non-rock ships:
+    a rock drifting in the same set is not in the buffer (spec 2026-11-14
+    section 4.5: the publish excludes rocks)."""
+    from engine.rocks.rock import RockClass_Create
+    pSet, a, b = _scene()
+    rock = RockClass_Create(1.0, name="Rock")
+    rock.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
+    pSet.AddObjectToSet(rock, "Rock")
+    ship_motion.tick_all_ship_motion(DT)
+    _, buf = _published()
+    assert sorted(buf) == sorted([a.__dict__["_nslot"], b.__dict__["_nslot"]])
+    assert rock.__dict__["_nslot"] not in buf

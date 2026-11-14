@@ -252,9 +252,15 @@ TractorForceResult tractor_force_step(Mirror& m, TransformStore& store,
     // 4.5; it was Python's SetVelocity after the step, an override of which
     // BC's engine never saw: the Appc contract). After every tractor, as
     // Python's was; nothing in the step reads a velocity.
-    for (const int64_t h : out.zero_velocity)
-        if (m.object(h) != nullptr)
+    for (const int64_t h : out.zero_velocity) {
+        const ObjectRow* o = m.object(h);
+        // Only an object that had a velocity: a row whose _velocity_state is
+        // 0 belongs to a Planet or Sun (an ObjectClass, no SetVelocity: the
+        // old `hasattr(obj, "SetVelocity")` skipped it); a physics object's
+        // row always holds one (state 1, or 2 for a value Python replaced).
+        if (o != nullptr && o->_velocity_state != 0)
             m.set_fv(h, Field::_velocity, {0.0, 0.0, 0.0});
+    }
     return out;
 }
 

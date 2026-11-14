@@ -943,3 +943,57 @@ def test_rock_flag_at_add_and_reclassify():
     finally:
         sets.clear()
         sets.update(saved)
+
+
+def test_set_order_push_survives_a_swapped_app_module(monkeypatch):
+    """A write of the current manager's dict while sys.modules["App"] is
+    swapped (hardpoint_override_writer.record_fn records against a stand-in)
+    still pushes: the manager is registered, not looked up through the
+    module (Task 7 review item)."""
+    import sys
+    import types
+    sets = App.g_kSetManager._sets
+    saved = dict(sets)
+    real_app = sys.modules["App"]
+    try:
+        sets.clear()
+        a = SetClass()
+        monkeypatch.setitem(sys.modules, "App", types.ModuleType("App"))
+        sets["A"] = a
+        monkeypatch.setitem(sys.modules, "App", real_app)
+        assert _order() == [id(a)]
+    finally:
+        sys.modules["App"] = real_app
+        sets.clear()
+        sets.update(saved)
+
+
+def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
+    """Replacing App.g_kSetManager is seen at the next stage
+    (sets.current_manager_sync, the first call of every stage that reads the
+    native roster): the new manager's order is pushed whole, and a write to
+    the old manager's dict no longer pushes."""
+    from engine.appc import sets as sets_mod
+    from engine.appc.sets import SetManager
+    old = App.g_kSetManager
+    saved = dict(old._sets)
+    try:
+        a, b = SetClass(), SetClass()
+        new = SetManager()
+        new._sets["N1"] = a
+        new._sets["N2"] = b
+        monkeypatch.setattr(App, "g_kSetManager", new)
+        sets_mod.current_manager_sync()
+        assert _order() == [id(a), id(b)]
+        old._sets["Old"] = SetClass()
+        assert _order() == [id(a), id(b)]
+        new._sets["N3"] = a
+        assert _order() == [id(a), id(b), id(a)]
+        monkeypatch.undo()
+        sets_mod.current_manager_sync()
+        assert _order() == [id(s) for s in old._sets.values()]
+    finally:
+        old._sets.pop("Old", None)
+        sets_mod.register_current_manager(old)
+        old._sets.clear()
+        old._sets.update(saved)

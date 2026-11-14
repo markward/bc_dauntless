@@ -6245,7 +6245,7 @@ bool contact_nonempty(Host& h, Key set) {
 //    there is read as changed, the set being walked is not;
 //  - a member is a row when its class flags admit it -- a ship (Kind::Ships,
 //    iter_ships) or a ship that is not a rock (Kind::NonRockShips,
-//    iter_non_rock_ships) -- read from the index (pushed at add and by
+//    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from the index (pushed at add and by
 //    native_combat.reclassify, never an isinstance here) when the row is
 //    scanned. An object no set holds any more keeps the flags it had when its
 //    set was reached (our design: Python's isinstance would also see a
@@ -6260,13 +6260,15 @@ bool contact_nonempty(Host& h, Key set) {
 // cursor with Kind::NonRockShips.
 namespace roster {
 
-enum class Kind : int { Ships = 0, NonRockShips = 1 };
+enum class Kind : int { Ships = 0, NonRockShips = 1, Rocks = 2 };
 
 Kind parse_kind(const std::string& kind) {
     if (kind == "ships") return Kind::Ships;
     if (kind == "non_rock_ships") return Kind::NonRockShips;
-    throw std::invalid_argument("roster: kind must be 'ships' or "
-                                "'non_rock_ships', not '" + kind + "'");
+    if (kind == "rocks") return Kind::Rocks;
+    throw std::invalid_argument("roster: kind must be 'ships', "
+                                "'non_rock_ships' or 'rocks', not '" + kind +
+                                "'");
 }
 
 struct Member {
@@ -6331,6 +6333,7 @@ struct Cursor {
             mb.ship = f->is_ship;
             mb.rock = f->is_rock;
         }
+        if (kind == Kind::Rocks) return mb.ship && mb.rock;  // iter_rocks
         return mb.ship && (kind == Kind::Ships || !mb.rock);
     }
 
@@ -6392,6 +6395,12 @@ struct Cursor {
 // The motion walk's cursor, across the Python stops of one stage. Never
 // destroyed (no Py_DECREF after the interpreter is gone).
 Cursor& motion_walk() {
+    static Cursor* c = new Cursor();
+    return *c;
+}
+
+// The rock drift stage's cursor (it never overlaps the motion walk).
+Cursor& drift_walk() {
     static Cursor* c = new Cursor();
     return *c;
 }
@@ -18274,6 +18283,83 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "native_motion.REASONS; refused: [(ship, reason)] rows passed "
               "over, nothing of them written). mode: "
               "native_motion._START / _NEXT / _RESUME_AT / _END.");
+        // THE ROCK DRIFT STAGE (Stage 3c, Task 8; spec 2026-11-14 section
+        // 4.5): gl.rock_motion's drift.step over every rock, in iter_rocks'
+        // order (the native Rocks roster, one kernel call per set segment),
+        // stopping only for a row-less rock, which Python's drift.step runs
+        // (PYTHON_ROW, NoRow; our design until Stage 3e). `resume` is the
+        // row to go on after (-1: begin). Returns (stop, rock or None,
+        // [(rock, reason)] refused, kernel calls made).
+        m.def("combat_rock_drift_step",
+              [](double dt, int mode) {
+                  roster::Cursor& w = roster::drift_walk();
+                  std::vector<std::pair<py::object, int>> refusals;
+                  std::int64_t calls = 0;
+                  std::int64_t begin = 0;
+                  auto result = [&](int stop, py::object rock) {
+                      py::list refused;
+                      for (auto& [o, why] : refusals)
+                          refused.append(py::make_tuple(o, why));
+                      return py::make_tuple(stop, rock, refused, calls);
+                  };
+                  const int done = static_cast<int>(cb::MotionStop::Done);
+                  if (mode == kMotionWalkEnd) {
+                      w.clear();
+                      return result(done, py::none());
+                  }
+                  if (mode == kMotionWalkStart) {
+                      w.begin(roster::Kind::Rocks);
+                      if (!w.next_set()) {
+                          w.clear();
+                          return result(done, py::none());
+                      }
+                  } else if (mode == kMotionWalkNext) {
+                      if (w.at < 0 ||
+                          w.at >= static_cast<std::int64_t>(w.pos.size()))
+                          throw std::logic_error(
+                              "combat_rock_drift_step: no stop to resume");
+                      w.rescan_after(static_cast<std::size_t>(w.at), false);
+                      begin = w.at + 1;
+                  } else {
+                      throw std::invalid_argument(
+                          "combat_rock_drift_step: mode " +
+                          std::to_string(mode));
+                  }
+                  try {
+                      for (;;) {
+                          const std::vector<std::int64_t>& rows = w.handles;
+                          w.at = -1;
+                          cb::MotionResult r = released_compute(
+                              ComputeSite::Motion, [&] {
+                                  return cb::drift_rows(cb::mirror(), dauntless::transform_store(), rows, dt, begin);
+                              });
+                          ++calls;
+                          for (const cb::MotionRefusal& f : r.refused)
+                              refusals.emplace_back(
+                                  py::reinterpret_borrow<py::object>(
+                                      w.row(static_cast<std::size_t>(f.at))),
+                                  static_cast<int>(f.reason));
+                          if (r.stop != cb::MotionStop::Done) {
+                              w.at = r.at;
+                              return result(
+                                  static_cast<int>(r.stop),
+                                  py::reinterpret_borrow<py::object>(
+                                      w.row(static_cast<std::size_t>(r.at))));
+                          }
+                          if (!w.next_set()) break;
+                          begin = 0;
+                      }
+                  } catch (...) {
+                      w.clear();
+                      throw;
+                  }
+                  w.clear();
+                  return result(done, py::none());
+              },
+              py::arg("dt"), py::arg("mode"),
+              "The rock drift stage by kernel M over the native rock roster: "
+              "(stop, rock, refused, calls); mode native_motion._START / "
+              "_NEXT / _END.");
         // Kernel M over explicit rows (tests: the kernel differentials):
         // one released_compute around motion_step alone, from rows[begin].
         // ValueError: `begin` out of range.

@@ -360,3 +360,25 @@ def test_unnamed_tractor_is_never_handed_to_python(world, monkeypatch,
     # The intent and the grip are as they were: nothing ran the generic
     # held-weapon path on the tractor.
     assert tractors.IsEngaged() and _lit(g)
+
+
+def test_tractor_default_roster_includes_rocks():
+    """The tractor step's default roster (ships None) is iter_ships' (rocks
+    INCLUDED), not the non-rock ships': a row-less rock in a set is counted
+    in the step's row_less (the 5th element), a row-less ship likewise, and
+    a rock with its row is not (Task 7 review item)."""
+    import App
+    from engine.appc import native_combat as nc
+    from engine.rocks.rock import RockClass_Create
+    from engine.appc.sets import SetClass
+    nc.configure({})
+    pSet = SetClass()
+    App.g_kSetManager._sets["TR"] = pSet
+    try:
+        rock = RockClass_Create(1.0, name="TRock")
+        pSet.AddObjectToSet(rock, "TRock")
+        assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 0
+        nc._drop(rock)
+        assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 1
+    finally:
+        App.g_kSetManager._sets.pop("TR", None)

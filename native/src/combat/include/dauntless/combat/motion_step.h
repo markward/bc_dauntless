@@ -129,4 +129,13 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
                          double dt, int64_t begin, bool resume_past_warp,
                          bool trace = false);
 
+// drift.step over `rows` (the rock roster's Object handles), from rows[begin]:
+// each row's pose by its `_velocity` / `_angular_velocity`, nothing else
+// written. A row-less one stops PythonRow (NoRow: drift.step runs live, as
+// for a row-less ship); a row it cannot answer is refused as in motion_step.
+// MotionResult::at / refused are positions in `rows`.
+MotionResult drift_rows(Mirror& m, dauntless::TransformStore& store,
+                        const std::vector<int64_t>& rows, double dt,
+                        int64_t begin, bool trace = false);
+
 }  // namespace dauntless::combat

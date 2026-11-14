@@ -1031,3 +1031,29 @@ def test_row_less_ship_mid_set():
         ship_motion.tick_all_ship_motion(DT)
     assert seen == [(nm._START, nm.PYTHON_ROW, "Odd", 1),
                     (nm._NEXT, nm.DONE, None, 1)], seen
+
+
+def test_resume_at_rereads_the_stopped_rows_handle(monkeypatch):
+    """After a warp row's Python step returns False the walk resumes AT the
+    row with its handle read again (roster::Cursor::rescan_after with
+    reread_stop): a step that gave the ship a new mirror row (drop + register,
+    here) is met on the NEW row, not handed to Python as a stale handle's
+    NoRow (Task 7 review item)."""
+    w_ship = []
+
+    def spy(ship, dt):
+        old = ship.__dict__["_nslot"]
+        nc._drop(ship)
+        nc.register(ship, "Object")
+        assert ship.__dict__["_nslot"] != old
+        w_ship.append(ship)
+        return False
+
+    monkeypatch.setattr(warp_flight, "step", spy)
+    a, w, c = _warp_scene()
+    nm.reset()
+    ship_motion.tick_all_ship_motion(DT)
+    assert w_ship == [w]
+    # The kernel met the NEW row (whatever it then did with it: a stale
+    # handle would read as NoRow and run the Python row).
+    assert nm.counts()["motion_python_rows"] == NO_ROW

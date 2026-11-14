@@ -966,6 +966,9 @@ def TacticalControlWindow_Create():
     # place regardless of which call site the SDK uses to reach the window.
     return TacticalControlWindow.GetInstance()
 g_kSetManager = SetManager()
+# The manager whose dict feeds the native set order (sets.py _SetDict).
+from engine.appc.sets import register_current_manager as _register_set_manager
+_register_set_manager(g_kSetManager)
 g_kModelManager = ModelManager()
 g_kAnimationManager = AnimationManager()
 g_kMusicManager = MusicManager()
