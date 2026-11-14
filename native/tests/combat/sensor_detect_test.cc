@@ -189,6 +189,7 @@ TEST(SensorDetect, ConditionUsesPropertyMaxCondition) {
     int64_t o = w.ship(0, 0, 0, 100.0);
     int64_t s = w.sensor(o);
     int64_t p = w.m.register_row(Kind::Property);
+    w.m.set_i(p, Field::MaxCondition_ok, 1);
     w.m.set_ref(s, Field::_property, p);
     w.m.set_f(s, Field::_condition, 50.0);
     w.m.set_f(s, Field::_max_condition, 100.0);
@@ -202,6 +203,25 @@ TEST(SensorDetect, ConditionUsesPropertyMaxCondition) {
     w.m.set_f(p, Field::MaxCondition, 400.0);
     w.m.set_f(s, Field::_condition, kNaN);
     EXPECT_EQ(effective_sensor_range(w.m, o), 100.0);
+}
+
+TEST(SensorDetect, MaxConditionNotOkIsAnUnnamedRef) {
+    // Stage 3e Task 3: MaxCondition_ok 0 (a value the row could not hold,
+    // the row kept) makes GetMaxCondition refuse as for a _property the
+    // mirror cannot name: every caller's UnnamedRef path.
+    World w;
+    int64_t o = w.ship(0, 0, 0, 100.0);
+    int64_t s = w.sensor(o);
+    int64_t p = w.m.register_row(Kind::Property);
+    w.m.set_ref(s, Field::_property, p);
+    w.m.set_f(s, Field::_condition, 50.0);
+    w.m.set_f(s, Field::_max_condition, 100.0);
+    w.m.set_i(p, Field::MaxCondition_ok, 1);
+    EXPECT_EQ(subsystem_max_condition(w.m, *w.m.subsystem(s)), 100.0);
+    w.m.set_i(p, Field::MaxCondition_ok, 0);
+    EXPECT_THROW(subsystem_max_condition(w.m, *w.m.subsystem(s)),
+                 UnnamedRef);
+    EXPECT_THROW(condition_percentage(w.m, *w.m.subsystem(s)), UnnamedRef);
 }
 
 TEST(SensorDetect, SensorlessObserverUsesDial) {

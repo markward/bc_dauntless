@@ -112,6 +112,7 @@ struct World {
         m.set_f(p, Field::MaxRepairPoints, points);
         m.set_i(p, Field::NumRepairTeams, teams);
         m.set_i(p, Field::repair_props_ok, 1);
+        m.set_i(p, Field::MaxCondition_ok, 1);
         return p;
     }
 
@@ -149,6 +150,7 @@ struct World {
         m.set_f(p, Field::MainConduitCapacity, main_cap);
         m.set_f(p, Field::BackupConduitCapacity, backup_cap);
         m.set_i(p, Field::power_props_ok, 1);
+        m.set_i(p, Field::MaxCondition_ok, 1);
         return p;
     }
 

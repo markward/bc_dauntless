@@ -164,6 +164,8 @@ struct World {
     int64_t prop(int64_t groups) {
         const int64_t p = m.register_row(Kind::Property);
         m.set_i(p, Field::_groups, groups);
+        m.set_i(p, Field::groups_ok, 1);
+        m.set_i(p, Field::chains_ok, 1);
         return p;
     }
 
@@ -655,6 +657,7 @@ TEST(K1, GroupWalkAdvancesOnDryGroup) {
     const int64_t b1 = w.bank("b1", sys);
     const int64_t sp = w.m.register_row(Kind::Property);
     w.m.set_id_lists(sp, Field::_firing_chains, {{1, 2}});
+    w.m.set_i(sp, Field::chains_ok, 1);
     w.m.set_ref(sys, Field::_property, sp);
     w.m.set_ref(b0, Field::_property, w.prop(1));  // group 1
     w.m.set_ref(b1, Field::_property, w.prop(2));  // group 2
@@ -866,6 +869,18 @@ TEST(K1, NoFireBeforeAnyWrite) {
     no_fire([](World& w, I ship, I, I, I) {
         w.m.set_i(ship, Field::has_posed_parts, 1);
     }, K1NoFire::PartStale);
+    // Stage 3e Task 3: a Property value the row could not hold (its ok
+    // flag 0, the row kept): the system's chains, a weapon's groups.
+    no_fire([](World& w, I, I, I sys, I) {
+        const int64_t sp = w.prop(0);
+        w.m.set_i(sp, Field::chains_ok, 0);
+        w.m.set_ref(sys, Field::_property, sp);
+    }, K1NoFire::PropertyValue);
+    no_fire([](World& w, I, I, I, I b0) {
+        const int64_t bp = w.prop(1);
+        w.m.set_i(bp, Field::groups_ok, 0);
+        w.m.set_ref(b0, Field::_property, bp);
+    }, K1NoFire::PropertyValue);
     no_fire([](World& w, I, I t, I sys, I) {
         w.m.set_ids(sys, Field::_target_list, {t, kRefUnrepresentable});
     }, K1NoFire::StaleRow);
@@ -932,6 +947,7 @@ TEST(K1, CountsAndKinds) {
     EXPECT_EQ(static_cast<int>(K1Kind::kCount), 1);
     EXPECT_STREQ(k1_no_fire_name(K1NoFire::Launch), "launch");
     EXPECT_STREQ(k1_no_fire_name(K1NoFire::IsDead), "is_dead");
+    EXPECT_STREQ(k1_no_fire_name(K1NoFire::PropertyValue), "property_value");
     World w;
     const int64_t ship = w.ship("ship");
     const int64_t t = w.object("t", 0.0, 50.0, 0.0);

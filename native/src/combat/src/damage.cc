@@ -130,12 +130,15 @@ void run(Mirror& m, DamageOut& out, Body&& body) {
 }
 
 // ShipSubsystem.GetMaxCondition (subsystems.py): the property template's
-// MaxCondition when set and > 0, else _max_condition.
+// MaxCondition when set and > 0, else _max_condition. A MaxCondition the
+// row could not hold (MaxCondition_ok 0; Stage 3e, our design) falls back
+// as an unnamed _property does: the caller's Python body answers.
 double max_condition(const Mirror& m, const SubsystemRow& s) {
     if (s._property != -1) {
         if (s._property == kRefUnrepresentable) fall_back("_property");
         const PropertyRow* p = m.property(s._property);
         if (!p) fall_back("_property");
+        if (p->MaxCondition_ok != 1) fall_back("_property MaxCondition");
         if (p->MaxCondition_set && p->MaxCondition > 0.0) return p->MaxCondition;
     }
     return s._max_condition;

@@ -341,6 +341,17 @@ enum class Field : int32_t {
     // write of `_alert_level`. Python stays the authority for both; an
     // overridden GetTarget / GetAlertLevel is not read (the Appc contract).
     has_target, alert_level,
+    // Stage 3e Task 3 (spec 2026-11-14 §2.4; our design). Property: one ok
+    // flag per hardpoint value a mod script may set to something the row
+    // cannot hold, as power_props_ok / repair_props_ok: MaxCondition_ok
+    // (float(MaxCondition) converts, or it is unset), groups_ok
+    // (int(_groups) converts and fits int64), chains_ok (every chain an
+    // (label, groups) pair whose ids convert and fit). A value that does
+    // not is stored neutral (0.0 / 0 / no chains) with its flag 0, and the
+    // row is kept: every native reader of it refuses, counted (the damage
+    // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
+    // fire control's K1NoFire::PropertyValue). 1 for every stock hardpoint.
+    MaxCondition_ok, groups_ok, chains_ok,
     kCount
 };
 
@@ -665,6 +676,9 @@ struct PropertyRow {
     // Cloak and repair native (Field comment above).
     double MaxRepairPoints = 0.0;
     int64_t NumRepairTeams = 0, repair_props_ok = 0;
+    // Stage 3e Task 3 (Field comment above): 0 until pushed, so a row no
+    // push has filled refuses rather than reading a neutral value.
+    int64_t MaxCondition_ok = 0, groups_ok = 0, chains_ok = 0;
 };
 
 struct AmmoRow {

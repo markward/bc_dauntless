@@ -119,7 +119,8 @@ const char* k1_no_fire_name(K1NoFire w) {
         "part_stale",     "unslotted_ship", "gate",
         "structure",      "not_k1_system",  "can_fire",
         "decision",       "launch",         "walk",
-        "reseed",         "retry",          "is_dead"};
+        "reseed",         "retry",          "is_dead",
+        "property_value"};
     static_assert(std::size(kNames) == static_cast<size_t>(K1NoFire::kCount));
     const auto i = static_cast<size_t>(w);
     return i < std::size(kNames) ? kNames[i] : "?";
@@ -795,10 +796,14 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
     if (kind == kPulseSystem && !any_alive) return K1NoFire::PulseShipTarget;
 
     // GetFiringChains: the property (None reads []); group ids >= 0 (a
-    // negative id raises in IsMemberOfGroup's shift).
+    // negative id raises in IsMemberOfGroup's shift). Chains the row could
+    // not hold (chains_ok 0, stored empty; Stage 3e, our design): no fire.
+    // Checked here only: no Python runs inside a session, so neither flag
+    // can change before active_chain_groups / the group mask read them.
     if (s->_property != -1) {
         const PropertyRow* p = m_.property(s->_property);
         if (!p) return K1NoFire::StaleRow;
+        if (p->chains_ok != 1) return K1NoFire::PropertyValue;
         for (const auto& chain : p->_firing_chains)
             for (const int64_t g : chain)
                 if (g < 0) return K1NoFire::Structure;
@@ -815,8 +820,13 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
         } catch (const std::invalid_argument&) {
             return K1NoFire::StaleRow;
         }
-        if (w->_property != -1 && !m_.property(w->_property))
-            return K1NoFire::StaleRow;
+        if (w->_property != -1) {
+            const PropertyRow* wp = m_.property(w->_property);
+            if (!wp) return K1NoFire::StaleRow;
+            // A Groups mask the row could not hold (groups_ok 0, stored 0;
+            // Stage 3e): no fire.
+            if (wp->groups_ok != 1) return K1NoFire::PropertyValue;
+        }
         // A posed ship's leaf mount is read through its part slot
         // (mount_position): one that is not current is Python's.
         Vec3 local;

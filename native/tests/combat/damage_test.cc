@@ -433,6 +433,26 @@ TEST(Damage, SetMaxConditionRefusalLeavesNothingToUndo) {
     EXPECT_EQ(out.undo.size(), undo);
 }
 
+TEST(Damage, APropertyWhoseMaxConditionIsNotOkRefuses) {
+    // Stage 3e Task 3: a Property row whose MaxCondition the row could not
+    // hold (MaxCondition_ok 0, the value stored neutral) is kept, and the
+    // chain's GetMaxCondition refuses, as for a _property it cannot name:
+    // the caller's Python body runs (`unrepresentable`).
+    World w;
+    DamageOut out;
+    const int64_t p = w.m.register_row(Kind::Property);
+    w.m.set_i(p, Field::MaxCondition_ok, 1);
+    w.m.set_ref(w.sensor, Field::_property, p);
+    set_condition(w.m, w.sensor, 150.0, -1, -1, out);   // answered
+    const size_t entries = out.entries.size(), undo = out.undo.size();
+    w.m.set_i(p, Field::MaxCondition_ok, 0);
+    EXPECT_THROW(set_condition(w.m, w.sensor, 120.0, -1, -1, out),
+                 std::invalid_argument);
+    EXPECT_EQ(w.cond(w.sensor), 150.0);
+    EXPECT_EQ(out.entries.size(), entries);
+    EXPECT_EQ(out.undo.size(), undo);
+}
+
 TEST(Damage, AHitOnAnObjectThatIsNoShipClassIsAClassRefusal) {
     // The native hit stands in for a ShipClass's only (is_ship_class: Stage
     // 3e merged dmg_ship into it). Every Subsystem row is a ShipSubsystem's,

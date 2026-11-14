@@ -421,7 +421,9 @@ def test_unencodable_value_raises_and_keeps_the_row():
     assert _dump(sub)["_base_sensor_range"] == 0.5
 
 
-def test_unencodable_property_max_condition_unregisters_the_property():
+def test_unencodable_property_max_condition_keeps_the_row_not_ok():
+    """Stage 3e spec §2.4: the row is kept, the value stored neutral with
+    MaxCondition_ok 0 (its readers refuse: test_stage3e_property_ok.py)."""
     nc.configure({})
     from engine.appc.properties import SensorProperty
     from engine.appc.subsystems import SensorSubsystem
@@ -430,9 +432,10 @@ def test_unencodable_property_max_condition_unregisters_the_property():
     sub.SetProperty(prop)
     h = _slot(prop)
     prop.SetMaxCondition("not a float")
-    assert "_nslot" not in prop.__dict__
-    with pytest.raises(ValueError):
-        _h.combat_dump(h)
+    assert prop.__dict__["_nslot"] == h
+    row = _h.combat_dump(h)
+    assert (row["MaxCondition_ok"], row["MaxCondition_set"],
+            row["MaxCondition"]) == (0, 0, 0.0)
 
 
 class _FakeSensors:

@@ -211,12 +211,15 @@ bool _is_offline(const Mirror& m, const SubsystemRow* sub) {
 }
 
 // ShipSubsystem.GetMaxCondition (subsystems.py:732): the property template's
-// MaxCondition when set and > 0, else _max_condition.
+// MaxCondition when set and > 0, else _max_condition. A MaxCondition the
+// row could not hold (MaxCondition_ok 0; Stage 3e, our design) is an
+// UnnamedRef, as an unnamed _property is: each caller's refusal.
 double GetMaxCondition(const Mirror& m, const SubsystemRow& s) {
     if (s._property != -1) {
         if (s._property == kRefUnrepresentable) unnamed_ref("_property");
         const PropertyRow* p = m.property(s._property);
         if (!p) unnamed_ref("_property");
+        if (p->MaxCondition_ok != 1) unnamed_ref("_property MaxCondition");
         if (p->MaxCondition_set && p->MaxCondition > 0.0) return p->MaxCondition;
     }
     return s._max_condition;

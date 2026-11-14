@@ -4953,19 +4953,54 @@ def _power_property_values(prop) -> dict:
     return vals
 
 
+_UNHELD = (TypeError, ValueError, OverflowError)
+
+
+def _chain_values(d) -> tuple:
+    """(chains, chains_ok): each chain's group ids, int() of each and in
+    int64 range; ([], 0) when any does not convert (Stage 3e, our design:
+    the row keeps no partial chain)."""
+    try:
+        chains = []
+        for _label, groups in d.get("_firing_chains") or ():
+            ids = [int(g) for g in groups]
+            for g in ids:
+                _int64(g)
+            chains.append(ids)
+        return chains, 1
+    except _UNHELD:
+        return [], 0
+
+
 def _property_values(prop) -> dict:
+    """Every value a Property row mirrors, read from the object, and the
+    rows' ok flags. Never raises (Stage 3e spec §2.4; our design): a
+    hardpoint value the row cannot hold -- a mod script may set any -- is
+    stored neutral with its flag 0 (MaxCondition_ok, groups_ok, chains_ok,
+    power_props_ok, repair_props_ok), and every native reader of it
+    refuses, counted. Stock hardpoints are numeric: every flag is 1."""
     pm = prop._data.get(("MaxCondition", ()))
     d = prop.__dict__
     # Only a WeaponSystemProperty carries chains (WeaponSystem.GetFiringChains
     # reads [] from any other); every WeaponProperty may carry Groups.
-    chains = d.get("_firing_chains") or ()
-    vals = {"_firing_chains": [[int(g) for g in groups]
-                               for _label, groups in chains],
-            "_groups": int(d.get("_groups", 0))}
+    chains, chains_ok = _chain_values(d)
+    try:
+        groups = int(d.get("_groups", 0))
+        _int64(groups)
+        groups_ok = 1
+    except _UNHELD:
+        groups, groups_ok = 0, 0
+    vals = {"_firing_chains": chains, "chains_ok": chains_ok,
+            "_groups": groups, "groups_ok": groups_ok}
     if pm is None:
-        vals.update(MaxCondition_set=0, MaxCondition=0.0)
+        vals.update(MaxCondition_set=0, MaxCondition=0.0, MaxCondition_ok=1)
     else:
-        vals.update(MaxCondition_set=1, MaxCondition=float(pm))
+        try:
+            vals.update(MaxCondition_set=1, MaxCondition=float(pm),
+                        MaxCondition_ok=1)
+        except _UNHELD:
+            vals.update(MaxCondition_set=0, MaxCondition=0.0,
+                        MaxCondition_ok=0)
     vals.update(_power_property_values(prop))
     vals.update(_repair_property_values(prop))
     return vals
@@ -5061,26 +5096,24 @@ def push_ids(obj, field: str, ids) -> None:
 def push_property(prop) -> None:
     """A property value the mirror holds was written: a data-bag entry of
     MIRRORED_PROPERTY_FIELDS (MaxCondition, the five power values, the two
-    repair values), SetGroups or SetFiringChainString."""
+    repair values), SetGroups or SetFiringChainString. A value the row
+    cannot hold is stored neutral with its ok flag 0 (_property_values), and
+    the row is kept (Stage 3e): only a stale handle drops it (_call)."""
     if _enabled:
         h = prop.__dict__.get("_nslot")
         if h is None:
             return
-        try:
-            vals = _property_values(prop)
-        except (TypeError, ValueError, OverflowError):
-            _drop(prop)  # not representable: never leave a stale row
-            return
-        _call(prop, _h.combat_set_i, h, _fid("MaxCondition_set"),
-              vals["MaxCondition_set"])
-        if "_nslot" in prop.__dict__:
-            _call(prop, _h.combat_set_f, h, _fid("MaxCondition"),
-                  vals["MaxCondition"])
-        if "_nslot" in prop.__dict__:
-            _call(prop, _h.combat_set_i, h, _fid("_groups"), vals["_groups"])
-        if "_nslot" in prop.__dict__:
-            _call(prop, _h.combat_set_id_lists, h, _fid("_firing_chains"),
-                  vals["_firing_chains"])
+        vals = _property_values(prop)
+        # Each value, then its flag (main thread: no reader in between).
+        for name, setter in (("MaxCondition_set", _h.combat_set_i),
+                             ("MaxCondition", _h.combat_set_f),
+                             ("MaxCondition_ok", _h.combat_set_i),
+                             ("_groups", _h.combat_set_i),
+                             ("groups_ok", _h.combat_set_i),
+                             ("_firing_chains", _h.combat_set_id_lists),
+                             ("chains_ok", _h.combat_set_i)):
+            if "_nslot" in prop.__dict__:
+                _call(prop, setter, h, _fid(name), vals[name])
         for name in POWER_PROPERTY_FIELDS:
             if "_nslot" in prop.__dict__:
                 _call(prop, _h.combat_set_f, h, _fid(name), vals[name])
@@ -6434,10 +6467,7 @@ def audit_mirror() -> None:
         name = type(obj).__name__
         expected = dict(_flags(obj, h))
         if (h >> _KIND_SHIFT) == _kind("Property"):
-            try:
-                expected.update(_property_values(obj))
-            except (TypeError, ValueError, OverflowError):
-                _failures.append((name, "MaxCondition"))
+            expected.update(_property_values(obj))
         if ((h >> _KIND_SHIFT) == _kind("Subsystem")
                 and expected["weapon_kind"] == 6):
             # Resolved afresh, NOT from the cache the push used: a stale cache
