@@ -161,9 +161,12 @@ def test_crew_hit_reactions_and_fired_timers_do_not_pile_up(world):
     assert third[0] <= second[0] + 50, (first, second, third)
 
 
-# Never played (our builder walks) or fired and dropped (timers): none of
-# these may survive a battle in the strong registry.
-_LEAKED_KINDS = ("TGTimer", "TGSequence", "TGAnimAction")
+# Never played (our builder walks), fired and dropped (timers) or played to
+# completion (QuickBattle.StartSimulation's standalone CharacterAction and its
+# one-TGScriptAction sequence): none of these may pile up across battles in
+# the strong registry.
+_LEAKED_KINDS = ("TGTimer", "TGSequence", "TGAnimAction", "CharacterAction",
+                 "TGScriptAction")
 
 
 def test_engineering_power_bars_do_not_pile_up(world):

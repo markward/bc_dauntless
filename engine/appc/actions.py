@@ -11,6 +11,7 @@ still resolve fully synchronously within the launching Play() call; only real
 delays or deferred completions span frames.  See
 docs/superpowers/specs/2026-06-11-action-sequence-timing-design.md.
 """
+import functools
 import re
 import sys
 import traceback
@@ -74,7 +75,29 @@ def _is_speech(action) -> bool:
                                            CharacterAction.AT_SAY_LINE_AFTER_TURN))
 
 
+def _registering(fn):
+    """`fn` (an action's Play or Start), re-registering the action first: a
+    finished action left the id registry (TGAction.Completed), and a replay
+    is findable by id while it plays."""
+    @functools.wraps(fn)
+    def play(self, *args, **kwargs):
+        register(self)
+        return fn(self, *args, **kwargs)
+    play._registers = True
+    return play
+
+
 class TGAction(TGEventHandlerObject):
+    def __init_subclass__(cls, **kwargs):
+        # Every action class's own Play/Start re-registers, whichever of them
+        # it overrides (28 classes across engine/appc), so the rule needs no
+        # line in each one.
+        super().__init_subclass__(**kwargs)
+        for name in ("Play", "Start"):
+            fn = cls.__dict__.get(name)
+            if fn is not None and not getattr(fn, "_registers", False):
+                setattr(cls, name, _registering(fn))
+
     def __init__(self):
         super().__init__()
         self._completed_events: list[TGEvent] = []
@@ -100,6 +123,16 @@ class TGAction(TGEventHandlerObject):
         self._completed_events.clear()
         for ev in events:
             App.g_kEventManager.AddEvent(ev)
+        # A finished action stops resolving by id, as a finished sequence does
+        # (TGSequence.Completed); playing it again re-registers it (every
+        # class's Play/Start, _registering). Left registered, every action a script played
+        # stayed for the session: QuickBattle.StartSimulation's standalone
+        # CharacterAction and its one-action sequence, every battle. OUR
+        # design: BC's TGAction lifetime is in Appc. The SDK only looks up
+        # actions still playing (E2M0 CheckSub*Done, MissionLib.ViewscreenOn
+        # pass the id of one that returned 1), and E1M1's text-banner lookup
+        # guards for None. Completion events hold the object, not its id.
+        unregister(self.GetObjID())
 
     def _complete_after(self, duration_real_s, on_elapsed=None,
                         mgr=None) -> None:
@@ -202,6 +235,9 @@ class TGAction(TGEventHandlerObject):
 
     def Restart(self) -> None:
         self.Play()
+
+
+TGAction.Play = _registering(TGAction.Play)
 
 
 class TGNullAction(TGAction):
