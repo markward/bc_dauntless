@@ -19759,7 +19759,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       });
                   // THE ENTRIES, in walk order: their state is already in
                   // the mirror (the rows own it), so they are queued now,
-                  // whatever happens to the repair writes below (rule F5).
+                  // whatever happens to the repair piece's entry batch
+                  // below (rule F5).
                   subsys_append_entries(s.entries);
                   // The repair piece's condition writes (damage.h
                   // set_condition, killer None), every ship's: the rows

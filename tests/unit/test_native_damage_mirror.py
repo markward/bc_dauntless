@@ -214,6 +214,24 @@ def test_condition_watchers_are_mirrored():
     _clean()
 
 
+def test_the_audit_checks_an_adopted_watcher_by_its_check_count_only(
+        monkeypatch):
+    """Stage 3d spec §5 (final review M7): the row owns an adopted
+    watcher's value, so the audit does not compare it (it would compare the
+    row with itself); a check added behind the watcher's methods is still
+    caught."""
+    sensor = _ship().GetSensorSubsystem()
+    watcher = sensor.GetConditionWatcher()
+    sensor.GetCombinedPercentageWatcher()
+    real = nc._cond_watch_state
+    monkeypatch.setattr(nc, "_cond_watch_state",
+                        lambda sub, which: (real(sub, which)[0], 99.0))
+    _clean()
+    watcher.__dict__["_checks"][object()] = None     # behind its methods
+    nc.audit_mirror()
+    assert nc.audit_failures() == [("SensorSubsystem", "cond_watch_checks")]
+
+
 def test_a_watcher_the_chain_cannot_stand_in_for_reads_minus_one():
     class Odd(FloatRangeWatcher):
         pass

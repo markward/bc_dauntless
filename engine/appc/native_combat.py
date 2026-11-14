@@ -1112,9 +1112,18 @@ class OwnedScalar(OwnedField):
     value the row cannot hold raises TypeError at the assignment, with or
     without a row, and changes nothing, as OwnedPoint and OwnedOptTuple do;
     the 3a/3b OwnedField drops the object's row instead, which would stop
-    the ship. A float takes what float() takes but a string (a number,
-    never a numeric string, as OwnedPoint); a bool what has a truth value.
-    The value is stored as given (the row encodes it as before)."""
+    the ship. Four kinds, each what it accepts and what it stores (with
+    no row the value as stored sits in __dict__; with one, the row's
+    encoding, _encode):
+      float    what float() takes but a string (a number, never a numeric
+               string, as OwnedPoint); stored as given, the row a double;
+      bool     what has a truth value; stored as given, the row 0 / 1;
+      int      an int, a bool or an integral float within int64 (Stage 3d;
+               NaN, an infinity, a fraction or an out-of-range value
+               raises); stored as int(value), the row an int64;
+      IS_TRUE  a flag its readers test with `is True` (_radiation_out):
+               what has a truth value; stored as given, the row
+               `value is True` (so 1 reads not out)."""
 
     def __init__(self, type_=float, key=None) -> None:
         if type_ not in (float, bool, int, IS_TRUE):
@@ -6505,15 +6514,15 @@ def _audit_watch_checks(weapon, row, name) -> None:
 
 
 def _audit_cond_watch(sub, row, name) -> None:
-    """Each condition watcher's check count and (an adopted one's) value,
-    as the watcher holds them NOW: a check added behind its methods is
-    caught, not only a missed push."""
-    for which, (_slot, cf, vf) in _COND_WATCH_SLOTS.items():
-        n, v = _cond_watch_state(sub, which)
+    """Each condition watcher's check count as the watcher holds it NOW: a
+    check added behind its methods is caught, not only a missed push. An
+    adopted watcher's value is not compared: the row owns it (Stage 3d
+    spec §5, the owned fields leave the audit), so the watcher's read IS
+    the row's."""
+    for which, (_slot, cf, _vf) in _COND_WATCH_SLOTS.items():
+        n, _v = _cond_watch_state(sub, which)
         if row[cf] != n:
             _failures.append((name, cf))
-        if n >= 0 and v.hex() != float(row[vf]).hex():
-            _failures.append((name, vf))
 
 
 def _audit_set(pSet, row, name) -> None:
@@ -8702,7 +8711,10 @@ def damage_counts() -> dict:
     call's fallback). `conditions` counts the condition writes made
     through set_condition (a SetCondition from Python); the
     native subsystem stage's repair writes (subsystem_step.h THE REPAIR
-    PIECE) call damage.h's set_condition directly and are not counted."""
+    PIECE) call damage.h's set_condition directly and are not counted.
+    set_max_condition's successes are not counted; its refusals add to
+    `fallbacks` (with their reason in damage_python_calls). An off-main
+    call deferred to the drain counts nothing here until its replay."""
     return dict(_dmg_counts)
 
 
@@ -8745,10 +8757,11 @@ def _dmg_context() -> tuple:
     return ctx
 
 
-def _dmg_call(fn, *args) -> bool:
+def _dmg_call(fn, *args) -> "bool | str":
     """`fn(*args)` (a native damage binding) under the reused applier
     context (the previous one restored: a K1/K2 session's), its pins
-    emptied after. A call made while it is already installed (an enclosing
+    emptied after. Passes the binding's answer through: True (done),
+    False, or a refusal's reason str (damage_python_calls' key). A call made while it is already installed (an enclosing
     native call's) gets a fresh one of its own."""
     ctx = _dmg_context()
     prev = _h.combat_set_applier(ctx)

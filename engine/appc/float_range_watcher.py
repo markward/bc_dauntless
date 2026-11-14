@@ -91,7 +91,11 @@ class _WatchedValue:
     `cond_watch_value` / `comb_watch_value` by `_cond_which` (Stage 3d;
     native_combat.cond_watch_row_value): the native damage chain writes it
     there, with no copy back. An unadopted watcher never leaves its
-    dict."""
+    dict. A write made off the main thread (the row setters refuse it)
+    lands in the dict, and that shadow then wins over the row on every
+    read until a main-thread write pops it; no engine code makes one
+    (Stage 3d: an off-main damage call is deferred to the main thread's
+    drain, native_combat OFF THE MAIN THREAD)."""
 
     def __get__(self, obj, owner=None):
         if obj is None:
