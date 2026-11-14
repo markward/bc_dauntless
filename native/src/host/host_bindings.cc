@@ -7079,7 +7079,29 @@ bool read_position(PyObject* o, double out[3]) {
 }
 
 // PhysicsObjectClass.GetVelocityTG: TGPoint3(v.x, v.y, v.z) of `_velocity`.
+// `_velocity` is owned by the object's mirror row since Stage 3c (an
+// OwnedPoint, spec 2026-11-14 section 4.1; our design), so with a live
+// Object row the value is the row's Vec3, read here with no Python code run
+// (the attribute would run the descriptor's __get__: final review I-1), as
+// fire::read_acceleration reads `_acceleration`. A row state other than 1
+// is no value the getter returns (0 unset: AttributeError; 2
+// unrepresentable: TypeError), so the read declines. Only a row-less object
+// is read through the attribute (its plain __dict__ value).
 bool read_velocity(PyObject* o, double out[3]) {
+    namespace cb = dauntless::combat;
+    if (PyObject* d = k0_dict_of(o)) {
+        const std::int64_t h =
+            k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
+        if (h >= 0) {
+            if (const cb::ObjectRow* row = cb::mirror().object(h)) {
+                if (row->_velocity_state != 1) return false;
+                out[0] = row->_velocity[0];
+                out[1] = row->_velocity[1];
+                out[2] = row->_velocity[2];
+                return true;
+            }
+        }
+    }
     PyObject* v = PyObject_GetAttr(o, host().s_velocity);
     if (v == nullptr) {
         PyErr_Clear();

@@ -354,12 +354,21 @@ def test_a_type_with_no_dict_attribute_does_not_raise_on_a_memo_hit():
     for o, x in ((a, 3.0), (b, 30.0)):
         o.SetRadius(1.0)
         o.SetTranslateXYZ(x, 0.0, 0.0)
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    # The SDK answer is taken with `__dict__` visible: since Stage 3c the
+    # SDK's GetVelocityTG reads an owned descriptor, which goes through
+    # `obj.__dict__`, so with it hidden the SDK loop itself raises. Only the
+    # native scan is under test with it hidden.
+    want = _sdk_loop(inst, ship, psr, _ProximityIteration([a, b]))
+    assert want == [a]
     ai_native.reset_stats()
     _NoDictShip.hidden = True
     try:
-        assert _scan_both(inst, ship, [a, b]) == [a]
+        got = _h.combat_ai_avoid_scan(inst, ship, psr,
+                                      _ProximityIteration([a, b]))
     finally:
         _NoDictShip.hidden = False
+    assert [id(o) for o in got] == [id(o) for o in want]
     assert ai_native.stats()["avoid"]["object_fallbacks"] == {}
 
 
@@ -459,3 +468,45 @@ def test_an_object_with_a_non_dict___dict___takes_the_python_path():
     with mapping_dict(odd):
         assert _scan_both(inst, ship, [odd, plain]) == [odd]
     assert ai_native.stats()["avoid"]["object_fallbacks"] == {"surface": 1}
+
+
+def test_the_scan_reads_velocity_from_the_row_not_through_python():
+    """Stage 3c final review I-1: `_velocity` is an OwnedPoint, so a getattr
+    runs its Python `__get__` (two frames and a TGPoint3 per object). The
+    scan reads each ship's mirror row instead, as read_acceleration does,
+    with no Python call for `_velocity`, and decides as the SDK loop does
+    with the descriptor's values."""
+    import sys
+    from engine.appc import native_combat as nc
+    rng = random.Random(20261114)
+    ship = _ship(1.0)
+    others = []
+    for _ in range(24):
+        o = _ship(rng.uniform(0.5, 2.0))
+        _place(o, rng, 12)
+        o.SetVelocity(TGPoint3(*(rng.uniform(-6.0, 6.0) for _ in range(3))))
+        others.append(o)
+    ship.SetVelocity(TGPoint3(1.5, -2.0, 0.25))
+    for o in [ship] + others:
+        assert "_nslot" in o.__dict__           # every ship has its row
+    inst = _inst(ship)
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    want = _sdk_loop(inst, ship, psr, _ProximityIteration([ship] + others))
+    assert 0 < len(want) < len(others)
+
+    get_code = nc._OwnedAggregate.__get__.__code__
+    reads = []
+
+    def spy(frame, event, arg):
+        if event == "call" and frame.f_code is get_code \
+                and frame.f_locals["self"]._name == "_velocity":
+            reads.append(frame.f_locals["obj"])
+
+    it = _ProximityIteration([ship] + others)
+    sys.setprofile(spy)
+    try:
+        got = _h.combat_ai_avoid_scan(inst, ship, psr, it)
+    finally:
+        sys.setprofile(None)
+    assert [id(o) for o in got] == [id(o) for o in want]
+    assert reads == []
