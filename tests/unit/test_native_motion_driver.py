@@ -1001,6 +1001,38 @@ def test_dropped_impulse_ref_keeps_flying(what):
     assert _refusals(counts) == {}, counts
 
 
+def test_dropped_pod_property_keeps_flying():
+    """Final fix wave (M-5): a pod whose Property row was dropped (its
+    `_property` re-pushes as -2) is met inside impulse_fractions, past
+    ies_of's engine and pod checks. It is the same case as a dropped engine
+    or pod ref, so the ship runs the live Python row, counted
+    motion_python_rows["dropped_ref"], and is never refused: a refusal would
+    freeze it for the rest of the mission, since a dropped row never comes
+    back."""
+    from engine.appc.properties import SubsystemProperty
+    pSet = _set("S")
+    ship = _ship("PodProp", pSet, (0.01, 0.0, 0.0))
+    _fly(ship)
+    pod = ship.GetImpulseEngineSubsystem().GetChildSubsystem(1)
+    prop = SubsystemProperty("pod1")
+    prop.SetMaxCondition(2600.0)
+    pod.SetProperty(prop)
+    assert "_nslot" in prop.__dict__
+    nc._drop(prop)
+    assert "_nslot" not in prop.__dict__
+    nm.reset()
+    p0 = _pose(ship)
+    r0 = ship.GetWorldRotation().as_tuple()
+    for _ in range(30):
+        ship_motion.tick_all_ship_motion(DT)
+    assert _pose(ship) != p0
+    assert ship.GetWorldRotation().as_tuple() != r0
+    counts = nm.counts()
+    assert _refusals(counts) == {}, counts
+    assert counts["motion_python_rows"] == {"no_row": 0, "dropped_ref": 30}, \
+        counts
+
+
 def test_row_less_ship_mid_set():
     """A row-less ship between two native rows: the stage runs it in Python
     and resumes past it, so the ship after it is stepped natively exactly
@@ -1054,6 +1086,12 @@ def test_resume_at_rereads_the_stopped_rows_handle(monkeypatch):
     nm.reset()
     ship_motion.tick_all_ship_motion(DT)
     assert w_ship == [w]
-    # The kernel met the NEW row (whatever it then did with it: a stale
-    # handle would read as NoRow and run the Python row).
-    assert nm.counts()["motion_python_rows"] == NO_ROW
+    # The kernel met the NEW row: a stale handle would read as NoRow. On
+    # the new row its impulse engine's `_parent_ship` still names the
+    # dropped one (-2), which impulse_fractions meets: a dropped ref, so the
+    # ship's Python row, counted dropped_ref (review M-5) -- never no_row,
+    # and never a refusal.
+    counts = nm.counts()
+    assert counts["motion_python_rows"] == {"no_row": 0, "dropped_ref": 1}, \
+        counts
+    assert _refusals(counts) == {}, counts

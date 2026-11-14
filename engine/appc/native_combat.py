@@ -1116,6 +1116,39 @@ class OwnedField(NativeField):
         obj.__dict__.pop(self._name, None)
 
 
+class OwnedScalar(OwnedField):
+    """An OwnedField whose write is VALIDATED (native App layer Stage 3c,
+    spec sections 4.1 and 8.2; our design): the motion scalars
+    `_current_speed` and `_turn_goal_owns_setpoint` and the AI due stamp. A
+    value the row cannot hold raises TypeError at the assignment, with or
+    without a row, and changes nothing, as OwnedPoint and OwnedOptTuple do;
+    the 3a/3b OwnedField drops the object's row instead, which would stop
+    the ship. A float takes what float() takes but a string (a number,
+    never a numeric string, as OwnedPoint); a bool what has a truth value.
+    The value is stored as given (the row encodes it as before)."""
+
+    def __init__(self, type_=float, key=None) -> None:
+        if type_ is not float and type_ is not bool:
+            raise TypeError("OwnedScalar is float or bool")
+        super().__init__(type_, key)
+
+    def _validate(self, value) -> None:
+        try:
+            if self._type is bool:
+                bool(value)
+                return
+            if isinstance(value, (str, bytes)):
+                raise TypeError("not a number: %r" % type(value).__name__)
+            float(value)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise TypeError("%s cannot hold %r: %s"
+                            % (self._name, type(value).__name__, e)) from None
+
+    def __set__(self, obj, value) -> None:
+        self._validate(value)
+        super().__set__(obj, value)
+
+
 def _push_owned_queued(obj, arg) -> None:
     field, value = arg
     h = obj.__dict__.get("_nslot")

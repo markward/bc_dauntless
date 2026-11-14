@@ -234,3 +234,42 @@ def test_a_state_2_row_reads_a_clear_type_error():
         o.ang
     nc._drop(o)
     assert "_nslot" not in o.__dict__ and "ang" not in o.__dict__
+
+
+class _BadBool:
+    def __bool__(self):
+        raise ValueError("no truth value")
+
+
+class _BadFloat:
+    def __float__(self):
+        raise ValueError("no float value")
+
+
+@pytest.mark.parametrize("name, good, bads", [
+    ("_current_speed", 2.5, ("fast", b"1", "1.5", object(), _BadFloat(),
+                             10 ** 400)),
+    ("_ai_next_walk_due", 3.0, ("soon", "1.5", None, object(), _BadFloat())),
+    ("_turn_goal_owns_setpoint", True, (_BadBool(),)),
+])
+def test_owned_motion_scalar_bad_write_raises_and_keeps_the_row(
+        name, good, bads):
+    """Final fix wave (review M-4; spec sections 4.1 and 8.2): the owned
+    motion scalars raise TypeError at the setter for a value the row cannot
+    hold, as OwnedPoint and OwnedOptTuple do, with or without a row:
+    never the 3a/3b OwnedField's row drop, which would stop the ship."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    assert "_nslot" in ship.__dict__
+    setattr(ship, name, good)
+    for bad in bads:
+        with pytest.raises(TypeError):
+            setattr(ship, name, bad)
+        assert "_nslot" in ship.__dict__, bad      # the row is kept
+        assert getattr(ship, name) == good, bad    # and its value
+    nc._drop(ship)                                 # row-less: raises too
+    assert "_nslot" not in ship.__dict__
+    for bad in bads:
+        with pytest.raises(TypeError):
+            setattr(ship, name, bad)
+        assert getattr(ship, name) == good, bad

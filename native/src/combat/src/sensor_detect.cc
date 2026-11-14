@@ -68,6 +68,12 @@ constexpr double kDyingThreshold = 1.0e6;
                                 " -- answer in Python");
 }
 
+// A ref `field` the mirror cannot name (-2) or whose row is gone.
+[[noreturn]] void unnamed_ref(const char* field) {
+    throw UnnamedRef(std::string("combat sensor_detect: ") + field +
+                     " ref is unnamed -- answer in Python");
+}
+
 // ── Row and ref access: -1 is None, -2 / a gone row falls back ──────────────
 
 const ObjectRow& obj(const Mirror& m, int64_t h) {
@@ -88,16 +94,16 @@ const ObjectRow* list_entry(const Mirror& m, int64_t h, int64_t& skipped) {
 // A Subsystem ref field's referent, or nullptr for None.
 const SubsystemRow* sub_ref(const Mirror& m, int64_t ref, const char* field) {
     if (ref == -1) return nullptr;
-    if (ref == kRefUnrepresentable) fall_back(field);
+    if (ref == kRefUnrepresentable) unnamed_ref(field);
     const SubsystemRow* r = m.subsystem(ref);
-    if (!r) fall_back(field);
+    if (!r) unnamed_ref(field);
     return r;
 }
 
 // An Object ref field's referent handle (checked), or -1 for None.
 int64_t obj_ref(const Mirror& m, int64_t ref, const char* field) {
     if (ref == -1) return -1;
-    if (ref == kRefUnrepresentable || !m.object(ref)) fall_back(field);
+    if (ref == kRefUnrepresentable || !m.object(ref)) unnamed_ref(field);
     return ref;
 }
 
@@ -210,9 +216,9 @@ bool _is_offline(const Mirror& m, const SubsystemRow* sub) {
 // MaxCondition when set and > 0, else _max_condition.
 double GetMaxCondition(const Mirror& m, const SubsystemRow& s) {
     if (s._property != -1) {
-        if (s._property == kRefUnrepresentable) fall_back("_property");
+        if (s._property == kRefUnrepresentable) unnamed_ref("_property");
         const PropertyRow* p = m.property(s._property);
-        if (!p) fall_back("_property");
+        if (!p) unnamed_ref("_property");
         if (p->MaxCondition_set && p->MaxCondition > 0.0) return p->MaxCondition;
     }
     return s._max_condition;

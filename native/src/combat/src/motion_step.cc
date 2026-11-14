@@ -20,6 +20,7 @@
 
 #include "dauntless/combat/impulse.h"
 #include "dauntless/combat/py_math.h"
+#include "dauntless/combat/sensor_detect.h"
 #include "geometry_internal.h"
 
 namespace dauntless::combat {
@@ -828,13 +829,21 @@ MotionResult walk_rows(Mirror& m, dauntless::TransformStore& store,
             }
             r.refused.push_back({i, e.reason});
             continue;
+        } catch (const UnnamedRef&) {
+            // A ref a helper meets past ies_of's engine and pod checks
+            // (impulse_fractions and the _is_offline / _out_of_action it
+            // calls: a subsystem's _parent_subsystem, _parent_ship or
+            // _property) that the mirror cannot name (-2) or whose row is
+            // gone. A dropped ref, as ies_of's: the ship's Python row, never
+            // a refusal, which would freeze it for the rest of the mission
+            // (our design, Stage 3c final fix wave, review M-5).
+            r.stop = MotionStop::PythonRow;
+            r.at = i;
+            r.reason = MotionReason::DroppedRef;
+            return r;
         } catch (const std::invalid_argument&) {
-            // A helper's "answer in Python" (impulse_fractions and the
-            // _is_offline / _out_of_action it calls). The engine and pod
-            // refs were checked first (ies_of), so what is left is a ref
-            // the mirror cannot name past them (a subsystem's
-            // _parent_subsystem, _parent_ship or _property) or a parent
-            // ship that is not a ShipClass row: Unrepresentable.
+            // Any other "answer in Python" of a helper (a parent ship that
+            // is not a ShipClass row): Unrepresentable.
             r.refused.push_back({i, MotionReason::Unrepresentable});
             continue;
         }

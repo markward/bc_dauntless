@@ -111,13 +111,13 @@ class ShipClass(DamageableObject):
     # point is a FRESH TGPoint3: edit a copy and nothing changes, so every
     # writer writes a whole value) and a write of a value the row cannot
     # hold raises TypeError at the setter. With no row they are plain
-    # attributes (native_combat.OwnedField). `_current_speed` is a float;
+    # attributes (native_combat.OwnedScalar, OwnedPoint, OwnedOptTuple). `_current_speed` is a float;
     # `_current_angular_velocity` (the body rate) a TGPoint3; the inertial
     # drift snapshot, the angular setpoint and the keyboard turn fraction
     # TGPoint3 or None; the motion law's velocity vector `(vx, vy, vz,
     # speed)` and commanded acceleration `(ax, ay, az)` (GetAccelerationTG)
     # tuples or None.
-    _current_speed = native_combat.OwnedField(float)
+    _current_speed = native_combat.OwnedScalar(float)
     _current_angular_velocity = native_combat.OwnedPoint()
     _drift_velocity = native_combat.OwnedPoint(optional=True)
     _target_angular_velocity_setpoint = native_combat.TurnGoalSetpoint(
@@ -132,7 +132,7 @@ class ShipClass(DamageableObject):
     # (_steer_turn_goal; kernel M's steer in C++), cleared by any other
     # setpoint write and by a new goal (native_combat.TurnGoalSetpoint,
     # TurnGoalField).
-    _turn_goal_owns_setpoint = native_combat.OwnedField(
+    _turn_goal_owns_setpoint = native_combat.OwnedScalar(
         bool, key="turn_goal_owns_setpoint")
     # Kernel M's pushed inputs: SetSpeed's command, and the stored turn
     # goal's spec (kernel M steers it: native_combat.TurnGoalField).
@@ -142,10 +142,12 @@ class ShipClass(DamageableObject):
     # The AI roster's due stamp (an absolute game time), OWNED by the row
     # (native App layer Stage 3c Task 9, spec 5.1; our design): aitree.cc
     # reads and writes it, the row is the only copy while the ship has one.
-    # An unstamped ship reads NaN (the walk's "no stamp"). With no row it is
-    # a plain attribute the native roster never reads: a row-less ship is
-    # walked every tick (counted, ai_driver.roster_refusals).
-    _ai_next_walk_due = native_combat.OwnedField(
+    # An unstamped ship with a row reads NaN (the walk's "no stamp"). With
+    # no row it is a plain attribute the native roster never reads, which
+    # reads AttributeError until it is set: a row-less ship is walked every
+    # tick (counted, ai_driver.roster_refusals). A value the row cannot hold
+    # raises TypeError at the setter (native_combat.OwnedScalar).
+    _ai_next_walk_due = native_combat.OwnedScalar(
         float, key="ai_next_walk_due")
     _insystem_warp_transit = native_combat.PresenceField()
     # The AI slot, mirrored as the row's has_ai (native App layer Stage 3c

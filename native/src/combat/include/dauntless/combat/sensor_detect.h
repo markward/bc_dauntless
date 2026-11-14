@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -47,6 +48,17 @@
 // question gives the same answer, so a fallback re-run is unaffected.
 
 namespace dauntless::combat {
+
+// The fallback for a ref the mirror cannot name: it reads kRefUnrepresentable
+// (-2, what native_combat._drop leaves in its referrers) or names a row that
+// is gone. A std::invalid_argument, so every caller that hands any fallback
+// to Python still does; kernel M tells it apart, because a dropped row never
+// comes back: the ship's Python row (DroppedRef), never a refusal that would
+// freeze it (our design, Stage 3c final fix wave). Thrown for a Subsystem or
+// Object ref (`_parent_subsystem`, `_parent_ship`, ...) and a `_property`.
+struct UnnamedRef : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
 
 // Pieces of the subsystem surface the weapon fire gates (fire_gates.h) share:
 // subsystems._is_offline after its IsDisabled/IsDestroyed test (radiation

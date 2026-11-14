@@ -21,10 +21,13 @@ namespace {
                                 " -- answer in Python");
 }
 
+// A ref the mirror cannot name (-2) or whose row is gone: UnnamedRef.
 const SubsystemRow& sub_row(const Mirror& m, int64_t ref, const char* what) {
-    if (ref == kRefUnrepresentable) fall_back(what);
-    const SubsystemRow* r = m.subsystem(ref);
-    if (!r) fall_back(what);
+    const SubsystemRow* r =
+        ref == kRefUnrepresentable ? nullptr : m.subsystem(ref);
+    if (!r)
+        throw UnnamedRef(std::string("combat impulse: ") + what +
+                         " is unnamed -- answer in Python");
     return *r;
 }
 

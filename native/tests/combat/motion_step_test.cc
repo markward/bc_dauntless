@@ -153,11 +153,14 @@ TEST(MotionStep, RefusalWritesNothingAndTheWalkGoesOn) {
     EXPECT_EQ(w.pos(1)[1], 0.0);
     EXPECT_EQ(w.m.object(c)->_current_speed, 5.0);
     EXPECT_NE(w.pos(2)[1], 0.0);
-    // A throw inside the row (a helper's "answer in Python") is refused the
-    // same way, as Unrepresentable: here impulse_fractions meets an impulse
-    // engine whose parent subsystem the mirror cannot name.
+    // A throw inside the row (a helper's "answer in Python") that is not an
+    // unnamed ref is refused the same way, as Unrepresentable: here
+    // impulse_fractions meets an impulse engine whose parent ship is an
+    // Object row that is not a ShipClass (_out_of_action cannot prove it).
     const int64_t ies = w.m.register_row(Kind::Subsystem);
-    w.m.set_ref(ies, Field::_parent_subsystem, kRefUnrepresentable);
+    const int64_t not_a_ship = w.m.register_row(Kind::Object);
+    w.m.set_i(ies, Field::has_parent_ship_getter, 1);
+    w.m.set_ref(ies, Field::_parent_ship, not_a_ship);
     w.m.set_ref(c, Field::_impulse_engine_subsystem, ies);
     const double speed = w.m.object(c)->_current_speed;
     const auto pos = w.pos(2);
@@ -197,6 +200,23 @@ TEST(MotionStep, DroppedImpulseRefStopsForPython) {
     w.m.set_ref(c, Field::_impulse_engine_subsystem, ies2);
     w.m.set_ids(ies2, Field::_children, {pod, kRefUnrepresentable});
     check("pod -2");
+    // An unnamed ref met inside impulse_fractions, past ies_of's checks, is
+    // the same case (final fix wave, review M-5): the engine's parent
+    // subsystem, a pod's _property, the engine's parent ship.
+    w.m.set_ids(ies2, Field::_children, {pod});
+    w.m.set_ref(ies2, Field::_parent_subsystem, kRefUnrepresentable);
+    check("engine _parent_subsystem -2");
+    w.m.set_ref(ies2, Field::_parent_subsystem, -1);
+    w.m.set_ref(pod, Field::_property, kRefUnrepresentable);
+    check("pod _property -2");
+    const int64_t prop = w.m.register_row(Kind::Property);
+    w.m.set_ref(pod, Field::_property, prop);
+    w.m.unregister_row(prop);
+    check("pod _property row gone");
+    w.m.set_ref(pod, Field::_property, -1);
+    w.m.set_i(ies2, Field::has_parent_ship_getter, 1);
+    w.m.set_ref(ies2, Field::_parent_ship, kRefUnrepresentable);
+    check("engine _parent_ship -2");
 }
 
 // A row-less ship stops the walk (PythonRow, NoRow: the driver flies it in
