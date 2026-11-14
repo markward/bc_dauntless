@@ -184,12 +184,15 @@ through the owned descriptors, so its result lands in the row: the two
 paths cannot disagree about state.
 
 Each such fallback is now **counted by reason** in
-`native_combat.damage_python_calls()`:
+`native_combat.damage_python_calls()`. A call made before the mirror is
+configured (the **first mission load** runs before `GameLoop()` calls
+`configure()`, host_loop.py:12031 vs 12605) is not a refusal and is not
+counted: the owned fields sit in `__dict__` and `register` moves them in,
+as for 3a-3c.
 
 | Reason | Trigger | Stock play |
 |---|---|---|
 | `no_row` | the target or subsystem has no row (dropped, or a class that never gets one) | 0 (deleted with `_drop` in 3e) |
-| `not_live` | the mirror is not configured: the **first mission load** runs before `GameLoop()` calls `configure()` (host_loop.py:12031 vs 12605) | counted only while the mirror is live, so 0; the owned fields sit in `__dict__` and `register` moves them in, as for 3a-3c |
 | `class` | `DMG_PYTHON` (a Subsystem row that is not a `ShipSubsystem`) or `dmg_ship == 0` (a hit on a non-ship Object) (NC 8577-8591) | 0 |
 | `unrepresentable` | `hit_point is None`, an unnamed ship or player, a `float()` refusal, `dmg_target_representable`, a chain `std::invalid_argument`, a foreign watcher (NC 8717-8763; DMG 44-57, 365-377) | 0 |
 | `reentrant` | the "decide in Python" `None` returns: no plain dict, a non-int `_nslot`, the reused context in use (HB 5433-5507, 5588-5592) | 0 |
