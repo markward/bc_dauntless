@@ -2463,7 +2463,9 @@ _COND_WATCH_SLOTS = {
 
 
 def _cond_watch_state(sub, which) -> tuple:
-    """(checks, value) the row holds for `sub`'s watcher `which`."""
+    """(checks, value) the row holds for `sub`'s watcher `which`. An
+    adopted watcher's value is its own copy, or the row's once the row owns
+    it (FloatRangeWatcher._value)."""
     w = sub.__dict__.get(_COND_WATCH_SLOTS[which][0])
     if w is None:
         return COND_WATCH_NONE, 0.0
@@ -2473,7 +2475,10 @@ def _cond_watch_state(sub, which) -> tuple:
             or wd.get("_cond_which") != which):
         return COND_WATCH_FOREIGN, 0.0
     checks = wd.get("_checks")
-    value = wd.get("_value")
+    try:
+        value = w._value
+    except AttributeError:
+        return COND_WATCH_FOREIGN, 0.0
     if type(checks) is not dict or type(value) is not float:
         return COND_WATCH_FOREIGN, 0.0
     return len(checks), value
@@ -2481,7 +2486,12 @@ def _cond_watch_state(sub, which) -> tuple:
 
 def push_cond_watch(sub, which) -> None:
     """`sub`'s condition watcher `which` changed: assigned, or a check
-    added or removed (FloatRangeWatcher, `_cond_owner`)."""
+    added or removed (FloatRangeWatcher, `_cond_owner`). Once the row holds
+    an adopted watcher's value it OWNS it (native App layer Stage 3d, spec
+    §3.3; our design, as 3a's shield and battery watchers): the watcher's
+    own copy goes, and FloatRangeWatcher._value reads and writes the row
+    (cond_watch_row_value), so the native chain's write is what Python
+    reads, with no copy back."""
     if not _enabled:
         return
     h = sub.__dict__.get("_nslot")
@@ -2491,10 +2501,75 @@ def push_cond_watch(sub, which) -> None:
         _queue_push(sub, push_cond_watch, which, "cond_watch")
         return
     n, v = _cond_watch_state(sub, which)
-    _slot, checks_field, value_field = _COND_WATCH_SLOTS[which]
+    slot, checks_field, value_field = _COND_WATCH_SLOTS[which]
     _call(sub, _h.combat_set_i, h, _fid(checks_field), n)
     if "_nslot" in sub.__dict__:
         _call(sub, _h.combat_set_f, h, _fid(value_field), v)
+        if n >= 0 and "_nslot" in sub.__dict__:
+            sub.__dict__[slot].__dict__.pop("_value", None)
+
+
+def _cond_row(w):
+    """(row handle, value field) of the subsystem whose adopted condition
+    watcher `w` is, or None (not adopted, not in its slot, no row)."""
+    sub = w._cond_owner
+    if sub is None:
+        return None
+    slot, _checks, value_field = _COND_WATCH_SLOTS[w._cond_which]
+    d = sub.__dict__
+    if d.get(slot) is not w:
+        return None
+    h = d.get("_nslot")
+    if h is None:
+        return None
+    return h, value_field
+
+
+def cond_watch_row_value(w) -> float:
+    """An adopted condition watcher's `_value` as its subsystem's row holds
+    it (`cond_watch_value` / `comb_watch_value` by `_cond_which`).
+    AttributeError where there is none to read (not adopted, no row, a
+    stale handle): what a missing `_value` is. Reads whether or not the
+    mirror is on: the row outlives a switch-off until forget_rows hands it
+    back."""
+    hv = _cond_row(w)
+    if hv is None:
+        raise AttributeError("_value")
+    try:
+        return _h.combat_get_scalar(hv[0], _fid(hv[1]),
+                                    _push_code("PUSH_FLOAT"))
+    except ValueError:
+        raise AttributeError("_value") from None
+
+
+def set_cond_watch_row_value(w, value: float) -> bool:
+    """Write an adopted condition watcher's `_value` into its subsystem's
+    row: True when the row took it, False when the watcher keeps it in its
+    own dict (not adopted, mirror off, off the main thread, no row, a value
+    float() refuses)."""
+    if not _enabled or _off_main():
+        return False
+    hv = _cond_row(w)
+    if hv is None:
+        return False
+    try:
+        _h.combat_set_f(hv[0], _fid(hv[1]), float(value))
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return True
+
+
+def _hand_back_cond_value(w) -> None:
+    """Move an adopted condition watcher's value out of the row into its
+    own dict, before the row goes or the watcher is released. A value
+    already in the dict is the newer one and stays."""
+    wd = w.__dict__
+    if "_value" in wd:
+        return
+    try:
+        wd["_value"] = cond_watch_row_value(w)
+    except AttributeError:
+        pass
 
 
 def push_cond_watch_value(sub, which, value) -> None:
@@ -2512,10 +2587,11 @@ def push_cond_watch_value(sub, which, value) -> None:
 class CondWatcherField:
     """ShipSubsystem._condition_watcher / _combined_watcher: a plain
     FloatRangeWatcher assigned here is ADOPTED (its `_cond_owner` is the
-    subsystem, `_cond_which` the slot), so each check it adds or removes and
-    each value it commits pushes the row; anything else reads
-    COND_WATCH_FOREIGN (the native chain then hands that subsystem's writes
-    to Python). A watcher replaced is released. No __get__."""
+    subsystem, `_cond_which` the slot), so each check it adds or removes
+    pushes the row, and the row owns its value once pushed (push_cond_watch;
+    Stage 3d); anything else reads COND_WATCH_FOREIGN (the native chain
+    then hands that subsystem's writes to Python). A watcher replaced is
+    released, taking its value back out of the row. No __get__."""
 
     def __init__(self, which) -> None:
         self._which = which
@@ -2527,12 +2603,13 @@ class CondWatcherField:
         from engine.appc.float_range_watcher import FloatRangeWatcher
         d = obj.__dict__
         old = d.get(self._name)
-        d[self._name] = value
         if old is not None and old is not value:
             od = getattr(old, "__dict__", None)
             if od is not None and od.get("_cond_owner") is obj:
+                _hand_back_cond_value(old)     # still in its slot here
                 del od["_cond_owner"]
                 del od["_cond_which"]
+        d[self._name] = value
         if (type(value) is FloatRangeWatcher
                 and value.__dict__.get("_cond_owner") is None):
             value._cond_owner = obj
@@ -3218,8 +3295,14 @@ def _watchers_of(owner) -> list:
 
 def _hand_back_watchers(owner, h) -> None:
     """hand_back_owned's tail: each watcher `owner` adopted takes its value
-    out of the row about to be freed (a pulse weapon's charge watcher
-    too)."""
+    out of the row about to be freed (a subsystem's condition watchers and
+    a pulse weapon's charge watcher too)."""
+    d = owner.__dict__
+    for slot, _checks, _value in _COND_WATCH_SLOTS.values():
+        w = d.get(slot)
+        wd = getattr(w, "__dict__", None)
+        if wd is not None and wd.get("_cond_owner") is owner:
+            _hand_back_cond_value(w)
     if "_charge_watcher" in owner.__dict__:
         _hand_back_charge_value(owner)
         return

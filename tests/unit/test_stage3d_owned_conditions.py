@@ -195,3 +195,131 @@ def test_native_damage_writes_no_condition_into_dict():
     finally:
         eq.reset()
 
+
+
+# ── Task 3: condition watcher values owned by the subsystem's row ───────────
+
+def _watch_row(sub, which):
+    """The row's (checks, value) for `sub`'s condition watcher `which`."""
+    _slot, cf, vf = nc._COND_WATCH_SLOTS[which]
+    h = sub.__dict__["_nslot"]
+    return (_h.combat_get_scalar(h, nc._fid(cf), nc._push_code("PUSH_INT")),
+            _h.combat_get_scalar(h, nc._fid(vf), nc._push_code("PUSH_FLOAT")))
+
+
+def _sensor_on_ship(name):
+    from engine.appc.ships import ShipClass_Create
+    from engine.appc.subsystems import SensorSubsystem
+    ship = ShipClass_Create(name)
+    sensor = SensorSubsystem("Sensors")
+    sensor.SetMaxCondition(200.0)
+    ship.SetSensorSubsystem(sensor)
+    return ship, sensor
+
+
+@pytest.mark.parametrize("slot", ["_condition_watcher", "_combined_watcher"])
+def test_adopted_condition_watcher_value_is_row_owned(slot):
+    from engine.appc import effect_queue as eq
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    which = (eq.WATCH_CONDITION if slot == "_condition_watcher"
+             else eq.WATCH_COMBINED)
+    sub = ShipSubsystem("Watched")
+    w = FloatRangeWatcher(0.75)
+    setattr(sub, slot, w)
+    assert w._cond_owner is sub and w._cond_which == which
+    assert "_value" not in w.__dict__           # the row holds it
+    assert _watch_row(sub, which) == (0, 0.75)
+    assert w._value == 0.75
+    assert w.GetWatchedVariable() == 0.75
+    w._value = 0.25
+    assert "_value" not in w.__dict__
+    assert _watch_row(sub, which)[1] == 0.25
+    assert w._value == 0.25
+
+
+def test_condition_watcher_reads_row_after_native_damage(monkeypatch):
+    """A native condition write commits the watcher's value in the row
+    only; the watcher reads it there, equal (float.hex) to what the Python
+    body commits on a twin."""
+    from engine.appc import effect_queue as eq
+    eq.reset()
+    try:
+        _ship, sensor = _sensor_on_ship("RowWatch")
+        w = sensor.GetConditionWatcher()
+        assert "_value" not in w.__dict__
+        assert nc.set_condition(sensor, 5.0) is True
+        assert "_value" not in w.__dict__       # nothing copied back
+        _twin_ship, twin = _sensor_on_ship("TwinWatch")
+        tw = twin.GetConditionWatcher()
+        with monkeypatch.context() as mp:
+            mp.setattr(nc, "set_condition", lambda *a, **k: False)
+            twin.SetCondition(5.0)              # the Python body
+        assert w._value.hex() == tw._value.hex()
+        assert w._value == 5.0 / 200.0
+    finally:
+        eq.reset()
+
+
+def test_foreign_watcher_still_refused():
+    """A watcher that is not a plain FloatRangeWatcher is never adopted:
+    the row says COND_WATCH_FOREIGN, the native write refuses it and the
+    Python body commits the value into the watcher's own dict."""
+    from engine.appc import effect_queue as eq
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+
+    class Foreign(FloatRangeWatcher):
+        pass
+
+    eq.reset()
+    try:
+        _ship, sensor = _sensor_on_ship("ForeignWatch")
+        w = Foreign(1.0)
+        sensor._condition_watcher = w
+        assert w._cond_owner is None
+        assert _watch_row(sensor, eq.WATCH_CONDITION)[0] \
+            == nc.COND_WATCH_FOREIGN
+        assert nc.set_condition(sensor, 5.0) is False
+        sensor.SetCondition(5.0)                # the Python body
+        assert w.__dict__["_value"] == 5.0 / 200.0
+        assert sensor.GetCondition() == 5.0
+    finally:
+        eq.reset()
+
+
+def test_hand_back_restores_watcher_value():
+    """At _drop the row's watcher value goes back into the watcher's own
+    dict; a replaced watcher takes its value back as it is released."""
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    sub = ShipSubsystem("HandBack")
+    w = FloatRangeWatcher(0.5)
+    sub._condition_watcher = w
+    w._value = 0.125
+    assert "_value" not in w.__dict__
+    nc._drop(sub)
+    assert w.__dict__["_value"] == 0.125
+    assert w._value == 0.125
+    other = ShipSubsystem("Replaced")
+    old, new = FloatRangeWatcher(0.5), FloatRangeWatcher(0.25)
+    other._combined_watcher = old
+    old._value = 0.375
+    other._combined_watcher = new
+    assert old.__dict__["_value"] == 0.375
+    assert old._cond_owner is None
+    assert new._value == 0.25 and "_value" not in new.__dict__
+
+
+def test_preconfigure_watcher_value_moves_into_row():
+    """A watcher adopted before the mirror is live keeps its value in its
+    dict; registering the subsystem moves it into the row."""
+    from engine.appc import effect_queue as eq
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    nc.reset()
+    sub = ShipSubsystem("EarlyWatch")
+    w = FloatRangeWatcher(0.625)
+    sub._condition_watcher = w
+    assert w.__dict__["_value"] == 0.625
+    nc.configure({})
+    nc.register(sub, "Subsystem")
+    assert "_value" not in w.__dict__
+    assert _watch_row(sub, eq.WATCH_CONDITION) == (0, 0.625)
+    assert w._value == 0.625

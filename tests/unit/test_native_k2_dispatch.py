@@ -2305,18 +2305,20 @@ def test_raise_in_a_batch_presentation_presents_the_rest_then_raises(
 @pytest.mark.parametrize("entry", ["combat_k2_next", "combat_k2_end",
                                    "combat_k2_abandon", "combat_k2_drain"])
 def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
-    """A damage pulse's writes are applied by the binding after the walk
-    (the damage batch, spec 2026-11-13 §3.2) while Python may run, inside
-    combat_k2_next. Since Stage 3d the row owns `_condition` and
-    `_threshold_state`, so a pulse's only logged write is a condition
-    watcher's `_value` (here the hull's, handed out); the Python run is the
-    applier resolving that write's subsystem through a registry whose `.get`
-    is Python (a WeakValueDictionary subclass: combat_write_apply.cc
-    registry_get). A combat_k2_next / _end / _abandon / _drain from that
-    Python would step, free or drain the session under the apply: each must
-    raise the delivery protocol error instead; the session is abandoned and
-    the next tick runs natively. (No weapon write is delivered since Stage
-    3b: the batch is the only delivery.)"""
+    """After the walk, inside combat_k2_next, the binding appends the
+    record's queue entries, resolving each entry's handles to the objects it
+    holds (combat_write_apply.h, WriteApplier::live). Nothing is written to
+    Python there any more (Stage 3b: weapon fields; Stage 3d: every value a
+    damage pulse writes), but the resolution may still run Python: a
+    registry that is not an exact WeakValueDictionary is asked through its
+    `.get` (combat_write_apply.cc registry_get). Here the first pulse on
+    the Vor'cha's hull queues an entry naming the hull (REPAIR_ADD, the
+    hull below max), and the hooked registry's `.get` for the hull's handle
+    calls combat_k2_next / _end / _abandon / _drain, which would step, free
+    or drain the session under the append: each must raise the delivery
+    protocol error instead (THE DELIVERY guard, K2Delivering, up for the
+    entry append); the session is abandoned and the next tick runs
+    natively."""
     import weakref
     seen = []
     with monkeypatch.context() as mp:
@@ -2325,7 +2327,6 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             v.GetShields().TurnOff()        # the pulses reach the hull
             hull = v.GetHull()
-            hull.GetConditionWatcher()      # a pulse logs its `_value`
             hull_h = hull.__dict__["_nslot"]
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)

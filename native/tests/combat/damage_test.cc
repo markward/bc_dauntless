@@ -201,14 +201,22 @@ TEST(Damage, AWriteEmitsWatchersThenTheEventThenTheRepair) {
     EXPECT_EQ(watch.ops[2].number, 1.0);
     EXPECT_EQ(watch.ops[3].number, 0.2);
     EXPECT_EQ(out.entries[1].ops[1].integer, 1);        // SUBSYS_DISABLED
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::comb_watch_value), 0.2);
     EXPECT_EQ(w.m.get_f(w.sensor, Field::cond_watch_value), 0.2);
     EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 1);
-    std::vector<std::string_view> fields;
-    for (const LoggedWrite& lw : out.writes) fields.push_back(lw.field);
-    // Only the watchers' values are logged; the row owns the condition
-    // and the threshold state (Stage 3d).
-    EXPECT_EQ(fields, (std::vector<std::string_view>{
-                          "_combined_watcher", "_condition_watcher"}));
+    // The row OWNS the watchers' values too (Stage 3d; our design): a
+    // mirror write each, with its undo, in the Python's order (the
+    // condition, the combined watcher, the condition watcher, the state),
+    // and nothing logged for Python.
+    EXPECT_TRUE(out.writes.empty());
+    std::vector<Field> fields;
+    for (const DamageUndo& u : out.undo) fields.push_back(u.f);
+    EXPECT_EQ(fields, (std::vector<Field>{
+                          Field::_condition, Field::comb_watch_value,
+                          Field::cond_watch_value, Field::_threshold_state}));
+    undo_damage(w.m, out.undo);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::comb_watch_value), 1.0);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::cond_watch_value), 1.0);
 }
 
 TEST(Damage, AConditionWriteIsNotLoggedForPythonAndKeepsItsUndo) {

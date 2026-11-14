@@ -32,10 +32,6 @@ using detail::xform;
 // subsystems._THRESHOLD_*.
 constexpr int64_t kOperational = 0, kDisabled = 1, kDestroyed = 2;
 constexpr int kNumShields = 6;  // ShieldSubsystem.NUM_SHIELDS
-// The Python attributes a watcher write names (write_log.h: storage that
-// outlives every log).
-constexpr std::string_view kCombinedWatcher = "_combined_watcher";
-constexpr std::string_view kConditionWatcher = "_condition_watcher";
 
 DamageOperand handle_op(int64_t h) {
     DamageOperand o;
@@ -70,10 +66,10 @@ DamageOperand bool_op(bool v) {
 
 // One call's writes: the mirror is written at once (later steps read it, as
 // the Python reads its own writes), each old value kept so a fallback can
-// restore it (damage.h, FALLBACK). The row OWNS `_condition` and
-// `_threshold_state` (native App layer Stage 3d; our design), so their
-// mirror write is the whole write, never logged for Python; only a
-// condition watcher's value is still logged, for its Python `_value`.
+// restore it (damage.h, FALLBACK). The row OWNS every value the chain
+// writes -- `_condition`, `_threshold_state`, a condition watcher's value
+// (native App layer Stage 3d) and a face (Stage 3a; all our design) -- so
+// the mirror write is the whole write: nothing is logged for Python.
 class Session {
 public:
     Session(Mirror& m, DamageOut& out)
@@ -89,11 +85,6 @@ public:
     void put_i(int64_t h, Field f, int64_t v) {
         out_.undo.push_back({h, f, false, 0, 0.0, m_.get_i(h, f)});
         m_.set_i(h, f, v);
-    }
-    // A condition watcher's value: the mirror write, and its Python write.
-    void put_watcher(int64_t h, Field f, double v, std::string_view field) {
-        put_f(h, f, v);
-        out_.writes.push_back({h, field, WatcherWrite{v}});
     }
     // A face: the row OWNS `_current_shields` (native App layer Stage 3a;
     // our design), so the mirror write is the whole write -- undone on a
@@ -242,9 +233,10 @@ void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
     if (checks == kWatchNone) return;  // never handed out: None
     if (checks < 0) fall_back("a condition watcher the chain cannot stand in for");
     const double old = combined ? s.comb_watch_value : s.cond_watch_value;
-    S.put_watcher(h,
-                  combined ? Field::comb_watch_value : Field::cond_watch_value,
-                  pct, combined ? kCombinedWatcher : kConditionWatcher);
+    // The row owns the watcher's value (Stage 3d): FloatRangeWatcher._value
+    // reads it there (float_range_watcher._WatchedValue).
+    S.put_f(h, combined ? Field::comb_watch_value : Field::cond_watch_value,
+            pct);
     if (checks > 0)
         S.emit(DamageKind::COND_WATCH,
                {handle_op(h), int_op(which), num_op(old), num_op(pct)});

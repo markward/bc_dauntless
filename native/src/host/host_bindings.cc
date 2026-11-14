@@ -21090,7 +21090,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // the rest runs.
             std::optional<py::error_already_set> err;
             if (!r.hits.empty()) {
-                const K2Delivering delivering;
                 for (const cb::K2Hit& h : r.hits) {
                     if (!applier.apply(h.out.writes, 0, h.out.writes.size())) {
                         if (!err)
@@ -21113,7 +21112,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 k2_last_hits().push_back(
                     {h.bank, h.target, bubble, static_cast<int>(h.tier)});
             }
+            // Their resolution may run Python (a test's registry): THE
+            // DELIVERY guard is up meanwhile (Stage 3d: the entry append is
+            // the delivery left).
             {
+                const K2Delivering delivering;
                 const std::span<const cb::K1Entry> all(r.entries);
                 size_t done = 0;
                 for (const cb::K2Hit& h : r.hits) {
