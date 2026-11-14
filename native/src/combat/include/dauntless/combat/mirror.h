@@ -188,7 +188,7 @@ enum class Field : int32_t {
     // _drift_velocity, _target_angular_velocity_setpoint and
     // PhysicsObjectClass._angular_velocity), each with its read-only
     // <name>_state beside it (0 None or absent, 1 a TGPoint3, 2 anything
-    // else: unrepresentable, the kernel takes the Python path; an owned
+    // else: unrepresentable, kernel M refuses the row; an owned
     // point's setter never writes it), written by set_fv from 0, 3 or 4
     // doubles; _speed_setpoint as a FloatList
     // ([] None, [speed, dx, dy, dz, frame], or 6 zeros: unrepresentable);
@@ -296,8 +296,8 @@ enum class Field : int32_t {
     // _turn_goal, the stored turn goal's spec (ShipClass._turn_goal,
     // native_combat.TurnGoalField), as a FloatList: [] None; [1, px, py, pz]
     // a "loc" goal; [2, pf(3), pt(3), 0] a "dirs" goal, or [2, pf(3), pt(3),
-    // 1, sf(3), st(3)] with its secondaries; [0] unrepresentable (the
-    // kernel hands the row to Python). _acceleration, the
+    // 1, sf(3), st(3)] with its secondaries; [0] unrepresentable (kernel M
+    // refuses an owning goal's row, Stage 3c). _acceleration, the
     // acceleration the law last commanded (ShipClass._acceleration,
     // GetAccelerationTG), as a FloatList ([] None, [ax, ay, az], or 4
     // zeros: unrepresentable); kernel M writes it only when its new value
@@ -330,8 +330,9 @@ using Vec4 = std::array<double, 4>;
 
 // A ref field's value when the Python referent is not None but the mirror
 // cannot name it (an unregistered object: a test fake, a set before it has a
-// row). Distinct from -1 (None): the kernel must not read it as "absent" and
-// should take the Python path instead. Stored and read back as is.
+// row). Distinct from -1 (None): a kernel must not read it as "absent";
+// each decides what it does instead (kernel M: motion_step.h). Stored and
+// read back as is.
 constexpr int64_t kRefUnrepresentable = -2;
 
 // One entry of a ship's pose table (posed parts, spec 2026-11-01 §4.1): the

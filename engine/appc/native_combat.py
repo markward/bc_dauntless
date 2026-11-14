@@ -131,7 +131,7 @@ SPHERES = "spheres"
 #: ShipClass._current_angular_velocity, _drift_velocity,
 #: _target_angular_velocity_setpoint; PhysicsObjectClass._angular_velocity).
 #: None pushes [] (state 0), a TGPoint3 [x, y, z] (state 1), anything else
-#: [0.0] * 4 (state 2: unrepresentable, the kernel takes the Python path).
+#: [0.0] * 4 (state 2: unrepresentable, kernel M refuses the row: Stage 3c).
 #: Never drops the row. The row keeps ``<name>_state`` beside the vector.
 #: KNOWN, NOT GUARDED: a TGPoint3's components are float()ed, so a string
 #: written straight into one (``p.x = "1"``) mirrors as a number where
@@ -674,7 +674,10 @@ def _kind(name: str) -> int:
 
 #: A ref field's value for a non-None referent the mirror cannot name (an
 #: unregistered object, a wrong kind): kRefUnrepresentable in mirror.h. -1 is
-#: None. The kernel takes the Python path on -2, never "absent".
+#: None. -2 is never "absent": each kernel decides what it does with one
+#: (kernel M: an impulse-engine or pod ref of -2 runs the ship's Python row
+#: until Stage 3e, counted motion_python_rows["dropped_ref"]; any other ref
+#: it cannot name is a refusal, Stage 3c).
 REF_NONE = -1
 REF_UNREPRESENTABLE = -2
 
@@ -2015,8 +2018,8 @@ class SpeedSetpointField(NativeField):
     ``combat_set_floats`` call: None is [], the tuple
     [float(speed), float(d.x), float(d.y), float(d.z), float(frame)], and
     anything that does not unpack and convert so is [0.0] * 6
-    (unrepresentable: the kernel takes the Python path, which raises there
-    as today). Never drops the row. Always rebound, never mutated."""
+    (unrepresentable: kernel M refuses the row, Stage 3c). Never drops the
+    row. Always rebound, never mutated."""
 
     def __init__(self) -> None:
         super().__init__(list)
@@ -2067,8 +2070,9 @@ class TurnGoalField(NativeField):
       [2, pf(3), pt(3), 0]                ("dirs", body_pf, pt, None, None)
       [2, pf(3), pt(3), 1, sf(3), st(3)]  ("dirs", body_pf, pt, body_sf, st)
       [0]                                 anything else: unrepresentable,
-                                          the kernel hands the row back
-                                          (reason TurnGoal)
+                                          kernel M refuses the row while
+                                          the goal owns the setpoint
+                                          (turn_goal, Stage 3c)
 
     The goal must be a list of two, the spec a tuple of exactly that
     shape, every point a TGPoint3 of floats. Pushed on rebind only. A
@@ -2123,9 +2127,9 @@ class AngularSpaceField(NativeOptionalField):
     DIRECTION_WORLD_SPACE) == DIRECTION_MODEL_SPACE``, so the row holds that
     test's answer: 0 (model) or 1 (world) for an int or a bool, exact for
     any size. Anything else (0.5, "0": an int() would read model where
-    Python's == reads world) is 2, unrepresentable: the kernel hands the
-    row to Python (native motion phase 2, Task 5, Review Focus 4). Never
-    drops the row."""
+    Python's == reads world) is 2, unrepresentable: kernel M refuses a
+    spinning drifter's row (Stage 3c; native motion phase 2, Task 5, Review
+    Focus 4). Never drops the row."""
 
     def __init__(self) -> None:
         super().__init__(int, absent=1)

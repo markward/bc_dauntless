@@ -29,12 +29,15 @@ differentials install.
       flight holding for its parts): resume AT the row, past its warp check
       (``resume_past_warp``).
     - ``PYTHON_ROW``: only a ROW-LESS ship (NoRow: ``native_combat._drop``
-      removed its row, or it never had one). It runs the live Python
-      reference row (``_step_after_warp`` for the resumed row, else
-      ``_step_ship_motion``), its fields in its ``__dict__`` as the owned
-      descriptors keep them with no row; counted
-      ``motion_python_rows["no_row"]``, 0 in stock. Deleted with ``_drop``
-      in Stage 3e (our design; the Stage 1 and 2 precedent).
+      removed its row, or it never had one), or one whose impulse engine
+      or pod lost its row (DroppedRef: the ref reads -2 or its row is
+      gone; fix round 1 ruling: a refusal would freeze the ship for good).
+      It runs the live Python reference row (``_step_after_warp`` for the
+      resumed row, else ``_step_ship_motion``); a row-less ship's fields
+      live in its ``__dict__`` as the owned descriptors keep them with no
+      row. Counted ``motion_python_rows["no_row"]`` /
+      ``["dropped_ref"]``, 0 in stock. Deleted with ``_drop`` in Stage 3e
+      (our design; the Stage 1 and 2 precedent).
   The player's handle is read before every call. After any Python ran
   (either stop), the rest of the set is re-read from that set's object
   snapshot (class, handle), so a handler inside a warp row's Python that
@@ -70,10 +73,12 @@ except ImportError:
 # MotionResult.stop (motion_step.h MotionStop)
 DONE, WARP_ROW, PYTHON_ROW = 0, 1, 2
 
-# MotionResult.reason, by its int (motion_step.h MotionReason): None and
-# NoRow (a PYTHON_ROW stop), the rest a refusal's.
-REASONS = ("None", "NoRow", "Unrepresentable", "FallBack", "BadTransform",
-           "TurnGoal")
+# MotionResult.reason, by its int (motion_step.h MotionReason): None, NoRow
+# and DroppedRef (a PYTHON_ROW stop), the rest a refusal's.
+REASONS = ("None", "NoRow", "DroppedRef", "Unrepresentable", "FallBack",
+           "BadTransform", "TurnGoal")
+#: A PYTHON_ROW stop's counter key, by its reason.
+_PYTHON_ROW_KEYS = {"NoRow": "no_row", "DroppedRef": "dropped_ref"}
 #: A refusal's counter key, by its reason.
 _REFUSAL_KEYS = {"Unrepresentable": "unrepresentable",
                  "FallBack": "fall_back", "BadTransform": "bad_transform",
@@ -86,7 +91,7 @@ _KERNEL_M = 5
 # ── The counts ───────────────────────────────────────────────────────────────
 
 _counts = {"native_calls": 0, "motion_warp_rows": 0}
-_python_rows = {"no_row": 0}
+_python_rows = {k: 0 for k in _PYTHON_ROW_KEYS.values()}
 _refusals = {k: 0 for k in _REFUSAL_KEYS.values()}
 
 
@@ -159,7 +164,8 @@ def publish_stage() -> None:
 def counts() -> dict:
     """Since the last reset(): ``native_calls`` (combat_motion_step calls),
     ``motion_warp_rows`` (warp_flight.step run for a warp row),
-    ``motion_python_rows`` ({"no_row": row-less rows run in Python}) and
+    ``motion_python_rows`` ({"no_row": row-less rows, "dropped_ref": rows
+    whose impulse engine or pod lost its row, run in Python}) and
     ``motion_refusals`` ({"unrepresentable" | "fall_back" | "bad_transform"
     | "turn_goal": rows refused}), every key present."""
     out = dict(_counts)
@@ -256,8 +262,8 @@ def _step_set(objs, dt) -> None:
     while True:
         # Includes the kernel's compute (motion.kernel).
         with _prof.scope("motion.step"):
-            stop, at, _reason, refused = step(handles, _player_handle(), dt,
-                                              begin, resume)
+            stop, at, reason, refused = step(handles, _player_handle(), dt,
+                                             begin, resume)
         _counts["native_calls"] += 1
         if refused:
             _refused(ships, refused)
@@ -272,8 +278,8 @@ def _step_set(objs, dt) -> None:
             else:
                 begin, resume = at, True
         else:
-            # NoRow: the live Python reference row, until Stage 3e.
-            _python_rows["no_row"] += 1
+            # NoRow / DroppedRef: the live Python reference row, until 3e.
+            _python_rows[_PYTHON_ROW_KEYS[REASONS[reason]]] += 1
             if resume and at == begin:
                 ship_motion._step_after_warp(ship, dt)
             else:

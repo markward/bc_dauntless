@@ -32,9 +32,10 @@ using Mat3 = std::array<double, 9>;  // row-major, TGMatrix3's m00..m22
 constexpr double kModelSpace = 0.0;
 constexpr int64_t kModelSpaceI = 0;
 
-// The row is not the kernel's: NoRow stops PythonRow at it (the live
-// Python reference row flies a row-less ship until Stage 3e); every other
-// reason is a refusal (the row is passed over, nothing of it written).
+// The row is not the kernel's: NoRow and DroppedRef stop PythonRow at it
+// (the live Python reference row flies the ship until Stage 3e); every
+// other reason is a refusal (the row is passed over, nothing of it
+// written).
 struct ToPython {
     MotionReason reason;
 };
@@ -450,16 +451,23 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
 // The kernel reads the engine's own state, whatever a Python class or
 // instance overrides (the Appc contract, native App layer Stage 3c spec
 // section 4.3: an override was never seen by BC's engine).
+//
+// An impulse-engine or pod ref the mirror cannot name (-2: what
+// native_combat._drop leaves in its referrers, _repush_referrers) or whose
+// row is gone is DroppedRef: the ship's Python row until Stage 3e, as for a
+// row-less ship (our design, Stage 3c fix round 1; a refusal would freeze
+// the ship for the rest of the mission, since a dropped row never comes
+// back).
 const SubsystemRow* ies_of(const Mirror& m, const ObjectRow& o) {
     const int64_t ref = o._impulse_engine_subsystem;
     if (ref == -1) return nullptr;
-    if (ref == kRefUnrepresentable) to_python(MotionReason::Unrepresentable);
+    if (ref == kRefUnrepresentable) to_python(MotionReason::DroppedRef);
     const SubsystemRow* ies = m.subsystem(ref);
-    if (!ies) to_python(MotionReason::Unrepresentable);
+    if (!ies) to_python(MotionReason::DroppedRef);
     for (const int64_t c : ies->_children) {
-        if (c == kRefUnrepresentable) to_python(MotionReason::Unrepresentable);
+        if (c == kRefUnrepresentable) to_python(MotionReason::DroppedRef);
         const SubsystemRow* pod = m.subsystem(c);
-        if (!pod) to_python(MotionReason::Unrepresentable);
+        if (!pod) to_python(MotionReason::DroppedRef);
     }
     return ies;
 }
@@ -781,7 +789,8 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
             p = plan_step(m, store, rows[static_cast<size_t>(i)], player, dt,
                          resume_past_warp && i == begin);
         } catch (const ToPython& e) {
-            if (e.reason == MotionReason::NoRow) {
+            if (e.reason == MotionReason::NoRow ||
+                e.reason == MotionReason::DroppedRef) {
                 r.stop = MotionStop::PythonRow;
                 r.at = i;
                 r.reason = e.reason;
@@ -790,9 +799,13 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
             r.refused.push_back({i, e.reason});
             continue;
         } catch (const std::invalid_argument&) {
-            // A helper's "answer in Python" (impulse_fractions): Python
-            // would raise there.
-            r.refused.push_back({i, MotionReason::FallBack});
+            // A helper's "answer in Python" (impulse_fractions and the
+            // _is_offline / _out_of_action it calls). The engine and pod
+            // refs were checked first (ies_of), so what is left is a ref
+            // the mirror cannot name past them (a subsystem's
+            // _parent_subsystem, _parent_ship or _property) or a parent
+            // ship that is not a ShipClass row: Unrepresentable.
+            r.refused.push_back({i, MotionReason::Unrepresentable});
             continue;
         }
         if (p.warp) {

@@ -54,7 +54,7 @@ from tests.helpers.attr_view import AttrView  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
-NO_ROW = {"no_row": 0}
+NO_ROW = {"no_row": 0, "dropped_ref": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -823,7 +823,8 @@ def test_row_less_ship_keeps_flying():
     assert _pose(ship) != p0
     assert ship.GetWorldRotation().as_tuple() != r0
     counts = nm.counts()
-    assert counts["motion_python_rows"] == {"no_row": 30}, counts
+    assert counts["motion_python_rows"] == {"no_row": 30, "dropped_ref": 0}, \
+        counts
     for name in ("_current_speed", "_current_angular_velocity", "_velocity",
                  "_motion_vel", "_acceleration"):
         assert name in ship.__dict__, name
@@ -882,3 +883,62 @@ def test_patched_motion_method_ignored(monkeypatch):
     assert patched == stock
     assert counts["native_calls"] == 5, counts
     assert counts["motion_python_rows"] == NO_ROW, counts
+
+
+# ── Fix round 1: dropped impulse refs; a row-less ship mid-set ───────────────
+
+@pytest.mark.parametrize("what", ["engine", "pod"])
+def test_dropped_impulse_ref_keeps_flying(what):
+    """Ruling (fix round 1): a ship whose impulse engine (or one of its
+    pods) lost its row (native_combat._drop: the ref re-pushes as -2) runs
+    the live Python row until Stage 3e, like a row-less ship, counted
+    motion_python_rows["dropped_ref"] -- never refused, which would freeze
+    it for the rest of the mission."""
+    pSet = _set("S")
+    ship = _ship("Dropped", pSet, (0.01, 0.0, 0.0))
+    _fly(ship)
+    ies = ship.GetImpulseEngineSubsystem()
+    nc._drop(ies if what == "engine" else ies.GetChildSubsystem(1))
+    assert "_nslot" in ship.__dict__
+    nm.reset()
+    p0 = _pose(ship)
+    r0 = ship.GetWorldRotation().as_tuple()
+    for _ in range(30):
+        ship_motion.tick_all_ship_motion(DT)
+    assert _pose(ship) != p0
+    assert ship.GetWorldRotation().as_tuple() != r0
+    counts = nm.counts()
+    assert counts["motion_python_rows"] == {"no_row": 0, "dropped_ref": 30}, \
+        counts
+    assert _refusals(counts) == {}, counts
+
+
+def test_row_less_ship_mid_set():
+    """A row-less ship between two native rows: the stage runs it in Python
+    and resumes past it, so the ship after it is stepped natively exactly
+    once that tick, and every ship is bit-equal to the oracle's stage."""
+    def build():
+        ships = _odd_scene(lambda s: None)()
+        nc._drop(ships[1])
+        return ships
+
+    counts = _both(build, ticks=5)
+    assert counts["motion_python_rows"]["no_row"] == 5, counts
+    assert counts["native_calls"] == 10, counts
+    # One tick, the walked rows of each kernel call counted.
+    ships = build()
+    after = ships[2].__dict__["_nslot"]
+    walked = []
+    real = _h.combat_motion_step
+
+    def spy(handles, player, dt, begin, resume):
+        out = real(handles, player, dt, begin, resume)
+        stop, at = out[0], out[1]
+        end = at if stop != nm.DONE else len(handles)
+        walked.extend(handles[begin:end])
+        return out
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_h, "combat_motion_step", spy)
+        ship_motion.tick_all_ship_motion(DT)
+    assert walked.count(after) == 1, walked

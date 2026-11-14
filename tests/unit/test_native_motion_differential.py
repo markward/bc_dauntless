@@ -284,7 +284,8 @@ def test_native_equals_python_on_random_scripted_ships():
         python, p_counts = _run(seed, True)
         assert p_counts["native_calls"] == 0
         assert native == python, (seed, _first_difference(native, python))
-        assert counts["motion_python_rows"] == {"no_row": 0}, (seed, counts)
+        assert counts["motion_python_rows"] == {
+            "no_row": 0, "dropped_ref": 0}, (seed, counts)
         assert not any(counts["motion_refusals"].values()), (seed, counts)
         # One call a tick: no row stopped the walk.
         assert counts["native_calls"] == TICKS, (seed, counts)

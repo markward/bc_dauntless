@@ -18,7 +18,9 @@
 //   1. no live Object row: stop PythonRow (NoRow: the live Python reference
 //      row flies a row-less ship until Stage 3e deletes native_combat._drop;
 //      spec 2026-11-14-native-app-stage3c-motion section 4.3, our design);
-//      an invalid transform: a refusal (BadTransform);
+//      an invalid transform: a refusal (BadTransform). An impulse-engine
+//      or pod ref the mirror cannot name or whose row is gone (a dropped
+//      row) stops PythonRow too (DroppedRef, the same Python row);
 //   2. immobile (_static or _stationary): next row;
 //   3. an in-system warp flight: stop WarpRow (Python runs
 //      warp_flight.step), unless resume_past_warp and this is rows[begin]
@@ -51,7 +53,8 @@
 // point-or-none state 2, a -2 ref, a 6-float setpoint), a Python exception
 // it would raise (math.cos of an infinity, a zero spin rate, the steering's
 // float division by zero or `x ** 2` overflow), a throw from
-// a helper (std::invalid_argument, "answer in Python") -- is a REFUSAL
+// a helper (std::invalid_argument, "answer in Python": Unrepresentable)
+// -- is a REFUSAL
 // (native App layer Stage 3c, spec section 4.3; our design): NOTHING of
 // that row is written (the ship does not move this tick), the row and its
 // reason are recorded in MotionResult::refused, and the walk goes on. No
@@ -77,10 +80,11 @@
 namespace dauntless::combat {
 
 enum class MotionStop : int32_t { Done = 0, WarpRow = 1, PythonRow = 2 };
-// None and NoRow (a PythonRow stop) or a refusal's reason (the rest).
+// None, NoRow and DroppedRef (a PythonRow stop) or a refusal's reason (the
+// rest).
 enum class MotionReason : int32_t {
-    None = 0, NoRow, Unrepresentable, FallBack, BadTransform, TurnGoal,
-    kCount
+    None = 0, NoRow, DroppedRef, Unrepresentable, FallBack, BadTransform,
+    TurnGoal, kCount
 };
 enum MotionWhat : uint8_t {
     kSpeed = 1, kAngVel = 2, kVelocity = 4, kDriftSet = 8, kDriftClear = 16,
@@ -111,7 +115,7 @@ struct MotionRefusal {
 struct MotionResult {
     MotionStop stop;
     int64_t at;
-    MotionReason reason;              // None, or NoRow for a PythonRow stop
+    MotionReason reason;  // None, or NoRow / DroppedRef for a PythonRow stop
     std::vector<MotionWrite> writes;  // traced only (the tests')
     std::vector<MotionRefusal> refused;  // in walk order, from `begin`
 };

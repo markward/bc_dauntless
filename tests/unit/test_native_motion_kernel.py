@@ -476,7 +476,8 @@ def test_patched_steering_is_ignored(monkeypatch):
         assert calls == []
         counts = nm.counts()
         assert counts["native_calls"] == 3, counts
-        assert counts["motion_python_rows"] == {"no_row": 0}, counts
+        assert counts["motion_python_rows"] == {"no_row": 0,
+                                                "dropped_ref": 0}, counts
         assert ship._turn_goal_owns_setpoint is True
     finally:
         App.g_kSetManager._sets.clear()
@@ -822,8 +823,8 @@ def test_handles_out_of_range_begin_raises():
 
 def test_constants():
     assert (nm.DONE, nm.WARP_ROW, nm.PYTHON_ROW) == (0, 1, 2)
-    assert nm.REASONS == ("None", "NoRow", "Unrepresentable", "FallBack",
-                          "BadTransform", "TurnGoal")
+    assert nm.REASONS == ("None", "NoRow", "DroppedRef", "Unrepresentable",
+                          "FallBack", "BadTransform", "TurnGoal")
 
 
 def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():

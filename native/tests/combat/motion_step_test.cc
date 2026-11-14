@@ -153,22 +153,50 @@ TEST(MotionStep, RefusalWritesNothingAndTheWalkGoesOn) {
     EXPECT_EQ(w.pos(1)[1], 0.0);
     EXPECT_EQ(w.m.object(c)->_current_speed, 5.0);
     EXPECT_NE(w.pos(2)[1], 0.0);
-    // A throw inside the row is refused the same way, as FallBack: here
-    // impulse_fractions meets an impulse engine whose parent subsystem the
-    // mirror cannot name.
+    // A throw inside the row (a helper's "answer in Python") is refused the
+    // same way, as Unrepresentable: here impulse_fractions meets an impulse
+    // engine whose parent subsystem the mirror cannot name.
     const int64_t ies = w.m.register_row(Kind::Subsystem);
     w.m.set_ref(ies, Field::_parent_subsystem, kRefUnrepresentable);
     w.m.set_ref(c, Field::_impulse_engine_subsystem, ies);
     const double speed = w.m.object(c)->_current_speed;
     const auto pos = w.pos(2);
     const MotionResult r2 = w.step({c});
-    EXPECT_TRUE(refused_one(r2, 0, MotionReason::FallBack));
+    EXPECT_TRUE(refused_one(r2, 0, MotionReason::Unrepresentable));
     EXPECT_TRUE(r2.writes.empty());
     EXPECT_EQ(w.m.object(c)->_current_speed, speed);
     EXPECT_EQ(w.pos(2), pos);
-    // An impulse-engine ref the mirror cannot name is Unrepresentable.
+}
+
+// An impulse-engine or pod ref the mirror cannot name (-2, what a dropped
+// row leaves) or whose row is gone stops the walk like a row-less ship
+// (PythonRow, DroppedRef: the Python row until Stage 3e; fix round 1),
+// nothing of it written.
+TEST(MotionStep, DroppedImpulseRefStopsForPython) {
+    World w;
+    const int64_t a = w.ship(), c = w.ship(200.0);
+    for (int64_t h : {a, c}) w.setpoints(h, 5.0);
+    const auto check = [&](const char* what) {
+        const MotionResult r = w.step({a, c});
+        EXPECT_EQ(r.stop, MotionStop::PythonRow) << what;
+        EXPECT_EQ(r.at, 1) << what;
+        EXPECT_EQ(r.reason, MotionReason::DroppedRef) << what;
+        EXPECT_TRUE(r.refused.empty()) << what;
+        ASSERT_EQ(r.writes.size(), 1u) << what;
+        EXPECT_EQ(r.writes[0].row, 0u) << what;
+        EXPECT_EQ(w.m.object(c)->_current_speed, 0.0) << what;
+    };
     w.m.set_ref(c, Field::_impulse_engine_subsystem, kRefUnrepresentable);
-    EXPECT_TRUE(refused_one(w.step({c}), 0, MotionReason::Unrepresentable));
+    check("engine -2");
+    const int64_t ies = w.m.register_row(Kind::Subsystem);
+    w.m.set_ref(c, Field::_impulse_engine_subsystem, ies);
+    w.m.unregister_row(ies);
+    check("engine row gone");
+    const int64_t ies2 = w.m.register_row(Kind::Subsystem);
+    const int64_t pod = w.m.register_row(Kind::Subsystem);
+    w.m.set_ref(c, Field::_impulse_engine_subsystem, ies2);
+    w.m.set_ids(ies2, Field::_children, {pod, kRefUnrepresentable});
+    check("pod -2");
 }
 
 // A row-less ship stops the walk (PythonRow, NoRow: the driver flies it in

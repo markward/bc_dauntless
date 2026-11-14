@@ -175,7 +175,7 @@ def test_a_row_less_ship_flies_in_python_and_is_left_out():
     nc._drop(m)
     p0 = m.GetTranslate()
     ship_motion.tick_all_ship_motion(DT)
-    assert nm.counts()["motion_python_rows"] == {"no_row": 1}
+    assert nm.counts()["motion_python_rows"] == {"no_row": 1, "dropped_ref": 0}
     p1 = m.GetTranslate()
     assert (p1.x, p1.y, p1.z) != (p0.x, p0.y, p0.z)     # M ran in Python
     _, buf = _published()

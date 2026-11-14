@@ -92,7 +92,9 @@ def test_motion_fields_never_in_dict():
     for _ in range(10):
         ship_motion.tick_all_ship_motion(DT)
     assert nm.counts()["native_calls"] == 10, nm.counts()
-    assert nm.counts()["motion_python_rows"] == {"no_row": 0}, nm.counts()
+    assert nm.counts()["motion_python_rows"] == {"no_row": 0,
+                                                 "dropped_ref": 0}, \
+        nm.counts()
     present = [n for n in OWNED if n in ship.__dict__]
     assert present == []
     row = _h.combat_dump(_slot(ship))
@@ -122,7 +124,9 @@ def test_steering_owns_the_setpoint_through_the_row_bit():
     before = ship._target_angular_velocity_setpoint
     for _ in range(30):
         ship_motion.tick_all_ship_motion(DT)
-    assert nm.counts()["motion_python_rows"] == {"no_row": 0}, nm.counts()
+    assert nm.counts()["motion_python_rows"] == {"no_row": 0,
+                                                 "dropped_ref": 0}, \
+        nm.counts()
     after = ship._target_angular_velocity_setpoint
     assert (after.x, after.y, after.z) != (before.x, before.y, before.z)
     assert ship._turn_goal_owns_setpoint is True        # the kernel's steer
