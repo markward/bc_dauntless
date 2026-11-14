@@ -249,6 +249,9 @@ None reachable in stock play.
 3. The condition fields, `_threshold_state` and the watchers' `_value` are
    no longer in `__dict__` while the object has a row (only tests read them
    there).
+4. `GetCritical()` after a `SetCritical(v)` with `v` above 1 reads 1, not
+   `v` (`_critical` is an owned bool). It still answers an int, 0 or 1;
+   every stock hardpoint sets 0 or 1 (final review M1).
 
 ## 8. Exit criteria
 

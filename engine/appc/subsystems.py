@@ -1310,7 +1310,12 @@ class ShipSubsystem(TGEventHandlerObject):
         if ship is not None:
             native_combat.push_mount_order(ship)     # combat._iter_subsystems
 
-    def GetCritical(self) -> int:                       return self._critical
+    def GetCritical(self) -> int:
+        """0 or 1, an int, as before Stage 3d. `_critical` is now an owned
+        bool, so a SetCritical above 1 reads 1 (before 3d: as given); every
+        stock hardpoint sets 0 or 1 (Stage 3d spec §7.4)."""
+        return 1 if self._critical else 0
+
     def SetCritical(self, v) -> None:                   self._critical = int(v)
     def GetTargetable(self) -> int:                     return self._targetable
     def SetTargetable(self, v) -> None:                 self._targetable = int(v)

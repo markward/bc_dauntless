@@ -96,6 +96,21 @@ def test_bad_write_raises_and_keeps_row(cls, name, kind, value):
     assert getattr(obj, name) == value
 
 
+@pytest.mark.parametrize("configured", [True, False])
+def test_get_critical_reads_an_int_as_before_3d(configured):
+    """GetCritical() answers 0 / 1 ints, as it did before the field was an
+    owned bool (stock hardpoints only ever SetCritical(0) / (1)); a value
+    above 1 reads 1 (the owned field holds a bool)."""
+    if not configured:
+        nc.reset()
+    sub = ShipSubsystem("Crit")
+    assert nc._enabled is configured
+    for v, want in ((0, 0), (1, 1), (True, 1), (2, 1), (0.0, 0)):
+        sub.SetCritical(v)
+        got = sub.GetCritical()
+        assert got == want and type(got) is int, (v, got)
+
+
 def test_preconfigure_value_moves_into_row():
     nc.reset()
     sub = ShipSubsystem("Early")
