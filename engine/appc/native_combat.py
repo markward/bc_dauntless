@@ -1634,48 +1634,12 @@ class _OwnedValue(_OwnedAggregate):
     TypeError at the assignment, with or without a row, and changes nothing
     (the Stage 3a/3b aggregates drop the object instead). With a row the row
     is the only copy; with none, or the mirror off, it is a plain
-    `__dict__` attribute holding the normalised value.
-
-    `absent_ok`: a never-written field raises AttributeError on read, as the
-    plain attribute did (`getattr(obj, name, default)` readers keep
-    working), and `del obj.<name>` makes it absent again. The row holds the
-    same "unset" for absent and for a written None, so the written state is
-    one marker key in `__dict__` (`_wmark`). A subclass supplies
-    `_validate(value)` (the normalised value, or TypeError), `_unset()`
-    (what the row holds when None / absent), `_read(h)` and `_write(h,
-    value)`."""
-
-    _absent_ok = False
-
-    def __set_name__(self, owner, name) -> None:
-        super().__set_name__(owner, name)
-        self._wmark = "_owned_written_" + name
+    `__dict__` attribute holding the normalised value. A subclass supplies
+    `_validate(value)` (the normalised value, or TypeError), `_read(h)` and
+    `_write(h, value)`."""
 
     def _validate(self, value):
         raise NotImplementedError
-
-    def _row_none(self, h):
-        """The row's read for a never-written / None value, None when it
-        really is None; subclasses override for a non-optional field."""
-        return None
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                if self._absent_ok and self._wmark not in d:
-                    raise AttributeError(self._name)
-                try:
-                    return self._read_view(h)
-                except ValueError:
-                    pass            # a stale handle: the dict copy, if any
-        try:
-            return d[self._name]
-        except KeyError:
-            return self._off_row(d)
 
     def __set__(self, obj, value) -> None:
         value = self._validate(value)
@@ -1688,58 +1652,16 @@ class _OwnedValue(_OwnedAggregate):
         else:
             self._push_scalar(obj, h, value)
 
-    def __delete__(self, obj) -> None:
-        if not self._absent_ok:
-            raise AttributeError(self._name)
-        d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
-        if h is None:
-            try:
-                del d[self._name]
-            except KeyError:
-                raise AttributeError(self._name) from None
-            return
-        if self._wmark not in d:
-            raise AttributeError(self._name)
-        del d[self._wmark]
-        if _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _unset_owned_queued, self, self._name)
-        else:
-            self._push_unset(obj, h)
-
-    def _push_unset(self, obj, h) -> None:
-        try:
-            self._write(h, None)
-        except ValueError:
-            _drop(obj)
-
     def _push(self, obj, h, value) -> None:
         try:
             self._write(h, value)
         except (TypeError, ValueError, OverflowError):
             _drop(obj)      # not representable / stale: never a stale row
-            return
-        if self._absent_ok:
-            obj.__dict__[self._wmark] = True
 
     _push_scalar = _push
 
-    def _hand_back(self, obj, h) -> None:
-        d = obj.__dict__
-        if self._absent_ok:
-            if d.pop(self._wmark, None) is None:
-                return          # never written: stays absent
-        if self._name not in d:
-            d[self._name] = self._read(h)
-
     def _release(self, obj, h) -> None:
         obj.__dict__.pop(self._name, None)
-
-
-def _unset_owned_queued(obj, field) -> None:
-    h = obj.__dict__.get("_nslot")
-    if _enabled and h is not None and field._wmark not in obj.__dict__:
-        field._push_unset(obj, h)
 
 
 class OwnedPoint(_OwnedValue):
@@ -1751,11 +1673,9 @@ class OwnedPoint(_OwnedValue):
     which maps any non-TGPoint3 to "unset". A non-optional field the row
     holds as unset reads AttributeError, as a never-set attribute."""
 
-    def __init__(self, key=None, optional: bool = False,
-                 absent_ok: bool = False) -> None:
+    def __init__(self, key=None, optional: bool = False) -> None:
         super().__init__(OFFSET, key)
         self._optional = optional
-        self._absent_ok = absent_ok
 
     def _validate(self, value):
         if value is None:

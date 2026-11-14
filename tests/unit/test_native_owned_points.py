@@ -19,7 +19,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 
 
 class _Pts:
-    drift = nc.OwnedPoint(key="_drift_velocity", optional=True, absent_ok=True)
+    drift = nc.OwnedPoint(key="_drift_velocity", optional=True)
     ang = nc.OwnedPoint(key="_current_angular_velocity")
     opt = nc.OwnedPoint(key="_target_angular_velocity_setpoint",
                         optional=True)
@@ -86,28 +86,24 @@ def test_bad_point_write_raises_type_error_and_keeps_value():
         o.opt = (1.0, 2.0, 3.0)
 
 
-def test_absent_ok_raises_attribute_error_until_written():
+def test_optional_point_never_written_reads_none():
     o = _obj()
-    with pytest.raises(AttributeError):
-        o.drift
-    assert getattr(o, "drift", "dflt") == "dflt"
-    o.drift = None                          # written: None is a value
     assert o.drift is None
+    assert getattr(o, "drift", "dflt") is None
     o.drift = TGPoint3(1.0, 0.0, 0.0)
     assert _xyz(o.drift) == (1.0, 0.0, 0.0)
-    del o.drift                             # absent again
-    with pytest.raises(AttributeError):
-        o.drift
-    assert _h.combat_get_offset(_row(o), nc._fid("_drift_velocity")) is None
-
-
-def test_absent_survives_register_and_drop():
-    o = _Pts()
-    nc.register(o, "Object")
-    nc._drop(o)
-    with pytest.raises(AttributeError):
-        o.drift
+    _h.combat_set_fv(_row(o), nc._fid("_drift_velocity"), [])   # a C++ clear
+    assert o.drift is None
+    _h.combat_set_fv(_row(o), nc._fid("_drift_velocity"), [4.0, 5.0, 6.0])
+    assert _xyz(o.drift) == (4.0, 5.0, 6.0)         # a C++ set, no marker
     assert "drift" not in o.__dict__
+    assert [k for k in o.__dict__ if "written" in k] == []
+
+
+def test_non_optional_point_never_written_raises_attribute_error():
+    o = _obj()
+    with pytest.raises(AttributeError):
+        o.ang
 
 
 def test_tuple_round_trip():
@@ -157,13 +153,13 @@ def test_drop_hands_values_back():
 def test_value_set_before_registration_moves_into_the_row():
     o = _Pts()
     o.ang = TGPoint3(1.0, 2.0, 3.0)
-    o.drift = None
+    o.drift = TGPoint3(7.0, 8.0, 9.0)
     o.mv = (1.0, 2.0, 3.0, 4.0)
     assert "ang" in o.__dict__
     nc.register(o, "Object")
     assert "ang" not in o.__dict__ and "mv" not in o.__dict__
     assert _xyz(o.ang) == (1.0, 2.0, 3.0)
-    assert o.drift is None                  # written None, not absent
+    assert _xyz(o.drift) == (7.0, 8.0, 9.0)
     assert o.mv == (1.0, 2.0, 3.0, 4.0)
     assert _h.combat_get_floats(_row(o), nc._fid("_motion_vel")) \
         == (1.0, 2.0, 3.0, 4.0)
