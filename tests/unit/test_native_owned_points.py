@@ -1,0 +1,221 @@
+"""OwnedPoint / OwnedOptTuple (engine/appc/native_combat.py, native App layer
+Stage 3c Task 4): the row owns a TGPoint3-or-None and an optional n-tuple of
+floats. Tested on a test-only Object-kind class holding the existing motion
+field ids (`_drift_velocity`, `_current_angular_velocity`, `_motion_vel`,
+`_acceleration`); Task 5 applies them to the ship."""
+import pytest
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_register"),
+    reason="native combat bindings not built")
+
+from engine.appc import native_combat as nc  # noqa: E402
+from engine.appc.math import TGPoint3  # noqa: E402
+
+
+class _Pts:
+    drift = nc.OwnedPoint(key="_drift_velocity", optional=True, absent_ok=True)
+    ang = nc.OwnedPoint(key="_current_angular_velocity")
+    opt = nc.OwnedPoint(key="_target_angular_velocity_setpoint",
+                        optional=True)
+    mv = nc.OwnedOptTuple(4, key="_motion_vel")
+    acc = nc.OwnedOptTuple(3, key="_acceleration")
+
+    def GetObjID(self):
+        return 1
+
+
+@pytest.fixture(autouse=True)
+def _live():
+    nc.reset()
+    nc.configure({})
+    yield
+    nc.reset()
+
+
+def _obj():
+    o = _Pts()
+    nc.register(o, "Object")
+    return o
+
+
+def _row(o):
+    return o.__dict__["_nslot"]
+
+
+def _xyz(p):
+    return (p.x, p.y, p.z)
+
+
+def test_point_round_trip_fresh_copies_and_no_dict_copy():
+    o = _obj()
+    o.ang = TGPoint3(1.0, 2.0, 3.0)
+    a, b = o.ang, o.ang
+    assert isinstance(a, TGPoint3) and _xyz(a) == (1.0, 2.0, 3.0)
+    assert a is not b
+    a.x = 99.0                              # editing a copy changes nothing
+    assert o.ang.x == 1.0
+    assert "ang" not in o.__dict__
+    assert _h.combat_get_offset(_row(o), nc._fid("_current_angular_velocity")) \
+        == (1.0, 2.0, 3.0)
+
+
+def test_optional_point_none_round_trip():
+    o = _obj()
+    assert o.opt is None
+    o.opt = TGPoint3(4.0, 5.0, 6.0)
+    assert _xyz(o.opt) == (4.0, 5.0, 6.0)
+    o.opt = None
+    assert o.opt is None
+
+
+def test_bad_point_write_raises_type_error_and_keeps_value():
+    o = _obj()
+    o.ang = TGPoint3(1.0, 2.0, 3.0)
+    for bad in ((1.0, 2.0, 3.0), "x", 5, None):
+        with pytest.raises(TypeError):
+            o.ang = bad                     # non-optional: None is bad too
+    assert "_nslot" in o.__dict__
+    assert _xyz(o.ang) == (1.0, 2.0, 3.0)
+    with pytest.raises(TypeError):
+        o.opt = (1.0, 2.0, 3.0)
+
+
+def test_absent_ok_raises_attribute_error_until_written():
+    o = _obj()
+    with pytest.raises(AttributeError):
+        o.drift
+    assert getattr(o, "drift", "dflt") == "dflt"
+    o.drift = None                          # written: None is a value
+    assert o.drift is None
+    o.drift = TGPoint3(1.0, 0.0, 0.0)
+    assert _xyz(o.drift) == (1.0, 0.0, 0.0)
+    del o.drift                             # absent again
+    with pytest.raises(AttributeError):
+        o.drift
+    assert _h.combat_get_offset(_row(o), nc._fid("_drift_velocity")) is None
+
+
+def test_absent_survives_register_and_drop():
+    o = _Pts()
+    nc.register(o, "Object")
+    nc._drop(o)
+    with pytest.raises(AttributeError):
+        o.drift
+    assert "drift" not in o.__dict__
+
+
+def test_tuple_round_trip():
+    o = _obj()
+    assert o.mv is None and o.acc is None
+    o.mv = (1, 2.5, 3.0, 4.0)               # ints accepted, read as floats
+    assert o.mv == (1.0, 2.5, 3.0, 4.0)
+    assert all(type(x) is float for x in o.mv)
+    assert type(o.mv) is tuple
+    assert "mv" not in o.__dict__
+    o.acc = [0.5, 0.25, 0.125]
+    assert o.acc == (0.5, 0.25, 0.125)
+    o.mv = None
+    assert o.mv is None
+    assert _h.combat_get_floats(_row(o), nc._fid("_motion_vel")) == ()
+
+
+def test_bad_tuple_write_raises_type_error():
+    o = _obj()
+    o.mv = (1.0, 2.0, 3.0, 4.0)
+    for bad in ((1.0, 2.0, 3.0), (1.0, 2.0, 3.0, 4.0, 5.0), "abcd",
+                (1.0, 2.0, 3.0, "x"), 7, TGPoint3(1.0, 2.0, 3.0)):
+        with pytest.raises(TypeError):
+            o.mv = bad
+    assert "_nslot" in o.__dict__
+    assert o.mv == (1.0, 2.0, 3.0, 4.0)
+
+
+def test_drop_hands_values_back():
+    o = _obj()
+    o.ang = TGPoint3(1.0, 2.0, 3.0)
+    o.opt = None
+    o.drift = TGPoint3(7.0, 8.0, 9.0)
+    o.mv = (1.0, 2.0, 3.0, 4.0)
+    o.acc = None
+    nc._drop(o)
+    d = o.__dict__
+    assert "_nslot" not in d
+    assert isinstance(d["ang"], TGPoint3) and _xyz(d["ang"]) == (1.0, 2.0, 3.0)
+    assert d["opt"] is None
+    assert _xyz(d["drift"]) == (7.0, 8.0, 9.0)
+    assert d["mv"] == (1.0, 2.0, 3.0, 4.0)
+    assert d["acc"] is None
+    assert o.mv == (1.0, 2.0, 3.0, 4.0)
+
+
+def test_value_set_before_registration_moves_into_the_row():
+    o = _Pts()
+    o.ang = TGPoint3(1.0, 2.0, 3.0)
+    o.drift = None
+    o.mv = (1.0, 2.0, 3.0, 4.0)
+    assert "ang" in o.__dict__
+    nc.register(o, "Object")
+    assert "ang" not in o.__dict__ and "mv" not in o.__dict__
+    assert _xyz(o.ang) == (1.0, 2.0, 3.0)
+    assert o.drift is None                  # written None, not absent
+    assert o.mv == (1.0, 2.0, 3.0, 4.0)
+    assert _h.combat_get_floats(_row(o), nc._fid("_motion_vel")) \
+        == (1.0, 2.0, 3.0, 4.0)
+
+
+def test_row_less_storage_is_a_plain_attribute():
+    o = _Pts()
+    with pytest.raises(AttributeError):
+        o.ang
+    with pytest.raises(AttributeError):
+        o.drift
+    o.ang = TGPoint3(1.0, 2.0, 3.0)
+    o.mv = (1.0, 2.0, 3.0, 4.0)
+    assert _xyz(o.ang) == (1.0, 2.0, 3.0)
+    assert o.mv == (1.0, 2.0, 3.0, 4.0)
+    assert "ang" in o.__dict__ and "mv" in o.__dict__
+    with pytest.raises(TypeError):          # validated with no row too
+        o.ang = "x"
+    with pytest.raises(TypeError):
+        o.mv = (1.0,)
+
+
+def test_mirror_disabled_is_a_plain_attribute(monkeypatch):
+    o = _obj()
+    monkeypatch.setattr(nc, "_enabled", False)
+    o.ang = TGPoint3(6.0, 6.0, 6.0)
+    assert o.__dict__["ang"].x == 6.0
+    assert o.ang.x == 6.0
+
+
+def test_cpp_write_is_what_python_reads():
+    o = _obj()
+    _h.combat_set_fv(_row(o), nc._fid("_current_angular_velocity"),
+                     [3.0, 2.0, 1.0])
+    assert _xyz(o.ang) == (3.0, 2.0, 1.0)
+    _h.combat_set_floats(_row(o), nc._fid("_acceleration"), [1.0, 2.0, 3.0])
+    assert o.acc == (1.0, 2.0, 3.0)
+
+
+def test_off_main_write_queues_until_the_drain(monkeypatch):
+    o = _obj()
+    o.ang = TGPoint3(1.0, 1.0, 1.0)
+    o.mv = (1.0, 1.0, 1.0, 1.0)
+    monkeypatch.setattr(nc, "_get_ident", lambda: -1)
+    o.ang = TGPoint3(5.0, 6.0, 7.0)
+    o.mv = (5.0, 6.0, 7.0, 8.0)
+    o.drift = TGPoint3(2.0, 2.0, 2.0)
+    monkeypatch.undo()
+    assert _xyz(o.ang) == (1.0, 1.0, 1.0)   # not yet pushed
+    assert o.mv == (1.0, 1.0, 1.0, 1.0)
+    nc.drain()
+    assert _xyz(o.ang) == (5.0, 6.0, 7.0)
+    assert o.mv == (5.0, 6.0, 7.0, 8.0)
+    assert _xyz(o.drift) == (2.0, 2.0, 2.0)
+    assert "ang" not in o.__dict__
