@@ -101,7 +101,10 @@ def test_owned_name_list_matches_the_code():
                            if n != "_value")
     torp = {n for n, v in vars(projectiles.Torpedo).items()
             if isinstance(v, native_combat._OwnedTorp)}
-    assert torp == _TORPEDO_OWNED - {"_velocity"} | {"_velocity"}
+    assert torp == _TORPEDO_OWNED
+    # ... and the engine's own list of them (native_combat._TORP_OWNED: the
+    # fields the torpedo audit skips and a registration moves in).
+    assert set(native_combat._TORP_OWNED) == _TORPEDO_OWNED
     derived |= torp
     assert derived == OWNED_NAMES
 

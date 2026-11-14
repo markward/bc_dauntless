@@ -119,7 +119,7 @@ def test_done_layout_writes_and_expiry_order(world):
     st = nc.step_scan(w.ships)
     assert st.ok
     assert _begin() is None
-    rec = _h.combat_k3_next()
+    rec = _h.combat_k3_next(trace=True)
     assert rec[0] == kinds["DONE"] and len(rec) == 5
     _, writes, expired, hits, fresh = rec
     assert fresh == []
@@ -154,6 +154,27 @@ def test_done_layout_writes_and_expiry_order(world):
         assert gone not in c, gone
 
 
+def test_untraced_done_builds_no_write_log(world):
+    """Production calls combat_k3_next untraced (native_combat._k3_walk
+    reads no write log): the record's writes are None, not the log as
+    Python objects, while the kernel still commits every write at DONE (the
+    row and the store hold them). Final fix wave (Task 3 final-wave item;
+    kernel M's `trace` pattern)."""
+    w = world
+    ttl = _fire(w, (0.0, -500.0, 0.0), (0.0, 600.0, 0.0))
+    ttl._age = 1.5
+    assert nc.step_scan(w.ships).ok
+    assert _begin() is None
+    rec = _h.combat_k3_next()
+    assert rec[0] == 0 and len(rec) == 5
+    assert rec[1] is None
+    _h.combat_k3_end()
+    assert float(_h.combat_torp_dump(_row(ttl))["age"]).hex() == \
+        (1.5 + DT).hex()
+    q = ttl.GetTranslate()
+    assert _hx((q.x, q.y, q.z)) == _hx((0.0, -500.0 + 600.0 * DT, 0.0))
+
+
 def test_native_attribution_rides_on_done(world):
     """An unattributed mount the kernel can attribute itself (round trips,
     Task 4): no ASK; DONE's write carries (target, offset, sub) -- here no
@@ -164,7 +185,7 @@ def test_native_attribution_rides_on_done(world):
     t.SetTargetOffset(TGPoint3(1.0, 0.25, -0.5))
     assert nc.step_scan(w.ships).ok
     assert _begin() is None
-    rec = _h.combat_k3_next()
+    rec = _h.combat_k3_next(trace=True)
     assert rec[0] == 0
     (wr,) = rec[1]
     assert len(wr) == 6 and wr[5] == (_slot(w.x), (1.0, 0.25, -0.5), -1)
@@ -174,7 +195,7 @@ def test_native_attribution_rides_on_done(world):
             tuple(row["mount_offset"])) == (1, -1, (1.0, 0.25, -0.5))
     assert nc.step_scan(w.ships).ok
     assert _begin() is None
-    assert _h.combat_k3_next()[1][0][5] is None
+    assert _h.combat_k3_next(trace=True)[1][0][5] is None
     _h.combat_k3_end()
     c = _h.combat_k3_counts()
     assert c["k3_native_attributions"] == 1
@@ -194,7 +215,7 @@ def test_an_unattributable_steer_point_is_refused(world):
     _h.combat_set_mount_order(_slot(w.x), [-2] + list(order))
     assert nc.step_scan(w.ships).ok
     assert _begin() is None
-    rec = _h.combat_k3_next()
+    rec = _h.combat_k3_next(trace=True)
     assert rec[0] == 0 and rec[4] == ["steer_point"]
     (wr,) = rec[1]
     assert wr[0] == _row(t) and wr[2:] == (None,) * 4
@@ -233,7 +254,7 @@ def test_a_missing_frame_is_refused(two_sets):
     assert nc.step_scan(w.ships).ok
     _h.combat_step_frames([])        # drop the table
     assert _begin() is None
-    rec = _h.combat_k3_next()
+    rec = _h.combat_k3_next(trace=True)
     assert rec[0] == 0 and rec[4] == ["frame"]
     (wr,) = rec[1]
     assert wr[0] == _row(t) and wr[2:] == (None,) * 4
@@ -252,7 +273,7 @@ def test_the_scan_frames_a_target_outside_it(two_sets):
     st = nc.step_scan(w.ships)
     assert _slot(w.other) in st.sets
     assert _begin() is None
-    rec = _h.combat_k3_next()
+    rec = _h.combat_k3_next(trace=True)
     assert rec[4] == []
     (wr,) = rec[1]
     assert wr[0] == _row(t) and wr[2:] == (None,) * 4
@@ -271,7 +292,7 @@ def test_begin_protocol_errors_and_per_torpedo_refusals(world):
     assert not _h.combat_k3_open()
     assert nc.step_scan(w.ships).ok
     assert _begin(n_active=len(projectiles._active) + 1) is None
-    rec = _h.combat_k3_next()
+    rec = _h.combat_k3_next(trace=True)
     assert rec[4] == ["table"]
     assert [wr[0] for wr in rec[1]] == [_row(t)]
     _h.combat_k3_end()

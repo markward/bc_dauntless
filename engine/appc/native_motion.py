@@ -67,7 +67,7 @@ differentials install.
   this tick, and the walk's snapshot is dropped (``_END``).
 """
 import App
-from engine.appc import native_combat, sets, ship_motion, warp_flight
+from engine.appc import native_combat, ship_motion, warp_flight
 from engine.core import frame_profiler as _prof
 
 try:
@@ -160,7 +160,6 @@ def publish_stage() -> None:
     (no Python roster; native App layer Stage 3c, Task 7)."""
     if not native_combat._enabled or _h is None:
         return
-    sets.current_manager_sync()
     publish(None)
 
 
@@ -209,8 +208,8 @@ def _player_handle() -> int:
 
 def step_all(dt: float) -> None:
     """One motion stage by kernel M over the native roster (module
-    docstring)."""
-    sets.current_manager_sync()
+    docstring). The registered set manager is checked in C++ at the walk's
+    start (the roster's begin: sets.current_manager_sync made natively)."""
     step = _h.combat_motion_step
     mode = _START
     finished = False
@@ -262,7 +261,6 @@ def drift_rocks(dt: float) -> None:
     section 4.3), counted ``motion_python_rows["no_row"]``; a row the kernel
     cannot answer is a counted refusal, as in the motion stage."""
     from engine.appc import drift
-    sets.current_manager_sync()
     step = _h.combat_rock_drift_step
     mode = _START
     finished = False

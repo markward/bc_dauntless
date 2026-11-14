@@ -1071,6 +1071,13 @@ def _reset_leakable_engine_globals():
     # failed self-check must fail loudly here too (M10).
     from engine.appc import native_combat as _native_combat
     _native_combat.configure()
+    # The set manager whose order the native rosters walk: App's own. A
+    # test that replaced App.g_kSetManager (monkeypatch) leaves its manager
+    # registered until a stage syncs, keeping its sets and ships alive
+    # (review M-10); register App's now. NOT swallowed, as configure.
+    import App as _App
+    from engine.appc import sets as _sets
+    _sets.register_current_manager(_App.g_kSetManager)
     # Warp-in: radius seeder hook + live dial values are module globals.
     try:
         from engine.appc import warp_in_dials as _warp_in_dials

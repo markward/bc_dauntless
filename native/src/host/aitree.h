@@ -235,4 +235,12 @@ namespace dauntless::host::aitree {
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();
 
+// sets.current_manager_sync() made natively (native App layer Stage 3c,
+// review M-9; our design): App.g_kSetManager against sets._current_manager
+// with dict reads only, the Python function called only when they differ
+// (or cannot be read as plain module dicts). For a stage that reads the
+// native roster, before it reads the set order. GIL held; -1: a Python
+// error is set.
+int sets_manager_sync();
+
 }  // namespace dauntless::host::aitree

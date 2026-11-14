@@ -73,7 +73,9 @@ struct ArtStepResult {
     bool moved = false;         // a part's pose changed (tick_ship `moved`)
     bool flag_flipped = false;  // has_posed_parts changed
     bool written = false;       // the state changed at all (moved, a
-                                // transition dropped, the dicts created)
+                                // transition dropped, the dicts created):
+                                // TEST-ONLY, no caller reads it (the
+                                // gtests pin the state write it gates)
     int32_t refusal = -1;       // an ArtRefusal, or -1
 };
 

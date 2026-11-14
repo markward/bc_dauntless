@@ -1095,3 +1095,42 @@ def test_resume_at_rereads_the_stopped_rows_handle(monkeypatch):
     assert counts["motion_python_rows"] == {"no_row": 0, "dropped_ref": 1}, \
         counts
     assert _refusals(counts) == {}, counts
+
+
+def test_the_stages_check_the_set_manager_natively(monkeypatch):
+    """Review M-9: the motion, rock drift, tractor and publish stages check
+    that App.g_kSetManager is the registered manager with dict reads in
+    C++ (as the AI roster does), so a tick whose manager is current makes
+    no Python call of sets.current_manager_sync; a replaced manager is
+    still registered before the walk, which then flies the new manager's
+    ships."""
+    from engine.appc import sets as sets_mod
+    from engine.appc.sets import SetManager
+    from engine.rocks import motion as rock_motion
+    calls = []
+    real = sets_mod.current_manager_sync
+
+    def spy():
+        calls.append(1)
+        return real()
+    monkeypatch.setattr(sets_mod, "current_manager_sync", spy)
+    pSet = _set("S")
+    ship = _ship("Here", pSet, (0.01, 0.0, 0.0))
+    _fly(ship)
+    real()                                  # the current manager registered
+    ship_motion.tick_all_ship_motion(DT)
+    rock_motion.tick_all(DT)
+    assert calls == []
+    old = App.g_kSetManager
+    try:
+        monkeypatch.setattr(App, "g_kSetManager", SetManager())
+        other = _ship("There", _set("N"), (0.02, 0.0, 0.0))
+        _fly(other)
+        p0 = _pose(other)
+        ship_motion.tick_all_ship_motion(DT)
+        assert calls, "a replaced manager was not synced"
+        assert sets_mod._current_manager is App.g_kSetManager
+        assert _pose(other) != p0           # the new manager's ship flew
+    finally:
+        monkeypatch.setattr(App, "g_kSetManager", old)
+        sets_mod.register_current_manager(old)

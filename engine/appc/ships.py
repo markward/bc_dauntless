@@ -111,7 +111,8 @@ class ShipClass(DamageableObject):
     # point is a FRESH TGPoint3: edit a copy and nothing changes, so every
     # writer writes a whole value) and a write of a value the row cannot
     # hold raises TypeError at the setter. With no row they are plain
-    # attributes (native_combat.OwnedScalar, OwnedPoint, OwnedOptTuple). `_current_speed` is a float;
+    # attributes (native_combat.OwnedScalar, OwnedPoint, OwnedOptTuple).
+    # `_current_speed` is a float;
     # `_current_angular_velocity` (the body rate) a TGPoint3; the inertial
     # drift snapshot, the angular setpoint and the keyboard turn fraction
     # TGPoint3 or None; the motion law's velocity vector `(vx, vy, vz,
@@ -1923,9 +1924,12 @@ class ShipClass(DamageableObject):
         (GetShipStats) per tick.
 
         Resolved once per ship, as articulation.leaf_for always was: a ship
-        whose leaf is already resolved keeps it. An empty script resolves
-        nothing -- leaf_for on a ship with no script would cache "" for
-        good (MAP R5)."""
+        whose leaf is already resolved keeps it, so the leaf is resolved
+        from the FIRST non-empty script (a second SetScript before the
+        first tick keeps the first leaf, where before Stage 3c the leaf was
+        resolved lazily at the first tick; the SDK calls SetScript once per
+        ship). An empty script resolves nothing -- leaf_for on a ship with
+        no script would cache "" for good (MAP R5)."""
         super().SetScript(script)
         if script and self.__dict__.get("_articulation_leaf") is None:
             from engine.appc import articulation

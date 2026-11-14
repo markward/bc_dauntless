@@ -6258,11 +6258,12 @@ bool contact_nonempty(Host& h, Key set) {
 //    there is read as changed, the set being walked is not;
 //  - a member is a row when its class flags admit it -- a ship (Kind::Ships,
 //    iter_ships) or a ship that is not a rock (Kind::NonRockShips,
-//    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from the index (pushed at add and by
-//    native_combat.reclassify, never an isinstance here) when the row is
-//    scanned. An object no set holds any more keeps the flags it had when its
-//    set was reached (our design: Python's isinstance would also see a
-//    reclassification made while no set held it; no stock path makes one);
+//    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from
+//    the index (pushed at add and by native_combat.reclassify, never an
+//    isinstance here) when the row is scanned. An object no set holds any
+//    more keeps the flags it had when its set was reached (our design:
+//    Python's isinstance would also see a reclassification made while no
+//    set held it; no stock path makes one);
 //  - each row's handle is its __dict__["_nslot"] when that is exactly an
 //    int, else -1 (Python's `_handle`), read when the row is scanned.
 // After a Python stop the motion walk re-scans the rest of the set it is in
@@ -6357,8 +6358,13 @@ struct Cursor {
     std::vector<std::int64_t> handles;  // each row's handle
     std::int64_t at = -1;               // the row a Python stop returned
 
+    // The registered set manager first (sets.current_manager_sync, made
+    // natively: a Python call only when App.g_kSetManager was replaced;
+    // review M-9), then the set order it pushed.
     void begin(Kind k) {
         clear();
+        if (dauntless::host::aitree::sets_manager_sync() < 0)
+            throw py::error_already_set();
         kind = k;
         sets = si::host().order;  // owned copies: Py_INCREF only
     }
@@ -17989,10 +17995,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("leaf"),
               "A leaf whose rig Python could not encode: its ships are "
               "refused (articulation_refusals 'rig') until combat_set_rig.");
+        // The audit's read: a lookup that never interns a leaf it has not
+        // seen (leaf_id would add one, and a slot in the rig store).
         m.def("combat_rig_unrepresentable",
               [](const std::string& leaf) {
-                  auto& mi = cb::mirror();
-                  return mi.rig_unrepresentable(mi.leaf_id(leaf));
+                  const cb::Mirror& mi = cb::mirror();
+                  return mi.rig_unrepresentable(leaf);
               },
               py::arg("leaf"));
         m.def("combat_rig_leaves", [] { return cb::mirror().rig_leaves(); },
@@ -18101,8 +18109,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::mirror().art_state_mut(h).unrepresentable = true;
               },
               py::arg("handle"),
-              "Python's dicts could not be encoded: the step refuses the "
-              "ship ('state') until a representable push.");
+              "A direct native write only (a counted guard: mirror.h "
+              "ArtShipState::unrepresentable): Python's OwnedPoseMap setter "
+              "raises TypeError for a value it cannot encode, so no Python "
+              "write makes one. The step refuses the ship ('state') until "
+              "a representable write; the last representable state is "
+              "kept.");
         m.def("combat_art_state",
               [](std::int64_t h) {
                   const cb::ArtShipState& st = cb::mirror().art_state(h);
@@ -18612,7 +18624,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           w.at = -1;
                           cb::MotionResult r = released_compute(
                               ComputeSite::Motion, [&] {
-                                  return cb::motion_step(cb::mirror(), dauntless::transform_store(), rows, player, dt, begin, resume);
+                                  return cb::motion_step(
+                                      cb::mirror(),
+                                      dauntless::transform_store(), rows,
+                                      player, dt, begin, resume);
                               });
                           ++calls;
                           for (const cb::MotionRefusal& f : r.refused)
@@ -18695,7 +18710,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           w.at = -1;
                           cb::MotionResult r = released_compute(
                               ComputeSite::Motion, [&] {
-                                  return cb::drift_rows(cb::mirror(), dauntless::transform_store(), rows, dt, begin);
+                                  return cb::drift_rows(
+                                      cb::mirror(),
+                                      dauntless::transform_store(), rows, dt,
+                                      begin);
                               });
                           ++calls;
                           for (const cb::MotionRefusal& f : r.refused)
@@ -18732,7 +18750,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                  double dt, std::int64_t begin, bool resume) {
                   cb::MotionResult r =
                       released_compute(ComputeSite::Motion, [&] {
-                          return cb::motion_step(cb::mirror(), dauntless::transform_store(), rows, player, dt, begin, resume);
+                          return cb::motion_step(
+                              cb::mirror(), dauntless::transform_store(),
+                              rows, player, dt, begin, resume);
                       });
                   py::list refused;
                   for (const cb::MotionRefusal& f : r.refused)
@@ -21610,7 +21630,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // -1 = None, xyz a 3-tuple; torp = a torpedo table handle,
         // `_k3_row`):
         //   (DONE, writes, expired, hits, refused_new)
-        //     writes  [(torp, age, last_seen_xyz | None, last_tvel_xyz |
+        //     writes  None unless combat_k3_next(trace=True) (the tests'
+        //             seam; production reads none of it), else
+        //             [(torp, age, last_seen_xyz | None, last_tvel_xyz |
         //               None, vel_xyz | None, mount | None), ...] in
         //               `_active` order (stepped torpedoes); mount =
         //               (target, (x, y, z), sub) when the kernel attributed
@@ -21653,7 +21675,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "native_combat.now() (the nebula drift clock), as K1/K2 pass "
               "them; use_memo step_memo.active(); ctx as above. Raises "
               "RuntimeError on a protocol error (k3_projectiles.h begin).");
-        m.def("combat_k3_next", [vec] {
+        m.def("combat_k3_next", [vec](bool trace) {
             // Compute with the GIL released (THE GIL RELEASE), as
             // combat_k2_next.
             cb::K3Record r = released_compute(ComputeSite::K3, [] {
@@ -21662,15 +21684,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
             auto opt = [&vec](const std::optional<cb::Vec3>& v) -> py::object {
                 return v ? py::object(vec(*v)) : py::object(py::none());
             };
-            py::list writes, expired, hits, fresh;
-            for (const cb::K3TorpWrite& w : r.writes)
-                writes.append(py::make_tuple(
-                    w.torp, w.age, opt(w.last_seen), opt(w.last_tvel),
-                    opt(w.vel),
-                    w.mount ? py::object(py::make_tuple(w.mount->target,
-                                                        vec(w.mount->offset),
-                                                        w.mount->sub))
-                            : py::object(py::none())));
+            py::list expired, hits, fresh;
+            // The write log, as Python objects, only when traced (the
+            // tests' seam, as kernel M's `trace`): the kernel committed
+            // every write at DONE and production reads none of it
+            // (native_combat._k3_walk). Untraced it is None.
+            py::object writes_out = py::none();
+            if (trace) {
+                py::list writes;
+                for (const cb::K3TorpWrite& w : r.writes)
+                    writes.append(py::make_tuple(
+                        w.torp, w.age, opt(w.last_seen), opt(w.last_tvel),
+                        opt(w.vel),
+                        w.mount ? py::object(py::make_tuple(
+                                      w.mount->target, vec(w.mount->offset),
+                                      w.mount->sub))
+                                : py::object(py::none())));
+                writes_out = std::move(writes);
+            }
             for (const std::int64_t t : r.expired) expired.append(t);
             for (const cb::K3Hit& h : r.hits)
                 hits.append(py::make_tuple(
@@ -21682,9 +21713,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 if (r.refused_new & (std::uint32_t{1} << i))
                     fresh.append(
                         cb::k3_refusal_name(static_cast<cb::K3Refusal>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), writes, expired,
-                                  hits, fresh);
-        }, "The session's walk: (DONE, writes, expired, hits, refused_new).");
+            return py::make_tuple(static_cast<int>(r.kind), writes_out,
+                                  expired, hits, fresh);
+        }, py::arg("trace") = false,
+           "The session's walk: (DONE, writes, expired, hits, refused_new); "
+           "writes is None unless `trace` (the tests' seam).");
         m.def("combat_k3_end", [] { cb::k3_kernel().end(); },
               "End the session (it must have returned DONE).");
         m.def("combat_k3_apply_hits",

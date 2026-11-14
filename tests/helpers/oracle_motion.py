@@ -21,7 +21,8 @@ row reads at AI time or from other stages: ``warp_flight.step``,
 ``install(mp)`` runs the whole motion stage here, in Python, in
 ``iter_non_rock_ships`` order, as the stage ran before kernel M
 (``native_motion.step_all`` replaced; the tractor step and the publish run
-as in the game).
+as in the game), and the rock drift stage in ``iter_rocks`` order
+(``native_motion.drift_rocks`` replaced).
 
 FROZEN (our design): nothing here is maintained alongside the engine. It is
 the reference the motion differentials compare kernel M against.
@@ -279,11 +280,23 @@ def step_all(dt: float) -> None:
         _step_ship_motion(ship, dt)
 
 
+def drift_rocks(dt: float) -> None:
+    """The rock drift stage, all of it Python's: every rock, in
+    ``iter_rocks`` order, through ``drift_step`` (``rocks.motion.tick_all``
+    before kernel M)."""
+    from engine.appc.ship_iter import iter_rocks
+    for rock in iter_rocks():
+        drift_step(rock, dt)
+
+
 def install(mp) -> None:
     """Run this oracle where the engine runs kernel M (`mp` a pytest
     monkeypatch): ``native_motion.step_all`` runs ``step_all`` above, so
     ``ship_motion.tick_all_ship_motion`` flies every row in Python and then
-    runs the tractor step and the publish as the game does. Kernel M is not
+    runs the tractor step and the publish as the game does; and
+    ``native_motion.drift_rocks`` runs ``drift_rocks`` above, so the rock
+    drift stage (``rocks.motion.tick_all``) is Python's too. Kernel M is not
     called (``native_motion.counts()["native_calls"]`` stays 0)."""
     from engine.appc import native_motion
     mp.setattr(native_motion, "step_all", step_all)
+    mp.setattr(native_motion, "drift_rocks", drift_rocks)

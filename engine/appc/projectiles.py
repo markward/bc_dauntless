@@ -757,8 +757,8 @@ def incoming_ids(observer, danger_threshold, firing_object_id, match_source):
     from the observer's set; a set with none is another frame, never
     incoming. `_active` replaced by a plain list (a test's monkeypatch):
     nothing keeps the table in step, so it is rebuilt for every query, as
-    K3's torpedo table is (native App layer Stage 3c §3.4: the Python walk
-    that answered instead is gone).
+    K3's torpedo table is (our design, native App layer Stage 3c §3.4: the
+    Python walk that answered instead is gone).
 
     Scope note: BC scopes this to the ship's containing SetClass. Torpedoes
     join their source's set at launch (_join_source_set), and _closing_time
@@ -766,7 +766,7 @@ def incoming_ids(observer, danger_threshold, firing_object_id, match_source):
     torpedo in another frame is never incoming, and one in another region of
     the same star system is judged at its system position."""
     if type(_active) is not _ActiveList:
-        _scan_mark_dirty()
+        _scan_mark_dirty()      # our design: rebuilt per query (above)
     if match_source and firing_object_id is None:
         return []
     scan = _scan_table()

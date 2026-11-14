@@ -152,22 +152,22 @@ class _RigStore(dict):
 
     def __setitem__(self, leaf, parts) -> None:
         super().__setitem__(leaf, parts)
-        _push(leaf)
+        _push(self, leaf)
 
     def __delitem__(self, leaf) -> None:
         super().__delitem__(leaf)
-        _push(leaf)
+        _push(self, leaf)
 
     def pop(self, leaf, *default):
         had = leaf in self
         value = super().pop(leaf, *default)
         if had:
-            _push(leaf)
+            _push(self, leaf)
         return value
 
     def popitem(self):
         leaf, parts = super().popitem()
-        _push(leaf)
+        _push(self, leaf)
         return leaf, parts
 
     def setdefault(self, leaf, default=None):
@@ -184,16 +184,18 @@ class _RigStore(dict):
         leaves = list(self)
         super().clear()
         for leaf in leaves:
-            _push(leaf)
+            _push(self, leaf)
 
     def __ior__(self, other):
         self.update(other)
         return self
 
 
-def _push(leaf) -> None:
+def _push(store, leaf) -> None:
+    """`leaf`'s rig as `store` holds it now (none: a removed leaf) to the
+    native rig store."""
     from engine.appc import native_combat
-    native_combat.push_rig(leaf, _BY_LEAF.get(leaf, ()))
+    native_combat.push_rig(leaf, store.get(leaf, ()))
 
 
 def _repush_holding(part) -> None:
@@ -204,7 +206,7 @@ def _repush_holding(part) -> None:
     file still registering) pushes nothing."""
     for leaf, parts in list(_BY_LEAF.items()):
         if any(p is part for p in parts):
-            _push(leaf)
+            _push(_BY_LEAF, leaf)
 
 
 _BY_LEAF: dict = _RigStore()

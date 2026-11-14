@@ -26,6 +26,7 @@ plus each ship's `_motion_vel`, commanded `_acceleration`, angular setpoint
 and whether its turn goal still owns it, must be equal, and the native arm
 hands no row to Python and refuses none.
 """
+import gc
 import random
 
 import pytest
@@ -43,10 +44,11 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import ship_lifecycle, ship_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
+from engine.core import ids  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import golden_fight, motion_fight  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
@@ -221,12 +223,30 @@ def _beat(rng, ships, nan_left):
                                         _vec(rng, 1.0), _vec(rng, 1.0))
 
 
+def _free_last_scene():
+    """Free the last run's scene now, as the fixture and the conftest do
+    between tests. native_combat's state, ship_lifecycle's live set and
+    engine.core.ids' registry each keep every ship alive until they are
+    reset, so the 80 scenes of the seeds were freed at once in the
+    teardown: over PENDING_FREES_WARN pending row frees, which
+    native_combat logged ("mirror frees pending"). Here each run starts
+    from a reset mirror, with the last scene collected and its frees
+    drained (as the game's tick boundary does)."""
+    nc.reset()
+    ship_lifecycle.reset()
+    ids._registry.clear()
+    gc.collect()
+    nc.configure({})
+    nc.drain()
+
+
 def _run(seed, oracle):
     with pytest.MonkeyPatch.context() as mp:
         if oracle:
             oracle_motion.install(mp)
         App.g_kSetManager._sets.clear()
         _set_current_game(None)
+        _free_last_scene()
         rng = random.Random(seed)
         ships = _build(rng)
         nm.reset()
@@ -352,6 +372,7 @@ def _run_warp(oracle):
         mp.setattr(warp_flight, "step", _warp_step)
         App.g_kSetManager._sets.clear()
         _set_current_game(None)
+        _free_last_scene()
         rng = random.Random(WARP_SEED)
         pSet = App.SetClass_Create()
         pSet.SetName("Warp")

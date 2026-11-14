@@ -1310,6 +1310,11 @@ bool Mirror::rig_unrepresentable(int32_t id) const {
            rig_bad_[static_cast<size_t>(id)] != 0;
 }
 
+bool Mirror::rig_unrepresentable(const std::string& leaf) const {
+    auto it = leaf_ids_.find(leaf);
+    return it != leaf_ids_.end() && rig_unrepresentable(it->second);
+}
+
 std::vector<std::string> Mirror::rig_leaves() const {
     std::vector<std::string> out;
     for (size_t i = 0; i < leaf_names_.size(); ++i)

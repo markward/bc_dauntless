@@ -383,7 +383,9 @@ def _store_forced(ship, poses) -> None:
     try:
         ship._articulation_poses = dict(poses)
         ship._articulation_transitions = {}
-    except Exception:  # noqa: BLE001 - a prop / test double may reject it
+    except Exception as exc:  # noqa: BLE001 - a test double may reject it
+        from engine import dev_mode
+        dev_mode.log_swallowed("articulation forced pose store", exc)
         return
     pose_sink.notify(ship)
 

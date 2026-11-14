@@ -339,8 +339,8 @@ def spy_k3_hits(mp, row):
     pending = []
     real_next = _h.combat_k3_next
 
-    def next_spy():
-        rec = real_next()
+    def next_spy(trace=False):
+        rec = real_next(trace=trace)
         rows = nc._k3_rows
         pending[:] = [(rows[th], sh, bubble if is_bubble else point, normal)
                       for th, sh, point, _tier, normal, bubble, is_bubble
@@ -775,11 +775,13 @@ class K3Tally:
     def bump(self, key, by=1):
         self.n[key] = self.n.get(key, 0) + by
 
-    def __call__(self):
+    def __call__(self, trace=False):
         # The ages before the walk: the row owns `_age` (Stage 3c), and the
         # walk's DONE has already advanced it when the record comes back.
         self.ages = {h: t._age for h, t in nc._k3_rows.items()}
-        rec = self.orig()
+        # Traced: the write log is built only for a caller that asks (the
+        # production walk reads none of it).
+        rec = self.orig(trace=True)
         self.on_done(rec)
         return rec
 

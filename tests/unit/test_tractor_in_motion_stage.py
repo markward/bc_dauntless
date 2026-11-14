@@ -222,4 +222,3 @@ def test_tractor_hold_zeroes_velocity_natively(world, monkeypatch):
     assert calls == []
     vel = v.GetVelocityTG()
     assert (vel.x, vel.y, vel.z) == (0.0, 0.0, 0.0)
-

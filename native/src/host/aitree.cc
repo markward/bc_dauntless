@@ -571,7 +571,9 @@ struct Frame {
 // REGISTERED set manager pushes (engine/appc/sets.py), so a replaced
 // App.g_kSetManager (a mission harness, a test) must be registered first,
 // as every stage reading the native roster does through
-// sets.current_manager_sync(). The identity test is made here with dict
+// sets.current_manager_sync() (the motion, rock drift, tractor and publish
+// rosters too: host_bindings.cc roster::Cursor::begin calls this through
+// sets_manager_sync). The identity test is made here with dict
 // reads only (no Python call in the usual case): App.g_kSetManager against
 // sets._current_manager. Anything this cannot read as plain module dicts
 // (a stand-in App object, no g_kSetManager in its dict) calls the Python
@@ -4291,5 +4293,7 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 std::span<PyMethodDef> method_defs() { return kDefs; }
+
+int sets_manager_sync() { return manager_sync(); }
 
 }  // namespace dauntless::host::aitree

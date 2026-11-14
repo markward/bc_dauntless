@@ -97,8 +97,14 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
             assert "test wing" in ship._articulation_transitions
             assert _h_row(ship)["has_posed_parts"] == 1
         for ship in rigless:
-            assert "_articulation_poses" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
-            assert "_articulation_transitions" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
+            # Never stepped (tick_ship's "no parts" return): the row's
+            # state has neither dict, and no pose table.
+            import _dauntless_host as _h
+            poses_set, trs_set, bad, poses, trs = _h.combat_art_state(
+                ship.__dict__["_nslot"])
+            assert (poses_set, trs_set, bad, poses, trs) == (
+                False, False, False, [], []), ship.GetName()
+            assert _h_row(ship)["has_posed_parts"] == 0
     finally:
         articulated_part.restore(snap)
 

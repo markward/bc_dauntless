@@ -94,7 +94,11 @@ def _row_ticks(calls):
 
 
 def _hex_dicts(ship):
-    """The two pose mappings as Python's readers see them (the getters)."""
+    """The two pose mappings as Python's readers see them (the getters).
+    Compared with _hex_native, it checks GETTER CONSISTENCY only: the row
+    owns the state (Stage 3c Task 13), so the getters read the very values
+    _hex_native dumps. The step's own values are pinned by the frozen
+    oracle (tests/integration/test_native_articulation_differential.py)."""
     def pose(p):
         return (tuple(float(c).hex() for row in p[0] for c in row),
                 tuple(float(c).hex() for c in p[1]))

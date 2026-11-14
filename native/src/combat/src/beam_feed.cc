@@ -207,8 +207,9 @@ Vec3 beam_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
 // []. `ship_set` is the memo's set_of(ship). `blocking` (phasers only): the
 // beam may stop on the first object in its path, but only for a ship and
 // target in ONE set -- the only pair the damage step lands on
-// (K2's same-set stop, as the frozen oracle's _phaser_step_bank has it), and the only one whose
-// emitter is in the shooter set's coordinates, which first_blocker works in.
+// (K2's same-set stop, as the frozen oracle's _phaser_step_bank has it), and
+// the only one whose emitter is in the shooter set's coordinates, which
+// first_blocker works in.
 
 using Pair = std::array<BeamOut, 2>;
 

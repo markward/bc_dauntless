@@ -63,7 +63,7 @@ from dataclasses import dataclass
 import App
 import math
 
-from engine.appc import drift, sets, tractor, warp_flight, warp_state
+from engine.appc import drift, tractor, warp_flight, warp_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.subsystems import impulse_fractions, impulse_output_fraction
@@ -282,7 +282,6 @@ def tick_tractors(dt: float) -> None:
     GameLoop ticks before its combat steps (perf-cadences-and-latency.md).
     No-op for ships without a firing tractor."""
     with _prof.scope("motion.tractors"):
-        sets.current_manager_sync()
         tractor.advance_tractors(None, dt)
 
 

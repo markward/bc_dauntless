@@ -326,7 +326,9 @@ enum class Field : int32_t {
     // Stage 3c Task 11 (spec 6.2): what the articulation state rule reads of
     // a ship (articulation.state_for). Object: has_target, ShipClass._target's
     // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), pushed by
-    // every write of `_target` (a NativeField(bool) keyed has_target);
+    // a write of `_target` only when its truthiness changes
+    // (native_combat.TruthField keyed has_target; register and resync push
+    // it unconditionally);
     // alert_level, ShipClass._alert_level (the player rule), pushed by every
     // write of `_alert_level`. Python stays the authority for both; an
     // overridden GetTarget / GetAlertLevel is not read (the Appc contract).
@@ -879,6 +881,8 @@ public:
     // them rigless. set_rig clears the mark.
     void set_rig_unrepresentable(const std::string& leaf);
     bool rig_unrepresentable(int32_t leaf_id) const;
+    // By name, read-only: a leaf never seen is not interned (false).
+    bool rig_unrepresentable(const std::string& leaf) const;
     // Every leaf with a stored rig or an unrepresentable mark (the audit).
     std::vector<std::string> rig_leaves() const;
     // The articulation state (Stage 3c Tasks 12-13): a whole-state write

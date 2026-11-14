@@ -155,6 +155,10 @@ class _Arm:
         for ship in scene.ships:
             state = _python_state(ship)
             if self.env is ON and "_nslot" in ship.__dict__:
+                # Getter consistency only: the row owns the state (Stage 3c
+                # Task 13), so the Python reads ARE the row's values. What
+                # pins the native step is the arm-against-oracle compare
+                # below, not this.
                 native = _native_state(ship)
                 assert native == state, (tick, ship.GetName(), native, state)
             row.append((ship.GetName(), state, _table(ship)))

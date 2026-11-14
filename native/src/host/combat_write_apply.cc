@@ -622,9 +622,10 @@ bool apply_write(const Ctx& c, const W& w, KeyCache& kc) {
 
 // ── The handled exception ────────────────────────────────────────────────
 // Inside a write-apply's `except BaseException as e:` (and the rest
-// drain's `except Exception as e2:`) the caught exception is the one being handled:
-// a raise there gets it as __context__. HandledAs makes `e` the handled
-// exception for its scope, as the bytecode's PUSH_EXC_INFO / POP_EXCEPT do,
+// drain's `except Exception as e2:`) the caught exception is the one being
+// handled: a raise there gets it as __context__. HandledAs makes `e` the
+// handled exception for its scope, as the bytecode's PUSH_EXC_INFO /
+// POP_EXCEPT do,
 // through the public 3.11 API (PyErr_Get/SetHandledException). One
 // difference from swapping the item's own field: the getter answers the
 // TOPMOST handled exception, so when the apply runs inside a generator or

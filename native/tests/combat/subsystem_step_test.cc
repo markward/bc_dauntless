@@ -1192,8 +1192,15 @@ TEST(RepairStep, AnItemTheMirrorCannotRepairIsSkipped) {
 // ── The articulation piece (Stage 3c Task 12; subsystem_step.h THE
 // ARTICULATION PIECE; the step itself: articulation_step_test.cc) ────────
 
-TEST(ArticulationPiece, ARiggedShipIsSteppedLastAndListed) {
+// Where the piece sits among a ship's pieces (last: where the driver ran
+// tick_ship) has no effect a session can show: no earlier piece writes what
+// the articulation step reads (the rig, the leaf, alert_level, has_target,
+// the warp engine's _warp_state, the player). What is observable is the
+// roster order of its lists, pinned here with two rigged ships around a
+// rigless one.
+TEST(ArticulationPiece, RiggedShipsAreSteppedAndListedInRosterOrder) {
     World w;
+    const int64_t later = w.stage_ship();
     const int64_t rigless = w.stage_ship();
     const int64_t rigged = w.stage_ship();
     RigPart part;
@@ -1204,12 +1211,15 @@ TEST(ArticulationPiece, ARiggedShipIsSteppedLastAndListed) {
     w.m.set_rig("bop", Rig{part});
     const std::string leaf = "bop";
     w.m.set_art_leaf(rigged, &leaf);
-    const SubsystemSession s = run(w, {rigless, rigged}, kHalf);
-    EXPECT_EQ(s.art_stepped, 1);
-    EXPECT_EQ(s.pose_changed, std::vector<int64_t>{rigged});
-    EXPECT_EQ(s.flag_flipped, std::vector<int64_t>{rigged});
+    w.m.set_art_leaf(later, &leaf);
+    const SubsystemSession s = run(w, {rigged, rigless, later}, kHalf);
+    EXPECT_EQ(s.art_stepped, 2);
+    EXPECT_EQ(s.pose_changed, (std::vector<int64_t>{rigged, later}));
+    EXPECT_EQ(s.flag_flipped, (std::vector<int64_t>{rigged, later}));
     EXPECT_TRUE(s.art_refusals.empty());
     EXPECT_EQ(w.m.get_i(rigged, Field::has_posed_parts), 1);
+    EXPECT_EQ(w.m.get_i(later, Field::has_posed_parts), 1);
+    EXPECT_EQ(w.m.get_i(rigless, Field::has_posed_parts), 0);
     // The oracle's arm leaves the piece out.
     const SubsystemSession t =
         subsystems::run(w.m, std::vector<int64_t>{rigless, rigged}, kHalf,

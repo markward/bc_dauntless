@@ -11,7 +11,8 @@ combat_stress at 16 ships gets the seeded op stream below, and the stage:
   (articulation: each rigged ship stepped every stage, no Python tick_ship
   for a ship with a row; Stage 3c Task 12) and queued the SDK events --
   the cloak's completions and forced decloaks, the bay's cannot-complete
-  and completions, the watchers' crossings -- delivered after the stage's walks (Stage 3a, spec §2);
+  and completions, the watchers' crossings -- delivered after the stage's
+  walks (Stage 3a, spec §2);
 * leaves the mirror agreeing with every Python object (the audit).
 
 * does all of that over the per-tick log of every field it writes and

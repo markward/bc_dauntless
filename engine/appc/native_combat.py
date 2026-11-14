@@ -2797,7 +2797,9 @@ def _art_pose_flat(pose) -> tuple:
     return (R[0] + R[1] + R[2], t)
 
 
-_owns_poses_by_type: dict = {}
+# Weakly keyed (review M-6): a class a test defines must not outlive it.
+_owns_poses_by_type: "weakref.WeakKeyDictionary[type, bool]" = \
+    weakref.WeakKeyDictionary()
 
 
 def _owns_poses(cls) -> bool:
@@ -5842,12 +5844,11 @@ def _torp_put(t) -> None:
 
 def _scan_id(t):
     """The torpedo's incoming-torpedo scan key (projectiles._scan_put's
-    GetObjID), which K3 writes its new velocities under (Stage 3c §3.3);
-    None for an id the row cannot hold."""
-    try:
-        tid = t.GetObjID()
-    except Exception:
-        return None
+    GetObjID), which K3 writes its new velocities under (Stage 3c §3.3; our
+    design: the kernel keeps the scan row's velocity current at DONE);
+    None for an id the row cannot hold (not an int64 int), which the
+    kernel then writes nothing for."""
+    tid = t.GetObjID()
     if type(tid) is int and -(1 << 63) <= tid < (1 << 63):
         return tid
     return None
@@ -6174,18 +6175,17 @@ def _torp_visual_matches(t, got) -> bool:
 
 
 def _torp_matches(how, key, want, row) -> bool:
+    """A pushed (not owned) field's value against its row: "f", "r" or "v".
+    `_mount_key`, the one "m" field, is owned by the row (_TORP_OWNED), so
+    the audit never compares it."""
     if how == "f":
         return want.hex() == float(row[key]).hex()
     if how == "r":
         return want == row[key]
-    if how == "v":
-        got = row[key]
-        if not want[0]:
-            return got is None
-        return got is not None and _hexes(got) == _hexes(want[1:])
-    return (int(want[0]), want[1], _hexes(want[2:])) == (
-        row["mount_attributed"], row["mount_sub"],
-        _hexes(row["mount_offset"]))
+    got = row[key]
+    if not want[0]:
+        return got is None
+    return got is not None and _hexes(got) == _hexes(want[1:])
 
 
 # ── Audit ────────────────────────────────────────────────────────────────────
