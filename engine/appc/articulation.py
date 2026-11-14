@@ -210,9 +210,10 @@ def posed_part_names(ship) -> tuple:
     the DERIVED part boxes, so only real model nodes are ever posed.
 
     () for an unrigged ship with no forced pose -- the overwhelming
-    majority -- after one rig lookup and one attribute read."""
+    majority -- after one rig lookup and one read of its pose state (owned
+    by its C++ row: native_combat.art_poses, Stage 3c Task 13)."""
     rig = tuple(_part_name(p) for p in rig_for(leaf_for(ship)))
-    poses = getattr(ship, "_articulation_poses", None)
+    poses = native_combat.art_poses(ship)
     if not poses:
         return rig
     known = set(rig)
@@ -234,13 +235,15 @@ def pose_for_part(ship, part):
     units.
 
     The ONLY source is `ship._articulation_poses` ({name: pose}), written by
-    `tick_ship` every sim tick (and snapped by `force_pose` /
-    `force_part_pose`) -- this is what every reader of a ship's LIVE pose
+    the native articulation step every sim tick (and snapped by
+    `force_pose` / `force_part_pose`), owned by the ship's C++ row and read
+    here through `native_combat.art_poses` (Stage 3c Task 13) -- this is what
+    every reader of a ship's LIVE pose
     (`host_loop._sync_ship_articulation`, `part_severance.part_for_live_point`,
     `part_transform_point` below) consults. A ship with no entry for `part`
     (never ticked, or still in the NIF pose) reads IDENTITY -- the NIF pose.
     """
-    poses = getattr(ship, "_articulation_poses", None)
+    poses = native_combat.art_poses(ship)
     if not poses:
         return part_pose.IDENTITY
     return poses.get(_part_name(part), part_pose.IDENTITY)
@@ -328,7 +331,7 @@ def force_pose(ship, state: "str | None") -> None:
         # No rig -- but a part the SPV posed by name may still be in the
         # dict; the NIF pose means dropping it. A ship with nothing forced
         # is left alone.
-        if getattr(ship, "_articulation_poses", None):
+        if native_combat.art_poses(ship):
             _store_forced(ship, {})
         return
     # Rebuilt from the rig alone: any name posed outside the rig drops back
@@ -374,8 +377,11 @@ def force_state_poses(ship, poses_by_name) -> None:
 
 
 def _store_forced(ship, poses) -> None:
+    """The forced poses, written WHOLE (the pose state is owned by the
+    ship's C++ row; an in-place write of the mapping raises), and every
+    in-flight transition dropped."""
     try:
-        ship._articulation_poses = poses
+        ship._articulation_poses = dict(poses)
         ship._articulation_transitions = {}
     except Exception:  # noqa: BLE001 - a prop / test double may reject it
         return
@@ -451,24 +457,16 @@ def tick_ship(ship, dt: float) -> None:
     stays the live step of a ship with NO row (native_subsystems runs it,
     counted articulation_python_ticks) until Stage 3e (spec 2026-11-14
     §4.3). ⚠️ A change here is a change to the C++ step: change both.
+
+    The two dicts are owned (native_combat.OwnedPoseMap, Stage 3c Task 13):
+    this works on copies and writes each back WHOLE when it changed (the
+    transitions first, then the poses, whose write re-derives the posed
+    flag), never in place. With no rig it does nothing (the rigless memo is
+    gone: the lookup is the cost, and only a row-less ship pays it).
     """
-    from engine.appc import articulated_part
     leaf = leaf_for(ship)
-    key = (leaf, articulated_part.generation())
-    if ship.__dict__.get("_rigless_key") == key:
-        return
     parts = rig_for(leaf)
     if not parts:
-        try:
-            ship._rigless_key = key
-            # The native subsystem stage skips this call while the key
-            # holds: generation + 1 (0 = not known rigless), compared with
-            # the pushed ARTICULATION_GEN (subsystem_step.h THE
-            # ARTICULATION PIECE). The first call for a ship, and every
-            # call after a generation bump, still comes here.
-            ship._rigless_gen = key[1] + 1
-        except Exception:  # noqa: BLE001 - test doubles may reject attribute set
-            pass
         return
     forced = _dev_override
     if forced is not None:
@@ -488,7 +486,9 @@ def tick_ship(ship, dt: float) -> None:
             ship._articulation_transitions = transitions
         except Exception:  # noqa: BLE001 - test double / prop may reject
             return
-    moved = False
+    poses = dict(poses)
+    transitions = dict(transitions)
+    moved = changed = False
     for part in parts:
         name = _part_name(part)
         current = poses.get(name, part_pose.IDENTITY)
@@ -500,13 +500,14 @@ def tick_ship(ship, dt: float) -> None:
             tr = (tr[0], state, tr[2], tr[3])
         else:
             if _poses_equal(current, target):
-                transitions.pop(name, None)
+                if transitions.pop(name, None) is not None:
+                    changed = True
                 continue
             tr = (current, state, 0.0, _transition_duration(part, current,
                                                             target))
         pose0, _state, u, duration = tr
         u += float(dt) / max(duration, 1e-6)
-        moved = True
+        moved = changed = True
         if u >= 1.0:
             poses[name] = target
             transitions.pop(name, None)
@@ -514,13 +515,28 @@ def tick_ship(ship, dt: float) -> None:
         anchor = part.anchor or (0.0, 0.0, 0.0)
         poses[name] = part_pose.interpolate(pose0, target, anchor, u)
         transitions[name] = (pose0, state, u, duration)
+    if changed:
+        try:
+            ship._articulation_transitions = transitions
+            if moved:
+                # The poses' write re-derives the native posed flag and
+                # pose table (a part may just have left, or reached, its
+                # NIF pose): OwnedPoseMap -> push_posed_parts.
+                ship._articulation_poses = poses
+        except Exception:  # noqa: BLE001 - test double / prop may reject
+            return
     if moved:
-        # In-place writes bypass the PosedPartsField rebind push: a part may
-        # just have left, or reached, its NIF pose (the native combat flag).
-        native_combat.push_posed_parts(ship)
         # The render instance's node overrides (what the mesh trace reads)
         # follow the sim pose per change, not per frame (phase 3a).
         pose_sink.notify(ship)
+
+
+def transitions_of(ship) -> dict:
+    """`ship`'s in-flight transitions, {name: (pose0, target state, u,
+    duration)}: a FRESH dict ({} for none). The state is owned by the
+    ship's C++ row (Stage 3c Task 13); editing the copy changes nothing."""
+    trs = native_combat.art_transitions(ship)
+    return dict(trs) if trs else {}
 
 
 def time_to_reach(ship, state: str) -> float:
@@ -540,8 +556,8 @@ def time_to_reach(ship, state: str) -> float:
     parts = rig_for(leaf_for(ship))
     if not parts:
         return 0.0
-    poses = getattr(ship, "_articulation_poses", None) or {}
-    transitions = getattr(ship, "_articulation_transitions", None) or {}
+    poses = native_combat.art_poses(ship) or {}
+    transitions = native_combat.art_transitions(ship) or {}
     longest = 0.0
     for part in parts:
         name = _part_name(part)

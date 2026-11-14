@@ -52,8 +52,10 @@
 // THE REFUSALS (counted per ship and step, logged once by Python; the ship
 // does nothing that step, its state untouched; spec §1 refusal rule):
 //   RIG    its leaf's rig could not be encoded by Python (push_rig);
-//   STATE  Python's last write of its pose / transition dicts could not be
-//          encoded (push_art_state);
+//   STATE  its state is marked unrepresentable (a direct native write,
+//          combat_set_art_state_unrepresentable): a counted guard, since
+//          Python's OwnedPoseMap setter raises TypeError for a value it
+//          cannot encode (Stage 3c Task 13);
 //   MATH   the step would raise in Python: in practice `_dist`'s square
 //          overflowing (a pose ~1e154 GU away); the square roots and
 //          divisions are checked too, though _to_quat's branches keep them

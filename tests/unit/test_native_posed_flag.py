@@ -102,7 +102,7 @@ def _flag(ship):
 
 def _off_identity(ship):
     """Whether any of `ship`'s current poses is off the NIF pose."""
-    poses = ship.__dict__.get("_articulation_poses") or {}
+    poses = getattr(ship, "_articulation_poses", None) or {}
     return int(any(not part_pose.is_identity(p) for p in poses.values()))
 
 

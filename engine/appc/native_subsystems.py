@@ -28,16 +28,18 @@ set's objects when the stage reaches that set). Per set:
    (articulation_step.h, the port of ``articulation.tick_ship``; spec
    docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
    §6): it steps every rigged ship's parts and derives its
-   has_posed_parts and pose table.
+   has_posed_parts and pose table. The pose state is the row's own (Task
+   13: ``native_combat.OwnedPoseMap``); nothing is copied back.
 2. After the walk, in roster order (Python, as tick_ship's side effects ran
-   after it before): a ship with no row runs the live Python
+   after it before; spec §6.4): a ship with no row runs the live Python
    ``articulation.tick_ship`` until Stage 3e (spec §4.3; counted
-   ``articulation_python_ticks``); for a ship the step changed, the native
-   state is read back into its Python pose dicts (TEMPORARY until Task 13
-   owns them: ``native_combat.art_read_back``), its table's names recorded
-   and, on a flag flip, its hull pieces re-synced
-   (``native_combat.art_after_step``), and, when a pose moved, the render
-   push (``pose_sink.notify``).
+   ``articulation_python_ticks``); for a ship whose pose moved, its table's
+   names recorded and, on a flag flip, its hull pieces re-synced
+   (``native_combat.art_after_step``), then the render push
+   (``pose_sink.notify``). Ships are matched by the handles the walk ran
+   with: a row an earlier ship's after-walk Python dropped has handed its
+   pose state back into the ship's ``__dict__`` (hand_back_owned), and the
+   ship's render push still runs that tick.
 
 Then ONCE, after every set: ``effect_queue.flush(boundary=False)`` delivers
 the queued events (the damage kinds stay held for the boundary). So a
@@ -234,8 +236,9 @@ def _step_set(ships, dt) -> None:
     """One set: its walk (one native call, articulation its last piece; its
     entries queued, not delivered), then what follows it in Python (module
     docstring, step 2)."""
+    handles = [_handle(s) for s in ships]
     try:
-        session = _h.combat_subsys_run([_handle(s) for s in ships], dt,
+        session = _h.combat_subsys_run(handles, dt,
                                        native_combat._dmg_context())
     except BaseException:
         _resync(ships)
@@ -254,16 +257,18 @@ def _step_set(ships, dt) -> None:
     if refused:
         _art_refused(refused, ships)
     rowless = {pos for pos, _piece, why, _sub in skips if why == _NO_ROW}
-    written, moved = session.art_written, session.pose_changed
-    if rowless or written or moved:
-        _after_walk(ships, dt, rowless, set(written), set(moved),
+    moved = session.pose_changed
+    if rowless or moved:
+        _after_walk(ships, handles, dt, rowless, set(moved),
                     set(session.flag_flipped))
 
 
-def _after_walk(ships, dt, rowless, written, moved, flipped) -> None:
+def _after_walk(ships, handles, dt, rowless, moved, flipped) -> None:
     """The set's articulation work left to Python, in roster order (module
     docstring, step 2): every one of them is what tick_ship did for that
-    ship before, in the same place."""
+    ship before, in the same place. `handles` are the ones the walk ran
+    with, never re-read: an earlier ship's after-walk Python may have
+    dropped a later ship's row since."""
     nc = native_combat
     for pos, ship in enumerate(ships):
         if pos in rowless:
@@ -271,9 +276,7 @@ def _after_walk(ships, dt, rowless, written, moved, flipped) -> None:
             _counts["articulation_python_ticks"] += 1
             articulation.tick_ship(ship, dt)
             continue
-        h = _handle(ship)
-        if h in written:
-            nc.art_read_back(ship, h)     # TEMPORARY: Task 13 deletes it
+        h = handles[pos]
         if h in moved:
             nc.art_after_step(ship, h, h in flipped)
             # The render instance's node overrides follow the sim pose per

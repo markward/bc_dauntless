@@ -792,7 +792,6 @@ void articulation_piece(SubsystemSession& s, Mirror& m, size_t i) {
         return;
     }
     if (r.stepped) ++s.art_stepped;
-    if (r.written) s.art_written.push_back(h);
     if (r.moved) s.pose_changed.push_back(h);
     if (r.flag_flipped) s.flag_flipped.push_back(h);
 }

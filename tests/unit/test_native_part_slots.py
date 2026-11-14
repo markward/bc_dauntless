@@ -160,7 +160,7 @@ def _wing_cannon(bop):
 def _assert_table_matches(ship):
     names = articulation.posed_part_names(ship)
     table = _row(ship)["part_poses"]
-    poses = ship.__dict__.get("_articulation_poses") or {}
+    poses = getattr(ship, "_articulation_poses", None) or {}
     detached = getattr(ship, "_parts_detached", None) or set()
     assert len(table) == len(names)
     for name, (r, t, identity, det) in zip(names, table):
@@ -182,7 +182,7 @@ def test_pose_table_matches_articulation_poses(scene):
     articulation.force_part_pose(bop, "left wing", cruise)
     _assert_table_matches(bop)
     assert [e[2] for e in _row(bop)["part_poses"]] == [False, True]
-    # Mid-transition, tick by tick (tick_ship's in-place writes): from
+    # Mid-transition, tick by tick (tick_ship's whole-value writes): from
     # cruise, an NPC with a target swings toward red's identity pose.
     articulation.force_pose(bop, "cruise")
     bop.SetTarget(_galaxy)
@@ -193,7 +193,7 @@ def test_pose_table_matches_articulation_poses(scene):
         if nc._posed_flag(bop):
             _assert_table_matches(bop)
             seen_mid = seen_mid or bool(
-                bop.__dict__.get("_articulation_transitions"))
+                articulation.transitions_of(bop))
         else:
             assert _row(bop)["part_poses"] == []
     assert seen_mid

@@ -235,10 +235,10 @@
 // writes the ship's articulation state, and for a ship whose pose moved its
 // has_posed_parts and pose table; the session lists, by row handle in
 // roster order, the ships whose pose moved (pose_changed: the driver's
-// render push), whose flag flipped (flag_flipped: the driver's hull-piece
-// sync) and whose state changed at all (art_written: TEMPORARY, the
-// driver's read-back into the Python dicts until Task 13 owns them), and
-// the refusals (art_refusals). A ship with no row keeps the Python
+// render push) and whose flag flipped (flag_flipped: the driver's
+// hull-piece sync), and the refusals (art_refusals). The state is the
+// row's own (Stage 3c Task 13: OWNED; Python reads it through
+// native_combat.OwnedPoseMap). A ship with no row keeps the Python
 // tick_ship until Stage 3e (spec §4.3): the driver runs it for a NO_ROW
 // skip's ship. `articulate` false (the frozen oracle's arm only, tests/
 // helpers/oracle_articulation.py) leaves the piece out.
@@ -320,11 +320,10 @@ struct SubsystemSession {
     // THE SKIPS, in walk order.
     std::vector<SubsystemSkipRecord> skips;
     // THE ARTICULATION PIECE: row handles in roster order. pose_changed: a
-    // part's pose moved; flag_flipped: has_posed_parts flipped; art_written:
-    // the state changed at all (TEMPORARY, Task 13 deletes it). The
+    // part's pose moved; flag_flipped: has_posed_parts flipped. The
     // refusals as (ship position, articulation::ArtRefusal), and how many
     // ships the step ran for (a rig, no refusal).
-    std::vector<int64_t> pose_changed, flag_flipped, art_written;
+    std::vector<int64_t> pose_changed, flag_flipped;
     std::vector<std::pair<int64_t, int32_t>> art_refusals;
     int64_t art_stepped = 0;
     // The repair piece's condition writes (damage.h set_condition), every

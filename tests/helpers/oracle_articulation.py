@@ -23,15 +23,21 @@ Two departures from the live function, neither of which changes a pose:
   only skipped work, and Stage 3c deletes it;
 * ``tick_ship`` reads the rig through the live ``articulation.leaf_for`` and
   ``rig_for`` (which leaf a ship has and what its snapshot holds are inputs,
-  not the step).
+  not the step);
+* (Stage 3c Task 13, I/O only) the two dicts are owned by the ship's C++
+  row (``native_combat.OwnedPoseMap``: read-only reads, whole-value
+  writes), so ``tick_ship`` works on copies and writes each back whole when
+  it changed -- the transitions, then the poses -- exactly as the live
+  ``tick_ship`` does; the arithmetic and the order of the values are
+  untouched.
 
 ``install(mp)`` runs this oracle where the engine runs the native step: the
 subsystem stage's walk runs without its articulation piece
 (``combat_subsys_run(..., articulate=False)``), then this ``tick_ship`` for
 every ship of the set, in roster order -- the stage as it ran before Stage
-3c. Its writes land in the Python dicts and are pushed to the mirror by
-``native_combat.push_posed_parts`` (the pose table, the flag and the
-articulation state), as they were.
+3c. Its writes are whole-value writes of the owned state, whose poses
+write re-derives the pose table and the flag
+(``native_combat.push_posed_parts``), as they were.
 
 FROZEN (our design): nothing here is maintained alongside the engine. It is
 the reference the articulation differential
@@ -309,7 +315,9 @@ def tick_ship(ship, dt: float) -> None:
             ship._articulation_transitions = transitions
         except Exception:  # noqa: BLE001
             return
-    moved = False
+    poses = dict(poses)
+    transitions = dict(transitions)
+    moved = changed = False
     for part in parts:
         name = _part_name(part)
         current = poses.get(name, IDENTITY)
@@ -319,13 +327,14 @@ def tick_ship(ship, dt: float) -> None:
             tr = (tr[0], state, tr[2], tr[3])
         else:
             if _poses_equal(current, target):
-                transitions.pop(name, None)
+                if transitions.pop(name, None) is not None:
+                    changed = True
                 continue
             tr = (current, state, 0.0, _transition_duration(part, current,
                                                             target))
         pose0, _state, u, duration = tr
         u += float(dt) / max(duration, 1e-6)
-        moved = True
+        moved = changed = True
         if u >= 1.0:
             poses[name] = target
             transitions.pop(name, None)
@@ -333,8 +342,16 @@ def tick_ship(ship, dt: float) -> None:
         anchor = part.anchor or (0.0, 0.0, 0.0)
         poses[name] = interpolate(pose0, target, anchor, u)
         transitions[name] = (pose0, state, u, duration)
+    if changed:
+        try:
+            ship._articulation_transitions = transitions
+            if moved:
+                # OwnedPoseMap's write pushes the flag and the table
+                # (native_combat.push_posed_parts).
+                ship._articulation_poses = poses
+        except Exception:  # noqa: BLE001
+            return
     if moved:
-        native_combat.push_posed_parts(ship)
         pose_sink.notify(ship)
 
 

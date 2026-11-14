@@ -706,10 +706,10 @@ class PosedFight:
         rows = weapon_rows(self.rec.label, self.systems, self.weapons)
         cruise, swing = self.bops
         for bop in self.posed:
-            d = bop.__dict__
-            poses = d.get("_articulation_poses") or {}
+            # The getters: the owned state (Stage 3c Task 13).
+            poses = getattr(bop, "_articulation_poses", None) or {}
             rows.append((bop.GetName(), articulation.state_for(bop),
-                         sorted(d.get("_articulation_transitions") or ()),
+                         sorted(articulation.transitions_of(bop)),
                          sorted(part_severance.detached_parts(bop)),
                          [(n, tuple(hx(c) for row in poses[n][0]
                                     for c in row),
@@ -718,7 +718,7 @@ class PosedFight:
             rows.append((bop.GetName() + " mounts", self.mounts(bop)))
             rows.append((bop.GetName() + " emitters", self.emitters(bop)))
         self.stats["swing_moving"] += bool(
-            swing.__dict__.get("_articulation_transitions"))
+            articulation.transitions_of(swing))
         self.stats["cruise_ticks"] += articulation.state_for(cruise) \
             == "cruise" and nc._posed_flag(cruise) == 1
         self.stats["detached_ticks"] += bool(

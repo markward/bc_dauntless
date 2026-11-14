@@ -474,7 +474,8 @@ def test_steer_point_posed_pick_matches(world):
             articulation.force_part_pose(target, "probe part", hinge)
         else:
             target._articulation_poses = {}
-        assert bool(target.__dict__.get("_articulation_poses")) == bool(i % 2)
+        assert bool(getattr(target, "_articulation_poses", None)) \
+            == bool(i % 2)
         mode = i % 10
         if mode == 9:                 # every signed zero kept end to end
             target.SetTranslateXYZ(-0.0, -0.0, -0.0)

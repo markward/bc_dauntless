@@ -83,10 +83,6 @@ class ShipClass(DamageableObject):
     _powered_consumers = native_combat.NativeRefList("Subsystem")
     # The native repair piece's bay (subsystem_step.h THE REPAIR PIECE).
     _repair_subsystem = native_combat.NativeMountRefField("Subsystem")
-    # articulation.tick_ship's rigless early-out, as generation + 1 (0:
-    # not known rigless). Read by nothing native since the articulation
-    # step went native (Stage 3c Task 12); Task 13 deletes it.
-    _rigless_gen = native_combat.NativeField(int)
     # What the K2 beam kernel reads: the lock, the Manual Aim offset, the
     # shield generator and the cached hull box (all rebound, never mutated).
     _target_subsystem = native_combat.NativeRefField("Subsystem")
@@ -102,11 +98,13 @@ class ShipClass(DamageableObject):
     # delivery, in Python. A Subsystem field has the name, so the key is
     # qualified.
     _invincible = native_combat.NativeField(bool, key="Object._invincible")
-    # A rebind may change has_posed_parts (native_combat.PosedPartsField);
-    # either dict's rebind is pushed into the native articulation state
-    # (Stage 3c Task 12; native_combat.TransitionsField).
-    _articulation_poses = native_combat.PosedPartsField()
-    _articulation_transitions = native_combat.TransitionsField()
+    # The articulation state, OWNED by the C++ mirror row (native App layer
+    # Stage 3c Task 13, spec 2026-11-14 section 6.3; our design): the native
+    # articulation step writes it, a read is a fresh read-only mapping, a
+    # write is whole-value (the SPV's force_*). A poses write re-derives
+    # has_posed_parts and the pose table (native_combat.OwnedPoseMap).
+    _articulation_poses = native_combat.OwnedPoseMap()
+    _articulation_transitions = native_combat.OwnedPoseMap(transitions=True)
     # The motion fields kernel M writes, OWNED by the C++ mirror row (native
     # App layer Stage 3c, spec 2026-11-14 section 4.1; our design): the row
     # is the only copy while the ship has one, a read is the row's value (a
@@ -197,7 +195,6 @@ class ShipClass(DamageableObject):
         self._shield_subsystem = None
         self._power_subsystem = None
         self._repair_subsystem = None
-        self._rigless_gen = 0
         # Powered consumers in attach order.  The power plant's pump
         # (subsystem_step.cc power_flow) serves the sensor array first, then
         # walks this list in order so earlier-attached systems get first

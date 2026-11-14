@@ -251,7 +251,6 @@ constexpr FieldInfo kInfo[] = {
     {"MaxRepairPoints", Kind::Property, FieldType::F},
     {"NumRepairTeams", Kind::Property, FieldType::I},
     {"repair_props_ok", Kind::Property, FieldType::I},
-    {"_rigless_gen", Kind::Object, FieldType::I},
     {"_motion_vel", Kind::Object, FieldType::FloatList},
     {"_target_angular_velocity_fraction", Kind::Object, FieldType::Vec3},
     {"_target_angular_velocity_fraction_state", Kind::Object, FieldType::I},
@@ -335,7 +334,6 @@ constexpr GlobalInfo kGlobals[] = {
     {"POWER_INTERVAL", false, &Globals::POWER_INTERVAL, nullptr},
     {"MIN_RESERVE_TO_HOLD_CLOAK", false, &Globals::MIN_RESERVE_TO_HOLD_CLOAK,
      nullptr},
-    {"ARTICULATION_GEN", true, nullptr, &Globals::ARTICULATION_GEN},
     {"player_handle", true, nullptr, &Globals::player_handle},
     {"art_dev_override", true, nullptr, &Globals::art_dev_override},
     {"RED_ALERT", true, nullptr, &Globals::RED_ALERT},
@@ -443,7 +441,6 @@ double* fptr(ObjectRow& r, Field f) {
 int64_t* iptr(ObjectRow& r, Field f) {
     switch (f) {
         case Field::has_posed_parts: return &r.has_posed_parts;
-        case Field::_rigless_gen: return &r._rigless_gen;
         case Field::has_real_is_dead: return &r.has_real_is_dead;
         case Field::has_real_get_shields: return &r.has_real_get_shields;
         case Field::is_ship_class: return &r.is_ship_class;
@@ -1324,6 +1321,24 @@ std::vector<std::string> Mirror::rig_leaves() const {
 
 void Mirror::set_art_state(int64_t h, ArtShipState state) {
     checked(objects_, h, Kind::Object).art = std::move(state);
+    ++epoch_;
+}
+
+void Mirror::set_art_poses(int64_t h, bool set,
+                           std::vector<ArtPoseEntry> poses) {
+    ArtShipState& st = checked(objects_, h, Kind::Object).art;
+    st.poses_set = set;
+    st.poses = std::move(poses);
+    st.unrepresentable = false;
+    ++epoch_;
+}
+
+void Mirror::set_art_transitions(int64_t h, bool set,
+                                 std::vector<ArtTransition> transitions) {
+    ArtShipState& st = checked(objects_, h, Kind::Object).art;
+    st.transitions_set = set;
+    st.transitions = std::move(transitions);
+    st.unrepresentable = false;
     ++epoch_;
 }
 

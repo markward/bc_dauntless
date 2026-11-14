@@ -61,7 +61,10 @@ def test_missing_binding_raises_at_configure(monkeypatch):
 
 @pytest.mark.parametrize("name", ("combat_subsys_run",
                                   "combat_art_state",
-                                  "combat_set_art_state",
+                                  "combat_art_poses",
+                                  "combat_art_transitions",
+                                  "combat_set_art_poses",
+                                  "combat_set_art_transitions",
                                   "combat_subsys_kinds",
                                   "combat_subsys_skips",
                                   "combat_subsys_skip_counts",

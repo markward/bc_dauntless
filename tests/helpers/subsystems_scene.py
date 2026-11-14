@@ -11,6 +11,7 @@ module ``random``), the clock and ``random`` reset before each load, the ops
 from their own seeded Random.
 """
 import random
+from types import MappingProxyType
 from typing import NamedTuple
 
 import App
@@ -64,7 +65,8 @@ def _ser(v, label):
         return [_ser(x, label) for x in v]
     if isinstance(v, (set, frozenset)):
         return sorted(repr(_ser(x, label)) for x in v)
-    if isinstance(v, dict):
+    if isinstance(v, (dict, MappingProxyType)):
+        # A mapping proxy: an owned pose map's read (Stage 3c Task 13).
         return sorted([repr(_ser(k, label)), _ser(x, label)]
                       for k, x in v.items())
     if hasattr(v, "x") and hasattr(v, "y") and hasattr(v, "z"):

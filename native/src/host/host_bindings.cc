@@ -3336,6 +3336,17 @@ static renderer::DynamicLightDescriptor dynamic_light_from_dict(const py::dict& 
     return l;
 }
 
+// An articulation pose as Python's part_pose stores one: ((R row 0), (row
+// 1), (row 2)), (tx, ty, tz)) -- what combat_art_poses / _transitions hand
+// back for the owned pose state (Stage 3c Task 13).
+static py::tuple art_pose_value(const dauntless::combat::RigPose& p) {
+    return py::make_tuple(
+        py::make_tuple(py::make_tuple(p.r[0], p.r[1], p.r[2]),
+                       py::make_tuple(p.r[3], p.r[4], p.r[5]),
+                       py::make_tuple(p.r[6], p.r[7], p.r[8])),
+        py::make_tuple(p.t[0], p.t[1], p.t[2]));
+}
+
 // Test oracle for the native torpedo feed: one tuple per TorpedoDescriptor,
 // every field in struct order (23), strings as str, floats float32 widened.
 static py::list torpedoes_debug_rows(const std::vector<renderer::TorpedoDescriptor>& v) {
@@ -17975,53 +17986,92 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return out;
               },
               "The articulation piece's refusal reasons, in code order.");
-        m.def("combat_set_art_state",
-              [](std::int64_t h, const py::object& poses,
-                 const py::object& transitions) {
+        // Stage 3c Task 13: the two dicts OWNED by the row
+        // (native_combat.OwnedPoseMap). A whole-value write of one dict,
+        // parsed before anything is stored; None: the attribute is absent.
+        m.def("combat_set_art_poses",
+              [](std::int64_t h, const py::object& poses) {
                   using R9 = std::array<double, 9>;
                   using T3 = std::array<double, 3>;
-                  // Everything parsed before anything is stored.
-                  cb::ArtShipState st;
-                  auto fill = [](cb::RigPose& p, const R9& r, const T3& t) {
-                      for (int i = 0; i < 9; ++i) p.r[i] = r[i];
-                      for (int i = 0; i < 3; ++i) p.t[i] = t[i];
-                  };
+                  std::vector<cb::ArtPoseEntry> out;
                   if (!poses.is_none()) {
-                      st.poses_set = true;
                       for (auto item : py::cast<py::list>(poses)) {
                           auto [name, r, t] = py::cast<
                               std::tuple<std::string, R9, T3>>(item);
                           cb::ArtPoseEntry e;
                           e.name = std::move(name);
-                          fill(e.pose, r, t);
-                          st.poses.push_back(std::move(e));
+                          for (int i = 0; i < 9; ++i) e.pose.r[i] = r[i];
+                          for (int i = 0; i < 3; ++i) e.pose.t[i] = t[i];
+                          out.push_back(std::move(e));
                       }
                   }
+                  cb::mirror().set_art_poses(h, !poses.is_none(),
+                                             std::move(out));
+              },
+              py::arg("handle"), py::arg("poses"),
+              "A ship's `_articulation_poses`, whole: [(name, r9 row-major, "
+              "t3)] in dict order, or None for an absent dict.");
+        m.def("combat_set_art_transitions",
+              [](std::int64_t h, const py::object& transitions) {
+                  using R9 = std::array<double, 9>;
+                  using T3 = std::array<double, 3>;
+                  std::vector<cb::ArtTransition> out;
                   if (!transitions.is_none()) {
-                      st.transitions_set = true;
                       for (auto item : py::cast<py::list>(transitions)) {
                           auto [name, r, t, state, u, dur] = py::cast<
                               std::tuple<std::string, R9, T3, std::string,
                                          double, double>>(item);
                           cb::ArtTransition e;
                           e.name = std::move(name);
-                          fill(e.pose0, r, t);
+                          for (int i = 0; i < 9; ++i) e.pose0.r[i] = r[i];
+                          for (int i = 0; i < 3; ++i) e.pose0.t[i] = t[i];
                           e.state = cb::art_state_by_name(state);
                           if (e.state < 0)
                               throw std::invalid_argument(
-                                  "combat_set_art_state: unknown state " +
-                                  state);
+                                  "combat_set_art_transitions: unknown "
+                                  "state " + state);
                           e.u = u;
                           e.duration = dur;
-                          st.transitions.push_back(std::move(e));
+                          out.push_back(std::move(e));
                       }
                   }
-                  cb::mirror().set_art_state(h, std::move(st));
+                  cb::mirror().set_art_transitions(
+                      h, !transitions.is_none(), std::move(out));
               },
-              py::arg("handle"), py::arg("poses"), py::arg("transitions"),
-              "A ship's articulation state, whole: `poses` [(name, r9 "
-              "row-major, t3)] and `transitions` [(name, r9, t3, state, u, "
-              "duration)] in dict order, each None for an absent dict.");
+              py::arg("handle"), py::arg("transitions"),
+              "A ship's `_articulation_transitions`, whole: [(name, r9, t3, "
+              "state, u, duration)] in dict order, or None for an absent "
+              "dict.");
+        // The reads: a fresh dict in dict order, values built here as
+        // Python's tick_ship stored them -- a pose ((R rows), (t)), a
+        // transition (pose0, state, u, duration) -- or None for an absent
+        // dict.
+        m.def("combat_art_poses",
+              [](std::int64_t h) -> py::object {
+                  const cb::ArtShipState& st = cb::mirror().art_state(h);
+                  if (!st.poses_set) return py::none();
+                  py::dict out;
+                  for (const cb::ArtPoseEntry& e : st.poses)
+                      out[py::str(e.name)] = art_pose_value(e.pose);
+                  return out;
+              },
+              py::arg("handle"),
+              "A ship's articulation poses: None (absent) or a fresh "
+              "{name: (R rows, t)}.");
+        m.def("combat_art_transitions",
+              [](std::int64_t h) -> py::object {
+                  const cb::ArtShipState& st = cb::mirror().art_state(h);
+                  if (!st.transitions_set) return py::none();
+                  py::dict out;
+                  for (const cb::ArtTransition& e : st.transitions)
+                      out[py::str(e.name)] = py::make_tuple(
+                          art_pose_value(e.pose0),
+                          cb::art_state_name(e.state), e.u, e.duration);
+                  return out;
+              },
+              py::arg("handle"),
+              "A ship's articulation transitions: None (absent) or a fresh "
+              "{name: (pose0, state, u, duration)}.");
         m.def("combat_set_art_state_unrepresentable",
               [](std::int64_t h) {
                   // The last representable state is kept (the ship holds
@@ -19556,7 +19606,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // roster order.
             .def_readonly("pose_changed", &cb::SubsystemSession::pose_changed)
             .def_readonly("flag_flipped", &cb::SubsystemSession::flag_flipped)
-            .def_readonly("art_written", &cb::SubsystemSession::art_written)
             .def_readonly("art_stepped", &cb::SubsystemSession::art_stepped)
             .def_property_readonly(
                 "art_refusals",

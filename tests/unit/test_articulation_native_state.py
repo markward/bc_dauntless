@@ -1,15 +1,20 @@
 """The native articulation step's state and refusals, seen from Python
-(native App layer Stage 3c, Task 12; spec docs/superpowers/specs/
+(native App layer Stage 3c, Tasks 12-13; spec docs/superpowers/specs/
 2026-11-14-native-app-stage3c-motion-design.md §6; articulation_step.h).
 
-* Python's writes of the two pose dicts (the SPV's force_*, a rebind) reach
-  the native state whole, and the step goes on from them;
-* after a set's walk the native state is read back into the dicts (the
-  temporary bridge until Task 13 owns them);
-* a rig, or a pose dict, Python cannot encode is a counted refusal: the
-  ship holds its pose (articulation_refusals "rig" / "state");
+* the two pose dicts are OWNED by the ship's C++ row
+  (native_combat.OwnedPoseMap): a read is a fresh read-only mapping, never
+  a __dict__ value; Python's writes (the SPV's force_*) are whole-value and
+  the step goes on from them; a value that cannot be encoded raises at the
+  setter;
+* after a set's walk, in roster order, the render push (pose_sink) and on
+  a flag flip the hull pieces' re-sync run in Python; a row an earlier
+  ship's after-walk Python drops hands the pose state back into __dict__;
+* a rig Python cannot encode is a counted refusal (articulation_refusals
+  "rig"); so is a state only a native write can mark unrepresentable
+  ("state", a counted guard): the ship holds its pose;
 * the mirror audit covers the rig, the leaf, the severed parts and the
-  state.
+  state's mark.
 """
 import importlib
 import sys
@@ -78,15 +83,24 @@ def _native(ship):
     return _h.combat_art_state(ship.__dict__["_nslot"])
 
 
-def _hex_dicts(ship):
-    d = ship.__dict__
+def _row_ticks(calls):
+    """A tick_ship spy recording only the ships WITH a row: an earlier
+    test's set can still hold row-less ships (their rows forgotten), which
+    keep the Python step until Stage 3e."""
+    def tick_ship(ship, dt):
+        if "_nslot" in ship.__dict__:
+            calls.append(ship.GetName())
+    return tick_ship
 
+
+def _hex_dicts(ship):
+    """The two pose mappings as Python's readers see them (the getters)."""
     def pose(p):
         return (tuple(float(c).hex() for row in p[0] for c in row),
                 tuple(float(c).hex() for c in p[1]))
-    return ({n: pose(p) for n, p in d["_articulation_poses"].items()},
+    return ({n: pose(p) for n, p in ship._articulation_poses.items()},
             {n: (pose(t[0]), t[1], float(t[2]).hex(), float(t[3]).hex())
-             for n, t in d["_articulation_transitions"].items()})
+             for n, t in ship._articulation_transitions.items()})
 
 
 def _hex_native(ship):
@@ -99,11 +113,11 @@ def _hex_native(ship):
              for n, r, t, st, u, dur in trs})
 
 
-def test_the_step_runs_natively_and_is_read_back(bop):
+def test_the_step_runs_natively_and_is_read_through_the_getters(bop):
     calls = []
     real = articulation.tick_ship
     try:
-        articulation.tick_ship = lambda s, dt: calls.append(s)
+        articulation.tick_ship = _row_ticks(calls)
         _stage(3)
     finally:
         articulation.tick_ship = real
@@ -131,10 +145,28 @@ def test_a_forced_pose_reaches_the_native_state_and_the_step_goes_on(bop):
     assert _hex_dicts(bop) == _hex_native(bop)
 
 
-def test_an_unencodable_pose_dict_is_a_counted_refusal(bop):
+def test_an_unencodable_write_raises_and_changes_nothing(bop):
+    _stage(2)
+    held = _hex_native(bop)
+    with pytest.raises(TypeError):
+        bop._articulation_transitions = {"left wing": object()}
+    with pytest.raises(TypeError):
+        bop._articulation_poses = {"left wing": ((1, 0), (0, 0, 0))}
+    with pytest.raises(TypeError):
+        bop._articulation_poses = {7: ((1, 0, 0), (0, 1, 0), (0, 0, 1))}
+    with pytest.raises(TypeError):              # in place: owned, read-only
+        bop._articulation_poses["left wing"] = None
+    assert _hex_native(bop) == held
+    assert _native(bop)[2] is False
+
+
+def test_an_unrepresentable_state_is_a_counted_refusal(bop):
+    """Only a direct native write can mark the state unrepresentable (the
+    setter raises first): the step refuses the ship, counted, until a
+    representable write."""
     _stage(2)
     held = _hex_native(bop)[0]
-    bop._articulation_transitions = {"left wing": object()}
+    _h.combat_set_art_state_unrepresentable(bop.__dict__["_nslot"])
     assert _native(bop)[2] is True              # unrepresentable
     _stage(4)
     assert native_subsystems.articulation_refusals()["state"] == 4
@@ -173,7 +205,7 @@ def test_the_audit_covers_rig_leaf_detached_and_state(bop):
     assert nc.audit_failures() == []
     _h.combat_set_art_leaf(h, "galaxy")
     _h.combat_set_art_detached(h, ["left wing"])
-    _h.combat_set_art_state(h, [], None)
+    _h.combat_set_art_state_unrepresentable(h)
     _h.combat_set_rig("someleaf", [])
     good = _h.combat_get_rig(LEAF)
     _h.combat_set_rig(LEAF, good[:1])
@@ -184,3 +216,135 @@ def test_the_audit_covers_rig_leaf_detached_and_state(bop):
                  ("ShipClass", "art_state"), ("rig", LEAF)):
         assert want in failures, (want, failures)
     nc._failures.clear()
+
+
+# ── Task 13: the pose state is owned by C++ (spec §6.3-6.4) ─────────────────
+
+#: Every Python name the articulation state used to keep on a ship.
+_STATE_KEYS = ("_articulation_poses", "_articulation_transitions",
+               "_rigless_key", "_rigless_gen")
+
+
+def test_pose_state_never_in_dict(bop):
+    """The two pose dicts are C++-owned: after 120 ticks of a swinging BoP
+    none of the articulation state is in its __dict__, and the getter reads
+    the native state."""
+    _stage(120)
+    assert not [k for k in _STATE_KEYS if k in bop.__dict__], [
+        k for k in _STATE_KEYS if k in bop.__dict__]
+    _ps, _ts, _bad, poses, _trs = _native(bop)
+    assert [n for n, _r, _t in poses] == list(WINGS)
+    assert _hex_dicts(bop) == _hex_native(bop)
+
+
+def test_render_push_after_walk(bop, monkeypatch):
+    """The render node push (pose_sink) of a swinging BoP runs after the
+    set's walk, never inside it, and has run by the end of step_all."""
+    from engine.appc import pose_sink
+    state = {"in_walk": False}
+    overrides = {}
+    pushes = []
+    real_run = _h.combat_subsys_run
+
+    class _Wrapped:
+        def __getattr__(self, name):
+            return getattr(_h, name)
+
+        @staticmethod
+        def combat_subsys_run(*a, **k):
+            state["in_walk"] = True
+            try:
+                return real_run(*a, **k)
+            finally:
+                state["in_walk"] = False
+
+    def sink(ship):
+        pushes.append(state["in_walk"])
+        overrides[ship.GetName()] = dict(ship._articulation_poses)
+
+    monkeypatch.setattr(native_subsystems, "_h", _Wrapped())
+    monkeypatch.setattr(pose_sink, "_sink", sink)
+    _stage(1)
+    assert pushes == [False]                     # once, after the walk
+    _ps, _ts, _bad, poses, _trs = _native(bop)
+    assert set(overrides["BoP1"]) == {n for n, _r, _t in poses}
+    assert _hex_dicts(bop)[0] == _hex_native(bop)[0]
+
+
+def test_flag_flip_resyncs_hull_pieces(bop, monkeypatch):
+    """A BoP that gains a target swings its wings home (red is identity):
+    the stage whose step flips its has_posed_parts flag re-pushes its hull
+    pieces (hull_bounds.sync_native_pieces, against the empty table)."""
+    from engine.appc import hull_bounds
+    pset = App.g_kSetManager.GetSet("art_state")
+    other = _ship("Gal1", "galaxy", "ships.Galaxy", at=(50.0, 0.0, 0.0))
+    pset.AddObjectToSet(other, other.GetName())
+    _stage(150)                                  # settled in cruise
+    h = bop.__dict__["_nslot"]
+    assert _h.combat_dump(h)["has_posed_parts"] == 1
+    calls = []
+    real = hull_bounds.sync_native_pieces
+
+    def spy(ship, names):
+        calls.append((ship.GetName(), tuple(names)))
+        return real(ship, names)
+    monkeypatch.setattr(hull_bounds, "sync_native_pieces", spy)
+    bop.SetTarget(other)
+    for _tick in range(300):
+        calls.clear()
+        _stage(1)
+        if _h.combat_dump(h)["has_posed_parts"] == 0:
+            break
+    else:
+        pytest.fail("the wings never reached identity")
+    assert ("BoP1", ()) in calls, calls
+
+
+def test_spawn_does_not_tick_every_ship_in_python(bop, monkeypatch):
+    """A ship spawn reloads its hardpoint file (SDK loadspacehelper), which
+    re-snapshots its rig and bumps the articulation generation: no ship with
+    a row runs the Python tick_ship for it (the rigless memo is gone)."""
+    _stage(2)
+    calls = []
+    monkeypatch.setattr(articulation, "tick_ship", _row_ticks(calls))
+    before = articulated_part.generation()
+    pset = App.g_kSetManager.GetSet("art_state")
+    other = _ship("Gal1", "galaxy", "ships.Galaxy", at=(50.0, 0.0, 0.0))
+    pset.AddObjectToSet(other, other.GetName())
+    assert articulated_part.generation() != before
+    _stage(2)
+    assert calls == []
+    assert "_rigless_gen" not in other.__dict__
+    assert "_rigless_key" not in other.__dict__
+
+
+def test_a_row_dropped_after_the_walk_keeps_a_later_ships_push(
+        bop, monkeypatch):
+    """An earlier ship's after-walk handler (its render push) drops a later
+    ship's row: the later ship's pose state, stepped natively in that walk,
+    is handed back into its __dict__ (as every owned field is), and its own
+    render push still runs that tick."""
+    from engine.appc import pose_sink
+    pset = App.g_kSetManager.GetSet("art_state")
+    late = _ship("BoP2", "birdofprey", "ships.BirdOfPrey",
+                 at=(80.0, 0.0, 0.0))
+    pset.AddObjectToSet(late, late.GetName())
+    _stage(2)
+    seen = {}
+    pushed = []
+
+    def sink(ship):
+        pushed.append(ship.GetName())
+        if ship is bop and "_nslot" in late.__dict__:
+            seen["stepped"] = _hex_native(late)
+            nc._drop(late)
+        if ship is late:
+            seen["after"] = _hex_dicts(late)
+    monkeypatch.setattr(pose_sink, "_sink", sink)
+    _stage(1)
+    assert "_nslot" not in late.__dict__
+    assert pushed == ["BoP1", "BoP2"], pushed
+    assert seen["after"] == seen["stepped"]
+    # The state is a plain __dict__ value now: the row-less ship's own
+    # Python tick_ship (until Stage 3e) goes on from it.
+    assert "_articulation_poses" in late.__dict__

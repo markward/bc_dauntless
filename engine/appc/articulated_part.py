@@ -209,8 +209,10 @@ def _repush_holding(part) -> None:
 
 _BY_LEAF: dict = _RigStore()
 
-# Bumped wherever _BY_LEAF changes (snapshot_for_leaf, reset, restore) so a
-# caller can cache "this leaf has no rig" and know exactly when to look again.
+# Bumped wherever _BY_LEAF changes (snapshot_for_leaf, reset, restore): a
+# count of rig changes (every ship spawn makes one, through the SDK's
+# hardpoint reload). Nothing caches against it since the rigless memo went
+# (Stage 3c Task 13: a rig-less leaf is a C++ lookup); tests read it.
 _GENERATION: int = 0
 
 
@@ -223,8 +225,6 @@ def _bump_part_gen() -> None:
     (native_combat) reads stale."""
     from engine.appc import native_combat
     native_combat.bump_part_gen()
-    # Every ship's native "rigless" mark (_rigless_gen) is now stale.
-    native_combat.push_globals()
 
 
 def snapshot_for_leaf(leaf) -> None:

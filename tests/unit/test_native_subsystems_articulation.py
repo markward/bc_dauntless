@@ -2,8 +2,9 @@
 Stage 3c, Task 12; subsystem_step.h THE ARTICULATION PIECE,
 articulation_step.h): ``articulation.tick_ship`` ported to C++, run as each
 ship's last piece. A ship with a row never runs the Python tick_ship: a
-rigged ship's parts swing natively (its Python pose dicts read back after
-the walk until Task 13), a rigless one costs nothing, and a rig that
+rigged ship's parts swing natively (its pose state owned by its C++ row
+since Task 13, read through the getters), a rigless one costs nothing, and
+a rig that
 appears or goes at runtime (a generation bump, as every ship spawn makes)
 is picked up or dropped with no Python step. Bit-exactness against the
 frozen oracle: tests/integration/test_native_articulation_differential.py.
@@ -90,8 +91,8 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
         assert calls == []      # no Python tick_ship for a ship with a row
         assert counts["articulation"] == 4 * len(rigged), counts
         for ship in rigged:
-            # Its part is on its way (the dicts are the native state, read
-            # back), and the mirror's table says so.
+            # Its part is on its way (the getters read the owned native
+            # state), and the mirror's table says so.
             assert "test wing" in ship._articulation_poses
             assert "test wing" in ship._articulation_transitions
             assert _h_row(ship)["has_posed_parts"] == 1

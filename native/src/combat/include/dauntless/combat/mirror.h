@@ -283,12 +283,6 @@ enum class Field : int32_t {
     _repair_subsystem, _transition_elapsed, _transition_duration,
     _repair_complexity, _queue, _cannot_complete_notified, is_repair_bay,
     MaxRepairPoints, NumRepairTeams, repair_props_ok,
-    // Articulation (phase 6 A1, Task 6). Object: the articulated-part
-    // generation plus one at which Python's articulation.tick_ship found
-    // this ship rigless, 0 until it did. Read by nothing native since the
-    // articulation step went native (Stage 3c Task 12, which deleted the
-    // decision that read it); Task 13 deletes it.
-    _rigless_gen,
     // The motion law (kernel M), pushed by Python. Object: ShipClass.
     // _motion_vel, the velocity vector and the speed it was last stepped to,
     // as a FloatList ([] None, [vx, vy, vz, speed], or 5 zeros:
@@ -398,10 +392,13 @@ using Rig = std::vector<RigPart>;
 // duration)}), as two lists in the dicts' insertion order (an update keeps
 // its place, a removal closes the gap, a new name goes last: Python dict
 // order). Any name, rig or not (the SPV forces poses by name). The native
-// articulation step (articulation_step.h) owns it for a ship with a row;
-// Python writes of either dict are pushed whole (native_combat.
-// push_art_state). KEPT APART from ObjectRow::part_poses, the pose table the
-// kernels read, which the step derives from it.
+// articulation step (articulation_step.h) steps it for a ship with a row.
+// OWNED by the row (Stage 3c Task 13, spec 6.3): Python reads it through
+// native_combat.OwnedPoseMap (a fresh read-only mapping per read) and writes
+// either dict whole (set_art_poses / set_art_transitions); a row about to be
+// freed hands it back into the ship's __dict__. KEPT APART from
+// ObjectRow::part_poses, the pose table the kernels read, which the step
+// derives from it.
 struct ArtPoseEntry {
     std::string name;
     RigPose pose;
@@ -416,10 +413,12 @@ struct ArtShipState {
     // Python's attribute is present (not absent, not None): tick_ship
     // creates both dicts on a rigged ship's first step.
     bool poses_set = false, transitions_set = false;
-    // Python's last write could not be encoded (a name that is not a str,
-    // a pose that is not 3x3 + 3 numbers, a state not in STATES): the step
-    // refuses the ship (articulation_step.h ArtRefusal::STATE) until a
-    // representable write; the lists keep the last representable state.
+    // Set only by a direct native write (combat_set_art_state_unrepresentable):
+    // Python's OwnedPoseMap setter raises TypeError for a value it cannot
+    // encode, so no Python write makes one (a counted guard, as motion's
+    // Unrepresentable). The step refuses the ship (articulation_step.h
+    // ArtRefusal::STATE) until a representable write; the lists keep the
+    // last representable state.
     bool unrepresentable = false;
     std::vector<ArtPoseEntry> poses;
     std::vector<ArtTransition> transitions;
@@ -505,8 +504,6 @@ struct ObjectRow {
     std::vector<int64_t> _powered_consumers;
     // Cloak and repair native (Field comment above).
     int64_t _repair_subsystem = -1;
-    // Articulation native (Field comment above).
-    int64_t _rigless_gen = 0;
     // Articulation inputs (Stage 3c Task 11; Field comment above).
     int64_t has_target = 0, alert_level = 0;
     // Not Fields (set by set_art_leaf / set_art_detached, shown by
@@ -732,10 +729,6 @@ enum class Global : int32_t {
     // MIN_RESERVE_TO_HOLD_CLOAK, the reserve at or below which a cloak
     // trying to cloak is forced off.
     MIN_RESERVE_TO_HOLD_CLOAK,
-    // Articulation (phase 6 A1, Task 6): articulated_part.generation(),
-    // pushed on every bump. Read by nothing native since Stage 3c Task 12
-    // (the rigless decision it fed is deleted); Task 13 deletes it.
-    ARTICULATION_GEN,
     // Articulation inputs (Stage 3c Task 11, spec 6.2): the current game's
     // player (engine.core.game: `_current_game._player`) as its Object
     // handle, -1 for none or a row-less player (read through
@@ -759,7 +752,6 @@ struct Globals {
            overboost_threshold = 0.0, min_blocker_radius_gu = 0.0,
            conceal_cap = 0.0;
     int64_t dev_mode = 0, occ_enabled = 0, enhanced_sensor_contest = 0;
-    int64_t ARTICULATION_GEN = 0;
     int64_t player_handle = -1, art_dev_override = -1, RED_ALERT = 0,
             YELLOW_ALERT = 0;
     double CONCEAL_K = 0.0, LOCK_BREAK_T = 0.0, HYSTERESIS = 0.0,
@@ -889,11 +881,18 @@ public:
     bool rig_unrepresentable(int32_t leaf_id) const;
     // Every leaf with a stored rig or an unrepresentable mark (the audit).
     std::vector<std::string> rig_leaves() const;
-    // The articulation state (Stage 3c Task 12): Python's whole-value push
-    // (set_art_state), the step's own access (art_state_mut, no epoch bump:
-    // only the step and its dump read it) and a read. Each throws
-    // std::invalid_argument for a stale or wrong-kind handle.
+    // The articulation state (Stage 3c Tasks 12-13): a whole-state write
+    // (set_art_state), Python's whole-value write of one of its two dicts
+    // (set_art_poses / set_art_transitions; `set` false: the attribute is
+    // absent), each clearing the unrepresentable mark; the step's own access
+    // (art_state_mut, no epoch bump: only the step and its dump read it) and
+    // a read. Each throws std::invalid_argument for a stale or wrong-kind
+    // handle.
     void set_art_state(int64_t object, ArtShipState state);
+    void set_art_poses(int64_t object, bool set,
+                       std::vector<ArtPoseEntry> poses);
+    void set_art_transitions(int64_t object, bool set,
+                             std::vector<ArtTransition> transitions);
     const ArtShipState& art_state(int64_t object) const;
     ArtShipState& art_state_mut(int64_t object);
 

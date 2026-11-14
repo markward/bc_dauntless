@@ -234,6 +234,34 @@ TEST(ArticulationStep, ThePlayerFollowsItsAlertLevel) {
     EXPECT_EQ(w.m.art_state(h).transitions[0].state, kRed);
 }
 
+TEST(ArticulationStep, AWarpingPlayerAtRedAlertReadsWarp) {
+    // state_for's order: warp outranks the player's alert level.
+    World w;
+    const int64_t h = w.ship();
+    w.m.set_global_i(Global::RED_ALERT, 2);
+    w.m.set_global_i(Global::YELLOW_ALERT, 1);
+    w.m.set_global_i(Global::player_handle, h);
+    w.m.set_i(h, Field::alert_level, 2);    // red
+    // At cruise's pose, so either state (both the NIF pose) moves the wing.
+    ArtShipState st;
+    st.poses_set = st.transitions_set = true;
+    st.poses.push_back({"wing", pose_p()});
+    w.m.set_art_state(h, st);
+    const int64_t warp = w.m.register_row(Kind::Subsystem);
+    w.m.set_ref(h, Field::_warp_engine_subsystem, warp);
+    w.m.set_i(warp, Field::_warp_state, 1);  // not WES_NOT_WARPING
+    step(w.m, h, 0.5);
+    ASSERT_EQ(w.m.art_state(h).transitions.size(), 1u);
+    EXPECT_EQ(w.m.art_state(h).transitions[0].state,
+              static_cast<int>(ArtState::Warp));
+    // Out of warp again: the alert level decides (red; the same target
+    // pose, so the transition is relabelled).
+    w.m.set_i(warp, Field::_warp_state, 0);
+    step(w.m, h, 0.5);
+    ASSERT_EQ(w.m.art_state(h).transitions.size(), 1u);
+    EXPECT_EQ(w.m.art_state(h).transitions[0].state, kRed);
+}
+
 TEST(ArticulationStep, RiglessAndRefusedShipsAreLeftAlone) {
     World w;
     const int64_t h = w.ship();

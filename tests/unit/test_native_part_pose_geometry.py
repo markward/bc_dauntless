@@ -215,7 +215,7 @@ def test_mount_matches_subsystem_world_position(scene):
         nc.resolve_stale_part_slots([bop])
         if nc._posed_flag(bop):
             moved += _compare_mounts(bop, subs)
-            mid += bool(bop.__dict__.get("_articulation_transitions"))
+            mid += bool(articulation.transitions_of(bop))
     assert mid > 0
     bop.SetTarget(None)
 

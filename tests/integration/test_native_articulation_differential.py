@@ -86,11 +86,11 @@ def _hex_pose(pose):
 
 
 def _python_state(ship):
-    """(poses, transitions) from the Python dicts, every float by .hex(),
-    in dict order."""
-    d = ship.__dict__
-    poses = d.get("_articulation_poses")
-    trs = d.get("_articulation_transitions")
+    """(poses, transitions) as Python's readers see them (the getters: the
+    owned state's fresh read for a ship with a row, its __dict__ value for
+    one without), every float by .hex(), in dict order."""
+    poses = getattr(ship, "_articulation_poses", None)
+    trs = getattr(ship, "_articulation_transitions", None)
     return (None if poses is None else
             [(n, _hex_pose(p)) for n, p in poses.items()],
             None if trs is None else
@@ -150,7 +150,7 @@ class _Arm:
             articulation.dev_override()
             or oracle_articulation.state_for(scene.player))
         self.stats["player_moving"] += bool(
-            scene.player.__dict__.get("_articulation_transitions"))
+            articulation.transitions_of(scene.player))
         row = []
         for ship in scene.ships:
             state = _python_state(ship)

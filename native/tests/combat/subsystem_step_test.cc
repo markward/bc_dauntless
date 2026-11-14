@@ -1208,7 +1208,6 @@ TEST(ArticulationPiece, ARiggedShipIsSteppedLastAndListed) {
     EXPECT_EQ(s.art_stepped, 1);
     EXPECT_EQ(s.pose_changed, std::vector<int64_t>{rigged});
     EXPECT_EQ(s.flag_flipped, std::vector<int64_t>{rigged});
-    EXPECT_EQ(s.art_written, std::vector<int64_t>{rigged});
     EXPECT_TRUE(s.art_refusals.empty());
     EXPECT_EQ(w.m.get_i(rigged, Field::has_posed_parts), 1);
     // The oracle's arm leaves the piece out.
