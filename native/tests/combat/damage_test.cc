@@ -391,6 +391,49 @@ TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     EXPECT_EQ(w.cond(w.sensor), 200.0);
 }
 
+// ── subsystems.py ShipSubsystem.SetMaxCondition (Stage 3d spec §3.4) ───────
+
+TEST(Damage, SetMaxConditionSeedsTheConditionOnlyWhenAtMax) {
+    World w;
+    DamageOut at_max;                                   // 200 of 200
+    set_max_condition(w.m, w.sensor, 300.0, at_max);
+    EXPECT_EQ(w.cond(w.sensor), 300.0);                 // seeded
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 300.0);
+    std::vector<Field> fields;
+    for (const DamageUndo& u : at_max.undo) fields.push_back(u.f);
+    EXPECT_EQ(fields, (std::vector<Field>{Field::_condition,
+                                          Field::_max_condition}));
+
+    w.m.set_f(w.sensor, Field::_condition, 150.0);      // below max
+    DamageOut below;
+    set_max_condition(w.m, w.sensor, 700.0, below);     // ~21%: disabled
+    EXPECT_EQ(w.cond(w.sensor), 150.0);                 // not seeded
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 700.0);
+    fields.clear();
+    for (const DamageUndo& u : below.undo) fields.push_back(u.f);
+    EXPECT_EQ(fields, (std::vector<Field>{Field::_max_condition,
+                                          Field::_threshold_state}));
+    EXPECT_EQ(kinds(below), (std::vector<K>{K::SUBSYS_EVENT}));
+    undo_damage(w.m, below.undo);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 300.0);
+    EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 0);
+}
+
+TEST(Damage, SetMaxConditionOnAClassThePythonOwnsLeavesNothingToUndo) {
+    // stock() is read before any write: the refusal changes nothing, and
+    // what `out` held before the call is kept.
+    World w;
+    DamageOut out;
+    set_condition(w.m, w.sensor, 150.0, -1, -1, out);
+    const size_t entries = out.entries.size(), undo = out.undo.size();
+    w.m.set_i(w.sensor, Field::dmg_class, kDmgPython);
+    EXPECT_THROW(set_max_condition(w.m, w.sensor, 300.0, out), ClassRefused);
+    EXPECT_EQ(w.cond(w.sensor), 150.0);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 200.0);
+    EXPECT_EQ(out.entries.size(), entries);
+    EXPECT_EQ(out.undo.size(), undo);
+}
+
 TEST(Damage, AClassThePythonOwnsFallsBack) {
     World w;
     w.m.set_i(w.sensor, Field::dmg_class, kDmgPython);

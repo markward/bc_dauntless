@@ -291,9 +291,13 @@ def _handles(ships):
 
 
 def _run(ships):
-    """One raw walk over `ships` (no articulation, no delivery)."""
-    return nc._h.combat_subsys_run(_handles(ships), game_loop.TICK_DELTA,
-                                   nc._dmg_context())
+    """One raw walk over `ships` (no articulation, no delivery). Its compute
+    timer (6) is taken after it, as native_subsystems._step_set does."""
+    try:
+        return nc._h.combat_subsys_run(_handles(ships), game_loop.TICK_DELTA,
+                                       nc._dmg_context())
+    finally:
+        native_subsystems._compute_taken()
 
 
 def _cross_on_charge(ship, et, face=0):
@@ -501,6 +505,9 @@ def test_forced_decloak_state_is_native():
                 break
             effect_queue.flush(boundary=False)
         assert not cloak.IsCloaked()
+        # _run took its walks' compute timer (final review M10).
+        assert nc._h.combat_compute_take(
+            native_subsystems._KERNEL_SUBSYSTEMS)[1] == 0
         assert cloak._cloak_state == cloak.CLOAK_DECLOAKED
         assert cloak._transition_elapsed == 0.0
         assert log == []                # queued, not yet delivered

@@ -68,6 +68,36 @@ def test_owned_int_accepts_bool_and_integral_float():
         assert c.x == 2
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"),
+                                 2 ** 63, -2 ** 63 - 1, 2.0 ** 63],
+                         ids=["nan", "inf", "-inf", "int64+1", "int64-1",
+                              "float2^63"])
+def test_owned_int_rejects_what_the_int64_row_cannot_hold(bad):
+    """The int kind raises TypeError (OverflowError and ValueError are
+    re-raised as it) and keeps the value, with and without a row."""
+    sub = ShipSubsystem("IntBad")
+    for registered in (True, False):
+        if not registered:
+            nc._drop(sub)
+            assert "_nslot" not in sub.__dict__
+        sub._threshold_state = 2
+        with pytest.raises(TypeError, match="_threshold_state"):
+            sub._threshold_state = bad
+        assert sub._threshold_state == 2
+
+
+@pytest.mark.parametrize("value,out", [(True, True), (1, False),
+                                       (1.0, False), (False, False)])
+def test_radiation_out_is_out_only_when_it_is_true(value, out):
+    """`_radiation_out` is IS_TRUE (Stage 3d Task 1 ruling): its readers
+    test `is True`, so a truthy non-bool such as 1 reads as not out."""
+    from engine.appc import subsystems
+    sub = ShipSubsystem("Rad")
+    sub._radiation_out = value
+    assert (sub._radiation_out is True) is out
+    assert bool(subsystems._is_offline(sub)) is out
+
+
 @pytest.mark.parametrize("cls,name,kind,value", FIELDS, ids=IDS)
 def test_condition_scalars_are_owned(cls, name, kind, value):
     assert isinstance(cls.__dict__[name], nc.OwnedScalar)

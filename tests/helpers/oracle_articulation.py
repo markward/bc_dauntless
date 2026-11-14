@@ -369,6 +369,8 @@ def _step_set(ships, dt) -> None:
     except BaseException:
         ns._resync(ships)
         raise
+    finally:
+        ns._compute_taken()     # timer 6, as _step_set takes it
     ns._counts["sessions"] += 1
     for kind, n in enumerate(session.entry_counts):
         if n:
