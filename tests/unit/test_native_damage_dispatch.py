@@ -4,11 +4,11 @@ they hand back to the Python reference (native damage Task 3; spec
 
 With the switch on, combat.apply_hit, DamageableObject.DamageSystem and
 ShipSubsystem._set_condition run the native chain (damage.h) unless a
-class it stands in for was flagged at its first sight (DMG_PYTHON), an
-input cannot be named natively, or -- a condition write or DamageSystem
-only -- an instance attribute shadows a method it stands in for; then the
-reference runs,
-and a fallback leaves nothing changed. With the switch off nothing native
+class it stands in for was flagged at its first sight (DMG_PYTHON) or an
+input cannot be named natively; then the reference runs, and a fallback
+leaves nothing changed. An instance attribute shadowing a method the chain
+stands in for is not obeyed, on a hit or (Stage 3d §4.3, the Appc
+contract; it used to hand back) a condition write or DamageSystem. With the switch off nothing native
 runs. The bit-exact comparison is
 tests/integration/test_native_damage_differential.py.
 """

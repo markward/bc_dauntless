@@ -218,9 +218,9 @@
 //           min(GetMaxCondition(), condition + gain) through damage.h's
 //           set_condition (its writes and effect-queue entries in `dmg`,
 //           the same as SetCondition's native chain makes; called
-//           directly, WITHOUT combat_dmg_set_condition's dmg_guard_state /
-//           dmg_fast_patched checks: by Part A a patched damage function or
-//           an instance patch on the item is not honoured here);
+//           directly: by Part A and the Appc contract a patched damage
+//           function or an instance patch on the item is not honoured
+//           here, as nowhere in the damage chain);
 //           completed when the condition is then >= GetMaxCondition().
 //           An item the mirror cannot finish (a set_condition fallback, a
 //           max condition it cannot read) has ITS writes undone and is

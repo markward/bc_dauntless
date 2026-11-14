@@ -683,10 +683,9 @@ void set_notified(Mirror& m, int64_t bay, int64_t h, bool add) {
 }
 
 // One worked item's repair, given `per_item` (the repair tick's per-item
-// loop): damage.h's set_condition, called directly -- not
-// combat_dmg_set_condition, so neither its dmg_guard_state nor its
-// dmg_fast_patched check runs (spec §3 Part A: a patched damage function,
-// or an instance patch on the item, is not honoured by the native stage).
+// loop): damage.h's set_condition, called directly (spec §3 Part A and the
+// Appc contract: a patched damage function, or an instance patch on the
+// item, is not honoured by the native stage).
 // True when the item is then complete. An item the mirror cannot finish
 // throws std::invalid_argument (the caller undoes its writes).
 bool repair_item(SubsystemSession& s, Mirror& m, int64_t h,

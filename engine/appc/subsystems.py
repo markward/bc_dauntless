@@ -892,6 +892,11 @@ class ShipSubsystem(TGEventHandlerObject):
     def SetMaxCondition(self, value: float) -> None:
         # SDK App.py:5601 — also seed current condition when bumping max from
         # the default so freshly-loaded ships start undamaged.
+        # The native chain stands in (Stage 3d spec §3.4; our design); a
+        # call it refuses runs the body below, counted by reason
+        # (native_combat.damage_python_calls).
+        if native_combat.set_max_condition(self, value):
+            return
         v = float(value)
         if self._condition == self._max_condition:
             self._condition = v

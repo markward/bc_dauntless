@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "dauntless/combat/mirror.h"
@@ -52,8 +54,19 @@
 // throwing it RESTORES every mirror value it wrote and truncates `out` to
 // what it held at entry, so the caller runs the Python reference on an
 // untouched world.
+//
+// A class refusal (dmg_class DMG_PYTHON, dmg_ship 0) throws ClassRefused, a
+// std::invalid_argument, so every existing catch takes it as before; the
+// non-kernel callers' binding tells it apart to count the call's reason
+// (native_combat.damage_python_calls `class`, Stage 3d spec §4.4; our
+// design).
 
 namespace dauntless::combat {
+
+struct ClassRefused : std::invalid_argument {
+    explicit ClassRefused(const std::string& what)
+        : std::invalid_argument(what) {}
+};
 
 // The damage kinds a native call emits, in effect_queue.py's order (the
 // host appends them under combat_effect_queue.h's EffectKind of the same
@@ -180,6 +193,13 @@ void damage_system(Mirror& m, int64_t ship, int64_t subsystem, double amount,
 // (the owning ship is charged), `killer` the Held operand.
 void set_condition(Mirror& m, int64_t subsystem, double value,
                    int64_t killer, int64_t ship, DamageOut& out);
+
+// ShipSubsystem.SetMaxCondition(value) past its float(): the condition
+// seeded to `value` when it equals the max, the max written, then
+// _condition_changed (COND_WATCH, SUBSYS_EVENT), in the Python's order
+// (Stage 3d spec §3.4).
+void set_max_condition(Mirror& m, int64_t subsystem, double value,
+                       DamageOut& out);
 
 // Whether a kernel may apply a hit on `ship` natively (phase 6 follow-up
 // 3; spec 2026-11-05 Part A §3): `ship` names a live Object row, and each

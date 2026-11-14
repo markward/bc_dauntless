@@ -78,7 +78,8 @@ ORACLE = {}
 
 #: The native hit and condition chain's entries, which the oracle arm makes
 #: refuse every call.
-NATIVE_DAMAGE_ENTRIES = ("apply_hit", "set_condition", "damage_system")
+NATIVE_DAMAGE_ENTRIES = ("apply_hit", "set_condition", "damage_system",
+                         "set_max_condition")
 
 
 def install_oracles(mp):

@@ -227,7 +227,8 @@ class _World:
         if env is PYTHON_DAMAGE:
             # The native entries refuse every call: the engine runs its
             # Python body, the path a refused call takes (spec §4.5).
-            for name in ("apply_hit", "set_condition", "damage_system"):
+            for name in ("apply_hit", "set_condition", "damage_system",
+                         "set_max_condition"):
                 mp.setattr(nc, name, lambda *args, **kwargs: False)
         self.labels = {}
         self.held = []

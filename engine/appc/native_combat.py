@@ -182,6 +182,8 @@ _REQUIRED_BINDINGS = (
     "combat_k0_begin", "combat_effect_take",
     "combat_effect_rebind",
     "combat_apply_hit", "combat_dmg_set_condition",
+    # Stage 3d: native SetMaxCondition, and the fast entries' reasons.
+    "combat_dmg_set_max_condition",
     "combat_compute_take",
     # K2's ship scan answered from the mirror (phase 6 follow-up 3b): it
     # replaced combat_k2_scan_ships, and its name marks the build.
@@ -407,6 +409,8 @@ def reset() -> None:
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
+    for k in _dmg_python:
+        _dmg_python[k] = 0
     _dmg_ctx[0] = None
     global _pulse_stale
     _pulse_stale = False
@@ -8531,19 +8535,10 @@ def _k3_walk(ship_instances, walk) -> list:
 # (ShipSubsystem's) or aggregate (WeaponSystem's) predicates, DMG_PYTHON for
 # a class that is no ShipSubsystem (the chain has no port: representability,
 # its call is handed back); dmg_ship 1 for a ShipClass, 0 for anything else
-# (no port). The engine's own subclasses override none of the names
-# (_DMG_SUB_NAMES, _DMG_PREDICATES): only ShipSubsystem and WeaponSystem
-# define the predicates.
+# (no port). Only ShipSubsystem and WeaponSystem define the predicates. No
+# instance attribute is looked for either (Stage 3d spec §4.3, the Appc
+# contract: the instance-patch gate is deleted).
 
-#: ShipSubsystem methods the condition chain stands in for.
-_DMG_SUB_NAMES = ("GetCondition", "SetCondition", "SetConditionPercentage",
-                  "_set_condition", "_condition_changed",
-                  "_threshold_state_now", "GetConditionPercentage",
-                  "GetMaxCondition", "IsCritical", "IsInvincible",
-                  "_owning_ship", "GetPosition", "GetRadius")
-#: The state predicates: ShipSubsystem's leaf rules or WeaponSystem's
-#: aggregate ones (dmg_class), nothing else.
-_DMG_PREDICATES = ("IsDamaged", "IsDisabled", "IsDestroyed")
 _dmg_stock = None
 _dmg_classes: dict = {}
 
@@ -8599,17 +8594,46 @@ def _dmg_ship(cls) -> int:
 # hit (combat.apply_hit: collisions, AddDamage and the death cascade, the
 # death splash at its SPLASH delivery, scenery contact, direct calls), the
 # DamageSystem (radiation, the SDK), the condition write (SetCondition,
-# SetConditionPercentage, DestroySystem, repairs, severance). Each returns
-# True when the native chain did it, False when the caller must run the
-# Python reference (a class flagged DMG_PYTHON, an instance attribute
-# shadowing a method the chain stands in for, an object the mirror cannot
-# name, a value it cannot hold -- the native call then changed nothing).
-# The rows own every value the chain writes (Stage 3d): the binding queues
-# the entries holding their objects, resolved through an applier context
-# installed here (damage.h, Held; the bindings' damage_append_entries).
+# SetConditionPercentage, DestroySystem, repairs, severance) and
+# SetMaxCondition (Stage 3d). Each returns True when the native chain did
+# it, False when the caller must run its Python body (a class flagged
+# DMG_PYTHON, an object the mirror cannot name, a value it cannot hold --
+# the native call then changed nothing). The rows own every value the chain
+# writes (Stage 3d): the binding queues the entries holding their objects,
+# resolved through an applier context installed here (damage.h, Held; the
+# bindings' damage_append_entries).
+#
+# REFUSED CALLS, COUNTED (Stage 3d spec §4.4; our design). A refused call
+# keeps its Python body, so an SDK call never becomes a silent no-op, and is
+# counted by reason in damage_python_calls(): `no_row` (the target or
+# subsystem has no row), `class` (a class the chain has no port for),
+# `unrepresentable` (a value or reference the chain cannot hold, a foreign
+# condition watcher, a chain fallback), `reentrant` (the fast entry's
+# "decide in Python" None: no plain dict, a non-int `_nslot`, the reused
+# context in use; counted once, whatever those steps then decide). A call
+# made before configure() (the first mission load) runs the Python body
+# and is not counted: the owned fields sit in `__dict__` until register
+# moves them in. Every reason reads 0 in stock play.
 
 _dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
+_dmg_python = {"no_row": 0, "class": 0, "unrepresentable": 0,
+               "reentrant": 0}
+
+
+def damage_python_calls() -> dict:
+    """Since the last reset(): the non-kernel damage calls the native chain
+    refused, which ran their Python body, by reason (REFUSED CALLS,
+    COUNTED). A call before configure() is not counted."""
+    return dict(_dmg_python)
+
+
+def _dmg_refused(reason: str) -> bool:
+    """Count a refused call under `reason` (and the aggregate `fallbacks`);
+    False, for the caller to run its Python body."""
+    _dmg_counts["fallbacks"] += 1
+    _dmg_python[reason] += 1
+    return False
 
 
 def damage_counts() -> dict:
@@ -8641,12 +8665,6 @@ def _dmg_held(obj) -> int:
         return REF_NONE
     h = _slot_of(obj)
     return REF_UNREPRESENTABLE if h is None else h
-
-
-def _dmg_patched(obj, names) -> bool:
-    """An instance attribute shadows a method the chain stands in for."""
-    d = getattr(obj, "__dict__", None)
-    return d is not None and any(n in d for n in names)
 
 
 #: The one applier context the native damage calls reuse (_dmg_context).
@@ -8713,14 +8731,12 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     if not _enabled:
         return False
     if hit_point is None:
-        _dmg_counts["fallbacks"] += 1
-        return False
+        return _dmg_refused("unrepresentable")
     # No instance attribute is looked for (spec Part A): the binding hands
     # back a ship the mirror cannot name whole (dmg_target_representable).
     ship_h = _dmg_handle(ship, "Object")
     if ship_h is None or ship_h == REF_NONE:
-        _dmg_counts["fallbacks"] += 1
-        return False
+        return _dmg_refused("no_row")
     import App
     from engine.appc import combat
     import engine.dev_combat_cheats as cheats
@@ -8756,11 +8772,9 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
                 weapon_type, _effect_queue.WEAPON_HIT_NON_WEAPON)),
             ship_instances is not None)
     except (TypeError, ValueError, AttributeError, OverflowError):
-        _dmg_counts["fallbacks"] += 1
-        return False                # the reference raises it
+        return _dmg_refused("unrepresentable")     # the reference raises it
     if player_h is None:
-        _dmg_counts["fallbacks"] += 1
-        return False
+        return _dmg_refused("unrepresentable")
     if ship_instances is not None:
         # The map HIT_PRESENT's delivery presents with (R13).
         from engine.appc import hit_feedback
@@ -8769,35 +8783,37 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
                      bool(cheats.god_mode_active()),
                      bool(cheats.double_player_weapons_active()),
                      bool(cheats.disable_npc_shields_active()))
-    _dmg_counts["hits" if done else "fallbacks"] += 1
-    return done
+    if done is True:
+        _dmg_counts["hits"] += 1
+        return True
+    return _dmg_refused(done)
 
 
-#: The instance attributes that hand a condition write back (_dmg_patched).
-_DMG_SUB_PATCHES = _DMG_SUB_NAMES + _DMG_PREDICATES
 _dmg_ship_subsystem = [None]
 
 
 def set_condition(sub, value, killer=None, ship=None) -> bool:
     """ShipSubsystem._set_condition natively (True: done): the binding's
-    one-call path (THE FAST DAMAGE ENTRIES), else -- None: a case it does
-    not decide -- _set_condition_py, the same steps in Python. Refused
+    one-call path (THE FAST DAMAGE ENTRIES), its refusal counted by the
+    reason it answers; else -- None: a case it does not decide, counted
+    `reentrant` -- _set_condition_py, the same steps in Python. Refused
     before the mirror is live (apply_hit)."""
     if not _enabled:
         return False
     done = _h.combat_dmg_set_condition(sub, value, killer, ship,
-                                       _dmg_context(), _DMG_SUB_PATCHES)
+                                       _dmg_context())
+    if done is True:
+        _dmg_counts["conditions"] += 1
+        return True
     if done is None:
+        _dmg_python["reentrant"] += 1
         return _set_condition_py(sub, value, killer, ship)
-    _dmg_counts["conditions" if done else "fallbacks"] += 1
-    return done
+    return _dmg_refused(done)
 
 
 def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
-    """set_condition's steps in Python."""
-    if _dmg_patched(sub, _DMG_SUB_PATCHES):
-        _dmg_counts["fallbacks"] += 1
-        return False
+    """set_condition's steps in Python (the call is counted `reentrant`
+    already: a refusal here adds to `fallbacks` only)."""
     sub_h = _dmg_handle(sub, "Subsystem")
     ship_h = _dmg_handle(ship, "Object")
     try:
@@ -8826,18 +8842,21 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
         from engine.appc.subsystems import ShipSubsystem
         cls = _dmg_ship_subsystem[0] = ShipSubsystem
     done = _h.combat_dmg_damage_system(ship, sub, amount, source,
-                                       _dmg_context(), _DMG_SUB_PATCHES, cls)
+                                       _dmg_context(), cls)
+    if done is True:
+        _dmg_counts["damage_systems"] += 1
+        return True
     if done is None:
+        _dmg_python["reentrant"] += 1
         return _damage_system_py(ship, sub, amount, source)
-    _dmg_counts["damage_systems" if done else "fallbacks"] += 1
-    return done
+    return _dmg_refused(done)
 
 
 def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
-    """damage_system's steps in Python."""
+    """damage_system's steps in Python (counted `reentrant` already, as
+    _set_condition_py)."""
     from engine.appc.subsystems import ShipSubsystem
-    if (not isinstance(sub, ShipSubsystem)
-            or _dmg_patched(sub, _DMG_SUB_PATCHES)):
+    if not isinstance(sub, ShipSubsystem):
         _dmg_counts["fallbacks"] += 1
         return False
     ship_h = _dmg_handle(ship, "Object")
@@ -8849,6 +8868,23 @@ def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
                      _dmg_held(source), source)
     _dmg_counts["damage_systems" if done else "fallbacks"] += 1
     return done
+
+
+def set_max_condition(sub, value) -> bool:
+    """ShipSubsystem.SetMaxCondition natively (Stage 3d spec §3.4; True:
+    done): the condition seeded when at max, the max written, then the
+    condition chain's _condition_changed (its COND_WATCH / SUBSYS_EVENT
+    queued), in one binding call (THE FAST DAMAGE ENTRIES). A refusal is
+    counted by its reason; None (a case the binding does not decide) is
+    counted `reentrant`; either way the caller runs its Python body. Not
+    counted in damage_counts(). Refused before the mirror is live
+    (apply_hit)."""
+    if not _enabled:
+        return False
+    done = _h.combat_dmg_set_max_condition(sub, value, _dmg_context())
+    if done is True:
+        return True
+    return _dmg_refused("reentrant" if done is None else done)
 
 
 # ── Native damage in the kernels (spec 2026-11-02-native-damage §3 goal 2;

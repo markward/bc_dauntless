@@ -24,6 +24,7 @@ namespace dauntless::combat {
 namespace {
 
 using detail::fall_back;
+using detail::fall_back_as;
 using detail::obj;
 using detail::sub;
 using detail::xform;
@@ -132,7 +133,8 @@ void run(Mirror& m, DamageOut& out, Body&& body) {
 const SubsystemRow& stock(const Mirror& m, int64_t h) {
     const SubsystemRow& s = sub(m, h);
     if (s.dmg_class != kDmgLeaf && s.dmg_class != kDmgAggregate)
-        fall_back("subsystem class not stood in for (dmg_class)");
+        fall_back_as<ClassRefused>(
+            "subsystem class not stood in for (dmg_class)");
     return s;
 }
 
@@ -296,6 +298,17 @@ void set_condition_in(Session& S, int64_t h, double value, int64_t killer,
     }
 }
 
+// ShipSubsystem.SetMaxCondition(value), past `v = float(value)`.
+void set_max_condition_in(Session& S, int64_t h, double v) {
+    {
+        const SubsystemRow& s = stock(S.m(), h);
+        if (s._condition == s._max_condition)
+            S.put_f(h, Field::_condition, v);
+    }
+    S.put_f(h, Field::_max_condition, v);
+    condition_changed(S, h);
+}
+
 // DamageableObject.DamageSystem(subsystem, amount, source).
 void damage_system_in(Session& S, int64_t ship, int64_t h, double amount,
                       int64_t killer) {
@@ -452,6 +465,13 @@ void set_condition(Mirror& m, int64_t subsystem, double value, int64_t killer,
     });
 }
 
+// ── subsystems.py ShipSubsystem.SetMaxCondition ────────────────────────────
+
+void set_max_condition(Mirror& m, int64_t subsystem, double value,
+                       DamageOut& out) {
+    run(m, out, [&](Session& S) { set_max_condition_in(S, subsystem, value); });
+}
+
 // ── combat.py _apply_hit (DM §2) ────────────────────────────────────────────
 
 void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
@@ -459,7 +479,9 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
     run(m, out, [&](Session& S) {
         const int64_t ship = in.ship;
         const ObjectRow& o = obj(m, ship);
-        if (!o.dmg_ship) fall_back("ship class not stood in for (dmg_ship)");
+        if (!o.dmg_ship)
+            fall_back_as<ClassRefused>(
+                "ship class not stood in for (dmg_ship)");
         const double r_hit = in.r_hit;
         const bool target_is_player = ctx.player != -1 && ship == ctx.player;
         const bool source_is_player =

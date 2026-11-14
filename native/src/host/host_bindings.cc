@@ -4069,15 +4069,6 @@ PyObject* k2_dict_of(PyObject* o) {
     return (d != nullptr && PyDict_CheckExact(d)) ? d : nullptr;
 }
 
-// 1: `d` holds one of names[0..n); 0: none; -1: error.
-int k2_holds(PyObject* d, PyObject* const* names, Py_ssize_t n) {
-    for (Py_ssize_t i = 0; i < n; ++i) {
-        const int r = PyDict_Contains(d, names[i]);
-        if (r != 0) return r;
-    }
-    return 0;
-}
-
 struct K2ScanNames {
     PyObject* nslot;
 };
@@ -4933,12 +4924,42 @@ DamageOutPool& damage_out_pool() {
     return p;
 }
 
-// Run a damage.h call: false when it fell back (the mirror is as it was,
-// nothing queued: the caller runs the Python); else its entries queued,
-// their operands resolved through the session's applier context. Its
-// writes are the mirror's alone: the rows own every value (Stage 3d).
+// What a damage.h call answered: done, or the reason it fell back (the
+// mirror as it was, nothing queued: the caller runs the Python) --
+// ClassRefused (damage.h) or any other fallback. The non-kernel callers
+// count the reason (native_combat.damage_python_calls, Stage 3d spec §4.4;
+// our design).
+enum class DmgRun { Done, Class, Unrepresentable };
+
+// The reason a non-kernel damage call fell back, as native_combat counts
+// it: an interned str (a new reference), or True for done.
+PyObject* dmg_answer(DmgRun r) {
+    static PyObject* cls = PyUnicode_InternFromString("class");
+    static PyObject* unrep = PyUnicode_InternFromString("unrepresentable");
+    switch (r) {
+        case DmgRun::Done: return Py_NewRef(Py_True);
+        case DmgRun::Class: return Py_NewRef(cls);
+        case DmgRun::Unrepresentable: break;
+    }
+    return Py_NewRef(unrep);
+}
+
+PyObject* dmg_reason_no_row() {
+    static PyObject* s = PyUnicode_InternFromString("no_row");
+    return Py_NewRef(s);
+}
+
+PyObject* dmg_reason_unrepresentable() {
+    return dmg_answer(DmgRun::Unrepresentable);
+}
+
+// Run a damage.h call: the reason when it fell back (the mirror is as it
+// was, nothing queued: the caller runs the Python); else (Done) its
+// entries queued, their operands resolved through the session's applier
+// context. Its writes are the mirror's alone: the rows own every value
+// (Stage 3d).
 template <class Fn>
-bool damage_run(Fn&& fn, PyObject* held) {
+DmgRun damage_run_why(Fn&& fn, PyObject* held) {
     namespace cb = dauntless::combat;
     namespace hq = dauntless::host;
     DamageOutPool& pool = damage_out_pool();
@@ -4953,11 +4974,19 @@ bool damage_run(Fn&& fn, PyObject* held) {
     ++pool.depth;
     try {
         fn(out);
+    } catch (const dauntless::combat::ClassRefused&) {
+        return DmgRun::Class;
     } catch (const std::invalid_argument&) {
-        return false;
+        return DmgRun::Unrepresentable;
     }
     damage_append_entries(out.entries, held);
-    return true;
+    return DmgRun::Done;
+}
+
+// damage_run_why, true when done.
+template <class Fn>
+bool damage_run(Fn&& fn, PyObject* held) {
+    return damage_run_why(std::forward<Fn>(fn), held) == DmgRun::Done;
 }
 
 // A kernel's damage entries (K2's pulse, K3's hit: native damage Task 4):
@@ -5428,18 +5457,20 @@ bool k0_ship_handles(PyObject* ships, std::vector<std::int64_t>& out) {
 }
 
 // ── THE FAST DAMAGE ENTRIES (native damage perf fix) ─────────────────────
-// native_combat.set_condition / damage_system's whole common case in one
-// raw METH_FASTCALL call (pybind11's dispatch, at -O0, cost more than the
-// native condition write itself): the instance-patch check, the handles,
-// float(value), the applier context and the native chain (no module or
-// class patch guard: spec Part A, phase 6 A3). Exactly the Python wrapper's
-// steps, in its order. Answers True (done natively), False (hand back to
-// the reference: an instance patch, an object the mirror cannot name, a
-// value float() refuses, the native chain fell back -- nothing changed) or
+// native_combat.set_condition / damage_system / set_max_condition's whole
+// common case in one raw METH_FASTCALL call (pybind11's dispatch, at -O0,
+// cost more than the native condition write itself): the handles,
+// float(value), the applier context and the native chain. No patch of any
+// kind is looked for, module, class or instance (spec Part A, phase 6 A3;
+// Stage 3d spec §4.3 deleted the instance-patch check: the Appc contract).
+// Answers True (done natively), the reason the caller hands back to the
+// reference, counted by native_combat.damage_python_calls (Stage 3d spec
+// §4.4; our design): "no_row" (an object the mirror cannot name),
+// "unrepresentable" (a value float() refuses, the native chain fell back),
+// "class" (a class the chain has no port for) -- nothing changed -- or
 // None: anything this path does not decide exactly (an object with no
 // plain instance dict, a non-int `_nslot`, the reused context already in
-// use by an enclosing call), for the Python wrapper's own path, which then
-// decides as before.
+// use by an enclosing call), counted "reentrant" by the Python wrapper.
 //
 // THE REUSED CONTEXT. `ctx` is native_combat's one damage applier context
 // (_dmg_context: a _K1Walk's pins and the registry, the resolver of the
@@ -5508,30 +5539,16 @@ int dmg_fast_held(PyObject* o, std::int64_t* h) {
     return 1;
 }
 
-// _dmg_patched(o, names): 1 patched, 0 not, -1 not decided here.
-int dmg_fast_patched(PyObject* o, PyObject* names) {
-    if (!PyTuple_CheckExact(names) || _PyObject_GetDictPtr(o) == nullptr)
-        return -1;
-    PyObject* d = k2_dict_of(o);
-    if (d == nullptr) return -1;
-    const int r = k2_holds(d, &PyTuple_GET_ITEM(names, 0),
-                           PyTuple_GET_SIZE(names));
-    if (r < 0) {
-        PyErr_Clear();
-        return -1;
-    }
-    return r;
-}
-
-// Run `fn` (a damage_run call) under the reused context `ctx`; the
+// Run `fn` (a damage_run_why call) under the reused context `ctx`; the
 // caller's context restored and the pins emptied after, whatever happens.
-// A Python object (True / False), or nullptr with an error set.
+// A Python object (dmg_answer: True or the fallback's reason), or nullptr
+// with an error set.
 template <class Fn>
 PyObject* dmg_fast_run(PyObject* ctx, Fn&& fn) {
     namespace hq = dauntless::host;
     PyObject* prev = hq::write_applier().set_context(ctx);
     if (prev == nullptr) return nullptr;
-    bool done = false;
+    DmgRun done = DmgRun::Unrepresentable;
     std::optional<py::error_already_set> err;
     const char* what = nullptr;
     try {
@@ -5559,7 +5576,7 @@ PyObject* dmg_fast_run(PyObject* ctx, Fn&& fn) {
         PyErr_SetString(PyExc_RuntimeError, what);
         return nullptr;
     }
-    return Py_NewRef(done ? Py_True : Py_False);
+    return dmg_answer(done);
 }
 
 // float(value) as set_condition's `float(value)`: 1 with `*v`; 0 it
@@ -5591,24 +5608,21 @@ bool dmg_fast_ctx_ok(PyObject* ctx) {
            dauntless::host::write_applier().context() != ctx;
 }
 
-// combat_dmg_set_condition(sub, value, killer, ship, ctx, sub_names):
+// combat_dmg_set_condition(sub, value, killer, ship, ctx):
 // native_combat.set_condition(sub, value, killer, ship).
 PyObject* combat_dmg_set_condition(PyObject*, PyObject* const* args,
                                    Py_ssize_t nargs) {
     namespace cb = dauntless::combat;
-    if (nargs != 6) {
+    if (nargs != 5) {
         PyErr_Format(PyExc_SystemError,
-                     "combat_dmg_set_condition() takes 6 arguments (%zd "
+                     "combat_dmg_set_condition() takes 5 arguments (%zd "
                      "given)",
                      nargs);
         return nullptr;
     }
     PyObject *sub = args[0], *value = args[1], *killer = args[2],
-             *ship = args[3], *ctx = args[4], *names = args[5];
+             *ship = args[3], *ctx = args[4];
     if (!dmg_fast_ctx_ok(ctx)) Py_RETURN_NONE;
-    const int p = dmg_fast_patched(sub, names);
-    if (p < 0) Py_RETURN_NONE;
-    if (p > 0) Py_RETURN_FALSE;
     std::int64_t sub_h = -1, ship_h = -1, killer_h = -1;
     const int sh = dmg_fast_handle(sub, cb::Kind::Subsystem, &sub_h);
     const int oh = dmg_fast_handle(ship, cb::Kind::Object, &ship_h);
@@ -5617,10 +5631,10 @@ PyObject* combat_dmg_set_condition(PyObject*, PyObject* const* args,
     double v = 0.0;
     const int f = dmg_fast_float(value, &v);
     if (f < 0) return nullptr;
-    if (f == 0) Py_RETURN_FALSE;
-    if (sh == 0 || sub_h == -1 || oh == 0) Py_RETURN_FALSE;
+    if (f == 0) return dmg_reason_unrepresentable();
+    if (sh == 0 || sub_h == -1 || oh == 0) return dmg_reason_no_row();
     return dmg_fast_run(ctx, [&] {
-        return damage_run(
+        return damage_run_why(
             [&](cb::DamageOut& out) {
                 cb::set_condition(cb::mirror(), sub_h, v, killer_h, ship_h,
                                   out);
@@ -5634,45 +5648,46 @@ PyMethodDef g_dmg_set_condition_def = {
     reinterpret_cast<PyCFunction>(
         reinterpret_cast<void (*)()>(&combat_dmg_set_condition)),
     METH_FASTCALL,
-    "combat_dmg_set_condition(sub, value, killer, ship, ctx, sub_names): "
+    "combat_dmg_set_condition(sub, value, killer, ship, ctx): "
     "native_combat.set_condition's common case in one call (THE FAST "
-    "DAMAGE ENTRIES). True done, False hand back, None: decide in "
-    "Python."};
+    "DAMAGE ENTRIES). True done, a reason str: hand back, None: decide "
+    "in Python."};
 
-// combat_dmg_damage_system(ship, sub, amount, source, ctx, sub_names,
-// ship_subsystem): native_combat.damage_system(ship, sub, amount, source).
+// combat_dmg_damage_system(ship, sub, amount, source, ctx, ship_subsystem):
+// native_combat.damage_system(ship, sub, amount, source).
 PyObject* combat_dmg_damage_system(PyObject*, PyObject* const* args,
                                    Py_ssize_t nargs) {
     namespace cb = dauntless::combat;
-    if (nargs != 7) {
+    if (nargs != 6) {
         PyErr_Format(PyExc_SystemError,
-                     "combat_dmg_damage_system() takes 7 arguments (%zd "
+                     "combat_dmg_damage_system() takes 6 arguments (%zd "
                      "given)",
                      nargs);
         return nullptr;
     }
     PyObject *ship = args[0], *sub = args[1], *amount = args[2],
-             *source = args[3], *ctx = args[4], *names = args[5],
-             *ship_subsystem = args[6];
+             *source = args[3], *ctx = args[4], *ship_subsystem = args[5];
     if (!dmg_fast_ctx_ok(ctx) || !PyFloat_CheckExact(amount) ||
         !PyType_Check(ship_subsystem))
         Py_RETURN_NONE;
-    // isinstance(sub, ShipSubsystem): decided here only when it is.
+    // isinstance(sub, ShipSubsystem): a subsystem of another class has no
+    // port (the class reason, as the chain's DMG_PYTHON). The type's MRO
+    // answers the common case without calling Python.
     if (!PyObject_TypeCheck(sub,
-                            reinterpret_cast<PyTypeObject*>(ship_subsystem)))
-        Py_RETURN_NONE;
-    const int p = dmg_fast_patched(sub, names);
-    if (p < 0) Py_RETURN_NONE;
-    if (p > 0) Py_RETURN_FALSE;
+                            reinterpret_cast<PyTypeObject*>(ship_subsystem))) {
+        const int is_sub = PyObject_IsInstance(sub, ship_subsystem);
+        if (is_sub < 0) return nullptr;
+        if (is_sub == 0) return dmg_answer(DmgRun::Class);
+    }
     std::int64_t ship_h = -1, sub_h = -1, source_h = -1;
     const int oh = dmg_fast_handle(ship, cb::Kind::Object, &ship_h);
     const int sh = dmg_fast_handle(sub, cb::Kind::Subsystem, &sub_h);
     const int kh = dmg_fast_held(source, &source_h);
     if (sh < 0 || oh < 0 || kh < 0) Py_RETURN_NONE;
-    if (oh == 0 || ship_h == -1 || sh == 0) Py_RETURN_FALSE;
+    if (oh == 0 || ship_h == -1 || sh == 0) return dmg_reason_no_row();
     const double amt = PyFloat_AS_DOUBLE(amount);
     return dmg_fast_run(ctx, [&] {
-        return damage_run(
+        return damage_run_why(
             [&](cb::DamageOut& out) {
                 cb::damage_system(cb::mirror(), ship_h, sub_h, amt,
                                   source_h, out);
@@ -5686,10 +5701,52 @@ PyMethodDef g_dmg_damage_system_def = {
     reinterpret_cast<PyCFunction>(
         reinterpret_cast<void (*)()>(&combat_dmg_damage_system)),
     METH_FASTCALL,
-    "combat_dmg_damage_system(ship, sub, amount, source, ctx, sub_names, "
+    "combat_dmg_damage_system(ship, sub, amount, source, ctx, "
     "ship_subsystem): native_combat.damage_system's common case in one "
-    "call (THE FAST DAMAGE ENTRIES). True done, False hand back, None: "
-    "decide in Python."};
+    "call (THE FAST DAMAGE ENTRIES). True done, a reason str: hand back, "
+    "None: decide in Python."};
+
+// combat_dmg_set_max_condition(sub, value, ctx):
+// native_combat.set_max_condition(sub, value) -- ShipSubsystem.
+// SetMaxCondition's body natively (Stage 3d spec §3.4).
+PyObject* combat_dmg_set_max_condition(PyObject*, PyObject* const* args,
+                                       Py_ssize_t nargs) {
+    namespace cb = dauntless::combat;
+    if (nargs != 3) {
+        PyErr_Format(PyExc_SystemError,
+                     "combat_dmg_set_max_condition() takes 3 arguments (%zd "
+                     "given)",
+                     nargs);
+        return nullptr;
+    }
+    PyObject *sub = args[0], *value = args[1], *ctx = args[2];
+    if (!dmg_fast_ctx_ok(ctx)) Py_RETURN_NONE;
+    std::int64_t sub_h = -1;
+    const int sh = dmg_fast_handle(sub, cb::Kind::Subsystem, &sub_h);
+    if (sh < 0) Py_RETURN_NONE;
+    double v = 0.0;
+    const int f = dmg_fast_float(value, &v);
+    if (f < 0) return nullptr;
+    if (f == 0) return dmg_reason_unrepresentable();
+    if (sh == 0 || sub_h == -1) return dmg_reason_no_row();
+    return dmg_fast_run(ctx, [&] {
+        return damage_run_why(
+            [&](cb::DamageOut& out) {
+                cb::set_max_condition(cb::mirror(), sub_h, v, out);
+            },
+            nullptr);
+    });
+}
+
+PyMethodDef g_dmg_set_max_condition_def = {
+    "combat_dmg_set_max_condition",
+    reinterpret_cast<PyCFunction>(
+        reinterpret_cast<void (*)()>(&combat_dmg_set_max_condition)),
+    METH_FASTCALL,
+    "combat_dmg_set_max_condition(sub, value, ctx): "
+    "native_combat.set_max_condition in one call (THE FAST DAMAGE "
+    "ENTRIES). True done, a reason str: hand back, None: decide in "
+    "Python."};
 
 }  // namespace
 
@@ -19684,7 +19741,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                       PyObject* done = dmg_fast_run(ctx, [&] {
                           damage_append_entries(s.dmg.entries, nullptr);
-                          return true;
+                          return DmgRun::Done;
                       });
                       s.dmg.clear();
                       if (done == nullptr) throw py::error_already_set();
@@ -21231,6 +21288,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          &g_dmg_damage_system_def, nullptr,
                          m.attr("__name__").ptr())));
+        m.add_object("combat_dmg_set_max_condition",
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         &g_dmg_set_max_condition_def, nullptr,
+                         m.attr("__name__").ptr())));
         m.def("combat_k2_reset_counts", [] {
             cb::k2_kernel().reset_counts();
             k2_present().presented = 0;
@@ -21364,21 +21425,25 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     // A target the mirror cannot name whole: hand back
                     // (no instance attribute is looked for: spec Part A).
                     if (!cb::dmg_target_representable(cb::mirror(), ship))
-                        return false;
-                    return damage_run(
-                        [&](cb::DamageOut& out) {
-                            cb::apply_hit(cb::mirror(), in, ctx, out);
-                        },
-                        source.ptr());
+                        return py::reinterpret_steal<py::object>(
+                            dmg_reason_unrepresentable());
+                    return py::reinterpret_steal<py::object>(
+                        dmg_answer(damage_run_why(
+                            [&](cb::DamageOut& out) {
+                                cb::apply_hit(cb::mirror(), in, ctx, out);
+                            },
+                            source.ptr())));
                 },
                 "Native damage: combat._apply_hit natively (damage.h), "
                 "`source` the hit's source object (its handle `source_h`, "
                 "-1 None, -2 unnamed), the points as hit_present_operands "
                 "spells them, the weapon type as its two codes, the cheats "
                 "and the player handle. Under an applier context "
-                "(combat_set_applier). False: a target the mirror cannot "
-                "name whole (dmg_target_representable) or a fallback, "
-                "nothing changed -- run the Python.");
+                "(combat_set_applier). True: done; else the reason it "
+                "handed back, nothing changed -- run the Python: "
+                "'unrepresentable' (a target the mirror cannot name whole, "
+                "dmg_target_representable, or a fallback) or 'class' (no "
+                "port for the target's class).");
             m.def(
                 "combat_set_condition",
                 [](std::int64_t sub, double value, std::int64_t killer_h,

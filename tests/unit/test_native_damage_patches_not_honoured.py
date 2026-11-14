@@ -5,9 +5,11 @@ the native chain keeps doing the write. Since Stage 3b (spec 2026-11-13
 §4.2, the Appc contract) a class DEFINED with a foreign override is not
 obeyed either (its class flags say what it IS: a ShipSubsystem's leaf rules),
 nor is a spy on combat.apply_hit (the kernels' hits never reach it; tests
-observe the queued HIT_PRESENT / WEAPON_HIT instead). What stays is
-representability, and an instance attribute shadowing a stood-in method on a
-condition write's subsystem (not on a hit's target: phase 6 follow-up 3).
+observe the queued HIT_PRESENT / WEAPON_HIT instead). Since Stage 3d (spec
+2026-11-14 §4.3, the Appc contract) an instance attribute shadowing a
+stood-in method on a condition write's or DamageSystem's subsystem is not
+obeyed either (a hit's target never was: phase 6 follow-up 3). What stays is
+representability.
 
 Replaces test_native_damage_guard_cache.py (the cached guard is deleted);
 the module-function, stock-method and patched-after-first-sight cases are in
@@ -112,3 +114,21 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     assert nc._kdmg_ctx("torpedo", None)["ok"]
     assert nc._kdmg_ctx("phaser", None)["ok"]
     assert not hasattr(nc, "_kdmg_apply_hit_stock")
+
+
+def test_instance_patch_not_honoured():
+    """Stage 3d §4.3 (the Appc contract; it used to be obeyed): an
+    instance-level `_set_condition` / `DamageSystem` / predicate on a
+    subsystem is not called by native_combat.set_condition /
+    damage_system; the native chain writes the row."""
+    ship, sensor = _sensor(name="InstancePatch")
+    got = []
+    sensor._set_condition = lambda *a, **k: got.append(("set", a))
+    sensor.DamageSystem = lambda *a, **k: got.append(("dmg", a))
+    sensor.IsDisabled = lambda: got.append("pred") or 1
+    assert nc.set_condition(sensor, 70.0) is True
+    assert sensor.GetCondition() == 70.0
+    assert nc.damage_system(ship, sensor, 5.0) is True
+    assert sensor.GetCondition() == 65.0
+    assert got == []
+    assert nc.damage_counts()["fallbacks"] == 0

@@ -1,0 +1,220 @@
+"""Native App layer Stage 3d Task 4 (spec 2026-11-14 §3.4, §4.4; our
+design): a non-kernel damage call the native chain refuses keeps its Python
+body and is counted by reason in native_combat.damage_python_calls(); a
+call made before the mirror is configured runs the Python body and is not
+counted; SetMaxCondition gains a native one-call path."""
+import pytest
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+from engine.appc import combat
+from engine.appc import effect_queue as eq
+from engine.appc import native_combat as nc
+from engine.appc.float_range_watcher import FloatRangeWatcher
+from engine.appc.math import TGPoint3
+from engine.appc.objects import DamageableObject
+from engine.appc.ships import ShipClass_Create
+from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
+                                    ShipSubsystem)
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_apply_hit"),
+    reason="native damage bindings not built")
+
+REASONS = {"no_row": 0, "class": 0, "unrepresentable": 0, "reentrant": 0}
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    nc.reset()
+    eq.reset()
+    yield
+    nc.reset()
+    eq.reset()
+
+
+def _ship(name="Fallbacks"):
+    ship = ShipClass_Create(name)
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(500.0)
+    ship.SetHull(hull)
+    sensor = SensorSubsystem("Sensors")
+    sensor.SetMaxCondition(100.0)
+    ship.SetSensorSubsystem(sensor)
+    return ship, sensor
+
+
+def _moved(key):
+    want = dict(REASONS)
+    want[key] = 1
+    return want
+
+
+def test_damage_python_calls_has_exactly_the_four_reasons():
+    assert nc.damage_python_calls() == REASONS
+
+
+def test_row_less_subsystem_condition_write_runs_python_and_counts():
+    _ship_, sensor = _ship()
+    nc.configure({})
+    nc._drop(sensor)
+    assert "_nslot" not in sensor.__dict__
+    sensor.SetCondition(3.0)
+    assert sensor.GetCondition() == 3.0
+    assert nc.damage_python_calls() == _moved("no_row")
+
+
+def test_a_hit_on_a_non_ship_object_counts_class(monkeypatch):
+    """dmg_ship 0: the hit runs the Python body (recorded here, so its own
+    nested DamageSystem calls -- refused in turn -- stay out of the
+    count)."""
+    rock = DamageableObject()
+    nc.configure({})
+    assert "_nslot" in rock.__dict__
+    bodies = []
+    monkeypatch.setattr(combat, "_apply_hit",
+                        lambda *a, **k: bodies.append(a[0]))
+    combat.apply_hit(rock, 10.0, TGPoint3(0.0, 1.0, 0.0), None,
+                     bypass_shields=True)
+    assert bodies == [rock]
+    assert nc.damage_python_calls() == _moved("class")
+
+
+def test_a_hit_with_no_hit_point_counts_unrepresentable():
+    ship, _sensor = _ship()
+    nc.configure({})
+    with pytest.raises(AttributeError):     # the reference's own error
+        combat.apply_hit(ship, 10.0, None, None, bypass_shields=True)
+    assert nc.damage_python_calls() == _moved("unrepresentable")
+
+
+def test_a_foreign_watcher_counts_unrepresentable():
+    class Loud(FloatRangeWatcher):
+        pass
+    _ship_, sensor = _ship()
+    nc.configure({})
+    sensor._condition_watcher = Loud(1.0)
+    sensor.SetCondition(30.0)
+    assert sensor.GetCondition() == 30.0
+    assert nc.damage_python_calls() == _moved("unrepresentable")
+
+
+def test_a_call_while_the_context_is_in_use_counts_reentrant():
+    _ship_, sensor = _ship()
+    nc.configure({})
+    ctx = nc._dmg_context()
+    prev = _h.combat_set_applier(ctx)
+    try:
+        sensor.SetCondition(30.0)
+    finally:
+        _h.combat_set_applier(prev)
+    ctx[0].clear()
+    assert sensor.GetCondition() == 30.0
+    assert nc.damage_python_calls() == _moved("reentrant")
+
+
+def test_unconfigured_call_runs_python_uncounted():
+    _ship_, sensor = _ship()
+    assert not nc._enabled
+    sensor.SetCondition(3.0)
+    assert sensor.GetCondition() == 3.0
+    sensor.SetMaxCondition(50.0)
+    assert nc.damage_python_calls() == REASONS
+
+
+def test_damage_python_calls_reset_with_the_mission_counts():
+    _ship_, sensor = _ship()
+    nc.configure({})
+    nc._drop(sensor)
+    sensor.SetCondition(3.0)
+    assert nc.damage_python_calls()["no_row"] == 1
+    nc.reset()
+    assert nc.damage_python_calls() == REASONS
+
+
+# ── Native SetMaxCondition (spec §3.4) ──────────────────────────────────────
+
+def _row(sub, name):
+    field = ShipSubsystem.__dict__[name]
+    return _h.combat_get_scalar(sub.__dict__["_nslot"], nc._fid(field._key),
+                                nc._push_code("PUSH_FLOAT"))
+
+
+def _set_max_arm(monkeypatch, native):
+    """One arm: a fresh sensor with both watchers handed out (a range check
+    on the condition one), SetMaxCondition(500.0) after configure; returns
+    the row's values (float.hex) and the delivered entries."""
+    nc.reset()
+    eq.reset()
+    ship, sensor = _ship("SetMax")
+    sensor.SetCondition(60.0)      # below max: a later raise of max moves
+    nc.configure({})               # the percentage, not the condition
+    w = sensor.GetConditionWatcher()
+    w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, None)
+    sensor.GetCombinedPercentageWatcher()
+    calls = []
+    real = ShipSubsystem._condition_changed
+
+    def spy(self):
+        calls.append(self)
+        return real(self)
+    entries = []
+    with monkeypatch.context() as mp:
+        if not native:
+            mp.setattr(nc, "set_max_condition", lambda *a, **k: False)
+        mp.setattr(ShipSubsystem, "_condition_changed", spy)
+        mp.setattr(eq, "_DELIVER", tuple(
+            (lambda fn, k: (lambda *ops: entries.append(
+                (eq.KIND_NAMES[k], tuple(
+                    o.hex() if isinstance(o, float) else
+                    (o.GetName() if hasattr(o, "GetName") else o)
+                    for o in ops)))))(fn, k)
+            for k, fn in enumerate(eq._DELIVER)))
+        sensor.SetMaxCondition(500.0)
+        state = (_row(sensor, "_condition").hex(),
+                 _row(sensor, "_max_condition").hex(),
+                 sensor.GetCondition().hex(), sensor.GetMaxCondition().hex(),
+                 sensor._threshold_state,
+                 sensor.GetConditionWatcher()._value.hex(),
+                 sensor.GetCombinedPercentageWatcher()._value.hex())
+        eq.boundary()
+    return state, entries, calls, nc.damage_python_calls()
+
+
+def test_set_max_condition_native(monkeypatch):
+    ref, ref_entries, ref_calls, _ = _set_max_arm(monkeypatch, False)
+    nat, nat_entries, nat_calls, nat_reasons = _set_max_arm(monkeypatch, True)
+    assert ref_calls, "the reference ran the Python body"
+    assert nat_calls == [], "the native path ran no Python body"
+    assert nat == ref
+    assert nat_entries == ref_entries
+    assert any(k == "COND_WATCH" for k, _ops in ref_entries), ref_entries
+    assert nat_reasons == REASONS
+
+
+def test_set_max_condition_seeds_the_condition_when_at_max():
+    _ship_, sensor = _ship()
+    nc.configure({})
+    sensor.SetMaxCondition(250.0)
+    assert _row(sensor, "_condition") == 250.0
+    assert _row(sensor, "_max_condition") == 250.0
+    assert nc.damage_python_calls() == REASONS
+
+
+def test_set_max_condition_native_answers_true():
+    _ship_, sensor = _ship()
+    nc.configure({})
+    assert nc.set_max_condition(sensor, 300.0) is True
+    assert sensor.GetMaxCondition() == 300.0
+
+
+def test_set_max_condition_row_less_runs_python_and_counts():
+    _ship_, sensor = _ship()
+    nc.configure({})
+    nc._drop(sensor)
+    sensor.SetMaxCondition(40.0)
+    assert sensor.GetMaxCondition() == 40.0
+    assert nc.damage_python_calls() == _moved("no_row")
