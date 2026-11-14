@@ -2001,6 +2001,31 @@ class NativeOptionalField(NativeField):
                     self._push(obj, h, self._absent)
 
 
+class TruthField(NativeField):
+    """An attribute the kernel reads only as its truthiness
+    (ShipClass._target as the row's ``has_target``, Stage 3c Task 11):
+    pushes ``1 if value else 0``, and only when that bit changes -- SetTarget
+    runs on every AI walk with the same target. A write keeping the bit
+    stores the value and pushes nothing (the row holds the bit of the value
+    it replaces). Register and resync push unconditionally (_push_all)."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(bool, key)
+
+    def __set__(self, obj, value) -> None:
+        d = obj.__dict__
+        name = self._name
+        if name in d:
+            try:
+                same = (not d[name]) == (not value)
+            except Exception:  # noqa: BLE001 - the push decides (drops)
+                same = False
+            if same:
+                d[name] = value
+                return
+        NativeField.__set__(self, obj, value)
+
+
 class NativeClassDefault(NativeOptionalField):
     """A class constant an instance may override (PoweredSubsystem.
     POWER_MODE, DRAWS_DIRECT_FROM_MAIN, the cloak's

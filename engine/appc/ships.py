@@ -163,9 +163,10 @@ class ShipClass(DamageableObject):
     # a target" as the row's has_target (`_target`'s truthiness, GetTarget()
     # as state_for tests it) and the player rule's alert level as its
     # alert_level. Every write of either attribute pushes (SetTarget's three
-    # resolutions, SetAlertLevel, __init__, a test's direct write). Reads
-    # stay plain __dict__ reads.
-    _target = native_combat.NativeField(bool, key="has_target")
+    # resolutions, SetAlertLevel, __init__, a test's direct write); the
+    # target only when its truthiness changes (SetTarget runs on every AI
+    # walk: native_combat.TruthField). Reads stay plain __dict__ reads.
+    _target = native_combat.TruthField(key="has_target")
     _alert_level = native_combat.NativeField(int, key="alert_level")
 
     def __init__(self):

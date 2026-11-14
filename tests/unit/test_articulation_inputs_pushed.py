@@ -191,6 +191,30 @@ def test_set_target_flips_the_has_target_bit(scene):
     assert _row(bop)["has_target"] == 1
 
 
+def test_a_set_target_keeping_the_bit_makes_no_push(scene):
+    """SetTarget runs on every AI walk (SelectTarget passes a name), so the
+    bit is pushed only when the target's truthiness changes. A sentinel
+    poked into the row survives every write that keeps the bit."""
+    bop, galaxy = scene
+    h = bop.__dict__["_nslot"]
+    fid = nc._fid("has_target")
+    bop.SetTarget(galaxy)
+    assert _row(bop)["has_target"] == 1
+    _h.combat_set_i(h, fid, 7)
+    bop.SetTarget(galaxy)               # the same target
+    bop.SetTarget("Galaxy1")            # the same, by name
+    bop.SetTarget(bop)                  # another target: still has one
+    assert _row(bop)["has_target"] == 7
+    bop.SetTarget(None)
+    assert _row(bop)["has_target"] == 0
+    _h.combat_set_i(h, fid, 7)
+    bop.SetTarget(None)
+    bop.SetTarget("NoSuchShip")         # resolves to None
+    assert _row(bop)["has_target"] == 7
+    bop.SetTarget(galaxy)
+    assert _row(bop)["has_target"] == 1
+
+
 def test_set_alert_level_pushes(scene):
     bop, _galaxy = scene
     assert _row(bop)["alert_level"] == App.ShipClass.RED_ALERT
