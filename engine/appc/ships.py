@@ -92,12 +92,12 @@ class ShipClass(DamageableObject):
     _shield_hull_box = native_combat.HullBoxField()
     # SetHurtable(0) makes the ship immune (IsImmuneToDamage): the native
     # hit reads it (native damage Task 3).
-    _hurtable = native_combat.NativeField(bool)
+    _hurtable = native_combat.OwnedScalar(bool)
     # SetInvincible(1): the ship cannot die (ruling M1). Mirrored with the
     # hit's other inputs (native damage Task 4); the death check reads it at
     # delivery, in Python. A Subsystem field has the name, so the key is
     # qualified.
-    _invincible = native_combat.NativeField(bool, key="Object._invincible")
+    _invincible = native_combat.OwnedScalar(bool, key="Object._invincible")
     # The articulation state, OWNED by the C++ mirror row (native App layer
     # Stage 3c Task 13, spec 2026-11-14 section 6.3; our design): the native
     # articulation step writes it, a read is a fresh read-only mapping, a

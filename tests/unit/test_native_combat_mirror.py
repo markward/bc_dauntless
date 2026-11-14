@@ -291,6 +291,10 @@ def test_stale_handle_after_clear_unregisters_silently():
     from engine.appc.subsystems import SensorSubsystem
     from engine.core import ids
     sub = SensorSubsystem("Stale")
+    # The owned condition scalars (Stage 3d) live only in the row: a clear
+    # without forget_rows would lose them, so the stale-push half of this
+    # test is the object forget_rows released (its contract, our design).
+    nc.forget_rows()
     _h.combat_clear()
     sub.SetCondition(0.5)                       # must not raise
     assert "_nslot" not in sub.__dict__

@@ -49,6 +49,11 @@ OWNED_NAMES = frozenset({
     # Stage 3c: the torpedo fields the row owns (projectiles.py; the
     # _OwnedTorp descriptors are not OwnedField, so listed apart).
     "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
+    # Stage 3d: the condition scalars Python alone writes (subsystems.py,
+    # ships.py).
+    "_max_condition", "_disabled_percentage", "_repair_complexity",
+    "_destroyed", "_invincible", "_critical", "_in_repair_queue",
+    "_radiation_out", "_hurtable",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

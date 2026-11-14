@@ -1128,14 +1128,28 @@ class OwnedScalar(OwnedField):
     The value is stored as given (the row encodes it as before)."""
 
     def __init__(self, type_=float, key=None) -> None:
-        if type_ is not float and type_ is not bool:
-            raise TypeError("OwnedScalar is float or bool")
+        if type_ not in (float, bool, int, IS_TRUE):
+            raise TypeError("OwnedScalar is float, bool, int or IS_TRUE")
         super().__init__(type_, key)
 
     def _validate(self, value) -> None:
         try:
-            if self._type is bool:
+            if self._type is bool or self._type is IS_TRUE:
                 bool(value)
+                return
+            if self._type is int:
+                # An int, a bool (its int value) or an integral float; the
+                # row is an int64 (Stage 3d: the int kind for the condition
+                # state fields; our design).
+                if isinstance(value, float):
+                    if value != value or value in (float("inf"),
+                                                   float("-inf")) \
+                            or value != int(value):
+                        raise TypeError("not integral: %r" % value)
+                elif not isinstance(value, int):
+                    raise TypeError("not an int: %r" % type(value).__name__)
+                if not -_INT64_LIMIT <= int(value) < _INT64_LIMIT:
+                    raise OverflowError("does not fit the int64 row")
                 return
             if isinstance(value, (str, bytes)):
                 raise TypeError("not a number: %r" % type(value).__name__)
@@ -1146,6 +1160,8 @@ class OwnedScalar(OwnedField):
 
     def __set__(self, obj, value) -> None:
         self._validate(value)
+        if self._type is int:
+            value = int(value)
         super().__set__(obj, value)
 
 

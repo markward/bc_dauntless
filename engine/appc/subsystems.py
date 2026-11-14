@@ -363,11 +363,12 @@ else:
 class ShipSubsystem(TGEventHandlerObject):
     # Mirrored into the native combat row on every write (native_combat).
     _condition = NativeField(float)
-    _max_condition = NativeField(float)
-    _disabled_percentage = NativeField(float)
-    _destroyed = NativeField(bool)
-    # Read with `is True` by _is_offline, so mirrored as identity with True.
-    _radiation_out = NativeField(native_combat.IS_TRUE)
+    _max_condition = native_combat.OwnedScalar(float)
+    _disabled_percentage = native_combat.OwnedScalar(float)
+    _destroyed = native_combat.OwnedScalar(bool)
+    # Read with `is True` by _is_offline, so the row holds identity with
+    # True: a truthy non-True write (1) still reads as not out (IS_TRUE).
+    _radiation_out = native_combat.OwnedScalar(native_combat.IS_TRUE)
     _radius = NativeField(float, key="Subsystem._radius")
     _parent_subsystem = NativeRefField("Subsystem")
     _parent_ship = NativeRefField("Object")
@@ -418,13 +419,13 @@ class ShipSubsystem(TGEventHandlerObject):
     # membership, the threshold state machine's state, the two flags, and
     # each condition watcher (adopted by CondWatcherField: its check count
     # and committed value).
-    _in_repair_queue = NativeField(bool)
+    _in_repair_queue = native_combat.OwnedScalar(bool)
     _threshold_state = NativeField(int)
-    _invincible = NativeField(bool)
+    _invincible = native_combat.OwnedScalar(bool)
     # GetRepairComplexity, which the native repair piece reads per worked
     # item (subsystem_step.h THE REPAIR PIECE).
-    _repair_complexity = NativeField(float)
-    _critical = NativeField(bool)
+    _repair_complexity = native_combat.OwnedScalar(float)
+    _critical = native_combat.OwnedScalar(bool)
     _combined_watcher = native_combat.CondWatcherField(
         _effect_queue.WATCH_COMBINED)
     _condition_watcher = native_combat.CondWatcherField(
