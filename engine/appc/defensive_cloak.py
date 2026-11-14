@@ -12,6 +12,14 @@ Spec: docs/superpowers/specs/2026-07-07-cloak-survival-resource-design.md.
 from engine.appc.ship_iter import iter_ships
 import engine.dev_mode as dev_mode
 
+# The AI roster's native half (native/src/host/aitree.cc): the defensive
+# mirror is pushed through it. The engine needs the host module (CLAUDE.md,
+# Build layout); a missing one fails at the first push, never at import.
+try:
+    import _dauntless_host as _host
+except ImportError:  # pragma: no cover - the engine needs the host module
+    _host = None
+
 # Hull-condition thresholds (fraction 0..1). Hysteresis gap prevents thrash.
 CLOAK_HULL_THRESHOLD: float = 0.35     # hide below this
 FIT_TO_FIGHT_THRESHOLD: float = 0.70   # re-engage at/above this
@@ -35,14 +43,16 @@ DEFENSIVE_CLOAK_TIMEOUT_S: float = 60.0
 DEFENSIVE_CLOAK_COOLDOWN_S: float = 60.0
 
 class _DefensiveIds(set):
-    """``_defensive``: a set of id()s whose every write pushes the whole set
+    """``_defensive``: a set of id()s whose every CHANGE pushes the whole set
     to the native AI roster (aitree_set_defensive; native App layer Stage 3c
     Task 10, spec 2026-11-14 5.2; our design), which skips those ships with
-    no Python ``is_defensive`` call. Whole, because writes are rare (a ship
-    hides or comes out) and the set is small; ``intersection_update`` runs
-    every tick, so it pushes only when it dropped something. A set of ids,
-    not a per-row flag: ids of ships that left play are dropped where only
-    the id is at hand, and tests write the set directly."""
+    no Python ``is_defensive`` call. Only a write that changes the set
+    pushes: ``_update_ship`` discards the id of every AI-less or cloakless
+    ship every tick, and ``intersection_update`` runs every tick. Whole,
+    because changes are rare (a ship hides or comes out) and the set is
+    small. A set of ids, not a per-row flag: ids of ships that left play are
+    dropped where only the id is at hand, and tests write the set
+    directly."""
 
     __slots__ = ()
 
@@ -50,29 +60,36 @@ class _DefensiveIds(set):
         _aitree_set_defensive(tuple(self))
 
     def add(self, sid) -> None:
-        super().add(sid)
-        self._push()
+        if sid not in self:
+            super().add(sid)
+            self._push()
 
     def discard(self, sid) -> None:
-        super().discard(sid)
-        self._push()
+        if sid in self:
+            super().discard(sid)
+            self._push()
 
     def remove(self, sid) -> None:
-        super().remove(sid)
+        super().remove(sid)         # KeyError when absent: nothing changed
         self._push()
 
     def pop(self):
-        out = super().pop()
+        out = super().pop()         # KeyError when empty: nothing changed
         self._push()
         return out
 
     def clear(self) -> None:
-        super().clear()
-        self._push()
+        if self:
+            super().clear()
+            self._push()
 
+    # The bulk writes can only grow (update) or only shrink (the other two)
+    # the set, so a size change is exactly a content change.
     def update(self, *others) -> None:
+        n = len(self)
         super().update(*others)
-        self._push()
+        if len(self) != n:
+            self._push()
 
     def intersection_update(self, *others) -> None:
         n = len(self)
@@ -81,12 +98,16 @@ class _DefensiveIds(set):
             self._push()
 
     def difference_update(self, *others) -> None:
+        n = len(self)
         super().difference_update(*others)
-        self._push()
+        if len(self) != n:
+            self._push()
 
     def symmetric_difference_update(self, other) -> None:
+        before = frozenset(self)
         super().symmetric_difference_update(other)
-        self._push()
+        if self != before:
+            self._push()
 
     def __ior__(self, other):
         self.update(other)
@@ -106,8 +127,7 @@ class _DefensiveIds(set):
 
 
 def _aitree_set_defensive(ids) -> None:
-    import _dauntless_host
-    _dauntless_host.aitree_set_defensive(ids)
+    _host.aitree_set_defensive(ids)
 
 
 # Per-ship mode: ships present in this set are DEFENSIVE (hiding). Absent == NORMAL.

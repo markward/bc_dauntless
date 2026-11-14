@@ -362,23 +362,24 @@ def test_unnamed_tractor_is_never_handed_to_python(world, monkeypatch,
     assert tractors.IsEngaged() and _lit(g)
 
 
-def test_tractor_default_roster_includes_rocks():
+def test_tractor_default_roster_includes_rocks(monkeypatch):
     """The tractor step's default roster (ships None) is iter_ships' (rocks
     INCLUDED), not the non-rock ships': a row-less rock in a set is counted
     in the step's row_less (the 5th element), a row-less ship likewise, and
-    a rock with its row is not (Task 7 review item)."""
+    a rock with its row is not (Task 7 review item). The set is the
+    manager's only one for the test, so nothing an earlier test left
+    registered is counted."""
     import App
     from engine.appc import native_combat as nc
+    from engine.appc import sets as sets_mod
     from engine.rocks.rock import RockClass_Create
     from engine.appc.sets import SetClass
     nc.configure({})
+    sets_mod.current_manager_sync()
     pSet = SetClass()
-    App.g_kSetManager._sets["TR"] = pSet
-    try:
-        rock = RockClass_Create(1.0, name="TRock")
-        pSet.AddObjectToSet(rock, "TRock")
-        assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 0
-        nc._drop(rock)
-        assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 1
-    finally:
-        App.g_kSetManager._sets.pop("TR", None)
+    monkeypatch.setattr(App.g_kSetManager, "_sets", {"TR": pSet})
+    rock = RockClass_Create(1.0, name="TRock")
+    pSet.AddObjectToSet(rock, "TRock")
+    assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 0
+    nc._drop(rock)
+    assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 1

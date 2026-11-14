@@ -973,13 +973,19 @@ def _counting_ship(name, interval):
 
 def test_sleeping_ship_costs_no_python(monkeypatch):
     """A roster tick in which every ship sleeps makes no Python call but the
-    forwarder's own: no generator step, no is_defensive, no GetAI."""
+    forwarder's own: no generator step, no is_defensive, no GetAI. A rock in
+    the roster is skipped from the index's rock flag, even with an AI slot
+    written straight onto it (so the no-AI skip cannot stand in for it)."""
+    from engine.appc.ai import PlainAI
+    from engine.rocks.rock import RockClass_Create
     from tests.helpers.ai_rows import roster_sets
     drv = _driver()
     monkeypatch.setattr(drv, "AI_MAX_SLEEP_TICKS", 4)
     a, a_leaf = _counting_ship("SleepA", 0.5)
     b, b_leaf = _counting_ship("SleepB", 0.5)
-    roster_sets(monkeypatch, [("S1", [a]), ("S2", [b])])
+    rock = RockClass_Create(1.0, name="Rock")
+    rock._ai = PlainAI()                        # has_ai 1: only is_rock skips
+    roster_sets(monkeypatch, [("S1", [a, rock]), ("S2", [b])])
     drv.tick_all_ai(1 / 60.0)                   # walked once: stamped
     assert (a_leaf.n, b_leaf.n) == (1, 1)
     assert a._ai_next_walk_due > 1 / 60.0 and b._ai_next_walk_due > 1 / 60.0
@@ -1027,10 +1033,13 @@ def _mid_roster_scene(mp):
     """Spec 5.2 / recon Q5, the lazy per-set snapshot: A's Update on its third
     walk (tick 2) adds X to S2 and to S3, sets the roster has not reached, and
     removes Y from S2. X is ticked in that same tick, once per set holding it
-    (multiplicity), and Y is not; a set is read when the roster reaches it."""
+    (multiplicity), and Y is not; a set is read when the roster reaches it.
+    It also adds a whole new set S4 holding Z: the set ORDER is taken when
+    the roster begins, so Z is first ticked the next tick."""
+    import App
     from tests.helpers.ai_rows import roster_sets
-    a, x, y = _ship("A"), _ship("X"), _ship("Y")
-    for s in (x, y):
+    a, x, y, z = _ship("A"), _ship("X"), _ship("Y"), _ship("Z")
+    for s in (x, y, z):
         _install(s, _plist(s, s.GetName() + "Root",
                            (1, _leaf(s, s.GetName() + "L"))))
     made = {}
@@ -1040,9 +1049,12 @@ def _mid_roster_scene(mp):
             made["S2"].AddObjectToSet(x, "X")
             made["S3"].AddObjectToSet(x, "X")
             made["S2"].RemoveObjectFromSet("Y")
+            s4 = App.SetClass_Create()
+            App.g_kSetManager.AddSet(s4, "S4")
+            s4.AddObjectToSet(z, "Z")
     _install(a, _plist(a, "ARoot", (1, _leaf(a, "AL", on_update=on_update))))
     made.update(roster_sets(mp, [("S1", [a]), ("S2", [y]), ("S3", [])]))
-    return awd.Scene([a, x, y])
+    return awd.Scene([a, x, y, z])
 
 
 def test_ship_added_mid_roster_ticked_this_tick():
@@ -1053,6 +1065,7 @@ def test_ship_added_mid_roster_ticked_this_tick():
                and e[2] == ("obj", "ShipClass", "X")]
     assert len(x_walks) == 2, tick2              # once per set
     assert _walked_ticks(rec, "Y") == [0, 1], _walked_ticks(rec, "Y")
+    assert _walked_ticks(rec, "Z") == [3, 4], _walked_ticks(rec, "Z")
 
 
 def _reclassify_mid_set_scene(mp):
@@ -1234,11 +1247,13 @@ def _root_lifetime_scene(mp):
     the roster lets go, so here the probe roots skip the walk (tick_ai is
     replaced for them, read per call by both rosters). A: its root ends and
     is ClearAI'd. B: its root ends after installing a successor (the
-    not-still-installed path). C: a real tree after both."""
+    not-still-installed path); its GetAI marks itself, so the release of A's
+    root is pinned from below too. C: a real tree after both."""
     drv = _driver()
     real_tick_ai = drv.tick_ai
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     made = {"n": 0}
+    owner = awd.current()
 
     def tick_ai(ai, game_time):
         if not isinstance(ai, _ProbeRoot):
@@ -1252,6 +1267,12 @@ def _root_lifetime_scene(mp):
     a.SetAI(_ProbeRoot(9_200_001, "PA", None))
     b.SetAI(_ProbeRoot(9_200_002, "PB0", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
+    real_get = b.GetAI
+
+    def get_ai():
+        awd.mark(owner, "B.GetAI")
+        return real_get()
+    b.GetAI = get_ai
     return _scene_of(mp, [a, b, c])
 
 
@@ -1260,12 +1281,14 @@ def test_roster_releases_a_cleared_or_replaced_root_where_python_does():
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
     # Python's `ai` holds A's cleared root until B's GetAI rebinds it: after
-    # A's ClearAI returned, before B's root (walked next) calls SetAI.
+    # B's GetAI (so after A's ClearAI returned), before B's root (walked
+    # next) calls SetAI.
     a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
                            None))
+    b_get = tick0.index(("mark", "B.GetAI"))
     b_set = next(k for k, e in enumerate(tick0)
                  if e[:3] == ("call", "ship.SetAI", ("tuple", "ship", "B")))
-    assert a_clear < del_pa < b_set, tick0
+    assert a_clear < b_get < del_pa < b_set, tick0
     marks = [e[1:] for e in rec.log() if e[0] == "mark"]
     assert ("del root", "PB0") in marks, marks
 

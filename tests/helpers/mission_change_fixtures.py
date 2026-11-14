@@ -14,6 +14,11 @@ log = []
 
 FAKE_MODULES = ("_t.Old", "_t.New", "_t.EpOld", "_t.EpNew")
 
+# The sets the last _world() added to App.g_kSetManager ("warp", "bridge",
+# "Beol4"), which _forget_world() takes out again: left registered, the
+# player parked in "warp" stays in every later test's roster.
+_ADDED_SETS = []
+
 
 def _install(name, **fns):
     m = types.ModuleType(name)
@@ -33,6 +38,7 @@ def _world():
     ws.AddObjectToSet(player, "player"); game.SetPlayer(player)
     bridge = SetClass_Create(); App.g_kSetManager.AddSet(bridge, "bridge")
     old = SetClass_Create(); App.g_kSetManager.AddSet(old, "Beol4")
+    _ADDED_SETS[:] = [ws, bridge, old]
     return game, player, bridge
 
 
@@ -40,4 +46,9 @@ def _forget_world():
     for n in FAKE_MODULES:
         sys.modules.pop(n, None)
     _set_current_game(None)
+    sets = App.g_kSetManager._sets
+    for name, s in list(sets.items()):
+        if any(s is a for a in _ADDED_SETS):
+            del sets[name]
+    _ADDED_SETS.clear()
 

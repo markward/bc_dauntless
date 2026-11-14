@@ -43,3 +43,36 @@ def test_defensive_ship_sdk_ai_is_suppressed(monkeypatch):
     tick_all_ai(game_time=1.0)
     assert ai not in seen
     _reset()
+
+
+def test_only_a_change_of_the_defensive_set_pushes_it(monkeypatch):
+    """Stage 3c Task 10: _defensive is mirrored to the native AI roster, and
+    only a write that CHANGES it pushes (the controller discards the id of
+    every AI-less or cloakless ship every tick, and intersects every tick).
+    The mirror matches the set after every write."""
+    import _dauntless_host as h
+    pushes = []
+    real = defensive_cloak._aitree_set_defensive
+
+    def counting(ids):
+        pushes.append(tuple(ids))
+        real(ids)
+    monkeypatch.setattr(defensive_cloak, "_aitree_set_defensive", counting)
+    d = defensive_cloak._defensive
+    d.clear()
+    pushes.clear()
+    d.discard(11)                       # absent: no push
+    d.intersection_update({1, 2})       # nothing dropped: no push
+    d.difference_update({5})
+    d.update(())
+    d.clear()
+    assert pushes == []
+    d.add(11)
+    d.add(11)                           # already there: no push
+    assert len(pushes) == 1 and h.aitree_defensive() == [11]
+    d.update({12, 11})
+    d.intersection_update({11, 12})     # nothing dropped
+    assert len(pushes) == 2 and h.aitree_defensive() == [11, 12]
+    d.intersection_update({12})
+    d.discard(12)
+    assert len(pushes) == 4 and h.aitree_defensive() == []
