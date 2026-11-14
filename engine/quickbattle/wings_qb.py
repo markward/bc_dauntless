@@ -50,6 +50,9 @@ module's own `App.ObjectGroup_FromModule("QuickBattle.QuickBattle",
 <attacked side>)` with the wing's `target_group` for that one call -- so every
 SelectTarget built there shares the wing group, which the brain only ever
 mutates (spec §2) -- and returns `tree.wrap_tree(pShip, <stock tree>, wing)`.
+An empty wing group gets BC's pEnemies placeholder name for the call
+(every enemy late, or the brain wrote {}): the SDK attack AIs index the
+group's first name (issue #36).
 Any other ship goes through untouched. km_targeting wraps on top of this
 wrapper (its own tag attribute, so neither mistakes the other's wrapper for
 its own) and, for a ship `owns` names, calls straight through without its
@@ -72,6 +75,8 @@ _log = logging.getLogger(__name__)
 QB_MODULE = "QuickBattle.QuickBattle"
 MEMBER_MODULES = ("QuickBattleAI", "QuickBattleFriendlyAI")
 _ORIG_ATTR = "_dauntless_wings_qb_orig"
+# The name StartSimulation2 puts in an empty pEnemies (QuickBattle.py:3106).
+PLACEHOLDER_TARGET = "This ship probably wont exist"
 # allegiance -> the QuickBattle group that side's attack AI targets
 _ATTACKED = {"enemy": "pFriendlies", "friendly": "pEnemies"}
 # allegiance -> the side whose weighted (km) ships this side protects
@@ -249,6 +254,14 @@ def _create_ai(orig, pShip, args, kw):
     except Exception:
         _log.exception("quickbattle wings: listed ships not seeded for %s",
                        pShip.GetName())
+    if not group.GetNameTuple():
+        # The SDK attack AIs read the group's first name (FedAttack,
+        # NonFedAttack, CloakAttack: GetNameTuple()[0]) and raise on an
+        # empty group. Empty here when every enemy warps in late (the wings
+        # arm inside GenerateShips) or the brain wrote {} (withdraw, feint).
+        # BC's own rule for pEnemies (QuickBattle.py:3105-3106); the brain's
+        # next write drops it.
+        group[PLACEHOLDER_TARGET] = {"Priority": 0.0}
     App.ObjectGroup_FromModule = FromModule
     try:
         stock = orig(pShip, *args, **kw)
