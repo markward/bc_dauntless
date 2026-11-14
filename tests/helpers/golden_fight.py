@@ -230,8 +230,9 @@ def _stage_rows(ships):
         repair = s.GetRepairSubsystem()
         cloak = s.GetCloakingSubsystem()
         shields = s.GetShieldSubsystem()
+        # Through the descriptor: the row owns `_condition` (Stage 3d).
         conditions = [["%s/%s" % (name, sub.GetName()),
-                       _stage_value(sub.__dict__.get("_condition"))]
+                       _stage_value(getattr(sub, "_condition", None))]
                       for sub in subs.iter_subsystems(s)]
         queue = None if repair is None else [
             _queued_label(name, q) for q in repair.__dict__.get("_queue", ())]

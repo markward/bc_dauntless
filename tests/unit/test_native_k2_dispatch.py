@@ -53,7 +53,6 @@ from engine.appc import effect_queue  # noqa: E402
 from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_k0  # noqa: E402
-from tests.helpers.apply_hook import hook_quiet_write  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
@@ -2307,39 +2306,52 @@ def test_raise_in_a_batch_presentation_presents_the_rest_then_raises(
                                    "combat_k2_abandon", "combat_k2_drain"])
 def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
     """A damage pulse's writes are applied by the binding after the walk
-    (the damage batch, spec 2026-11-13 §3.2) while Python may run (here a
-    hook on the quiet write of a pulse's `_condition`,
-    tests/helpers/apply_hook.py), inside combat_k2_next. A combat_k2_next /
-    _end / _abandon / _drain from that Python would step, free or drain the
-    session under the apply: each must raise the delivery protocol error
-    instead; the session is abandoned and the next tick runs natively. (No
-    weapon write is delivered since Stage 3b: the batch is the only
-    delivery.)"""
+    (the damage batch, spec 2026-11-13 §3.2) while Python may run, inside
+    combat_k2_next. Since Stage 3d the row owns `_condition` and
+    `_threshold_state`, so a pulse's only logged write is a condition
+    watcher's `_value` (here the hull's, handed out); the Python run is the
+    applier resolving that write's subsystem through a registry whose `.get`
+    is Python (a WeakValueDictionary subclass: combat_write_apply.cc
+    registry_get). A combat_k2_next / _end / _abandon / _drain from that
+    Python would step, free or drain the session under the apply: each must
+    raise the delivery protocol error instead; the session is abandoned and
+    the next tick runs natively. (No weapon write is delivered since Stage
+    3b: the batch is the only delivery.)"""
+    import weakref
     seen = []
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k2_reenter")
         try:
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             v.GetShields().TurnOff()        # the pulses reach the hull
+            hull = v.GetHull()
+            hull.GetConditionWatcher()      # a pulse logs its `_value`
+            hull_h = hull.__dict__["_nslot"]
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)
 
-            def hook(obj, value):
-                if not seen and _h.combat_k2_open():
-                    try:
-                        getattr(_h, entry)()
-                    except RuntimeError as e:
-                        seen.append(str(e))
-                        raise
-                    seen.append("re-entered")
+            class Hooked(weakref.WeakValueDictionary):
+                def get(self, key, default=None):
+                    if (key == hull_h and not seen
+                            and _h.combat_k2_open()):
+                        try:
+                            getattr(_h, entry)()
+                        except RuntimeError as e:
+                            seen.append(str(e))
+                            raise
+                        seen.append("re-entered")
+                    return super().get(key, default)
 
-            real = hook_quiet_write(mp, "_condition", hook)
-            with pytest.raises(RuntimeError, match="deliver"):
-                for _ in range(600):
-                    w.tick()
+            registry = nc._registry
+            registry.__class__ = Hooked
+            try:
+                with pytest.raises(RuntimeError, match="deliver"):
+                    for _ in range(600):
+                        w.tick()
+            finally:
+                registry.__class__ = weakref.WeakValueDictionary
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k2_open()
-            mp.setattr(nc, "_quiet_setter", real)
             nc.audit_mirror()
             assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_records"]

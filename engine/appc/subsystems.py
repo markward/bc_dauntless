@@ -362,7 +362,9 @@ else:
 
 class ShipSubsystem(TGEventHandlerObject):
     # Mirrored into the native combat row on every write (native_combat).
-    _condition = NativeField(float)
+    # The row OWNS the condition (native App layer Stage 3d; our design):
+    # the native damage chain writes it there, with no copy back.
+    _condition = native_combat.OwnedScalar(float)
     _max_condition = native_combat.OwnedScalar(float)
     _disabled_percentage = native_combat.OwnedScalar(float)
     _destroyed = native_combat.OwnedScalar(bool)
@@ -420,7 +422,9 @@ class ShipSubsystem(TGEventHandlerObject):
     # each condition watcher (adopted by CondWatcherField: its check count
     # and committed value).
     _in_repair_queue = native_combat.OwnedScalar(bool)
-    _threshold_state = NativeField(int)
+    # Owned like `_condition` (Stage 3d): the native chain's threshold
+    # state machine writes the row only.
+    _threshold_state = native_combat.OwnedScalar(int)
     _invincible = native_combat.OwnedScalar(bool)
     # GetRepairComplexity, which the native repair piece reads per worked
     # item (subsystem_step.h THE REPAIR PIECE).

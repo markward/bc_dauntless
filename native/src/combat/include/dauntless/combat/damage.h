@@ -27,12 +27,12 @@
 // so a kernel may call them without the GIL. What a Python object must be
 // told is returned in a DamageOut:
 //   writes   the Python attribute writes, in order, in the kernels' write-log
-//            form (write_log.h): `_condition`, `_threshold_state` (plain
-//            stores) and a condition watcher's `_value` (WatcherWrite on
-//            "_combined_watcher" / "_condition_watcher"). The mirror already
-//            holds every value. A face (`_current_shields`) is written to
-//            the mirror only: the row owns it (Stage 3a), so it has an undo
-//            entry and no write;
+//            form (write_log.h): only a condition watcher's `_value`
+//            (WatcherWrite on "_combined_watcher" / "_condition_watcher").
+//            The mirror already holds every value. The row OWNS `_condition`
+//            and `_threshold_state` (Stage 3d) and a face
+//            (`_current_shields`, Stage 3a; all our design): each is written
+//            to the mirror only, so it has an undo entry and no write;
 //   entries  the damage kinds' effect-queue entries (combat_effect_queue.h,
 //            THE FROZEN ENTRY CONTRACT, effect_queue.py OPERANDS), in the
 //            Python reference's emission order: per condition write
@@ -122,8 +122,8 @@ struct DamageUndo {
 struct DamageOut {
     std::vector<LoggedWrite> writes;
     std::vector<DamageEntry> entries;
-    // One per write, in write order: what it replaced. A fallback truncates
-    // it with the rest.
+    // One per mirror write (logged or not), in write order: what it
+    // replaced. A fallback truncates it with the rest.
     std::vector<DamageUndo> undo;
     void clear() {
         writes.clear();

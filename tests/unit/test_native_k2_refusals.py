@@ -409,10 +409,12 @@ def test_pulse_damage_lands_after_the_walk(scene, monkeypatch):
     assert after < HULL
     assert len(hits) == 1, hits
     assert queued >= 2, log           # HIT_PRESENT and WEAPON_HIT
-    # The binding's post-walk batch applied the pulse's writes.
+    # The binding's post-walk batch ran; it applied no write: the row owns
+    # `_condition` and `_threshold_state` (Stage 3d), and the target's hull
+    # has no condition watcher handed out (whose `_value` would be logged).
     c = nc.counts()
     assert c["k2_damage_batches"] == 1, c
-    assert c["k2_damage_batch_writes"] > 0, c
+    assert c["k2_damage_batch_writes"] == 0, c
     assert _refusals() == {}
 
 

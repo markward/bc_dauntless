@@ -98,12 +98,14 @@ def test_a_call_inside_the_reused_context_runs_with_its_own():
 
 def test_the_reused_context_follows_a_replaced_quiet_setter(monkeypatch):
     """_applier_context's kinds follow `_quiet_setter` (a test's tracing
-    wrapper replaces it); the reused context is rebuilt when it does, so
-    the next native write's apply asks the new one, as a fresh context
-    per call did."""
+    wrapper replaces it); the reused context is rebuilt when it does, as a
+    fresh context per call was. Since Stage 3d a native condition write
+    asks it nothing: the row owns `_condition` and `_threshold_state`, so
+    no plain write is applied (only a watcher's `_value`, its own kind)."""
     ship, sensor = _ship()
     nc.configure({})
     sensor.SetCondition(40.0)                 # the context is made
+    first = nc._dmg_context()
     asked = []
     quiet = nc._quiet_setter
 
@@ -112,6 +114,9 @@ def test_the_reused_context_follows_a_replaced_quiet_setter(monkeypatch):
         return quiet(cls, name)
     monkeypatch.setattr(nc, "_quiet_setter", tracing)
     sensor.SetCondition(30.0)
-    assert "_condition" in asked
+    rebuilt = nc._dmg_context()
+    assert rebuilt is not first
+    assert rebuilt[3].source is tracing
+    assert asked == []
     assert nc.damage_counts()["conditions"] == 2
     assert sensor.GetCondition() == 30.0

@@ -441,7 +441,9 @@ def test_k3_hit_damage_lands_in_the_post_walk_batch(monkeypatch):
     assert _damage_state(nat.ships["Vorcha"]) != seen["before"], seen
     assert counts["k3_native_hits"] == 1, counts
     assert counts["k3_damage_batches"] == 1, counts
-    assert counts["k3_damage_batch_writes"] > 0, counts
+    # No write applied: the row owns `_condition` and `_threshold_state`
+    # (Stage 3d) and the Vorcha's hull hands out no condition watcher.
+    assert counts["k3_damage_batch_writes"] == 0, counts
     assert _refusals(counts) == {}, counts["k3_refusals"]
 
 

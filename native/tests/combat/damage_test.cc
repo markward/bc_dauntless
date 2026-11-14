@@ -205,9 +205,32 @@ TEST(Damage, AWriteEmitsWatchersThenTheEventThenTheRepair) {
     EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 1);
     std::vector<std::string_view> fields;
     for (const LoggedWrite& lw : out.writes) fields.push_back(lw.field);
+    // Only the watchers' values are logged; the row owns the condition
+    // and the threshold state (Stage 3d).
     EXPECT_EQ(fields, (std::vector<std::string_view>{
-                          "_condition", "_combined_watcher",
-                          "_condition_watcher", "_threshold_state"}));
+                          "_combined_watcher", "_condition_watcher"}));
+}
+
+TEST(Damage, AConditionWriteIsNotLoggedForPythonAndKeepsItsUndo) {
+    // The row OWNS `_condition` and `_threshold_state` (native App layer
+    // Stage 3d; our design): the mirror write is the whole write, never
+    // logged for a copy-back into Python; the undo still holds the old
+    // value, so a fallback restores it.
+    World w;                                            // no watchers
+    DamageOut out;
+    set_condition(w.m, w.sensor, 40.0, -1, -1, out);    // 20%: disabled
+    EXPECT_EQ(w.cond(w.sensor), 40.0);
+    EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 1);
+    EXPECT_TRUE(out.writes.empty());
+    ASSERT_EQ(out.undo.size(), 2u);
+    EXPECT_EQ(out.undo[0].h, w.sensor);
+    EXPECT_EQ(out.undo[0].f, Field::_condition);
+    EXPECT_EQ(out.undo[0].d, 200.0);
+    EXPECT_EQ(out.undo[1].f, Field::_threshold_state);
+    EXPECT_EQ(out.undo[1].i, 0);
+    undo_damage(w.m, out.undo);
+    EXPECT_EQ(w.cond(w.sensor), 200.0);
+    EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 0);
 }
 
 TEST(Damage, AQueuedSubsystemEmitsNoRepair) {
@@ -313,7 +336,8 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
     World w;
     DamageOut out;
     set_condition(w.m, w.sensor, 150.0, -1, -1, out);
-    const size_t writes = out.writes.size(), entries = out.entries.size();
+    const size_t writes = out.writes.size(), entries = out.entries.size(),
+                 undo = out.undo.size();
     // The hull is written first, then the walk meets a row it cannot name.
     w.m.set_mount_order(w.ship, {w.sensor, kRefUnrepresentable});
     HitInput in = w.hit(100.0, {0.0, 1.0, 0.0});
@@ -324,14 +348,15 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
     EXPECT_EQ(w.m.get_i(w.hull, Field::_threshold_state), 0);
     EXPECT_EQ(out.writes.size(), writes);
     EXPECT_EQ(out.entries.size(), entries);
-    EXPECT_EQ(out.undo.size(), writes);
+    EXPECT_EQ(out.undo.size(), undo);
 }
 
 TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     // K2's pulse is rolled back with its walk (k2_beams.h): the undo log a
     // call leaves in `out` restores every value it wrote, faces included.
-    // A face is the one mirror write with no Python write (the row owns
-    // `_current_shields`, Stage 3a): one undo more than writes per face.
+    // No write here is logged for Python (the row owns `_current_shields`,
+    // Stage 3a, and `_condition` / `_threshold_state`, Stage 3d; there is
+    // no watcher): every undo record stands for a mirror write alone.
     World w;
     w.m.set_float_at(w.shields, Field::_current_shields, 0, 450.0);
     w.m.set_float_at(w.shields, Field::_ramp_fraction, 0, 0.45);
@@ -339,11 +364,10 @@ TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     DamageOut out;
     set_condition(w.m, w.sensor, 150.0, -1, -1, out);
     const size_t first = out.undo.size();
-    EXPECT_EQ(first, out.writes.size());
+    EXPECT_EQ(first, 1u);                               // the condition
     apply_hit(w.m, w.hit(100.0, {0.0, 2.0, 0.0}), {}, out);
-    EXPECT_EQ(out.undo.size(), out.writes.size() + 1);  // face 0
-    for (const LoggedWrite& lw : out.writes)
-        EXPECT_NE(lw.field, "_current_shields");
+    EXPECT_GT(out.undo.size(), first + 1);              // face 0, the hull
+    EXPECT_TRUE(out.writes.empty());
     EXPECT_NE(w.face(0), 450.0);
     EXPECT_NE(w.cond(w.hull), 1000.0);
     undo_damage(w.m, out.undo, first);

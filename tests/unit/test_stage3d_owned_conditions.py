@@ -100,11 +100,19 @@ def test_preconfigure_value_moves_into_row():
     nc.reset()
     sub = ShipSubsystem("Early")
     sub._max_condition = 750.0
+    sub._condition = 75.0                           # Task 2
+    sub._threshold_state = 1
     assert sub.__dict__["_max_condition"] == 750.0  # owned-guard: no row
+    assert sub.__dict__["_condition"] == 75.0       # owned-guard: no row
+    assert sub.__dict__["_threshold_state"] == 1    # owned-guard: no row
     nc.configure({})
     nc.register(sub, "Subsystem")
     assert "_max_condition" not in sub.__dict__     # owned-guard: dynamic
+    assert "_condition" not in sub.__dict__         # owned-guard: dynamic
+    assert "_threshold_state" not in sub.__dict__   # owned-guard: dynamic
     assert _row_value(sub, ShipSubsystem, "_max_condition", float) == 750.0
+    assert _chain_row(sub, "_condition", "PUSH_FLOAT") == 75.0
+    assert _chain_row(sub, "_threshold_state", "PUSH_INT") == 1
 
 
 def test_hand_back_at_drop():
@@ -118,3 +126,72 @@ def test_hand_back_at_drop():
         for c, name, _k, value in FIELDS:
             if c is cls:
                 assert obj.__dict__[name] == value
+
+
+# ── Task 2: the two fields the damage chain writes ──────────────────────────
+
+# (attribute, kind, a representable value, its row encoding's push code)
+CHAIN_FIELDS = [
+    ("_condition", float, 42.5, "PUSH_FLOAT"),
+    ("_threshold_state", int, 2, "PUSH_INT"),
+]
+
+
+def _chain_row(sub, name, code):
+    field = ShipSubsystem.__dict__[name]
+    return _h.combat_get_scalar(sub.__dict__["_nslot"],
+                                nc._fid(field._key), nc._push_code(code))
+
+
+@pytest.mark.parametrize("name,kind,value,code", CHAIN_FIELDS,
+                         ids=[f[0] for f in CHAIN_FIELDS])
+def test_condition_and_threshold_are_owned(name, kind, value, code):
+    assert isinstance(ShipSubsystem.__dict__[name], nc.OwnedScalar)
+    assert ShipSubsystem.__dict__[name]._type is kind
+    sub = ShipSubsystem("Own")
+    assert "_nslot" in sub.__dict__
+    setattr(sub, name, value)
+    assert name not in sub.__dict__     # owned-guard: dynamic name
+    assert _chain_row(sub, name, code) == value
+    assert getattr(sub, name) == value
+    assert type(getattr(sub, name)) is kind
+
+
+@pytest.mark.parametrize("name,kind,value,code", CHAIN_FIELDS,
+                         ids=[f[0] for f in CHAIN_FIELDS])
+def test_bad_chain_write_raises_and_keeps_row(name, kind, value, code):
+    sub = ShipSubsystem("Bad")
+    setattr(sub, name, value)
+    slot = sub.__dict__["_nslot"]
+    for bad in ("not a number", 2.5 if kind is int else object()):
+        with pytest.raises(TypeError):
+            setattr(sub, name, bad)
+    assert sub.__dict__["_nslot"] == slot
+    assert getattr(sub, name) == value
+
+
+def test_native_damage_writes_no_condition_into_dict():
+    """A native condition write lands in the row only: no copy-back of
+    `_condition` / `_threshold_state` into the subsystem's __dict__, and
+    the crossing still emits its SUBSYS_EVENT entry."""
+    from engine.appc import effect_queue as eq
+    from engine.appc.ships import ShipClass_Create
+    from engine.appc.subsystems import SensorSubsystem
+    eq.reset()
+    try:
+        ship = ShipClass_Create("NoCopyBack")
+        sensor = SensorSubsystem("Sensors")
+        sensor.SetMaxCondition(100.0)
+        ship.SetSensorSubsystem(sensor)
+        _h.combat_effect_take()             # anything setup queued
+        assert nc.set_condition(sensor, 10.0, None, ship) is True
+        assert "_condition" not in sensor.__dict__   # owned-guard: no copy
+        assert "_threshold_state" not in sensor.__dict__  # owned-guard: same
+        assert sensor.GetCondition() == 10.0
+        assert sensor._threshold_state == 1               # disabled
+        taken = [(eq.KIND_NAMES[k], ops[:2])
+                 for k, _native, ops in _h.combat_effect_take()]
+        assert ("SUBSYS_EVENT", (sensor, eq.SUBSYS_DISABLED)) in taken
+    finally:
+        eq.reset()
+

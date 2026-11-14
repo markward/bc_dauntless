@@ -88,8 +88,9 @@
 // former Python piece, deleted in phase 6 Task 8, wrote) is OWNED by the
 // row -- Python reads it back from the row (engine/appc/native_combat.py
 // OwnedField, OwnedFloatList, OwnedRampField, OwnedNotifiedSet, and an
-// adopted watcher's `_value`), with no copy back. The repair piece's
-// condition writes (`dmg`, below) are the one copy back left (spec §3.4).
+// adopted watcher's `_value`), with no copy back. Since Stage 3d the row
+// owns the repair piece's `_condition` and `_threshold_state` too; a
+// condition watcher's `_value` in `dmg` (below) is the one copy back left.
 //
 // THE SHIELD PIECE (Task 3): the generator's regen (the deleted Python
 // ShieldSubsystem.Update's, bit for bit; native only since Task 8), on the
@@ -327,8 +328,9 @@ struct SubsystemSession {
     std::vector<std::pair<int64_t, int32_t>> art_refusals;
     int64_t art_stepped = 0;
     // The repair piece's condition writes (damage.h set_condition), every
-    // ship's, in walk order: their Python writes and effect-queue entries,
-    // applied by the binding after the walk (spec §3.4).
+    // ship's, in walk order: their Python writes (a condition watcher's
+    // `_value` only, Stage 3d) and effect-queue entries, applied by the
+    // binding after the walk (spec §3.4).
     DamageOut dmg;
 };
 

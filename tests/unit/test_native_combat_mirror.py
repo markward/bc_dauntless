@@ -382,9 +382,9 @@ def test_audit_mirror_flags_a_bypassed_write():
     sub = SensorSubsystem("Bypassed")
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    sub.__dict__["_condition"] = 0.123
+    sub.__dict__["_base_sensor_range"] = 0.123
     nc.audit_mirror()
-    assert ("SensorSubsystem", "_condition") in nc.audit_failures()
+    assert ("SensorSubsystem", "_base_sensor_range") in nc.audit_failures()
 
 
 def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
@@ -395,13 +395,13 @@ def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
     sub = SensorSubsystem("Bypassed")
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     loop = GameLoop()
-    sub.__dict__["_condition"] = 0.123
+    sub.__dict__["_base_sensor_range"] = 0.123
     loop.tick()
     assert nc.audit_failures() == []
     monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     loop = GameLoop()
     loop.tick()
-    assert ("SensorSubsystem", "_condition") in nc.audit_failures()
+    assert ("SensorSubsystem", "_base_sensor_range") in nc.audit_failures()
 
 
 def test_unencodable_value_unregisters_the_object():
@@ -411,11 +411,13 @@ def test_unencodable_value_unregisters_the_object():
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Unencodable")
     h = _slot(sub)
-    sub._condition = "not a float"
+    # A plain mirrored field: `_condition` is owned since Stage 3d, and an
+    # owned scalar raises instead (test_stage3d_owned_conditions.py).
+    sub._base_sensor_range = "not a float"
     assert "_nslot" not in sub.__dict__
     with pytest.raises(ValueError):
         _h.combat_dump(h)
-    sub._condition = 0.5                        # no slot: nothing to push
+    sub._base_sensor_range = 0.5                # no slot: nothing to push
 
 
 def test_unencodable_property_max_condition_unregisters_the_property():

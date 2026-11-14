@@ -983,9 +983,15 @@ def weapon_state_paths(counts):
 
 
 def check_weapon_state_paths(counts):
-    """Each native weapon-state path ran in the native arm of a fight."""
+    """Each native weapon-state path ran in the native arm of a fight.
+    `c_applied_writes` is reported but not required: since Stage 3d the
+    rows own `_condition` and `_threshold_state`, so the C applier sees only
+    a condition watcher's `_value`, and a fight whose ships hand out no
+    condition watcher applies none (Stage 3d Task 3 removes the write half)."""
     paths = weapon_state_paths(counts)
     for key, n in paths.items():
+        if key == "c_applied_writes":
+            continue
         assert n > 0, (key, paths)
 
 

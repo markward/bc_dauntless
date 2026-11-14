@@ -4,9 +4,9 @@
 // §3.2; our design). Since Stage 3b the kernels K0, K1 and K2 deliver NO
 // write to Python: the mirror rows own every weapon field they write. What
 // is still applied to Python objects is the native damage chain's writes
-// (damage.h DamageOut::writes: `_condition`, `_threshold_state` plain
-// stores and a condition watcher's `_value`), until Stage 3d owns those
-// fields: a damage call (native_combat._dmg_call, the fast damage entries),
+// (damage.h DamageOut::writes: since Stage 3d, when the rows took
+// `_condition` and `_threshold_state`, only a condition watcher's
+// `_value`): a damage call (native_combat._dmg_call, the fast damage entries),
 // K2's post-walk pulse batch, K3's hits and the subsystem stage's damage.
 // The binding applies each in order, straight into the Python objects.
 //

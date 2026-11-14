@@ -3,12 +3,14 @@
 Since native App layer Stage 3b (spec
 docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md §3.2)
 the kernels K0, K1 and K2 deliver no write to Python: the mirror rows own
-every weapon field they write. The applier survives for the native damage
-chain's writes only (`_condition`, `_threshold_state` plain stores and a
-condition watcher's `_value`), until Stage 3d. These tests drive it through
-combat_apply_log (a Python-encoded damage log, the same C path the damage
-calls take) on test-only Subsystem-kind objects, and check that the kernels'
-records carry no write.
+every weapon field they write. Since Stage 3d the row owns `_condition` and
+`_threshold_state` too, so the native damage chain logs only a condition
+watcher's `_value`; the applier's plain, ref and Python kinds are still
+there until Stage 3d Task 3 removes its write half. These tests drive it
+through combat_apply_log (a Python-encoded damage log, the same C path the
+damage calls take) on test-only Subsystem-kind objects whose plain fields
+(`_plain`, `_state`) are keyed onto the condition rows, and check that the
+kernels' records carry no write.
 """
 import pytest
 
@@ -40,10 +42,10 @@ def _live():
 
 
 class Sub:
-    """A test-only Subsystem-kind object with the damage chain's fields, an
-    owned one and a ref."""
-    _condition = nc.NativeField(float)
-    _threshold_state = nc.NativeField(int)
+    """A test-only Subsystem-kind object with two plain (dict-held) fields,
+    an owned one and a ref."""
+    _plain = nc.NativeField(float, key="_condition")
+    _state = nc.NativeField(int, key="_threshold_state")
     _owned = nc.OwnedField(float, key="_charge_level")
     _parent_subsystem = nc.NativeRefField("Subsystem")
 
@@ -68,11 +70,11 @@ def _apply(log, walk=None):
 def test_plain_damage_writes_store_in_the_dict():
     s = Sub()
     h = _h_of(s)
-    _apply([(h, "_condition", 0.5), (h, "_threshold_state", 2)])
-    assert s.__dict__["_condition"] == 0.5
-    assert type(s.__dict__["_threshold_state"]) is int
-    _apply([(h, "_threshold_state", True)])
-    assert s.__dict__["_threshold_state"] is True     # a bool stays a bool
+    _apply([(h, "_plain", 0.5), (h, "_state", 2)])
+    assert s.__dict__["_plain"] == 0.5
+    assert type(s.__dict__["_state"]) is int
+    _apply([(h, "_state", True)])
+    assert s.__dict__["_state"] is True     # a bool stays a bool
 
 
 def test_watcher_write_sets_the_watchers_value():
@@ -112,8 +114,8 @@ def test_a_raise_applies_the_rest_then_reraises():
     s = Sub()
     h = _h_of(s)
     with pytest.raises(TypeError):
-        _apply([(h, "_owned", 2.0), (h, "_condition", 0.75)])
-    assert s.__dict__["_condition"] == 0.75
+        _apply([(h, "_owned", 2.0), (h, "_plain", 0.75)])
+    assert s.__dict__["_plain"] == 0.75
 
 
 def test_python_kind_setter_called_in_order(monkeypatch):
@@ -133,11 +135,11 @@ def test_python_kind_setter_called_in_order(monkeypatch):
     monkeypatch.setattr(nc, "_quiet_setter", quiet_setter)
     s = Sub()
     h = _h_of(s)
-    _apply([(h, "_condition", 0.5), (h, "_threshold_state", 1),
-            (h, "_condition", 0.25)])
-    assert seen == [("_condition", 0.5), ("_threshold_state", 1),
-                    ("_condition", 0.25)]
-    assert s.__dict__["_condition"] == 0.25
+    _apply([(h, "_plain", 0.5), (h, "_state", 1),
+            (h, "_plain", 0.25)])
+    assert seen == [("_plain", 0.5), ("_state", 1),
+                    ("_plain", 0.25)]
+    assert s.__dict__["_plain"] == 0.25
 
 
 def test_kernel_log_values_are_not_damage_writes():
@@ -147,19 +149,19 @@ def test_kernel_log_values_are_not_damage_writes():
     h = _h_of(s)
     for value in ([1, 2], ("slot", 0, 1.0), ("walk_offset", 1, h)):
         with pytest.raises(TypeError):
-            _apply([(h, "_condition", value)])
+            _apply([(h, "_plain", value)])
 
 
 def test_unknown_handle_raises():
     with pytest.raises(RuntimeError):
-        _apply([((3 << 60) + 999, "_condition", 0.5)])
+        _apply([((3 << 60) + 999, "_plain", 0.5)])
 
 
 def test_c_applied_counter():
     s = Sub()
     h = _h_of(s)
     assert nc.counts()["c_applied_writes"] == 0
-    _apply([(h, "_condition", 1.0), (h, "_threshold_state", 2)])
+    _apply([(h, "_plain", 1.0), (h, "_state", 2)])
     assert nc.counts()["c_applied_writes"] == 2
     nc.reset()
     assert nc.counts()["c_applied_writes"] == 0
@@ -219,14 +221,14 @@ def test_reset_releases_the_classes_the_native_kind_cache_holds():
     import weakref
 
     class LocalSub:
-        _condition = nc.NativeField(float)
+        _plain = nc.NativeField(float, key="_condition")
 
     obj = LocalSub()            # unregistered: pinned under a made-up handle
     h = (3 << 60) + 7
     walk = nc._K1Walk()
     walk.pins[h] = obj
-    _apply([(h, "_condition", 1.5)], walk)
-    assert obj.__dict__["_condition"] == 1.5
+    _apply([(h, "_plain", 1.5)], walk)
+    assert obj.__dict__["_plain"] == 1.5
     dead = weakref.ref(LocalSub)
     del obj, LocalSub, walk
     nc.reset()

@@ -32,10 +32,8 @@ using detail::xform;
 // subsystems._THRESHOLD_*.
 constexpr int64_t kOperational = 0, kDisabled = 1, kDestroyed = 2;
 constexpr int kNumShields = 6;  // ShieldSubsystem.NUM_SHIELDS
-// The Python attributes a write names (write_log.h: storage that outlives
-// every log).
-constexpr std::string_view kCondition = "_condition";
-constexpr std::string_view kThreshold = "_threshold_state";
+// The Python attributes a watcher write names (write_log.h: storage that
+// outlives every log).
 constexpr std::string_view kCombinedWatcher = "_combined_watcher";
 constexpr std::string_view kConditionWatcher = "_condition_watcher";
 
@@ -72,7 +70,10 @@ DamageOperand bool_op(bool v) {
 
 // One call's writes: the mirror is written at once (later steps read it, as
 // the Python reads its own writes), each old value kept so a fallback can
-// restore it (damage.h, FALLBACK), and the Python write logged.
+// restore it (damage.h, FALLBACK). The row OWNS `_condition` and
+// `_threshold_state` (native App layer Stage 3d; our design), so their
+// mirror write is the whole write, never logged for Python; only a
+// condition watcher's value is still logged, for its Python `_value`.
 class Session {
 public:
     Session(Mirror& m, DamageOut& out)
@@ -81,19 +82,18 @@ public:
 
     Mirror& m() { return m_; }
 
-    void put_f(int64_t h, Field f, double v, std::string_view field,
-               bool watcher) {
+    void put_f(int64_t h, Field f, double v) {
         out_.undo.push_back({h, f, false, 0, m_.get_f(h, f), 0});
         m_.set_f(h, f, v);
-        if (watcher)
-            out_.writes.push_back({h, field, WatcherWrite{v}});
-        else
-            out_.writes.push_back({h, field, v});
     }
-    void put_i(int64_t h, Field f, int64_t v, std::string_view field) {
+    void put_i(int64_t h, Field f, int64_t v) {
         out_.undo.push_back({h, f, false, 0, 0.0, m_.get_i(h, f)});
         m_.set_i(h, f, v);
-        out_.writes.push_back({h, field, v});
+    }
+    // A condition watcher's value: the mirror write, and its Python write.
+    void put_watcher(int64_t h, Field f, double v, std::string_view field) {
+        put_f(h, f, v);
+        out_.writes.push_back({h, field, WatcherWrite{v}});
     }
     // A face: the row OWNS `_current_shields` (native App layer Stage 3a;
     // our design), so the mirror write is the whole write -- undone on a
@@ -242,8 +242,9 @@ void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
     if (checks == kWatchNone) return;  // never handed out: None
     if (checks < 0) fall_back("a condition watcher the chain cannot stand in for");
     const double old = combined ? s.comb_watch_value : s.cond_watch_value;
-    S.put_f(h, combined ? Field::comb_watch_value : Field::cond_watch_value,
-            pct, combined ? kCombinedWatcher : kConditionWatcher, true);
+    S.put_watcher(h,
+                  combined ? Field::comb_watch_value : Field::cond_watch_value,
+                  pct, combined ? kCombinedWatcher : kConditionWatcher);
     if (checks > 0)
         S.emit(DamageKind::COND_WATCH,
                {handle_op(h), int_op(which), num_op(old), num_op(pct)});
@@ -265,7 +266,7 @@ void condition_changed(Session& S, int64_t h) {
     const int64_t new_state = threshold_now(m, s);
     const int64_t old_state = s._threshold_state;
     if (new_state == old_state) return;
-    S.put_i(h, Field::_threshold_state, new_state, kThreshold);
+    S.put_i(h, Field::_threshold_state, new_state);
     if (new_state == kDestroyed)
         S.emit(DamageKind::SUBSYS_EVENT,
                {handle_op(h), int_op(kSubsysDestroyed)});
@@ -286,7 +287,7 @@ void set_condition_in(Session& S, int64_t h, double value, int64_t killer,
     if (ship == kRefUnrepresentable || (ship != -1 && !m.object(ship)))
         fall_back("the charged ship");
     const double before = stock(m, h)._condition;
-    S.put_f(h, Field::_condition, py_max(0.0, value), kCondition, false);
+    S.put_f(h, Field::_condition, py_max(0.0, value));
     condition_changed(S, h);
     const SubsystemRow& s = sub(m, h);
     if (!s._in_repair_queue && s._condition < max_condition(m, s))
