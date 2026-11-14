@@ -257,7 +257,7 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
     // if hasattr(target, "IsDead") and target.IsDead(): return
     // A target with no real IsDead (a stub, truthy in Python) is dead: the
     // native answer K1 and K2 give too (Stage 3b spec §4.3).
-    if (!tr.has_real_is_dead || tr._dead) return {};
+    if (!tr.is_damageable || tr._dead) return {};
 
     // G1
     const double speed = length(row.vel);

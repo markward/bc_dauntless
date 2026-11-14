@@ -129,15 +129,6 @@ void run(Mirror& m, DamageOut& out, Body&& body) {
     }
 }
 
-// A row's class rules (dmg_class): DMG_PYTHON hands the call back.
-const SubsystemRow& stock(const Mirror& m, int64_t h) {
-    const SubsystemRow& s = sub(m, h);
-    if (s.dmg_class != kDmgLeaf && s.dmg_class != kDmgAggregate)
-        fall_back_as<ClassRefused>(
-            "subsystem class not stood in for (dmg_class)");
-    return s;
-}
-
 // ShipSubsystem.GetMaxCondition (subsystems.py): the property template's
 // MaxCondition when set and > 0, else _max_condition.
 double max_condition(const Mirror& m, const SubsystemRow& s) {
@@ -181,7 +172,7 @@ bool is_disabled(const Mirror& m, const SubsystemRow& s, int depth = 0) {
         return leaf_disabled(s);
     for (const int64_t c : s._children) {
         if (!m.subsystem(c)) fall_back("child row");
-        if (!is_disabled(m, stock(m, c), depth + 1)) return false;
+        if (!is_disabled(m, sub(m, c), depth + 1)) return false;
     }
     return true;
 }
@@ -192,7 +183,7 @@ bool is_destroyed(const Mirror& m, const SubsystemRow& s, int depth = 0) {
     if (s._destroyed) return true;
     for (const int64_t c : s._children) {
         if (!m.subsystem(c)) fall_back("child row");
-        if (!is_destroyed(m, stock(m, c), depth + 1)) return false;
+        if (!is_destroyed(m, sub(m, c), depth + 1)) return false;
     }
     return true;
 }
@@ -231,7 +222,6 @@ void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
     const bool combined = which == kWatchCombined;
     const int64_t checks = combined ? s.comb_watch_checks : s.cond_watch_checks;
     if (checks == kWatchNone) return;  // never handed out: None
-    if (checks < 0) fall_back("a condition watcher the chain cannot stand in for");
     const double old = combined ? s.comb_watch_value : s.cond_watch_value;
     // The row owns the watcher's value (Stage 3d): FloatRangeWatcher._value
     // reads it there (float_range_watcher._WatchedValue).
@@ -278,7 +268,7 @@ void set_condition_in(Session& S, int64_t h, double value, int64_t killer,
     Mirror& m = S.m();
     if (ship == kRefUnrepresentable || (ship != -1 && !m.object(ship)))
         fall_back("the charged ship");
-    const double before = stock(m, h)._condition;
+    const double before = sub(m, h)._condition;
     S.put_f(h, Field::_condition, py_max(0.0, value));
     condition_changed(S, h);
     const SubsystemRow& s = sub(m, h);
@@ -301,7 +291,7 @@ void set_condition_in(Session& S, int64_t h, double value, int64_t killer,
 // ShipSubsystem.SetMaxCondition(value), past `v = float(value)`.
 void set_max_condition_in(Session& S, int64_t h, double v) {
     {
-        const SubsystemRow& s = stock(S.m(), h);
+        const SubsystemRow& s = sub(S.m(), h);
         if (s._condition == s._max_condition)
             S.put_f(h, Field::_condition, v);
     }
@@ -315,7 +305,7 @@ void damage_system_in(Session& S, int64_t ship, int64_t h, double amount,
     if (h == -1) return;
     const double amt = amount;
     if (amt <= 0.0) return;
-    const double cur = stock(S.m(), h)._condition;
+    const double cur = sub(S.m(), h)._condition;
     set_condition_in(S, h, py_max(0.0, cur - amt), killer, ship);
 }
 
@@ -363,7 +353,7 @@ struct StateFlags {
 
 // combat._subsystem_state_flags (IsDamaged is read and ignored).
 StateFlags state_flags(const Mirror& m, int64_t h) {
-    const SubsystemRow& s = stock(m, h);
+    const SubsystemRow& s = sub(m, h);
     return {is_disabled(m, s), is_destroyed(m, s)};
 }
 
@@ -479,9 +469,9 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
     run(m, out, [&](Session& S) {
         const int64_t ship = in.ship;
         const ObjectRow& o = obj(m, ship);
-        if (!o.dmg_ship)
+        if (!o.is_ship_class)
             fall_back_as<ClassRefused>(
-                "ship class not stood in for (dmg_ship)");
+                "ship class not stood in for (is_ship_class)");
         const double r_hit = in.r_hit;
         const bool target_is_player = ctx.player != -1 && ship == ctx.player;
         const bool source_is_player =
@@ -492,12 +482,6 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
         const bool ship_immune = !o._hurtable;
         const bool commit = !((ctx.god_mode && target_is_player) || ship_immune);
 
-        // shields_block reads the cloak's state for cloak_shields_suspended
-        // (its IsCloaking / IsDecloaking): a cloak class whose rules the
-        // chain does not stand in for hands back (final review I-1).
-        const int64_t cloak = o._cloaking_subsystem;
-        if (cloak >= 0 && m.subsystem(cloak)) stock(m, cloak);
-
         // 1. The shields take the first bite.
         double remaining = damage;
         double absorbed_shields = 0.0;
@@ -506,7 +490,7 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
         if (in.bypass_shields) shields_online = false;
         if (shields_online) {
             const int64_t shields = o._shield_subsystem;
-            const SubsystemRow& sh = stock(m, shields);
+            const SubsystemRow& sh = sub(m, shields);
             const int face =
                 shield_face(m, ship, in.has_shield_point ? in.shield_point
                                                          : in.point);
@@ -546,7 +530,7 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
             for (const int64_t h : order) {
                 if (h == kRefUnrepresentable || !m.subsystem(h))
                     fall_back("mount order");
-                const double r_sub = stock(m, h)._radius;
+                const double r_sub = sub(m, h)._radius;
                 const Vec3 hw = subsystem_world_position(m, h, ship, false);
                 const double dx = in.point[0] - hw[0];
                 const double dy = in.point[1] - hw[1];

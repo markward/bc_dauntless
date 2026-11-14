@@ -16,7 +16,7 @@
 // FALLBACK. As in sensor_detect.h a function throws std::invalid_argument
 // (Python ValueError) when it cannot answer exactly as the Python would:
 //   * a ref it reaches is unrepresentable (-2) or names a row that is gone;
-//   * the ship has no real IsDead (has_real_is_dead == 0: its stub records
+//   * the ship has no real IsDead (is_damageable == 0: its stub records
 //     telemetry in Python, which the kernel cannot reproduce);
 //   * the row is not of a kind the function handles (`can_fire` takes banks,
 //     cannons, tractor beams and tubes only), or a parent is not a weapon

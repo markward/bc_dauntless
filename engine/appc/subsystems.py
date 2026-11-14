@@ -2161,14 +2161,15 @@ class ShieldSubsystem(PoweredSubsystem):
     RIGHT_SHIELDS  = 5
     NUM_SHIELDS    = 6
 
-    # Every rebind re-pushes the derived has_shields flag; SetMaxShields
-    # (the one in-place writer of it) pushes it itself. The face charges
+    # The mirror derives has_shields (HasShields' expression) from every
+    # push of _max_shields; SetMaxShields (the one in-place writer of it)
+    # pushes the list itself (Stage 3e: no Python call). The face charges
     # and the ramp are OWNED by the C++ row (native App layer Stage 3a; our
     # design): the native shield piece and the native hit write the row,
     # Python reads a tuple back, and a Python writer of one face uses
     # `set_at` (SetMaxShields, SetCurrentShields, ApplyDamage), which pushes
     # before anything the writer then posts (damage-map-refresh §6).
-    _max_shields = native_combat.HasShieldsField()
+    _max_shields = native_combat.NativeFloatList()
     _current_shields = native_combat.OwnedFloatList()
     _ramp_fraction = native_combat.OwnedRampField()
     # Mirrored for the native shield piece (phase 6 A1, Task 3;
@@ -2240,7 +2241,11 @@ class ShieldSubsystem(PoweredSubsystem):
         GetShields() without null-guarding, but they have no actual shields. The
         target list uses this to suppress the shield bar rather than showing the
         100% that GetShieldPercentage() reports for a zero-max shield (that 1.0
-        is deliberate — it tells the AI 'shields are not a factor here')."""
+        is deliberate — it tells the AI 'shields are not a factor here').
+
+        The native mirror derives the row's has_shields from this same
+        expression (native/src/combat/src/mirror.cc derive_after_floats):
+        change both."""
         return 1 if sum(self._max_shields) > 0.0 else 0
 
     def GetMaxShields(self, face: int) -> float:
@@ -2252,7 +2257,7 @@ class ShieldSubsystem(PoweredSubsystem):
         if self._current_shields[f] == 0.0:
             ShieldSubsystem._current_shields.set_at(self, f, v)
         self._max_shields[f] = v
-        native_combat.push_has_shields(self)    # in place: no descriptor sees it
+        # In place: no descriptor sees it. The row re-derives has_shields.
         native_combat.push_field(self, "_max_shields")
 
     def GetCurrentShields(self, face: int) -> float:

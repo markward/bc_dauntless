@@ -25,8 +25,8 @@ struct World {
 
     World() {
         ship = m.register_row(Kind::Object, -1, -1, 1);
-        m.set_i(ship, Field::has_real_is_dead, 1);
-        m.set_i(ship, Field::has_sensor_getter, 1);
+        m.set_i(ship, Field::is_damageable, 1);
+        m.set_i(ship, Field::is_ship_class, 1);
         m.set_f(ship, Field::_life_time, 1.0e9);
         ies = sub(true);
         m.set_f(ies, Field::_power_percentage_wanted, 1.0);
@@ -37,7 +37,6 @@ struct World {
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         if (with_ship_getter) {
-            m.set_i(s, Field::has_parent_ship_getter, 1);
             m.set_ref(s, Field::_parent_ship, ship);
         }
         return s;

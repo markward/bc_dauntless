@@ -90,9 +90,7 @@ struct World {
         store.set_position(i, g, x, y, z);
         const int64_t h = m.register_row(Kind::Object, i, g, next_id++);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::has_real_is_dead, 1);
-        m.set_i(h, Field::has_real_get_shields, 1);
-        m.set_i(h, Field::has_cloak_getter, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_ref(h, Field::_containing_set, in_set == -1 ? set : in_set);
         m.set_f(h, Field::o_radius, 5.0);
         m.set_f(h, Field::_scale, 1.0);
@@ -100,7 +98,6 @@ struct World {
     }
     int64_t system(int64_t ship_h, bool tractor = false) {
         const int64_t s = m.register_row(Kind::Subsystem);
-        m.set_i(s, Field::has_parent_ship_getter, 1);
         m.set_ref(s, Field::_parent_ship, ship_h);
         m.set_ref(ship_h,
                   tractor ? Field::_tractor_beam_system : Field::_phaser_system,
@@ -112,7 +109,6 @@ struct World {
     int64_t bank(int64_t sys, int64_t target, bool firing = true,
                  double width = 0.4) {
         const int64_t b = m.register_row(Kind::Subsystem);
-        m.set_i(b, Field::has_parent_ship_getter, 1);
         m.set_ref(b, Field::_parent_subsystem, sys);
         m.set_fv(b, Field::_position, {0.0, 0.0, 0.0});
         m.set_fv(b, Field::_direction, {0.0, 1.0, 0.0});
@@ -143,7 +139,7 @@ struct World {
     void shields(int64_t target) {
         const int64_t sh = m.register_row(Kind::Subsystem);
         m.set_ref(target, Field::_shield_subsystem, sh);
-        m.set_i(sh, Field::has_shields, 1);
+        m.set_floats(sh, Field::_max_shields, {1.0});  // has_shields: sum > 0
         m.set_i(sh, Field::_is_on, 1);
         m.set_fv(target, Field::_shield_hull_box_center, {0.0, 0.0, 0.0});
         m.set_fv(target, Field::_shield_hull_box_half, {1.0, 1.0, 1.0});
@@ -621,7 +617,7 @@ TEST(BeamFeed, SkipReasonsHaveNames) {
 }
 
 // combat.shields_block on an object whose GetShields is TGObject's stub (a
-// plain DamageableObject: is_ship_class 0, has_real_get_shields 0): the stub
+// plain DamageableObject: is_ship_class 0): the stub
 // is truthy, so are HasShields() and IsOn(), and IsDisabled() is truthy
 // too -- False. The beam then ends where _resolve_hit_point puts it, the
 // hull trace here, exactly as for an unshielded ship.
@@ -629,8 +625,6 @@ TEST(BeamFeed, NonShipTargetIsUnshieldedAndEndsOnTheHullTrace) {
     World w;
     const Scene s = scene(w);
     w.m.set_i(s.target, Field::is_ship_class, 0);
-    w.m.set_i(s.target, Field::has_real_get_shields, 0);
-    w.m.set_i(s.target, Field::has_cloak_getter, 0);
     // A hull box and live-looking shield fields the stub never reaches.
     w.shields(s.target);
     // The K2 kernel's predicate still hands such a target back.
@@ -659,16 +653,19 @@ TEST(BeamFeed, NonShipTargetIsUnshieldedAndEndsOnTheHullTrace) {
     EXPECT_EQ(w.total_skipped(), 0);
 }
 
-// A non-ShipClass with a REAL GetShields (a mod class): the mirror has no
-// port of what it returns, so its pairs are skipped (counted "shields").
-TEST(BeamFeed, NonShipTargetWithARealGetShieldsIsSkipped) {
+// A non-ShipClass target never blocks by shields and is never skipped for
+// them: GetShields is ShipClass's alone, so no class has a real one the
+// mirror cannot answer (Stage 3e: before it, a non-ShipClass with a real
+// GetShields was skipped, counted "shields"; the key stays, reading 0).
+TEST(BeamFeed, NonShipTargetIsNeverSkippedForShields) {
     World w;
     const Scene s = scene(w);
     w.m.set_i(s.target, Field::is_ship_class, 0);
+    w.shields(s.target);  // live-looking fields the stub never reaches
     w.run({s.ship});
-    EXPECT_TRUE(w.phasers.empty());
-    EXPECT_EQ(w.skipped(BeamSkip::Shields), 1);
-    EXPECT_EQ(w.total_skipped(), 1);
+    EXPECT_EQ(w.phasers.size(), 2u);
+    EXPECT_EQ(w.skipped(BeamSkip::Shields), 0);
+    EXPECT_EQ(w.total_skipped(), 0);
 }
 
 // Every skip reason the feed can meet on hand-built rows: three shooters
@@ -694,7 +691,6 @@ TEST(BeamFeed, SkippedItemDropsOnlyItself) {
         {"part_stale", BeamSkip::PartStale, 1, 0},
         {"mount_unknown", BeamSkip::MountUnknown, 1, 0},
         {"colour_unset", BeamSkip::ColourUnset, 1, 0},
-        {"shields", BeamSkip::Shields, 1, 0},
         {"geometry", BeamSkip::Geometry, 1, 0},
     };
     for (const Case& c : cases) {
@@ -734,7 +730,6 @@ TEST(BeamFeed, SkippedItemDropsOnlyItself) {
             case BeamSkip::PartStale: {
                 // B locks a subsystem of T, posed, whose slot is stale.
                 const int64_t lock = w.m.register_row(Kind::Subsystem);
-                w.m.set_i(lock, Field::has_parent_ship_getter, 1);
                 w.m.set_ref(lock, Field::_parent_ship, t);
                 w.m.set_fv(lock, Field::_position, {0.0, 1.0, 0.0});
                 w.m.set_i(t, Field::has_posed_parts, 1);
@@ -754,12 +749,6 @@ TEST(BeamFeed, SkippedItemDropsOnlyItself) {
             case BeamSkip::ColourUnset:
                 w.m.set_fv(bb, Field::_outer_shell_color, {});
                 break;
-            case BeamSkip::Shields: {
-                const int64_t n = w.ship(0.0, 60.0, 0.0);
-                w.m.set_i(n, Field::is_ship_class, 0);
-                w.m.set_ref(bb, Field::_target, n);
-                break;
-            }
             case BeamSkip::Geometry:
                 w.m.set_ref(b, Field::_target_subsystem, kRefUnrepresentable);
                 break;
@@ -864,7 +853,7 @@ TEST(BeamFeed, BlockerNeedingPythonKeepsTodaysEndpoint) {
     const Scene s = scene(w);
     const int64_t blocker = w.ship(0.0, 25.0, 0.0);
     w.shields(blocker);
-    w.m.set_i(blocker, Field::has_real_is_dead, 0);
+    w.m.set_i(blocker, Field::is_damageable, 0);
     w.run({s.ship, blocker, s.target});
     expect_ends_at(w, {0.0, 50.0, 0.0});
     EXPECT_EQ(w.skipped(BeamSkip::Blocker), 1);
@@ -879,7 +868,7 @@ TEST(BeamFeed, TractorIgnoresBlocker) {
     const int64_t t = w.ship(0.0, 50.0, 0.0);
     const int64_t blocker = w.ship(0.0, 25.0, 0.0);
     w.shields(blocker);
-    w.m.set_i(blocker, Field::has_real_is_dead, 0);  // would count, if
+    w.m.set_i(blocker, Field::is_damageable, 0);  // would count, if
                                                      // consulted
     BeamPlanet p;
     p.set = w.set;

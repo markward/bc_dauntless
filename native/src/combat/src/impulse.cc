@@ -63,19 +63,15 @@ ImpulseFractions impulse_fractions(const Mirror& m, int64_t ies_ref) {
         online = 1.0;
         cur = 1.0;
     } else {
-        // `implements(ies, "GetParentShip")`: _is_offline(ies) above then
-        // established the ship in action, so the pods' ship clause is skipped.
-        const bool ship_known_good = ies.has_parent_ship_getter != 0;
+        // `implements(ies, "GetParentShip")` (every ShipSubsystem's):
+        // _is_offline(ies) above then established the ship in action, so the
+        // pods' ship clause is skipped.
         int64_t online_n = 0;
         double contrib = 0.0;
         for (size_t i = 0; i < n; ++i) {
             const SubsystemRow& pod = sub_row(m, ies._children[i], "pod ref");
             const bool disabled = is_disabled(pod);
-            bool offline;
-            if (ship_known_good)
-                offline = disabled || is_destroyed(pod);
-            else
-                offline = is_offline(m, pod);
+            const bool offline = disabled || is_destroyed(pod);
             if (!offline) ++online_n;
             if (!disabled) contrib += condition_percentage(m, pod);
         }

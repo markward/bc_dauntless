@@ -58,6 +58,10 @@ struct World {
         auto [xi, xg] = store.alloc();
         const int64_t h = m.register_row(Kind::Object, xi, xg);
         m.set_i(h, Field::is_ship_class, 1);
+        // Alive: every subsystem's offline test reaches its parent ship
+        // (GetParentShip is every ShipSubsystem's, Stage 3e).
+        m.set_i(h, Field::is_damageable, 1);
+        m.set_f(h, Field::_life_time, 1.0e9);
         return h;
     }
 
@@ -68,6 +72,10 @@ struct World {
         auto [xi, xg] = store.alloc();
         const int64_t h = m.register_row(Kind::Object, xi, xg);
         m.set_i(h, Field::is_ship_class, 1);
+        // Alive: every subsystem's offline test reaches its parent ship
+        // (GetParentShip is every ShipSubsystem's, Stage 3e).
+        m.set_i(h, Field::is_damageable, 1);
+        m.set_f(h, Field::_life_time, 1.0e9);
         return h;
     }
 
@@ -568,7 +576,6 @@ TEST(ShieldStep, AnUnanswerableOfflineQuestionWritesNothing) {
     const int64_t sh = w.shield(ship);
     // A parent ship the mirror cannot prove is a ShipClass: _out_of_action
     // is Python's (is_offline_after_condition throws).
-    w.m.set_i(sh, Field::has_parent_ship_getter, 1);
     w.m.set_ref(sh, Field::_parent_ship, ship);
     w.m.set_f(sh, Field::_charge_accum, 0.49);
     const uint64_t e0 = w.m.epoch();
@@ -1151,7 +1158,7 @@ TEST(RepairStep, CannotCompleteIsQueuedAndTheWalkGoesOn) {
 
 TEST(RepairStep, AnItemTheMirrorCannotRepairIsSkipped) {
     // An item whose condition write the native chain cannot finish (here a
-    // condition watcher it cannot stand in for) has its writes undone and
+    // property template the mirror cannot name) has its writes undone and
     // is passed over: a REPAIR_ITEM skip, counted; there is no Python
     // hand-back (the Appc contract). Every other worked item keeps the
     // share it had.
@@ -1162,7 +1169,7 @@ TEST(RepairStep, AnItemTheMirrorCannotRepairIsSkipped) {
     const int64_t a = w.item(100.0);
     const int64_t b = w.item(200.0);
     const int64_t c = w.item(300.0);
-    w.m.set_i(b, Field::cond_watch_checks, -1);
+    w.m.set_ref(b, Field::_property, kRefUnrepresentable);
     w.m.set_ids(bay, Field::_queue, {a, b, c});
     const SubsystemSession s = run(w, {ship}, kHalf);
     // raw 15 over three: 5 each; b none.

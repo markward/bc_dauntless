@@ -45,17 +45,16 @@
 //
 // FALLBACK. Like the geometry (weapon_geometry.h), a call throws
 // std::invalid_argument when it cannot answer exactly as the Python would: a
-// ref it reaches is unrepresentable or gone, a class the chain has no port
-// for (dmg_class DMG_PYTHON: not a ShipSubsystem; dmg_ship 0: not a
-// ShipClass -- by what the class IS, never by what it overrides: Stage 3b
-// spec §4.2), a condition watcher it cannot
-// stand in for (-1), a face list that is not six long, a posed mount whose
+// ref it reaches is unrepresentable or gone, a hit on a class the chain has
+// no port for (is_ship_class 0: not a ShipClass -- by what the class IS,
+// never by what it overrides: Stage 3b spec §4.2), a face list that is not
+// six long, a posed mount whose
 // slot is stale, a zero hull-box axis (Python's ZeroDivisionError). Before
 // throwing it RESTORES every mirror value it wrote and truncates `out` to
 // what it held at entry, so the caller runs the Python reference on an
 // untouched world.
 //
-// A class refusal (dmg_class DMG_PYTHON, dmg_ship 0) throws ClassRefused, a
+// A class refusal (is_ship_class 0 at a hit) throws ClassRefused, a
 // std::invalid_argument, so every existing catch takes it as before; the
 // non-kernel callers' binding tells it apart to count the call's reason
 // (native_combat.damage_python_calls `class`, Stage 3d spec §4.4; our
@@ -89,10 +88,14 @@ constexpr int64_t kSubsysDestroyed = 0, kSubsysDisabled = 1,
 constexpr int64_t kTransitionNone = 0, kTransitionDisabled = 1,
                   kTransitionDestroyed = 2;
 
-// dmg_class (native_combat.DMG_*).
-constexpr int64_t kDmgPython = -1, kDmgLeaf = 0, kDmgAggregate = 1;
-// cond_watch_checks / comb_watch_checks for no watcher / an unowned one.
-constexpr int64_t kWatchNone = -2, kWatchForeign = -1;
+// dmg_class (native_combat.DMG_*). Every Subsystem row is a ShipSubsystem's
+// (native_combat.register raises for any other class, Stage 3e), so a row
+// is one or the other.
+constexpr int64_t kDmgLeaf = 0, kDmgAggregate = 1;
+// cond_watch_checks / comb_watch_checks for no watcher (otherwise the plain
+// adopted watcher's check count: a foreign one raises at its assignment,
+// native_combat.CondWatcherField, Stage 3e).
+constexpr int64_t kWatchNone = -2;
 
 struct DamageOperand {
     // Handle: an R operand (a mirror handle, -1 None). Held: an H operand

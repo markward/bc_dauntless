@@ -94,7 +94,7 @@ void check_rows(const Mirror& m, StepScan& s) {
         }
         ScanWhy why = ScanWhy::kCount;
         const int64_t cs = r->_containing_set;
-        if (r->has_real_is_dead == 0)
+        if (r->is_damageable == 0)
             why = ScanWhy::is_dead;
         else if (r->is_ship_class == 0)
             why = ScanWhy::not_ship;

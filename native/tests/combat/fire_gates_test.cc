@@ -31,8 +31,8 @@ struct World {
         m.set_global_f(Global::PULSE_COST_SCALE_1, 1.0);
         m.set_global_f(Global::PULSE_COST_SCALE_2, 2.0);
         ship = m.register_row(Kind::Object, -1, -1, 1);
-        m.set_i(ship, Field::has_real_is_dead, 1);
-        m.set_i(ship, Field::has_sensor_getter, 1);
+        m.set_i(ship, Field::is_damageable, 1);
+        m.set_i(ship, Field::is_ship_class, 1);
         m.set_f(ship, Field::_life_time, 1.0e9);
 
         system = sys_row(1);  // a phaser system
@@ -58,7 +58,6 @@ struct World {
         m.set_i(s, Field::weapon_kind, kind);
         m.set_i(s, Field::_is_on, 1);
         m.set_ref(s, Field::_parent_ship, ship);
-        m.set_i(s, Field::has_parent_ship_getter, 1);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         return s;
@@ -106,7 +105,7 @@ TEST(FireGates, ParentOffRefusesBeforeTheLatch) {
 
 TEST(FireGates, StubIsDeadFallsBack) {
     World w;
-    w.m.set_i(w.ship, Field::has_real_is_dead, 0);
+    w.m.set_i(w.ship, Field::is_damageable, 0);
     EXPECT_THROW(can_fire(w.m, w.bank, 0.0), std::invalid_argument);
     EXPECT_THROW(ship_dead(w.m, w.ship), std::invalid_argument);
     EXPECT_FALSE(ship_dead(w.m, -1));

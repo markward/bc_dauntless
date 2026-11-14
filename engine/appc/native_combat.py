@@ -17,9 +17,11 @@ each write is pushed into the row at once.
 A write that does not go through ``__set__`` (an in-place ``.add`` on a set, a
 ``list.append``, a direct ``obj.__dict__[...] =``) is NOT seen: those sites
 call ``push_ids`` themselves, and ``audit_mirror`` exists to catch a missed one.
-A subclass that HIDES a mirrored attribute behind its own property (Torpedo)
-is caught per class at registration (``_hidden_fields``): a hidden ref reads
-REF_UNREPRESENTABLE, and an object hiding a scalar gets no row. Torpedoes are
+A subclass that HIDES a mirrored attribute behind its own property is caught
+per class at registration (``_hidden_fields``): Torpedo (its
+``_containing_set`` and ``_radius`` are properties) is the one class that
+gets no row, by design, and any other class hiding a mirrored field raises
+TypeError there (Stage 3e spec §3). Torpedoes are
 mirrored instead by their own TABLE, kept in ``projectiles._active`` order
 (the K3 section below: ``TorpedoField``, ``torpedo_row_add``).
 
@@ -67,7 +69,6 @@ from engine.appc import effect_queue as _effect_queue
 from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as _prof
 from engine.core import ids as _ids
-from engine.core.ids import implements
 
 try:
     import _dauntless_host as _h
@@ -2242,8 +2243,8 @@ class NativeClassDefault(NativeOptionalField):
     .POWER_MODE`` is the constant); an instance write pushes it, and the row
     holds `default` while there is none (NativeOptionalField's absent). A
     subclass with its own default declares its own NativeClassDefault: a
-    plain class attribute would hide this one (and the object would get no
-    row at all, _hidden_fields)."""
+    plain class attribute would hide this one (and registering the object
+    would raise, _hidden_fields)."""
 
     def __get__(self, obj, owner=None):
         if obj is None:
@@ -2610,19 +2611,21 @@ class ChargeWatcherField:
 # What the native hit and condition chain (native/src/combat/.../damage.h)
 # read that no kernel read before: a ShieldSubsystem's face lists, the
 # subsystem flags and threshold state, the repair-queue membership, each
-# condition watcher's check count and value, the ship's _hurtable, and two
-# class flags saying which stock rules a class follows (dmg_class,
-# dmg_ship). The face lists are written IN PLACE by Python: every writer
+# condition watcher's check count and value, the ship's _hurtable, and the
+# class facts saying which stock rules a class follows (dmg_class,
+# is_ship_class). The face lists are written IN PLACE by Python: every writer
 # (damage-map-refresh §6, W1-W7) pushes after mutating, before anything it
 # then posts.
 
-#: dmg_class: a subsystem class following ShipSubsystem's leaf predicates,
-#: WeaponSystem's aggregate ones, or neither (the chain hands it to Python).
-DMG_PYTHON, DMG_LEAF, DMG_AGGREGATE = -1, 0, 1
-#: cond_watch_checks / comb_watch_checks: no watcher in the slot, or one the
-#: native chain cannot stand in for (not a plain FloatRangeWatcher, or not
-#: this subsystem's own). Otherwise the watcher's check count.
-COND_WATCH_NONE, COND_WATCH_FOREIGN = -2, -1
+#: dmg_class: a subsystem class following ShipSubsystem's leaf predicates or
+#: WeaponSystem's aggregate ones (every Subsystem row is a ShipSubsystem's:
+#: register raises for any other class, Stage 3e).
+DMG_LEAF, DMG_AGGREGATE = 0, 1
+#: cond_watch_checks / comb_watch_checks: no watcher in the slot. Otherwise
+#: the watcher's check count: a slot holds only a plain FloatRangeWatcher
+#: this subsystem adopted (CondWatcherField raises for anything else, Stage
+#: 3e spec §2.7).
+COND_WATCH_NONE = -2
 #: which (effect_queue.WATCH_*) -> (slot attribute, checks field, value
 #: field).
 _COND_WATCH_SLOTS = {
@@ -2634,24 +2637,23 @@ _COND_WATCH_SLOTS = {
 
 
 def _cond_watch_state(sub, which) -> tuple:
-    """(checks, value) the row holds for `sub`'s watcher `which`. An
-    adopted watcher's value is its own copy, or the row's once the row owns
-    it (FloatRangeWatcher._value)."""
+    """(checks, value) the row holds for `sub`'s watcher `which`: the slot
+    holds None or the plain FloatRangeWatcher `sub` adopted there
+    (CondWatcherField). Its value is its own copy, or the row's once the row
+    owns it (FloatRangeWatcher._value). A watcher whose `_checks` or
+    `_value` was replaced behind its methods (no engine code does) raises
+    TypeError, as an unencodable value written past a setter does (Stage 3e
+    Task 1)."""
     w = sub.__dict__.get(_COND_WATCH_SLOTS[which][0])
     if w is None:
         return COND_WATCH_NONE, 0.0
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    wd = getattr(w, "__dict__", None)
-    if (type(w) is not FloatRangeWatcher or wd.get("_cond_owner") is not sub
-            or wd.get("_cond_which") != which):
-        return COND_WATCH_FOREIGN, 0.0
-    checks = wd.get("_checks")
-    try:
-        value = w._value
-    except AttributeError:
-        return COND_WATCH_FOREIGN, 0.0
+    checks = w.__dict__.get("_checks")
+    value = w._value
     if type(checks) is not dict or type(value) is not float:
-        return COND_WATCH_FOREIGN, 0.0
+        raise TypeError(
+            "%s: condition watcher state not representable (_checks %s, "
+            "_value %s)" % (type(sub).__name__, type(checks).__name__,
+                            type(value).__name__))
     return len(checks), value
 
 
@@ -2760,9 +2762,14 @@ class CondWatcherField:
     FloatRangeWatcher assigned here is ADOPTED (its `_cond_owner` is the
     subsystem, `_cond_which` the slot), so each check it adds or removes
     pushes the row, and the row owns its value once pushed (push_cond_watch;
-    Stage 3d); anything else reads COND_WATCH_FOREIGN (the native chain
-    then hands that subsystem's writes to Python). A watcher replaced is
-    released, taking its value back out of the row. No __get__."""
+    Stage 3d). Anything else -- not exactly a FloatRangeWatcher (an override
+    of its methods would not be obeyed: the Appc contract), or another
+    subsystem's or slot's adopted watcher -- raises TypeError and changes
+    nothing (Stage 3e spec §2.7; our design: before it the native chain
+    handed such a subsystem's writes to Python). Stock only adopts watchers
+    it creates (GetConditionWatcher); the SDK has no setter. A watcher
+    replaced is released, taking its value back out of the row. No
+    __get__."""
 
     def __init__(self, which) -> None:
         self._which = which
@@ -2772,6 +2779,18 @@ class CondWatcherField:
 
     def __set__(self, obj, value) -> None:
         from engine.appc.float_range_watcher import FloatRangeWatcher
+        if value is not None:
+            if type(value) is not FloatRangeWatcher:
+                raise TypeError(
+                    "%s.%s takes a FloatRangeWatcher or None, not %s"
+                    % (type(obj).__name__, self._name, type(value).__name__))
+            owner = value.__dict__.get("_cond_owner")
+            if owner is not None and (
+                    owner is not obj
+                    or value.__dict__.get("_cond_which") != self._which):
+                raise TypeError(
+                    "%s.%s: the watcher is another condition watcher slot's"
+                    % (type(obj).__name__, self._name))
         d = obj.__dict__
         old = d.get(self._name)
         if old is not None and old is not value:
@@ -2781,8 +2800,7 @@ class CondWatcherField:
                 del od["_cond_owner"]
                 del od["_cond_which"]
         d[self._name] = value
-        if (type(value) is FloatRangeWatcher
-                and value.__dict__.get("_cond_owner") is None):
+        if value is not None and value.__dict__.get("_cond_owner") is None:
             value._cond_owner = obj
             value._cond_which = self._which
         push_cond_watch(obj, self._which)
@@ -3217,39 +3235,6 @@ class MaxReadyField(NativeField):
             obj._resize_slots()
 
 
-class HasShieldsField(NativeFloatList):
-    """``ShieldSubsystem._max_shields``: the face caps, mirrored as a list
-    (the native hit's ramp reads them), and every rebind re-pushes the
-    derived ``has_shields`` flag too. The flag is whatever the subsystem's
-    own ``HasShields()`` answers -- the expression is never re-typed here.
-    The in-place ``_max_shields[f] = v`` write (``SetMaxShields``) cannot be
-    seen by a descriptor and pushes both itself."""
-
-    def __set__(self, obj, value) -> None:
-        NativeFloatList.__set__(self, obj, value)
-        push_has_shields(obj)
-
-
-def push_has_shields(sub) -> None:
-    """Re-push the ShieldSubsystem's has_shields flag."""
-    if _enabled:
-        h = sub.__dict__.get("_nslot")
-        if h is not None:
-            if _off_main():
-                _queue_push(sub, _push_has_shields_arg, None, "has_shields")
-                return
-            try:
-                v = int(sub.HasShields())
-            except (TypeError, ValueError, OverflowError):
-                _drop(sub)  # not representable: never leave a stale row
-                return
-            _call(sub, _h.combat_set_i, h, _fid("has_shields"), v)
-
-
-def _push_has_shields_arg(sub, _arg) -> None:
-    push_has_shields(sub)
-
-
 # ── Owned watchers: the generator's seven, the plant's two (phase 6 A1) ────
 # The native shield and power pieces (subsystem_step.h THE SHIELD PIECE,
 # THE POWER PIECE) decide each watcher's crossing themselves, so they need
@@ -3636,16 +3621,6 @@ def _audit_shield_watch(sub, row, name) -> None:
             _failures.append((name, "shield_watch_checks"))
 
 
-def _has_shields_flag(sub) -> int:
-    """The flag for a row being (re)built. 0 for any subsystem that is not a
-    ShieldSubsystem, and before the subsystem has its ``_max_shields`` (a
-    row is registered first, before __init__ assigns anything)."""
-    from engine.appc.subsystems import ShieldSubsystem
-    if not isinstance(sub, ShieldSubsystem) or "_max_shields" not in sub.__dict__:
-        return 0
-    return int(sub.HasShields())
-
-
 def _is_property(value) -> bool:
     from engine.appc.properties import TGModelProperty
     return isinstance(value, TGModelProperty)
@@ -3676,11 +3651,10 @@ def _hidden_fields(cls) -> tuple:
     """Mirrored attributes that a class in cls's MRO HIDES behind something
     that is not a Native descriptor (Torpedo's ``_containing_set`` and
     ``_radius`` properties): writes to them never reach the row. Returns
-    (refs, scalars): ``refs`` is ((name, NativeRefField), ...), pushed as
-    REF_UNREPRESENTABLE so the kernel falls back on any read of them;
-    ``scalars`` is (name, ...), which have no such value, so an object with
-    one gets no row at all (``register``), the rule ``NativeField._push``
-    applies to an unencodable value. Computed once per class."""
+    (refs, scalars): ``refs`` is ((name, NativeRefField), ...), ``scalars``
+    (name, ...). Either makes ``register`` give a Torpedo no row (its own
+    table mirrors it) and raise for any other class. Computed once per
+    class."""
     plan = _class_hidden.get(cls)
     if plan is None:
         winner, refs, scalars = {}, [], []
@@ -3715,8 +3689,21 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     d = obj.__dict__
     if "_nslot" in d:
         return
-    if _hidden_fields(type(obj))[1]:
-        return      # a hidden scalar cannot read "unrepresentable": no row
+    cls = type(obj)
+    refs, scalars = _hidden_fields(cls)
+    if refs or scalars:
+        if _is_torpedo_class(cls):
+            return      # row-less by design: the torpedo table mirrors it
+        raise TypeError(
+            "%s.%s hides mirrored fields %s behind its own attributes: its "
+            "writes would never reach the mirror row"
+            % (cls.__module__, cls.__qualname__,
+               sorted([n for n, _ in refs] + list(scalars))))
+    if kind == "Subsystem" and not isinstance(obj, _ship_subsystem_class()):
+        raise TypeError(
+            "%s is not a ShipSubsystem: only a ShipSubsystem gets a "
+            "Subsystem row (the native chain has no other class's rules)"
+            % cls.__name__)
     if kind == "Object":
         xi, xg = d.get("_xform", (-1, -1))
         h = _h.combat_register(_kind(kind), xi, xg, obj.GetObjID(), id(obj))
@@ -3726,7 +3713,6 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     _registry[h] = obj
     if kind == "Object":
         _part_registered(obj, h)
-    cls = type(obj)
     if cls not in _k2_seen_set:
         _k2_seen_set.add(cls)
         _k2_seen.append(cls)
@@ -3735,6 +3721,19 @@ def register(obj, kind: str, finalize: bool = True) -> None:
         fin.atexit = False
     if _enabled:
         _push_all(obj, h)
+
+
+_torpedo_class = [None]
+
+
+def _is_torpedo_class(cls) -> bool:
+    """projectiles.Torpedo (or a subclass): the one class that is row-less
+    by design (spec §3; our design)."""
+    torp = _torpedo_class[0]
+    if torp is None:
+        from engine.appc.projectiles import Torpedo
+        torp = _torpedo_class[0] = Torpedo
+    return issubclass(cls, torp)
 
 
 def forget_rows() -> None:
@@ -4089,33 +4088,33 @@ def _flags(obj, h) -> dict:
     k = h >> _KIND_SHIFT
     if k == _kind("Object"):
         from engine.appc.nebula import MetaNebula
+        from engine.appc.objects import DamageableObject
         from engine.appc.ships import ShipClass
         from engine.rocks.rock import RockClass
+        # Class facts, by what the class IS (Stage 3e spec §3; the Appc
+        # contract: no override and no patch is obeyed, and nothing here
+        # calls Python). They stand in for the old implements() flags,
+        # which in the engine reduced to these (the class scan,
+        # tests/unit/test_stage3e_class_facts.py): GetSensorSubsystem,
+        # GetCloakingSubsystem and GetShields are ShipClass's alone, and
+        # IsDead is DamageableObject's.
         return {
-            "has_sensor_getter": int(implements(obj, "GetSensorSubsystem")),
-            "has_cloak_getter": int(
-                getattr(type(obj), "GetCloakingSubsystem", None) is not None),
             "is_rock": int(isinstance(obj, RockClass)),
             "is_meta_nebula": int(isinstance(obj, MetaNebula)),
-            # A stub's IsDead records telemetry; K1 hands such a target back
-            # to Python (it must not call the real thing).
-            "has_real_is_dead": int(implements(obj, "IsDead")),
+            # 0: the target reads dead in K1/K2/K3 (a Planet's IsDead is
+            # TGObject's truthy stub in Python); the firing ship hands back.
+            "is_damageable": int(isinstance(obj, DamageableObject)),
             "has_posed_parts": (_posed_flag(obj)
                                 if isinstance(obj, ShipClass) else 0),
-            # K2: GetShields is the real method (not a stub), and the object
-            # is a ship.
-            "has_real_get_shields": int(implements(obj, "GetShields")),
+            # K2's shields_block, the sensor getters, the render feed's
+            # items and the native hit all answer for a ShipClass only.
             "is_ship_class": int(isinstance(obj, ShipClass)),
             # Weapon.FireDumb's warp-in hold (K1's native dumb fire).
             "arriving": _arriving_flag(obj),
-            # The native hit stands in for this ship class's (damage).
-            "dmg_ship": _dmg_ship(type(obj)),
         }
     if k == _kind("Subsystem"):
-        return {"has_parent_ship_getter": int(implements(obj,
-                                                         "GetParentShip")),
-                "weapon_kind": _weapon_kind(obj),
-                "has_shields": _has_shields_flag(obj),
+        # has_shields is not here: the mirror derives it from _max_shields.
+        return {"weapon_kind": _weapon_kind(obj),
                 # The condition chain's rules for this class (damage).
                 "dmg_class": _dmg_class(type(obj)),
                 # The native power piece's rules for this class.
@@ -4973,11 +4972,7 @@ def _property_values(prop) -> dict:
 
 
 def _push_extras(obj, h) -> None:
-    try:
-        flags = _flags(obj, h)
-    except (TypeError, ValueError, OverflowError):
-        _drop(obj)  # has_shields not representable: never leave a stale row
-        return
+    flags = _flags(obj, h)
     for name, v in flags.items():
         _call(obj, _h.combat_set_i, h, _fid(name), v)
     k = h >> _KIND_SHIFT
@@ -5026,10 +5021,6 @@ def _push_all(obj, h, owned: bool = True) -> None:
             field._push(obj, h, d[name])
         elif isinstance(field, NativeOptionalField):
             field._push(obj, h, field._absent)  # a resync: the absent value
-    for name, field in _hidden_fields(type(obj))[0]:
-        if "_nslot" not in d:
-            return
-        _call(obj, _h.combat_set_ref, h, _fid(field._key), REF_UNREPRESENTABLE)
     if "_nslot" in d:
         for name, field in _owned_fields_of(type(obj)):
             field._release(obj, h)  # the row owns it now
@@ -6441,11 +6432,7 @@ def audit_mirror() -> None:
         except ValueError:
             continue
         name = type(obj).__name__
-        try:
-            expected = dict(_flags(obj, h))
-        except (TypeError, ValueError, OverflowError):
-            _failures.append((name, "has_shields"))
-            continue
+        expected = dict(_flags(obj, h))
         if (h >> _KIND_SHIFT) == _kind("Property"):
             try:
                 expected.update(_property_values(obj))
@@ -6515,9 +6502,6 @@ def audit_mirror() -> None:
             else:
                 ok = field._matches(value, row[field._dump_key])
             if not ok:
-                _failures.append((name, attr))
-        for attr, field in _hidden_fields(type(obj))[0]:
-            if row[field._dump_key] != REF_UNREPRESENTABLE:
                 _failures.append((name, attr))
         if (h >> _KIND_SHIFT) == _kind("Set"):
             _audit_set(obj, row, name)
@@ -8683,12 +8667,12 @@ def _k3_walk(ship_instances, walk) -> list:
 # methods. A row's class flags say which stock rules apply, by what the
 # class IS (the Appc contract, Stage 3b spec §4.2; a class's overrides of
 # the names the chain stands in for are not obeyed): dmg_class the leaf
-# (ShipSubsystem's) or aggregate (WeaponSystem's) predicates, DMG_PYTHON for
-# a class that is no ShipSubsystem (the chain has no port: representability,
-# its call is handed back); dmg_ship 1 for a ShipClass, 0 for anything else
-# (no port). Only ShipSubsystem and WeaponSystem define the predicates. No
-# instance attribute is looked for either (Stage 3d spec §4.3, the Appc
-# contract: the instance-patch gate is deleted).
+# (ShipSubsystem's) or aggregate (WeaponSystem's) predicates (every
+# Subsystem row is a ShipSubsystem's: register raises for any other class,
+# Stage 3e); the hit's is_ship_class 1 for a ShipClass, 0 for anything else
+# (no port: the `class` refusal). Only ShipSubsystem and WeaponSystem define
+# the predicates. No instance attribute is looked for either (Stage 3d spec
+# §4.3, the Appc contract: the instance-patch gate is deleted).
 
 _dmg_stock = None
 _dmg_classes: dict = {}
@@ -8698,11 +8682,8 @@ def _dmg_snapshot() -> dict:
     """The stock classes the class flags are read against, imported once."""
     global _dmg_stock
     if _dmg_stock is None:
-        from engine.appc.ships import ShipClass
-        from engine.appc.subsystems import ShipSubsystem
         from engine.appc.weapon_subsystems import WeaponSystem
-        _dmg_stock = {"sub": ShipSubsystem, "aggregate": WeaponSystem,
-                      "ship": ShipClass}
+        _dmg_stock = {"aggregate": WeaponSystem}
     return _dmg_stock
 
 
@@ -8713,8 +8694,8 @@ def damage_snapshot_stock() -> None:
 
 
 def _dmg_class(cls) -> int:
-    """dmg_class for a subsystem class: DMG_LEAF, DMG_AGGREGATE or
-    DMG_PYTHON (cached per class until reset())."""
+    """dmg_class for a ShipSubsystem class: DMG_LEAF or DMG_AGGREGATE
+    (cached per class until reset())."""
     hit = _dmg_classes.get(("sub", cls))
     if hit is None:
         hit = _dmg_classes[("sub", cls)] = _dmg_class_of(cls)
@@ -8723,19 +8704,7 @@ def _dmg_class(cls) -> int:
 
 def _dmg_class_of(cls) -> int:
     st = _dmg_snapshot()
-    if not issubclass(cls, st["sub"]):
-        return DMG_PYTHON
     return DMG_AGGREGATE if issubclass(cls, st["aggregate"]) else DMG_LEAF
-
-
-def _dmg_ship(cls) -> int:
-    """dmg_ship for an object class: 1 for a ShipClass, else 0 (cached per
-    class, as _dmg_class)."""
-    hit = _dmg_classes.get(("ship", cls))
-    if hit is None:
-        hit = _dmg_classes[("ship", cls)] = int(
-            issubclass(cls, _dmg_snapshot()["ship"]))
-    return hit
 
 
 # ── Native damage: the callers (spec 2026-11-02-native-damage §3 goal 4) ─────
@@ -8747,8 +8716,9 @@ def _dmg_ship(cls) -> int:
 # DamageSystem (radiation, the SDK), the condition write (SetCondition,
 # SetConditionPercentage, DestroySystem, repairs, severance) and
 # SetMaxCondition (Stage 3d). Each returns True when the native chain did
-# it, False when the caller must run its Python body (a class flagged
-# DMG_PYTHON, an object the mirror cannot name, a value it cannot hold --
+# it, False when the caller must run its Python body (a hit on a class the
+# chain has no port for, an object the mirror cannot name, a value it cannot
+# hold --
 # the native call then changed nothing). The rows own every value the chain
 # writes (Stage 3d): the binding queues the entries holding their objects,
 # resolved through an applier context installed here (damage.h, Held; the
@@ -8758,8 +8728,8 @@ def _dmg_ship(cls) -> int:
 # keeps its Python body, so an SDK call never becomes a silent no-op, and is
 # counted by reason in damage_python_calls(): `no_row` (the target or
 # subsystem has no row), `class` (a class the chain has no port for),
-# `unrepresentable` (a value or reference the chain cannot hold, a foreign
-# condition watcher, a chain fallback), `reentrant` (the fast entry's
+# `unrepresentable` (a value or reference the chain cannot hold, a chain
+# fallback), `reentrant` (the fast entry's
 # "decide in Python" None: no plain dict, a non-int `_nslot`, the reused
 # context in use; counted once, whatever those steps then decide). A call
 # made before configure() (the first mission load) runs the Python body
@@ -9018,6 +8988,16 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
 _dmg_ship_subsystem = [None]
 
 
+def _ship_subsystem_class():
+    """subsystems.ShipSubsystem, imported once (register's Subsystem-row
+    check and the DamageSystem entry's isinstance)."""
+    cls = _dmg_ship_subsystem[0]
+    if cls is None:
+        from engine.appc.subsystems import ShipSubsystem
+        cls = _dmg_ship_subsystem[0] = ShipSubsystem
+    return cls
+
+
 def set_condition(sub, value, killer=None, ship=None) -> bool:
     """ShipSubsystem._set_condition natively (True: done): the binding's
     one-call path (THE FAST DAMAGE ENTRIES), its refusal counted by the
@@ -9068,10 +9048,7 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
         return False
     if _off_main():
         return _dmg_defer(sub, _replay_damage_system, (ship, amount, source))
-    cls = _dmg_ship_subsystem[0]
-    if cls is None:
-        from engine.appc.subsystems import ShipSubsystem
-        cls = _dmg_ship_subsystem[0] = ShipSubsystem
+    cls = _ship_subsystem_class()
     done = _h.combat_dmg_damage_system(ship, sub, amount, source,
                                        _dmg_context(), cls)
     if done is True:

@@ -1,0 +1,318 @@
+"""Native App layer Stage 3e Task 2 (spec 2026-11-14-native-app-stage3e-close
+§2.3, §2.7, §3; our design, Appc contract): the per-class row flags are
+isinstance facts computed at registration, `has_shields` is derived in C++
+from the row's `_max_shields`, and a foreign condition watcher or a class
+(other than Torpedo) hiding a mirrored field raises instead of silently
+making a row the native chain cannot stand in for.
+
+The facts must reproduce, for every stock class, what the deleted
+`implements()` flags answered (recon §2's class scan): the scan below
+re-computes the old formulas independently and compares."""
+import importlib
+import sys
+
+import pytest
+
+import App
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_register"),
+    reason="native combat bindings not built")
+
+from engine.appc import native_combat as nc  # noqa: E402
+
+#: The flags Stage 3e deleted: no row may carry them any more.
+DELETED_FLAGS = ("has_sensor_getter", "has_cloak_getter",
+                 "has_real_get_shields", "has_real_is_dead",
+                 "has_parent_ship_getter", "dmg_ship")
+
+
+@pytest.fixture(autouse=True)
+def _switch():
+    nc.reset()
+    nc.configure({})
+    yield
+    nc.reset()
+    App.g_kModelPropertyManager.ClearLocalTemplates()
+
+
+def _dump(obj):
+    return _h.combat_dump(obj.__dict__["_nslot"])
+
+
+def _mro_defines(cls, name):
+    """The deleted flags' own test: implements(), re-typed here."""
+    return any(name in k.__dict__ for k in cls.__mro__)
+
+
+def _old_object_flags(cls):
+    """What _flags answered for an Object row before Stage 3e."""
+    return {
+        "has_sensor_getter": int(_mro_defines(cls, "GetSensorSubsystem")),
+        "has_cloak_getter": int(
+            getattr(cls, "GetCloakingSubsystem", None) is not None),
+        "has_real_is_dead": int(_mro_defines(cls, "IsDead")),
+        "has_real_get_shields": int(_mro_defines(cls, "GetShields")),
+    }
+
+
+def _ship(name, hardpoint):
+    ship = App.ShipClass_Create(name)
+    mod_name = "ships.Hardpoints." + hardpoint
+    App.g_kModelPropertyManager.ClearLocalTemplates()
+    if mod_name in sys.modules:
+        importlib.reload(sys.modules[mod_name])
+    else:
+        importlib.import_module(mod_name)
+    sys.modules[mod_name].LoadPropertySet(ship.GetPropertySet())
+    ship.SetupProperties()
+    return ship
+
+
+def _stock_objects():
+    from engine.appc.ai import ProximityCheck_Create
+    from engine.appc.nebula import MetaNebula_Create
+    from engine.appc.objects import DamageableObject
+    from engine.appc.placement import Waypoint_Create
+    from engine.appc.planet import Planet_Create, Sun_Create
+    from engine.rocks.rock import RockClass_Create
+    return {
+        "ShipClass": (App.ShipClass_Create("Facts Ship"), 1, 1, 0),
+        "RockClass": (RockClass_Create(2.0, seed="facts", name="Facts Rock"),
+                      1, 1, 1),
+        "DamageableObject": (DamageableObject(), 0, 1, 0),
+        "Planet": (Planet_Create(100.0, ""), 0, 0, 0),
+        "Sun": (Sun_Create(500.0, 50.0, 10.0), 0, 0, 0),
+        "MetaNebula": (MetaNebula_Create(), 0, 0, 0),
+        "Waypoint": (Waypoint_Create("Facts Waypoint", "nowhere"), 0, 0, 0),
+        "ProximityCheck": (ProximityCheck_Create(), 0, 0, 0),
+    }
+
+
+def test_object_rows_carry_the_isinstance_facts():
+    for name, (obj, ship, damageable, rock) in _stock_objects().items():
+        assert type(obj).__name__ == name
+        row = _dump(obj)
+        assert row["is_ship_class"] == ship, name
+        assert row["is_damageable"] == damageable, name
+        assert row["is_rock"] == rock, name
+        for flag in DELETED_FLAGS:
+            assert flag not in row, (name, flag)
+
+
+def test_the_facts_equal_the_old_flags_for_every_stock_object_class():
+    """recon §2: in stock, has_sensor_getter / has_cloak_getter /
+    has_real_get_shields (and dmg_ship) are exactly is_ship_class, and
+    has_real_is_dead is exactly isinstance(DamageableObject). Over every
+    engine ObjectClass, so a new class breaking the collapse fails here."""
+    from tests.unit.test_native_combat_mirror import (_all_subclasses,
+                                                      _registered_bases)
+    from engine.appc.objects import DamageableObject, ObjectClass
+    from engine.appc.ships import ShipClass
+    _registered_bases()                     # imports every engine module
+    seen = 0
+    for cls in _all_subclasses(ObjectClass):
+        if not cls.__module__.startswith("engine."):
+            continue
+        old = _old_object_flags(cls)
+        ship = int(issubclass(cls, ShipClass))
+        assert old["has_sensor_getter"] == ship, cls
+        assert old["has_cloak_getter"] == ship, cls
+        assert old["has_real_get_shields"] == ship, cls
+        assert old["has_real_is_dead"] == int(
+            issubclass(cls, DamageableObject)), cls
+        seen += 1
+    assert seen > 20
+
+
+def test_subsystem_rows_have_no_parent_ship_flag_and_a_leaf_or_aggregate():
+    from engine.appc.subsystems import iter_subsystems
+    from engine.appc.weapon_subsystems import WeaponSystem
+    kinds = set()
+    for name, hp in (("Facts Galaxy", "galaxy"), ("Facts Vorcha", "vorcha"),
+                     ("Facts Warbird", "warbird")):
+        ship = _ship(name, hp)
+        for sub in iter_subsystems(ship):
+            row = _dump(sub)
+            for flag in DELETED_FLAGS:
+                assert flag not in row, (type(sub).__name__, flag)
+            assert row["dmg_class"] == int(isinstance(sub, WeaponSystem))
+            kinds.add(type(sub).__name__)
+    assert {"PhaserSystem", "PhaserBank", "TorpedoSystem", "TorpedoTube",
+            "TractorBeamSystem", "PulseWeaponSystem", "ShieldSubsystem",
+            "SensorSubsystem", "CloakingSubsystem", "HullSubsystem",
+            "PowerSubsystem", "ImpulseEngineSubsystem"} <= kinds, kinds
+
+
+def test_register_refuses_a_subsystem_row_for_a_non_ship_subsystem():
+    class NotASubsystem:
+        pass
+    with pytest.raises(TypeError):
+        nc.register(NotASubsystem(), "Subsystem")
+
+
+def test_dmg_python_and_the_python_flag_pushers_are_gone():
+    for name in ("DMG_PYTHON", "COND_WATCH_FOREIGN", "push_has_shields",
+                 "_has_shields_flag", "_dmg_ship"):
+        assert not hasattr(nc, name), name
+
+
+# ── has_shields: derived in C++ from _max_shields (spec §2.3) ───────────────
+
+def _shields():
+    from engine.appc.subsystems import ShieldSubsystem
+    return ShieldSubsystem("Facts Shields")
+
+
+def test_has_shields_follows_max_shields_writes():
+    s = _shields()
+    assert _dump(s)["has_shields"] == s.HasShields() == 0
+    s.SetMaxShields(3, 40.0)
+    assert _dump(s)["has_shields"] == s.HasShields() == 1
+    for face in range(s.NUM_SHIELDS):
+        s.SetMaxShields(face, 0.0)
+    assert _dump(s)["has_shields"] == s.HasShields() == 0
+    s._max_shields = [0.0, 0.0, 0.0, 0.0, 0.0, 2.5]
+    assert _dump(s)["has_shields"] == s.HasShields() == 1
+    s._max_shields = [0.0] * s.NUM_SHIELDS
+    assert _dump(s)["has_shields"] == s.HasShields() == 0
+    # sum > 0, not any > 0: a negative face cancels.
+    s._max_shields = [5.0, -5.0, 0.0, 0.0, 0.0, 0.0]
+    assert _dump(s)["has_shields"] == s.HasShields() == 0
+    s._max_shields = [5.0, -4.0, 0.0, 0.0, 0.0, 0.0]
+    assert _dump(s)["has_shields"] == s.HasShields() == 1
+    # Python's own in-order float sum: 1e16 + 1.0 rounds back to 1e16.
+    s._max_shields = [1e16, 1.0, -1e16, 0.0, 0.0, 0.0]
+    assert _dump(s)["has_shields"] == s.HasShields() == 0
+
+
+def test_has_shields_at_resync_is_derived_too():
+    nc.reset()
+    s = _shields()
+    s.SetMaxShields(0, 7.0)                 # before the mirror is live
+    nc.configure({})
+    assert _dump(s)["has_shields"] == 1
+
+
+def test_a_patched_has_shields_does_not_move_the_row(monkeypatch):
+    """Appc contract: the flag is the class's fact, not the instance's or
+    a patched method's answer."""
+    from engine.appc.subsystems import ShieldSubsystem
+    s = _shields()
+    s.HasShields = lambda: 1
+    s.SetMaxShields(0, 0.0)
+    assert _dump(s)["has_shields"] == 0
+    monkeypatch.setattr(ShieldSubsystem, "HasShields", lambda self: 0)
+    s.SetMaxShields(0, 9.0)
+    assert _dump(s)["has_shields"] == 1
+
+
+def test_has_shields_is_not_writable_from_python():
+    s = _shields()
+    with pytest.raises(ValueError):
+        _h.combat_set_i(s.__dict__["_nslot"], nc._fid("has_shields"), 1)
+
+
+def test_a_bad_max_shields_write_still_raises_and_changes_nothing():
+    s = _shields()
+    s.SetMaxShields(1, 3.0)
+    with pytest.raises(TypeError):
+        s._max_shields = ["x"] * s.NUM_SHIELDS
+    assert _dump(s)["has_shields"] == 1
+    assert s._max_shields[1] == 3.0
+
+
+# ── Condition watchers: plain FloatRangeWatcher or None (spec §2.7) ─────────
+
+def _sensor():
+    from engine.appc.subsystems import SensorSubsystem
+    s = SensorSubsystem("Facts Sensors")
+    s.SetMaxCondition(100.0)
+    return s
+
+
+def test_a_foreign_watcher_class_raises_and_changes_nothing():
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+
+    class Loud(FloatRangeWatcher):
+        pass
+    s = _sensor()
+    w = s.GetConditionWatcher()
+    with pytest.raises(TypeError):
+        s._condition_watcher = Loud(1.0)
+    assert s._condition_watcher is w
+    with pytest.raises(TypeError):
+        s._combined_watcher = object()
+    assert s.__dict__["_combined_watcher"] is None
+
+
+def test_another_subsystems_watcher_raises():
+    a, b = _sensor(), _sensor()
+    w = a.GetConditionWatcher()
+    with pytest.raises(TypeError):
+        b._condition_watcher = w
+    assert b.__dict__["_condition_watcher"] is None
+    assert w._cond_owner is a
+    # The same subsystem's other slot is another slot's watcher too.
+    with pytest.raises(TypeError):
+        a._combined_watcher = w
+    assert a.__dict__["_combined_watcher"] is None
+
+
+def test_plain_watchers_and_none_are_accepted():
+    from engine.appc import effect_queue as eq
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    s = _sensor()
+    w = FloatRangeWatcher(0.5)
+    s._condition_watcher = w
+    assert w._cond_owner is s
+    s._condition_watcher = w                # re-assigning its own: fine
+    checks = nc._cond_watch_state(s, eq.WATCH_CONDITION)[0]
+    assert checks == 0
+    s._condition_watcher = None
+    assert nc._cond_watch_state(s, eq.WATCH_CONDITION)[0] \
+        == nc.COND_WATCH_NONE
+
+
+# ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
+
+def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
+    from engine.appc.ships import ShipClass
+
+    class HidesRadius(ShipClass):
+        @property
+        def _radius(self):
+            return 1.0
+
+        @_radius.setter
+        def _radius(self, value):
+            pass
+    with pytest.raises(TypeError):
+        HidesRadius()
+
+
+def test_a_class_hiding_a_mirrored_ref_raises_at_register():
+    from engine.appc.ships import ShipClass
+
+    class HidesSet(ShipClass):
+        @property
+        def _containing_set(self):
+            return self.__dict__.get("_cs")
+
+        @_containing_set.setter
+        def _containing_set(self, value):
+            self.__dict__["_cs"] = value
+    with pytest.raises(TypeError):
+        HidesSet()
+
+
+def test_torpedo_still_registers_row_less():
+    from engine.appc.projectiles import Torpedo
+    torp = Torpedo()
+    assert "_nslot" not in torp.__dict__
+    assert nc.slot(torp) is None

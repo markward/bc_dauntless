@@ -157,7 +157,7 @@
 // rowed or not.
 //
 // NATIVE ANSWERS (spec §4.3; our design, as K1 and the beam feed answer):
-//   - `target.IsDead()` on a target with no real IsDead (has_real_is_dead
+//   - `target.IsDead()` on a target with no real IsDead (is_damageable
 //     0: a planet a script set as the target) is "dead", as Python's
 //     truthy stub answered and as K1 rules;
 //   - `combat.shields_block(target)` on a target that is not a ShipClass is

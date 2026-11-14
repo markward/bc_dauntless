@@ -43,29 +43,36 @@ enum class FieldType : int32_t {
 };
 
 enum class Field : int32_t {
-    // Object: constructor data (read-only) and class flags
+    // Object: constructor data (read-only) and class flags (isinstance facts
+    // computed at registration, native_combat._flags: is_rock, is_meta_nebula
+    // here; is_damageable and is_ship_class below; Stage 3e spec §3)
     xform_index, xform_gen, obj_id,
-    has_sensor_getter, has_cloak_getter, is_rock, is_meta_nebula,
+    is_rock, is_meta_nebula,
     // Object: mirrored attributes
     _dead, _dying, _hidden, _life_time, _containing_set, o_radius, _scale,
     _sensor_subsystem, _cloaking_subsystem, _hull,
     _fbm, _seed, spheres,
     // Object: weapon-fire inputs (phase 1b K1). has_posed_parts is 1 while
     // a part's current pose is off identity (native_combat._posed_flag);
-    // has_real_is_dead is
-    // implements(obj, "IsDead"); _velocity is rebound on every SetVelocity.
-    has_posed_parts, has_real_is_dead, _velocity,
+    // is_damageable is isinstance(obj, DamageableObject): 0 makes a target
+    // read dead (`hasattr(x, "IsDead") and x.IsDead()` on a class with no
+    // IsDead is TGObject's truthy stub: a Planet or a Sun target);
+    // _velocity is rebound on every SetVelocity.
+    has_posed_parts, is_damageable, _velocity,
     _phaser_system, _pulse_weapon_system, _tractor_beam_system, _torpedo_system,
-    // Object: what the K2 beam kernel reads (phase 2). has_real_get_shields is
-    // implements(obj, "GetShields"); is_ship_class is isinstance(obj,
-    // ShipClass). _manual_target_offset is a TGPoint3 or unset. The hull box
-    // is _shield_hull_box = ((cx, cy, cz), (hx, hy, hz)); hull_box_set is 1
-    // only for exactly that shape, else 0 and the two vectors read zero.
-    has_real_get_shields, is_ship_class, _target_subsystem, _use_target_offset,
+    // Object: what the K2 beam kernel reads (phase 2). is_ship_class is
+    // isinstance(obj, ShipClass): the getters GetShields,
+    // GetSensorSubsystem and GetCloakingSubsystem are ShipClass's alone in
+    // the engine (a non-ShipClass's are TGObject's stubs), and the native hit
+    // stands in for a ShipClass's only. _manual_target_offset is a TGPoint3
+    // or unset. The hull box is _shield_hull_box = ((cx, cy, cz), (hx, hy,
+    // hz)); hull_box_set is 1 only for exactly that shape, else 0 and the
+    // two vectors read zero.
+    is_ship_class, _target_subsystem, _use_target_offset,
     _manual_target_offset, _shield_subsystem, _shield_hull_box_center,
     _shield_hull_box_half, hull_box_set,
     // Subsystem
-    has_parent_ship_getter, _condition, _max_condition, _disabled_percentage,
+    _condition, _max_condition, _disabled_percentage,
     _destroyed, _radiation_out, s_radius, _parent_subsystem, _parent_ship,
     _property, _power_factor, _base_sensor_range, _known_objects, _probe_ids,
     _cloak_state,
@@ -95,7 +102,7 @@ enum class Field : int32_t {
     launch_speed, lifetime, module_ok,
     // Subsystem: what K2 reads of a phaser bank (_length, _beam_on_countdown,
     // _dwell) and of a ShieldSubsystem (has_shields = sum(_max_shields) > 0,
-    // computed by Python's own HasShields expression).
+    // derived by the mirror from _max_shields: read-only, Stage 3e).
     _length, _beam_on_countdown, _dwell, has_shields,
     // Subsystem: a beam emitter's visuals (the native beam feed reads them):
     // ten doubles, the prism side count, and the two RGBA colours the feed
@@ -140,20 +147,21 @@ enum class Field : int32_t {
     // invincible and critical flags, membership of its bay's repair queue
     // (_in_repair_queue, kept by subsystems._RepairQueue), the class's
     // damage rules (dmg_class: native_combat.DMG_*: 0 ShipSubsystem's leaf
-    // predicates, 1 WeaponSystem's aggregate ones, -1 a class the chain
-    // hands to Python), and each condition watcher's check count
-    // (cond_watch_checks for GetConditionWatcher's, comb_watch_checks for
-    // GetCombinedPercentageWatcher's: -2 no watcher, -1 one the chain cannot
-    // stand in for) and committed `_value`. A ShieldSubsystem's faces:
+    // predicates, 1 WeaponSystem's aggregate ones; every Subsystem row is a
+    // ShipSubsystem's, native_combat.register), and each condition watcher's
+    // check count (cond_watch_checks for GetConditionWatcher's,
+    // comb_watch_checks for GetCombinedPercentageWatcher's: -2 no watcher;
+    // a slot holds only a plain adopted FloatRangeWatcher, CondWatcherField)
+    // and committed `_value`. A ShieldSubsystem's faces:
     // _current_shields and _max_shields (written IN PLACE by Python, each
     // writer pushes the whole list) and the ramp fractions (_ramp_fraction,
     // 0.0 where Python holds None, and _ramp_set 1.0 where it holds a
-    // float). Object: _hurtable (IsImmuneToDamage is `not _hurtable`) and
-    // dmg_ship (1: a ShipClass whose hit the native chain stands in for).
+    // float). Object: _hurtable (IsImmuneToDamage is `not _hurtable`); the
+    // native chain stands in for the hit of an is_ship_class row only.
     _threshold_state, _invincible, _critical, _in_repair_queue, dmg_class,
     cond_watch_checks, comb_watch_checks, cond_watch_value, comb_watch_value,
     _current_shields, _max_shields, _ramp_fraction, _ramp_set,
-    _hurtable, dmg_ship,
+    _hurtable,
     // Native damage in the kernels (Task 4): what K2's pulse reads of its
     // phaser bank (_max_damage, _max_damage_distance; its R_hit is
     // _damage_radius_factor above), and the ship's _invincible (o_invincible:
@@ -444,8 +452,7 @@ struct ObjectRow {
     // The Python object's id(), written at register and never changed (K3/
     // K4 name objects back to Python by it). Not a Field: read-only, uint64.
     uint64_t py_id = 0;
-    int64_t has_sensor_getter = 0, has_cloak_getter = 0, is_rock = 0,
-            is_meta_nebula = 0;
+    int64_t is_rock = 0, is_meta_nebula = 0;
     int64_t _dead = 0, _dying = 0, _hidden = 0;
     double _life_time = 0.0;
     int64_t _containing_set = -1;
@@ -455,11 +462,11 @@ struct ObjectRow {
     Vec3 _fbm{0, 0, 0}, _seed{0, 0, 0};
     bool fbm_set = false, seed_set = false;
     std::vector<Sphere> spheres;
-    int64_t has_posed_parts = 0, has_real_is_dead = 0;
+    int64_t has_posed_parts = 0, is_damageable = 0;
     Vec3 _velocity{0, 0, 0};
     int64_t _phaser_system = -1, _pulse_weapon_system = -1,
             _tractor_beam_system = -1, _torpedo_system = -1;
-    int64_t has_real_get_shields = 0, is_ship_class = 0;
+    int64_t is_ship_class = 0;
     int64_t _target_subsystem = -1, _use_target_offset = 0;
     Vec3 _manual_target_offset{0, 0, 0};
     bool manual_offset_set = false;
@@ -468,7 +475,7 @@ struct ObjectRow {
     int64_t hull_box_set = 0;
     int64_t arriving = 0;
     // Native damage (Field comment above).
-    int64_t _hurtable = 0, dmg_ship = 0;
+    int64_t _hurtable = 0;
     int64_t _invincible = 0;
     double _splash_damage = 0.0, _splash_damage_radius = 0.0;
     double _mass = 0.0;  // Tractors native (Field comment above)
@@ -520,7 +527,6 @@ struct ObjectRow {
 };
 
 struct SubsystemRow {
-    int64_t has_parent_ship_getter = 0;
     double _condition = 0.0, _max_condition = 0.0, _disabled_percentage = 0.0;
     int64_t _destroyed = 0, _radiation_out = 0;
     double _radius = 0.0;
@@ -585,6 +591,10 @@ struct SubsystemRow {
     int64_t _num_sides = 0;
     Vec4 _outer_shell_color{0, 0, 0, 0}, _inner_core_color{0, 0, 0, 0};
     bool outer_shell_color_set = false, inner_core_color_set = false;
+    // sum(_max_shields) > 0.0, derived by the mirror itself on every write
+    // of _max_shields (set_floats, set_float_at): ShieldSubsystem.HasShields'
+    // expression, never a Python call (Stage 3e spec §2.3; our design, Appc
+    // contract). Read-only (read_only()).
     int64_t has_shields = 0;
     // K0's inputs (Field comment above).
     double _recharge_rate = 0.0, _reload_delay = 0.0;

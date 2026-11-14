@@ -1,7 +1,9 @@
 """OwnedField (engine/appc/native_combat.py): a scalar the C++ mirror row
 owns. Python reads it back from the row (combat_get_scalar) and keeps no
-__dict__ copy while the row lives. Tested on a test-only Subsystem-kind class
-holding one existing Subsystem float field id."""
+__dict__ copy while the row lives. Tested on a test-only ShipSubsystem
+subclass (only a ShipSubsystem gets a Subsystem row, Stage 3e) holding one
+existing Subsystem float field id, made without ShipSubsystem.__init__ so
+each test registers it itself."""
 import pytest
 
 try:
@@ -14,11 +16,15 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 
 
 
-class _Owned:
+class _Owned(ShipSubsystem):
     x = nc.OwnedField(float, key="_charge_accum")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
 
 
 @pytest.fixture(autouse=True)
@@ -114,10 +120,13 @@ def test_get_scalar_is_a_required_binding():
 
 # ── Task 2: owned lists, sets and watcher values ──────────────────────────
 
-class _OwnedLists:
+class _OwnedLists(ShipSubsystem):
     faces = nc.OwnedFloatList(key="_reload_timers")
     ramp = nc.OwnedRampField(key="_ramp_fraction")
     seen = nc.OwnedNotifiedSet(key="_cannot_complete_notified")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
 
 
 def _fl(key):
@@ -453,13 +462,16 @@ class _Plain:
     """A referent the mirror cannot name: it never has a row."""
 
 
-class _OwnedRefs:
+class _OwnedRefs(ShipSubsystem):
     t = nc.OwnedRef("Object", key="_target")
     parent = nc.OwnedRef("Subsystem", key="_parent_subsystem")
     tl = nc.OwnedRefList("Object", key="_target_list")
     off = nc.OwnedOffset(key="_target_offset")
     slots = nc.OwnedFloatList(key="_reload_timers", resizable=True)
     adv = nc.OwnedFloatList(key="_reload_advanced_at", resizable=True)
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
 
 
 def _object():

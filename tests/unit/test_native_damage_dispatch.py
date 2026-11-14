@@ -3,9 +3,9 @@ they hand back to the Python reference (native damage Task 3; spec
 2026-11-02-native-damage §3 goal 4).
 
 With the switch on, combat.apply_hit, DamageableObject.DamageSystem and
-ShipSubsystem._set_condition run the native chain (damage.h) unless a
-class it stands in for was flagged at its first sight (DMG_PYTHON) or an
-input cannot be named natively; then the reference runs, and a fallback
+ShipSubsystem._set_condition run the native chain (damage.h) unless the
+hit's object is no ShipClass (is_ship_class 0) or an input cannot be named
+natively; then the reference runs, and a fallback
 leaves nothing changed. An instance attribute shadowing a method the chain
 stands in for is not obeyed, on a hit or (Stage 3d §4.3, the Appc
 contract; it used to hand back) a condition write or DamageSystem. With the switch off nothing native
@@ -206,15 +206,19 @@ def test_a_foreign_subsystem_class_is_not_honoured():
     assert nc.damage_counts()["fallbacks"] == 0
 
 
-def test_a_foreign_watcher_runs_the_reference():
+def test_a_foreign_watcher_raises_and_the_condition_write_stays_native():
+    """Stage 3e spec §2.7: before it, a foreign watcher made the condition
+    write run the reference; now its assignment raises (nothing changed)."""
     class Loud(FloatRangeWatcher):
         pass
     sensor = _ship().GetSensorSubsystem()
     nc.configure({})
-    sensor._condition_watcher = Loud(1.0)
+    with pytest.raises(TypeError):
+        sensor._condition_watcher = Loud(1.0)
+    w = sensor.GetConditionWatcher()
     sensor.SetCondition(30.0)
-    assert sensor._condition_watcher._value == 0.3
-    assert nc.damage_counts()["conditions"] == 0
+    assert w._value == 0.3
+    assert nc.damage_counts()["conditions"] == 1
 
 
 def test_a_fallback_changes_nothing_natively(monkeypatch):
@@ -269,8 +273,8 @@ def test_the_instances_map_is_set_for_the_delivery(monkeypatch):
 
 # ── A class patched after its rows were flagged (final review I-1) ─────────
 #
-# A row carries its class's rules (dmg_class / dmg_ship), computed once per
-# class. The guard watches every class that has been flagged, and the cloak
+# A row carries its class's rules (dmg_class / is_ship_class), computed once
+# per class. The guard watches every class that has been flagged, and the cloak
 # class whose IsCloaking / IsDecloaking cloak_shields_suspended calls: a
 # class whose rules no longer match its cached verdict hands back.
 

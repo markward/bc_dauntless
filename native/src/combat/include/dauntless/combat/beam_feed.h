@@ -90,7 +90,9 @@ struct BeamOut {
 //   MountUnknown   a Manual Aim pick on a posed target whose mount the mirror
 //                  cannot tell
 //   ColourUnset    a bank's outer shell or inner core colour unset
-//   Shields        a non-ShipClass target with a REAL GetShields (no port)
+//   Shields        never counted since Stage 3e: GetShields is ShipClass's
+//                  alone, so no non-ShipClass target has a real one (the
+//                  key stays, reading 0, so the counter shape is unchanged)
 //   Geometry       any other refusal of the geometry (beam_geometry.h)
 //   Error          any other exception (none is known to be reachable)
 //   Blocker        first_blocker needed Python (beam_block.h, NeedPython).
@@ -127,8 +129,8 @@ using BeamSkips = std::array<int64_t, static_cast<size_t>(BeamSkip::kCount)>;
 // appended only once it is whole, so a skip leaves no half pair.
 //
 // A target that is not a ShipClass is answered as combat.shields_block
-// answers it when its GetShields is TGObject's stub (has_real_get_shields
-// 0): the stub, HasShields() and IsOn() are truthy, IsDisabled() is truthy,
+// answers it for TGObject's stub GetShields (is_ship_class 0): the stub,
+// HasShields() and IsOn() are truthy, IsDisabled() is truthy,
 // so False -- the beam ends on the hull trace, the sphere or the aim point
 // as for any unshielded target.
 void build_beam_feed(Mirror& m, const std::vector<int64_t>& ships,

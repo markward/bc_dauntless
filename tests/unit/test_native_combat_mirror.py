@@ -104,13 +104,12 @@ def test_every_sensor_field_writes_through():
     cloak = ship.GetCloakingSubsystem()
     assert sensors is not None and cloak is not None
 
-    # The class flags the Python probes with implements / isinstance.
+    # The class facts (isinstance, Stage 3e).
     row = _dump(ship)
-    assert row["has_sensor_getter"] == 1
-    assert row["has_cloak_getter"] == 1
+    assert row["is_ship_class"] == 1 and row["is_damageable"] == 1
     assert row["is_rock"] == 0 and row["is_meta_nebula"] == 0
     assert row["obj_id"] == ship.GetObjID()
-    assert _dump(sensors)["has_parent_ship_getter"] == 1
+    assert _dump(sensors)["power_kind"] == 0      # a PoweredSubsystem
 
     # Object references and the property row (registered lazily).
     for field in ("_sensor_subsystem", "_cloaking_subsystem", "_hull"):
@@ -325,7 +324,7 @@ def test_unconfigured_pushes_nothing_then_resync_catches_up():
     row = _dump(sub)
     assert row["_base_sensor_range"] == 777.25
     assert row["_condition"] == 0.5
-    assert row["has_parent_ship_getter"] == 1
+    assert row["power_kind"] == 0               # the class facts, too
     sub.SetBaseSensorRange(555.5)               # live: pushed at once
     assert _dump(sub)["_base_sensor_range"] == 555.5
 
@@ -555,7 +554,7 @@ def _ref_hider():
     from engine.appc.ships import ShipClass
 
     class RefHider(ShipClass):
-        """Hides ONLY a ref field: its row stays, the field reads -2."""
+        """Hides ONLY a ref field."""
         @property
         def _containing_set(self):
             return self.__dict__.get("_cs")
@@ -566,30 +565,21 @@ def _ref_hider():
     return RefHider
 
 
-def test_hidden_ref_field_reads_unrepresentable():
+def test_hidden_ref_field_raises_at_registration():
+    """Stage 3e spec §3: a class other than Torpedo hiding a mirrored field
+    raises at registration (before it, a hidden ref read -2 on a row)."""
     nc.configure({})
-    ship = _ref_hider()()
-    assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
-    pSet = App.SetClass_Create()
-    pSet.AddObjectToSet(ship, "RefHider")
-    assert ship.GetContainingSet() is pSet
-    assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
-    nc.audit_mirror()
-    assert nc.audit_failures() == []           # -2 is right: no false failure
-    _h.combat_set_ref(_slot(ship), nc._fid("_containing_set"), _slot(pSet))
-    nc.audit_mirror()                          # a real handle: no false pass
-    assert ("RefHider", "_containing_set") in nc.audit_failures()
+    with pytest.raises(TypeError):
+        _ref_hider()()
 
 
-def test_hidden_ref_field_reads_unrepresentable_after_resync():
-    ship = _ref_hider()()                      # registered while off
-    nc.configure({})
-    assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
+def test_hidden_ref_field_raises_while_unconfigured_too():
+    with pytest.raises(TypeError):
+        _ref_hider()()                         # registered while off
 
 
-def test_hidden_scalar_field_takes_no_row():
-    """A hidden scalar has no "cannot name" value: like an unencodable value
-    (NativeField._push), the object gets no row and takes the Python path."""
+def test_hidden_scalar_field_takes_no_row_for_a_torpedo_only():
+    """Torpedo is row-less by design (its own table mirrors it)."""
     from engine.appc.projectiles import Torpedo
     for env in ({}, {"DAUNTLESS_NATIVE_AUDIT": "1"}):
         nc.configure(env)

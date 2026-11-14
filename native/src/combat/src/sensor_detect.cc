@@ -175,10 +175,9 @@ bool _out_of_action(const Mirror& m, int64_t ship) {
     if (ship == -1) return false;
     const ObjectRow& o = obj(m, ship);
     // implements(ship, "IsDying") / ("IsDead"): DamageableObject surface.
-    // The mirror can prove it only for a ShipClass (has_sensor_getter:
-    // GetSensorSubsystem is ShipClass's alone, and ShipClass is a
+    // The mirror answers it for a ShipClass (is_ship_class; ShipClass is a
     // DamageableObject). Any other parent goes to the Python.
-    if (!o.has_sensor_getter) fall_back("parent ship is not a ShipClass row");
+    if (!o.is_ship_class) fall_back("parent ship is not a ShipClass row");
     // DamageableObject.IsDying (objects.py:886) / IsDead (objects.py:912).
     const bool dying = (o._dying != 0) || (o._life_time < kDyingThreshold);
     const bool dead = o._dead != 0;
@@ -197,10 +196,9 @@ bool is_offline_after_condition(const Mirror& m, const SubsystemRow& sub) {
     const SubsystemRow* parent =
         sub_ref(m, sub._parent_subsystem, "_parent_subsystem");
     if (parent && parent->_radiation_out) return true;
-    if (sub.has_parent_ship_getter) {
-        if (_out_of_action(m, GetParentShip(m, sub))) return true;
-    }
-    return false;
+    // implements(sub, "GetParentShip"): every ShipSubsystem's (and every
+    // Subsystem row is one, native_combat.register).
+    return _out_of_action(m, GetParentShip(m, sub));
 }
 
 namespace {
@@ -245,9 +243,10 @@ bool IsObjectKnown(const SubsystemRow& sensors, const ObjectRow& obj_row) {
                               sensors._known_objects.end(), obj_row.obj_id);
 }
 
-// ShipClass.GetSensorSubsystem behind `implements(ship, ...)`.
+// ShipClass.GetSensorSubsystem behind `implements(ship, ...)`: ShipClass's
+// alone in the engine (is_ship_class).
 const SubsystemRow* GetSensorSubsystem(const Mirror& m, const ObjectRow& o) {
-    if (!o.has_sensor_getter) return nullptr;
+    if (!o.is_ship_class) return nullptr;
     return sub_ref(m, o._sensor_subsystem, "_sensor_subsystem");
 }
 
@@ -269,7 +268,8 @@ void _set_latched(Mirror& m, int64_t observer, int64_t target, bool broken) {
 
 // sensor_detection._cloak_subsystem (sensor_detection.py:188)
 const SubsystemRow* _cloak_subsystem(const Mirror& m, const ObjectRow& target) {
-    if (!target.has_cloak_getter) return nullptr;  // getattr(type(target), ...)
+    // getattr(type(target), "GetCloakingSubsystem"): ShipClass's alone.
+    if (!target.is_ship_class) return nullptr;
     return sub_ref(m, target._cloaking_subsystem, "_cloaking_subsystem");
 }
 

@@ -46,7 +46,7 @@ struct World {
         store.set_position(i, g, x, y, z);
         const int64_t h = m.register_row(Kind::Object, i, g, next_id++);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_ref(h, Field::_containing_set, in_set);
         m.set_f(h, Field::o_radius, 2.0);
         return h;
@@ -280,10 +280,10 @@ TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     EXPECT_EQ(w.guide(h).status, St::done);
     EXPECT_EQ(w.guide(h).n_writes, 0);
     w.m.set_i(tgt, Field::_dead, 0);
-    w.m.set_i(tgt, Field::has_real_is_dead, 0);
+    w.m.set_i(tgt, Field::is_damageable, 0);
     EXPECT_EQ(w.guide(h).status, St::done);
     EXPECT_EQ(w.guide(h).n_writes, 0);
-    w.m.set_i(tgt, Field::has_real_is_dead, 1);
+    w.m.set_i(tgt, Field::is_damageable, 1);
     // An unrepresentable row field the guide reads.
     w.m.torpedoes().set_unrepresentable(h, TorpField::_last_target_vel);
     EXPECT_EQ(w.guide(h).status, St::need_guide);

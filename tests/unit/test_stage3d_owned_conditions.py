@@ -305,10 +305,11 @@ def test_condition_watcher_reads_row_after_native_damage(monkeypatch):
         eq.reset()
 
 
-def test_foreign_watcher_still_refused():
-    """A watcher that is not a plain FloatRangeWatcher is never adopted:
-    the row says COND_WATCH_FOREIGN, the native write refuses it and the
-    Python body commits the value into the watcher's own dict."""
+def test_foreign_watcher_raises_and_the_native_chain_keeps_the_subsystem():
+    """Stage 3e spec §2.7: a watcher that is not a plain FloatRangeWatcher
+    is refused at its assignment (TypeError, nothing changed), so the
+    subsystem's writes stay native. Before it, the row read
+    COND_WATCH_FOREIGN and the Python body committed the write."""
     from engine.appc import effect_queue as eq
     from engine.appc.float_range_watcher import FloatRangeWatcher
 
@@ -319,13 +320,13 @@ def test_foreign_watcher_still_refused():
     try:
         _ship, sensor = _sensor_on_ship("ForeignWatch")
         w = Foreign(1.0)
-        sensor._condition_watcher = w
+        with pytest.raises(TypeError):
+            sensor._condition_watcher = w
         assert w._cond_owner is None
+        assert sensor.__dict__["_condition_watcher"] is None
         assert _watch_row(sensor, eq.WATCH_CONDITION)[0] \
-            == nc.COND_WATCH_FOREIGN
-        assert nc.set_condition(sensor, 5.0) is False
-        sensor.SetCondition(5.0)                # the Python body
-        assert w.__dict__["_value"] == 5.0 / 200.0
+            == nc.COND_WATCH_NONE
+        assert nc.set_condition(sensor, 5.0) is True
         assert sensor.GetCondition() == 5.0
     finally:
         eq.reset()

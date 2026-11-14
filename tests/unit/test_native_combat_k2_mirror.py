@@ -149,7 +149,7 @@ def test_k2_fields_write_through(arena):
 
     # Class flags
     g = _dump(galaxy)
-    assert g["is_ship_class"] == 1 and g["has_real_get_shields"] == 1
+    assert g["is_ship_class"] == 1 and g["is_damageable"] == 1
 
     # Bank: _length (SetProperty), countdown (StartFiring, UpdateCharge),
     # dwell (accumulate / take).
@@ -206,7 +206,7 @@ def test_class_flags_for_non_ship_objects(arena):
         pytest.skip("no ObjectClass_Create")
     nc.register(obj, "Object")
     d = _dump(obj)
-    assert d["is_ship_class"] == 0 and d["has_real_get_shields"] == 0
+    assert d["is_ship_class"] == 0 and d["is_damageable"] == 0
 
 
 def test_set_max_shields_pushes_has_shields(arena):
@@ -237,11 +237,11 @@ def test_set_max_shields_pushes_has_shields(arena):
     assert nc.audit_failures() == [], nc.audit_failures()
 
 
-def test_unrepresentable_has_shields_at_row_build_drops_the_row():
-    """A row built (here: resync when native comes on) for a shield
-    generator whose HasShields() answers something int() rejects is dropped
-    -- the Python path from then on -- as push_has_shields does, rather than
-    the build raising."""
+def test_an_overridden_has_shields_does_not_move_the_row():
+    """Stage 3e spec §2.3 (the Appc contract): the row derives has_shields
+    from _max_shields at every push, resync included; a subclass's own
+    HasShields is not obeyed and never drops the row (before it, an answer
+    int() rejected dropped the row at build)."""
     from engine.appc.subsystems import ShieldSubsystem
 
     class OddShields(ShieldSubsystem):
@@ -254,8 +254,10 @@ def test_unrepresentable_has_shields_at_row_build_drops_the_row():
     good.SetMaxShields(0, 3.0)
     nc.configure({})
     assert nc._enabled
-    assert "_nslot" not in odd.__dict__
+    assert _dump(odd)["has_shields"] == 1
     assert _dump(good)["has_shields"] == 1
+    odd.SetMaxShields(0, 0.0)
+    assert _dump(odd)["has_shields"] == 0
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 

@@ -69,10 +69,8 @@ struct World {
     // A ShipClass row with a SensorSubsystem of BaseSensorRange `range`.
     int64_t ship(double x, double y, double z, double range = 100.0) {
         int64_t h = object(x, y, z);
-        m.set_i(h, Field::has_sensor_getter, 1);
-        m.set_i(h, Field::has_cloak_getter, 1);
+        m.set_i(h, Field::is_ship_class, 1);
         int64_t s = m.register_row(Kind::Subsystem);
-        m.set_i(s, Field::has_parent_ship_getter, 1);
         m.set_f(s, Field::_condition, 1.0);
         m.set_f(s, Field::_max_condition, 1.0);
         m.set_f(s, Field::_disabled_percentage, 0.25);
@@ -620,7 +618,6 @@ TEST(SensorDetect, UnrepresentableRefsFallBack) {
     int64_t planet = w.object(0, 0, 0);
     w.m.set_ref(o, Field::_sensor_subsystem, w.m.register_row(Kind::Subsystem));
     int64_t sub = w.m.get_ref(o, Field::_sensor_subsystem);
-    w.m.set_i(sub, Field::has_parent_ship_getter, 1);
     w.m.set_f(sub, Field::_condition, 1.0);
     w.m.set_f(sub, Field::_max_condition, 1.0);
     w.m.set_f(sub, Field::_base_sensor_range, 10.0);

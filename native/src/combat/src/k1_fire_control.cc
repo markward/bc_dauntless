@@ -86,7 +86,7 @@ bool xform_ok(const Mirror& m, const ObjectRow& o) {
 // pre-scan requires.
 bool object_dead(const Mirror& m, int64_t h) {
     if (h >= 0)
-        if (const ObjectRow* o = m.object(h); o && !o->has_real_is_dead)
+        if (const ObjectRow* o = m.object(h); o && !o->is_damageable)
             return true;
     return ship_dead(m, h);
 }
@@ -736,7 +736,7 @@ std::optional<K1NoFire> Walker::gate_prescan(int64_t sys,
     }
     const ObjectRow* so = objrow(ship);
     if (!so) return K1NoFire::StaleRow;
-    if (!so->has_real_is_dead) return K1NoFire::StubOrUnplaced;
+    if (!so->is_damageable) return K1NoFire::StubOrUnplaced;
     if (!xform_ok(m_, *so)) return K1NoFire::StubOrUnplaced;
     if (pump_ship != -1) {  // the pump's own `ship` (the range gate)
         const ObjectRow* po = objrow(pump_ship);
@@ -747,7 +747,7 @@ std::optional<K1NoFire> Walker::gate_prescan(int64_t sys,
         if (held != -1 && !ho) return K1NoFire::StaleRow;
         // No real IsDead: the IsDead gate reads it as dead (object_dead) and
         // stops the system before anything else of it is read.
-        if (ho && ho->has_real_is_dead) {
+        if (ho && ho->is_damageable) {
             if (!xform_ok(m_, *ho)) return K1NoFire::StubOrUnplaced;
             // The phaser range gate runs AFTER can_detect (which writes its
             // memo and latch): everything it reads must be answerable here,
@@ -787,7 +787,7 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
     for (const int64_t t : s->_target_list) {
         const ObjectRow* to = objrow(t);
         if (!to) return K1NoFire::StaleRow;
-        if (!to->has_real_is_dead) continue;   // pruned: dead (object_dead)
+        if (!to->is_damageable) continue;   // pruned: dead (object_dead)
         if (!xform_ok(m_, *to)) return K1NoFire::StubOrUnplaced;
         if (!to->_dead) any_alive = true;
     }

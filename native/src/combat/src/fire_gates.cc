@@ -263,7 +263,7 @@ bool ship_dead(const Mirror& m, int64_t ship) {
     if (!o) fall_back("ship handle is stale, freed or not an Object");
     // hasattr(ship, "IsDead") is vacuously true on a stub; only a real IsDead
     // is answered here.
-    if (!o->has_real_is_dead) fall_back("ship has no real IsDead");
+    if (!o->is_damageable) fall_back("ship has no real IsDead");
     return o->_dead != 0;  // DamageableObject.IsDead (objects.py:916)
 }
 

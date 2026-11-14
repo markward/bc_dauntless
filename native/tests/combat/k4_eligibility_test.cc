@@ -27,7 +27,7 @@ struct World {
         auto [i, g] = store.alloc();
         store.set_position(i, g, x, 0.0, 0.0);
         const int64_t h = m.register_row(Kind::Object, i, g, -1, py_id);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_i(h, Field::is_ship_class, 1);
         m.set_ref(h, Field::_containing_set, in_set);
         m.set_f(h, Field::o_radius, radius);
@@ -213,7 +213,7 @@ TEST(StepScan, LeavesOutEachShipItCannotRepresent) {
     EXPECT_EQ(w.scan.ships, (std::vector<int64_t>{a, b}));
     EXPECT_EQ(w.scan.index, (std::vector<int64_t>{0, 1}));
     EXPECT_TRUE(w.scan.excluded.empty());  // a duplicate's row stays in
-    w.m.set_i(d, Field::has_real_is_dead, 0);
+    w.m.set_i(d, Field::is_damageable, 0);
     EXPECT_EQ(w.scan_ships({a, d, b}), 1);
     EXPECT_EQ(w.excluded(ScanWhy::is_dead), 1);
     EXPECT_EQ(w.scan.ships, (std::vector<int64_t>{a, b}));
@@ -221,7 +221,7 @@ TEST(StepScan, LeavesOutEachShipItCannotRepresent) {
     EXPECT_EQ(w.scan.excluded, (std::vector<int64_t>{d}));
     // Not a ShipClass: an engine class (ProximityCheck) may answer
     // GetRadius from another attribute.
-    w.m.set_i(d, Field::has_real_is_dead, 1);
+    w.m.set_i(d, Field::is_damageable, 1);
     w.m.set_i(d, Field::is_ship_class, 0);
     EXPECT_EQ(w.scan_ships({a, d}), 1);
     EXPECT_EQ(w.excluded(ScanWhy::not_ship), 1);

@@ -688,9 +688,9 @@ def test_guide_unvouched_inputs_need_guide(world):
         _row(t), _h.combat_torp_field_names()["_last_seen_target_pos"])
     assert ask() == "guide"
     t._last_seen_target_pos = None
-    _h.combat_set_i(_slot(w.tgt_a1), nc._fid("has_real_is_dead"), 0)
+    _h.combat_set_i(_slot(w.tgt_a1), nc._fid("is_damageable"), 0)
     assert ask() == "done"
-    _h.combat_set_i(_slot(w.tgt_a1), nc._fid("has_real_is_dead"), 1)
+    _h.combat_set_i(_slot(w.tgt_a1), nc._fid("is_damageable"), 1)
     assert ask() == "done"
     t._target_ship = object()
     assert ask() == "guide"

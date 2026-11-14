@@ -519,14 +519,11 @@ def test_forced_decloak_state_is_native():
 @pytest.mark.usefixtures("_stage")
 def test_unfinishable_repair_item_is_skipped():
     """A worked item whose condition write the native chain cannot finish
-    (a condition watcher of a foreign type) is passed over and counted, a
-    REPAIR_ITEM skip (the Appc contract: no Python hand-back); the items
-    before and after it are repaired with the same share."""
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-
-    class _Foreign(FloatRangeWatcher):
-        pass
-
+    (its row names a property template the mirror cannot: a foreign
+    condition watcher, the old trigger, raises at its assignment since
+    Stage 3e) is passed over and counted, a REPAIR_ITEM skip (the Appc
+    contract: no Python hand-back); the items before and after it are
+    repaired with the same share."""
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
         ship = ships[1]
@@ -537,7 +534,8 @@ def test_unfinishable_repair_item_is_skipped():
         a, b, c = subs[:3]
         for sub in (a, b, c):
             sub.SetCondition(sub.GetMaxCondition() * 0.5)
-        b._condition_watcher = _Foreign()
+        nc._h.combat_set_ref(b.__dict__["_nslot"], nc._fid("_property"),
+                             nc.REF_UNREPRESENTABLE)
         effect_queue.boundary()
         bay._queue.clear()
         bay._queue.extend([a, b, c])

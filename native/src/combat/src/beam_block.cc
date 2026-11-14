@@ -70,13 +70,11 @@ std::optional<Vec3> view_offset(const BeamBlockInputs& in, int64_t set) {
 }
 
 // combat.shields_block(c) for a candidate: beam_feed's feed_shields_block
-// rule. No real GetShields: the stub chain answers False. A non-ShipClass
-// with a real one has no port.
+// rule. Not a ShipClass: its GetShields is the stub, whose chain answers
+// False.
 bool candidate_shields_block(const BeamBlockInputs& in, int64_t c) {
     const ObjectRow& r = row(in.m, c, "candidate");
-    if (!r.has_real_get_shields) return false;
-    if (!r.is_ship_class)
-        need_python("a non-ShipClass candidate with a real GetShields");
+    if (!r.is_ship_class) return false;
     return shields_block(in.m, c, in.npc_shields_off, in.player);
 }
 
@@ -118,8 +116,8 @@ std::optional<BeamBlocker> walk(const BeamBlockInputs& in, int64_t shooter,
         if (c == shooter || c == target) continue;
         const ObjectRow& r = row(m, c, "candidate");
         // if hasattr(c, "IsDead") and c.IsDead(): continue
-        // (a stub IsDead records telemetry: Python's)
-        if (!r.has_real_is_dead) need_python("a candidate with no real IsDead");
+        // (a stub IsDead records telemetry: Python's; is_damageable 0)
+        if (!r.is_damageable) need_python("a candidate with no real IsDead");
         if (r._dead) continue;
         // if c.IsHidden(): continue
         if (r._hidden) continue;

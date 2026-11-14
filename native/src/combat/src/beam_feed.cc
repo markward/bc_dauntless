@@ -95,21 +95,18 @@ std::optional<Vec3> view_offset(const Mirror& m, const BeamFeedCtx& ctx,
 }
 
 // ── combat.shields_block, for any target ────────────────────────────────────
-// A target whose GetShields is TGObject's stub (has_real_get_shields 0: a
-// plain DamageableObject, any non-ship) is answered here, as Python answers
-// it: `shields = ship.GetShields()` is a truthy _Stub; HasShields() and
-// IsOn() are truthy _Stubs (no early return); IsDisabled() is a truthy _Stub
-// -> return False. (An object that is no TGObject at all has no GetShields:
-// None -> False too.) A ShipClass is beam_geometry's shields_block; a
-// non-ShipClass with a REAL GetShields has no port and is skipped. The K2
-// kernel keeps beam_geometry's refusal for both: it hands such a target to
-// Python, which this feed cannot.
+// A target that is not a ShipClass (is_ship_class 0: a plain
+// DamageableObject, any non-ship) has TGObject's stub GetShields, answered
+// here as Python answers it: `shields = ship.GetShields()` is a truthy
+// _Stub; HasShields() and IsOn() are truthy _Stubs (no early return);
+// IsDisabled() is a truthy _Stub -> return False. (An object that is no
+// TGObject at all has no GetShields: None -> False too.) A ShipClass is
+// beam_geometry's shields_block. GetShields is ShipClass's alone in the
+// engine, so no class has a real one the feed cannot answer (Stage 3e).
 bool feed_shields_block(const Mirror& m, const BeamFeedCtx& ctx,
                         int64_t target) {
     const ObjectRow& t = obj(m, target);
-    if (!t.has_real_get_shields) return false;
-    if (!t.is_ship_class)
-        skip(BeamSkip::Shields, "a non-ShipClass target with a real GetShields");
+    if (!t.is_ship_class) return false;
     return shields_block(m, target, ctx.npc_shields_off, ctx.player);
 }
 

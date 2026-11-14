@@ -34,13 +34,12 @@ constexpr int64_t kCloakCloaked = 2;
 constexpr int64_t kPowerKindCloak = 2;
 constexpr int64_t kPowerKindPlant = 3;
 
-// A ShipClass row whose IsDead is the real one: the only kind of object the
-// items answer for (anything else: the Python body).
+// A ShipClass row whose IsDead is the real one (is_damageable; its
+// GetCloakingSubsystem is real too): the only kind of object the items
+// answer for (anything else: the Python body).
 const ObjectRow* ship_row(const Mirror& m, int64_t h) {
     const ObjectRow* o = m.object(h);
-    if (!o || !o->is_ship_class || !o->has_cloak_getter ||
-        !o->has_real_is_dead)
-        return nullptr;
+    if (!o || !o->is_ship_class || !o->is_damageable) return nullptr;
     return o;
 }
 
@@ -252,7 +251,7 @@ void render_feed_ships(const Mirror& m, const DarkState& dark,
         const ObjectRow* o = m.object(r.ship);
         // Everything that can fall back is read before any op: a ship either
         // takes the whole item here or none of it.
-        if (!o || !o->is_ship_class || !o->has_real_is_dead ||
+        if (!o || !o->is_ship_class || !o->is_damageable ||
             o->xform_index < 0) {
             fallback.push_back(i);
             continue;

@@ -39,9 +39,6 @@ struct World {
         store.set_rotation(xi, xg, kIdentity);
         ship = m.register_row(Kind::Object, xi, xg, 1);
         m.set_i(ship, Field::is_ship_class, 1);
-        m.set_i(ship, Field::has_real_get_shields, 1);
-        m.set_i(ship, Field::has_cloak_getter, 1);
-        m.set_i(ship, Field::dmg_ship, 1);
         m.set_i(ship, Field::_hurtable, 1);
         m.set_f(ship, Field::_scale, 1.0);
         m.set_fv(ship, Field::_shield_hull_box_center, {0.0, 0.0, 0.0});
@@ -54,7 +51,6 @@ struct World {
         m.set_ref(ship, Field::_hull, hull);
         sensor = subsystem(200.0, {0.0, 1.5, 0.0}, 0.5);
         shields = subsystem(100.0, {0.0, 0.0, -3.0}, 0.0);
-        m.set_i(shields, Field::has_shields, 1);
         m.set_i(shields, Field::_is_on, 1);
         m.set_floats(shields, Field::_current_shields,
                      {1000, 1000, 1000, 1000, 1000, 1000});
@@ -419,51 +415,37 @@ TEST(Damage, SetMaxConditionSeedsTheConditionOnlyWhenAtMax) {
     EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 0);
 }
 
-TEST(Damage, SetMaxConditionOnAClassThePythonOwnsLeavesNothingToUndo) {
-    // stock() is read before any write: the refusal changes nothing, and
-    // what `out` held before the call is kept.
+TEST(Damage, SetMaxConditionRefusalLeavesNothingToUndo) {
+    // A refusal after the first write (the watcher's percentage reads a
+    // _property the mirror cannot name) rolls the session back: nothing
+    // changed, and what `out` held before the call is kept.
     World w;
     DamageOut out;
     set_condition(w.m, w.sensor, 150.0, -1, -1, out);
     const size_t entries = out.entries.size(), undo = out.undo.size();
-    w.m.set_i(w.sensor, Field::dmg_class, kDmgPython);
-    EXPECT_THROW(set_max_condition(w.m, w.sensor, 300.0, out), ClassRefused);
+    w.m.set_i(w.sensor, Field::cond_watch_checks, 0);   // handed out
+    w.m.set_ref(w.sensor, Field::_property, kRefUnrepresentable);
+    EXPECT_THROW(set_max_condition(w.m, w.sensor, 300.0, out),
+                 std::invalid_argument);
     EXPECT_EQ(w.cond(w.sensor), 150.0);
     EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 200.0);
     EXPECT_EQ(out.entries.size(), entries);
     EXPECT_EQ(out.undo.size(), undo);
 }
 
-TEST(Damage, AClassThePythonOwnsFallsBack) {
+TEST(Damage, AHitOnAnObjectThatIsNoShipClassIsAClassRefusal) {
+    // The native hit stands in for a ShipClass's only (is_ship_class: Stage
+    // 3e merged dmg_ship into it). Every Subsystem row is a ShipSubsystem's,
+    // so the condition chain has no class refusal left.
     World w;
-    w.m.set_i(w.sensor, Field::dmg_class, kDmgPython);
     DamageOut out;
-    EXPECT_THROW(set_condition(w.m, w.sensor, 10.0, -1, -1, out),
-                 std::invalid_argument);
-    w.m.set_i(w.sensor, Field::dmg_class, kDmgLeaf);
-    w.m.set_i(w.sensor, Field::cond_watch_checks, kWatchForeign);
-    EXPECT_THROW(set_condition(w.m, w.sensor, 10.0, -1, -1, out),
-                 std::invalid_argument);
-    EXPECT_EQ(w.cond(w.sensor), 200.0);
-    w.m.set_i(w.ship, Field::dmg_ship, 0);
-    EXPECT_THROW(apply_hit(w.m, w.hit(1.0, {0, 0, 0}), {}, out),
-                 std::invalid_argument);
-}
-
-TEST(Damage, ACloakWhoseClassPythonOwnsFallsBack) {
-    // shields_block reads the cloak's state for cloak_shields_suspended,
-    // which calls the class's IsCloaking / IsDecloaking.
-    World w;
-    const int64_t cloak = w.subsystem(100.0, {0, 0, 0}, 0.0);
-    w.m.set_ref(w.ship, Field::_cloaking_subsystem, cloak);
-    DamageOut out;
-    apply_hit(w.m, w.hit(1.0, {0.0, 1.0, 0.0}), {}, out);
-    w.m.set_i(cloak, Field::dmg_class, kDmgPython);
-    const double before = w.face(0);
-    DamageOut again;
-    EXPECT_THROW(apply_hit(w.m, w.hit(1.0, {0.0, 1.0, 0.0}), {}, again),
-                 std::invalid_argument);
-    EXPECT_EQ(w.face(0), before);
+    w.m.set_i(w.ship, Field::is_ship_class, 0);
+    EXPECT_THROW(apply_hit(w.m, w.hit(1.0, {0, 0, 0}), {}, out), ClassRefused);
+    EXPECT_TRUE(out.entries.empty());
+    EXPECT_TRUE(out.undo.empty());
+    w.m.set_i(w.ship, Field::is_ship_class, 1);
+    apply_hit(w.m, w.hit(1.0, {0, 0, 0}), {}, out);
+    EXPECT_FALSE(out.undo.empty());
 }
 
 // ── Representability (phase 6 follow-up 3: no per-tick patch scan) ──────────

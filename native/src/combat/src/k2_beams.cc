@@ -584,7 +584,7 @@ std::optional<K2Refusal> Walker::child_why(int64_t bank) const {
 bool Walker::target_dead(int64_t target) const {
     const ObjectRow* t = objrow(target);
     if (!t) throw std::invalid_argument("combat K2: target row is gone");
-    if (!t->has_real_is_dead) return true;
+    if (!t->is_damageable) return true;
     return t->_dead != 0;
 }
 

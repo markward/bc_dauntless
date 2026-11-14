@@ -5700,9 +5700,9 @@ PyObject* combat_dmg_damage_system(PyObject*, PyObject* const* args,
     if (!dmg_fast_ctx_ok(ctx) || !PyFloat_CheckExact(amount) ||
         !PyType_Check(ship_subsystem))
         Py_RETURN_NONE;
-    // isinstance(sub, ShipSubsystem): a subsystem of another class has no
-    // port (the class reason, as the chain's DMG_PYTHON). The type's MRO
-    // answers the common case without calling Python.
+    // isinstance(sub, ShipSubsystem): an object of another class (an SDK
+    // call can pass anything) has no row and no port (the class reason). The
+    // type's MRO answers the common case without calling Python.
     if (!PyObject_TypeCheck(sub,
                             reinterpret_cast<PyTypeObject*>(ship_subsystem))) {
         const int is_sub = PyObject_IsInstance(sub, ship_subsystem);

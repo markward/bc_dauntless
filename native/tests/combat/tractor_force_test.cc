@@ -84,7 +84,7 @@ struct World {
         store.set_rotation(xi, xg, rot);
         const int64_t h = m.register_row(Kind::Object, xi, xg);
         m.set_i(h, Field::is_ship_class, ship ? 1 : 0);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::_mass, mass);
         m.set_f(h, Field::o_radius, radius);
         return h;
@@ -330,7 +330,7 @@ TEST(TractorForce, OneBadTargetSkipsOnlyItself) {
         w.m.set_ids(sys, Field::_children,
                     {w.m.get_ids(sys, Field::_children)[0], b2});
         if (stub) {
-            w.m.set_i(bad, Field::has_real_is_dead, 0);
+            w.m.set_i(bad, Field::is_damageable, 0);
         } else {
             const ObjectRow* o = w.m.object(bad);
             w.store.free(static_cast<uint32_t>(o->xform_index),

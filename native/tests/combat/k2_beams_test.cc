@@ -93,7 +93,7 @@ struct World {
         auto [i, g] = store.alloc();
         store.set_position(i, g, x, y, z);
         const int64_t h = m.register_row(Kind::Object, i, g, next_id++);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::_life_time, 1.0e9);
         m.set_ref(h, Field::_containing_set, set);
         m.set_f(h, Field::o_radius, 5.0);
@@ -106,15 +106,13 @@ struct World {
                  double z = 0.0) {
         const int64_t h = object(name, x, y, z);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::has_real_get_shields, 1);
-        m.set_i(h, Field::has_sensor_getter, 1);
-        m.set_i(h, Field::has_cloak_getter, 1);
         return h;
     }
+    // A cloak: only a ShipClass has one (is_ship_class).
     void cloak(int64_t obj) {
+        m.set_i(obj, Field::is_ship_class, 1);
         const int64_t c = m.register_row(Kind::Subsystem);
         m.set_i(c, Field::_cloak_state, 2);  // cloaked
-        m.set_i(obj, Field::has_cloak_getter, 1);
         m.set_ref(obj, Field::_cloaking_subsystem, c);
     }
     // A powered, healthy phaser system on `ship_h`.
@@ -123,7 +121,6 @@ struct World {
         names[s] = name;
         m.set_i(s, Field::weapon_kind, 1);
         m.set_i(s, Field::_is_on, 1);
-        m.set_i(s, Field::has_parent_ship_getter, 1);
         m.set_ref(s, Field::_parent_ship, ship_h);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
@@ -138,7 +135,6 @@ struct World {
         const int64_t b = m.register_row(Kind::Subsystem);
         names[b] = name;
         m.set_i(b, Field::weapon_kind, 5);
-        m.set_i(b, Field::has_parent_ship_getter, 1);
         m.set_ref(b, Field::_parent_subsystem, sys);
         m.set_f(b, Field::_max_condition, 100.0);
         m.set_f(b, Field::_condition, 100.0);
@@ -269,7 +265,6 @@ namespace {
 // A target the hit can damage: hurtable, stood in for, a critical hull of
 // 1000 and no shield generator; no other subsystem (an empty mount order).
 int64_t damageable(World& w, int64_t target, double hull_max = 1000.0) {
-    w.m.set_i(target, Field::dmg_ship, 1);
     w.m.set_i(target, Field::_hurtable, 1);
     const int64_t hull = w.m.register_row(Kind::Subsystem);
     w.names[hull] = w.name(target) + ".hull";
@@ -446,7 +441,7 @@ TEST(K2, StubIsDeadIsDeadNatively) {
     // dropped (no contact). No refusal.
     World w;
     const auto s = w.scene(true);
-    w.m.set_i(s.target, Field::has_real_is_dead, 0);
+    w.m.set_i(s.target, Field::is_damageable, 0);
     const int64_t b1 = w.bank("b1", s.sys, s.target, false, 0.4);
     w.begin({s.ship});
     EXPECT_EQ(w.run_to_done(), (World::V{"DONE"}));
@@ -1145,7 +1140,7 @@ TEST(K2, NoAimRestEvaluatesShieldsNatively) {
                          static_cast<uint32_t>(w.m.get_i(s.target, Field::xform_gen)),
                          0.0, 0.0, 0.0);
     const int64_t sh = w.m.register_row(Kind::Subsystem);
-    w.m.set_i(sh, Field::has_shields, 1);
+    w.m.set_floats(sh, Field::_max_shields, {1.0});  // has_shields: sum > 0
     w.m.set_i(sh, Field::_is_on, 1);
     w.m.set_f(sh, Field::_max_condition, 100.0);
     w.m.set_f(sh, Field::_condition, 100.0);
@@ -1515,7 +1510,7 @@ TEST(K2Pulse, WhatTheKernelCannotApplyIsRefused) {
         if (c.reason == K2Refusal::pulse_level)
             w.m.set_i(s.sys, Field::_power_level, 3);  // IndexError
         if (c.reason == K2Refusal::pulse_fallback)
-            w.m.set_i(s.target, Field::dmg_ship, 0);   // no port
+            w.m.set_i(s.target, Field::is_ship_class, 0);  // no port
         begin_pulse(w, {s.ship}, p);
         EXPECT_EQ(w.run_to_done(), (World::V{"DONE"}));
         EXPECT_TRUE(w.raw.hits.empty());
@@ -1627,7 +1622,7 @@ TEST(K2Pulse, DONECarriesEveryPulse) {
     arm(w, s.bank, 100.0, 60.0);
     w.m.set_i(s.sys, Field::_power_level, 1);
     const int64_t stub = w.ship("stub", 0.0, 80.0, 0.0);
-    w.m.set_i(stub, Field::has_real_is_dead, 0);
+    w.m.set_i(stub, Field::is_damageable, 0);
     w.bank("b1", s.sys, stub, true);
     const int64_t b2 = w.bank("b2", s.sys, s.target, true, 0.6);
     arm(w, b2, 100.0, 60.0);
@@ -1715,7 +1710,7 @@ TEST(K2Blocker, ABlockerTheMirrorCannotDecideIsUnblocked) {
     World w;
     const auto s = w.scene(true);
     const int64_t prop = w.ship("prop", 300.0, 0.0, 0.0);
-    w.m.set_i(prop, Field::has_real_is_dead, 0);
+    w.m.set_i(prop, Field::is_damageable, 0);
     const int64_t blocker = w.ship("blocker", 0.0, 22.0, 0.0);
     w.host.hit = TraceHit{{0.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 20.0f};
     K2Context ctx = blocker_ctx(w);

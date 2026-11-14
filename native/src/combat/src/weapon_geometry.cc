@@ -279,7 +279,7 @@ std::optional<Vec3> _resolve_torpedo_aim_point(const Mirror& m, int64_t tube,
     if (target == -1) return std::nullopt;
     const ObjectRow& t = obj(m, target);
     // IsDead on a class without one is a stub that records telemetry.
-    if (!t.has_real_is_dead) fall_back("target has no real IsDead");
+    if (!t.is_damageable) fall_back("target has no real IsDead");
     if (t._dead) return std::nullopt;
     const SubsystemRow& tb = sub(m, tube);
     if (!tb.target_offset_set) return world_location(m, t);

@@ -204,12 +204,14 @@ def test_class_flags_name_each_weapon_kind(arena):
                 seen.add(type(obj))
     assert seen == set(kinds)
     assert _dump(galaxy.GetSensorSubsystem())["weapon_kind"] == 0
-    assert _dump(galaxy)["has_real_is_dead"] == 1
-    # A plain object has no real IsDead (its stub would record telemetry).
+    assert _dump(galaxy)["is_damageable"] == 1
+    # A plain object has no real IsDead (its stub would record telemetry):
+    # it is no DamageableObject.
     from engine.appc.objects import ObjectClass
     from engine.core.ids import implements
     plain = ObjectClass()
-    assert _dump(plain)["has_real_is_dead"] == int(implements(plain, "IsDead"))
+    assert _dump(plain)["is_damageable"] == int(implements(plain, "IsDead"))
+    assert _dump(plain)["is_damageable"] == 0
 
 
 # ── Write-through ────────────────────────────────────────────────────────────
@@ -463,9 +465,9 @@ def test_posed_parts_flag_follows_force_pose(arena):
 
 def test_reclassify_repushes_the_flags(arena):
     galaxy, _, _ = arena
-    _h.combat_set_i(_slot(galaxy), nc._fid("has_real_is_dead"), 0)
+    _h.combat_set_i(_slot(galaxy), nc._fid("is_damageable"), 0)
     nc.reclassify(galaxy)
-    assert _dump(galaxy)["has_real_is_dead"] == 1
+    assert _dump(galaxy)["is_damageable"] == 1
 
 
 def test_weapon_fields_and_is_on_push(arena):

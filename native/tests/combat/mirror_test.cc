@@ -405,7 +405,6 @@ TEST(MirrorK2, ShipRefsAndOffsets) {
     EXPECT_TRUE(f.m.get_fv(o, Field::_manual_target_offset).empty());
     f.m.set_i(o, Field::_use_target_offset, 1);
     f.m.set_i(o, Field::is_ship_class, 1);
-    f.m.set_i(o, Field::has_real_get_shields, 1);
     EXPECT_EQ(f.m.object(o)->_use_target_offset, 1);
     EXPECT_EQ(f.m.object(o)->is_ship_class, 1);
 }
@@ -425,13 +424,41 @@ TEST(MirrorK2, HullBoxIsTwoVectorsAndAFlag) {
     EXPECT_EQ(r->hull_box_set, 1);
 }
 
+// ShieldSubsystem.HasShields (`sum(self._max_shields) > 0.0`), derived by
+// the mirror on every write of _max_shields (Stage 3e spec §2.3): never
+// written from outside, so a patched HasShields cannot move it.
+TEST(MirrorK2, HasShieldsIsDerivedFromMaxShields) {
+    Fixture f;
+    const int64_t s = f.m.register_row(Kind::Subsystem);
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 0);   // no faces yet
+    f.m.set_floats(s, Field::_max_shields, {0, 0, 0, 0, 0, 0});
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 0);
+    f.m.set_float_at(s, Field::_max_shields, 4, 25.0);
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 1);
+    f.m.set_float_at(s, Field::_max_shields, 4, 0.0);
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 0);
+    // A sum, not "any face": a negative face cancels (Python's own sum).
+    f.m.set_floats(s, Field::_max_shields, {5.0, -5.0, 0, 0, 0, 0});
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 0);
+    f.m.set_floats(s, Field::_max_shields, {5.0, -4.0, 0, 0, 0, 0});
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 1);
+    // In order, from 0.0: 1e16 + 1 rounds back to 1e16, so the sum is 0
+    // (CPython 3.11's float sum is the same plain left-to-right sum).
+    f.m.set_floats(s, Field::_max_shields, {1e16, 1.0, -1e16});
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 0);
+    f.m.set_floats(s, Field::_max_shields, {});
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 0);
+    EXPECT_THROW(f.m.set_i(s, Field::has_shields, 1), std::invalid_argument);
+    EXPECT_EQ(f.m.get_i(s, Field::has_shields), 0);
+}
+
 TEST(MirrorK2, BankAndShieldFields) {
     Fixture f;
     int64_t s = f.m.register_row(Kind::Subsystem);
     f.m.set_f(s, Field::_length, 3.5);
     f.m.set_f(s, Field::_beam_on_countdown, 0.66);
     f.m.set_f(s, Field::_dwell, 0.125);
-    f.m.set_i(s, Field::has_shields, 1);
+    f.m.set_floats(s, Field::_max_shields, {0, 0, 2.0, 0, 0, 0});
     const SubsystemRow* r = f.m.subsystem(s);
     EXPECT_EQ(r->_length, 3.5);
     EXPECT_EQ(r->_beam_on_countdown, 0.66);

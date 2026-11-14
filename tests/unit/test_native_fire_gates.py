@@ -578,13 +578,13 @@ def test_stub_is_dead_ship_falls_back(world):
     bank = w.phasers[0]
     parent = bank._parent_subsystem
     parent.TurnOn()
-    _h.combat_set_i(_slot(w.galaxy), nc._fid("has_real_is_dead"), 0)
+    _h.combat_set_i(_slot(w.galaxy), nc._fid("is_damageable"), 0)
     with pytest.raises(ValueError):
         _native(bank, 1.0)
     # Parent off returns before the ship is read, as in Python.
     parent.TurnOff()
     assert tuple(_native(bank, 1.0)) == (False, False)
-    _h.combat_set_i(_slot(w.galaxy), nc._fid("has_real_is_dead"), 1)
+    _h.combat_set_i(_slot(w.galaxy), nc._fid("is_damageable"), 1)
     parent.TurnOn()
     _native(bank, 1.0)
 

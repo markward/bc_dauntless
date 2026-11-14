@@ -29,8 +29,7 @@ struct World {
     int64_t ship() {
         int64_t s = m.register_row(Kind::Object, -1, -1, 1);
         m.set_i(s, Field::is_ship_class, 1);
-        m.set_i(s, Field::has_cloak_getter, 1);
-        m.set_i(s, Field::has_real_is_dead, 1);
+        m.set_i(s, Field::is_damageable, 1);
         m.set_f(s, Field::_life_time, 1.0e9);
         return s;
     }
@@ -198,7 +197,7 @@ TEST(render_feed, RunningLevelsFallBack) {
     const int64_t unrep = w.ship();
     w.m.set_ref(unrep, Field::_power_subsystem, kRefUnrepresentable);
     const int64_t stub_dead = w.ship();
-    w.m.set_i(stub_dead, Field::has_real_is_dead, 0);
+    w.m.set_i(stub_dead, Field::is_damageable, 0);
     const int64_t odd_power = w.ship();
     w.m.set_ref(odd_power, Field::_power_subsystem, w.sub(0));
     std::vector<std::pair<int64_t, double>> levels;
@@ -238,7 +237,7 @@ int64_t feed_ship(World& w) {
 int64_t slotted_ship(World& w, int64_t index = 7, int64_t gen = 3) {
     int64_t s = w.m.register_row(Kind::Object, index, gen, 1);
     w.m.set_i(s, Field::is_ship_class, 1);
-    w.m.set_i(s, Field::has_real_is_dead, 1);
+    w.m.set_i(s, Field::is_damageable, 1);
     w.m.set_f(s, Field::_life_time, 1.0e9);
     return s;
 }
@@ -390,7 +389,7 @@ TEST(render_feed, ShipFeedFallsBack) {
     const int64_t not_ship = slotted_ship(w);
     w.m.set_i(not_ship, Field::is_ship_class, 0);
     const int64_t stub_dead = slotted_ship(w);
-    w.m.set_i(stub_dead, Field::has_real_is_dead, 0);
+    w.m.set_i(stub_dead, Field::is_damageable, 0);
     const int64_t no_slot = feed_ship(w);           // xform_index -1
     const int64_t odd_set = slotted_ship(w);
     w.m.set_ref(odd_set, Field::_containing_set, kRefUnrepresentable);
@@ -897,7 +896,7 @@ struct EmitWorld {
         w.store.set_position(slot.first, slot.second, pos[0], pos[1], pos[2]);
         ship = w.m.register_row(Kind::Object, slot.first, slot.second, 1);
         w.m.set_i(ship, Field::is_ship_class, 1);
-        w.m.set_i(ship, Field::has_real_is_dead, 1);
+        w.m.set_i(ship, Field::is_damageable, 1);
         w.m.set_f(ship, Field::_life_time, 1.0e9);
         ies = w.sub(0);
         w.m.set_f(ies, Field::_max_speed, 6.0);

@@ -182,9 +182,9 @@ double world_radius(const Mirror& m, int64_t object) {
 bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
                    int64_t player) {
     const ObjectRow& t = obj(m, target);
-    // Anything else goes through TGObject.__getattr__ stubs.
-    if (!t.is_ship_class || !t.has_real_get_shields)
-        fall_back("target is not a ShipClass with a real GetShields");
+    // Anything else goes through TGObject.__getattr__ stubs (GetShields is
+    // ShipClass's alone in the engine).
+    if (!t.is_ship_class) fall_back("target is not a ShipClass");
     const int64_t sref = t._shield_subsystem;  // ship.GetShields()
     if (sref == -1) return false;
     if (sref == kRefUnrepresentable || !m.subsystem(sref))
@@ -194,8 +194,8 @@ bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
     if (!shields._is_on) return false;        // IsOn
     if (shield_is_disabled(shields)) return false;
     if (shield_is_destroyed(shields)) return false;
-    // cloak_shields_suspended (combat.py:580)
-    if (!t.has_cloak_getter) fall_back("target has no real GetCloakingSubsystem");
+    // cloak_shields_suspended (combat.py:580): a ShipClass's
+    // GetCloakingSubsystem is real.
     const int64_t cref = t._cloaking_subsystem;
     if (cref != -1) {
         if (cref == kRefUnrepresentable || !m.subsystem(cref))

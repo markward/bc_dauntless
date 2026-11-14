@@ -140,7 +140,7 @@ def test_detect_bindings_answer_from_rows():
     with pytest.raises(ValueError):
         _h.combat_in_reach(o, t)
     # An unrepresentable sensor ref is never read as None.
-    _h.combat_set_i(o, f["has_sensor_getter"], 1)
+    _h.combat_set_i(o, f["is_ship_class"], 1)
     _h.combat_set_ref(o, f["_sensor_subsystem"], -2)
     with pytest.raises(ValueError):
         _h.combat_effective_sensor_range(o)

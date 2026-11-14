@@ -22,8 +22,6 @@ constexpr FieldInfo kInfo[] = {
     {"xform_index", Kind::Object, FieldType::I},
     {"xform_gen", Kind::Object, FieldType::I},
     {"obj_id", Kind::Object, FieldType::I},
-    {"has_sensor_getter", Kind::Object, FieldType::I},
-    {"has_cloak_getter", Kind::Object, FieldType::I},
     {"is_rock", Kind::Object, FieldType::I},
     {"is_meta_nebula", Kind::Object, FieldType::I},
     {"_dead", Kind::Object, FieldType::I},
@@ -40,13 +38,12 @@ constexpr FieldInfo kInfo[] = {
     {"_seed", Kind::Object, FieldType::Vec3},
     {"spheres", Kind::Object, FieldType::Spheres},
     {"has_posed_parts", Kind::Object, FieldType::I},
-    {"has_real_is_dead", Kind::Object, FieldType::I},
+    {"is_damageable", Kind::Object, FieldType::I},
     {"_velocity", Kind::Object, FieldType::Vec3},
     {"_phaser_system", Kind::Object, FieldType::Ref},
     {"_pulse_weapon_system", Kind::Object, FieldType::Ref},
     {"_tractor_beam_system", Kind::Object, FieldType::Ref},
     {"_torpedo_system", Kind::Object, FieldType::Ref},
-    {"has_real_get_shields", Kind::Object, FieldType::I},
     {"is_ship_class", Kind::Object, FieldType::I},
     {"_target_subsystem", Kind::Object, FieldType::Ref},
     {"_use_target_offset", Kind::Object, FieldType::I},
@@ -55,7 +52,6 @@ constexpr FieldInfo kInfo[] = {
     {"_shield_hull_box_center", Kind::Object, FieldType::Vec3},
     {"_shield_hull_box_half", Kind::Object, FieldType::Vec3},
     {"hull_box_set", Kind::Object, FieldType::I},
-    {"has_parent_ship_getter", Kind::Subsystem, FieldType::I},
     {"_condition", Kind::Subsystem, FieldType::F},
     {"_max_condition", Kind::Subsystem, FieldType::F},
     {"_disabled_percentage", Kind::Subsystem, FieldType::F},
@@ -172,7 +168,6 @@ constexpr FieldInfo kInfo[] = {
     {"_ramp_fraction", Kind::Subsystem, FieldType::FloatList},
     {"_ramp_set", Kind::Subsystem, FieldType::FloatList},
     {"_hurtable", Kind::Object, FieldType::I},
-    {"dmg_ship", Kind::Object, FieldType::I},
     {"_max_damage", Kind::Subsystem, FieldType::F},
     {"_max_damage_distance", Kind::Subsystem, FieldType::F},
     {"_invincible", Kind::Object, FieldType::I},
@@ -414,7 +409,22 @@ bool read_only(Field f) {
            f == Field::_drift_velocity_state ||
            f == Field::_target_angular_velocity_setpoint_state ||
            f == Field::_angular_velocity_state ||
-           f == Field::_target_angular_velocity_fraction_state;
+           f == Field::_target_angular_velocity_fraction_state ||
+           f == Field::has_shields;  // derived from _max_shields
+}
+
+// ShieldSubsystem.HasShields (subsystems.py): `1 if sum(self._max_shields) >
+// 0.0 else 0`. CPython 3.11's sum of floats is a plain left-to-right double
+// sum from 0 (no compensation), so this is the same value bit for bit
+// (platform: a later CPython's compensated sum could differ only where the
+// faces cancel). Re-derived on every write of _max_shields (Stage 3e spec
+// §2.3; our design: the flag is the row's fact, never a Python call).
+template <class R> void derive_after_floats(R&, Field) {}
+void derive_after_floats(SubsystemRow& r, Field f) {
+    if (f != Field::_max_shields) return;
+    double sum = 0.0;
+    for (const double v : r._max_shields) sum += v;
+    r.has_shields = sum > 0.0 ? 1 : 0;
 }
 
 // Per-row-type field lookups; the generic overloads find nothing.
@@ -441,16 +451,13 @@ double* fptr(ObjectRow& r, Field f) {
 int64_t* iptr(ObjectRow& r, Field f) {
     switch (f) {
         case Field::has_posed_parts: return &r.has_posed_parts;
-        case Field::has_real_is_dead: return &r.has_real_is_dead;
-        case Field::has_real_get_shields: return &r.has_real_get_shields;
+        case Field::is_damageable: return &r.is_damageable;
         case Field::is_ship_class: return &r.is_ship_class;
         case Field::_use_target_offset: return &r._use_target_offset;
         case Field::hull_box_set: return &r.hull_box_set;
         case Field::xform_index: return &r.xform_index;
         case Field::xform_gen: return &r.xform_gen;
         case Field::obj_id: return &r.obj_id;
-        case Field::has_sensor_getter: return &r.has_sensor_getter;
-        case Field::has_cloak_getter: return &r.has_cloak_getter;
         case Field::is_rock: return &r.is_rock;
         case Field::is_meta_nebula: return &r.is_meta_nebula;
         case Field::_dead: return &r._dead;
@@ -458,7 +465,6 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::_hidden: return &r._hidden;
         case Field::arriving: return &r.arriving;
         case Field::_hurtable: return &r._hurtable;
-        case Field::dmg_ship: return &r.dmg_ship;
         case Field::o_invincible: return &r._invincible;
         case Field::_current_angular_velocity_state:
             return &r._current_angular_velocity_state;
@@ -628,7 +634,6 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::_arc_set: return &r._arc_set;
         case Field::module_ok: return &r.module_ok;
         case Field::has_shields: return &r.has_shields;
-        case Field::has_parent_ship_getter: return &r.has_parent_ship_getter;
         case Field::_destroyed: return &r._destroyed;
         case Field::_radiation_out: return &r._radiation_out;
         case Field::_cloak_state: return &r._cloak_state;
@@ -1004,7 +1009,7 @@ void Mirror::set_f(int64_t h, Field f, double v) {
 
 void Mirror::set_i(int64_t h, Field f, int64_t v) {
     if (info(f).type != FieldType::I) bad("not an int field", f);
-    if (read_only(f)) bad("read-only (constructor data)", f);
+    if (read_only(f)) bad("read-only (constructor data or derived)", f);
     visit(h, info(f).kind, [&](auto& row) {
         int64_t* p = iptr(row, f);
         if (!p) bad("field not on this row", f);
@@ -1176,6 +1181,7 @@ void Mirror::set_floats(int64_t h, Field f, const std::vector<double>& v) {
         auto* p = flptr(row, f);
         if (!p) bad("field not on this row", f);
         *p = v;
+        derive_after_floats(row, f);
     });
     ++epoch_;
 }
@@ -1186,6 +1192,7 @@ void Mirror::set_float_at(int64_t h, Field f, size_t index, double v) {
         auto* p = flptr(row, f);
         if (!p) bad("field not on this row", f);
         p->at(index) = v;
+        derive_after_floats(row, f);
     });
     ++epoch_;
 }

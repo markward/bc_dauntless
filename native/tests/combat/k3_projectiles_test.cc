@@ -110,15 +110,12 @@ struct World {
         auto [i, g] = store.alloc();
         store.set_position(i, g, x, y, z);
         const int64_t h = m.register_row(Kind::Object, i, g, next_id++);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::_life_time, 1.0e9);
         m.set_ref(h, Field::_containing_set, in_set == -3 ? set : in_set);
         m.set_f(h, Field::o_radius, 2.0);
         m.set_f(h, Field::_scale, 1.0);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::has_real_get_shields, 1);
-        m.set_i(h, Field::has_sensor_getter, 1);
-        m.set_i(h, Field::has_cloak_getter, 1);
         names[h] = name;
         return h;
     }
@@ -132,7 +129,7 @@ struct World {
     // Shields up, and a 1x1x1 half-extent hull box at the ship's centre.
     void shields(int64_t ship_h) {
         const int64_t s = m.register_row(Kind::Subsystem);
-        m.set_i(s, Field::has_shields, 1);
+        m.set_floats(s, Field::_max_shields, {1.0});  // has_shields: sum > 0
         m.set_i(s, Field::_is_on, 1);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
@@ -736,7 +733,7 @@ TEST(K3Projectiles, AStubIsDeadTargetIsDead) {
     World w;
     w.listed("X", 0, 500, 0);
     const int64_t s = w.ship("S", 0, 100, 0);
-    w.m.set_i(s, Field::has_real_is_dead, 0);
+    w.m.set_i(s, Field::is_damageable, 0);
     const int64_t t = w.torp("T", {0, 0, 0}, {0, 60, 0}, s);
     w.begin();
     const K3Record r = w.done();
@@ -1075,7 +1072,8 @@ TEST(K3Projectiles, NarrowRefusalsFlyOn) {
     World w;
     const int64_t x = w.listed("X", 0, 50, 0);
     w.shields(x);
-    w.m.set_i(x, Field::has_real_get_shields, 0);  // shields_block refused
+    // shields_block refused: a shield generator the mirror cannot name.
+    w.m.set_ref(x, Field::_shield_subsystem, kRefUnrepresentable);
     const int64_t a = w.torp("A", {0, 40, 0}, {0, 600, 0});
     w.begin();
     K3Record r = w.done();
@@ -1177,7 +1175,6 @@ namespace {
 // A ship the hit can damage: hurtable, stood in for, a critical hull and no
 // other subsystem.
 int64_t hull_of(World& w, int64_t ship, double hull_max) {
-    w.m.set_i(ship, Field::dmg_ship, 1);
     w.m.set_i(ship, Field::_hurtable, 1);
     const int64_t hull = w.m.register_row(Kind::Subsystem);
     w.m.set_f(hull, Field::_max_condition, hull_max);
@@ -1273,8 +1270,10 @@ TEST(K3Hits, ABubbleHitsShieldPointIsItsHitPoint) {
     w.shields(x);
     w.m.set_floats(w.m.get_ref(x, Field::_shield_subsystem),
                    Field::_current_shields, {0, 0, 0, 0, 0, 0});
+    // A face with capacity keeps HasShields (derived: sum > 0); every face
+    // is empty, so the bubble absorbs nothing.
     w.m.set_floats(w.m.get_ref(x, Field::_shield_subsystem),
-                   Field::_max_shields, {0, 0, 0, 0, 0, 0});
+                   Field::_max_shields, {1, 0, 0, 0, 0, 0});
     w.m.set_floats(w.m.get_ref(x, Field::_shield_subsystem),
                    Field::_ramp_fraction, {0, 0, 0, 0, 0, 0});
     w.m.set_floats(w.m.get_ref(x, Field::_shield_subsystem),
@@ -1324,7 +1323,7 @@ TEST(K3Hits, AHitItCannotApplyIsRefusedAndTheNextApplied) {
         if (c.reason == K3Refusal::hit_unrepresentable)
             w.m.set_mount_order(x, {kRefUnrepresentable});
         if (c.reason == K3Refusal::hit_fallback)
-            w.m.set_i(x, Field::dmg_ship, 0);
+            w.m.set_i(x, Field::is_ship_class, 0);  // no port
         std::vector<K3Applied> out;
         const uint32_t bit = 1u << static_cast<int>(c.reason);
         EXPECT_EQ(w.k.apply_hits(p, out), bit);

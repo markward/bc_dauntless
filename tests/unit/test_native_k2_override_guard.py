@@ -65,8 +65,8 @@ ROLES = (
 # this definition.
 ALLOWED = {
     "engine.appc.objects.DamageableObject.IsDead":
-        "ported: the mirror's per-object has_real_is_dead flag "
-        "(implements(obj, 'IsDead')) makes the kernel read the row's "
+        "ported: the mirror's per-object is_damageable fact "
+        "(isinstance(obj, DamageableObject)) makes the kernel read the row's "
         "`_dead` exactly as DamageableObject.IsDead does, and ASK is_dead "
         "for a target without it",
     "engine.appc.characters.CharacterClass.IsHidden":
@@ -77,7 +77,7 @@ ALLOWED = {
     "engine.appc.ai.ProximityCheck.GetRadius":
         "unreachable: GetRadius is read only for a bank's TARGET (the sphere "
         "tier's world_radius). A ProximityCheck has no real IsDead "
-        "(has_real_is_dead 0), so the kernel ASKs is_dead, the stub reads "
+        "(is_damageable 0), so the kernel ASKs is_dead, the stub reads "
         "dead and the bank stops before any trace; a ProximityCheck is never "
         "a ship, a bank, a system or a locked subsystem",
 }

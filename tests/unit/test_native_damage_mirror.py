@@ -10,12 +10,12 @@ hold, pushed at every writer.
   ShipSubsystem     _threshold_state, _invincible, _critical,
                     _in_repair_queue (kept by _RepairQueue), and each
                     condition watcher's check count and value
-                    (`cond_watch_*` / `comb_watch_*`: -2 no watcher, -1 a
-                    watcher the native chain cannot stand in for)
+                    (`cond_watch_*` / `comb_watch_*`: -2 no watcher; a
+                    foreign one raises at its assignment, Stage 3e)
   ShipClass         _hurtable
-  class flags       dmg_class (Subsystem) and dmg_ship (Object): which
-                    stock rules the class follows, -1 / 0 for one the
-                    native chain must hand to Python
+  class facts       dmg_class (Subsystem) and is_ship_class (Object): which
+                    stock rules the class follows, is_ship_class 0 for an
+                    object whose hit the native chain hands to Python
 
 Each writer is checked against the row itself (combat_dump), and the audit
 (audit_mirror) must agree.
@@ -232,12 +232,17 @@ def test_the_audit_checks_an_adopted_watcher_by_its_check_count_only(
     assert nc.audit_failures() == [("SensorSubsystem", "cond_watch_checks")]
 
 
-def test_a_watcher_the_chain_cannot_stand_in_for_reads_minus_one():
+def test_a_watcher_the_chain_cannot_stand_in_for_raises():
+    """Stage 3e spec §2.7: before it such a watcher read -1 and the chain
+    handed the subsystem's writes to Python."""
     class Odd(FloatRangeWatcher):
         pass
     sensor = _ship().GetSensorSubsystem()
-    sensor._condition_watcher = Odd()
-    assert _row(sensor)["cond_watch_checks"] == -1
+    with pytest.raises(TypeError):
+        sensor._condition_watcher = Odd()
+    assert _row(sensor)["cond_watch_checks"] == -2
+    sensor._condition_watcher = FloatRangeWatcher()
+    assert _row(sensor)["cond_watch_checks"] == 0
     sensor._condition_watcher = None
     assert _row(sensor)["cond_watch_checks"] == -2
     _clean()
@@ -248,7 +253,7 @@ def test_hurtable_and_the_class_flags_are_mirrored():
     assert _row(ship)["_hurtable"] == 1
     ship.SetHurtable(0)
     assert _row(ship)["_hurtable"] == 0
-    assert _row(ship)["dmg_ship"] == 1
+    assert _row(ship)["is_ship_class"] == 1
     assert _row(ship.GetSensorSubsystem())["dmg_class"] == nc.DMG_LEAF
     assert _row(ship.GetShields())["dmg_class"] == nc.DMG_LEAF
     system = ws.PhaserSystem("Phasers")

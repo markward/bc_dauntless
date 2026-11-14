@@ -34,7 +34,7 @@ namespace dauntless::combat {
 enum class ScanWhy : int32_t {
     no_row,     // an entry with no Object row (binding)
     stale,      // its handle names no live Object row
-    is_dead,    // no real IsDead (has_real_is_dead 0)
+    is_dead,    // no real IsDead (is_damageable 0)
     not_ship,   // not a ShipClass (an engine ObjectClass subclass may
                 // answer GetRadius from elsewhere: ProximityCheck)
     duplicate,  // the same row listed again (the first stays in)

@@ -183,23 +183,20 @@ TEST(BeamGeometry, WorldRadiusScalesOnlyForAFinitePositiveScale) {
 TEST(BeamGeometry, ShieldsBlockFallsBackForNonShips) {
     World w;
     const int64_t s = w.ship(0.0, 0.0, 0.0);
-    w.m.set_i(s, Field::has_real_get_shields, 1);
     w.m.set_i(s, Field::is_ship_class, 0);
     EXPECT_THROW(shields_block(w.m, s, false, -1), std::invalid_argument);
+    // A ShipClass's GetShields is real (Stage 3e: is_ship_class alone).
     w.m.set_i(s, Field::is_ship_class, 1);
-    w.m.set_i(s, Field::has_real_get_shields, 0);
-    EXPECT_THROW(shields_block(w.m, s, false, -1), std::invalid_argument);
+    EXPECT_FALSE(shields_block(w.m, s, false, -1));  // no shield subsystem
 }
 
 TEST(BeamGeometry, ShieldsBlockPredicateOrder) {
     World w;
     const int64_t s = w.ship(0.0, 0.0, 0.0);
-    w.m.set_i(s, Field::has_real_get_shields, 1);
-    w.m.set_i(s, Field::has_cloak_getter, 1);
     EXPECT_FALSE(shields_block(w.m, s, false, -1));  // no shield subsystem
     const int64_t sh = w.m.register_row(Kind::Subsystem);
     w.m.set_ref(s, Field::_shield_subsystem, sh);
-    w.m.set_i(sh, Field::has_shields, 1);
+    w.m.set_floats(sh, Field::_max_shields, {1.0});  // has_shields: sum > 0
     w.m.set_i(sh, Field::_is_on, 1);
     EXPECT_TRUE(shields_block(w.m, s, false, -1));
     // The dev cheat: down for everyone but the player.

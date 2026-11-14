@@ -604,7 +604,7 @@ def test_shields_block_throws_for_unrepresentable_targets(world):
         nc.register(obj, "Object")
         with pytest.raises(ValueError):
             _h.combat_test_shields_block(_slot(obj), False, -1)
-    _h.combat_set_i(_slot(w.vorcha), nc._fid("has_real_get_shields"), 0)
+    _h.combat_set_i(_slot(w.vorcha), nc._fid("is_ship_class"), 0)
     with pytest.raises(ValueError):
         _h.combat_test_shields_block(_slot(w.vorcha), False, -1)
     with pytest.raises(ValueError):

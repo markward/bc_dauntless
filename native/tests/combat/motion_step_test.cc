@@ -159,7 +159,6 @@ TEST(MotionStep, RefusalWritesNothingAndTheWalkGoesOn) {
     // Object row that is not a ShipClass (_out_of_action cannot prove it).
     const int64_t ies = w.m.register_row(Kind::Subsystem);
     const int64_t not_a_ship = w.m.register_row(Kind::Object);
-    w.m.set_i(ies, Field::has_parent_ship_getter, 1);
     w.m.set_ref(ies, Field::_parent_ship, not_a_ship);
     w.m.set_ref(c, Field::_impulse_engine_subsystem, ies);
     const double speed = w.m.object(c)->_current_speed;
@@ -214,7 +213,6 @@ TEST(MotionStep, DroppedImpulseRefStopsForPython) {
     w.m.unregister_row(prop);
     check("pod _property row gone");
     w.m.set_ref(pod, Field::_property, -1);
-    w.m.set_i(ies2, Field::has_parent_ship_getter, 1);
     w.m.set_ref(ies2, Field::_parent_ship, kRefUnrepresentable);
     check("engine _parent_ship -2");
 }
