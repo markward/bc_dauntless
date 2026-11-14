@@ -7894,9 +7894,6 @@ class HostController:
             self.session.teardown(self.renderer)
         # The native combat step scan holds the old mission's ships_list.
         _native_combat.clear_step()
-        # Frees and off-main pushes still pending land now, before the next
-        # mission builds a row (spec 2026-11-03 ruling R2).
-        _native_combat.drain()
         reset_mission_state(self.renderer)
         reset_sdk_globals()
         # A mission swap mid-warp would otherwise leak the WarpVFX manager
@@ -7938,6 +7935,12 @@ class HostController:
             pass
         if self.panel_registry is not None:
             self.panel_registry.invalidate_all()
+        # Frees and off-main pushes still pending land now, before the next
+        # mission builds a row (spec 2026-11-03 ruling R2). AFTER the resets
+        # above, not before: reset_mission_state and reset_sdk_globals drop
+        # the old mission's last references, and frees they record would
+        # otherwise wait past the swap for the next tick boundary.
+        _native_combat.drain()
         assert self.loader is not None, "HostController.loader must be set"
         try:
             self.session = self.loader.load(name)

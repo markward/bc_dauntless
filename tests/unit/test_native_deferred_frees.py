@@ -448,6 +448,29 @@ def test_the_dev_mission_swap_drains():
     assert nc.pending_frees() == []
 
 
+def test_the_dev_mission_swap_drains_what_its_resets_free(monkeypatch):
+    """reset_mission_state drops the old mission's last references: the
+    frees they record land in the swap too, not at the next tick boundary.
+    The drain used to run before the resets, so whatever an earlier test
+    left in mission state was freed after it and this file's swap test
+    failed in suite order."""
+    import engine.host_loop as hl
+    held = [_object()]                 # mission state holding a mirror row
+    h = held[0].__dict__["_nslot"]
+    _forget(held[0])
+    real = hl.reset_mission_state
+
+    def reset(renderer):
+        real(renderer)
+        held.clear()                   # its last reference goes here
+        gc.collect()
+
+    monkeypatch.setattr(hl, "reset_mission_state", reset)
+    _dev_swap()
+    assert not _live(h)
+    assert nc.pending_frees() == []
+
+
 def test_a_mission_change_drains():
     from engine.core import mission_change
     from tests.helpers.mission_change_fixtures import (
