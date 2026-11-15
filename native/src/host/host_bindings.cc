@@ -6728,9 +6728,9 @@ std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
 }  // namespace dauntless::host::native_roster
 
 // ── The AI memos: version guard, self-test and switch ───────────────────────
-// The native AI keeps three memos of verdicts Python decided (`stockmemo`,
-// `surfacememo` and readers' remembered stock types) and one fast walk
-// (rating's crew scan). They read CPython 3.11 internals: a dict's
+// The native AI keeps two memos of verdicts Python decided (`stockmemo`,
+// `surfacememo`), both about SDK code and the SDK module's globals
+// [SDK-forced]. They read CPython 3.11 internals: a dict's
 // ma_version_tag (deprecated in 3.12, gone in 3.14), _PyDict_HasOnlyStringKeys
 // (internal from 3.13) and a type's tp_version_tag. Compiled for any other
 // Python they are OFF: every query answers "ask Python" (None, a miss, not
@@ -6790,7 +6790,8 @@ bool run_self_test() {
     if (PyDict_DelItem(d.p, key.p) < 0) return false;
     const unsigned long long t3 = dict_tag(d.p);
     if (t0 == t1 || t1 == t2 || t2 == t3) return false;
-    // ... and the str-keys test the crew walk relies on answers both ways.
+    // ... and the str-keys test stockmemo's instance half relies on answers
+    // both ways.
     if (PyDict_SetItem(d.p, key.p, one.p) < 0 || !only_str_keys(d.p)) return false;
     if (PyDict_SetItem(d.p, one.p, one.p) < 0 || only_str_keys(d.p)) return false;
     // 2. A class setattr moves the class's tag and its subclass's.
@@ -6835,17 +6836,11 @@ void ensure() {
 }
 
 // Whether the memos may answer. The first call runs the self-test, which
-// allocates: never first from a stretch that must not run Python (quiet()).
+// allocates: never first from a stretch that must not run Python.
 bool on() {
     const State& s = state();
     if (!s.ready) ensure();
     return s.self_test && !s.env_off && !s.forced_off;
-}
-
-// on() without the first-use self-test: false until it has run.
-bool quiet() {
-    const State& s = state();
-    return s.ready && s.self_test && !s.env_off && !s.forced_off;
 }
 
 PyObject* status(PyObject*, PyObject* const*, Py_ssize_t nargs) {
@@ -6887,33 +6882,18 @@ PyMethodDef kDefs[] = {
 
 }  // namespace aimemo
 
-// ── Reader contracts: one stock test for every native reader ────────────────
-// ai_native.object_reads_are_stock(obj, contract) decides whether a native
-// reader may stand in for `obj`'s App methods: its CLASS resolves each name
-// of the contract to exactly the engine body the reader mirrors, and its
-// INSTANCE dict shadows none of them. This is that test for avoid, rating
-// and fire alike:
-//   * class_stock: Python's verdict, with the class half remembered for a
-//     type it found stock, keyed by the type's version tag (CPython renews it
-//     whenever an attribute of the type or of any base is set or deleted, or
-//     its __bases__ change). Only for a type whose metaclass is `type`, and
-//     only while the memos are on (aimemo); otherwise Python is asked every
-//     time.
-//   * dict_shadows: the instance half, on every object -- the one rule
-//     Python's own half states: `obj.__dict__` missing shadows nothing; a
-//     dict shadows when it holds a contract name; anything else (not a dict)
-//     shadows, the conservative answer. For a type whose `__dict__` is
-//     CPython's own descriptor (`plain_dict`) the dict is read from its slot
-//     (no Python runs); for any other type `obj.__dict__` is looked up as
-//     Python looks it up.
-// Python's check reads only types and the instance's `__dict__`: no other
-// state, so it is treated as pure (the callers re-read nothing after it).
-namespace readers {
+// ── Two facts about a type's layout, shared by the native readers ──────────
+// plain_dict(t): `t`'s `__dict__` is CPython's own descriptor, so the
+// instance dict in its slot is what `obj.__dict__` returns (stockmemo's
+// instance half; startfire's and proxnear's instance-dict reads).
+// tag_for(t): `t`'s version tag, 0 for a type under another metaclass (whose
+// attribute lookup is not the MRO's alone) or with no valid tag. Facts
+// about the class, decided per type version by their callers, never a check
+// of a Python override (the Appc contract; our design).
+namespace typefacts {
 
 struct Host {
     PyObject* s_dict;
-    PyObject* s_object_reads_are_stock;
-    PyObject* ai_native;
     getter subtype_dict;  // the getter of a plain class's `__dict__`
 };
 
@@ -6921,10 +6901,7 @@ Host& host() {
     static Host* h = [] {
         auto* p = new Host();
         p->s_dict = PyUnicode_InternFromString("__dict__");
-        p->s_object_reads_are_stock = PyUnicode_InternFromString("object_reads_are_stock");
-        if (!p->s_dict || !p->s_object_reads_are_stock) throw py::error_already_set();
-        p->ai_native = PyImport_ImportModule("engine.appc.ai_native");
-        if (p->ai_native == nullptr) throw py::error_already_set();
+        if (!p->s_dict) throw py::error_already_set();
         // A plain class's `__dict__` descriptor: its getter is CPython's own
         // (subtype_dict), which reads the instance's dict slot.
         PyObject* ns = PyDict_New();
@@ -6937,7 +6914,7 @@ Host& host() {
         PyObject* descr = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(probe), p->s_dict);
         if (descr == nullptr || !Py_IS_TYPE(descr, &PyGetSetDescr_Type)) {
             Py_DECREF(probe);
-            throw std::logic_error("readers: a plain class has no __dict__ getset");
+            throw std::logic_error("typefacts: a plain class has no __dict__ getset");
         }
         p->subtype_dict = reinterpret_cast<PyGetSetDescrObject*>(descr)->d_getset->get;
         Py_DECREF(probe);
@@ -6946,134 +6923,18 @@ Host& host() {
     return *h;
 }
 
-// `t`'s `__dict__` is CPython's own descriptor, so the instance dict in its
-// slot is what `obj.__dict__` returns. No Python runs, nothing allocates.
+// No Python runs, nothing allocates.
 bool plain_dict(PyTypeObject* t) {
     PyObject* descr = _PyType_Lookup(t, host().s_dict);
     return descr != nullptr && Py_IS_TYPE(descr, &PyGetSetDescr_Type) &&
            reinterpret_cast<PyGetSetDescrObject*>(descr)->d_getset->get == host().subtype_dict;
 }
 
-// Does dict `d` hold one of `names` (a tuple of str, or of (str, fn) pairs)?
-bool holds_any(PyObject* d, PyObject* names, bool pairs) {
-    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(names); ++i) {
-        PyObject* n = PyTuple_GET_ITEM(names, i);
-        if (pairs) n = PyTuple_GET_ITEM(n, 0);
-        const int has = PyDict_Contains(d, n);
-        if (has < 0) throw py::error_already_set();
-        if (has) return true;
-    }
-    return false;
-}
-
-// The instance half (the namespace comment). Throws error_already_set on a
-// Python error other than AttributeError from a non-plain `__dict__`.
-// `plain`: plain_dict(type(obj)) if the caller knows it (-1: look it up).
-bool dict_shadows(PyObject* obj, PyObject* contract, int plain = -1) {
-    if (plain < 0) plain = plain_dict(Py_TYPE(obj)) ? 1 : 0;
-    if (plain == 1) {
-        PyObject* d = k0_dict_of(obj);  // already built: no allocation
-        if (d == nullptr) {
-            PyObject** dp = _PyObject_GetDictPtr(obj);  // builds it if need be
-            if (PyErr_Occurred()) throw py::error_already_set();
-            if (dp == nullptr) goto generic;
-            if (*dp == nullptr) return false;  // no attributes at all
-            d = *dp;
-        }
-        if (!PyDict_Check(d)) return true;
-        return holds_any(d, contract, true);
-    }
-generic:
-    PyObject* raw = PyObject_GetAttr(obj, host().s_dict);
-    if (raw == nullptr) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
-        PyErr_Clear();
-        return false;  // no `__dict__`: nothing shadows
-    }
-    py::object d = py::reinterpret_steal<py::object>(raw);
-    if (!PyDict_Check(raw)) return true;  // not a dict: shadows
-    return holds_any(raw, contract, true);
-}
-
-// The remembered stock types: a direct-mapped table keyed by (type,
-// contract), so a lookup is one slot (the Debug build pays nothing for a
-// container). A collision overwrites the slot: the evicted type is only asked
-// of Python again. Bounded by construction, so it is never emptied.
-struct StockSlot {
-    PyTypeObject* type = nullptr;
-    PyObject* contract = nullptr;
-    unsigned int tag = 0;
-    bool plain = false;  // plain_dict(type): a `__dict__` change moves the tag
-    py::object keep;     // the type, held: the address is the key
-};
-constexpr std::size_t kStockSlots = 256;
-
-StockSlot* stock_slots() {
-    static auto* t = new StockSlot[kStockSlots];
-    return t;
-}
-
-StockSlot& slot_for(PyTypeObject* t, PyObject* contract) {
-    const auto a = reinterpret_cast<std::uintptr_t>(t) >> 4;
-    const auto b = reinterpret_cast<std::uintptr_t>(contract) >> 4;
-    return stock_slots()[(a * 0x9E3779B1u ^ b * 0x85EBCA77u) % kStockSlots];
-}
-
 unsigned int tag_for(PyTypeObject* t) {
     return Py_IS_TYPE(reinterpret_cast<PyObject*>(t), &PyType_Type) ? k0_type_tag(t) : 0u;
 }
 
-// The memo alone: the slot remembering `t` stock for `contract` under its
-// current tag, or nullptr. No Python runs. `quiet`: the memo's first-use
-// self-test (which allocates) must not run here; nullptr until it has.
-const StockSlot* known_slot(PyTypeObject* t, PyObject* contract, bool quiet = false) {
-    if (!(quiet ? aimemo::quiet() : aimemo::on())) return nullptr;
-    const StockSlot& e = slot_for(t, contract);
-    if (e.type != t || e.contract != contract) return nullptr;
-    const unsigned int tag = tag_for(t);
-    return tag != 0 && e.tag == tag ? &e : nullptr;
-}
-
-bool known_stock(PyTypeObject* t, PyObject* contract, bool quiet = false) {
-    return known_slot(t, contract, quiet) != nullptr;
-}
-
-bool class_stock(PyObject* obj, PyObject* contract) {
-    PyTypeObject* t = Py_TYPE(obj);
-    if (known_stock(t, contract)) return true;
-    const unsigned int tag = aimemo::on() ? tag_for(t) : 0u;
-    auto& h = host();
-    py::object fn = py::reinterpret_steal<py::object>(
-        PyObject_GetAttr(h.ai_native, h.s_object_reads_are_stock));
-    if (!fn) throw py::error_already_set();
-    PyObject* r = PyObject_CallFunctionObjArgs(fn.ptr(), obj, contract, nullptr);
-    if (r == nullptr) throw py::error_already_set();
-    const int ok = PyObject_IsTrue(r);
-    Py_DECREF(r);
-    if (ok < 0) throw py::error_already_set();
-    // Python's True covers the class half; remember it unless the type moved
-    // while Python ran.
-    if (ok == 1 && tag != 0 && tag_for(t) == tag) {
-        StockSlot& e = slot_for(t, contract);
-        // The evicted type is released after the slot is whole again: a
-        // release can run weakref callbacks, which may come back here.
-        py::object evicted = std::move(e.keep);
-        e.type = t;
-        e.contract = contract;
-        e.tag = tag;
-        e.plain = plain_dict(t);
-        e.keep = py::reinterpret_borrow<py::object>(reinterpret_cast<PyObject*>(t));
-    }
-    return ok == 1;
-}
-
-bool reads_stock(PyObject* obj, PyObject* contract) {
-    if (const StockSlot* e = known_slot(Py_TYPE(obj), contract))
-        return !dict_shadows(obj, contract, e->plain ? 1 : 0);
-    return class_stock(obj, contract) && !dict_shadows(obj, contract);
-}
-
-}  // namespace readers
+}  // namespace typefacts
 }  // namespace
 
 // ── AvoidObstacles' obstacle scan (engine/appc/ai_optimized.py) ─────────────
@@ -7081,32 +6942,26 @@ bool reads_stock(PyObject* obj, PyObject* contract) {
 // AvoidObstacles.TestCourseOverride (AI/Preprocessors.py:1748-1761) for a
 // stock instance (the caller decided that: ai_native.preprocessor_is_stock).
 // Per object, in the SDK's order:
-//   1. `pObject.GetObjID() != pShip.GetObjID()`, then NeedToAvoid's
-//      lDontAvoidTypes loop. Native when the object's type resolves GetObjID
-//      and IsTypeOf to TGObject's and ObjectClass's own bodies
-//      (ai_native.object_reads_are_stock on a reader_contract); the loop's
-//      verdict depends on the object's TYPE only (ObjectClass.IsTypeOf is an
-//      isinstance test), so it is computed by the real IsTypeOf once per
-//      (type, the instance's tags) and cached, keyed also by
-//      object_types._GENERATION.
-//   2. The arithmetic (dauntless/combat/ai_avoid.h), on what GetWorldLocation
-//      (the transform store), GetRadius (`_radius * _scale`, guarded) and
-//      GetVelocityTG (`_velocity`, physics objects only) would return. Native
-//      when the type resolves each to exactly the body its reader mirrors
-//      (ObjectClass's, PhysicsObjectClass's): an engine override such as
-//      DebrisChunk.GetRadius or Torpedo.GetVelocityTG is not. Nothing else
-//      runs before step 1 ends with "skip", so a type that overrides only a
-//      step-2 reader (ProximityCheck.GetRadius, Torpedo.GetVelocityTG) is
-//      still filtered natively.
-// Any other object -- a non-stock reader, a value that is not a plain float,
-// a stale handle -- is handed to the SDK's NeedToAvoid in Python, alone, and
-// counted as ai_native.note_object_fallback("avoid", "surface"). Its reads are
-// pure, so re-running them there gives the SDK's answer and the SDK's
-// exception. After any such callback every value read from Python (the
-// ship's pose, fPredictionTime, lDontAvoidTypes) is read again: the callback
-// may have changed it. The stock test of each object is readers::reads_stock,
-// the one every native reader uses (its class half remembered by type
-// version, its instance half checked per object).
+//   1. `pObject.GetObjID() != pShip.GetObjID()` on the objects' `_obj_id`,
+//      then NeedToAvoid's lDontAvoidTypes loop. The loop's verdict depends
+//      on the object's TYPE only (ObjectClass.IsTypeOf is an isinstance
+//      test), so it is computed by the real IsTypeOf once per (type, the
+//      instance's tags) and cached, keyed also by object_types._GENERATION.
+//   2. The arithmetic (dauntless/combat/ai_avoid.h), on the engine's state
+//      the App getters return: the transform store (GetWorldLocation), the
+//      radius by the class's radius rule (GetRadius: `_radius * _scale`,
+//      guarded, or a ProximityCheck's `_proximity_radius`; radius_rule
+//      below) and `_velocity` (GetVelocityTG, physics objects only).
+// No App method is checked for a Python override or patch (native App layer
+// Stage 4b, spec 2026-11-15 §2.5; the Appc contract, our design): the scan
+// reads the engine's state, as the engine's own bodies do. An object whose
+// state is not of a shape read here -- a value that is not a plain float,
+// a stale handle, no `_obj_id`, a ProximityCheck while the mirror is off --
+// is handed to the SDK's NeedToAvoid in Python, alone. Its reads are pure,
+// so re-running them there gives the SDK's answer and the SDK's exception.
+// After any such callback every value read from Python (the ship's pose,
+// fPredictionTime, lDontAvoidTypes) is read again: the callback may have
+// changed it.
 // If the FIRST read finds the ship or the instance's parameters are not
 // native reads, nothing is walked: the binding returns None and the caller
 // runs the SDK loop, counted python/no_mirror.
@@ -7124,19 +6979,12 @@ PyObject* intern(const char* s) {
 }
 
 struct Host {
-    PyObject *s_GetObjID, *s_IsTypeOf, *s_NeedToAvoid, *s_GetRadius;
-    PyObject *s_obj_id, *s_xform, *s_radius, *s_scale, *s_velocity;
+    PyObject *s_GetObjID, *s_IsTypeOf, *s_NeedToAvoid;
+    PyObject *s_obj_id, *s_xform, *s_radius, *s_scale, *s_proximity_radius, *s_velocity;
     PyObject *s_x, *s_y, *s_z, *s_cursor, *s_dict;
     PyObject *s_fPredictionTime, *s_lDontAvoidTypes, *s_GENERATION;
-    PyObject *s_object_reads_are_stock, *s_note_object_fallback;
     PyObject *s_PhysicsObjectClass;
     PyObject *s_GetWorldLocation, *s_GetVelocityTG;
-    // ai_native.reader_contract(...): ((name, engine function), ...)
-    PyObject *reads_filter;    // GetObjID, IsTypeOf
-    PyObject *reads_still;     // GetWorldLocation, GetRadius
-    PyObject *reads_moving;    // ... + GetVelocityTG
-    PyObject *reads_ship;      // GetObjID, GetWorldLocation, GetVelocityTG
-    PyObject *note_args;       // ("avoid", "surface")
     PyObject *ai_native, *object_types, *objects;
 
     // The lDontAvoidTypes verdict per (type, tags), for one generation.
@@ -7157,13 +7005,13 @@ Host& host() {
         p->s_GetObjID = intern("GetObjID");
         p->s_IsTypeOf = intern("IsTypeOf");
         p->s_NeedToAvoid = intern("NeedToAvoid");
-        p->s_GetRadius = intern("GetRadius");
         p->s_GetWorldLocation = intern("GetWorldLocation");
         p->s_GetVelocityTG = intern("GetVelocityTG");
         p->s_obj_id = intern("_obj_id");
         p->s_xform = intern("_xform");
         p->s_radius = intern("_radius");
         p->s_scale = intern("_scale");
+        p->s_proximity_radius = intern("_proximity_radius");
         p->s_velocity = intern("_velocity");
         p->s_x = intern("x");
         p->s_y = intern("y");
@@ -7173,54 +7021,13 @@ Host& host() {
         p->s_fPredictionTime = intern("fPredictionTime");
         p->s_lDontAvoidTypes = intern("lDontAvoidTypes");
         p->s_GENERATION = intern("_GENERATION");
-        p->s_object_reads_are_stock = intern("object_reads_are_stock");
-        p->s_note_object_fallback = intern("note_object_fallback");
         p->s_PhysicsObjectClass = intern("PhysicsObjectClass");
-        auto tuple_of = [](std::initializer_list<PyObject*> items) {
-            PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(items.size()));
-            if (t == nullptr) throw py::error_already_set();
-            Py_ssize_t i = 0;
-            for (PyObject* o : items) {
-                Py_INCREF(o);
-                PyTuple_SET_ITEM(t, i++, o);
-            }
-            return t;
-        };
-        {
-            // tuple_of takes its own reference to each item: drop intern's.
-            PyObject* kind = intern("avoid");
-            PyObject* why = intern("surface");
-            p->note_args = tuple_of({kind, why});
-            Py_DECREF(kind);
-            Py_DECREF(why);
-        }
         p->ai_native = PyImport_ImportModule("engine.appc.ai_native");
         if (p->ai_native == nullptr) throw py::error_already_set();
         p->object_types = PyImport_ImportModule("engine.appc.object_types");
         if (p->object_types == nullptr) throw py::error_already_set();
         p->objects = PyImport_ImportModule("engine.appc.objects");
         if (p->objects == nullptr) throw py::error_already_set();
-        auto contract = [p, &tuple_of](std::initializer_list<PyObject*> names) {
-            PyObject* args = tuple_of(names);
-            PyObject* fn = PyObject_GetAttrString(p->ai_native, "reader_contract");
-            if (fn == nullptr) {
-                Py_DECREF(args);
-                throw py::error_already_set();
-            }
-            PyObject* c = PyObject_Call(fn, args, nullptr);
-            Py_DECREF(fn);
-            Py_DECREF(args);
-            if (c == nullptr) throw py::error_already_set();
-            if (!PyTuple_CheckExact(c)) {
-                Py_DECREF(c);
-                throw std::logic_error("ai_native.reader_contract: not a tuple");
-            }
-            return c;  // held for good
-        };
-        p->reads_filter = contract({p->s_GetObjID, p->s_IsTypeOf});
-        p->reads_still = contract({p->s_GetWorldLocation, p->s_GetRadius});
-        p->reads_moving = contract({p->s_GetWorldLocation, p->s_GetRadius, p->s_GetVelocityTG});
-        p->reads_ship = contract({p->s_GetObjID, p->s_GetWorldLocation, p->s_GetVelocityTG});
         return p;
     }();
     return *h;
@@ -7330,10 +7137,48 @@ bool read_velocity(PyObject* o, double out[3]) {
            float_attr(v, h.s_z, out[2]);
 }
 
-// ObjectClass.GetRadius: `_radius * _scale` for a positive finite scale,
-// else `_radius`.
+// `o`'s Object row, for its class facts (native_combat._flags; Stage 4b
+// Task 7, spec 2026-11-15 §2.5; our design, the Appc contract): nullptr
+// when it has none. `live` is false while the mirror is off: its rows hold
+// no class facts then (native_combat pushes them only when live), so the
+// caller asks Python. No Python runs once native_combat is imported; no
+// error is left set.
+const dauntless::combat::ObjectRow* class_facts_row(PyObject* o, bool& live) {
+    namespace cb = dauntless::combat;
+    const int on = dauntless::host::method_getters::combat_enabled();
+    live = on > 0;
+    if (!live) {
+        PyErr_Clear();
+        return nullptr;
+    }
+    PyObject* d = k0_dict_of(o);
+    if (d == nullptr) d = k2_dict_of(o);
+    if (d == nullptr) return nullptr;
+    const std::int64_t h = k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
+    return h < 0 ? nullptr : cb::mirror().object(h);
+}
+
+// The GetRadius body of `o`'s class, its row's radius_rule: 1
+// ProximityCheck's (the trigger radius, `_proximity_radius`), 0
+// ObjectClass's. An object with no Object row reads 0: row-less by design
+// is a Torpedo, whose GetRadius IS ObjectClass's, and anything that is no
+// ObjectClass fails the reads that follow. -1 while the mirror is off: the
+// caller asks Python.
+int radius_rule(PyObject* o) {
+    bool live;
+    const dauntless::combat::ObjectRow* row = class_facts_row(o, live);
+    if (!live) return -1;
+    return row != nullptr && row->radius_rule == 1 ? 1 : 0;
+}
+
+// GetRadius by the radius rule: ObjectClass's `_radius * _scale` for a
+// positive finite scale, else `_radius`; ProximityCheck's
+// `_proximity_radius`. False (no error set) when not read here.
 bool read_radius(PyObject* o, double& out) {
     auto& h = host();
+    const int rule = radius_rule(o);
+    if (rule < 0) return false;
+    if (rule == 1) return float_attr(o, h.s_proximity_radius, out);
     double r, s;
     if (!float_attr(o, h.s_radius, r) || !float_attr(o, h.s_scale, s)) return false;
     out = (s > 0.0 && std::isfinite(s)) ? r * s : r;
@@ -7414,12 +7259,6 @@ bool filtered(PyObject* obj, PyObject* types, const std::vector<long long>& tags
     return skip;
 }
 
-void note_surface() {
-    auto& h = host();
-    py::object fn = own(PyObject_GetAttr(h.ai_native, h.s_note_object_fallback));
-    own(PyObject_Call(fn.ptr(), h.note_args, nullptr));
-}
-
 // What the scan reads from Python, read again after every callback.
 struct Reads {
     bool ship_native = false;
@@ -7440,8 +7279,7 @@ void read_all(Reads& r, PyObject* inst, PyObject* ship, double psr, bool psr_ok)
     r.physics_cls = own(PyObject_GetAttr(h.objects, h.s_PhysicsObjectClass));
     r.ship_native = false;
     r.ship_id = py::object();
-    if (readers::reads_stock(ship, h.reads_ship) && read_position(ship, r.ship_pos) &&
-        read_velocity(ship, r.ship_vel)) {
+    if (read_position(ship, r.ship_pos) && read_velocity(ship, r.ship_vel)) {
         PyObject* id = PyObject_GetAttr(ship, h.s_obj_id);
         if (id == nullptr) {
             PyErr_Clear();
@@ -7730,39 +7568,36 @@ PyMethodDef subsystem_is_type_of_def = {
 
 // ── WeaponSystem.StartFiring, natively (engine/appc/weapon_subsystems.py) ───
 // start_firing(system, target, offset) is the old Python body (frozen in
-// tests/helpers/start_firing_oracle.py), in one call, native ONLY for StartFiring's own surface:
-//   * the `IsOn()` read (PoweredSubsystem.IsOn's `_is_on`, when stock),
-//   * `_add_target` (its containment check; `append` and
-//     native_combat.push_field called); the four field writes (`_held_target`,
-//     `_held_offset`, `_fire_held`, `_force_update`) are plain setattr, so the
-//     class's own descriptor runs,
-//   * `native_combat.k1_system(system, 0.0)`, looked up on the module.
+// tests/helpers/start_firing_oracle.py), in one call. Native: StartFiring's
+// own surface, read and written as the engine's state --
+//   * `IsOn()` as PoweredSubsystem.IsOn's `_is_on`,
+//   * `_add_target` (its containment check; the whole-list write),
+//   * `SetForceUpdate(1)` as its `_force_update = True`;
+// every field write (`_target_list`, `_held_target`, `_held_offset`,
+// `_fire_held`, `_force_update`) is a plain setattr, so the class's own
+// descriptor runs; and `native_combat.k1_system(system, 0.0)`, looked up on
+// the module.
+// No App method is checked for a Python override or patch (native App layer
+// Stage 4b, spec 2026-11-15 §2.5; the Appc contract, our design): a patched
+// IsOn / _add_target / SetForceUpdate is not called here.
 // Every gate is called back as the Python function it is, at its module-
 // global name, in the reference's order with its arguments: _is_offline,
 // _cloak_blocks_fire, _dewarp_blocks_fire, _target_undetectable, then
 // `self._can_engage(self.GetParentShip(), target)` when the object has one.
-// "Stock" is checked against the import-time table
-// weapon_subsystems._START_FIRING_SURFACE at every use: a method by
-// readers::reads_stock (never for a type with its own __getattribute__), a
-// field by its class's descriptor; anything else is called or set by
-// attribute. No borrowed pointer is held across a Python call. References
-// are raw (Ref), not py::object: a Debug build's py::object checks the GIL on
-// every inc/dec.
+// No borrowed pointer is held across a Python call. References are raw
+// (Ref), not py::object: a Debug build's py::object checks the GIL on every
+// inc/dec.
 namespace {
 namespace startfire {
 
 struct Host {
-    // The surface table's entries (held for good).
-    PyObject *IsOn, *add_target, *set_force_update;
-    // readers::reads_stock contracts, ((name, function),) each (held).
-    PyObject *c_IsOn, *c_add_target, *c_set_force_update;
     // Interned names.
-    PyObject *s_IsOn, *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
-    PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip, *s_add_target;
+    PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
+    PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_target_list, *s_native_combat, *s_held_target;
-    PyObject *s_held_offset, *s_fire_held, *s_SetForceUpdate, *s_force_update, *s_k1_system;
+    PyObject *s_held_offset, *s_fire_held, *s_force_update, *s_k1_system;
     PyObject* s_getattribute;
-    PyObject *float_zero, *int_one;
+    PyObject* float_zero;
     PyObject* ws_d;                 // weapon_subsystems' globals (the reference body's)
     PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
 };
@@ -7777,24 +7612,8 @@ Host& host() {
         auto* p = new Host();
         auto intern = [](const char* s) { return need(PyUnicode_InternFromString(s)); };
         PyObject* ws = need(PyImport_ImportModule("engine.appc.weapon_subsystems"));  // held
-        PyObject* surface = need(PyObject_GetAttrString(ws, "_START_FIRING_SURFACE"));
-        if (!PyDict_Check(surface)) throw std::logic_error("_START_FIRING_SURFACE: not a dict");
-        auto entry = [surface](const char* k) {
-            PyObject* v = PyDict_GetItemString(surface, k);  // borrowed
-            if (v == nullptr)
-                throw std::logic_error(std::string("_START_FIRING_SURFACE: no ") + k);
-            Py_INCREF(v);
-            return v;
-        };
-        p->IsOn = entry("IsOn");
-        p->add_target = entry("_add_target");
-        p->set_force_update = entry("SetForceUpdate");
-        Py_DECREF(surface);
-        for (PyObject* f : {p->IsOn, p->add_target, p->set_force_update})
-            if (!PyFunction_Check(f)) throw std::logic_error("_START_FIRING_SURFACE: not a function");
         p->ws_d = PyModule_GetDict(ws);  // borrowed; the module is held
 
-        p->s_IsOn = intern("IsOn");
         p->s_is_on = intern("_is_on");
         p->s_is_offline = intern("_is_offline");
         p->s_cloak_blocks = intern("_cloak_blocks_fire");
@@ -7802,30 +7621,17 @@ Host& host() {
         p->s_target_undetectable = intern("_target_undetectable");
         p->s_can_engage = intern("_can_engage");
         p->s_GetParentShip = intern("GetParentShip");
-        p->s_add_target = intern("_add_target");
         p->s_target_list = intern("_target_list");
         p->s_native_combat = intern("native_combat");
         p->s_held_target = intern("_held_target");
         p->s_held_offset = intern("_held_offset");
         p->s_fire_held = intern("_fire_held");
-        p->s_SetForceUpdate = intern("SetForceUpdate");
         p->s_force_update = intern("_force_update");
         p->s_k1_system = intern("k1_system");
         p->s_getattribute = intern("__getattribute__");
         p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
         if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
         p->float_zero = need(PyFloat_FromDouble(0.0));
-        p->int_one = need(PyLong_FromLong(1));
-
-        auto contract = [](PyObject* name, PyObject* fn) {
-            PyObject* pair = need(PyTuple_Pack(2, name, fn));
-            PyObject* c = PyTuple_Pack(1, pair);
-            Py_DECREF(pair);
-            return need(c);
-        };
-        p->c_IsOn = contract(p->s_IsOn, p->IsOn);
-        p->c_add_target = contract(p->s_add_target, p->add_target);
-        p->c_set_force_update = contract(p->s_SetForceUpdate, p->set_force_update);
         return p;
     }();
     return *h;
@@ -7866,15 +7672,13 @@ K0_INLINE bool truth(PyObject* o) {
 }
 
 // The generic read, decided per type and re-decided when its version tag
-// moves (Task 5's TypeMemo, for any name): `generic_get` -- its
-// __getattribute__ is object's; `plain` -- that, and its `__dict__` is the
-// instance slot (readers::plain_dict), so `o.<name>` is the instance dict's
-// value whenever the type's own attribute is absent or has no __get__
-// (NativeField has none).
+// moves (Task 5's TypeMemo, for any name): `plain` -- its __getattribute__
+// is object's and its `__dict__` is the instance slot (typefacts::
+// plain_dict), so `o.<name>` is the instance dict's value whenever the
+// type's own attribute is absent or has no __get__ (NativeField has none).
 struct ReadSlot {
     PyTypeObject* type = nullptr;
     unsigned int tag = 0;
-    bool generic_get = false;
     bool plain = false;
 };
 constexpr std::size_t kReadSlots = 64;
@@ -7882,13 +7686,13 @@ constexpr std::size_t kReadSlots = 64;
 K0_INLINE const ReadSlot& reads_of(PyTypeObject* t) {
     static auto* table = new ReadSlot[kReadSlots];
     ReadSlot& e = table[(reinterpret_cast<std::uintptr_t>(t) >> 4) % kReadSlots];
-    const unsigned int tag = readers::tag_for(t);
+    const unsigned int tag = typefacts::tag_for(t);
     if (e.type != t || e.tag != tag || tag == 0) {
         e.type = t;
         e.tag = tag;
-        e.generic_get =
-            tag != 0 && _PyType_Lookup(t, host().s_getattribute) == host().object_getattribute;
-        e.plain = e.generic_get && readers::plain_dict(t);
+        e.plain = tag != 0 &&
+                  _PyType_Lookup(t, host().s_getattribute) == host().object_getattribute &&
+                  typefacts::plain_dict(t);
     }
     return e;
 }
@@ -7962,14 +7766,6 @@ K0_INLINE Ref global(PyObject* g, PyObject* name) {
     return borrow(v);
 }
 
-K0_INLINE PyObject* globals_of(PyObject* fn) { return PyFunction_GET_GLOBALS(fn); }
-
-// readers::reads_stock, never for a type with its own __getattribute__: a
-// method found through it is its answer, which no contract can vouch for.
-K0_INLINE bool stock(PyObject* o, PyObject* contract) {
-    return reads_of(o->ob_type).generic_get && readers::reads_stock(o, contract);
-}
-
 // `obj.<name> = value`: the class's own descriptor runs (NativeField.__set__
 // for the stock fields), so nothing here can drift from it.
 void set_field(PyObject* obj, PyObject* name, PyObject* value) {
@@ -7982,10 +7778,6 @@ void set_field(PyObject* obj, PyObject* name, PyObject* value) {
 // reads a tuple).
 void add_target(PyObject* sys, PyObject* target) {
     auto& h = host();
-    if (!stock(sys, h.c_add_target)) {
-        method(sys, h.s_add_target, {target});
-        return;
-    }
     if (target == Py_None) return;
     {
         Ref tl = attr(sys, h.s_target_list);
@@ -8009,10 +7801,8 @@ K0_INLINE bool gate(PyObject* name, std::initializer_list<PyObject*> args) {
 
 void start_firing(PyObject* sys, PyObject* target, PyObject* offset) {
     auto& h = host();
-    // if not self.IsOn(): return
-    if (!(stock(sys, h.c_IsOn) ? truth(attr(sys, h.s_is_on).p)
-                               : truth(method(sys, h.s_IsOn, {}).p)))
-        return;
+    // if not self.IsOn(): return -- PoweredSubsystem.IsOn's `_is_on`
+    if (!truth(attr(sys, h.s_is_on).p)) return;
     if (gate(h.s_is_offline, {sys})) return;
     if (gate(h.s_cloak_blocks, {sys})) return;
     if (gate(h.s_dewarp_blocks, {sys})) return;
@@ -8028,10 +7818,7 @@ void start_firing(PyObject* sys, PyObject* target, PyObject* offset) {
     set_field(sys, h.s_held_target, target);
     set_field(sys, h.s_held_offset, offset);
     set_field(sys, h.s_fire_held, Py_True);
-    if (stock(sys, h.c_set_force_update))
-        set_field(sys, h.s_force_update, Py_True);  // bool(1)
-    else
-        method(sys, h.s_SetForceUpdate, {h.int_one});
+    set_field(sys, h.s_force_update, Py_True);  // SetForceUpdate(1): bool(1)
     Ref nc = global(h.ws_d, h.s_native_combat);
     method(nc.p, h.s_k1_system, {sys, h.float_zero});
 }
@@ -8069,14 +7856,17 @@ PyMethodDef start_firing_def = {
 // ── GetNearObjects' cached query (engine/appc/planet.py) ────────────────────
 // prox_near(cand, px, py, pz, r) is ProximityManager._near_objects_cached in
 // one call, the same objects in the same order as a _ProximityIteration:
-//   1. A radius per store-backed entry (`_size`): read here when the entry
-//      resolves GetRadius to ObjectClass's own body and its dict does not
-//      shadow it (readers::reads_stock on reader_contract("GetRadius")), as
-//      the guarded `_radius * _scale` on plain floats: straight from the
-//      instance dict for a type the per-call TypeMemo found plain
-//      (fast_radius), else avoid::read_radius; otherwise planet._size(obj)
-//      is called. Read on every query, never kept (a SetRadius / SetScale
-//      bumps no generation).
+//   1. A radius per store-backed entry (`_size`): the engine's state the
+//      entry's GetRadius returns, by its class's radius rule
+//      (avoid::radius_rule): the guarded `_radius * _scale`, or a
+//      ProximityCheck's `_proximity_radius`, on plain floats -- straight
+//      from the instance dict for a type the per-call TypeMemo found plain
+//      (fast_radius), else avoid::read_radius; planet._size(obj) is called
+//      only for an entry whose state is not read here (not a plain float,
+//      no such field, the mirror off). No GetRadius is checked for a Python
+//      override or patch (Stage 4b, spec 2026-11-15 §2.5; the Appc
+//      contract, our design). Read on every query, never kept (a SetRadius
+//      / SetScale bumps no generation).
 //   2. The kernel's own compare (TransformStore::near_indices_sized, built
 //      with -ffp-contract=off) on the cache's `packed` handles, in place.
 //   3. `_reports` per hit: physics, else participation (radius > 0) by the
@@ -8097,12 +7887,11 @@ struct Host {
     PyObject *s_objs, *s_is_set, *s_physics, *s_dup_of, *s_packed, *s_packed_pos,
         *s_unstored_pos;
     PyObject *s_size, *s_participates, *s_unstored_reaches, *s_iteration;
-    PyObject *s_GetRadius, *s_radius, *s_scale, *s_getattribute;
+    PyObject *s_radius, *s_scale, *s_getattribute;
     PyObject* radius_field;  // ObjectClass.__dict__["_radius"] (held)
     PyObject* scale_field;   // ObjectClass.__dict__["_scale"] (held)
     PyObject* object_getattribute;  // object.__dict__["__getattribute__"]
     PyObject* planet;        // engine.appc.planet
-    PyObject* reads_radius;  // ai_native.reader_contract("GetRadius")
 };
 
 Host& host() {
@@ -8119,7 +7908,6 @@ Host& host() {
         p->s_participates = avoid::intern("_radius_participates");
         p->s_unstored_reaches = avoid::intern("_unstored_reaches");
         p->s_iteration = avoid::intern("_ProximityIteration");
-        p->s_GetRadius = avoid::intern("GetRadius");
         p->s_radius = avoid::intern("_radius");
         p->s_scale = avoid::intern("_scale");
         p->s_getattribute = avoid::intern("__getattribute__");
@@ -8148,16 +7936,6 @@ Host& host() {
         // Fetched now, as before it moved to app_rows.h.
         if (dauntless::host::stale_handle_error() == nullptr)
             throw py::error_already_set();
-        PyObject* ai_native = PyImport_ImportModule("engine.appc.ai_native");
-        if (ai_native == nullptr) throw py::error_already_set();
-        PyObject* c = PyObject_CallMethod(ai_native, "reader_contract", "s", "GetRadius");
-        Py_DECREF(ai_native);
-        if (c == nullptr) throw py::error_already_set();
-        if (!PyTuple_CheckExact(c)) {
-            Py_DECREF(c);
-            throw std::logic_error("ai_native.reader_contract: not a tuple");
-        }
-        p->reads_radius = c;  // held for good
         return p;
     }();
     return *h;
@@ -8205,14 +7983,15 @@ bool truth_at(const py::object& list, Py_ssize_t i) {
     return avoid::truth(at(list, i));
 }
 
-// The class half of the fast read, remembered for the call per type and
+// The type half of the fast read, remembered for the call per type and
 // re-decided when the type's version tag moves (any attribute of it or of a
-// base set or deleted). `fast`: the type is remembered stock for GetRadius
-// (readers::known_stock), its `__dict__` is the instance slot (plain_dict),
-// `__getattribute__` is object's, and `_radius` / `_scale` resolve to
-// ObjectClass's own fields. Then `obj._radius` is the instance dict's value
-// whenever the field's type has no __get__ (NativeField has none: checked per
-// read), and a missing value is left to the generic read.
+// base set or deleted). `fast`: its `__dict__` is the instance slot
+// (typefacts::plain_dict), `__getattribute__` is object's, and `_radius` /
+// `_scale` resolve to ObjectClass's own fields. Then `obj._radius` is the
+// instance dict's value whenever the field's type has no __get__
+// (NativeField has none: checked per read), and a missing value is left to
+// the generic read. Class-layout facts (our design), never a check of a
+// Python override of GetRadius.
 struct TypeMemo {
     const Host* host = &proxnear::host();
     PyTypeObject* type = nullptr;
@@ -8224,43 +8003,38 @@ void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
     auto& h = host();
     m.type = t;
     m.tag = tag;
-    m.fast = tag != 0 && readers::known_stock(t, h.reads_radius) && readers::plain_dict(t) &&
+    m.fast = tag != 0 && typefacts::plain_dict(t) &&
              _PyType_Lookup(t, h.s_getattribute) == h.object_getattribute &&
              _PyType_Lookup(t, h.s_radius) == h.radius_field &&
              _PyType_Lookup(t, h.s_scale) == h.scale_field;
 }
 
-// ObjectClass.GetRadius read straight from the instance dict: true with `out`
-// set, false (no error) when the generic path must decide. No Python runs.
+// ObjectClass.GetRadius's body read straight from the instance dict, for an
+// object of radius rule 0: true with `out` set, false (no error) when the
+// generic path must decide (another rule included).
 K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
     PyTypeObject* t = o->ob_type;
     const unsigned int tag = (t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) ? t->tp_version_tag : 0u;
-    if (t != m.type || tag != m.tag) {
-        // decide() may run the memo's first-use self-test, which allocates and
-        // so may run arbitrary code: hold `o` (borrowed from the caller's
-        // list) across it.
-        Py_INCREF(o);
-        try {
-            decide(t, tag, m);
-        } catch (...) {
-            Py_DECREF(o);
-            throw;
-        }
+    // decide() may build typefacts' first-use probe class and radius_rule
+    // may import native_combat on its first call, either of which can run
+    // arbitrary code: hold `o` (borrowed from the caller's list) across them.
+    Py_INCREF(o);
+    int rule;
+    try {
+        if (t != m.type || tag != m.tag) decide(t, tag, m);
+        rule = avoid::radius_rule(o);
+    } catch (...) {
         Py_DECREF(o);
+        throw;
     }
-    if (!m.fast) return false;
+    Py_DECREF(o);
+    if (!m.fast || rule != 0) return false;
     const Host& h = *m.host;
     if (h.radius_field->ob_type->tp_descr_get != nullptr ||
         h.scale_field->ob_type->tp_descr_get != nullptr)
         return false;
     PyObject* d = k0_dict_of(o);
     if (d == nullptr) return false;
-    // readers::dict_shadows' rule, for this one-name contract.
-    PyObject* shadow = PyDict_GetItemWithError(d, h.s_GetRadius);
-    if (shadow != nullptr || PyErr_Occurred()) {
-        PyErr_Clear();
-        return false;
-    }
     PyObject* rv = PyDict_GetItemWithError(d, h.s_radius);
     if (rv == nullptr || rv->ob_type != &PyFloat_Type) {
         PyErr_Clear();
@@ -8277,19 +8051,6 @@ K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
     return true;
 }
 
-// A stock GetRadius read here: true with `out` set, false (no error) when the
-// object must be asked in Python. A stock test that raises is "ask Python"
-// (its error dropped): Python's own path never runs that test. The caller
-// holds `o`.
-bool native_radius(PyObject* o, double& out) {
-    try {
-        if (!readers::reads_stock(o, host().reads_radius)) return false;
-    } catch (py::error_already_set&) {
-        return false;
-    }
-    return avoid::read_radius(o, out);
-}
-
 PyObject* call_planet(PyObject* name, PyObject* o) {
     py::object fn = own(PyObject_GetAttr(host().planet, name));
     return PyObject_CallOneArg(fn.ptr(), o);
@@ -8300,10 +8061,7 @@ double size_of(PyObject* o, TypeMemo& m) {
     double v;
     if (fast_radius(o, m, v)) return v;
     py::object keep = py::reinterpret_borrow<py::object>(o);
-    if (native_radius(o, v)) {
-        m.type = nullptr;  // may now be remembered stock: decide again
-        return v;
-    }
+    if (avoid::read_radius(o, v)) return v;
     py::object r = own(call_planet(host().s_size, o));
     v = PyFloat_AsDouble(r.ptr());
     if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
@@ -8315,10 +8073,7 @@ bool participates(PyObject* o, TypeMemo& m) {
     double v;
     if (fast_radius(o, m, v)) return v > 0.0;
     py::object keep = py::reinterpret_borrow<py::object>(o);
-    if (native_radius(o, v)) {
-        m.type = nullptr;
-        return v > 0.0;
-    }
+    if (avoid::read_radius(o, v)) return v > 0.0;
     py::object r = own(call_planet(host().s_participates, o));
     return avoid::truth(r.ptr());
 }
@@ -8476,7 +8231,7 @@ PyMethodDef prox_near_def = {
     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&prox_near_fn)),
     METH_FASTCALL,
     "prox_near(cand, px, py, pz, r): ProximityManager._near_objects_cached, "
-    "radii and participation read natively for stock GetRadius."};
+    "radii and participation read natively by each class's radius rule."};
 
 }  // namespace proxnear
 }  // namespace
@@ -8486,17 +8241,16 @@ PyMethodDef prox_near_def = {
 // (AI/Preprocessors.py:1481-1608) for a stock instance (the caller decided
 // that: ai_native.preprocessor_is_stock and the module surface). It gathers
 // the nine factors and dauntless/combat/ai_rating.h sums them:
-//   * the two positions and our forward from the transform store, for a
-//     candidate whose type resolves GetWorldLocation, and a ship whose type
-//     resolves GetWorldLocation, GetWorldForwardTG and GetObjID, to exactly
-//     the engine bodies those reads mirror (ai_native.reader_contract);
+//   * the two positions and our forward from the transform store (what
+//     GetWorldLocation and GetWorldForwardTG return);
 //   * fPopularity from the set index (SetIndex::popularity: the entries of
 //     our set whose ship targets the candidate's GetObjID(), our own entries
-//     skipped) for a set whose type resolves GetClassObjectList to SetClass's
-//     and whose every CT_SHIP member resolves GetObjID and GetTarget to the
-//     engine's (the stock loop calls both on each of them). The candidate's
-//     id is the one its GetObjID() returns now, as the SDK reads it, so a
-//     candidate no set holds is still counted;
+//     skipped: what the SDK's GetClassObjectList(CT_SHIP) loop of GetObjID
+//     and GetTarget counts). The candidate's id is the one its GetObjID()
+//     returns now, as the SDK reads it, so a candidate no set holds is
+//     still counted;
+//   * no App method is checked for a Python override or patch (native App
+//     layer Stage 4b, spec 2026-11-15 §2.5; the Appc contract, our design);
 //   * everything else by calling the very Python the SDK calls, in its
 //     order, App's functions and constants read off the App the caller hands
 //     in (the gated SDK function's __globals__["App"], as its body reads
@@ -8513,20 +8267,15 @@ PyMethodDef prox_near_def = {
 // converts exactly, so each product and sum rounds as Python's does (an int
 // times an int is exact, and float(product) rounds as the double product).
 // A call the native path cannot answer exactly returns its reason as a str:
-// "surface" (a reader that is not the engine's), "no_mirror" (a value of
-// another shape, a stale handle, or a Python exception, cleared) or "audit"
-// (DAUNTLESS_SET_INDEX_AUDIT=1: GetClassObjectList's audit of the set index
-// runs only on the SDK path). The caller
-// then runs the SDK body for the whole call, which gives the SDK's answer and
-// raises the SDK's exception; every read here is pure, so reading it twice
-// changes nothing. No ship returns the SDK's int -1.
+// "no_mirror" (a value of another shape, a stale handle, or a Python
+// exception, cleared) or "audit" (DAUNTLESS_SET_INDEX_AUDIT=1:
+// GetClassObjectList's audit of the set index runs only on the SDK path).
+// The caller then runs the SDK body for the whole call, which gives the
+// SDK's answer and raises the SDK's exception; every read here is pure, so
+// reading it twice changes nothing. No ship returns the SDK's int -1.
 //
-// The stock test of each object is readers::reads_stock (shared with avoid
-// and fire).
-//
-// Borrowing: the set index's bucket keys are owned (INCREF) before any
-// Python runs, and the popularity count is read with keys of objects held
-// here; every other object is a py::object.
+// Borrowing: the popularity count is read with keys of objects held here;
+// every other object is a py::object.
 namespace {
 namespace rating {
 
@@ -8538,26 +8287,9 @@ struct Host {
     PyObject *s_GetCombinedConditionPercentage, *s_GetHull, *s_dDamageReceived;
     PyObject *s_contains, *s_ObjectGroupWithInfo_Cast, *s_pTargetGroup, *s_Priority;
     PyObject *s_bSetShipTarget, *s_sCurrentTarget, *s_fMinimumFullGoodDistance;
-    PyObject *s_GetWorldLocation, *s_GetWorldForwardTG, *s_GetClassObjectList;
     PyObject* s_weights[9];
-    PyObject *r_surface, *r_no_mirror, *r_audit;
-    // ai_native.reader_contract(...): ((name, engine function), ...)
-    PyObject* reads_ship;       // GetWorldLocation, GetWorldForwardTG, GetObjID
-    PyObject* reads_candidate;  // GetWorldLocation
-    PyObject* reads_set;        // GetClassObjectList
-    PyObject* reads_crew;       // GetObjID, GetTarget: each ship the loop visits
+    PyObject *r_no_mirror, *r_audit;
 };
-
-PyObject* contract(PyObject* ai_native, std::initializer_list<PyObject*> names) {
-    py::tuple args(names.size());
-    std::size_t i = 0;
-    for (PyObject* n : names) args[i++] = py::reinterpret_borrow<py::object>(n);
-    py::object fn = avoid::own(PyObject_GetAttrString(ai_native, "reader_contract"));
-    py::object c = avoid::own(PyObject_Call(fn.ptr(), args.ptr(), nullptr));
-    if (!PyTuple_CheckExact(c.ptr()))
-        throw std::logic_error("ai_native.reader_contract: not a tuple");
-    return c.release().ptr();  // held for good
-}
 
 Host& host() {
     static Host* h = [] {
@@ -8587,22 +8319,13 @@ Host& host() {
         p->s_bSetShipTarget = intern("bSetShipTarget");
         p->s_sCurrentTarget = intern("sCurrentTarget");
         p->s_fMinimumFullGoodDistance = intern("fMinimumFullGoodDistance");
-        p->s_GetWorldLocation = a.s_GetWorldLocation;
-        p->s_GetWorldForwardTG = intern("GetWorldForwardTG");
-        p->s_GetClassObjectList = intern("GetClassObjectList");
         // The SDK's list order (Preprocessors.py:1595-1606).
         const char* weights[9] = {"fDistanceFactor", "fInFrontFactor", "fIsTargetFactor",
                                   "fShieldFactor",   "fWeaponsFactor", "fHullFactor",
                                   "fDamageFactor",   "fPriorityFactor", "fPopularityFactor"};
         for (int i = 0; i < 9; ++i) p->s_weights[i] = intern(weights[i]);
-        p->r_surface = intern("surface");
         p->r_no_mirror = intern("no_mirror");
         p->r_audit = intern("audit");
-        p->reads_ship = contract(a.ai_native, {p->s_GetWorldLocation, p->s_GetWorldForwardTG,
-                                               p->s_GetObjID});
-        p->reads_candidate = contract(a.ai_native, {p->s_GetWorldLocation});
-        p->reads_set = contract(a.ai_native, {p->s_GetClassObjectList});
-        p->reads_crew = contract(a.ai_native, {p->s_GetObjID, p->s_GetTarget});
         return p;
     }();
     return *h;
@@ -8691,79 +8414,6 @@ bool read_forward(PyObject* o, double out[3]) {
 
 py::object reason(PyObject* r) { return py::reinterpret_borrow<py::object>(r); }
 
-// The stock test of every native reader (readers::, shared with avoid and
-// fire): the class half remembered by type version, the instance half per
-// object.
-using readers::class_stock;
-using readers::dict_shadows;
-using readers::known_stock;
-using readers::reads_stock;
-
-// The crew check over the set index's borrowed keys, where nothing can run
-// Python or allocate: each member's type remembered stock (known_stock,
-// quietly: the memos' first-use self-test allocates) with a plain `__dict__`
-// (readers::plain_dict), and its dict already built with only str keys, so a
-// lookup compares strings. Only while the memos are on (the str-keys test is
-// a 3.11 internal; aimemo). `result`: 1 every member clean; 0 a contract
-// name is in a member's dict; -1 the owned walk below must decide.
-struct CrewScan {
-    PyObject* contract;
-    PyObject* names[2];
-    PyTypeObject* seen = nullptr;
-    int result = 1;
-};
-
-bool crew_visit(void* ctx, si::Key k) {
-    auto* c = static_cast<CrewScan*>(ctx);
-    PyObject* o = si::member(k);
-    PyTypeObject* t = Py_TYPE(o);
-    if (t != c->seen) {
-        const readers::StockSlot* e = readers::known_slot(t, c->contract, /*quiet=*/true);
-        if (e == nullptr || !e->plain) {
-            c->result = -1;
-            return false;
-        }
-        c->seen = t;
-    }
-    PyObject* d = k0_dict_of(o);
-#if DAUNTLESS_AI_MEMOS_COMPILED
-    const bool str_keys = d != nullptr && aimemo::only_str_keys(d);
-#else
-    const bool str_keys = false;  // unreachable: known_stock is false
-#endif
-    if (!str_keys) {
-        c->result = -1;
-        return false;
-    }
-    for (PyObject* n : c->names) {
-        const int has = PyDict_Contains(d, n);
-        if (has != 0) {
-            if (has < 0) PyErr_Clear();  // the owned walk raises it again
-            c->result = has > 0 ? 0 : -1;
-            return false;
-        }
-    }
-    return true;
-}
-
-// The set index's keys as owned references, released on scope exit.
-struct Crew {
-    std::vector<PyObject*> objs;
-    explicit Crew(std::vector<si::Key> keys) {
-        objs.reserve(keys.size());
-        for (si::Key k : keys) {
-            PyObject* o = si::member(k);
-            Py_INCREF(o);
-            objs.push_back(o);
-        }
-    }
-    ~Crew() {
-        for (PyObject* o : objs) Py_DECREF(o);
-    }
-    Crew(const Crew&) = delete;
-    Crew& operator=(const Crew&) = delete;
-};
-
 // DAUNTLESS_SET_INDEX_AUDIT=1, as engine/appc/sets.py reads it (at use;
 // os.environ writes reach the C environment).
 bool set_index_audit() {
@@ -8785,9 +8435,6 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     // GetClassObjectList, which the native popularity never calls: with it
     // on, the call is the SDK's.
     if (set_index_audit()) return reason(h.r_audit);
-
-    if (!reads_stock(ship.ptr(), h.reads_ship) || !reads_stock(target, h.reads_candidate))
-        return reason(h.r_surface);
 
     dauntless::combat::RatingInputs in{};
     // vDifference = pTarget.GetWorldLocation() - pOurShip.GetWorldLocation();
@@ -8873,7 +8520,6 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     // fPopularity
     py::object pset = call0(ship.ptr(), h.s_GetContainingSet);
     if (avoid::truth(pset.ptr())) {
-        if (!reads_stock(pset.ptr(), h.reads_set)) return reason(h.r_surface);
         py::object tid = call0(target, h.s_GetObjID);  // idTargetID
         if (!PyLong_CheckExact(tid.ptr())) return reason(h.r_no_mirror);
         int overflow = 0;
@@ -8891,25 +8537,6 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
         // is [] and the SDK's loop adds nothing.
         if (sh.ix.has_set(s)) {
             if (!sh.ix.has_bucket(s, cls)) si::create_bucket(sh, s, sh.ship_cls);
-            CrewScan scan{h.reads_crew, {h.s_GetObjID, h.s_GetTarget}};
-            sh.ix.visit_bucket(s, cls, crew_visit, &scan);
-            if (scan.result == 0) return reason(h.r_surface);
-            if (scan.result < 0) {
-                // Owned before any Python runs (a class test below can, and
-                // building a dict allocates). Plain INCREFs: no Python runs.
-                Crew crew(sh.ix.bucket(s, cls));
-                // The last type found stock: between two objects of it
-                // nothing runs but this loop's own reads.
-                PyTypeObject* seen = nullptr;
-                for (PyObject* c : crew.objs) {
-                    PyTypeObject* t = Py_TYPE(c);
-                    if (t != seen) {
-                        if (!class_stock(c, h.reads_crew)) return reason(h.r_surface);
-                        seen = t;
-                    }
-                    if (dict_shadows(c, h.reads_crew)) return reason(h.r_surface);
-                }
-            }
             in.popularity = static_cast<double>(
                 sh.ix.popularity(s, si::key_of(ship), target_id));
         }
@@ -8948,19 +8575,20 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 //   * every attribute of the instance is read and written where the SDK
 //     reads and writes it (iLastUpdate, bTargetVisible, lWeapons, ...), so the
 //     driver, the inspector and a mission see exactly what they saw;
-//   * natively: the reads whose engine body is mirrored exactly, for an
-//     object whose type resolves that name to exactly that body and whose
-//     own dict does not shadow it (ai_native.reader_contract; rating::
-//     reads_stock) -- GetWorldLocation and GetWorldRotation (the transform
-//     store), GetVelocityTG (`_velocity`), GetAccelerationTG
-//     (`_acceleration`: a ship's mirror row, read_acceleration),
-//     GetPredictedPosition (ShipClass's
-//     kinematic forecast), a subsystem's GetPositionTG (`_position`) and a
-//     tube's GetDirection (`_direction`) -- and the TGPoint3 / TGMatrix3
+//   * natively: the engine's state the App getters return --
+//     GetWorldLocation and GetWorldRotation (the transform store),
+//     GetVelocityTG (`_velocity`), GetAccelerationTG (`_acceleration`: a
+//     ship's mirror row, read_acceleration), GetPredictedPosition
+//     (ShipClass's kinematic forecast, for a ShipClass: its row's
+//     is_ship_class, ship_forecast), a subsystem's GetPositionTG
+//     (`_position`), GetObjID (`_obj_id`) and IsTypeOf, and a tube's
+//     GetDirection (`_direction`) -- and the TGPoint3 / TGMatrix3
 //     arithmetic on them (dauntless/combat/ai_fire.h, where every float
-//     operation is, -ffp-contract=off). Anything else is the Python call,
-//     counted ai_native.note_object_fallback("fire", "surface") when it was
-//     a contract that failed.
+//     operation is, -ffp-contract=off). No App method is checked for a
+//     Python override or patch (native App layer Stage 4b, spec 2026-11-15
+//     §2.5; the Appc contract, our design). A value of a shape not read here
+//     (not a plain float, a stale handle, a ShipClass while the mirror is
+//     off) is the Python call.
 // Values: a vector or matrix is native (doubles) or the very Python object a
 // Python call returned. A Python object stays one -- the SDK mutates these in
 // place (vDiff.Subtract, MultMatrixLeft, Set), and an object a non-engine
@@ -9020,17 +8648,13 @@ struct Host {
     PyObject *s_GetSubsystems, *s_dTargetSubsystemRating, *s_keys, *s_items, *s_remove;
     PyObject *s_iTargetSubsystemUpdateNum, *s_iNumTargetSubsystemsToUpdate, *s_g_kSystemWrapper;
     PyObject *s_GetRandomNumber, *s_GetTargetSubsystem, *s_IsCritical, *s_IsHittableFromLocation;
-    PyObject *s_IsTypeOf, *s_SubsystemIsTypeOf, *s_ct_rows[6], *s_GetConditionPercentage, *s_float, *s_list;
+    PyObject *s_ct_rows[6], *s_GetConditionPercentage, *s_float, *s_list;
     PyObject *s_GetNumAmmoTypes, *s_GetNumAvailableTorpsToType, *s_GetAmmoType;
     PyObject *s_GetAmmoTypeNumber, *s_SetAmmoType, *s_Length, *s_GetPowerCost;
     PyObject *s_GetGuidanceLifetime, *s_GetMaxAngularAccel, *s_FuzzyLogic_BreakIntoSets;
     PyObject *s_pScript, *s_count, *s_subsystem_choice, *s_torp_choice, *s_torp_rated, *s_kind;
     PyObject *int_zero, *float_zero, *int_one, *float_four, *float_one_and_half, *float_quarter;
-    // ai_native.reader_contract(name): one mirrored body each.
-    PyObject *reads_loc, *reads_rot, *reads_vel, *reads_acc, *reads_predict, *reads_position,
-        *reads_direction, *reads_objid, *reads_getship, *reads_subtype;
     PyObject *point_cls, *matrix_cls;  // engine.appc.math's, as the mirrored bodies build
-    PyObject* note_args;               // ("fire", "surface")
 };
 
 Host& host() {
@@ -9167,8 +8791,6 @@ Host& host() {
         p->s_GetTargetSubsystem = intern("GetTargetSubsystem");
         p->s_IsCritical = intern("IsCritical");
         p->s_IsHittableFromLocation = intern("IsHittableFromLocation");
-        p->s_IsTypeOf = a.s_IsTypeOf;
-        p->s_SubsystemIsTypeOf = intern("IsTypeOf@subsystem");
         // RateSubsystemForTargeting's table, in its order (fire_system_rating).
         const char* ct[6] = {"CT_WEAPON_SYSTEM",       "CT_WEAPON",
                              "CT_SHIELD_SUBSYSTEM",    "CT_CLOAKING_SUBSYSTEM",
@@ -9203,29 +8825,12 @@ Host& host() {
         p->float_four = keep(PyFloat_FromDouble(4.0));
         p->float_one_and_half = keep(PyFloat_FromDouble(1.5));
         p->float_quarter = keep(PyFloat_FromDouble(0.25));
-        PyObject* ai_native = a.ai_native;
-        p->reads_objid = rating::contract(ai_native, {p->s_GetObjID});
-        p->reads_getship = rating::contract(ai_native, {p->s_GetShip});
-        p->reads_subtype = rating::contract(ai_native, {p->s_SubsystemIsTypeOf});
-        p->reads_loc = rating::contract(ai_native, {p->s_GetWorldLocation});
-        p->reads_rot = rating::contract(ai_native, {p->s_GetWorldRotation});
-        p->reads_vel = rating::contract(ai_native, {p->s_GetVelocityTG});
-        p->reads_acc = rating::contract(ai_native, {p->s_GetAccelerationTG});
-        p->reads_predict = rating::contract(ai_native, {p->s_GetPredictedPosition});
-        p->reads_position = rating::contract(ai_native, {p->s_GetPositionTG});
-        p->reads_direction = rating::contract(ai_native, {p->s_GetDirection});
         PyObject* math = PyImport_ImportModule("engine.appc.math");
         if (math == nullptr) throw py::error_already_set();
         p->point_cls = PyObject_GetAttrString(math, "TGPoint3");
         p->matrix_cls = PyObject_GetAttrString(math, "TGMatrix3");
         Py_DECREF(math);
         if (p->point_cls == nullptr || p->matrix_cls == nullptr) throw py::error_already_set();
-        PyObject* kind = intern("fire");
-        PyObject* why = intern("surface");
-        p->note_args = PyTuple_Pack(2, kind, why);  // takes its own references
-        Py_DECREF(kind);
-        Py_DECREF(why);
-        if (p->note_args == nullptr) throw py::error_already_set();
         return p;
     }();
     return *h;
@@ -9294,12 +8899,6 @@ py::object global(const Ctx& c, PyObject* name) {
         throw py::error_already_set();
     }
     return found;
-}
-
-void note_surface() {
-    auto& h = host();
-    py::object fn = attr(avoid::host().ai_native, avoid::host().s_note_object_fallback);
-    own(PyObject_Call(fn.ptr(), h.note_args, nullptr));
 }
 
 // ── Values ─────────────────────────────────────────────────────────────────
@@ -9462,22 +9061,13 @@ Mat mat_transpose(const Mat& m) {
 
 // ── Reads ──────────────────────────────────────────────────────────────────
 
-// The mirrored read applies (`contract` holds for `o`); otherwise counted as
-// a surface fallback -- except None (a failed cast), which no contract is
-// about: its Python call raises the SDK's own AttributeError.
-bool mirrored(PyObject* o, PyObject* contract) {
-    if (o == Py_None) return false;
-    if (rating::reads_stock(o, contract)) return true;
-    note_surface();
-    return false;
-}
-
-// The same test with nothing counted, and the read: for the all-native
-// paths, which fall back to the counted reads when it fails.
+// o.GetWorldLocation() read natively, with nothing called: for the
+// all-native paths, which fall back to the statement-by-statement reads
+// when it fails. None (a failed cast) is never read: its Python call raises
+// the SDK's own AttributeError.
 bool quiet_location(PyObject* o, cb::FireVec& out) {
     double p[3];
-    if (o == Py_None || !rating::reads_stock(o, host().reads_loc) || !avoid::read_position(o, p))
-        return false;
+    if (o == Py_None || !avoid::read_position(o, p)) return false;
     out = cb::FireVec{p[0], p[1], p[2]};
     return true;
 }
@@ -9495,15 +9085,14 @@ bool read_rotation(PyObject* o, cb::FireMat& out) {
 }
 
 bool quiet_rotation(PyObject* o, cb::FireMat& out) {
-    return o != Py_None && rating::reads_stock(o, host().reads_rot) && read_rotation(o, out);
+    return o != Py_None && read_rotation(o, out);
 }
 
 // o.GetWorldLocation(): the transform store slot `_xform` names.
 Vec world_location(PyObject* o) {
     auto& h = host();
-    double p[3];
-    if (mirrored(o, h.reads_loc) && avoid::read_position(o, p))
-        return vec_native(cb::FireVec{p[0], p[1], p[2]});
+    cb::FireVec p;
+    if (quiet_location(o, p)) return vec_native(p);
     return vec_py(call0(o, h.s_GetWorldLocation));
 }
 
@@ -9511,7 +9100,7 @@ Vec world_location(PyObject* o) {
 Mat world_rotation(PyObject* o) {
     auto& h = host();
     Mat out;
-    if (mirrored(o, h.reads_rot) && read_rotation(o, out.m)) return out;
+    if (quiet_rotation(o, out.m)) return out;
     return Mat{false, {}, call0(o, h.s_GetWorldRotation)};
 }
 
@@ -9531,7 +9120,7 @@ bool read_attr_point(PyObject* o, PyObject* name, cb::FireVec& out) {
 Vec velocity(PyObject* o) {
     auto& h = host();
     double v[3];
-    if (mirrored(o, h.reads_vel) && avoid::read_velocity(o, v))
+    if (o != Py_None && avoid::read_velocity(o, v))
         return vec_native(cb::FireVec{v[0], v[1], v[2]});
     return vec_py(call0(o, h.s_GetVelocityTG));
 }
@@ -9594,7 +9183,7 @@ bool read_acceleration(PyObject* o, cb::FireVec& out) {
 Vec acceleration(PyObject* o) {
     auto& h = host();
     cb::FireVec v;
-    if (mirrored(o, h.reads_acc) && read_acceleration(o, v)) return vec_native(v);
+    if (o != Py_None && read_acceleration(o, v)) return vec_native(v);
     return vec_py(call0(o, h.s_GetAccelerationTG));
 }
 
@@ -9602,7 +9191,7 @@ Vec acceleration(PyObject* o) {
 Vec position_tg(PyObject* o) {
     auto& h = host();
     cb::FireVec v;
-    if (mirrored(o, h.reads_position) && read_attr_point(o, h.s_position, v))
+    if (o != Py_None && read_attr_point(o, h.s_position, v))
         return vec_native(v);
     return vec_py(call0(o, h.s_GetPositionTG));
 }
@@ -9610,7 +9199,7 @@ Vec position_tg(PyObject* o) {
 Vec direction(PyObject* o) {
     auto& h = host();
     cb::FireVec v;
-    if (mirrored(o, h.reads_direction) && read_attr_point(o, h.s_direction, v))
+    if (o != Py_None && read_attr_point(o, h.s_direction, v))
         return vec_native(v);
     return vec_py(call0(o, h.s_GetDirection));
 }
@@ -9704,6 +9293,18 @@ Num divide(const Num& a, PyObject* b) {
     return num_of(own(PyNumber_TrueDivide(lhs.ptr(), b)));
 }
 
+// GetPredictedPosition is ShipClass's kinematic forecast, which the native
+// composite reproduces: for a ShipClass only, by its row's is_ship_class (a
+// class fact, native_combat._flags; our design, the Appc contract). Any
+// other physics object has no such body (TGObject's stub answers in
+// Python) and is called, as is every object while the mirror is off (its
+// rows hold no class facts then).
+bool ship_forecast(PyObject* o) {
+    bool live;
+    const cb::ObjectRow* row = avoid::class_facts_row(o, live);
+    return row != nullptr && row->is_ship_class == 1;
+}
+
 // PredictTargetLocation from `phys = App.PhysicsObjectClass_Cast(pTarget)`
 // on: vPredicted is `predicted`, fTime `time`; `has_subsystem` the truth of
 // `if pSubsystem:` when it has been evaluated already (-1: not yet).
@@ -9715,7 +9316,7 @@ Vec predict_after_cast(PyObject* target, PyObject* subsystem, Vec predicted, con
         //     pTarget.GetWorldLocation(), pPhysicsTarget.GetVelocityTG(),
         //     pPhysicsTarget.GetAccelerationTG(), fTime))
         py::object set_m = method_of(predicted, h.s_Set);
-        const bool pp_native = mirrored(phys, h.reads_predict);
+        const bool pp_native = ship_forecast(phys);
         py::object pp_m = pp_native ? py::object() : attr(phys, h.s_GetPredictedPosition);
         Vec p = world_location(target);
         Vec v = velocity(phys);
@@ -9774,12 +9375,10 @@ PredictReads predict_reads(PyObject* target, PyObject* subsystem, cb::PredictInp
     auto& h = host();
     PredictReads r;
     double v[3];
-    r.physics_ready = rating::reads_stock(target, h.reads_predict) &&
-                      rating::reads_stock(target, h.reads_vel) && avoid::read_velocity(target, v) &&
-                      rating::reads_stock(target, h.reads_acc) &&
+    r.physics_ready = ship_forecast(target) && avoid::read_velocity(target, v) &&
                       read_acceleration(target, in.acceleration);
     if (r.physics_ready) in.velocity = cb::FireVec{v[0], v[1], v[2]};
-    r.subsystem_ready = subsystem != Py_None && rating::reads_stock(subsystem, h.reads_position) &&
+    r.subsystem_ready = subsystem != Py_None &&
                         read_attr_point(subsystem, h.s_position, in.subsystem_pos) &&
                         quiet_rotation(target, in.target_rot);
     return r;
@@ -9794,13 +9393,12 @@ Vec predict_target_location(const Ctx& c, PyObject* target, PyObject* subsystem,
     auto& h = host();
     cb::PredictInputs in{};
     // The reads below run ahead of `self.pCodeAI.GetShip()` and
-    // App.PhysicsObjectClass_Cast. Exact only while both are the engine's
-    // pure bodies: the cast is part of the module surface the gate checks
-    // (ai_optimized._fire_surface_globals), GetShip is checked here.
-    py::object cai;
+    // App.PhysicsObjectClass_Cast: both are the engine's pure bodies, and a
+    // Python override or patch of either is not honoured (the Appc
+    // contract; Stage 4b, spec 2026-11-15 §2.5; our design).
     if (PyFloat_CheckExact(speed) && PyFloat_AS_DOUBLE(speed) != 0.0 &&
-        quiet_location(target, in.target_pos) &&
-        rating::reads_stock((cai = code_ai(c)).ptr(), h.reads_getship)) {
+        quiet_location(target, in.target_pos)) {
+        py::object cai = code_ai(c);
         in.speed = PyFloat_AS_DOUBLE(speed);
         const PredictReads ready = predict_reads(target, subsystem, in);
         py::object ship = call0(cai.ptr(), h.s_GetShip);
@@ -10072,17 +9670,17 @@ void count_choice(PyObject* key) {
     call_fn(fn.ptr(), {h.s_kind, key});
 }
 
-// o.GetObjID(): TGObject.GetObjID's `self._obj_id` for an object whose type
-// resolves that body (counted a surface fallback otherwise: the call).
+// o.GetObjID(): TGObject.GetObjID's `self._obj_id` (None, a failed cast,
+// is the call: its AttributeError is the SDK's).
 py::object obj_id(PyObject* o) {
     auto& h = host();
-    if (mirrored(o, h.reads_objid)) return attr(o, avoid::host().s_obj_id);
+    if (o != Py_None) return attr(o, avoid::host().s_obj_id);
     return call0(o, h.s_GetObjID);
 }
 
-// The same read, uncounted, and only when it is a plain int.
+// The same read, only when it is a plain int.
 bool quiet_obj_id(PyObject* o, py::object& out) {
-    if (o == Py_None || !rating::reads_stock(o, host().reads_objid)) return false;
+    if (o == Py_None) return false;
     PyObject* v = PyObject_GetAttr(o, avoid::host().s_obj_id);
     if (v == nullptr) {
         PyErr_Clear();
@@ -10144,16 +9742,11 @@ void targetable_subsystems(const Ctx& c, PyObject* sub, PyObject* out) {
     });
 }
 
-// sub.IsTypeOf(tag), truthy. Direct when sub's type resolves IsTypeOf to
-// ShipSubsystem's own body and its instance dict shadows nothing; the
-// attribute call (a patch or an override is seen) otherwise.
+// sub.IsTypeOf(tag), truthy: ShipSubsystem.IsTypeOf's body, answered
+// natively (no override or patch is honoured: the Appc contract).
 bool subsystem_is_type_of(PyObject* sub, PyObject* tag) {
-    auto& h = host();
-    if (rating::reads_stock(sub, h.reads_subtype)) {
-        py::object r = own(istype::subsystem_is_type_of(sub, tag));
-        return truth(r.ptr());
-    }
-    return truth(call1(sub, h.s_IsTypeOf, tag).ptr());
+    py::object r = own(istype::subsystem_is_type_of(sub, tag));
+    return truth(r.ptr());
 }
 
 // FireScript.RateSubsystemForTargeting
@@ -11006,7 +10599,7 @@ py::object update(PyObject* self, PyObject* globals) {
 // inline values if need be), its keys only str, the names compared by
 // PyDict_Contains (no Python runs). An instance with no dict, with non-str
 // keys, or whose type's `__dict__` is not CPython's own descriptor
-// (readers::plain_dict) is Python's to answer. While the memos are off
+// (typefacts::plain_dict) is Python's to answer. While the memos are off
 // (aimemo: any Python but 3.11, a failed self-test, or forced off) every
 // check answers None and the tag is 0, so Python decides every call.
 //   ai_stock_check(inst, name, methods) -> True / False / None (ask Python)
@@ -11078,7 +10671,7 @@ PyObject* check(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (!e->verdict) Py_RETURN_FALSE;
     // The instance half reads the dict slot: only for a type whose
     // `__dict__` is CPython's own (what `inst.__dict__` returns).
-    if (!readers::plain_dict(t)) Py_RETURN_NONE;
+    if (!typefacts::plain_dict(t)) Py_RETURN_NONE;
     PyObject* d = k0_dict_of(inst);
     if (d == nullptr) {
         PyObject** dp = _PyObject_GetDictPtr(inst);
@@ -17694,7 +17287,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // One object through the SDK's own code, then everything read
               // from Python is read again.
               auto after_callback = [&] {
-                  avoid::note_surface();
                   avoid::read_all(r, inst.ptr(), ship.ptr(), psr, psr_ok);
               };
               auto python_need = [&](PyObject* obj) {
@@ -17732,8 +17324,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       if (!live) break;
                       PyObject* o = obj.ptr();
 
-                      if (!r.ship_native || !r.params_native ||
-                          !readers::reads_stock(o, h.reads_filter)) {
+                      if (!r.ship_native || !r.params_native) {
                           python_whole(o);
                           continue;
                       }
@@ -17753,10 +17344,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       // The arithmetic, on the readers' values.
                       int phys = PyObject_IsInstance(o, r.physics_cls.ptr());
                       if (phys < 0) throw py::error_already_set();
-                      if (!readers::reads_stock(o, phys ? h.reads_moving : h.reads_still)) {
-                          python_need(o);
-                          continue;
-                      }
                       dauntless::combat::AvoidInputs in{};
                       for (int k = 0; k < 3; ++k) {
                           in.ship_pos[k] = r.ship_pos[k];

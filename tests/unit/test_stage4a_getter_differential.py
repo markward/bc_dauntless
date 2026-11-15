@@ -385,9 +385,6 @@ _CHECK = """
         assert kind == "method_descriptor", (cls, meth, kind)
     import App
     assert App.__file__ == %r, App.__file__
-    from engine.appc import ai_native
-    from engine.core.ids import TGObject
-    assert ai_native._READER_BODIES["GetObjID"] is TGObject.__dict__["GetObjID"]
     print("OK", sys.modules["App"].__name__)
 """
 

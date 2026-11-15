@@ -3985,6 +3985,7 @@ def _posed_flag(ship) -> int:
 def _flags(obj, h) -> dict:
     k = h >> _KIND_SHIFT
     if k == _kind("Object"):
+        from engine.appc.ai import ProximityCheck
         from engine.appc.nebula import MetaNebula
         from engine.appc.objects import DamageableObject
         from engine.appc.ships import ShipClass
@@ -4009,6 +4010,12 @@ def _flags(obj, h) -> dict:
             "is_ship_class": int(isinstance(obj, ShipClass)),
             # Weapon.FireDumb's warp-in hold (K1's native dumb fire).
             "arriving": _arriving_flag(obj),
+            # Which body GetRadius has (Stage 4b Task 7, spec 2026-11-15
+            # §2.5): 1 ProximityCheck's trigger radius (`_proximity_radius`),
+            # 0 ObjectClass's. The native readers of GetRadius (the avoid
+            # scan, the near query) read it instead of checking the class's
+            # method (no Python override is honoured: the Appc contract).
+            "radius_rule": int(isinstance(obj, ProximityCheck)),
         }
     if k == _kind("Subsystem"):
         # has_shields is not here: the mirror derives it from _max_shields.

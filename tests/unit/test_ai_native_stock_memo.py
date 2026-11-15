@@ -169,11 +169,10 @@ def test_the_memo_answers_only_what_python_decided():
 
 # ── FireScript's module surface (Task 5: ai_optimized._fire_surface_globals) ─
 #
-# The surface decision (the engine's App, CPython's builtins, the engine
-# TGPoint3 / TGMatrix3 and the module globals the mirrored readers and
-# GetChildTargets rest on) is Python's; the host remembers its answer under
-# the version tag of every dict and type it read and answers while they all
-# hold.
+# The surface decision (the SDK module's environment [SDK-forced]: the
+# engine's App and CPython's builtins; Stage 4b deleted the engine-surface
+# half) is Python's; the host remembers its answer under the version tag of
+# every dict and type it read and answers while they all hold.
 
 @pytest.fixture
 def surface_decisions(monkeypatch):
@@ -197,30 +196,12 @@ def test_the_fire_surface_is_a_memo_hit_while_nothing_moves(surface_decisions):
 
 
 def _surface_patches():
-    from engine.appc import math as engine_math
-    from engine.appc import objects
-    from engine.appc.math import TGMatrix3, TGPoint3
-    real_cast = App.PhysicsObjectClass_Cast
     return {
-        "point method": lambda mp: mp.setattr(TGPoint3, "Dot",
-                                              lambda s, o: 0.0),
-        "matrix method": lambda mp: mp.setattr(TGMatrix3, "Transpose",
-                                               lambda s: s),
-        "objects TGPoint3": lambda mp: mp.setattr(
-            objects, "TGPoint3", type("P", (TGPoint3,), {})),
-        "math sqrt": lambda mp: mp.setattr(__import__("math"), "sqrt",
-                                           lambda x: x),
-        "engine math module": lambda mp: mp.setattr(engine_math, "_math",
-                                                    None),
-        "App cast": lambda mp: mp.setattr(App, "PhysicsObjectClass_Cast",
-                                          lambda o: real_cast(o)),
         "SDK module builtin": lambda mp: mp.setattr(pp, "len", len,
                                                     raising=False),
         "SDK module App": lambda mp: mp.setattr(pp, "App", object()),
         "builtins": lambda mp: mp.setattr(__import__("builtins"), "range",
                                           lambda *a, _r=range: _r(*a)),
-        "child recursion": lambda mp: mp.setattr(
-            ai_optimized, "GetChildTargets", lambda s, x: []),
         "Update wrapped": lambda mp: mp.setattr(
             pp.FireScript.Update, "_dauntless_wraps", pp.FireScript.Update,
             raising=False),
@@ -330,11 +311,12 @@ def test_a_verdict_stored_while_on_is_not_answered_when_forced_off():
         _h.ai_memo_force_off(False)
 
 
-# ── One gate-cost model: avoid's and select's surfaces, and the store ──────
+# ── One gate-cost model: avoid's and select's surfaces ──────────────────────
 #
 # Like FireScript's (_fire_surface_globals above), each is decided in Python
 # and remembered by the host under the version tags of everything the
-# decision read; any change to one of them is seen on the next call.
+# decision read (the SDK module's environment); any change to one of them is
+# seen on the next call.
 
 def _counting(monkeypatch, name):
     count = [0]
@@ -367,16 +349,9 @@ def test_the_avoid_and_select_surfaces_are_memo_hits(monkeypatch):
 def _avoid_surface_patches():
     import math
     import types
-    from engine.appc.math import TGPoint3
-    real_cast = App.PhysicsObjectClass_Cast
     need = pp.AvoidObstacles.__dict__["NeedToAvoid"]
     return {
-        "point method": lambda mp: mp.setattr(TGPoint3, "Dot",
-                                              lambda s, o: 0.0),
-        "App cast": lambda mp: mp.setattr(App, "PhysicsObjectClass_Cast",
-                                          lambda o: real_cast(o)),
-        "App TGPoint3": lambda mp: mp.setattr(
-            App, "TGPoint3", type("P", (TGPoint3,), {})),
+        # The SDK module's math is the stdlib's: its sqrt is the SDK's.
         "math sqrt": lambda mp: mp.setattr(math, "sqrt", lambda x: x),
         "SDK module App": lambda mp: mp.setattr(pp, "App", object()),
         "SDK module math": lambda mp: mp.setattr(
@@ -410,35 +385,14 @@ def test_an_avoid_surface_change_after_a_memo_hit_is_seen(name, monkeypatch):
 def _select_surface_patches():
     import math
     import types
-    from engine.appc import math as engine_math
-    from engine.appc import object_types
-    from engine.appc import objects
-    from engine.appc import set_index
-    from engine.appc import ships
-    from engine.appc.math import TGPoint3
     rating = pp.SelectTarget.__dict__["GetTargetRating"]
     return {
         "SDK module App": lambda mp: mp.setattr(pp, "App", object()),
+        # The SDK module's math is the stdlib's: its acos / pi are the SDK's.
         "math acos": lambda mp: mp.setattr(math, "acos", lambda x: x),
         "math pi": lambda mp: mp.setattr(math, "pi", 3.0),
-        "objects TGPoint3": lambda mp: mp.setattr(
-            objects, "TGPoint3", type("P", (TGPoint3,), {})),
-        "point method": lambda mp: mp.setattr(TGPoint3, "Length",
-                                              lambda s: 0.0),
-        "engine math module": lambda mp: mp.setattr(engine_math, "_math",
-                                                    None),
-        "resolve_class": lambda mp: mp.setattr(object_types, "resolve_class",
-                                               lambda v: None),
-        "registry": lambda mp: mp.setitem(object_types._BY_TAG, App.CT_SHIP,
-                                          type("NotAShip", (), {})),
-        "App CT_SHIP": lambda mp: mp.setattr(App, "CT_SHIP", 987654321),
-        "ships ShipClass": lambda mp: mp.setattr(
-            ships, "ShipClass", type("S", (ships.ShipClass,), {})),
-        "ships module": lambda mp: mp.setitem(
-            sys.modules, "engine.appc.ships",
-            types.ModuleType("engine.appc.ships")),
-        "set index ShipClass": lambda mp: mp.setattr(
-            set_index, "_ShipClass", type("S", (ships.ShipClass,), {})),
+        "SDK module math": lambda mp: mp.setattr(
+            pp, "math", types.ModuleType("math")),
         "GetTargetRating wrapped": lambda mp: mp.setattr(
             rating, "_dauntless_wraps", rating, raising=False),
         "GetTargetRating replaced": lambda mp: mp.setattr(
@@ -461,49 +415,6 @@ def test_a_select_surface_change_after_a_memo_hit_is_seen(name, monkeypatch):
             assert got is None
             assert ai_optimized._select_surface_app(base) is None
     assert ai_optimized._select_surface_app(base) is App
-
-
-_STORE_FNS = {"avoid": "_native_store_ok", "select": "_select_store_ok",
-              "fire": "_fire_store_ok"}
-
-
-def _store_patches():
-    from engine.appc import objects
-    from engine.appc import transform_store as ts
-    real_get_store = objects.get_store
-    store = ts.NativeTransformStore
-
-    def wrap(name):
-        real = store.__dict__[name]
-        return lambda mp: mp.setattr(store, name,
-                                     lambda self, *a: real(self, *a))
-    return {
-        "get_store replaced": (lambda mp: mp.setattr(
-            objects, "get_store", lambda: real_get_store()), set(_STORE_FNS)),
-        "store swapped": (lambda mp: mp.setattr(ts, "_STORE", object()),
-                          set(_STORE_FNS)),
-        "get_position": (wrap("get_position"), set(_STORE_FNS)),
-        "get_rotation": (wrap("get_rotation"), {"fire"}),
-        "get_rotation_col": (wrap("get_rotation_col"), {"select"}),
-    }
-
-
-@pytest.mark.parametrize("name", sorted(_store_patches()))
-def test_a_store_change_after_a_memo_hit_is_seen(name, monkeypatch):
-    decided = _counting(monkeypatch, "_decide_store")
-    fns = {k: getattr(ai_optimized, v) for k, v in _STORE_FNS.items()}
-    for _ in range(2):
-        assert all(fn() is True for fn in fns.values())
-    before = decided[0]
-    assert all(fn() is True for fn in fns.values())
-    assert decided[0] == before, "the host memo never answered"
-    patch, hit = _store_patches()[name]
-    with monkeypatch.context() as mp:
-        patch(mp)
-        for _ in range(2):
-            got = {k: fn() for k, fn in fns.items()}
-            assert got == {k: k not in hit for k in fns}, got
-    assert all(fn() is True for fn in fns.values())
 
 
 # ── Overflowing a memo, and the host's own references (subprocesses) ──────
@@ -568,3 +479,59 @@ def test_memos_off_for_good_skip_the_watched_work(monkeypatch):
     assert decided[0] == 3
     assert watched_calls[0] == 0
     assert status_calls[0] == 1
+
+
+# ── Stage 4b Task 7: the App/engine halves are gone ─────────────────────────
+#
+# What the three surface decisions still check is the SDK module's own
+# environment [SDK-forced]: its App global is the engine's App, its math and
+# builtins are the stock ones. The engine's own App surface -- App's
+# functions, the engine TGPoint3 / TGMatrix3 and their methods, the engine
+# modules' globals, our GetChildTargets -- is not checked: a patch of it does
+# not send the native stand-ins back to the SDK (programme §3.2, our design).
+
+def _app_surface_patches():
+    from engine.appc import math as engine_math
+    from engine.appc import object_types
+    from engine.appc import objects
+    from engine.appc import set_index
+    from engine.appc import ships
+    from engine.appc.math import TGMatrix3, TGPoint3
+    real_cast = App.PhysicsObjectClass_Cast
+    return {
+        "point method": lambda mp: mp.setattr(TGPoint3, "Dot",
+                                              lambda s, o: 0.0),
+        "matrix method": lambda mp: mp.setattr(TGMatrix3, "Transpose",
+                                               lambda s: s),
+        "App cast": lambda mp: mp.setattr(App, "PhysicsObjectClass_Cast",
+                                          lambda o: real_cast(o)),
+        "App TGPoint3": lambda mp: mp.setattr(
+            App, "TGPoint3", type("P", (TGPoint3,), {})),
+        "objects TGPoint3": lambda mp: mp.setattr(
+            objects, "TGPoint3", type("P", (TGPoint3,), {})),
+        "engine math module": lambda mp: mp.setattr(engine_math, "_math",
+                                                    None),
+        "resolve_class": lambda mp: mp.setattr(object_types, "resolve_class",
+                                               lambda v: None),
+        "App CT_SHIP": lambda mp: mp.setattr(App, "CT_SHIP", 987654321),
+        "set index ShipClass": lambda mp: mp.setattr(
+            set_index, "_ShipClass", type("S", (ships.ShipClass,), {})),
+        "child recursion": lambda mp: mp.setattr(
+            ai_optimized, "GetChildTargets", lambda s, x: []),
+        # GetChildTargets' own builtin (the SDK body's are checked).
+        "builtins hasattr": lambda mp: mp.setattr(
+            __import__("builtins"), "hasattr",
+            lambda *a, _h=hasattr: _h(*a)),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_app_surface_patches()))
+def test_an_app_surface_patch_does_not_refuse_the_native_path(name,
+                                                               monkeypatch):
+    node = _avoid_node()
+    with monkeypatch.context() as mp:
+        _app_surface_patches()[name](mp)
+        assert ai_optimized._avoid_surface_is_stock(node) is True
+        assert ai_optimized._select_surface_app(pp.SelectTarget) is App
+        assert ai_optimized._fire_surface_globals(pp.FireScript) \
+            is pp.__dict__

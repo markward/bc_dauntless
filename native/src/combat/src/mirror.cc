@@ -261,6 +261,7 @@ constexpr FieldInfo kInfo[] = {
     {"MaxCondition_ok", Kind::Property, FieldType::I},
     {"groups_ok", Kind::Property, FieldType::I},
     {"chains_ok", Kind::Property, FieldType::I},
+    {"radius_rule", Kind::Object, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -488,6 +489,7 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::has_ai: return &r.has_ai;
         case Field::has_target: return &r.has_target;
         case Field::alert_level: return &r.alert_level;
+        case Field::radius_rule: return &r.radius_rule;
         default: return nullptr;
     }
 }

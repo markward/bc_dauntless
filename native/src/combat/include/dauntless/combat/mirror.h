@@ -356,6 +356,14 @@ enum class Field : int32_t {
     // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
     // fire control's K1NoFire::PropertyValue). 1 for every stock hardpoint.
     MaxCondition_ok, groups_ok, chains_ok,
+    // Stage 4b Task 7 (spec 2026-11-15 §2.5; our design, the Appc contract).
+    // Object: which body GetRadius has for the object's class, a class fact
+    // computed at registration and reclassification (native_combat._flags):
+    // 0 ObjectClass's (`_radius * _scale`, guarded), 1 ProximityCheck's (the
+    // trigger radius, `_proximity_radius`). It replaces the reader contracts
+    // for the one engine override that changes the value a native reader
+    // (the avoid scan, the near query) reads.
+    radius_rule,
     kCount
 };
 
@@ -533,6 +541,7 @@ struct ObjectRow {
     int64_t _repair_subsystem = -1;
     // Articulation inputs (Stage 3c Task 11; Field comment above).
     int64_t has_target = 0, alert_level = 0;
+    int64_t radius_rule = 0;  // Stage 4b Task 7 (Field comment above)
     // Not Fields (set by set_art_leaf / set_art_detached, shown by
     // combat_dump): the ship's hardpoint leaf as an interned leaf id
     // (Mirror::leaf_id; -1: not resolved -- ObjectClass._articulation_leaf is

@@ -15,8 +15,9 @@ float.hex(), on seeded scenes covering every factor (Review Focus 3: shields
 off / absent / max 0, a ship with no weapons); FindGoodTarget's pick with the
 sensor gate installed and uninstalled, the gate's own fallback included
 (Review Focus 2); that registering SelectTarget changes nothing else about the
-node; a candidate class overriding GetWorldLocation taking the SDK path
-(Review Focus 1); a missing damage ledger raising as the SDK does."""
+node; a candidate class overriding GetWorldLocation read from the engine's
+state since Stage 4b (spec 2026-11-15 §2.5: no App method is checked for a
+Python override); a missing damage ledger raising as the SDK does."""
 import math
 import random
 
@@ -463,7 +464,7 @@ def test_select_target_registration_keeps_driver_init_and_events():
         ai_sensor_gate.uninstall_ai_sensor_gate()
 
 
-# ── The SDK path, per call (Review Focus 1) ──────────────────────────────────
+# ── Overrides and patches of App getters (Stage 4b Task 7) ──────────────────
 
 def _pair():
     pSet = _set()
@@ -477,7 +478,11 @@ def _pair():
     return pSet, ours, them, _node(ours, group)
 
 
-def test_a_candidate_class_overriding_getworldlocation_takes_the_python_path():
+def test_a_candidate_class_overriding_getworldlocation_is_read_from_the_store():
+    """The new rule (spec 2026-11-15 §2.5; programme §3.2): the native
+    rating reads the engine's state. A candidate whose class overrides
+    GetWorldLocation (an App method) is rated from the transform store,
+    natively: what the SDK gives once the override is put back."""
     class Decoy(ShipClass):
         def GetWorldLocation(self):
             return TGPoint3(0.0, 5.0, 0.0)
@@ -491,31 +496,20 @@ def test_a_candidate_class_overriding_getworldlocation_takes_the_python_path():
     pSet.AddObjectToSet(decoy, "Decoy")
 
     r = inst.GetTargetRating(decoy)
-    assert r.hex() == _sdk(inst, decoy).hex()
-    s = ai_native.stats()["select"]
-    assert (s["native"], s["python"]) == (0, 1), s
-    assert s["reasons"] == {"surface": 1}, s
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["native"] == 1    # `them`: native
-
-    # The store says 400 GU, the override 5: a native read of the store
-    # would have answered differently (fDistanceGood 0.075, not 1.0). Put
-    # the engine's own body back and the next call is native again.
+    overridden = _sdk(inst, decoy)
     Decoy.GetWorldLocation = ShipClass.GetWorldLocation
-    stored = inst.GetTargetRating(decoy)
-    assert stored.hex() == _sdk(inst, decoy).hex()
-    assert abs((r - stored) - (1.0 - 30.0 / 400.0)) < 1e-12, (r, stored)
-    assert ai_native.stats()["select"]["native"] == 2
-
-    # The same, for an instance attribute on an ordinary ship.
-    them.__dict__["GetWorldLocation"] = lambda: TGPoint3(0.0, 1.0, 0.0)
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["reasons"] == {"surface": 2}
+    assert r.hex() == _sdk(inst, decoy).hex()
+    # The override (5 GU, not 400) would have answered differently.
+    assert abs((overridden - r) - (1.0 - 30.0 / 400.0)) < 1e-12, (r,
+                                                                  overridden)
+    s = ai_native.stats()["select"]
+    assert (s["native"], s["python"]) == (1, 0), s
 
 
-def test_a_ship_in_the_set_overriding_gettarget_takes_the_python_path():
-    """The popularity factor stands in for GetTarget / GetObjID on every
-    ship in the set: a ship whose class overrides one is not stock."""
+def test_a_ship_in_the_set_overriding_gettarget_is_counted_by_the_index():
+    """The popularity factor is the set index's count of the ships whose
+    target is the candidate: a ship whose class overrides GetTarget is
+    counted by what the index holds (its `_target`), natively."""
     class Liar(ShipClass):
         def GetTarget(self):
             return None
@@ -525,50 +519,31 @@ def test_a_ship_in_the_set_overriding_gettarget_takes_the_python_path():
     pSet.AddObjectToSet(liar, "Liar")
     liar.SetTarget(them)                       # the index counts this
     r = inst.GetTargetRating(them)
+    lied = _sdk(inst, them)
+    liar.__class__ = ShipClass
     assert r.hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["reasons"] == {"surface": 1}
+    assert r != lied
+    s = ai_native.stats()["select"]
+    assert (s["native"], s["python"]) == (1, 0), s
 
 
-def test_a_ship_in_the_set_with_an_instance_gettarget_takes_the_python_path():
-    """The same for an instance attribute, on a ship whose class is stock
-    (so its type is already remembered and the walk is the fast one)."""
+def test_a_class_patched_after_a_native_call_is_not_seen(monkeypatch):
+    """The new rule: a patch of an App getter the rating reads
+    (GetWorldForwardTG, GetTarget) does not move the native rating."""
     pSet, ours, them, inst = _pair()
     other = _armed("Other")
     pSet.AddObjectToSet(other, "Other")
     other.SetTarget(them)
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["native"] == 1
-    other.__dict__["GetTarget"] = lambda: None   # the SDK loop sees no target
-    r = inst.GetTargetRating(them)
-    assert r.hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["reasons"] == {"surface": 1}
-    del other.__dict__["GetTarget"]
-    assert inst.GetTargetRating(them) != r            # counted again
-    assert ai_native.stats()["select"]["native"] == 2
-
-
-def test_a_class_patched_after_a_native_call_is_seen_on_the_next(
-        monkeypatch):
-    """Review Focus 5: the remembered verdict of a type is dropped when the
-    type (or a base) changes, so a patch made after the first native call
-    sends the next one to the SDK."""
-    pSet, ours, them, inst = _pair()
-    other = _armed("Other")
-    pSet.AddObjectToSet(other, "Other")
-    other.SetTarget(them)
-    inst.GetTargetRating(them)
-    assert ai_native.stats()["select"]["native"] == 1
+    want = inst.GetTargetRating(them)
+    assert want.hex() == _sdk(inst, them).hex()
     from engine.appc.objects import ObjectClass
     monkeypatch.setattr(ObjectClass, "GetWorldForwardTG",
                         lambda self: TGPoint3(0.0, -1.0, 0.0))
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    monkeypatch.undo()
     monkeypatch.setattr(ShipClass, "GetTarget", lambda self: None)
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    monkeypatch.undo()
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
+    assert _sdk(inst, them) != want
+    assert inst.GetTargetRating(them).hex() == want.hex()
     s = ai_native.stats()["select"]
-    assert (s["native"], s["reasons"]) == (2, {"surface": 2}), s
+    assert (s["native"], s["python"]) == (2, 0), s
 
 
 def test_a_shield_class_overriding_getshieldpercentage_is_honoured():
@@ -623,17 +598,6 @@ def test_force_python_and_patch_send_the_call_to_the_sdk(monkeypatch):
     s = ai_native.stats()["select"]
     assert (s["native"], s["python"]) == (1, 2), s
     assert s["reasons"] == {"not_stock": 2}, s
-
-
-def test_a_candidate_with_a_non_dict___dict___takes_the_python_path():
-    """The one shadow rule (ai_native.object_reads_are_stock, the host's
-    dict_shadows): a `__dict__` that is not a dict shadows."""
-    from tests.unit.test_ai_native_gate import mapping_dict
-    pSet, ours, them, inst = _pair()
-    with mapping_dict(them):
-        assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    s = ai_native.stats()["select"]
-    assert (s["native"], s["reasons"]) == (0, {"surface": 1}), s
 
 
 def test_the_rating_reads_app_from_the_caller():

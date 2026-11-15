@@ -3184,22 +3184,12 @@ class TorpedoTube(Weapon):
 
 # ── StartFiring, natively (phase 6 AI part 3, task 6) ───────────────────────
 #
-# What the native StartFiring does itself -- the IsOn read and _add_target
-# -- is StartFiring's own surface; every gate is called
-# back. These are the engine bodies it reproduces, taken at import (before
-# any test, tool or mod can replace a name): at every use the native body
-# compares what it finds with them and calls or sets by attribute when they
-# differ, so a patch is seen exactly as the Python body would see it.
-def _take_start_firing_surface() -> dict:
-    return {
-        "IsOn": PoweredSubsystem.__dict__["IsOn"],
-        "_add_target": WeaponSystem.__dict__["_add_target"],
-        "SetForceUpdate": WeaponSystem.__dict__["SetForceUpdate"],
-    }
-
-
-_START_FIRING_SURFACE = _take_start_firing_surface()
-
+# What the native StartFiring does itself -- the IsOn read, _add_target and
+# SetForceUpdate -- is StartFiring's own surface, read and written as the
+# engine's state: a Python override or patch of one of these App methods is
+# not called (native App layer Stage 4b, spec 2026-11-15 §2.5; the Appc
+# contract, our design). Every gate is called back.
+#
 # The host extension is required (engine.core.ids imports c_getters, which
 # imports it).
 import _dauntless_host as _host_mod

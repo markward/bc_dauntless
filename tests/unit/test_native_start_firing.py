@@ -5,7 +5,9 @@ body. It must gate in the Python body's order with the same early returns
 mirror pushes happen), then start the K1 system session through
 `native_combat.k1_system` looked up on the module. Overrides and patches
 still win: the three subclass bodies keep their own gates and call the base;
-a patched gate function, or a non-stock method on the object, is called."""
+a patched gate function is called. StartFiring's own surface (IsOn,
+_add_target, SetForceUpdate) is the engine's state since Stage 4b (spec
+2026-11-15 §2.5): a patch of one of those App methods is not called."""
 import importlib
 import math
 import sys
@@ -363,7 +365,11 @@ def test_unusual_attribute_reads_match(monkeypatch, cls):
                    _logging(_h.start_firing, got_reads), phasers, vorcha)
         assert got == want
         if cls is _LoggedReads:
-            assert want_reads and got_reads == want_reads
+            # The native body reads and writes `_add_target`'s fields itself
+            # (Stage 4b: StartFiring's own surface is the engine's state), so
+            # it never looks the method up; every other read is the same.
+            assert want_reads and "_add_target" in want_reads
+            assert got_reads == [n for n in want_reads if n != "_add_target"]
     finally:
         del _SCENARIOS["unusual"]
 
@@ -467,10 +473,9 @@ def test_overrides_and_patches_still_win(monkeypatch):
 
 
 @pytest.mark.parametrize("patch", [
-    "gate_fn", "is_on_class", "is_on_instance", "is_disabled_class",
+    "gate_fn", "is_disabled_class",
     "child_is_disabled_instance", "get_parent_ship_class", "implements",
-    "out_of_action", "can_engage_instance", "range_fn", "add_target_class",
-    "set_force_update_class", "descriptor_set",
+    "out_of_action", "can_engage_instance", "range_fn", "descriptor_set",
 ])
 def test_a_patch_is_called(monkeypatch, patch):
     """Each patch blocks the fire (or records itself) through the native
@@ -484,13 +489,6 @@ def test_a_patch_is_called(monkeypatch, patch):
                 if patch == "gate_fn":
                     mp.setattr(ws, "_cloak_blocks_fire",
                                lambda s: seen.append("cloak") or True)
-                elif patch == "is_on_class":
-                    mp.setattr(ws.WeaponSystem, "IsOn",
-                               lambda s: seen.append("IsOn") or 0,
-                               raising=False)
-                elif patch == "is_on_instance":
-                    mp.setattr(ph, "IsOn", lambda: seen.append("IsOn") or 0,
-                               raising=False)
                 elif patch == "is_disabled_class":
                     mp.setattr(ws.WeaponSystem, "IsDisabled",
                                lambda s: seen.append("IsDisabled") or 1)
@@ -519,15 +517,6 @@ def test_a_patch_is_called(monkeypatch, patch):
                     mp.setattr(ws, "_target_within_range_gu",
                                lambda s, t, r: seen.append(("range", r))
                                or False)
-                elif patch == "add_target_class":
-                    real = ws.WeaponSystem._add_target
-                    mp.setattr(ws.WeaponSystem, "_add_target",
-                               lambda s, t: seen.append("add") or real(s, t))
-                elif patch == "set_force_update_class":
-                    real = ws.WeaponSystem.SetForceUpdate
-                    mp.setattr(ws.WeaponSystem, "SetForceUpdate",
-                               lambda s, f: seen.append(("force", f))
-                               or real(s, f))
                 elif patch == "descriptor_set":
                     # The fields StartFiring writes are owned (Stage 3b):
                     # their own __set__ is the one a patch must reach.
@@ -545,6 +534,50 @@ def test_a_patch_is_called(monkeypatch, patch):
     want = go(start_firing_py)
     assert want[0], "the patch was never reached"
     assert go(_h.start_firing) == want
+
+
+@pytest.mark.parametrize("patch", [
+    "is_on_class", "is_on_instance", "add_target_class",
+    "set_force_update_class"])
+def test_a_patch_of_its_own_surface_is_not_seen(monkeypatch, patch):
+    """Stage 4b Task 7 (spec 2026-11-15 §2.5; programme §3.2, our design):
+    StartFiring's own surface -- IsOn, _add_target, SetForceUpdate -- is the
+    engine's state, read and written natively. A class or instance patch of
+    one of these App methods is not called by the native body; the result
+    is the unpatched Python body's."""
+    def go(body, patched):
+        with monkeypatch.context() as mp:
+            w = _World(mp)
+            try:
+                ph = w.galaxy.GetPhaserSystem()
+                seen = []
+                if not patched:
+                    pass
+                elif patch == "is_on_class":
+                    mp.setattr(ws.WeaponSystem, "IsOn",
+                               lambda s: seen.append("IsOn") or 0,
+                               raising=False)
+                elif patch == "is_on_instance":
+                    mp.setattr(ph, "IsOn", lambda: seen.append("IsOn") or 0,
+                               raising=False)
+                elif patch == "add_target_class":
+                    real = ws.WeaponSystem._add_target
+                    mp.setattr(ws.WeaponSystem, "_add_target",
+                               lambda s, t: seen.append("add") or real(s, t))
+                elif patch == "set_force_update_class":
+                    real = ws.WeaponSystem.SetForceUpdate
+                    mp.setattr(ws.WeaponSystem, "SetForceUpdate",
+                               lambda s, f: seen.append(("force", f))
+                               or real(s, f))
+                k1 = []
+                mp.setattr(nc, "k1_system", lambda s, dt: k1.append(s))
+                body(ph, w.vorcha, None)
+                return seen, _label(w, _writes(ph)), len(k1)
+            finally:
+                w.close()
+    assert go(start_firing_py, True)[0], "the patch was never reached"
+    want = go(start_firing_py, False)
+    assert go(_h.start_firing, True) == want
 
 
 def test_held_can_engage_still_calls_get_parent_ship(monkeypatch):

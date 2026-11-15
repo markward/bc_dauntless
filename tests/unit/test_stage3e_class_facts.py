@@ -359,3 +359,73 @@ def test_torpedo_still_registers_row_less():
     torp = Torpedo()
     assert "_nslot" not in torp.__dict__
     assert nc.slot(torp) is None
+
+
+# ── Stage 4b Task 7: the radius rule replaces the reader contracts ──────────
+#
+# The native readers (the avoid scan, the near query) no longer check that an
+# object's class resolves GetRadius to ObjectClass's body (spec 2026-11-15
+# §2.5). The ONE engine class whose GetRadius gives another value,
+# ProximityCheck (the trigger radius), is a class fact on its row.
+
+def test_radius_rule_is_set_at_registration_and_reclassification():
+    from engine.appc.ai import ProximityCheck, ProximityCheck_Create
+    from engine.appc.objects import ObjectClass
+    from engine.rocks.rock import RockClass
+    check = ProximityCheck_Create()
+    assert isinstance(check, ProximityCheck)
+    assert _dump(check)["radius_rule"] == 1
+    plain = ObjectClass()
+    assert _dump(plain)["radius_rule"] == 0
+    ship = App.ShipClass_Create()
+    assert _dump(ship)["radius_rule"] == 0
+    ship.__class__ = RockClass
+    nc.reclassify(ship)
+    assert _dump(ship)["radius_rule"] == 0
+    # Pushed by the go-live resync too, for a row registered while off.
+    nc.reset()
+    late = ProximityCheck_Create()
+    nc.configure({})
+    assert _dump(late)["radius_rule"] == 1
+
+
+#: The App getters the native AI readers reproduce (avoid scan, near query,
+#: target rating, FireScript, StartFiring), by the engine class whose body
+#: they read. Every engine subclass must inherit that body, or be named here
+#: with what stands in for its override (our design: a class fact, never a
+#: per-call check).
+_READER_BODIES = {
+    "GetRadius": "ObjectClass", "GetWorldLocation": "ObjectClass",
+    "GetWorldRotation": "ObjectClass", "GetWorldForwardTG": "ObjectClass",
+    "IsTypeOf": "ObjectClass", "GetObjID": "TGObject",
+    "GetVelocityTG": "PhysicsObjectClass",
+    "GetAccelerationTG": "PhysicsObjectClass",
+    "GetPredictedPosition": "ShipClass", "GetTarget": "ShipClass",
+}
+
+#: (class, name) -> what stands in for the override.
+_COVERED = {
+    ("ProximityCheck", "GetRadius"): "radius_rule 1 (_proximity_radius)",
+    # Row-less by design: its own GetVelocityTG returns a copy of
+    # `_velocity`, the value the native read takes through the attribute.
+    ("Torpedo", "GetVelocityTG"): "same value (a copy of _velocity)",
+}
+
+
+def test_every_engine_override_of_a_native_reader_is_covered():
+    from tests.unit.test_native_combat_mirror import (_all_subclasses,
+                                                      _registered_bases)
+    from engine.appc.objects import ObjectClass
+    _registered_bases()
+    found = {}
+    for cls in _all_subclasses(ObjectClass):
+        if not cls.__module__.startswith("engine."):
+            continue
+        for name, owner in _READER_BODIES.items():
+            for klass in cls.__mro__:
+                if name in klass.__dict__:
+                    if klass.__name__ != owner and not issubclass(
+                            ObjectClass, klass):
+                        found[(klass.__name__, name)] = klass
+                    break
+    assert set(found) == set(_COVERED), sorted(found)

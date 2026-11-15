@@ -36,7 +36,7 @@ class _FakeBank:
 
 def _build_system(cls, banks):
     sys = cls("test_weapons")
-    sys.IsOn = lambda: True
+    sys.TurnOn()          # StartFiring reads `_is_on` (Stage 4b: no IsOn patch)
     sys.GetParentShip = lambda: None
     sys._weapons = list(banks)
     sys.GetNumWeapons = lambda: len(banks)

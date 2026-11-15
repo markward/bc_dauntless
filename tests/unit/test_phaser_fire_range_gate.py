@@ -82,8 +82,9 @@ def _build_system(banks, ship):
     """Build a PhaserSystem populated with the given banks, parented to ship."""
     sys = PhaserSystem("test_phasers")
     sys._parent_ship = ship
-    # Force IsOn() True regardless of subsystem-condition details.
-    sys.IsOn = lambda: True
+    # On, through the engine's state: StartFiring reads `_is_on` natively
+    # (an IsOn patch is not seen since Stage 4b, spec 2026-11-15 §2.5).
+    sys.TurnOn()
     sys.GetParentShip = lambda: ship
     sys._weapons = list(banks)
     sys.GetNumWeapons = lambda: len(banks)

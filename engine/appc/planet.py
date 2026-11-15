@@ -359,8 +359,7 @@ _PROX_NEAR = [None]
 
 #: The store reader `prox_near` stands in for, taken at import: a patched one
 #: (a test spy, a mod) is a reader the native query would not see, so the
-#: query takes the Python path (as ai_optimized._decide_store guards
-#: get_position).
+#: query takes the Python path.
 _NATIVE_NEAR_SIZED = NativeTransformStore.near_indices_sized
 
 

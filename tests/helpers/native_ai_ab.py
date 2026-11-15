@@ -131,16 +131,12 @@ def run_ab(scene, ticks=None):
     return run_ab_full(scene, ticks)[:3]
 
 
-def assert_native(stats, kind, allowed_python=(), allowed_object_fallbacks=()):
+def assert_native(stats, kind, allowed_python=()):
     """The native run really took the native path for `kind`: native > 0, no
     call went back to the SDK Python, except for the reasons in
-    `allowed_python` (a scene may legitimately hold a non-stock instance), and
-    no object inside a native call did, except for `allowed_object_fallbacks`."""
+    `allowed_python` (a scene may legitimately hold a non-stock instance)."""
     c = stats[kind]
     assert c["native"] > 0, ("%s never ran native" % kind, stats)
-    objs = {r: n for r, n in c.get("object_fallbacks", {}).items()
-            if r not in allowed_object_fallbacks and n}
-    assert not objs, ("%s objects fell back to Python" % kind, objs, stats)
     extra = {r: n for r, n in c["reasons"].items()
              if r not in allowed_python and n}
     assert not extra, ("%s fell back to Python" % kind, extra, stats)

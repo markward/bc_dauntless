@@ -279,9 +279,10 @@ class _FakeTorp:
 
 
 class _AliasingShip(ShipClass):
-    """A ship class whose GetWorldLocation hands out ONE cached TGPoint3:
-    the SDK mutates it in place (vDiff.Subtract), so the native path must
-    too. Not stock for the mirrored reader: read through Python."""
+    """A ship class whose GetWorldLocation hands out ONE cached TGPoint3 (the
+    SDK would mutate it in place, vDiff.Subtract). Since Stage 4b the native
+    Update does not call it: it reads the transform store (spec 2026-11-15
+    §2.5)."""
 
     def GetWorldLocation(self):
         p = self.__dict__.get("_cached_loc")
@@ -361,8 +362,6 @@ class _Scene:
             self.target = loadspacehelper.CreateShip(opt["target"], self.pSet,
                                                      "Target", None, 0, 0)
         self.stale = False
-        if opt.get("aliasing"):
-            self.target.__class__ = _AliasingShip
         self.fs = pp.FireScript("Target", **opt.get("kw", {}))
         for key, value in opt.get("attrs", {}).items():
             setattr(self.fs, key, value)
@@ -440,20 +439,6 @@ class _Scene:
                          _NO_SUCH_SCRIPT if self.bad_slot[0] == slot
                          else real())
         self.accel_mode = None
-        self.getship_calls = 0
-        if opt.get("getship_moves"):
-            # A pCodeAI whose GetShip is not the engine's: it moves the
-            # target, so nothing about the target may be read before it.
-            _put(self.node, "GetShip", effect=self._get_ship)
-
-    def _get_ship(self):
-        self.getship_calls += 1
-        k = self.getship_calls
-        if isinstance(self.target, PhysicsObjectClass):
-            self.target.SetVelocity(TGPoint3(60.0 * ((k % 3) - 1),
-                                             45.0 * ((k % 2) * 2 - 1), 7.0))
-            self.target._acceleration = (0.0, 0.0, 9.0 * (k % 4))
-        return self.ours
 
     # A side effect with an effect of its own (Review Focus 4).
     def _start_firing(self, target, offset):
@@ -514,8 +499,6 @@ class _Scene:
                 self.target._acceleration = None
             else:
                 self.target.__dict__.pop("_acceleration", None)  # owned-guard: a row-less or handed-back value, or a test fixture
-        if opt.get("aliasing"):
-            self.target.__dict__.pop("_cached_loc", None)
         if opt.get("visibility"):
             sen = self.ours.GetSensorSubsystem()
             sen.SetCondition(sen.GetMaxCondition()
@@ -577,10 +560,9 @@ class _Scene:
     def digest(self):
         rows = []
         for ship in (self.ours, self.target):
-            p = ship.__dict__.get("_cached_loc")
-            rows.append((ship.GetName(), _canon(p),
+            rows.append((ship.GetName(),
                          self.pSet.GetObject(ship.GetName()) is not None))
-        return (rows, self.started, list(self.using), self.getship_calls)
+        return (rows, self.started, list(self.using))
 
 
 def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
@@ -713,11 +695,6 @@ _SCENES = {
                               using_weapon_type="rotate",
                               weapons=("GetPhaserSystem", "GetTorpedoSystem"),
                               tractor_mode=_TBS1),
-    # A target class whose GetWorldLocation hands out one cached point (not
-    # the mirrored reader: Python, mutated in place as the SDK mutates it).
-    "aliasing": dict(ours="Galaxy", target="Galaxy", range=150.0,
-                     aliasing=True, kw={"MaxFiringRange": 150.0},
-                     weapons=("GetTorpedoSystem", "GetPhaserSystem")),
     # Values of other shapes: an int range, an int threshold, odd counters.
     "odd_values": dict(ours="Galaxy", target="Galaxy", range=150.0,
                        weapons=("GetTorpedoSystem", "GetPhaserSystem"),
@@ -777,11 +754,6 @@ _SCENES = {
                             torp_avail=True, bad_script=True,
                             weapons=("GetTorpedoSystem",),
                             kw={"SmartTorpSelection": 1}),
-    # A pCodeAI.GetShip that is not the engine's (it moves the target).
-    "getship_moves": dict(ours="Galaxy", target="Galaxy", range=1e20,
-                          getship_moves=True,
-                          weapons=("GetTorpedoSystem", "GetPhaserSystem"),
-                          kw={"InaccurateTorps": 1}),
 }
 
 _STEPS = 60
@@ -876,10 +848,6 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
     # Every native-side step ran the native Update; the SDK side never did.
     assert stats["native"] == _STEPS, stats
     assert stats["reasons"] == {"not_stock": _STEPS}, stats
-    if opt.get("aliasing"):
-        assert stats["object_fallbacks"].get("surface", 0) > 0, stats
-    else:
-        assert stats["object_fallbacks"] == {}, stats
     # The scene reached what it is about.
     want = {
         "mixed": {"StartFiring", "SetPowerLevel", "SetMode",
@@ -892,7 +860,6 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         "no_subsystem": {"StopFiring", "ChooseTargetSubsystem"},
         "choose": {"GetRandomNumber", "ChooseTorpType", "StartFiring"},
         "using_weapon_type": {"CallExternalFunction", "StartFiring"},
-        "aliasing": {"StartFiring"},
         "odd_values": {"StartFiring"},
         "placement_target": {"StartFiring"},
         "dumb_fire_subsystem": {"FireDumb"},
@@ -912,7 +879,6 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         "torp_choice": {"ChooseTorpType", "SetAmmoType",
                         "FuzzyLogic_BreakIntoSets", "GetMaxAngularAccel"},
         "torp_bad_script": {"ChooseTorpType", "import_module"},
-        "getship_moves": {"StartFiring", "PhysicsObjectClass_Cast"},
     }[scene_name]
     # More than iNumTargetSubsystemsToUpdate needing a rating, and only
     # then, draws (the `<=` boundary is 4).
@@ -964,7 +930,7 @@ def test_a_target_destroyed_by_the_volley_mid_update(monkeypatch):
             a, b = _step_both(sdk, nat, 7000 + step, monkeypatch)
             diff = _first_diff(a, b)
             assert diff is None, "%s step %d: %s" % (mode, step, diff)
-            removed = removed or not a[4][0][1][2]
+            removed = removed or not a[4][0][1][1]
             # A removed target stays removed (perturb moves it, never re-adds).
         assert removed, mode
         assert nat.pSet.GetObject("Target") is None
@@ -1089,13 +1055,10 @@ def _patch_child_recursion(mp):
 
 
 @pytest.mark.parametrize("patch", [
-    _patch_point_subtract, _patch_matrix_transpose, _patch_objects_point,
-    _patch_module_len, _patch_sqrt, _patch_physics_cast, _patch_module_float,
-    _patch_module_list, _patch_child_int, _patch_child_recursion])
-def test_a_patched_engine_surface_runs_the_sdk_update(patch, monkeypatch):
-    """What the native arithmetic reproduces -- the engine TGPoint3 /
-    TGMatrix3 methods, the classes the mirrored bodies build, math.sqrt, the
-    builtins the SDK body calls -- patched after a native call: the next
+    _patch_module_len, _patch_module_float, _patch_module_list])
+def test_a_patched_sdk_environment_runs_the_sdk_update(patch, monkeypatch):
+    """The SDK module's environment [SDK-forced] -- the builtins the SDK body
+    calls, shadowed in its module -- patched after a native call: the next
     Update is the SDK's; undone, native again."""
     scene = _Scene("A", dict(ours="Galaxy", target="Galaxy", range=1e20,
                              weapons=("GetPhaserSystem",)))
@@ -1108,6 +1071,28 @@ def test_a_patched_engine_surface_runs_the_sdk_update(patch, monkeypatch):
         assert ai_native.stats()["fire"]["reasons"] == {"not_stock": 1}
     scene.inst.Update(0.0)
     assert ai_native.stats()["fire"]["native"] == 2
+
+
+@pytest.mark.parametrize("patch", [
+    _patch_point_subtract, _patch_matrix_transpose, _patch_objects_point,
+    _patch_sqrt, _patch_physics_cast, _patch_child_int,
+    _patch_child_recursion])
+def test_a_patched_engine_surface_keeps_the_native_update(patch,
+                                                          monkeypatch):
+    """The engine's own App surface -- the TGPoint3 / TGMatrix3 methods, the
+    classes the engine bodies build, the stdlib sqrt behind Length, App's
+    cast, our GetChildTargets' globals -- patched after a native call: the
+    next Update is still native (Stage 4b, spec 2026-11-15 §2.5; the Appc
+    contract)."""
+    scene = _Scene("A", dict(ours="Galaxy", target="Galaxy", range=1e20,
+                             weapons=("GetPhaserSystem",)))
+    scene.perturb(random.Random(2))
+    scene.inst.Update(0.0)
+    with monkeypatch.context() as mp:
+        patch(mp)
+        scene.inst.Update(0.0)
+    s = ai_native.stats()["fire"]
+    assert (s["native"], s["python"]) == (2, 0), s
 
 
 # ── Boundary probes: the shipped comparisons, at their last bit ─────────────
@@ -1182,12 +1167,12 @@ def test_the_firing_range_is_exact_at_its_last_bit(monkeypatch):
 
 
 @pytest.mark.parametrize("how", ["replaced", "shadowed"])
-def test_a_replaced_or_shadowed_get_child_targets_runs_the_sdk_update(
+def test_a_replaced_or_shadowed_get_child_targets_is_not_called(
         how, monkeypatch):
-    """GetChildTargets is ours, not the SDK's, so preprocessor_is_stock cannot
-    vouch for it: the native Update runs it only when the type resolves the
-    name to ai_optimized's very function and the instance does not shadow
-    it. Otherwise the SDK's Update, which calls the replacement."""
+    """GetChildTargets is ours, not the SDK's: engine code, which the native
+    Update runs itself (fire::child_targets). A replacement on the class or a
+    shadow on the instance is not called, and the Update stays native
+    (Stage 4b, spec 2026-11-15 §2.5; the Appc contract)."""
     opt = dict(ours="Akira", target="Galaxy", range=1e20,
                weapons=("GetTorpedoSystem", "GetPhaserSystem"),
                kw={"TargetSubsystems": [(App.CT_PHASER_SYSTEM, 1)]})
@@ -1203,7 +1188,6 @@ def test_a_replaced_or_shadowed_get_child_targets_runs_the_sdk_update(
     with monkeypatch.context() as mp:
         if how == "replaced":
             mp.setattr(type(scene.inst), "GetChildTargets", other)
-            call = other
         else:
             def call(sub):
                 return other(scene.inst, sub)
@@ -1211,12 +1195,10 @@ def test_a_replaced_or_shadowed_get_child_targets_runs_the_sdk_update(
         for _ in range(4):                  # the -1 slot comes round
             scene.inst.Update(0.0)
         stats = ai_native.stats()["fire"]
-        assert stats["native"] == 1 and stats["reasons"] == {"not_stock": 4}, \
-            stats
-        assert hits, "the SDK Update never reached the replacement"
-    for _ in range(4):
-        scene.inst.Update(0.0)
-    assert ai_native.stats()["fire"]["native"] == 5
+        assert stats["native"] == 5 and stats["python"] == 0, stats
+        assert hits == []
+    counts = ai_native.stats()["fire"]["counts"]
+    assert counts.get("subsystem_choice", 0) > 0, counts
 
 
 def test_native_choices_are_counted():
@@ -1232,21 +1214,6 @@ def test_native_choices_are_counted():
     assert counts.get("subsystem_choice", 0) > 0, counts
     assert counts.get("torp_choice", 0) > 0, counts
     assert counts.get("torp_rated", 0) > 0, counts
-
-
-def test_the_engine_pcodeai_lets_predict_read_ahead():
-    """PredictTargetLocation's all-native path reads the target before
-    pCodeAI.GetShip(); it is taken only for the engine's pure GetShip
-    (ai_native's "GetShip" reader body). The node the engine binds a
-    FireScript to is one, so a real fight keeps the fast path; a shadowed
-    one is not (the getship_moves scene pins that its fallback is exact)."""
-    scene = _Scene("A", dict(ours="Galaxy", target="Galaxy", range=1e20,
-                             weapons=("GetPhaserSystem",)))
-    contract = ai_native.reader_contract("GetShip")
-    assert scene.inst.pCodeAI is scene.node
-    assert ai_native.object_reads_are_stock(scene.node, contract)
-    _put(scene.node, "GetShip", ret=lambda: scene.ours)
-    assert not ai_native.object_reads_are_stock(scene.node, contract)
 
 
 def test_the_unbound_pscript_error_chains_like_the_sdk(monkeypatch):
@@ -1282,30 +1249,6 @@ def test_the_unbound_pscript_error_chains_like_the_sdk(monkeypatch):
     assert ai_native.stats()["fire"]["native"] == 1
 
 
-def test_a_target_with_a_non_dict___dict___is_read_through_python(
-        monkeypatch):
-    """The one shadow rule (ai_native.object_reads_are_stock, the host's
-    dict_shadows): a `__dict__` that is not a dict shadows, so the target's
-    mirrored reads are its Python calls, counted; the Update is the SDK's
-    call for call."""
-    from tests.unit.test_ai_native_gate import mapping_dict
-    opt = dict(ours="Galaxy", target="Galaxy", range=1e20,
-               weapons=("GetPhaserSystem", "GetTorpedoSystem"))
-    sdk = _Scene("A", opt)
-    nat = _Scene("B", opt)
-    for step in range(6):
-        # The scene moves its objects first (the engine writes __dict__).
-        sdk.perturb(random.Random(7000 + step))
-        nat.perturb(random.Random(7000 + step))
-        with mapping_dict(sdk.target, nat.target):
-            a, b = _step_both(sdk, nat, 7000 + step, monkeypatch,
-                              perturb=False)
-        assert _first_diff(a, b) is None, step
-    stats = ai_native.stats()["fire"]
-    assert stats["native"] == 6, stats
-    assert stats["object_fallbacks"].get("surface", 0) > 0, stats
-
-
 def test_fire_script_reads_row_acceleration():
     """Review Focus 5 (Stage 3c Task 5): the native FireScript's
     GetAccelerationTG read (PredictTargetLocation's input) sees what the
@@ -1325,3 +1268,51 @@ def test_fire_script_reads_row_acceleration():
         assert _h.combat_ai_fire_read_acceleration(ship) == (0.0, 0.0, 0.0)
     finally:
         nc.reset()
+
+
+# ── Stage 4b Task 7: no reader contracts ────────────────────────────────────
+
+def test_a_target_class_overriding_getworldlocation_is_read_from_the_store(
+        monkeypatch):
+    """The new rule (spec 2026-11-15 §2.5; programme §3.2): the native
+    Update reads the engine's state, so a target whose class overrides
+    GetWorldLocation (an App method) is read from the transform store, as
+    the SDK Update reads a plain ship. Call for call the same as the SDK on
+    an unmodified target, nothing handed to Python."""
+    opt = dict(ours="Galaxy", target="Galaxy", range=150.0,
+               kw={"MaxFiringRange": 150.0},
+               weapons=("GetTorpedoSystem", "GetPhaserSystem"))
+    sdk = _Scene("A", opt)
+    nat = _Scene("B", opt)
+    # Named as the SDK side's class: the recorder labels objects by type.
+    nat.target.__class__ = type("ShipClass", (_AliasingShip,), {})
+    for step in range(20):
+        nat.target.__dict__.pop("_cached_loc", None)
+        a, b = _step_both(sdk, nat, 9100 + step, monkeypatch)
+        assert _first_diff(a, b) is None, step
+    assert "_cached_loc" not in nat.target.__dict__   # never called
+    stats = ai_native.stats()["fire"]
+    assert stats["native"] == 20, stats
+
+
+def test_a_patched_physics_target_reader_is_not_seen(monkeypatch):
+    """GetVelocityTG / GetPredictedPosition patched on the target's class
+    after a native Update: the next native Update reads the engine's state
+    and makes no call to either."""
+    opt = dict(ours="Galaxy", target="Galaxy", range=1e20,
+               weapons=("GetTorpedoSystem", "GetPhaserSystem"))
+    scene = _Scene("A", opt)
+    scene.perturb(random.Random(3))
+    scene.inst.Update(0.0)
+    hits = []
+    real_v = ShipClass.GetVelocityTG
+    real_p = ShipClass.GetPredictedPosition
+    monkeypatch.setattr(ShipClass, "GetVelocityTG",
+                        lambda s: hits.append("v") or real_v(s))
+    monkeypatch.setattr(ShipClass, "GetPredictedPosition",
+                        lambda s, *a: hits.append("p") or real_p(s, *a))
+    for step in range(6):
+        scene.perturb(random.Random(40 + step))
+        scene.inst.Update(0.0)
+    assert hits == []
+    assert ai_native.stats()["fire"]["native"] == 7

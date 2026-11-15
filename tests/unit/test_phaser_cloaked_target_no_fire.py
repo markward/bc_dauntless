@@ -119,7 +119,7 @@ class _FakeBank:
 def _build_system(banks, ship):
     sys = PhaserSystem("test_phasers")
     sys._parent_ship = ship
-    sys.IsOn = lambda: True
+    sys.TurnOn()          # StartFiring reads `_is_on` (Stage 4b: no IsOn patch)
     sys.GetParentShip = lambda: ship
     sys._weapons = list(banks)
     sys.GetNumWeapons = lambda: len(banks)
