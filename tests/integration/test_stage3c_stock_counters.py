@@ -37,6 +37,13 @@ def assert_stock_counters(motion: dict, combat: dict) -> None:
         ai_driver.roster_refusals()
     k3 = {k: n for k, n in (combat["k3_refusals"] or {}).items() if n}
     assert not k3, combat["k3_refusals"]
+    # Stage 3e Task 6 (pinned before its deletions): no collision frame in
+    # Python, no render-feed ship on the Python path.
+    from engine.appc import native_collisions, native_render_feed
+    assert native_collisions.counts()["python_frames"] == 0, \
+        native_collisions.counts()
+    feed = native_render_feed.counts()
+    assert not any(c["python_ships"] for c in feed.values()), feed
 
 
 @pytest.fixture(autouse=True)
@@ -75,3 +82,16 @@ def test_posed_fight_counts():
     # plus each rigless ship's first tick (8), which no longer exists.
     assert native_subsystems.counts()["articulation"] == 1320, \
         native_subsystems.counts()
+
+
+def test_host_frames_collide_natively():
+    """Stage 3e Task 6's pin: real host frames run the collision stage
+    every frame (the scenes above never reach it), all natively. The
+    render feed's stock pin is the 64-ship lockstep in
+    tests/integration/test_native_render_feed_differential.py (every ship
+    native: expect_python=0)."""
+    from engine.appc import native_collisions
+    golden_fight.run_scene("host_frames_tpf1", "native")
+    assert native_collisions.counts()["native_frames"] > 0, \
+        native_collisions.counts()
+    assert_stock_counters(native_motion.counts(), nc.counts())
