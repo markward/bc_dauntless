@@ -40,6 +40,7 @@ import json
 from typing import Optional
 
 from engine.appc import weapon_config
+from engine.core.ids import implements
 from engine.ui import ship_icons, weapon_icons
 from engine.ui.panel import Panel
 from engine.ui.species_icons import stem_for_ship
@@ -210,7 +211,6 @@ def _speed_label_for(ship, player_control) -> str:
         if ship is not None:
             # Does the CLASS really have GetAI? implements(), which skips
             # BC's GetAI stub on PhysicsObjectClass (engine/core/app_surface.py).
-            from engine.core.ids import implements
             under_ai = implements(ship, "GetAI") and ship.GetAI() is not None
         if under_ai:
             velocity_gups = _ship_velocity_gups(ship)

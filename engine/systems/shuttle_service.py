@@ -105,6 +105,7 @@ import random
 from dataclasses import dataclass
 
 from engine.appc import ship_lifecycle
+from engine.core.ids import implements
 from engine.systems import owners
 
 _log = logging.getLogger(__name__)
@@ -657,7 +658,6 @@ def ObjectExploding(pObject, pEvent):
         import App
         # The event's CLASS really has it (implements skips BC's stub of it
         # on WeaponHitEvent, engine/core/app_surface.py).
-        from engine.core.ids import implements
         fid = pEvent.GetFiringPlayerID() \
             if implements(pEvent, "GetFiringPlayerID") else App.NULL_ID
         killer = App.TGObject_GetTGObjectPtr(fid) if fid else None

@@ -354,3 +354,91 @@ def test_shuttle_killer_never_reads_a_stub_firing_player(monkeypatch):
 
     ss.ObjectExploding(_Ship(), WeaponHitEvent.__new__(WeaponHitEvent))
     assert asked == []
+
+
+# -- import order ---------------------------------------------------------------
+
+def test_app_surface_imports_first_in_a_fresh_interpreter():
+    # ids imports app_surface at its bottom and app_surface reads ids: either
+    # one may be the first engine module a tool or test imports.
+    import pathlib
+    import subprocess
+    import sys
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for first in ("engine.core.app_surface", "engine.core.ids"):
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import %s; from engine.core import app_surface, ids; "
+             "assert app_surface.is_stub(vars(ids.TGObject)['Print'])" % first],
+            cwd=root, capture_output=True, text=True)
+        assert done.returncode == 0, (first, done.stderr[-2000:])
+
+
+# -- every engine class is mapped, lazily imported or function-local ------------
+
+_WALK = r'''
+import ast, importlib, pathlib, pkgutil, sys
+from tools.mission_harness import setup_sdk
+setup_sdk()   # dev_missions import SDK modules (MissionLib, ...)
+import App, engine
+from engine.appc.app_surface_generated import SURFACE
+from engine.core import app_surface
+failed = []
+for m in pkgutil.walk_packages(engine.__path__, "engine."):
+    try:
+        importlib.import_module(m.name)
+    except BaseException as e:
+        failed.append("import %s: %r" % (m.name, e))
+classes = app_surface._all_classes()
+for cls in classes:
+    mod = cls.__module__
+    if mod == "App" or mod.startswith("engine."):
+        try:
+            app_surface.bc_classes_of(cls)
+        except TypeError as e:
+            failed.append(str(e))
+try:
+    app_surface.verify()
+except RuntimeError as e:
+    failed.append(str(e))
+# Function-local classes exist only once their function runs: find every
+# nested class statement deriving a TGObject class by name, statically.
+names = {c.__name__ for c in classes}
+root = pathlib.Path(".")
+files = [root / "App.py"] + sorted((root / "engine").rglob("*.py"))
+for path in files:
+    module = ".".join(path.with_suffix("").parts)
+    if module.endswith(".__init__"):
+        module = module[: -len(".__init__")]
+    def walk(node, quals, in_func):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                walk(child, quals + [child.name, "<locals>"], True)
+            elif isinstance(child, ast.ClassDef):
+                bases = {b.attr if isinstance(b, ast.Attribute) else getattr(b, "id", None)
+                         for b in child.bases}
+                key = "%s:%s" % (module, ".".join(quals + [child.name]))
+                if in_func and bases & names and key not in app_surface.CLASS_MAP \
+                        and child.name not in SURFACE:
+                    failed.append("function-local %s is not in CLASS_MAP" % key)
+                walk(child, quals + [child.name], in_func)
+            else:
+                walk(child, quals, in_func)
+    walk(ast.parse(path.read_text(encoding="utf-8")), [], False)
+print("\n".join(failed))
+sys.exit(1 if failed else 0)
+'''
+
+
+def test_every_engine_class_is_mapped_including_lazy_imports():
+    # A lazily imported engine module defining an unmapped TGObject class
+    # raises TypeError when it is first imported, mid-game: import every
+    # module under engine/ here (in a fresh interpreter, so no module's
+    # import-time hooks leak into this session) so the gap fails the suite.
+    import pathlib
+    import subprocess
+    import sys
+    root = pathlib.Path(__file__).resolve().parents[2]
+    done = subprocess.run([sys.executable, "-c", _WALK], cwd=root,
+                          capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, (done.stdout[-3000:], done.stderr[-3000:])

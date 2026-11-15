@@ -33,11 +33,15 @@ real method assigned to a base after a subclass got a stub of that name).
 """
 from __future__ import annotations
 
+import sys
 from types import FunctionType
 
 from engine.appc.app_surface_generated import SURFACE, surface_of
-from engine.core import ids as _ids
 from engine.core import stub_telemetry as _telemetry
+
+# engine.core.ids is imported at the BOTTOM: ids imports this module and
+# calls install(TGObject) while it is still loading, so either module may
+# be imported first (our design; platform: Python's circular-import rules).
 
 # "<module>:<qualname>" -> the BC class(es) the class stands for; () =
 # engine-only (inherits its base's surface). Our design; recon §3. Classes
@@ -179,9 +183,12 @@ def bc_classes_of(cls) -> tuple:
 def has_own_catch_all(cls) -> bool:
     """Does `cls` answer missing names with a __getattr__ of its own (not
     TGObject's)?"""
+    # Through sys.modules, not _ids: install(TGObject) runs from inside
+    # ids' own import, before this module's bottom import binds _ids.
+    tgobject = sys.modules["engine.core.ids"].TGObject
     for k in cls.__mro__:
         if "__getattr__" in k.__dict__:
-            return k is not _ids.TGObject
+            return k is not tgobject
     return False
 
 
@@ -275,3 +282,6 @@ def verify(classes=None) -> None:
     if problems:
         raise RuntimeError("app_surface.verify:\n  " + "\n  ".join(problems))
     _ids.clear_implements_cache()
+
+
+from engine.core import ids as _ids  # noqa: E402 (see the top)
