@@ -34,7 +34,15 @@ _LIVE_RADII = {"Starbase 12": 296.4}
 _LIVE_SHUTTLE_RADIUS = 0.16
 # The open-space legs, flown straight: a turn, a 400 GU/s jump and the last
 # 150 GU at impulse (~45 s headless). Circling the station never ends.
+# Seconds FLOWN: an APPROACHING shuttle holding at its point outside the bay
+# while other shuttles enter (s.held) is a hold, not the leg; with ten
+# shuttles it can last minutes.
 _LEG_BOUND_S = {"DEPARTING": 120, "APPROACHING": 120}
+# Both generators the trip draws from, seeded as tests/unit/
+# test_shuttle_service.py seeds them: the service's own (the dry dock) and
+# the gameplay one (the AI's draws). Unseeded, each process flew a
+# different trip.
+_SEED = 1701
 
 
 def _seed_live_radii():
@@ -50,8 +58,12 @@ def _seed_live_radii():
 
 
 def _fly_round_trip(capsys, monkeypatch, live=False):
+    import random
+    import App
     from engine.systems import shuttle_service as ss
     from engine.systems import system_loader
+    monkeypatch.setattr(ss, "_rng", random.Random(_SEED))
+    App.g_kSystemWrapper.SetRandomSeed(_SEED)
     player = _warp_to_starbase_12()
     system_loader.ensure_loaded(player)
     hm.tick(2.0)
@@ -67,7 +79,8 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
 
     monkeypatch.setattr(ss, "_enter", _recording_enter)
     docks = set()
-    leg_s = {}         # seconds spent in each phase (sampled each second)
+    leg_s = {}         # seconds flown in each phase (sampled each second)
+    held_s = 0         # seconds held outside the bay (APPROACHING, held)
     elapsed = 2
     while elapsed < _BOUND_S:
         if live:
@@ -75,7 +88,10 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
         hm.tick(1.0)
         elapsed += 1
         name = first.phase.name
-        leg_s[name] = leg_s.get(name, 0) + 1
+        if first.phase is ss.Phase.APPROACHING and first.held:
+            held_s += 1
+        else:
+            leg_s[name] = leg_s.get(name, 0) + 1
         if first.phase is ss.Phase.CIRCLING and first.dock_name:
             docks.add(first.dock_name)
         if name == "DOCKED" and len(seen) > 1:
@@ -84,8 +100,8 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
             break
     else:
         pytest.fail("no round trip in %d s: %s %s" % (_BOUND_S, seen, leg_s))
-    print("round trip: %d s, phases %s, docks %s, legs %s" % (
-        elapsed, seen, docks, leg_s))
+    print("round trip: %d s, phases %s, docks %s, legs %s, held %d s" % (
+        elapsed, seen, docks, leg_s, held_s))
     # Ordered subsequence: every leg in order; only holds may interleave.
     # (It starts launched, so a leading DOCKED may or may not be seen.)
     steps = [p for p in seen if p not in _HOLDS]
