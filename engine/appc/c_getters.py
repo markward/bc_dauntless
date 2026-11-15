@@ -9,41 +9,167 @@ whose call is exactly `PyObject_GetAttr(self, attr_name)` -- the Python body
 `return self.<attr_name>` it replaces, with no frame and no bound-method
 object. Spec docs/superpowers/specs/2026-11-15-native-app-stage4a-getters-design.md.
 
-It is an ordinary class attribute (our design; the Appc contract): a
-subclass that defines the method keeps its own; assigning `Class.M = f`
-replaces the descriptor in the class dict, and `del Class.M` then removes
-the attribute, after which Python's MRO decides what `M` is. Nothing puts
-the descriptor back except `install_all()` again, which only tests do. There
-is no switch, no fallback and no per-call gate (SIG-235).
+Those Python bodies are deleted (Task 3): THIS table is where each getter is
+defined, and its docstring lives here. `UtopiaModule.GetGameTime` is the
+same binding for a body that read a global
+(`_dauntless_host.install_global_call`): `g_kTimerManager.get_time()`, the
+global looked up in App's namespace at call time, so a test that replaces
+the manager or its method steers it as before.
 
-`install_all()` runs once, at engine import (the end of the root `App.py`),
-after every class in the table exists. The table is EMPTY until Stage 4a
-Task 3 fills it with the engine getters.
+WHEN (our design; Task 3 ruling A): each defining module calls
+`install(<Class>)` right after the class body (engine/core/ids.py,
+engine/appc/{events,objects,ships,ai,timers}.py, App.py), so a getter exists
+from the moment its class does. Engine modules build objects at import
+(characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
+long before App.py finishes; a getter installed later would leave them a
+`__getattr__` stub. This module imports no engine class and no App, so any
+module can call `install` that early. `install_all()`, at the end of the
+root App.py, installs nothing: it checks every table entry is a
+method_descriptor on its class and raises if one is not, then records
+INSTALLED.
+
+It is an ordinary class attribute (our design; the Appc contract): a
+subclass that defines the method keeps its own (SubtitleAction.GetObjID);
+assigning `Class.M = f` replaces the descriptor in the class dict, and
+`del Class.M` then removes the attribute, after which Python's MRO decides
+what `M` is. Nothing puts the descriptor back except `install` again, which
+only tests do. There is no switch, no fallback and no per-call gate
+(SIG-235). Platform: a C method descriptor checks its receiver, so an
+unbound call with an object that is not an instance (`TGObject.GetObjID(x)`)
+raises TypeError, as BC's own instancemethod binding did; no caller makes
+one.
 """
 from __future__ import annotations
 
+import sys
+
 import _dauntless_host as _h
 
-# (cls, method_name, attr_name) for every getter install_all() installed,
-# in table order.
+# (cls, method_name, what it reads) for every table entry, in table order,
+# once install_all() has checked them: the attribute name for a slot getter,
+# then "<global>.<method>()" for a global call.
 INSTALLED: tuple = ()
 
 
 def _table() -> tuple:
-    """The install table: ``(cls, method_name, attr_name, doc)`` entries.
+    """The slot getters: ``(module, class qualname, method_name, attr_name,
+    doc)``. Data only (no class is imported here). Each getter's docstring
+    lives here, in `doc`."""
+    return (
+        ("engine.core.ids", "TGObject", "GetObjID", "_obj_id",
+         "The object's engine-wide id (its key in the TGObject registry)."),
+        ("engine.appc.events", "TGEvent", "GetEventType", "_event_type",
+         "The event's ET_* type."),
+        ("engine.appc.events", "TGEvent", "GetDestination", "_destination",
+         "The handler object the event is sent to, or None (a broadcast)."),
+        ("engine.appc.events", "TGEvent", "GetSource", "_source",
+         "The object the event came from, or None."),
+        # App.py's typed events (Int/String/Float). GetSource was a stub
+        # until 2026-09-19 (App.py's comment above SetSource).
+        ("App", "_TGTypedEvent", "GetEventType", "_event_type",
+         "The event's ET_* type."),
+        ("App", "_TGTypedEvent", "GetDestination", "_destination",
+         "The handler object the event is sent to, or None."),
+        ("App", "_TGTypedEvent", "GetSource", "_source",
+         "The object the event came from, or None. "
+         "MissionLib.ConditionChangedRedirect casts it to a TGCondition."),
+        ("engine.appc.objects", "ObjectClass", "GetContainingSet",
+         "_containing_set", "The SetClass the object is in, or None."),
+        ("engine.appc.ships", "ShipClass", "GetAI", "_ai",
+         "The ship's AI tree root, or None (the player, an AI-less ship)."),
+        ("engine.appc.ships", "ShipClass", "GetShields", "_shield_subsystem",
+         "SDK-facing alias of GetShieldSubsystem: pShip.GetShields() in "
+         "mission scripts and SDK helpers."),
+        ("engine.appc.ships", "ShipClass", "GetHull", "_hull",
+         "The ship's hull subsystem, or None."),
+        ("engine.appc.ships", "ShipClass", "GetCloakingSubsystem",
+         "_cloaking_subsystem",
+         "Return the ship's cloaking device, or None if it has none.\n"
+         "SDK CloakShip.CheckCloak (Preprocessors.py:2111) and the\n"
+         "FedAttack/NonFedAttack doctrines gate cloak usage on this being\n"
+         "truthy; None keeps the non-cloak path active for ships with no\n"
+         "CloakingSubsystemProperty in their hardpoint."),
+        ("engine.appc.ships", "ShipClass", "GetTarget", "_target",
+         "The ship's current target object, or None."),
+        ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship",
+         "The ship this AI node drives (the native AI tree calls it)."),
+        ("engine.appc.timers", "TGTimerManager", "get_time", "_time",
+         "The manager's clock, in seconds (game time for g_kTimerManager)."),
+    )
 
-    A function, so the engine classes it names (Task 3) are imported when it
-    is read, after they all exist, not when this module is imported. The
-    getter's docstring lives here, in `doc`.
-    """
-    return ()
+
+def _global_calls() -> tuple:
+    """The global-call getters: ``(module, class qualname, method_name,
+    global_name, call_name, doc)``. The globals are the defining module's
+    own namespace (the deleted body's ``__globals__``)."""
+    return (
+        ("App", "_UtopiaModule", "GetGameTime", "g_kTimerManager", "get_time",
+         "Game time: App.g_kTimerManager.get_time(), the manager looked "
+         "up at call time (239 SDK call sites)."),
+    )
+
+
+def _key(cls) -> tuple:
+    return (cls.__module__, cls.__qualname__)
+
+
+def install(cls) -> None:
+    """Install `cls`'s table entries on it: called by its defining module
+    right after the class body. Raises KeyError for a class the table does
+    not name."""
+    key = _key(cls)
+    found = False
+    for module, qualname, method_name, attr_name, doc in _table():
+        if (module, qualname) == key:
+            _h.install_slot_getter(cls, method_name, attr_name, doc)
+            found = True
+    for module, qualname, method_name, global_name, call_name, doc in \
+            _global_calls():
+        if (module, qualname) == key:
+            # The module is mid-import, but already in sys.modules: its
+            # namespace dict is the one the body would have had as globals.
+            _h.install_global_call(cls, method_name,
+                                   vars(sys.modules[cls.__module__]),
+                                   global_name, call_name, doc)
+            found = True
+    if not found:
+        raise KeyError("c_getters.install: %s.%s has no table entry" % key)
+
+
+def _class_of(module: str, qualname: str):
+    obj = sys.modules[module]
+    for part in qualname.split("."):
+        obj = getattr(obj, part)
+    return obj
 
 
 def install_all() -> None:
-    """Install every table entry as a C method descriptor on its class."""
+    """Check every table entry is a method_descriptor on its class (each
+    defining module installed its own); raise RuntimeError naming every
+    one that is not. Then record INSTALLED."""
     global INSTALLED
-    done = []
-    for cls, method_name, attr_name, doc in _table():
-        _h.install_slot_getter(cls, method_name, attr_name, doc)
-        done.append((cls, method_name, attr_name))
+    entries = [(m, q, meth, attr) for m, q, meth, attr, _doc in _table()]
+    entries += [(m, q, meth, "%s.%s()" % (g, c))
+                for m, q, meth, g, c, _doc in _global_calls()]
+    done, missing = [], []
+    for module, qualname, method_name, reads in entries:
+        try:
+            cls = _class_of(module, qualname)
+        except (KeyError, AttributeError):
+            missing.append("%s.%s.%s (no such class)"
+                           % (module, qualname, method_name))
+            continue
+        kind = type(vars(cls).get(method_name)).__name__
+        if kind != "method_descriptor":
+            missing.append("%s.%s.%s (%s)"
+                           % (module, qualname, method_name, kind))
+        done.append((cls, method_name, reads))
+    if missing:
+        raise RuntimeError(
+            "c_getters: not installed as C method descriptors: %s (each "
+            "defining module calls c_getters.install(<Class>) after the "
+            "class body)" % ", ".join(missing))
     INSTALLED = tuple(done)
+    # implements() caches per-class answers; drop any taken mid-import.
+    from engine.core.ids import clear_implements_cache
+    clear_implements_cache()

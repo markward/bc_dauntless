@@ -1,6 +1,7 @@
 import itertools
 import weakref
 
+from engine.appc import c_getters as _c_getters
 from engine.core import stub_telemetry
 
 _counter = itertools.count(1)
@@ -275,8 +276,7 @@ class TGObject:
         self._obj_id = next(_counter)
         _registry[self._obj_id] = self
 
-    def GetObjID(self) -> int:
-        return self._obj_id
+    # GetObjID is a C method descriptor: engine/appc/c_getters.py.
 
     def __getattr__(self, name: str) -> _Stub:
         # A single-underscore name is never engine surface: zero of the 36,538
@@ -291,3 +291,7 @@ class TGObject:
         if stub_telemetry.ENABLED and not (name.startswith("__") and name.endswith("__")):
             stub_telemetry.record_attr(type(self).__name__, name)
         return _Stub(name, type(self).__name__)
+
+
+# The table's getters for TGObject, from the moment the class exists (Stage 4a).
+_c_getters.install(TGObject)

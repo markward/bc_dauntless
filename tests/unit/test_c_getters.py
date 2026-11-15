@@ -6,7 +6,8 @@ exactly `PyObject_GetAttr(self, attr)`, the Python body `return self.<attr>`
 with no Python frame. Spec 2026-11-15-native-app-stage4a-getters-design.md
 §2.2-2.3 and §4.
 
-Every class here is test-local: Task 2 installs nothing on an engine class.
+Every class here is test-local; the engine table (Task 3) is pinned by
+tests/unit/test_stage4a_getter_differential.py.
 `_dauntless_host.slot_getter_path(obj, cls, method)` reports which path the
 call takes ("dict": the instance-dict fast path; "getattr":
 PyObject_GetAttr) -- the result is the same either way by construction, so
@@ -171,12 +172,23 @@ def test_a_class_changed_after_install_is_re_decided():
     assert o.M() == "dict"
 
 
-def test_assignment_replaces_it_and_delete_does_not_restore(monkeypatch):
-    class C:
-        pass
-    monkeypatch.setattr(c_getters, "_table", lambda: ((C, "M", "_x", "doc"),))
+def _table_class(monkeypatch, name, entries):
+    """A test-local class the table names: reachable as this module's
+    `name` (install_all resolves (module, qualname)), the table holding
+    `entries` [(method, attr)] for it and no global call."""
+    C = type(name, (), {})
+    C.__module__ = __name__
+    monkeypatch.setattr(sys.modules[__name__], name, C, raising=False)
+    monkeypatch.setattr(c_getters, "_table", lambda: tuple(
+        (__name__, name, m, a, "doc " + m) for m, a in entries))
+    monkeypatch.setattr(c_getters, "_global_calls", lambda: ())
     monkeypatch.setattr(c_getters, "INSTALLED", ())
-    c_getters.install_all()
+    return C
+
+
+def test_assignment_replaces_it_and_delete_does_not_restore(monkeypatch):
+    C = _table_class(monkeypatch, "_ProbeAssign", [("M", "_x")])
+    c_getters.install(C)
     o = C()
     o._x = 5
     assert o.M() == 5
@@ -187,17 +199,14 @@ def test_assignment_replaces_it_and_delete_does_not_restore(monkeypatch):
     del C.M
     with pytest.raises(AttributeError):
         o.M()
-    # Restoring it is install_all() again -- test-only.
-    c_getters.install_all()
+    # Restoring it is install(C) again -- test-only.
+    c_getters.install(C)
     assert o.M() == 5
 
 
-def test_install_all_records_installed(monkeypatch):
-    class C:
-        pass
-    monkeypatch.setattr(c_getters, "_table",
-                        lambda: ((C, "M", "_x", "doc a"), (C, "N", "_y", "doc b")))
-    monkeypatch.setattr(c_getters, "INSTALLED", ())
+def test_install_all_checks_and_records_installed(monkeypatch):
+    C = _table_class(monkeypatch, "_ProbeRecord", [("M", "_x"), ("N", "_y")])
+    c_getters.install(C)
     c_getters.install_all()
     assert c_getters.INSTALLED == ((C, "M", "_x"), (C, "N", "_y"))
     o = C()
@@ -205,9 +214,24 @@ def test_install_all_records_installed(monkeypatch):
     assert (o.M(), o.N()) == (1, 2)
 
 
-def test_the_engine_table_is_empty_in_task_2():
-    # Task 3 fills it with engine classes; Task 2 converts none.
-    assert c_getters._table() == ()
+def test_install_all_installs_nothing_and_raises_on_a_missing_getter(monkeypatch):
+    C = _table_class(monkeypatch, "_ProbeMissing", [("M", "_x")])
+    with pytest.raises(RuntimeError, match="_ProbeMissing.M"):
+        c_getters.install_all()
+    assert "M" not in vars(C)
+    assert c_getters.INSTALLED == ()
+    C.M = lambda self: self._x     # a Python function is not installed
+    with pytest.raises(RuntimeError, match=r"_ProbeMissing.M \(function\)"):
+        c_getters.install_all()
+
+
+def test_install_of_a_class_the_table_does_not_name_raises(monkeypatch):
+    _table_class(monkeypatch, "_ProbeNamed", [("M", "_x")])
+
+    class Other:
+        pass
+    with pytest.raises(KeyError):
+        c_getters.install(Other)
 
 
 def test_reinstalling_reuses_its_trampoline():

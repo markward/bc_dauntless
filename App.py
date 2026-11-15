@@ -1,5 +1,6 @@
 import math
 import sys
+from engine.appc import c_getters as _c_getters
 from engine.core import stub_telemetry
 from engine.appc.constants_generated import CLASS_CONSTANTS, MODULE_CONSTANTS
 from engine.appc.constants_apply import DEVIATIONS, apply_constants
@@ -1168,8 +1169,8 @@ class _UtopiaModule:
     def IsIgnoreClientIDForObjectCreation(self) -> int:
         return self._ignore_client_id_for_object_creation
 
-    def GetGameTime(self) -> float:
-        return g_kTimerManager.get_time()
+    # GetGameTime is a C method descriptor (g_kTimerManager.get_time(), the
+    # manager looked up at call time): engine/appc/c_getters.py.
 
     def SetCurrentFriendlyFire(self, value) -> None:
         self._friendly_fire = float(value)
@@ -1270,6 +1271,10 @@ class _UtopiaModule:
     def __getattr__(self, name):
         return _NamedStub(name)
 
+# The table's GetGameTime for _UtopiaModule, from the moment the class exists
+# (Stage 4a): engine/appc/c_getters.py.
+_c_getters.install(_UtopiaModule)
+
 _save_load_manager = SaveLoadManager()
 g_kUtopiaModule = _UtopiaModule()
 
@@ -1285,10 +1290,10 @@ class _TGTypedEvent:
         self._event_type = 0
         self._destination = None
         self._source = None
+    # GetEventType, GetDestination and GetSource are C method descriptors:
+    # engine/appc/c_getters.py.
     def SetEventType(self, t): self._event_type = t
-    def GetEventType(self): return self._event_type
     def SetDestination(self, d): self._destination = d
-    def GetDestination(self): return self._destination
     # Undefined (falling through to __getattr__'s _Stub) until 2026-09-19:
     # SetSource was a no-op stub call and GetSource always returned a fresh,
     # non-None _Stub — silent because these route through THIS module's own
@@ -1301,8 +1306,9 @@ class _TGTypedEvent:
     # float_range_watcher.py already called SetSource on these events and
     # relied on it silently doing nothing.
     def SetSource(self, s): self._source = s
-    def GetSource(self): return self._source
     def __getattr__(self, name): return _Stub()
+
+_c_getters.install(_TGTypedEvent)  # its table getters (Stage 4a)
 
 class _TGIntEvent(_TGTypedEvent):
     def __init__(self): super().__init__(); self._val = 0
@@ -2309,7 +2315,6 @@ apply_constants(
 )
 
 # The App getters that are C method descriptors (native App layer Stage 4a;
-# engine/appc/c_getters.py): installed once, here, after every engine class
-# above exists.
-from engine.appc import c_getters as _c_getters  # noqa: E402
+# engine/appc/c_getters.py): each defining module installed its own right
+# after the class body; this checks every one is in place (raises if not).
 _c_getters.install_all()

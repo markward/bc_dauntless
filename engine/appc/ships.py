@@ -1,3 +1,4 @@
+from engine.appc import c_getters as _c_getters
 from engine.appc.objects import DamageableObject
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import PoweredSubsystem, impulse_output_fraction
@@ -405,8 +406,7 @@ class ShipClass(DamageableObject):
         ai._focused_preprocessors = []
         ai._active_nodes = []
 
-    def GetAI(self):
-        return self._ai
+    # GetAI is a C method descriptor: engine/appc/c_getters.py.
 
     # ── Motion setpoints (AI-driven, no physics yet) ─────────────────────────
     # Stay, GoForward, Intercept, et al. call SetSpeed/SetTargetAngularVelocityDirect
@@ -1396,19 +1396,14 @@ class ShipClass(DamageableObject):
 
     def GetShieldSubsystem(self):                 return self._shield_subsystem
     def SetShieldSubsystem(self, s) -> None:      self._shield_subsystem = self._attach_subsystem(s)
-    # SDK-facing alias — pShip.GetShields() in mission scripts and SDK helpers.
-    def GetShields(self):                         return self._shield_subsystem
+    # GetShields (the SDK-facing alias) is a C method descriptor:
+    # engine/appc/c_getters.py.
     def GetPowerSubsystem(self):                  return self._power_subsystem
     def SetPowerSubsystem(self, s) -> None:       self._power_subsystem = self._attach_subsystem(s)
     def GetRepairSubsystem(self):                 return self._repair_subsystem
     def SetRepairSubsystem(self, s) -> None:      self._repair_subsystem = self._attach_subsystem(s)
-    def GetCloakingSubsystem(self):
-        """Return the ship's cloaking device, or None if it has none.
-        SDK CloakShip.CheckCloak (Preprocessors.py:2111) and the
-        FedAttack/NonFedAttack doctrines gate cloak usage on this being
-        truthy; None keeps the non-cloak path active for ships with no
-        CloakingSubsystemProperty in their hardpoint."""
-        return self._cloaking_subsystem
+    # GetCloakingSubsystem is a C method descriptor (its docstring is there):
+    # engine/appc/c_getters.py.
 
     def IsCloaked(self) -> int:
         """1 if the ship's cloak has fully engaged, else 0. Ships with no
@@ -1427,7 +1422,7 @@ class ShipClass(DamageableObject):
         cloak = self._cloaking_subsystem
         return 1 if (cloak is not None and cloak.IsTryingToCloak()) else 0
     def SetCloakingSubsystem(self, s) -> None: self._cloaking_subsystem = self._attach_subsystem(s)
-    def GetHull(self):                            return self._hull
+    # GetHull is a C method descriptor: engine/appc/c_getters.py.
     def SetHull(self, h) -> None:                 self._hull = self._attach_subsystem(h)
 
     def GetSubsystems(self) -> list:
@@ -1936,7 +1931,7 @@ class ShipClass(DamageableObject):
             articulation.leaf_for(self)
 
     # ── Targeting ────────────────────────────────────────────────────────────
-    def GetTarget(self):                          return self._target
+    # GetTarget is a C method descriptor: engine/appc/c_getters.py.
     def SetTarget(self, target) -> None:
         """Accepts a string name OR an object reference.
 
@@ -2199,6 +2194,10 @@ class ShipClass(DamageableObject):
             fn(self)
         except Exception as _e:
             dev_mode.log_swallowed("run death script " + name, _e)
+
+
+# The table's getters for ShipClass, from the moment the class exists (Stage 4a).
+_c_getters.install(ShipClass)
 
 
 def _resolve_torpedo_ammo(ts_prop, slot: int):

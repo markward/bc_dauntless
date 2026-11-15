@@ -1,0 +1,469 @@
+"""Stage 4a Task 3: the simple App getters are C method descriptors.
+
+Spec docs/superpowers/specs/2026-11-15-native-app-stage4a-getters-design.md
+§2.4-§2.5, §3 and §4. Each getter in engine/appc/c_getters.py's table is,
+on its class, a method_descriptor whose call is exactly
+``PyObject_GetAttr(self, attr)`` (Task 2's mechanism); its Python body
+``return self.<attr>`` is deleted, and ``UtopiaModule.GetGameTime`` is a C
+method doing ``g_kTimerManager.get_time()`` with the global looked up at
+call time.
+
+The differential compares each against its frozen body
+(tests/helpers/oracle_slot_getters.py): the C result ``is`` the body's, on
+every engine class inheriting it (a bare instance: the attribute missing,
+then present) and on every live object the 3c/3d/3e stock scenes leave.
+Then the review-focus cases: a subclass override wins (1), a missing
+attribute behaves as the body did (2), a property of that name goes through
+the property (3), and an assignment on the class steers every caller (4).
+"""
+import gc
+import importlib
+import operator
+import os
+import pkgutil
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+import App
+from engine.appc import c_getters
+from tests.helpers import oracle_slot_getters as oracle
+
+try:
+    import _dauntless_host as _h
+except ImportError:  # pragma: no cover - the build is required here
+    _h = None
+
+
+def _owner(module, class_name):
+    return getattr(importlib.import_module(module), class_name)
+
+
+def _getters():
+    """[(owner class, method, attribute, frozen body)] in table order."""
+    return [(_owner(m, c), meth, attr, oracle.body(c, meth))
+            for m, c, meth, attr in oracle.GETTERS]
+
+
+_GAME_TIME = (App._UtopiaModule, "GetGameTime", "g_kTimerManager.get_time()")
+
+
+def _import_engine():
+    """Every engine class that can inherit a getter, imported, so it can be
+    enumerated (a failing import would hide its classes)."""
+    import engine.appc
+    import engine.core
+    import engine.rocks
+    import engine.ui
+    failures = []
+    for pkg in (engine.appc, engine.core, engine.rocks, engine.ui):
+        for info in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
+            try:
+                importlib.import_module(info.name)
+            except Exception as e:  # noqa: BLE001 - collected, asserted
+                failures.append((info.name, repr(e)))
+    assert failures == [], failures
+
+
+def _subclasses(base):
+    out, todo = {base}, [base]
+    while todo:
+        for sub in todo.pop().__subclasses__():
+            if sub not in out:
+                out.add(sub)
+                todo.append(sub)
+    return out
+
+
+def _engine_classes(owner):
+    """`owner` and every engine (or App shim) class inheriting from it."""
+    return sorted((c for c in _subclasses(owner)
+                   if c.__module__.startswith("engine") or c.__module__ == "App"),
+                  key=lambda c: (c.__module__, c.__qualname__))
+
+
+def _definer(cls, name):
+    for klass in cls.__mro__:
+        if name in vars(klass):
+            return klass
+    return None
+
+
+_STUB_TYPES = (App._Stub, sys.modules["engine.core.ids"]._Stub)
+
+
+def _outcome(call, obj):
+    """What `call(obj)` does: ("value", v) or ("raise", type, str, name)."""
+    try:
+        return ("value", call(obj))
+    except Exception as e:  # noqa: BLE001 - compared, not swallowed
+        return ("raise", type(e), str(e), getattr(e, "name", None))
+
+
+def _assert_same(c, py, where):
+    """The C getter's outcome is the body's: the same object (`is`), or the
+    same exception. A __getattr__ stub is a fresh object per call in BOTH,
+    so two stubs agree when their type and state do."""
+    if c[0] == py[0] == "value":
+        a, b = c[1], py[1]
+        if isinstance(a, _STUB_TYPES) and type(a) is type(b):
+            assert vars(a) == vars(b), where
+            return
+        assert a is b, (where, a, b)
+        return
+    assert c == py, (where, c, py)
+
+
+# ── the table ───────────────────────────────────────────────────────────────
+
+def test_the_table_is_the_spec_list():
+    table = c_getters._table()
+    assert [(mod, q, m, a) for mod, q, m, a, _doc in table] == \
+        list(oracle.GETTERS)
+    assert all(doc for *_rest, doc in table)
+    assert [e[:5] for e in c_getters._global_calls()] == \
+        [("App", "_UtopiaModule", "GetGameTime", "g_kTimerManager",
+          "get_time")]
+
+
+def test_installed_records_every_getter_and_game_time():
+    want = tuple((c, m, a) for c, m, a, _body in _getters()) + (_GAME_TIME,)
+    assert c_getters.INSTALLED == want
+
+
+def test_each_getter_is_a_c_method_descriptor_and_its_body_is_gone():
+    docs = {(q, m): d for _mod, q, m, _a, d in c_getters._table()}
+    for owner, meth, _attr, _body in _getters():
+        d = owner.__dict__[meth]
+        assert type(d).__name__ == "method_descriptor", (owner, meth, d)
+        assert d.__doc__ == docs[(owner.__qualname__, meth)]
+    d = App._UtopiaModule.__dict__["GetGameTime"]
+    assert type(d).__name__ == "method_descriptor", d
+    assert d.__doc__
+
+
+def test_an_unbound_call_with_a_foreign_object_raises_type_error():
+    # Carried in from Task 2: the descriptor checks its receiver, as BC's
+    # new.instancemethod binding did (SDK-forced: SWIG's methods were bound
+    # to their class). No caller passes a foreign object (Task 3's grep).
+    from engine.core.ids import TGObject
+    with pytest.raises(TypeError):
+        TGObject.GetObjID(object())
+
+
+# ── every engine class inheriting a getter ─────────────────────────────────
+
+#: The engine classes that define their own copy of a converted getter,
+#: which stays Python and wins (review focus 1).
+_OVERRIDES = {("engine.appc.actions", "SubtitleAction", "GetObjID")}
+
+
+def test_every_engine_class_resolves_the_descriptor_or_its_own_override():
+    _import_engine()
+    found = set()
+    for owner, meth, _attr, _body in _getters():
+        installed = owner.__dict__[meth]
+        for cls in _engine_classes(owner):
+            definer = _definer(cls, meth)
+            if definer is owner:
+                assert getattr(cls, meth) is installed, (cls, meth)
+            else:
+                assert type(vars(definer)[meth]).__name__ == "function"
+                found.add((definer.__module__, definer.__qualname__, meth))
+    assert found == _OVERRIDES
+
+
+def test_an_override_wins_over_the_descriptor():
+    from engine.appc.actions import SubtitleAction
+    a = SubtitleAction()
+    assert SubtitleAction.__dict__["GetObjID"].__code__.co_filename.endswith(
+        "actions.py")
+    # Its body is super().GetObjID(): the descriptor, reached through it.
+    assert a.GetObjID() is a.__dict__["_obj_id"]
+
+
+def test_bare_instances_of_every_inheriting_class_agree():
+    """Each class, built without __init__: the attribute missing (focus 2),
+    then present in the instance dict."""
+    _import_engine()
+    checked = 0
+    for owner, meth, attr, body in _getters():
+        for cls in _engine_classes(owner):
+            if _definer(cls, meth) is not owner:
+                continue
+            # No class here has a __del__ (asserted), so an instance
+            # __init__ never set up is dropped without running any code.
+            assert _definer(cls, "__del__") in (None, object), cls
+            o = cls.__new__(cls)
+            where = (cls.__qualname__, meth)
+            _assert_same(_outcome(operator.methodcaller(meth), o),
+                         _outcome(body, o), where + ("missing",))
+            o.__dict__[attr] = object()
+            _assert_same(_outcome(operator.methodcaller(meth), o),
+                         _outcome(body, o), where + ("present",))
+            _assert_same(_outcome(lambda x: getattr(x, meth)(), o),
+                         _outcome(body, o), where + ("bound",))
+            checked += 1
+    assert checked > 150, checked
+
+
+# ── the stock scenes' objects ───────────────────────────────────────────────
+
+_SCENES = ("motion_branches", "k1_ops_tpf1", "posed_fight", "host_frames_tpf1")
+
+
+@pytest.fixture
+def _scene_env(monkeypatch, tmp_path):
+    from engine.appc import native_combat as nc
+    from tests.helpers import bc_assets
+    if _h is None or not hasattr(_h, "combat_k1_next"):
+        pytest.skip("native K1 bindings not built")
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
+    nc.reset()
+    yield
+    if _h.combat_k3_open():
+        _h.combat_k3_abandon()
+    if _h.combat_k2_open():
+        _h.combat_k2_abandon()
+    nc.reset()
+
+
+#: Getters a scene leaves no live object for: the motion scene has no AI.
+_ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip")}}
+
+
+@pytest.mark.parametrize("scene", _SCENES)
+def test_stock_scene_objects_agree(scene, _scene_env):
+    from tests.helpers import golden_fight
+    golden_fight.run_scene(scene, "native")
+    getters = _getters()
+    owners = tuple({g[0] for g in getters})
+    seen = {}
+    for o in gc.get_objects():
+        if not isinstance(o, owners):
+            continue
+        for owner, meth, _attr, body in getters:
+            if not isinstance(o, owner) or \
+                    _definer(type(o), meth) is not owner:
+                continue
+            where = (scene, type(o).__qualname__, meth)
+            py = _outcome(body, o)
+            _assert_same(_outcome(operator.methodcaller(meth), o), py, where)
+            _assert_same(_outcome(lambda x: getattr(x, meth)(), o), py, where)
+            seen[(owner, meth)] = seen.get((owner, meth), 0) + 1
+    # Every getter met at least one live object of the scene.
+    absent = _ABSENT.get(scene, set())
+    assert set(seen) == {(c, m) for c, m, _a, _b in getters
+                         if (c.__module__, m) not in absent}, seen
+    um = App.g_kUtopiaModule
+    assert type(um).GetGameTime(um) is oracle.game_time_body(App)(um)
+
+
+# ── review focus 2-4 ────────────────────────────────────────────────────────
+
+def test_a_missing_attribute_raises_the_bodys_error_or_gets_the_stub():
+    from engine.appc.ships import ShipClass
+    from engine.core.ids import TGObject
+    o = TGObject.__new__(TGObject)
+    with pytest.raises(AttributeError) as c_err:
+        o.GetObjID()
+    with pytest.raises(AttributeError) as py_err:
+        oracle.TGObject_GetObjID(o)
+    assert str(c_err.value) == str(py_err.value) == "_obj_id"
+    s = ShipClass.__new__(ShipClass)
+    _assert_same(_outcome(ShipClass.GetAI, s),
+                 _outcome(oracle.ShipClass_GetAI, s), "ship _ai")
+    # The App.py event shim's __getattr__ hands back a fresh _Stub.
+    e = App._TGIntEvent.__new__(App._TGIntEvent)
+    got = e.GetSource()
+    assert type(got) is App._Stub
+    assert type(oracle._TGTypedEvent_GetSource(e)) is App._Stub
+
+
+def test_a_property_of_that_name_goes_through_the_property():
+    from engine.appc.objects import ObjectClass
+    from engine.appc.projectiles import Torpedo
+    t = Torpedo.__new__(Torpedo)
+    t._cset = marker = object()                # the property's __slots__ slot
+    t.__dict__["_containing_set"] = object()  # the property wins over it
+    assert t.GetContainingSet() is marker is oracle.ObjectClass_GetContainingSet(t)
+    assert _h.slot_getter_path(t, ObjectClass, "GetContainingSet") == "getattr"
+
+
+@pytest.mark.parametrize("index", range(len(oracle.GETTERS)))
+def test_an_assignment_on_the_class_steers_every_caller(index, monkeypatch):
+    owner, meth, attr, body = _getters()[index]
+    installed = owner.__dict__[meth]
+    o = owner.__new__(owner)
+    o.__dict__[attr] = real = object()
+    marker = object()
+    monkeypatch.setattr(owner, meth, lambda self: marker)
+    assert getattr(o, meth)() is marker
+    assert operator.methodcaller(meth)(o) is marker   # a C caller
+    assert getattr(type(o), meth)(o) is marker
+    monkeypatch.undo()
+    assert owner.__dict__[meth] is installed
+    assert getattr(o, meth)() is real is body(o)
+
+
+# ── GetGameTime ─────────────────────────────────────────────────────────────
+
+class _FakeManager:
+    def __init__(self, t):
+        self.t = t
+
+    def get_time(self):
+        return self.t
+
+
+def _utopia():
+    """A fresh UtopiaModule: App.g_kUtopiaModule may carry an instance
+    attribute a test's monkeypatch.undo() left (it sets back the bound
+    method it read)."""
+    return App._UtopiaModule()
+
+
+def test_game_time_is_the_bodys(monkeypatch):
+    um = _utopia()
+    body = oracle.game_time_body(App)
+    monkeypatch.setattr(App.g_kTimerManager, "_time", 12.5)
+    assert um.GetGameTime() is body(um)
+    assert um.GetGameTime() == 12.5
+
+
+def test_game_time_reads_the_manager_at_call_time(monkeypatch):
+    um = _utopia()
+    body = oracle.game_time_body(App)
+    fake = _FakeManager(object())
+    monkeypatch.setattr(App, "g_kTimerManager", fake)
+    assert um.GetGameTime() is fake.t is body(um)
+    fake.get_time = lambda: "instance"        # the manager's own attribute
+    assert um.GetGameTime() == "instance" == body(um)
+
+
+def test_game_time_follows_a_patched_get_time(monkeypatch):
+    from engine.appc.timers import TGTimerManager
+    um = _utopia()
+    monkeypatch.setattr(TGTimerManager, "get_time", lambda self: "patched")
+    assert um.GetGameTime() == "patched"
+
+
+def test_game_time_without_the_global_raises_the_bodys_name_error(monkeypatch):
+    um = _utopia()
+    body = oracle.game_time_body(App)
+    monkeypatch.delattr(App, "g_kTimerManager")
+    c, py = _outcome(type(um).GetGameTime, um), _outcome(body, um)
+    assert c == py
+    assert c[1] is NameError and c[3] == "g_kTimerManager", c
+
+
+def test_game_time_can_be_patched_on_the_instance_and_the_class(monkeypatch):
+    um = _utopia()
+    monkeypatch.setattr(um, "GetGameTime", lambda: 42.5)
+    assert um.GetGameTime() == 42.5
+    other = _utopia()
+    monkeypatch.setattr(App._UtopiaModule, "GetGameTime", lambda self: 7.0)
+    assert other.GetGameTime() == 7.0
+
+
+# ── every entry point installs them ─────────────────────────────────────────
+
+_CHECK = """
+    import sys
+    from engine.appc import c_getters
+    assert len(c_getters.INSTALLED) == %d, c_getters.INSTALLED
+    for cls, meth, _attr in c_getters.INSTALLED:
+        kind = type(cls.__dict__[meth]).__name__
+        assert kind == "method_descriptor", (cls, meth, kind)
+    import App
+    assert App.__file__ == %r, App.__file__
+    from engine.appc import ai_native
+    from engine.core.ids import TGObject
+    assert ai_native._READER_BODIES["GetObjID"] is TGObject.__dict__["GetObjID"]
+    print("OK", sys.modules["App"].__name__)
+"""
+
+_ENTRY_POINTS = {
+    # A bare `import App`.
+    "bare": "import App\n",
+    # The game: the host imports engine.host_loop, which imports App.
+    "game": "import engine.host_loop\nassert 'App' in sys.modules\n",
+    # The headless harness: setup_sdk(), then run_mission's `import App`.
+    "harness": ("from tools import mission_harness\n"
+                "mission_harness.setup_sdk()\nimport App\n"),
+    # pytest: conftest's pytest_configure, then its fixtures' `import App`.
+    "conftest": ("import tests.conftest as c\n"
+                 "class _Cfg:\n"
+                 "    def addinivalue_line(self, *a):\n"
+                 "        pass\n"
+                 "c.pytest_configure(_Cfg())\nimport App\n"),
+}
+
+
+@pytest.mark.parametrize("entry", sorted(_ENTRY_POINTS))
+def test_every_entry_point_installs_the_getters(entry):
+    root = os.path.dirname(os.path.abspath(App.__file__))
+    code = "import sys\n" + _ENTRY_POINTS[entry] + textwrap.dedent(
+        _CHECK % (len(c_getters.INSTALLED), App.__file__))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, (entry, r.stdout[-2000:], r.stderr[-4000:])
+    assert "OK App" in r.stdout, r.stdout[-2000:]
+
+
+# ── the import-time window (Task 3 ruling A) ────────────────────────────────
+
+# Each defining module installs its class's getters right after the class
+# body, so no getter is ever missing while engine modules build objects at
+# import (characters.py's _NULL_MENU registers a mirror row, calling
+# GetObjID). With the getter missing, the call reaches the class's
+# __getattr__ (TGObject's, the App.py shims'), which hands back a stub (the
+# two classes with no __getattr__ would raise and fail the import). The
+# probe records every such call, then checks _NULL_MENU's row holds its real
+# obj_id (it held the stub's 0 when the install ran at App's end).
+_WINDOW_PROBE = """
+    import sys
+    NAMES = %r
+    hits = []
+
+    def prof(frame, event, _arg):
+        if event == "call" and frame.f_code.co_name == "__getattr__":
+            name = frame.f_locals.get("name")
+            if name in NAMES:
+                caller = frame.f_back
+                hits.append((name, caller.f_code.co_filename, caller.f_lineno))
+
+    sys.setprofile(prof)
+    %s
+    sys.setprofile(None)
+    assert hits == [], hits
+    import _dauntless_host as h
+    from engine.appc import characters
+    menu = characters._NULL_MENU
+    row = h.combat_dump(menu.__dict__["_nslot"])
+    assert row["obj_id"] == menu.__dict__["_obj_id"], (row["obj_id"], menu.__dict__)
+    print("OK window")
+"""
+
+_WINDOW_ENTRIES = {
+    "bare": "import App",
+    "game": "import engine.host_loop",
+    "harness": ("from tools import mission_harness; "
+                "mission_harness.setup_sdk(); import App"),
+}
+
+
+@pytest.mark.parametrize("entry", sorted(_WINDOW_ENTRIES))
+def test_no_getter_is_called_before_its_install(entry):
+    names = sorted({m for _mod, _c, m, _a in oracle.GETTERS} | {"GetGameTime"})
+    code = textwrap.dedent(_WINDOW_PROBE) % (names, _WINDOW_ENTRIES[entry])
+    root = os.path.dirname(os.path.abspath(App.__file__))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, (entry, r.stdout[-2000:], r.stderr[-4000:])
+    assert "OK window" in r.stdout, r.stdout[-2000:]

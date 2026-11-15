@@ -1,6 +1,7 @@
 import sys
 import traceback
 import weakref
+from engine.appc import c_getters as _c_getters
 from engine.core.ids import TGObject
 from engine.core.ids import unregister as _release_id
 from engine.core.ids import hold_weakly as _hold_weakly
@@ -189,20 +190,18 @@ class TGEvent(TGObject):
     def SetEventType(self, event_type: int) -> None:
         self._event_type = event_type
 
-    def GetEventType(self) -> int:
-        return self._event_type
-
     def SetDestination(self, dest: "TGEventHandlerObject") -> None:
         self._destination = dest
-
-    def GetDestination(self) -> "TGEventHandlerObject | None":
-        return self._destination
 
     def SetSource(self, source: "TGObject") -> None:
         self._source = source
 
-    def GetSource(self) -> "TGObject | None":
-        return self._source
+    # GetEventType, GetDestination and GetSource are C method descriptors:
+    # engine/appc/c_getters.py.
+
+
+# The table's getters for TGEvent, from the moment the class exists (Stage 4a).
+_c_getters.install(TGEvent)
 
 
 def TGEvent_Create() -> TGEvent:

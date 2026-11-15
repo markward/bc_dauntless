@@ -322,6 +322,196 @@ PyObject* install_slot_getter(PyObject*, PyObject* const* args, Py_ssize_t nargs
     Py_RETURN_NONE;
 }
 
+// ── Global-call getters (UtopiaModule.GetGameTime) ─────────────────────────
+// install_global_call(cls, method_name, globals, global_name, call_name, doc)
+// puts on `cls` a method_descriptor whose call is exactly the Python body
+// `return <global_name>.<call_name>()` of a function whose globals are
+// `globals`: the global is looked up at CALL time, LOAD_GLOBAL's way (that
+// dict, then the builtins the function would have had), and the method is
+// called LOAD_METHOD's way (PyObject_VectorcallMethod). `self` is not read,
+// as the body did not read it. Our design: its own small pool of
+// trampolines, so the slot getters' call path is untouched.
+constexpr std::size_t kCallPool = 16;
+
+struct CallSlot {
+    PyObject* owner = nullptr;     // the class it was installed on (strong)
+    PyObject* method = nullptr;    // the method name (strong)
+    PyObject* globals = nullptr;   // the function's globals, a dict (strong)
+    PyObject* builtins = nullptr;  // the function's builtins (strong)
+    PyObject* global = nullptr;    // the global's name, interned str (strong)
+    PyObject* call = nullptr;      // the method called on it, interned (strong)
+};
+
+CallSlot g_calls[kCallPool];
+std::size_t g_calls_used = 0;
+
+// A NEW reference to the global, LOAD_GLOBAL's way, or nullptr with
+// NameError (its `name` set, as CPython's own) or the lookup's error.
+PyObject* load_global(const CallSlot& s) {
+    PyObject* v = PyDict_GetItemWithError(s.globals, s.global);
+    if (v != nullptr) return Py_NewRef(v);
+    if (PyErr_Occurred()) return nullptr;
+    if (PyDict_CheckExact(s.builtins)) {
+        v = PyDict_GetItemWithError(s.builtins, s.global);
+        if (v != nullptr) return Py_NewRef(v);
+        if (PyErr_Occurred()) return nullptr;
+    } else {
+        v = PyObject_GetItem(s.builtins, s.global);
+        if (v != nullptr) return v;
+        if (!PyErr_ExceptionMatches(PyExc_KeyError)) return nullptr;
+        PyErr_Clear();
+    }
+    PyObject* exc = PyObject_CallFunction(PyExc_NameError, "N",
+                                          PyUnicode_FromFormat("name '%U' is not defined",
+                                                               s.global));
+    if (exc == nullptr) return nullptr;
+    if (PyObject_SetAttrString(exc, "name", s.global) < 0) {
+        Py_DECREF(exc);
+        return nullptr;
+    }
+    PyErr_SetObject(PyExc_NameError, exc);
+    Py_DECREF(exc);
+    return nullptr;
+}
+
+PyObject* global_call(CallSlot& s) {
+    // Held for the call: the call may rebind the global.
+    PyObject* target = load_global(s);
+    if (target == nullptr) return nullptr;
+    PyObject* r = PyObject_CallMethodNoArgs(target, s.call);
+    Py_DECREF(target);
+    return r;
+}
+
+template <std::size_t N>
+PyObject* call_trampoline(PyObject* /*self*/, PyObject* /*unused*/) {
+    return global_call(g_calls[N]);
+}
+
+template <std::size_t... I>
+constexpr std::array<PyCFunction, sizeof...(I)> make_call_trampolines(
+    std::index_sequence<I...>) {
+    return {&call_trampoline<I>...};
+}
+constexpr auto kCallTrampolines =
+    make_call_trampolines(std::make_index_sequence<kCallPool>{});
+
+// The builtins a function defined with `globals` gets (3.11
+// _PyEval_BuiltinsFromGlobals): globals["__builtins__"], a module's dict if
+// it is a module, else the running frame's. A NEW reference.
+PyObject* builtins_for(PyObject* globals) {
+    PyObject* b = PyDict_GetItemString(globals, "__builtins__");
+    if (b == nullptr) return Py_NewRef(PyEval_GetBuiltins());
+    if (PyModule_Check(b)) return Py_NewRef(PyModule_GetDict(b));
+    return Py_NewRef(b);
+}
+
+PyObject* interned(PyObject* o) {
+    PyObject* s = PyUnicode_FromObject(o);
+    if (s != nullptr) PyUnicode_InternInPlace(&s);
+    return s;
+}
+
+// install_global_call(cls, method_name, globals, global_name, call_name, doc)
+PyObject* install_global_call(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 6) {
+        PyErr_Format(PyExc_TypeError,
+                     "install_global_call(cls, method_name, globals, global_name, "
+                     "call_name, doc) takes 6 arguments (%zd given)", nargs);
+        return nullptr;
+    }
+    PyObject* cls = args[0];
+    if (!PyType_Check(cls)) {
+        PyErr_Format(PyExc_TypeError, "install_global_call: cls must be a class, not %.100s",
+                     Py_TYPE(cls)->tp_name);
+        return nullptr;
+    }
+    if (!PyDict_CheckExact(args[2])) {
+        PyErr_Format(PyExc_TypeError, "install_global_call: globals must be a dict, not %.100s",
+                     Py_TYPE(args[2])->tp_name);
+        return nullptr;
+    }
+    for (int i : {1, 3, 4, 5}) {
+        if (!PyUnicode_Check(args[i])) {
+            PyErr_Format(PyExc_TypeError, "install_global_call: argument %d must be str, "
+                         "not %.100s", i + 1, Py_TYPE(args[i])->tp_name);
+            return nullptr;
+        }
+    }
+    const char* name_utf8 = PyUnicode_AsUTF8(args[1]);
+    const char* doc_utf8 = PyUnicode_AsUTF8(args[5]);
+    if (name_utf8 == nullptr || doc_utf8 == nullptr) return nullptr;
+
+    Py_ssize_t idx = -1;
+    for (std::size_t i = 0; i < g_calls_used; ++i) {
+        if (g_calls[i].owner != cls) continue;
+        const int eq = PyUnicode_Compare(g_calls[i].method, args[1]);
+        if (eq == 0) {
+            idx = static_cast<Py_ssize_t>(i);
+            break;
+        }
+        if (eq == -1 && PyErr_Occurred()) PyErr_Clear();
+    }
+    if (idx < 0) {
+        if (g_calls_used == kCallPool) {
+            PyErr_Format(PyExc_RuntimeError,
+                         "install_global_call: all %zu trampolines are in use "
+                         "(raise kCallPool in method_getters.cc)", kCallPool);
+            return nullptr;
+        }
+        idx = static_cast<Py_ssize_t>(g_calls_used);
+    }
+
+    CallSlot fresh;
+    fresh.owner = Py_NewRef(cls);
+    fresh.method = interned(args[1]);
+    fresh.globals = Py_NewRef(args[2]);
+    fresh.builtins = builtins_for(args[2]);
+    fresh.global = interned(args[3]);
+    fresh.call = interned(args[4]);
+    auto drop = [](CallSlot& c) {
+        Py_CLEAR(c.owner);
+        Py_CLEAR(c.method);
+        Py_CLEAR(c.globals);
+        Py_CLEAR(c.builtins);
+        Py_CLEAR(c.global);
+        Py_CLEAR(c.call);
+    };
+    if (fresh.method == nullptr || fresh.global == nullptr || fresh.call == nullptr) {
+        drop(fresh);
+        return nullptr;
+    }
+
+    auto d = std::make_unique<Def>();
+    d->name = name_utf8;
+    d->doc = doc_utf8;
+    d->def = PyMethodDef{d->name.c_str(),
+                         kCallTrampolines[static_cast<std::size_t>(idx)],
+                         METH_NOARGS, d->doc.c_str()};
+    PyObject* descr = PyDescr_NewMethod(reinterpret_cast<PyTypeObject*>(cls), &d->def);
+    if (descr == nullptr) {
+        drop(fresh);
+        return nullptr;
+    }
+    defs().push_back(std::move(d));
+
+    // The slot is pointed at the new target BEFORE the class attribute is
+    // set (a metaclass __setattr__ may call it), as install_slot_getter
+    // does, and stays so whatever happens next: a fresh slot stays
+    // reserved, and a failed re-install leaves the old descriptor calling
+    // what was asked. The old target's references go once the set is done.
+    CallSlot old = g_calls[idx];
+    g_calls[idx] = fresh;
+    if (static_cast<std::size_t>(idx) == g_calls_used) ++g_calls_used;
+    PyObject* method = Py_NewRef(g_calls[idx].method);
+    const int rc = PyObject_SetAttr(cls, method, descr);
+    Py_DECREF(method);
+    Py_DECREF(descr);
+    drop(old);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 // slot_getter_path(obj, cls, method_name) -> "dict" | "getattr": the path a
 // call of the getter installed as cls.method_name takes on `obj` now (the
 // same decision as the call; reads nothing it would not). Tests only.
@@ -364,6 +554,12 @@ PyMethodDef kDefs[] = {
      "install_slot_getter(cls, method_name, attr_name, doc): put on `cls` a "
      "C method descriptor `method_name` whose call is exactly "
      "getattr(self, attr_name) (method_getters.h)."},
+    {"install_global_call", fast<install_global_call>(), METH_FASTCALL,
+     "install_global_call(cls, method_name, globals, global_name, call_name, "
+     "doc): put on `cls` a C method descriptor `method_name` whose call is "
+     "exactly `return <global_name>.<call_name>()` with `globals` as the "
+     "function's globals, the global looked up at call time "
+     "(method_getters.h)."},
     {"slot_getter_path", fast<slot_getter_path>(), METH_FASTCALL,
      "slot_getter_path(obj, cls, method_name) -> 'dict' | 'getattr': the "
      "path the installed getter takes on `obj` (tests)."},

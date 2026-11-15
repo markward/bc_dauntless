@@ -32,8 +32,18 @@
 // subclass's own method wins, an assignment replaces it, and nothing gates
 // or re-checks it per call (no switch, no fallback; SIG-235).
 //
+// install_global_call(cls, method_name, globals, global_name, call_name,
+// doc) is the same binding for UtopiaModule.GetGameTime: a method_descriptor
+// whose call is exactly the Python body `return <global_name>.<call_name>()`
+// of a function whose globals are `globals` -- the global looked up at CALL
+// time (that dict, then the function's builtins; NameError as CPython's),
+// then the method called as LOAD_METHOD calls it. Tests replace the global
+// and its method, and both steer it.
+//
 // Python surface (raw METH_FASTCALL):
 //   install_slot_getter(cls, method_name, attr_name, doc) -> None
+//   install_global_call(cls, method_name, globals, global_name, call_name,
+//                       doc) -> None
 //   slot_getter_path(obj, cls, method_name) -> "dict" | "getattr"   (tests)
 //   slot_getter_pool() -> (trampolines used, capacity)              (tests)
 #pragma once

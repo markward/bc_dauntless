@@ -11,6 +11,7 @@ import math
 import random
 import weakref
 
+from engine.appc import c_getters as _c_getters
 from engine.appc import collision_state
 from engine.appc import native_combat
 from engine.appc import object_types as _object_types
@@ -429,8 +430,7 @@ class ObjectClass(TGEventHandlerObject):
 
     # ── Set membership ────────────────────────────────────────────────────────
 
-    def GetContainingSet(self):
-        return self._containing_set
+    # GetContainingSet is a C method descriptor: engine/appc/c_getters.py.
 
     # ── Translation ───────────────────────────────────────────────────────────
 
@@ -749,6 +749,10 @@ class ObjectClass(TGEventHandlerObject):
         if self._containing_set is not None:
             return self._containing_set.GetName()
         return ""
+
+
+# The table's getters for ObjectClass, from the moment the class exists (Stage 4a).
+_c_getters.install(ObjectClass)
 
 
 class PhysicsObjectClass(ObjectClass):

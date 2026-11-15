@@ -36,6 +36,7 @@ Class hierarchy (mirrors SDK):
 
 import weakref
 
+from engine.appc import c_getters as _c_getters
 from engine.appc.objects import ObjectClass
 from engine.appc import proximity_table
 from engine.appc.actions import TGAction
@@ -466,7 +467,7 @@ class ArtificialIntelligence:
     # ── Identity ─────────────────────────────────────────────────────────────
     def GetID(self) -> int:               return self._id
     def GetName(self) -> str:             return self._name
-    def GetShip(self):                    return self._ship
+    # GetShip is a C method descriptor: engine/appc/c_getters.py.
     def GetObject(self):                  return self._ship   # SDK alias
 
     # ── Tree walking ─────────────────────────────────────────────────────────
@@ -711,6 +712,9 @@ class ArtificialIntelligence:
         sequence step.
         """
         self._next_update_time = 0.0
+
+# The table's getters for ArtificialIntelligence, from the moment the class exists (Stage 4a).
+_c_getters.install(ArtificialIntelligence)
 
 
 # ── PlainAI ──────────────────────────────────────────────────────────────────

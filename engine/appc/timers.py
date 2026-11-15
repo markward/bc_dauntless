@@ -1,5 +1,6 @@
 import gc
 
+from engine.appc import c_getters as _c_getters
 from engine.core.ids import TGObject
 from engine.core.ids import hold_weakly as _hold_weakly
 from engine.appc.events import TGEvent, TGEventManager
@@ -74,8 +75,7 @@ class TGTimerManager:
         self._timers: dict[int, TGTimer] = {}
         self._time: float = 0.0
 
-    def get_time(self) -> float:
-        return self._time
+    # get_time is a C method descriptor: engine/appc/c_getters.py.
 
     def AddTimer(self, timer: TGTimer) -> int:
         """Returns the timer's object id. Conditions/ConditionAttacked.py:105
@@ -119,3 +119,7 @@ class TGTimerManager:
                 self._event_manager.AddEvent(timer._event)
             if timer._done:
                 self._timers.pop(obj_id, None)
+
+
+# The table's getters for TGTimerManager, from the moment the class exists (Stage 4a).
+_c_getters.install(TGTimerManager)
