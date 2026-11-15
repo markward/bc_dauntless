@@ -1,0 +1,1694 @@
+"""The event-bus differential harness (native App layer Stage 4d, Task 1).
+
+``run(seed, impl)`` drives one seeded, re-entrant op sequence through the bus
+and returns its TRACE; ``run_case(name, impl)`` does the same for a named,
+deterministic case (:data:`CASES`). ``impl`` names an entry of :data:`IMPLS`
+(a context manager factory): ``"live"`` is whatever engine/appc/events.py
+runs (Python today, the C bus from Task 2 on) and ``"oracle"`` installs the
+frozen Python bus (tests/helpers/event_bus_oracle.py) over it. Two traces are
+compared with :func:`first_difference`.
+
+The trace (spec §2.1), as plain values, never the objects themselves:
+
+* ``("call", handler, receiver, event, type, destination)`` for every handler
+  the bus calls (destination as it stands at the call), then
+  ``("raise", handler, exception type)`` if it raised;
+* ``("spy", "gd"|"gt", event)`` for each ``GetDestination`` /
+  ``GetEventType`` call on a :class:`_SpyEvent` (an event class with Python
+  getters, so the NUMBER of reads is pinned: spec R3);
+* ``("eq", name, other)`` for each ``==`` a remove makes against a
+  :class:`_EqSpy` name;
+* ``("op", ...)`` / ``("act", ...)`` for what the fuzzer did, and
+  ``("result", label, "ok"|"raise", value-or-exception type)`` per bus call;
+* after every ``AddEvent`` / ``ProcessEvent`` / ``dispatch_passes``:
+  ``("state", tables, chain_passed, freed_types, freed_carry)`` and, when the
+  bus logged a failure, ``("stderr", text)`` (traceback frames inside the bus
+  itself and memory addresses normalised away: a C bus has no Python frame
+  there).
+
+Objects are named by creation order (``O0`` handler objects, ``W0`` wrappers,
+``P0`` owners, ``X0`` filter targets, ``E0`` events ...), never ``id()``.
+
+Determinism (our design, so a difference is never harness noise): automatic
+gc is off for a run (``gc.collect`` happens only where the sequence says),
+handler actions draw from the seed's one RNG in call order, and the only
+objects ever used as a registration filter are the pool built at the start of
+a run and the objects of the ``id_reuse`` op, which allocates until it gets
+the freed filter's address back. So a stale dedupe-index hit (a freed
+filter's id reused) happens exactly where the sequence asks for it.
+
+TABLE ACCESS: the handler tables are read ONLY by :func:`tables_view`, cleared
+only by :func:`reset_tables`, saved/restored by :func:`_save_tables` /
+:func:`_restore_tables`, and mutated from outside the bus only by the
+``outside_*`` functions (the shapes engine code uses today: mission_change /
+ai_teardown filters, warp_button's engine-step insert). Mark's ruling
+(2026-11-15, spec R1): the tables move into C++ in a later task, which
+redirects these few functions to public calls without touching the fuzzer.
+
+Every run leaves nothing behind: tables, ``_freed_*``, the sweep/prune
+constants, the undefined-event-type records, stub telemetry, gc state, the
+recursion limit, sys.stderr and the handler modules are restored.
+"""
+from __future__ import annotations
+
+import contextlib
+import copy
+import gc
+import io
+import random
+import re
+import sys
+import types
+import weakref
+
+from tests.helpers import event_bus_oracle as _oracle
+
+_MISSING = object()
+
+#: Implementations a trace can be taken under: name -> context manager factory.
+#: Later tasks may add more (e.g. a forced-native mode); the comparison is
+#: always against "oracle".
+IMPLS = {
+    "live": contextlib.nullcontext,
+    "oracle": _oracle.installed,
+}
+
+#: The handler modules (late-bound: resolved at every dispatch, spec R4).
+MOD1 = "_fz_bus_h"
+MOD2 = "_fz_bus_h2"
+_MODULES = (MOD1, MOD2)
+
+#: Handler names a registration may use: resolvable, a missing attribute, a
+#: module that can vanish, a module that never exists, and no dot at all.
+NAMES = tuple("%s.f%d" % (MOD1, i) for i in range(5)) + (
+    MOD1 + ".gone", MOD2 + ".f0", MOD2 + ".f1", "_fz_nomod.f0", "nodot")
+
+#: Owner method names: real methods, a property raising AttributeError
+#: (getattr's default applies), a property raising KeyError (propagates), and
+#: a name the owner lacks.
+METHODS = ("m0", "m1", "m2", "m3", "attr_prop", "key_prop", "missing")
+
+_INT_TYPES = (1001, 1002, 1003)
+
+OPS = (
+    "post", "repost", "process", "dispatch_passes", "reg_func", "reg_method",
+    "reg_inst_func", "reg_inst_method", "remove", "remove_inst",
+    "remove_all_inst", "call_next_outside", "free_owner", "free_filter",
+    "id_reuse", "new_owner", "rebind", "outside_drop", "outside_insert_first",
+    "gc_collect", "set_destination",
+)
+_OP_WEIGHTS = (
+    6, 1, 2, 1, 3, 3,
+    3, 2, 2, 1,
+    0.3, 0.5, 0.7, 0.7,
+    0.5, 0.5, 0.7, 0.4, 0.4,
+    0.5, 0.5,
+)
+
+ACTIONS = (
+    "none", "call_next", "call_next_twice", "call_next_other",
+    "call_next_wrapper", "set_destination", "register", "remove",
+    "nested_post", "repost_current", "nested_passes", "process_other",
+    "raise", "raise_base", "free_owner", "free_filter", "rebind",
+    "append_live_name",
+)
+_ACTION_WEIGHTS = (
+    8, 5, 1, 1,
+    0.5, 2, 2, 2,
+    1.5, 0.7, 0.5, 1,
+    1, 0.2, 0.6, 0.6, 0.5,
+    0.5,
+)
+_NESTING = {"nested_post", "repost_current", "nested_passes", "process_other"}
+_MAX_DEPTH = 3
+_ACTION_BUDGET = 250
+_DEFAULT_OPS = 40
+_HUNT_CAP = 200_000
+
+#: The world a run is building; module global so owners and handler
+#: functions never hold a reference to it (that would keep owners alive).
+_W = None
+
+
+# -- objects the fuzzer uses --------------------------------------------------
+
+def _events():
+    from engine.appc import events
+    return events
+
+
+def _mgr():
+    import App
+    return App.g_kEventManager
+
+
+class _Abort(BaseException):
+    """Not an Exception: propagates through the broadcasts' log-and-continue."""
+
+
+class Owner:
+    """A wrapper's Python instance. Method labels are ``Owner.<name>``, as
+    the bus's failure line names them (``type(py).__name__``)."""
+
+    def m0(self, ev):
+        return _W.handler("Owner.m0", self, ev)
+
+    def m1(self, ev):
+        return _W.handler("Owner.m1", self, ev)
+
+    def m2(self, ev):
+        return _W.handler("Owner.m2", self, ev)
+
+    def m3(self, ev):
+        return _W.handler("Owner.m3", self, ev)
+
+    @property
+    def attr_prop(self):
+        raise AttributeError("attr_prop")
+
+    @property
+    def key_prop(self):
+        raise KeyError("key_prop")
+
+
+class _Target:
+    """A weakly referenceable filter target / destination."""
+
+
+class _SlotTarget:
+    """Not weakly referenceable: stored as a STRONG filter."""
+    __slots__ = ("label",)
+
+
+class _NotAHandler:
+    """Duck-typed like _TopWindow (engine/appc/top_window.py): has a
+    ProcessEvent but is not a TGEventHandlerObject, so AddEvent's
+    destination step skips it."""
+
+    def ProcessEvent(self, ev):
+        return _W.handler("NotAHandler.ProcessEvent", self, ev)
+
+
+class _DuckWrapper:
+    """A method-handler 'wrapper' that is not a TGPythonInstanceWrapper (a
+    test double's shape): GetPyWrapper only, never treated as dead."""
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def GetPyWrapper(self):
+        return self._owner
+
+
+class _EqSpy(str):
+    """A handler name that logs every == the bus makes against it."""
+
+    def __eq__(self, other):
+        if _W is not None and not _W.quiet:
+            _W.trace.append(("eq", str.__str__(self), _W.tok(other)))
+        return str.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = str.__hash__
+
+
+def _handle(x):
+    """How the harness remembers a registration argument without keeping
+    it alive (a strong record would make every freed filter immortal)."""
+    if x is None or type(x) in (int, str):
+        return ("v", x)
+    try:
+        return ("w", weakref.ref(x))
+    except TypeError:
+        return ("v", x)
+
+
+def _resolve(h):
+    return h[1]() if h[0] == "w" else h[1]
+
+
+def _make_handler(label):
+    def handler(pObject, pEvent):
+        return _W.handler(label, pObject, pEvent)
+    handler.__name__ = label.rsplit(".", 1)[-1].replace("#", "_")
+    return handler
+
+
+_classes = {}
+
+
+def _spy_event_class():
+    """TGEvent with Python getters (so each read is logged); built lazily
+    because events is imported lazily."""
+    cls = _classes.get("spy")
+    if cls is None:
+        TGEvent = _events().TGEvent
+
+        class _SpyEvent(TGEvent):
+            def GetDestination(self):
+                if _W is not None and not _W.quiet:
+                    _W.trace.append(("spy", "gd", _W.tok(self)))
+                return self._destination
+
+            def GetEventType(self):
+                if _W is not None and not _W.quiet:
+                    _W.trace.append(("spy", "gt", _W.tok(self)))
+                return self._event_type
+
+        cls = _classes["spy"] = _SpyEvent
+    return cls
+
+
+def _override_handler_class():
+    """A TGEventHandlerObject subclass overriding ProcessEvent (the nine
+    engine overrides' shape): the bus must call it, never inline the base."""
+    cls = _classes.get("override")
+    if cls is None:
+        events = _events()
+
+        class _OverrideHandler(events.TGEventHandlerObject):
+            def ProcessEvent(self, event):
+                if not _W.quiet:
+                    _W.trace.append(("override", _W.tok(self), _W.tok(event)))
+                return events.TGEventHandlerObject.ProcessEvent(self, event)
+
+        cls = _classes["override"] = _OverrideHandler
+    return cls
+
+
+# -- the only code that touches the handler tables ---------------------------
+
+def _filter_view(stored, tok):
+    if stored is None:
+        return None
+    if type(stored) is _events()._WeakRef:
+        target = stored()
+        return ("w", "dead" if target is None else tok(target))
+    return ("s", tok(stored))
+
+
+def _dedupe_view(handlers, tok, tok_id):
+    d = getattr(handlers, "_dedupe", None)
+    if d is None:
+        return None
+    keys = []
+    for key, entry in d[1].items():
+        kv = (tok_id(key[0]), tok(key[1]),
+              None if key[2] is None else tok_id(key[2]))
+        keys.append((kv, (tok(entry[0]), tok(entry[1]),
+                          _filter_view(entry[2], tok))))
+    return (d[0], keys, d[2])
+
+
+def tables_view(tok, tok_id, objects):
+    """Every handler table as plain values: the manager's func and method
+    broadcast tables (with the dedupe index) and, per object of `objects`,
+    its instance handlers, wrapper method handlers, broadcast types and
+    dispatch depth. THE one reader of the tables (see the module doc)."""
+    events = _events()
+    mgr = _mgr()
+    func = [(tok(t), [(tok(d), tok(n), _filter_view(f, tok)) for d, n, f in lst])
+            for t, lst in mgr._broadcast_handlers.items()]
+    method = []
+    for t, lst in mgr._method_handlers.items():
+        method.append((tok(t), {
+            "kind": "HL" if type(lst) is events._HandlerList else type(lst).__name__,
+            "entries": [(tok(w), tok(m), _filter_view(f, tok)) for w, m, f in lst],
+            "dedupe": _dedupe_view(lst, tok, tok_id),
+        }))
+    inst = []
+    for o in objects:
+        d = vars(o)
+        row = {
+            "handlers": [(tok(t), [tok(n) for n in names])
+                         for t, names in d["_handlers"].items()],
+            "frames": len(d["_dispatch_stack"]),
+        }
+        if "_method_handlers" in d:
+            row["methods"] = [(tok(t), [tok(n) for n in names])
+                              for t, names in d["_method_handlers"].items()]
+            row["btypes"] = sorted(str(tok(t)) for t in d["_broadcast_types"])
+        inst.append((tok(o), row))
+    return {"func": func, "method": method, "inst": inst}
+
+
+def table_objects():
+    """The manager's table objects, for an identity check that a run put
+    back what it found."""
+    mgr = _mgr()
+    return (mgr._broadcast_handlers, mgr._method_handlers)
+
+
+def reset_tables():
+    """Clear the manager's handler tables (fresh, empty)."""
+    mgr = _mgr()
+    mgr._broadcast_handlers = {}
+    mgr._method_handlers = {}
+
+
+def _save_tables():
+    return table_objects()
+
+
+def _restore_tables(saved):
+    mgr = _mgr()
+    mgr._broadcast_handlers, mgr._method_handlers = saved
+
+
+def outside_drop(obj):
+    """mission_change._drop_event_handlers / ai_teardown's shape: drop every
+    broadcast entry naming `obj`, filtering each list in place."""
+    mgr = _mgr()
+    for handlers in mgr._broadcast_handlers.values():
+        handlers[:] = [h for h in handlers if h[0] is not obj]
+    for handlers in list(mgr._method_handlers.values()):
+        handlers[:] = [h for h in handlers if h[0] is not obj]
+
+
+def outside_insert_first(obj, et, name):
+    """warp_button.ensure_engine_step's shape: make `name` the OLDEST
+    instance handler of `et` on `obj`."""
+    chain = vars(obj)["_handlers"].setdefault(et, [])
+    if name in chain:
+        chain.remove(name)
+    chain.insert(0, name)
+
+
+# -- isolation ----------------------------------------------------------------
+
+#: The recursion limit each open _isolated() found (cases restore to it).
+_limit_before = []
+
+_DATA = ("_freed_types", "_freed_carry", "_SWEEP_SMALL", "_PRUNE_FLOOR",
+         "_undefined_atexit_registered")
+
+
+@contextlib.contextmanager
+def _isolated():
+    events = _events()
+    from engine.core import stub_telemetry
+    gc_was = gc.isenabled()
+    limit = sys.getrecursionlimit()
+    _limit_before.append(limit)
+    err = sys.stderr
+    data = {n: getattr(events, n, _MISSING) for n in _DATA}
+    warned = set(events._warned_event_types)
+    undefined = copy.deepcopy(events._undefined_event_types)
+    hits = dict(stub_telemetry._attr_hits)
+    mods = {n: sys.modules.get(n, _MISSING) for n in _MODULES}
+    tables = _save_tables()
+    gc.collect()
+    gc.disable()
+    # Everything older than the run is frozen, so the run's gc.collect calls
+    # scan only the run's own objects (a full heap walk per call was most of
+    # a run's cost). Not when someone else froze objects already: unfreeze
+    # would release theirs too.
+    freeze = gc.get_freeze_count() == 0
+    if freeze:
+        gc.freeze()
+    buf = io.StringIO()
+    try:
+        events._freed_types = {}
+        events._freed_carry = {}
+        events._SWEEP_SMALL = 64
+        events._PRUNE_FLOOR = 32
+        events._undefined_atexit_registered = True   # no atexit hook from a test
+        reset_tables()
+        sys.stderr = buf
+        yield buf
+    finally:
+        sys.stderr = err
+        reset_tables()
+        _restore_tables(tables)
+        for n, v in data.items():
+            if v is _MISSING:
+                if n in vars(events):
+                    delattr(events, n)
+            else:
+                setattr(events, n, v)
+        events._warned_event_types.clear()
+        events._warned_event_types.update(warned)
+        events._undefined_event_types.clear()
+        events._undefined_event_types.update(undefined)
+        stub_telemetry._attr_hits.clear()
+        stub_telemetry._attr_hits.update(hits)
+        for n, v in mods.items():
+            if v is _MISSING:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = v
+        if freeze:
+            gc.unfreeze()
+        sys.setrecursionlimit(limit)
+        _limit_before.pop()
+        if gc_was:
+            gc.enable()
+
+
+def _impl_context(impl):
+    if callable(impl):
+        return impl()
+    return IMPLS[impl]()
+
+
+_ADDR = re.compile(r"0x[0-9a-fA-F]+")
+
+
+def normalise_stderr(text):
+    """Bus failure output with the bus's own traceback frames (events.py,
+    the oracle, an oracle mutant) and memory addresses taken out."""
+    out = []
+    skip = False
+    for line in text.splitlines():
+        if line.startswith('  File "'):
+            path = line[len('  File "'):].split('"', 1)[0]
+            skip = (path.endswith("events.py")
+                    or path.endswith("event_bus_oracle.py")
+                    or path.startswith("<event-bus-oracle"))
+            if not skip:
+                out.append(_ADDR.sub("0x?", line))
+            continue
+        if skip and line.startswith("    "):
+            continue
+        skip = False
+        out.append(_ADDR.sub("0x?", line))
+    return "\n".join(out)
+
+
+# -- the world ------------------------------------------------------------
+
+class World:
+    """One run's objects, trace and RNG."""
+
+    def __init__(self, seed, err, fuzzing):
+        global _W
+        _W = self
+        events = _events()
+        from engine.core.ids import _Stub
+        self.rng = random.Random(seed)
+        self.err = err
+        self._err_pos = 0
+        self.trace = []
+        self.fuzzing = fuzzing
+        self.quiet = False
+        self.depth = 0
+        self.budget = _ACTION_BUDGET
+        self.scripts = {}
+        self._id_tok = {}
+        self._slot_tok = {}
+        self._versions = {}
+        self.registered = []        # harness-owned record of registrations
+        self._owners_extra = []
+        self.events_held = []
+
+        self.mod1 = types.ModuleType(MOD1)
+        self.mod2 = types.ModuleType(MOD2)
+        for i in range(5):
+            setattr(self.mod1, "f%d" % i, _make_handler("%s.f%d" % (MOD1, i)))
+        for i in range(2):
+            setattr(self.mod2, "f%d" % i, _make_handler("%s.f%d" % (MOD2, i)))
+        sys.modules[MOD1] = self.mod1
+        sys.modules[MOD2] = self.mod2
+
+        self.stub_type = self.stamp(_Stub("ET_FZ_STUB", "fuzz"), "ETSTUB")
+        self.types = _INT_TYPES + (self.stub_type,)
+
+        H = events.TGEventHandlerObject
+        self.O = [self.stamp(H(), "O%d" % i, keyed=True) for i in range(4)]
+        self.O.append(self.stamp(_override_handler_class()(), "O4", keyed=True))
+        self.W = [self.stamp(events.TGPythonInstanceWrapper(), "W%d" % i,
+                             keyed=True) for i in range(5)]
+        # P0, P1 (with a self-cycle: freed only by gc.collect), P2: the SDK
+        # idiom (owner keeps its wrapper), held weakly. P3: held strongly.
+        self.P = [self.stamp(Owner(), "P%d" % i, keyed=True) for i in range(4)]
+        self.P[1].me = self.P[1]
+        for i in range(3):
+            self.P[i].pEventHandler = self.W[i]
+            self.W[i].SetPyWrapper(self.P[i])
+        self.W[3].SetPyWrapper(self.P[3])
+        self.W[4].SetPyWrapper(None)
+        self._owners_pool = list(self.P)
+        duck_owner = self.stamp(Owner(), "P4")
+        self.D = self.stamp(_DuckWrapper(duck_owner), "D0", keyed=True)
+        self.X = [self.stamp(_Target(), "X%d" % i, keyed=True) for i in range(4)]
+        self.S = _SlotTarget()
+        self._slot_tok[id(self.S)] = "S0"
+        self._id_tok[id(self.S)] = "S0"
+        self.NH = self.stamp(_NotAHandler(), "NH")
+        self.SO = self.stamp(_Stub("fz_obj", "fuzz"), "SO", keyed=True)
+        self._next = {"X": 4, "P": 5, "E": 0}
+
+    # -- naming
+
+    def stamp(self, obj, name, keyed=False):
+        vars(obj)["_fz"] = name
+        if keyed:
+            self._id_tok[id(obj)] = name
+        return obj
+
+    def tok(self, x):
+        if x is None or type(x) in (int, str, bool, float):
+            return x
+        if isinstance(x, str):
+            return ("str", str.__str__(x))
+        try:
+            d = object.__getattribute__(x, "__dict__")
+        except (AttributeError, TypeError):
+            d = None
+        if d is not None:
+            t = d.get("_fz")
+            if t is not None:
+                return t
+        t = self._slot_tok.get(id(x))
+        if t is not None:
+            return t
+        return "?" + type(x).__name__
+
+    def tok_id(self, i):
+        return self._id_tok.get(i, "?")
+
+    def fresh(self, kind):
+        n = self._next[kind]
+        self._next[kind] = n + 1
+        return "%s%d" % (kind, n)
+
+    # -- candidates
+
+    def handler_objects(self):
+        return self.O + self.W
+
+    def alive_owners(self):
+        return [p for p in self._owners_pool if p is not None]
+
+    def targets(self):
+        """Objects a registration may filter on (see the module doc)."""
+        return ([x for x in self.X if x is not None] + [self.S, self.SO]
+                + self.O + self.W + self.alive_owners())
+
+    def destinations(self):
+        return self.targets() + [None, self.NH]
+
+    def pick(self, seq):
+        return seq[self.rng.randrange(len(seq))]
+
+    # -- events
+
+    def event(self, et, dest, spy=False):
+        cls = _spy_event_class() if spy else _events().TGEvent
+        ev = cls()
+        ev.SetEventType(et)
+        ev.SetDestination(dest)
+        self.stamp(ev, self.fresh("E"))
+        self.events_held.append(ev)
+        if len(self.events_held) > 6:
+            self.events_held.pop(0)
+        return ev
+
+    def new_random_event(self):
+        return self.event(self.pick(self.types), self.pick(self.destinations()),
+                          spy=self.rng.random() < 0.3)
+
+    # -- the record
+
+    def handler(self, label, recv, ev):
+        d = vars(ev)
+        if not self.quiet:
+            self.trace.append(("call", label, self.tok(recv), self.tok(ev),
+                               self.tok(d.get("_event_type")),
+                               self.tok(d.get("_destination"))))
+        try:
+            script = self.scripts.get(label)
+            if script is not None:
+                script(self, recv, ev)
+            elif self.fuzzing:
+                self._act(label, recv, ev)
+        except BaseException as e:
+            if not self.quiet:
+                self.trace.append(("raise", label, type(e).__name__))
+            raise
+
+    def state(self, ev):
+        events = _events()
+        self.trace.append((
+            "state",
+            tables_view(self.tok, self.tok_id, self.handler_objects()),
+            self.tok(vars(ev).get("_chain_passed", "<unset>")),
+            sorted((str(self.tok(k)), v) for k, v in events._freed_types.items()),
+            sorted((str(self.tok(k)), v) for k, v in events._freed_carry.items()),
+        ))
+        self.flush_stderr()
+
+    def flush_stderr(self):
+        text = self.err.getvalue()[self._err_pos:]
+        if text:
+            self._err_pos += len(text)
+            self.trace.append(("stderr", normalise_stderr(text)))
+
+    def bus(self, label, fn, ev, propagate=False):
+        """Call `fn` (an AddEvent / ProcessEvent / dispatch_passes), record
+        its result and the state after it."""
+        self.depth += 1
+        try:
+            value = fn()
+        except BaseException as e:
+            self.depth -= 1
+            self.trace.append(("result", label, "raise", type(e).__name__))
+            self.state(ev)
+            if propagate:
+                raise
+            return None
+        self.depth -= 1
+        self.trace.append(("result", label, "ok", value))
+        self.state(ev)
+        return value
+
+    def post(self, ev, label="AddEvent", propagate=False):
+        mgr = _mgr()
+        return self.bus(label, lambda: mgr.AddEvent(ev), ev, propagate)
+
+    def process(self, obj, ev, label="ProcessEvent", propagate=False):
+        return self.bus(label, lambda: obj.ProcessEvent(ev), ev, propagate)
+
+    def passes(self, ev, label="dispatch_passes", propagate=False):
+        events = _events()
+        return self.bus(label, lambda: events.dispatch_passes(ev), ev,
+                        propagate)
+
+    def released(self, ev):
+        from engine.core.ids import get_object_by_id
+        self.trace.append(("released",
+                           get_object_by_id(vars(ev)["_obj_id"]) is None))
+
+    # -- shared op bodies (top-level ops and handler actions)
+
+    def register(self, kind=None):
+        rng = self.rng
+        kind = kind or self.pick(("func", "method", "inst_func", "inst_method"))
+        t = self.pick(self.types)
+        if kind == "func":
+            dest = self.pick(self.destinations())
+            name = self.pick(NAMES)
+            args = (t, dest, name)
+            if rng.random() < 0.5:
+                args += (self.pick(self.targets() + [None]),)
+            self.trace.append(("reg", "func") + tuple(self.tok(a) for a in args))
+            _mgr().AddBroadcastPythonFuncHandler(*args)
+        elif kind == "method":
+            wrapper = self.pick(self.W + [self.D])
+            method = self.pick(METHODS)
+            target = self.pick(self.targets()) if rng.random() < 0.5 else None
+            args = (t, wrapper, method, target)
+            self.trace.append(("reg", "method") + tuple(self.tok(a) for a in args))
+            _mgr().AddBroadcastPythonMethodHandler(*args)
+        elif kind == "inst_func":
+            obj = self.pick(self.handler_objects())
+            name = self.pick(NAMES)
+            args = (t, obj, name)
+            self.trace.append(("reg", "inst_func") + tuple(self.tok(a) for a in args))
+            obj.AddPythonFuncHandlerForInstance(t, name)
+        else:
+            wrapper = self.pick(self.W)
+            method = self.pick(METHODS)
+            args = (t, wrapper, method)
+            self.trace.append(("reg", "inst_method") + tuple(self.tok(a) for a in args))
+            wrapper.AddPythonMethodHandlerForInstance(t, method)
+        self.registered.append((kind, tuple(_handle(a) for a in args)))
+
+    def remove(self):
+        rng = self.rng
+        broadcast = [r for r in self.registered if r[0] in ("func", "method")]
+        if broadcast and rng.random() < 0.75:
+            kind, args = self.pick(broadcast)
+            args = [_resolve(a) for a in args]
+            if kind == "method" and rng.random() < 0.3:
+                args = args[:3] if rng.random() < 0.5 else args[:3] + [self.pick(self.targets())]
+            if kind == "func" and len(args) == 4:
+                args = args[:3]
+        else:
+            args = [self.pick(self.types), self.pick(self.W + self.O + [self.D, None]),
+                    self.pick(NAMES + METHODS)]
+        if rng.random() < 0.3:
+            args[2] = _EqSpy(args[2])
+        method = "RemoveBroadcastHandlerForInstance" if rng.random() < 0.2 \
+            else "RemoveBroadcastHandler"
+        self.trace.append(("remove", method) + tuple(self.tok(a) for a in args))
+        getattr(_mgr(), method)(*args)
+
+    def remove_inst(self):
+        inst = [r for r in self.registered if r[0] == "inst_func"]
+        if inst and self.rng.random() < 0.8:
+            _k, handles = self.pick(inst)
+            t, obj, name = [_resolve(a) for a in handles]
+        else:
+            t, obj, name = (self.pick(self.types), self.pick(self.handler_objects()),
+                            self.pick(NAMES))
+        if self.rng.random() < 0.3:
+            name = _EqSpy(name)
+        self.trace.append(("remove_inst", self.tok(t), self.tok(obj), self.tok(name)))
+        obj.RemoveHandlerForInstance(t, name)
+
+    def free_owner(self):
+        alive = [i for i, p in enumerate(self._owners_pool) if p is not None]
+        if not alive:
+            self.trace.append(("free_owner", None))
+            return
+        i = self.pick(alive)
+        self.trace.append(("free_owner", self.tok(self._owners_pool[i])))
+        self._owners_pool[i] = None
+        if self.rng.random() < 0.5:
+            gc.collect()
+
+    def free_filter(self):
+        alive = [i for i, x in enumerate(self.X) if x is not None]
+        if not alive:
+            self.trace.append(("free_filter", None))
+            return
+        i = self.pick(alive)
+        self.trace.append(("free_filter", self.tok(self.X[i])))
+        self.X[i] = None
+        if self.rng.random() < 0.5:
+            gc.collect()
+
+    def id_reuse(self):
+        """Free a filter target and allocate until a new target sits at the
+        freed address: a later registration on it hits the dedupe index's
+        stale entry (deliberately, and only here).
+
+        Platform: CPython hands a freed block back to the next allocation of
+        its size class, so nothing of that class may be allocated between
+        the free and the hunt (a ``range`` iterator is one: 48 bytes, like a
+        ``_Target``). Everything the hunt needs is allocated first."""
+        alive = [i for i, x in enumerate(self.X) if x is not None]
+        if not alive:
+            self.trace.append(("id_reuse", None))
+            return
+        i = self.pick(alive)
+        old_tok = self.tok(self.X[i])
+        old = id(self.X[i])
+        ref = weakref.ref(self.X[i])
+        hold = [None] * _HUNT_CAP
+        n = 0
+        found = None
+        self.X[i] = None
+        if ref() is not None:          # something else still holds it
+            self.trace.append(("id_reuse", old_tok, "alive"))
+            return
+        while n < _HUNT_CAP:
+            y = _Target()
+            if id(y) == old:
+                found = y
+                break
+            hold[n] = y
+            n += 1
+        y = None
+        del hold
+        if found is None:
+            raise RuntimeError("id_reuse: the freed address never came back")
+        name = self.fresh("X")
+        self.stamp(found, name, keyed=True)
+        self.X.append(found)
+        self.trace.append(("id_reuse", old_tok, name))
+
+    def new_owner(self):
+        i = self.rng.randrange(3)
+        p = self.stamp(Owner(), self.fresh("P"))
+        idiom = self.rng.random() < 0.7
+        if idiom:
+            p.pEventHandler = self.W[i]
+        self.trace.append(("new_owner", self.tok(self.W[i]), self.tok(p), idiom))
+        self.W[i].SetPyWrapper(p)
+        if self.rng.random() < 0.5:
+            self._owners_extra.append(p)      # else only its wrapper knows it
+
+    def rebind(self):
+        rng = self.rng
+        r = rng.random()
+        if r < 0.15:
+            if MOD2 in sys.modules:
+                del sys.modules[MOD2]
+                self.trace.append(("rebind", MOD2, "unloaded"))
+            else:
+                sys.modules[MOD2] = self.mod2
+                self.trace.append(("rebind", MOD2, "loaded"))
+            return
+        fname = "f%d" % rng.randrange(5)
+        if r < 0.35 and hasattr(self.mod1, fname):
+            delattr(self.mod1, fname)
+            self.trace.append(("rebind", fname, "deleted"))
+            return
+        v = self._versions.get(fname, 1) + 1
+        self._versions[fname] = v
+        label = "%s.%s#v%d" % (MOD1, fname, v)
+        setattr(self.mod1, fname, _make_handler(label))
+        self.trace.append(("rebind", fname, label))
+
+    def call_next(self, obj, ev):
+        events = _events()
+        if isinstance(obj, events.TGEventHandlerObject):
+            obj.CallNextHandler(ev)
+        elif isinstance(obj, Owner) and "pEventHandler" in vars(obj):
+            obj.pEventHandler.CallNextHandler(ev)
+
+    # -- handler actions (fuzzing)
+
+    def _act(self, label, recv, ev):
+        if self.budget <= 0:
+            return
+        self.budget -= 1
+        rng = self.rng
+        act = rng.choices(ACTIONS, _ACTION_WEIGHTS)[0]
+        if act in _NESTING and self.depth >= _MAX_DEPTH:
+            act = "none"
+        self.trace.append(("act", act, label))
+        if act == "none":
+            return
+        if act == "call_next":
+            self.call_next(recv, ev)
+        elif act == "call_next_twice":
+            self.call_next(recv, ev)
+            self.call_next(recv, ev)
+        elif act == "call_next_other":
+            self.pick(self.handler_objects()).CallNextHandler(ev)
+        elif act == "call_next_wrapper":
+            self.pick(self.W).CallNextHandler(ev)
+        elif act == "set_destination":
+            d = self.pick(self.destinations())
+            self.trace.append(("setdest", self.tok(ev), self.tok(d)))
+            ev.SetDestination(d)
+        elif act == "register":
+            self.register()
+        elif act == "remove":
+            self.remove()
+        elif act == "nested_post":
+            self.post(self.new_random_event(), "AddEvent:nested",
+                      propagate=rng.random() < 0.5)
+        elif act == "repost_current":
+            self.post(ev, "AddEvent:again", propagate=rng.random() < 0.5)
+        elif act == "nested_passes":
+            self.passes(self.new_random_event(), "dispatch_passes:nested",
+                        propagate=rng.random() < 0.5)
+        elif act == "process_other":
+            self.process(self.pick(self.handler_objects()), ev,
+                         "ProcessEvent:other", propagate=rng.random() < 0.5)
+        elif act == "raise":
+            raise ValueError(label)
+        elif act == "raise_base":
+            raise _Abort(label)
+        elif act == "free_owner":
+            self.free_owner()
+        elif act == "free_filter":
+            self.free_filter()
+        elif act == "rebind":
+            self.rebind()
+        elif act == "append_live_name":
+            w = self.pick(self.W)
+            t = vars(ev).get("_event_type")
+            m = self.pick(METHODS)
+            self.trace.append(("append", self.tok(w), self.tok(t), m))
+            w.AddPythonMethodHandlerForInstance(t, m)
+
+    # -- top-level ops
+
+    def fuzz(self, n_ops):
+        events = _events()
+        events._SWEEP_SMALL = self.pick((64, 2, 0))
+        events._PRUNE_FLOOR = self.pick((32, 3, 1))
+        self.trace.append(("params", events._SWEEP_SMALL, events._PRUNE_FLOOR))
+        for _ in range(n_ops):
+            op = self.rng.choices(OPS, _OP_WEIGHTS)[0]
+            self.trace.append(("op", op))
+            getattr(self, "_op_" + op)()
+        self.flush_stderr()
+
+    def _held_event(self):
+        if self.events_held and self.rng.random() < 0.5:
+            return self.pick(self.events_held)
+        return self.new_random_event()
+
+    def _op_post(self):
+        self.post(self.new_random_event())
+
+    def _op_repost(self):
+        self.post(self._held_event(), "AddEvent:repost")
+
+    def _op_process(self):
+        self.process(self.pick(self.handler_objects()), self._held_event())
+
+    def _op_dispatch_passes(self):
+        self.passes(self._held_event())
+
+    def _op_reg_func(self):
+        self.register("func")
+
+    def _op_reg_method(self):
+        self.register("method")
+
+    def _op_reg_inst_func(self):
+        self.register("inst_func")
+
+    def _op_reg_inst_method(self):
+        self.register("inst_method")
+
+    def _op_remove(self):
+        self.remove()
+
+    def _op_remove_inst(self):
+        self.remove_inst()
+
+    def _op_remove_all_inst(self):
+        obj = self.pick(self.handler_objects())
+        self.trace.append(("remove_all", self.tok(obj)))
+        obj.RemoveAllInstanceHandlers()
+
+    def _op_call_next_outside(self):
+        obj = self.pick(self.handler_objects())
+        ev = self._held_event() if self.rng.random() < 0.7 else None
+        self.trace.append(("call_next", self.tok(obj), self.tok(ev)))
+        obj.CallNextHandler(ev)
+
+    def _op_free_owner(self):
+        self.free_owner()
+
+    def _op_free_filter(self):
+        self.free_filter()
+
+    def _op_id_reuse(self):
+        self.id_reuse()
+
+    def _op_new_owner(self):
+        self.new_owner()
+
+    def _op_rebind(self):
+        self.rebind()
+
+    def _op_outside_drop(self):
+        obj = self.pick(self.W + self.O + [self.D])
+        self.trace.append(("outside_drop", self.tok(obj)))
+        outside_drop(obj)
+
+    def _op_outside_insert_first(self):
+        obj = self.pick(self.O)
+        t = self.pick(self.types)
+        name = self.pick(NAMES)
+        self.trace.append(("outside_insert_first", self.tok(obj), self.tok(t), name))
+        outside_insert_first(obj, t, name)
+
+    def _op_gc_collect(self):
+        gc.collect()
+
+    def _op_set_destination(self):
+        if not self.events_held:
+            return
+        ev = self.pick(self.events_held)
+        d = self.pick(self.destinations())
+        self.trace.append(("setdest", self.tok(ev), self.tok(d)))
+        ev.SetDestination(d)
+
+    # -- teardown
+
+    def close(self):
+        global _W
+        from engine.core.ids import unregister
+        self.flush_stderr()
+        objs = self.O + self.W + [self.SO]
+        reset_tables()
+        self.scripts.clear()
+        self.registered.clear()
+        self.events_held.clear()
+        self.O = self.W = self.P = self.X = []
+        self._owners_pool = []
+        self._owners_extra = []
+        self.D = self.S = self.NH = self.SO = None
+        for o in objs:
+            oid = vars(o).get("_obj_id")
+            if oid is not None:
+                unregister(oid)
+        del objs
+        gc.collect()
+        _W = None
+
+
+def run(seed, impl, n_ops=_DEFAULT_OPS):
+    """The trace of fuzz sequence `seed` under `impl`."""
+    with _isolated() as err:
+        with _impl_context(impl):
+            w = World(seed, err, fuzzing=True)
+            try:
+                w.fuzz(n_ops)
+            finally:
+                w.close()
+    return w.trace
+
+
+# -- named cases ---------------------------------------------------------
+
+CASES = {}
+
+
+def _case(fn):
+    CASES[fn.__name__[len("case_"):]] = fn
+    return fn
+
+
+def run_case(name, impl):
+    """The trace of named case `name` under `impl`."""
+    with _isolated() as err:
+        with _impl_context(impl):
+            w = World(0, err, fuzzing=False)
+            try:
+                CASES[name](w)
+            finally:
+                w.close()
+    return w.trace
+
+
+def _f(i, mod=MOD1):
+    return "%s.f%d" % (mod, i)
+
+
+def _once(fn):
+    done = []
+
+    def script(w, recv, ev):
+        if not done:
+            done.append(1)
+            fn(w, recv, ev)
+    return script
+
+
+T = 1001
+
+
+@_case
+def case_rf1_set_destination_mid_dispatch(w):
+    mgr = _mgr()
+    X, Y = w.X[0], w.X[1]
+    mgr.AddBroadcastPythonFuncHandler(T, w.O[0], _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, w.O[0], _f(1), X)
+    mgr.AddBroadcastPythonFuncHandler(T, w.O[0], _f(2), Y)
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", Y)
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m1", X)
+    w.scripts[_f(0)] = lambda w, r, ev: ev.SetDestination(Y)
+    w.post(w.event(T, X))
+    w.post(w.event(T, X, spy=True), "AddEvent:spy")
+
+
+@_case
+def case_rf1_bridge_handlers_shape(w):
+    """SDK BridgeHandlers.py:194-211: the destination's handler retargets
+    the event and hands it to another object's ProcessEvent."""
+    mgr = _mgr()
+    O0, O1 = w.O[0], w.O[1]
+    O0.AddPythonFuncHandlerForInstance(T, _f(0))
+    O1.AddPythonFuncHandlerForInstance(T, _f(1))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(2), O0)
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(3), O1)
+
+    def retarget(w, recv, ev):
+        ev.SetDestination(O1)
+        O1.ProcessEvent(ev)
+    w.scripts[_f(0)] = retarget
+    w.post(w.event(T, O0))
+
+
+@_case
+def case_rf2_remove_mid_dispatch(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, w.O[0], _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, w.O[1], _f(1))
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m1")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m2")
+
+    def remove_funcs(w, recv, ev):
+        # f1 is in the func walk's snapshot and still runs; m2 is removed
+        # before the method list is snapshotted (after the func walk), so
+        # it does not.
+        mgr.RemoveBroadcastHandler(T, w.O[1], _f(1))
+        mgr.RemoveBroadcastHandler(T, w.W[0], "m2")
+
+    def remove_method(w, recv, ev):
+        mgr.RemoveBroadcastHandler(T, w.W[3], "m1")
+    w.scripts[_f(0)] = _once(remove_funcs)
+    w.scripts["Owner.m0"] = _once(remove_method)
+    w.post(w.event(T, None))
+    w.post(w.event(T, None), "AddEvent:after")
+
+
+@_case
+def case_rf2_removed_and_owner_died(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m1")
+
+    def kill(w, recv, ev):
+        mgr.RemoveBroadcastHandler(T, w.W[1], "m1")
+        w._owners_pool[1] = None
+        w.P = []
+        gc.collect()
+    w.scripts["Owner.m0"] = _once(kill)
+    w.post(w.event(T, None))
+
+
+@_case
+def case_added_mid_dispatch(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, w.O[0], _f(0))
+
+    def add(w, recv, ev):
+        mgr.AddBroadcastPythonFuncHandler(T, w.O[1], _f(1))
+        mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    w.scripts[_f(0)] = _once(add)
+    w.post(w.event(T, None))
+    w.post(w.event(T, None), "AddEvent:second")
+
+
+@_case
+def case_rf3_destination_raises(w):
+    mgr = _mgr()
+    w.O[0].AddPythonFuncHandlerForInstance(T, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1))
+
+    def boom(w, recv, ev):
+        raise ValueError("dest")
+    w.scripts[_f(0)] = boom
+    ev = w.event(T, w.O[0])
+    w.post(ev)
+    w.released(ev)
+
+
+@_case
+def case_rf3_broadcast_raises(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1))
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m1")
+
+    def value_error(w, recv, ev):
+        raise ValueError("f0")
+
+    def key_error(w, recv, ev):
+        raise KeyError("m0")
+    w.scripts[_f(0)] = value_error
+    w.scripts["Owner.m0"] = key_error
+    w.post(w.event(T, None))
+
+
+@_case
+def case_base_exception_from_broadcast_propagates(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1))
+
+    def abort(w, recv, ev):
+        raise _Abort("f0")
+    w.scripts[_f(0)] = abort
+    ev = w.event(T, None)
+    w.post(ev)
+    w.released(ev)
+
+
+@_case
+def case_rf4_owner_freed_mid_walk(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m1")
+
+    def kill(w, recv, ev):
+        w._owners_pool[1] = None
+        w.P = []
+        gc.collect()
+    w.scripts["Owner.m0"] = _once(kill)
+    w.post(w.event(T, None))
+    w.post(w.event(1002, None), "AddEvent:sweep")
+
+
+@_case
+def case_rf4_owner_dropped_by_its_own_handler(w):
+    """The bus's own references keep an owner alive until it moves on: the
+    owner's second entry still runs after its first dropped the last
+    outside reference."""
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[2], "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[2], "m1")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m2")
+
+    def drop(w, recv, ev):
+        w._owners_pool[2] = None
+        w.P = []
+    w.scripts["Owner.m0"] = _once(drop)
+    w.post(w.event(T, None))
+    w.post(w.event(T, None), "AddEvent:after")
+
+
+@_case
+def case_rf4_filter_freed_mid_walk(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1), w.X[0])
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(2), w.X[0])
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(3))
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", w.X[0])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m1", w.X[0])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m2")
+
+    def free(w, recv, ev):
+        w.X[0] = None
+        gc.collect()
+    w.scripts[_f(0)] = _once(free)
+    w.post(w.event(T, None))
+
+
+@_case
+def case_rf5_deep_call_next_chain(w):
+    O = w.O[0]
+    w.scripts[_f(4)] = lambda w, r, ev: r.CallNextHandler(ev)
+    for _ in range(10):
+        O.AddPythonFuncHandlerForInstance(T, _f(4))
+    w.process(O, w.event(T, O), "ProcessEvent:short")
+    O.RemoveAllInstanceHandlers()
+    for _ in range(3000):
+        O.AddPythonFuncHandlerForInstance(1002, _f(4))
+    sys.setrecursionlimit(_depth() + 200)
+    w.quiet = True
+    try:
+        w.process(O, w.event(1002, O), "ProcessEvent:deep")
+    finally:
+        w.quiet = False
+        sys.setrecursionlimit(_limit_before[-1])
+
+
+@_case
+def case_nested_add_event_depth_first(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1))
+    mgr.AddBroadcastPythonFuncHandler(1002, None, _f(2))
+    mgr.AddBroadcastPythonMethodHandler(1002, w.W[0], "m0")
+    w.scripts[_f(0)] = lambda w, r, ev: w.post(w.event(1002, None),
+                                               "AddEvent:nested")
+    w.post(w.event(T, None))
+
+
+@_case
+def case_call_next_advances_this_object_only(w):
+    O0, O1 = w.O[0], w.O[1]
+    O0.AddPythonFuncHandlerForInstance(T, _f(2))
+    O0.AddPythonFuncHandlerForInstance(T, _f(0))
+    O1.AddPythonFuncHandlerForInstance(T, _f(3))
+    O1.AddPythonFuncHandlerForInstance(T, _f(1))
+    w.scripts[_f(0)] = lambda w, r, ev: O1.ProcessEvent(ev)
+    # O1's newest handler advances O0's chain (O0's f2 runs), never O1's.
+    w.scripts[_f(1)] = lambda w, r, ev: O0.CallNextHandler(ev)
+    w.process(O0, w.event(T, O0))
+
+
+@_case
+def case_unresolvable_skipped_in_chain(w):
+    O = w.O[0]
+    for name in (_f(0), "nodot", "_fz_nomod.f0", MOD1 + ".gone", _f(1)):
+        O.AddPythonFuncHandlerForInstance(T, name)
+    w.scripts[_f(1)] = lambda w, r, ev: r.CallNextHandler(ev)
+    w.process(O, w.event(T, O))
+    del sys.modules[MOD2]
+    w.O[1].AddPythonFuncHandlerForInstance(T, _f(0))
+    w.O[1].AddPythonFuncHandlerForInstance(T, _f(0, MOD2))
+    w.process(w.O[1], w.event(T, w.O[1]), "ProcessEvent:no-module")
+
+
+@_case
+def case_chain_passed_values(w):
+    O0, O1, O2 = w.O[0], w.O[1], w.O[2]
+    w.passes(w.event(T, O0), "passes:empty")
+    w.process(O0, w.event(T, O0), "ProcessEvent:empty")
+    O1.AddPythonFuncHandlerForInstance(T, _f(0))
+    w.passes(w.event(T, O1), "passes:stops")
+    O2.AddPythonFuncHandlerForInstance(T, _f(1))
+    w.scripts[_f(1)] = lambda w, r, ev: r.CallNextHandler(ev)
+    w.passes(w.event(T, O2), "passes:runs")
+    w.W[0].AddPythonMethodHandlerForInstance(T, "m0")
+    w.passes(w.event(T, w.W[0]), "passes:wrapper")
+    w.passes(w.event(T, w.NH), "passes:not-a-handler")
+
+
+@_case
+def case_late_binding_rebind(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+    w.O[0].AddPythonFuncHandlerForInstance(T, _f(0))
+    w.post(w.event(T, w.O[0]))
+    w.mod1.f0 = _make_handler(_f(0) + "#v2")
+    w.post(w.event(T, w.O[0]), "AddEvent:rebound")
+    del w.mod1.f0
+    w.post(w.event(T, w.O[0]), "AddEvent:deleted")
+    w.mod1.f0 = _make_handler(_f(0) + "#v3")
+
+    def rebind_mid(w, recv, ev):
+        w.mod1.f1 = _make_handler(_f(1) + "#v2")
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1))
+    w.scripts[_f(1)] = _once(rebind_mid)
+    w.post(w.event(T, None), "AddEvent:rebind-mid")
+
+
+@_case
+def case_non_int_stub_key(w):
+    from engine.core.ids import _Stub
+    mgr = _mgr()
+    S = w.stub_type
+    mgr.AddBroadcastPythonFuncHandler(S, None, _f(0))
+    mgr.AddBroadcastPythonMethodHandler(S, w.W[0], "m0")
+    w.O[0].AddPythonFuncHandlerForInstance(S, _f(1))
+    other = w.stamp(_Stub("ET_FZ_STUB", "fuzz"), "ETSTUB2")
+    w.post(w.event(S, w.O[0]))
+    w.post(w.event(other, w.O[0]), "AddEvent:other-stub")
+
+    def boom(w, recv, ev):
+        raise ValueError("stub-key")
+    w.scripts[_f(0)] = boom
+    w.post(w.event(S, None), "AddEvent:logged")
+
+
+@_case
+def case_id_reuse_stale_dedupe(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", w.X[0])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m1")
+    w.post(w.event(T, w.X[0]))
+    w.events_held.clear()          # nothing but the filters names X0 now
+    w.X = [w.X[0]]                 # id_reuse picks X0
+    w.id_reuse()
+    reborn = w.X[-1]
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", reborn)
+    w.post(w.event(T, reborn), "AddEvent:reborn")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", reborn)
+    w.post(w.event(T, reborn), "AddEvent:deduped")
+
+
+@_case
+def case_prune_on_doubled_length(w):
+    events = _events()
+    events._PRUNE_FLOOR = 2
+    mgr = _mgr()
+    for i in range(4):
+        mgr.AddBroadcastPythonMethodHandler(T, w.W[i % 4], "m%d" % i, w.X[i])
+    w.X[1] = w.X[2] = None
+    w._owners_pool[1] = None
+    w.P = []
+    gc.collect()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m3")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m3")
+    w.post(w.event(T, w.X[0]))
+
+
+@_case
+def case_sweep_small_and_carry(w):
+    events = _events()
+    events._SWEEP_SMALL = 1
+    mgr = _mgr()
+    for i in range(3):
+        mgr.AddBroadcastPythonMethodHandler(T, w.W[i], "m%d" % i)
+        mgr.AddBroadcastPythonMethodHandler(1002, w.W[i], "m%d" % i)
+    for i in range(4):
+        mgr.AddBroadcastPythonMethodHandler(1003, w.W[3], "m%d" % (i % 4),
+                                            w.X[i])
+    mgr.AddBroadcastPythonMethodHandler(1003, w.W[0], "m0")
+    w._owners_pool[0] = None
+    w.P = []
+    gc.collect()
+    w.post(w.event(1003, None), "AddEvent:carry")
+    w._owners_pool[1] = None
+    gc.collect()
+    w.post(w.event(1003, None), "AddEvent:swept")
+
+
+@_case
+def case_outside_inplace_filter_reindex(w):
+    mgr = _mgr()
+    for i in range(3):
+        mgr.AddBroadcastPythonMethodHandler(T, w.W[i], "m0")
+    mgr.AddBroadcastPythonFuncHandler(T, w.O[0], _f(0))
+    outside_drop(w.W[1])
+    outside_drop(w.O[0])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")      # dedupe rebuilt
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m0")
+    outside_drop(w.W[2])
+    mgr.RemoveBroadcastHandler(T, w.W[1], "m0")              # out of step
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m1")
+    w.post(w.event(T, None))
+    outside_insert_first(w.O[1], T, _f(2))
+    w.O[1].AddPythonFuncHandlerForInstance(T, _f(3))
+    outside_insert_first(w.O[1], T, _f(3))
+    w.scripts[_f(2)] = lambda w, r, ev: r.CallNextHandler(ev)
+    w.post(w.event(T, w.O[1]), "AddEvent:insert-first")
+
+
+@_case
+def case_remove_name_eq_semantics(w):
+    from engine.core.ids import _Stub
+    mgr = _mgr()
+    SA = w.stamp(_Stub("a", "fuzz"), "SA")
+    SB = w.stamp(_Stub("b", "fuzz"), "SB")
+    mgr.AddBroadcastPythonFuncHandler(T, SA, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, SB, _f(0))
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", w.X[0])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    mgr.RemoveBroadcastHandler(T, SB, _EqSpy(_f(0)))
+    mgr.RemoveBroadcastHandler(T, w.W[0], _EqSpy("m0"))
+    mgr.RemoveBroadcastHandler(T, w.W[0], _EqSpy("m0"), w.X[1])
+    w.O[0].AddPythonFuncHandlerForInstance(T, _f(1))
+    w.O[0].RemoveHandlerForInstance(T, _EqSpy(_f(1)))
+    w.O[0].RemoveHandlerForInstance(T, _EqSpy(_f(1)))
+    w.post(w.event(T, w.X[0]))
+
+
+@_case
+def case_getattr_only_attribute_error(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "attr_prop")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "missing")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    w.post(w.event(T, None), "AddEvent:attr")
+    mgr.AddBroadcastPythonFuncHandler(1002, None, _f(0))
+    mgr.AddBroadcastPythonMethodHandler(1002, w.W[0], "key_prop")
+    mgr.AddBroadcastPythonMethodHandler(1002, w.W[0], "m1")
+    ev = w.event(1002, None)
+    w.post(ev, "AddEvent:key")
+    w.released(ev)
+    w.W[1].AddPythonMethodHandlerForInstance(1003, "attr_prop")
+    w.W[1].AddPythonMethodHandlerForInstance(1003, "m0")
+    w.W[1].AddPythonMethodHandlerForInstance(1003, "key_prop")
+    w.W[1].AddPythonMethodHandlerForInstance(1003, "m1")
+    w.process(w.W[1], w.event(1003, w.W[1]), "ProcessEvent:key")
+
+
+@_case
+def case_top_window_skip(w):
+    _mgr().AddBroadcastPythonFuncHandler(T, None, _f(0))
+    w.post(w.event(T, w.NH))
+
+
+@_case
+def case_wrapper_live_list_walk(w):
+    W = w.W[0]
+    W.AddPythonMethodHandlerForInstance(T, "m0")
+    w.scripts["Owner.m0"] = _once(
+        lambda w, r, ev: W.AddPythonMethodHandlerForInstance(T, "m1"))
+    w.process(W, w.event(T, W))
+
+
+@_case
+def case_wrapper_without_owner_and_call_next_noop(w):
+    w.W[4].AddPythonMethodHandlerForInstance(T, "m0")
+    w.process(w.W[4], w.event(T, w.W[4]), "ProcessEvent:no-owner")
+    w.W[0].AddPythonMethodHandlerForInstance(T, "m0")
+    w.W[0].AddPythonMethodHandlerForInstance(T, "m1")
+    w.scripts["Owner.m0"] = lambda w, r, ev: r.pEventHandler.CallNextHandler(ev)
+    w.post(w.event(T, w.W[0]))
+
+
+@_case
+def case_override_process_event_called(w):
+    O4 = w.O[4]
+    O4.AddPythonFuncHandlerForInstance(T, _f(0))
+    _mgr().AddBroadcastPythonFuncHandler(T, None, _f(1), O4)
+    w.post(w.event(T, O4))
+    w.passes(w.event(T, O4))
+
+
+@_case
+def case_repost_same_event(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+    w.O[0].AddPythonFuncHandlerForInstance(T, _f(1))
+    ev = w.event(T, w.O[0])
+    w.post(ev)
+    w.post(ev, "AddEvent:again")
+    w.passes(ev)
+    w.scripts[_f(0)] = _once(lambda w, r, e: w.post(e, "AddEvent:inside"))
+    w.post(ev, "AddEvent:reentrant")
+
+
+@_case
+def case_duck_wrapper_and_strong_filter(w):
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.D, "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.D, "m1", w.S)
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0), w.S)
+    mgr.AddBroadcastPythonMethodHandler(T, w.D, "m1", w.S)        # deduped
+    w.post(w.event(T, w.S))
+    w.post(w.event(T, None), "AddEvent:unfiltered")
+    mgr.RemoveBroadcastHandler(T, w.D, "m1", w.S)
+    w.post(w.event(T, w.S), "AddEvent:removed")
+
+
+@_case
+def case_spy_reads(w):
+    mgr = _mgr()
+    w.O[0].AddPythonFuncHandlerForInstance(T, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(2), w.O[0])
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(3), w.X[3])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", w.O[0])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m1")
+
+    def boom(w, recv, ev):
+        raise ValueError("spy")
+    w.scripts[_f(1)] = boom
+    w.post(w.event(T, w.O[0], spy=True))
+    w.passes(w.event(T, w.O[0], spy=True))
+    w.process(w.W[0], w.event(T, w.W[0], spy=True))
+
+
+# -- recursion depth -------------------------------------------------------
+
+
+def _depth():
+    f, n = sys._getframe(), 0
+    while f is not None:
+        n += 1
+        f = f.f_back
+    return n
+
+
+def _chain_completes(impl, n, headroom):
+    def body(w):
+        O = w.O[0]
+        w.quiet = True
+        w.scripts[_f(4)] = lambda w, r, ev: r.CallNextHandler(ev)
+        for _ in range(n):
+            O.AddPythonFuncHandlerForInstance(T, _f(4))
+        ev = w.event(T, O)
+        sys.setrecursionlimit(_depth() + headroom)
+        try:
+            O.ProcessEvent(ev)
+            return True
+        except RecursionError:
+            return False
+        finally:
+            sys.setrecursionlimit(_limit_before[-1])
+    out = []
+    with _isolated() as err:
+        with _impl_context(impl):
+            w = World(0, err, fuzzing=False)
+            try:
+                out.append(body(w))
+            finally:
+                w.close()
+    return out[0]
+
+
+def max_chain_depth(impl, headroom=300):
+    """The longest instance chain (every handler calls CallNextHandler) that
+    completes with `headroom` frames of recursion limit above the caller."""
+    lo, hi = 1, 4 * headroom
+    assert _chain_completes(impl, lo, headroom)
+    assert not _chain_completes(impl, hi, headroom)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if _chain_completes(impl, mid, headroom):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+# -- comparison and teeth -------------------------------------------------
+
+def first_difference(a, b):
+    """None when the traces agree, else where and how they first differ."""
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            ctx = a[max(0, i - 4):i]
+            return ("row %d differs\n  first:  %r\n  second: %r\n  after: %r"
+                    % (i, x, y, ctx))
+    if len(a) != len(b):
+        n = min(len(a), len(b))
+        return ("lengths %d vs %d; first extra row: %r"
+                % (len(a), len(b), (a[n:] or b[n:])[0]))
+    return None
+
+
+#: One-line wrong implementations of the bus (oracle text edits): the
+#: differential must catch each, or it proves nothing.
+MUTANTS = {
+    "dispatch_iterates_live_func_list": {"TGEventManager._dispatch": [(
+        "for bd, name, target in list(\n"
+        "            self._broadcast_handlers.get(event.GetEventType(), [])",
+        "for bd, name, target in (\n"
+        "            self._broadcast_handlers.get(event.GetEventType(), [])")]},
+    "destination_read_once": {"TGEventManager._dispatch": [(
+        "if target is not None and event.GetDestination() is not target:",
+        "if target is not None and dest is not target:")]},
+    "destination_step_skipped": {"TGEventManager._dispatch": [(
+        "if dest is not None and isinstance(dest, TGEventHandlerObject):",
+        "if dest is not None and isinstance(dest, TGEventHandlerObject) "
+        "and False:")]},
+    "chain_runs_oldest_first": {"TGEventHandlerObject.ProcessEvent": [(
+        "frame = [list(reversed(names)), 0, event, False]",
+        "frame = [list(names), 0, event, False]")]},
+    "wrapper_walks_a_snapshot": {"TGPythonInstanceWrapper.ProcessEvent": [(
+        "for name in names:", "for name in list(names):")]},
+    "remove_compares_dest_by_equality": {
+        "TGEventManager.RemoveBroadcastHandler": [(
+            "if d is dest_or_wrapper and q == qualified_name_or_method:",
+            "if d == dest_or_wrapper and q == qualified_name_or_method:")]},
+    "unresolvable_stops_the_chain": {"TGEventHandlerObject._invoke_next_handler": [(
+        "            self._invoke_next_handler(frame)\n            return",
+        "            return")]},
+    "failure_logged_without_traceback": {
+        "TGEventManager._log_broadcast_failure": [(
+            "traceback.print_exc(file=sys.stderr)", "pass")]},
+    "no_prune_on_registration": {
+        "TGEventManager.AddBroadcastPythonMethodHandler": [(
+            "if stale or len(handlers) >= max(2 * dedupe[2], _PRUNE_FLOOR):",
+            "if False:")]},
+    "sweep_never_carries": {"TGEventManager._sweep_freed_owners": [(
+        "if len(handlers) <= _SWEEP_SMALL or 2 * deaths >= len(handlers):",
+        "if True:")]},
+}
+
+
+def mutant_is_caught(name, seeds):
+    """True if a trace under mutant `name` differs from the oracle's in a
+    named case or one of `seeds`."""
+    def mutant():
+        return _oracle.installed(MUTANTS[name])
+    for case in sorted(CASES):
+        try:
+            got = run_case(case, mutant)
+        except Exception:
+            return True
+        if first_difference(run_case(case, "oracle"), got) is not None:
+            return True
+    for seed in seeds:
+        try:
+            got = run(seed, mutant)
+        except Exception:
+            return True
+        if first_difference(run(seed, "oracle"), got) is not None:
+            return True
+    return False
