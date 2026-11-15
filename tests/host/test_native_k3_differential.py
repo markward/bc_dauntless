@@ -387,11 +387,14 @@ def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
     for key in ("tier:mesh", "tier:sphere", "bubble", "normal",
                 "guided_visible", "steer_point:native_mount", "ttl"):
         assert n.get(key, 0) > 0, (key, n)
-    # A mesh hit through the bubble, and one with the shields down.
-    hits = [c for c in ref.rec.calls if c[0] == "hit"]
-    assert any(c[5] is not None and c[6] is not None for c in hits), \
+    # A mesh hit through the bubble, and one with the shields down. Read
+    # off each hit's HIT_PRESENT row (k3_fight.spy_hits: [6] the normal, a
+    # mesh hit's; [9] the shield point): Stage 3c deleted `_bubble_entry`,
+    # so the "hit" rows no longer carry it.
+    hits = [c for c in ref.rec.calls if c[0] == "hit_present"]
+    assert any(c[6] is not None and c[9] is not None for c in hits), \
         "no mesh hit behind a bubble entry"
-    assert any(c[5] is not None and c[6] is None for c in hits), \
+    assert any(c[6] is not None and c[9] is None for c in hits), \
         "no bare-hull mesh hit"
     events = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert events and all(e[4] is not None for e in events)
