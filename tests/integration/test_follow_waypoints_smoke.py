@@ -69,7 +69,7 @@ def test_follow_waypoints_turns_to_offset_waypoint():
     (a PhysicsObjectClass), so it resolves directly through the real
     resolver, exercising a genuine off-axis approach."""
     from engine.appc.math import TGPoint3
-    from engine.appc.ship_motion import _step_ship_motion
+    from tests.helpers.motion_stage import step_motion
 
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
@@ -103,7 +103,7 @@ def test_follow_waypoints_turns_to_offset_waypoint():
     # Re-command on the AI cadence, integrate at 60 Hz between commands.
     for _ in range(600):            # 10 s
         inst.Update()
-        _step_ship_motion(ours, 1.0 / 60.0)
+        step_motion(ours, 1.0 / 60.0)
     end_dot = bearing_dot()
 
     assert end_dot > start_dot + 0.2, (
@@ -119,7 +119,7 @@ def test_follow_waypoints_turns_to_offset_real_waypoint():
     App.PlacementObject_GetObject(pSet, name) (FollowWaypoints.py:137).
     """
     from engine.appc.math import TGPoint3
-    from engine.appc.ship_motion import _step_ship_motion
+    from tests.helpers.motion_stage import step_motion
 
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
@@ -159,7 +159,7 @@ def test_follow_waypoints_turns_to_offset_real_waypoint():
     # Re-command on the AI cadence, integrate at 60 Hz between commands.
     for _ in range(600):            # 10 s
         inst.Update()
-        _step_ship_motion(ours, 1.0 / 60.0)
+        step_motion(ours, 1.0 / 60.0)
     end_dot = bearing_dot()
 
     assert end_dot > start_dot + 0.2, (
@@ -180,7 +180,7 @@ def test_follow_waypoints_advances_past_reached_waypoint_via_chain():
     advance to w2 (proving the GetNext() hop fires), not stay stuck
     US_DONE at w1.
     """
-    from engine.appc.ship_motion import _step_ship_motion
+    from tests.helpers.motion_stage import step_motion
 
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
@@ -213,7 +213,7 @@ def test_follow_waypoints_advances_past_reached_waypoint_via_chain():
     last_result = None
     for _ in range(600):            # 10 s
         last_result = inst.Update()
-        _step_ship_motion(ours, 1.0 / 60.0)
+        step_motion(ours, 1.0 / 60.0)
         if inst.pcTargetWaypoint == "WP2":
             break
 

@@ -26,8 +26,8 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine import host_loop  # noqa: E402
-from engine.appc import ai_driver, articulation, collisions, combat  # noqa: E402
-from engine.appc import drift, native_collisions  # noqa: E402
+from engine.appc import ai_driver, collisions, combat  # noqa: E402
+from engine.appc import native_collisions  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_render_feed as nrf  # noqa: E402
@@ -102,11 +102,9 @@ class _Spy:
 
     def __init__(self, monkeypatch):
         self.calls = []
+        # The Python motion, drift and articulation bodies are deleted
+        # (Stage 3e Task 11): nothing of them is left to reach.
         for mod, name in (
-                (ship_motion, "_step_ship_motion"),
-                (ship_motion, "_step_after_warp"),
-                (drift, "step"),
-                (articulation, "tick_ship"),
                 (collisions, "_tick_python"),
                 (collisions, "resolve_collisions"),
                 (combat, "_apply_hit"),

@@ -27,7 +27,7 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (CloakingSubsystem, PowerSubsystem,  # noqa: E402
                                     RepairSubsystem, ShieldSubsystem)
 from tests.helpers.subsystem_stage import ship_for  # noqa: E402
-from engine.appc import articulation, death_check  # noqa: E402
+from engine.appc import death_check  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_subsystems  # noqa: E402
@@ -582,8 +582,8 @@ def test_articulation_side_effects_run_after_the_walk():
     """Each set's articulation is the walk's last piece (native, Stage 3c
     Task 12); what is left to Python of it -- the render push of a ship
     whose parts moved (pose_sink) -- runs after the walk returned, for every
-    rigged ship in roster order, and no Python tick_ship runs for a ship
-    with a row."""
+    rigged ship in roster order (there is no Python tick_ship: Stage 3e
+    Task 11)."""
     from tests.helpers.rig_all_ships import rig_all_ships
     from engine.appc import articulated_part, pose_sink
     with pytest.MonkeyPatch.context() as mp:
@@ -592,12 +592,6 @@ def test_articulation_side_effects_run_after_the_walk():
         try:
             log = []
             _spy_walk(mp, log)
-            real = articulation.tick_ship
-
-            def tick_ship(ship, dt, _real=real):
-                log.append(("tick_ship", ship.GetName()))
-                return _real(ship, dt)
-            mp.setattr(articulation, "tick_ship", tick_ship)
             pose_sink.set(lambda ship: log.append(ship.GetName()))
             _tick(1)
         finally:

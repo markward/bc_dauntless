@@ -900,11 +900,11 @@ def test_no_switch():
     assert named == []
 
 
-def test_row_less_ship_holds_still(monkeypatch):
+def test_row_less_ship_holds_still():
     """Review Focus 4, Stage 3e Task 6: a ship with no row (row-less via
     forget_rows (3e Task 6)) is refused every tick (motion_refusals
-    no_row): it holds still and no Python motion body runs; the other
-    ships fly natively."""
+    no_row): it holds still (there is no Python motion body to run: Stage
+    3e Task 11 deleted it); the other ships fly natively."""
     pSet = _set("S")
     ship = _ship("NoRow", pSet, (0.01, 0.0, 0.0))
     _fly(ship)
@@ -913,12 +913,6 @@ def test_row_less_ship_holds_still(monkeypatch):
     forget_row(ship)
     assert "_nslot" not in ship.__dict__
     nm.reset()
-    calls = []
-    for name in ("_step_ship_motion", "_step_after_warp"):
-        real = getattr(ship_motion, name)
-        monkeypatch.setattr(ship_motion, name,
-                            lambda *a, _n=name, _r=real: calls.append(_n)
-                            or _r(*a))
     p0 = _pose(ship)
     r0 = ship.GetWorldRotation().as_tuple()
     o0 = _pose(other)
@@ -927,7 +921,6 @@ def test_row_less_ship_holds_still(monkeypatch):
     assert _pose(ship) == p0
     assert ship.GetWorldRotation().as_tuple() == r0
     assert _pose(other) != o0
-    assert calls == []
     counts = nm.counts()
     assert _refusals(counts) == {"no_row": 30}, counts
     assert "motion_python_rows" not in counts

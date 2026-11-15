@@ -1,4 +1,4 @@
-"""Player-AI motion handoff (_PlayerControl vs _step_ship_motion arbitration).
+"""Player-AI motion handoff (_PlayerControl vs kernel M arbitration).
 
 When a helm AI is installed on the player (MissionLib.SetPlayerAI — Orbit
 Planet, All Stop, ...), the AI setpoints + engine/appc/ship_motion own the
@@ -14,7 +14,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.host_loop import _PlayerControl
 
 _DT = 1.0 / 60.0
@@ -62,7 +62,7 @@ def _drive_integrator_to(ship, speed):
     that velocity, exactly as a helm AI's setpoints would."""
     ship.SetSpeed(speed, _MODEL_FWD, PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     ship._current_speed = speed
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
 
 
 def _rot_elements(ship):
@@ -124,7 +124,7 @@ def test_ai_removal_resumes_manual_control_without_speed_snap():
     assert 4.9 < pc._current_speed < 5.0
     v = player.GetVelocity()
     assert 4.9 < v.y < 5.0
-    # The AI's setpoints are cleared so _step_ship_motion disengages.
+    # The AI's setpoints are cleared so kernel M's setpoint flight disengages.
     assert player._speed_setpoint is None
     assert player._target_angular_velocity_setpoint is None
     assert pc._ai_owned is False
@@ -264,7 +264,7 @@ def test_manual_takeover_mid_warp_resumes_at_full_impulse():
 
     # Advance the warp one tick so the ship is genuinely mid-transit, flying
     # at the fixed in-system-warp cruise speed, not at rest.
-    _step_ship_motion(player, _DT)
+    step_motion(player, _DT)
     warp_speed = player.GetVelocity().y
     assert warp_speed > 50.0, "sanity: the ship must really be warping"
 

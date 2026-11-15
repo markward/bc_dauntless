@@ -9,9 +9,10 @@ Verbatim copies, as they stood when Stage 3c deleted the motion switch, of
 _apply_writes_py``) has no copy: Stage 3c Task 5 deleted it with the
 write-back, and the reference row writes through the owned descriptors.
 
-A COPY, not a move (our design, spec section 4.6): the engine keeps its
-own ``_step_ship_motion`` / ``_step_after_warp`` for a row-less ship until
-Stage 3e, and the motion LAW these call stays live and shared with the
+A COPY, not a move (our design, spec section 4.6); since native App layer
+Stage 3e Task 11 the only one: the engine's ``_step_ship_motion``,
+``_step_after_warp``, ``_integrate_rotation`` and ``drift.step`` are
+deleted. The motion LAW these call stays live and shared with the
 player's helm (``ship_motion.step_vector_velocity``, ``law_step_vector``,
 ``_effective_motion``, ``_cap_keep``, ``_no_thrust``, ``_ramp_toward``,
 ``FALLBACK_MAX_ACCEL``; ``subsystems.impulse_fractions``). So do what the

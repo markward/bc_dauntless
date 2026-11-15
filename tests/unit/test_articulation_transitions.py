@@ -1,9 +1,17 @@
-"""Transitions between state poses (spec 2026-09-25 §4.1)."""
+"""Transitions between state poses (spec 2026-09-25 §4.1), stepped by the
+native articulation step through the live mirror (native App layer Stage 3e
+Task 11: the Python tick_ship these drove is deleted;
+tests/helpers/articulation_stage.py). The state each part heads for is set
+with the dev override, which the step takes before state_for."""
 import math
 
 import pytest
 
 from engine.appc import articulation, articulated_part as ap, part_pose as pp
+from tests.helpers.articulation_stage import (  # noqa: F401
+    rig_store, rigged_ship, step_articulation)
+
+LEAF = "rigtest"
 
 
 def _part():
@@ -14,18 +22,21 @@ def _part():
     return p
 
 
-class _Ship:
-    def __init__(self, part, state):
-        self._part, self.state = part, state
-        self._articulation_leaf = "rigtest"
+def _state(state):
+    """Every rigged part heads for `state` from the next step."""
+    articulation.set_dev_override(state)
+
+
+def _Ship(part, state):
+    """A registered ship on LEAF, its parts heading for `state`."""
+    _state(state)
+    return rigged_ship(LEAF)
 
 
 @pytest.fixture
-def rig(monkeypatch):
+def rig(rig_store):
     part = _part()
-    monkeypatch.setattr(articulation, "rig_for",
-                        lambda leaf: (part,) if leaf == "rigtest" else ())
-    monkeypatch.setattr(articulation, "state_for", lambda ship: ship.state)
+    rig_store(LEAF, (part,))
     return part
 
 
@@ -35,9 +46,9 @@ def _tip(ship, part):
 
 def test_a_transition_takes_transition_seconds(rig):
     ship = _Ship(rig, "cruise")
-    articulation.tick_ship(ship, 1.0)
+    step_articulation(ship, 1.0)
     assert 0.0 < math.dist(_tip(ship, rig), (1.0, 0.0, 0.0)) < math.sqrt(2)
-    articulation.tick_ship(ship, 1.0)
+    step_articulation(ship, 1.0)
     assert _tip(ship, rig) == pytest.approx(
         pp.apply(rig.pose_for("cruise"), (1.0, 0.0, 0.0)), abs=1e-9)
 
@@ -45,19 +56,19 @@ def test_a_transition_takes_transition_seconds(rig):
 def test_interrupted_transition_starts_from_the_current_pose(rig):
     """Review focus #2: never snaps back to the start."""
     ship = _Ship(rig, "cruise")
-    articulation.tick_ship(ship, 1.0)
+    step_articulation(ship, 1.0)
     mid = _tip(ship, rig)
-    ship.state = "red"                     # red = NIF pose (identity)
-    articulation.tick_ship(ship, 1e-6)
+    _state("red")                     # red = NIF pose (identity)
+    step_articulation(ship, 1e-6)
     assert math.dist(_tip(ship, rig), mid) < 1e-3, "must not jump"
-    articulation.tick_ship(ship, 5.0)
+    step_articulation(ship, 5.0)
     assert _tip(ship, rig) == pytest.approx((1.0, 0.0, 0.0), abs=1e-9)
 
 
 def test_a_settled_part_does_not_restart(rig):
     ship = _Ship(rig, "cruise")
-    articulation.tick_ship(ship, 5.0)
-    articulation.tick_ship(ship, 0.1)
+    step_articulation(ship, 5.0)
+    step_articulation(ship, 0.1)
     assert not getattr(ship, "_articulation_transitions", {})
 
 
@@ -76,7 +87,7 @@ def test_force_part_pose_poses_only_that_part(rig):
 # full swing still to travel, so a partial move takes proportionally less --
 # which is exactly the old constant-rate `ease_angle` for a hinge.
 
-def _hinge_rig(monkeypatch, pivot=(0.0, 0.0, 0.0), deg=45.0,
+def _hinge_rig(rig_store, pivot=(0.0, 0.0, 0.0), deg=45.0,
                states=("cruise",)):
     part = ap.ArticulatedPartProperty_Create("left wing")
     part.SetAnchor(*pivot)
@@ -84,31 +95,29 @@ def _hinge_rig(monkeypatch, pivot=(0.0, 0.0, 0.0), deg=45.0,
     p6 = pp.pose_to6(pp.hinge_pose(pivot, (0.0, 1.0, 0.0), deg))
     for s in states:
         part.SetStatePose(s, *p6)
-    monkeypatch.setattr(articulation, "rig_for",
-                        lambda leaf: (part,) if leaf == "rigtest" else ())
-    monkeypatch.setattr(articulation, "state_for", lambda ship: ship.state)
+    rig_store(LEAF, (part,))
     return part
 
 
-def test_reversing_mid_swing_takes_the_remaining_time(monkeypatch):
-    part = _hinge_rig(monkeypatch)
+def test_reversing_mid_swing_takes_the_remaining_time(rig_store):
+    part = _hinge_rig(rig_store)
     ship = _Ship(part, "cruise")
-    articulation.tick_ship(ship, 1.0)              # halfway: 22.5 degrees
-    ship.state = "red"
-    articulation.tick_ship(ship, 0.5)
+    step_articulation(ship, 1.0)              # halfway: 22.5 degrees
+    _state("red")
+    step_articulation(ship, 0.5)
     assert not pp.is_identity(articulation.pose_for_part(ship, part), 1e-6), (
         "0.5 s into a 1 s return it must not be home yet")
-    articulation.tick_ship(ship, 0.5)
+    step_articulation(ship, 0.5)
     assert _tip(ship, part) == pytest.approx((1.0, 0.0, 0.0), abs=1e-9)
 
 
 def test_switching_between_states_with_the_same_pose_does_not_restart(
-        monkeypatch):
-    part = _hinge_rig(monkeypatch, states=("cruise", "yellow"))
+        rig_store):
+    part = _hinge_rig(rig_store, states=("cruise", "yellow"))
     ship = _Ship(part, "cruise")
-    articulation.tick_ship(ship, 1.0)
-    ship.state = "yellow"
-    articulation.tick_ship(ship, 0.25)
+    step_articulation(ship, 1.0)
+    _state("yellow")
+    step_articulation(ship, 0.25)
     # Literally not restarted: the in-flight record keeps its ORIGINAL start
     # pose (the NIF pose) and progress, only re-labelled to "yellow". (With
     # the proportional duration a restart would trace the same path, so the
@@ -117,17 +126,17 @@ def test_switching_between_states_with_the_same_pose_does_not_restart(
     assert pose0 == pp.IDENTITY
     assert st == "yellow"
     assert u == pytest.approx(0.625)
-    articulation.tick_ship(ship, 0.75)
+    step_articulation(ship, 0.75)
     assert _tip(ship, part) == pytest.approx(
         pp.apply(part.pose_for("cruise"), (1.0, 0.0, 0.0)), abs=1e-9)
 
 
-def test_bop_interrupted_swing_matches_the_old_constant_rate_ease(monkeypatch):
+def test_bop_interrupted_swing_matches_the_old_constant_rate_ease(rig_store):
     """Reference: the retired `ease_angle` -- the angle moves toward the
     target at 45 deg / 2 s, clamped -- computed inline, against a schedule of
     state flips at uneven dt."""
     pivot = (-0.16, 0.0, 0.05)
-    part = _hinge_rig(monkeypatch, pivot=pivot, deg=45.0,
+    part = _hinge_rig(rig_store, pivot=pivot, deg=45.0,
                       states=("cruise", "yellow", "warp"))
     ship = _Ship(part, "cruise")
     target_deg = {"cruise": 45.0, "yellow": 45.0, "warp": 45.0, "red": 0.0}
@@ -139,8 +148,8 @@ def test_bop_interrupted_swing_matches_the_old_constant_rate_ease(monkeypatch):
                 [("warp", 0.4)] + [("cruise", 0.05)] * 3 +
                 [("red", 0.9)] * 3 + [("cruise", 0.25)] * 9)
     for state, dt in schedule:
-        ship.state = state
-        articulation.tick_ship(ship, dt)
+        _state(state)
+        step_articulation(ship, dt)
         tgt = target_deg[state]
         step = rate * dt
         angle = tgt if abs(tgt - angle) <= step else (

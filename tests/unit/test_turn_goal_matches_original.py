@@ -14,7 +14,7 @@ import math
 import pytest
 
 from engine.appc.math import TGPoint3
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
 
@@ -51,7 +51,7 @@ def _fly(ship, pt, seconds, reissue):
     for i in range(int(seconds * 60)):
         if reissue or i == 0:
             ship.TurnTowardLocation(pt)
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
         w = ship._current_angular_velocity
         rows.append(((i + 1) * _DT, _angle(ship, pt), math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)))
     return rows
@@ -85,10 +85,10 @@ def test_another_angular_command_replaces_the_goal():
     pt = _point(90)
     ship.TurnTowardLocation(pt)
     for _ in range(60):
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
     for _ in range(600):
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     w = ship._current_angular_velocity
     assert abs(w.z) < 1e-3
     assert _angle(ship, pt) > 45.0          # stopped short: the goal no longer steers
@@ -103,11 +103,11 @@ def test_complete_stop_ends_the_goal():
     pt = _point(90)
     ship.TurnTowardLocation(pt)
     for _ in range(30):
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     ship.CompleteStop()
     assert ship._turn_goal is None
     for _ in range(600):
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     w = ship._current_angular_velocity
     assert (w.x, w.y, w.z) == (0.0, 0.0, 0.0)
     assert _angle(ship, pt) > 45.0

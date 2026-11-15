@@ -1,10 +1,10 @@
 """The articulation piece of the native subsystem stage (native App layer
 Stage 3c, Task 12; subsystem_step.h THE ARTICULATION PIECE,
-articulation_step.h): ``articulation.tick_ship`` ported to C++, run as each
-ship's last piece. A ship with a row never runs the Python tick_ship: a
-rigged ship's parts swing natively (its pose state owned by its C++ row
-since Task 13, read through the getters), a rigless one costs nothing, and
-a rig that
+articulation_step.h): the Python ``articulation.tick_ship`` ported to C++
+(the Python one deleted in Stage 3e Task 11), run as each ship's last
+piece: a rigged ship's parts swing natively (its pose state owned by its
+C++ row since Task 13, read through the getters), a rigless one costs
+nothing, and a rig that
 appears or goes at runtime (a generation bump, as every ship spawn makes)
 is picked up or dropped with no Python step. Bit-exactness against the
 frozen oracle: tests/integration/test_native_articulation_differential.py.
@@ -44,17 +44,6 @@ def _world(mp):
     return ships
 
 
-def _spy(mp):
-    calls = []
-    real = articulation.tick_ship
-
-    def tick_ship(ship, dt, _real=real):
-        calls.append(ship.GetName())
-        return _real(ship, dt)
-    mp.setattr(articulation, "tick_ship", tick_ship)
-    return calls
-
-
 def _tick(n=1):
     for _ in range(n):
         App.g_kTimerManager._time += game_loop.TICK_DELTA
@@ -76,7 +65,6 @@ def _rigged(ship):
 def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
         monkeypatch):
     ships = _world(monkeypatch)
-    calls = _spy(monkeypatch)
     snap = dict(articulated_part._BY_LEAF)
     leaves = [articulation.leaf_for(s) for s in ships]
     assert len(set(leaves)) >= 2, leaves
@@ -88,7 +76,6 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
         native_subsystems.reset_counts()
         _tick(4)
         counts = native_subsystems.counts()
-        assert calls == []      # no Python tick_ship for a ship with a row
         assert counts["articulation"] == 4 * len(rigged), counts
         for ship in rigged:
             # Its part is on its way (the getters read the owned native
@@ -117,7 +104,6 @@ def _h_row(ship):
 def test_a_rig_added_or_removed_at_runtime_needs_no_python_step(
         monkeypatch):
     ships = _world(monkeypatch)
-    calls = _spy(monkeypatch)
     ship = next(s for s in ships if not _rigged(s))
     _tick(3)
     leaf = articulation.leaf_for(ship)
@@ -134,4 +120,3 @@ def test_a_rig_added_or_removed_at_runtime_needs_no_python_step(
     # "no parts" return left it.
     _tick(3)
     assert ship._articulation_poses == moving
-    assert calls == []

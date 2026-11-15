@@ -14,7 +14,7 @@ import random
 import App
 import pytest
 
-from engine.appc import articulation, pose_sink
+from engine.appc import pose_sink
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
 from engine.core import loop as game_loop
@@ -51,27 +51,15 @@ def _world(mp, audit=False):
     rig_all_ships()
 
 
-def _spy(mp, calls):
-    """Every Python call of the stage: articulation.tick_ship, logged
-    (ship name, dt) and then run."""
-    orig_tick = articulation.tick_ship
-
-    def tick_ship(ship, dt, _orig=orig_tick):
-        calls.append(("articulation", ship.GetName(), dt))
-        return _orig(ship, dt)
-    mp.setattr(articulation, "tick_ship", tick_ship)
-
-
 def test_nothing_comes_back_to_python():
     """Every shield, power, cloak, repair and articulation piece is native:
-    each rigged ship is articulated natively every stage, no Python
-    tick_ship runs, and nothing is skipped or refused."""
+    each rigged ship is articulated natively every stage (there is no
+    Python tick_ship: Stage 3e Task 11), and nothing is skipped or
+    refused."""
     from engine.appc.ship_iter import iter_non_rock_ships
-    calls = []
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         names = [s.GetName() for s in iter_non_rock_ships()]
-        _spy(mp, calls)
         native_subsystems.reset_counts()
         for _ in range(TICKS):
             App.g_kTimerManager._time += game_loop.TICK_DELTA
@@ -82,7 +70,6 @@ def test_nothing_comes_back_to_python():
     assert counts["articulation"] == 3 * TICKS, counts
     assert "articulation_python_ticks" not in counts, counts
     assert counts["sessions"] == TICKS, counts
-    assert calls == []
     assert native_subsystems.skip_counts() == {}
     assert native_subsystems.articulation_refusals() == {
         "rig": 0, "state": 0, "math": 0, "no_row": 0}
@@ -90,8 +77,8 @@ def test_nothing_comes_back_to_python():
 
 def _after_walk_hook(mp, fn):
     """Run `fn(ship)` in the driver's after-walk Python (the render push of
-    a ship whose parts moved: pose_sink), the place tick_ship's side effects
-    ran before Stage 3c Task 12."""
+    a ship whose parts moved: pose_sink), the place the Python tick_ship's
+    side effects ran before Stage 3c Task 12."""
     mp.setattr(pose_sink, "_sink", fn)   # restored with the patch
 
 
@@ -139,18 +126,16 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     forget_rows (3e Task 6): since Stage 3e only a test can make one) has
     no Python stage to go to: its shield, power, cloak and repair pieces
     are SKIPPED, counted and logged once; its articulation is a refusal
-    (Stage 3e Task 6, articulation_refusals no_row): no Python tick_ship.
+    (Stage 3e Task 6, articulation_refusals no_row): it holds its pose.
     Ship 0's render push (after the walk) forgets ship 0's own row and a
     later ship's: nothing is skipped that tick (the walk was over), and
     both are NO_ROW the next (no Python runs inside a walk, so no row is
     ever lost mid-walk)."""
     from engine.appc.ship_iter import iter_non_rock_ships
-    calls = []
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         ships = list(iter_non_rock_ships())
         assert all(isinstance(s.__dict__.get("_nslot"), int) for s in ships)
-        _spy(mp, calls)
         dropped = []
 
         def drop(ship):
@@ -173,10 +158,9 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     # read.
     assert skips == dict([((p, "NO_ROW"), 2) for p in four]), skips
     # Articulation ran natively for every row on both ticks; the two
-    # row-less ships on tick 2 were refused, with no Python tick_ship.
+    # row-less ships on tick 2 were refused.
     assert counts["articulation"] == len(ships) + 1, counts
     assert native_subsystems.articulation_refusals()["no_row"] == 2
-    assert calls == [], calls
     err = capsys.readouterr().err
     assert err.count("skip NO_ROW)") == len(four), err
     # Logged ONCE per (piece, reason), however often it recurs -- and the

@@ -19,7 +19,7 @@ import App
 from engine.appc.ai import ArtificialIntelligence, BuilderAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, SensorSubsystem,
 )
@@ -117,7 +117,7 @@ def test_a_real_fed_ship_still_has_a_live_ai_after_ten_seconds(game_context):
         t += 0.25
         tick_ai(builder, game_time=t)
         for _ in range(15):
-            _step_ship_motion(ours, 1.0 / 60.0)
+            step_motion(ours, 1.0 / 60.0)
 
     assert builder._activated is True, (
         f"BuilderAI activation failed: {builder._activation_error}"

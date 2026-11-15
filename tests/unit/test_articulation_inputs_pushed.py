@@ -4,7 +4,8 @@ Stage 3c, Task 11; spec docs/superpowers/specs/
 
 Groundwork for the native articulation step (Task 12): everything
 `articulation.tick_ship` / `state_for` read is pushed to C++ at the edge
-where it changes, never polled per tick. Python `tick_ship` still runs; these
+where it changes, never polled per tick (the Python `tick_ship` is gone since
+Stage 3e Task 11; the native step reads these pushes); these
 tests pin only the pushes:
 
 * the per-leaf RIG (`combat_set_rig`): part names in rig order, anchor,

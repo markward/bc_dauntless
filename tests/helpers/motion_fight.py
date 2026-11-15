@@ -9,7 +9,8 @@ their AI and parked far away), then a cast of scripted ships is added with
 way: the beats, ``GameLoop.tick()``, ``host_loop._combat_tick_boundary()``,
 the record. No weapons, no combat, no tractor.
 
-The branches of ``engine/appc/ship_motion._step_ship_motion`` and who takes
+The branches of the motion step (kernel M; its frozen Python copy
+``oracle_motion._step_ship_motion``) and who takes
 each (the cast is in set order, which decides the kernel's segments):
 
 * immobile anchor                  -> ``Anchor``

@@ -24,7 +24,7 @@ import App
 from engine.appc.ai import ArtificialIntelligence, BuilderAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, SensorSubsystem,
 )
@@ -125,7 +125,7 @@ def _run(builder, ship, seconds, t0):
         t += 0.25
         tick_ai(builder, game_time=t)
         for _ in range(15):
-            _step_ship_motion(ship, 1.0 / 60.0)
+            step_motion(ship, 1.0 / 60.0)
     return t
 
 

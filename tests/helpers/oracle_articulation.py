@@ -4,8 +4,10 @@ Stage 3c, Task 12; spec docs/superpowers/specs/
 
 Copies, as they stood when Stage 3c moved the per-tick step to C++
 (native/src/combat/src/articulation_step.cc), of
-``engine.appc.articulation.tick_ship``, ``state_for`` (with ``_is_player``
-and ``_is_warping``), ``_poses_equal``, ``_transition_duration``,
+``engine.appc.articulation.tick_ship`` (deleted from the engine, with
+``state_for``, ``_is_player`` and ``_is_warping``, in native App layer
+Stage 3e Task 11: these copies are the only ones), ``state_for`` (with
+``_is_player`` and ``_is_warping``), ``_poses_equal``, ``_transition_duration``,
 ``_swing_spreads``, ``_rot_angle``, ``_dist`` and ``target_pose`` (with
 ``ArticulatedPartProperty.pose_for``, the legacy-hinge conversion), and of
 the ``engine.appc.part_pose`` math they use: ``interpolate``, ``_slerp``,

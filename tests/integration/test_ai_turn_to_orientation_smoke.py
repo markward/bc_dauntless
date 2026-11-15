@@ -8,7 +8,7 @@ World-forward derivation matches the SDK: TurnToOrientation builds
 ``vPrimaryWorld`` via ``MultMatrixLeft(pShip.GetWorldRotation())``
 (column-vector form, sdk/.../TurnToOrientation.py:135-137), so the
 post-rotation forward in world is ``R * (0,1,0)`` — i.e. column 1 of
-R, not row 1. Position integration in ``_step_ship_motion`` uses the
+R, not row 1. Position integration in kernel M's motion row uses the
 same ``MultMatrixLeft`` convention, so consistency holds end-to-end."""
 import pytest
 

@@ -293,10 +293,11 @@ def _cav_matches(ship, want):
 
 def test_angular_velocity_writers_write_whole_values():
     """`_current_angular_velocity` is owned by the row (Stage 3c) and read
-    as a fresh copy, so the helm and the Python step write a whole TGPoint3
-    (an in-place edit of a copy would be lost); the row holds it."""
+    as a fresh copy, so the helm writes a whole TGPoint3 (an in-place edit
+    of a copy would be lost) and kernel M's step writes the row; the row
+    holds it."""
     from engine import host_loop
-    from engine.appc import ship_motion
+    from tests.helpers.motion_stage import step_motion
     ship = App.ShipClass_Create("Whole")
     first = ship._current_angular_velocity
     assert first is not ship._current_angular_velocity  # a fresh copy
@@ -314,7 +315,7 @@ def test_angular_velocity_writers_write_whole_values():
     ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), 0)
     cav = ship._current_angular_velocity
     before = (cav.x, cav.y, cav.z)
-    ship_motion._step_ship_motion(ship, DT)
+    step_motion(ship, DT)
     cav = ship._current_angular_velocity
     assert (cav.x, cav.y, cav.z) != before                      # it ramped
     _cav_matches(ship, (cav.x, cav.y, cav.z))

@@ -48,34 +48,11 @@ def test_turn_solver_reads_impulse_output_fraction_from_module_scope(monkeypatch
     assert seen == [ies]
 
 
-def test_motion_integrator_reads_impulse_fractions_from_module_scope(monkeypatch):
-    """ship_motion._step_ship_motion runs for EVERY setpoint-driven ship every
-    tick — the hottest of the two."""
-    ship = ships.ShipClass()
-    ship.SetImpulseEngineSubsystem(ImpulseEngineSubsystem("Impulse Engines"))
-    ies = ship.GetImpulseEngineSubsystem()
-    ies.SetMaxSpeed(10.0)
-    ies.SetMaxAccel(5.0)
-    ship._speed_setpoint = (1.0, TGPoint3(0.0, 1.0, 0.0),
-                            PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-
-    seen = []
-
-    def _spy(arg):
-        seen.append(arg)
-        return (1.0, 1.0)
-
-    monkeypatch.setattr(ship_motion, "impulse_fractions", _spy, raising=True)
-
-    ship_motion._step_ship_motion(ship, 1.0 / 60.0)
-
-    assert seen and seen[0] is ies
-
-
 def test_effective_motion_reads_impulse_output_fraction_from_module_scope(
         monkeypatch):
-    """_effective_motion sits on the same per-ship-per-tick path as
-    _step_ship_motion, so it carried the identical local import."""
+    """_effective_motion sits on the player helm's per-tick path (the
+    motion law it shares with kernel M), so it carried the identical local
+    import."""
     ship = ships.ShipClass()
     ship.SetImpulseEngineSubsystem(ImpulseEngineSubsystem("Impulse Engines"))
     ies = ship.GetImpulseEngineSubsystem()

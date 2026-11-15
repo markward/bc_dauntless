@@ -13,7 +13,7 @@ import pytest
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 
 _DT = 1.0 / 60.0
 
@@ -23,7 +23,7 @@ def _step_until_done(ship, max_ticks=200_000):
     for _ in range(max_ticks):
         if ship._insystem_warp_transit is None:
             return
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     raise AssertionError("warp transit never completed")
 
 
@@ -113,7 +113,7 @@ def test_in_system_warp_transit_takes_multiple_ticks():
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     ship.InSystemWarp(target, 295.0)
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     p = ship.GetTranslate()
     assert 0.0 < p.y < 705.0
     assert ship.IsDoingInSystemWarp() == 1
@@ -130,7 +130,7 @@ def test_in_system_warp_mid_transit_recall_reports_warping():
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     assert ship.InSystemWarp(target, 295.0) == 1
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     transit = ship._insystem_warp_transit
     assert ship.InSystemWarp(target, 295.0) == 1
     assert ship._insystem_warp_transit is transit   # same transit object
@@ -175,12 +175,12 @@ def test_stop_in_system_warp_aborts_transit():
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     ship.InSystemWarp(target, 295.0)
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     mid = ship.GetTranslate()
     mid_y = mid.y
     ship.StopInSystemWarp()
     assert ship.IsDoingInSystemWarp() == 0
-    _step_ship_motion(ship, _DT)      # no transit → no warp motion
+    step_motion(ship, _DT)      # no transit → no warp motion
     p = ship.GetTranslate()
     assert p.y == pytest.approx(mid_y)
 
@@ -190,7 +190,7 @@ def test_aborted_in_system_warp_leaves_no_drift_velocity():
     SetVelocity purely for telemetry (camera smear, speed readouts); ending
     the transit must not leave that stale value lying around, or a
     setpoint-less ship (no AI) would now keep drifting at warp speed
-    forever once engine.appc.drift picks it up (the probe/E1M2-station fix).
+    forever once kernel M's drift step picks it up (the probe/E1M2-station fix).
     StopInSystemWarp must zero `_velocity` itself, not just stop advancing
     the flight."""
     ship = ShipClass()
@@ -198,7 +198,7 @@ def test_aborted_in_system_warp_leaves_no_drift_velocity():
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     ship.InSystemWarp(target, 295.0)
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     v = ship.GetVelocityTG()
     assert (v.x * v.x + v.y * v.y + v.z * v.z) > 0.0   # cruising, pre-check
 
@@ -249,5 +249,5 @@ def test_in_system_warp_cruises_at_one_fixed_speed_for_every_ship(authored_max):
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 5000.0, 0.0)
     assert ship.InSystemWarp(target, 295.0) == 1
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     assert ship.GetVelocity().y == pytest.approx(400.0)

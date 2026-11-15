@@ -20,7 +20,7 @@ at 1,173 hits.
 import math
 
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
 
@@ -101,7 +101,7 @@ def test_maneuver_loop_style_remainder_turn_completes():
         if remaining > 1e-4:
             ship.TurnTowardDifference(
                 TGPoint3(axis.x * remaining, axis.y * remaining, axis.z * remaining))
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
 
     assert abs(_observed() - total) < 0.02, (
         f"turn never completed: swung {_observed():.4f} of {total:.4f} rad")

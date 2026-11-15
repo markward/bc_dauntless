@@ -2,9 +2,11 @@
 
 The node overrides are what the mesh trace reads for a posed part, so they
 must be written when `ship._articulation_poses` changes -- on the sim tick
-(`articulation.tick_ship`) or at an SPV event edge (`_store_forced`) -- not
-once per render frame from `_sync_instance_transforms`. The articulation
-module calls `pose_sink.notify(ship)`; the host installs the sink, which
+(the native articulation step, whose after-walk notifies: Stage 3e Task 11
+retargeted these from the deleted Python tick_ship) or at an SPV event edge
+(`_store_forced`) -- not once per render frame from
+`_sync_instance_transforms`. The stage calls `pose_sink.notify(ship)`;
+the host installs the sink, which
 pushes through `host_loop._sync_ship_articulation` (its change guard is
 unchanged, so a notify that changes nothing pushes nothing).
 """
@@ -17,6 +19,8 @@ from engine import host_io, host_loop
 from engine.appc import articulated_part as ap
 from engine.appc import articulation, part_pose, part_severance, pose_sink
 from engine.core.native_transform_buffer import NativeTransformBuffer
+from tests.helpers.articulation_stage import (  # noqa: F401
+    rig_store, rigged_ship, step_articulation)
 from tests.unit.test_render_transform_binding import _FakeRenderer, _Obj
 
 LEAF = "renderpushtest"
@@ -31,10 +35,10 @@ def _part():
     return p
 
 
-class _Ship:
-    def __init__(self, state="cruise"):
-        self.state = state
-        self._articulation_leaf = LEAF
+def _Ship():
+    """A registered ship on LEAF (its parts head for cruise: the rig
+    fixture's dev override)."""
+    return rigged_ship(LEAF)
 
 
 class _Session:
@@ -44,11 +48,10 @@ class _Session:
 
 
 @pytest.fixture
-def rig(monkeypatch):
+def rig(rig_store):
     part = _part()
-    monkeypatch.setattr(articulation, "rig_for",
-                        lambda leaf: (part,) if leaf == LEAF else ())
-    monkeypatch.setattr(articulation, "state_for", lambda ship: ship.state)
+    rig_store(LEAF, (part,))
+    articulation.set_dev_override("cruise")
     return part
 
 
@@ -76,10 +79,10 @@ def _m16(pose):
     return tuple(part_pose.matrix4_model(pose, articulation.MODEL_TO_SHIP))
 
 
-def test_tick_ship_pushes_a_moving_part_through_the_sink(rig, pushes, wired):
+def test_the_step_pushes_a_moving_part_through_the_sink(rig, pushes, wired):
     ship = _Ship()
     wired(ship)
-    articulation.tick_ship(ship, 0.5)
+    step_articulation(ship, 0.5)
     assert pushes == [(IID, "left wing",
                        _m16(articulation.pose_for_part(ship, "left wing")))]
 
@@ -87,10 +90,10 @@ def test_tick_ship_pushes_a_moving_part_through_the_sink(rig, pushes, wired):
 def test_a_settled_ship_ticks_without_a_push(rig, pushes, wired):
     ship = _Ship()
     wired(ship)
-    articulation.tick_ship(ship, 5.0)       # reaches the cruise pose
+    step_articulation(ship, 5.0)       # reaches the cruise pose
     assert len(pushes) == 1
     for _ in range(5):
-        articulation.tick_ship(ship, 1.0 / 60.0)
+        step_articulation(ship, 1.0 / 60.0)
     assert len(pushes) == 1, "a settled ship must not re-push"
 
 
@@ -114,13 +117,13 @@ def test_a_severed_part_is_not_pushed(rig, pushes, wired, monkeypatch):
                         lambda s, node: node == "left wing")
     ship = _Ship()
     wired(ship)
-    articulation.tick_ship(ship, 0.5)
+    step_articulation(ship, 0.5)
     assert pushes == []
 
 
 def test_no_sink_is_a_no_op(rig, pushes):
     ship = _Ship()
-    articulation.tick_ship(ship, 0.5)
+    step_articulation(ship, 0.5)
     articulation.force_pose(ship, None)
     assert pushes == []
 
@@ -131,7 +134,7 @@ def test_a_raising_sink_never_breaks_the_tick(rig):
     pose_sink.set(_boom)
     try:
         ship = _Ship()
-        articulation.tick_ship(ship, 0.5)
+        step_articulation(ship, 0.5)
         articulation.force_pose(ship, None)
     finally:
         pose_sink.reset()

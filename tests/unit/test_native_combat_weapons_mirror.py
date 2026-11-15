@@ -26,6 +26,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 
 
 
@@ -451,10 +452,10 @@ def test_posed_parts_flag_follows_force_pose(arena):
         galaxy._articulation_leaf = "rigtest_leaf"
         articulated_part.restore({"rigtest_leaf": (part,)})
         assert _dump(galaxy)["has_posed_parts"] == 0
-        articulation.tick_ship(galaxy, 1.0 / 60.0)
+        step_articulation(galaxy, 1.0 / 60.0)
         assert _dump(galaxy)["has_posed_parts"] == 1
         articulated_part.restore({})
-        articulation.tick_ship(galaxy, 1.0 / 60.0)
+        step_articulation(galaxy, 1.0 / 60.0)
         assert _dump(galaxy)["has_posed_parts"] == 1
         articulation.force_pose(galaxy, None)
         assert _dump(galaxy)["has_posed_parts"] == 0

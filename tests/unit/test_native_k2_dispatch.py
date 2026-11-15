@@ -63,6 +63,7 @@ from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
+from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     ShieldedContact, capture_native_shield_hits, compare_calls, contact_row,
     spy_hits)
@@ -1728,7 +1729,7 @@ def test_manual_aim_on_posed_target_native(monkeypatch, wings):
             moved.append(_manual_moved(bop, p))
             g.set_manual_target_offset(TGPoint3(*p))
         if wings == "transition":
-            articulation.tick_ship(bop, DT)
+            step_articulation(bop, DT)
 
     ref, _nat, counts = _both(monkeypatch, LOCK_ON_BOP, script, 100)
     assert moved and all(moved), moved

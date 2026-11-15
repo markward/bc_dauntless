@@ -278,7 +278,7 @@ class PosedFight:
         articulation.force_pose(cruise, "cruise")
         cruise.SetTarget(None)
         swing.SetTarget(self.foe(face_rng, swing))
-        assert articulation.state_for(swing) == "red"
+        assert oracle_articulation.state_for(swing) == "red"
         # A Galaxy whose phaser banks ride parts forced by name (the SPV's
         # force_state_poses + SetPhysicalParent; module docstring): K2
         # walks a posed ship's banks, and enemies aim at a posed Federation
@@ -708,7 +708,7 @@ class PosedFight:
         for bop in self.posed:
             # The getters: the owned state (Stage 3c Task 13).
             poses = getattr(bop, "_articulation_poses", None) or {}
-            rows.append((bop.GetName(), articulation.state_for(bop),
+            rows.append((bop.GetName(), oracle_articulation.state_for(bop),
                          sorted(articulation.transitions_of(bop)),
                          sorted(part_severance.detached_parts(bop)),
                          [(n, tuple(hx(c) for row in poses[n][0]
@@ -719,7 +719,7 @@ class PosedFight:
             rows.append((bop.GetName() + " emitters", self.emitters(bop)))
         self.stats["swing_moving"] += bool(
             articulation.transitions_of(swing))
-        self.stats["cruise_ticks"] += articulation.state_for(cruise) \
+        self.stats["cruise_ticks"] += oracle_articulation.state_for(cruise) \
             == "cruise" and nc._posed_flag(cruise) == 1
         self.stats["detached_ticks"] += bool(
             part_severance.detached_parts(cruise))

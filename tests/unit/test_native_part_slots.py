@@ -41,6 +41,8 @@ from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import oracle_articulation  # noqa: E402
 
 DT = 1.0 / 60.0
 LEAF = "birdofprey"
@@ -84,7 +86,7 @@ def _make_scene(native_on=True):
     galaxy = _ship("Galaxy1", "galaxy", "ships.Galaxy", at=(0.0, 300.0, 0.0))
     for ship in (bop, galaxy):
         pset.AddObjectToSet(ship, ship.GetName())
-    # The leaf is resolved (tick_ship would do it on the first tick).
+    # The leaf is resolved (at SetScript; leaf_for reads it back).
     assert articulation.leaf_for(bop) == LEAF
     assert [p.GetName() for p in articulation.parts_for_ship(bop)] == [
         "left wing", "left wing01"]
@@ -183,14 +185,15 @@ def test_pose_table_matches_articulation_poses(scene):
     articulation.force_part_pose(bop, "left wing", cruise)
     _assert_table_matches(bop)
     assert [e[2] for e in _row(bop)["part_poses"]] == [False, True]
-    # Mid-transition, tick by tick (tick_ship's whole-value writes): from
-    # cruise, an NPC with a target swings toward red's identity pose.
+    # Mid-transition, tick by tick (the native articulation step's
+    # whole-value writes): from cruise, an NPC with a target swings toward
+    # red's identity pose.
     articulation.force_pose(bop, "cruise")
     bop.SetTarget(_galaxy)
-    assert articulation.state_for(bop) == "red"
+    assert oracle_articulation.state_for(bop) == "red"
     seen_mid = False
     for _ in range(200):
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         if nc._posed_flag(bop):
             _assert_table_matches(bop)
             seen_mid = seen_mid or bool(
@@ -512,7 +515,6 @@ def test_switch_off_pushes_nothing(monkeypatch):
         rec = _Recorder(_h)
         monkeypatch.setattr(nc, "_h", rec)
         _cruise(bop)
-        articulation.tick_ship(bop, DT)
         nc.resolve_stale_part_slots([bop, galaxy])
         nc.resolve_part_slots(bop)
         nc.push_mount_order(bop)

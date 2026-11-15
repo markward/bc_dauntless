@@ -324,7 +324,7 @@ def _scene(build_tree, target_y=400.0, torpedo=False, actions=None,
     actions = actions or {}
 
     def scene(mp):
-        from engine.appc.ship_motion import _step_ship_motion
+        from tests.helpers.motion_stage import step_motion
         _retire_previous_side()
         from engine.appc.time_slice import g_kAIManager
         g_kAIManager.clear()
@@ -342,7 +342,7 @@ def _scene(build_tree, target_y=400.0, torpedo=False, actions=None,
                 g_kAIManager.tick((i + 1) / 60.0, (i + 1) / 60.0)
             ai_driver.tick_all_ai((i + 1) / 60.0)
             for s in ships:
-                _step_ship_motion(s, 1.0 / 60.0)
+                step_motion(s, 1.0 / 60.0)
             if timed:
                 # Held effects (subsystem watcher events) land at the tick
                 # boundary.

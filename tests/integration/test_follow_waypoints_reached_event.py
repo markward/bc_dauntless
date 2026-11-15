@@ -22,7 +22,7 @@ import pytest
 import App
 from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
 
 
@@ -75,7 +75,7 @@ def _fly_to_waypoint():
 
     for _ in range(600):            # 10 s at 60 Hz
         inst.Update()
-        _step_ship_motion(ship, 1.0 / 60.0)
+        step_motion(ship, 1.0 / 60.0)
 
     return ship, wp
 

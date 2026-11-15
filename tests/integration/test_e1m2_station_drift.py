@@ -1,6 +1,6 @@
 """E1M2's Haven/Vesuvi6 Facility station has no AI -- AsteroidHitStation
 sends it toward the planet with a bare `pStation.SetVelocity`
-(E1M2.py ~3248). Without engine.appc.drift it reports a nonzero velocity
+(E1M2.py ~3248). Without the drift step (kernel M's) it reports a nonzero velocity
 but never actually moves (the same bug as the probe launch). NOT the same
 fix as E8M2's Matan: Matan already has an AI installed when its script
 fires SetVelocity, so it takes the ramp path instead of this drift path

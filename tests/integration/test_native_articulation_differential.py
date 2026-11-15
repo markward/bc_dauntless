@@ -165,15 +165,9 @@ class _Arm:
         self.rows.append(row)
 
 
-def _run(monkeypatch, env, calls):
+def _run(monkeypatch, env):
     arm = _Arm(env)
     with monkeypatch.context() as mp:
-        real = articulation.tick_ship
-
-        def spy(ship, dt, _real=real):
-            calls.append(ship.GetName())
-            return _real(ship, dt)
-        mp.setattr(articulation, "tick_ship", spy)
         scene = PosedFight(mp, env, SEED, setup=arm.setup)
         arm.rigged = sum(1 for s in scene.ships if articulation.rig_for(
             articulation.leaf_for(s)))
@@ -187,11 +181,10 @@ def _run(monkeypatch, env, calls):
 
 
 def test_articulation_bit_exact(monkeypatch):
-    ref_calls, nat_calls = [], []
-    ref = _run(monkeypatch, ORACLE, ref_calls)
+    ref = _run(monkeypatch, ORACLE)
     counts = native_subsystems.counts()
     refusals = native_subsystems.articulation_refusals()
-    nat = _run(monkeypatch, ON, nat_calls)
+    nat = _run(monkeypatch, ON)
     nat_counts = native_subsystems.counts()
     nat_refusals = native_subsystems.articulation_refusals()
     assert len(ref.rows) == len(nat.rows) == TICKS
@@ -200,10 +193,9 @@ def test_articulation_bit_exact(monkeypatch):
             tick, a, b)
     compare(ref.scene.rec, nat.scene.rec)
     assert nat.scene.audit == [], nat.scene.audit
-    # No live Python tick_ship in either arm: the oracle's own ran in the
-    # reference, the native piece in the native arm (no row-less ship).
-    assert ref_calls == [] and nat_calls == [], (ref_calls[:5],
-                                                 nat_calls[:5])
+    # The oracle's own tick_ship ran in the reference, the native piece in
+    # the native arm (no row-less ship; the engine has no Python step since
+    # Stage 3e Task 11).
     assert "articulation_python_ticks" not in nat_counts, nat_counts
     assert not any(nat_refusals.values()), nat_refusals
     assert not any(refusals.values()), refusals

@@ -41,6 +41,8 @@ from engine.appc import articulated_part, articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
+from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import oracle_articulation  # noqa: E402
 
 DT = 1.0 / 60.0
 SEED = 20261031
@@ -89,7 +91,7 @@ def scene():
     for p in parts:
         assert articulation.target_pose(p, "red") == part_pose.IDENTITY
         assert not part_pose.is_identity(articulation.target_pose(p, "cruise"))
-    assert articulation.state_for(bop) == "red"
+    assert oracle_articulation.state_for(bop) == "red"
     try:
         yield bop, galaxy
     finally:
@@ -143,7 +145,7 @@ def test_rigged_ship_at_identity_reads_unposed(scene):
     assert articulation.posed_part_names(bop)        # it IS rigged
     assert _flag(bop) == 0
     for _ in range(30):                               # red: nothing moves
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         assert _flag(bop) == 0
     assert all(part_pose.is_identity(p)
                for p in bop._articulation_poses.values())
@@ -218,17 +220,17 @@ def test_flag_follows_transition(scene):
     in-place writes: 1 from the first tick a part leaves identity, 0 only
     once every part is back."""
     bop, galaxy = scene
-    articulation.tick_ship(bop, DT)
+    step_articulation(bop, DT)
     assert _flag(bop) == 0
 
     bop.SetTarget(None)                          # cruise: the wings swing up
-    assert articulation.state_for(bop) == "cruise"
-    articulation.tick_ship(bop, DT)
+    assert oracle_articulation.state_for(bop) == "cruise"
+    step_articulation(bop, DT)
     assert _off_identity(bop) == 1
     assert _flag(bop) == 1
     _audit_clean()
     for _ in range(200):                         # settles at cruise
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         assert _flag(bop) == 1
     assert not bop._articulation_transitions
     _audit_clean()
@@ -236,7 +238,7 @@ def test_flag_follows_transition(scene):
     bop.SetTarget(galaxy)                        # red: back to the NIF pose
     flags = []
     for _ in range(200):
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         flags.append(_flag(bop))
         assert flags[-1] == _off_identity(bop)
     first0 = flags.index(0)
@@ -255,7 +257,7 @@ def test_one_part_off_identity_is_enough(scene):
         bop, {"left wing01": right.pose_for("cruise")})
     assert _flag(bop) == 1
     _audit_clean()
-    articulation.tick_ship(bop, DT)              # red: left stays home
+    step_articulation(bop, DT)              # red: left stays home
     assert bop._articulation_poses["left wing"] == part_pose.IDENTITY
     assert _flag(bop) == 1
 
@@ -306,11 +308,11 @@ def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
         galaxy._articulation_leaf = "posed_red_leaf"
         articulated_part.restore({"posed_red_leaf": (part,)})
         galaxy.SetTarget(bop)
-        assert articulation.state_for(galaxy) == "red"
-        articulation.tick_ship(galaxy, DT)
+        assert oracle_articulation.state_for(galaxy) == "red"
+        step_articulation(galaxy, DT)
         assert _flag(galaxy) == 1
         for _ in range(60):
-            articulation.tick_ship(galaxy, DT)
+            step_articulation(galaxy, DT)
         assert not galaxy._articulation_transitions
         assert _flag(galaxy) == 1
         _audit_clean()

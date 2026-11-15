@@ -103,7 +103,7 @@ def _scene():
     charger.SetRadius(20.0)
     pSet.AddObjectToSet(charger, "Charger")
     # Set ONCE; the engine drifts a no-AI ship on its scripted velocity
-    # (engine.appc.drift). Moving it by hand as well double-moves it -- see
+    # (kernel M's drift step). Moving it by hand as well double-moves it -- see
     # test_the_charger_closes_at_its_scripted_speed.
     charger.SetVelocity(TGPoint3(0, -CHARGER_SPEED_GUPS, 0))
     return pSet, attacker, charger
@@ -131,7 +131,7 @@ def test_the_charger_closes_at_its_scripted_speed():
     """The scenario's premise: the charger moves at CHARGER_SPEED_GUPS, once.
 
     The charger has no AI and no helm setpoint, so since 4109f3f2 the engine
-    drifts it on its scripted velocity (engine.appc.drift). This file kept
+    drifts it on its scripted velocity (kernel M's drift step). This file kept
     nudging it by hand as well, so it closed at 10 GU/s, the attacker had
     half the time to dodge, and every head-on figure measured a different,
     harder scene than the one described.

@@ -8,6 +8,7 @@ import pytest
 
 from engine.appc import hull_bounds as hb
 from engine.appc import part_severance as ps
+from tests.helpers.articulation_stage import rig_store  # noqa: F401
 
 
 class _Ship:
@@ -313,26 +314,27 @@ def test_bound_radius_encloses_a_wing_piece_at_EVERY_point_of_its_travel():
 
 
 def test_bound_radius_encloses_a_piece_through_INTERRUPTED_transitions(
-        monkeypatch):
+        rig_store):
     """A transition can be interrupted at any point and restarted from where
     the part is (spec 2026-09-25 §4.1), so the reachable set is not one arc
-    between two authored poses. Drive the real `tick_ship` through a run of
-    mid-swing state flips and check the gate encloses every position the
-    piece is actually drawn at."""
+    between two authored poses. Drive the real articulation step (the
+    native one, Stage 3e Task 11; on a registered Bird of Prey at the
+    identity transform, its state forced by the dev override) through a
+    run of mid-swing state flips and check the gate encloses every
+    position the piece is actually drawn at."""
     from engine.appc import articulation
-    ship = _Ship()
+    from tests.helpers.articulation_stage import (
+        rigged_ship, step_articulation)
+    ship = rigged_ship("birdofprey")
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_MID_TRAVEL_PT, _PIECE_R),
                                             (*WING_PT, _PIECE_R)]))
     gate = hb.bound_radius(ship)
-    state = {"s": "cruise"}
-    monkeypatch.setattr(articulation, "state_for", lambda _ship: state["s"])
-    ship._articulation_poses = {}
     worst = 0.0
     plan = ["cruise"] * 13 + ["red"] * 7 + ["warp"] * 5 + ["red"] * 11 + \
         ["cruise"] * 30 + ["red"] * 3 + ["yellow"] * 40
     for s in plan:
-        state["s"] = s
-        articulation.tick_ship(ship, 1.0 / 15.0)
+        articulation.set_dev_override(s)
+        step_articulation(ship, 1.0 / 15.0)
         for c, r in hb.hull_spheres_world(ship):
             worst = max(worst, _reach((c.x, c.y, c.z), r))
     assert worst > _reach(WING_PT) + 1e-4 or worst > _reach(

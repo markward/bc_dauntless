@@ -13,7 +13,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass
 from engine.appc.collisions import resolve_collisions
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from tests.helpers.one_set import share_one_set
 
 
@@ -61,7 +61,7 @@ def test_static_dock_does_not_move_under_setpoint_or_collision():
 
     dock_pos, dock_rot = _pos(dock), _rot_cols(dock)
 
-    _step_ship_motion(dock, 1.0)         # integrator must not move it
+    step_motion(dock, 1.0)         # integrator must not move it
     share_one_set(dock, intruder)        # only one set's objects meet
     resolve_collisions([dock, intruder]) # collision must not move it
 

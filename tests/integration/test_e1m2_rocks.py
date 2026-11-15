@@ -125,7 +125,7 @@ def test_moving_asteroid_striking_the_facility_counts_as_a_station_hit(monkeypat
     What the ordering fixes is that the station hit is seen FIRST.
 
     Out of scope: whether the Facility's own scripted SetVelocity toward the
-    planet actually moves it (it does, via engine.appc.drift -- see
+    planet actually moves it (it does, via kernel M's drift step -- see
     test_e1m2_station_drift.py) -- this test only checks the event beats."""
     from engine.appc import collisions
     mod = _init_e1m2()

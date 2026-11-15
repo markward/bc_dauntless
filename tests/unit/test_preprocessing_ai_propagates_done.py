@@ -272,7 +272,7 @@ def test_a_self_completing_order_hands_the_conn_back_and_the_ship_slows():
     """
     from engine.appc.math import TGPoint3
     from engine.appc.objects import PhysicsObjectClass
-    from engine.appc.ship_motion import _step_ship_motion
+    from tests.helpers.motion_stage import step_motion
     from engine.appc.subsystems import ImpulseEngineSubsystem
     from tests.unit.test_player_ai_motion_handoff import _Host, _PlayerControl
 
@@ -298,7 +298,7 @@ def test_a_self_completing_order_hands_the_conn_back_and_the_ship_slows():
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0),
                   PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     ship._current_speed = 5.0
-    _step_ship_motion(ship, dt)
+    step_motion(ship, dt)
     assert ship.GetVelocity().y == pytest.approx(5.0)
 
     # Let it finish, then keep flying with the player's throttle at 0.
@@ -307,7 +307,7 @@ def test_a_self_completing_order_hands_the_conn_back_and_the_ship_slows():
 
     for _ in range(600):                      # 10 s
         pc.apply(ship, dt, host)
-        _step_ship_motion(ship, dt)
+        step_motion(ship, dt)
 
     assert pc.impulse_level == 0              # player never touched the throttle
     # Effectively stopped: 5.0 GU/s (3150 kph) down to under 0.01 GU/s (6 kph),

@@ -16,10 +16,13 @@ import pytest
 import App
 from engine.appc import articulation, articulated_part as ap, warp_flight
 from engine.appc.math import TGPoint3
-from engine.appc.ship_motion import _step_ship_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
 from engine.core.loop import TICK_DELTA
+from tests.helpers import oracle_articulation
+from tests.helpers.articulation_stage import (  # noqa: F401
+    rig_store, step_articulation)
+from tests.helpers.motion_stage import step_motion
 
 _DT = TICK_DELTA
 _WES = WarpEngineSubsystem
@@ -48,7 +51,7 @@ def _run_until_done(ship, max_ticks=200_000):
     for _ in range(max_ticks):
         if ship._insystem_warp_transit is None:
             return
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     raise AssertionError("warp transit never completed")
 
 
@@ -69,7 +72,7 @@ def test_rigged_npc_holds_until_the_parts_settle_then_flies(monkeypatch):
     t_parts = 1.0 + TICK_DELTA
     elapsed = 0.0
     while elapsed + _DT < t_parts - 1e-9:
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
         elapsed += _DT
         # No warp-speed translation during the hold (no impulse orders here,
         # so it does not move at all), and the warp is still "in progress".
@@ -78,7 +81,7 @@ def test_rigged_npc_holds_until_the_parts_settle_then_flies(monkeypatch):
         assert ship.InSystemWarp(target, 100.0) == 1
         assert ship.IsDoingInSystemWarp() == 1
     # The tick that reaches t_parts engages: WES_WARPING and a warp-speed step.
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     assert _state(ship) == _WES.WES_WARPING
     assert ship.GetTranslate().y == pytest.approx(_WARP_SPEED * _DT)
     _run_until_done(ship)
@@ -97,7 +100,7 @@ def test_rigged_npc_coasts_on_its_impulse_orders_during_the_hold(monkeypatch):
     ship._current_speed = 2.0
     assert ship.InSystemWarp(target, 100.0) == 1
     for _ in range(30):
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     assert ship.GetTranslate().y == pytest.approx(2.0 * 30 * _DT, rel=1e-6)
     assert _state(ship) == _WES.WES_WARP_INITIATED
 
@@ -109,7 +112,7 @@ def test_unrigged_npc_warps_at_once_and_reads_warping_in_flight(monkeypatch):
     ship, target = _npc_and_target()
     assert ship.InSystemWarp(target, 100.0) == 1
     assert _state(ship) == _WES.WES_WARPING
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     assert ship.GetTranslate().y == pytest.approx(_WARP_SPEED * _DT)
     assert _state(ship) == _WES.WES_WARPING
     _run_until_done(ship)
@@ -149,14 +152,14 @@ def _abort_death(ship, target):
 
 def _abort_target_lost(ship, target):
     ship._insystem_warp_transit.target = object()
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
 
 
 def _abort_left_frame(ship, target):
     orig = warp_flight.target_local
     warp_flight.target_local = lambda s, t: None
     try:
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     finally:
         warp_flight.target_local = orig
 
@@ -171,7 +174,7 @@ def test_every_abort_returns_to_not_warping(monkeypatch, abort, parts):
     _parts_need(monkeypatch, parts)
     ship, target = _npc_and_target()
     assert ship.InSystemWarp(target, 100.0) == 1
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     assert _state(ship) != _WES.WES_NOT_WARPING
     abort(ship, target)
     assert ship._insystem_warp_transit is None
@@ -193,32 +196,32 @@ def test_dash_policies_do_not_touch_the_warp_state(policy):
 
 # ── the parts actually swing to their warp pose ────────────────────────────
 
-def test_npc_parts_reach_their_warp_pose_before_it_leaves(monkeypatch):
-    """A real (monkeypatched-rig) articulated NPC: its parts head for the
-    warp pose at acceptance, have settled by the time it leaves at warp
-    speed, and head back to cruise once it has arrived."""
+def test_npc_parts_reach_their_warp_pose_before_it_leaves(rig_store):
+    """A real articulated NPC (a registered test rig, its parts swung by
+    the native articulation step and its flight by kernel M): its parts
+    head for the warp pose at acceptance, have settled by the time it
+    leaves at warp speed, and head back to cruise once it has arrived."""
     part = ap.ArticulatedPartProperty_Create("wing")
     part.SetAnchor(0.0, 0.0, 0.0)
     part.SetTransitionSeconds(0.5)
     part.SetStatePose("warp", 0.0, 0.0, 0.0, 0.0, 90.0, 0.0)
-    monkeypatch.setattr(articulation, "rig_for",
-                        lambda leaf: (part,) if leaf == "rigtest" else ())
+    rig_store("rigtest", (part,))
     articulation.set_dev_override(None)
     ship, target = _npc_and_target()
     ship._articulation_leaf = "rigtest"
     warp_pose = articulation.target_pose(part, "warp")
     assert ship.InSystemWarp(target, 100.0) == 1
-    assert articulation.state_for(ship) == "warp"
+    assert oracle_articulation.state_for(ship) == "warp"
     left_at = None
     for _ in range(20_000):
         if ship._insystem_warp_transit is None:
             break
         # The loop's order: the parts tick, then the ship moves.
-        articulation.tick_ship(ship, _DT)
+        step_articulation(ship, _DT)
         y0 = ship.GetTranslate().y
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
         if left_at is None and ship.GetTranslate().y - y0 > 1.0:
             left_at = ship._articulation_poses["wing"]
     assert left_at is not None
     assert articulation._poses_equal(left_at, warp_pose)
-    assert articulation.state_for(ship) == "cruise"
+    assert oracle_articulation.state_for(ship) == "cruise"

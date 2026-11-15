@@ -17,7 +17,7 @@ import App
 from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass_Create
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
 from engine.appc import warp_flight
@@ -79,7 +79,7 @@ def _fly(ship, max_ticks=200_000, each=None):
     for _ in range(max_ticks):
         if ship._insystem_warp_transit is None:
             return
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
         if each is not None:
             each(ship)
     raise AssertionError("warp flight never ended")
@@ -117,7 +117,7 @@ def test_setless_ship_keeps_todays_arrival_speed_and_exit():
 
     assert ship.InSystemWarp(target, 295.0) == 1
     assert isinstance(ship._insystem_warp_transit, WarpFlight)
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     # The fixed in-system warp speed, whatever the ship's impulse.
     assert ship.GetVelocity().y == pytest.approx(400.0)
     _fly(ship)
@@ -277,7 +277,7 @@ def test_heading_flight_drops_out_at_the_standoff_with_engaged_impulse():
                         exit_policy="engaged_impulse", engaged_speed=5.0)
     ship.begin_warp_flight(flight)
     assert ship.IsDoingInSystemWarp() == 1
-    _step_ship_motion(ship, _DT)
+    step_motion(ship, _DT)
     assert ship.GetVelocity().y == pytest.approx(HEADING_DASH_GUPS)
     _fly(ship)
 

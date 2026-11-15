@@ -6,7 +6,7 @@ section 4.5).
 ``native_motion.drift_rocks``: kernel M's ``drift_step`` over the native Rocks
 roster, one kernel call per set segment. A ROW-LESS rock is a refusal
 (native App layer Stage 3e Task 6, our design; before, the live
-``drift.step`` ran for it), counted ``motion_refusals["no_row"]``: it holds
+Python drift step ran for it), counted ``motion_refusals["no_row"]``: it holds
 still. The frozen oracle's ``drift_step``
 (tests/helpers/oracle_motion.py) is the reference the poses are compared to.
 """
@@ -23,7 +23,6 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
-from engine.appc import drift  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
@@ -87,20 +86,16 @@ def _pose(rock):
             tuple(_hx(v) for v in rock.GetWorldRotation().as_tuple()))
 
 
-def test_rock_drift_native(monkeypatch):
+def test_rock_drift_native():
     """60 ticks of three drifting rocks (one scaled, one spinning) equal the
-    oracle's drift.step bit for bit, with no Python drift.step call."""
+    oracle's drift step bit for bit (there is no Python drift step to call:
+    Stage 3e Task 11 deleted it)."""
     rocks = _scene()
-    calls = []
-    real = drift.step
-    monkeypatch.setattr(
-        drift, "step", lambda obj, dt: calls.append(obj) or real(obj, dt))
     nm.reset()
     native = []
     for _ in range(60):
         rock_motion.tick_all(DT)
         native.append([_pose(r) for r in rocks])
-    assert calls == []
     counts = nm.counts()
     assert not any(counts["motion_refusals"].values()), counts
     assert counts["native_calls"] == 120    # two sets' segments, 60 ticks
@@ -116,22 +111,17 @@ def test_rock_drift_native(monkeypatch):
     assert native[-1] != native[0]
 
 
-def test_row_less_rock_holds_still(monkeypatch):
+def test_row_less_rock_holds_still():
     """A rock with no row (row-less via forget_rows (3e Task 6)) is a
     refusal every tick, counted motion_refusals["no_row"] (Stage 3e Task
-    6): it holds still and no Python drift.step runs; the other rocks stay
-    native."""
+    6): it holds still (no Python drift step exists: Stage 3e Task 11); the
+    other rocks stay native."""
     a, b, c = _scene()
     forget_row(b)
-    calls = []
-    real = drift.step
-    monkeypatch.setattr(
-        drift, "step", lambda obj, dt: calls.append(obj) or real(obj, dt))
     nm.reset()
     p0, pa = _pose(b), _pose(a)
     for _ in range(10):
         rock_motion.tick_all(DT)
-    assert calls == []
     assert _pose(b) == p0
     assert _pose(a) != pa
     refusals = nm.counts()["motion_refusals"]

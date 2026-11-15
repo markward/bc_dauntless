@@ -1,5 +1,5 @@
 """Unit tests: ships with no AI/helm setpoints drift on a scripted
-SetVelocity / SetAngularVelocity, mirroring rocks.motion.step.
+SetVelocity / SetAngularVelocity, the drift step a rock takes too.
 
 The SDK calls SetVelocity/SetAngularVelocity with no AI and no setpoints on
 these objects (ShipScriptActions.PushObject's launched probe, E1M2's

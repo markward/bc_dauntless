@@ -46,7 +46,7 @@ def test_isimmobile_reverts_when_static_cleared():
 
 
 from engine.appc.objects import PhysicsObjectClass
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 
 
 def _rot_cols(ship):
@@ -61,7 +61,7 @@ def test_immobile_ship_does_not_translate_despite_speed_setpoint():
     # A non-zero linear setpoint that would move a mobile ship.
     s.SetSpeed(50.0, TGPoint3(0.0, 1.0, 0.0),
                PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-    _step_ship_motion(s, 1.0)
+    step_motion(s, 1.0)
     p = s.GetTranslate()
     assert (p.x, p.y, p.z) == pytest.approx((10.0, 20.0, 30.0))
 
@@ -72,7 +72,7 @@ def test_immobile_ship_does_not_rotate_despite_angular_setpoint():
     before = _rot_cols(s)
     # A non-zero angular-velocity setpoint that would spin a mobile ship.
     s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 1.0, 0.0))
-    _step_ship_motion(s, 1.0)
+    step_motion(s, 1.0)
     assert _rot_cols(s) == pytest.approx(before)
 
 
@@ -82,6 +82,6 @@ def test_mobile_ship_still_moves_control():
     s.SetTranslateXYZ(0.0, 0.0, 0.0)
     s.SetSpeed(50.0, TGPoint3(0.0, 1.0, 0.0),
                PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-    _step_ship_motion(s, 1.0)
+    step_motion(s, 1.0)
     p = s.GetTranslate()
     assert (p.x, p.y, p.z) != pytest.approx((0.0, 0.0, 0.0))

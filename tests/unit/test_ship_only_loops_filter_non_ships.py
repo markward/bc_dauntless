@@ -231,20 +231,6 @@ def test_get_xyz_is_unchanged_for_every_object_class():
     assert _get_xyz(bare) == (-7.0, 8.0, 9.0)
 
 
-# ── ship_motion: immobility gate ─────────────────────────────────────────────
-
-
-def test_immobility_gate_does_not_stub_probe_a_non_ship(_watch_stubs):
-    """`getattr(ship, "IsImmobile", None) is not None` is vacuously true on any
-    TGObject. The gate must ask whether the class really implements it."""
-    from engine.appc.ship_motion import _step_ship_motion
-
-    _step_ship_motion(Waypoint(), 1.0 / 60.0)
-
-    hits = _watch_stubs()
-    assert not any(attr == "IsImmobile" for _owner, attr in hits)
-
-
 # ── DamageableObject lifecycle flags ─────────────────────────────────────────
 
 

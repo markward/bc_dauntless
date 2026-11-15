@@ -16,7 +16,7 @@ import pytest
 
 from engine.appc.objects import ObjectClass
 from engine.appc.ships import ShipClass
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ImpulseEngineSubsystem, WarpEngineSubsystem
 
 _DT = 1.0 / 60.0
@@ -156,7 +156,7 @@ def test_natural_completion_posts_false_exactly_once(posted):
     for _ in range(2000):
         if ship._insystem_warp_transit is None:
             break
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
     else:
         raise AssertionError("warp transit never completed")
 

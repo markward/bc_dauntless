@@ -33,6 +33,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
+from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 
 SEED = 20261101
 CASES = 2000
@@ -211,7 +212,7 @@ def test_mount_matches_subsystem_world_position(scene):
     bop.SetTarget(galaxy)
     mid = 0
     for _ in range(120):
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         nc.resolve_stale_part_slots([bop])
         if nc._posed_flag(bop):
             moved += _compare_mounts(bop, subs)

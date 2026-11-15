@@ -123,7 +123,7 @@ def test_ai_ship_avoids_stationary_obstacle_ahead():
 def test_ai_ship_avoids_ship_charging_head_on():
     """User's explicit scenario: another ship heading straight at them.
     The closing ship has no AI/setpoints either, so it flies purely on its
-    scripted SetVelocity through the drift integrator (engine.appc.drift) —
+    scripted SetVelocity through the drift integrator (kernel M's drift step) —
     the same path a real setpoint-less charger (no AI) would take; the AI
     ship must still steer clear."""
     pSet = App.SetClass_Create(); pSet.SetName("S")
@@ -168,7 +168,7 @@ def test_stationary_ai_ship_thrusts_clear_of_charging_ship():
 
     The charger itself has no AI/setpoints either, so it flies purely on
     its scripted SetVelocity through the drift integrator
-    (engine.appc.drift), not a second manual SetWorldLocation step."""
+    (kernel M's drift step), not a second manual SetWorldLocation step."""
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
 

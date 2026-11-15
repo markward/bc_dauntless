@@ -84,16 +84,6 @@ def _native(ship):
     return _h.combat_art_state(ship.__dict__["_nslot"])
 
 
-def _row_ticks(calls):
-    """A tick_ship spy recording only the ships WITH a row: an earlier
-    test's set can still hold row-less ships (their rows forgotten), which
-    keep the Python step until Stage 3e."""
-    def tick_ship(ship, dt):
-        if "_nslot" in ship.__dict__:
-            calls.append(ship.GetName())
-    return tick_ship
-
-
 def _hex_dicts(ship):
     """The two pose mappings as Python's readers see them (the getters).
     Compared with _hex_native, it checks GETTER CONSISTENCY only: the row
@@ -119,14 +109,7 @@ def _hex_native(ship):
 
 
 def test_the_step_runs_natively_and_is_read_through_the_getters(bop):
-    calls = []
-    real = articulation.tick_ship
-    try:
-        articulation.tick_ship = _row_ticks(calls)
-        _stage(3)
-    finally:
-        articulation.tick_ship = real
-    assert calls == []
+    _stage(3)
     assert native_subsystems.counts()["articulation"] == 3
     poses_set, trs_set, bad, poses, trs = _native(bop)
     assert poses_set and trs_set and not bad
@@ -305,20 +288,18 @@ def test_flag_flip_resyncs_hull_pieces(bop, monkeypatch):
     assert ("BoP1", ()) in calls, calls
 
 
-def test_spawn_does_not_tick_every_ship_in_python(bop, monkeypatch):
+def test_spawn_leaves_no_rigless_memo(bop):
     """A ship spawn reloads its hardpoint file (SDK loadspacehelper), which
-    re-snapshots its rig and bumps the articulation generation: no ship with
-    a row runs the Python tick_ship for it (the rigless memo is gone)."""
+    re-snapshots its rig and bumps the articulation generation: the stage
+    after it leaves no rigless memo on the ship (the memo is gone; there is
+    no Python articulation step: Stage 3e Task 11 deleted it)."""
     _stage(2)
-    calls = []
-    monkeypatch.setattr(articulation, "tick_ship", _row_ticks(calls))
     before = articulated_part.generation()
     pset = App.g_kSetManager.GetSet("art_state")
     other = _ship("Gal1", "galaxy", "ships.Galaxy", at=(50.0, 0.0, 0.0))
     pset.AddObjectToSet(other, other.GetName())
     assert articulated_part.generation() != before
     _stage(2)
-    assert calls == []
     assert "_rigless_gen" not in other.__dict__
     assert "_rigless_key" not in other.__dict__
 
