@@ -14,7 +14,11 @@ defined, and its docstring lives here. `UtopiaModule.GetGameTime` is the
 same binding for a body that read a global
 (`_dauntless_host.install_global_call`): `g_kTimerManager.get_time()`, the
 global looked up in App's namespace at call time, so a test that replaces
-the manager or its method steers it as before.
+the manager or its method steers it as before. Stage 4b adds fixed-function
+getters (`_fixed()`, `_dauntless_host.install_fixed_getter`): a descriptor
+bound to one C function of its own (a store or row read, a computation),
+named by a getter id (spec
+docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md).
 
 WHEN (our design; Task 3 ruling A): each defining module calls
 `install(<Class>)` right after the class body (engine/core/ids.py,
@@ -48,7 +52,8 @@ import _dauntless_host as _h
 
 # (cls, method_name, what it reads) for every table entry, in table order,
 # once install_all() has checked them: the attribute name for a slot getter,
-# then "<global>.<method>()" for a global call.
+# then "<global>.<method>()" for a global call, then "fixed:<getter_id>" for
+# a fixed-function getter.
 INSTALLED: tuple = ()
 
 
@@ -110,6 +115,17 @@ def _global_calls() -> tuple:
     )
 
 
+def _fixed() -> tuple:
+    """The fixed-function getters (Stage 4b): ``(module, class qualname,
+    method_name, getter_id, doc)``. `getter_id` names one C function in
+    method_getters.cc's fixed table (kFixed): a getter whose body is C code
+    of its own, a store or row read or a computation, rather than an
+    attribute read (`_dauntless_host.install_fixed_getter`). Spec
+    docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md
+    §2.1. Empty until the 4b getters land."""
+    return ()
+
+
 def _key(cls) -> tuple:
     return (cls.__module__, cls.__qualname__)
 
@@ -132,6 +148,10 @@ def install(cls) -> None:
             _h.install_global_call(cls, method_name,
                                    vars(sys.modules[cls.__module__]),
                                    global_name, call_name, doc)
+            found = True
+    for module, qualname, method_name, getter_id, doc in _fixed():
+        if (module, qualname) == key:
+            _h.install_fixed_getter(cls, method_name, getter_id, doc)
             found = True
     if not found:
         raise KeyError("c_getters.install: %s.%s has no table entry" % key)
@@ -166,12 +186,14 @@ def install_all() -> None:
     """Check every table entry is the C getter it names on its class (each
     defining module installed its own): a method_descriptor installed as
     that class's method, reading the table's attribute (or calling its
-    global). Raise RuntimeError naming every one that is not. Then record
-    INSTALLED."""
+    global, or bound to its fixed C function). Raise RuntimeError naming
+    every one that is not. Then record INSTALLED."""
     global INSTALLED
     entries = [(m, q, meth, attr) for m, q, meth, attr, _doc in _table()]
     entries += [(m, q, meth, "%s.%s()" % (g, c))
                 for m, q, meth, g, c, _doc in _global_calls()]
+    entries += [(m, q, meth, "fixed:" + gid)
+                for m, q, meth, gid, _doc in _fixed()]
     done, missing = [], []
     for module, qualname, method_name, reads in entries:
         try:

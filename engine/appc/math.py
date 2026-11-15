@@ -421,6 +421,13 @@ class TGMatrix3:
         return f"TGMatrix3({self.as_tuple()})"
 
 
+if _h is not None and hasattr(_h, "matrix_register"):
+    # Native getters build TGMatrix3 with its nine slots written directly
+    # (make_matrix, Stage 4b); the binding validates the layout and raises
+    # if this class ever changes.
+    _h.matrix_register(TGMatrix3)
+
+
 # ── Model-space direction constants ───────────────────────────────────────────
 # BC uses Y-forward, Z-up convention (verified from placement file forward vectors
 # that have dominant XY components with Z ≈ 0, and up vectors with dominant Z).

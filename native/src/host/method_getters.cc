@@ -1,11 +1,13 @@
 // native/src/host/method_getters.cc -- see method_getters.h.
 #include "method_getters.h"
 
+#include "app_rows.h"  // the row helpers and make_matrix (Stage 4b getters)
 #include "instance_dict.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -361,27 +363,14 @@ struct CallSlot {
 CallSlot g_calls[kCallPool];
 std::size_t g_calls_used = 0;
 
-// A NEW reference to the global, LOAD_GLOBAL's way, or nullptr with
-// NameError (its `name` set, as CPython's own) or the lookup's error.
-PyObject* load_global(const CallSlot& s) {
-    PyObject* v = PyDict_GetItemWithError(s.globals, s.global);
-    if (v != nullptr) return Py_NewRef(v);
-    if (PyErr_Occurred()) return nullptr;
-    if (PyDict_CheckExact(s.builtins)) {
-        v = PyDict_GetItemWithError(s.builtins, s.global);
-        if (v != nullptr) return Py_NewRef(v);
-        if (PyErr_Occurred()) return nullptr;
-    } else {
-        v = PyObject_GetItem(s.builtins, s.global);
-        if (v != nullptr) return v;
-        if (!PyErr_ExceptionMatches(PyExc_KeyError)) return nullptr;
-        PyErr_Clear();
-    }
+// NameError for `name`, as CPython's own (its `name` attribute set).
+// Returns nullptr.
+PyObject* raise_name_error(PyObject* name) {
     PyObject* exc = PyObject_CallFunction(PyExc_NameError, "N",
                                           PyUnicode_FromFormat("name '%U' is not defined",
-                                                               s.global));
+                                                               name));
     if (exc == nullptr) return nullptr;
-    if (PyObject_SetAttrString(exc, "name", s.global) < 0) {
+    if (PyObject_SetAttrString(exc, "name", name) < 0) {
         Py_DECREF(exc);
         return nullptr;
     }
@@ -390,17 +379,47 @@ PyObject* load_global(const CallSlot& s) {
     return nullptr;
 }
 
-PyObject* global_call(CallSlot& s) {
-    // Held for the call: the call may rebind the global.
-    PyObject* target = load_global(s);
-    if (target == nullptr) return nullptr;
-    // The name too, as get() holds its own: the lookup and the call run
-    // Python that may re-install this slot (platform: _PyObject_GetMethod
-    // and slot_tp_getattr_hook hold no reference to it).
+// A NEW reference to `global`, LOAD_GLOBAL's way (`globals`, then
+// `builtins`), or nullptr with NameError or the lookup's error. The three
+// are the caller's own references: the lookups can run Python (a colliding
+// key's __eq__, a non-dict builtins' __getitem__) that re-installs the slot
+// they came from (Stage 4b carry 7a).
+PyObject* load_global(PyObject* globals, PyObject* builtins, PyObject* global) {
+    PyObject* v = PyDict_GetItemWithError(globals, global);
+    if (v != nullptr) return Py_NewRef(v);
+    if (PyErr_Occurred()) return nullptr;
+    if (PyDict_CheckExact(builtins)) {
+        v = PyDict_GetItemWithError(builtins, global);
+        if (v != nullptr) return Py_NewRef(v);
+        if (PyErr_Occurred()) return nullptr;
+    } else {
+        v = PyObject_GetItem(builtins, global);
+        if (v != nullptr) return v;
+        if (!PyErr_ExceptionMatches(PyExc_KeyError)) return nullptr;
+        PyErr_Clear();
+    }
+    return raise_name_error(global);
+}
+
+PyObject* global_call(const CallSlot& s) {
+    // Everything the call uses is taken from the slot ONCE, at entry, and
+    // held to the end (Stage 4b carry 7a): the global lookup and the call
+    // run Python that may re-install this slot, dropping the slot's
+    // references, and a call must look up and call what it was installed
+    // with, never the old target paired with a new method name. (Platform:
+    // _PyObject_GetMethod and slot_tp_getattr_hook hold no reference to the
+    // name, as get() notes.)
+    PyObject* globals = Py_NewRef(s.globals);
+    PyObject* builtins = Py_NewRef(s.builtins);
+    PyObject* global = Py_NewRef(s.global);
     PyObject* call = Py_NewRef(s.call);
-    PyObject* r = PyObject_CallMethodNoArgs(target, call);
+    PyObject* target = load_global(globals, builtins, global);
+    PyObject* r = target != nullptr ? PyObject_CallMethodNoArgs(target, call) : nullptr;
+    Py_XDECREF(target);
     Py_DECREF(call);
-    Py_DECREF(target);
+    Py_DECREF(global);
+    Py_DECREF(builtins);
+    Py_DECREF(globals);
     return r;
 }
 
@@ -533,6 +552,89 @@ PyObject* install_global_call(PyObject*, PyObject* const* args, Py_ssize_t nargs
     Py_RETURN_NONE;
 }
 
+// ── Fixed-function getters (Stage 4b) ─────────────────────────────────────
+// install_fixed_getter(cls, method_name, getter_id, doc) puts on `cls` a
+// method_descriptor bound to ONE C function from kFixed, chosen by
+// `getter_id`: a getter whose body is C code of its own (a store read, a
+// row read, a computation) rather than an attribute read. The function is
+// the same for every class it is installed on (no per-install state), so a
+// subclass that inherits the descriptor calls exactly it. Ordinary class
+// attribute, as the slot getters (no gate, no per-call check). Our design.
+
+// The test entries (prove the mechanism; tests/unit/test_c_getters.py).
+PyObject* test_combat_enabled(PyObject* /*self*/, PyObject* /*unused*/) {
+    const int on = combat_enabled();
+    return on < 0 ? nullptr : PyBool_FromLong(on);
+}
+
+PyObject* test_echo_arg(PyObject* self, PyObject* arg) {
+    return PyTuple_Pack(2, self, arg);
+}
+
+struct Fixed {
+    const char* id;
+    PyCFunction fn;
+    int flags;  // METH_NOARGS or METH_O
+};
+
+const Fixed kFixed[] = {
+    {"_test_combat_enabled", &test_combat_enabled, METH_NOARGS},
+    {"_test_echo_arg", &test_echo_arg, METH_O},
+};
+
+// install_fixed_getter(cls, method_name, getter_id, doc) -> None
+PyObject* install_fixed_getter(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 4) {
+        PyErr_Format(PyExc_TypeError,
+                     "install_fixed_getter(cls, method_name, getter_id, doc) "
+                     "takes 4 arguments (%zd given)", nargs);
+        return nullptr;
+    }
+    PyObject* cls = args[0];
+    if (!PyType_Check(cls)) {
+        PyErr_Format(PyExc_TypeError, "install_fixed_getter: cls must be a class, not %.100s",
+                     Py_TYPE(cls)->tp_name);
+        return nullptr;
+    }
+    static const char* const what[] = {"", "method_name", "getter_id", "doc"};
+    for (int i = 1; i < 4; ++i) {
+        if (!PyUnicode_Check(args[i])) {
+            PyErr_Format(PyExc_TypeError, "install_fixed_getter: %s must be str, not %.100s",
+                         what[i], Py_TYPE(args[i])->tp_name);
+            return nullptr;
+        }
+    }
+    const char* name_utf8 = PyUnicode_AsUTF8(args[1]);
+    const char* id_utf8 = PyUnicode_AsUTF8(args[2]);
+    const char* doc_utf8 = PyUnicode_AsUTF8(args[3]);
+    if (name_utf8 == nullptr || id_utf8 == nullptr || doc_utf8 == nullptr) return nullptr;
+    const Fixed* f = nullptr;
+    for (const Fixed& e : kFixed) {
+        if (std::strcmp(e.id, id_utf8) == 0) {
+            f = &e;
+            break;
+        }
+    }
+    if (f == nullptr) {
+        PyErr_Format(PyExc_KeyError, "install_fixed_getter: no fixed getter %R", args[2]);
+        return nullptr;
+    }
+    auto d = std::make_unique<Def>();
+    d->name = name_utf8;
+    d->doc = doc_utf8;
+    d->def = PyMethodDef{d->name.c_str(), f->fn, f->flags, d->doc.c_str()};
+    PyObject* descr = PyDescr_NewMethod(reinterpret_cast<PyTypeObject*>(cls), &d->def);
+    if (descr == nullptr) return nullptr;
+    defs().push_back(std::move(d));
+    // The name is held for the set (a metaclass __setattr__ runs Python).
+    PyObject* method = Py_NewRef(args[1]);
+    const int rc = PyObject_SetAttr(cls, method, descr);
+    Py_DECREF(method);
+    Py_DECREF(descr);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 // slot_getter_path(obj, cls, method_name) -> "dict" | "getattr": the path a
 // call of the getter installed as cls.method_name takes on `obj` now (the
 // same decision as the call; reads nothing it would not). Tests only.
@@ -566,9 +668,11 @@ PyObject* slot_getter_pool(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 }
 
 // method_getter_target(descr) -> None | (cls, method_name, reads): what a
-// descriptor made by install_slot_getter / install_global_call calls now,
-// found by its C function: the class and method name it was installed as,
-// and the attribute it reads (or "<global>.<call>()" for a global call).
+// descriptor made by install_slot_getter / install_global_call /
+// install_fixed_getter calls now, found by its C function: the class and
+// method name it was installed as, and the attribute it reads (or
+// "<global>.<call>()" for a global call, "fixed:<getter_id>" for a fixed
+// getter).
 // None for anything else, a builtin method_descriptor included.
 // c_getters.install_all() checks the table with it.
 PyObject* method_getter_target(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
@@ -591,6 +695,16 @@ PyObject* method_getter_target(PyObject*, PyObject* const* args, Py_ssize_t narg
         if (reads == nullptr) return nullptr;
         return Py_BuildValue("(OON)", s.owner, s.method, reads);
     }
+    // A fixed getter's function is shared, so the class and name are the
+    // descriptor's own (what PyDescr_NewMethod was given at install).
+    for (const Fixed& e : kFixed) {
+        if (e.fn != f) continue;
+        auto* descr = reinterpret_cast<PyDescrObject*>(args[0]);
+        PyObject* reads = PyUnicode_FromFormat("fixed:%s", e.id);
+        if (reads == nullptr) return nullptr;
+        return Py_BuildValue("(OON)", reinterpret_cast<PyObject*>(descr->d_type),
+                             descr->d_name, reads);
+    }
     Py_RETURN_NONE;
 }
 
@@ -610,6 +724,10 @@ PyMethodDef kDefs[] = {
      "exactly `return <global_name>.<call_name>()` with `globals` as the "
      "function's globals, the global looked up at call time "
      "(method_getters.h)."},
+    {"install_fixed_getter", fast<install_fixed_getter>(), METH_FASTCALL,
+     "install_fixed_getter(cls, method_name, getter_id, doc): put on `cls` a "
+     "C method descriptor `method_name` bound to the fixed C getter "
+     "`getter_id` (method_getters.h)."},
     {"slot_getter_path", fast<slot_getter_path>(), METH_FASTCALL,
      "slot_getter_path(obj, cls, method_name) -> 'dict' | 'getattr': the "
      "path the installed getter takes on `obj` (tests)."},
@@ -621,6 +739,37 @@ PyMethodDef kDefs[] = {
 };
 
 }  // namespace
+
+int combat_enabled() {
+    // native_combat's module dict, held for good (an owned reference taken
+    // once, by import, on the first call). A monkeypatch or a module-level
+    // assignment writes this same dict, so the read is always current; there
+    // is no C copy of the flag (spec 4b §2.1, our design).
+    static PyObject* dict = nullptr;
+    static PyObject* name = PyUnicode_InternFromString("_enabled");
+    if (dict == nullptr) {
+        PyObject* m = PyImport_ImportModule("engine.appc.native_combat");
+        if (m == nullptr) return -1;
+        dict = Py_NewRef(PyModule_GetDict(m));
+        Py_DECREF(m);
+    }
+    // An exact, interned str looked up in a module dict: no Python runs
+    // (its keys are str).
+    PyObject* v = PyDict_GetItemWithError(dict, name);
+    if (v == Py_True) return 1;
+    if (v == Py_False) return 0;
+    if (v == nullptr) {
+        if (PyErr_Occurred()) return -1;
+        // `if _enabled:` with the global deleted (tests only).
+        raise_name_error(name);
+        return -1;
+    }
+    // Truthiness, as `if _enabled:`; held, since __bool__ may rebind it.
+    Py_INCREF(v);
+    const int r = PyObject_IsTrue(v);
+    Py_DECREF(v);
+    return r;
+}
 
 std::span<PyMethodDef> method_defs() { return kDefs; }
 

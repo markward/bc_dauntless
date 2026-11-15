@@ -54,4 +54,26 @@ inline PyObject* k1_built_dict(PyObject* o) {
     return k2_dict_of(o);  // a tp_dictoffset slot: read, never built
 }
 
+// k1_built_dict with the managed-dict case read in place (3.11-3.14), forced
+// inline: the combat scans call it per object per tick, and a Debug (-O0)
+// build otherwise pays a call for it and for each CPython accessor. Moved
+// here from host_bindings.cc (Stage 4b) for the C method getters.
+#if defined(__clang__) || defined(__GNUC__)
+inline __attribute__((always_inline))
+#else
+inline
+#endif
+PyObject* k0_dict_of(PyObject* o) {
+#if PY_VERSION_HEX >= 0x030B0000 && PY_VERSION_HEX < 0x030F0000 && \
+    !defined(Py_GIL_DISABLED)
+    if (o->ob_type->tp_flags & Py_TPFLAGS_MANAGED_DICT) {
+        const std::uintptr_t sl = reinterpret_cast<std::uintptr_t*>(o)[-3];
+        if (sl == 0 || (sl & 1u) != 0) return nullptr;
+        PyObject* d = reinterpret_cast<PyObject*>(sl);
+        return d->ob_type == &PyDict_Type ? d : nullptr;
+    }
+#endif
+    return k1_built_dict(o);
+}
+
 }  // namespace dauntless::host

@@ -3200,10 +3200,9 @@ def _take_start_firing_surface() -> dict:
 
 _START_FIRING_SURFACE = _take_start_firing_surface()
 
-try:
-    import _dauntless_host as _host_mod
-except ImportError:  # pragma: no cover
-    _host_mod = None
+# The host extension is required (engine.core.ids imports c_getters, which
+# imports it).
+import _dauntless_host as _host_mod
 
 
 def _start_firing_stale(system, target, offset):
@@ -3211,7 +3210,4 @@ def _start_firing_stale(system, target, offset):
         "module '_dauntless_host' has no attribute 'start_firing'")
 
 
-if _host_mod is None:  # pragma: no cover
-    _start_firing = _start_firing_stale
-else:
-    _start_firing = getattr(_host_mod, "start_firing", _start_firing_stale)
+_start_firing = getattr(_host_mod, "start_firing", _start_firing_stale)

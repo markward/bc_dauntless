@@ -27,9 +27,13 @@ endif()
 # The C method getters (method_getters.cc, native App layer Stage 4a) run on
 # every SDK call of a converted App getter, so they are optimised in Debug
 # too (our design; same reason and same MSVC exception as aitree.cc above).
-if(NOT MSVC)
+# Stage 4b's getters replace Python float arithmetic and must round exactly
+# as it does, so no multiply-add may be contracted (this file only).
+if(MSVC)
+    set_source_files_properties(method_getters.cc PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
     set_source_files_properties(method_getters.cc PROPERTIES
-        COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+        COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
 endif()
 
 # Host logic with C++ tests (native/tests/host): the developer gate and the

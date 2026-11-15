@@ -182,6 +182,7 @@ def _table_class(monkeypatch, name, entries):
     monkeypatch.setattr(c_getters, "_table", lambda: tuple(
         (__name__, name, m, a, "doc " + m) for m, a in entries))
     monkeypatch.setattr(c_getters, "_global_calls", lambda: ())
+    monkeypatch.setattr(c_getters, "_fixed", lambda: ())
     monkeypatch.setattr(c_getters, "INSTALLED", ())
     return C
 
@@ -691,6 +692,200 @@ def test_a_failed_install_does_not_free_a_reentrant_install():
         pass
     _install(Later, method="P", attr="_b")  # the next fresh install
     assert inner.N() == "a"
+
+
+# ── fixed-function getters (Stage 4b) ─────────────────────────────────────
+# `_dauntless_host.install_fixed_getter(cls, method, getter_id, doc)` puts on
+# `cls` a method_descriptor bound to one C function from method_getters.cc's
+# fixed table (spec 2026-11-15-native-app-stage4b-store-getters-design.md
+# §2.1). The table's test entries prove the mechanism: "_test_combat_enabled"
+# (METH_NOARGS) answers native_combat._enabled as combat_enabled() reads it,
+# "_test_echo_arg" (METH_O) answers (self, arg).
+
+def _fixed_class(monkeypatch, name, entries):
+    """A test-local class the FIXED table names [(method, getter_id)]."""
+    C = _table_class(monkeypatch, name, [])
+    monkeypatch.setattr(c_getters, "_fixed", lambda: tuple(
+        (__name__, name, m, g, "doc " + m) for m, g in entries))
+    return C
+
+
+def test_a_fixed_getter_is_a_real_method_descriptor():
+    class C:
+        pass
+    _h.install_fixed_getter(C, "M", "_test_combat_enabled", "Is it on.")
+    d = C.__dict__["M"]
+    assert type(d).__name__ == "method_descriptor"
+    assert d.__doc__ == "Is it on."
+    assert C.M.__name__ == "M"
+    assert C.M.__qualname__.endswith("C.M")
+    with pytest.raises(TypeError):
+        C().M(1)
+    assert _h.method_getter_target(d) == (C, "M", "fixed:_test_combat_enabled")
+
+
+def test_a_meth_o_fixed_getter_takes_one_argument():
+    class C:
+        pass
+    _h.install_fixed_getter(C, "M", "_test_echo_arg", "")
+    o, a = C(), object()
+    r = o.M(a)
+    assert r[0] is o and r[1] is a
+    with pytest.raises(TypeError):
+        o.M()
+    with pytest.raises(TypeError):
+        o.M(1, 2)
+
+
+def test_an_unknown_getter_id_raises_and_installs_nothing():
+    class C:
+        pass
+    with pytest.raises(KeyError, match="no_such_getter"):
+        _h.install_fixed_getter(C, "M", "no_such_getter", "")
+    assert "M" not in vars(C)
+
+
+@pytest.mark.parametrize("args", [
+    (),
+    (object(), "M", "_test_combat_enabled", ""),
+    (int, 1, "_test_combat_enabled", ""),
+    (int, "M", 1, ""),
+    (int, "M", "_test_combat_enabled", None),
+])
+def test_install_fixed_getter_bad_arguments_raise_type_error(args):
+    with pytest.raises(TypeError):
+        _h.install_fixed_getter(*args)
+    assert "M" not in vars(int)
+
+
+def test_combat_enabled_reads_native_combat_enabled_at_call_time(monkeypatch):
+    from engine.appc import native_combat
+
+    class C:
+        pass
+    _h.install_fixed_getter(C, "M", "_test_combat_enabled", "")
+    o = C()
+    monkeypatch.setattr(native_combat, "_enabled", False)
+    assert o.M() is False
+    monkeypatch.setattr(native_combat, "_enabled", True)
+    assert o.M() is True
+    # Truthiness, as `if _enabled:` (never a value the engine writes).
+    monkeypatch.setattr(native_combat, "_enabled", 0)
+    assert o.M() is False
+    monkeypatch.setattr(native_combat, "_enabled", [1])
+    assert o.M() is True
+
+    class Raises:
+        def __bool__(self):
+            raise ZeroDivisionError("truth")
+    monkeypatch.setattr(native_combat, "_enabled", Raises())
+    with pytest.raises(ZeroDivisionError, match="truth"):
+        o.M()
+    monkeypatch.delattr(native_combat, "_enabled")
+    with pytest.raises(NameError, match="name '_enabled' is not defined"):
+        o.M()
+
+
+def test_install_all_checks_a_fixed_getter_and_records_it(monkeypatch):
+    C = _fixed_class(monkeypatch, "_ProbeFixed",
+                     [("M", "_test_combat_enabled"), ("N", "_test_echo_arg")])
+    c_getters.install(C)
+    c_getters.install_all()
+    assert c_getters.INSTALLED == (
+        (C, "M", "fixed:_test_combat_enabled"),
+        (C, "N", "fixed:_test_echo_arg"))
+    assert C().N(5)[1] == 5
+
+
+def test_install_all_raises_for_a_fixed_row_that_is_a_python_function(monkeypatch):
+    C = _fixed_class(monkeypatch, "_ProbeFixedPy",
+                     [("M", "_test_combat_enabled")])
+    C.M = lambda self: True
+    with pytest.raises(RuntimeError, match=r"_ProbeFixedPy.M \(function\)"):
+        c_getters.install_all()
+    assert c_getters.INSTALLED == ()
+
+
+def test_install_all_raises_for_a_fixed_row_bound_to_another_function(monkeypatch):
+    C = _fixed_class(monkeypatch, "_ProbeFixedOther",
+                     [("M", "_test_combat_enabled")])
+    _h.install_fixed_getter(C, "M", "_test_echo_arg", "")
+    with pytest.raises(RuntimeError,
+                       match=r"_ProbeFixedOther.M \(reads fixed:_test_echo_arg\)"):
+        c_getters.install_all()
+    # A slot getter reading an attribute of the id's name is not it either.
+    _h.install_slot_getter(C, "M", "_test_combat_enabled", "")
+    with pytest.raises(RuntimeError,
+                       match=r"_ProbeFixedOther.M \(reads _test_combat_enabled\)"):
+        c_getters.install_all()
+
+
+def test_install_all_raises_for_a_fixed_getter_installed_for_another_class(monkeypatch):
+    C = _fixed_class(monkeypatch, "_ProbeFixedCopied",
+                     [("M", "_test_combat_enabled")])
+
+    class Other:
+        pass
+    _h.install_fixed_getter(Other, "M", "_test_combat_enabled", "")
+    C.M = vars(Other)["M"]
+    with pytest.raises(RuntimeError,
+                       match=r"_ProbeFixedCopied.M \(installed as "):
+        c_getters.install_all()
+
+
+# Carry 7a (recon §7a): load_global / global_call held the slot's globals,
+# builtins, global name and call name only through the slot, so Python run
+# by the builtins lookup could re-install the slot mid-call: the call then
+# paired the OLD target with the NEW method name, and a NameError formatted
+# the new (or a freed) global name.
+def test_a_global_call_reinstalled_by_its_builtins_lookup_keeps_its_target():
+    r = _run_isolated("""
+    import _dauntless_host as h
+
+    def fresh(*parts):
+        return "".join(parts)
+
+    class Owner:
+        pass
+
+    class OldMgr:
+        def get_time(self):
+            return "old target, old name"
+        def other_call(self):
+            return "old target, NEW name"
+
+    class NewMgr:
+        def other_call(self):
+            return "new target, new name"
+
+    def reinstall():
+        h.install_global_call(Owner, "M", {"mgr2": NewMgr()},
+                              fresh("mg", "r2"), fresh("other", "_call"), "d")
+
+    class Builtins:
+        # Not a dict: load_global's PyObject_GetItem runs this.
+        def __init__(self, mode):
+            self.mode = mode
+        def __getitem__(self, name):
+            reinstall()
+            if self.mode == "miss":
+                raise KeyError(name)
+            return OldMgr()
+
+    for mode in ("hit", "miss"):
+        h.install_global_call(Owner, "M", {"__builtins__": Builtins(mode)},
+                              fresh("mg", "r"), fresh("get", "_time"), "d")
+        o = Owner()
+        try:
+            print(o.M())
+        except NameError as e:
+            print("NameError", e, e.name)
+        print(o.M())
+    """)
+    assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+    assert r.stdout.splitlines() == [
+        "old target, old name", "new target, new name",
+        "NameError name 'mgr' is not defined mgr", "new target, new name"]
 
 
 # ── the microbenchmark (reported, never asserted) ─────────────────────────

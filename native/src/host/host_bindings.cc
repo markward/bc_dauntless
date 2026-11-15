@@ -14,6 +14,7 @@
 #include "native_roster.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
+#include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
 
@@ -5440,19 +5441,8 @@ const K0ScanNames& k0_scan_names() {
 #define K0_INLINE inline
 #endif
 
-// k1_built_dict, the managed-dict case read in place (3.11-3.13).
-K0_INLINE PyObject* k0_dict_of(PyObject* o) {
-#if PY_VERSION_HEX >= 0x030B0000 && PY_VERSION_HEX < 0x030F0000 && \
-    !defined(Py_GIL_DISABLED)
-    if (o->ob_type->tp_flags & Py_TPFLAGS_MANAGED_DICT) {
-        const std::uintptr_t sl = reinterpret_cast<std::uintptr_t*>(o)[-3];
-        if (sl == 0 || (sl & 1u) != 0) return nullptr;
-        PyObject* d = reinterpret_cast<PyObject*>(sl);
-        return d->ob_type == &PyDict_Type ? d : nullptr;
-    }
-#endif
-    return k1_built_dict(o);
-}
+// k1_built_dict, the managed-dict case read in place: instance_dict.h.
+using dauntless::host::k0_dict_of;
 
 // `t`'s version tag, assigned if it has none (0: none can be).
 unsigned int k0_type_tag(PyTypeObject* t) {
@@ -5463,20 +5453,8 @@ unsigned int k0_type_tag(PyTypeObject* t) {
                : 0u;
 }
 
-// `d`'s "_nslot" as a handle of `kind`, or -1.
-std::int64_t k0_handle(PyObject* d, std::int64_t kind) {
-    PyObject* hs = PyDict_GetItemWithError(d, k0_scan_names().nslot);
-    if (hs == nullptr || !PyLong_Check(hs)) {
-        PyErr_Clear();
-        return -1;
-    }
-    const long long v = PyLong_AsLongLong(hs);
-    if (v == -1 && PyErr_Occurred()) {
-        PyErr_Clear();
-        return -1;
-    }
-    return (v >= 0 && (v >> 60) == kind) ? v : -1;
-}
+// `d`'s "_nslot" as a handle of `kind`, or -1: app_rows.h.
+using dauntless::host::k0_handle;
 
 // The begin's ship handles: each ship's "_nslot" as an Object handle, -1
 // for a ship with no built dict or no row (the kernel's no_row). `ships` a
@@ -5526,36 +5504,8 @@ bool k0_ship_handles(PyObject* ships, std::vector<std::int64_t>& out) {
 // are emptied after every call, so it holds nothing alive between calls
 // and every call resolves its handles afresh, as a fresh walk would.
 
-// _dmg_handle(o, kind): 1 with `*h` (-1 for None); 0 the mirror cannot
-// name it (None in Python); -1 not decided here (no error set).
-int dmg_fast_handle(PyObject* o, dauntless::combat::Kind kind,
-                    std::int64_t* h) {
-    if (o == Py_None) {
-        *h = -1;
-        return 1;
-    }
-    if (_PyObject_GetDictPtr(o) == nullptr) return -1;
-    PyObject* d = k2_dict_of(o);
-    if (d == nullptr) return -1;
-    PyObject* s = PyDict_GetItemWithError(d, k2_scan_names().nslot);
-    if (s == nullptr) {
-        if (PyErr_Occurred()) {
-            PyErr_Clear();
-            return -1;
-        }
-        return 0;
-    }
-    if (!PyLong_CheckExact(s)) return -1;
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
-    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return -1;
-    }
-    if (v < 0 || ((v >> 60) & 7) != static_cast<long long>(kind)) return 0;
-    *h = v;
-    return 1;
-}
+// _dmg_handle(o, kind): app_rows.h.
+using dauntless::host::dmg_fast_handle;
 
 // _dmg_held(o): 1 with `*h` (-1 None, -2 unnamed); -1 not decided here.
 int dmg_fast_held(PyObject* o, std::int64_t* h) {
@@ -5849,17 +5799,30 @@ PyObject* make_point(double x, double y, double z) {
     return obj;
 }
 
-static void point_register_impl(py::object cls) {
-    auto bad = [](const char* why) {
-        throw py::value_error(std::string("point_register: ") + why);
+// The checks point_register and matrix_register share: `cls` is a plain
+// engine.appc.math __slots__ class whose slots are exactly `names`, in
+// order, each a writable object member inside the object, with no dict,
+// weaklist, base class, own __new__ or extra size. Fills `off` with the
+// slot offsets; throws ValueError("<who>: <why>") otherwise.
+static void check_slots_layout(py::object cls, const char* who,
+                               const char* const* names, std::size_t n,
+                               Py_ssize_t* off) {
+    auto bad = [who](const std::string& why) {
+        throw py::value_error(std::string(who) + ": " + why);
     };
     if (!PyType_Check(cls.ptr())) bad("not a class");
     auto* t = reinterpret_cast<PyTypeObject*>(cls.ptr());
     py::dict d = py::reinterpret_borrow<py::dict>(t->tp_dict);
     if (!d.contains("__slots__")) bad("no __slots__");
-    py::tuple want = py::make_tuple("x", "y", "z");
+    py::tuple want(n);
+    std::string shown = "(";
+    for (std::size_t i = 0; i < n; ++i) {
+        want[i] = py::str(names[i]);
+        shown += std::string(i ? ", '" : "'") + names[i] + "'";
+    }
+    shown += ")";
     if (!py::reinterpret_borrow<py::object>(d["__slots__"]).equal(want))
-        bad("__slots__ is not ('x', 'y', 'z')");
+        bad("__slots__ is not " + shown);
     if (d.contains("__new__")) bad("defines __new__");
     if (!d.contains("__init__")) bad("no __init__");
     py::object init = d["__init__"];
@@ -5872,12 +5835,9 @@ static void point_register_impl(py::object cls) {
         bad("has a dict or weaklist");
     if (t->tp_base != &PyBaseObject_Type) bad("has a base class");
     if (t->tp_basicsize !=
-        static_cast<Py_ssize_t>(sizeof(PyObject) + 3 * sizeof(PyObject*)))
+        static_cast<Py_ssize_t>(sizeof(PyObject) + n * sizeof(PyObject*)))
         bad("unexpected object size");
-    PointLayout fresh;
-    fresh.type = t;
-    const char* names[3] = {"x", "y", "z"};
-    for (int i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
         PyObject* desc = PyDict_GetItemString(t->tp_dict, names[i]);
         if (!desc || !PyObject_TypeCheck(desc, &PyMemberDescr_Type))
             bad("slot is not a member descriptor");
@@ -5888,11 +5848,75 @@ static void point_register_impl(py::object cls) {
             m->offset + static_cast<Py_ssize_t>(sizeof(PyObject*)) >
                 t->tp_basicsize)
             bad("slot offset out of range");
-        fresh.off[i] = m->offset;
+        off[i] = m->offset;
     }
+}
+
+static void point_register_impl(py::object cls) {
+    static const char* const names[3] = {"x", "y", "z"};
+    PointLayout fresh;
+    check_slots_layout(cls, "point_register", names, 3, fresh.off);
+    fresh.type = reinterpret_cast<PyTypeObject*>(cls.ptr());
     // Hold the class: the cache keeps a raw pointer.
     Py_INCREF(cls.ptr());
     PointLayout& l = point_layout();
+    if (l.type) Py_DECREF(reinterpret_cast<PyObject*>(l.type));
+    l = fresh;
+}
+
+// ── The native TGMatrix3 constructor (native App layer Stage 4b) ──────────
+// make_point's twin for engine.appc.math.TGMatrix3: nine PyObject* slots,
+// m00..m22 row-major, checked once at matrix_register (the same checks).
+// make_matrix (app_rows.h) allocates with the type's own tp_alloc and writes
+// nine fresh floats, so no __init__ runs and the result is bit-identical to
+// TGMatrix3() + set_from_tuple (whose float() of a float is that float).
+// Unlike make_point it reports failure the C way (nullptr, error set): its
+// callers are raw C functions (the C method getters). Intentionally leaked
+// state (no destructor at shutdown).
+struct MatrixLayout {
+    PyTypeObject* type = nullptr;
+    Py_ssize_t off[9] = {};
+};
+static MatrixLayout& matrix_layout() {
+    static MatrixLayout* l = new MatrixLayout();
+    return *l;
+}
+
+PyObject* make_matrix(const double m[9]) {
+    const MatrixLayout& l = matrix_layout();
+    if (!l.type) {
+        PyErr_SetString(PyExc_RuntimeError, "make_matrix: no TGMatrix3 registered");
+        return nullptr;
+    }
+    PyObject* f[9] = {};
+    for (int i = 0; i < 9; ++i) {
+        f[i] = PyFloat_FromDouble(m[i]);
+        if (f[i] == nullptr) {
+            for (int j = 0; j < i; ++j) Py_DECREF(f[j]);
+            return nullptr;
+        }
+    }
+    PyObject* obj = l.type->tp_alloc(l.type, 0);
+    if (obj == nullptr) {
+        for (PyObject* v : f) Py_DECREF(v);
+        if (!PyErr_Occurred()) PyErr_NoMemory();
+        return nullptr;
+    }
+    char* base = reinterpret_cast<char*>(obj);
+    for (int i = 0; i < 9; ++i)
+        *reinterpret_cast<PyObject**>(base + l.off[i]) = f[i];
+    return obj;
+}
+
+static void matrix_register_impl(py::object cls) {
+    static const char* const names[9] = {"m00", "m01", "m02", "m10", "m11",
+                                         "m12", "m20", "m21", "m22"};
+    MatrixLayout fresh;
+    check_slots_layout(cls, "matrix_register", names, 9, fresh.off);
+    fresh.type = reinterpret_cast<PyTypeObject*>(cls.ptr());
+    // Hold the class: the cache keeps a raw pointer.
+    Py_INCREF(cls.ptr());
+    MatrixLayout& l = matrix_layout();
     if (l.type) Py_DECREF(reinterpret_cast<PyObject*>(l.type));
     l = fresh;
 }
@@ -8055,7 +8079,6 @@ struct Host {
     PyObject* scale_field;   // ObjectClass.__dict__["_scale"] (held)
     PyObject* object_getattribute;  // object.__dict__["__getattribute__"]
     PyObject* planet;        // engine.appc.planet
-    PyObject* stale_error;   // engine.appc.transform_store.StaleHandleError
     PyObject* reads_radius;  // ai_native.reader_contract("GetRadius")
 };
 
@@ -8099,11 +8122,9 @@ Host& host() {
         Py_DECREF(oc);
         p->planet = PyImport_ImportModule("engine.appc.planet");
         if (p->planet == nullptr) throw py::error_already_set();
-        PyObject* ts = PyImport_ImportModule("engine.appc.transform_store");
-        if (ts == nullptr) throw py::error_already_set();
-        p->stale_error = PyObject_GetAttrString(ts, "StaleHandleError");
-        Py_DECREF(ts);
-        if (p->stale_error == nullptr) throw py::error_already_set();
+        // Fetched now, as before it moved to app_rows.h.
+        if (dauntless::host::stale_handle_error() == nullptr)
+            throw py::error_already_set();
         PyObject* ai_native = PyImport_ImportModule("engine.appc.ai_native");
         if (ai_native == nullptr) throw py::error_already_set();
         PyObject* c = PyObject_CallMethod(ai_native, "reader_contract", "s", "GetRadius");
@@ -8297,31 +8318,9 @@ double coordinate(PyObject* o) {
 }
 
 // StaleHandleError(msg) from <the pending exception>: the store wrapper's
-// `raise StaleHandleError(str(exc)) from exc`.
+// `raise StaleHandleError(str(exc)) from exc` (app_rows.h), thrown.
 void raise_stale_from_pending() {
-    PyObject *type, *value, *tb;
-    PyErr_Fetch(&type, &value, &tb);
-    PyErr_NormalizeException(&type, &value, &tb);
-    if (tb != nullptr) PyException_SetTraceback(value, tb);
-    Py_XDECREF(type);
-    Py_XDECREF(tb);
-    PyObject* msg = PyObject_Str(value);
-    if (msg == nullptr) {
-        Py_DECREF(value);
-        throw py::error_already_set();
-    }
-    PyObject* err = PyObject_CallOneArg(host().stale_error, msg);
-    Py_DECREF(msg);
-    if (err == nullptr) {
-        Py_DECREF(value);
-        throw py::error_already_set();
-    }
-    Py_INCREF(value);
-    PyException_SetContext(err, value);  // steals one reference
-    PyException_SetCause(err, value);    // steals the other
-    // PyErr_Restore, not PyErr_SetObject: SetObject re-chains the exception
-    // being handled by an enclosing `except` over the __context__ set above.
-    PyErr_Restore(Py_NewRef(host().stale_error), err, nullptr);
+    dauntless::host::set_stale_from_pending();
     throw py::error_already_set();
 }
 
@@ -17076,6 +17075,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("point_register", &point_register_impl);
     m.def("point_make", [](double x, double y, double z) {
         return py::reinterpret_steal<py::object>(make_point(x, y, z));
+    });
+    m.def("matrix_register", &matrix_register_impl);
+    m.def("matrix_make", [](double a, double b, double c, double d, double e,
+                            double f, double g, double h, double i) {
+        const double m9[9] = {a, b, c, d, e, f, g, h, i};
+        PyObject* r = make_matrix(m9);
+        if (r == nullptr) throw py::error_already_set();
+        return py::reinterpret_steal<py::object>(r);
     });
     m.def("bench_set_point_class",
           [](py::object cls) { bench_point_class() = std::move(cls); });

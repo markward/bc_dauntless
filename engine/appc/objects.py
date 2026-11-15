@@ -14,7 +14,6 @@ import weakref
 from engine.appc import c_getters as _c_getters
 from engine.appc import collision_state
 from engine.appc import native_combat
-from engine.appc import object_types as _object_types
 from engine.appc.events import TGEventHandlerObject
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.transform_store import (
@@ -105,36 +104,6 @@ def _release_transform_slot(store, handle, nslot=None) -> None:
 
 
 _ISTYPEOF_CACHE: dict = {}
-
-
-def _is_type_of_py(obj, cls, cache):
-    # The reference body; the native one (host_bindings.cc istype::) answers
-    # the same, and keeps `cache` (keyed (type, cls), emptied when the
-    # object_types generation moves). Never called at run time: the host
-    # extension is required (Stage 4a), so _is_type_of is always native.
-    global _ISTYPEOF_GEN
-    tc = type(cls)
-    if tc is not int and not isinstance(cls, type):
-        # bool/float hash equal to an int tag, and each App.CT_<undefined>
-        # lookup is a fresh stub: neither may share or fill the cache.
-        c = _object_types.resolve_class(cls)
-        return 1 if isinstance(c, type) and isinstance(obj, c) else 0
-    gen = _object_types._GENERATION
-    if gen != _ISTYPEOF_GEN:
-        cache.clear()
-        _ISTYPEOF_GEN = gen
-    key = (type(obj), cls)
-    ans = cache.get(key)
-    if ans is not None:
-        return ans
-    c = _object_types.resolve_class(cls)
-    ans = 1 if isinstance(c, type) and isinstance(obj, c) else 0
-    if _object_types._GENERATION == gen:
-        cache[key] = ans
-    return ans
-
-
-_ISTYPEOF_GEN = -1
 
 
 def _is_type_of_stale(obj, cls, cache):

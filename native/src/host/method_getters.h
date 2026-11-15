@@ -52,14 +52,26 @@
 // then the method called as LOAD_METHOD calls it. Tests replace the global
 // and its method, and both steer it.
 //
+// install_fixed_getter(cls, method_name, getter_id, doc) (Stage 4b; spec
+// docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md
+// §2.1) puts on `cls` a method_descriptor bound to one C function from
+// method_getters.cc's fixed table (kFixed), METH_NOARGS or METH_O: a getter
+// whose body is its own C code (a store or row read, a computation). The
+// function carries no per-install state, so it is the same for every class
+// it is installed on; an unknown getter_id raises KeyError. The table is
+// engine/appc/c_getters.py's _fixed(). method_getters.cc builds with
+// -ffp-contract=off, so its float arithmetic rounds as Python's does.
+//
 // Python surface (raw METH_FASTCALL):
 //   install_slot_getter(cls, method_name, attr_name, doc) -> None
 //   install_global_call(cls, method_name, globals, global_name, call_name,
 //                       doc) -> None
+//   install_fixed_getter(cls, method_name, getter_id, doc) -> None
 //   slot_getter_path(obj, cls, method_name) -> "dict" | "getattr"   (tests)
 //   slot_getter_pool() -> (trampolines used, capacity)              (tests)
 //   method_getter_target(descr) -> None | (cls, method_name, reads)
-//                                     (c_getters.install_all's check)
+//                                     (c_getters.install_all's check;
+//                                     reads "fixed:<id>" for a fixed getter)
 #pragma once
 
 #include <Python.h>
@@ -70,5 +82,14 @@ namespace dauntless::host::method_getters {
 
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();
+
+// native_combat._enabled as `if _enabled:` reads it: 1 true, 0 false, -1
+// with a Python error set. One exact-str lookup in native_combat's module
+// dict, held from the first call (imported then); no Python runs unless the
+// value is not exactly True/False (then its truthiness, as Python's) or the
+// first call imports. Never a C copy of the flag (spec 4b §2.1): a
+// monkeypatch steers it. Every owned-field read in a C getter tests it
+// first, as the descriptors' __get__ does (pre-configure mode stays).
+int combat_enabled();
 
 }  // namespace dauntless::host::method_getters
