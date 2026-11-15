@@ -56,6 +56,8 @@ OWNED_NAMES = frozenset({
     "_radiation_out", "_hurtable",
     # Stage 3d: the two fields the native damage chain writes.
     "_condition", "_threshold_state",
+    # Stage 4b: the death family (objects.py DamageableObject).
+    "_dead", "_dying", "_life_time",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

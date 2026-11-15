@@ -159,7 +159,7 @@ def _fixed() -> tuple:
         obj + ("GetRotation", "ObjectClass.GetRotation",
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
-    ) + _row_getters()
+    ) + _row_getters() + _death_getters()
 
 
 def _row_getters() -> tuple:
@@ -224,6 +224,29 @@ def _row_getters() -> tuple:
                 "appeared. The cloak is asked\nthrough its own IsCloaked."),
         cloak + ("IsCloaked", "CloakingSubsystem.IsCloaked",
                  "1 when the cloak state is CLOAK_CLOAKED, else 0."),
+    )
+
+
+def _death_getters() -> tuple:
+    """The death family (Stage 4b Task 4): `_dead`, `_dying` and
+    `_life_time` are C++-owned (native_combat.OwnedScalar; the row while it
+    owns them, else the instance dict), read exactly as their descriptors
+    read them."""
+    dmg = ("engine.appc.objects", "DamageableObject")
+    return (
+        dmg + ("IsDead", "DamageableObject.IsDead",
+               "1 if the object is dead (SetDead), else 0."),
+        dmg + ("IsDying", "DamageableObject.IsDying",
+               "1 if the object is dying, else 0: `_dying` (the combat "
+               "death path,\nship_death, sets it) or a life time below "
+               "objects.DYING_THRESHOLD\n(BC derives IsDying from m_lifeTime "
+               "< g_dyingThreshold; a finite\nSetLifeTime counts down to "
+               "removal). The threshold is objects'\nglobal, read at call "
+               "time; `_life_time` is not read when `_dying`\nis true."),
+        dmg + ("GetLifeTime", "DamageableObject.GetLifeTime",
+               "The life time countdown (BC m_lifeTime): LIFETIME_UNSET "
+               "(1e30) until\nSetLifeTime; Effects.DeathExplosion reads it "
+               "to size the explosion."),
     )
 
 

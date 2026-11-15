@@ -237,3 +237,34 @@ ROW_GETTERS = {
     ("ShipClass", "IsCloaked"): ShipClass_IsCloaked,
     ("CloakingSubsystem", "IsCloaked"): CloakingSubsystem_IsCloaked,
 }
+
+
+# ── Task 4: the death family (engine/appc/objects.py, DamageableObject) ─────
+# The three bodies, verbatim, and the module constant IsDying read
+# (objects.DYING_THRESHOLD, a global looked up at call time: a test that
+# patches objects' copy patches this one too).
+
+DYING_THRESHOLD = 1.0e6
+
+
+def DamageableObject_IsDying(self) -> int:
+    # Faithful: BC derives IsDying from m_lifeTime < g_dyingThreshold. The
+    # combat death path (ship_death) also sets _dying directly; OR them so
+    # one IsDying signal serves both drivers.
+    return 1 if (self._dying or self._life_time < DYING_THRESHOLD) else 0
+
+
+def DamageableObject_GetLifeTime(self) -> float:
+    return self._life_time
+
+
+def DamageableObject_IsDead(self) -> int:
+    return 1 if self._dead else 0
+
+
+#: The Task 4 getters: method name -> its frozen DamageableObject body.
+DEATH_GETTERS = {
+    "IsDead": DamageableObject_IsDead,
+    "IsDying": DamageableObject_IsDying,
+    "GetLifeTime": DamageableObject_GetLifeTime,
+}

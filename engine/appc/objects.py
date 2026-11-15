@@ -906,10 +906,16 @@ class DamageableObject(PhysicsObjectClass):
     plumb template values onto the live ship + subsystem instances.
     """
 
-    # Mirrored into the native combat row on every write (native_combat).
-    _dying = native_combat.NativeField(bool)
-    _dead = native_combat.NativeField(bool)
-    _life_time = native_combat.NativeField(float)
+    # The death family: owned by the C++ mirror row (native App layer Stage
+    # 4b, the Stage 3d `_condition` pattern; our design). While the object
+    # has a row and the mirror is on, the row is the only copy, so the C++
+    # readers (fire_gates ship_dead, the kernels, the render feed) see a
+    # write the same tick. Writers stay attribute writes. Accepted [ours]:
+    # `_dead` / `_dying` read back as a bool; a value the row cannot hold (a
+    # string life time) raises TypeError at the assignment.
+    _dying = native_combat.OwnedScalar(bool)
+    _dead = native_combat.OwnedScalar(bool)
+    _life_time = native_combat.OwnedScalar(float)
 
     # The death splash (SetSplashDamage), mirrored with the hit's other
     # inputs (native damage Task 4); ship_death reads it at delivery, in
@@ -953,11 +959,8 @@ class DamageableObject(PhysicsObjectClass):
         return self._property_set
 
     # ── Lifecycle state (App.py:5363-5365) ───────────────────────────────────
-    def IsDying(self) -> int:
-        # Faithful: BC derives IsDying from m_lifeTime < g_dyingThreshold. The
-        # combat death path (ship_death) also sets _dying directly; OR them so
-        # one IsDying signal serves both drivers.
-        return 1 if (self._dying or self._life_time < DYING_THRESHOLD) else 0
+    # IsDying, GetLifeTime and IsDead are C method descriptors (Stage 4b):
+    # engine/appc/c_getters.py's _fixed() table.
 
     def SetLifeTime(self, value) -> None:
         """SDK ``DamageableObject_SetLifeTime`` (App.py). Sets the lifetime
@@ -975,9 +978,6 @@ class DamageableObject(PhysicsObjectClass):
             object_lifetime.register(self)
         self._note_dying_edge(was_dying)
 
-    def GetLifeTime(self) -> float:
-        return self._life_time
-
     def SetDying(self, v) -> None:
         was_dying = self.IsDying()
         self._dying = bool(v)
@@ -993,9 +993,6 @@ class DamageableObject(PhysicsObjectClass):
         if self.IsDying() != was_dying:
             from engine.appc import contact_refresh
             contact_refresh.mark_dirty("dying")
-
-    def IsDead(self) -> int:
-        return 1 if self._dead else 0
 
     def SetDead(self, v=True) -> None:
         # Single-arg form (truthy) and zero-arg form (sets dead) both used.
@@ -1182,6 +1179,9 @@ class DamageableObject(PhysicsObjectClass):
         write_condition(self, subsystem, 0.0)
         if hasattr(subsystem, "SetDestroyed"):
             subsystem.SetDestroyed(True)
+
+
+_c_getters.install(DamageableObject)
 
 
 class ObjectGroup(TGEventHandlerObject):

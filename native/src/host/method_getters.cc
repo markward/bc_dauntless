@@ -1205,14 +1205,17 @@ int peek_nslot(PyObject* d, long long* h) {
 }
 
 // The instance's fast-path state for an owned read: the dict, `_enabled`
-// and `_nslot`. 1 fast (all set), 0 generic, -1 error.
+// and `_nslot`. 1 fast (all set), 0 generic, -1 error. `_enabled` is
+// decided FIRST: its very first read imports native_combat, which runs
+// Python, and the instance dict is borrowed, so it is taken only after the
+// last point where Python can run (Stage 4b Task 4, a Task 3 review carry).
 int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* on, int* has, long long* h) {
     if (resolve_field(f) < 0) return -1;
-    *d = fast_dict(f, self);
-    if (*d == nullptr) return 0;
     *on = enabled_exact();
     if (*on < 0) return -1;
     if (*on == 2) return 0;
+    *d = fast_dict(f, self);
+    if (*d == nullptr) return 0;
     *has = peek_nslot(*d, h);
     return *has < 0 ? 0 : 1;
 }
@@ -1726,6 +1729,111 @@ PyObject* cloak_is_cloaked(PyObject* self, PyObject*) {
     return eq < 0 ? nullptr : PyLong_FromLong(eq);
 }
 
+// ── The death family (Stage 4b Task 4) ─────────────────────────────────────
+// DamageableObject.IsDead / IsDying / GetLifeTime over the C++-owned `_dead`,
+// `_dying`, `_life_time` (OwnedScalar bool, bool, float), each exactly its
+// deleted body (oracle_app_getters.py DEATH_GETTERS): the same reads in the
+// same order, each truth tested once, as the bytecode does
+// (POP_JUMP_IF_TRUE / _FALSE), and `_life_time` not read when `_dying` is
+// true.
+
+FieldRef g_dead{"engine.appc.objects", "DamageableObject", "_dead", FieldKind::kScalar};
+FieldRef g_dying{"engine.appc.objects", "DamageableObject", "_dying", FieldKind::kScalar};
+FieldRef g_life_time{"engine.appc.objects", "DamageableObject", "_life_time",
+                     FieldKind::kScalar};
+
+// The truth of an owned scalar read, once: 1 / 0, -1 with an error. A row
+// value is its Python object's truth without building it (a float is true
+// unless == 0.0, NaN included; a bool or int unless 0).
+int owned_truth(FieldRef& f, PyObject* self) {
+    RowScalar row;
+    PyObject* obj = nullptr;
+    const int r = owned_scalar(f, self, &row, &obj);
+    if (r < 0) return -1;
+    if (r == 1) return row.type == ScalarType::kFloat ? row.f != 0.0 : row.i != 0;
+    const int t = PyObject_IsTrue(obj);
+    Py_DECREF(obj);
+    return t;
+}
+
+// objects' globals and the builtins its functions get, held for good, for
+// IsDying's LOAD_GLOBAL of DYING_THRESHOLD; nullptr with the import's error
+// (tried again next time). Our design: read at call time, as the body did,
+// not a C constant (a test or a mod may rebind it).
+struct ObjectsGlobals {
+    PyObject* globals = nullptr;
+    PyObject* builtins = nullptr;
+    PyObject* threshold = nullptr;  // "DYING_THRESHOLD", interned
+};
+
+const ObjectsGlobals* objects_globals() {
+    static ObjectsGlobals g;
+    if (g.threshold != nullptr) return &g;
+    PyObject* m = PyImport_ImportModule("engine.appc.objects");
+    if (m == nullptr) return nullptr;
+    PyObject* globals = Py_NewRef(PyModule_GetDict(m));
+    Py_DECREF(m);
+    PyObject* builtins = builtins_for(globals);
+    PyObject* name = PyUnicode_InternFromString("DYING_THRESHOLD");
+    if (name == nullptr) {
+        Py_DECREF(builtins);
+        Py_DECREF(globals);
+        return nullptr;
+    }
+    // The import may have run Python that reached here and filled `g`.
+    if (g.threshold != nullptr) {
+        Py_DECREF(name);
+        Py_DECREF(builtins);
+        Py_DECREF(globals);
+        return &g;
+    }
+    g.globals = globals;
+    g.builtins = builtins;
+    g.threshold = name;
+    return &g;
+}
+
+PyObject* is_dead(PyObject* self, PyObject*) {
+    const int t = owned_truth(g_dead, self);
+    return t < 0 ? nullptr : PyLong_FromLong(t);
+}
+
+// `1 if (self._dying or self._life_time < DYING_THRESHOLD) else 0`.
+PyObject* is_dying(PyObject* self, PyObject*) {
+    const int dying = owned_truth(g_dying, self);
+    if (dying < 0) return nullptr;
+    if (dying) return PyLong_FromLong(1);
+    RowScalar row;
+    PyObject* life = nullptr;
+    const int r = owned_scalar(g_life_time, self, &row, &life);
+    if (r < 0) return nullptr;
+    const ObjectsGlobals* g = objects_globals();
+    PyObject* thr = g ? load_global(g->globals, g->builtins, g->threshold) : nullptr;
+    if (thr == nullptr) {
+        Py_XDECREF(life);
+        return nullptr;
+    }
+    int lt;
+    if (PyFloat_CheckExact(thr) && r == 1 && row.type == ScalarType::kFloat) {
+        // float.__lt__ of two floats, in C (NaN is never less).
+        lt = row.f < PyFloat_AS_DOUBLE(thr);
+    } else if (PyFloat_CheckExact(thr) && r == 0 && PyFloat_CheckExact(life)) {
+        lt = PyFloat_AS_DOUBLE(life) < PyFloat_AS_DOUBLE(thr);
+    } else {
+        if (r == 1) life = scalar_object(row);
+        PyObject* c = life ? PyObject_RichCompare(life, thr, Py_LT) : nullptr;
+        lt = c ? PyObject_IsTrue(c) : -1;
+        Py_XDECREF(c);
+    }
+    Py_XDECREF(life);
+    Py_DECREF(thr);
+    return lt < 0 ? nullptr : PyLong_FromLong(lt);
+}
+
+PyObject* get_life_time(PyObject* self, PyObject*) {
+    return owned_scalar_object(g_life_time, self);
+}
+
 // Test entries (tests/unit/test_stage4b_row_getters.py): `self.<field>`
 // through the owned-read family, one per kind, so the replica is checked
 // against the descriptor directly (the kinds Tasks 4-5 reuse included).
@@ -1792,6 +1900,10 @@ const Fixed kFixed[] = {
     {"ShipClass.IsDoingInSystemWarp", &is_doing_in_system_warp, METH_NOARGS},
     {"ShipClass.IsCloaked", &ship_is_cloaked, METH_NOARGS},
     {"CloakingSubsystem.IsCloaked", &cloak_is_cloaked, METH_NOARGS},
+    // The death family (Task 4).
+    {"DamageableObject.IsDead", &is_dead, METH_NOARGS},
+    {"DamageableObject.IsDying", &is_dying, METH_NOARGS},
+    {"DamageableObject.GetLifeTime", &get_life_time, METH_NOARGS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
