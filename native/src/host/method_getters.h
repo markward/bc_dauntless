@@ -16,12 +16,16 @@
 //
 // The one shortcut, a direct instance-dict read, is taken only where it is
 // provably the same answer: the receiver's type resolves __getattribute__
-// to object's and has no DATA descriptor named attr_name anywhere on its
-// MRO. That is a fact about the type, decided once per type version (the
-// owner's at install, a subclass's on its first call; a class change bumps
-// its version tag and re-decides), never per call. The dict is read with the
-// combat scans' helper (instance_dict.h: managed dicts on 3.11-3.14); where
-// it cannot answer, the call is PyObject_GetAttr. The free-threaded build
+// to object's and has NOTHING named attr_name anywhere on its MRO (CPython's
+// LOAD_ATTR_INSTANCE_VALUE rule: a class attribute can become a data
+// descriptor without the class's version changing), and every key of the
+// instance dict is an exact str (so the lookup runs no Python code, and a
+// miss followed by PyObject_GetAttr is unobservable). The type half is a
+// fact about the type, decided once per type version (the owner's at
+// install, a subclass's on its first call; a class change bumps its version
+// tag and re-decides), never per call. The dict is read with the combat
+// scans' helper (instance_dict.h: managed dicts on 3.11-3.14); where it
+// cannot answer, the call is PyObject_GetAttr. The free-threaded build
 // always calls PyObject_GetAttr (platform: the verdict cache is unlocked).
 //
 // It is an ordinary class attribute (the Appc contract; our design): a

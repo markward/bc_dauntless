@@ -12,9 +12,11 @@ call takes ("dict": the instance-dict fast path; "getattr":
 PyObject_GetAttr) -- the result is the same either way by construction, so
 the path is only observable through that probe.
 """
+import os
+import subprocess
 import sys
 import sysconfig
-import time
+import textwrap
 import timeit
 
 import pytest
@@ -27,6 +29,15 @@ from engine.appc import c_getters
 def _install(cls, method="M", attr="_x", doc="the test getter"):
     _h.install_slot_getter(cls, method, attr, doc)
     return cls
+
+
+@pytest.fixture(autouse=True)
+def _installed_is_left_as_found():
+    # No test may leave a test-local class in c_getters.INSTALLED: Task 3's
+    # tests read it.
+    before = c_getters.INSTALLED
+    yield
+    assert c_getters.INSTALLED == before
 
 
 # ── what the call returns ─────────────────────────────────────────────────
@@ -164,6 +175,7 @@ def test_assignment_replaces_it_and_delete_does_not_restore(monkeypatch):
     class C:
         pass
     monkeypatch.setattr(c_getters, "_table", lambda: ((C, "M", "_x", "doc"),))
+    monkeypatch.setattr(c_getters, "INSTALLED", ())
     c_getters.install_all()
     o = C()
     o._x = 5
@@ -228,6 +240,14 @@ def test_takes_no_arguments():
 
 # ── the fast path ──────────────────────────────────────────────────────────
 
+def _dict_path_known():
+    # The dict reads know CPython's layouts on GIL builds of 3.11-3.14;
+    # elsewhere (free-threaded, newer) they answer "no" and the call is
+    # PyObject_GetAttr -- same result, slower.
+    free_threaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+    return (3, 11) <= sys.version_info[:2] <= (3, 14) and not free_threaded
+
+
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="managed dicts: 3.11+")
 def test_managed_dict_fast_path_on_a_slots_free_class():
     class C:
@@ -242,12 +262,7 @@ def test_managed_dict_fast_path_on_a_slots_free_class():
     assert _h.slot_getter_path(o, C, "M") == "getattr"
     o.__dict__  # builds the dict
     assert o.M() == "v"
-    # The dict helper knows the managed slot on GIL builds of 3.11-3.14;
-    # elsewhere (free-threaded, newer) it answers "no dict" and the call is
-    # PyObject_GetAttr -- same result, slower.
-    free_threaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
-    known = (3, 11) <= sys.version_info[:2] <= (3, 14) and not free_threaded
-    assert _h.slot_getter_path(o, C, "M") == ("dict" if known else "getattr")
+    assert _h.slot_getter_path(o, C, "M") == ("dict" if _dict_path_known() else "getattr")
     o._x = "w"  # a write through the built dict
     assert o.M() == "w"
 
@@ -264,13 +279,223 @@ def test_a_slots_class_uses_getattr():
     assert _h.slot_getter_path(o, S, "M") == "getattr"
 
 
+def test_a_class_attribute_of_that_name_takes_getattr():
+    # Only a name the MRO does not have at all is read from the dict (the
+    # rule of CPython's LOAD_ATTR_INSTANCE_VALUE): a class attribute can
+    # turn into a data descriptor without the owner's version changing.
+    class C:
+        _x = "class value"
+    _install(C)
+    o = C()
+    o._x = "instance value"
+    o.__dict__
+    assert o.M() == "instance value"
+    assert _h.slot_getter_path(o, C, "M") == "getattr"
+
+
+def test_a_non_data_descriptor_whose_type_gains_set_is_honoured():
+    class ND:
+        def __get__(self, obj, owner=None):
+            return "via descriptor"
+
+    class C:
+        _x = ND()
+    _install(C)
+    o = C()
+    o.__dict__["_x"] = "dict"
+    assert o.M() == o._x == "dict"
+    ND.__set__ = lambda self, obj, value: None  # C's version is unchanged
+    assert o._x == "via descriptor"
+    assert o.M() == "via descriptor"
+
+
+def test_a_plain_class_attribute_whose_type_becomes_a_descriptor_is_honoured():
+    class Plain:
+        pass
+
+    class C:
+        _x = Plain()
+    _install(C)
+    o = C()
+    o.__dict__["_x"] = "dict"
+    assert o.M() == "dict"
+    Plain.__get__ = lambda self, obj, owner=None: "plain now descriptor"
+    Plain.__set__ = lambda self, obj, value: None
+    assert o._x == "plain now descriptor"
+    assert o.M() == "plain now descriptor"
+
+
+def test_a_class_attribute_whose_class_is_swapped_is_honoured():
+    class NDa:
+        def __get__(self, obj, owner=None):
+            return "nd"
+
+    class DD:
+        def __get__(self, obj, owner=None):
+            return "data desc"
+
+        def __set__(self, obj, value):
+            pass
+
+    class C:
+        _x = NDa()
+    _install(C)
+    o = C()
+    o.__dict__["_x"] = "dict"
+    assert o.M() == "dict"
+    C.__dict__["_x"].__class__ = DD
+    assert o._x == "data desc"
+    assert o.M() == "data desc"
+
+
+def test_a_replaced_instance_dict_is_read():
+    class C:
+        pass
+    _install(C)
+    o = C()
+    o._x = 1
+    o.__dict__
+    o.__dict__ = {"_x": 2}
+    assert o.M() == 2
+    assert _h.slot_getter_path(o, C, "M") == ("dict" if _dict_path_known() else "getattr")
+
+
+def test_a_dict_subclass_instance_dict_takes_getattr():
+    class DS(dict):
+        pass
+
+    class C:
+        pass
+    _install(C)
+    o = C()
+    o.__dict__ = DS(_x=3)
+    assert o.M() == 3
+    assert _h.slot_getter_path(o, C, "M") == "getattr"
+
+
+def test_an_instance_whose_class_is_reassigned_follows_its_new_class():
+    class C:
+        pass
+
+    class D(C):
+        @property
+        def _x(self):
+            return "D's property"
+    _install(C)
+    o = C()
+    o._x = "dict"
+    o.__dict__
+    assert o.M() == "dict"
+    o.__class__ = D
+    assert o.M() == "D's property"
+    assert _h.slot_getter_path(o, C, "M") == "getattr"
+    o.__class__ = C
+    assert o.M() == "dict"
+
+
+def test_a_dict_with_a_non_str_key_takes_getattr():
+    # A lookup in such a dict can run a key's __eq__ (Python code); the
+    # fast path only reads dicts whose keys are all exact str.
+    class C:
+        pass
+    _install(C)
+    o = C()
+    o._x = "v"
+    o.__dict__[1] = "int key"
+    assert o.M() == "v"
+    assert _h.slot_getter_path(o, C, "M") == "getattr"
+
+
+def _run_isolated(code):
+    # A crash must fail the test, not end the pytest process.
+    # (A use-after-free may also hang: a timeout is a failure too.)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    try:
+        return subprocess.run([sys.executable, "-c", textwrap.dedent(code)],
+                              capture_output=True, text=True, env=env, timeout=30)
+    except subprocess.TimeoutExpired as e:
+        pytest.fail("the probe hung (30 s): %s" % (e.stderr or b"")[-2000:])
+
+
+_DICT_SWAP_PROBE = """
+    import _dauntless_host as h
+
+    class R:
+        pass
+    h.install_slot_getter(R, "M", "_x", "d")
+
+    class K:
+        # Collides with "_x"; its __eq__ replaces the instance dict, which
+        # drops the last reference to the dict being searched.
+        def __init__(self, o):
+            self.o = o
+        def __hash__(self):
+            return hash("_x")
+        def __eq__(self, other):
+            self.o.__dict__ = {"_x": "new"}
+            for _ in range(50):
+                [bytearray(64) for _ in range(100)]
+            return False
+
+    def run(read):
+        o = R()
+        o.__dict__
+        d = {}
+        d[K(o)] = 1
+        d["pad"] = 2
+        o.__dict__ = d
+        del d
+        try:
+            return repr(read(o))
+        except AttributeError as e:
+            return "AttributeError: %s" % e
+
+    print(run(lambda o: o.M()))
+    print(run(lambda o: o._x))
+"""
+
+
+def test_an_instance_dict_replaced_during_the_lookup_is_exact():
+    r = _run_isolated(_DICT_SWAP_PROBE)
+    assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+    getter, python = r.stdout.splitlines()
+    assert getter == python
+
+
+def test_a_failed_install_does_not_free_a_reentrant_install():
+    class Inner:
+        pass
+    armed = [True]
+
+    class Meta(type):
+        def __setattr__(cls, name, value):
+            if name == "M" and armed[0]:
+                armed[0] = False
+                _h.install_slot_getter(Inner, "N", "_a", "")
+                raise RuntimeError("refused")
+            super().__setattr__(name, value)
+
+    class Outer(metaclass=Meta):
+        pass
+    with pytest.raises(RuntimeError, match="refused"):
+        _install(Outer)
+    inner = Inner()
+    inner._a = "a"
+    assert inner.N() == "a"
+
+    class Later:
+        pass
+    _install(Later, method="P", attr="_b")  # the next fresh install
+    assert inner.N() == "a"
+
+
 # ── the microbenchmark (reported, never asserted) ─────────────────────────
 
-def _ns_per_call(o, n=200_000):
+def _ns_per_call(o, n=20_000):
     # `o.M()` compiled at a call site, as the SDK writes it: LOAD_METHOD (3.11)
     # / LOAD_ATTR-method (3.12+), no bound-method object.
     t = timeit.Timer("o.M()", globals={"o": o})
-    return min(t.repeat(repeat=5, number=n)) / n * 1e9
+    return min(t.repeat(repeat=3, number=n)) / n * 1e9
 
 
 def test_microbenchmark_python_body_vs_descriptor():
@@ -329,9 +554,9 @@ def test_microbenchmark_python_body_vs_descriptor():
             if built:
                 o.__dict__
         stub_rows.append((built,) + tuple(_ns_per_call(o) for o in objs))
-    floor = min(timeit.Timer("pass").repeat(repeat=5, number=200_000)) / 200_000 * 1e9
+    floor = min(timeit.Timer("pass").repeat(repeat=3, number=20_000)) / 20_000 * 1e9
     print()
-    print("slot getter, ns per `o.M()` (best of 5 x 200k; empty loop %.1f)" % floor)
+    print("slot getter, ns per `o.M()` (best of 3 x 20k; empty loop %.1f)" % floor)
     for built, b, bsub, w, d, sub, e, path in rows:
         print("  dict %-5s  python body %5.1f (subclass %5.1f)  "
               "python wrapper over C %5.1f  C descriptor %5.1f [%s] "

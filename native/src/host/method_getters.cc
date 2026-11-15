@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -39,6 +40,7 @@ struct Slot {
     PyObject* method = nullptr;  // the method name, str (strong)
     PyObject* attr = nullptr;    // the attribute it reads, interned str (strong)
     std::array<Verdict, kVerdicts> verdicts{};
+    std::uint64_t generation = 0;  // bumped by every install into this slot
 };
 
 Slot g_slots[kPool];
@@ -67,9 +69,18 @@ PyObject* object_getattribute() {
     return f;
 }
 
+// The type's version tag, 0 when it has no valid one. Platform: 3.11 keeps
+// a stale tp_version_tag after PyType_Modified and marks validity with
+// Py_TPFLAGS_VALID_VERSION_TAG; 3.12+ zeroes the tag itself on modification
+// (0 is never a valid tag) and, on 3.14 at least, never sets the flag on a
+// heap class, so there the tag is read directly.
 unsigned int valid_tag(PyTypeObject* t) {
+#if PY_VERSION_HEX >= 0x030C0000
+    return t->tp_version_tag;
+#else
     return (t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) != 0 ? t->tp_version_tag
                                                               : 0u;
+#endif
 }
 
 // Is a direct read of the instance dict the same answer as
@@ -77,15 +88,18 @@ unsigned int valid_tag(PyTypeObject* t) {
 // lookup (object.__getattribute__) consults, in order: a DATA descriptor on
 // the type's MRO, then the instance dict, then a non-data descriptor or
 // plain class attribute, then __getattr__ (slot_tp_getattr_hook, only after
-// a miss). So with object's __getattribute__ and no data descriptor of that
-// name, an instance-dict hit is exactly what Python returns. Anything else
-// (a property, a __slots__ member, an overridden __getattribute__) answers
-// no. _PyType_Lookup sets no error and runs no Python code.
+// a miss). So with object's __getattribute__ and NOTHING of that name on the
+// MRO, an instance-dict hit is exactly what Python returns. Nothing at all,
+// not merely no data descriptor: a class attribute can turn into a data
+// descriptor without `t`'s version changing (its type gains __set__, or its
+// __class__ is swapped), so a found name answers no -- CPython's own rule
+// for LOAD_ATTR_INSTANCE_VALUE. A property, a __slots__ member and an
+// overridden __getattribute__ answer no as well. _PyType_Lookup sets no
+// error and runs no Python code.
 bool decide(PyTypeObject* t, PyObject* attr) {
     if (_PyType_Lookup(t, getattribute_name()) != object_getattribute())
         return false;
-    PyObject* d = _PyType_Lookup(t, attr);
-    return d == nullptr || Py_TYPE(d)->tp_descr_set == nullptr;
+    return _PyType_Lookup(t, attr) == nullptr;
 }
 
 bool dict_ok(Slot& s, PyTypeObject* t) {
@@ -100,8 +114,31 @@ bool dict_ok(Slot& s, PyTypeObject* t) {
     return ok;
 }
 
-// The instance-dict value when the shortcut answers (borrowed), else
-// nullptr; `*err` when the dict lookup raised (a key's __eq__ can).
+// Can a lookup of an exact str in `d` run no Python code? Yes when every
+// key is an exact str: the dict's keys object is then of the unicode or
+// split kind (a non-exact-str insert converts it to DICT_KEYS_GENERAL, 0),
+// whose lookups compare by identity, then hash and unicode_eq, in C. Any
+// other key (an int, a str subclass) can run a key's __eq__, which may
+// replace the instance dict or the class mid-lookup; such a dict is left to
+// PyObject_GetAttr, so a miss here never runs a second, observable lookup.
+// Platform: dk_kind is read from CPython's keys object, after dk_refcnt and
+// two uint8_t fields on GIL builds of 3.11-3.14 (pycore_dict.h struct
+// _dictkeysobject, checked against the 3.11 and 3.14 headers); any other
+// build answers no.
+bool str_keys_only(PyObject* d) {
+#if PY_VERSION_HEX >= 0x030B0000 && PY_VERSION_HEX < 0x030F0000 && \
+    !defined(Py_GIL_DISABLED)
+    const auto* keys = reinterpret_cast<const unsigned char*>(
+        reinterpret_cast<PyDictObject*>(d)->ma_keys);
+    return keys[sizeof(Py_ssize_t) + 2] != 0;  // dk_kind != DICT_KEYS_GENERAL
+#else
+    (void)d;
+    return false;
+#endif
+}
+
+// A NEW reference to the instance-dict value when the shortcut answers,
+// else nullptr; `*err` when the dict lookup raised.
 PyObject* from_dict(Slot& s, PyObject* self, bool* err) {
     *err = false;
 #if defined(Py_GIL_DISABLED)
@@ -114,18 +151,25 @@ PyObject* from_dict(Slot& s, PyObject* self, bool* err) {
 #else
     if (!dict_ok(s, Py_TYPE(self))) return nullptr;
     PyObject* d = k1_built_dict(self);
-    if (d == nullptr) return nullptr;
+    if (d == nullptr || !str_keys_only(d)) return nullptr;
+    // Held across the lookup, and the value taken before it is let go, as
+    // _PyObject_GenericGetAttrWithDict does (str_keys_only means no Python
+    // runs here; this keeps the read safe without relying on it).
+    Py_INCREF(d);
     PyObject* v = PyDict_GetItemWithError(d, s.attr);
+    Py_XINCREF(v);
     if (v == nullptr && PyErr_Occurred()) *err = true;
+    Py_DECREF(d);
     return v;
 #endif
 }
 
 // The getter: PyObject_GetAttr(self, attr), the dict read first where
-// decide() proved it the same.
+// decide() and str_keys_only() prove it the same. A miss there ran no
+// Python code, so PyObject_GetAttr then sees what it would have seen.
 PyObject* get(Slot& s, PyObject* self) {
     bool err;
-    if (PyObject* v = from_dict(s, self, &err)) return Py_NewRef(v);
+    if (PyObject* v = from_dict(s, self, &err)) return v;
     if (err) return nullptr;
     return PyObject_GetAttr(self, s.attr);
 }
@@ -221,8 +265,8 @@ PyObject* install_slot_getter(PyObject*, PyObject* const* args, Py_ssize_t nargs
     defs().push_back(std::move(d));
 
     // Point the slot at the new attribute BEFORE the class attribute is
-    // set: setting it may free the old value and run Python code, which
-    // must already see the slot it will call.
+    // set: setting it may free the old value or run a metaclass __setattr__
+    // (Python code), which must already see the slot it will call.
     Slot& s = g_slots[idx];
     PyObject* old_owner = s.owner;
     PyObject* old_method = s.method;
@@ -233,20 +277,41 @@ PyObject* install_slot_getter(PyObject*, PyObject* const* args, Py_ssize_t nargs
     s.method = method;  // our reference
     s.attr = attr;      // our reference
     s.verdicts = {};
+    const std::uint64_t generation = ++s.generation;
     if (fresh) ++g_used;
 
-    const int rc = PyObject_SetAttr(cls, s.method, descr);
+    // `method` is held for the call: a re-entrant install may replace the
+    // slot's reference to it.
+    Py_INCREF(method);
+    const int rc = PyObject_SetAttr(cls, method, descr);
+    Py_DECREF(method);
     Py_DECREF(descr);
     if (rc < 0) {
-        // Put the slot back as it was (a fresh one is released).
-        Py_DECREF(s.owner);
-        Py_DECREF(s.method);
-        Py_DECREF(s.attr);
-        s.owner = old_owner;
-        s.method = old_method;
-        s.attr = old_attr;
-        s.verdicts = old_verdicts;
-        if (fresh) --g_used;
+        // Our design. A FRESH slot stays reserved, pointed at what was
+        // asked: the __setattr__ that failed may have kept the descriptor,
+        // or installed other getters into the slots after it, so handing the
+        // index back could retarget one of them. A re-install puts the
+        // previous target back, unless that Python code re-installed this
+        // slot meanwhile (its generation moved): then the newer one stands.
+        if (fresh) {
+            Py_XDECREF(old_owner);
+            Py_XDECREF(old_method);
+            Py_XDECREF(old_attr);
+            return nullptr;
+        }
+        if (s.generation == generation) {
+            Py_DECREF(s.owner);
+            Py_DECREF(s.method);
+            Py_DECREF(s.attr);
+            s.owner = old_owner;
+            s.method = old_method;
+            s.attr = old_attr;
+            s.verdicts = old_verdicts;
+        } else {
+            Py_XDECREF(old_owner);
+            Py_XDECREF(old_method);
+            Py_XDECREF(old_attr);
+        }
         return nullptr;
     }
     Py_XDECREF(old_owner);
@@ -274,7 +339,9 @@ PyObject* slot_getter_path(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     bool err;
     PyObject* v = from_dict(g_slots[idx], args[0], &err);
     if (err) return nullptr;
-    return PyUnicode_FromString(v != nullptr ? "dict" : "getattr");
+    const bool hit = v != nullptr;
+    Py_XDECREF(v);
+    return PyUnicode_FromString(hit ? "dict" : "getattr");
 }
 
 // slot_getter_pool() -> (used, capacity). Tests only.
