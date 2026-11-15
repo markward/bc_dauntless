@@ -190,7 +190,7 @@ def _speed_label_for(ship, player_control) -> str:
     value the ship-motion step applies each frame). When a helm AI owns the
     ship (``ship.GetAI()`` non-None — Orbit Planet, All Stop, ...),
     ``_current_speed`` is parked at its handoff value and the AI drives the
-    ship through ``_step_ship_motion``, so the velocity reading comes from
+    ship through kernel M's motion row, so the velocity reading comes from
     the ship's real published velocity instead. Fall back to the ship's own
     velocity too if the panel is constructed without the control hook
     (e.g. unit tests).

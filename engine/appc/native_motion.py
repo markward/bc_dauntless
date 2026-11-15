@@ -1,9 +1,11 @@
 """Kernel M, the native ship-motion step (native motion phase 2).
 
 The kernel (native/src/combat/src/motion_step.cc) is a bit-exact port of
-``ship_motion._step_ship_motion`` (the motion law's acceleration included:
+the Python ``_step_ship_motion`` (the motion law's acceleration included:
 ``step_vector_velocity``, ``_no_thrust``; a stored turn goal's steering:
-``ShipClass._steer_turn_goal``) and ``drift.step``; it writes the
+``ShipClass._steer_turn_goal``) and drift step, both deleted from the
+engine in native App layer Stage 3e Task 11 and frozen in
+tests/helpers/oracle_motion.py; it writes the
 transform store and the mirror rows itself, and nothing more: the motion
 fields it writes (``_current_speed``, ``_current_angular_velocity``,
 ``_velocity``, ``_drift_velocity``, ``_motion_vel``, ``_acceleration``, the

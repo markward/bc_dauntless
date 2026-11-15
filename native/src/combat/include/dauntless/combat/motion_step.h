@@ -8,10 +8,13 @@
 #include "dauntless/transform_store.h"
 
 // Kernel M (native motion phase 2, Task 4): the per-ship motion step,
-// a bit-exact port of engine/appc/ship_motion.py's _step_ship_motion (with
+// a bit-exact port of the Python _step_ship_motion (with
 // _integrate_rotation, _effective_motion, _cap_keep, step_vector_velocity,
-// law_step_vector, _ramp_toward and _no_thrust) and engine/appc/drift.py's
-// step. It reads only the combat mirror and the transform store, so it runs
+// law_step_vector, _ramp_toward and _no_thrust) and the Python drift step.
+// The per-ship step and the drift step are gone from the engine (native App
+// layer Stage 3e Task 11); their frozen copy is tests/helpers/
+// oracle_motion.py (_step_ship_motion, drift_step), the law they call stays
+// in engine/appc/ship_motion.py. It reads only the combat mirror and the transform store, so it runs
 // with the GIL released.
 //
 // The walk starts at rows[begin] and, per row, in Python's order:

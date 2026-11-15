@@ -294,7 +294,7 @@ def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":
         # Contact-point velocity is v_cm + omega x r, and omega was missing
         # entirely: a ship spinning against another hull reported (0, 0, 0)
         # and never registered a collision at all. `_current_angular_velocity`
-        # is BODY frame -- ship_motion._integrate_rotation post-multiplies the
+        # is BODY frame -- kernel M's rotation integration post-multiplies the
         # delta (R . D), per CLAUDE.md's rotation convention -- so it has to be
         # rotated into world space before it can be crossed with a world-space
         # contact arm. A ship's is owned by its mirror row (Stage 3c: the read

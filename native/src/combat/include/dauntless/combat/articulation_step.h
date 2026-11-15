@@ -9,8 +9,9 @@
 // docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
 // §6.1, §6.5). Implementation: native/src/combat/src/articulation_step.cc.
 //
-// A port of engine/appc/articulation.tick_ship, bit for bit: the frozen
-// oracle is tests/helpers/oracle_articulation.py, the differential
+// A port of the Python articulation.tick_ship (with its state_for), bit for
+// bit: the engine copy is gone (native App layer Stage 3e Task 11), the
+// frozen oracle is tests/helpers/oracle_articulation.py, the differential
 // tests/integration/test_native_articulation_differential.py. Run by the
 // subsystem stage as the last piece of each ship, in roster order
 // (subsystem_step.h THE ARTICULATION PIECE), where Python ran tick_ship

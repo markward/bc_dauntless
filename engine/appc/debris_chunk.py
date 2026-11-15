@@ -193,7 +193,7 @@ def _integrate_rotation(chunk, dt):
     if not (cav.x or cav.y or cav.z):
         return
     # Body-frame delta POST-multiplies (R . D) -- CLAUDE.md rotation convention,
-    # same construction as ship_motion._integrate_rotation.
+    # same construction as kernel M's (motion_step.cc integrate_rotation).
     R = chunk._rot
     Rp = TGMatrix3(); Rp.MakeRotation(cav.x * dt, _X_AXIS)
     Ry = TGMatrix3(); Ry.MakeRotation(cav.z * dt, _Z_AXIS)

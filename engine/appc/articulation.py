@@ -42,14 +42,18 @@ now exactly the inverse.)
 FOUR STATES, EACH A FULL POSE. Each part authors one rigid POSE per state --
 "cruise", "yellow", "red", "warp" (`articulated_part.STATES`) -- a rotation R
 and a translation t (`part_pose`, spec 2026-09-25). There is no 0..1
-deflection scalar anywhere. Per sim tick `tick_ship` advances each part's
-TRANSITION toward `target_pose(part, state_for(ship))` and stores the result in
+deflection scalar anywhere. Per sim tick the native articulation step (the
+subsystem stage's last piece, articulation_step.cc; the Python `tick_ship`
+it ported was deleted in native App layer Stage 3e Task 11, frozen in
+tests/helpers/oracle_articulation.py) advances each part's TRANSITION
+toward `target_pose(part, <the ship's state>)` and stores the result in
 `ship._articulation_poses` ({part name: (R, t)}) -- the single source every
 reader of a live pose consults, via `pose_for_part`.
 
-`state_for` is deliberately ASYMMETRIC: the player keys off alert level, an
-NPC off whether it has a target. BC never takes an NPC off Red Alert (measured
-on the real exe), so its alert level carries no signal. Warp outranks both.
+The state rule (see "THE STATE RULE" below) is deliberately ASYMMETRIC: the
+player keys off alert level, an NPC off whether it has a target. BC never
+takes an NPC off Red Alert (measured on the real exe), so its alert level
+carries no signal. Warp outranks both.
 
 FRAME AND MATH. A pose is in the part node's PARENT space. Scene Root is
 identity in every BC ship NIF, so that is just model space. Poses and the
@@ -120,74 +124,25 @@ def rig_for(leaf: str | None) -> tuple:
 parts_for_leaf = rig_for
 
 
-def _is_player(ship) -> bool:
-    """True when `ship` is the current player. Best-effort: False headlessly,
-    during teardown, or whenever the game is not resolvable."""
-    try:
-        import App
-        game = (App.Game_GetCurrentGame()
-                if hasattr(App, "Game_GetCurrentGame") else None)
-        player = (game.GetPlayer()
-                  if game is not None and hasattr(game, "GetPlayer") else None)
-    except Exception:  # noqa: BLE001 - this runs per rigged ship per tick
-        return False
-    return player is not None and player is ship
-
-
 # ── Four-state model ─────────────────────────────────────────────────────────
 #
 # A CURRENT POSE per part, carried toward the authored pose of one of
 # `articulated_part.STATES` ("cruise", "yellow", "red", "warp") by a
 # transition (spec 2026-09-25 §4.1). An interrupted transition starts a new
 # one from wherever the part already is.
-
-def _is_warping(ship) -> bool:
-    """Whether `ship` is at warp. Best-effort: a prop or test double that
-    cannot answer is not warping.
-
-    Uses `warp_state.is_ship_warping`, BC's own canonical test
-    (`GetWarpEngineSubsystem().GetWarpState() != WES_NOT_WARPING`) -- not a
-    `warp.is_at_warp` (no such name exists in `engine.appc.warp`; that was
-    the brief's assumption, wrong against this tree). `is_ship_warping` is
-    already isinstance(ShipClass)-guarded, so a Planet or other non-ship
-    reads as not-warping rather than truthy-stubbing its way to True.
-    """
-    from engine.appc import warp_state
-    try:
-        return bool(warp_state.is_ship_warping(ship))
-    except Exception:  # noqa: BLE001 - this runs per rigged ship per tick
-        return False
-
-
-def state_for(ship) -> str:
-    """Which articulation state `ship` is in.
-
-    Warp outranks alert level: wing position is a FLIGHT configuration, so
-    warp entry visibly re-configures the ship. A ship running under fire is
-    still in its travel shape.
-
-    NPCs key off "has a target" rather than alert level, and therefore never
-    show "yellow" -- BC never takes an NPC off Red Alert, so its alert level
-    carries no signal. Measured, not assumed (stbc-oracle bible s13 N2).
-    """
-    if _is_warping(ship):
-        return "warp"
-    if _is_player(ship):
-        import App
-        level = ship.GetAlertLevel()
-        if level == App.ShipClass.RED_ALERT:
-            return "red"
-        if level == App.ShipClass.YELLOW_ALERT:
-            return "yellow"
-        return "cruise"
-    getter = getattr(ship, "GetTarget", None)
-    if getter is None:
-        return "cruise"
-    try:
-        return "red" if getter() else "cruise"
-    except Exception:  # noqa: BLE001
-        return "cruise"
-
+#
+# THE STATE RULE (the native step's state_for, articulation_step.cc; the
+# Python `state_for`, `_is_player` and `_is_warping` went with `tick_ship` in
+# native App layer Stage 3e Task 11, frozen in tests/helpers/
+# oracle_articulation.py; our design, BC has no articulation): the dev
+# override if set; else "warp" while the
+# ship's warp engine is warping (warp outranks alert level: wing position
+# is a FLIGHT configuration, so a ship running under fire is still in its
+# travel shape); else the player by its alert level (red, yellow, else
+# cruise); else an NPC by whether it has a target ("red" with one, else
+# "cruise"). NPCs never show "yellow": BC never takes an NPC off Red Alert,
+# so its alert level carries no signal. Measured, not assumed (stbc-oracle
+# bible s13 N2).
 
 def _part_name(part) -> str:
     """Name to key `part` by in `ship._articulation_poses`: the NIF node
@@ -224,9 +179,10 @@ def target_pose(part, state: str):
     """The pose `part` should reach at `state` -- `part.pose_for(state)`, the
     NIF pose (identity) for a state its author left unset.
 
-    Public because two callers need it: `tick_ship` (the transition target)
-    and `force_pose` (the SPV's FORCED pose, that same authored pose applied
-    instantly -- the SPV runs with the sim frozen)."""
+    Public because two callers need it: `time_to_reach` (the transition
+    target, the native step's rule) and `force_pose` (the SPV's FORCED pose,
+    that same authored pose applied instantly -- the SPV runs with the sim
+    frozen)."""
     return part.pose_for(state)
 
 
@@ -260,14 +216,14 @@ def _poses_equal(a, b, eps=1e-9) -> bool:
 # ── Dev override ─────────────────────────────────────────────────────────────
 # A forced STATE that outranks the alert/target-driven target, so the poses
 # can be judged at a frozen state instead of only in passing. None = follow
-# state_for. Dev-only by construction: the only caller is a dev keybinding,
+# the state rule. Dev-only by construction: the only caller is a dev keybinding,
 # which `dev_mode` never registers outside --developer.
 _dev_override: "str | None" = None
 
 
 def set_dev_override(state: "str | None") -> None:
     """Force every rigged ship to `state` (one of `articulated_part.STATES`),
-    or None to release back to `state_for`."""
+    or None to release back to the state rule."""
     from engine.appc.articulated_part import STATES
     global _dev_override
     if state is not None and state not in STATES:
@@ -296,8 +252,9 @@ def force_pose(ship, state: "str | None") -> None:
     consults -- the render sweep (`host_loop._sync_ship_articulation`), every
     mount (`subsystems.subsystem_world_position` via `part_transform_point`),
     the derived-box queries (`part_severance.part_for_live_point`) and the SPV
-    overlays. `tick_ship` normally owns it. But the Ship Property Viewer
-    FREEZES THE SIM, so `tick_ship` never runs while it is open and the dict
+    overlays. The native articulation step normally owns it. But the Ship
+    Property Viewer FREEZES THE SIM, so the step never runs while it is open
+    and the dict
     stays at whatever it held the instant the pause menu opened.
 
     Shipping a forced pose down the RENDER path instead is what produced the
@@ -318,8 +275,9 @@ def force_pose(ship, state: "str | None") -> None:
     aiming at a destroyed subsystem.
 
     Harmless when the sim is NOT frozen: this only seeds the poses, and the
-    next `tick_ship` transitions on from wherever they are -- toward the same
-    `state` while `_dev_override` names it, and back toward `state_for(ship)`
+    next articulation step transitions on from wherever they are -- toward
+    the same `state` while `_dev_override` names it, and back toward the
+    ship's own state
     once it is released (which is what makes the wings ease home when the
     viewer closes, rather than snapping).
 
@@ -425,116 +383,6 @@ def leaf_for(ship) -> str:
     return leaf
 
 
-def tick_ship(ship, dt: float) -> None:
-    """Advance one ship's PER-PART transitions by `dt` (spec 2026-09-25
-    §4.1), carrying each part toward its pose at `state_for(ship)` (or the
-    dev override state).
-
-    Per part: `target = part.pose_for(state)`. With no transition, or one
-    heading to a different state, and the current pose not already equal to
-    `target`, a new transition starts FROM THE CURRENT POSE (u = 0) -- so an
-    interrupted transition never snaps back. `u` advances by
-    `dt / duration`; the pose is `part_pose.interpolate(pose0,
-    target, anchor, u)`, a swing about the part's anchor. At u >= 1 the pose
-    is stored as `target` exactly and the transition is dropped. A state
-    change whose target POSE equals the in-flight one (BoP cruise -> yellow)
-    keeps the transition running rather than restarting it.
-
-    Each transition's duration is `transition_seconds` scaled by the fraction
-    of the part's full swing still to travel (`_transition_duration`), so a
-    partial move takes proportionally less -- the old constant-rate feel,
-    exactly, for a hinge.
-
-    The result lands in `ship._articulation_poses` ({name: pose}); in-flight
-    transitions in `ship._articulation_transitions` ({name: (pose0,
-    target_state, u, duration)}).
-
-    A ship with no parts is skipped before any allocation, so the
-    overwhelming majority of hulls pay one leaf lookup.
-
-    NATIVE SINCE STAGE 3c TASK 12: a ship with a mirror row is stepped by
-    the subsystem stage's ARTICULATION piece (articulation_step.h, the C++
-    port of this function, bit-exact against its frozen copy
-    tests/helpers/oracle_articulation.py), never by this function; a ship
-    with NO row is refused (articulation_refusals no_row; native App layer
-    Stage 3e Task 6), so the game never runs this live: REFERENCE ONLY; no
-    engine caller (the native articulation step is live; the Stage 3e Task
-    6 ruling keeps this readable copy and its unit tests). ⚠️ A change here
-    is a change to the C++ step: change both.
-
-    The two dicts are owned (native_combat.OwnedPoseMap, Stage 3c Task 13):
-    this works on copies and writes each back WHOLE when it changed (the
-    transitions first, then the poses, whose write re-derives the posed
-    flag), never in place. With no rig it does nothing (the rigless memo is
-    gone: the lookup is the cost, and only a row-less ship pays it).
-    """
-    leaf = leaf_for(ship)
-    parts = rig_for(leaf)
-    if not parts:
-        return
-    forced = _dev_override
-    if forced is not None:
-        state = forced
-    else:
-        try:
-            state = state_for(ship)
-        except Exception:  # noqa: BLE001
-            return
-    poses = getattr(ship, "_articulation_poses", None)
-    transitions = getattr(ship, "_articulation_transitions", None)
-    if poses is None or transitions is None:
-        poses = {} if poses is None else poses
-        transitions = {} if transitions is None else transitions
-        try:
-            ship._articulation_poses = poses
-            ship._articulation_transitions = transitions
-        except Exception:  # noqa: BLE001 - test double / prop may reject
-            return
-    poses = dict(poses)
-    transitions = dict(transitions)
-    moved = changed = False
-    for part in parts:
-        name = _part_name(part)
-        current = poses.get(name, part_pose.IDENTITY)
-        target = target_pose(part, state)
-        tr = transitions.get(name)
-        if tr is not None and _poses_equal(target_pose(part, tr[1]), target):
-            # Same destination POSE (e.g. cruise -> yellow on the BoP): keep
-            # the in-flight transition, only re-label its state.
-            tr = (tr[0], state, tr[2], tr[3])
-        else:
-            if _poses_equal(current, target):
-                if transitions.pop(name, None) is not None:
-                    changed = True
-                continue
-            tr = (current, state, 0.0, _transition_duration(part, current,
-                                                            target))
-        pose0, _state, u, duration = tr
-        u += float(dt) / max(duration, 1e-6)
-        moved = changed = True
-        if u >= 1.0:
-            poses[name] = target
-            transitions.pop(name, None)
-            continue
-        anchor = part.anchor or (0.0, 0.0, 0.0)
-        poses[name] = part_pose.interpolate(pose0, target, anchor, u)
-        transitions[name] = (pose0, state, u, duration)
-    if changed:
-        try:
-            ship._articulation_transitions = transitions
-            if moved:
-                # The poses' write re-derives the native posed flag and
-                # pose table (a part may just have left, or reached, its
-                # NIF pose): OwnedPoseMap -> push_posed_parts.
-                ship._articulation_poses = poses
-        except Exception:  # noqa: BLE001 - test double / prop may reject
-            return
-    if moved:
-        # The render instance's node overrides (what the mesh trace reads)
-        # follow the sim pose per change, not per frame (phase 3a).
-        pose_sink.notify(ship)
-
-
 def transitions_of(ship) -> dict:
     """`ship`'s in-flight transitions, {name: (pose0, target state, u,
     duration)}: a FRESH dict ({} for none). The state is owned by the
@@ -546,7 +394,7 @@ def transitions_of(ship) -> dict:
 def time_to_reach(ship, state: str) -> float:
     """Seconds until every part of `ship` has settled at its pose for
     `state` -- the slowest part's remaining transition, by the same rule
-    `tick_ship` uses: an in-flight transition already heading to that pose
+    the native articulation step uses: an in-flight transition already heading to that pose
     has `(1 - u) * duration` left; otherwise a new one would start from the
     current pose and take `_transition_duration`.
 

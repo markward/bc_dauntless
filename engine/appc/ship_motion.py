@@ -1,75 +1,75 @@
-"""Per-tick kinematic integrator for AI-controlled ships.
+"""The motion stage's driver and the motion LAW kernel M and the helm share.
 
-Native App layer Stage 3c: kernel M (native_motion, motion_step.cc) flies
-every ship that has a mirror row. What stays live here: the motion LAW the
-player's helm shares (step_vector_velocity, law_step_vector,
-_effective_motion, _cap_keep, _no_thrust, _ramp_toward). The reference row
-(_step_ship_motion, _step_after_warp, _integrate_rotation) has no live
-caller since native App layer Stage 3e Task 6 (a row-less ship is a
-counted refusal, motion_refusals no_row: it holds still); tests read it as
-the Python reference. The frozen copy the differentials compare kernel M
-against is tests/helpers/oracle_motion.py. The description below is the law, which
-the kernel ports bit for bit.
+Kernel M (native_motion, motion_step.cc) flies every ship: the stage is
+``tick_all_ship_motion`` (kernel M over the native roster, then the tractor
+force, then the publish). The Python per-ship step (``_step_ship_motion``,
+``_step_after_warp``, ``_integrate_rotation``) and the Python drift step
+(``engine.appc.drift``) were deleted in native App layer Stage 3e Task 11
+(Mark's ruling: no engine caller since Task 6, where a row-less ship
+became a counted refusal, motion_refusals no_row: it holds still). Their
+frozen copy, the reference the motion differentials compare kernel M
+against, is tests/helpers/oracle_motion.py; a unit test steps one ship by
+kernel M through tests/helpers/motion_stage.py. What stays here is the
+motion LAW the player's helm shares (step_vector_velocity, law_step_vector,
+_effective_motion, _cap_keep, _no_thrust) and the names the oracle imports
+(_ramp_toward, the body axes). The description below is the law, which the
+kernel ports bit for bit (docs/reference/engine/motion-law.md).
 
-Reads each ship's `_speed_setpoint` / `_target_angular_velocity_setpoint`
-and ramps `_current_speed` / `_current_angular_velocity` toward them under the
+A ship's ``_speed_setpoint`` / ``_target_angular_velocity_setpoint`` ramp
+``_current_speed`` / ``_current_angular_velocity`` toward them under the
 impulse subsystem's LIVE limits — `GetMaxSpeed` / `GetMaxAccel` /
 `GetMaxAngularVelocity` / `GetMaxAngularAccel` already carry BC's
-damage-and-power derating (`impulse_output_fraction`), so the integrator does
-NOT scale them again. Clamping is via the non-braking `_cap_keep`; ships with
+damage-and-power derating (`impulse_output_fraction`), so the law does NOT
+scale them again. Clamping is via the non-braking `_cap_keep`; ships with
 no populated ImpulseEngineSubsystem fall back to FALLBACK_MAX_ACCEL snap
 semantics. When every pod is out (`impulse_online_fraction` == 0) the ship
 drifts on inertia: the world-space velocity is snapshotted into
-`_drift_velocity` and position integrates by that frozen vector while residual
-angular momentum still tumbles the hull (velocity decoupled from facing, no
-thrust, no decay).
+`_drift_velocity` and position integrates by that frozen vector while
+residual angular momentum still tumbles the hull (velocity decoupled from
+facing, no thrust, no decay).
 
-The per-tick rotation delta is built as pitch/yaw/roll matrices and
-post-multiplied into the world rotation (`_integrate_rotation`) — matches the
-`_PlayerControl.apply` body-frame-delta convention.
+The per-tick rotation delta is pitch/yaw/roll matrices post-multiplied into
+the world rotation -- the `_PlayerControl.apply` body-frame-delta
+convention.
 
-Ships whose setpoints are still None skip the ramp above entirely, but are
-NOT otherwise untouched: only the current player (driven by
+Ships whose setpoints are still None skip the ramp entirely, but are NOT
+otherwise untouched: only the current player (driven by
 `engine/host_loop.py:_PlayerControl` directly on the transform) is left
-strictly alone. Every other setpoint-less ship -- a freshly-spawned prop with
-zero velocity, or one the SDK moves only with a bare SetVelocity /
+strictly alone. Every other setpoint-less ship -- a freshly-spawned prop
+with zero velocity, or one the SDK moves only with a bare SetVelocity /
 SetAngularVelocity and no AI (a launched probe, E1M2's falling station) --
-drifts on that scripted velocity/angular velocity via `engine.appc.drift`,
-the same step a rock uses (rocks.motion.step). When a helm AI is installed
-on the player (Orbit Planet, All Stop, ...), the AI writes setpoints and the
-player integrates through the ramp above like any other ship;
+drifts on that scripted velocity/angular velocity (kernel M's drift step,
+the same step a rock takes in ``rocks.motion.tick_all``). Spin honours the
+space it was set in: DIRECTION_MODEL_SPACE is a body-frame axis
+(post-multiply, R.D), world space a world axis (pre-multiply, D.R). When a
+helm AI is installed on the player (Orbit Planet, All Stop, ...), the AI
+writes setpoints and the player flies the ramp like any other ship;
 _PlayerControl.apply() yields for exactly that case (gated on
 player.GetAI()) so the two integrators never fight over the transform.
 
 Known gap, NOT covered by the drift branch above: a ship that already HAS
 an AI installed (so its tree wrote a setpoint at some earlier point in the
-mission, from ordinary combat maneuvering) takes the ramp path below even
-after its script later fires a bare SetVelocity/SetAngularVelocity -- the
-ramp path overwrites `_velocity` from its own commanded speed every tick,
-so the scripted velocity is still silently ignored. E8M2's disabled Matan
+mission, from ordinary combat maneuvering) takes the ramp path even after
+its script later fires a bare SetVelocity/SetAngularVelocity -- the ramp
+path overwrites `_velocity` from its own commanded speed every tick, so
+the scripted velocity is still silently ignored. E8M2's disabled Matan
 (`DisableMatan`), E7M2's JonKa, E8M1's Galor and E2M1's Karoon are all this
 case: each already has an AI (`SetAI`) installed before its script sends it
-spinning off with a bare SetVelocity/SetAngularVelocity. See
-`engine/appc/drift.py`'s module docstring.
+spinning off with a bare SetVelocity/SetAngularVelocity.
 """
 from dataclasses import dataclass
 
 # Module scope, NOT a per-call `import`/`from ... import` inside the
-# integrator: every name below is read once per ship per tick (App and
-# drift included -- the setpoint-less branch hits both every tick for
-# every drifting ship), and none of them import anything from this module
-# (nor from ships), so there is no cycle to break. Same fix as the one
-# applied to subsystems._is_offline, which was costing 115,279 importlib
-# lookups over 150 ticks at 100 ships.
-import App
+# law: the helm reads these every tick, and none of them import anything
+# from this module (nor from ships), so there is no cycle to break. Same
+# fix as the one applied to subsystems._is_offline, which was costing
+# 115,279 importlib lookups over 150 ticks at 100 ships.
 import math
 
-from engine.appc import drift, tractor, warp_flight, warp_state
-from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.objects import PhysicsObjectClass
-from engine.appc.subsystems import impulse_fractions, impulse_output_fraction
+from engine.appc import tractor
+from engine.appc.math import TGPoint3
+from engine.appc.subsystems import impulse_output_fraction
 from engine.core import frame_profiler as _prof
-from engine.core.ids import implements
 
 # Match _PlayerControl.FALLBACK_MAX_ACCEL in engine/host_loop.py:613.
 # Used when a ship has no ImpulseEngineSubsystem with non-zero MaxSpeed
@@ -84,7 +84,10 @@ FALLBACK_MAX_ACCEL = 1.0e9
 # gap to target decays exponentially with τ.
 BC_IMPULSE_TAU = 1.0
 
-# Body-frame axes — matches _PlayerControl convention.
+# Body-frame axes — matches _PlayerControl convention. No engine reader
+# since Stage 3e Task 11 deleted the Python step (kernel M builds its own);
+# kept because the frozen oracle (tests/helpers/oracle_motion.py) imports
+# them.
 _X_AXIS = TGPoint3(1.0, 0.0, 0.0)
 _Y_AXIS = TGPoint3(0.0, 1.0, 0.0)
 _Z_AXIS = TGPoint3(0.0, 0.0, 1.0)
@@ -286,211 +289,14 @@ def tick_tractors(dt: float) -> None:
 
 
 def _ramp_toward(current: float, target: float, step: float) -> float:
-    """Linear ramp: move `current` toward `target` by at most `step`."""
+    """Linear ramp: move `current` toward `target` by at most `step`. No
+    engine reader since Stage 3e Task 11 (the helm has its own copy,
+    host_loop._PlayerControl._ramp_toward); kept because the frozen oracle
+    (tests/helpers/oracle_motion.py) imports it."""
     delta = target - current
     if abs(delta) <= step:
         return target
     return current + (step if delta > 0 else -step)
-
-
-def _step_ship_motion(ship, dt: float) -> None:
-    """Advance one ship's transform by one tick.
-
-    REFERENCE ONLY; no engine caller (native kernel M is live: the motion
-    stage is native_motion.step_all, motion_step.cc; the Stage 3e Task 6
-    ruling keeps this readable copy of the law and its unit tests; the
-    frozen oracle is tests/helpers/oracle_motion.py).
-
-    When no setpoint has ever been written, the manually flown player ship
-    (driven via `_PlayerControl`, which yields to this integrator whenever a
-    helm AI is installed) is left strictly alone; every other setpoint-less
-    ship drifts on its scripted velocity/angular velocity via
-    `engine.appc.drift` (see module docstring). Otherwise: flies under the
-    impulse subsystem's live (already damage- and power-derated) limits with
-    a non-braking cap; with every pod out it drifts on inertia (frozen
-    world-space velocity + residual angular momentum). Spec
-    docs/superpowers/specs/2026-06-10-impulse-engine-degradation-design.md.
-    """
-    # An immobile ship (SetStatic / SetStationary) is a fixed anchor: never
-    # integrate a translation or rotation, whatever setpoint the Stay AI (or
-    # anything else) wrote. Placed first so even a degenerate warp/setpoint
-    # state can't move a station.
-    #
-    # implements(), NOT getattr(...) is not None: IsImmobile is a ShipClass
-    # method, and TGObject.__getattr__ hands back a truthy _Stub for it on any
-    # other object — so the old gate returned for EVERY non-ship, i.e. it gave
-    # the right answer for the wrong reason. tick_all_ship_motion feeds this
-    # from iter_ships(), which is already ShipClass-filtered, so no non-ship
-    # reaches it via that path; the gate still has to be honest for direct
-    # callers (and for the day someone makes _Stub falsy).
-    if implements(ship, "IsImmobile") and ship.IsImmobile():
-        _no_thrust(ship)
-        return
-
-    # An active in-system warp flight overrides normal setpoint motion:
-    # engine/appc/warp_flight.py flies it (routed, facing its path) -- except
-    # while an AI flight holds for its articulated parts, when the ship flies
-    # its impulse orders below (warp_flight.step returns False).
-    if getattr(ship, "_insystem_warp_transit", None) is not None:
-        if warp_flight.step(ship, dt):
-            _no_thrust(ship)
-            return
-    _step_after_warp(ship, dt)
-
-
-def _step_after_warp(ship, dt: float) -> None:
-    """The rest of `_step_ship_motion`, past its in-system warp check.
-    REFERENCE ONLY; no engine caller (native kernel M is live; Stage 3e
-    Task 6)."""
-    # A warp-in arrival is flown by its warp engine's dewarp drive
-    # (WarpEngineSubsystem.step_dewarp_drive): it holds its heading and
-    # slides onto its placement whatever setpoint its AI writes meanwhile.
-    if warp_state.is_arriving(ship):
-        _no_thrust(ship)
-        return
-
-    sp = getattr(ship, "_speed_setpoint", None)
-    av = getattr(ship, "_target_angular_velocity_setpoint", None)
-    if sp is None and av is None:
-        # No helm/AI setpoint has ever been written. The manually-flown
-        # player is excluded -- it has no setpoints either under manual
-        # control, but host_loop._PlayerControl drives and moves it
-        # directly, so integrating here too would double-move it. Every
-        # OTHER setpoint-less ship (a freshly-spawned prop, or one only
-        # ever touched by the SDK's bare SetVelocity/SetAngularVelocity --
-        # a launched probe, E1M2's falling station) drifts on whatever
-        # velocity/angular velocity was scripted onto it, same as a rock
-        # (engine.appc.drift, shared with engine.rocks.motion). A ship that
-        # HAS an AI never reaches this branch once its tree has written a
-        # setpoint -- see the module docstring's "known gap" paragraph.
-        if ship is not App.Game_GetCurrentPlayer():
-            drift.step(ship, dt)
-            _no_thrust(ship)
-        return
-
-    # -- Commanded speed + world-space direction --
-    if sp is None:
-        commanded_speed = 0.0
-        world_dir = TGPoint3(0.0, 1.0, 0.0)
-    else:
-        commanded_speed, direction, frame = sp
-        if frame == PhysicsObjectClass.DIRECTION_MODEL_SPACE:
-            world_dir = TGPoint3(direction.x, direction.y, direction.z)
-            world_dir.MultMatrixLeft(ship.GetWorldRotation())
-        else:
-            world_dir = TGPoint3(direction.x, direction.y, direction.z)
-        world_dir.Unitize()
-
-    getter = getattr(ship, "GetImpulseEngineSubsystem", None)
-    ies = getter() if getter is not None else None
-    f, _imp_out_f = impulse_fractions(ies)
-
-    # -- Total loss -> inertial drift --
-    # Named drift_vec, NOT drift: this function also calls the
-    # engine.appc.drift MODULE (imported at module scope above) in the
-    # setpoint-less branch earlier, and a local `drift =` assignment
-    # anywhere in the function makes Python treat every `drift` in it as
-    # local, shadowing that import (UnboundLocalError on the earlier use).
-    if f <= 0.0:
-        drift_vec = getattr(ship, "_drift_velocity", None)
-        if drift_vec is None:
-            drift_vec = TGPoint3(
-                world_dir.x * ship._current_speed,
-                world_dir.y * ship._current_speed,
-                world_dir.z * ship._current_speed,
-            )
-            ship._drift_velocity = drift_vec
-        p = ship.GetTranslate()
-        ship.SetTranslateXYZ(
-            p.x + drift_vec.x * dt, p.y + drift_vec.y * dt, p.z + drift_vec.z * dt,
-        )
-        ship.SetVelocity(TGPoint3(drift_vec.x, drift_vec.y, drift_vec.z))
-        _integrate_rotation(ship, dt)   # residual angular momentum, held
-        _no_thrust(ship)
-        return
-
-    # -- Powered flight: clear any drift snapshot, re-seed speed --
-    drift_vec = getattr(ship, "_drift_velocity", None)
-    if drift_vec is not None:
-        ship._current_speed = drift_vec.Length()
-        ship._drift_velocity = None
-
-    em = _effective_motion(ship, ies=ies, imp_f=_imp_out_f)
-
-    # -- Linear: BC's law on the velocity vector (course lags the nose) --
-    if em.has_linear:
-        target_speed = _cap_keep(commanded_speed, ship._current_speed, em.max_speed)
-        accel = em.max_accel if em.max_accel > 0.0 else FALLBACK_MAX_ACCEL
-    else:
-        target_speed = commanded_speed
-        accel = FALLBACK_MAX_ACCEL
-    vx, vy, vz, ship._current_speed = step_vector_velocity(
-        ship, world_dir, ship._current_speed, target_speed, accel, dt,
-        snap=not em.has_linear)
-
-    if vx or vy or vz:
-        p = ship.GetTranslate()
-        ship.SetTranslateXYZ(p.x + vx * dt, p.y + vy * dt, p.z + vz * dt)
-    ship.SetVelocity(TGPoint3(vx, vy, vz))
-
-    # -- Angular ramp toward (capped) target --
-    # A stored turn goal (TurnToward* / TurnDirectionsToDirections) re-plans
-    # every tick while it still owns the setpoint, as the original's does; its
-    # rate is not capped at MaxAngularVelocity (ShipClass._steer_turn_goal).
-    # The goal owns the setpoint while _turn_goal_owns_setpoint holds (the
-    # row bit that replaced `goal[1] is av`: owned points are fresh copies).
-    goal = ship._turn_goal
-    steering = (goal is not None and av is not None
-                and ship._turn_goal_owns_setpoint)
-    if steering:
-        ship._steer_turn_goal(dt, em.max_ang_accel if em.has_angular else 0.0)
-        av = ship._target_angular_velocity_setpoint
-    frac = ship._target_angular_velocity_fraction
-    if frac is not None and em.has_angular:
-        tx, ty, tz = (frac.x * em.max_ang_vel, frac.y * em.max_ang_vel, frac.z * em.max_ang_vel)
-    elif av is None:
-        tx = ty = tz = 0.0
-    else:
-        tx, ty, tz = av.x, av.y, av.z
-    cav = ship._current_angular_velocity
-    if em.has_angular:
-        if not steering:
-            tx = _cap_keep(tx, cav.x, em.max_ang_vel)
-            ty = _cap_keep(ty, cav.y, em.max_ang_vel)
-            tz = _cap_keep(tz, cav.z, em.max_ang_vel)
-        aa = em.max_ang_accel if em.max_ang_accel > 0.0 else FALLBACK_MAX_ACCEL
-        # BC eases into and out of a turn with the impulse law on the angular
-        # velocity VECTOR: capped at MaxAngularAccel, then the gap decays with
-        # tau = 1 s (measured: 50 / 90 / 99% of the rate at 1.15 / 2.75 /
-        # 5.05 s, stop mirrored, every axis and power level; a diagonal turn's
-        # TOTAL rate follows the same curve, 0.707 of it per axis --
-        # stbc-oracle motion2 / motion_check / motion3).
-        nx, ny, nz = law_step_vector((cav.x, cav.y, cav.z), (tx, ty, tz), aa, dt)
-    else:
-        ang_step = FALLBACK_MAX_ACCEL * dt
-        nx = _ramp_toward(cav.x, tx, ang_step)
-        ny = _ramp_toward(cav.y, ty, ang_step)
-        nz = _ramp_toward(cav.z, tz, ang_step)
-    # A whole value: the field is owned by the row (a read is a copy).
-    ship._current_angular_velocity = TGPoint3(nx, ny, nz)
-
-    _integrate_rotation(ship, dt)
-
-
-def _integrate_rotation(ship, dt: float) -> None:
-    """Apply ship._current_angular_velocity to the world rotation for one
-    tick. Column-vector matrices, body-frame delta POST-multiplies (R . D);
-    pitch (X) -> yaw (Z) -> roll (Y) Euler order. See CLAUDE.md -> 'Rotation
-    matrix convention'."""
-    cav = ship._current_angular_velocity
-    if cav.x or cav.y or cav.z:
-        R = ship.GetWorldRotation()
-        R_pitch = TGMatrix3(); R_pitch.MakeRotation(cav.x * dt, _X_AXIS)
-        R_yaw   = TGMatrix3(); R_yaw.MakeRotation(cav.z * dt, _Z_AXIS)
-        R_roll  = TGMatrix3(); R_roll.MakeRotation(cav.y * dt, _Y_AXIS)
-        delta = R_pitch.MultMatrix(R_yaw).MultMatrix(R_roll)
-        R = R.MultMatrix(delta)
-        ship.SetMatrixRotation(R)
 
 
 # At the bottom, not with the imports above: native_motion imports this

@@ -158,10 +158,10 @@ class ShipClass(DamageableObject):
     # __dict__ reads. A write straight into __dict__ would bypass it: write
     # the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks do).
     _ai = native_combat.PresenceField(key="has_ai")
-    # What the articulation state rule reads (articulation.state_for; native
+    # What the articulation state rule reads (articulation_step.cc; native
     # App layer Stage 3c Task 11, spec 6.2; our design): the NPC rule's "has
     # a target" as the row's has_target (`_target`'s truthiness, GetTarget()
-    # as state_for tests it) and the player rule's alert level as its
+    # as the rule tests it) and the player rule's alert level as its
     # alert_level. Every write of either attribute pushes (SetTarget's three
     # resolutions, SetAlertLevel, __init__, a test's direct write); the
     # target only when its truthiness changes (SetTarget runs on every AI
@@ -493,7 +493,7 @@ class ShipClass(DamageableObject):
         cav = self._current_angular_velocity
         if not (cav.x or cav.y or cav.z):
             # Not turning under its own controller: a drifter or rock spins by
-            # SetAngularVelocity (engine.appc.drift, rocks.motion) -- that field.
+            # SetAngularVelocity (kernel M's drift step) -- that field.
             return super().GetAngularVelocityTG()
         v = TGPoint3(cav.x, cav.y, cav.z)
         v.MultMatrixLeft(self.GetWorldRotation())          # R . w_body
@@ -1092,7 +1092,7 @@ class ShipClass(DamageableObject):
         warp_flight.step published the flight's cruise velocity via
         SetVelocity purely for telemetry (camera smear, speed readouts), and
         a setpoint-less ship (no AI) has nothing else to overwrite it next
-        tick — engine.appc.drift would otherwise keep flying it at warp
+        tick — kernel M's drift step would otherwise keep flying it at warp
         speed forever once the transit that was driving it stops. A caller
         that wants a specific exit speed (warp_flight._finish's exit_policy;
         dash.py's "body" drop-out keeping engaged impulse speed) re-seeds

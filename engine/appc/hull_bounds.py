@@ -323,8 +323,8 @@ def _travel_reach(part, centre) -> float:
     A conservative bound, not an exact maximum, because a transition can be
     interrupted at any `u` and restarted from wherever the part is (spec
     2026-09-25 §4.1, §10), so the reachable set is not one arc between two
-    states. With anchor `a` (the body origin when unauthored, as `tick_ship`
-    uses) and `P` ranging over IDENTITY and every authored state's pose:
+    states. With anchor `a` (the body origin when unauthored, as the
+    articulation step uses) and `P` ranging over IDENTITY and every authored state's pose:
 
       * the anchor only ever travels in STRAIGHT lines between positions it
         already occupies, starting from `a` (the NIF pose), so it stays

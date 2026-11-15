@@ -382,7 +382,7 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         from engine.appc import articulation as _articulation
         _articulation.set_dev_override(None)
         # ...and SNAP this ship to that released state's pose right now. The
-        # SPV freezes the sim, so `tick_ship` will not run again until it
+        # SPV freezes the sim, so the articulation step will not run again until it
         # closes: without this the hull would keep whatever angles it held
         # when the pause menu opened, and a mount authored through it would
         # be recorded ~0.9 ship units out at a wingtip. force_pose writes the
@@ -504,7 +504,7 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         # Closing returns every part to the NIF pose (spec section 7.3) -- the
         # pose the viewer opened in, so a State Transformation previewed here
         # never leaks out as the ship's live pose. The sim then resumes and
-        # `tick_ship` eases the rig from there toward `state_for(ship)` over
+        # the articulation step eases the rig from there toward the ship's state over
         # each part's transition, exactly as it would after an open/close with
         # nothing selected.
         _articulation.force_pose(self._ship_getter(), None)

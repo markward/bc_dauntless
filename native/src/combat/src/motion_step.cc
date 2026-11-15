@@ -1,5 +1,6 @@
-// Kernel M -- see motion_step.h. A port of engine/appc/ship_motion.py
-// _step_ship_motion and engine/appc/drift.py step, each step naming the
+// Kernel M -- see motion_step.h. A port of the Python _step_ship_motion and
+// drift step (frozen in tests/helpers/oracle_motion.py since native App
+// layer Stage 3e Task 11 deleted the engine copies), each step naming the
 // Python line it stands for. Every float is computed as CPython computes it:
 // double, left-associative, no fused multiply-add (this source is in
 // DAUNTLESS_COMBAT_SOURCES: -ffp-contract=off, plus the pragma), py_min /
@@ -403,8 +404,9 @@ void record_accel(const ObjectRow& o, const Vec3& a, MotionWrite& w) {
     w.what |= kAccel;
 }
 
-// ship_motion._integrate_rotation: R . (R_pitch . R_yaw . R_roll), the
-// body-frame delta post-multiplied, pitch (X) -> yaw (Z) -> roll (Y).
+// _integrate_rotation (oracle_motion.py): R . (R_pitch . R_yaw .
+// R_roll), the body-frame delta post-multiplied, pitch (X) -> yaw (Z) ->
+// roll (Y).
 void integrate_rotation(const Vec3& cav, double dt, const Mat3& R, Plan& p) {
     if (!truthy(cav)) return;
     const Mat3 r_pitch = make_rotation(cav[0] * dt, {1.0, 0.0, 0.0});
@@ -415,8 +417,9 @@ void integrate_rotation(const Vec3& cav, double dt, const Mat3& R, Plan& p) {
     p.rot_set = true;
 }
 
-// drift.step (drift.py), past its isinstance and IsImmobile gates (a stock
-// ShipClass row, already known mobile). Writes only the pose.
+// drift.step (oracle_motion.py drift_step), past its isinstance and
+// IsImmobile gates (a stock ShipClass row, already known mobile). Writes
+// only the pose.
 void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
                 Plan& p) {
     // `v = obj._velocity`: a value that is not a TGPoint3 (a tuple) is

@@ -2190,7 +2190,8 @@ _NUMBERS = (int, float, bool)
 
 class AngularSpaceField(NativeOptionalField):
     """PhysicsObjectClass._angular_space, the frame a drifter's spin was set
-    in. Its one reader, drift.step, tests ``getattr(obj, "_angular_space",
+    in. Its one reader, the drift step (kernel M; frozen Python copy
+    oracle_motion.drift_step), tests ``getattr(obj, "_angular_space",
     DIRECTION_WORLD_SPACE) == DIRECTION_MODEL_SPACE``, so the row holds that
     test's answer: 0 (model) or 1 (world) for an int or a bool, exact for
     any size. Anything else (0.5, "0": an int() would read model where
@@ -4069,7 +4070,7 @@ def _power_kind(cls) -> int:
 def push_posed_parts(ship) -> None:
     """Re-push the ship's has_posed_parts flag (`_posed_flag`) and its pose
     table (`_push_pose_table`), read from its pose state: a Python write of
-    its poses (OwnedPoseMap: the SPV's force_*, a row-less tick_ship),
+    its poses (OwnedPoseMap: the SPV's force_*),
     SetupProperties just gave it a script, or a part was severed / the
     severed parts were forgotten (part_severance: the table's detached
     bits, synchronously -- MAP R6). The native articulation step derives
@@ -5321,9 +5322,9 @@ _ART = _ArtOwner()
 def _rig_entry(part):
     """One part of a rig, as combat_set_rig takes it: (name, anchor or
     None, transition_seconds, {state: (r9 row-major, t3)}, (rotation spread,
-    anchor-travel spread)), read the way articulation.tick_ship reads the
+    anchor-travel spread)), read the way the articulation step reads the
     template (`target_pose` is `part.pose_for(state)`, identity when unset;
-    the spreads are `_swing_spreads`, before tick_ship's noise clamp)."""
+    the spreads are `_swing_spreads`, before the step's noise clamp)."""
     from engine.appc import articulation
     from engine.appc.articulated_part import STATES
     poses = {}

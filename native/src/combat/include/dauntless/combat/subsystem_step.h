@@ -232,8 +232,9 @@
 //
 // THE ARTICULATION PIECE (native App layer Stage 3c, Task 12; spec
 // 2026-11-14-native-app-stage3c-motion-design.md §6.1): the native port of
-// articulation.tick_ship (articulation_step.h), the last piece of each ship
-// with a row, in roster order -- where the driver ran tick_ship before. It
+// articulation.tick_ship (articulation_step.h; the Python one is deleted,
+// Stage 3e Task 11), the last piece of each ship with a row, in roster
+// order -- where the driver ran tick_ship before. It
 // writes the ship's articulation state, and for a ship whose pose moved its
 // has_posed_parts and pose table; the session lists, by row handle in
 // roster order, the ships whose pose moved (pose_changed: the driver's

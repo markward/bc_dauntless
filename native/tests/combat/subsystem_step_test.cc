@@ -306,7 +306,7 @@ TEST(SubsystemStep, UnnamedSubsystemsAreSkippedShipThenPiece) {
 TEST(SubsystemStep, AShipWithNoRowIsSkipped) {
     // A ship the mirror has no row for (-1 or a handle already stale when
     // the walk starts): its four pieces are NO_ROW skips (its articulation
-    // is the driver's Python tick_ship).
+    // is the driver's no_row refusal).
     World w;
     const int64_t gone = w.ship();
     w.m.unregister_row(gone);
@@ -1240,7 +1240,8 @@ TEST(ArticulationPiece, RiggedShipsAreSteppedAndListedInRosterOrder) {
 }
 
 TEST(ArticulationPiece, ANoRowShipIsOnlyANoRowSkip) {
-    // Its Python tick_ship is the driver's (until Stage 3e): the session
+    // Its articulation is the driver's refusal (articulation_refusals
+    // no_row; there is no Python tick_ship since Stage 3e): the session
     // lists no articulation for it, only its four NO_ROW skips.
     World w;
     const SubsystemSession s = run(w, {-1}, kHalf);

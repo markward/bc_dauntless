@@ -246,8 +246,8 @@ coin flip.
 - World-up: **`GetCol(2)`**. World-right: **`GetCol(0)`**.
 - Body-frame angular velocity integration: `R_new = R · Δ_body`
   (**post**-multiply the body-frame delta). See
-  `engine/host_loop.py:_PlayerControl` and
-  `engine/appc/ship_motion.py:_step_ship_motion`.
+  `engine/host_loop.py:_PlayerControl` and kernel M's
+  `integrate_rotation` (`native/src/combat/src/motion_step.cc`).
 - Body→world direction transform: `v.MultMatrixLeft(R)` — already does
   `R · v` correctly.
 - Renderer hands `R` to the GL shader **directly** (no transpose, no

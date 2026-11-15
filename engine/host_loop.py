@@ -2634,7 +2634,7 @@ class _PlayerControl:
         self._warp_speed_override = None
         # True while a helm AI (player.GetAI() non-None) owns ship motion —
         # apply() then skips the whole ship-motion path (translation AND
-        # rotation) and the AI setpoints + _step_ship_motion integrate the
+        # rotation) and the AI setpoints + kernel M's motion row integrate the
         # transform instead. Tracked so both handoff edges can re-sync state
         # (manual→AI: seed the ship-side integrator; AI→manual: resume from
         # the ship's actual motion with no velocity snap).
@@ -2759,13 +2759,13 @@ class _PlayerControl:
     #
     # When a helm AI is installed on the player (MissionLib.SetPlayerAI —
     # Orbit Planet, All Stop/Stay, Intercept...), the AI's setpoints +
-    # engine/appc/ship_motion._step_ship_motion own BOTH translation and
+    # kernel M's motion row (native_motion; motion_step.cc) own BOTH translation and
     # rotation; apply() must not run its ship-motion path or it clobbers the
     # integrator (unconditional SetVelocity at the bottom of apply() zeroes
     # the AI-set velocity; _apply_body_rotation fights the AI's angular
     # setpoints). The rate mapping between the two integrators: ship
     # ._current_angular_velocity applies (x, z, y) about (X, Z, Y) with no
-    # negation (_integrate_rotation), while _apply_body_rotation negates yaw
+    # negation (kernel M's rotation integration), while _apply_body_rotation negates yaw
     # and roll — so pitch ≡ cav.x, yaw ≡ −cav.z, roll ≡ −cav.y.
 
     def _detect_manual_flight_input(self, h) -> bool:
@@ -2820,7 +2820,7 @@ class _PlayerControl:
         velocity projected onto ship-forward (manual flight is always along
         facing); angular rates map through the yaw/roll negation (see the
         section comment above). The AI's setpoints are cleared so
-        _step_ship_motion disengages and stops double-driving the ship.
+        kernel M's setpoint flight disengages and stops double-driving the ship.
 
         While the motion law's vector (``_motion_vel``) stands, the speed is
         ITS speed, ``[3]``, so the helm's next step_vector_velocity trusts

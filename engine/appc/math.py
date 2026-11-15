@@ -327,7 +327,8 @@ class TGMatrix3:
         via MakeZero() only to overwrite every element — for a 3x3 multiply
         that is ~135 index ops and 27 interpreter loop steps.
 
-        It is on the hot path: _integrate_rotation composes four of these per
+        It was on the hot path: the Python _integrate_rotation (kernel M's
+        since Stage 3c) composed four of these per
         turning ship per tick (R_pitch . R_yaw . R_roll, then R . delta), which
         at 17 ships was the bulk of gl.motion's 10.4 ms.
 

@@ -770,7 +770,7 @@ class PhysicsObjectClass(ObjectClass):
     # The native motion kernel's inputs (native motion phase 2): the
     # scripted spin a drifter flies (rebound by SetAngularVelocity), the
     # frame it was set in (absent until then: the row's default is
-    # DIRECTION_WORLD_SPACE, getattr's default in drift.step) and
+    # DIRECTION_WORLD_SPACE, getattr's default in the drift step) and
     # SetStatic's flag.
     _angular_velocity = native_combat.NativeField(native_combat.POINT_OR_NONE)
     _angular_space = native_combat.AngularSpaceField()
@@ -821,7 +821,7 @@ class PhysicsObjectClass(ObjectClass):
 
     def SetAngularVelocity(self, v: TGPoint3, space: int = DIRECTION_WORLD_SPACE) -> None:
         self._angular_velocity = TGPoint3(v.x, v.y, v.z)
-        # Recorded so a setpoint-less drifter (engine.appc.drift) spins
+        # Recorded so a setpoint-less drifter (kernel M's drift step) spins
         # about the axis in the FRAME it was actually set in -- E8M2 sends
         # the disabled Matan spinning with DIRECTION_MODEL_SPACE.
         self._angular_space = int(space)

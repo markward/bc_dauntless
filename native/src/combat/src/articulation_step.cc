@@ -1,6 +1,7 @@
 // The native articulation step -- see articulation_step.h. Every line is the
-// Python it ports (engine/appc/articulation.py tick_ship and friends,
-// engine/appc/part_pose.py), operand for operand: the frozen oracle is
+// Python it ports (tick_ship and friends, once engine/appc/articulation.py,
+// deleted there in native App layer Stage 3e Task 11; engine/appc/
+// part_pose.py), operand for operand: the frozen oracle is
 // tests/helpers/oracle_articulation.py. No contraction (platform: the pragma
 // and -ffp-contract=off), Python's min/max (py_min / py_max), libm's pow,
 // sin and cos called alone (py_math.h), and every sum a left-to-right loop

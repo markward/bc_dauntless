@@ -1,12 +1,16 @@
 # Motion law — how a ship's speed, course and turn rate move
 
 Contributed by **jmanyc** (PR #14), who measured the original `stbc.exe` and
-ported the law. It was then finished on main (2026-11-06). The Python
-reference is `engine/appc/ship_motion.py` (`step_vector_velocity`) and
-`engine/appc/ships.py` (`_steer_turn_goal`). Kernel M
-(`native/src/combat/src/motion_step.cc`) flies the same law bit for bit
-(the golden fights and the 40-seed differential check this against the
-frozen `tests/helpers/oracle_motion.py`). Since Stage 3c (our design) C++ owns
+ported the law. It was then finished on main (2026-11-06). Kernel M
+(`native/src/combat/src/motion_step.cc`) flies every ship by this law. Its
+reference is the frozen `tests/helpers/oracle_motion.py` (the Python
+per-ship step `_step_ship_motion` and the drift step, deleted from the
+engine in native App layer Stage 3e Task 11); the golden fights and the
+40-seed differential check the kernel against it bit for bit. The law's
+Python halves the helm shares stay live: `engine/appc/ship_motion.py`
+(`step_vector_velocity`, `law_step_vector`) and `engine/appc/ships.py`
+(`_steer_turn_goal`). A unit test steps one ship by kernel M through
+`tests/helpers/motion_stage.py`. Since Stage 3c (our design) C++ owns
 the fields the kernel writes (`_current_speed`, `_velocity`,
 `_current_angular_velocity`, `_drift_velocity`, `_motion_vel`,
 `_acceleration`, the setpoint and its fraction, `_turn_goal_owns_setpoint`);

@@ -1,25 +1,15 @@
 """Drift and spin for rocks: the only motion a rock has.
 
-Ships move through ship_motion's setpoint integrator, which a rock skips
-(it has no AI and no engines). Missions give rocks motion with SetVelocity /
+Ships move through the motion stage's setpoint law, which a rock skips (it
+has no AI and no engines). Missions give rocks motion with SetVelocity /
 SetAngularVelocity (E1M2 CreateMovingAsteroids), which the shim only STORES,
 so without this step a scripted rock never moves.
 
-The integration is kernel M's drift step (native_motion.drift_rocks);
-engine.appc.drift.step, shared with any other setpoint-less ship, is its
-Python reference (reference only: no engine caller).
+The integration is kernel M's drift step (native_motion.drift_rocks). The
+Python drift step was deleted in native App layer Stage 3e Task 11 (no
+engine caller); its frozen copy is tests/helpers/oracle_motion.py
+``drift_step``.
 """
-from engine.appc import drift
-
-
-def step(rock, dt: float) -> None:
-    """One rock's drift and spin in Python (``engine.appc.drift.step``).
-    REFERENCE ONLY; no engine caller (native kernel M is live:
-    ``tick_all`` drifts every rock through it, and a rock with no mirror
-    row is a refusal, ``motion_refusals["no_row"]``, never this step; Stage
-    3e Task 6). Kept as the rock-level name of the Python reference step
-    (tests/unit/test_rock_motion.py)."""
-    drift.step(rock, dt)
 
 
 def tick_all(dt: float) -> None:

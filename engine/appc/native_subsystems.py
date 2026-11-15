@@ -34,7 +34,8 @@ tests/helpers/subsystem_stage.py. Per set:
    in the rows (Stage 3d), so only its queue entries are appended, in one
    batch after the walk (spec §3.4). Each ship's last piece is
    ARTICULATION, native since Stage 3c Task 12 (articulation_step.h, the
-   port of ``articulation.tick_ship``; spec
+   port of the Python ``articulation.tick_ship``, deleted in Stage 3e Task
+   11 and frozen in tests/helpers/oracle_articulation.py; spec
    docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
    §6): it steps every rigged ship's parts and derives its has_posed_parts
    and pose table. The pose state is the row's own (Task 13:
@@ -324,7 +325,7 @@ def _after_walk(handles, rowless, moved, flipped) -> None:
             continue
         nc.art_after_step(ship, h, h in flipped)
         # The render instance's node overrides follow the sim pose per
-        # change (articulation.tick_ship did this; phase 3a).
+        # change (the Python tick_ship did this; phase 3a).
         pose_sink.notify(ship)
 
 
