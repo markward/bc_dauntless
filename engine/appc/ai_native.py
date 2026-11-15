@@ -23,11 +23,11 @@ GetTarget, IsOn, ...) are NOT checked (native App layer Stage 4b, spec
 2026-11-15-native-app-stage4b-store-getters-design.md §2.5; programme §3.2,
 our design, the Appc contract): the native readers read the engine's state,
 and a Python override or patch of an App method does not steer them. The
-engine's own override that changes a value a reader reads -- ProximityCheck's
-GetRadius, the trigger radius -- is a class fact on the object's mirror row
-(native_combat._flags "radius_rule"), never a per-call check; so is the one
-body only some classes have (GetPredictedPosition, ShipClass's: read natively
-for a row whose is_ship_class is 1).
+one body only some classes have (GetPredictedPosition, ShipClass's) is read
+natively for an instance of ShipClass, by what its class IS, never a
+per-call override check. The engine's own overrides of the methods the
+readers reproduce are pinned by a class scan
+(tests/unit/test_stage3e_class_facts.py), not checked at run time.
 
 One rule the checks keep: an engine subclass's override of a hot method
 (marked ``_dauntless_native_entry = True``) is never accepted by itself. It

@@ -3,14 +3,14 @@
 The cached path (ProximityManager._near_objects) used to make one Python
 `_size` -> GetRadius call per store-backed candidate per query, and another
 per reported candidate for participation. The `prox_near` binding reads a
-candidate's radius in C++: the engine's state its GetRadius returns, by the
-class's radius rule (ObjectClass.GetRadius's guarded `_radius * _scale`, or a
-ProximityCheck's `_proximity_radius`; Stage 4b Task 7), and calls Python only
+candidate's radius in C++: the engine's state its GetRadius returns
+(ObjectClass.GetRadius's guarded `_radius * _scale`), and calls Python only
 for state it does not read (a non-float, no such field). Since Stage 4b no
 GetRadius is checked for a Python override or patch (spec 2026-11-15 §2.5):
 the answer must be exactly the Python cached path's (`_today` below, a copy
-of it) with each radius taken by that rule (`_engine_size`): same objects,
-same order, as a _ProximityIteration.
+of it) with each radius read from that state (`_engine_size`): same objects,
+same order, as a _ProximityIteration. A ProximityCheck, whose GetRadius is
+its trigger radius, is never a candidate (pinned below).
 
 Review Focus 2: a type overriding GetRadius is sized by its state; one whose
 GetRadius raises likewise.
@@ -39,18 +39,13 @@ from engine.rocks.rock import RockClass
 
 
 def _engine_size(obj):
-    """The radius the native query reads for `obj`: its GetRadius body by the
-    class's radius rule, on the engine's state -- never a Python override --
-    and planet._size's answer only for state it does not read."""
+    """The radius the native query reads for `obj`: ObjectClass.GetRadius's
+    body on the engine's state -- never a Python override -- and
+    planet._size's answer only for state it does not read."""
     try:
-        if isinstance(obj, ProximityCheck):
-            v = obj._proximity_radius
-            if type(v) is float:
-                return v
-        else:
-            r, s = obj._radius, obj._scale
-            if type(r) is float and type(s) is float:
-                return r * s if s > 0.0 and math.isfinite(s) else r
+        r, s = obj._radius, obj._scale
+        if type(r) is float and type(s) is float:
+            return r * s if s > 0.0 and math.isfinite(s) else r
     except AttributeError:
         pass
     return planet._size(obj)
@@ -67,7 +62,7 @@ def _reports(cand, i):
 def _today(pm, point, radius):
     """ProximityManager._near_objects's cached path, verbatim but for `self`
     -> `pm`, module names qualified, and each store-backed radius and
-    participation taken by the engine's radius rule (_engine_size); an
+    participation read from the engine's state (_engine_size); an
     unstored entry's reach is still planet._unstored_reaches's (Python)."""
     cand = pm._cached()
     assert cand is not None
@@ -459,7 +454,7 @@ def test_stale_error_context_survives_an_enclosing_except():
     assert got.__suppress_context__ is want.__suppress_context__
 
 
-# ── Stage 4b Task 7: no reader contract; the radius rule is a class fact ─────
+# ── Stage 4b Task 7: no reader contract ─────────────────────────────────────
 
 def _calls_of(fn, *codes):
     seen = []
@@ -476,31 +471,37 @@ def _calls_of(fn, *codes):
     return out, seen
 
 
-def test_a_proximity_check_is_sized_natively_at_its_trigger_radius():
-    """ProximityCheck.GetRadius is the trigger radius, not `_radius *
-    _scale`: its row's radius rule (native_combat._flags) makes the native
-    reader take `_proximity_radius`, with no Python call. A query never
-    meets a check (ProximityManager._build_cand skips them), so the reader
-    is pinned on a hand-built candidate list against the Python cached
-    path."""
-    check = ProximityCheck(event_type=999)
-    check.SetRadius(30.0)
-    check.SetTranslateXYZ(40.0, 0.0, 0.0)
-    index, generation = check._xform
-    cand = planet._Cand()
-    cand.objs, cand.is_set = [check], [True]
-    cand.physics, cand.dup_of = [False], [-1]
-    cand.packed = array("I", [index, generation])
-    cand.packed_pos, cand.unstored_pos = [0], []
-    pm = App.SetClass_Create().GetProximityManager()
-    for r, near in ((5.0, False), (15.0, True)):
-        want = pm._near_objects_cached(cand, 0.0, 0.0, 0.0, r)
-        got, calls = _calls_of(
-            lambda: _h.prox_near(cand, 0.0, 0.0, 0.0, r),
-            planet._size.__code__, planet._radius_participates.__code__,
-            ProximityCheck.GetRadius.__code__)
-        assert _ids(got) == _ids(want) == ([id(check)] if near else []), r
-        assert calls == [], calls
+@pytest.mark.parametrize("path", ["cached", "uncached"])
+def test_get_near_objects_never_yields_a_proximity_check(path):
+    """The invariant that lets the native readers (prox_near, the avoid scan)
+    read `_radius * _scale` for every object they meet: ProximityCheck, the
+    one engine class whose GetRadius is not ObjectClass's (the trigger
+    radius), is never a GetNearObjects result -- not as a set member, not as
+    a manager entry, on the cached (native) path or the uncached Python one
+    (a sized torpedo in the set)."""
+    pSet = App.SetClass_Create()
+    a = App.ShipClass_Create()
+    pSet.AddObjectToSet(a, "A")
+    member = ProximityCheck(event_type=999)
+    member.SetRadius(50.0)
+    pSet.AddObjectToSet(member, "Check")
+    entry = ProximityCheck(event_type=999)
+    entry.SetRadius(50.0)
+    pm = pSet.GetProximityManager()
+    pm.AddObject(entry)
+    for c in (member, entry):
+        c.SetTranslateXYZ(1.0, 0.0, 0.0)
+    if path == "uncached":
+        torp = projectiles.Torpedo()
+        pSet.AddObjectToSet(torp, "T")
+        torp.SetTranslateXYZ(2.0, 0.0, 0.0)
+        torp.SetRadius(0.5)
+    for r in (0.0, 5.0, 1e4):
+        got = list(pm.GetNearObjects(_origin(), r))
+        assert a in got, r
+        assert not any(isinstance(o, ProximityCheck) for o in got), r
+    if path == "uncached":
+        assert torp in got                  # the uncached walk ran
 
 
 def test_a_patched_getradius_is_not_called_for_a_stock_ship(monkeypatch):

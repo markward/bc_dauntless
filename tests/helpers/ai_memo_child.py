@@ -51,7 +51,7 @@ def test_child_host_init_holds_one_reference_per_kept_string():
     from engine.appc import ai_native, ai_optimized  # noqa: F401
     from engine.appc import object_types, objects  # noqa: F401
     import _dauntless_host as h
-    held = [sys.intern("no_mirror"), sys.intern("_proximity_radius")]
+    held = [sys.intern("no_mirror")]
     # CPython 3.11's type attribute cache holds a strong reference to every
     # attribute NAME it caches (an earlier `x.surface` lookup leaves one), and
     # the slot is picked by the name's address, so whether a later lookup
@@ -68,7 +68,7 @@ def test_child_host_init_holds_one_reference_per_kept_string():
         h.combat_ai_target_rating(object(), object())
     with pytest.raises(NameError):            # the fire host, then no App
         h.combat_ai_fire_update(object(), 0.0, {})
-    # One each: the rating's reason string, the avoid host's field name.
+    # One: the rating's reason string.
     sys._clear_type_cache()
     after = [sys.getrefcount(s) for s in held]   # counted as `before` is
-    assert [a - b for a, b in zip(after, before)] == [1, 1]
+    assert [a - b for a, b in zip(after, before)] == [1]

@@ -361,51 +361,58 @@ def test_torpedo_still_registers_row_less():
     assert nc.slot(torp) is None
 
 
-# ── Stage 4b Task 7: the radius rule replaces the reader contracts ──────────
+# ── Stage 4b Task 7: the guard that replaces the reader contracts ───────────
 #
-# The native readers (the avoid scan, the near query) no longer check that an
-# object's class resolves GetRadius to ObjectClass's body (spec 2026-11-15
-# §2.5). The ONE engine class whose GetRadius gives another value,
-# ProximityCheck (the trigger radius), is a class fact on its row.
+# The native readers no longer check, per call, that an object's class
+# resolves the App methods they reproduce to the engine bodies they mirror
+# (spec 2026-11-15 §2.5; the Appc contract). For ENGINE classes that check
+# is this test: every engine subclass of each reader's base inherits the
+# body the native code reproduces, or is named in _COVERED with the reason
+# the native value is still the Python one. A new engine override of one of
+# these methods fails here.
 
-def test_radius_rule_is_set_at_registration_and_reclassification():
-    from engine.appc.ai import ProximityCheck, ProximityCheck_Create
-    from engine.appc.objects import ObjectClass
-    from engine.rocks.rock import RockClass
-    check = ProximityCheck_Create()
-    assert isinstance(check, ProximityCheck)
-    assert _dump(check)["radius_rule"] == 1
-    plain = ObjectClass()
-    assert _dump(plain)["radius_rule"] == 0
-    ship = App.ShipClass_Create()
-    assert _dump(ship)["radius_rule"] == 0
-    ship.__class__ = RockClass
-    nc.reclassify(ship)
-    assert _dump(ship)["radius_rule"] == 0
-    # Pushed by the go-live resync too, for a row registered while off.
-    nc.reset()
-    late = ProximityCheck_Create()
-    nc.configure({})
-    assert _dump(late)["radius_rule"] == 1
+def _reader_bodies():
+    """{name: owner} per base: the base whose engine subclasses are scanned,
+    and for each App method a native reader reproduces (the avoid scan, the
+    near query, the target rating, FireScript, StartFiring) the engine class
+    whose body it reads."""
+    from engine.appc.ai import ArtificialIntelligence
+    from engine.appc.objects import ObjectClass, PhysicsObjectClass
+    from engine.appc.sets import SetClass
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import PoweredSubsystem, ShipSubsystem
+    from engine.appc.weapon_subsystems import WeaponSystem
+    from engine.core.ids import TGObject
+    return {
+        ObjectClass: {
+            "GetRadius": ObjectClass, "GetWorldLocation": ObjectClass,
+            "GetWorldRotation": ObjectClass, "GetWorldForwardTG": ObjectClass,
+            "IsTypeOf": ObjectClass, "GetObjID": TGObject,
+            "GetVelocityTG": PhysicsObjectClass,
+            "GetAccelerationTG": PhysicsObjectClass,
+            "GetPredictedPosition": ShipClass, "GetTarget": ShipClass},
+        # FireScript's subsystem reads (position_tg, direction, obj_id,
+        # subsystem_is_type_of) and StartFiring's own surface.
+        ShipSubsystem: {
+            "GetPositionTG": ShipSubsystem, "GetDirection": ShipSubsystem,
+            "IsTypeOf": ShipSubsystem, "GetObjID": TGObject,
+            "IsOn": PoweredSubsystem, "_add_target": WeaponSystem,
+            "SetForceUpdate": WeaponSystem},
+        # FireScript's PredictTargetLocation reads ahead of pCodeAI.GetShip().
+        ArtificialIntelligence: {"GetShip": ArtificialIntelligence},
+        # The rating's popularity stands in for GetClassObjectList(CT_SHIP).
+        SetClass: {"GetClassObjectList": SetClass},
+    }
 
 
-#: The App getters the native AI readers reproduce (avoid scan, near query,
-#: target rating, FireScript, StartFiring), by the engine class whose body
-#: they read. Every engine subclass must inherit that body, or be named here
-#: with what stands in for its override (our design: a class fact, never a
-#: per-call check).
-_READER_BODIES = {
-    "GetRadius": "ObjectClass", "GetWorldLocation": "ObjectClass",
-    "GetWorldRotation": "ObjectClass", "GetWorldForwardTG": "ObjectClass",
-    "IsTypeOf": "ObjectClass", "GetObjID": "TGObject",
-    "GetVelocityTG": "PhysicsObjectClass",
-    "GetAccelerationTG": "PhysicsObjectClass",
-    "GetPredictedPosition": "ShipClass", "GetTarget": "ShipClass",
-}
-
-#: (class, name) -> what stands in for the override.
+#: (class, name) -> why the native value is still the Python one.
 _COVERED = {
-    ("ProximityCheck", "GetRadius"): "radius_rule 1 (_proximity_radius)",
+    # Its GetRadius is the trigger radius, not `_radius * _scale`; but
+    # GetNearObjects never yields a ProximityCheck (planet._build_cand and
+    # _near_objects_python skip them: test_native_near_objects.py::
+    # test_get_near_objects_never_yields_a_proximity_check), so no native
+    # reader meets one.
+    ("ProximityCheck", "GetRadius"): "never a GetNearObjects result",
     # Row-less by design: its own GetVelocityTG returns a copy of
     # `_velocity`, the value the native read takes through the attribute.
     ("Torpedo", "GetVelocityTG"): "same value (a copy of _velocity)",
@@ -415,17 +422,37 @@ _COVERED = {
 def test_every_engine_override_of_a_native_reader_is_covered():
     from tests.unit.test_native_combat_mirror import (_all_subclasses,
                                                       _registered_bases)
-    from engine.appc.objects import ObjectClass
     _registered_bases()
     found = {}
-    for cls in _all_subclasses(ObjectClass):
-        if not cls.__module__.startswith("engine."):
-            continue
-        for name, owner in _READER_BODIES.items():
-            for klass in cls.__mro__:
-                if name in klass.__dict__:
-                    if klass.__name__ != owner and not issubclass(
-                            ObjectClass, klass):
-                        found[(klass.__name__, name)] = klass
-                    break
+    scanned = 0
+    for base, bodies in _reader_bodies().items():
+        for cls in _all_subclasses(base):
+            if not cls.__module__.startswith("engine."):
+                continue
+            scanned += 1
+            for name, owner in bodies.items():
+                for klass in cls.__mro__:
+                    if name in klass.__dict__:
+                        # The owner's body, or one it inherits from above.
+                        if klass is not owner and not issubclass(owner, klass):
+                            found[(klass.__name__, name)] = klass
+                        break
+    assert scanned > 50, scanned
     assert set(found) == set(_COVERED), sorted(found)
+
+
+def test_the_guard_catches_a_new_engine_override():
+    """The scan above fails for an engine subclass overriding a reader."""
+    from engine.appc.subsystems import ShipSubsystem
+
+    class _PartMount(ShipSubsystem):
+        def GetPositionTG(self):
+            return None
+    _PartMount.__module__ = "engine.appc.test_probe"
+    try:
+        with pytest.raises(AssertionError):
+            test_every_engine_override_of_a_native_reader_is_covered()
+    finally:
+        del _PartMount
+        import gc
+        gc.collect()

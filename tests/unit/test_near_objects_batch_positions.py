@@ -77,9 +77,12 @@ def test_store_backed_objects_are_tested_in_one_store_call(monkeypatch):
     got = list(pm.GetNearObjects(TGPoint3(0.0, 0.0, 0.0), 10.0))
     assert got == want
     assert singles == [] and flags == []
-    # One near_indices_sized call (BC's size rule, Task 7) over the packed
-    # (index, generation) pairs: 3 ships + registered.
-    assert len(bulks) == 1 and len(bulks[0]) == 2 * 4
+    # The cached query is one native prox_near call, whose one compare is the
+    # C++ store's near_indices_sized (BC's size rule, Task 7) over the packed
+    # (index, generation) pairs: no Python store method runs, and a patch of
+    # one does not divert the query (Stage 4b, spec 2026-11-15 §2.5).
+    assert bulks == []
+    assert len(pm._cand.packed) == 2 * 4         # 3 ships + registered
 
 
 def teardown_function(_):

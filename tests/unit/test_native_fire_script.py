@@ -36,7 +36,7 @@ from engine.appc import ai_optimized
 from engine.appc import ai_sensor_gate
 from engine.appc.ai import PreprocessingAI_Create
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.objects import PhysicsObjectClass
+from engine.appc.objects import DamageableObject, PhysicsObjectClass
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShipSubsystem
@@ -358,6 +358,11 @@ class _Scene:
         if opt["target"] == "placement":
             # Not a physics object: PhysicsObjectClass_Cast returns None.
             self.target = App.PlacementObject_Create("Target", set_name)
+        elif opt["target"] == "damageable":
+            # A physics object that is no ShipClass: its GetPredictedPosition
+            # is TGObject's stub, so both paths call it in Python.
+            self.target = DamageableObject()
+            self.pSet.AddObjectToSet(self.target, "Target")
         else:
             self.target = loadspacehelper.CreateShip(opt["target"], self.pSet,
                                                      "Target", None, 0, 0)
@@ -1311,8 +1316,39 @@ def test_a_patched_physics_target_reader_is_not_seen(monkeypatch):
                         lambda s: hits.append("v") or real_v(s))
     monkeypatch.setattr(ShipClass, "GetPredictedPosition",
                         lambda s, *a: hits.append("p") or real_p(s, *a))
+    rec = _Recorder()
     for step in range(6):
         scene.perturb(random.Random(40 + step))
-        scene.inst.Update(0.0)
+        sys.setprofile(rec)
+        try:
+            scene.inst.Update(0.0)
+        finally:
+            sys.setprofile(None)
     assert hits == []
     assert ai_native.stats()["fire"]["native"] == 7
+    # The predict path ran: PredictTargetLocation's physics cast of the
+    # target, made by the native Update.
+    assert any(n == "PhysicsObjectClass_Cast" and args
+               and args[0][:2] == ("obj", "ShipClass")
+               for n, _recv, args in rec.calls), rec.calls
+
+
+def test_a_physics_target_that_is_no_ship_predicts_as_the_python_path(
+        monkeypatch):
+    """GetPredictedPosition is ShipClass's body, read natively only for an
+    instance of ShipClass (fire::ship_forecast). A physics object that is no
+    ship (a DamageableObject) has TGObject's stub there: the native Update
+    calls it, as the SDK does, and runs call for call like the SDK."""
+    opt = dict(ours="Galaxy", target="damageable", range=1e20,
+               weapons=("GetTorpedoSystem", "GetPhaserSystem"))
+    sdk = _Scene("A", opt)
+    nat = _Scene("B", opt)
+    reached = 0
+    for step in range(30):
+        a, b = _step_both(sdk, nat, 9300 + step, monkeypatch)
+        assert _first_diff(a, b) is None, step
+        reached += any(n == "PhysicsObjectClass_Cast" and args
+                       and args[0][:2] == ("obj", "DamageableObject")
+                       for n, _recv, args in b[1])
+    assert reached, "the predict path was never reached"
+    assert ai_native.stats()["fire"]["native"] == 30

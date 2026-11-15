@@ -6,9 +6,7 @@ NeedToAvoid on every object but the ship (AI/Preprocessors.py:1747-1762).
 The host's ``combat_ai_avoid_scan`` replaces that loop for a stock instance:
 the same objects, in the same order, by identity, as the SDK loop. It reads
 the engine's state the App getters return; since Stage 4b no App method is
-checked for a Python override or patch (spec 2026-11-15 §2.5), and the one
-engine override that changes a value it reads (ProximityCheck.GetRadius) is
-a class fact on the row.
+checked for a Python override or patch (spec 2026-11-15 §2.5).
 
 Pinned here: the native list against the real SDK loop on random scenes, a
 patched NeedToAvoid (SDK code) sending the whole call back to the SDK, and
@@ -444,14 +442,13 @@ def test_the_scan_reads_velocity_from_the_row_not_through_python():
     assert reads == []
 
 
-# ── Stage 4b Task 7: no reader contracts; class facts instead ────────────────
+# ── Stage 4b Task 7: no reader contracts ────────────────────────────────────
 #
 # The scan no longer asks whether an object's class resolves the App methods
 # it reads to the engine's bodies (spec 2026-11-15 §2.5; programme §3.2, our
-# design): it reads the engine's state. The engine's own override that
-# changes a value -- ProximityCheck.GetRadius, the trigger radius -- is a
-# class fact on the object's row (native_combat._flags "radius_rule"), so the
-# scan gives the value the Python override gives, without calling it.
+# design): it reads the engine's state. The one engine override of a value it
+# reads, ProximityCheck.GetRadius, never reaches it: GetNearObjects never
+# yields a check (test_native_near_objects.py).
 
 def _python_calls(fn, *codes):
     """Run `fn()` with a profiler counting calls of the given code objects."""
@@ -467,29 +464,6 @@ def _python_calls(fn, *codes):
     finally:
         sys.setprofile(None)
     return out, seen
-
-
-def test_a_proximity_check_is_read_natively_at_its_trigger_radius():
-    from engine.appc.ai import ProximityCheck
-    ship = _ship(1.0)
-    inst = _inst(ship)
-    inst.lDontAvoidTypes = ()                 # let the check reach the reads
-    near, far = ProximityCheck_Create(), ProximityCheck_Create()
-    near.SetRadius(10.0)                      # 8 < 2.5 + 10: avoided
-    near.SetTranslateXYZ(8.0, 0.0, 0.0)
-    far.SetRadius(10.0)
-    far.SetTranslateXYZ(80.0, 0.0, 0.0)
-    assert near._radius * near._scale != near.GetRadius()   # not the body
-    psr = ship.GetRadius() * inst.fPersonalSpace
-    want = _sdk_loop(inst, ship, psr, _ProximityIteration([near, far]))
-    assert want == [near]
-    got, calls = _python_calls(
-        lambda: _h.combat_ai_avoid_scan(inst, ship, psr,
-                                        _ProximityIteration([near, far])),
-        pp.AvoidObstacles.NeedToAvoid.__code__,
-        ProximityCheck.GetRadius.__code__)
-    assert [id(o) for o in got] == [id(o) for o in want]
-    assert calls == []                        # read natively, not asked
 
 
 def test_a_rock_is_read_natively_and_a_patched_getradius_is_not_seen(

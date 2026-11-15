@@ -297,7 +297,11 @@ def test_sized_torpedo_set_takes_python_path_and_matches_oracle(monkeypatch):
         assert calls == [False]             # today's Python path, uncached
         t.SetRadius(0.0)
         assert _near(pm) == [a, b]
-        assert calls == [False, True]       # back on the cache
+        # Back on the cache, which is one native prox_near call: the store's
+        # Python near_indices_sized (here a spy) is not called, and a patch
+        # of it does not divert the query (Stage 4b, spec 2026-11-15 §2.5).
+        assert pm._cand is not None
+        assert calls == [False]
     finally:
         projectiles._active.clear()
 

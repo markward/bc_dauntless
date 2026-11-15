@@ -6948,16 +6948,17 @@ unsigned int tag_for(PyTypeObject* t) {
 //      test), so it is computed by the real IsTypeOf once per (type, the
 //      instance's tags) and cached, keyed also by object_types._GENERATION.
 //   2. The arithmetic (dauntless/combat/ai_avoid.h), on the engine's state
-//      the App getters return: the transform store (GetWorldLocation), the
-//      radius by the class's radius rule (GetRadius: `_radius * _scale`,
-//      guarded, or a ProximityCheck's `_proximity_radius`; radius_rule
-//      below) and `_velocity` (GetVelocityTG, physics objects only).
+//      the App getters return: the transform store (GetWorldLocation),
+//      `_radius * _scale`, guarded (GetRadius) and `_velocity`
+//      (GetVelocityTG, physics objects only). A ProximityCheck, whose
+//      GetRadius is its trigger radius, never reaches the scan:
+//      GetNearObjects never yields one (planet.ProximityManager._build_cand
+//      and _near_objects_python skip them).
 // No App method is checked for a Python override or patch (native App layer
 // Stage 4b, spec 2026-11-15 §2.5; the Appc contract, our design): the scan
 // reads the engine's state, as the engine's own bodies do. An object whose
 // state is not of a shape read here -- a value that is not a plain float,
-// a stale handle, no `_obj_id`, a ProximityCheck while the mirror is off --
-// is handed to the SDK's NeedToAvoid in Python, alone. Its reads are pure,
+// a stale handle, no `_obj_id` -- is handed to the SDK's NeedToAvoid in Python, alone. Its reads are pure,
 // so re-running them there gives the SDK's answer and the SDK's exception.
 // After any such callback every value read from Python (the ship's pose,
 // fPredictionTime, lDontAvoidTypes) is read again: the callback may have
@@ -6980,7 +6981,7 @@ PyObject* intern(const char* s) {
 
 struct Host {
     PyObject *s_GetObjID, *s_IsTypeOf, *s_NeedToAvoid;
-    PyObject *s_obj_id, *s_xform, *s_radius, *s_scale, *s_proximity_radius, *s_velocity;
+    PyObject *s_obj_id, *s_xform, *s_radius, *s_scale, *s_velocity;
     PyObject *s_x, *s_y, *s_z, *s_cursor, *s_dict;
     PyObject *s_fPredictionTime, *s_lDontAvoidTypes, *s_GENERATION;
     PyObject *s_PhysicsObjectClass;
@@ -7011,7 +7012,6 @@ Host& host() {
         p->s_xform = intern("_xform");
         p->s_radius = intern("_radius");
         p->s_scale = intern("_scale");
-        p->s_proximity_radius = intern("_proximity_radius");
         p->s_velocity = intern("_velocity");
         p->s_x = intern("x");
         p->s_y = intern("y");
@@ -7137,48 +7137,10 @@ bool read_velocity(PyObject* o, double out[3]) {
            float_attr(v, h.s_z, out[2]);
 }
 
-// `o`'s Object row, for its class facts (native_combat._flags; Stage 4b
-// Task 7, spec 2026-11-15 §2.5; our design, the Appc contract): nullptr
-// when it has none. `live` is false while the mirror is off: its rows hold
-// no class facts then (native_combat pushes them only when live), so the
-// caller asks Python. No Python runs once native_combat is imported; no
-// error is left set.
-const dauntless::combat::ObjectRow* class_facts_row(PyObject* o, bool& live) {
-    namespace cb = dauntless::combat;
-    const int on = dauntless::host::method_getters::combat_enabled();
-    live = on > 0;
-    if (!live) {
-        PyErr_Clear();
-        return nullptr;
-    }
-    PyObject* d = k0_dict_of(o);
-    if (d == nullptr) d = k2_dict_of(o);
-    if (d == nullptr) return nullptr;
-    const std::int64_t h = k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
-    return h < 0 ? nullptr : cb::mirror().object(h);
-}
-
-// The GetRadius body of `o`'s class, its row's radius_rule: 1
-// ProximityCheck's (the trigger radius, `_proximity_radius`), 0
-// ObjectClass's. An object with no Object row reads 0: row-less by design
-// is a Torpedo, whose GetRadius IS ObjectClass's, and anything that is no
-// ObjectClass fails the reads that follow. -1 while the mirror is off: the
-// caller asks Python.
-int radius_rule(PyObject* o) {
-    bool live;
-    const dauntless::combat::ObjectRow* row = class_facts_row(o, live);
-    if (!live) return -1;
-    return row != nullptr && row->radius_rule == 1 ? 1 : 0;
-}
-
-// GetRadius by the radius rule: ObjectClass's `_radius * _scale` for a
-// positive finite scale, else `_radius`; ProximityCheck's
-// `_proximity_radius`. False (no error set) when not read here.
+// ObjectClass.GetRadius: `_radius * _scale` for a positive finite scale,
+// else `_radius`. False (no error set) when not read here.
 bool read_radius(PyObject* o, double& out) {
     auto& h = host();
-    const int rule = radius_rule(o);
-    if (rule < 0) return false;
-    if (rule == 1) return float_attr(o, h.s_proximity_radius, out);
     double r, s;
     if (!float_attr(o, h.s_radius, r) || !float_attr(o, h.s_scale, s)) return false;
     out = (s > 0.0 && std::isfinite(s)) ? r * s : r;
@@ -7326,12 +7288,14 @@ void read_all(Reads& r, PyObject* inst, PyObject* ship, double psr, bool psr_ok)
 //    (type(obj), cls) and emptied when object_types._GENERATION moves, as the
 //    Python body did. A cls that is not an exact int or a type takes the
 //    uncached resolve_class path.
-//  * subsystem_is_type_of(obj, cls): ShipSubsystem.IsTypeOf. The mapping
-//    subsystem_class_for_ct(cls) is memoised here only for an exact-int cls,
-//    only while the module's function is the one imported at first use, and
-//    only against the table object that was cached when it was memoised
-//    (subsystem_types._CT_TABLE_CACHE, a tuple built once: a replaced table
-//    empties the memo). The isinstance test runs every call.
+//  * subsystem_is_type_of(obj, cls): ShipSubsystem.IsTypeOf. The mapping is
+//    subsystem_types.subsystem_class_for_ct, taken at first use and held: a
+//    later patch of it is not followed (engine code; the Appc contract,
+//    Stage 4b spec 2026-11-15 §2.5, our design). Its answer is memoised
+//    here only for an exact-int cls, and only against the table object that
+//    was cached when it was memoised (subsystem_types._CT_TABLE_CACHE, a
+//    tuple built once: a replaced table empties the memo). The isinstance
+//    test runs every call.
 namespace {
 namespace istype {
 
@@ -7340,9 +7304,8 @@ struct Host {
     PyObject* s_GENERATION;
     PyObject* s_resolve_class;
     PyObject* subsystem_types;  // engine.appc.subsystem_types
-    PyObject* s_class_for_ct;   // "subsystem_class_for_ct"
     PyObject* s_table;          // "_CT_TABLE_CACHE"
-    PyObject* class_for_ct_orig;  // the function at first use
+    PyObject* class_for_ct;     // subsystem_class_for_ct at first use (held)
     PyObject* ct_memo;          // int tag -> class / tuple / None
     PyObject* table_seen;       // the table the memo belongs to (held)
     PyObject* zero;
@@ -7361,9 +7324,8 @@ Host& host() {
         p->s_GENERATION = need(PyUnicode_InternFromString("_GENERATION"));
         p->s_resolve_class = need(PyUnicode_InternFromString("resolve_class"));
         p->subsystem_types = need(PyImport_ImportModule("engine.appc.subsystem_types"));
-        p->s_class_for_ct = need(PyUnicode_InternFromString("subsystem_class_for_ct"));
         p->s_table = need(PyUnicode_InternFromString("_CT_TABLE_CACHE"));
-        p->class_for_ct_orig = need(PyObject_GetAttr(p->subsystem_types, p->s_class_for_ct));
+        p->class_for_ct = need(PyObject_GetAttrString(p->subsystem_types, "subsystem_class_for_ct"));
         p->ct_memo = need(PyDict_New());
         p->zero = need(PyLong_FromLong(0));
         p->one = need(PyLong_FromLong(1));
@@ -7453,41 +7415,32 @@ PyObject* object_is_type_of(PyObject* obj, PyObject* cls, PyObject* cache) {
 PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls) {
     auto& h = host();
     const bool exact = PyLong_CheckExact(cls);
-    PyObject* fn = PyObject_GetAttr(h.subsystem_types, h.s_class_for_ct);
-    if (fn == nullptr) return nullptr;
-    const bool stock_fn = fn == h.class_for_ct_orig;
     PyObject* table = nullptr;
     PyObject* target = nullptr;
-    if (exact && stock_fn) {
+    if (exact) {
         table = PyObject_GetAttr(h.subsystem_types, h.s_table);
-        if (table == nullptr) {
-            Py_DECREF(fn);
-            return nullptr;
-        }
+        if (table == nullptr) return nullptr;
         if (table != Py_None && table == h.table_seen) {
             target = PyDict_GetItemWithError(h.ct_memo, cls);  // borrowed
             if (target != nullptr) {
                 Py_INCREF(target);
             } else if (PyErr_Occurred()) {
-                Py_DECREF(fn);
                 Py_DECREF(table);
                 return nullptr;
             }
         }
     }
     if (target == nullptr) {
-        target = PyObject_CallOneArg(fn, cls);
+        target = PyObject_CallOneArg(h.class_for_ct, cls);
         if (target == nullptr) {
-            Py_DECREF(fn);
             Py_XDECREF(table);
             return nullptr;
         }
-        if (exact && stock_fn) {
+        if (exact) {
             // The call may have built the table: read it again.
             Py_XDECREF(table);
             table = PyObject_GetAttr(h.subsystem_types, h.s_table);
             if (table == nullptr) {
-                Py_DECREF(fn);
                 Py_DECREF(target);
                 return nullptr;
             }
@@ -7498,7 +7451,6 @@ PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls) {
                     Py_XSETREF(h.table_seen, table);
                 }
                 if (PyDict_SetItem(h.ct_memo, cls, target) < 0) {
-                    Py_DECREF(fn);
                     Py_DECREF(table);
                     Py_DECREF(target);
                     return nullptr;
@@ -7506,7 +7458,6 @@ PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls) {
             }
         }
     }
-    Py_DECREF(fn);
     Py_XDECREF(table);
     if (target == Py_None) {
         Py_DECREF(target);
@@ -7856,17 +7807,16 @@ PyMethodDef start_firing_def = {
 // ── GetNearObjects' cached query (engine/appc/planet.py) ────────────────────
 // prox_near(cand, px, py, pz, r) is ProximityManager._near_objects_cached in
 // one call, the same objects in the same order as a _ProximityIteration:
-//   1. A radius per store-backed entry (`_size`): the engine's state the
-//      entry's GetRadius returns, by its class's radius rule
-//      (avoid::radius_rule): the guarded `_radius * _scale`, or a
-//      ProximityCheck's `_proximity_radius`, on plain floats -- straight
-//      from the instance dict for a type the per-call TypeMemo found plain
-//      (fast_radius), else avoid::read_radius; planet._size(obj) is called
-//      only for an entry whose state is not read here (not a plain float,
-//      no such field, the mirror off). No GetRadius is checked for a Python
+//   1. A radius per store-backed entry (`_size`): the engine's state
+//      GetRadius returns, the guarded `_radius * _scale` on plain floats --
+//      straight from the instance dict for a type the per-call TypeMemo
+//      found plain (fast_radius), else avoid::read_radius; planet._size(obj)
+//      is called only for an entry whose state is not read here (not a
+//      plain float, no such field). No GetRadius is checked for a Python
 //      override or patch (Stage 4b, spec 2026-11-15 §2.5; the Appc
-//      contract, our design). Read on every query, never kept (a SetRadius
-//      / SetScale bumps no generation).
+//      contract, our design); the one engine override, ProximityCheck's,
+//      never reaches a query (_build_cand skips checks). Read on every
+//      query, never kept (a SetRadius / SetScale bumps no generation).
 //   2. The kernel's own compare (TransformStore::near_indices_sized, built
 //      with -ffp-contract=off) on the cache's `packed` handles, in place.
 //   3. `_reports` per hit: physics, else participation (radius > 0) by the
@@ -8009,26 +7959,26 @@ void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
              _PyType_Lookup(t, h.s_scale) == h.scale_field;
 }
 
-// ObjectClass.GetRadius's body read straight from the instance dict, for an
-// object of radius rule 0: true with `out` set, false (no error) when the
-// generic path must decide (another rule included).
+// ObjectClass.GetRadius's body read straight from the instance dict: true
+// with `out` set, false (no error) when the generic path must decide. No
+// Python runs once the type is decided.
 K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
     PyTypeObject* t = o->ob_type;
     const unsigned int tag = (t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) ? t->tp_version_tag : 0u;
-    // decide() may build typefacts' first-use probe class and radius_rule
-    // may import native_combat on its first call, either of which can run
-    // arbitrary code: hold `o` (borrowed from the caller's list) across them.
-    Py_INCREF(o);
-    int rule;
-    try {
-        if (t != m.type || tag != m.tag) decide(t, tag, m);
-        rule = avoid::radius_rule(o);
-    } catch (...) {
+    if (t != m.type || tag != m.tag) {
+        // decide() may build typefacts' first-use probe class, which can run
+        // arbitrary code: hold `o` (borrowed from the caller's list) across
+        // it.
+        Py_INCREF(o);
+        try {
+            decide(t, tag, m);
+        } catch (...) {
+            Py_DECREF(o);
+            throw;
+        }
         Py_DECREF(o);
-        throw;
     }
-    Py_DECREF(o);
-    if (!m.fast || rule != 0) return false;
+    if (!m.fast) return false;
     const Host& h = *m.host;
     if (h.radius_field->ob_type->tp_descr_get != nullptr ||
         h.scale_field->ob_type->tp_descr_get != nullptr)
@@ -8231,7 +8181,7 @@ PyMethodDef prox_near_def = {
     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&prox_near_fn)),
     METH_FASTCALL,
     "prox_near(cand, px, py, pz, r): ProximityManager._near_objects_cached, "
-    "radii and participation read natively by each class's radius rule."};
+    "radii and participation read natively from the engine's state."};
 
 }  // namespace proxnear
 }  // namespace
@@ -8579,16 +8529,15 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 //     GetWorldLocation and GetWorldRotation (the transform store),
 //     GetVelocityTG (`_velocity`), GetAccelerationTG (`_acceleration`: a
 //     ship's mirror row, read_acceleration), GetPredictedPosition
-//     (ShipClass's kinematic forecast, for a ShipClass: its row's
-//     is_ship_class, ship_forecast), a subsystem's GetPositionTG
+//     (ShipClass's kinematic forecast, for a ShipClass: ship_forecast), a
+//     subsystem's GetPositionTG
 //     (`_position`), GetObjID (`_obj_id`) and IsTypeOf, and a tube's
 //     GetDirection (`_direction`) -- and the TGPoint3 / TGMatrix3
 //     arithmetic on them (dauntless/combat/ai_fire.h, where every float
 //     operation is, -ffp-contract=off). No App method is checked for a
 //     Python override or patch (native App layer Stage 4b, spec 2026-11-15
 //     §2.5; the Appc contract, our design). A value of a shape not read here
-//     (not a plain float, a stale handle, a ShipClass while the mirror is
-//     off) is the Python call.
+//     (not a plain float, a stale handle) is the Python call.
 // Values: a vector or matrix is native (doubles) or the very Python object a
 // Python call returned. A Python object stays one -- the SDK mutates these in
 // place (vDiff.Subtract, MultMatrixLeft, Set), and an object a non-engine
@@ -8655,6 +8604,7 @@ struct Host {
     PyObject *s_pScript, *s_count, *s_subsystem_choice, *s_torp_choice, *s_torp_rated, *s_kind;
     PyObject *int_zero, *float_zero, *int_one, *float_four, *float_one_and_half, *float_quarter;
     PyObject *point_cls, *matrix_cls;  // engine.appc.math's, as the mirrored bodies build
+    PyTypeObject* ship_cls;            // engine.appc.ships.ShipClass (held)
 };
 
 Host& host() {
@@ -8831,6 +8781,16 @@ Host& host() {
         p->matrix_cls = PyObject_GetAttrString(math, "TGMatrix3");
         Py_DECREF(math);
         if (p->point_cls == nullptr || p->matrix_cls == nullptr) throw py::error_already_set();
+        PyObject* ships = PyImport_ImportModule("engine.appc.ships");
+        if (ships == nullptr) throw py::error_already_set();
+        PyObject* ship_cls = PyObject_GetAttrString(ships, "ShipClass");
+        Py_DECREF(ships);
+        if (ship_cls == nullptr) throw py::error_already_set();
+        if (!PyType_Check(ship_cls)) {
+            Py_DECREF(ship_cls);
+            throw std::logic_error("fire: engine.appc.ships.ShipClass is not a class");
+        }
+        p->ship_cls = reinterpret_cast<PyTypeObject*>(ship_cls);  // held for good
         return p;
     }();
     return *h;
@@ -9294,16 +9254,12 @@ Num divide(const Num& a, PyObject* b) {
 }
 
 // GetPredictedPosition is ShipClass's kinematic forecast, which the native
-// composite reproduces: for a ShipClass only, by its row's is_ship_class (a
-// class fact, native_combat._flags; our design, the Appc contract). Any
-// other physics object has no such body (TGObject's stub answers in
-// Python) and is called, as is every object while the mirror is off (its
-// rows hold no class facts then).
-bool ship_forecast(PyObject* o) {
-    bool live;
-    const cb::ObjectRow* row = avoid::class_facts_row(o, live);
-    return row != nullptr && row->is_ship_class == 1;
-}
+// composite reproduces: for an instance of ShipClass only, by what its class
+// IS (PyObject_TypeCheck: the same answer in every mirror mode; no Python
+// runs; our design, the Appc contract -- an override is not consulted). Any
+// other physics object has no such body (TGObject's stub answers in Python)
+// and is called.
+bool ship_forecast(PyObject* o) { return PyObject_TypeCheck(o, host().ship_cls) != 0; }
 
 // PredictTargetLocation from `phys = App.PhysicsObjectClass_Cast(pTarget)`
 // on: vPredicted is `predicted`, fTime `time`; `has_subsystem` the truth of

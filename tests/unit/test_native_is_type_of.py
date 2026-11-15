@@ -87,13 +87,16 @@ def test_the_subsystem_memo_follows_a_replaced_table(monkeypatch):
     assert sub.IsTypeOf(tag) == 0
 
 
-def test_a_patched_class_for_ct_is_seen(monkeypatch):
+def test_a_patched_class_for_ct_is_not_followed(monkeypatch):
+    """subsystem_class_for_ct is engine code, held at first use: a later
+    patch of it does not steer the native IsTypeOf (the Appc contract;
+    Stage 4b spec 2026-11-15 §2.5)."""
     sub = subsystems.PhaserSystem()
     tag = App.CT_HULL_SUBSYSTEM
     assert sub.IsTypeOf(tag) == 0
     monkeypatch.setattr(subsystem_types, "subsystem_class_for_ct",
                         lambda ct: subsystems.PhaserSystem)
-    assert sub.IsTypeOf(tag) == 1
+    assert sub.IsTypeOf(tag) == 0
 
 
 def test_errors_match_the_python_bodies():
@@ -128,7 +131,11 @@ def _calls_of_istypeof(fn):
     return seen
 
 
-def test_the_fire_binding_calls_is_type_of_natively_only_when_stock(monkeypatch):
+def test_the_fire_binding_answers_is_type_of_natively(monkeypatch):
+    """The native FireScript answers a subsystem's IsTypeOf with
+    ShipSubsystem's body: no Python IsTypeOf runs, and since Stage 4b
+    (spec 2026-11-15 §2.5; the Appc contract) a patched one is not called
+    either."""
     from tests.unit import test_native_fire_script as t
     opt = dict(ours="Akira", target="Galaxy", range=1e20, targetable=2,
                weapons=("GetTorpedoSystem", "GetPhaserSystem"),
@@ -154,5 +161,10 @@ def test_the_fire_binding_calls_is_type_of_natively_only_when_stock(monkeypatch)
         hits.append(cls)
         return original(self, cls)
     monkeypatch.setattr(ShipSubsystem, "IsTypeOf", spy)
+    from engine.appc import ai_native
+    ai_native.reset_stats()
     run(patched)()
-    assert hits, "a patched ShipSubsystem.IsTypeOf was never called"
+    assert hits == []
+    # ...and the native subsystem choice that asks it did run.
+    counts = ai_native.stats()["fire"]["counts"]
+    assert counts.get("subsystem_choice", 0) > 0, counts

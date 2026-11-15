@@ -357,12 +357,6 @@ def _unstored_reaches(obj, px, py, pz, r) -> bool:
 #: The host's `prox_near`, looked up on the first native query.
 _PROX_NEAR = [None]
 
-#: The store reader `prox_near` stands in for, taken at import: a patched one
-#: (a test spy, a mod) is a reader the native query would not see, so the
-#: query takes the Python path.
-_NATIVE_NEAR_SIZED = NativeTransformStore.near_indices_sized
-
-
 def _prox_near_stale(cand, px, py, pz, r):
     raise AttributeError(
         "module '_dauntless_host' has no attribute 'prox_near'")
@@ -596,17 +590,16 @@ class ProximityManager:
             return self._near_objects_python(point, radius)
         r = float(radius)
         px, py, pz = point.x, point.y, point.z
-        if (type(get_store()) is NativeTransformStore
-                and NativeTransformStore.near_indices_sized
-                is _NATIVE_NEAR_SIZED):
-            # One native call: a stock candidate's radius and participation
-            # read in C++ (no GetRadius call), anything else asked in Python
-            # through _size / _radius_participates / _unstored_reaches, in
-            # the order _near_objects_cached asks. For a STOCK candidate the
+        if type(get_store()) is NativeTransformStore:
+            # One native call: a candidate's radius and participation read
+            # in C++ from its state (no GetRadius call), anything else asked
+            # in Python through _size / _radius_participates /
+            # _unstored_reaches, in the order _near_objects_cached asks. The
             # native path bypasses the private helpers planet._size,
-            # _radius_participates, _reports and _near_objects_cached
-            # altogether (a patch of one is not seen for it, by design);
-            # _unstored_reaches is looked up once per query.
+            # _radius_participates, _reports and _near_objects_cached and the
+            # store's near_indices_sized altogether: a patch of one is not
+            # seen (the Appc contract, Stage 4b spec 2026-11-15 §2.5, our
+            # design); _unstored_reaches is looked up once per query.
             return (_PROX_NEAR[0] or _prox_near())(cand, px, py, pz, r)
         return self._near_objects_cached(cand, px, py, pz, r)
 

@@ -507,7 +507,10 @@ def _native_test_course_override(self):
     if (pProxManager != None):                       # noqa: E711
         pObjectIter = pProxManager.GetNearObjects( vPredictedLocation, fCheckRadius )
         # None, with nothing walked, when the ship or this node's parameters
-        # are not native reads.
+        # are not native reads. The handle is the engine's _ProximityIteration
+        # (GetNearObjects is App code): one that is not raises TypeError here
+        # rather than falling back to the SDK loop (the Appc contract; Stage
+        # 4b spec 2026-11-15 §2.5, our design).
         scan = (_BINDINGS[0] or _bindings())[0]
         found = scan(self, pShip, fPersonalSpaceRadius, pObjectIter)
         if found is not None:
