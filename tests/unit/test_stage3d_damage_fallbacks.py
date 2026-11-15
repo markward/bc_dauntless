@@ -27,7 +27,8 @@ pytestmark = pytest.mark.skipif(
 
 # Stage 3e Task 6 moved `no_row` out: a row-less target is a refusal
 # (damage_refusals()), not a Python body.
-REASONS = {"class": 0, "unrepresentable": 0, "reentrant": 0, "off_main": 0}
+REASONS = {"class": 0, "unrepresentable": 0, "reentrant": 0, "off_main": 0,
+           "by_design": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +57,7 @@ def _moved(key):
     return want
 
 
-def test_damage_python_calls_has_exactly_the_four_reasons():
+def test_damage_python_calls_has_exactly_the_five_reasons():
     assert nc.damage_python_calls() == REASONS
     assert nc.damage_refusals() == {"no_row": 0}
 

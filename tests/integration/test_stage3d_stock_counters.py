@@ -27,8 +27,10 @@ def test_stock_scenes_take_no_python_damage_path(scene):
     golden_fight.run_scene(scene, "native")
     calls = nc.damage_python_calls()
     # Stage 3e Task 6: no_row is a refusal now (damage_refusals, pinned in
-    # assert_stock_counters), not a Python body.
+    # assert_stock_counters), not a Python body. `by_design` (a hit on a
+    # Torpedo or a DebrisChunk, Stage 3e final review I1) reads 0 here only
+    # because no scene severs a part (no chunk); in real play it does not.
     assert set(calls) == {"class", "unrepresentable", "reentrant",
-                          "off_main"}
+                          "off_main", "by_design"}
     assert not any(calls.values()), calls
     assert_stock_counters(native_motion.counts(), nc.counts())

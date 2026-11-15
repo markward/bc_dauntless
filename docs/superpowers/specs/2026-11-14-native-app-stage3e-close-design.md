@@ -113,7 +113,7 @@ Row-less consumers deleted:
 | Motion | PYTHON_ROW `NoRow`/`DroppedRef` → `_step_ship_motion`; row-less rock → `drift.step` | counted refusals (`motion_refusals["no_row"]`, `["dropped_ref"]`: the ship holds still that tick); `motion_python_rows` deleted; `_step_ship_motion` / `drift.step` live use goes (oracles kept) |
 | Articulation | row-less → `articulation.tick_ship`, `articulation_python_ticks` | a counted refusal (`articulation_refusals["no_row"]`) |
 | AI stamp | row-less ship walked every tick, `roster_refusals()["no_row"]` | kept as a counted refusal (the AI walk needs Python anyway; a row-less ship's tree is not walked) |
-| Damage | `damage_python_calls()["no_row"]` → Python body | deleted key; a row-less target is a counted refusal (`damage_refusals["no_row"]`), the call does nothing (only `forget_rows` or a test fake can reach it) |
+| Damage | `damage_python_calls()["no_row"]` → Python body | deleted key; a row-less target is a counted refusal (`damage_refusals["no_row"]`), the call does nothing (only `forget_rows` or a test fake can reach it); a type row-less by design (Torpedo, DebrisChunk) runs the Python body, counted `by_design` (§6) |
 | K1 | `k1_no_fire["no_row"/"tractor_row"/"dropped"]` | `dropped` deleted; `no_row`/`tractor_row` stay counted refusals |
 | Tractor | `row_less` count | stays a counted refusal |
 
@@ -163,10 +163,20 @@ LEAVING entry is a member until the pop.
   and documented, not changed in 3e: moving `configure()` earlier changes
   the load path and needs a measurement and Mark's ruling. Cost if wrong: a
   later lifecycle change.
-- **`forget_rows`** (tests only) is the one remaining producer of
-  row-lessness; after 3e a leaked object hits a counted refusal or raises,
-  which is the right signal.
-- **Torpedo** is row-less by design (§3).
+- **`forget_rows`** (tests only) is the one remaining producer of a LOST
+  row; after 3e a leaked object hits a counted refusal or raises, which is
+  the right signal.
+- **Row-less by design: Torpedo and DebrisChunk** (corrected in the final
+  fix wave, final review I1). A Torpedo has no Object row (§3: its own
+  torpedo table mirrors it); a `debris_chunk.DebrisChunk` (a severed hull
+  part's collision body) is no `ObjectClass`, so it never registers. Both
+  are named in one place, `native_combat._rowless_by_design`, an
+  isinstance class fact (never a check for a Python override: the Appc
+  contract). A damage call on one is not a lost row: it runs the kept
+  Python body, counted `damage_python_calls()["by_design"]`, as before 3e.
+  A chunk struck in a collision reaches this in stock play whenever
+  layered hull damage severs a part (its `_apply_hit` presents the impact
+  and posts `ET_WEAPON_HIT`; its hull damage is a no-op).
 - Stage 3's exit criterion is met when `_drop` and the §4 consumers are
   gone; the programme spec §4 item 3 records Stage 3 as closed (pending
   Mark's live checks of 3a-3e).
@@ -196,6 +206,9 @@ LEAVING entry is a member until the pop.
 2. A stale handle raises `ValueError` instead of dropping the row.
 3. A row-less ship (only via `forget_rows` or a test fake) holds still /
    is not articulated / takes no damage, counted, instead of running Python.
+   A target row-less BY DESIGN (Torpedo, DebrisChunk: §6) is unchanged: its
+   damage call runs the Python body (counted `by_design`), so a severed
+   chunk's collision hit keeps its impact feedback and `ET_WEAPON_HIT`.
 4. A patched `HasShields` no longer moves the native shield flag.
 5. Assigning a foreign condition watcher raises `TypeError`.
 6. A class other than Torpedo that hides a mirrored field raises at
@@ -206,9 +219,14 @@ LEAVING entry is a member until the pop.
 
 ## 9. Exit criteria
 
-- `grep -n "_drop(" engine/` finds only `torpedo_row_drop`; no row-less
-  fallback calls Python; every refusal counter reads 0 in the stock scenes;
-  no golden or A/B expectation moved.
+- `native_combat._drop` is gone: `grep -n "def _drop(" engine/appc/native_combat.py`
+  finds nothing (a bare `"_drop("` grep also matches the unrelated
+  `torpedo_row_drop`, `projectiles._scan_drop` and `camera_modes`'
+  `_needs_drop` / `_compute_drop`); no lost-row fallback calls Python (a
+  type row-less by design runs its Python body, counted `by_design`: §6);
+  every refusal counter reads 0 in the stock scenes, and so does
+  `by_design`, only because no golden scene severs a part; no golden or
+  A/B expectation moved.
 - Owed to Mark (launches): `tests/host` files touched, a headless stock
   fight with the counters, `tools/golden_ab.py` base 6958afe53 vs head, one
   Release measurement at 128 ships against SIG-230 (the roster INCREF

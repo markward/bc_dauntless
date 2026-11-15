@@ -8724,6 +8724,17 @@ def _dmg_class_of(cls) -> int:
 # our design): the call does nothing, counted damage_refusals()["no_row"]
 # and logged once. A None target is not row-less: it is `unrepresentable`.
 #
+# ROW-LESS BY DESIGN (Stage 3e final review I1; our design). A target whose
+# TYPE never has an Object row (_rowless_by_design: a projectiles.Torpedo,
+# mirrored by its own table, or a debris_chunk.DebrisChunk, a collision
+# body that is no ObjectClass) is not a lost row: the call runs its Python
+# body, as before Stage 3e, counted damage_python_calls()["by_design"]. A
+# chunk struck in a collision reaches this in stock play whenever layered
+# hull damage has severed a part: its Python _apply_hit presents the impact
+# (HIT_PRESENT) and posts ET_WEAPON_HIT; its hull damage is a no-op
+# (GetHull() is None). The test is an isinstance class fact, never a check
+# for a Python override of an engine method (the Appc contract).
+#
 # OFF THE MAIN THREAD (Stage 3d final review I1; our design). A call made
 # on a thread other than the main one (an SDK finaliser, a mod's thread)
 # never touches the mirror there: a released compute (THE GIL RELEASE in
@@ -8742,7 +8753,7 @@ def _dmg_class_of(cls) -> int:
 _dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
 _dmg_python = {"class": 0, "unrepresentable": 0, "reentrant": 0,
-               "off_main": 0}
+               "off_main": 0, "by_design": 0}
 _dmg_refusals = {"no_row": 0}
 
 
@@ -8753,8 +8764,10 @@ def damage_python_calls() -> dict:
     `reentrant` one went to the Python steps (_set_condition_py,
     _damage_system_py), which may still finish natively; an `off_main` one
     was deferred to the drain (OFF THE MAIN THREAD), and its Python body
-    did not run on the thread. A call before configure() is not
-    counted."""
+    did not run on the thread; a `by_design` one ran its Python body on a
+    target whose type has no row (ROW-LESS BY DESIGN: a severed hull
+    chunk's collision hit reaches it in stock play). A call before
+    configure() is not counted."""
     return dict(_dmg_python)
 
 
@@ -8765,9 +8778,29 @@ def damage_refusals() -> dict:
     return dict(_dmg_refusals)
 
 
-def _dmg_no_row(what: str) -> bool:
+_rowless_classes = [None]
+
+
+def _rowless_by_design(obj) -> bool:
+    """`obj`'s TYPE has no Object row by design (ROW-LESS BY DESIGN): a
+    projectiles.Torpedo or a debris_chunk.DebrisChunk (or a subclass). The
+    one place that names them; an isinstance class fact (the Appc
+    contract: never a Python-override check)."""
+    classes = _rowless_classes[0]
+    if classes is None:
+        from engine.appc.debris_chunk import DebrisChunk
+        from engine.appc.projectiles import Torpedo
+        classes = _rowless_classes[0] = (Torpedo, DebrisChunk)
+    return isinstance(obj, classes)
+
+
+def _dmg_no_row(what: str, *targets) -> bool:
     """A ROW-LESS TARGET: count it, say so once; True, so the caller runs
-    no Python body (the call does nothing)."""
+    no Python body (the call does nothing). When one of `targets` is
+    ROW-LESS BY DESIGN the call is counted `by_design` instead, False: the
+    caller runs its Python body."""
+    if any(_rowless_by_design(t) for t in targets):
+        return _dmg_refused("by_design")
     _dmg_refusals["no_row"] += 1
     _log_once(("dmg-no-row", what),
               "damage: refused a %s on an object with no mirror row "
@@ -8775,12 +8808,13 @@ def _dmg_no_row(what: str) -> bool:
     return True
 
 
-def _dmg_refused(reason: str, what: str = "call") -> bool:
+def _dmg_refused(reason: str, what: str = "call", *targets) -> bool:
     """Count a refused call under `reason` (and the aggregate `fallbacks`);
     False, for the caller to run its Python body. `no_row` is A ROW-LESS
-    TARGET instead (True: nothing runs)."""
+    TARGET instead (True: nothing runs), unless one of `targets` is
+    ROW-LESS BY DESIGN (_dmg_no_row)."""
     if reason == "no_row":
-        return _dmg_no_row(what)
+        return _dmg_no_row(what, *targets)
     _dmg_counts["fallbacks"] += 1
     _dmg_python[reason] += 1
     return False
@@ -8941,7 +8975,7 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     # back a ship the mirror cannot name whole (dmg_target_representable).
     ship_h = _dmg_handle(ship, "Object")
     if ship_h is None:
-        return _dmg_no_row("hit")
+        return _dmg_no_row("hit", ship)
     if ship_h == REF_NONE:
         return _dmg_refused("unrepresentable")      # the reference raises
     import App
@@ -9028,7 +9062,7 @@ def set_condition(sub, value, killer=None, ship=None) -> bool:
     if done is None:
         _dmg_python["reentrant"] += 1
         return _set_condition_py(sub, value, killer, ship)
-    return _dmg_refused(done, "condition write")
+    return _dmg_refused(done, "condition write", ship)
 
 
 def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
@@ -9043,7 +9077,7 @@ def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
         _dmg_counts["fallbacks"] += 1
         return False                # the reference raises it
     if sub_h is None or ship_h is None:
-        return _dmg_no_row("condition write")
+        return _dmg_no_row("condition write", ship)
     if sub_h == REF_NONE:
         _dmg_counts["fallbacks"] += 1
         return False
@@ -9071,7 +9105,7 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     if done is None:
         _dmg_python["reentrant"] += 1
         return _damage_system_py(ship, sub, amount, source)
-    return _dmg_refused(done, "DamageSystem")
+    return _dmg_refused(done, "DamageSystem", ship)
 
 
 def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
@@ -9084,7 +9118,7 @@ def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
     ship_h = _dmg_handle(ship, "Object")
     sub_h = _dmg_handle(sub, "Subsystem")
     if ship_h is None or sub_h is None:
-        return _dmg_no_row("DamageSystem")
+        return _dmg_no_row("DamageSystem", ship)
     if ship_h == REF_NONE:
         _dmg_counts["fallbacks"] += 1
         return False

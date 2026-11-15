@@ -33,7 +33,8 @@ from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 
 _switch = k1._switch     # the dispatch module's per-test reset (autouse)
 
-REASONS = {"class": 0, "unrepresentable": 0, "reentrant": 0, "off_main": 0}
+REASONS = {"class": 0, "unrepresentable": 0, "reentrant": 0, "off_main": 0,
+           "by_design": 0}
 OK_FLAGS = ("MaxCondition_ok", "groups_ok", "chains_ok")
 
 

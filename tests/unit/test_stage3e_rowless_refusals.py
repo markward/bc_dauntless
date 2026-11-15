@@ -280,3 +280,37 @@ def test_refusal_counts_reset_with_the_mission():
     assert nc.damage_refusals() == {"no_row": 0}
     assert native_collisions.refusals() == {"no_row": 0}
     assert not any(any(r.values()) for r in nrf.refusals().values())
+
+
+def test_a_hit_on_a_type_rowless_by_design_runs_its_python_body(monkeypatch):
+    """Stage 3e final review I1 (ROW-LESS BY DESIGN, native_combat): a
+    Torpedo or a DebrisChunk never has an Object row, by its type, so a hit
+    on one is not a lost row: it runs combat._apply_hit, counted
+    damage_python_calls()["by_design"], never damage_refusals no_row. An
+    isinstance class fact, so a subclass counts too; a forgotten ShipClass
+    stays a no_row refusal."""
+    from engine.appc.debris_chunk import DebrisChunk
+    from engine.appc.projectiles import Torpedo
+
+    class ModTorpedo(Torpedo):
+        pass
+    bodies = []
+    monkeypatch.setattr(combat, "_apply_hit",
+                        lambda *a, **k: bodies.append(a[0]))
+    torp = Torpedo.__new__(Torpedo)
+    mod = ModTorpedo.__new__(ModTorpedo)
+    chunk = DebrisChunk.__new__(DebrisChunk)
+    for target in (torp, mod, chunk):
+        assert "_nslot" not in target.__dict__
+        combat.apply_hit(target, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
+                         bypass_shields=True)
+    assert bodies == [torp, mod, chunk]
+    assert nc.damage_python_calls()["by_design"] == 3
+    assert nc.damage_refusals() == {"no_row": 0}
+    gone = _ship("Gone", viewed_set(), (0.0, 0.0, 0.0))
+    forget_row(gone)
+    combat.apply_hit(gone, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
+                     bypass_shields=True)
+    assert bodies == [torp, mod, chunk]
+    assert nc.damage_python_calls()["by_design"] == 3
+    assert nc.damage_refusals() == {"no_row": 1}

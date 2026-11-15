@@ -49,3 +49,9 @@ def test_stock_scene_refuses_nothing(scene):
     for key in ("no_row", "stale", "not_ship", "duplicate"):
         assert c["scan_excluded"][key] == 0, c["scan_excluded"]
     assert c["owned_refs"]["ref_list_mismatch"] == 0, c["owned_refs"]
+    # ROW-LESS BY DESIGN (final review I1): a hit on a Torpedo or a
+    # DebrisChunk runs its Python body, counted `by_design`. 0 on these
+    # scenes because none of them severs a part, so no DebrisChunk exists
+    # (probed: debris_chunk.spawn is never called in any of SCENES); a stock
+    # fight that severs one counts its chunk collisions here.
+    assert nc.damage_python_calls()["by_design"] == 0
