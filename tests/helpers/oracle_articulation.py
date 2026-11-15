@@ -357,17 +357,20 @@ def tick_ship(ship, dt: float) -> None:
 
 # ── install ──────────────────────────────────────────────────────────────────
 
-def _step_set(ships, dt) -> None:
+def _step_set(handles, dt, native_roster=False) -> None:
     """native_subsystems._step_set with the articulation piece run here:
-    the walk without it, then ``tick_ship`` for every ship, roster order."""
+    the walk without it, then ``tick_ship`` for every ship, roster order
+    (each found by its handle through ``native_combat._registry``, as the
+    native roster holds no Python object: Stage 3e Task 8; a row-less ship
+    has no handle to find it by, and none is in these scenes)."""
     from engine.appc import native_subsystems as ns
     _h = ns._h
     try:
-        session = _h.combat_subsys_run([ns._handle(s) for s in ships], dt,
-                                       native_combat._dmg_context(),
+        session = _h.combat_subsys_run(None if native_roster else handles,
+                                       dt, native_combat._dmg_context(),
                                        articulate=False)
     except BaseException:
-        ns._resync(ships)
+        ns._resync(handles)
         raise
     finally:
         ns._compute_taken()     # timer 6, as _step_set takes it
@@ -378,7 +381,9 @@ def _step_set(ships, dt) -> None:
             name = ns._EFFECT_NAMES.get(kind, kind)
             ns._event_counts[name] = ns._event_counts.get(name, 0) + n
     if _h.combat_subsys_skips(session):
-        ns._skipped(session, ships)
+        ns._skipped(session, handles)
+    ships = [ns._ship_of(h) for h in handles]
+    assert None not in ships, "the oracle needs every ship's object"
     for ship in ships:
         tick_ship(ship, dt)
 

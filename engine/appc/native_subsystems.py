@@ -8,16 +8,24 @@ docs/superpowers/specs/2026-11-13-native-app-stage3a-power-shields-design.md
 ``engine.core.loop._update_ship_subsystems`` calls ``step_all(dt)``: the
 only subsystem stage there is (phase 6 A1 Task 8 deleted the Python one,
 ruling R2, and its switch). It needs the live mirror and the native module,
-and raises without them (as fire control does, M10); it walks the sets
-itself, so a caller that patches the roster iterators to feed it its own
-ships gets a RuntimeError, not a stage that silently ignores the patch.
+and raises without them (as fire control does, M10).
 
-THE DRIVER. The roster is ``iter_non_rock_ships``' own, one set at a time
-(``ship_iter.iter_non_rock_ship_sets``: the sets as the stage begins, each
-set's objects when the stage reaches that set). Per set:
+THE DRIVER. The roster is the native NonRockShips roster (host_bindings.cc
+``roster::``, native App layer Stage 3e Task 8, spec
+docs/superpowers/specs/2026-11-14-native-app-stage3e-close-design.md §5.5;
+our design), one set at a time (``combat_subsys_roster``): the sets in
+``g_kSetManager._sets`` order as the stage begins, each set's ``_objects``
+in slot order with multiplicity, snapshotted when the stage reaches that
+set, its ships that are not rocks (by the set index's class flags), each
+with its mirror handle (-1: no row). That is the order the Python roster
+(``ship_iter.iter_non_rock_ship_sets``, deleted with it) gave. No Python
+roster is read, so patching ``ship_iter``'s iterators changes nothing (the
+Appc contract: engine stages never check for patches; the patch gate that
+raised is gone). A test ticks its own ships with
+tests/helpers/subsystem_stage.py. Per set:
 
-1. ONE native call, ``combat_subsys_run`` (the handles the mirror registers
-   the ships under: ``_nslot``), runs the whole walk -- every ship's shield,
+1. ONE native call, ``combat_subsys_run(None, ...)`` (the set the roster
+   reached, read in place), runs the whole walk -- every ship's shield,
    power, cloak and repair pieces (subsystem_step.h) -- with no Python call.
    The SDK events the pieces report (watcher crossings, a breach, a forced
    decloak, a cloak's completion, a repair that cannot be completed or is
@@ -37,8 +45,11 @@ set's objects when the stage reaches that set). Per set:
    counted ``articulation_refusals()["no_row"]`` and logged once; for a
    ship whose pose moved, its table's names recorded and, on a flag flip,
    its hull pieces re-synced (``native_combat.art_after_step``), then the
-   render push (``pose_sink.notify``). Ships are matched by the handles
-   the walk ran with.
+   render push (``pose_sink.notify``). Ships are found by the handles the
+   walk ran with, through the weak ``native_combat._registry`` (the roster
+   holds no Python object, Stage 3e Task 7): a ship collected since its
+   set was reached is still walked natively (its row lives until the
+   drain) and only its Python after the walk is lost (the ruling).
 
 Then ONCE, after every set: ``effect_queue.flush(boundary=False)`` delivers
 the queued events (the damage kinds stay held for the boundary). So a
@@ -59,11 +70,7 @@ The fields the native pieces write are OWNED by the C++ rows (native App
 layer Stage 3a; ``native_combat.OwnedField`` and its kin): there is no copy
 back into the Python objects, and a Python read is a read of the row.
 """
-import sys
-
 from engine.appc import effect_queue, native_combat, pose_sink
-from engine.appc import ship_iter
-from engine.appc.ship_iter import iter_non_rock_ship_sets
 from engine.core import frame_profiler as _prof
 
 try:
@@ -94,23 +101,10 @@ _ART_REFUSAL_TEXT = {
 #: The entries the walks queued, by kind name (event_counts()).
 _event_counts: dict = {}
 
-#: The roster as the game takes it, stock (taken at import). The driver
-#: walks the sets itself (iter_non_rock_ship_sets), so a patched iterator --
-#: a test feeding the stage its own ships -- would be silently ignored: the
-#: stage raises instead (ruling R8-5, A4). Feed a test's own ships through
-#: tests/helpers/subsystem_stage.py (tick_subsystems).
-_STOCK_ROSTER = (ship_iter.iter_ships, ship_iter.iter_non_rock_ships,
-                 ship_iter.iter_set_objects)
-
-
-def _roster_is_stock() -> bool:
-    if (ship_iter.iter_ships is not _STOCK_ROSTER[0]
-            or ship_iter.iter_non_rock_ships is not _STOCK_ROSTER[1]
-            or ship_iter.iter_set_objects is not _STOCK_ROSTER[2]):
-        return False
-    loop = sys.modules.get("engine.core.loop")
-    patched = getattr(loop, "iter_non_rock_ships", None) if loop else None
-    return patched is None or patched is _STOCK_ROSTER[1]
+#: combat_subsys_roster's modes (host_bindings.cc kMotionWalk*): begin the
+#: stage's walk and reach its first set; reach the next set; drop a walk a
+#: raise left behind.
+_START, _NEXT, _END = 0, 1, 3
 
 
 #: The walk's compute timer (host_bindings.cc THE COMPUTE TIMERS): the
@@ -207,15 +201,24 @@ _SKIP_TEXT = {
 
 # ── The stage ────────────────────────────────────────────────────────────────
 
-def _handle(ship) -> int:
-    h = ship.__dict__.get("_nslot", -1)
-    return h if type(h) is int else -1
+def _ship_of(handle):
+    """The object under a roster handle, from the weak
+    ``native_combat._registry``; None for -1 (no row) or a ship collected
+    since its set was reached."""
+    return native_combat._registry.get(handle) if handle >= 0 else None
+
+
+def _name_of(handle, ship) -> str:
+    """A log line's name for the ship under `handle` (`ship`, resolved)."""
+    if ship is not None:
+        return repr(ship.GetName())
+    return "a row-less ship" if handle < 0 else "a collected ship"
 
 
 def step_all(dt: float) -> None:
-    """One subsystem stage, natively driven (module docstring). Raises
-    RuntimeError without the native module or the live mirror, or with a
-    patched roster."""
+    """One subsystem stage, natively driven over the native roster (module
+    docstring). Raises RuntimeError without the native module or the live
+    mirror."""
     if _h is None:
         raise RuntimeError(
             "native subsystems: the _dauntless_host module did not import; "
@@ -226,17 +229,17 @@ def step_all(dt: float) -> None:
             "native subsystems: the native mirror is not live "
             "(native_combat.configure() first); the subsystem stage is "
             "native only")
-    if not _roster_is_stock():
-        raise RuntimeError(
-            "native subsystems: the ship roster (ship_iter.iter_ships / "
-            "iter_non_rock_ships / iter_set_objects) is patched; the native "
-            "stage walks the sets itself and would ignore the patch -- tick "
-            "a test's own ships with tests/helpers/subsystem_stage.py")
     _counts["stages"] += 1
+    roster = _h.combat_subsys_roster
     try:
-        for ships in iter_non_rock_ship_sets():
-            _step_set(ships, dt)
+        handles = roster(_START)
+        while handles is not None:
+            _step_set(handles, dt, native_roster=True)
+            handles = roster(_NEXT)
     except BaseException:
+        # The walk a raise left behind is dropped first: it holds the set
+        # order, which it must not keep alive.
+        roster(_END)
         # Once, after every set: what the walks queued was produced, so it
         # is delivered even when a set raised (as the tick scope flushes).
         # The ORIGINAL error is the one that propagates: a flush error here
@@ -253,16 +256,18 @@ def step_all(dt: float) -> None:
     effect_queue.flush(boundary=False)
 
 
-def _step_set(ships, dt) -> None:
+def _step_set(handles, dt, native_roster: bool = False) -> None:
     """One set: its walk (one native call, articulation its last piece; its
     entries queued, not delivered), then what follows it in Python (module
-    docstring, step 2)."""
-    handles = [_handle(s) for s in ships]
+    docstring, step 2). `handles`: the set's ships' Object handles, roster
+    order (-1: no row). With `native_roster` they are the set the stage's
+    native roster reached, which the walk reads in place; without, the walk
+    runs these (tests/helpers/subsystem_stage.py: a test's own ships)."""
     try:
-        session = _h.combat_subsys_run(handles, dt,
-                                       native_combat._dmg_context())
+        session = _h.combat_subsys_run(None if native_roster else handles,
+                                       dt, native_combat._dmg_context())
     except BaseException:
-        _resync(ships)
+        _resync(handles)
         raise
     finally:
         _compute_taken()
@@ -274,49 +279,56 @@ def _step_set(ships, dt) -> None:
             _event_counts[name] = _event_counts.get(name, 0) + n
     skips = _h.combat_subsys_skips(session)
     if skips:
-        _skipped(session, ships)
+        _skipped(session, handles)
     _counts["articulation"] += session.art_stepped
     refused = session.art_refusals
     if refused:
-        _art_refused(refused, ships)
+        _art_refused(refused, handles)
     rowless = {pos for pos, _piece, why, _sub in skips if why == _NO_ROW}
     if rowless:
-        _art_refused([(pos, "no_row") for pos in sorted(rowless)], ships)
+        _art_refused([(pos, "no_row") for pos in sorted(rowless)], handles)
     moved = session.pose_changed
     if moved:
-        _after_walk(ships, handles, rowless, set(moved),
-                    set(session.flag_flipped))
+        _after_walk(handles, rowless, set(moved), set(session.flag_flipped))
 
 
-def _after_walk(ships, handles, rowless, moved, flipped) -> None:
+def _after_walk(handles, rowless, moved, flipped) -> None:
     """The set's articulation work left to Python, in roster order (module
     docstring, step 2): every one of them is what tick_ship did for that
     ship before, in the same place. `handles` are the ones the walk ran
-    with, never re-read. A row-less ship (`rowless`) was refused."""
+    with, never re-read; each ship is found through the registry (a
+    collected one is passed over: the ruling). A row-less ship (`rowless`)
+    was refused."""
     nc = native_combat
-    for pos, ship in enumerate(ships):
-        if pos in rowless:
+    for pos, h in enumerate(handles):
+        if pos in rowless or h not in moved:
             continue
-        h = handles[pos]
-        if h in moved:
-            nc.art_after_step(ship, h, h in flipped)
-            # The render instance's node overrides follow the sim pose per
-            # change (articulation.tick_ship did this; phase 3a).
-            pose_sink.notify(ship)
+        ship = _ship_of(h)
+        if ship is None:
+            continue
+        nc.art_after_step(ship, h, h in flipped)
+        # The render instance's node overrides follow the sim pose per
+        # change (articulation.tick_ship did this; phase 3a).
+        pose_sink.notify(ship)
 
 
-def _art_refused(refused, ships) -> None:
+def _art_refused(refused, handles) -> None:
     """Count the articulation step's refusals ([(ship position, reason)])
     and say so once per reason."""
     for pos, why in refused:
         _art_refusals[why] = _art_refusals.get(why, 0) + 1
+        key = ("articulation-refusal", why)
+        if key in native_combat._logged_once:
+            continue
+        h = handles[pos]
         native_combat._log_once(
-            ("articulation-refusal", why),
-            "native articulation: refused %r (%s): its parts hold their "
-            "pose" % (ships[pos].GetName(), _ART_REFUSAL_TEXT.get(why, why)))
+            key,
+            "native articulation: refused %s (%s): its parts hold their "
+            "pose" % (_name_of(h, _ship_of(h)),
+                      _ART_REFUSAL_TEXT.get(why, why)))
 
 
-def _skipped(session, ships) -> None:
+def _skipped(session, handles) -> None:
     """The session's skips (the stage's skip codes): each (piece, reason) logged once,
     and, under the audit, recorded as a failure (subsystem_step.h THE
     SKIPS; the native counts are skip_counts())."""
@@ -324,26 +336,35 @@ def _skipped(session, ships) -> None:
     for pos, piece, why, _sub in _h.combat_subsys_skips(session):
         pname = _PIECE_NAMES.get(piece, piece)
         wname = _SKIP_NAMES.get(why, why)
-        native_combat._log_once(
-            ("subsystems-skip", pname, wname),
-            "native subsystems: %s skipped for %s (%s) -- not run "
-            "(skip %s)" % (pname, type(ships[pos]).__name__,
-                           _SKIP_TEXT.get(wname, wname), wname))
+        key = ("subsystems-skip", pname, wname)
+        if key not in native_combat._logged_once:
+            h = handles[pos]
+            ship = _ship_of(h)
+            native_combat._log_once(
+                key,
+                "native subsystems: %s skipped for %s (%s) -- not run "
+                "(skip %s)" % (pname, _name_of(h, None) if ship is None
+                               else type(ship).__name__,
+                               _SKIP_TEXT.get(wname, wname), wname))
         if audit:
             native_combat._failures.append(
                 ("subsystem stage", "skip %s %s" % (pname, wname)))
 
 
-def _resync(ships) -> None:
+def _resync(handles) -> None:
     """A raise out of combat_subsys_run (a broken invariant: the repair
     piece's condition writes could not be applied): every row a native piece
-    of `ships` writes -- the generator, the plant and the plant's consumers
-    (the cloak and the bay among them), the bay's queued items -- pushed
-    again from its Python object, so no row keeps a write Python never got.
-    The owned fields are left alone: the row is their only copy (Stage
-    3a)."""
+    of the ships under `handles` writes -- the generator, the plant and the
+    plant's consumers (the cloak and the bay among them), the bay's queued
+    items -- pushed again from its Python object, so no row keeps a write
+    Python never got. Each ship is found through the registry (a row-less
+    or collected one has nothing to push). The owned fields are left alone:
+    the row is their only copy (Stage 3a)."""
     nc = native_combat
-    for ship in ships:
+    for h in handles:
+        ship = _ship_of(h)
+        if ship is None:
+            continue
         d = ship.__dict__
         objs = [d.get("_shield_subsystem"), d.get("_power_subsystem"),
                 d.get("_cloaking_subsystem"), d.get("_repair_subsystem")]

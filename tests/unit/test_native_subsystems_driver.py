@@ -2,9 +2,12 @@
 native_subsystems.py): the shield, power, cloak and repair pieces are
 native only (Task 8) and walk each set in one call (Stage 3a), articulation
 is each ship's last piece (native, Stage 3c Task 12) with its render push
-in Python after the walk, a ship with no row keeps the Python tick_ship
-(until Stage 3e), and a piece the mirror cannot run is skipped, counted and
-logged once (subsystem_step.h THE SKIPS; rulings R8-1, R8-2).
+in Python after the walk, a ship with no row is a counted refusal (Stage 3e
+Task 6), and a piece the mirror cannot run is skipped, counted and logged
+once (subsystem_step.h THE SKIPS; rulings R8-1, R8-2). The stage walks the
+native roster (Stage 3e Task 8): patching a Python roster changes nothing
+(tests/unit/test_subsystem_stage_events.py THE ROSTER), where it raised
+before (ruling R8-5, retired with the patch gate: the Appc contract).
 """
 import random
 
@@ -222,23 +225,3 @@ def test_the_entry_kinds_are_the_queues_stage_kinds():
         name = effect_queue.KIND_NAMES[k]
         assert effect_queue._DELIVER[k].__name__ == "_" + name.lower(), name
     assert not hasattr(native_subsystems, "_EVENT_HANDLERS")
-
-
-@pytest.mark.parametrize("target", [
-    "engine.appc.ship_iter.iter_ships",
-    "engine.appc.ship_iter.iter_non_rock_ships",
-    "engine.appc.ship_iter.iter_set_objects"])
-def test_a_patched_roster_raises(monkeypatch, target):
-    """Ruling R8-5 (A4): the driver walks the sets itself, so a roster a
-    caller patched (a test feeding the stage its own ships) would be
-    ignored -- the stage raises instead of silently running none of them.
-    tests/helpers/subsystem_stage.py is how a test ticks its own ships."""
-    nc.configure({})
-    native_subsystems.reset_counts()
-    monkeypatch.setattr(target, lambda *a, **k: iter(()))
-    with pytest.raises(RuntimeError, match="roster .* is patched"):
-        game_loop._update_ship_subsystems()
-    assert native_subsystems.counts()["stages"] == 0
-    monkeypatch.undo()
-    game_loop._update_ship_subsystems()         # stock again: runs
-    assert native_subsystems.counts()["stages"] == 1

@@ -225,6 +225,8 @@ _REQUIRED_BINDINGS = (
     # instead, so the stale build is named here rather than the first stage
     # failing on a missing name.
     "combat_subsys_run", "combat_subsys_kinds",
+    # Its roster, the native one a set at a time (Stage 3e Task 8).
+    "combat_subsys_roster",
     # The native articulation step (Stage 3c Task 12).
     "combat_art_state", "combat_set_rig_unrepresentable",
     "combat_rig_unrepresentable", "combat_rig_leaves",

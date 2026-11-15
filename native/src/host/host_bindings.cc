@@ -6365,9 +6365,10 @@ bool contact_nonempty(Host& h, Key set) {
 }  // namespace si
 
 // ── The native rosters (native App layer Stage 3c, Task 7) ──────────────────
-// The motion walk's, the tractor step's and the publish's ship lists, read
-// from the set index instead of built by Python generators (spec 2026-11-14
-// section 4.5), in engine/appc/ship_iter.iter_ships' order exactly (our
+// The motion walk's, the tractor step's, the publish's and (Stage 3e Task 8)
+// the subsystem stage's ship lists, read from the set index instead of built
+// by Python generators (spec 2026-11-14 section 4.5), in
+// engine/appc/ship_iter.iter_ships' order exactly (our
 // design: the order the stages ran in when Python built the lists):
 //  - the sets in g_kSetManager._sets order, as the walk BEGINS (si::Host::
 //    order, pushed by every write of that dict, copied);
@@ -6545,6 +6546,18 @@ Cursor& motion_walk() {
 
 // The rock drift stage's cursor (it never overlaps the motion walk).
 Cursor& drift_walk() {
+    static Cursor* c = new Cursor();
+    return *c;
+}
+
+// The subsystem stage's cursor (native App layer Stage 3e Task 8, spec
+// 2026-11-14-native-app-stage3e-close section 5.5; our design): the
+// NonRockShips roster, one set at a time across the stage's Python between
+// two sets' walks (native_subsystems.step_all: combat_subsys_roster reaches
+// a set, combat_subsys_run(None) walks it). Each set's rows include a ship
+// with no row (handle -1): the walk skips it, counted (NO_ROW). It never
+// overlaps the motion or drift walk.
+Cursor& subsys_walk() {
     static Cursor* c = new Cursor();
     return *c;
 }
@@ -19805,6 +19818,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return py::make_tuple(pieces, effects, skips);
         }, "(pieces, entry kinds, skip reasons): name -> int.");
         py::class_<cb::SubsystemSession>(m, "combat_SubsystemSession")
+            // The Object handles the walk ran, roster order (-1: no row).
+            .def_readonly("ships", &cb::SubsystemSession::ships)
             .def_readonly("dt", &cb::SubsystemSession::dt)
             // THE ARTICULATION PIECE (subsystem_step.h): row handles in
             // roster order.
@@ -19835,9 +19850,59 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 },
                 "The entries the walk queued, by kind (combat_subsys_"
                 "kinds()'s entry kinds index it).");
+        // THE STAGE'S ROSTER (Stage 3e Task 8; roster::subsys_walk): the
+        // native NonRockShips roster, a set at a time. mode START begins the
+        // stage's walk (the set order as it begins) and reaches the first
+        // set with ships; NEXT reaches the next one (snapshotted now, so
+        // what the Python between two sets did to a later set is seen);
+        // both return the reached set's handles (roster order, -1 for a
+        // ship with no row), or None when no set is left (the walk is
+        // over, nothing held). END drops a walk a raise left behind.
+        m.def("combat_subsys_roster",
+              [](int mode) -> py::object {
+                  roster::Cursor& w = roster::subsys_walk();
+                  if (mode == kMotionWalkEnd) {
+                      w.clear();
+                      return py::none();
+                  }
+                  if (mode == kMotionWalkStart)
+                      w.begin(roster::Kind::NonRockShips);
+                  else if (mode != kMotionWalkNext)
+                      throw std::invalid_argument(
+                          "combat_subsys_roster: mode " +
+                          std::to_string(mode));
+                  else if (w.sets.empty())
+                      throw std::logic_error(
+                          "combat_subsys_roster: no walk to go on with");
+                  try {
+                      if (!w.next_set()) {
+                          w.clear();
+                          return py::none();
+                      }
+                  } catch (...) {
+                      w.clear();
+                      throw;
+                  }
+                  return py::cast(w.handles);
+              },
+              py::arg("mode"),
+              "The subsystem stage's roster (the native non-rock roster), "
+              "a set at a time: mode native_subsystems._START / _NEXT -> "
+              "the reached set's Object handles (-1: no row) or None (no "
+              "set left); _END drops the walk.");
         m.def("combat_subsys_run",
-              [](const std::vector<std::int64_t>& ships, double dt,
-                 py::object dmg_ctx, bool articulate) {
+              [](const std::optional<std::vector<std::int64_t>>& given,
+                 double dt, py::object dmg_ctx, bool articulate) {
+                  // None: the set the stage's roster reached
+                  // (combat_subsys_roster), copied: the walk runs with the
+                  // GIL released, and the cursor is Python-reachable.
+                  const roster::Cursor& w = roster::subsys_walk();
+                  if (!given && w.pos.empty())
+                      throw std::logic_error(
+                          "combat_subsys_run: no set reached "
+                          "(combat_subsys_roster first)");
+                  const std::vector<std::int64_t> ships =
+                      given ? *given : w.handles;
                   // The walk alone runs released (THE GIL RELEASE): it
                   // reads and writes the mirror only, and logs no write
                   // into Python; the entry appends and the repair batch
@@ -19879,7 +19944,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("ships"), py::arg("dt"), py::arg("dmg_ctx"),
               py::arg("articulate") = true,
               "One subsystem stage over `ships` (Object handles in roster "
-              "order, -1 for a ship with no row) for a tick of `dt`: the "
+              "order, -1 for a ship with no row; None: the set the stage's "
+              "native roster reached, combat_subsys_roster) for a tick of "
+              "`dt`: the "
               "whole walk (each ship's articulation piece last; "
               "`articulate=False` leaves it out -- the frozen oracle's arm "
               "only), its entries appended to the effect queue in walk "

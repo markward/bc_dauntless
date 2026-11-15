@@ -336,6 +336,19 @@ def _spy_walk(mp, log):
     mp.setattr(nc._h, "combat_subsys_run", run)
 
 
+def _spy_walk_handles(mp, log):
+    """Every per-set walk's ships (handles, walk order) appended to `log`:
+    the ones it was given, or (the stage's own call, Stage 3e Task 8) the
+    native roster's, which the session holds."""
+    real = nc._h.combat_subsys_run
+
+    def run(*args, _real=real, **kw):
+        out = _real(*args, **kw)
+        log.append(list(args[0]) if args[0] is not None else list(out.ships))
+        return out
+    mp.setattr(nc._h, "combat_subsys_run", run)
+
+
 @pytest.mark.usefixtures("_stage")
 def test_walk_makes_no_python_call():
     """The walk is C++ start to finish: a profile hook around the per-set
@@ -444,8 +457,18 @@ def test_flush_is_once_per_stage_not_per_set():
         et = App.Game_GetNextEventType()
         _cross_on_charge(a, et)
         effect_queue.boundary()
-        mp.setattr(native_subsystems, "iter_non_rock_ship_sets",
-                   lambda: iter([[a], [b] + ships[2:]]))
+        # Two real sets: A alone in the first, B and the rest in a second
+        # one after it (the stage walks the native roster, Stage 3e Task 8:
+        # patching an iterator to split the set would change nothing).
+        first = a.GetContainingSet()
+        second = App.SetClass_Create()
+        second.SetName("Second Set")
+        App.g_kSetManager._sets["Second Set"] = second
+        for ship in [b] + ships[2:]:
+            first.RemoveObjectFromSet(ship.GetName())
+            second.AddObjectToSet(ship, ship.GetName())
+        log = []
+        _spy_walk_handles(mp, log)
         fired = []
 
         def on_cross(e):
@@ -459,6 +482,7 @@ def test_flush_is_once_per_stage_not_per_set():
         assert fired == ["crossed"]
         got_then = sensors._power_received
         normal = sensors._normal_power
+    assert log[-2:] == [_handles([a]), _handles([b] + ships[2:])], log[-2:]
     assert normal > 0.0
     assert got_then == (normal * game_loop.TICK_DELTA) * old
 
@@ -470,7 +494,7 @@ def test_flush_error_does_not_mask_the_walk_error():
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
 
-        def bad_step(ships, dt):
+        def bad_step(handles, dt, **kw):
             raise ValueError("walk")
 
         def bad_flush(*a, **k):
@@ -611,3 +635,212 @@ def test_breach_event_queued_once():
     at = log.index(breaches[0])
     assert log[at - 1] == "walked", log
     assert plant._breach_fired is True
+
+
+# ── THE ROSTER (Stage 3e Task 8): the native one, whatever Python patches ──
+
+@pytest.fixture
+def _sets():
+    """Sets of the test's own, the mirror live."""
+    from engine.core.game import _set_current_game
+    _set_current_game(None)
+    App.g_kSetManager._sets.clear()
+    nc.reset()
+    nc.configure({})
+    yield
+    App.g_kSetManager._sets.clear()
+    nc.reset()
+    _set_current_game(None)
+
+
+def _new_set(name):
+    pSet = App.SetClass_Create()
+    pSet.SetName(name)
+    App.g_kSetManager._sets[name] = pSet
+    return pSet
+
+
+def _bare_ship(name, pSet, ident=None):
+    ship = ShipClass()
+    ship.SetName(name)
+    pSet.AddObjectToSet(ship, ident or name)
+    return ship
+
+
+def _python_roster_handles():
+    """The roster the stage walked before Stage 3e Task 8 (a copy of the
+    deleted ship_iter.iter_non_rock_ship_sets), as handles per set."""
+    from engine.rocks.rock import RockClass
+    out = []
+    for _name, pSet in list(App.g_kSetManager._sets.items()):
+        ships = [o for o in list(pSet._objects.values())
+                 if isinstance(o, ShipClass) and not isinstance(o, RockClass)]
+        if ships:
+            out.append(_handles(ships))
+    return out
+
+
+def _mixed_sets():
+    """Three sets: the first with a ship under two identifiers, a rock, a
+    non-ship and a second ship; an empty one; a third with two ships."""
+    from engine.appc.objects import PhysicsObjectClass
+    from engine.rocks.rock import RockClass_Create
+    s1, _s2, s3 = _new_set("S1"), _new_set("S2"), _new_set("S3")
+    a = _bare_ship("A", s1)
+    rock = RockClass_Create(1.0, name="Rock")
+    s1.AddObjectToSet(rock, "Rock")
+    s1.AddObjectToSet(PhysicsObjectClass(), "Thing")
+    s1.AddObjectToSet(a, "A again")
+    b = _bare_ship("B", s1)
+    c = _bare_ship("C", s3)
+    d = _bare_ship("D", s3)
+    return (s1, s3), (a, b, c, d)
+
+
+@pytest.mark.usefixtures("_sets")
+def test_the_stage_walks_the_python_rosters_sets():
+    """One walk per set with ships, in g_kSetManager._sets order, each
+    set's ships in slot order with multiplicity, rocks and non-ships left
+    out: exactly the Python roster's sets (recorded equal on HEAD 35e3ff2b8,
+    where Python built it)."""
+    (_s1, _s3), (a, b, c, d) = _mixed_sets()
+    want = _python_roster_handles()
+    assert want == [_handles([a, a, b]), _handles([c, d])], want
+    log = []
+    with pytest.MonkeyPatch.context() as mp:
+        _spy_walk_handles(mp, log)
+        native_subsystems.step_all(game_loop.TICK_DELTA)
+    assert log == want
+    assert native_subsystems.skip_counts() == {}
+
+
+@pytest.mark.usefixtures("_sets")
+def test_a_later_set_is_read_when_the_stage_reaches_it():
+    """A set's snapshot is taken when the stage reaches it: what the
+    Python after the first set's walk does to the later set (a ship added,
+    one removed) is what that set's walk sees (as the generator saw it)."""
+    (s1, s3), (a, b, c, d) = _mixed_sets()
+    e = ShipClass()
+    e.SetName("E")
+    log = []
+    with pytest.MonkeyPatch.context() as mp:
+        _spy_walk_handles(mp, log)
+        real = native_subsystems._compute_taken
+        done = []
+
+        def after_set(_real=real):
+            _real()
+            if not done:
+                done.append(1)
+                s3.RemoveObjectFromSet("C")
+                s3.AddObjectToSet(e, "E")
+        mp.setattr(native_subsystems, "_compute_taken", after_set)
+        native_subsystems.step_all(game_loop.TICK_DELTA)
+    assert log == [_handles([a, a, b]), _handles([d, e])], log
+
+
+@pytest.mark.usefixtures("_sets")
+def test_a_row_less_ship_is_walked_as_a_no_row_skip(capsys):
+    """A ship with no row (forget_rows, 3e Task 6) is in the roster with
+    no handle: its pieces are NO_ROW skips and its articulation a no_row
+    refusal, counted and logged once; the other ships are walked."""
+    from tests.helpers.rowless import forget_row
+    (_s1, _s3), (a, b, c, d) = _mixed_sets()
+    forget_row(c)
+    log = []
+    native_subsystems.reset()
+    with pytest.MonkeyPatch.context() as mp:
+        _spy_walk_handles(mp, log)
+        native_subsystems.step_all(game_loop.TICK_DELTA)
+    assert log == _python_roster_handles()
+    assert log[1] == [-1, _handles([d])[0]], log
+    skips = native_subsystems.skip_counts()
+    assert skips == {(p, "NO_ROW"): 1
+                     for p in ("SHIELD", "POWER", "CLOAK", "REPAIR")}, skips
+    assert native_subsystems.articulation_refusals()["no_row"] == 1
+    err = capsys.readouterr().err
+    assert err.count("skip NO_ROW)") == 4, err
+
+
+_ROSTER_TARGETS = (
+    "engine.appc.ship_iter.iter_ships",
+    "engine.appc.ship_iter.iter_non_rock_ships",
+    "engine.appc.ship_iter.iter_set_objects",
+    "engine.appc.ship_iter.iter_non_rock_ship_sets",
+    "engine.core.loop.iter_non_rock_ships",
+)
+
+
+@pytest.mark.usefixtures("_sets")
+def test_patching_the_python_rosters_changes_nothing(monkeypatch):
+    """The Appc contract (engine stages never check for patches): the stage
+    walks the native roster, so patching any Python roster iterator --
+    ship_iter's or the loop's -- neither raises nor changes a walk: the
+    same ships, the same sets, the same order. (Before Stage 3e Task 8 a
+    patch gate, `_roster_is_stock`, raised here.)"""
+    (_s1, _s3), ships = _mixed_sets()
+    stock = []
+    with pytest.MonkeyPatch.context() as mp:
+        _spy_walk_handles(mp, stock)
+        native_subsystems.step_all(game_loop.TICK_DELTA)
+    stray = ShipClass()
+    stray.SetName("Stray")
+
+    def fake(*_a, **_k):
+        return iter([stray])
+    for target in _ROSTER_TARGETS:
+        monkeypatch.setattr(target, fake, raising=False)
+    patched = []
+    native_subsystems.reset_counts()
+    with pytest.MonkeyPatch.context() as mp:
+        _spy_walk_handles(mp, patched)
+        native_subsystems.step_all(game_loop.TICK_DELTA)
+    assert patched == stock == _python_roster_handles()
+    assert native_subsystems.counts()["stages"] == 1
+    assert not hasattr(native_subsystems, "_roster_is_stock")
+
+
+@pytest.mark.usefixtures("_sets")
+def test_the_stage_hands_the_walk_no_ship_list():
+    """The stage's every walk reads the set the native roster reached
+    (combat_subsys_run(None, ...)): no ship list is built in Python, and
+    the session names the ships it walked."""
+    (_s1, _s3), _ships = _mixed_sets()
+    given = []
+    with pytest.MonkeyPatch.context() as mp:
+        real = nc._h.combat_subsys_run
+
+        def run(*args, _real=real, **kw):
+            out = _real(*args, **kw)
+            given.append((args[0], list(out.ships)))
+            return out
+        mp.setattr(nc._h, "combat_subsys_run", run)
+        native_subsystems.step_all(game_loop.TICK_DELTA)
+    assert given == [(None, h) for h in _python_roster_handles()], given
+
+
+@pytest.mark.usefixtures("_sets")
+def test_the_native_roster_binding_reaches_one_set_at_a_time():
+    """combat_subsys_roster: START reaches the first set with ships, NEXT
+    the next, None when none is left; a walk of None needs a reached set;
+    END drops a walk a raise left behind."""
+    _mixed_sets()
+    want = _python_roster_handles()
+    roster = nc._h.combat_subsys_roster
+    start, nxt, end = (native_subsystems._START, native_subsystems._NEXT,
+                       native_subsystems._END)
+    assert roster(start) == want[0]
+    assert roster(nxt) == want[1]
+    assert roster(nxt) is None
+    with pytest.raises(RuntimeError, match="no set reached"):
+        nc._h.combat_subsys_run(None, game_loop.TICK_DELTA,
+                                nc._dmg_context())
+    with pytest.raises(RuntimeError, match="no walk"):
+        roster(nxt)
+    assert roster(start) == want[0]
+    assert roster(end) is None
+    with pytest.raises(RuntimeError, match="no set reached"):
+        nc._h.combat_subsys_run(None, game_loop.TICK_DELTA,
+                                nc._dmg_context())
+    with pytest.raises(ValueError, match="mode"):
+        roster(7)

@@ -4,7 +4,8 @@ The shield, power, cloak and repair pieces are native only
 (engine/appc/native_subsystems.py, native/src/combat/src/subsystem_step.cc):
 there is no Python ``Update`` to call. A test that drove one directly ticks
 the real native stage over its own ships instead, through
-``native_subsystems._step_set`` -- the per-set walk the stage runs -- then
+``native_subsystems._step_set`` -- the per-set walk the stage runs, here
+over the ships' handles rather than a set the native roster reached -- then
 the stage's one delivery of the events it queued
 (``effect_queue.flush(boundary=False)``), exactly as ``step_all`` ends, so
 no roster patching and no set membership is needed.
@@ -29,8 +30,9 @@ def tick_subsystems(ships, dt: float = TICK_DELTA, ticks: int = 1,
     ships = list(ships)
     before = native_subsystems.skip_counts()
     for _ in range(ticks):
+        handles = [s.__dict__.get("_nslot", -1) for s in ships]
         try:
-            native_subsystems._step_set(ships, dt)
+            native_subsystems._step_set(handles, dt)
         finally:
             effect_queue.flush(boundary=False)
     after = native_subsystems.skip_counts()

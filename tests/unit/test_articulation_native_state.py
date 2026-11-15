@@ -323,13 +323,16 @@ def test_spawn_does_not_tick_every_ship_in_python(bop, monkeypatch):
     assert "_rigless_key" not in other.__dict__
 
 
-def test_a_row_dropped_after_the_walk_keeps_a_later_ships_push(
+def test_a_row_dropped_after_the_walk_loses_a_later_ships_push(
         bop, monkeypatch):
     """An earlier ship's after-walk handler (its render push) leaves a later
     ship with no row (row-less via forget_rows (3e Task 6)): the later
-    ship's pose state, stepped natively in that walk,
-    is handed back into its __dict__ (as every owned field is), and its own
-    render push still runs that tick."""
+    ship's pose state, stepped natively in that walk, is handed back into
+    its __dict__ (as every owned field is). Its own render push that tick
+    is lost: the stage's native roster holds no Python object (Stage 3e
+    Task 8), and the handle the walk ran it under no longer finds it in
+    native_combat._registry (the ruling for a ship collected mid-walk:
+    only its Python hand-off is lost; forget_rows is tests only)."""
     from engine.appc import pose_sink
     pset = App.g_kSetManager.GetSet("art_state")
     late = _ship("BoP2", "birdofprey", "ships.BirdOfPrey",
@@ -349,8 +352,8 @@ def test_a_row_dropped_after_the_walk_keeps_a_later_ships_push(
     monkeypatch.setattr(pose_sink, "_sink", sink)
     _stage(1)
     assert "_nslot" not in late.__dict__
-    assert pushed == ["BoP1", "BoP2"], pushed
-    assert seen["after"] == seen["stepped"]
-    # The state is a plain __dict__ value now: the row-less ship's own
-    # Python tick_ship (until Stage 3e) goes on from it.
+    assert pushed == ["BoP1"], pushed
+    assert _hex_dicts(late) == seen["stepped"]
+    # The state is a plain __dict__ value now (a row-less ship's parts hold
+    # this pose: an articulation no_row refusal from the next stage).
     assert "_articulation_poses" in late.__dict__  # owned-guard: a row-less or handed-back value, or a test fixture

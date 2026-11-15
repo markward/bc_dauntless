@@ -84,8 +84,9 @@ def iter_ships(*, verbose: bool = False) -> Iterable:
 
 
 def iter_non_rock_ships(*, verbose: bool = False) -> Iterable:
-    """iter_ships() minus rocks: the roster for the AI, motion and subsystem
-    loops, which a rock never pays for (rock-class spec §1)."""
+    """iter_ships() minus rocks (rock-class spec §1). The AI, motion and
+    subsystem stages no longer read it: their native rosters (host_bindings.cc
+    ``roster::``, Stage 3c and Stage 3e Task 8) keep its order exactly."""
     from engine.rocks.rock import RockClass
     for ship in iter_ships(verbose=verbose):
         if not isinstance(ship, RockClass):
@@ -120,21 +121,3 @@ def iter_active_ships(*, verbose: bool = False) -> Iterable:
                 yield obj
 
 
-def iter_non_rock_ship_sets() -> Iterable:
-    """iter_non_rock_ships() one set at a time: a list of each set's ships
-    (sets with none skipped), with the same snapshot points -- the sets when
-    the walk begins, each set's objects when the walk reaches that set. The
-    native subsystem stage runs one walk per list
-    (engine/appc/native_subsystems.py), so a ship the Python between two
-    sets' walks (a set's articulation) adds to, or removes from, a set the
-    stage has not reached is seen exactly as iter_non_rock_ships sees it.
-    Each object's class is tested when its set is reached rather than when
-    the object is: keep the two filters equal."""
-    from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
-    for _set_name, pSet in list(App.g_kSetManager._sets.items()):
-        ships = [obj for obj in iter_set_objects(pSet)
-                 if isinstance(obj, ShipClass)
-                 and not isinstance(obj, RockClass)]
-        if ships:
-            yield ships

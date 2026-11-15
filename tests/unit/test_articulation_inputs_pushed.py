@@ -280,10 +280,10 @@ def test_a_bops_leaf_is_resolved_before_its_first_subsystem_stage(
     seen = []
     real = native_subsystems._step_set
 
-    def spy(ships, dt):
-        if bop in ships:
+    def spy(handles, dt, **kw):
+        if bop.__dict__["_nslot"] in handles:
             seen.append(_row(bop)["art_leaf"])
-        return real(ships, dt)
+        return real(handles, dt, **kw)
 
     monkeypatch.setattr(native_subsystems, "_step_set", spy)
     native_subsystems.step_all(1.0 / 60.0)

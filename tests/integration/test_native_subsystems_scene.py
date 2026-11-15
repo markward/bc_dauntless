@@ -123,3 +123,124 @@ def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
             assert list(nc._failures) == [], nc._failures
         finally:
             world.close()
+
+
+# ── The stage's roster: today's order (native App layer Stage 3e Task 8) ────
+
+def _python_roster():
+    """The roster the stage walked before Stage 3e Task 8, per set: a copy
+    of the deleted ``ship_iter.iter_non_rock_ship_sets`` (the sets in
+    ``g_kSetManager._sets`` order, each set's ``_objects`` in slot order with
+    multiplicity, its ships that are not rocks; sets with none passed)."""
+    from engine.appc.ships import ShipClass
+    from engine.rocks.rock import RockClass
+    out = []
+    for _name, pSet in list(App.g_kSetManager._sets.items()):
+        ships = [o for o in list(getattr(pSet, "_objects", {}).values())
+                 if isinstance(o, ShipClass) and not isinstance(o, RockClass)]
+        if ships:
+            out.append(ships)
+    return out
+
+
+# sha256 of _stage_trace's JSON, recorded on HEAD 35e3ff2b8 (the stage's
+# roster built in Python by ship_iter.iter_non_rock_ship_sets, handles read
+# from `_nslot`), by this very trace code, before the roster went native.
+_HEAD_STAGE = {
+    "native_subsystems_scene":
+        "257ad5b1abac16eef6edac94b5a15a7e0f06221db65aa22995953be6404f1a87",
+    "k1_gameloop_ai":
+        "fa5b471c5d5fc4f3d7ea87b94c11bcc2354d2fc7174c4e14cc8d80fb8ebfcad4",
+}
+
+
+def _stage_trace(scene, monkeypatch):
+    """Every subsystem stage of one stock scene: each per-set walk (its
+    ships, by name and first-seen number, in the order it ran them; the
+    ships whose pose moved or whose flag flipped; how many it articulated;
+    its skips), each after-walk render push, in order.
+    Not digested: the entry counts and the scene's golden rows, which
+    depend on what the process ran before (measured on HEAD: a shield
+    crossing's count moves with the test order; the walks and pushes do
+    not). Returns (digest, stages, stages whose walks were not the Python
+    roster's sets)."""
+    import hashlib
+    import json
+
+    from engine.appc import native_subsystems, pose_sink
+    from tests.helpers import golden_fight, subsystems_scene
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    seen = {}
+    trace = []
+    walks = []
+    disorder = []
+
+    def canon(o):
+        return "%s#%d" % (o.GetName(), seen.setdefault(id(o), len(seen)))
+
+    def name_of(h):
+        o = nc._registry.get(h) if h >= 0 else None
+        return "row-less" if o is None else canon(o)
+
+    real_run = nc._h.combat_subsys_run
+
+    def run_spy(*args, **kw):
+        out = real_run(*args, **kw)
+        handles = args[0] if args[0] is not None else list(out.ships)
+        walk = [name_of(h) for h in handles]
+        walks.append(walk)
+        trace.append(["walk", walk,
+                      [name_of(h) for h in out.pose_changed],
+                      [name_of(h) for h in out.flag_flipped],
+                      out.art_stepped, len(nc._h.combat_subsys_skips(out))])
+        return out
+    monkeypatch.setattr(nc._h, "combat_subsys_run", run_spy)
+    real_notify = pose_sink.notify
+
+    def notify_spy(ship):
+        trace.append(["notify", canon(ship)])
+        return real_notify(ship)
+    monkeypatch.setattr(pose_sink, "notify", notify_spy)
+    real_step = native_subsystems.step_all
+    stages = [0]
+
+    def step_spy(dt):
+        want = [[canon(s) for s in ships] for ships in _python_roster()]
+        at = len(walks)
+        stages[0] += 1
+        trace.append(["stage"])
+        try:
+            return real_step(dt)
+        finally:
+            if walks[at:] != want:
+                disorder.append((stages[0], want, walks[at:]))
+    monkeypatch.setattr(native_subsystems, "step_all", step_spy)
+    if scene == "native_subsystems_scene":
+        subsystems_scene.run()
+    else:
+        golden_fight.run_scene(scene, golden_fight.SCENES[scene].arm)
+    blob = json.dumps(trace)
+    return hashlib.sha256(blob.encode()).hexdigest(), stages[0], disorder
+
+
+@pytest.mark.parametrize("scene", sorted(_HEAD_STAGE))
+def test_stage_roster_order_equals_head_on_stock_scenes(scene, monkeypatch,
+                                                         tmp_path):
+    """The subsystem stage walks the native roster (Stage 3e Task 8, spec
+    2026-11-14-native-app-stage3e-close §5.5): each stage's per-set walks
+    are the Python roster's sets, ship for ship and in order, and the
+    trace of every walk and after-walk push is the one recorded on HEAD
+    before the change."""
+    monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
+    nc.reset()
+    try:
+        digest, stages, disorder = _stage_trace(scene, monkeypatch)
+    finally:
+        if nc._h.combat_k3_open():
+            nc._h.combat_k3_abandon()
+        if nc._h.combat_k2_open():
+            nc._h.combat_k2_abandon()
+    print("stage trace", scene, stages, digest)
+    assert stages > 100, stages
+    assert disorder == [], disorder[:3]
+    assert digest == _HEAD_STAGE[scene]
