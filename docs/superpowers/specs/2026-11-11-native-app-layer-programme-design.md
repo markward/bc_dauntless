@@ -218,6 +218,12 @@ phases 0-5a took about three days).
    live-checked. 4c and 4d are in progress in parallel streams.** Mark
    live-tests at the tip after the post-4d full gate (specs
    `2026-11-15-native-app-stage4{a,b}-*-design.md`).
+   **Tracked to the end of Stage 4 (Mark 2026-11-15, "make sure we don't
+   miss them"):** two named 4d main-line tasks, "native defensive cloak"
+   (decision in C++, `ET_CLOAK_*` through the combat effect queue) and
+   "warp-state step in kernel M"; and the pure-move split of
+   `native/src/host/method_getters.cc` at the 4d tip. Stage 4 exit: no
+   per-tick Python pass over ships remains on the sim path.
 5. **AI glue.** The tree walk is already native; what is left is the Python
    node objects and the forwarders. Re-measure after stage 4 before
    committing to it.
