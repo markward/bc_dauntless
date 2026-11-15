@@ -211,6 +211,10 @@ phases 0-5a took about three days).
 4. **SDK-called App methods** (`GetWorldLocation`, `GetShip`, property reads,
    ...) become thin reads of C++ state. The calls stay (SDK-forced); only
    their cost can go.
+   **Status: Stage 4 is 4a-4d. 4a (C method descriptors for the simple
+   getters) is built on `ws/native-app-stage4a-getters`, not merged, not
+   live-checked. 4b-4d are next** (spec
+   `2026-11-15-native-app-stage4a-getters-design.md`).
 5. **AI glue.** The tree walk is already native; what is left is the Python
    node objects and the forwarders. Re-measure after stage 4 before
    committing to it.

@@ -1,6 +1,6 @@
 # Native App layer Stage 4a: re-measure, and C method getters for the simple App reads
 
-**Status:** design, 2026-11-15. Programme: `docs/superpowers/specs/2026-11-11-native-app-layer-programme-design.md` item 4. Branch `ws/native-app-stage4a-getters`, from the Stage 3e tip `b9901da35` (full gate green) (`project/native-app-layer` has not been moved; Mark, 2026-11-15). Recon: `.superpowers/sdd/2026-11-15-native-app-stage4a-getters/recon/report.md` (copied from the session scratchpad). Like-for-like: no approval round (Mark's standing rule for native stages).
+**Status:** built; not live-checked (2026-11-15). Programme: `docs/superpowers/specs/2026-11-11-native-app-layer-programme-design.md` item 4. Branch `ws/native-app-stage4a-getters`, from the Stage 3e tip `b9901da35` (full gate green) (`project/native-app-layer` has not been moved; Mark, 2026-11-15). Recon: `.superpowers/sdd/2026-11-15-native-app-stage4a-getters/recon/report.md` (copied from the session scratchpad). Like-for-like: no approval round (Mark's standing rule for native stages).
 
 ## 1. Why
 
@@ -32,7 +32,7 @@ The recon's measured point (Stage 0 census, 64 ships, pre-Stage 1): **our own en
 ## 4. Tests
 
 - A differential per getter: on every engine class that inherits it, over the stock scenes' objects, the C getter's result `is` the frozen Python body's result (`tests/helpers/` oracle of the one-liners, for the differential only), including a missing attribute (AttributeError vs `__getattr__`'s stub) and a property-backed name.
-- Patching still works: assigning `ShipClass.GetAI = lambda self: X` changes what `ship.GetAI()` returns; deleting the assignment restores the C getter.
+- Patching still works: assigning `ShipClass.GetAI = lambda self: X` changes what `ship.GetAI()` returns; assigning replaces the descriptor in the class dict, so `del Class.M` removes the class attribute and Python's MRO then decides what `M` is (a base class's method, or the `__getattr__` stub). Nothing puts the C getter back except installing it again, which only tests do.
 - The fast path is identical: for a class with a data descriptor of that name, the installer uses `PyObject_GetAttr`.
 - A microbenchmark (pytest, not a launch): Python body, Python wrapper over C, C descriptor; reported, not asserted.
 - Python 3.11 is what CI and the gate run; the 3.14 dict path is covered by the existing managed-dict tests' pattern.
@@ -50,3 +50,17 @@ The recon's measured point (Stage 0 census, 64 ships, pre-Stage 1): **our own en
 - Computed getters (4b) get frozen oracles + bit-exact differentials; plain attribute returns are deleted outright.
 - Getters read live state; SDK Python runs between native stages (today's model). A published snapshot is a later threading stage.
 - Timers stay out of Stage 4 apart from `get_time` / `GetGameTime`.
+
+## 7. Outcome
+
+Built on `ws/native-app-stage4a-getters`. Not merged, not live-checked.
+
+- **Task 1 (re-measure), SIG-237.** At 64 ships our own code fetched 3,847 App attributes a tick against the SDK's 163 (Stage 0: 4,313 and 209). The 4a getters' own time was 3.65% of the main thread in the 128-ship sampler. Of that, 3.03 points are `GetShip` and `GetAI` called back by the native AI tree; most of it is that tree's C++ time charged to the callback frame (a sampler artefact). The rest of the 4a list is about 0.62%. So the direct saving is small; the value is the mechanism, which 4b reuses on bigger getters. The 4b re-measure must not read a drop in the `GetShip`/`GetAI` share as a saving.
+- **Task 3 (the getters).** Every §4 getter is a C descriptor and the Python bodies are deleted. `GetGameTime` is a global call (`install_global_call`).
+- **Task 4 dropped.** The plan hoisted `GetDestination` out of `events._dispatch`. The SDK forbids it: `BridgeHandlers.py:194-211` (`SetAlertLevel`) calls `pEvent.SetDestination(pMenu)` on the event it is handling, so later destination-filtered handlers in the same dispatch see the new destination (SDK-forced). A hoist would change what SDK handlers see. No code change.
+- **Ruling A: install at definition.** `characters._NULL_MENU` is built at engine import and registers a mirror row through `GetObjID`. With installs in `install_all()` at the end of App.py, that call hit the `__getattr__` stub and the row got obj_id 0 (real 2). Each defining module now calls `c_getters.install(Class)` right after the class body, the table stays in one place, and `install_all()` only verifies. This closes the window by construction; the regression test is mutation-proven. Cost: a little import-order coupling in six modules.
+- **Global-call pool.** `install_global_call` has 16 slots. Each in-process re-run of App.py takes one; nothing does that today.
+- **Found follow-ups (not done here).**
+  - `k0_type_tag` (`host_bindings.cc`) never hits on Python 3.14 heap classes (`VALID_VERSION_TAG` is never set), so K0's type cache misses on every call on the Linux build.
+  - `TGObject.__getattr__` (the stub) defeats CPython's method-call specialisation for every App method on every App object, so a C getter gains only about 10-20% a call. Removing that cost is 4b/4d scope.
+  - Deferred minors: `install_all` should check each descriptor reads the table's attribute; the `ImportError` fallbacks in `objects.py` and `native_combat.py` are now dead; `install_global_call` has no C++ test of its error paths.
