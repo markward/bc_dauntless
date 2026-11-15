@@ -7,9 +7,24 @@ closed (live-verified and measured, SIG-233). The Python loop's frozen
 reference copy is tests/helpers/collision_oracle.py. The counts reset per
 mission (``host_loop.reset_mission_state``).
 
-THE DRIVER (``tick``). The roster is ``collisions.iter_collidables()``,
-unchanged (design section 6 call 8) less its refused entries (below), held
-in a list for the whole step so no object it names is freed mid-step. Each entry is a (kind, key) of the C++
+THE ROSTER (native App layer Stage 4c Task 3, spec 2026-11-15-native-app-
+stage4c-rosters-design.md section 2.3; our design, order SDK-visible). The
+members come from the SetIndex ``collidables`` roster
+(``_dauntless_host.combat_collidables``): every ship (rocks included) and
+planet (suns included) of every set, ``_sets`` order, each set in slot order
+with multiplicity, kept when ``obj.GetRadius() > 0.0`` read per member at
+scan time (the getter's own body where the call reaches it, else the call:
+method_getters.cc, -ffp-contract=off), then the live debris chunks in
+``debris_chunk._live`` order. That is the frozen walk
+(tests/helpers/collision_oracle.iter_collidables) entry for entry, so the
+pair order -- and with it ET_OBJECT_COLLISION / ET_PLANET_COLLISION order --
+is unchanged (tests/unit/test_stage4c_collidables_roster.py). No Python walk
+of set membership runs here; ``collisions.iter_collidables`` stays for
+collision_avoidance.
+
+THE DRIVER (``tick``). The roster (above) less its refused entries
+(below) is held in a list for the whole step so no object it names is
+freed mid-step. Each entry is a (kind, key) of the C++
 collision store: a mirror Object handle, or a debris chunk's key (its pose
 row pushed here first, so a chunk spawned after ``debris_chunk.tick`` has
 one). Then the native step (native/src/combat/src/collision_step.cc):
@@ -155,6 +170,17 @@ def _write_chunks(h, chunks) -> None:
             c._loc = TGPoint3(x, y, z)
 
 
+def _refuse(o) -> None:
+    """A roster entry with no key: refused, left out of the frame (module
+    docstring), counted and logged once per type."""
+    _refusals["no_row"] += 1
+    from engine.appc import native_combat as nc
+    nc._log_once(("collisions-no-row", type(o).__name__),
+                 "native collisions: refused a %s with no mirror "
+                 "row or chunk key (refusals no_row): it is left "
+                 "out of the frame" % type(o).__name__)
+
+
 def tick(dt: float, ship_instances=None) -> list:
     """The collision stage, natively: the same return value as the Python
     loop (``(a, b, contact, v_rel)`` per impact). See the module
@@ -163,12 +189,19 @@ def tick(dt: float, ship_instances=None) -> list:
     from engine.appc import native_combat as nc
     from engine.dev_combat_cheats import (disable_collisions_active,
                                           disable_npc_shields_active)
+    from engine.appc import debris_chunk
     h = nc._h
-    objects = []
-    kinds, keys = [], []
     chunks: dict = {}
     sets = list(_manager_sets())
-    for o in C.iter_collidables():
+    # The members: the Collidables roster with GetRadius() > 0.0, in the
+    # frozen walk's order (module docstring, THE ROSTER).
+    objects, keys, refused = h.combat_collidables()
+    kinds = [0] * len(keys)
+    for o in refused:
+        _refuse(o)
+    # The tail: the live debris chunks, in _live order, as the walk
+    # appended them (not set members; at most debris_chunk's cap).
+    for o in debris_chunk.live():
         d = o.__dict__
         ck = d.get("_ckey")
         if ck is not None:
@@ -183,12 +216,7 @@ def tick(dt: float, ship_instances=None) -> list:
             continue
         slot = d.get("_nslot")
         if slot is None:
-            # No key: refused, left out of the frame (module docstring).
-            _refusals["no_row"] += 1
-            nc._log_once(("collisions-no-row", type(o).__name__),
-                         "native collisions: refused a %s with no mirror "
-                         "row or chunk key (refusals no_row): it is left "
-                         "out of the frame" % type(o).__name__)
+            _refuse(o)
             continue
         objects.append(o)
         kinds.append(0)

@@ -115,4 +115,11 @@ int init_names();
 int read_velocity_field(PyObject* self, double xyz[3], PyObject** obj);
 int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject** obj);
 
+// `obj.GetRadius() > 0.0` as Python evaluates it (Stage 4c Task 3, the
+// collision roster's radius filter): 1 true, 0 false, -1 with a Python error
+// (GetRadius or the comparison raised). The body is method_getters.cc's
+// ObjectClass.GetRadius where the call would reach it (decided per type
+// version), else the method call; float maths in that file (R6). GIL held.
+int radius_positive(PyObject* obj);
+
 }  // namespace dauntless::host::method_getters

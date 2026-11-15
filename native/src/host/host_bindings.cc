@@ -18620,9 +18620,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // owned as each set is read: no Python runs between a set's
         // snapshot and those INCREFs, so every key is a live member.
         // `combat_roster` is the same read under its Stage 3c name (tests).
-        auto roster_objects = [](const std::string& kind) {
+        static constexpr auto roster_rows = [](roster::Kind kind) {
             roster::Cursor c;
-            c.begin(roster::parse_kind(kind));
+            c.begin(kind);
             std::vector<std::pair<py::object, std::int64_t>> rows;
             while (c.next_set())
                 for (std::size_t i = 0; i < c.pos.size(); ++i)
@@ -18631,6 +18631,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                             si::member(c.members[c.pos[i]].key)),
                         c.handles[i]);
             c.clear();
+            return rows;
+        };
+        auto roster_objects = [](const std::string& kind) {
+            auto rows = roster_rows(roster::parse_kind(kind));
             py::list out;
             for (auto& [o, h] : rows) out.append(py::make_tuple(o, h));
             return out;
@@ -18641,6 +18645,38 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "members).");
         m.def("combat_roster", roster_objects, py::arg("kind"),
               "combat_roster_objects under its Stage 3c name (tests).");
+        // The collision stage's members (Stage 4c Task 3, spec 2026-11-15-
+        // native-app-stage4c-rosters-design.md section 2.3; the frozen walk
+        // is tests/helpers/collision_oracle.iter_collidables): the
+        // Collidables roster, read whole as combat_roster_objects reads it
+        // (the walk ran no Python between members but the filter below),
+        // then, in roster order, each member kept when `obj.GetRadius() >
+        // 0.0` (method_getters::radius_positive: the call's own answer, read
+        // NOW, so a radius that dropped to 0 leaves this very frame). A kept
+        // member with no handle (R3) is returned apart, for the driver to
+        // refuse and count as before; a GetRadius that raises leaves here
+        // as the walk's exception did. (objects, handles, refused).
+        m.def("combat_collidables",
+              []() {
+                  auto rows = roster_rows(roster::Kind::Collidables);
+                  py::list objects, handles, refused;
+                  for (auto& [o, h] : rows) {
+                      const int keep =
+                          dauntless::host::method_getters::radius_positive(o.ptr());
+                      if (keep < 0) throw py::error_already_set();
+                      if (keep == 0) continue;
+                      if (h < 0) {
+                          refused.append(o);
+                      } else {
+                          objects.append(o);
+                          handles.append(h);
+                      }
+                  }
+                  return py::make_tuple(objects, handles, refused);
+              },
+              "The collision stage's members: (objects, handles, refused) "
+              "-- the Collidables roster with GetRadius() > 0.0, in "
+              "iter_collidables' order; `refused` the row-less ones.");
         // A native roster, lazily, for a walk that runs Python between its
         // members (Stage 4c; roster::Lazy, the AI roster's rules): it
         // begins at the first next(), as a generator's body does, and

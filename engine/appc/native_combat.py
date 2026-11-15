@@ -282,6 +282,8 @@ _REQUIRED_BINDINGS = (
     # The Stage 4c rosters: the planet / sun / delete-me kinds, read whole
     # or lazily, and SetDeleteMe's flag push.
     "combat_roster_objects", "combat_roster_iter", "set_index_set_delete_me",
+    # The collision stage's members from the Collidables roster (4c Task 3).
+    "combat_collidables",
 )
 
 

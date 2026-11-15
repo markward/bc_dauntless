@@ -324,6 +324,8 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
 
         ship = object.__new__(ShipClass)
         ship._xform = _h.transform_alloc()  # ship_positions reads its position
+        ship.__dict__["_radius"] = 2.0  # combat_collidables reads GetRadius
+        ship.__dict__["_scale"] = 1.0
         neb = object.__new__(Nebula)
         keep = FakeSet()  # a live set the member-returning bindings read
         _h.set_index_add(keep, "ship", ship, True, 7, -1)
@@ -347,6 +349,9 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
             "roster_iter": (lambda: [o for o, _hd in
                                      _h.combat_roster_iter("non_rock_ships")],
                             ShipClass),
+            # Stage 4c Task 3: the collision stage's members (this ship
+            # has no handle, so it comes back refused).
+            "collidables": (lambda: _h.combat_collidables()[2], ShipClass),
         }
         _h.set_index_set_order([keep])
         for name, (call, kind) in CALLS.items():

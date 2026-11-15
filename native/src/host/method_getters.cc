@@ -1539,17 +1539,11 @@ const RowCallees* row_callees() {
     return &c;
 }
 
-// ObjectClass.GetRadius: `r = self._radius; s = self._scale; if s > 0.0
-// and math.isfinite(s): return r * s; return r` -- `r` returned as the
-// dict holds it (an int stays that int).
-PyObject* get_radius(PyObject* self, PyObject*) {
-    PyObject* r = dict_field(g_radius, self);
-    if (r == nullptr) return nullptr;
-    PyObject* s = dict_field(g_scale, self);
-    if (s == nullptr) {
-        Py_DECREF(r);
-        return nullptr;
-    }
+// ObjectClass.GetRadius's body after its two reads, on the values read: `if
+// s > 0.0 and math.isfinite(s): return r * s; return r` -- `r` returned as
+// the dict holds it (an int stays that int). Steals both references; a new
+// reference, or nullptr with the error.
+PyObject* radius_of(PyObject* r, PyObject* s) {
     int applies;
     if (PyFloat_CheckExact(s)) {
         // float.__gt__ and math.isfinite on an exact float, in C.
@@ -1577,6 +1571,18 @@ PyObject* get_radius(PyObject* self, PyObject*) {
     Py_DECREF(s);
     Py_DECREF(r);
     return out;
+}
+
+// ObjectClass.GetRadius: `r = self._radius; s = self._scale; ...` (radius_of).
+PyObject* get_radius(PyObject* self, PyObject*) {
+    PyObject* r = dict_field(g_radius, self);
+    if (r == nullptr) return nullptr;
+    PyObject* s = dict_field(g_scale, self);
+    if (s == nullptr) {
+        Py_DECREF(r);
+        return nullptr;
+    }
+    return radius_of(r, s);
 }
 
 // PhysicsObjectClass.GetVelocityTG / GetVelocity: `_point_copy(self._velocity)`.
@@ -2764,6 +2770,62 @@ bool reaches_fixed(TypeVerdicts& cache, PyObject* self, PyObject* name, const ch
 TypeVerdicts g_loc_verdicts{};
 TypeVerdicts g_rot_verdicts{};
 
+// ── `obj.GetRadius() > 0.0` (Stage 4c Task 3) ──────────────────────────────
+// The collision roster's radius filter (spec 2026-11-15-native-app-stage4c-
+// rosters-design.md section 2.3, R6): exactly the frozen walk's
+// `obj.GetRadius() > 0.0`. Where the call would reach this file's
+// ObjectClass.GetRadius (reaches_fixed: per type version, plus the instance
+// dict lacking the name), its body runs here on the values its reads give,
+// in doubles when both are exact floats (no allocation); anything else -- a
+// class with its own GetRadius, an assigned one, the getter not installed --
+// is the method call itself, so its answer is the call's (our design: the
+// call_max_condition rule). The comparison is Python's `> 0.0` then its
+// truth. Float maths here, under this file's -ffp-contract=off.
+TypeVerdicts g_radius_verdicts{};
+
+// "GetRadius", interned, or nullptr with MemoryError (tried again next time).
+PyObject* get_radius_name() {
+    static PyObject* n = nullptr;
+    return interned(n, "GetRadius");
+}
+
+int radius_positive_of(PyObject* self) {
+    PyObject* name = get_radius_name();
+    if (name == nullptr) return -1;
+    PyObject* v;
+    if (reaches_fixed(g_radius_verdicts, self, name, "ObjectClass.GetRadius")) {
+        PyObject* r = dict_field(g_radius, self);
+        if (r == nullptr) return -1;
+        PyObject* s = dict_field(g_scale, self);
+        if (s == nullptr) {
+            Py_DECREF(r);
+            return -1;
+        }
+        if (PyFloat_CheckExact(r) && PyFloat_CheckExact(s)) {
+            const double rv = PyFloat_AS_DOUBLE(r);
+            const double sv = PyFloat_AS_DOUBLE(s);
+            Py_DECREF(s);
+            Py_DECREF(r);
+            const double radius = (sv > 0.0 && std::isfinite(sv)) ? rv * sv : rv;
+            return radius > 0.0 ? 1 : 0;
+        }
+        v = radius_of(r, s);
+    } else {
+        if (PyErr_Occurred()) return -1;  // the instance dict's lookup raised
+        v = PyObject_CallMethodNoArgs(self, name);
+    }
+    if (v == nullptr) return -1;
+    int out;
+    if (PyFloat_CheckExact(v)) {
+        out = PyFloat_AS_DOUBLE(v) > 0.0 ? 1 : 0;
+    } else {
+        const RowCallees* c = row_callees();
+        out = c ? PyObject_RichCompareBool(v, c->zero, Py_GT) : -1;
+    }
+    Py_DECREF(v);
+    return out;
+}
+
 // A point the body reads: its doubles where provable, else (or also) the
 // object.
 struct Pt {
@@ -3288,6 +3350,8 @@ int read_velocity_field(PyObject* self, double xyz[3], PyObject** obj) {
 int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject** obj) {
     return owned_opt_tuple(g_acceleration, self, vals, obj);
 }
+
+int radius_positive(PyObject* obj) { return radius_positive_of(obj); }
 
 std::span<PyMethodDef> method_defs() { return kDefs; }
 
