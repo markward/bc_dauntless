@@ -21,9 +21,9 @@ from engine import paths as _paths
 from engine import mods as _mods
 from engine.appc.ship_iter import (
     iter_set_objects as _iter_set_objects,
-    iter_ships as _iter_ships,
     iter_active_ships as _iter_active_ships,
 )
+import _dauntless_host as _native_host  # required (native App layer 4a)
 import engine.dev_keybindings as dev_keybindings
 import engine.dev_mode as dev_mode
 import engine.dev_nebula_dials as dev_nebula_dials
@@ -2134,17 +2134,20 @@ TRACTOR_BEAM_END_WIDTH_SCALE = 1.25
 TRACTOR_BEAM_BRIGHTNESS = 0.5
 
 
-def _all_ships_for_tick():
-    """Iterator over every ship the per-frame weapon tick should advance.
-
-    Uses iter_ships() from engine.appc.ship_iter — the same pattern
-    engine_rumble uses — which walks App.g_kSetManager._sets and yields
-    ShipClass instances only.
-    """
-    try:
-        return _iter_ships()
-    except Exception:
-        return iter(())
+def _all_ships_for_tick() -> list:
+    """Every ship the tick's weapons and combat advance (sim.ship_list), as
+    a new list: the native Ships roster (host_bindings.cc
+    ``combat_roster_objects``; native App layer Stage 4c Task 2, spec
+    2026-11-15-native-app-stage4c-rosters R1). It equals
+    ``list(ship_iter.iter_ships())`` -- every set in ``_sets`` order, each
+    set's ``_objects`` in slot order, ShipClass members (rocks included)
+    once per identifier -- which stays as its frozen oracle (R4). Its order
+    reaches SDK handlers through the combat effect queue [ours,
+    SDK-visible]. A snapshot: no Python runs while it is read. A ship with
+    no mirror row is listed, as iter_ships lists it (R3); the kernels
+    refuse it as before. An error propagates, as the old generator's did
+    at the caller's list()."""
+    return [obj for obj, _handle in _native_host.combat_roster_objects("ships")]
 
 
 def _extract_ypr(R) -> tuple:
@@ -7853,7 +7856,7 @@ class _MissionLoader:
     """Bundles _init_mission + render-instance construction so HostController
     can call a single .load(name) method.
 
-    Kept inside this module so it can use the existing _iter_ships /
+    Kept inside this module so it can use the existing _iter_active_ships /
     _iter_planets / _ship_nif_path / _planet_nif_path helpers without
     re-exporting them.
     """

@@ -1536,3 +1536,42 @@ def test_the_lazy_roster_serves_only_the_ship_kinds(kind):
     assert isinstance(_h.combat_roster_objects(kind), list)
     for ok in _SHIP_KINDS:
         iter(_h.combat_roster_iter(ok))
+
+
+# ── Stage 4c Task 2: the per-tick ship list is the Ships roster ─────────────
+# host_loop._all_ships_for_tick (sim.ship_list) reads combat_roster_objects
+# ("ships"); ship_iter.iter_ships stays as its frozen oracle (spec R1, R4).
+# The oracle runs first, then iter_ships is made to raise, so the list can
+# only come from the roster.
+
+def _assert_tick_list_is_iter_ships(monkeypatch, where=""):
+    from engine import host_loop
+    from engine.appc import ship_iter
+    want = list(ship_iter.iter_ships())
+
+    def _no_python_walk(*_a, **_k):
+        raise AssertionError("the tick list walked iter_ships")
+    with monkeypatch.context() as mp:
+        mp.setattr(ship_iter, "iter_ships", _no_python_walk)
+        mp.setattr(host_loop, "_iter_ships", _no_python_walk, raising=False)
+        got = host_loop._all_ships_for_tick()
+    assert type(got) is list, where
+    assert [id(o) for o in got] == [id(o) for o in want], where
+    return got
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_the_tick_ship_list_is_iter_ships_under_door_ops(_own_sets, seed,
+                                                         monkeypatch):
+    """After every seeded door op of Task 1's scenes the per-tick ship list
+    equals list(iter_ships()), order and multiplicity (R1): rocks in,
+    _NamedStubs out, a ship under two names twice. (A row-less ship, R3:
+    tests/unit/test_stage4c_ship_list.py.)"""
+    world = _World(seed)
+    twice = 0
+    for step in range(160):
+        op = world.op()
+        got = _assert_tick_list_is_iter_ships(monkeypatch, (seed, step, op))
+        ids = [id(o) for o in got]
+        twice += len(ids) - len(set(ids))
+    assert twice > 0
