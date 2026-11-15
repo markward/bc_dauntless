@@ -453,3 +453,51 @@ TEST(SetIndex, HandlesAndRecordSerials) {
     ix.add(S, "c", C, false);
     EXPECT_GT(ix.record(C)->serial, max_seen);
 }
+
+// Stage 4c rosters (spec 2026-11-15-native-app-stage4c-rosters section 2.1):
+// the planet and sun class flags (pushed at add and on reclassification, a
+// class fact) and the delete-me flag (pushed at add and by SetDeleteMe), in
+// the record the native rosters read, gone with the object's last entry.
+TEST(SetIndex, PlanetSunAndDeleteMeFlags) {
+    SetIndex ix;
+    ix.add(S, "p", A, false, kNoTarget, kNoId, false, 10,
+           /*is_planet=*/true, /*is_sun=*/false, /*delete_me=*/false);
+    ix.add(S, "s", B, false, kNoTarget, kNoId, false, 11, true, true, false);
+    ix.add(S, "c", C, true, kNoTarget, kNoId, false, 12, false, false, true);
+    auto ra = ix.record(A);
+    ASSERT_TRUE(ra.has_value());
+    EXPECT_TRUE(ra->is_planet);
+    EXPECT_FALSE(ra->is_sun);
+    EXPECT_FALSE(ra->delete_me);
+    EXPECT_TRUE(ix.record(B)->is_planet);
+    EXPECT_TRUE(ix.record(B)->is_sun);
+    EXPECT_FALSE(ix.record(C)->is_planet);
+    EXPECT_TRUE(ix.record(C)->delete_me);
+    EXPECT_TRUE(ix.flags(B)->is_planet);
+    EXPECT_TRUE(ix.flags(B)->is_sun);
+    // Pushed while held.
+    ix.set_delete_me(A, true);
+    EXPECT_TRUE(ix.record(A)->delete_me);
+    ix.set_delete_me(C, false);
+    EXPECT_FALSE(ix.record(C)->delete_me);
+    ix.set_is_planet(C, true);
+    ix.set_is_sun(C, true);
+    EXPECT_TRUE(ix.record(C)->is_planet);
+    EXPECT_TRUE(ix.record(C)->is_sun);
+    // A second entry of a held object: add's flags are the current ones.
+    ix.add(S2, "p2", A, false, kNoTarget, kNoId, false, 10, true, false, false);
+    EXPECT_FALSE(ix.record(A)->delete_me);
+    // Held by no set: nothing to change; add brings the flags.
+    ix.set_delete_me(D, true);
+    ix.set_is_planet(D, true);
+    ix.set_is_sun(D, true);
+    EXPECT_FALSE(ix.record(D).has_value());
+    ix.add(S2, "d", D, true);
+    EXPECT_FALSE(ix.record(D)->is_planet);
+    EXPECT_FALSE(ix.record(D)->is_sun);
+    EXPECT_FALSE(ix.record(D)->delete_me);
+    // The record keeps its serial through a flag push.
+    const uint64_t serial = ix.record(D)->serial;
+    ix.set_delete_me(D, true);
+    EXPECT_EQ(ix.record(D)->serial, serial);
+}

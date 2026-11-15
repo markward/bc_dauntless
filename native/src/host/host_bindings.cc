@@ -6400,7 +6400,15 @@ bool contact_nonempty(Host& h, Key set) {
 //    iter_ships) or a ship that is not a rock (Kind::NonRockShips,
 //    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from
 //    the index (pushed at add and by native_combat.reclassify, never an
-//    isinstance here) when the row is scanned;
+//    isinstance here) when the row is scanned. Stage 4c (spec
+//    2026-11-15-native-app-stage4c-rosters section 2.1, our design) adds
+//    Kind::Planets (isinstance Planet, a Sun included: the K2 planet walk's
+//    filter), Kind::PlanetsNoSun, Kind::Collidables (a ship or a planet:
+//    iter_collidables' class filter; its GetRadius() > 0 filter is the
+//    consumer's, read per row) and Kind::DeleteMe (the SetDeleteMe flag:
+//    _process_object_deletions' selection), from flags pushed the same way
+//    (the planet and sun flags at add and reclassification, delete-me at
+//    add and by SetDeleteMe);
 //  - each row's handle is the index's (pushed at the door from `_nslot`, by
 //    native_combat.register and cleared by forget_rows; Stage 3e Task 7),
 //    read when the row is scanned.
@@ -6427,15 +6435,28 @@ bool contact_nonempty(Host& h, Key set) {
 // a reference to each ship it yields (it calls Python for it).
 namespace roster {
 
-enum class Kind : int { Ships = 0, NonRockShips = 1, Rocks = 2 };
+enum class Kind : int {
+    Ships = 0,
+    NonRockShips = 1,
+    Rocks = 2,
+    Planets = 3,       // Stage 4c: a Sun included
+    PlanetsNoSun = 4,
+    Collidables = 5,   // a ship (rocks included) or a planet
+    DeleteMe = 6,      // flagged SetDeleteMe
+};
 
 Kind parse_kind(const std::string& kind) {
     if (kind == "ships") return Kind::Ships;
     if (kind == "non_rock_ships") return Kind::NonRockShips;
     if (kind == "rocks") return Kind::Rocks;
-    throw std::invalid_argument("roster: kind must be 'ships', "
-                                "'non_rock_ships' or 'rocks', not '" + kind +
-                                "'");
+    if (kind == "planets") return Kind::Planets;
+    if (kind == "planets_no_sun") return Kind::PlanetsNoSun;
+    if (kind == "collidables") return Kind::Collidables;
+    if (kind == "delete_me") return Kind::DeleteMe;
+    throw std::invalid_argument(
+        "roster: kind must be 'ships', 'non_rock_ships', 'rocks', "
+        "'planets', 'planets_no_sun', 'collidables' or 'delete_me', not '" +
+        kind + "'");
 }
 
 struct Member {
@@ -6444,7 +6465,20 @@ struct Member {
     std::uint64_t serial = 0;  // the index record's, as the snapshot saw it
     bool ship = false;
     bool rock = false;
+    bool planet = false;
+    bool sun = false;
+    bool delete_me = false;
 };
+
+// The record's flags and handle into `mb` (its serial stays the caller's).
+void copy_record(Member& mb, const dauntless::combat::SetIndex::Record& r) {
+    mb.ship = r.is_ship;
+    mb.rock = r.is_rock;
+    mb.planet = r.is_planet;
+    mb.sun = r.is_sun;
+    mb.delete_me = r.delete_me;
+    mb.handle = r.handle;
+}
 
 // Read `mb`'s flags and handle from the index now, when its record is the
 // one the snapshot saw; true then (the same object, held by a set since).
@@ -6452,15 +6486,21 @@ struct Member {
 bool refresh(Member& mb) {
     const auto r = si::host().ix.record(mb.key);
     if (!r || r->serial != mb.serial) return false;
-    mb.ship = r->is_ship;
-    mb.rock = r->is_rock;
-    mb.handle = r->handle;
+    copy_record(mb, *r);
     return true;
 }
 
 bool admits_flags(Kind kind, const Member& mb) {
-    if (kind == Kind::Rocks) return mb.ship && mb.rock;  // iter_rocks
-    return mb.ship && (kind == Kind::Ships || !mb.rock);
+    switch (kind) {
+        case Kind::Ships: return mb.ship;                       // iter_ships
+        case Kind::NonRockShips: return mb.ship && !mb.rock;    // iter_non_rock_ships
+        case Kind::Rocks: return mb.ship && mb.rock;            // iter_rocks
+        case Kind::Planets: return mb.planet;                   // isinstance Planet
+        case Kind::PlanetsNoSun: return mb.planet && !mb.sun;
+        case Kind::Collidables: return mb.ship || mb.planet;    // (ShipClass, Planet)
+        case Kind::DeleteMe: return mb.delete_me;               // `_delete_me`
+    }
+    return false;
 }
 
 // Replace `members` with set `s`'s snapshot. Plain data: nothing is owned,
@@ -6474,9 +6514,7 @@ void snapshot(si::Key s, std::vector<Member>& members) {
         Member mb;
         mb.key = k;
         if (const auto r = h.ix.record(k)) {  // every member has one
-            mb.ship = r->is_ship;
-            mb.rock = r->is_rock;
-            mb.handle = r->handle;
+            copy_record(mb, *r);
             mb.serial = r->serial;
         }
         members.push_back(mb);
@@ -6642,22 +6680,28 @@ PyObject* registered(std::int64_t handle) {
     return o;
 }
 
-}  // namespace roster
-
-// combat_motion_step's modes (native_motion._START, _NEXT, _RESUME_AT, _END).
-constexpr int kMotionWalkStart = 0, kMotionWalkNext = 1,
-              kMotionWalkResumeAt = 2, kMotionWalkEnd = 3;
-}  // namespace
-
-// ── The AI roster's ship list (native_roster.h; Stage 3c Task 10) ───────────
-namespace dauntless::host::native_roster {
-
-struct NonRockShips::Impl {
-    std::vector<py::object> sets;           // the set order as the roster began
+// A roster for a walk that runs Python between two members (the AI roster,
+// native_roster.h, and, Stage 4c, combat_roster_iter): the rules of
+// native_roster.h's NonRockShips for any kind. The set order is copied at
+// begin(); each set is snapshotted when the walk reaches it; each member's
+// flags are read when the walk reaches the member; a yielded member is
+// OWNED (a new reference); a member that left every set since its set was
+// reached is found through native_combat._registry by its handle, and
+// passed over when collected (R2) or row-less (counted).
+struct Lazy {
+    Kind kind = Kind::NonRockShips;
+    std::vector<py::object> sets;           // the set order as the walk began
     std::size_t next_set = 0;               // the next set to reach
-    std::vector<roster::Member> members;    // the reached set's snapshot (plain)
+    std::vector<Member> members;            // the reached set's snapshot (plain)
     std::size_t at = 0;                     // the next member to test
     std::uint64_t row_less_passed = 0;      // passed_row_less()
+
+    // Owned copies of the set order: Py_INCREF only.
+    void begin(Kind k) {
+        release_all();
+        kind = k;
+        sets = si::host().order;
+    }
 
     // A released set can run its finaliser: the set order is moved out
     // before it is released, so a finaliser finds the cursor consistent.
@@ -6668,56 +6712,78 @@ struct NonRockShips::Impl {
         sets.clear();
         next_set = 0;
     }
+
+    // The next admitted member, a NEW reference, its handle in `*handle`;
+    // nullptr once no set is left (no error set; the set order released)
+    // or when the registry raised (the error set).
+    PyObject* next(std::int64_t* handle) {
+        for (;;) {
+            while (at < members.size()) {
+                Member& mb = members[at++];
+                const bool held = refresh(mb);
+                if (!admits_flags(kind, mb)) continue;
+                if (held) {
+                    // The record the snapshot saw: the same object, held by
+                    // a set throughout, so the key is alive. Owned now, with
+                    // no Python since the record was read.
+                    *handle = mb.handle;
+                    return Py_NewRef(si::member(mb.key));
+                }
+                // It left every set since its set was reached: the key may
+                // be freed (or reused). The registry finds it while it is
+                // alive; a collected member (or a row-less one, which the
+                // registry never had) is passed over (the ruling). The
+                // row-less one is counted (passed_row_less).
+                if (mb.handle < 0) {
+                    ++row_less_passed;
+                    continue;
+                }
+                PyObject* o = registered(mb.handle);
+                if (o == nullptr) {
+                    if (PyErr_Occurred()) return nullptr;
+                    continue;
+                }
+                *handle = mb.handle;
+                return o;
+            }
+            if (next_set >= sets.size()) {
+                release_all();
+                return nullptr;
+            }
+            at = 0;
+            snapshot(si::key_of(sets[next_set++]), members);
+        }
+    }
+};
+
+}  // namespace roster
+
+// combat_motion_step's modes (native_motion._START, _NEXT, _RESUME_AT, _END).
+constexpr int kMotionWalkStart = 0, kMotionWalkNext = 1,
+              kMotionWalkResumeAt = 2, kMotionWalkEnd = 3;
+}  // namespace
+
+// ── The AI roster's ship list (native_roster.h; Stage 3c Task 10) ───────────
+namespace dauntless::host::native_roster {
+
+// The shared lazy roster (roster::Lazy), kind NonRockShips: its AI needs
+// Python, so a collected ship is passed over (the ruling).
+struct NonRockShips::Impl {
+    roster::Lazy lazy;
 };
 
 NonRockShips::NonRockShips() : impl_(std::make_unique<Impl>()) {
-    impl_->sets = si::host().order;  // owned copies: Py_INCREF only
+    impl_->lazy.begin(roster::Kind::NonRockShips);
 }
 
-NonRockShips::~NonRockShips() { impl_->release_all(); }
+NonRockShips::~NonRockShips() { impl_->lazy.release_all(); }
 
 PyObject* NonRockShips::next(std::int64_t* handle) {
-    Impl& c = *impl_;
-    for (;;) {
-        while (c.at < c.members.size()) {
-            roster::Member& mb = c.members[c.at++];
-            const bool held = roster::refresh(mb);
-            if (!roster::admits_flags(roster::Kind::NonRockShips, mb)) continue;
-            if (held) {
-                // The record the snapshot saw: the same object, held by a
-                // set throughout, so the key is alive. Owned now, with no
-                // Python since the record was read.
-                *handle = mb.handle;
-                return Py_NewRef(si::member(mb.key));
-            }
-            // It left every set since its set was reached: the key may be
-            // freed (or reused). The registry finds it while it is alive;
-            // a collected ship (or a row-less one, which the registry never
-            // had) is passed over: its AI needs Python (the ruling). The
-            // row-less one is counted (passed_row_less).
-            if (mb.handle < 0) {
-                ++c.row_less_passed;
-                continue;
-            }
-            PyObject* o = roster::registered(mb.handle);
-            if (o == nullptr) {
-                if (PyErr_Occurred()) return nullptr;
-                continue;
-            }
-            *handle = mb.handle;
-            return o;
-        }
-        if (c.next_set >= c.sets.size()) {
-            c.release_all();
-            return nullptr;
-        }
-        c.at = 0;
-        roster::snapshot(si::key_of(c.sets[c.next_set++]), c.members);
-    }
+    return impl_->lazy.next(handle);
 }
 
 std::uint64_t NonRockShips::passed_row_less() const {
-    return impl_->row_less_passed;
+    return impl_->lazy.row_less_passed;
 }
 
 std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
@@ -16999,7 +17065,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_index_add",
           [](py::handle set, const std::string& ident, py::handle obj, bool is_ship,
              std::int64_t target_id, std::int64_t obj_id, bool is_rock,
-             std::int64_t handle) {
+             std::int64_t handle, bool is_planet, bool is_sun, bool delete_me) {
               auto& h = si::host();
               if (h.ship_cls == nullptr)
                   throw std::logic_error("set index: set_index_configure first");
@@ -17010,7 +17076,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // The replaced key (an overwrite) may already be freed by the
               // time this runs: it is never dereferenced.
               h.ix.add(s, ident, si::key_of(obj), is_ship, target_id, obj_id,
-                       is_rock, handle);
+                       is_rock, handle, is_planet, is_sun, delete_me);
               if (new_set) {
                   si::create_bucket(h, s, h.ship_cls);
                   si::create_bucket(h, s, h.nebula_cls);
@@ -17022,11 +17088,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("set"), py::arg("ident"), py::arg("obj"), py::arg("is_ship"),
           py::arg("target_id"), py::arg("obj_id"), py::arg("is_rock") = false,
-          py::arg("handle") = -1,
+          py::arg("handle") = -1, py::arg("is_planet") = false,
+          py::arg("is_sun") = false, py::arg("delete_me") = false,
           "SetClass.AddObjectToSet, right after `_objects[ident] = obj`. "
           "`obj_id` is obj's own GetObjID() or -1; `is_rock` "
           "isinstance(obj, RockClass) (the native rosters' rock flag); "
-          "`handle` obj's mirror handle (`_nslot`) or -1 (the rosters').");
+          "`handle` obj's mirror handle (`_nslot`) or -1 (the rosters'); "
+          "`is_planet` / `is_sun` isinstance(obj, Planet / Sun) and "
+          "`delete_me` its SetDeleteMe flag (the Stage 4c rosters').");
+    m.def("set_index_set_delete_me",
+          [](py::handle obj, bool delete_me) {
+              si::host().ix.set_delete_me(si::key_of(obj), delete_me);
+          },
+          py::arg("obj"), py::arg("delete_me"),
+          "ObjectClass.SetDeleteMe wrote obj's flag: the delete_me roster's "
+          "(a no-op when no set holds obj; the door reads it at add).");
     // THE ROSTERS' HANDLES (native App layer Stage 3e Task 7, spec
     // 2026-11-14-native-app-stage3e-close section 5; our design): one per
     // object in the index, read by the native rosters instead of the dict.
@@ -17056,7 +17132,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           "A removal door, at `_objects.pop(ident)`.");
     m.def("set_index_reclassified",
-          [](py::handle obj, bool is_ship, bool is_rock) {
+          [](py::handle obj, bool is_ship, bool is_rock, bool is_planet,
+             bool is_sun) {
               auto& h = si::host();
               si::Key o = si::key_of(obj);
               // A raising class test in one set still re-tests the others
@@ -17072,11 +17149,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
               h.ix.set_is_ship(o, is_ship);
               h.ix.set_is_rock(o, is_rock);
+              h.ix.set_is_planet(o, is_planet);
+              h.ix.set_is_sun(o, is_sun);
               if (first) std::rethrow_exception(first);
           },
           py::arg("obj"), py::arg("is_ship"), py::arg("is_rock") = false,
+          py::arg("is_planet") = false, py::arg("is_sun") = false,
           "obj.__class__ changed: re-test it against every bucket holding it, "
-          "and keep its ship and rock flags.");
+          "and keep its ship, rock, planet and sun flags.");
     // THE SET ORDER (native App layer Stage 3c, spec 2026-11-14 section
     // 4.5): g_kSetManager._sets' values in its order, with multiplicity,
     // pushed whole by every write of that dict (engine/appc/sets.py
@@ -18524,30 +18604,80 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(tests): (stop, at, refused) (native_motion.DONE / WARP_ROW; "
               "refused: [(row, reason)] rows passed over, nothing of them "
               "written, reason by native_motion.REASONS).");
-        // A native roster, whole (tests; the tractor step and the publish
-        // read theirs in C++): [(object, handle)], kind "ships" (every ship
-        // of every set, rocks included: iter_ships) or "non_rock_ships"
-        // (iter_non_rock_ships).
-        // The keys are owned as each set is read: no Python runs between a
-        // set's snapshot and those INCREFs, so every key is a live member.
-        m.def("combat_roster",
+        // A native roster, whole, for a walk that runs no Python between
+        // its members (Stage 4c, spec 2026-11-15-native-app-stage4c-rosters
+        // section 2.1): [(object, handle or -1)], kind by roster::
+        // parse_kind ("ships": iter_ships, rocks included; "non_rock_ships";
+        // "rocks"; "planets", a Sun included; "planets_no_sun";
+        // "collidables", a ship or a planet; "delete_me"). The keys are
+        // owned as each set is read: no Python runs between a set's
+        // snapshot and those INCREFs, so every key is a live member.
+        // `combat_roster` is the same read under its Stage 3c name (tests).
+        auto roster_objects = [](const std::string& kind) {
+            roster::Cursor c;
+            c.begin(roster::parse_kind(kind));
+            std::vector<std::pair<py::object, std::int64_t>> rows;
+            while (c.next_set())
+                for (std::size_t i = 0; i < c.pos.size(); ++i)
+                    rows.emplace_back(
+                        py::reinterpret_borrow<py::object>(
+                            si::member(c.members[c.pos[i]].key)),
+                        c.handles[i]);
+            c.clear();
+            py::list out;
+            for (auto& [o, h] : rows) out.append(py::make_tuple(o, h));
+            return out;
+        };
+        m.def("combat_roster_objects", roster_objects, py::arg("kind"),
+              "A native roster, whole: [(object, handle or -1)] in set "
+              "order (a snapshot: for a walk with no Python between its "
+              "members).");
+        m.def("combat_roster", roster_objects, py::arg("kind"),
+              "combat_roster_objects under its Stage 3c name (tests).");
+        // A native roster, lazily, for a walk that runs Python between its
+        // members (Stage 4c; roster::Lazy, the AI roster's rules): it
+        // begins at the first next(), as a generator's body does, and
+        // yields (object, handle or -1), the object owned. A member that
+        // left every set since its set was reached and was collected is
+        // passed over (R2); a row-less one too, counted (passed_row_less).
+        struct RosterIter {
+            roster::Kind kind = roster::Kind::Ships;
+            bool started = false;
+            roster::Lazy lazy;
+        };
+        py::class_<RosterIter>(m, "combat_RosterIter")
+            .def("__iter__", [](py::object self) { return self; })
+            .def("__next__",
+                 [](RosterIter& it) {
+                     if (!it.started) {
+                         // The registered set manager first, as every
+                         // native roster's begin (Cursor::begin).
+                         if (dauntless::host::aitree::sets_manager_sync() < 0)
+                             throw py::error_already_set();
+                         it.lazy.begin(it.kind);
+                         it.started = true;
+                     }
+                     std::int64_t handle = -1;
+                     PyObject* o = it.lazy.next(&handle);
+                     if (o == nullptr) {
+                         if (PyErr_Occurred()) throw py::error_already_set();
+                         throw py::stop_iteration();
+                     }
+                     return py::make_tuple(py::reinterpret_steal<py::object>(o),
+                                           handle);
+                 })
+            .def("passed_row_less",
+                 [](const RosterIter& it) { return it.lazy.row_less_passed; },
+                 "Members passed over as row-less since the walk began.");
+        m.def("combat_roster_iter",
               [](const std::string& kind) {
-                  roster::Cursor c;
-                  c.begin(roster::parse_kind(kind));
-                  std::vector<std::pair<py::object, std::int64_t>> rows;
-                  while (c.next_set())
-                      for (std::size_t i = 0; i < c.pos.size(); ++i)
-                          rows.emplace_back(
-                              py::reinterpret_borrow<py::object>(si::member(
-                                  c.members[c.pos[i]].key)),
-                              c.handles[i]);
-                  c.clear();
-                  py::list out;
-                  for (auto& [o, h] : rows) out.append(py::make_tuple(o, h));
-                  return out;
+                  RosterIter it;
+                  it.kind = roster::parse_kind(kind);
+                  return it;
               },
               py::arg("kind"),
-              "A native roster: [(object, handle or -1)] in set order.");
+              "A native roster as a lazy iterator of (object, handle or -1), "
+              "for a walk that runs Python between its members.");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
         // with the tick. GIL held: one short copy, mirror unwritten. With

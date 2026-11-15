@@ -601,6 +601,9 @@ class ObjectClass(TGEventHandlerObject):
         # with SetDeleteMe(1) to clear the battle; the host loop removes flagged
         # objects from their set each tick.
         self._delete_me = bool(flag)
+        # The native DeleteMe roster's flag (Stage 4c; set_index.py).
+        from engine.appc import set_index
+        set_index.on_delete_me(self)
 
     def IsDeleteMe(self) -> int:
         return 1 if self._delete_me else 0

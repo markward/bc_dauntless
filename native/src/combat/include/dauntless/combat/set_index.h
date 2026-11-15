@@ -66,10 +66,20 @@ public:
     // object, shared by every entry of it (native App layer Stage 3e Task 7,
     // spec 2026-11-14-native-app-stage3e-close section 5; our design). The
     // native rosters read it instead of the object's dict.
+    //
+    // `is_planet` / `is_sun` are isinstance(obj, Planet) / isinstance(obj,
+    // Sun), kept like `is_rock` (pushed at add and on reclassification:
+    // set_is_planet / set_is_sun); `delete_me` is the object's SetDeleteMe
+    // flag (`__dict__["_delete_me"]`), pushed at add and by SetDeleteMe
+    // (set_delete_me). They count nothing; the native rosters read them
+    // (native App layer Stage 4c, spec 2026-11-15-native-app-stage4c-rosters
+    // section 2.1; our design). Like the other flags, the last add's values
+    // are the object's, shared by every entry of it.
     std::optional<IndexKey> add(IndexKey set, std::string_view ident, IndexKey obj,
                                 bool is_ship = false, int64_t target_id = kNoTarget,
                                 int64_t obj_id = kNoId, bool is_rock = false,
-                                int64_t handle = kNoHandle);
+                                int64_t handle = kNoHandle, bool is_planet = false,
+                                bool is_sun = false, bool delete_me = false);
     void mark_leaving(IndexKey set, std::string_view ident);
     std::optional<IndexKey> remove(IndexKey set, std::string_view ident);
     // Marks every current entry of `set` LEAVING (the contact view empties;
@@ -83,6 +93,11 @@ public:
     void set_target(IndexKey ship, int64_t target_id);
     void set_is_ship(IndexKey obj, bool is_ship);
     void set_is_rock(IndexKey obj, bool is_rock);
+    // Stage 4c: the planet / sun class flags and the delete-me flag, each a
+    // no-op for an object no set holds (add brings it).
+    void set_is_planet(IndexKey obj, bool is_planet);
+    void set_is_sun(IndexKey obj, bool is_sun);
+    void set_delete_me(IndexKey obj, bool delete_me);
     // The object's handle changed (native_combat.register gave it a row
     // after it joined a set); a no-op for an object no set holds (add brings
     // it).
@@ -96,6 +111,8 @@ public:
     struct ClassFlags {
         bool is_ship = false;
         bool is_rock = false;
+        bool is_planet = false;
+        bool is_sun = false;
     };
     std::optional<ClassFlags> flags(IndexKey obj) const;
     // What the native rosters read of an object, while some set holds it;
@@ -111,6 +128,9 @@ public:
         bool is_rock = false;
         int64_t handle = kNoHandle;
         uint64_t serial = 0;
+        bool is_planet = false;
+        bool is_sun = false;
+        bool delete_me = false;
     };
     std::optional<Record> record(IndexKey obj) const;
     // Every entry's object handle, in members() order (the audit compares
@@ -179,6 +199,9 @@ private:
     struct ObjInfo {
         bool is_ship = false;
         bool is_rock = false;
+        bool is_planet = false;
+        bool is_sun = false;
+        bool delete_me = false;
         int64_t target = kNoTarget;
         int64_t id = kNoId;
         int64_t handle = kNoHandle;

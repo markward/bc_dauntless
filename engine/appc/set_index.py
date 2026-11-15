@@ -27,6 +27,13 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
 - **Set order.** `App.g_kSetManager._sets`' values, pushed whole by every
   write of that dict (`push_set_order`, from sets._SetDict): the native
   rosters walk the sets in it.
+- **Planet, sun and delete-me flags** (native App layer Stage 4c, spec
+  2026-11-15-native-app-stage4c-rosters section 2.1; our design).
+  isinstance Planet / Sun, decided at the door and re-pushed by
+  `on_reclassified` (a class fact, never per call), and the object's
+  SetDeleteMe flag (``__dict__["_delete_me"]``), read at the door and
+  pushed by `on_delete_me` (from ObjectClass.SetDeleteMe, its only writer):
+  the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them.
 - **Handles.** Each object's mirror handle (`_nslot`, -1 for none), passed
   at the door, pushed by `native_combat.register` and cleared by
   `native_combat.forget_rows` (native App layer Stage 3e Task 7): the native
@@ -111,12 +118,16 @@ def on_added(pSet, identifier: str, obj, previous=None) -> None:
     seen_prev = contact_prev and _h.set_index_visible(pSet, previous)
     own_id = target_id(obj)  # the id other ships' targets count it under
     handle = _handle(obj)
+    is_planet = isinstance(obj, _Planet)
+    is_sun = is_planet and isinstance(obj, _Sun)
+    delete_me = _delete_me(obj)
     if isinstance(obj, _ShipClass):
         _h.set_index_add(pSet, identifier, obj, True, target_id(obj.GetTarget()),
-                         own_id, isinstance(obj, _rock_class()), handle)
+                         own_id, isinstance(obj, _rock_class()), handle,
+                         is_planet, is_sun, delete_me)
     else:
         _h.set_index_add(pSet, identifier, obj, False, -1, own_id, False,
-                         handle)
+                         handle, is_planet, is_sun, delete_me)
     if ((contact_new and not seen_new)
             or (seen_prev and not _h.set_index_visible(pSet, previous))):
         _push(pSet)
@@ -145,9 +156,25 @@ def on_removed(pSet, identifier: str, removed) -> None:
 
 def on_reclassified(obj) -> None:
     """`obj.__class__` changed (native_combat.reclassify): its buckets, and
-    its ship and rock flags (the native rosters read them)."""
+    its ship, rock, planet and sun flags (the native rosters read them)."""
+    is_planet = isinstance(obj, _Planet)
     _h.set_index_reclassified(obj, isinstance(obj, _ShipClass),
-                              isinstance(obj, _rock_class()))
+                              isinstance(obj, _rock_class()), is_planet,
+                              is_planet and isinstance(obj, _Sun))
+
+
+def _delete_me(obj) -> bool:
+    """The SetDeleteMe flag as host_loop._process_object_deletions reads it:
+    the truth of ``__dict__["_delete_me"]`` (never getattr: a TGObject
+    __getattr__ _Stub is truthy)."""
+    d = getattr(obj, "__dict__", None)
+    return False if d is None else bool(d.get("_delete_me", False))
+
+
+def on_delete_me(obj) -> None:
+    """ObjectClass.SetDeleteMe just wrote ``obj._delete_me``: the DeleteMe
+    roster's flag (a no-op while no set holds `obj`; the door reads it)."""
+    _h.set_index_set_delete_me(obj, _delete_me(obj))
 
 
 def push_set_order(sets: list) -> None:
@@ -264,9 +291,10 @@ def reset() -> None:
 
 def _configure():
     from App import Nebula
+    from engine.appc.planet import Planet, Sun
     from engine.appc.ships import ShipClass
     _h.set_index_configure(ShipClass, Nebula)
-    return ShipClass, Nebula
+    return ShipClass, Nebula, Planet, Sun
 
 
-_ShipClass, _Nebula = _configure()
+_ShipClass, _Nebula, _Planet, _Sun = _configure()

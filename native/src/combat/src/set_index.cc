@@ -77,7 +77,8 @@ bool SetIndex::has_duplicates(IndexKey set) const {
 
 std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, IndexKey obj,
                                       bool is_ship, int64_t target_id, int64_t obj_id,
-                                      bool is_rock, int64_t handle) {
+                                      bool is_rock, int64_t handle, bool is_planet,
+                                      bool is_sun, bool delete_me) {
     // An object some set holds keeps its record's serial even when this add
     // overwrites its own only entry (the record is dropped and made again
     // below): it was held throughout.
@@ -117,6 +118,9 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
     ObjInfo& oi = objs_[obj];
     oi.is_ship = is_ship;
     oi.is_rock = is_rock;
+    oi.is_planet = is_planet;
+    oi.is_sun = is_sun;
+    oi.delete_me = delete_me;
     oi.target = target_id;
     oi.id = obj_id;
     oi.handle = handle;
@@ -195,6 +199,24 @@ void SetIndex::set_is_rock(IndexKey obj, bool is_rock) {
     found->second.is_rock = is_rock;
 }
 
+void SetIndex::set_is_planet(IndexKey obj, bool is_planet) {
+    auto found = objs_.find(obj);
+    if (found == objs_.end()) return;  // held by no set: add brings it
+    found->second.is_planet = is_planet;
+}
+
+void SetIndex::set_is_sun(IndexKey obj, bool is_sun) {
+    auto found = objs_.find(obj);
+    if (found == objs_.end()) return;  // held by no set: add brings it
+    found->second.is_sun = is_sun;
+}
+
+void SetIndex::set_delete_me(IndexKey obj, bool delete_me) {
+    auto found = objs_.find(obj);
+    if (found == objs_.end()) return;  // held by no set: add brings it
+    found->second.delete_me = delete_me;
+}
+
 void SetIndex::set_handle(IndexKey obj, int64_t handle) {
     auto found = objs_.find(obj);
     if (found == objs_.end()) return;  // held by no set: add brings it
@@ -208,8 +230,9 @@ void SetIndex::clear_handles() {
 std::optional<SetIndex::Record> SetIndex::record(IndexKey obj) const {
     auto oi = objs_.find(obj);
     if (oi == objs_.end()) return std::nullopt;
-    return Record{oi->second.is_ship, oi->second.is_rock, oi->second.handle,
-                  oi->second.serial};
+    const ObjInfo& o = oi->second;
+    return Record{o.is_ship, o.is_rock,   o.handle,   o.serial,
+                  o.is_planet, o.is_sun, o.delete_me};
 }
 
 std::vector<int64_t> SetIndex::handles(IndexKey set) const {
@@ -227,7 +250,8 @@ std::vector<int64_t> SetIndex::handles(IndexKey set) const {
 std::optional<SetIndex::ClassFlags> SetIndex::flags(IndexKey obj) const {
     auto oi = objs_.find(obj);
     if (oi == objs_.end()) return std::nullopt;
-    return ClassFlags{oi->second.is_ship, oi->second.is_rock};
+    const ObjInfo& o = oi->second;
+    return ClassFlags{o.is_ship, o.is_rock, o.is_planet, o.is_sun};
 }
 
 std::vector<IndexKey> SetIndex::members(IndexKey set) const {

@@ -279,6 +279,9 @@ _REQUIRED_BINDINGS = (
     "combat_set_rig", "combat_get_rig", "combat_set_player",
     "combat_set_art_dev_override", "combat_set_art_leaf",
     "combat_set_art_detached",
+    # The Stage 4c rosters: the planet / sun / delete-me kinds, read whole
+    # or lazily, and SetDeleteMe's flag push.
+    "combat_roster_objects", "combat_roster_iter", "set_index_set_delete_me",
 )
 
 
