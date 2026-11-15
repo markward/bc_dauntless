@@ -318,6 +318,11 @@ def test_rowless_ship_is_refused():
     c = nrf.counts()
     for item in ("cloak", "running_lights"):
         assert (c[item]["native_ships"], c[item]["python_ships"]) == (1, 0)
+    # The stock ship against its oracle in that scene, the duck gone (the
+    # lockstep the pre-3e expect_python run made; final fix wave).
+    del s.ship_instances[duck]
+    del s.ship_running_lights[_iid(17)]
+    _ok(rd.Scene(s), 3)
 
 
 # ── Item A: the ship render feed (Task 5) ───────────────────────────────────
@@ -2017,9 +2022,11 @@ def test_combat_stress_64_lockstep(monkeypatch, tmp_path, make_iid):
             and c["path_changes"] == 0, (item, got["counts"])
     # Stage 3e Task 9: this is the render feed's only stock pin (no golden
     # scene reaches it), so every refusal key must read 0 too.
+    # The whole table, every item and reason present and 0 (final fix
+    # wave: an empty table would pass a per-item any()).
     from engine.appc import native_render_feed as nrf
-    for item, why in nrf.refusals().items():
-        assert not any(why.values()), (item, nrf.refusals())
+    assert nrf.refusals() == {item: {"no_row": 0, "dropped_ref": 0}
+                              for item in nrf.ITEMS}, nrf.refusals()
     # The fight reached the items after the first frame's full push: a
     # damaged region dimmed (glow), a dying hull went dark (ships), and
     # dying ships' emitter lights went out.

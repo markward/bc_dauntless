@@ -4,8 +4,10 @@
 Reuses the 3c/3d scenes and their counter assertion (motion, articulation,
 AI roster, collision frames and refusals, damage refusals, render-feed
 refusals) and adds the keys 3e introduced that those do not name:
-collision_state keyless writes, the K0/K2/K4 row-less reasons, the step scan's
-row-less exclusions and the owned-ref mismatch counter.
+collision_state keyless writes, the K0/K2/K4 refusal tables, the step
+scan's exclusions, can_detect's skipped members, the K2 drained presents
+and K3 view-offset skips, the owned-ref mismatch counter, and the final
+fix wave's by_design damage calls and collected-object skips.
 
 The render feed's own stock pin is the 64-ship lockstep in
 tests/integration/test_native_render_feed_differential.py (no golden scene
@@ -38,16 +40,20 @@ def test_stock_scene_refuses_nothing(scene):
     assert_stock_counters(native_motion.counts(), nc.counts())
     assert collision_state.refusals() == {"keyless": 0}
     c = nc.counts()
-    # Whole tables: nothing is refused or handed back on a stock scene.
-    for table in ("k0_refusals", "k4_refusals", "k1_no_fire"):
-        assert not any(c[table].values()), (table, c[table])
-    # K2's row/handle reasons (its other keys count legitimate stops).
-    for key in ("unslotted_ship", "not_ship_class", "part_stale",
-                "stale_row", "stub_or_unplaced", "can_detect",
-                "blocker", "resolve_hit"):
-        assert c["k2_refusals"][key] == 0, c["k2_refusals"]
-    for key in ("no_row", "stale", "not_ship", "duplicate"):
-        assert c["scan_excluded"][key] == 0, c["scan_excluded"]
+    # Whole tables: nothing is refused, excluded, skipped or handed back on
+    # a stock scene. Every K2 reason is a refusal (k2_beams.h REFUSALS:
+    # the beam step, bank or pulse not run), none a legitimate stop, and
+    # every one reads 0 on these scenes (final fix wave: the whole table,
+    # gate / other / aim_point / shields_block / bubble included), as do
+    # the step scan's exclusions (is_dead and set included) and
+    # can_detect's skipped members.
+    for table in ("k0_refusals", "k4_refusals", "k1_no_fire",
+                  "k2_refusals", "scan_excluded", "sensor_skipped_members"):
+        assert c[table] and not any(c[table].values()), (table, c[table])
+    # The drained presents skipped as gone and the K3 driver's scan sets
+    # with no view offset.
+    assert c["k2_present_gone"] == 0, c["k2_present_gone"]
+    assert c["k3_view_offset_skips"] == 0, c["k3_view_offset_skips"]
     assert c["owned_refs"]["ref_list_mismatch"] == 0, c["owned_refs"]
     # ROW-LESS BY DESIGN (final review I1): a hit on a Torpedo or a
     # DebrisChunk runs its Python body, counted `by_design`. 0 on these

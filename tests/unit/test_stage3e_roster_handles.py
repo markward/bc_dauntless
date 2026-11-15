@@ -232,8 +232,13 @@ def _trace(name, ai, monkeypatch):
 def test_roster_order_equals_head_on_stock_scenes(name, ai, monkeypatch,
                                                   tmp_path):
     """The rosters' order (with multiplicity), the motion walk's segments
-    and its mid-walk warp stops (each followed by a rescan), and the AI
-    roster's ticks are exactly HEAD's; every row's handle is its _nslot."""
+    and its mid-walk warp stops (each followed by a rescan) are exactly
+    HEAD's (the digest); every row's handle is its _nslot. The AI roster's
+    ticks are checked for ORDER and NO EXTRAS only: each tick's root AI
+    ticks follow the motion roster's order, multiplicity kept, and tick no
+    ship outside it. Not for completeness: how often a ship's AI ticks
+    depends on what the process ran before (the _HEAD note), so a ship the
+    AI roster skipped would not fail this test."""
     from tests.helpers import bc_assets
     bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))

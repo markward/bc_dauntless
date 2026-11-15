@@ -27,8 +27,16 @@ write lands for that ship's next stage (spec §2.3). The same handler is on
 those ships' battery watchers (Task 4), crossed by a drain or a recharge
 through half charge.
 
-Deterministic by construction: no GameLoop tick (AI draws on the unseeded module ``random``), the clock and
-``random`` reset before each load, the ops from their own seeded Random.
+Deterministic by construction: no GameLoop tick (AI draws on the unseeded
+module ``random``), the clock and ``random`` reset before each load, the ops
+from their own seeded Random.
+
+KNOWN, PRE-EXISTING (recorded in the Stage 3e final fix wave): the scene's
+SHIELD_CROSS entry counts and its shield rows depend on what the process
+ran before it (measured on Stage 3e HEAD 35e3ff2b8, before the roster went
+native: a shield crossing's count moves with the test order), so
+``_stage_trace``'s digest leaves the entry counts out. A test-isolation
+smell older than Stage 3e, not caused by it; not chased here.
 """
 import App
 import pytest
@@ -163,7 +171,7 @@ def _stage_trace(scene, monkeypatch):
     depend on what the process ran before (measured on HEAD: a shield
     crossing's count moves with the test order; the walks and pushes do
     not). Returns (digest, stages, stages whose walks were not the Python
-    roster's sets)."""
+    roster's sets, the trace's JSON)."""
     import hashlib
     import json
 
@@ -220,7 +228,8 @@ def _stage_trace(scene, monkeypatch):
     else:
         golden_fight.run_scene(scene, golden_fight.SCENES[scene].arm)
     blob = json.dumps(trace)
-    return hashlib.sha256(blob.encode()).hexdigest(), stages[0], disorder
+    return (hashlib.sha256(blob.encode()).hexdigest(), stages[0], disorder,
+            blob)
 
 
 @pytest.mark.parametrize("scene", sorted(_HEAD_STAGE))
@@ -234,7 +243,7 @@ def test_stage_roster_order_equals_head_on_stock_scenes(scene, monkeypatch,
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
     nc.reset()
     try:
-        digest, stages, disorder = _stage_trace(scene, monkeypatch)
+        digest, stages, disorder, blob = _stage_trace(scene, monkeypatch)
     finally:
         if nc._h.combat_k3_open():
             nc._h.combat_k3_abandon()
@@ -243,4 +252,13 @@ def test_stage_roster_order_equals_head_on_stock_scenes(scene, monkeypatch,
     print("stage trace", scene, stages, digest)
     assert stages > 100, stages
     assert disorder == [], disorder[:3]
-    assert digest == _HEAD_STAGE[scene]
+    if digest != _HEAD_STAGE[scene]:
+        import json
+        # Only the digest was recorded on HEAD: keep this run's trace to
+        # read (each entry is a walk, an after-walk push or a stage mark).
+        path = tmp_path / ("stage_trace_%s.json" % scene)
+        path.write_text(blob)
+        raise AssertionError(
+            "stage trace digest %s is not HEAD's %s; this run's trace "
+            "(%d entries) is in %s" % (digest, _HEAD_STAGE[scene],
+                                       len(json.loads(blob)), path))

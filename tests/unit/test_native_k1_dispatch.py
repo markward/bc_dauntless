@@ -1786,10 +1786,12 @@ def test_pulse_launch_with_an_unloaded_module_is_repushed(monkeypatch):
     assert counts["k1_logged"]["pulse_launch"] == len(nl.spawned), counts
 
 
-def test_launch_modules_are_released_with_their_rows(monkeypatch):
+def test_launch_modules_are_released_when_their_rows_go(monkeypatch):
     """A row's launch module (an ammo type's, a cannon's) is an owned
-    reference in the bindings: dropped when the row is unregistered, not
-    kept until the mirror is cleared."""
+    reference in the bindings: released when its row goes -- here by a
+    test's forget_row (the clear behind forget_rows, the one way left to
+    take a row away since native_combat._drop went) -- and a handle no
+    longer live takes none."""
     nc.configure({})
     ship = App.ShipClass_Create("Holder")
     _load_hardpoint(ship, "vorcha")
