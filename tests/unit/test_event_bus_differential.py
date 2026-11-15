@@ -13,6 +13,10 @@ Seed count: ``DAUNTLESS_EVENT_BUS_SEEDS`` (default 300, the exit bar is
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -24,9 +28,35 @@ _SEEDS = int(os.environ.get("DAUNTLESS_EVENT_BUS_SEEDS", "300"))
 _SEED0 = int(os.environ.get("DAUNTLESS_EVENT_BUS_SEED0", "0"))
 
 
+_ROOT = Path(__file__).resolve().parents[2]
+
+#: The named cases that build chains thousands of hops deep. They run only
+#: in a child interpreter (`_in_subprocess`), as does max_chain_depth.
+_DEEP_CASES = ("rf5_deep_call_next_chain", "rf5_deep_unresolvable_chain")
+
+
 def _assert_same(a, b, what):
     where = diff.first_difference(a, b)
     assert where is None, "%s: %s" % (what, where)
+
+
+def _in_subprocess(code):
+    """Run `code` in a fresh interpreter with faulthandler on and return its
+    stdout's last line (our design, Task 1 re-review). A deep chain that
+    overflows the native C stack then kills that child, which fails this
+    test with the fatal-error dump, instead of killing the pytest runner."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(_ROOT), str(_ROOT / "build" / "python")]
+        + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
+    r = subprocess.run(
+        [sys.executable, "-X", "faulthandler", "-c", textwrap.dedent(code)],
+        cwd=_ROOT, env=env, capture_output=True, text=True, timeout=600)
+    lines = r.stdout.strip().splitlines()
+    assert r.returncode == 0 and lines, (
+        "rc=%d\nstdout:\n%s\nstderr:\n%s"
+        % (r.returncode, r.stdout[-4000:], r.stderr[-4000:]))
+    return lines[-1]
 
 
 # -- the oracle is the Python bus, verbatim -------------------------------
@@ -173,10 +203,21 @@ def test_every_marked_branch_is_reached_by_fuzz_or_a_named_case():
 
 # -- named cases ----------------------------------------------------------
 
-@pytest.mark.parametrize("name", sorted(diff.CASES))
+@pytest.mark.parametrize("name", sorted(set(diff.CASES) - set(_DEEP_CASES)))
 def test_named_case_oracle_matches_live(name):
     _assert_same(diff.run_case(name, "oracle"), diff.run_case(name, "live"),
                  name)
+
+
+@pytest.mark.parametrize("name", _DEEP_CASES)
+def test_deep_case_oracle_matches_live_in_a_subprocess(name):
+    out = _in_subprocess("""
+        from tests.helpers import event_bus_diff as diff
+        where = diff.first_difference(diff.run_case(%r, "oracle"),
+                                      diff.run_case(%r, "live"))
+        print("OK" if where is None else repr(where))
+    """ % (name, name))
+    assert out == "OK", out
 
 
 def _calls(trace):
@@ -278,20 +319,31 @@ def test_rf4_owner_kept_alive_by_the_walk_until_it_moves_on():
     assert _calls_of(trace, "AddEvent:after") == ["Owner.m2"]
 
 
-def test_rf5_deep_chain_raises_recursion_error_never_crashes():
-    trace = diff.run_case("rf5_deep_call_next_chain", "oracle")
-    assert ("result", "ProcessEvent:short", "ok", None) in trace
-    assert ("result", "ProcessEvent:deep", "raise", "RecursionError",
-            None) in trace
+_DEEP_RESULTS = """
+    from tests.helpers import event_bus_diff as diff
+    trace = diff.run_case(%r, %r)
+    print(repr([r for r in trace if r[0] == "result"]))
+"""
 
 
-def test_rf5_deep_unresolvable_chain_raises_recursion_error():
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_rf5_deep_chain_raises_recursion_error_never_crashes(impl):
+    results = _in_subprocess(_DEEP_RESULTS % ("rf5_deep_call_next_chain",
+                                              impl))
+    assert "('result', 'ProcessEvent:short', 'ok', None)" in results
+    assert ("('result', 'ProcessEvent:deep', 'raise', 'RecursionError', "
+            "None)") in results
+
+
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_rf5_deep_unresolvable_chain_raises_recursion_error(impl):
     """3000 skipped names: the oracle recurses once per skip (no handler
     frame), so the C skip must hit the limit too, never the C stack."""
-    trace = diff.run_case("rf5_deep_unresolvable_chain", "oracle")
-    assert ("result", "ProcessEvent:short", "ok", None) in trace
-    assert ("result", "ProcessEvent:deep", "raise", "RecursionError",
-            None) in trace
+    results = _in_subprocess(_DEEP_RESULTS % ("rf5_deep_unresolvable_chain",
+                                              impl))
+    assert "('result', 'ProcessEvent:short', 'ok', None)" in results
+    assert ("('result', 'ProcessEvent:deep', 'raise', 'RecursionError', "
+            "None)") in results
 
 
 @pytest.mark.parametrize("unresolvable", [False, True],
@@ -299,13 +351,18 @@ def test_rf5_deep_unresolvable_chain_raises_recursion_error():
 def test_rf5_recursion_depth_class(unresolvable):
     """The longest chain that completes under a fixed recursion limit is
     within a factor of two of the oracle's (our reading of the plan's
-    'same depth class', Review Focus 5); Python today is exact.
+    'same depth class', Review Focus 5); Python today is exact. Probed in a
+    child interpreter (`_in_subprocess`).
 
     Platform: on CPython 3.11 Py_EnterRecursiveCall shares the Python
     recursion limit, so a C hop and a Python frame count alike. From 3.12
     C recursion has its own limit, and this ratio reads differently."""
-    ref = diff.max_chain_depth("oracle", unresolvable=unresolvable)
-    got = diff.max_chain_depth("live", unresolvable=unresolvable)
+    out = _in_subprocess("""
+        from tests.helpers import event_bus_diff as diff
+        print(diff.max_chain_depth("oracle", unresolvable=%r),
+              diff.max_chain_depth("live", unresolvable=%r))
+    """ % (unresolvable, unresolvable))
+    ref, got = (float(x) for x in out.split())
     assert ref / 2 <= got <= ref * 2, (ref, got)
 
 
