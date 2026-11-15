@@ -1,0 +1,46 @@
+// native/src/host/method_getters.h
+//
+// C method descriptors for the App getters (native App layer Stage 4a;
+// spec docs/superpowers/specs/2026-11-15-native-app-stage4a-getters-design.md
+// §2.2-2.3). BC's SWIG layer bound each App method straight onto an Appc C
+// function, so an SDK call ran no Python frame; this is that binding for our
+// App classes. The install table is engine/appc/c_getters.py.
+//
+// install_slot_getter(cls, method_name, attr_name, doc) puts on `cls` a real
+// method_descriptor (PyDescr_NewMethod, METH_NOARGS) named `method_name`.
+// `obj.method_name()` takes CPython's method-descriptor call path: no Python
+// frame, no bound-method object. Its result is EXACTLY
+// PyObject_GetAttr(obj, attr_name), the Python body `return self.<attr>`:
+// instance dict, the type's descriptors, __getattribute__ and __getattr__,
+// all as Python orders them.
+//
+// The one shortcut, a direct instance-dict read, is taken only where it is
+// provably the same answer: the receiver's type resolves __getattribute__
+// to object's and has no DATA descriptor named attr_name anywhere on its
+// MRO. That is a fact about the type, decided once per type version (the
+// owner's at install, a subclass's on its first call; a class change bumps
+// its version tag and re-decides), never per call. The dict is read with the
+// combat scans' helper (instance_dict.h: managed dicts on 3.11-3.14); where
+// it cannot answer, the call is PyObject_GetAttr. The free-threaded build
+// always calls PyObject_GetAttr (platform: the verdict cache is unlocked).
+//
+// It is an ordinary class attribute (the Appc contract; our design): a
+// subclass's own method wins, an assignment replaces it, and nothing gates
+// or re-checks it per call (no switch, no fallback; SIG-235).
+//
+// Python surface (raw METH_FASTCALL):
+//   install_slot_getter(cls, method_name, attr_name, doc) -> None
+//   slot_getter_path(obj, cls, method_name) -> "dict" | "getattr"   (tests)
+//   slot_getter_pool() -> (trampolines used, capacity)              (tests)
+#pragma once
+
+#include <Python.h>
+
+#include <span>
+
+namespace dauntless::host::method_getters {
+
+// The functions above, for host_bindings.cc to add to the module.
+std::span<PyMethodDef> method_defs();
+
+}  // namespace dauntless::host::method_getters

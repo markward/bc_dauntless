@@ -14,6 +14,8 @@
 #include "native_roster.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
+#include "instance_dict.h"
+#include "method_getters.h"
 
 #include <algorithm>
 #include <cstring>
@@ -4061,13 +4063,8 @@ namespace {
 // "unclean" list and the k2_stock class flag, which nothing acted on).
 
 // The object's instance dict, borrowed, or nullptr (no error set) when it
-// has none. The materialized dict the Python driver's `obj.__dict__` reads.
-PyObject* k2_dict_of(PyObject* o) {
-    PyObject** dp = _PyObject_GetDictPtr(o);
-    if (dp == nullptr) return nullptr;
-    PyObject* d = *dp;
-    return (d != nullptr && PyDict_CheckExact(d)) ? d : nullptr;
-}
+// has none: instance_dict.h (shared with the C method getters).
+using dauntless::host::k2_dict_of;
 
 struct K2ScanNames {
     PyObject* nslot;
@@ -5405,34 +5402,10 @@ PyMethodDef g_get_offset_def = {
 // instance dict (k1_built_dict).
 
 // `o`'s instance dict, borrowed, if it already exists as a dict; nullptr
-// (no error set) otherwise -- WITHOUT building one. On CPython 3.11+ an
-// ordinary class's instance (Py_TPFLAGS_MANAGED_DICT) keeps its attributes
-// in a values array until something asks for its __dict__, and
-// _PyObject_GetDictPtr (k2_dict_of) then BUILDS the dict: a GC-tracked
-// allocation, which the scans must never make (see above). The managed
-// dict slot sits three pointers before the object: 3.11, 3.13 and 3.14 the
-// dict pointer (NULL until built), 3.12 the dict or the values pointer tagged
-// with bit 0 (pycore_object.h MANAGED_DICT_OFFSET; the free-threaded build
-// moves it, so it is excluded). Any other version answers nullptr -- and
-// every scan then sees "no row": on 3.14, before it was listed here, no
-// phaser beam was ever drawn (Fedora's system Python is 3.14). In practice a registered
-// object's dict is built at registration (the mirror fields write
-// obj.__dict__), so the nullptr is a guard, not a cost.
-PyObject* k1_built_dict(PyObject* o) {
-#if PY_VERSION_HEX >= 0x030B0000
-    if (PyType_HasFeature(Py_TYPE(o), Py_TPFLAGS_MANAGED_DICT)) {
-#if PY_VERSION_HEX < 0x030F0000 && !defined(Py_GIL_DISABLED)
-        const std::uintptr_t slot = reinterpret_cast<std::uintptr_t*>(o)[-3];
-        if (slot == 0 || (slot & 1u) != 0) return nullptr;
-        PyObject* d = reinterpret_cast<PyObject*>(slot);
-        return PyDict_CheckExact(d) ? d : nullptr;
-#else
-        return nullptr;
-#endif
-    }
-#endif
-    return k2_dict_of(o);  // a tp_dictoffset slot: read, never built
-}
+// (no error set) otherwise -- WITHOUT building one (the managed-dict slot
+// read per CPython version): instance_dict.h, shared with the C method
+// getters.
+using dauntless::host::k1_built_dict;
 
 // ── The K0 session's begin (combat_k0_begin; k0_charging.h) ───────────────
 // One pass over the Python ship list, made before the kernel's begin: each
@@ -17631,6 +17604,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
     }
     // ── The AI tree engine (aitree.h): the roster and its sleep scheduling ─
     for (PyMethodDef& def : dauntless::host::aitree::method_defs()) {
+        PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
+        if (fn == nullptr) throw py::error_already_set();
+        m.add_object(def.ml_name, py::reinterpret_steal<py::object>(fn));
+    }
+    // ── C method descriptors for the App getters (method_getters.h) ──────
+    for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
         m.add_object(def.ml_name, py::reinterpret_steal<py::object>(fn));

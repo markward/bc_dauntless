@@ -5,6 +5,7 @@
 set(HOST_BINDINGS_SOURCES
     host_bindings.cc
     aitree.cc
+    method_getters.cc
     frame_dump.cc
     combat_write_apply.cc
 )
@@ -21,6 +22,14 @@ if(MSVC)
 else()
     set_source_files_properties(aitree.cc PROPERTIES
         COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
+endif()
+
+# The C method getters (method_getters.cc, native App layer Stage 4a) run on
+# every SDK call of a converted App getter, so they are optimised in Debug
+# too (our design; same reason and same MSVC exception as aitree.cc above).
+if(NOT MSVC)
+    set_source_files_properties(method_getters.cc PROPERTIES
+        COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 
 # Host logic with C++ tests (native/tests/host): the developer gate and the

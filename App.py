@@ -2307,3 +2307,9 @@ apply_constants(
     sys.modules[__name__], MODULE_CONSTANTS, CLASS_CONSTANTS, DEVIATIONS,
     correct_existing=CORRECT_EXISTING, named_stub_factory=_NamedStub,
 )
+
+# The App getters that are C method descriptors (native App layer Stage 4a;
+# engine/appc/c_getters.py): installed once, here, after every engine class
+# above exists.
+from engine.appc import c_getters as _c_getters  # noqa: E402
+_c_getters.install_all()
