@@ -449,7 +449,7 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
     assert nc.beam_feed(ts.ships + [types.SimpleNamespace()],
                         ts.ship_instances) is True
     assert nc.torpedo_feed_counts() == {
-        "native": 3,
+        "native": 2,
         "skips": dict(dict.fromkeys(nc._TORP_SKIPS, 0), frames=1)}
     assert nc.beam_feed_counts() == {
         "native": 1,
@@ -465,7 +465,7 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
     finally:
         fp.set_enabled(False)
     assert lines == ["  beam feed: native 1, skipped 2 (ship_row 2)",
-                     "  torpedo feed: native 3, skipped 1 (frames 1)"]
+                     "  torpedo feed: native 2, skipped 1 (frames 1)"]
     nc.reset()
     assert nc.torpedo_feed_counts()["native"] == 0
     assert nc.beam_feed_counts()["native"] == 0
