@@ -320,3 +320,42 @@ CONDITION_GETTERS = {
     "GetConditionPercentage": ShipSubsystem_GetConditionPercentage,
     "IsDisabled": ShipSubsystem_IsDisabled,
 }
+
+
+# ── Task 6: GetRelativePositionInfo (engine/appc/ships.py, ShipClass) ────────
+# The body, verbatim. Its `TGPoint3` is a global looked up at call time (in
+# ships.py, ships' own import of engine.appc.math.TGPoint3; here, this
+# module's, the same class): a test that rebinds ships' copy rebinds this one
+# too. It asks `self.GetWorldLocation()` and `self.GetWorldRotation()`
+# through the method (on an engine object, the Task 2 C getters).
+
+def ShipClass_GetRelativePositionInfo(self, target_vec):
+    """Geometry of a world-space point relative to this ship.
+
+    Returns (diff_vec, distance, unit_dir, angle_off_forward_rad)
+    where diff_vec = target - ship_world_location,
+    distance = |diff_vec|, unit_dir = diff_vec / distance
+    (zero vec if distance ≈ 0), and angle_off_forward is the angle
+    between unit_dir and the ship's world-forward (model-Y mapped
+    through GetWorldRotation()).
+    """
+    import math as _math
+    loc = self.GetWorldLocation()
+    diff = TGPoint3(
+        target_vec.x - loc.x,
+        target_vec.y - loc.y,
+        target_vec.z - loc.z,
+    )
+    distance = diff.Length()
+    if distance < 1e-9:
+        return diff, 0.0, TGPoint3(0.0, 0.0, 0.0), 0.0
+    unit = TGPoint3(diff.x / distance, diff.y / distance, diff.z / distance)
+    # World-forward = R · model_forward = column 1 of R; see
+    # CLAUDE.md ↦ "Rotation matrix convention".
+    forward = self.GetWorldRotation().GetCol(1)
+    # Clamp to acos domain to guard against FP drift outside [-1, 1].
+    cos_a = unit.x * forward.x + unit.y * forward.y + unit.z * forward.z
+    if cos_a > 1.0: cos_a = 1.0
+    elif cos_a < -1.0: cos_a = -1.0
+    angle = _math.acos(cos_a)
+    return diff, distance, unit, angle

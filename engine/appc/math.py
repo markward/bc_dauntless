@@ -428,6 +428,14 @@ if _h is not None and hasattr(_h, "matrix_register"):
     _h.matrix_register(TGMatrix3)
 
 
+if _h is not None:
+    # ShipClass.GetRelativePositionInfo's C getter holds the members of both
+    # classes its body reaches, taken here before anything could patch them
+    # (engine/appc/c_getters.py, register_vector_templates; Stage 4b).
+    from engine.appc import c_getters as _c_getters
+    _c_getters.register_vector_templates(TGPoint3, TGMatrix3)
+
+
 # ── Model-space direction constants ───────────────────────────────────────────
 # BC uses Y-forward, Z-up convention (verified from placement file forward vectors
 # that have dominant XY components with Z ≈ 0, and up vectors with dominant Z).

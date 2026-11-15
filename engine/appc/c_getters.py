@@ -159,7 +159,8 @@ def _fixed() -> tuple:
         obj + ("GetRotation", "ObjectClass.GetRotation",
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
-    ) + _row_getters() + _death_getters() + _condition_getters()
+    ) + _row_getters() + _death_getters() + _condition_getters() + \
+        _computed_getters()
 
 
 def _row_getters() -> tuple:
@@ -290,6 +291,37 @@ def _condition_getters() -> tuple:
                "agree.\nReads _max_condition, not the property max. 0 when "
                "_max_condition <= 0."),
     )
+
+
+def _computed_getters() -> tuple:
+    """The computed getter (Stage 4b Task 6): GetRelativePositionInfo, a
+    METH_O C function doing what the deleted body did, step for step (the
+    method calls, attribute reads, arithmetic, comparisons and the
+    ``TGPoint3`` global of ships' namespace), in doubles where that is
+    provably the same answer (``register_vector_templates``)."""
+    ship = ("engine.appc.ships", "ShipClass")
+    return (
+        ship + ("GetRelativePositionInfo", "ShipClass.GetRelativePositionInfo",
+                "Geometry of a world-space point relative to this ship.\n\n"
+                "Returns (diff_vec, distance, unit_dir, angle_off_forward_rad)"
+                "\nwhere diff_vec = target - ship_world_location,\n"
+                "distance = |diff_vec|, unit_dir = diff_vec / distance\n"
+                "(zero vec if distance ≈ 0), and angle_off_forward is the "
+                "angle\nbetween unit_dir and the ship's world-forward "
+                "(model-Y mapped\nthrough GetWorldRotation())."),
+    )
+
+
+def register_vector_templates(point_cls, matrix_cls) -> None:
+    """Hold TGPoint3's ``__init__`` / ``Length`` / ``x`` / ``y`` / ``z`` and
+    TGMatrix3's ``GetCol`` / ``m01`` / ``m11`` / ``m21`` for
+    GetRelativePositionInfo's C fast path (Stage 4b Task 6; our design, as
+    ``register_property_template``): engine/appc/math.py calls this right
+    after both class bodies, before anything could patch them. While a
+    class still resolves them to exactly these (decided per type version)
+    the getter reads points' slots as doubles; a later patch makes it take
+    the body's own Python-level steps, which call the patch."""
+    _h.relpos_register_vectors(point_cls, matrix_cls)
 
 
 def register_property_template(cls) -> None:

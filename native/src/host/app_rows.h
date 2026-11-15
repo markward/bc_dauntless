@@ -150,6 +150,12 @@ PyObject* make_matrix(const double m[9]);
 // exception. Defined in host_bindings.cc beside make_point, which throws.
 PyObject* make_point_nothrow(double x, double y, double z);
 
+// The classes make_point_nothrow / make_matrix build (point_register /
+// matrix_register's), or nullptr before those ran. Borrowed references
+// (the registrations hold them). Defined in host_bindings.cc.
+PyTypeObject* registered_point_type();
+PyTypeObject* registered_matrix_type();
+
 // No float arithmetic belongs in this header: a getter's maths (a
 // negation, a product) stays file-local in method_getters.cc, which builds
 // with -ffp-contract=off, since an inline here could link host_bindings.cc's

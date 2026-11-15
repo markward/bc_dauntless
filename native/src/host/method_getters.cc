@@ -4,6 +4,8 @@
 #include "app_rows.h"  // the row helpers and make_matrix (Stage 4b getters)
 #include "instance_dict.h"
 
+#include <structmember.h>  // PyMemberDef (the slot offsets, Task 6)
+
 #include "dauntless/transform_store.h"
 
 #include <array>
@@ -795,10 +797,9 @@ bool floats_of(PyObject* seq, Py_ssize_t n, double* out) {
     return true;
 }
 
-// GetWorldLocation / GetTranslate: the stored position.
-PyObject* store_position(PyObject* self) {
-    PyObject* x = read_xform(self);
-    if (x == nullptr) return nullptr;
+// GetWorldLocation / GetTranslate: the stored position, `x` being
+// `self._xform` as read (stolen).
+PyObject* store_position_x(PyObject* x) {
     std::uint32_t i, g;
     if (exact_handle(x, &i, &g)) {
         Py_DECREF(x);
@@ -829,15 +830,19 @@ PyObject* store_position(PyObject* self) {
     return r;
 }
 
+PyObject* store_position(PyObject* self) {
+    PyObject* x = read_xform(self);
+    return x == nullptr ? nullptr : store_position_x(x);
+}
+
 // Two names for one body; method_getter_target tells them apart by their
 // descriptors' PyMethodDef (Def::fixed_id), even if a linker folds them.
 PyObject* get_world_location(PyObject* self, PyObject*) { return store_position(self); }
 PyObject* get_translate(PyObject* self, PyObject*) { return store_position(self); }
 
-// GetWorldRotation / GetRotation: the stored rotation, row-major.
-PyObject* store_rotation(PyObject* self) {
-    PyObject* x = read_xform(self);
-    if (x == nullptr) return nullptr;
+// GetWorldRotation / GetRotation: the stored rotation, row-major, `x`
+// being `self._xform` as read (stolen).
+PyObject* store_rotation_x(PyObject* x) {
     std::uint32_t i, g;
     double m[9];
     if (exact_handle(x, &i, &g)) {
@@ -861,6 +866,11 @@ PyObject* store_rotation(PyObject* self) {
     const bool ok = floats_of(r, 9, m);
     Py_DECREF(r);
     return ok ? make_matrix(m) : nullptr;
+}
+
+PyObject* store_rotation(PyObject* self) {
+    PyObject* x = read_xform(self);
+    return x == nullptr ? nullptr : store_rotation_x(x);
 }
 
 PyObject* get_world_rotation(PyObject* self, PyObject*) { return store_rotation(self); }
@@ -1911,16 +1921,17 @@ PyObject* get_max_name() {
 }
 
 // The class's own function `name`, checked to be the engine's (defined in
-// properties.py's namespace under that qualname), or nullptr (an error set).
+// its module's namespace `module_dict` under that qualname), or nullptr (a
+// SystemError "<who>: <qualname> is not the engine's").
 PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
-                       const char* qualname) {
+                       const char* qualname, const char* who) {
     PyObject* f = PyDict_GetItemString(reinterpret_cast<PyTypeObject*>(cls)->tp_dict, name);
     PyObject* q = f && PyFunction_Check(f)
                       ? reinterpret_cast<PyFunctionObject*>(f)->func_qualname
                       : nullptr;
     if (q == nullptr || PyFunction_GET_GLOBALS(f) != module_dict ||
         PyUnicode_CompareWithASCIIString(q, qualname) != 0) {
-        PyErr_Format(PyExc_SystemError, "condition getters: %s is not the engine's", qualname);
+        PyErr_Format(PyExc_SystemError, "%s: %s is not the engine's", who, qualname);
         return nullptr;
     }
     return Py_NewRef(f);
@@ -1943,9 +1954,11 @@ int resolve_property_facts(PyObject* cls, PyObject* md, PropertyFacts* out) {
     bool ok = PyType_Check(cls);
     if (!ok) PyErr_SetString(PyExc_TypeError, "condition getters: TGModelProperty is not a class");
     if (ok) ok = (n.getattr_fn = own_function(cls, md, "__getattr__",
-                                              "TGModelProperty.__getattr__")) != nullptr;
+                                              "TGModelProperty.__getattr__",
+                                              "condition getters")) != nullptr;
     if (ok) ok = (n.field_value_fn = own_function(cls, md, "_field_value",
-                                                  "TGModelProperty._field_value")) != nullptr;
+                                                  "TGModelProperty._field_value",
+                                                  "condition getters")) != nullptr;
     if (ok) n.getattro = reinterpret_cast<PyTypeObject*>(cls)->tp_getattro;
     if (ok) ok = (n.get_max = Py_XNewRef(get_max_name())) != nullptr;
     if (ok) ok = (n.getattr_name = PyUnicode_InternFromString("__getattr__")) != nullptr;
@@ -2289,26 +2302,30 @@ PyObject* get_max_condition(PyObject* self, PyObject*) {
     return mx.object();
 }
 
-// Does type `t` call this very getter for `self.GetMaxCondition()`? Its MRO
-// resolves the name to a fixed descriptor bound to
-// "ShipSubsystem.GetMaxCondition" (found by its PyMethodDef) whose class `t`
-// is a subclass of, under object's __getattribute__. Per type version.
-TypeVerdicts g_own_max_verdicts{};
-
-bool calls_own_max_condition(PyTypeObject* t, PyObject* name) {
-    return type_verdict(g_own_max_verdicts, t, [name](PyTypeObject* x) {
+// Does type `t` call the fixed getter `id` for `self.<name>()`? Its MRO
+// resolves the name to a fixed descriptor bound to `id` (found by its
+// PyMethodDef) whose class `t` is a subclass of, under object's
+// __getattribute__. Per type version, in `cache` (one per (name, id)).
+bool calls_own_fixed(TypeVerdicts& cache, PyTypeObject* t, PyObject* name, const char* id) {
+    return type_verdict(cache, t, [name, id](PyTypeObject* x) {
         if (_PyType_Lookup(x, getattribute_name()) != object_getattribute()) return false;
         PyObject* found = _PyType_Lookup(x, name);
         if (found == nullptr || !Py_IS_TYPE(found, &PyMethodDescr_Type)) return false;
         const PyMethodDef* md = reinterpret_cast<PyMethodDescrObject*>(found)->d_method;
         for (const auto& d : defs()) {
             if (&d->def != md) continue;
-            return d->fixed_id != nullptr &&
-                   std::strcmp(d->fixed_id, "ShipSubsystem.GetMaxCondition") == 0 &&
+            return d->fixed_id != nullptr && std::strcmp(d->fixed_id, id) == 0 &&
                    PyType_IsSubtype(x, reinterpret_cast<PyDescrObject*>(found)->d_type);
         }
         return false;
     });
+}
+
+// Does type `t` call this very getter for `self.GetMaxCondition()`?
+TypeVerdicts g_own_max_verdicts{};
+
+bool calls_own_max_condition(PyTypeObject* t, PyObject* name) {
+    return calls_own_fixed(g_own_max_verdicts, t, name, "ShipSubsystem.GetMaxCondition");
 }
 
 // `self.GetMaxCondition()` into *out: this getter's body directly where the
@@ -2381,6 +2398,564 @@ PyObject* is_disabled(PyObject* self, PyObject*) {
     if (read_num(g_condition, self, &cond) < 0) return nullptr;
     const int dis = num_compare(cond, threshold, Py_LE);
     return dis < 0 ? nullptr : PyLong_FromLong(dis);
+}
+
+// ── GetRelativePositionInfo (Stage 4b Task 6) ─────────────────────────────
+// ShipClass.GetRelativePositionInfo(target_vec), METH_O, exactly its deleted
+// body (oracle_app_getters.py ShipClass_GetRelativePositionInfo):
+//
+//     loc = self.GetWorldLocation()
+//     diff = TGPoint3(target_vec.x - loc.x, target_vec.y - loc.y,
+//                     target_vec.z - loc.z)
+//     distance = diff.Length()
+//     if distance < 1e-9: return diff, 0.0, TGPoint3(0.0, 0.0, 0.0), 0.0
+//     unit = TGPoint3(diff.x / distance, diff.y / distance, diff.z / distance)
+//     forward = self.GetWorldRotation().GetCol(1)
+//     cos_a = unit.x * forward.x + unit.y * forward.y + unit.z * forward.z
+//     if cos_a > 1.0: cos_a = 1.0
+//     elif cos_a < -1.0: cos_a = -1.0
+//     return diff, distance, unit, math.acos(cos_a)
+//
+// Every step is the body's Python-level operation, in its order (the
+// generic path: the method calls through LOAD_METHOD's lookup, the
+// attribute reads, PyNumber_* arithmetic, rich comparisons and their truth,
+// `TGPoint3` looked up in ships' globals at each use, LOAD_GLOBAL's way).
+// Where C can prove a step's answer it computes it in doubles instead, with
+// the same IEEE operations in the same order (file-local, -ffp-contract=off):
+//
+// * `self.GetWorldLocation()` / `self.GetWorldRotation()` reach the Task 2
+//   store getters (the type resolves the name to that fixed descriptor,
+//   found by its PyMethodDef, under object's __getattribute__, per type
+//   version; the instance dict does not shadow it): the store is read
+//   directly, no TGPoint3 / TGMatrix3 built. Else the method call.
+// * A point's coordinates are its slots' doubles where it is an exact
+//   TGPoint3 whose class is stock (below) and whose three slots hold exact
+//   floats: `p.x` is then the slot's float. Same for TGMatrix3's m01 / m11
+//   / m21, which `GetCol(1)` returns as a TGPoint3's x / y / z.
+// * `TGPoint3(a, b, c)` with exact floats, the global being the registered
+//   class and the class stock, is make_point (float() of an exact float is
+//   that float); `diff.Length()` is sqrt((x*x + y*y) + z*z).
+// * `math.acos` of a double in [-1, 1] or a NaN (the only values the clamp
+//   lets through) is libm's acos, as math.acos's math_1 calls it (no error
+//   possible). Elsewhere the held `math.acos` itself is called.
+//
+// "Stock" (our design, the brief's ruling) is a class fact decided per type
+// version, never per call: TGPoint3's metatype is `type`, its tp_new is
+// object's, its tp_init the one registered, its tp_getattro / tp_setattro
+// the generic ones, and `__init__`, `Length`, `x`, `y`, `z` resolve to the
+// members held at registration (math.py, right after both class bodies:
+// c_getters.register_vector_templates -> relpos_register_vectors); for
+// TGMatrix3, the generic tp_getattro and `GetCol`, `m01`, `m11`, `m21` held
+// the same way. A later patch of any of them makes the type's verdict
+// false: the generic path, which calls the patch. Without a registration
+// there is no fast path (never an error). Held, not followed (the Appc
+// contract, as Task 5's held helpers): the module globals INSIDE those
+// engine methods (math.py's `_math`, `TGPoint3`, `float`), and the body's
+// own `import math` / `_math.acos` lookup (the brief: libm's acos, as
+// math.acos; the held `math.acos` in the generic path).
+
+// An owned reference, released at scope exit. Non-copyable.
+struct Own {
+    PyObject* p = nullptr;
+    Own() = default;
+    explicit Own(PyObject* o) : p(o) {}
+    Own(const Own&) = delete;
+    Own& operator=(const Own&) = delete;
+    ~Own() { Py_XDECREF(p); }
+    void reset(PyObject* o) {
+        Py_XDECREF(p);
+        p = o;
+    }
+    explicit operator bool() const { return p != nullptr; }
+};
+
+// What registration holds (strong references; intentionally leaked).
+struct VecFacts {
+    PyTypeObject* point = nullptr;   // TGPoint3
+    PyTypeObject* matrix = nullptr;  // TGMatrix3
+    initproc point_init = nullptr;   // TGPoint3's tp_init at registration
+    PyObject* init = nullptr;        // TGPoint3.__init__
+    PyObject* length = nullptr;      // TGPoint3.Length
+    PyObject* xyz[3] = {};           // TGPoint3.x / .y / .z (member descriptors)
+    Py_ssize_t xyz_off[3] = {};
+    PyObject* get_col = nullptr;     // TGMatrix3.GetCol
+    PyObject* col1[3] = {};          // TGMatrix3.m01 / .m11 / .m21
+    Py_ssize_t col1_off[3] = {};
+    // Interned names for the per-type checks.
+    PyObject* n_init = nullptr;
+    PyObject* n_length = nullptr;
+    PyObject* n_xyz[3] = {};
+    PyObject* n_get_col = nullptr;
+    PyObject* n_col1[3] = {};
+};
+VecFacts g_vec;
+TypeVerdicts g_point_verdicts{};
+TypeVerdicts g_matrix_verdicts{};
+
+void drop_vec(VecFacts& v) {
+    Py_CLEAR(v.point);
+    Py_CLEAR(v.matrix);
+    Py_CLEAR(v.init);
+    Py_CLEAR(v.length);
+    Py_CLEAR(v.get_col);
+    Py_CLEAR(v.n_init);
+    Py_CLEAR(v.n_length);
+    Py_CLEAR(v.n_get_col);
+    for (int k = 0; k < 3; ++k) {
+        Py_CLEAR(v.xyz[k]);
+        Py_CLEAR(v.col1[k]);
+        Py_CLEAR(v.n_xyz[k]);
+        Py_CLEAR(v.n_col1[k]);
+    }
+}
+
+// Is TGPoint3 (`x`) still as registered? Per type version.
+bool point_type_stock(PyTypeObject* x) {
+    if (!Py_IS_TYPE(x, &PyType_Type) || x->tp_new != PyBaseObject_Type.tp_new ||
+        x->tp_init != g_vec.point_init || x->tp_getattro != PyObject_GenericGetAttr ||
+        x->tp_setattro != PyObject_GenericSetAttr)
+        return false;
+    if (_PyType_Lookup(x, g_vec.n_init) != g_vec.init ||
+        _PyType_Lookup(x, g_vec.n_length) != g_vec.length)
+        return false;
+    for (int k = 0; k < 3; ++k)
+        if (_PyType_Lookup(x, g_vec.n_xyz[k]) != g_vec.xyz[k]) return false;
+    return true;
+}
+
+// Is TGMatrix3 (`x`) still as registered? Per type version.
+bool matrix_type_stock(PyTypeObject* x) {
+    if (x->tp_getattro != PyObject_GenericGetAttr ||
+        _PyType_Lookup(x, g_vec.n_get_col) != g_vec.get_col)
+        return false;
+    for (int k = 0; k < 3; ++k)
+        if (_PyType_Lookup(x, g_vec.n_col1[k]) != g_vec.col1[k]) return false;
+    return true;
+}
+
+bool point_stock() {
+#if defined(Py_GIL_DISABLED)
+    return false;  // platform: the verdict cache is unlocked (as from_dict)
+#else
+    return g_vec.point != nullptr && type_verdict(g_point_verdicts, g_vec.point, point_type_stock);
+#endif
+}
+
+// GetCol(1)'s answer is provable: TGMatrix3 stock, and the TGPoint3 it
+// builds stock too.
+bool col1_stock() {
+    return g_vec.matrix != nullptr && point_stock() &&
+           type_verdict(g_matrix_verdicts, g_vec.matrix, matrix_type_stock);
+}
+
+// The three object slots at `off` of `o` as doubles, when all hold exact
+// floats. Reads no Python, sets no error.
+bool slot_doubles(PyObject* o, const Py_ssize_t off[3], double v[3]) {
+    char* base = reinterpret_cast<char*>(o);
+    for (int k = 0; k < 3; ++k) {
+        PyObject* f = *reinterpret_cast<PyObject**>(base + off[k]);
+        if (f == nullptr || !PyFloat_CheckExact(f)) return false;
+        v[k] = PyFloat_AS_DOUBLE(f);
+    }
+    return true;
+}
+
+// `o.x`, `o.y`, `o.z` as doubles, where provably the slots' floats.
+bool point_doubles(PyObject* o, double v[3]) {
+    return g_vec.point != nullptr && Py_IS_TYPE(o, g_vec.point) && point_stock() &&
+           slot_doubles(o, g_vec.xyz_off, v);
+}
+
+// `m.GetCol(1)`'s x, y, z as doubles, where provably m01, m11, m21.
+bool col1_doubles(PyObject* m, double v[3]) {
+    return g_vec.matrix != nullptr && Py_IS_TYPE(m, g_vec.matrix) && col1_stock() &&
+           slot_doubles(m, g_vec.col1_off, v);
+}
+
+// The member descriptor `name` in `t`'s own dict (a strong reference) and
+// its offset, or nullptr with SystemError.
+PyObject* own_member(PyTypeObject* t, const char* name, Py_ssize_t* off) {
+    PyObject* d = PyDict_GetItemString(t->tp_dict, name);
+    if (d == nullptr || !Py_IS_TYPE(d, &PyMemberDescr_Type)) {
+        PyErr_Format(PyExc_SystemError, "relpos_register_vectors: %s.%s is not a slot",
+                     t->tp_name, name);
+        return nullptr;
+    }
+    *off = reinterpret_cast<PyMemberDescrObject*>(d)->d_member->offset;
+    return Py_NewRef(d);
+}
+
+// relpos_register_vectors(point_cls, matrix_cls) -> None: hold the members
+// GetRelativePositionInfo's body reaches on TGPoint3 / TGMatrix3, which must
+// be the classes point_register / matrix_register registered, pristine.
+// A second registration (a reload) replaces them and forgets every verdict.
+// Raises TypeError / SystemError otherwise (an import-time bug: loud).
+PyObject* relpos_register_vectors(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !PyType_Check(args[0]) || !PyType_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError,
+                        "relpos_register_vectors(point_cls, matrix_cls) takes two classes");
+        return nullptr;
+    }
+    auto* pt = reinterpret_cast<PyTypeObject*>(args[0]);
+    auto* mt = reinterpret_cast<PyTypeObject*>(args[1]);
+    if (pt != registered_point_type() || mt != registered_matrix_type()) {
+        PyErr_SetString(PyExc_SystemError,
+                        "relpos_register_vectors: not the registered TGPoint3 / TGMatrix3");
+        return nullptr;
+    }
+    PyObject* modname = PyObject_GetAttrString(args[0], "__module__");
+    PyObject* m = modname ? PyImport_GetModule(modname) : nullptr;
+    Py_XDECREF(modname);
+    if (m == nullptr) {
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_SystemError,
+                            "relpos_register_vectors: the classes' module is not loaded");
+        return nullptr;
+    }
+    PyObject* md = PyModule_GetDict(m);
+    static const char* const kXyz[3] = {"x", "y", "z"};
+    static const char* const kCol1[3] = {"m01", "m11", "m21"};
+    const char* who = "relpos_register_vectors";
+    VecFacts n;
+    n.point = reinterpret_cast<PyTypeObject*>(Py_NewRef(args[0]));
+    n.matrix = reinterpret_cast<PyTypeObject*>(Py_NewRef(args[1]));
+    n.point_init = pt->tp_init;
+    bool ok = (n.init = own_function(args[0], md, "__init__", "TGPoint3.__init__", who));
+    if (ok) ok = (n.length = own_function(args[0], md, "Length", "TGPoint3.Length", who));
+    if (ok) ok = (n.get_col = own_function(args[1], md, "GetCol", "TGMatrix3.GetCol", who));
+    for (int k = 0; ok && k < 3; ++k) {
+        ok = (n.xyz[k] = own_member(pt, kXyz[k], &n.xyz_off[k])) &&
+             (n.col1[k] = own_member(mt, kCol1[k], &n.col1_off[k])) &&
+             (n.n_xyz[k] = PyUnicode_InternFromString(kXyz[k])) &&
+             (n.n_col1[k] = PyUnicode_InternFromString(kCol1[k]));
+    }
+    if (ok) ok = (n.n_init = PyUnicode_InternFromString("__init__")) &&
+                 (n.n_length = PyUnicode_InternFromString("Length")) &&
+                 (n.n_get_col = PyUnicode_InternFromString("GetCol"));
+    Py_DECREF(m);
+    if (!ok) {
+        drop_vec(n);
+        return nullptr;
+    }
+    drop_vec(g_vec);
+    g_vec = n;
+    g_point_verdicts = {};
+    g_matrix_verdicts = {};
+    // The pristine classes must pass their own checks, or the fast path
+    // would never run: a layout or slot-function surprise is a bug.
+    if (!point_type_stock(pt) || !matrix_type_stock(mt)) {
+        drop_vec(g_vec);
+        PyErr_SetString(PyExc_SystemError,
+                        "relpos_register_vectors: TGPoint3 / TGMatrix3 are not plain classes");
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// The getter's constants and ships' globals, held for good; nullptr with
+// the import's error (tried again next time).
+struct RelposConsts {
+    PyObject* globals = nullptr;    // ships' namespace (the body's __globals__)
+    PyObject* builtins = nullptr;   // the builtins its functions get
+    PyObject* tgpoint3 = nullptr;   // "TGPoint3"
+    PyObject* get_world_location = nullptr;
+    PyObject* get_world_rotation = nullptr;
+    PyObject* length = nullptr;     // "Length"
+    PyObject* get_col = nullptr;    // "GetCol"
+    PyObject* xyz[3] = {};          // "x", "y", "z"
+    PyObject* tiny = nullptr;       // 1e-9
+    PyObject* zero = nullptr;       // 0.0
+    PyObject* one = nullptr;        // 1.0
+    PyObject* minus_one = nullptr;  // -1.0
+    PyObject* int_one = nullptr;    // 1 (GetCol's argument)
+    PyObject* acos = nullptr;       // math.acos
+};
+
+const RelposConsts* relpos_consts() {
+    static RelposConsts c;
+    if (c.acos != nullptr) return &c;
+    RelposConsts n;
+    PyObject* ships = PyImport_ImportModule("engine.appc.ships");
+    PyObject* math = ships ? PyImport_ImportModule("math") : nullptr;
+    bool ok = math != nullptr;
+    if (ok) {
+        n.globals = Py_NewRef(PyModule_GetDict(ships));
+        n.builtins = builtins_for(n.globals);
+        static const char* const kXyz[3] = {"x", "y", "z"};
+        ok = (n.tgpoint3 = PyUnicode_InternFromString("TGPoint3")) &&
+             (n.get_world_location = PyUnicode_InternFromString("GetWorldLocation")) &&
+             (n.get_world_rotation = PyUnicode_InternFromString("GetWorldRotation")) &&
+             (n.length = PyUnicode_InternFromString("Length")) &&
+             (n.get_col = PyUnicode_InternFromString("GetCol")) &&
+             (n.xyz[0] = PyUnicode_InternFromString(kXyz[0])) &&
+             (n.xyz[1] = PyUnicode_InternFromString(kXyz[1])) &&
+             (n.xyz[2] = PyUnicode_InternFromString(kXyz[2])) &&
+             (n.tiny = PyFloat_FromDouble(1e-9)) && (n.zero = PyFloat_FromDouble(0.0)) &&
+             (n.one = PyFloat_FromDouble(1.0)) && (n.minus_one = PyFloat_FromDouble(-1.0)) &&
+             (n.int_one = PyLong_FromLong(1)) &&
+             (n.acos = PyObject_GetAttrString(math, "acos"));
+    }
+    Py_XDECREF(math);
+    Py_XDECREF(ships);
+    auto drop = [](RelposConsts& x) {
+        Py_CLEAR(x.globals);
+        Py_CLEAR(x.builtins);
+        Py_CLEAR(x.tgpoint3);
+        Py_CLEAR(x.get_world_location);
+        Py_CLEAR(x.get_world_rotation);
+        Py_CLEAR(x.length);
+        Py_CLEAR(x.get_col);
+        for (PyObject*& o : x.xyz) Py_CLEAR(o);
+        Py_CLEAR(x.tiny);
+        Py_CLEAR(x.zero);
+        Py_CLEAR(x.one);
+        Py_CLEAR(x.minus_one);
+        Py_CLEAR(x.int_one);
+        Py_CLEAR(x.acos);
+    };
+    if (!ok) {
+        drop(n);
+        return nullptr;
+    }
+    // The imports run Python, which may have reached here and filled `c`.
+    if (c.acos != nullptr) {
+        drop(n);
+        return &c;
+    }
+    c = n;
+    return &c;
+}
+
+// Does `self.<name>()` reach the fixed getter `id`: the type resolves it so
+// (per type version) and the instance dict (built, str-keyed) lacks the
+// name? Runs no Python.
+bool reaches_fixed(TypeVerdicts& cache, PyObject* self, PyObject* name, const char* id) {
+#if defined(Py_GIL_DISABLED)
+    (void)cache, (void)self, (void)name, (void)id;
+    return false;  // platform: the verdict cache is unlocked (as from_dict)
+#else
+    if (!calls_own_fixed(cache, Py_TYPE(self), name, id)) return false;
+    PyObject* d = k1_built_dict(self);
+    return d != nullptr && str_keys_only(d) && PyDict_GetItemWithError(d, name) == nullptr &&
+           !PyErr_Occurred();
+#endif
+}
+
+TypeVerdicts g_loc_verdicts{};
+TypeVerdicts g_rot_verdicts{};
+
+// A point the body reads: its doubles where provable, else (or also) the
+// object.
+struct Pt {
+    Own obj;
+    double v[3] = {0.0, 0.0, 0.0};
+    bool have = false;
+    // The object, built from the doubles if there is none yet (exactly what
+    // the store getter / stock GetCol would have returned). 0, or -1.
+    int materialize() {
+        if (obj) return 0;
+        obj.reset(make_point_nothrow(v[0], v[1], v[2]));
+        return obj ? 0 : -1;
+    }
+};
+
+// `loc = self.GetWorldLocation()`. 0, or -1 with the error.
+int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
+    if (reaches_fixed(g_loc_verdicts, self, k.get_world_location,
+                      "ObjectClass.GetWorldLocation")) {
+        PyObject* x = read_xform(self);
+        if (x == nullptr) return -1;
+        std::uint32_t i, g;
+        if (!exact_handle(x, &i, &g)) {
+            out->obj.reset(store_position_x(x));  // the store getter's own way
+        } else {
+            Py_DECREF(x);
+            try {
+                const std::array<double, 3> p = dauntless::transform_store().position(i, g);
+                out->v[0] = p[0];
+                out->v[1] = p[1];
+                out->v[2] = p[2];
+            } catch (const std::exception& e) {
+                store_failed(e);
+                return -1;
+            }
+            out->have = true;
+            return 0;
+        }
+    } else {
+        out->obj.reset(PyObject_CallMethodNoArgs(self, k.get_world_location));
+    }
+    if (!out->obj) return -1;
+    out->have = point_doubles(out->obj.p, out->v);
+    return 0;
+}
+
+// `forward = self.GetWorldRotation().GetCol(1)`. 0, or -1 with the error.
+int relpos_forward(PyObject* self, const RelposConsts& k, Pt* out) {
+    Own rot;
+    if (reaches_fixed(g_rot_verdicts, self, k.get_world_rotation,
+                      "ObjectClass.GetWorldRotation")) {
+        PyObject* x = read_xform(self);
+        if (x == nullptr) return -1;
+        std::uint32_t i, g;
+        if (!exact_handle(x, &i, &g)) {
+            rot.reset(store_rotation_x(x));  // the store getter's own way
+        } else {
+            Py_DECREF(x);
+            double m[9];
+            try {
+                const std::array<double, 9> r = dauntless::transform_store().rotation(i, g);
+                std::memcpy(m, r.data(), sizeof m);
+            } catch (const std::exception& e) {
+                store_failed(e);
+                return -1;
+            }
+            if (col1_stock()) {  // make_matrix(m).GetCol(1): m01, m11, m21
+                out->v[0] = m[1];
+                out->v[1] = m[4];
+                out->v[2] = m[7];
+                out->have = true;
+                return 0;
+            }
+            rot.reset(make_matrix(m));
+        }
+    } else {
+        rot.reset(PyObject_CallMethodNoArgs(self, k.get_world_rotation));
+    }
+    if (!rot) return -1;
+    if (col1_doubles(rot.p, out->v)) {
+        out->have = true;
+        return 0;
+    }
+    out->obj.reset(PyObject_CallMethodOneArg(rot.p, k.get_col, k.int_one));
+    if (!out->obj) return -1;
+    out->have = point_doubles(out->obj.p, out->v);
+    return 0;
+}
+
+// `ships.TGPoint3(a, b, c)`, the global looked up now (LOAD_GLOBAL).
+PyObject* relpos_new_point(const RelposConsts& k, PyObject* a, PyObject* b, PyObject* c) {
+    Own cls(load_global(k.globals, k.builtins, k.tgpoint3));
+    if (!cls) return nullptr;
+    return PyObject_CallFunctionObjArgs(cls.p, a, b, c, nullptr);
+}
+
+// `bool(a <op> b)`, as COMPARE_OP then a conditional jump. 1 / 0 / -1.
+int relpos_test(PyObject* a, PyObject* b, int op) {
+    Own r(PyObject_RichCompare(a, b, op));
+    return r ? PyObject_IsTrue(r.p) : -1;
+}
+
+// `a.<n> <op> b.<n>` for PyNumber_* `op`: a new reference, or nullptr.
+PyObject* relpos_attr_op(PyObject* a, PyObject* b, PyObject* n,
+                         PyObject* (*op)(PyObject*, PyObject*)) {
+    Own x(PyObject_GetAttr(a, n));
+    if (!x) return nullptr;
+    Own y(PyObject_GetAttr(b, n));
+    if (!y) return nullptr;
+    return op(x.p, y.p);
+}
+
+PyObject* get_relative_position_info(PyObject* self, PyObject* target) {
+    const RelposConsts* k = relpos_consts();
+    if (k == nullptr) return nullptr;
+    Pt loc;
+    if (relpos_location(self, *k, &loc) < 0) return nullptr;
+    // `TGPoint3` is looked up after the call, as the body's LOAD_GLOBAL.
+    Own cls(load_global(k->globals, k->builtins, k->tgpoint3));
+    if (!cls) return nullptr;
+    Own diff, distance, unit;
+    double u[3];
+    bool have_u = false;
+    double t[3];
+    if (cls.p == reinterpret_cast<PyObject*>(g_vec.point) && loc.have &&
+        point_doubles(target, t)) {
+        // All doubles: point_doubles(target) proved the class stock, so
+        // loc.x, TGPoint3(...), diff.Length() and diff.x are the plain
+        // float operations below.
+        const double d[3] = {t[0] - loc.v[0], t[1] - loc.v[1], t[2] - loc.v[2]};
+        const double dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        diff.reset(make_point_nothrow(d[0], d[1], d[2]));
+        if (!diff) return nullptr;
+        if (dist < 1e-9) {
+            PyObject* zero = make_point_nothrow(0.0, 0.0, 0.0);
+            if (zero == nullptr) return nullptr;
+            return Py_BuildValue("(OONO)", diff.p, k->zero, zero, k->zero);
+        }
+        u[0] = d[0] / dist;
+        u[1] = d[1] / dist;
+        u[2] = d[2] / dist;
+        have_u = true;
+        unit.reset(make_point_nothrow(u[0], u[1], u[2]));
+        if (!unit) return nullptr;
+        distance.reset(PyFloat_FromDouble(dist));
+        if (!distance) return nullptr;
+    } else {
+        if (loc.materialize() < 0) return nullptr;
+        Own c[3];
+        for (int i = 0; i < 3; ++i) {
+            c[i].reset(relpos_attr_op(target, loc.obj.p, k->xyz[i], PyNumber_Subtract));
+            if (!c[i]) return nullptr;
+        }
+        diff.reset(PyObject_CallFunctionObjArgs(cls.p, c[0].p, c[1].p, c[2].p, nullptr));
+        if (!diff) return nullptr;
+        distance.reset(PyObject_CallMethodNoArgs(diff.p, k->length));
+        if (!distance) return nullptr;
+        const int near = relpos_test(distance.p, k->tiny, Py_LT);
+        if (near < 0) return nullptr;
+        if (near) {
+            PyObject* zero = relpos_new_point(*k, k->zero, k->zero, k->zero);
+            if (zero == nullptr) return nullptr;
+            return Py_BuildValue("(OONO)", diff.p, k->zero, zero, k->zero);
+        }
+        Own cls3(load_global(k->globals, k->builtins, k->tgpoint3));
+        if (!cls3) return nullptr;
+        Own q[3];
+        for (int i = 0; i < 3; ++i) {
+            Own a(PyObject_GetAttr(diff.p, k->xyz[i]));
+            if (!a) return nullptr;
+            q[i].reset(PyNumber_TrueDivide(a.p, distance.p));
+            if (!q[i]) return nullptr;
+        }
+        unit.reset(PyObject_CallFunctionObjArgs(cls3.p, q[0].p, q[1].p, q[2].p, nullptr));
+        if (!unit) return nullptr;
+        have_u = point_doubles(unit.p, u);
+    }
+    Pt fwd;
+    if (relpos_forward(self, *k, &fwd) < 0) return nullptr;
+    PyObject* angle = nullptr;
+    if (have_u && fwd.have) {
+        double cos_a = u[0] * fwd.v[0] + u[1] * fwd.v[1] + u[2] * fwd.v[2];
+        if (cos_a > 1.0)
+            cos_a = 1.0;
+        else if (cos_a < -1.0)
+            cos_a = -1.0;
+        angle = PyFloat_FromDouble(std::acos(cos_a));
+    } else {
+        if (fwd.materialize() < 0) return nullptr;
+        Own a(relpos_attr_op(unit.p, fwd.obj.p, k->xyz[0], PyNumber_Multiply));
+        if (!a) return nullptr;
+        Own b(relpos_attr_op(unit.p, fwd.obj.p, k->xyz[1], PyNumber_Multiply));
+        if (!b) return nullptr;
+        Own s(PyNumber_Add(a.p, b.p));
+        if (!s) return nullptr;
+        Own c(relpos_attr_op(unit.p, fwd.obj.p, k->xyz[2], PyNumber_Multiply));
+        if (!c) return nullptr;
+        Own cos_a(PyNumber_Add(s.p, c.p));
+        if (!cos_a) return nullptr;
+        const int above = relpos_test(cos_a.p, k->one, Py_GT);
+        if (above < 0) return nullptr;
+        if (above) {
+            cos_a.reset(Py_NewRef(k->one));
+        } else {
+            const int below = relpos_test(cos_a.p, k->minus_one, Py_LT);
+            if (below < 0) return nullptr;
+            if (below) cos_a.reset(Py_NewRef(k->minus_one));
+        }
+        angle = PyObject_CallOneArg(k->acos, cos_a.p);
+    }
+    if (angle == nullptr) return nullptr;
+    return Py_BuildValue("(OOON)", diff.p, distance.p, unit.p, angle);
 }
 
 // Test entries (tests/unit/test_stage4b_row_getters.py): `self.<field>`
@@ -2457,6 +3032,8 @@ const Fixed kFixed[] = {
     {"ShipSubsystem.GetMaxCondition", &get_max_condition, METH_NOARGS},
     {"ShipSubsystem.GetConditionPercentage", &get_condition_percentage, METH_NOARGS},
     {"ShipSubsystem.IsDisabled", &is_disabled, METH_NOARGS},
+    // GetRelativePositionInfo (Task 6).
+    {"ShipClass.GetRelativePositionInfo", &get_relative_position_info, METH_O},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
@@ -2622,6 +3199,10 @@ PyMethodDef kDefs[] = {
      "condition_register_property(cls): hold TGModelProperty's __getattr__ / "
      "_field_value for the condition getters' data-bag read "
      "(properties.py, after the class body)."},
+    {"relpos_register_vectors", fast<relpos_register_vectors>(), METH_FASTCALL,
+     "relpos_register_vectors(point_cls, matrix_cls): hold TGPoint3 / "
+     "TGMatrix3's members for GetRelativePositionInfo's fast path (math.py, "
+     "after both class bodies)."},
     {"method_getter_target", fast<method_getter_target>(), METH_FASTCALL,
      "method_getter_target(descr) -> None | (cls, method_name, reads): what "
      "an installed C getter descriptor calls (c_getters.install_all)."},

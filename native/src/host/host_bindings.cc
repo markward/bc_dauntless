@@ -5804,6 +5804,10 @@ PyObject* make_point_nothrow(double x, double y, double z) {
     return obj;
 }
 
+// The class make_point_nothrow builds (app_rows.h), or nullptr before
+// point_register. Borrowed: the layout holds it.
+PyTypeObject* registered_point_type() { return point_layout().type; }
+
 // New reference. Throws std::runtime_error (pybind: RuntimeError) when no
 // type is registered; a Python error from allocation becomes error_already_set.
 PyObject* make_point(double x, double y, double z) {
@@ -5922,6 +5926,10 @@ PyObject* make_matrix(const double m[9]) {
         *reinterpret_cast<PyObject**>(base + l.off[i]) = f[i];
     return obj;
 }
+
+// The class make_matrix builds (app_rows.h), or nullptr before
+// matrix_register. Borrowed: the layout holds it.
+PyTypeObject* registered_matrix_type() { return matrix_layout().type; }
 
 static void matrix_register_impl(py::object cls) {
     static const char* const names[9] = {"m00", "m01", "m02", "m10", "m11",
