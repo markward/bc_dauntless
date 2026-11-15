@@ -232,10 +232,12 @@ def test_set_at_without_a_row_stores_what_the_row_would_hold():
     nc.forget_rows()
     ShieldSubsystem._current_shields.set_at(sub, 0, "2.5")
     ShieldSubsystem._ramp_fraction.set_at(sub, 1, "0.25")
-    assert sub.__dict__["_current_shields"][0] == 2.5
-    assert type(sub.__dict__["_current_shields"][0]) is float
-    assert sub.__dict__["_ramp_fraction"][1] == 0.25
-    assert type(sub.__dict__["_ramp_fraction"][1]) is float
+    # Row-less, the owned getter reads the stored list itself.
+    assert "_nslot" not in sub.__dict__
+    assert sub._current_shields[0] == 2.5
+    assert type(sub._current_shields[0]) is float
+    assert sub._ramp_fraction[1] == 0.25
+    assert type(sub._ramp_fraction[1]) is float
     nc.register(sub, "Subsystem")
     assert "_nslot" in sub.__dict__
     assert sub._current_shields[0] == 2.5
