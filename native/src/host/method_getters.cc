@@ -57,6 +57,12 @@ struct Def {
     std::string name;
     std::string doc;
     PyMethodDef def{};
+    // A fixed getter's id (kFixed's static string), else nullptr. The
+    // descriptor's d_method is &def, so a fixed getter is identified by its
+    // own PyMethodDef, never by its function address: an identical-code-
+    // folding linker (MSVC Release /OPT:ICF) may give two getters with alike
+    // bodies one address (platform).
+    const char* fixed_id = nullptr;
 };
 std::vector<std::unique_ptr<Def>>& defs() {
     static std::vector<std::unique_ptr<Def>> v;
@@ -577,6 +583,13 @@ PyObject* test_echo_arg(PyObject* self, PyObject* arg) {
     return PyTuple_Pack(2, self, arg);
 }
 
+// One function behind two ids ("_test_shared_a", "_test_shared_b"): what an
+// identical-code-folding linker (MSVC Release /OPT:ICF) makes of two getters
+// whose bodies compile alike (GetWorldLocation / GetTranslate). Each id must
+// still be told apart (method_getter_target reads the descriptor's own
+// PyMethodDef, never the function address).
+PyObject* test_shared(PyObject* self, PyObject* /*unused*/) { return Py_NewRef(self); }
+
 // ── The store getters (Stage 4b Task 2) ───────────────────────────────────
 // ObjectClass.GetWorldLocation / GetTranslate, the six GetWorld*TG,
 // GetWorldRotation and GetRotation: the object's transform-store slot, named
@@ -693,11 +706,21 @@ const StoreCallees* store_callees() {
     Py_XDECREF(cls);
     Py_XDECREF(ts);
     Py_XDECREF(host);
+    auto drop = [](StoreCallees& x) {
+        Py_CLEAR(x.transform_point);
+        Py_CLEAR(x.store);
+        Py_CLEAR(x.get_rotation);
+        Py_CLEAR(x.get_rotation_col);
+    };
     if (n.get_rotation_col == nullptr) {
-        Py_XDECREF(n.transform_point);
-        Py_XDECREF(n.store);
-        Py_XDECREF(n.get_rotation);
+        drop(n);
         return nullptr;
+    }
+    // The imports run Python, which may have reached here again and filled
+    // `c` already: keep that set and let this one go (no leak, no swap).
+    if (c.get_rotation_col != nullptr) {
+        drop(n);
+        return &c;
     }
     c = n;
     return &c;
@@ -804,7 +827,8 @@ PyObject* store_position(PyObject* self) {
     return r;
 }
 
-// Two functions, so method_getter_target tells the two getters apart.
+// Two names for one body; method_getter_target tells them apart by their
+// descriptors' PyMethodDef (Def::fixed_id), even if a linker folds them.
 PyObject* get_world_location(PyObject* self, PyObject*) { return store_position(self); }
 PyObject* get_translate(PyObject* self, PyObject*) { return store_position(self); }
 
@@ -889,6 +913,8 @@ struct Fixed {
 const Fixed kFixed[] = {
     {"_test_combat_enabled", &test_combat_enabled, METH_NOARGS},
     {"_test_echo_arg", &test_echo_arg, METH_O},
+    {"_test_shared_a", &test_shared, METH_NOARGS},
+    {"_test_shared_b", &test_shared, METH_NOARGS},
     // The store getters (Task 2): c_getters._fixed()'s ObjectClass rows.
     {"ObjectClass.GetWorldLocation", &get_world_location, METH_NOARGS},
     {"ObjectClass.GetTranslate", &get_translate, METH_NOARGS},
@@ -943,6 +969,7 @@ PyObject* install_fixed_getter(PyObject*, PyObject* const* args, Py_ssize_t narg
     d->name = name_utf8;
     d->doc = doc_utf8;
     d->def = PyMethodDef{d->name.c_str(), f->fn, f->flags, d->doc.c_str()};
+    d->fixed_id = f->id;
     PyObject* descr = PyDescr_NewMethod(reinterpret_cast<PyTypeObject*>(cls), &d->def);
     if (descr == nullptr) return nullptr;
     defs().push_back(std::move(d));
@@ -989,7 +1016,8 @@ PyObject* slot_getter_pool(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 
 // method_getter_target(descr) -> None | (cls, method_name, reads): what a
 // descriptor made by install_slot_getter / install_global_call /
-// install_fixed_getter calls now, found by its C function: the class and
+// install_fixed_getter calls now, found by its C function (a fixed getter
+// by its PyMethodDef, Def::fixed_id): the class and
 // method name it was installed as, and the attribute it reads (or
 // "<global>.<call>()" for a global call, "fixed:<getter_id>" for a fixed
 // getter).
@@ -1001,8 +1029,22 @@ PyObject* method_getter_target(PyObject*, PyObject* const* args, Py_ssize_t narg
         return nullptr;
     }
     if (!Py_IS_TYPE(args[0], &PyMethodDescr_Type)) Py_RETURN_NONE;
-    const PyCFunction f =
-        reinterpret_cast<PyMethodDescrObject*>(args[0])->d_method->ml_meth;
+    const PyMethodDef* md = reinterpret_cast<PyMethodDescrObject*>(args[0])->d_method;
+    // A fixed getter: found by its own PyMethodDef (Def::fixed_id's note),
+    // its function possibly shared. The class and name are the descriptor's
+    // own (what PyDescr_NewMethod was given at install).
+    for (const auto& d : defs()) {
+        if (&d->def != md || d->fixed_id == nullptr) continue;
+        auto* descr = reinterpret_cast<PyDescrObject*>(args[0]);
+        PyObject* reads = PyUnicode_FromFormat("fixed:%s", d->fixed_id);
+        if (reads == nullptr) return nullptr;
+        return Py_BuildValue("(OON)", reinterpret_cast<PyObject*>(descr->d_type),
+                             descr->d_name, reads);
+    }
+    // The slot and global-call trampolines are told apart by address: each
+    // instance's body names its own g_slots[N] / g_calls[N], so no two are
+    // identical code and none can be folded together.
+    const PyCFunction f = md->ml_meth;
     for (std::size_t i = 0; i < g_used; ++i) {
         if (kTrampolines[i] != f) continue;
         const Slot& s = g_slots[i];
@@ -1014,16 +1056,6 @@ PyObject* method_getter_target(PyObject*, PyObject* const* args, Py_ssize_t narg
         PyObject* reads = PyUnicode_FromFormat("%U.%U()", s.global, s.call);
         if (reads == nullptr) return nullptr;
         return Py_BuildValue("(OON)", s.owner, s.method, reads);
-    }
-    // A fixed getter's function is shared, so the class and name are the
-    // descriptor's own (what PyDescr_NewMethod was given at install).
-    for (const Fixed& e : kFixed) {
-        if (e.fn != f) continue;
-        auto* descr = reinterpret_cast<PyDescrObject*>(args[0]);
-        PyObject* reads = PyUnicode_FromFormat("fixed:%s", e.id);
-        if (reads == nullptr) return nullptr;
-        return Py_BuildValue("(OON)", reinterpret_cast<PyObject*>(descr->d_type),
-                             descr->d_name, reads);
     }
     Py_RETURN_NONE;
 }

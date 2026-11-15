@@ -797,6 +797,25 @@ def test_install_all_checks_a_fixed_getter_and_records_it(monkeypatch):
     assert C().N(5)[1] == 5
 
 
+def test_two_ids_sharing_one_c_function_are_told_apart(monkeypatch):
+    """An identical-code-folding linker (MSVC Release /OPT:ICF) may give two
+    fixed getters with alike bodies ONE function address (GetWorldLocation /
+    GetTranslate). "_test_shared_a" and "_test_shared_b" are that case by
+    construction: each descriptor still reports its own id, and install_all
+    accepts both."""
+    C = _fixed_class(monkeypatch, "_ProbeFixedShared",
+                     [("A", "_test_shared_a"), ("B", "_test_shared_b")])
+    c_getters.install(C)
+    da, db = C.__dict__["A"], C.__dict__["B"]
+    assert _h.method_getter_target(da) == (C, "A", "fixed:_test_shared_a")
+    assert _h.method_getter_target(db) == (C, "B", "fixed:_test_shared_b")
+    c_getters.install_all()
+    assert c_getters.INSTALLED == (
+        (C, "A", "fixed:_test_shared_a"), (C, "B", "fixed:_test_shared_b"))
+    o = C()
+    assert o.A() is o and o.B() is o
+
+
 def test_install_all_raises_for_a_fixed_row_that_is_a_python_function(monkeypatch):
     C = _fixed_class(monkeypatch, "_ProbeFixedPy",
                      [("M", "_test_combat_enabled")])

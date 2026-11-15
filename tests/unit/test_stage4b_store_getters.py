@@ -268,17 +268,28 @@ def test_a_patched_objects_get_store_does_not_steer_the_getters(monkeypatch):
         getattr(o, name)()
 
 
-def test_each_call_returns_fresh_objects():
+@pytest.mark.parametrize("nan", [False, True])
+def test_each_call_returns_fresh_objects(nan):
+    """Each call builds a new result: a write to one leaves the next call's
+    and an earlier one's untouched. Checked by identity and bit pattern, so
+    a NaN in the pose does not make it vacuous."""
     o = ObjectClass()
-    o.SetTranslateXYZ(1.0, 2.0, 3.0)
+    v = _NAN if nan else 1.0
+    o.SetTranslateXYZ(v, 2.0, 3.0)
+    _h.transform_set_rotation(*o._xform, [v, 0.5, 0.25] * 3)
     for name in _GETTERS:
         a, b = getattr(o, name)(), getattr(o, name)()
         assert a is not b
         slots = _MATRIX_SLOTS if type(a) is TGMatrix3 else _POINT_SLOTS
-        a_vals = [getattr(a, s) for s in slots]
-        setattr(a, slots[0], 99.0)
-        assert [getattr(b, s) for s in slots] == a_vals or \
-            any(v != v for v in a_vals)
+        b_objs = [getattr(b, s) for s in slots]
+        bits = [_bits(f) for f in b_objs]
+        assert not any(getattr(a, s) is f for s, f in zip(slots, b_objs))
+        for s in slots:
+            setattr(a, s, 99.0)
+        assert all(getattr(b, s) is f for s, f in zip(slots, b_objs))
+        c = getattr(o, name)()
+        assert c is not a and c is not b
+        assert [_bits(getattr(c, s)) for s in slots] == bits
 
 
 def test_the_dict_shortcut_and_getattr_agree_for_a_shadowing_class():
