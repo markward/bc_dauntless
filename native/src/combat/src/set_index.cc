@@ -27,7 +27,11 @@ void SetIndex::bump(SetData& sd, int64_t target, int64_t delta) {
 void SetIndex::hold(IndexKey obj, IndexKey set, int64_t delta) {
     auto oi = objs_.find(obj);
     if (oi == objs_.end()) {
-        if (delta > 0) objs_[obj].held.emplace_back(set, delta);
+        if (delta > 0) {
+            ObjInfo& fresh = objs_[obj];
+            fresh.serial = next_serial_++;
+            fresh.held.emplace_back(set, delta);
+        }
         return;
     }
     auto& held = oi->second.held;
@@ -73,8 +77,13 @@ bool SetIndex::has_duplicates(IndexKey set) const {
 
 std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, IndexKey obj,
                                       bool is_ship, int64_t target_id, int64_t obj_id,
-                                      bool is_rock) {
-    if (objs_.count(obj)) {
+                                      bool is_rock, int64_t handle) {
+    // An object some set holds keeps its record's serial even when this add
+    // overwrites its own only entry (the record is dropped and made again
+    // below): it was held throughout.
+    std::optional<uint64_t> held_serial;
+    if (auto found = objs_.find(obj); found != objs_.end()) {
+        held_serial = found->second.serial;
         // Held elsewhere: equal to the stored values whenever the facade's
         // contract holds; applied through the re-counting path regardless.
         set_target(obj, target_id);
@@ -101,11 +110,16 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
         sd.by_ident[key] = seq;
     }
     link_entry(sd, obj, seq);
+    if (!objs_.count(obj)) {
+        ObjInfo& fresh = objs_[obj];
+        fresh.serial = held_serial ? *held_serial : next_serial_++;
+    }
     ObjInfo& oi = objs_[obj];
     oi.is_ship = is_ship;
     oi.is_rock = is_rock;
     oi.target = target_id;
     oi.id = obj_id;
+    oi.handle = handle;
     add_entry_contrib(sd, set, obj);
     return replaced;
 }
@@ -179,6 +193,35 @@ void SetIndex::set_is_rock(IndexKey obj, bool is_rock) {
     auto found = objs_.find(obj);
     if (found == objs_.end()) return;  // held by no set: add brings it
     found->second.is_rock = is_rock;
+}
+
+void SetIndex::set_handle(IndexKey obj, int64_t handle) {
+    auto found = objs_.find(obj);
+    if (found == objs_.end()) return;  // held by no set: add brings it
+    found->second.handle = handle;
+}
+
+void SetIndex::clear_handles() {
+    for (auto& [obj, oi] : objs_) oi.handle = kNoHandle;
+}
+
+std::optional<SetIndex::Record> SetIndex::record(IndexKey obj) const {
+    auto oi = objs_.find(obj);
+    if (oi == objs_.end()) return std::nullopt;
+    return Record{oi->second.is_ship, oi->second.is_rock, oi->second.handle,
+                  oi->second.serial};
+}
+
+std::vector<int64_t> SetIndex::handles(IndexKey set) const {
+    std::vector<int64_t> out;
+    auto si = sets_.find(set);
+    if (si == sets_.end()) return out;
+    out.reserve(si->second.entries.size());
+    for (auto& [seq, e] : si->second.entries) {
+        auto oi = objs_.find(e.obj);
+        out.push_back(oi == objs_.end() ? kNoHandle : oi->second.handle);
+    }
+    return out;
 }
 
 std::optional<SetIndex::ClassFlags> SetIndex::flags(IndexKey obj) const {

@@ -63,7 +63,6 @@ private:
 struct Names {
     PyObject* dict;                 // "__dict__"
     PyObject* get;                  // "get"
-    PyObject* nslot;                // "_nslot"
     PyObject* get_ai;               // "GetAI"
     PyObject* clear_ai;             // "ClearAI"
     PyObject* done_fired;           // "_done_event_fired"
@@ -202,7 +201,6 @@ const Names* names() {
     const S strs[] = {
         {&n->dict, "__dict__"},
         {&n->get, "get"},
-        {&n->nslot, "_nslot"},
         {&n->get_ai, "GetAI"},
         {&n->clear_ai, "ClearAI"},
         {&n->done_fired, "_done_event_fired"},
@@ -453,31 +451,6 @@ PyObject* cap_of(PyObject* game_time, PyObject* max_sleep, PyObject* globals) {
     return PyNumber_Add(game_time, prod.get());
 }
 
-// The ship's mirror row (its `__dict__["_nslot"]` as an exact int handle),
-// or -1: no dict, no handle, a non-int one. Stage 3c Task 9 (spec 5.1; our
-// design): the AI due stamp lives in that Object row, never in the dict.
-std::int64_t ship_row(PyObject* ship, const Names* n) {
-    Ref d(PyObject_GetAttr(ship, n->dict));
-    if (!d) {
-        PyErr_Clear();
-        return -1;
-    }
-    if (!PyDict_CheckExact(d.get())) return -1;
-    PyObject* h = PyDict_GetItemWithError(d.get(), n->nslot);
-    if (h == nullptr) {
-        PyErr_Clear();
-        return -1;
-    }
-    if (!PyLong_CheckExact(h)) return -1;
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
-    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return -1;
-    }
-    return v;
-}
-
 // Ships the roster refused because they had no live Object row: their tree
 // is not walked (native App layer Stage 3e Task 6, spec §4; our design --
 // before, they were walked every tick with no stamp kept). Only a test's
@@ -488,10 +461,10 @@ bool g_no_row_logged = false;
 
 // The ship's live Object row, or -1 (no handle, or one whose row is gone):
 // the roster refuses a -1 ship, counted (g_no_row) and logged once through
-// native_combat._log_once. Returns -2 with a Python error set when the log
-// call raised.
-std::int64_t admitted_row(PyObject* ship, const Names* n) {
-    const std::int64_t h = ship_row(ship, n);
+// native_combat._log_once. `h` is the handle the roster yielded with the
+// ship (the set index's, Stage 3e Task 7: no dict read). Returns -2 with a
+// Python error set when the log call raised.
+std::int64_t admitted_row(PyObject* ship, std::int64_t h) {
     if (h >= 0 && dauntless::combat::mirror().object(h) != nullptr) return h;
     ++g_no_row;
     if (!g_no_row_logged) {
@@ -529,14 +502,16 @@ PyObject* walk_due_of(std::int64_t h) {
     return PyFloat_FromDouble(v);
 }
 
-// Store `v` (a number) as the ship's due stamp, in its row as the walk
-// found it: re-read here, since the tree just walked is Python (a test's
-// forget_rows inside it leaves the ship with no row, which stores
-// nothing). Returns false with a Python error set when `v` is no number.
-bool set_walk_due(PyObject* ship, PyObject* v, const Names* n) {
+// Store `v` (a number) as the ship's due stamp, in its row as it is now:
+// the set index's handle for it, re-read here since the tree just walked
+// is Python (a test's forget_rows inside it leaves the ship with no row,
+// which stores nothing), or `found` (the handle the roster yielded) when no
+// set holds the ship any more (Stage 3e Task 7: no dict read). Returns
+// false with a Python error set when `v` is no number.
+bool set_walk_due(PyObject* ship, PyObject* v, std::int64_t found) {
     const double d = PyFloat_AsDouble(v);
     if (d == -1.0 && PyErr_Occurred()) return false;
-    const std::int64_t h = ship_row(ship, n);
+    const std::int64_t h = native_roster::current_handle(ship, found);
     if (h < 0) return true;
     try {
         dauntless::combat::mirror().set_f(
@@ -675,15 +650,19 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
     // the generator's frames held their lists)
     native_roster::NonRockShips roster;
     for (;;) {
+        std::int64_t handle = -1;  // the ship's row, from the set index
         {
-            PyObject* next = roster.next();
-            if (next == nullptr) break;
+            PyObject* next = roster.next(&handle);
+            if (next == nullptr) {
+                if (PyErr_Occurred()) return nullptr;
+                break;
+            }
             f.ship = Ref(next);  // the previous ship released here
         }
         // if defensive_cloak.is_defensive(ship): continue
         if (is_defensive(f.ship.get())) continue;
         // No live row: refused, not walked (Stage 3e Task 6; our design).
-        const std::int64_t row = admitted_row(f.ship.get(), n);
+        const std::int64_t row = admitted_row(f.ship.get(), handle);
         if (row == -2) return nullptr;
         if (row < 0) continue;
         // if max_sleep:
@@ -764,7 +743,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
                     if (lt < 0) return nullptr;
                     v = Ref(Py_NewRef(lt ? cap.get() : cur.get()));
                 }
-                if (!set_walk_due(f.ship.get(), v.get(), n)) return nullptr;
+                if (!set_walk_due(f.ship.get(), v.get(), handle)) return nullptr;
             }
         }
         // if status == US_DONE and not getattr(ai, "_done_event_fired", False):

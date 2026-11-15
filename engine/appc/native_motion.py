@@ -41,6 +41,13 @@ differentials install.
       ``motion_refusals["no_row"]`` / ``["dropped_ref"]``: the ship holds
       still that tick (our design). No Python motion body runs live; the
       frozen oracle (tests/helpers/oracle_motion.py) is the reference.
+  The walk holds no Python object (Stage 3e Task 7, spec 2026-11-14-
+  native-app-stage3e-close section 5; our design): its members are the set
+  index's keys, handles and flags, and a stop or a refusal comes back as a
+  handle, resolved here through the weak ``native_combat._registry``. A
+  ship collected mid-walk (only a warp row's Python can drop its last
+  reference) is still stepped natively, its row living until the drain;
+  only its warp step is skipped that tick (the ruling).
   The player's handle is read before every call. After a warp row's
   Python ran, the native walk re-reads the rest of the set from that
   set's snapshot (class, handle), so a handler inside a warp row's Python
@@ -173,17 +180,30 @@ def counts() -> dict:
     return out
 
 
+def _ship_of(handle):
+    """The object under a roster handle, from the weak
+    ``native_combat._registry`` (the native roster holds no Python object:
+    Stage 3e Task 7); None for -1 or an object collected mid-walk."""
+    return native_combat._registry.get(handle) if handle >= 0 else None
+
+
 def _refused(refused) -> None:
-    """Count the kernel's refusals ([(ship, reason)]) and say so once per
+    """Count the kernel's refusals ([(handle, reason)]) and say so once per
     reason."""
-    for ship, reason in refused:
+    for handle, reason in refused:
         why = REASONS[reason]
         key = _REFUSAL_KEYS[why]
         _refusals[key] += 1
+        if ("motion-refusal", key) in native_combat._logged_once:
+            continue
+        ship = _ship_of(handle)
+        name = ("a row-less ship" if ship is None and handle < 0
+                else "a collected ship" if ship is None
+                else repr(ship.GetName()))
         native_combat._log_once(
             ("motion-refusal", key),
-            "kernel M: refused %r (%s): the ship does not move this tick"
-            % (ship.GetName(), why))
+            "kernel M: refused %s (%s): the ship does not move this tick"
+            % (name, why))
 
 
 # ── The stage ────────────────────────────────────────────────────────────────
@@ -214,20 +234,31 @@ def step_all(dt: float) -> None:
         while True:
             # Includes the kernel's compute (motion.kernel).
             with _prof.scope("motion.step"):
-                stop, ship, refused, calls = step(_player_handle(), dt, mode)
+                stop, handle, refused, calls = step(_player_handle(), dt,
+                                                    mode)
             _counts["native_calls"] += calls
             if refused:
                 _refused(refused)
             if stop == DONE:
                 finished = True
                 return
-            # WARP_ROW, the one stop left.
+            # WARP_ROW, the one stop left. The stop is a handle (the native
+            # roster holds no Python object; Stage 3e Task 7): a ship
+            # collected mid-walk resolves to None, and its warp step, which
+            # needs the object, is skipped this tick; its row (live until
+            # the drain) is stepped natively, past its warp check (the
+            # ruling; our design).
+            ship = _ship_of(handle)
+            if ship is None:
+                mode = _RESUME_AT
+                continue
             _counts["motion_warp_rows"] += 1
             if warp_flight.step(ship, dt):
                 ship_motion._no_thrust(ship)
                 mode = _NEXT
             else:
                 mode = _RESUME_AT
+            del ship
     finally:
         if not finished:
             # A raise (the kernel's or a Python row's) left the walk's

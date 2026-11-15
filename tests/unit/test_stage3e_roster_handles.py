@@ -1,0 +1,564 @@
+"""Native App layer Stage 3e, Task 7 (spec 2026-11-14-native-app-stage3e-close
+§5, our design): the native rosters carry C++ handles, not Python objects.
+
+The set index records each member's mirror handle (`si::ObjInfo.handle`):
+pushed at the door (`set_index.on_added` passes `_nslot`), by
+`native_combat.register` (`set_index_set_handle`) and cleared by
+`forget_rows` (`set_index_clear_handles`). A roster member is plain data
+(key, handle, ship and rock flags) with NO reference held: the motion, rock
+drift, tractor and publish walks touch no Python object; a motion stop
+hands Python a handle, which it resolves through the weak
+`native_combat._registry`. The AI roster owns a reference only to the ship
+it admits, taken in next().
+
+Ruling (binding): a ship collected mid-walk is still stepped natively (its
+row lives until the next drain); only its Python hand-off (a warp row's
+`warp_flight.step`, its AI tick) is lost.
+
+The order is today's: `test_roster_order_equals_head_on_stock_scenes`
+compares a trace of every roster read, walk segment and warp stop on two
+stock scenes with the trace recorded on HEAD 39094f406, before the change,
+and checks the AI roster's ticks follow that roster's order.
+"""
+import gc
+import hashlib
+import json
+import sys
+import weakref
+
+import pytest
+
+import App
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_register"),
+    reason="native combat bindings not built")
+
+from engine.appc import ai_driver, ship_motion, warp_flight  # noqa: E402
+from engine.appc import native_combat as nc  # noqa: E402
+from engine.appc import native_motion as nm  # noqa: E402
+from engine.appc.ai import PlainAI  # noqa: E402
+from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
+from engine.appc.objects import PhysicsObjectClass  # noqa: E402
+from engine.appc.ships import ShipClass  # noqa: E402
+from engine.appc.subsystems import (  # noqa: E402
+    ImpulseEngineSubsystem, ShipSubsystem)
+from engine.appc.transform_store import get_store  # noqa: E402
+from engine.core.game import _set_current_game  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
+
+DT = 1.0 / 60.0
+MODEL = 0
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    _set_current_game(None)
+    App.g_kSetManager._sets.clear()
+    nc.reset()
+    nc.configure({})
+    yield
+    App.g_kSetManager._sets.clear()
+    nc.reset()
+    _set_current_game(None)
+
+
+# ── Scenes ───────────────────────────────────────────────────────────────────
+
+def _set(name):
+    pSet = App.SetClass_Create()
+    pSet.SetName(name)
+    App.g_kSetManager._sets[name] = pSet
+    return pSet
+
+
+def _ship(name, pSet, pos):
+    ship = ShipClass()
+    ship.SetName(name)
+    ies = ImpulseEngineSubsystem("Impulse Engines")
+    ship.SetImpulseEngineSubsystem(ies)
+    ies._max_condition = 100.0
+    ies._condition = 100.0
+    ies.SetMaxSpeed(6.3)
+    ies.SetMaxAccel(1.5)
+    ies.SetMaxAngularVelocity(0.28)
+    ies.SetMaxAngularAccel(0.12)
+    ies.TurnOn()
+    pod = ShipSubsystem("pod")
+    pod.SetMaxCondition(2600.0)
+    ies.AddChildSubsystem(pod)
+    ship.SetTranslateXYZ(*pos)
+    R = TGMatrix3()
+    R.MakeRotation(0.4 + 0.1 * len(name), TGPoint3(0.267, 0.534, 0.801))
+    ship.SetMatrixRotation(R)
+    pSet.AddObjectToSet(ship, name)
+    ship.SetSpeed(3.0, TGPoint3(0.2, 1.0, -0.1), MODEL)
+    ship.SetTargetAngularVelocityDirect(TGPoint3(0.05, -0.1, 0.2))
+    return ship
+
+
+class _Flight:
+    """A stand-in in-system warp flight (warp_flight.step is replaced)."""
+    speed_policy = "fixed"
+    ended_reason = None
+
+
+def _pose(ship):
+    p = ship.GetTranslate()
+    return (p.x, p.y, p.z)
+
+
+def _nslot(obj):
+    h = getattr(obj, "__dict__", {}).get("_nslot", -1)
+    return h if type(h) is int else -1
+
+
+def _refcounts(objs):
+    return [sys.getrefcount(o) for o in objs]
+
+
+def _refusals():
+    return {k: n for k, n in nm.counts()["motion_refusals"].items() if n}
+
+
+# ── Today's order, recorded on HEAD before the change ───────────────────────
+
+# sha256 of _trace's motion JSON, recorded on HEAD 39094f406 (the INCREF'd
+# rosters reading `_nslot`), by this very trace code. The AI ticks
+# themselves are not digested: how often a ship's AI ticks
+# depends on what the process ran before (measured: the scene's first run in
+# a fresh process ticks two ships fewer times than a later run, on HEAD's
+# recording too), so the AI roster is checked against the motion roster's
+# order instead (each tick's root AI ticks follow it, multiplicity kept).
+_HEAD = {
+    ("motion_branches", False):
+        "86041ad76d60509462634ff31039b3e7a18e010dd0a4c8cc10b6a34467db9d13",
+    ("k1_gameloop_ai", True):
+        "ec5bad7d1bc7ccde7ea596e798072d14bd8ae19acc87d39f9d0151041c82d181",
+}
+
+
+def _trace(name, ai, monkeypatch):
+    """Every native roster read of one stock scene: at each motion stage's
+    start both rosters (objects by name and first-seen number), at each warp
+    stop the non-rock roster, each walk segment (mode, stop, stopped ship,
+    kernel calls, refusals). With `ai`, each AI roster walk's root ticks are
+    matched against the non-rock roster read as the walk began. Returns
+    (motion digest, root AI ticks seen, AI ticks out of the roster's order,
+    rows whose handle is not _nslot)."""
+    from tests.helpers import golden_fight
+    seen = {}
+    ticks = []
+    bad = []
+
+    def canon(o):
+        return "%s#%d" % (o.GetName(), seen.setdefault(id(o), len(seen)))
+
+    def check(got):
+        for o, h in got:
+            if h != _nslot(o):
+                bad.append((o.GetName(), h, _nslot(o)))
+
+    real = nm.step_all
+
+    def spy(dt):
+        row = []
+        for kind in ("non_rock_ships", "ships"):
+            got = _h.combat_roster(kind)
+            row.append([canon(o) for o, _ in got])
+            check(got)
+        ticks.append(row)
+        return real(dt)
+
+    monkeypatch.setattr(nm, "step_all", spy)
+    real_wf = warp_flight.step
+
+    def wf_spy(ship, dt):
+        got = _h.combat_roster("non_rock_ships")
+        ticks.append(["stop", canon(ship), [canon(o) for o, _ in got]])
+        check(got)
+        return real_wf(ship, dt)
+    monkeypatch.setattr(warp_flight, "step", wf_spy)
+    real_ms = _h.combat_motion_step
+
+    def ms_spy(player, dt, mode):
+        out = real_ms(player, dt, mode)
+        stop, ship, refused, calls = out
+        if isinstance(ship, int):
+            ship = nc._registry.get(ship) if ship >= 0 else None
+        ticks.append(["seg", mode, stop, None if ship is None else canon(ship),
+                      calls, len(refused)])
+        return out
+    monkeypatch.setattr(_h, "combat_motion_step", ms_spy)
+    walk = {"roster": [], "at": 0}
+    ai_seen = [0]
+    disorder = []
+    real_all = ai_driver.tick_all_ai
+    real_ta = ai_driver.tick_ai
+
+    def all_spy(game_time):
+        got = _h.combat_roster("non_rock_ships")
+        check(got)
+        walk["roster"] = [id(o) for o, _ in got]
+        walk["at"] = 0
+        try:
+            return real_all(game_time)
+        finally:
+            walk["roster"] = []
+
+    def ta_spy(ai_obj, game_time):
+        sh = ai_obj.GetShip()
+        if sh is not None and walk["roster"] and sh.GetAI() is ai_obj:
+            ai_seen[0] += 1
+            try:
+                walk["at"] = walk["roster"].index(id(sh), walk["at"]) + 1
+            except ValueError:
+                disorder.append((sh.GetName(), len(ticks)))
+        return real_ta(ai_obj, game_time)
+    if ai:
+        monkeypatch.setattr(ai_driver, "tick_all_ai", all_spy)
+        monkeypatch.setattr(ai_driver, "tick_ai", ta_spy)
+    golden_fight.run_scene(name, golden_fight.SCENES[name].arm)
+    motion = hashlib.sha256(json.dumps(ticks).encode()).hexdigest()
+    return motion, ai_seen[0], disorder, bad
+
+
+@pytest.mark.parametrize("name,ai", sorted(_HEAD))
+def test_roster_order_equals_head_on_stock_scenes(name, ai, monkeypatch,
+                                                  tmp_path):
+    """The rosters' order (with multiplicity), the motion walk's segments
+    and its mid-walk warp stops (each followed by a rescan), and the AI
+    roster's ticks are exactly HEAD's; every row's handle is its _nslot."""
+    from tests.helpers import bc_assets
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
+    nc.reset()
+    try:
+        motion, ai_ticks, disorder, bad = _trace(name, ai, monkeypatch)
+    finally:
+        if _h.combat_k3_open():
+            _h.combat_k3_abandon()
+        if _h.combat_k2_open():
+            _h.combat_k2_abandon()
+    assert bad == []
+    assert motion == _HEAD[(name, ai)]
+    if ai:
+        assert ai_ticks > 1000, ai_ticks
+        assert disorder == []
+
+
+# ── No reference held ────────────────────────────────────────────────────────
+
+def test_the_motion_walk_holds_no_member_at_a_stop(monkeypatch):
+    """At a warp stop (Python running mid-walk) no member of any set has a
+    reference more than before the stage: the walk's snapshot is plain data.
+    The stopped ship reaches Python resolved from its handle."""
+    s1, s2 = _set("S1"), _set("S2")
+    a = _ship("A", s1, (0.01, 0.0, 0.0))
+    w = _ship("W", s1, (0.0, 0.01, 0.0))
+    c = _ship("C", s1, (0.0, 0.0, 0.01))
+    thing = PhysicsObjectClass()
+    s1.AddObjectToSet(thing, "Thing")
+    d = _ship("D", s2, (0.02, 0.0, 0.0))
+    w._insystem_warp_transit = _Flight()
+    watched = [a, c, thing, d]
+    during = []
+
+    def spy(ship, dt):
+        during.append((ship, _refcounts(watched)))
+        return True
+
+    monkeypatch.setattr(warp_flight, "step", spy)
+    before = _refcounts(watched)
+    ship_motion.tick_all_ship_motion(DT)
+    assert [s for s, _ in during] == [w]
+    assert during[0][1] == before
+    assert _refcounts(watched) == before
+
+
+def test_the_drift_tractor_and_publish_walks_leave_every_refcount():
+    """The rock drift stage, the tractor step and the publish read their
+    rosters with no reference taken or kept."""
+    from engine.rocks import motion as rock_motion
+    from engine.rocks.rock import RockClass_Create
+    pSet = _set("S")
+    a = _ship("A", pSet, (0.01, 0.0, 0.0))
+    rock = RockClass_Create(1.0, name="Rock")
+    rock.SetVelocity(TGPoint3(0.5, -0.25, 0.125))
+    pSet.AddObjectToSet(rock, "Rock")
+    thing = PhysicsObjectClass()
+    pSet.AddObjectToSet(thing, "Thing")
+    watched = [a, rock, thing]
+    before = _refcounts(watched)
+    p0 = _pose(rock)
+    rock_motion.tick_all(DT)
+    assert _pose(rock) != p0                    # the drift walk ran
+    ship_motion.tick_tractors(DT)
+    nm.publish_stage()
+    assert _refcounts(watched) == before
+
+
+_owner = {}
+
+
+def _ai_ship(name, pSet, pos):
+    ship = _ship(name, pSet, pos)
+    ai = PlainAI()
+    ship.SetAI(ai)
+    _owner[id(ai)] = weakref.ref(ship)
+    return ship
+
+
+def _ship_of(ai):
+    return _owner[id(ai)]()
+
+
+def test_the_ai_roster_holds_only_the_ship_it_ticks(monkeypatch):
+    """While one ship's AI ticks (Python), no other member of its set holds
+    a reference from the roster: only the admitted ship is owned."""
+    pSet = _set("S")
+    a = _ai_ship("A", pSet, (0.0, 0.0, 0.0))
+    b = _ai_ship("B", pSet, (5.0, 0.0, 0.0))
+    c = _ai_ship("C", pSet, (10.0, 0.0, 0.0))
+    thing = PhysicsObjectClass()
+    pSet.AddObjectToSet(thing, "Thing")
+    others = {a: [b, c, thing], b: [a, c, thing], c: [a, b, thing]}
+
+    def measure(ship):
+        # One frame shape for both reads (a comprehension's would differ).
+        return _refcounts(others[ship])
+
+    before = [measure(a), measure(b), measure(c)]
+    during = []
+    real = ai_driver.tick_ai
+
+    def spy(ai, game_time):
+        ship = _ship_of(ai)
+        during.append((ship.GetName(), measure(ship)))
+        return real(ai, game_time)
+
+    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    ai_driver.tick_all_ai(1.0)
+    assert during == list(zip(["A", "B", "C"], before))
+
+
+# ── Handles in the index ─────────────────────────────────────────────────────
+
+def test_roster_admits_a_ship_added_mid_mission():
+    """A ship built and added after the stage has run is a roster row with
+    its handle (>= 0, its _nslot, read from the index) and flies."""
+    pSet = _set("S")
+    a = _ship("A", pSet, (0.01, 0.0, 0.0))
+    for _ in range(3):
+        ship_motion.tick_all_ship_motion(DT)
+    b = _ship("B", pSet, (0.0, 0.02, 0.0))
+    assert _h.set_index_handles(pSet) == [_nslot(a), _nslot(b)]
+    rows = _h.combat_roster("non_rock_ships")
+    assert [(o, h) for o, h in rows] == [(a, _nslot(a)), (b, _nslot(b))]
+    assert all(h >= 0 for _o, h in rows)
+    p0 = _pose(b)
+    ship_motion.tick_all_ship_motion(DT)
+    assert _pose(b) != p0
+    assert _refusals() == {}
+
+
+def test_a_ship_registered_after_joining_a_set_gets_its_handle():
+    """A ship in a set with no row (forget_rows) reads -1 in the index;
+    registering it again pushes its new handle (set_index_set_handle), so
+    the roster hands the kernel its live row: no no_row refusal. (It does
+    not fly: its subsystems were re-registered while it had no row, so
+    their refs to it read -2 and the kernel refuses it dropped_ref, a
+    forget_row artefact.)"""
+    pSet = _set("S")
+    a = _ship("A", pSet, (0.01, 0.0, 0.0))
+    b = _ship("B", pSet, (0.0, 0.02, 0.0))
+    forget_row(b)
+    assert _h.set_index_handles(pSet) == [_nslot(a), -1]
+    nc.register(b, "Object")
+    assert _nslot(b) >= 0
+    assert _h.set_index_handles(pSet) == [_nslot(a), _nslot(b)]
+    assert [h for _o, h in _h.combat_roster("ships")] == [_nslot(a),
+                                                         _nslot(b)]
+    nm.reset()
+    ship_motion.tick_all_ship_motion(DT)
+    assert "no_row" not in _refusals()
+
+
+def test_set_handle_on_an_object_no_set_holds_is_a_no_op():
+    loose = PhysicsObjectClass()
+    held = _h.set_index_tracked()["objects"]
+    _h.set_index_set_handle(loose, 12345)
+    assert _h.set_index_tracked()["objects"] == held
+    pSet = _set("S")
+    pSet.AddObjectToSet(loose, "Loose")         # the door reads _nslot
+    assert _h.set_index_handles(pSet) == [_nslot(loose)]
+
+
+def test_an_object_under_two_identifiers_has_one_handle():
+    """The handle is per object: an object under two identifiers (or in two
+    sets) is one handle, read by each of its rows."""
+    s1, s2 = _set("S1"), _set("S2")
+    a = _ship("A", s1, (0.0, 0.0, 0.0))
+    s1.AddObjectToSet(a, "A2")
+    s2.AddObjectToSet(a, "A3")
+    h = _nslot(a)
+    assert _h.set_index_handles(s1) == [h, h]
+    assert _h.set_index_handles(s2) == [h]
+    _h.set_index_set_handle(a, h)               # same value: no change
+    forget_row(a)
+    assert _h.set_index_handles(s1) == [-1, -1]
+    assert _h.set_index_handles(s2) == [-1]
+
+
+def test_forget_rows_clears_every_handle():
+    pSet = _set("S")
+    a = _ship("A", pSet, (0.0, 0.0, 0.0))
+    b = _ship("B", pSet, (1.0, 0.0, 0.0))
+    assert -1 not in _h.set_index_handles(pSet)
+    nc.forget_rows()
+    _h.combat_clear()
+    assert _h.set_index_handles(pSet) == [-1, -1]
+    assert [h for _o, h in _h.combat_roster("ships")] == [-1, -1]
+    assert (_nslot(a), _nslot(b)) == (-1, -1)
+
+
+def test_clear_handles_binding_sets_every_handle_to_minus_one():
+    pSet = _set("S")
+    a = _ship("A", pSet, (0.0, 0.0, 0.0))
+    h = _nslot(a)
+    _h.set_index_clear_handles()
+    assert _h.set_index_handles(pSet) == [-1]
+    _h.set_index_set_handle(a, h)
+    assert _h.set_index_handles(pSet) == [h]
+
+
+def test_the_audit_checks_each_handle_against_nslot(monkeypatch):
+    """DAUNTLESS_SET_INDEX_AUDIT=1: GetClassObjectList asserts the index's
+    handle of every member equals its _nslot."""
+    pSet = _set("S")
+    a = _ship("A", pSet, (0.0, 0.0, 0.0))
+    _ship("B", pSet, (1.0, 0.0, 0.0))
+    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
+    assert len(pSet.GetClassObjectList(App.CT_SHIP)) == 2
+    h = _nslot(a)
+    _h.set_index_set_handle(a, h + 1)
+    try:
+        with pytest.raises(AssertionError, match="set index drift.*handle"):
+            pSet.GetClassObjectList(App.CT_SHIP)
+    finally:
+        _h.set_index_set_handle(a, h)
+    assert len(pSet.GetClassObjectList(App.CT_SHIP)) == 2
+
+
+# ── A mid-walk stop: the rescan and a collected ship ────────────────────────
+
+def test_a_mid_walk_stop_rereads_the_stopped_rows_handle(monkeypatch):
+    """Carried in from Task 5 (the reread_stop rescan's only test went with
+    the _drop tests). A warp row's Python changes every handle (forget_row
+    of a ship in a later set: the whole mirror re-made) and returns False
+    (resume AT the row): the walk re-reads the stopped row's handle and
+    those of the rest of its set, so the stopped ship and the one after it
+    fly natively on their new rows. Only the forgotten ship is refused."""
+    s1, s2 = _set("S1"), _set("S2")
+    a = _ship("A", s1, (0.01, 0.0, 0.0))
+    w = _ship("W", s1, (0.0, 0.01, 0.0))
+    c = _ship("C", s1, (0.0, 0.0, 0.01))
+    x = _ship("X", s2, (0.02, 0.0, 0.0))
+    w._insystem_warp_transit = _Flight()
+    old = {s: _nslot(s) for s in (a, w, c)}
+    calls = []
+
+    def spy(ship, dt):
+        calls.append(ship)
+        if len(calls) == 1:
+            forget_row(x)
+        return False
+
+    monkeypatch.setattr(warp_flight, "step", spy)
+    poses = {s: _pose(s) for s in (a, w, c, x)}
+    nm.reset()
+    ship_motion.tick_all_ship_motion(DT)
+    assert calls == [w]
+    assert all(_nslot(s) != old[s] for s in (a, w, c))
+    assert _h.set_index_handles(s1) == [_nslot(a), _nslot(w), _nslot(c)]
+    for s in (a, w, c):
+        assert _pose(s) != poses[s], s.GetName()
+    assert _pose(x) == poses[x]
+    assert _refusals() == {"no_row": 1}
+
+
+def test_a_ship_collected_mid_walk_is_still_stepped_natively(monkeypatch):
+    """Ruling: a warp row's Python deletes a later warp ship of the same set
+    and drops its last reference, so it is collected mid-walk. Its row
+    lives until the drain, so the walk still steps it natively (its
+    transform moves), but its own warp step, which needs the object, is
+    skipped this tick."""
+    pSet = _set("S")
+    a = _ship("A", pSet, (0.01, 0.0, 0.0))
+    w1 = _ship("W1", pSet, (0.0, 0.01, 0.0))
+    w2 = _ship("W2", pSet, (0.0, 0.0, 0.01))
+    c = _ship("C", pSet, (0.02, 0.0, 0.0))
+    w1._insystem_warp_transit = _Flight()
+    w2._insystem_warp_transit = _Flight()
+    xf = w2.__dict__["_xform"]
+    gone = weakref.ref(w2)
+    del w2
+    calls = []
+
+    def spy(ship, dt):
+        calls.append(ship.GetName())
+        if ship is w1 and len(calls) == 1:
+            pSet.DeleteObjectFromSet("W2")
+            gc.collect()
+            assert gone() is None
+        return True
+
+    monkeypatch.setattr(warp_flight, "step", spy)
+    p0 = get_store().get_positions([xf])[0]
+    nm.reset()
+    ship_motion.tick_all_ship_motion(DT)
+    assert calls == ["W1"]
+    assert get_store().get_positions([xf])[0] != p0     # stepped natively
+    assert _refusals() == {}
+    nc.drain()
+    p_c = _pose(c)
+    ship_motion.tick_all_ship_motion(DT)                # the next tick: A,
+    assert calls == ["W1", "W1"]                        # W1, C only
+    assert _pose(c) != p_c
+    del a
+
+
+def test_a_ship_collected_mid_ai_walk_is_not_ticked(monkeypatch):
+    """The AI roster's analogue: an earlier ship's AI tick deletes a later
+    ship and drops its last reference; the collected ship's AI (which needs
+    Python) is not ticked. A ship removed from its set but still alive is
+    ticked, as the snapshot rule says."""
+    pSet = _set("S")
+    a = _ai_ship("A", pSet, (0.0, 0.0, 0.0))
+    _ai_ship("B", pSet, (5.0, 0.0, 0.0))
+    c = _ai_ship("C", pSet, (10.0, 0.0, 0.0))
+    d = _ai_ship("D", pSet, (15.0, 0.0, 0.0))
+    gone = weakref.ref(pSet.GetObject("B"))
+    ticked = []
+    real = ai_driver.tick_ai
+
+    def spy(ai, game_time):
+        ship = _ship_of(ai)
+        ticked.append(ship.GetName())
+        if ship is a:
+            pSet.DeleteObjectFromSet("B")
+            pSet.RemoveObjectFromSet("C")       # alive: the test holds it
+            gc.collect()
+            assert gone() is None
+        return real(ai, game_time)
+
+    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    ai_driver.tick_all_ai(1.0)
+    assert ticked == ["A", "C", "D"]
+    assert ai_driver.roster_refusals() == {"no_row": 0}
+    del c, d

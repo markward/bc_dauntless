@@ -1187,6 +1187,11 @@ def _tick_all_ai_python(game_time: float) -> None:
     ``_defensive`` id set and each row's has_ai flag, where this body calls
     iter_non_rock_ships, is_defensive and GetAI. Kept Python on purpose: for
     stock ships both answer the same, which the walk differentials prove.
+    One case this body cannot show (native App layer Stage 3e Task 7; the
+    ruling): its generator's list holds every member, so no later ship can
+    be collected mid-walk here; the native roster holds only the ship it
+    yields, so a ship an earlier tick deletes AND drops the last reference
+    to is not ticked there (tests/unit/test_stage3e_roster_handles.py).
     """
     from engine.appc.ship_iter import iter_non_rock_ships
     from engine.appc import defensive_cloak

@@ -3517,6 +3517,11 @@ def register(obj, kind: str, finalize: bool = True) -> None:
         h = _h.combat_register(_kind(kind))
     d["_nslot"] = h
     _registry[h] = obj
+    # The native rosters read the handle from the set index (Stage 3e Task
+    # 7): a no-op unless obj joined a set before it had a row (stock never:
+    # ObjectClass registers in __init__; a re-registration after
+    # forget_rows).
+    _h.set_index_set_handle(obj, h)
     if kind == "Object":
         _part_registered(obj, h)
     if cls not in _k2_seen_set:
@@ -3561,6 +3566,7 @@ def forget_rows() -> None:
         obj.__dict__.pop("_nslot", None)
         obj.__dict__.pop("_native_pieces_state", None)
     _registry.clear()
+    _h.set_index_clear_handles()    # the rosters' handles (Stage 3e Task 7)
     _discard_pending_rows()
     _forget_part_caches()
     _part_pending.clear()

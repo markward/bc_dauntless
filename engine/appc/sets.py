@@ -605,6 +605,14 @@ class SetClass(TGEventHandlerObject):
                 raise AssertionError(
                     f"set index drift: set {self.GetName()!r}, class "
                     f"{class_type.__name__}: index {found!r} != scan {scan!r}")
+            # The rosters' handles (native App layer Stage 3e Task 7): the
+            # index's handle of every member is its _nslot.
+            want = [set_index._handle(o) for o in self._objects.values()]
+            held = set_index.handles(self)
+            if held != want:
+                raise AssertionError(
+                    f"set index drift: set {self.GetName()!r}: index "
+                    f"handles {held!r} != _nslot {want!r}")
         return found
 
     def GetNebula(self):

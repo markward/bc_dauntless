@@ -32,6 +32,7 @@ namespace dauntless::combat {
 using IndexKey = std::uintptr_t;  // object identity; 0 = none
 constexpr int64_t kNoTarget = -1;
 constexpr int64_t kNoId = -1;  // an object with no GetObjID()
+constexpr int64_t kNoHandle = -1;  // an object with no mirror row
 
 class SetIndex {
 public:
@@ -59,9 +60,16 @@ public:
     // add and by native_combat.reclassify (set_is_rock). It counts nothing;
     // the native rosters read it (flags) to leave rocks out (native App
     // layer Stage 3c, spec 2026-11-14 section 4.5).
+    //
+    // `handle` is the object's mirror row handle (its `__dict__["_nslot"]`,
+    // kNoHandle for none), read once by the facade at the door: ONE per
+    // object, shared by every entry of it (native App layer Stage 3e Task 7,
+    // spec 2026-11-14-native-app-stage3e-close section 5; our design). The
+    // native rosters read it instead of the object's dict.
     std::optional<IndexKey> add(IndexKey set, std::string_view ident, IndexKey obj,
                                 bool is_ship = false, int64_t target_id = kNoTarget,
-                                int64_t obj_id = kNoId, bool is_rock = false);
+                                int64_t obj_id = kNoId, bool is_rock = false,
+                                int64_t handle = kNoHandle);
     void mark_leaving(IndexKey set, std::string_view ident);
     std::optional<IndexKey> remove(IndexKey set, std::string_view ident);
     // Marks every current entry of `set` LEAVING (the contact view empties;
@@ -75,6 +83,13 @@ public:
     void set_target(IndexKey ship, int64_t target_id);
     void set_is_ship(IndexKey obj, bool is_ship);
     void set_is_rock(IndexKey obj, bool is_rock);
+    // The object's handle changed (native_combat.register gave it a row
+    // after it joined a set); a no-op for an object no set holds (add brings
+    // it).
+    void set_handle(IndexKey obj, int64_t handle);
+    // Every object's handle back to kNoHandle (native_combat.forget_rows:
+    // every row is gone).
+    void clear_handles();
 
     // An object's class flags as last pushed, while some set holds it;
     // nullopt for an object no set holds (its record is gone).
@@ -83,6 +98,24 @@ public:
         bool is_rock = false;
     };
     std::optional<ClassFlags> flags(IndexKey obj) const;
+    // What the native rosters read of an object, while some set holds it;
+    // nullopt for an object no set holds. `serial` names the record: a
+    // record is made when the first set takes the object and erased when the
+    // last lets it go, and each new one gets a serial never used before. So
+    // a reader holding a borrowed key and the serial it saw knows the key is
+    // still the SAME object, held throughout, exactly when the serial is
+    // unchanged: an object that left every set may be freed, and a new one
+    // may reuse its address (it would get a new serial).
+    struct Record {
+        bool is_ship = false;
+        bool is_rock = false;
+        int64_t handle = kNoHandle;
+        uint64_t serial = 0;
+    };
+    std::optional<Record> record(IndexKey obj) const;
+    // Every entry's object handle, in members() order (the audit compares
+    // them with `_nslot`). Empty for an unknown set.
+    std::vector<int64_t> handles(IndexKey set) const;
     // Every entry of `set` in dict slot order, with multiplicity, LEAVING
     // entries included: `list(set._objects.values())`. Empty for an unknown
     // set.
@@ -155,6 +188,8 @@ private:
         bool is_rock = false;
         int64_t target = kNoTarget;
         int64_t id = kNoId;
+        int64_t handle = kNoHandle;
+        uint64_t serial = 0;  // record(): unique per record, never reused
         std::vector<std::pair<IndexKey, int64_t>> held;  // (set, multiplicity), first-entry order
     };
 
@@ -168,6 +203,7 @@ private:
     std::unordered_map<IndexKey, SetData> sets_;
     std::vector<IndexKey> set_order_;
     std::unordered_map<IndexKey, ObjInfo> objs_;
+    uint64_t next_serial_ = 1;
 };
 
 }  // namespace dauntless::combat

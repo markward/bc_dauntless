@@ -10,21 +10,30 @@
 //    every write of that dict; copied, owned);
 //  - each set's _objects entries in dict slot order, with multiplicity (a
 //    ship under two identifiers, or in two sets, is ticked twice),
-//    snapshotted when the roster REACHES that set (owned references, taken
-//    with no Python in between): a ship an earlier ship's AI tick adds to a
-//    set not yet reached is ticked this tick, one it removes is not;
+//    snapshotted when the roster REACHES that set (plain data: keys,
+//    handles, flags, no reference held; Stage 3e Task 7): a ship an earlier
+//    ship's AI tick adds to a set not yet reached is ticked this tick, one
+//    it removes is not;
 //  - a member is yielded when its class flags in the index (pushed at add
 //    and by native_combat.reclassify, never an isinstance here) say it is a
 //    ship and not a rock, read when the member is reached, one at a time, as
 //    the generator's isinstance tests were (the motion cursor reads a set's
 //    rows when it reaches the set; the AI walk runs Python between every two
 //    ships, so this one does not).
-// The AI walk runs arbitrary SDK Python between two next() calls; nothing
-// here is borrowed across one.
+//  - a yielded ship is OWNED (a new reference, taken in next(): the roster
+//    calls Python for it); no other member is (Stage 3e Task 7, spec
+//    2026-11-14-native-app-stage3e-close section 5.4; our design). A member
+//    that left every set since its set was reached is found through
+//    native_combat._registry by its handle; one collected meanwhile is
+//    passed over (its AI needs Python; the ruling), as is a row-less one
+//    (the registry never had it).
+// The AI walk runs arbitrary SDK Python between two next() calls; no key is
+// trusted across one without the index record's serial.
 #pragma once
 
 #include <Python.h>
 
+#include <cstdint>
 #include <memory>
 
 namespace dauntless::host::native_roster {
@@ -36,14 +45,20 @@ public:
     NonRockShips(const NonRockShips&) = delete;
     NonRockShips& operator=(const NonRockShips&) = delete;
 
-    // The next ship, a NEW reference; nullptr once no set is left (no error
-    // is set; everything held is released by then, the reached set's members
-    // first, then the set order). Throws std::bad_alloc only.
-    PyObject* next();
+    // The next ship, a NEW reference, with its mirror handle (the index's:
+    // -1 for a row-less ship) in `*handle`; nullptr once no set is left (no
+    // error set; the set order is released by then) or when finding a
+    // member that left every set raised (the error set). Throws
+    // std::bad_alloc only.
+    PyObject* next(std::int64_t* handle);
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// The handle the set index holds for `obj` now (an owned, live object), or
+// `fallback` when no set holds it.
+std::int64_t current_handle(PyObject* obj, std::int64_t fallback);
 
 }  // namespace dauntless::host::native_roster

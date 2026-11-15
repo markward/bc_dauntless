@@ -27,12 +27,17 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
 - **Set order.** `App.g_kSetManager._sets`' values, pushed whole by every
   write of that dict (`push_set_order`, from sets._SetDict): the native
   rosters walk the sets in it.
+- **Handles.** Each object's mirror handle (`_nslot`, -1 for none), passed
+  at the door, pushed by `native_combat.register` and cleared by
+  `native_combat.forget_rows` (native App layer Stage 3e Task 7): the native
+  rosters carry it instead of the object.
 
 Kept in step by exactly three doors in engine/appc/sets.py
 (AddObjectToSet, RemoveObjectFromSet, DeleteObjectFromSet), the only writers
 of `_objects` (guarded by tests/unit/test_set_index.py). A write that bypasses
 them desyncs the index silently; `DAUNTLESS_SET_INDEX_AUDIT=1` makes
-GetClassObjectList compare against the old scan and raise on any difference.
+GetClassObjectList compare against the old scan, and each member's index
+handle against its `_nslot`, and raise on any difference.
 There is no Python copy to fall back to.
 
 Lifetime: exactly each set's own, never a reset call. Members are BORROWED
@@ -77,6 +82,24 @@ def _push(pSet) -> None:
     contact_refresh.mark_dirty("set")
 
 
+def _handle(obj) -> int:
+    """`obj`'s mirror handle for the native rosters: its
+    ``__dict__["_nslot"]`` when exactly an int, else -1 (native App layer
+    Stage 3e Task 7; our design). Read once, here at the door; one per
+    object (an object under two identifiers is one handle). A row made later
+    is pushed by native_combat.register (set_index_set_handle);
+    native_combat.forget_rows clears them all."""
+    d = getattr(obj, "__dict__", None)
+    h = -1 if d is None else d.get("_nslot", -1)
+    return h if type(h) is int else -1
+
+
+def handles(pSet) -> list:
+    """Each entry's handle as the index holds it, in `_objects` order (the
+    audit compares them with `_handle`)."""
+    return _h.set_index_handles(pSet)
+
+
 def on_added(pSet, identifier: str, obj, previous=None) -> None:
     """`pSet._objects[identifier] = obj` just ran (AddObjectToSet).
     `previous` is what the identifier held before, if anything (the caller
@@ -87,11 +110,13 @@ def on_added(pSet, identifier: str, obj, previous=None) -> None:
     seen_new = contact_new and _h.set_index_visible(pSet, obj)
     seen_prev = contact_prev and _h.set_index_visible(pSet, previous)
     own_id = target_id(obj)  # the id other ships' targets count it under
+    handle = _handle(obj)
     if isinstance(obj, _ShipClass):
         _h.set_index_add(pSet, identifier, obj, True, target_id(obj.GetTarget()),
-                         own_id, isinstance(obj, _rock_class()))
+                         own_id, isinstance(obj, _rock_class()), handle)
     else:
-        _h.set_index_add(pSet, identifier, obj, False, -1, own_id, False)
+        _h.set_index_add(pSet, identifier, obj, False, -1, own_id, False,
+                         handle)
     if ((contact_new and not seen_new)
             or (seen_prev and not _h.set_index_visible(pSet, previous))):
         _push(pSet)

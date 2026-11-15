@@ -6379,20 +6379,31 @@ bool contact_nonempty(Host& h, Key set) {
 //    iter_ships) or a ship that is not a rock (Kind::NonRockShips,
 //    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from
 //    the index (pushed at add and by native_combat.reclassify, never an
-//    isinstance here) when the row is scanned. An object no set holds any
-//    more keeps the flags it had when its set was reached (our design:
-//    Python's isinstance would also see a reclassification made while no
-//    set held it; no stock path makes one);
-//  - each row's handle is its __dict__["_nslot"] when that is exactly an
-//    int, else -1 (Python's `_handle`), read when the row is scanned.
+//    isinstance here) when the row is scanned;
+//  - each row's handle is the index's (pushed at the door from `_nslot`, by
+//    native_combat.register and cleared by forget_rows; Stage 3e Task 7),
+//    read when the row is scanned.
+// An object that left every set since its set was reached keeps the flags
+// and handle it had then (our design: Python's generator would still list
+// it; no stock path reclassifies or re-registers an object no set holds).
 // After a Python stop the motion walk re-scans the rest of the set it is in
 // from that set's snapshot (rescan_after), as native_motion._step_set did.
-// Members are OWNED references (the set-index contract: a borrowed key is
-// turned into one with no Python allocation in between), so a Python stop
-// may delete, add or reclassify anything. The AI roster (Task 10) shares
-// these rules with one difference, its own cursor (native_roster.h): it
-// tests each member's flags when it reaches that member, as the AI walk runs
-// Python between every two ships.
+//
+// A member is PLAIN DATA (native App layer Stage 3e Task 7, spec 2026-11-14-
+// native-app-stage3e-close section 5; our design): its borrowed key, the
+// handle, the flags and the index record's serial, with NO reference held.
+// The key is never dereferenced here. It is only looked up in the index,
+// and only while the record's serial is the one the snapshot saw is it
+// known to be the same object (held by a set throughout). A Python stop may
+// delete, add or reclassify anything, and may even let a later member be
+// collected: that member is still a row (its mirror row lives until the
+// next drain, which no stage runs), stepped natively; only its Python
+// hand-off is lost (ruling: the motion WARP_ROW resolves the handle through
+// native_combat._registry and skips a collected ship's warp step). The AI
+// roster (Task 10) shares these rules with one difference, its own cursor
+// (native_roster.h): it tests each member's flags when it reaches that
+// member, as the AI walk runs Python between every two ships, and it owns
+// a reference to each ship it yields (it calls Python for it).
 namespace roster {
 
 enum class Kind : int { Ships = 0, NonRockShips = 1, Rocks = 2 };
@@ -6407,64 +6418,47 @@ Kind parse_kind(const std::string& kind) {
 }
 
 struct Member {
-    py::object obj;
+    si::Key key = 0;           // borrowed; never dereferenced here
+    std::int64_t handle = -1;  // the mirror row, or -1
+    std::uint64_t serial = 0;  // the index record's, as the snapshot saw it
     bool ship = false;
     bool rock = false;
 };
 
-// Python's native_motion._handle: obj.__dict__["_nslot"] when it is exactly
-// an int, else -1. No Python runs (an interned-str lookup in an exact
-// dict). A dict not built yet holds no "_nslot" (registration writes it
-// through obj.__dict__). An int past int64 reads -1 (our design: the
-// registry never makes one).
-std::int64_t nslot(PyObject* o) {
-    PyObject* d = k0_dict_of(o);
-    if (d == nullptr) return -1;
-    PyObject* h = PyDict_GetItemWithError(d, k0_scan_names().nslot);
-    if (h == nullptr || !PyLong_CheckExact(h)) {
-        PyErr_Clear();
-        return -1;
-    }
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
-    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return -1;
-    }
-    return v;
+// Read `mb`'s flags and handle from the index now, when its record is the
+// one the snapshot saw; true then (the same object, held by a set since).
+// Otherwise the snapshot's copy stays and this is false.
+bool refresh(Member& mb) {
+    const auto r = si::host().ix.record(mb.key);
+    if (!r || r->serial != mb.serial) return false;
+    mb.ship = r->is_ship;
+    mb.rock = r->is_rock;
+    mb.handle = r->handle;
+    return true;
 }
 
-// Whether `mb` is a row of a `kind` roster: its flags read from the index
-// now, or kept from its snapshot when no set holds it any more.
-bool admits(Kind kind, Member& mb) {
-    const auto f = si::host().ix.flags(si::key_of(mb.obj));
-    if (f) {
-        mb.ship = f->is_ship;
-        mb.rock = f->is_rock;
-    }
+bool admits_flags(Kind kind, const Member& mb) {
     if (kind == Kind::Rocks) return mb.ship && mb.rock;  // iter_rocks
     return mb.ship && (kind == Kind::Ships || !mb.rock);
 }
 
-// Replace `members` with set `s`'s snapshot: the old members are released
-// BEFORE the index is read (a release can run a finaliser that changes it),
-// then the keys become owned references with no Python in between.
+// Replace `members` with set `s`'s snapshot. Plain data: nothing is owned,
+// so nothing is released and no Python can run.
 void snapshot(si::Key s, std::vector<Member>& members) {
-    {
-        std::vector<Member> old = std::move(members);
-        members.clear();
-    }
+    members.clear();
     auto& h = si::host();
     const std::vector<si::Key> keys = h.ix.members(s);
     members.reserve(keys.size());
     for (si::Key k : keys) {
         Member mb;
-        mb.obj = py::reinterpret_borrow<py::object>(si::member(k));
-        if (const auto f = h.ix.flags(k)) {
-            mb.ship = f->is_ship;
-            mb.rock = f->is_rock;
+        mb.key = k;
+        if (const auto r = h.ix.record(k)) {  // every member has one
+            mb.ship = r->is_ship;
+            mb.rock = r->is_rock;
+            mb.handle = r->handle;
+            mb.serial = r->serial;
         }
-        members.push_back(std::move(mb));
+        members.push_back(mb);
     }
 }
 
@@ -6488,11 +6482,10 @@ struct Cursor {
         sets = si::host().order;  // owned copies: Py_INCREF only
     }
 
-    // Released references can run finalisers: the vectors are moved out
+    // A released set can run its finaliser: the set order is moved out
     // first, so a finaliser re-entering finds the cursor empty.
     void clear() {
         std::vector<py::object> s = std::move(sets);
-        std::vector<Member> m = std::move(members);
         sets.clear();
         members.clear();
         pos.clear();
@@ -6502,11 +6495,13 @@ struct Cursor {
     }
 
     void rows_from(std::size_t first) {
-        for (std::size_t i = first; i < members.size(); ++i)
-            if (admits(kind, members[i])) {
+        for (std::size_t i = first; i < members.size(); ++i) {
+            refresh(members[i]);
+            if (admits_flags(kind, members[i])) {
                 pos.push_back(i);
-                handles.push_back(nslot(members[i].obj.ptr()));
+                handles.push_back(members[i].handle);
             }
+        }
     }
 
     // Reach the next set with at least one row (sets with none are passed);
@@ -6520,7 +6515,6 @@ struct Cursor {
             rows_from(0);
             if (!pos.empty()) return true;
         }
-        std::vector<Member> old = std::move(members);
         members.clear();
         return false;
     }
@@ -6533,11 +6527,13 @@ struct Cursor {
         const std::size_t from = pos[stop] + 1;
         pos.resize(stop + 1);
         handles.resize(stop + 1);
-        if (reread_stop) handles[stop] = nslot(row(stop));
+        if (reread_stop) {
+            Member& mb = members[pos[stop]];
+            refresh(mb);
+            handles[stop] = mb.handle;
+        }
         rows_from(from);
     }
-
-    PyObject* row(std::size_t i) const { return members[pos[i]].obj.ptr(); }
 };
 
 // The motion walk's cursor, across the Python stops of one stage. Never
@@ -6580,6 +6576,31 @@ Handles handles_of(Kind kind, bool object_rows_only) {
     return out;
 }
 
+// The object under `handle` in native_combat._registry (the weak handle ->
+// object map) as a NEW reference, or nullptr: none (collected, or never
+// registered) with no error set, or a raise with the error set. For a
+// member whose key can no longer be trusted (it left every set since the
+// snapshot): the handle is unique to its object, so this never finds
+// another.
+PyObject* registered(std::int64_t handle) {
+    static PyObject* s_mod = PyUnicode_InternFromString("engine.appc.native_combat");
+    static PyObject* s_reg = PyUnicode_InternFromString("_registry");
+    static PyObject* s_get = PyUnicode_InternFromString("get");
+    if (!s_mod || !s_reg || !s_get) return nullptr;
+    py::object key = py::reinterpret_steal<py::object>(PyLong_FromLongLong(handle));
+    if (!key) return nullptr;
+    py::object mod = py::reinterpret_steal<py::object>(PyImport_Import(s_mod));
+    if (!mod) return nullptr;
+    py::object reg = py::reinterpret_steal<py::object>(PyObject_GetAttr(mod.ptr(), s_reg));
+    if (!reg) return nullptr;
+    PyObject* o = PyObject_CallMethodOneArg(reg.ptr(), s_get, key.ptr());
+    if (o == Py_None) {
+        Py_DECREF(o);
+        return nullptr;
+    }
+    return o;
+}
+
 }  // namespace roster
 
 // combat_motion_step's modes (native_motion._START, _NEXT, _RESUME_AT, _END).
@@ -6593,17 +6614,14 @@ namespace dauntless::host::native_roster {
 struct NonRockShips::Impl {
     std::vector<py::object> sets;           // the set order as the roster began
     std::size_t next_set = 0;               // the next set to reach
-    std::vector<roster::Member> members;    // the reached set's snapshot
+    std::vector<roster::Member> members;    // the reached set's snapshot (plain)
     std::size_t at = 0;                     // the next member to test
 
-    // Released references can run finalisers: each vector is moved out
+    // A released set can run its finaliser: the set order is moved out
     // before it is released, so a finaliser finds the cursor consistent.
     void release_all() {
-        {
-            std::vector<roster::Member> m = std::move(members);
-            members.clear();
-            at = 0;
-        }
+        members.clear();
+        at = 0;
         std::vector<py::object> s = std::move(sets);
         sets.clear();
         next_set = 0;
@@ -6616,13 +6634,32 @@ NonRockShips::NonRockShips() : impl_(std::make_unique<Impl>()) {
 
 NonRockShips::~NonRockShips() { impl_->release_all(); }
 
-PyObject* NonRockShips::next() {
+PyObject* NonRockShips::next(std::int64_t* handle) {
     Impl& c = *impl_;
     for (;;) {
         while (c.at < c.members.size()) {
             roster::Member& mb = c.members[c.at++];
-            if (roster::admits(roster::Kind::NonRockShips, mb))
-                return Py_NewRef(mb.obj.ptr());
+            const bool held = roster::refresh(mb);
+            if (!roster::admits_flags(roster::Kind::NonRockShips, mb)) continue;
+            if (held) {
+                // The record the snapshot saw: the same object, held by a
+                // set throughout, so the key is alive. Owned now, with no
+                // Python since the record was read.
+                *handle = mb.handle;
+                return Py_NewRef(si::member(mb.key));
+            }
+            // It left every set since its set was reached: the key may be
+            // freed (or reused). The registry finds it while it is alive;
+            // a collected ship (or a row-less one, which the registry never
+            // had) is passed over: its AI needs Python (the ruling).
+            if (mb.handle < 0) continue;
+            PyObject* o = roster::registered(mb.handle);
+            if (o == nullptr) {
+                if (PyErr_Occurred()) return nullptr;
+                continue;
+            }
+            *handle = mb.handle;
+            return o;
         }
         if (c.next_set >= c.sets.size()) {
             c.release_all();
@@ -6631,6 +6668,11 @@ PyObject* NonRockShips::next() {
         c.at = 0;
         roster::snapshot(si::key_of(c.sets[c.next_set++]), c.members);
     }
+}
+
+std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
+    const auto r = si::host().ix.record(si::key_of(obj));
+    return r ? r->handle : fallback;
 }
 
 }  // namespace dauntless::host::native_roster
@@ -17369,7 +17411,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "The ShipClass and Nebula classes the contact view buckets by.");
     m.def("set_index_add",
           [](py::handle set, const std::string& ident, py::handle obj, bool is_ship,
-             std::int64_t target_id, std::int64_t obj_id, bool is_rock) {
+             std::int64_t target_id, std::int64_t obj_id, bool is_rock,
+             std::int64_t handle) {
               auto& h = si::host();
               if (h.ship_cls == nullptr)
                   throw std::logic_error("set index: set_index_configure first");
@@ -17380,7 +17423,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               // The replaced key (an overwrite) may already be freed by the
               // time this runs: it is never dereferenced.
               h.ix.add(s, ident, si::key_of(obj), is_ship, target_id, obj_id,
-                       is_rock);
+                       is_rock, handle);
               if (new_set) {
                   si::create_bucket(h, s, h.ship_cls);
                   si::create_bucket(h, s, h.nebula_cls);
@@ -17392,9 +17435,29 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("set"), py::arg("ident"), py::arg("obj"), py::arg("is_ship"),
           py::arg("target_id"), py::arg("obj_id"), py::arg("is_rock") = false,
+          py::arg("handle") = -1,
           "SetClass.AddObjectToSet, right after `_objects[ident] = obj`. "
           "`obj_id` is obj's own GetObjID() or -1; `is_rock` "
-          "isinstance(obj, RockClass) (the native rosters' rock flag).");
+          "isinstance(obj, RockClass) (the native rosters' rock flag); "
+          "`handle` obj's mirror handle (`_nslot`) or -1 (the rosters').");
+    // THE ROSTERS' HANDLES (native App layer Stage 3e Task 7, spec
+    // 2026-11-14-native-app-stage3e-close section 5; our design): one per
+    // object in the index, read by the native rosters instead of the dict.
+    m.def("set_index_set_handle",
+          [](py::handle obj, std::int64_t handle) {
+              si::host().ix.set_handle(si::key_of(obj), handle);
+          },
+          py::arg("obj"), py::arg("handle"),
+          "native_combat.register gave obj a row: its handle, for the "
+          "rosters (a no-op when no set holds obj).");
+    m.def("set_index_clear_handles",
+          [] { si::host().ix.clear_handles(); },
+          "native_combat.forget_rows: every object's handle back to -1.");
+    m.def("set_index_handles",
+          [](py::handle set) { return si::host().ix.handles(si::key_of(set)); },
+          py::arg("set"),
+          "Each entry's object handle in `_objects` order (the audit "
+          "compares it with `_nslot`; tests).");
     m.def("set_index_leaving",
           [](py::handle set, const std::string& ident) {
               si::host().ix.mark_leaving(si::key_of(set), ident);
@@ -18698,31 +18761,33 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // its warp check; either re-scans the rest of the set from its
         // snapshot first (classes and handles read again: a Python stop may
         // delete, retarget, create or reclassify a ship). END drops a walk
-        // a raise left behind. Returns (stop, ship at the stop or None,
-        // [(ship, reason) refused], kernel calls made).
+        // a raise left behind. Returns (stop, the stopped row's handle or
+        // -1, [(handle, reason) refused], kernel calls made): handles, not
+        // ships (Stage 3e Task 7: the roster holds no Python object; the
+        // driver resolves a handle through native_combat._registry).
         m.def("combat_motion_step",
               [](std::int64_t player, double dt, int mode) {
                   roster::Cursor& w = roster::motion_walk();
-                  std::vector<std::pair<py::object, int>> refusals;
+                  std::vector<std::pair<std::int64_t, int>> refusals;
                   std::int64_t calls = 0;
                   std::int64_t begin = 0;
                   bool resume = false;
-                  auto result = [&](int stop, py::object ship) {
+                  auto result = [&](int stop, std::int64_t row) {
                       py::list refused;
-                      for (auto& [o, why] : refusals)
-                          refused.append(py::make_tuple(o, why));
-                      return py::make_tuple(stop, ship, refused, calls);
+                      for (auto& [h, why] : refusals)
+                          refused.append(py::make_tuple(h, why));
+                      return py::make_tuple(stop, row, refused, calls);
                   };
                   const int done = static_cast<int>(cb::MotionStop::Done);
                   if (mode == kMotionWalkEnd) {
                       w.clear();
-                      return result(done, py::none());
+                      return result(done, -1);
                   }
                   if (mode == kMotionWalkStart) {
                       w.begin(roster::Kind::NonRockShips);
                       if (!w.next_set()) {
                           w.clear();
-                          return result(done, py::none());
+                          return result(done, -1);
                       }
                   } else if (mode == kMotionWalkNext ||
                              mode == kMotionWalkResumeAt) {
@@ -18751,15 +18816,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           ++calls;
                           for (const cb::MotionRefusal& f : r.refused)
                               refusals.emplace_back(
-                                  py::reinterpret_borrow<py::object>(
-                                      w.row(static_cast<std::size_t>(f.at))),
+                                  w.handles[static_cast<std::size_t>(f.at)],
                                   static_cast<int>(f.reason));
                           if (r.stop != cb::MotionStop::Done) {
                               w.at = r.at;
                               return result(
                                   static_cast<int>(r.stop),
-                                  py::reinterpret_borrow<py::object>(
-                                      w.row(static_cast<std::size_t>(r.at))));
+                                  w.handles[static_cast<std::size_t>(r.at)]);
                           }
                           if (!w.next_set()) break;
                           begin = 0;
@@ -18770,31 +18833,31 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       throw;
                   }
                   w.clear();
-                  return result(done, py::none());
+                  return result(done, -1);
               },
               py::arg("player"), py::arg("dt"), py::arg("mode"),
               "One motion stage's walk by kernel M over the native roster, "
-              "committed to the mirror rows: (stop, ship, refused, calls) "
-              "(native_motion.DONE / WARP_ROW; refused: [(ship, reason)] "
-              "rows passed over, nothing of them written, reason by "
-              "native_motion.REASONS). mode: native_motion._START / _NEXT "
-              "/ _RESUME_AT / _END.");
+              "committed to the mirror rows: (stop, handle, refused, calls) "
+              "(native_motion.DONE / WARP_ROW; handle: the stopped row's, "
+              "-1 at DONE; refused: [(handle, reason)] rows passed over, "
+              "nothing of them written, reason by native_motion.REASONS). "
+              "mode: native_motion._START / _NEXT / _RESUME_AT / _END.");
         // THE ROCK DRIFT STAGE (Stage 3c, Task 8; spec 2026-11-14 section
         // 4.5): gl.rock_motion's drift.step over every rock, in iter_rocks'
         // order (the native Rocks roster, one kernel call per set segment),
         // to the end: nothing stops it (a row-less rock is a refusal, NoRow,
         // since native App layer Stage 3e Task 6). START walks the stage;
-        // END drops a walk a raise left behind. Returns ([(rock, reason)]
-        // refused, kernel calls made).
+        // END drops a walk a raise left behind. Returns ([(handle, reason)]
+        // refused, kernel calls made) (Stage 3e Task 7: handles).
         m.def("combat_rock_drift_step",
               [](double dt, int mode) {
                   roster::Cursor& w = roster::drift_walk();
-                  std::vector<std::pair<py::object, int>> refusals;
+                  std::vector<std::pair<std::int64_t, int>> refusals;
                   std::int64_t calls = 0;
                   auto result = [&] {
                       py::list refused;
-                      for (auto& [o, why] : refusals)
-                          refused.append(py::make_tuple(o, why));
+                      for (auto& [h, why] : refusals)
+                          refused.append(py::make_tuple(h, why));
                       return py::make_tuple(refused, calls);
                   };
                   if (mode == kMotionWalkEnd) {
@@ -18820,8 +18883,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           ++calls;
                           for (const cb::MotionRefusal& f : r.refused)
                               refusals.emplace_back(
-                                  py::reinterpret_borrow<py::object>(
-                                      w.row(static_cast<std::size_t>(f.at))),
+                                  w.handles[static_cast<std::size_t>(f.at)],
                                   static_cast<int>(f.reason));
                           if (r.stop != cb::MotionStop::Done)
                               throw std::logic_error(
@@ -18837,7 +18899,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("dt"), py::arg("mode"),
               "The rock drift stage by kernel M over the native rock roster: "
-              "(refused, calls); mode native_motion._START / _END.");
+              "(refused [(handle, reason)], calls); mode native_motion._START "
+              "/ _END.");
         // Kernel M over explicit rows (tests: the kernel differentials):
         // one released_compute around motion_step alone, from rows[begin].
         // ValueError: `begin` out of range.
@@ -18867,6 +18930,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // read theirs in C++): [(object, handle)], kind "ships" (every ship
         // of every set, rocks included: iter_ships) or "non_rock_ships"
         // (iter_non_rock_ships).
+        // The keys are owned as each set is read: no Python runs between a
+        // set's snapshot and those INCREFs, so every key is a live member.
         m.def("combat_roster",
               [](const std::string& kind) {
                   roster::Cursor c;
@@ -18875,7 +18940,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   while (c.next_set())
                       for (std::size_t i = 0; i < c.pos.size(); ++i)
                           rows.emplace_back(
-                              py::reinterpret_borrow<py::object>(c.row(i)),
+                              py::reinterpret_borrow<py::object>(si::member(
+                                  c.members[c.pos[i]].key)),
                               c.handles[i]);
                   c.clear();
                   py::list out;

@@ -426,3 +426,58 @@ TEST(SetIndex, MembersAndClassFlags) {
     ix.add(S2, "d", D, true);                // add brings the flags
     EXPECT_FALSE(ix.flags(D)->is_rock);
 }
+
+// The rosters' handles (native App layer Stage 3e, Task 7): one per object,
+// shared by its entries, pushed at add and by set_handle, cleared whole, and
+// gone with the object's record. The record's serial is new each time a set
+// takes an object no set held, so a stale borrowed key is told apart.
+TEST(SetIndex, HandlesAndRecordSerials) {
+    SetIndex ix;
+    ix.add(S, "a", A, true, kNoTarget, kNoId, false, 70);
+    ix.add(S, "a2", A, true, kNoTarget, kNoId, false, 70);
+    ix.add(S, "c", C, false);  // no handle
+    ix.add(S2, "a3", A, true, kNoTarget, kNoId, false, 70);
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{70, 70, kNoHandle}));
+    EXPECT_EQ(ix.handles(S2), (std::vector<int64_t>{70}));
+    EXPECT_TRUE(ix.handles(CLS).empty());  // an unknown set
+    auto ra = ix.record(A);
+    ASSERT_TRUE(ra.has_value());
+    EXPECT_TRUE(ra->is_ship);
+    EXPECT_FALSE(ra->is_rock);
+    EXPECT_EQ(ra->handle, 70);
+    const uint64_t serial_a = ra->serial;
+    EXPECT_NE(serial_a, 0u);
+    EXPECT_NE(ix.record(C)->serial, serial_a);
+    ix.set_handle(C, 71);  // registered after joining
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{70, 70, 71}));
+    ix.set_handle(D, 72);  // held by no set: nothing
+    EXPECT_FALSE(ix.record(D).has_value());
+    ix.remove(S, "a");  // still held: same record
+    EXPECT_EQ(ix.record(A)->serial, serial_a);
+    ix.clear_handles();
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{kNoHandle, kNoHandle}));
+    EXPECT_EQ(ix.record(A)->handle, kNoHandle);
+    ix.set_handle(A, 73);
+    EXPECT_EQ(ix.handles(S2), (std::vector<int64_t>{73}));
+    // The last entry goes: the record goes; a later add makes a new one.
+    ix.remove(S, "a2");
+    ix.remove(S2, "a3");
+    EXPECT_FALSE(ix.record(A).has_value());
+    ix.add(S, "a", A, true, kNoTarget, kNoId, false, 74);
+    ASSERT_TRUE(ix.record(A).has_value());
+    EXPECT_NE(ix.record(A)->serial, serial_a);
+    EXPECT_EQ(ix.record(A)->handle, 74);
+    // An overwrite by another object: the replaced one's record goes with
+    // its last entry, the new one's record is made.
+    const uint64_t serial_c = ix.record(C)->serial;
+    ix.add(S, "c", D, true, kNoTarget, kNoId, false, 75);
+    EXPECT_FALSE(ix.record(C).has_value());
+    EXPECT_EQ(ix.record(D)->handle, 75);
+    EXPECT_NE(ix.record(D)->serial, serial_c);
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{75, 74}));
+    // reset forgets every record (and every serial stays unused).
+    ix.reset();
+    EXPECT_FALSE(ix.record(D).has_value());
+    ix.add(S, "c", C, false);
+    EXPECT_NE(ix.record(C)->serial, serial_c);
+}
