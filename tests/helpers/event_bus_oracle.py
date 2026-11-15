@@ -22,9 +22,13 @@ type: the tables hold the real one; a copy below is installed only if events
 no longer defines it).
 
 EVOLUTION RULE (as tests/helpers/ai_walker_oracle.py): a change to the bus's
-behaviour changes this oracle in the same commit. While a body still exists in
-Python in events.py, ``compare_with_events`` (run by the differential's test
-file) fails on any drift between the two.
+BEHAVIOUR changes this oracle in the same commit. A PORT never edits an oracle
+body: when a Stage 4d task replaces a body with C, or turns it into a thin
+call into C, it adds the body's ``"Owner.attr"`` to :data:`PORTED` (so
+``compare_with_events`` stops comparing it) and leaves the text here as it
+is. While a body still exists in Python in events.py and is not PORTED,
+``compare_with_events`` (run by the differential's test file) fails on any
+drift between the two.
 
 It cannot run as a standalone module: the bodies read events' module globals
 (``_freed_types``, ``_SWEEP_SMALL``, ``_HandlerList``, ``TGEventHandlerObject``
@@ -47,6 +51,11 @@ import textwrap
 import types
 
 _MISSING = object()
+
+#: "Owner.attr" entries of INSTALL_PLAN whose events.py body a port has
+#: replaced (by C, or by a thin Python call into C). compare_with_events
+#: skips them; their oracle text stays exactly as frozen.
+PORTED = frozenset()
 
 #: What :func:`installed` binds, in order: (owner, attribute, oracle source).
 #: owner "events" is the module; anything else is a class in events. The
@@ -170,13 +179,26 @@ def snapshot_bindings():
 #: Module data the bodies read, installed only when events lacks them (a
 #: later task may move them into C++): the oracle then keeps its own.
 def _fallback_globals():
+    import sys
+    import traceback
+    import weakref
+    from engine.core import stub_telemetry
+    from engine.core.ids import unregister
     return {
         "_HandlerList": _HandlerList,
-        "_WeakRef": __import__("weakref").ref,
+        "_WeakRef": weakref.ref,
         "_freed_types": {},
         "_freed_carry": {},
         "_SWEEP_SMALL": 64,
         "_PRUNE_FLOOR": 32,
+        "sys": sys,
+        "traceback": traceback,
+        "weakref": weakref,
+        "_release_id": unregister,
+        "stub_telemetry": stub_telemetry,
+        "_warned_event_types": set(),
+        "_undefined_event_types": {},
+        "_register_undefined_atexit": lambda: None,
     }
 
 
@@ -231,6 +253,8 @@ def compare_with_events():
     events = _events()
     checked, mismatched = 0, []
     for owner, attr, key in INSTALL_PLAN:
+        if "%s.%s" % (owner, attr) in PORTED:
+            continue
         cur = _current(events, owner, attr)
         fn = cur.__func__ if isinstance(cur, staticmethod) else cur
         if not isinstance(fn, types.FunctionType):

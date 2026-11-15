@@ -69,19 +69,106 @@ def test_fuzz_oracle_matches_live():
                      "seed %d" % seed)
 
 
-def test_fuzz_reaches_every_op():
-    """The default seed range exercises every top-level op and every
-    in-handler action at least once (coverage of spec §2.1)."""
-    seen_ops, seen_actions = set(), set()
-    for seed in range(_SEED0, _SEED0 + min(_SEEDS, 200)):
-        trace = diff.run(seed, "live")
-        for row in trace:
-            if row[0] == "op":
-                seen_ops.add(row[1])
-            elif row[0] == "act":
-                seen_actions.add(row[1])
-    assert set(diff.OPS) <= seen_ops, set(diff.OPS) - seen_ops
-    assert set(diff.ACTIONS) <= seen_actions, set(diff.ACTIONS) - seen_actions
+#: Seeds the reach floors below are measured over (fixed, so the floors
+#: keep their meaning whatever DAUNTLESS_EVENT_BUS_SEEDS is).
+_REACH_SEEDS = range(0, 300)
+
+#: Minimum counts over _REACH_SEEDS. Measured 2026-11-15 (fix round 1); each
+#: floor is about 40% of the measured count, so a change that starves a path
+#: fails here instead of quietly thinning the differential.
+_TRACE_FLOORS = {
+    "handler calls": 2500,
+    "act free_owner": 70,          # owner freed mid-walk
+    "act free_filter": 70,         # filter freed mid-walk
+    "act set_destination": 150,    # SetDestination mid-dispatch
+    "act remove": 140,             # removal mid-dispatch
+    "act register": 140,           # registration mid-dispatch
+    "act nested_post": 100,        # nested AddEvent
+    "act repost_current": 50,
+    "act nested_passes": 30,
+    "act process_other": 80,       # ProcessEvent on another object
+    "act outside_drop": 40,        # ai_teardown's drop mid-dispatch
+    "act outside_insert_first": 25,
+    "states with _freed_carry": 15,
+    "states with _freed_types": 3,
+    "stderr logged": 50,
+    "id reuse reborn": 100,
+}
+_ORACLE_FLOORS = {
+    "stale_dedupe": 70,
+    "registration_prune": 700,
+    "remove_keeps_index": 100,
+    "func_prune_dead_filter": 150,
+    "method_prune": 70,
+    "sweep_drop": 12,
+    "sweep_carry": 2,
+    "sweep_no_list": 1,
+    "handler_key_dead_filter": 1,
+    "freed_recorded": 180,
+    "chain_skip_unresolvable": 15,
+    "chain_ran_to_end": 40,
+    "func_failure_logged": 20,
+    "method_failure_logged": 25,
+    "weak_filter_strong": 30,
+    "owner_not_weakrefable": 300,
+}
+
+
+def _trace_counts(seeds):
+    counts = dict.fromkeys(_TRACE_FLOORS, 0)
+    ops, actions, silent = set(), set(), 0
+    for seed in seeds:
+        calls = 0
+        for row in diff.run(seed, "live"):
+            kind = row[0]
+            if kind == "call":
+                calls += 1
+            elif kind == "op":
+                ops.add(row[1])
+            elif kind == "act":
+                actions.add(row[1])
+                key = "act " + row[1]
+                if key in counts:
+                    counts[key] += 1
+            elif kind == "state":
+                counts["states with _freed_carry"] += bool(row[4])
+                counts["states with _freed_types"] += bool(row[3])
+            elif kind == "stderr":
+                counts["stderr logged"] += 1
+            elif kind == "id_reuse" and len(row) == 3 and row[2] != "alive":
+                counts["id reuse reborn"] += 1
+        counts["handler calls"] += calls
+        silent += calls == 0
+    return counts, ops, actions, silent
+
+
+def test_fuzz_reach():
+    """The fuzz reaches populated dispatch: every op and in-handler action,
+    the re-entrant paths in volume (floors above), and few seeds that call
+    no handler at all."""
+    counts, ops, actions, silent = _trace_counts(_REACH_SEEDS)
+    assert set(diff.OPS) <= ops, set(diff.OPS) - ops
+    assert set(diff.ACTIONS) <= actions, set(diff.ACTIONS) - actions
+    low = {k: (counts[k], floor) for k, floor in _TRACE_FLOORS.items()
+           if counts[k] < floor}
+    assert not low, low
+    assert silent <= len(_REACH_SEEDS) // 20, silent
+
+
+def test_fuzz_reaches_the_bus_branches():
+    """Branch reach, counted by tracing the ORACLE's lines (frozen, so the
+    counts mean the same after the C ports)."""
+    counts = diff.oracle_reach(seeds=_REACH_SEEDS)
+    low = {k: (counts[k], floor) for k, floor in _ORACLE_FLOORS.items()
+           if counts[k] < floor}
+    assert not low, low
+
+
+def test_every_marked_branch_is_reached_by_fuzz_or_a_named_case():
+    fuzz = diff.oracle_reach(seeds=range(0, 60))
+    cases = diff.oracle_reach(cases=sorted(diff.CASES))
+    missed = [k for k in diff.ORACLE_MARKERS if not fuzz[k] and not cases[k]]
+    assert not missed, missed
 
 
 # -- named cases ----------------------------------------------------------
@@ -156,7 +243,7 @@ def test_added_mid_dispatch_does_not_see_the_current_event():
 def test_rf3_destination_raise_propagates_and_skips_broadcasts():
     trace = diff.run_case("rf3_destination_raises", "oracle")
     assert _calls(trace) == ["_fz_bus_h.f0"]
-    assert ("result", "AddEvent", "raise", "ValueError") in trace
+    assert ("result", "AddEvent", "raise", "ValueError", "dest") in trace
     assert ("released", True) in trace
 
 
@@ -194,23 +281,82 @@ def test_rf4_owner_kept_alive_by_the_walk_until_it_moves_on():
 def test_rf5_deep_chain_raises_recursion_error_never_crashes():
     trace = diff.run_case("rf5_deep_call_next_chain", "oracle")
     assert ("result", "ProcessEvent:short", "ok", None) in trace
-    assert ("result", "ProcessEvent:deep", "raise", "RecursionError") in trace
+    assert ("result", "ProcessEvent:deep", "raise", "RecursionError",
+            None) in trace
 
 
-def test_rf5_recursion_depth_class():
-    """The longest CallNextHandler chain that completes under a fixed
-    recursion limit is within a factor of two of the oracle's (the 'same
-    depth class' of the plan's Review Focus 5; Python today is exact)."""
-    ref = diff.max_chain_depth("oracle")
-    got = diff.max_chain_depth("live")
+def test_rf5_deep_unresolvable_chain_raises_recursion_error():
+    """3000 skipped names: the oracle recurses once per skip (no handler
+    frame), so the C skip must hit the limit too, never the C stack."""
+    trace = diff.run_case("rf5_deep_unresolvable_chain", "oracle")
+    assert ("result", "ProcessEvent:short", "ok", None) in trace
+    assert ("result", "ProcessEvent:deep", "raise", "RecursionError",
+            None) in trace
+
+
+@pytest.mark.parametrize("unresolvable", [False, True],
+                         ids=["call-next", "unresolvable"])
+def test_rf5_recursion_depth_class(unresolvable):
+    """The longest chain that completes under a fixed recursion limit is
+    within a factor of two of the oracle's (our reading of the plan's
+    'same depth class', Review Focus 5); Python today is exact.
+
+    Platform: on CPython 3.11 Py_EnterRecursiveCall shares the Python
+    recursion limit, so a C hop and a Python frame count alike. From 3.12
+    C recursion has its own limit, and this ratio reads differently."""
+    ref = diff.max_chain_depth("oracle", unresolvable=unresolvable)
+    got = diff.max_chain_depth("live", unresolvable=unresolvable)
     assert ref / 2 <= got <= ref * 2, (ref, got)
 
 
 def test_getattr_suppresses_only_attribute_error():
     trace = diff.run_case("getattr_only_attribute_error", "oracle")
     assert ("result", "AddEvent:attr", "ok", None) in trace
-    assert ("result", "AddEvent:key", "raise", "KeyError") in trace
-    assert ("result", "ProcessEvent:key", "raise", "KeyError") in trace
+    assert ("result", "AddEvent:key", "raise", "KeyError", "'key_prop'") in trace
+    assert ("result", "ProcessEvent:key", "raise", "KeyError",
+            "'key_prop'") in trace
+
+
+def test_outside_drop_mid_dispatch_respects_the_snapshots():
+    trace = diff.run_case("outside_drop_mid_dispatch", "oracle")
+    # Dropped by f0: f1 still runs (func snapshot), m1 does not (the method
+    # list is snapshotted after the func walk).
+    assert _calls_of(trace, "AddEvent") == ["_fz_bus_h.f0", "_fz_bus_h.f1",
+                                            "Owner.m0"]
+    # Dropped by m2 inside the method walk: m3 still runs.
+    assert _calls_of(trace, "AddEvent:method-walk") == ["Owner.m2", "Owner.m3"]
+
+
+def test_dead_filter_left_out_of_a_rebuilt_index():
+    trace = diff.run_case("handler_key_dead_filter_reindex", "oracle")
+    final = trace[-1]
+    method = dict(final[1]["method"])
+    # The unfiltered (W0, m0) was appended once (the second deduped); the
+    # dead-filtered entry was pruned by the post.
+    assert [(e[0], e[1], e[2]) for e in method[1001]["entries"]] == [
+        ("W0", "m0", None)]
+    assert _calls(trace) == ["Owner.m0"]
+
+
+def test_wrapper_overrides_are_called():
+    trace = diff.run_case("wrapper_overrides", "oracle")
+    rows = [r for r in trace if r[0] in ("GetPyWrapper", "_owner_gone",
+                                         "call")]
+    assert ("GetPyWrapper", "W5") in rows and ("_owner_gone", "W6") in rows
+    # W5's override answers PA, so PA receives W5's event.
+    assert ("call", "Owner.m0", "PA") == rows[rows.index(("GetPyWrapper",
+                                                          "W5")) + 1][:3]
+
+
+def test_normal_post_releases_the_event_and_validation_is_compared():
+    trace = diff.run_case("non_int_stub_key", "oracle")
+    states = [r for r in trace if r[0] == "state"]
+    assert all(s[5] is True for s in states)        # released by AddEvent
+    warned, undefined, hits = states[0][6]
+    assert warned == ["ET_FZ_STUB"]
+    assert undefined[0][0] == "ET_FZ_STUB" and \
+        "AddBroadcastPythonFuncHandler(_fz_bus_h.f0)" in undefined[0][1]
+    assert hits and hits[0][0] == ("EventType", "ET_FZ_STUB")
 
 
 def test_top_window_is_skipped_as_a_destination():
@@ -233,16 +379,27 @@ def test_differential_catches_mutant(mutant):
 
 
 def test_no_state_left_behind():
+    import copy
     import gc
     import sys
     from engine.appc import events
-    limit, gc_on = sys.getrecursionlimit(), gc.isenabled()
+    from engine.core import stub_telemetry
+    limit, gc_on, err = sys.getrecursionlimit(), gc.isenabled(), sys.stderr
     tables = diff.table_objects()
+    undefined = copy.deepcopy(events._undefined_event_types)
+    warned = set(events._warned_event_types)
+    telemetry = (stub_telemetry.ENABLED, dict(stub_telemetry._attr_hits))
     diff.run(_SEED0, "live")
     diff.run_case("rf5_deep_call_next_chain", "oracle")
+    diff.run_case("non_int_stub_key", "live")
     assert sys.getrecursionlimit() == limit
     assert gc.isenabled() == gc_on
+    assert sys.stderr is err
+    assert diff._W is None
     assert all(a is b for a, b in zip(diff.table_objects(), tables))
     assert events._freed_types == {} and events._freed_carry == {}
-    assert "_fz_bus_h" not in sys.modules
+    assert events._undefined_event_types == undefined
+    assert events._warned_event_types == warned
+    assert (stub_telemetry.ENABLED, dict(stub_telemetry._attr_hits)) == telemetry
+    assert diff.MOD1 not in sys.modules and diff.MOD2 not in sys.modules
     assert events._SWEEP_SMALL == 64 and events._PRUNE_FLOOR == 32
