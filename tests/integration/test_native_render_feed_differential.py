@@ -2015,6 +2015,11 @@ def test_combat_stress_64_lockstep(monkeypatch, tmp_path, make_iid):
     for item, c in got["counts"].items():
         assert c["native_ships"] > 0 and c["python_ships"] == 0 \
             and c["path_changes"] == 0, (item, got["counts"])
+    # Stage 3e Task 9: this is the render feed's only stock pin (no golden
+    # scene reaches it), so every refusal key must read 0 too.
+    from engine.appc import native_render_feed as nrf
+    for item, why in nrf.refusals().items():
+        assert not any(why.values()), (item, nrf.refusals())
     # The fight reached the items after the first frame's full push: a
     # damaged region dimmed (glow), a dying hull went dark (ships), and
     # dying ships' emitter lights went out.

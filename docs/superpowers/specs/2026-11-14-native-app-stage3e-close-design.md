@@ -1,6 +1,7 @@
 # Native App layer Stage 3e: close Stage 3 (no row-less objects, no `_drop`)
 
-**Status:** design. Mark, 2026-11-14: "Onto stage e"; like-for-like Stage 3
+**Status:** built (Task 9, 2026-11-15); closed pending Mark's live checks and
+the launches in §9. Design. Mark, 2026-11-14: "Onto stage e"; like-for-like Stage 3
 parts need no spec or plan approval. Branch `ws/native-app-stage3e-close`
 from `project/native-app-layer` 6958afe53 (release/0.4 + stages 0-2 + 3a-3d;
 worktree `.claude/worktrees/native-app-stage0`). 3a-3d are built and

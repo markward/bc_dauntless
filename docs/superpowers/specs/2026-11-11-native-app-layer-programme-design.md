@@ -1,7 +1,8 @@
 # Native App layer programme: C++ behind a thin Python App, as BC had it
 
 **Status:** Stage 0 (ground rules and measurement) on `ws/native-app-stage0`,
-off `project/native-app-layer`. Written 2026-11-11.
+off `project/native-app-layer`. Written 2026-11-11. Stage 3 (3a-3e) is closed
+pending Mark's live checks; Stage 4 is next (updated 2026-11-15).
 
 ## 1. Why
 
@@ -161,12 +162,18 @@ phases 0-5a took about three days).
    the damage instance-patch gate is deleted, non-kernel damage calls the
    chain refuses are counted by reason in `native_combat.damage_python_calls()`,
    and the subsystem stage walk runs without the GIL (spec
-   `2026-11-14-native-app-stage3d-conditions-design.md`). 3e not started; its
-   list gains the roster handle-at-add item (3d spec §2 ruling 2) and the
-   `damage_python_calls` `no_row` path (delete with `_drop`).
-   Status: not yet merged, not live-checked.
+   `2026-11-14-native-app-stage3d-conditions-design.md`). 3e is built
+   on its branch: every mirrored setter validates (a bad write raises),
+   `native_combat._drop` and its hand-back machinery are deleted, a row-less
+   object meets a counted refusal instead of a Python fallback, rosters carry
+   handles, and the subsystem stage walks the native roster (spec
+   `2026-11-14-native-app-stage3e-close-design.md`; every refusal counter is
+   pinned at 0 on the stock scenes by
+   `tests/integration/test_stage3e_stock_counters.py`).
+   **Stage 3 is closed pending live checks: 3a-3e are built and reviewed, not
+   merged, not live-checked by Mark. Stage 4 is next.**
 
-   ⚠️ **Stage 3 does not close until this is done (a debt left by Stage 1).**
+   ✅ **Done in 3e (the debt left by Stage 1).**
    Stage 1 kept the Python collision loop, `collisions._tick_python`, as a
    whole-frame fallback for a collidable with no C++ record (a mirror row
    dropped by `native_combat._drop`, or a class that never gets one; Stage 1
@@ -191,7 +198,8 @@ phases 0-5a took about three days).
    Property Viewer's previewed player. Keep the frozen oracle
    `tests/helpers/render_feed_oracle.py`.
 
-   Stage 3c adds three more paths that exist only for a ship with no mirror
+   ✅ Done in 3e: the paths below are gone (a refusal counter replaces each).
+   Stage 3c added three more paths that existed only for a ship with no mirror
    row (or a dropped subsystem ref), to delete with `_drop`: the row-less
    motion Python row (`native_motion` counter `motion_python_rows`, reasons
    `no_row` and `dropped_ref`: `_step_ship_motion` / `drift.step`), the

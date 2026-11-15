@@ -177,8 +177,10 @@ Default 4 ticks (~66 ms at 60 Hz). **`ForceUpdate` is therefore no longer
 and the roster that decides sleep (set order, rock skip, defensive-cloak skip,
 no-AI skip) is native, so a sleeping or AI-less ship costs no Python call.
 `defensive_cloak.tick_defensive_cloak` still runs as a Python loop before it.
-A ship with no mirror row has no stamp and is walked every tick (counted).
-The stamp reads back as a float.
+A ship with no mirror row is not walked at all: it is left out of the
+roster and counted as a refusal (`ai_driver.roster_refusals()["no_row"]`,
+Stage 3e; only a test that forgets a row reaches it). The stamp reads back
+as a float.
 
 ## 5. The contact list is re-derived on the sensor sweep and on events
 

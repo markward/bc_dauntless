@@ -19950,9 +19950,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "whole walk (each ship's articulation piece last; "
               "`articulate=False` leaves it out -- the frozen oracle's arm "
               "only), its entries appended to the effect queue in walk "
-              "order, then the repair piece's condition writes applied "
-              "under `dmg_ctx` (native_combat._dmg_context()) and their "
-              "entries queued.");
+              "order, then the repair piece's condition entries queued "
+              "under `dmg_ctx` (native_combat._dmg_context()); the rows "
+              "already own the condition values (Stage 3d).");
         m.def("combat_subsys_skips",
               [](const cb::SubsystemSession& s) {
                   py::list out;

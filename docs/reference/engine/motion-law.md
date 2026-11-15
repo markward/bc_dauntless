@@ -12,10 +12,11 @@ the fields the kernel writes (`_current_speed`, `_velocity`,
 `_acceleration`, the setpoint and its fraction, `_turn_goal_owns_setpoint`);
 Python reads and writes them only through their descriptors. A ship with no
 mirror row, or whose impulse engine, a pod, or a ref the impulse fractions
-read (a `_parent_subsystem`, `_parent_ship` or `_property`) lost its row,
-runs the Python reference row until Stage 3e. A ship dropped and later
-re-registered keeps unnamed subsystems (its subsystem refs stay at -2), so
-it too runs the Python row.
+read (a `_parent_subsystem`, `_parent_ship` or `_property`) has no row, is
+refused: it is not moved this tick and is counted in
+`native_motion.counts()["motion_refusals"]` (`no_row`, `dropped_ref`). There
+is no Python motion row since Stage 3e. Only a test that forgets a row, or
+a ship holding an unnamed ref, reaches this; the stock scenes read 0.
 
 Evidence tiers: **measured** = measured on the original through
 stbc-oracle (per PR #14: the `motion_*`, `turnto`, `impulse_matrix` and

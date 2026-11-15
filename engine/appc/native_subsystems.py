@@ -30,8 +30,8 @@ tests/helpers/subsystem_stage.py. Per set:
    The SDK events the pieces report (watcher crossings, a breach, a forced
    decloak, a cloak's completion, a repair that cannot be completed or is
    done) go into the combat effect queue in walk order (effect_queue.py
-   STAGE_KINDS); the repair piece's condition writes are applied in one
-   batch after the walk (spec §3.4).
+   STAGE_KINDS); the repair piece's condition values live in the rows (Stage 3d), so only
+   its queue entries are appended, in one batch after the walk (spec §3.4).
    Each ship's last piece is ARTICULATION, native since Stage 3c Task 12
    (articulation_step.h, the port of ``articulation.tick_ship``; spec
    docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
@@ -353,7 +353,7 @@ def _skipped(session, handles) -> None:
 
 def _resync(handles) -> None:
     """A raise out of combat_subsys_run (a broken invariant: the repair
-    piece's condition writes could not be applied): every row a native piece
+    piece's condition entries could not be queued): every row a native piece
     of the ships under `handles` writes -- the generator, the plant and the
     plant's consumers (the cloak and the bay among them), the bay's queued
     items -- pushed again from its Python object, so no row keeps a write
