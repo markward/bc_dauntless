@@ -132,7 +132,10 @@ def test_the_table_is_the_spec_list():
 
 def test_installed_records_every_getter_and_game_time():
     want = tuple((c, m, a) for c, m, a, _body in _getters()) + (_GAME_TIME,)
-    assert c_getters.INSTALLED == want
+    # Stage 4b's fixed-function getters follow (test_stage4b_*).
+    assert c_getters.INSTALLED[:len(want)] == want
+    assert all(reads.startswith("fixed:")
+               for _c, _m, reads in c_getters.INSTALLED[len(want):])
 
 
 def test_each_getter_is_a_c_method_descriptor_and_its_body_is_gone():

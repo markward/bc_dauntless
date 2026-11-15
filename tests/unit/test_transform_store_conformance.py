@@ -206,44 +206,31 @@ def test_get_positions_empty_is_empty(store):
     assert store.get_positions([]) == []
 
 
-def test_get_store_selects_python_backend_for_objectclass(monkeypatch):
+def test_get_store_selects_python_backend_without_the_extension(monkeypatch):
     """get_store()'s Python-backend branch is otherwise never exercised: the
     fixture above instantiates PythonTransformStore directly, bypassing
-    get_store()'s own selection logic, so nothing proves an ObjectClass
-    actually works end-to-end when the native extension is unavailable.
+    get_store()'s own selection logic.
 
     Force native-detection to fail (as if _dauntless_host were absent) and
-    prove a real ObjectClass round-trips position and rotation through the
-    resulting PythonTransformStore. Both monkeypatches are undone by the
-    fixture on teardown, so later tests see the original singleton.
+    prove the selection, and that the selected store round-trips. Stage 4b
+    deleted ObjectClass's own Python-store path: its transform getters are C
+    descriptors reading the native store, so an ObjectClass no longer runs
+    end to end on this backend (spec 2026-11-15-native-app-stage4b-store-
+    getters-design.md §2.3; PythonTransformStore stays as the conformance
+    reference this file checks). Both monkeypatches are undone on teardown,
+    so later tests see the original singleton.
     """
     import engine.appc.transform_store as ts
-    from engine.appc.math import TGMatrix3, TGPoint3
-    from engine.appc.objects import ObjectClass
 
     monkeypatch.setattr(ts, "_STORE", None)
     monkeypatch.setitem(sys.modules, "_dauntless_host", None)
 
     store = ts.get_store()
     assert isinstance(store, ts.PythonTransformStore)
-
-    o = ObjectClass()
-    try:
-        o.SetTranslateXYZ(1.5, -2.5, 3.25)
-        loc = o.GetWorldLocation()
-        assert (loc.x, loc.y, loc.z) == pytest.approx((1.5, -2.5, 3.25))
-
-        axis = TGPoint3(1.0, 2.0, 3.0)
-        axis.Scale(1.0 / (14.0 ** 0.5))
-        rot = TGMatrix3()
-        rot.MakeRotation(0.7, axis)
-        o.SetMatrixRotation(rot)
-        got = o.GetWorldRotation()
-        assert got.as_tuple() == pytest.approx(rot.as_tuple())
-    finally:
-        # Force the finalizer now rather than relying on gc timing, so the
-        # slot is freed from the temporary store before it goes away.
-        o._xform_finalizer()
+    i, g = store.alloc()
+    store.set_position(i, g, 1.5, -2.5, 3.25)
+    assert store.get_position(i, g) == (1.5, -2.5, 3.25)
+    store.free(i, g)
 
 
 def test_negative_index_raises_stale_handle_error(store):

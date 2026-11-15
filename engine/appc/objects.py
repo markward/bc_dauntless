@@ -16,16 +16,11 @@ from engine.appc import collision_state
 from engine.appc import native_combat
 from engine.appc.events import TGEventHandlerObject
 from engine.appc.math import TGPoint3, TGMatrix3
-from engine.appc.transform_store import (
-    NativeTransformStore, StaleHandleError, get_store)
+from engine.appc.transform_store import get_store
 
 # A plain import: c_getters (imported above) already requires the host
 # extension, so an ImportError fallback here could never run (Stage 4a).
 import _dauntless_host as _host_mod
-
-# The raw native point builder; None on a stale build without it (the
-# readers raise AttributeError then, _no_transform_point).
-_transform_point = getattr(_host_mod, "transform_point", None)
 
 
 def _point_copy_stale(p):
@@ -36,13 +31,6 @@ def _point_copy_stale(p):
 
 
 _point_copy = getattr(_host_mod, "point_copy", _point_copy_stale)
-
-
-def _no_transform_point():
-    """A binary with the native store but without `transform_point` is stale:
-    CLAUDE.md's contract is an AttributeError, never a StaleHandleError."""
-    raise AttributeError(
-        "module '_dauntless_host' has no attribute 'transform_point'")
 
 # Lifetime constants (BC DamageableObject). LIFETIME_UNSET is the "not set"
 # sentinel: Effects.py:753 treats GetLifeTime() > 1e6 as unset, so the default
@@ -412,31 +400,8 @@ class ObjectClass(TGEventHandlerObject):
             get_store().set_position(*self._xform,
                                      float(pos[0]), float(pos[1]), float(pos[2]))
 
-    def GetTranslate(self) -> TGPoint3:
-        store = get_store()
-        if type(store) is NativeTransformStore:
-            if _transform_point is None:
-                _no_transform_point()
-            xform = tuple(self._xform)
-            try:
-                return _transform_point(*xform)
-            except (RuntimeError, TypeError) as exc:
-                raise StaleHandleError(str(exc)) from exc
-        x, y, z = store.get_position(*self._xform)
-        return TGPoint3(x, y, z)
-
-    def GetWorldLocation(self) -> TGPoint3:
-        store = get_store()
-        if type(store) is NativeTransformStore:
-            if _transform_point is None:
-                _no_transform_point()
-            xform = tuple(self._xform)
-            try:
-                return _transform_point(*xform)
-            except (RuntimeError, TypeError) as exc:
-                raise StaleHandleError(str(exc)) from exc
-        x, y, z = store.get_position(*self._xform)
-        return TGPoint3(x, y, z)
+    # GetTranslate and GetWorldLocation are C method descriptors reading the
+    # native transform store: engine/appc/c_getters.py (Stage 4b).
 
     def GetRandomPointOnModel(self) -> TGPoint3:
         """BC ObjectClass::GetRandomPointOnModel — random world-space point on
@@ -527,15 +492,8 @@ class ObjectClass(TGEventHandlerObject):
             2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
         self.SetMatrixRotation(m)
 
-    def GetRotation(self) -> TGMatrix3:
-        result = TGMatrix3()
-        result.set_from_tuple(get_store().get_rotation(*self._xform))
-        return result
-
-    def GetWorldRotation(self) -> TGMatrix3:
-        result = TGMatrix3()
-        result.set_from_tuple(get_store().get_rotation(*self._xform))
-        return result
+    # GetRotation and GetWorldRotation are C method descriptors reading the
+    # native transform store: engine/appc/c_getters.py (Stage 4b).
 
     def SetAngleAxisRotation(self, angle: float, axis: TGPoint3) -> None:
         m = TGMatrix3()
@@ -667,41 +625,13 @@ class ObjectClass(TGEventHandlerObject):
     def GetAnimNode(self) -> "_NodeStub":
         return _NodeStub()
 
-    def GetWorldForwardTG(self) -> TGPoint3:
-        """World-forward = R · model_forward = column 1 of R.
-
-        See CLAUDE.md ↦ "Rotation matrix convention" — column-vector is
-        the project-wide convention. Prefer this helper over reading
-        `GetWorldRotation().GetCol(1)` at the call site.
-        """
-        x, y, z = get_store().get_rotation_col(*self._xform, 1)
-        return TGPoint3(x, y, z)
-
-    # World-direction siblings of GetWorldForwardTG (column-vector convention:
-    # col0=right, col1=forward, col2=up). Without these, ObjectClass is a
-    # TGObject so the names fall through __getattr__ to a truthy _Stub —
-    # QuickBattle.GenerateShips does pShip.AlignToVectors(player.GetWorldBackwardTG(),
-    # player.GetWorldUpTG()), and stub "vectors" build a degenerate (zero-column)
-    # rotation that later crashes render interpolation.
-    def GetWorldBackwardTG(self) -> TGPoint3:
-        x, y, z = get_store().get_rotation_col(*self._xform, 1)
-        return TGPoint3(-x, -y, -z)
-
-    def GetWorldUpTG(self) -> TGPoint3:
-        x, y, z = get_store().get_rotation_col(*self._xform, 2)
-        return TGPoint3(x, y, z)
-
-    def GetWorldDownTG(self) -> TGPoint3:
-        x, y, z = get_store().get_rotation_col(*self._xform, 2)
-        return TGPoint3(-x, -y, -z)
-
-    def GetWorldRightTG(self) -> TGPoint3:
-        x, y, z = get_store().get_rotation_col(*self._xform, 0)
-        return TGPoint3(x, y, z)
-
-    def GetWorldLeftTG(self) -> TGPoint3:
-        x, y, z = get_store().get_rotation_col(*self._xform, 0)
-        return TGPoint3(-x, -y, -z)
+    # GetWorldForwardTG and its five siblings (Backward, Up, Down, Right,
+    # Left: column 1, 2 or 0 of R, negated for the opposite direction) are C
+    # method descriptors reading the native transform store:
+    # engine/appc/c_getters.py (Stage 4b). They must exist (not fall through
+    # __getattr__ to a truthy _Stub): QuickBattle.GenerateShips does
+    # pShip.AlignToVectors(player.GetWorldBackwardTG(), player.GetWorldUpTG()),
+    # and stub "vectors" build a degenerate rotation.
 
     def GetContainingSetName(self) -> str:
         if self._containing_set is not None:

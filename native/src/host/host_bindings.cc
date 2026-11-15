@@ -5776,11 +5776,16 @@ static PointLayout& point_layout() {
     return *l;
 }
 
-// New reference. Throws std::runtime_error (pybind: RuntimeError) when no
-// type is registered; a Python error from allocation becomes error_already_set.
-PyObject* make_point(double x, double y, double z) {
+// make_point's C-way twin (Stage 4b; app_rows.h): a new reference, or
+// nullptr with an error set (RuntimeError when no type is registered, as
+// make_matrix; MemoryError). For raw C callers (the C method getters), which
+// must not let a C++ exception escape into CPython. Our design.
+PyObject* make_point_nothrow(double x, double y, double z) {
     const PointLayout& l = point_layout();
-    if (!l.type) throw std::runtime_error("make_point: no TGPoint3 registered");
+    if (!l.type) {
+        PyErr_SetString(PyExc_RuntimeError, "make_point: no TGPoint3 registered");
+        return nullptr;
+    }
     PyObject* fx = PyFloat_FromDouble(x);
     PyObject* fy = fx ? PyFloat_FromDouble(y) : nullptr;
     PyObject* fz = fy ? PyFloat_FromDouble(z) : nullptr;
@@ -5790,12 +5795,22 @@ PyObject* make_point(double x, double y, double z) {
         Py_XDECREF(fy);
         Py_XDECREF(fz);
         if (!PyErr_Occurred()) PyErr_NoMemory();
-        throw py::error_already_set();
+        return nullptr;
     }
     char* base = reinterpret_cast<char*>(obj);
     *reinterpret_cast<PyObject**>(base + l.off[0]) = fx;
     *reinterpret_cast<PyObject**>(base + l.off[1]) = fy;
     *reinterpret_cast<PyObject**>(base + l.off[2]) = fz;
+    return obj;
+}
+
+// New reference. Throws std::runtime_error (pybind: RuntimeError) when no
+// type is registered; a Python error from allocation becomes error_already_set.
+PyObject* make_point(double x, double y, double z) {
+    if (!point_layout().type)
+        throw std::runtime_error("make_point: no TGPoint3 registered");
+    PyObject* obj = make_point_nothrow(x, y, z);
+    if (!obj) throw py::error_already_set();
     return obj;
 }
 

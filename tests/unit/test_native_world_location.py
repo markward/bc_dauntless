@@ -1,5 +1,11 @@
 """GetWorldLocation / GetTranslate build their point natively (phase 6 AI
-part 3, task 2): same values, same type, same errors as the old body."""
+part 3, task 2): same values, same type, same errors as the old body.
+
+Since Stage 4b (Task 2) both are C method descriptors that always read the
+native transform store: the old PythonTransformStore branch is deleted
+(spec 2026-11-15-native-app-stage4b-store-getters-design.md §2.3), so a
+patched objects.get_store no longer steers them. The full differential
+against the frozen bodies is tests/unit/test_stage4b_store_getters.py."""
 import random
 import struct
 
@@ -11,7 +17,7 @@ from engine.appc import ai_native, objects
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.transform_store import (
-    NativeTransformStore, PythonTransformStore, StaleHandleError, get_store)
+    NativeTransformStore, StaleHandleError, get_store)
 
 
 def _native_only():
@@ -62,27 +68,18 @@ def test_a_stale_handle_raises_the_same_error(name):
     assert str(new.value.__cause__) == str(old.value.__cause__)
 
 
-def test_the_python_store_backend_takes_the_old_path(monkeypatch):
-    store = PythonTransformStore()
-    monkeypatch.setattr(objects, "get_store", lambda: store)
-    o = ObjectClass.__new__(ObjectClass)
-    o._xform = store.alloc()
-    store.set_position(*o._xform, 1.0, 2.0, 3.0)
-    for name in ("GetWorldLocation", "GetTranslate"):
-        p = getattr(o, name)()
-        assert type(p) is TGPoint3 and (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
-
-
-def test_a_patched_objects_get_store_is_honoured(monkeypatch):
+def test_a_patched_objects_get_store_is_not_followed(monkeypatch):
+    """Stage 4b: the getter reads the native store regardless (the Python
+    store branch and its get_store lookup are gone)."""
     class Fake:
         def get_position(self, i, g):
             return (4.0, 5.0, 6.0)
+    o = ObjectClass()
+    o.SetTranslateXYZ(1.0, 2.0, 3.0)
     monkeypatch.setattr(objects, "get_store", lambda: Fake())
-    o = ObjectClass.__new__(ObjectClass)
-    o._xform = (0, 0)
     for name in ("GetWorldLocation", "GetTranslate"):
         p = getattr(o, name)()
-        assert (p.x, p.y, p.z) == (4.0, 5.0, 6.0)
+        assert type(p) is TGPoint3 and (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
 
 
 def test_fresh_point_each_call():
@@ -114,15 +111,6 @@ def test_the_native_store_path_builds_the_point_natively(monkeypatch, name):
     o.SetTranslateXYZ(1.0, 2.0, 3.0)
     p = getattr(o, name)()
     assert type(p) is TGPoint3 and (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
-
-
-@pytest.mark.parametrize("name", ["GetWorldLocation", "GetTranslate"])
-def test_a_stale_binary_is_an_attribute_error_not_a_stale_handle(monkeypatch, name):
-    _native_only()
-    monkeypatch.setattr(objects, "_transform_point", None)
-    o = ObjectClass()
-    with pytest.raises(AttributeError, match="transform_point"):
-        getattr(o, name)()
 
 
 def test_an_unregistered_point_class_is_not_a_stale_handle():

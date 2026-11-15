@@ -122,8 +122,44 @@ def _fixed() -> tuple:
     of its own, a store or row read or a computation, rather than an
     attribute read (`_dauntless_host.install_fixed_getter`). Spec
     docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md
-    §2.1. Empty until the 4b getters land."""
-    return ()
+    §2.1.
+
+    The store getters (Task 2) read the object's transform-store slot,
+    named by ``self._xform``, from the native store (always: the old
+    PythonTransformStore branch is deleted, spec §2.3) and return a fresh
+    TGPoint3 / TGMatrix3. A stale handle raises
+    transform_store.StaleHandleError."""
+    obj = ("engine.appc.objects", "ObjectClass")
+    return (
+        obj + ("GetWorldLocation", "ObjectClass.GetWorldLocation",
+               "The object's world position, a fresh TGPoint3."),
+        obj + ("GetTranslate", "ObjectClass.GetTranslate",
+               "The object's position, a fresh TGPoint3 (the same store read "
+               "as GetWorldLocation)."),
+        obj + ("GetWorldForwardTG", "ObjectClass.GetWorldForwardTG",
+               "World-forward = R · model_forward = column 1 of R.\n\n"
+               "See CLAUDE.md ↦ \"Rotation matrix convention\" — "
+               "column-vector is\nthe project-wide convention. Prefer this "
+               "helper over reading\n`GetWorldRotation().GetCol(1)` at the "
+               "call site."),
+        obj + ("GetWorldBackwardTG", "ObjectClass.GetWorldBackwardTG",
+               "World-backward: column 1 of R, negated. QuickBattle."
+               "GenerateShips aligns new ships with it."),
+        obj + ("GetWorldUpTG", "ObjectClass.GetWorldUpTG",
+               "World-up: column 2 of R."),
+        obj + ("GetWorldDownTG", "ObjectClass.GetWorldDownTG",
+               "World-down: column 2 of R, negated."),
+        obj + ("GetWorldRightTG", "ObjectClass.GetWorldRightTG",
+               "World-right (starboard): column 0 of R."),
+        obj + ("GetWorldLeftTG", "ObjectClass.GetWorldLeftTG",
+               "World-left (port): column 0 of R, negated."),
+        obj + ("GetWorldRotation", "ObjectClass.GetWorldRotation",
+               "The object's world rotation R, a fresh TGMatrix3 (row-major, "
+               "column-vector convention: col 0 right, 1 forward, 2 up)."),
+        obj + ("GetRotation", "ObjectClass.GetRotation",
+               "The object's rotation, a fresh TGMatrix3 (the same store read "
+               "as GetWorldRotation)."),
+    )
 
 
 def _key(cls) -> tuple:

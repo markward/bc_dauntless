@@ -142,3 +142,15 @@ inline PyObject* raise_stale(const char* what) {
 // make_point, its TGPoint3 twin (which throws, for pybind callers; this one
 // is for raw C callers such as the C method getters).
 PyObject* make_matrix(const double m[9]);
+
+// A fresh engine.appc.math.TGPoint3 (x, y, z), bit-identical to
+// TGPoint3(x, y, z); no __init__ runs. make_point's C-way twin: a new
+// reference, or nullptr with an error set (RuntimeError before
+// engine.appc.math has called point_register; MemoryError), never a C++
+// exception. Defined in host_bindings.cc beside make_point, which throws.
+PyObject* make_point_nothrow(double x, double y, double z);
+
+// No float arithmetic belongs in this header: a getter's maths (a
+// negation, a product) stays file-local in method_getters.cc, which builds
+// with -ffp-contract=off, since an inline here could link host_bindings.cc's
+// contracted copy instead (our design; bit-exactness against Python).
