@@ -36,8 +36,11 @@ clears a finished tree) or the leg's own completion test holds. The Starbase
 One shuttle in the bay at a time: none launches or enters while another is
 UNDOCKING or ENTERING, or while the player docks, is docked or undocks.
 Arrivals first: a due shuttle stays docked while another holds outside the
-bay. While the bay is the player's, the service's shuttles are kept out of
-BC's docking restore record (DockWithStarbase.g_kRestoreTranslateDict), which
+bay. First come, first served: held arrivals enter in the order they began
+holding (`held_seq`), whatever their order in the roster, and an arrival
+whose approach ends while another holds joins the queue behind it. While
+the bay is the player's, the service's shuttles are kept out of BC's
+docking restore record (DockWithStarbase.g_kRestoreTranslateDict), which
 would otherwise teleport them back into the bay when the player undocks.
 Every shuttle has its own point (a 50 GU ring, ten points 31 GU apart) round
 each region's lane point, where it arrives, departs and holds, and its own
@@ -242,6 +245,8 @@ class Shuttle:
     dock_mask: object = None     # the dry dock it is bound for or circles:
                                  # collisions (and so avoidance) with it off
     held: bool = False           # holding: outside the bay, or for a dock
+    held_seq: int = 0            # holding outside the bay: its place in the
+                                 # queue (lower began holding first)
     killer: str | None = None    # who fired the blow that started its death
 
 
@@ -274,6 +279,7 @@ _battle = None   # a _Battle while a Quick Battle runs
 _started = False
 _away = False
 _bay_busy = False
+_hold_seq = 0     # the last queue place `_hold` handed out
 _rng = random.Random()
 _tick_errors: set = set()
 _enabled = True   # the dev-only off switch (dev_render_off "shuttle_service")
@@ -320,7 +326,7 @@ def reset() -> None:
     A ship still in the world (a mission change keeps BC's "warp" set, so a
     shuttle mid warp would be orphaned there) has its warp stopped, its AI
     dropped and is taken out of every set."""
-    global _started, _away, _bay_busy, _battle
+    global _started, _away, _bay_busy, _battle, _hold_seq
     for s in _roster:
         if s.ship is None:
             continue
@@ -336,6 +342,7 @@ def reset() -> None:
     _started = False
     _away = False
     _bay_busy = False
+    _hold_seq = 0
     _tick_errors.clear()
 
 
@@ -1440,10 +1447,14 @@ def _check_leaving_docks(s: Shuttle) -> None:
 
 def _hold(s: Shuttle) -> None:
     """Wait at the shuttle's own point outside the bay while the bay is the
-    player's or another shuttle's, collisions with the station back on."""
+    player's or another shuttle's, collisions with the station back on. It
+    takes the next place in the queue (first come, first served)."""
+    global _hold_seq
     _release_bay(s)
     _give_ai(s, _avoiding(s.ship, _plain(s.ship, "SB12ShuttleHold", "Stay")))
     s.held = True
+    _hold_seq += 1
+    s.held_seq = _hold_seq
 
 
 def _bay_free(s: Shuttle) -> bool:
@@ -1459,14 +1470,20 @@ def _arrival_held() -> bool:
     return any(o.phase is Phase.APPROACHING and o.held for o in _roster)
 
 
+def _next_arrival():
+    """The held arrival that began holding first, or None."""
+    held = [o for o in _roster if o.phase is Phase.APPROACHING and o.held]
+    return min(held, key=lambda o: o.held_seq, default=None)
+
+
 def _check_approaching(s: Shuttle) -> None:
     if _home_station() is None:
         _enter(s, Phase.WAITING)
     elif s.held:
-        if _bay_free(s):
+        if _bay_free(s) and _next_arrival() is s:
             _enter(s, Phase.ENTERING)
     elif _leg_done(s):
-        if _bay_free(s):
+        if _bay_free(s) and not _arrival_held():
             _enter(s, Phase.ENTERING)
         else:
             _hold(s)

@@ -1471,6 +1471,54 @@ def test_a_held_arrival_enters_before_a_due_launch(world):
     assert due.phase is ss.Phase.UNDOCKING
 
 
+def _hold_outside(s):
+    """Shuttle `s` arrives home and holds outside the bay (the player owns
+    it, `bay_flag`)."""
+    _arrive_home(s)
+    assert _sim(120.0, until=lambda: s.held) is not None
+    assert s.phase is ss.Phase.APPROACHING
+
+
+def test_held_arrivals_enter_in_the_order_they_began_holding(world, bay_flag):
+    """First come, first served: an arrival that began holding later never
+    takes the bay ahead of one that has waited longer, whatever their order
+    in the roster (the tick checks shuttles in roster order)."""
+    for o in ss.roster():
+        o.timer = 1e9
+    first, later = ss.roster()[2], ss.roster()[0]
+    bay_flag[0] = True
+    _hold_outside(first)
+    _hold_outside(later)
+    bay_flag[0] = False
+    order = []
+
+    def watch(_h):
+        for s in (first, later):
+            if s.phase is ss.Phase.ENTERING and s.name not in order:
+                order.append(s.name)
+    assert _sim(300.0, until=lambda: first.phase is ss.Phase.DOCKED,
+                each=watch) is not None
+    assert order[0] == first.name, order
+    assert later.phase is not ss.Phase.DOCKED
+
+
+def test_an_arrival_joins_the_queue_behind_a_held_one(world, bay_flag):
+    """An arrival whose approach ends while another holds outside the bay
+    holds behind it, even when the bay is free as its own check runs (it
+    freed this tick, before the held one's check)."""
+    for o in ss.roster():
+        o.timer = 1e9
+    held, newcomer = ss.roster()[2], ss.roster()[0]
+    bay_flag[0] = True
+    _hold_outside(held)
+    _arrive_home(newcomer)
+    newcomer.ship.ClearAI()             # its approach leg ends this tick
+    bay_flag[0] = False
+    ss.tick(DT)
+    assert held.phase is ss.Phase.ENTERING
+    assert newcomer.phase is ss.Phase.APPROACHING and newcomer.held
+
+
 def _player_docks(world):
     """BC's player docking: its waypoints, then SetupDockPositions -- the
     player at "Docking Entry", everything else within 300 GU of it pushed
