@@ -735,3 +735,25 @@ def test_row_carries_marker():
         target_markers.clear()
         from engine.core.game import _set_current_game
         _set_current_game(None)
+
+
+def test_hull_and_shield_readouts_keep_their_answers_without_the_catch_all(
+        monkeypatch):
+    """Stage 4d (R1): the target list's readouts give what TGObject's
+    catch-all gave once it is gone. A ship with no hull and a planet read
+    hull 0% (the catch-all's stub hull coerced to 0, not the docstring's
+    100); a planet reads shields 0% yet has_shields True (its stub
+    generator answered HasShields() truthy). Kept as they were: whether a
+    planet should show these bars is a separate decision."""
+    from engine.appc.planet import Planet
+    from engine.ui.target_list_view import (
+        _query_has_shields, _query_hull_percentage, _query_shield_percentage)
+    from tests.helpers.no_catch_all import strict
+    ship = ShipClass()                          # no hull, no shields yet
+    planet = Planet(90.0, "planet.nif")
+    reached = strict(monkeypatch)
+    assert (_query_hull_percentage(ship), _query_shield_percentage(ship),
+            _query_has_shields(ship)) == (0, 0, False)
+    assert (_query_hull_percentage(planet), _query_shield_percentage(planet),
+            _query_has_shields(planet)) == (0, 0, True)
+    assert reached == []

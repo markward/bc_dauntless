@@ -236,8 +236,12 @@ def test_hull_level_change_announces(engineer_world):
 def test_report_speaks_hull_and_shield_status(engineer_world):
     ship, engineer, spoken = engineer_world
     menu = engineer.GetMenu()
-    evt = App.TGEvent_Create()
+    # A TGIntEvent, as BC (and bridge_officers.CommunicateToReport) posts
+    # it: EngineerMenuHandlers.Report reads pEvent.GetInt(), which a plain
+    # TGEvent has only through the catch-all Stage 4d removes.
+    evt = App.TGIntEvent_Create()
     evt.SetEventType(App.ET_REPORT)
+    evt.SetInt(0)
     evt.SetDestination(menu)
     App.g_kEventManager.AddEvent(evt)
     _advance(0.5)

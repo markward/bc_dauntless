@@ -25,6 +25,7 @@ import math
 
 from engine.appc import projectiles
 from engine.appc.math import TGPoint3
+from engine.appc.objects import target_reads_dead
 from engine.systems.frames import shifted as _shifted
 
 _ZERO_OFFSET = (0.0, 0.0, 0.0)
@@ -408,7 +409,7 @@ def _guide(torpedo, dt: float) -> None:
                                 frames.containing_set(target))
     if off is None:
         return
-    if hasattr(target, "IsDead") and target.IsDead():
+    if target_reads_dead(target):
         return                       # ballistic; NOT the cloak cache
     speed = torpedo._velocity.Length()
     if speed < 1e-6:

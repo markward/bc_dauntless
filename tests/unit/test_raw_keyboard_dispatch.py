@@ -247,6 +247,29 @@ def test_a_focused_main_window_with_no_interactive_flag_still_wins():
         _remove(root)
 
 
+def test_a_main_window_with_no_interactive_flag_wins_without_the_catch_all(
+        monkeypatch):
+    """Stage 4d (R1): the same outcome with TGObject's catch-all gone. A main
+    window with no IsInteractive of its own still takes the raw stream; the
+    gate used to probe the catch-all's stub."""
+    from engine.appc import top_window
+    from tests.helpers.no_catch_all import strict
+    mod = _capture_module()
+    root = _root_with_handler(mod)
+    try:
+        top_window.reset_for_tests()
+        tw = top_window.TopWindow_GetTopWindow()
+        main = tw.FindMainWindow(top_window.MWT_TACTICAL)
+        main.AddPythonFuncHandlerForInstance(
+            App.ET_KEYBOARD, _HELPER + ".capture")
+        tw.SetFocus(main)
+        reached = strict(monkeypatch)
+        assert _raw_keyboard_destination() is main
+        assert reached == []
+    finally:
+        _remove(root)
+
+
 def test_focused_window_without_a_keyboard_handler_falls_through_to_root():
     """The existing root-window-before-TopWindow ordering is preserved for
     every window that did not register ET_KEYBOARD — E1M1's skip-intro handler

@@ -7,6 +7,7 @@ import engine.dev_mode as dev_mode
 from engine.appc import proximity_cache
 from engine.appc import native_combat
 from engine.appc.events import TGEventHandlerObject
+from engine.core.ids import TGObject, implements
 
 
 @lru_cache(maxsize=1)
@@ -225,7 +226,10 @@ class SetClass(TGEventHandlerObject):
             raise TypeError(
                 f"AddObjectToSet: identifier must be a str, not "
                 f"{type(identifier).__name__}")
-        if hasattr(obj, "SetName"):
+        # A TGObject with no SetName of its own is not renamed (TGObject's
+        # catch-all used to answer a no-op stub: Stage 4d R1).
+        if (implements(obj, "SetName") if isinstance(obj, TGObject)
+                else hasattr(obj, "SetName")):
             obj.SetName(identifier)
         if hasattr(obj, "_containing_set"):
             obj._containing_set = self

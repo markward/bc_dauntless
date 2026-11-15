@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
+from engine.core.ids import TGObject, implements
 from engine.ui import target_markers as _markers
 from engine.wings import service as wing_service
 from engine.ui.panel import Panel
@@ -28,16 +29,30 @@ def _query_hull_percentage(ship) -> int:
     real ships)."""
     if ship is None:
         return 100
-    # Try GetHull then GetHullSubsystem — accessor name varies.
     hull = None
-    for name in ("GetHull", "GetHullSubsystem"):
-        if hasattr(ship, name):
+    if isinstance(ship, TGObject):
+        if implements(ship, "GetHull"):
             try:
-                hull = getattr(ship, name)()
+                hull = ship.GetHull()
             except Exception:
                 hull = None
-            if hull is not None:
-                break
+        if hull is None:
+            # A TGObject with no hull (a planet, a ship before its hardpoint
+            # loads) reads 0%, NOT the 100 above: TGObject's catch-all
+            # answered GetHull / GetHullSubsystem with a stub hull whose
+            # percentage coerced to 0. Kept as it was (Stage 4d R1); whether
+            # it should read 100 is a separate decision.
+            return 0
+    else:
+        # Try GetHull then GetHullSubsystem — accessor name varies (fakes).
+        for name in ("GetHull", "GetHullSubsystem"):
+            if hasattr(ship, name):
+                try:
+                    hull = getattr(ship, name)()
+                except Exception:
+                    hull = None
+                if hull is not None:
+                    break
     if hull is None or not hasattr(hull, "GetConditionPercentage"):
         return 100
     try:
@@ -77,9 +92,18 @@ def _resolve_subsystem_by_name(ship, name: str):
     return None
 
 
+def _has_shields_getter(ship) -> bool:
+    """Does `ship` have a GetShields of its own? (implements for a TGObject:
+    TGObject's catch-all used to answer a planet's with a stub whose
+    percentage read 0 anyway; Stage 4d R1.)"""
+    if isinstance(ship, TGObject):
+        return implements(ship, "GetShields")
+    return hasattr(ship, "GetShields")
+
+
 def _query_shield_percentage(ship) -> int:
     """Return shield strength as an integer percentage 0-100."""
-    if ship is None or not hasattr(ship, "GetShields"):
+    if ship is None or not _has_shields_getter(ship):
         return 0
     shields = ship.GetShields()
     if shields is None or not hasattr(shields, "GetShieldPercentage"):
@@ -112,7 +136,16 @@ def _query_has_shields(ship) -> bool:
     at MaxShields=0 — GetShieldPercentage() then reports 1.0 ("shields not a
     factor" for the AI), which would render a full bar. HasShields() lets the
     view suppress the shield bar entirely for those targets."""
-    if ship is None or not hasattr(ship, "GetShields"):
+    if ship is None:
+        return False
+    if isinstance(ship, TGObject) and not implements(ship, "GetShields"):
+        # A TGObject with no shield getter (a planet) reads True: TGObject's
+        # catch-all answered with a stub generator whose HasShields() was
+        # truthy. Kept as it was (Stage 4d R1); its shield bar reads 0%
+        # (_query_shield_percentage). Whether a planet should show the bar
+        # at all is a separate decision.
+        return True
+    if not hasattr(ship, "GetShields"):
         return False
     shields = ship.GetShields()
     if shields is None or not hasattr(shields, "HasShields"):

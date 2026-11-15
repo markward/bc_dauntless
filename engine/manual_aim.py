@@ -147,6 +147,7 @@ def update(*, player, tcw, ship_instances, is_exterior: bool,
     back on the picked point."""
     from engine import host_io
     from engine.appc import combat
+    from engine.appc.objects import target_reads_dead
     from engine.appc.math import TGPoint3
 
     if player is None:
@@ -157,7 +158,8 @@ def update(*, player, tcw, ship_instances, is_exterior: bool,
     if not is_exterior or tcw is None or not tcw.GetMousePickFire():
         return _revert(player)
     target = player.GetTarget()
-    if target is None or (hasattr(target, "IsDead") and target.IsDead()):
+    # A planet target reads as dead (Stage 4d R1: objects.target_reads_dead).
+    if target is None or target_reads_dead(target):
         return _revert(player)
     iid = ship_instances.get(target) if ship_instances is not None else None
     if iid is None:

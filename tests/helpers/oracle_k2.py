@@ -23,6 +23,7 @@ the reference the K2 differentials compare the native kernel against.
 differential no longer proves anything.
 """
 from engine.appc import beam_blockers, combat, hit_feedback
+from engine.appc.objects import target_reads_dead
 from engine.appc.math import TGPoint3
 from engine.appc.sensor_detection import can_detect
 from engine.appc.subsystems import (
@@ -134,12 +135,11 @@ def _phaser_step_bank(ship, sys_, i: int, dt: float, ship_instances) -> None:
         # show a 7.8 after the last 66-point quantum when the
         # Galaxy's bank ran dry (`phaser_galaxy_front_57`).
         dwell = bank.take_dwell() if hasattr(bank, "take_dwell") else 0.0
-        if dwell <= 0.0 or target is None or (
-                hasattr(target, "IsDead") and target.IsDead()):
+        if dwell <= 0.0 or target is None or target_reads_dead(target):
             return
         flush_dwell = dwell
     else:
-        if target is None or (hasattr(target, "IsDead") and target.IsDead()):
+        if target is None or target_reads_dead(target):
             bank.StopFiring()
             return
         flush_dwell = None      # decided below, once the aim is known

@@ -98,7 +98,9 @@ def begin(ship, killer=None) -> None:
     # presentation scope (ruling R1, Mark 2026-11-02): every stock death
     # script draws only for debris, sparks and sounds; a mod script drawing
     # for gameplay in it would draw the presentation generator.
-    if hasattr(ship, "RunDeathScript"):
+    # implements: a non-ship DamageableObject has no death script of its own
+    # (TGObject's catch-all used to answer a no-op stub: Stage 4d R1).
+    if implements(ship, "RunDeathScript"):
         try:
             from engine.appc import presentation_rng
             with presentation_rng.scope():
@@ -136,10 +138,13 @@ def _clear_target_locks(dying) -> None:
         for other in iter_ships():
             if other is dying:
                 continue
-            if not hasattr(other, "GetTarget") or other.GetTarget() is not dying:
+            # implements: an object with no GetTarget / SetTargetSubsystem
+            # of its own holds no lock (TGObject's catch-all used to answer
+            # stubs: never the dying ship, a no-op clear; Stage 4d R1).
+            if not implements(other, "GetTarget") or other.GetTarget() is not dying:
                 continue
             other.SetTarget(None)
-            if hasattr(other, "SetTargetSubsystem"):
+            if implements(other, "SetTargetSubsystem"):
                 other.SetTargetSubsystem(None)
     except Exception as _e:
         dev_mode.log_swallowed("clear target locks on dying ship", _e)

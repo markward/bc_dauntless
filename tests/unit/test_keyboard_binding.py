@@ -150,6 +150,36 @@ def test_keyboard_event_routes_to_object_with_handler(monkeypatch):
         "ET_MANAGE_POWER must route to the object that registered the handler"
 
 
+def test_keyboard_event_routes_without_the_catch_all(monkeypatch):
+    """Stage 4d (R1): a TopWindow double with no GetFocus (a plain handler
+    object) routes as before once TGObject's catch-all is gone; the focus
+    probe used to call the catch-all's stub."""
+    import App
+    from engine.appc.input import KS_NORMAL
+    from tests.helpers.no_catch_all import strict
+
+    del _resolver_hits[:]
+    em = TGEventManager()
+    kb = KeyboardBinding(em)
+    tcw = TGEventHandlerObject()
+    top = TGEventHandlerObject()
+    top.AddPythonFuncHandlerForInstance(
+        App.ET_MANAGE_POWER, __name__ + "._resolver_probe")
+    kb.SetDefaultDestination(tcw)
+    monkeypatch.setattr(App, "TopWindow_GetTopWindow", lambda: top)
+    kb.BindKey(App.WC_ALT_1, KS_NORMAL, App.ET_MANAGE_POWER,
+               KeyboardBinding.GET_INT_EVENT, 0,
+               KeyboardBinding.KBT_SINGLE_KEY_TO_EVENT)
+    evt = TGKeyboardEvent()
+    evt.SetUnicodeKey(App.WC_ALT_1)
+    evt.SetKeyState(KS_NORMAL)
+    reached = strict(monkeypatch)
+    kb.OnKeyboardEvent(None, evt)
+
+    assert _resolver_hits == [top]
+    assert reached == []
+
+
 def test_keyboard_event_prefers_default_destination_when_it_handles(monkeypatch):
     import App
 

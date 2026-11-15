@@ -671,10 +671,17 @@ class TGSequence(TGAction):
         self._pending_timers = []
         for step in self._steps:
             action = step.action
-            if hasattr(action, "Stop") and not isinstance(action, TGSequence):
-                action.Stop()
-            else:
+            if isinstance(action, TGSequence):
                 action.Abort()
+            elif not isinstance(action, _ids.TGObject):
+                (action.Stop if hasattr(action, "Stop") else action.Abort)()
+            elif _ids.implements(action, "Stop"):
+                action.Stop()
+            # else: a step with no Stop of its own (CharacterAction,
+            # TGConditionAction, ...) is left alone, neither stopped nor
+            # aborted. TGObject's catch-all used to answer `Stop` here with
+            # a no-op stub; Stage 4d keeps that outcome explicitly (R1;
+            # test_stop_never_reaches_character_action_abort).
         self._playing = False
         unregister(self.GetObjID())
 

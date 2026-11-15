@@ -243,6 +243,20 @@ def test_damaging_critical_subsystem_to_zero_triggers_death():
     assert obj.IsDying() == 1
 
 
+def test_a_non_ship_damageable_dies_without_the_catch_all(monkeypatch):
+    """Stage 4d (R1): a DamageableObject with no GetPowerSubsystem or
+    RunDeathScript of its own starts dying as before once TGObject's
+    catch-all is gone (it used to answer both with stubs: no warp core to
+    breach, a no-op death script)."""
+    from tests.helpers.no_catch_all import strict
+    obj = FakeDamageable()
+    reached = strict(monkeypatch)
+    obj.DamageSystem(obj.GetHull(), 100.0)
+    effect_queue.boundary()
+    assert obj.IsDying() == 1
+    assert reached == []
+
+
 def test_damaging_noncritical_subsystem_to_zero_does_not_trigger_death():
     obj = FakeDamageable()
     sensors = FakeSub(critical=0)

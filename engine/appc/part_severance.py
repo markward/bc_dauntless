@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import engine.dev_mode as dev_mode
 from engine.appc import articulation, native_combat, part_pose
+from engine.core.ids import TGObject, implements
 
 
 # A point inside exactly one part box resolves to that part. Otherwise the
@@ -488,6 +489,12 @@ def _mounted_subsystems(ship, keep_raising=False):
         return []
     out = []
     for sub in subs:
+        if isinstance(sub, TGObject) and not implements(sub, "GetPosition"):
+            # Not a subsystem (only a test plants one: a ship in a
+            # subsystem slot): no mount. TGObject's catch-all used to make
+            # it a "mount" at stub coordinates; Stage 4d skips it, as the
+            # docstring always said (our design).
+            continue
         try:
             get = sub.GetPosition
         except AttributeError:

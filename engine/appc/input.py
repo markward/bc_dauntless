@@ -5,7 +5,7 @@ chain that BC's input system uses.  Mission scripts that call
 g_kKeyboardBinding.BindKey(...) (e.g. DefaultKeyboardBinding.py) work
 unmodified once these classes are alive.
 """
-from engine.core.ids import TGObject
+from engine.core.ids import TGObject, implements
 from engine.appc.constants_generated import MODULE_CONSTANTS
 from engine.appc.events import (
     TGBoolEvent, TGEvent, TGEventManager, TGKeyboardEvent, ET_KEYBOARD_EVENT,
@@ -181,6 +181,11 @@ def _window_takes_raw_input(window) -> bool:
     focus prepend outright. Only a real int 0 closes the gate — see CLAUDE.md's
     numeric-coercion table for the bug class.
     """
+    if isinstance(window, TGObject) and not implements(window, "IsInteractive"):
+        # No IsInteractive of its own (most main windows): takes input.
+        # TGObject's catch-all used to answer a stub here, which the int
+        # test below also read as "takes input" (Stage 4d R1).
+        return True
     probe = getattr(window, "IsInteractive", None)
     if not callable(probe):
         return True
@@ -528,7 +533,12 @@ class KeyboardBinding(TGObject):
         # unchanged — that is what keeps the bridge crew menus on F1-F5.
         import App as _App
         _top = _App.TopWindow_GetTopWindow()
-        _focus = _top.GetFocus() if _top is not None else None
+        # A TopWindow double with no GetFocus (tests) has no focus. The
+        # catch-all used to answer a stub, which found no main window below
+        # either (Stage 4d R1).
+        _focus = (_top.GetFocus()
+                  if _top is not None and implements(_top, "GetFocus")
+                  else None)
         if _focus is not None:
             _mains = getattr(_top, "_main_windows", None)
             if isinstance(_mains, dict) and any(w is _focus for w in _mains.values()):

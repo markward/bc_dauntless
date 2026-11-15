@@ -14,6 +14,7 @@ from engine.ui import ship_icons
 from engine.ui.species_icons import stem_for_ship
 from engine.ui.subsystem_tree import build_families, subsystem_state
 import engine.dev_mode as dev_mode
+from engine.core.ids import implements
 
 
 ROLE_PLAYER = "player"
@@ -721,7 +722,10 @@ def _range_and_speed_to(ship, player):
         if player is None or ship is None:
             return None, None
         range_km = surface_gu_to(ship, player) * GU_TO_KM
-        vel = ship.GetVelocityTG() if hasattr(ship, "GetVelocityTG") else None
+        # implements: a planet has no GetVelocityTG; TGObject's catch-all
+        # used to answer a stub whose speed read 0.0, as None does (Stage 4d
+        # R1).
+        vel = ship.GetVelocityTG() if implements(ship, "GetVelocityTG") else None
         if vel is None:
             speed_kph = 0.0
         else:

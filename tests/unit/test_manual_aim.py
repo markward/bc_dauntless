@@ -847,3 +847,26 @@ def test_host_loop_syncs_the_cursor_shape_every_frame():
     assert i_mark < i_sync < i_mark + 700
     body = src[i_sync: i_sync + 300]
     assert "ui_open=pause.is_open" in body and "is_exterior=view_mode.is_exterior" in body
+
+
+def test_update_reverts_on_a_planet_target_without_the_catch_all(monkeypatch):
+    """Stage 4d (R1): a target with no IsDead of its own (a planet) reads as
+    dead and drops Manual Aim without tracing, as when TGObject's catch-all
+    answered IsDead() with a truthy stub (the native fire-control kernels
+    answer the same: k1_fire_control.cc object_dead)."""
+    from engine.appc.planet import Planet
+    from tests.helpers.no_catch_all import strict
+    manual_aim, player, target, cam = _aim_fixture()
+    planet = Planet(90.0, "planet.nif")
+    player.SetTarget(planet)
+    player.set_manual_target_offset(TGPoint3(1.0, 1.0, 1.0))
+    traced = []
+    reached = strict(monkeypatch)
+    live = manual_aim.update(player=player, tcw=_Tcw(True),
+                             ship_instances={planet: 9}, is_exterior=True,
+                             cursor_fb=(400.0, 300.0), viewport_fb=(800, 600),
+                             cam=cam, ray_trace=lambda *a: traced.append(a))
+    assert live is False
+    assert traced == []
+    assert player.is_using_target_offset() is False
+    assert reached == []

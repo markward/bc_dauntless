@@ -902,6 +902,35 @@ def test_stop_never_reaches_character_action_abort(monkeypatch):
     assert calls == []
 
 
+def test_stop_leaves_a_stopless_action_alone_without_the_catch_all(monkeypatch):
+    """Stage 4d (R1): the same outcome once TGObject's catch-all is gone. A
+    step with no Stop of its own (CharacterAction, TGConditionAction) is
+    neither stopped nor aborted; the catch-all used to answer `Stop` with a
+    no-op stub, and hasattr() would now say no and Abort it."""
+    from tests.helpers.no_catch_all import strict
+    calls = []
+    real_abort = App.CharacterAction.Abort
+
+    def spy_abort(self):
+        calls.append(True)
+        return real_abort(self)
+
+    monkeypatch.setattr(App.CharacterAction, "Abort", spy_abort, raising=True)
+    ca = App.CharacterAction_Create(
+        None, App.CharacterAction.AT_SAY_LINE, "L1", None, 0, None)
+    dep = App.TGConditionAction_Create()
+    s = App.TGSequence_Create()
+    s.AddAction(dep)
+    s.AddAction(ca, dep, 1.0)
+    s.Play()
+    reached = strict(monkeypatch)
+
+    s.Stop()
+
+    assert calls == []
+    assert reached == []
+
+
 def test_abort_of_inflight_turning_character_action_does_not_cut_the_channel(
         monkeypatch):
     """I2 regression: an AT_SAY_LINE_AFTER_TURN action that is in-flight

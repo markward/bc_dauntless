@@ -15,6 +15,7 @@ from engine.appc import c_getters as _c_getters
 from engine.appc import collision_state
 from engine.appc import native_combat
 from engine.appc.events import TGEventHandlerObject
+from engine.core.ids import TGObject, implements
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.transform_store import get_store
 
@@ -832,6 +833,20 @@ def _is_critical(subsystem) -> bool:
     return bool(subsystem.IsCritical())
 
 
+def target_reads_dead(target) -> bool:
+    """Does `target` read as dead to a weapon or Manual Aim? A TGObject
+    with no IsDead of its own (a planet, a sun) does: TGObject's catch-all
+    answered `hasattr(t, "IsDead") and t.IsDead()` with a truthy stub, and
+    the native fire-control kernels answer the same (k1_fire_control.cc
+    object_dead: a non-damageable target is dead). Kept explicitly by
+    Stage 4d (R1); also the Python statement the K1-K3 oracles use."""
+    if implements(target, "IsDead"):
+        return bool(target.IsDead())
+    if isinstance(target, TGObject):
+        return True
+    return bool(target.IsDead()) if hasattr(target, "IsDead") else False
+
+
 def _is_targetable(subsystem) -> bool:
     """True when a subsystem is targetable. Guarded so subsystems without
     IsTargetable (fakes/stubs) read as True — preserving the historical
@@ -852,7 +867,11 @@ def _route_zero_crossing(ship, subsystem, crossed_zero: bool) -> None:
     """
     if not crossed_zero:
         return
-    power = ship.GetPowerSubsystem() if hasattr(ship, "GetPowerSubsystem") else None
+    # implements: a non-ship DamageableObject has no power plant or hull
+    # getter of its own. TGObject's catch-all used to answer stubs that were
+    # never `subsystem`, so nothing happened, as now (Stage 4d R1).
+    power = (ship.GetPowerSubsystem()
+             if implements(ship, "GetPowerSubsystem") else None)
     if power is not None and subsystem is power:
         # Only a real, targetable power plant / warp core breaches. Inert
         # objects (asteroids) carry a hidden, non-targetable Power Plant
@@ -862,7 +881,7 @@ def _route_zero_crossing(ship, subsystem, crossed_zero: bool) -> None:
             from engine.appc import warp_core_breach
             warp_core_breach.arm(ship)
         return
-    hull = ship.GetHull() if hasattr(ship, "GetHull") else None
+    hull = ship.GetHull() if implements(ship, "GetHull") else None
     if hull is not None and subsystem is hull:
         from engine.appc import subsystem_cascade
         subsystem_cascade.schedule(ship)
@@ -1410,7 +1429,13 @@ class ObjectGroup(TGEventHandlerObject):
         failing -- the same ruling as Task 12's DeleteObjectFromSet
         broadcast. A failure in one group's handler must not stop the next
         group in the loop from hearing the event either."""
-        name = obj.GetName() if hasattr(obj, "GetName") else None
+        # A TGObject with no GetName of its own has no name a group could
+        # hold (TGObject's catch-all used to answer a stub no group held:
+        # Stage 4d R1).
+        if isinstance(obj, TGObject):
+            name = obj.GetName() if implements(obj, "GetName") else None
+        else:
+            name = obj.GetName() if hasattr(obj, "GetName") else None
         if not name:
             return
         flag = cls.ENTERED_SET if entered else cls.EXITED_SET

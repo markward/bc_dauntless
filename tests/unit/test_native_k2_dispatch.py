@@ -845,8 +845,10 @@ def test_stub_targets_answered_natively(monkeypatch):
     it, now answered natively (Stage 3b §4.3): a Planet has no real IsDead
     (dead natively, as the stub reads: the firing bank stops); a bare
     DamageableObject has no real GetShields (its shields never block). Equal
-    to Python, no refusal, and the kernel's own walk calls no stub (the
-    native arm hits each stub no more often than the Python arm)."""
+    to Python, no refusal, and neither arm calls a stub: since Stage 4d the
+    Python reference states both answers explicitly
+    (objects.target_reads_dead, combat.shields_block's implements) instead
+    of reading them off TGObject's catch-all."""
     from engine.appc.objects import DamageableObject
     from engine.core import stub_telemetry
     hits = []
@@ -888,10 +890,7 @@ def test_stub_targets_answered_natively(monkeypatch):
     assert not _refusals(counts), counts
     stub_telemetry.reset()
     python_hits, native_hits = hits
-    assert all(n <= python_hits.get(k, 0) for k, n in native_hits.items()), \
-        (python_hits, native_hits)
-    assert sum(native_hits.values()) < sum(python_hits.values()), \
-        (python_hits, native_hits)
+    assert python_hits == {} and native_hits == {}, (python_hits, native_hits)
 
 
 def test_unviewed_set_traced_natively(monkeypatch):

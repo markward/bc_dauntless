@@ -98,7 +98,10 @@ class _Scene:
             tube._reload_delay = RELOAD_DELAY_S
         for w in self.weapons:
             if isinstance(w, PulseWeapon):
-                evt = App.TGEvent_Create()
+                # A TGFloatEvent, as ConditionPulseReady registers it: the
+                # watcher stamps the value with SetFloat, which a plain
+                # TGEvent has only through the catch-all (Stage 4d).
+                evt = App.TGFloatEvent_Create()
                 evt.SetEventType(self._toggle)
                 evt.SetDestination(w)
                 w.GetChargeWatcher().AddRangeCheck(

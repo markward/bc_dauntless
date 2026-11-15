@@ -7,6 +7,7 @@ handlers (FriendlyFireHandler etc.) see the hit at the tick boundary.
 """
 from engine.appc.math import TGPoint3
 from engine.appc.events import WeaponHitEvent
+from engine.core.ids import TGObject, implements
 from engine import host_io
 
 
@@ -275,7 +276,14 @@ def _iter_subsystems(ship):
 
     Hull is excluded because the attribution resolver damages it
     unconditionally outside the iteration loop.
+
+    A TGObject with no GetSubsystems of its own (a plain DamageableObject,
+    BC's has none) has none: TGObject's catch-all used to answer stubs that
+    iterated empty here, and the explicit test keeps that answer (Stage 4d
+    R1, our design).
     """
+    if isinstance(ship, TGObject) and not implements(ship, "GetSubsystems"):
+        return
     hull = ship.GetHull()
 
     if hasattr(ship, "GetSubsystems"):
@@ -361,7 +369,11 @@ def shields_block(ship) -> bool:
     import engine.dev_combat_cheats as _cheats
     import App
 
-    shields = ship.GetShields() if hasattr(ship, "GetShields") else None
+    # implements, not hasattr: an object with no GetShields of its own (a
+    # planet, a plain DamageableObject) has no generator. TGObject's
+    # catch-all used to answer a stub chain here that also ended in False
+    # (its IsDisabled stub is truthy); Stage 4d R1 keeps that answer.
+    shields = ship.GetShields() if implements(ship, "GetShields") else None
     if shields is None:
         return False
     # Unshielded hulls (asteroids, debris, most props) still get a
