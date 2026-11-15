@@ -60,6 +60,12 @@ class _FakePoint:
 class _FakeShip:
     """Minimal duck-typed ship matching the engine.appc.objects.ObjectClass
     transform API used by _PlayerControl."""
+    # The impulse law's vector and acceleration (ship_motion.
+    # step_vector_velocity): owned fields on ShipClass since Stage 3c,
+    # which read None on a row-less ship, as these defaults do.
+    _motion_vel = None
+    _acceleration = None
+
     def __init__(self):
         from engine.appc.math import TGMatrix3
         self._pos = _FakePoint(0.0, 0.0, 0.0)
