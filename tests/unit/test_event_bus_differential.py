@@ -68,8 +68,41 @@ def test_oracle_bodies_match_the_python_still_in_events():
     failure (the evolution rule in the oracle's docstring)."""
     checked, mismatched = oracle.compare_with_events()
     assert not mismatched, mismatched
-    # Today nothing is in C yet: every body is checked.
-    assert checked >= len(oracle.INSTALL_PLAN) - 1
+    # Every body not yet in C is checked; the ported ones are PORTED.
+    assert oracle.PORTED == set(_IN_C)
+    assert checked == len(oracle.INSTALL_PLAN) - len(_IN_C)
+
+
+#: INSTALL_PLAN entries whose events.py body is now C ("Owner.attr" ->
+#: what method_getter_target reports for the descriptor, or None for a
+#: body deleted outright). Task 2: the instance chain.
+_IN_C = {
+    "TGEventHandlerObject.ProcessEvent":
+        "fixed:TGEventHandlerObject.ProcessEvent",
+    "TGEventHandlerObject._invoke_next_handler": None,
+    "TGEventHandlerObject.CallNextHandler":
+        "fixed:TGEventHandlerObject.CallNextHandler",
+    "TGPythonInstanceWrapper.ProcessEvent":
+        "fixed:TGPythonInstanceWrapper.ProcessEvent",
+    "TGPythonInstanceWrapper.CallNextHandler":
+        "fixed:TGEventHandlerObject.CallNextHandler",
+}
+
+
+def test_live_bus_runs_the_ported_bodies_in_c():
+    """`live` is the C bus for every ported body (so the differential below
+    compares C with the oracle): a C method descriptor bound to its fixed
+    function on its own class, or (a helper) gone from events.py."""
+    import _dauntless_host as _h
+    from engine.appc import events
+    for key, reads in _IN_C.items():
+        owner, attr = key.split(".")
+        cls = getattr(events, owner)
+        cur = vars(cls).get(attr)
+        if reads is None:
+            assert cur is None, key
+            continue
+        assert _h.method_getter_target(cur) == (cls, attr, reads), key
 
 
 def test_install_swaps_and_restores_exactly():
@@ -81,6 +114,56 @@ def test_install_swaps_and_restores_exactly():
             before["TGEventManager._dispatch"]
         assert during["TGEventManager._dispatch"].__globals__ is events.__dict__
     assert oracle.snapshot_bindings() == before
+
+
+#: The engine's ProcessEvent overrides (recon "events.py today"): ordinary
+#: Python methods that win over the C chain, and reach it through super().
+_OVERRIDES = (
+    ("engine.appc.actions", "TGAction"),
+    ("engine.appc.actions", "TGSequence"),
+    ("engine.appc.actions", "TGActionManager"),
+    ("engine.appc.ships", "ShipClass"),
+    ("engine.appc.characters", "CharacterClass"),
+    ("engine.appc.windows", "_STStylizedWindow"),
+    ("engine.appc.tg_ui.st_widgets", "STWarpButton"),
+)
+
+
+@pytest.mark.parametrize("module, qualname", _OVERRIDES)
+def test_process_event_overrides_still_win(module, qualname):
+    import importlib
+    import types
+    cls = getattr(importlib.import_module(module), qualname)
+    fn = cls.ProcessEvent
+    assert isinstance(fn, types.FunctionType), fn
+    assert fn.__qualname__ == qualname + ".ProcessEvent"
+
+
+def test_an_override_is_called_and_reaches_the_c_chain_through_super():
+    """TGAction's override runs (it consumes its deferred-complete event
+    itself) and hands every other event to the C chain with super()."""
+    import sys as _sys
+    from engine.appc import actions, events
+    mod = type(_sys)("_fz_override_probe")
+    ran = []
+    mod.h = lambda obj, ev: ran.append(("h", obj))
+    _sys.modules[mod.__name__] = mod
+    try:
+        action = actions.TGAction()
+        action.AddPythonFuncHandlerForInstance(1001, mod.__name__ + ".h")
+        ev = events.TGEvent()
+        ev.SetEventType(1001)
+        action.ProcessEvent(ev)
+        assert ran == [("h", action)]
+        assert ev._chain_passed is False
+        done = []
+        action.Completed = lambda: done.append(True)
+        ev2 = events.TGEvent()
+        ev2.SetEventType(actions._ET_ACTION_DEFERRED_COMPLETE)
+        action.ProcessEvent(ev2)
+        assert done == [True] and ran == [("h", action)]
+    finally:
+        _sys.modules.pop(mod.__name__, None)
 
 
 # -- the fuzz differential --------------------------------------------------

@@ -160,7 +160,7 @@ def _fixed() -> tuple:
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
-        _computed_getters()
+        _computed_getters() + _event_bus()
 
 
 def _row_getters() -> tuple:
@@ -309,6 +309,55 @@ def _computed_getters() -> tuple:
                 "(zero vec if distance ≈ 0), and angle_off_forward is the "
                 "angle\nbetween unit_dir and the ship's world-forward "
                 "(model-Y mapped\nthrough GetWorldRotation())."),
+    )
+
+
+def _event_bus() -> tuple:
+    """The event bus's C methods (Stage 4d; native/src/host/event_bus.h):
+    the instance handler chain (Task 2). Not getters: the same descriptor
+    binding, for method bodies that are C (spec 4d R8). The frozen Python
+    bodies are tests/helpers/event_bus_oracle.py's."""
+    obj = ("engine.appc.events", "TGEventHandlerObject")
+    wrapper = ("engine.appc.events", "TGPythonInstanceWrapper")
+    call_next = (
+        "Pass control to the next (older) handler in the chain currently\n"
+        "dispatching on this object. No-op outside a dispatch -- SDK handlers\n"
+        "call it defensively, and it's the chain terminator when the current\n"
+        "handler is the oldest. The argument is not read.")
+    return (
+        obj + ("ProcessEvent", "TGEventHandlerObject.ProcessEvent",
+               "Dispatch through this object's instance-handler chain, "
+               "BC-faithfully.\n\n"
+               "BC's handler chain is LIFO: the MOST-RECENTLY-registered "
+               "handler runs\nfirst, and control passes to the next (older) "
+               "handler ONLY when a\nhandler calls "
+               "``pObject.CallNextHandler(pEvent)``. A handler that\nreturns "
+               "without calling it STOPS the chain. This is load-bearing: on\n"
+               "the Helm menu both HelmMenuHandlers.Hail (registered first, at "
+               "bridge\nload) and E1M2.HailHandler (registered later, at "
+               "mission init) handle\nET_HAIL. HailHandler runs first, "
+               "handles \"Haven\"/\"Facility\", and\nreturns without "
+               "CallNextHandler -- so the generic Hail \"no response\"\n"
+               "never fires and the mission's Soams sequence runs cleanly. "
+               "Running all\nhandlers forward (the old behaviour) let both "
+               "fire, so hailing the\ncolony played \"no response\" and "
+               "stepped on the mission dialogue.\n\n"
+               "The walk is over a snapshot of the handler list; names are "
+               "resolved\nat each hop (unresolvable ones skipped); handler "
+               "exceptions propagate;\nevent._chain_passed records whether "
+               "the walk ran past the oldest\nhandler (native/src/host/"
+               "event_bus.h)."),
+        obj + ("CallNextHandler", "TGEventHandlerObject.CallNextHandler",
+               call_next),
+        wrapper + ("ProcessEvent", "TGPythonInstanceWrapper.ProcessEvent",
+                   "Dispatch a direct-to-wrapper event to the registered "
+                   "method on\nthe wrapped Python instance. Overrides the "
+                   "parent's qualified-\nfunction dispatch since this wrapper "
+                   "uses instance methods."),
+        # The wrapper's own: the same C function (it inherited the base
+        # body), a no-op there in practice (its ProcessEvent pushes no frame).
+        wrapper + ("CallNextHandler", "TGEventHandlerObject.CallNextHandler",
+                   call_next),
     )
 
 

@@ -614,55 +614,13 @@ class TGEventHandlerObject(TGObject):
     def RemoveAllInstanceHandlers(self) -> None:
         self._handlers.clear()
 
-    def ProcessEvent(self, event: TGEvent) -> None:
-        """Dispatch through this object's instance-handler chain, BC-faithfully.
+    # ProcessEvent and CallNextHandler are C method descriptors
+    # (native/src/host/event_bus.h; their docstrings are in
+    # engine/appc/c_getters.py's _event_bus()). The frozen Python bodies are
+    # tests/helpers/event_bus_oracle.py's.
 
-        BC's handler chain is LIFO: the MOST-RECENTLY-registered handler runs
-        first, and control passes to the next (older) handler ONLY when a
-        handler calls ``pObject.CallNextHandler(pEvent)``. A handler that
-        returns without calling it STOPS the chain. This is load-bearing: on
-        the Helm menu both HelmMenuHandlers.Hail (registered first, at bridge
-        load) and E1M2.HailHandler (registered later, at mission init) handle
-        ET_HAIL. HailHandler runs first, handles "Haven"/"Facility", and
-        returns without CallNextHandler — so the generic Hail "no response"
-        never fires and the mission's Soams sequence runs cleanly. Running all
-        handlers forward (the old behaviour) let both fire, so hailing the
-        colony played "no response" and stepped on the mission dialogue."""
-        names = self._handlers.get(event.GetEventType(), [])
-        if not names:
-            return
-        frame = [list(reversed(names)), 0, event, False]   # [chain, next_index, event, passed]
-        self._dispatch_stack.append(frame)
-        try:
-            self._invoke_next_handler(frame)
-        finally:
-            self._dispatch_stack.pop()
-            event._chain_passed = frame[3]
 
-    def _invoke_next_handler(self, frame) -> None:
-        chain, index, event = frame[0], frame[1], frame[2]
-        if index >= len(chain):
-            frame[3] = True
-            return
-        frame[1] = index + 1
-        fn = _resolve_handler(chain[index])
-        if fn is None:
-            # Unresolvable handler (module/func gone) — skip to the next rather
-            # than silently stalling the chain (which would drop the default).
-            self._invoke_next_handler(frame)
-            return
-        # Exceptions propagate: the gameloop harness relies on a crashing
-        # handler surfacing as a loop failure (test_loop_fail_bad_timer), and
-        # button-click dispatch swallows+logs at SendActivationEvent.
-        fn(self, event)
-
-    def CallNextHandler(self, event=None) -> None:
-        """Pass control to the next (older) handler in the chain currently
-        dispatching on this object. No-op outside a dispatch — SDK handlers
-        call it defensively, and it's the chain terminator when the current
-        handler is the oldest."""
-        if self._dispatch_stack:
-            self._invoke_next_handler(self._dispatch_stack[-1])
+_c_getters.install(TGEventHandlerObject)
 
 
 def TGEventHandlerObject_Cast(obj):
@@ -760,18 +718,11 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
         _validate_event_type(event_type, "AddPythonMethodHandlerForInstance(%s)" % method_name)
         self._method_handlers.setdefault(event_type, []).append(method_name)
 
-    def ProcessEvent(self, event):
-        """Dispatch a direct-to-wrapper event to the registered method on
-        the wrapped Python instance. Overrides the parent's qualified-
-        function dispatch since this wrapper uses instance methods."""
-        names = self._method_handlers.get(event.GetEventType(), [])
-        py = self.GetPyWrapper()
-        if py is None:
-            return
-        for name in names:
-            fn = getattr(py, name, None)
-            if fn is not None:
-                fn(event)
+    # ProcessEvent and CallNextHandler are C method descriptors
+    # (native/src/host/event_bus.h), as on TGEventHandlerObject.
+
+
+_c_getters.install(TGPythonInstanceWrapper)
 
 
 def _owner_gone(wrapper) -> bool:

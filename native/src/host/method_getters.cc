@@ -2,6 +2,7 @@
 #include "method_getters.h"
 
 #include "app_rows.h"  // the row helpers and make_matrix (Stage 4b getters)
+#include "event_bus.h"  // the instance handler chain (Stage 4d)
 #include "instance_dict.h"
 
 #include <structmember.h>  // PyMemberDef (the slot offsets, Task 6)
@@ -3006,7 +3007,7 @@ PyCFunction fast() {
 struct Fixed {
     const char* id;
     PyCFunction fn;
-    int flags;  // METH_NOARGS or METH_O
+    int flags;  // METH_NOARGS, METH_O or METH_FASTCALL | METH_KEYWORDS
 };
 
 const Fixed kFixed[] = {
@@ -3043,6 +3044,11 @@ const Fixed kFixed[] = {
     {"ShipSubsystem.IsDisabled", &is_disabled, METH_NOARGS},
     // GetRelativePositionInfo (Task 6).
     {"ShipClass.GetRelativePositionInfo", &get_relative_position_info, METH_O},
+    // The event bus (Stage 4d, event_bus.h): the instance handler chain.
+    {"TGEventHandlerObject.ProcessEvent", &event_bus::process_event, METH_O},
+    {"TGEventHandlerObject.CallNextHandler", fast<event_bus::call_next_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"TGPythonInstanceWrapper.ProcessEvent", &event_bus::wrapper_process_event, METH_O},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},

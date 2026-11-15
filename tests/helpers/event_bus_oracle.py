@@ -55,7 +55,14 @@ _MISSING = object()
 #: "Owner.attr" entries of INSTALL_PLAN whose events.py body a port has
 #: replaced (by C, or by a thin Python call into C). compare_with_events
 #: skips them; their oracle text stays exactly as frozen.
-PORTED = frozenset()
+PORTED = frozenset({
+    # Task 2: the instance chain (native/src/host/event_bus.cc).
+    "TGEventHandlerObject.ProcessEvent",
+    "TGEventHandlerObject._invoke_next_handler",
+    "TGEventHandlerObject.CallNextHandler",
+    "TGPythonInstanceWrapper.ProcessEvent",
+    "TGPythonInstanceWrapper.CallNextHandler",
+})
 
 #: What :func:`installed` binds, in order: (owner, attribute, oracle source).
 #: owner "events" is the module; anything else is a class in events. The
