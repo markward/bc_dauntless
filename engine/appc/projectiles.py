@@ -450,6 +450,8 @@ def sized_torpedo_in(pSet) -> bool:
 #
 # `_groups` is the set behind each live row's group id (id(set), 0 = no set)
 # and how many rows hold it: incoming_ids turns it into one offset per set.
+# It holds its sets strongly, so it is emptied the moment the table goes
+# dirty (_scan_mark_dirty), not at the next rebuild.
 
 _scan_gen: int = 1
 _scan_dirty: bool = True
@@ -466,8 +468,15 @@ def _scan_reset() -> None:
 
 
 def _scan_mark_dirty() -> None:
+    """The table waits for its rebuild, which redoes every group: `_groups`
+    goes now. Kept, it held each set strongly until the next incoming-
+    torpedo query -- after a mission swap, the old mission's sets, ships and
+    AI trees for as long as the new one's AI asked nothing (our design;
+    Stage 4c fixes task 3). Nothing reads it while dirty: incoming_ids
+    rebuilds first and every writer checks `_scan_dirty`."""
     global _scan_dirty
     _scan_dirty = True
+    _groups.clear()
 
 
 def _source_key(src):
@@ -649,6 +658,32 @@ def forget(torpedo) -> None:
         _active.remove(torpedo)
     except ValueError:
         pass
+
+
+def forget_in_set(pSet) -> None:
+    """`pSet` was deleted with everything in it (a campaign mission change
+    DeleteSets every set it does not carry over): its torpedoes stop flying
+    and their ids stop resolving, as a deleted object's do. Left in
+    `_active`, each flew on into the next mission for up to its TTL (60 s
+    default), holding its source and target ships, and its expire() would
+    post ET_TORPEDO_EXITED_SET there (read from the code, not seen live). No
+    event is posted here: the set and its objects are gone (our design)."""
+    from engine.appc.objects import release_ids
+    for t in [t for t in _active
+              if isinstance(t, Torpedo) and t._cset is pSet]:
+        forget(t)
+        release_ids(t)
+
+
+def reset() -> None:
+    """A mission swap: every set goes (the dev swap clears the set manager),
+    so every torpedo in flight goes with it, as forget_in_set. Called from
+    engine.host_loop.reset_mission_state."""
+    from engine.appc.objects import release_ids
+    gone = list(_active)
+    _active.clear()
+    for t in gone:
+        release_ids(t)
 
 
 def get_by_id(obj_id):

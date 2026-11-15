@@ -7560,6 +7560,10 @@ def reset_mission_state(renderer=None) -> None:
     _tg_sound.stop_sfx_loops()
     from engine.appc import ship_death
     ship_death.reset()
+    # Torpedoes in flight: their sets go with the swap, and so do they (a
+    # campaign mission change forgets only the deleted sets' ones,
+    # mission_change._clear_for_next_mission).
+    projectiles.reset()
     from engine.rocks import death as _rock_death
     _rock_death.reset()
     from engine.appc import debris_chunk as _debris_chunk
