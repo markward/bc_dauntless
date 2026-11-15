@@ -53,9 +53,11 @@ namespace dauntless::combat {
 // (-2: a referent with no row, which since Stage 3e only a test fake or a
 // test's forget_rows makes) or names a row that is gone. A
 // std::invalid_argument, so every caller that hands any fallback to Python
-// still does; kernel M tells it apart: the ship's Python row (DroppedRef)
-// until Stage 3e Task 6 (our design, Stage 3c final fix wave). Thrown for a Subsystem or
-// Object ref (`_parent_subsystem`, `_parent_ship`, ...) and a `_property`.
+// still does. The callers that must not hand it to Python tell it apart and
+// count a refusal instead: kernel M (motion_refusals DroppedRef: the ship
+// holds still) and the render feed (refusals dropped_ref; Stage 3e Task 6,
+// our design). Thrown for a Subsystem or Object ref (`_parent_subsystem`,
+// `_parent_ship`, ...) and a `_property`.
 struct UnnamedRef : std::invalid_argument {
     using std::invalid_argument::invalid_argument;
 };

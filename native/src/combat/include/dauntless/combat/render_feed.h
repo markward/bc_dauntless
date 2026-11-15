@@ -227,7 +227,9 @@ struct RenderUnanswerable : std::runtime_error {
 // override clamped to 0..1 when given, else |speed setpoint| over the impulse
 // engine's GetAuthoredMaxSpeed, 0.0 with no setpoint, no engine or no
 // usable max speed. Shared with the emitter lights (Task 7). Throws
-// RenderUnanswerable (see above).
+// RenderUnanswerable (see above) for an unrepresentable setpoint, and
+// UnnamedRef (sensor_detect.h) for an impulse engine the mirror cannot
+// name or whose row is gone (the glow refuses that ship: dropped_ref).
 double commanded_impulse_frac(const Mirror& m, const ObjectRow& ship,
                               std::optional<double> throttle_override);
 

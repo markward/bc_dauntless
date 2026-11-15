@@ -37,11 +37,11 @@ constexpr int64_t kModelSpaceI = 0;
 // passed over, nothing of it written). NoRow and DroppedRef (a row-less
 // ship, or one whose impulse engine or pod has no row) were the Python
 // reference row's until native App layer Stage 3e Task 6 (our design).
-struct ToPython {
+struct Refuse {
     MotionReason reason;
 };
 
-[[noreturn]] void to_python(MotionReason r) { throw ToPython{r}; }
+[[noreturn]] void refuse(MotionReason r) { throw Refuse{r}; }
 
 // `x or y or z` on floats: a component is truthy when != 0.0 (NaN is).
 bool truthy(const Vec3& v) {
@@ -52,7 +52,7 @@ bool truthy(const Vec3& v) {
 // math.sin raise ValueError on an infinity, so Python's row raises there:
 // the kernel refuses the row (FallBack).
 Mat3 make_rotation(double angle, const Vec3& axis) {
-    if (std::isinf(angle)) to_python(MotionReason::FallBack);
+    if (std::isinf(angle)) refuse(MotionReason::FallBack);
     const double c = py_cos(angle);
     const double s = py_sin(angle);
     const double t = 1.0 - c;
@@ -153,7 +153,7 @@ double clamped_acos(double c) {
 // Python `a / b` on floats: ZeroDivisionError when b == 0.0 (-0.0 too,
 // whatever a is), where Python's row raises: a refusal (FallBack).
 double py_div(double a, double b) {
-    if (b == 0.0) to_python(MotionReason::FallBack);
+    if (b == 0.0) refuse(MotionReason::FallBack);
     return a / b;
 }
 
@@ -169,7 +169,7 @@ double py_square(double x) {
     const double a = std::fabs(x);
     if (a == 1.0) return 1.0;
     const double r = py_pow(a, 2.0);
-    if (std::isinf(r)) to_python(MotionReason::FallBack);
+    if (std::isinf(r)) refuse(MotionReason::FallBack);
     return r;
 }
 
@@ -395,7 +395,7 @@ constexpr Vec3 kNoThrust{0.0, 0.0, 0.0};
 void record_accel(const ObjectRow& o, const Vec3& a, MotionWrite& w) {
     const std::vector<double>& held = o._acceleration;
     if (!(held.empty() || held.size() == 3))
-        to_python(MotionReason::Unrepresentable);
+        refuse(MotionReason::Unrepresentable);
     if (held.size() == 3 &&
         std::memcmp(held.data(), a.data(), sizeof(double) * 3) == 0)
         return;
@@ -421,7 +421,7 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
                 Plan& p) {
     // `v = obj._velocity`: a value that is not a TGPoint3 (a tuple) is
     // refused (Python raises reading v.x).
-    if (o._velocity_state != 1) to_python(MotionReason::Unrepresentable);
+    if (o._velocity_state != 1) refuse(MotionReason::Unrepresentable);
     const Vec3& v = o._velocity;
     if (truthy(v)) {
         p.pos = {pos[0] + v[0] * dt, pos[1] + v[1] * dt, pos[2] + v[2] * dt};
@@ -429,13 +429,13 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
     }
     // `w = obj._angular_velocity`: None or a non-TGPoint3 is refused (Python
     // raises reading w.x there, or reads an object the mirror cannot).
-    if (o._angular_velocity_state != 1) to_python(MotionReason::Unrepresentable);
+    if (o._angular_velocity_state != 1) refuse(MotionReason::Unrepresentable);
     const Vec3& w = o._angular_velocity;
     if (!truthy(w)) return;
     const double rate = py_pow(w[0] * w[0] + w[1] * w[1] + w[2] * w[2], 0.5);
     // `w.x / rate`: Python raises ZeroDivisionError when the squares
     // underflow to a zero rate: refused (FallBack).
-    if (rate == 0.0) to_python(MotionReason::FallBack);
+    if (rate == 0.0) refuse(MotionReason::FallBack);
     const Vec3 axis{w[0] / rate, w[1] / rate, w[2] / rate};
     const Mat3 D = make_rotation(rate * dt, axis);
     // `getattr(obj, "_angular_space", WORLD) == MODEL_SPACE`: the row holds
@@ -443,7 +443,7 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
     // value (0.5, "0") is 2, which only Python could compare: refused
     // (native_combat AngularSpaceField).
     if (o._angular_space != 0 && o._angular_space != 1)
-        to_python(MotionReason::Unrepresentable);
+        refuse(MotionReason::Unrepresentable);
     p.rot = o._angular_space == kModelSpaceI ? mult(R, D) : mult(D, R);
     p.rot_set = true;
 }
@@ -460,13 +460,13 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
 const SubsystemRow* ies_of(const Mirror& m, const ObjectRow& o) {
     const int64_t ref = o._impulse_engine_subsystem;
     if (ref == -1) return nullptr;
-    if (ref == kRefUnrepresentable) to_python(MotionReason::DroppedRef);
+    if (ref == kRefUnrepresentable) refuse(MotionReason::DroppedRef);
     const SubsystemRow* ies = m.subsystem(ref);
-    if (!ies) to_python(MotionReason::DroppedRef);
+    if (!ies) refuse(MotionReason::DroppedRef);
     for (const int64_t c : ies->_children) {
-        if (c == kRefUnrepresentable) to_python(MotionReason::DroppedRef);
+        if (c == kRefUnrepresentable) refuse(MotionReason::DroppedRef);
         const SubsystemRow* pod = m.subsystem(c);
-        if (!pod) to_python(MotionReason::DroppedRef);
+        if (!pod) refuse(MotionReason::DroppedRef);
     }
     return ies;
 }
@@ -475,14 +475,14 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
                int64_t player, double dt, bool past_warp) {
     Plan p;
     const ObjectRow* row = h < 0 ? nullptr : m.object(h);
-    if (!row) to_python(MotionReason::NoRow);
+    if (!row) refuse(MotionReason::NoRow);
     const ObjectRow& o = *row;
     if (o.xform_index < 0 || o.xform_gen < 0 ||
         o.xform_index > std::numeric_limits<uint32_t>::max() ||
         o.xform_gen > std::numeric_limits<uint32_t>::max() ||
         !store.valid(static_cast<uint32_t>(o.xform_index),
                      static_cast<uint32_t>(o.xform_gen)))
-        to_python(MotionReason::BadTransform);
+        refuse(MotionReason::BadTransform);
     const TransformStore::Transform& t =
         store.at(static_cast<uint32_t>(o.xform_index));
     const Vec3 pos{t.pos[0], t.pos[1], t.pos[2]};
@@ -510,7 +510,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
 
     const std::vector<double>& sp = o._speed_setpoint;
     if (!(sp.empty() || sp.size() == 5))
-        to_python(MotionReason::Unrepresentable);
+        refuse(MotionReason::Unrepresentable);
     const bool sp_none = sp.empty();
     const int64_t av_state = o._target_angular_velocity_setpoint_state;
     if (sp_none && av_state == 0) {
@@ -523,7 +523,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
         p.commit = p.pos_set || p.rot_set || p.w.what != 0;
         return p;
     }
-    if (av_state == 2) to_python(MotionReason::Unrepresentable);
+    if (av_state == 2) refuse(MotionReason::Unrepresentable);
 
     // -- Commanded speed + world-space direction --
     double commanded;
@@ -553,8 +553,8 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     // Both branches below read _current_angular_velocity (cav.x ...) and
     // may read _drift_velocity.
     if (o._current_angular_velocity_state != 1)
-        to_python(MotionReason::Unrepresentable);
-    if (o._drift_velocity_state == 2) to_python(MotionReason::Unrepresentable);
+        refuse(MotionReason::Unrepresentable);
+    if (o._drift_velocity_state == 2) refuse(MotionReason::Unrepresentable);
     double speed = o._current_speed;
     MotionWrite& w = p.w;
 
@@ -620,7 +620,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     // today) must write both.
     const std::vector<double>& mv = o._motion_vel;
     if (!(mv.empty() || mv.size() == 4))
-        to_python(MotionReason::Unrepresentable);
+        refuse(MotionReason::Unrepresentable);
     Vec3 vel;
     if (mv.empty() || speed != mv[3])
         vel = {wd[0] * speed, wd[1] * speed, wd[2] * speed};
@@ -680,7 +680,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     Vec3 av = o._target_angular_velocity_setpoint;
     int64_t frac_state = o._target_angular_velocity_fraction_state;
     if (steering) {
-        if (!goal_representable(goal)) to_python(MotionReason::TurnGoal);
+        if (!goal_representable(goal)) refuse(MotionReason::TurnGoal);
         Vec3 sp;
         if (steer_turn_goal(goal, p.pos_set ? p.pos : pos, R,
                             o._current_angular_velocity, dt, max_ang_accel,
@@ -693,7 +693,7 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
             w.what |= kSteer;
         }
     }
-    if (frac_state == 2) to_python(MotionReason::Unrepresentable);
+    if (frac_state == 2) refuse(MotionReason::Unrepresentable);
     Vec3 tg{0.0, 0.0, 0.0};
     if (frac_state == 1 && has_ang) {
         const Vec3& fr3 = o._target_angular_velocity_fraction;
@@ -734,14 +734,14 @@ Plan plan_drift(const Mirror& m, const TransformStore& store, int64_t h,
                 double dt) {
     Plan p;
     const ObjectRow* row = h < 0 ? nullptr : m.object(h);
-    if (!row) to_python(MotionReason::NoRow);
+    if (!row) refuse(MotionReason::NoRow);
     const ObjectRow& o = *row;
     if (o.xform_index < 0 || o.xform_gen < 0 ||
         o.xform_index > std::numeric_limits<uint32_t>::max() ||
         o.xform_gen > std::numeric_limits<uint32_t>::max() ||
         !store.valid(static_cast<uint32_t>(o.xform_index),
                      static_cast<uint32_t>(o.xform_gen)))
-        to_python(MotionReason::BadTransform);
+        refuse(MotionReason::BadTransform);
     const TransformStore::Transform& t =
         store.at(static_cast<uint32_t>(o.xform_index));
     const Vec3 pos{t.pos[0], t.pos[1], t.pos[2]};
@@ -817,7 +817,7 @@ MotionResult walk_rows(Mirror& m, dauntless::TransformStore& store,
         Plan p;
         try {
             p = plan_row(i);
-        } catch (const ToPython& e) {
+        } catch (const Refuse& e) {
             r.refused.push_back({i, e.reason});
             continue;
         } catch (const UnnamedRef&) {

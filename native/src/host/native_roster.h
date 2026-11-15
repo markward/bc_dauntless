@@ -26,7 +26,7 @@
 //    that left every set since its set was reached is found through
 //    native_combat._registry by its handle; one collected meanwhile is
 //    passed over (its AI needs Python; the ruling), as is a row-less one
-//    (the registry never had it).
+//    (the registry never had it; counted: passed_row_less).
 // The AI walk runs arbitrary SDK Python between two next() calls; no key is
 // trusted across one without the index record's serial.
 #pragma once
@@ -51,6 +51,12 @@ public:
     // member that left every set raised (the error set). Throws
     // std::bad_alloc only.
     PyObject* next(std::int64_t* handle);
+
+    // Members passed over because they left every set since their set was
+    // reached and had no handle (a row-less ship: the registry never had
+    // it), since this roster began. The AI roster counts them as it counts
+    // a yielded row-less ship (roster_refusals no_row; final fix wave).
+    std::uint64_t passed_row_less() const;
 
 private:
     struct Impl;

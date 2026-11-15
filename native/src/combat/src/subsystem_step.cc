@@ -780,7 +780,8 @@ void repair_piece(SubsystemSession& s, Mirror& m, size_t i) {
 
 // THE ARTICULATION PIECE for ship i (subsystem_step.h): the native step
 // (articulation_step.h), its results recorded for the driver. A ship with no
-// row has none (its Python tick_ship is the driver's: a NO_ROW skip).
+// row has none: the driver counts it, articulation_refusals no_row (a NO_ROW
+// skip; native App layer Stage 3e Task 6, our design: nothing in Python).
 void articulation_piece(SubsystemSession& s, Mirror& m, size_t i) {
     const int64_t h = s.ships[i];
     const articulation::ArtStepResult r = articulation::step(m, h, s.dt);

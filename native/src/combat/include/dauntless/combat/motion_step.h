@@ -53,17 +53,16 @@
 // kernel cannot answer as Python would -- an unrepresentable input (a
 // point-or-none state 2, a -2 ref, a 6-float setpoint), a Python exception
 // it would raise (math.cos of an infinity, a zero spin rate, the steering's
-// float division by zero or `x ** 2` overflow), a throw from
-// a helper (std::invalid_argument, "answer in Python": Unrepresentable)
-// -- is a REFUSAL
-// (native App layer Stage 3c, spec section 4.3; our design): NOTHING of
-// that row is written (the ship does not move this tick), the row and its
-// reason are recorded in MotionResult::refused, and the walk goes on. No
-// row is handed to Python for a refusal, and none for a Python override or
-// patch of the motion surface (the Appc contract: the kernel reads the
-// engine's own state). A commit writes the store pose and
-// the mirror's _current_speed, _current_angular_velocity, _velocity,
-// _drift_velocity, _motion_vel, _acceleration and (steering)
+// float division by zero or `x ** 2` overflow), a throw from a helper
+// (std::invalid_argument: Unrepresentable) -- is a REFUSAL (native App
+// layer Stage 3c, spec section 4.3; our design): NOTHING of that row is
+// written (the ship does not move this tick), the row and its reason are
+// recorded in MotionResult::refused, and the walk goes on. No row is
+// handed to Python for a refusal, and none for a Python override or patch
+// of the motion surface (the Appc contract: the kernel reads the engine's
+// own state). A commit writes the store pose and the mirror's
+// _current_speed, _current_angular_velocity, _velocity, _drift_velocity,
+// _motion_vel, _acceleration and (steering)
 // _target_angular_velocity_setpoint, _fraction and turn_goal_owns_setpoint
 // -- exactly the fields Python's step would have written (`what`), less an
 // unchanged acceleration. The row OWNS these fields (native App layer Stage

@@ -372,14 +372,16 @@ bool power_off(const SubsystemRow& sub) {
 }
 
 // subsystem_glow.unpowered(sub): the subsystem or its parent system (Mark's
-// ruling 2026-11-13). A parent the mirror cannot name throws.
+// ruling 2026-11-13). A parent the mirror cannot name (-2) or whose row is
+// gone throws UnnamedRef: the glow refuses the ship (dropped_ref), never
+// Python (Stage 3e Task 6 ruling; our design).
 bool unpowered(const Mirror& m, const SubsystemRow& sub) {
     if (power_off(sub)) return true;
     const int64_t ref = sub._parent_subsystem;
     if (ref == -1) return false;
     const SubsystemRow* parent =
         (ref == kRefUnrepresentable) ? nullptr : m.subsystem(ref);
-    if (!parent) throw RenderUnanswerable("parent subsystem is not answerable");
+    if (!parent) throw UnnamedRef("parent subsystem has no row");
     return power_off(*parent);
 }
 
@@ -422,9 +424,10 @@ double commanded_impulse_frac(const Mirror& m, const ObjectRow& ship,
             (ref == kRefUnrepresentable) ? nullptr : m.subsystem(ref);
         // The engine's own authored max speed, whatever a Python class
         // overrides (the Appc contract; native App layer Stage 3c deleted
-        // the motion class flag this read was gated on).
-        if (!ies)
-            throw RenderUnanswerable("impulse engine is not answerable");
+        // the motion class flag this read was gated on). An engine the
+        // mirror cannot name (-2) or whose row is gone: UnnamedRef, as
+        // unpowered's parent.
+        if (!ies) throw UnnamedRef("impulse engine has no row");
         max_speed = ies->_max_speed;
     }
     if (max_speed <= 0.0) return 0.0;

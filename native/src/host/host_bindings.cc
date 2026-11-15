@@ -6599,7 +6599,15 @@ PyObject* registered(std::int64_t handle) {
     static PyObject* s_mod = PyUnicode_InternFromString("engine.appc.native_combat");
     static PyObject* s_reg = PyUnicode_InternFromString("_registry");
     static PyObject* s_get = PyUnicode_InternFromString("get");
-    if (!s_mod || !s_reg || !s_get) return nullptr;
+    if (!s_mod || !s_reg || !s_get) {
+        // Interning failed at the first call (a MemoryError): every call
+        // raises, never reads as "collected" (final fix wave).
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_RuntimeError,
+                            "native roster: the registry's names could not "
+                            "be interned");
+        return nullptr;
+    }
     py::object key = py::reinterpret_steal<py::object>(PyLong_FromLongLong(handle));
     if (!key) return nullptr;
     py::object mod = py::reinterpret_steal<py::object>(PyImport_Import(s_mod));
@@ -6629,6 +6637,7 @@ struct NonRockShips::Impl {
     std::size_t next_set = 0;               // the next set to reach
     std::vector<roster::Member> members;    // the reached set's snapshot (plain)
     std::size_t at = 0;                     // the next member to test
+    std::uint64_t row_less_passed = 0;      // passed_row_less()
 
     // A released set can run its finaliser: the set order is moved out
     // before it is released, so a finaliser finds the cursor consistent.
@@ -6664,8 +6673,12 @@ PyObject* NonRockShips::next(std::int64_t* handle) {
             // It left every set since its set was reached: the key may be
             // freed (or reused). The registry finds it while it is alive;
             // a collected ship (or a row-less one, which the registry never
-            // had) is passed over: its AI needs Python (the ruling).
-            if (mb.handle < 0) continue;
+            // had) is passed over: its AI needs Python (the ruling). The
+            // row-less one is counted (passed_row_less).
+            if (mb.handle < 0) {
+                ++c.row_less_passed;
+                continue;
+            }
             PyObject* o = roster::registered(mb.handle);
             if (o == nullptr) {
                 if (PyErr_Occurred()) return nullptr;
@@ -6681,6 +6694,10 @@ PyObject* NonRockShips::next(std::int64_t* handle) {
         c.at = 0;
         roster::snapshot(si::key_of(c.sets[c.next_set++]), c.members);
     }
+}
+
+std::uint64_t NonRockShips::passed_row_less() const {
+    return impl_->row_less_passed;
 }
 
 std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {

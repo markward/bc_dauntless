@@ -475,9 +475,14 @@ TEST(SetIndex, HandlesAndRecordSerials) {
     EXPECT_EQ(ix.record(D)->handle, 75);
     EXPECT_NE(ix.record(D)->serial, serial_c);
     EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{75, 74}));
-    // reset forgets every record (and every serial stays unused).
+    // reset forgets every record, and no serial is ever handed out again:
+    // a record made after it is newer than every one seen before (a
+    // counter restarted at 1 would reuse serial_a's).
+    const uint64_t max_seen =
+        std::max({serial_a, serial_c, ix.record(A)->serial,
+                  ix.record(D)->serial});
     ix.reset();
     EXPECT_FALSE(ix.record(D).has_value());
     ix.add(S, "c", C, false);
-    EXPECT_NE(ix.record(C)->serial, serial_c);
+    EXPECT_GT(ix.record(C)->serial, max_seen);
 }

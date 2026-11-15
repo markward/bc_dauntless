@@ -562,3 +562,83 @@ def test_a_ship_collected_mid_ai_walk_is_not_ticked(monkeypatch):
     assert ticked == ["A", "C", "D"]
     assert ai_driver.roster_refusals() == {"no_row": 0}
     del c, d
+
+
+def test_a_rowless_ship_leaving_every_set_mid_ai_walk_is_counted(monkeypatch):
+    """Final fix wave (Task 7 minor): a row-less ship (forget_row) that an
+    earlier ship's AI tick removes from its set is passed over, as a
+    row-less ship still in its set is refused: both are counted
+    roster_refusals no_row (the AI roster's counted-refusal rule), never
+    ticked."""
+    pSet = _set("S")
+    a = _ai_ship("A", pSet, (0.0, 0.0, 0.0))
+    r = _ai_ship("R", pSet, (5.0, 0.0, 0.0))
+    forget_row(r)
+    ticked = []
+    real = ai_driver.tick_ai
+
+    def spy(ai, game_time):
+        ship = _ship_of(ai)
+        ticked.append(ship.GetName())
+        if ship is a:
+            pSet.RemoveObjectFromSet("R")       # alive: the test holds it
+        return real(ai, game_time)
+
+    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    before = ai_driver.roster_refusals()["no_row"]
+    ai_driver.tick_all_ai(1.0)
+    assert ticked == ["A"]
+    assert ai_driver.roster_refusals()["no_row"] == before + 1
+    del a, r
+
+
+def test_a_stranger_at_a_collected_ships_address_is_not_ticked_in_its_place(
+        monkeypatch):
+    """Final fix wave (Task 7 minor): the index record's serial guards the
+    roster against address reuse. An earlier ship's AI tick deletes B and
+    drops its last reference; a new ship X is then built at B's old address
+    (its set-index key) and added to a LATER set. Reached at B's old slot,
+    the key's record is X's, with a new serial: B's member is passed over
+    (B is collected) and X is ticked once, in its own set, never in B's
+    place (without the serial compare in roster::refresh it is ticked
+    twice). Skipped when CPython does not reuse the address."""
+    pSet = _set("S")
+    later = _set("T")
+    a = _ai_ship("A", pSet, (0.0, 0.0, 0.0))
+    _ai_ship("B", pSet, (5.0, 0.0, 0.0))
+    c = _ai_ship("C", pSet, (10.0, 0.0, 0.0))
+    old_id = id(pSet.GetObject("B"))
+    gone = weakref.ref(pSet.GetObject("B"))
+    ticked = []
+    made = []
+    real = ai_driver.tick_ai
+
+    def spy(ai, game_time):
+        ship = _ship_of(ai)
+        ticked.append(ship.GetName())
+        if ship is a and not made:
+            pSet.DeleteObjectFromSet("B")
+            gc.collect()
+            assert gone() is None
+            # Bare objects first (no __init__): only blocks of the ship's
+            # own size are taken, so B's freed block is reached quickly.
+            for _ in range(200000):
+                cand = ShipClass.__new__(ShipClass)
+                made.append(cand)
+                if id(cand) == old_id:
+                    cand.__init__()
+                    cand.SetName("X")
+                    ai_x = PlainAI()
+                    cand.SetAI(ai_x)
+                    _owner[id(ai_x)] = weakref.ref(cand)
+                    later.AddObjectToSet(cand, "X")
+                    break
+        return real(ai, game_time)
+
+    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    ai_driver.tick_all_ai(1.0)
+    if not made or id(made[-1]) != old_id:
+        pytest.skip("CPython did not reuse the collected ship's address")
+    assert ticked == ["A", "C", "X"]
+    assert ai_driver.roster_refusals() == {"no_row": 0}
+    del a, c

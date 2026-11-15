@@ -13,6 +13,7 @@
 
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/render_feed.h"
+#include "dauntless/combat/sensor_detect.h"
 #include "dauntless/combat/torpedo_feed.h"
 #include "dauntless/transform_store.h"
 
@@ -594,12 +595,13 @@ TEST(render_feed, GlowCommandedImpulseFrac) {
     EXPECT_GT(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
                                      std::nullopt),
               0.0);
-    // An impulse-engine ref the mirror cannot name: Python's question.
+    // An impulse-engine ref the mirror cannot name: an UnnamedRef (the
+    // glow refuses the ship).
     g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem,
                   kRefUnrepresentable);
     EXPECT_THROW(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),
                                         std::nullopt),
-                 RenderUnanswerable);
+                 UnnamedRef);
     g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem, g.ies);
     // SpeedSetpointField's unrepresentable encoding.
     g.w.m.set_floats(g.ship, Field::_speed_setpoint,
@@ -764,7 +766,8 @@ TEST(render_feed, GlowOfflineSliderAndRadiation) {
     const int64_t plant = g.w.sub(3);
     g.w.m.set_ref(pod, Field::_parent_subsystem, plant);
     EXPECT_TRUE(glow_frame(g, cache, iid(1), 203.0, true).empty());
-    // A parent the mirror cannot name: the Python path.
+    // A parent the mirror cannot name: with no refusal out-param, the
+    // fallback (GlowRefusesAnUnnamedParentOrImpulseEngine: refused).
     g.w.m.set_ref(pod, Field::_parent_subsystem, kRefUnrepresentable);
     std::vector<size_t> fb;
     glow_frame(g, cache, iid(1), 204.0, true, std::nullopt, &fb);
@@ -891,6 +894,41 @@ TEST(render_feed, GlowRefusesAnUnnamedRef) {
     render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb);
     EXPECT_TRUE(ops.empty());
     EXPECT_EQ(fb, (std::vector<size_t>{0}));
+}
+
+// A region's parent subsystem, or the ship's impulse engine, that the mirror
+// cannot name (-2) or whose row is gone is an UnnamedRef too: refused when
+// the caller asks for refusals (native_render_feed dropped_ref), never the
+// Python glow (final fix wave; Stage 3e Task 6 ruling, our design).
+TEST(render_feed, GlowRefusesAnUnnamedParentOrImpulseEngine) {
+    for (int which = 0; which < 4; ++which) {
+        GlowWorld g;
+        const int64_t pod = g.pod();
+        const int64_t sys = g.w.sub(1);
+        g.w.m.set_ref(pod, Field::_parent_subsystem, sys);
+        g.speed(3.0);  // the impulse engine is read only with a setpoint
+        GlowCache cache;
+        cache.register_ship(iid(1), g.ship, {{0, pod, false, false}}, false);
+        if (which == 0)
+            g.w.m.set_ref(pod, Field::_parent_subsystem, kRefUnrepresentable);
+        else if (which == 1)
+            g.w.m.unregister_row(sys);
+        else if (which == 2)
+            g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem,
+                          kRefUnrepresentable);
+        else
+            g.w.m.unregister_row(g.ies);
+        GlowInputs in;
+        in.now = 1.0;
+        in.player_row = 0;
+        std::vector<GlowOp> ops;
+        std::vector<size_t> fb, refused;
+        render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb,
+                                &refused);
+        EXPECT_TRUE(ops.empty()) << which;
+        EXPECT_TRUE(fb.empty()) << which;
+        EXPECT_EQ(refused, (std::vector<size_t>{0})) << which;
+    }
 }
 
 // The cache forgets an instance, a ship row, a region's subsystem row, and

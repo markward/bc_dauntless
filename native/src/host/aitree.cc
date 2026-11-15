@@ -464,26 +464,32 @@ bool g_no_row_logged = false;
 // native_combat._log_once. `h` is the handle the roster yielded with the
 // ship (the set index's, Stage 3e Task 7: no dict read). Returns -2 with a
 // Python error set when the log call raised.
+// Count `n` refused row-less ships (g_no_row) and log once, naming the
+// type `what`. -1 with a Python error set when the log call raised, else 0.
+int count_no_row(unsigned long long n, const char* what) {
+    if (n == 0) return 0;
+    g_no_row += n;
+    if (g_no_row_logged) return 0;
+    g_no_row_logged = true;
+    Ref mod(PyImport_ImportModule("engine.appc.native_combat"));
+    if (!mod) return -1;
+    Ref fn(PyObject_GetAttrString(mod.get(), "_log_once"));
+    if (!fn) return -1;
+    Ref key(Py_BuildValue("(s)", "ai-roster-no-row"));
+    if (!key) return -1;
+    Ref msg(PyUnicode_FromFormat(
+        "native AI roster: refused a %s with no mirror row (roster_"
+        "refusals no_row): its AI tree is not walked",
+        what));
+    if (!msg) return -1;
+    Ref r(PyObject_CallFunctionObjArgs(fn.get(), key.get(), msg.get(),
+                                       nullptr));
+    return r ? 0 : -1;
+}
+
 std::int64_t admitted_row(PyObject* ship, std::int64_t h) {
     if (h >= 0 && dauntless::combat::mirror().object(h) != nullptr) return h;
-    ++g_no_row;
-    if (!g_no_row_logged) {
-        g_no_row_logged = true;
-        Ref mod(PyImport_ImportModule("engine.appc.native_combat"));
-        if (!mod) return -2;
-        Ref fn(PyObject_GetAttrString(mod.get(), "_log_once"));
-        if (!fn) return -2;
-        Ref key(Py_BuildValue("(s)", "ai-roster-no-row"));
-        if (!key) return -2;
-        Ref msg(PyUnicode_FromFormat(
-            "native AI roster: refused a %s with no mirror row (roster_"
-            "refusals no_row): its AI tree is not walked",
-            Py_TYPE(ship)->tp_name));
-        if (!msg) return -2;
-        Ref r(PyObject_CallFunctionObjArgs(fn.get(), key.get(), msg.get(),
-                                           nullptr));
-        if (!r) return -2;
-    }
+    if (count_no_row(1, Py_TYPE(ship)->tp_name) < 0) return -2;
     return -1;
 }
 
@@ -655,6 +661,12 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             PyObject* next = roster.next(&handle);
             if (next == nullptr) {
                 if (PyErr_Occurred()) return nullptr;
+                // A row-less ship that left every set mid-walk was passed
+                // over with no object to name: counted as a refused one
+                // (no is_defensive test: there is no object to ask).
+                if (count_no_row(roster.passed_row_less(),
+                                 "ship that left every set") < 0)
+                    return nullptr;
                 break;
             }
             f.ship = Ref(next);  // the previous ship released here
