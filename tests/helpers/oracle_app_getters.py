@@ -127,3 +127,113 @@ STORE_GETTERS = {
     "GetWorldRotation": ObjectClass_GetWorldRotation,
     "GetRotation": ObjectClass_GetRotation,
 }
+
+
+# ── Task 3: the row and dict getters ────────────────────────────────────────
+# engine/appc/objects.py (ObjectClass.GetRadius; PhysicsObjectClass
+# GetVelocity / GetVelocityTG / GetAccelerationTG), engine/appc/ships.py
+# (ShipClass.IsDoingInSystemWarp / IsCloaked) and engine/appc/subsystems.py
+# (CloakingSubsystem.IsCloaked), verbatim, with the imports and helpers
+# objects.py had for them. The method bodies are copied byte for byte; the
+# `DIRECTION_WORLD_SPACE` default is PhysicsObjectClass's class constant.
+
+import math
+
+
+def _point_copy_stale(p):
+    """A binary with the host module but without `point_copy` is stale:
+    CLAUDE.md's contract is an AttributeError."""
+    raise AttributeError(
+        "module '_dauntless_host' has no attribute 'point_copy'")
+
+
+_point_copy = getattr(_host_mod, "point_copy", _point_copy_stale)
+
+DIRECTION_WORLD_SPACE = 1
+
+
+def ObjectClass_GetRadius(self) -> float:
+    """The radius as DRAWN: base x GetScale(), as BC's (CameraModes.md
+    s3.1; the scaled-GetRadius audit). A non-positive or non-finite scale
+    counts as 1, the same guard as collisions.world_radius. Readers that
+    apply the scale themselves read GetBaseRadius()."""
+    r = self._radius
+    s = self._scale
+    if s > 0.0 and math.isfinite(s):
+        return r * s
+    return r
+
+
+def PhysicsObjectClass_GetVelocity(self, space: int = DIRECTION_WORLD_SPACE) -> TGPoint3:
+    return _point_copy(self._velocity)
+
+
+def PhysicsObjectClass_GetVelocityTG(self) -> TGPoint3:
+    return _point_copy(self._velocity)
+
+
+def PhysicsObjectClass_GetAccelerationTG(self) -> TGPoint3:
+    """World-space acceleration the ship's controller commanded on its last
+    motion tick: the motion law's own step / dt (Mark 2026-11-06), recorded
+    by ship_motion.step_vector_velocity -- the AI integrator and the
+    player's helm both run it -- and zero (ship_motion._no_thrust) for a
+    tick the law did not fly (immobile, warp flight, arriving, drifting).
+    Not dv/dt: a direct velocity write (a warp drop-out, a dash stop, a
+    scripted SetVelocity) gives no one-tick spike. Zero for an object
+    never stepped.
+
+    BC returns the real acceleration, sideways components included while
+    turning (stbc-oracle results_mac/probe_accel_gk.json: measured as dv/dt,
+    up to ~1.9 GU/s^2; while the law alone moves the ship its step IS that
+    dv/dt). FireScript.PredictTargetLocation feeds it to
+    GetPredictedPosition, so a turning target's predicted point swings off
+    its current one and the AI's 10-degree torpedo window opens less often;
+    a constant zero made the AI fire 21-32% more torpedoes than BC's.
+    Returns a fresh vec so callers can mutate without leaking state."""
+    a = self._acceleration
+    if a is None:
+        return TGPoint3(0.0, 0.0, 0.0)
+    return TGPoint3(a[0], a[1], a[2])
+
+
+def ShipClass_IsDoingInSystemWarp(self) -> int:
+    """Whether the ship is mid in-system-warp (the SDK
+    ShipClass.IsDoingInSystemWarp query). AvoidObstacles uses this to
+    skip collision steering during a warp, because the warp check does
+    its own clearance (Preprocessors.py:1692-1693).
+
+    True while a transit recorded by InSystemWarp is still being
+    advanced by the integrator. The explicit ``_doing_in_system_warp``
+    flag remains honoured for tests / future warp-VFX passes."""
+    if self._insystem_warp_transit is not None:
+        return 1
+    return 1 if self.__dict__.get("_doing_in_system_warp", False) else 0
+
+
+def ShipClass_IsCloaked(self) -> int:
+    """1 if the ship's cloak has fully engaged, else 0. Ships with no
+    cloaking subsystem are never cloaked. SDK ShipClass.IsCloaked.
+
+    Must be a real 0/1, not a truthy __getattr__ _Stub: HelmMenuHandlers.
+    ShipIdentified gates hail-button creation on `not pShip.IsCloaked()`, so
+    a stub suppressed the Hail button for every non-cloaking ship/station —
+    e.g. E1M2's "Haven Facility" never appeared."""
+    cloak = self._cloaking_subsystem
+    return 1 if (cloak is not None and cloak.IsCloaked()) else 0
+
+
+def CloakingSubsystem_IsCloaked(self) -> int:
+    return 1 if self._cloak_state == self.CLOAK_CLOAKED else 0
+
+
+#: The Task 3 getters: (class name, method name) -> its frozen body.
+ROW_GETTERS = {
+    ("ObjectClass", "GetRadius"): ObjectClass_GetRadius,
+    ("PhysicsObjectClass", "GetVelocity"): PhysicsObjectClass_GetVelocity,
+    ("PhysicsObjectClass", "GetVelocityTG"): PhysicsObjectClass_GetVelocityTG,
+    ("PhysicsObjectClass", "GetAccelerationTG"):
+        PhysicsObjectClass_GetAccelerationTG,
+    ("ShipClass", "IsDoingInSystemWarp"): ShipClass_IsDoingInSystemWarp,
+    ("ShipClass", "IsCloaked"): ShipClass_IsCloaked,
+    ("CloakingSubsystem", "IsCloaked"): CloakingSubsystem_IsCloaked,
+}

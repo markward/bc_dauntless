@@ -22,6 +22,7 @@ from engine.core import step_memo
 from engine.core.ids import implements
 import engine.dev_mode as dev_mode
 from engine.appc import ship_death as _ship_death
+from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
 from engine.appc import death_check as _death_check
 from engine.appc import effect_queue as _effect_queue
@@ -3143,8 +3144,7 @@ class CloakingSubsystem(PoweredSubsystem):
 
     # ── State predicates (read by CloakShip.CheckCloak + doctrines) ──────────
 
-    def IsCloaked(self) -> int:
-        return 1 if self._cloak_state == self.CLOAK_CLOAKED else 0
+    # IsCloaked is a C method descriptor: engine/appc/c_getters.py.
 
     def IsCloaking(self) -> int:
         return 1 if self._cloak_state == self.CLOAK_CLOAKING else 0
@@ -3291,6 +3291,11 @@ class CloakingSubsystem(PoweredSubsystem):
 
     # _fire is inherited from PoweredSubsystem — cloak events use the same
     # ship-as-destination broadcast seam as ET_SUBSYSTEM_POWER_CHANGED.
+
+
+# The table's getters for CloakingSubsystem (Stage 4b), from the moment the
+# class exists.
+_c_getters.install(CloakingSubsystem)
 
 
 # ── Module-level WarpEngineSubsystem helpers ─────────────────────────────────

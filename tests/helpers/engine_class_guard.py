@@ -58,10 +58,16 @@ def _describe(value):
     if isinstance(value, property) and value.fget is not None:
         target = value.fget
     module = getattr(target, "__module__", None)
+    if module is None:
+        # A C method descriptor (the App getters, engine/appc/c_getters.py)
+        # has no __module__: its class's.
+        module = getattr(getattr(target, "__objclass__", None), "__module__",
+                         None)
     qualname = getattr(target, "__qualname__", None)
     if isinstance(module, str) and isinstance(qualname, str):
         kind = type(value).__name__
-        prefix = "" if kind in ("function", "type") else kind + " "
+        prefix = "" if kind in ("function", "type", "method_descriptor") \
+            else kind + " "
         return "%s%s.%s" % (prefix, module, qualname)
     text = repr(value)
     return text if len(text) <= 80 else text[:77] + "..."

@@ -1118,18 +1118,8 @@ class ShipClass(DamageableObject):
         warp_flight.end_ai_warp(self, flight)   # "ai" flights only
         self._post_in_system_warp(False)
 
-    def IsDoingInSystemWarp(self) -> int:
-        """Whether the ship is mid in-system-warp (the SDK
-        ShipClass.IsDoingInSystemWarp query). AvoidObstacles uses this to
-        skip collision steering during a warp, because the warp check does
-        its own clearance (Preprocessors.py:1692-1693).
-
-        True while a transit recorded by InSystemWarp is still being
-        advanced by the integrator. The explicit ``_doing_in_system_warp``
-        flag remains honoured for tests / future warp-VFX passes."""
-        if self._insystem_warp_transit is not None:
-            return 1
-        return 1 if self.__dict__.get("_doing_in_system_warp", False) else 0
+    # IsDoingInSystemWarp is a C method descriptor (its docstring is there):
+    # engine/appc/c_getters.py.
 
     def StopInSystemWarp(self) -> None:
         """Abort any active transit and clear the consumed-warp latch so a
@@ -1405,16 +1395,8 @@ class ShipClass(DamageableObject):
     # GetCloakingSubsystem is a C method descriptor (its docstring is there):
     # engine/appc/c_getters.py.
 
-    def IsCloaked(self) -> int:
-        """1 if the ship's cloak has fully engaged, else 0. Ships with no
-        cloaking subsystem are never cloaked. SDK ShipClass.IsCloaked.
-
-        Must be a real 0/1, not a truthy __getattr__ _Stub: HelmMenuHandlers.
-        ShipIdentified gates hail-button creation on `not pShip.IsCloaked()`, so
-        a stub suppressed the Hail button for every non-cloaking ship/station —
-        e.g. E1M2's "Haven Facility" never appeared."""
-        cloak = self._cloaking_subsystem
-        return 1 if (cloak is not None and cloak.IsCloaked()) else 0
+    # IsCloaked is a C method descriptor (its docstring is there):
+    # engine/appc/c_getters.py.
 
     def IsTryingToCloak(self) -> int:
         """1 while the ship's cloak is mid-transition (cloaking), else 0.

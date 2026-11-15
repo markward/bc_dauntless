@@ -92,8 +92,10 @@ def _place(xform, rng):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_ten_store_getters():
+    # ObjectClass's rows other than Task 3's row getters (GetRadius).
     rows = [r for r in c_getters._fixed()
-            if r[:2] == ("engine.appc.objects", "ObjectClass")]
+            if r[:2] == ("engine.appc.objects", "ObjectClass")
+            and r not in c_getters._row_getters()]
     assert [(m, gid) for _mod, _q, m, gid, _doc in rows] == \
         [(m, "ObjectClass." + m) for m in _GETTERS]
     assert all(doc for *_rest, doc in rows)

@@ -55,7 +55,9 @@
 // install_fixed_getter(cls, method_name, getter_id, doc) (Stage 4b; spec
 // docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md
 // §2.1) puts on `cls` a method_descriptor bound to one C function from
-// method_getters.cc's fixed table (kFixed), METH_NOARGS or METH_O: a getter
+// method_getters.cc's fixed table (kFixed), METH_NOARGS or METH_O (or
+// METH_FASTCALL | METH_KEYWORDS for a body with optional arguments,
+// PhysicsObjectClass.GetVelocity's `space`): a getter
 // whose body is its own C code (a store or row read, a computation). The
 // function carries no per-install state, so it is the same for every class
 // it is installed on; an unknown getter_id raises KeyError. The table is

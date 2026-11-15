@@ -22,7 +22,7 @@ docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md).
 
 WHEN (our design; Task 3 ruling A): each defining module calls
 `install(<Class>)` right after the class body (engine/core/ids.py,
-engine/appc/{events,objects,ships,ai,timers}.py, App.py), so a getter exists
+engine/appc/{events,objects,ships,subsystems,ai,timers}.py, App.py), so a getter exists
 from the moment its class does. Engine modules build objects at import
 (characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
 long before App.py finishes; a getter installed later would leave them a
@@ -159,6 +159,71 @@ def _fixed() -> tuple:
         obj + ("GetRotation", "ObjectClass.GetRotation",
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
+    ) + _row_getters()
+
+
+def _row_getters() -> tuple:
+    """The row and dict getters (Stage 4b Task 3): each reads mirrored
+    fields exactly as their descriptors do (the C++-owned `_velocity`,
+    `_acceleration` and `_cloak_state` from the mirror row while it owns
+    them, else the instance dict; the dict-backed `_radius`, `_scale`,
+    `_insystem_warp_transit` and `_cloaking_subsystem` from the dict) and
+    computes what the deleted Python body computed."""
+    obj = ("engine.appc.objects", "ObjectClass")
+    phys = ("engine.appc.objects", "PhysicsObjectClass")
+    ship = ("engine.appc.ships", "ShipClass")
+    cloak = ("engine.appc.subsystems", "CloakingSubsystem")
+    return (
+        obj + ("GetRadius", "ObjectClass.GetRadius",
+               "The radius as DRAWN: base x GetScale(), as BC's "
+               "(CameraModes.md\ns3.1; the scaled-GetRadius audit). A "
+               "non-positive or non-finite scale\ncounts as 1, the same guard "
+               "as collisions.world_radius. Readers that\napply the scale "
+               "themselves read GetBaseRadius()."),
+        phys + ("GetVelocity", "PhysicsObjectClass.GetVelocity",
+                "GetVelocity(space=DIRECTION_WORLD_SPACE): the velocity, a "
+                "fresh TGPoint3 (`space` is accepted and not read)."),
+        phys + ("GetVelocityTG", "PhysicsObjectClass.GetVelocityTG",
+                "The velocity, a fresh TGPoint3."),
+        phys + ("GetAccelerationTG", "PhysicsObjectClass.GetAccelerationTG",
+                "World-space acceleration the ship's controller commanded on "
+                "its last\nmotion tick: the motion law's own step / dt (Mark "
+                "2026-11-06), recorded\nby ship_motion.step_vector_velocity -- "
+                "the AI integrator and the\nplayer's helm both run it -- and "
+                "zero (ship_motion._no_thrust) for a\ntick the law did not fly "
+                "(immobile, warp flight, arriving, drifting).\nNot dv/dt: a "
+                "direct velocity write (a warp drop-out, a dash stop, a\n"
+                "scripted SetVelocity) gives no one-tick spike. Zero for an "
+                "object\nnever stepped.\n\nBC returns the real acceleration, "
+                "sideways components included while\nturning (stbc-oracle "
+                "results_mac/probe_accel_gk.json: measured as dv/dt,\nup to "
+                "~1.9 GU/s^2; while the law alone moves the ship its step IS "
+                "that\ndv/dt). FireScript.PredictTargetLocation feeds it to\n"
+                "GetPredictedPosition, so a turning target's predicted point "
+                "swings off\nits current one and the AI's 10-degree torpedo "
+                "window opens less often;\na constant zero made the AI fire "
+                "21-32% more torpedoes than BC's.\nReturns a fresh vec so "
+                "callers can mutate without leaking state."),
+        ship + ("IsDoingInSystemWarp", "ShipClass.IsDoingInSystemWarp",
+                "Whether the ship is mid in-system-warp (the SDK\n"
+                "ShipClass.IsDoingInSystemWarp query). AvoidObstacles uses "
+                "this to\nskip collision steering during a warp, because the "
+                "warp check does\nits own clearance "
+                "(Preprocessors.py:1692-1693).\n\nTrue while a transit "
+                "recorded by InSystemWarp is still being\nadvanced by the "
+                "integrator. The explicit ``_doing_in_system_warp``\nflag "
+                "remains honoured for tests / future warp-VFX passes."),
+        ship + ("IsCloaked", "ShipClass.IsCloaked",
+                "1 if the ship's cloak has fully engaged, else 0. Ships with "
+                "no\ncloaking subsystem are never cloaked. SDK "
+                "ShipClass.IsCloaked.\n\nMust be a real 0/1, not a truthy "
+                "__getattr__ _Stub: HelmMenuHandlers.\nShipIdentified gates "
+                "hail-button creation on `not pShip.IsCloaked()`, so\na stub "
+                "suppressed the Hail button for every non-cloaking "
+                "ship/station —\ne.g. E1M2's \"Haven Facility\" never "
+                "appeared. The cloak is asked\nthrough its own IsCloaked."),
+        cloak + ("IsCloaked", "CloakingSubsystem.IsCloaked",
+                 "1 when the cloak state is CLOAK_CLOAKED, else 0."),
     )
 
 

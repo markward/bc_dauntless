@@ -349,16 +349,14 @@ def test_no_python_getradius_call_for_stock_candidates():
     pm.AddObject(stock[0])
     pm.GetNearObjects(_origin(), 1.0)    # build the cache, warm the memos
 
-    stock_code = ObjectClass.GetRadius.__code__
+    # ObjectClass.GetRadius is a C method descriptor (Stage 4b): it has no
+    # Python frame to count, so only planet._size's calls are counted.
     size_code = planet._size.__code__
-    seen = {"stock": 0, "size": 0}
+    seen = {"size": 0}
 
     def prof(frame, event, _arg):
-        if event == "call":
-            if frame.f_code is stock_code:
-                seen["stock"] += 1
-            elif frame.f_code is size_code:
-                seen["size"] += 1
+        if event == "call" and frame.f_code is size_code:
+            seen["size"] += 1
 
     _Overrides.calls = 0
     sys.setprofile(prof)
@@ -367,7 +365,6 @@ def test_no_python_getradius_call_for_stock_candidates():
     finally:
         sys.setprofile(None)
     assert list(got) == stock[:] + [o]
-    assert seen["stock"] == 0
     assert seen["size"] == 1             # the override's, only
     assert _Overrides.calls == 2
 

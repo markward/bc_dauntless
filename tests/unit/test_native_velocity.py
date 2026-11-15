@@ -127,10 +127,14 @@ def test_copy_is_native(monkeypatch, fn):
     assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
 
 
-def test_a_stale_binary_is_an_attribute_error(monkeypatch):
+def test_a_patched_objects_point_copy_is_not_followed(monkeypatch):
+    """PhysicsObjectClass.GetVelocityTG / GetVelocity are C method
+    descriptors (Stage 4b Task 3): they hold the host's own point_copy (the
+    same binary, so it cannot be stale against them), and a patch of
+    objects._point_copy no longer steers them (the Appc contract)."""
     def missing(p):
-        raise AttributeError(
-            "module '_dauntless_host' has no attribute 'point_copy'")
+        raise AssertionError("the getter called the patched _point_copy")
     monkeypatch.setattr(objects, "_point_copy", missing)
-    with pytest.raises(AttributeError, match="point_copy"):
-        _phys(TGPoint3(1.0, 2.0, 3.0)).GetVelocityTG()
+    for name in ("GetVelocityTG", "GetVelocity"):
+        p = getattr(_phys(TGPoint3(1.0, 2.0, 3.0)), name)()
+        assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)

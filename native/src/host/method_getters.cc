@@ -7,11 +7,13 @@
 #include "dauntless/transform_store.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -904,6 +906,862 @@ PyObject* store_column(PyObject* self, PyObject*) {
 }
 
 
+// ── native_combat._enabled, shared (Stage 4b) ─────────────────────────────
+
+PyObject* enabled_name() {
+    static PyObject* n = PyUnicode_InternFromString("_enabled");
+    return n;
+}
+
+// native_combat's module dict, borrowed (an owned reference held for good,
+// taken by import on the first call), or nullptr with the import's error. A
+// monkeypatch or a module-level assignment writes this same dict, so a read
+// of it is always current (spec 4b §2.1: no C copy of the flag).
+PyObject* combat_module_dict() {
+    static PyObject* dict = nullptr;
+    if (dict == nullptr) {
+        PyObject* m = PyImport_ImportModule("engine.appc.native_combat");
+        if (m == nullptr) return nullptr;
+        if (dict == nullptr) dict = Py_NewRef(PyModule_GetDict(m));
+        Py_DECREF(m);
+    }
+    return dict;
+}
+
+// `_enabled` when it is exactly True or False: 1 / 0, with no Python run.
+// 2 for any other value, or none: the caller leaves the whole read to
+// Python, which tests its truth as `if _enabled:` does (so a value whose
+// __bool__ runs code is never evaluated twice). -1 with an error (the first
+// call's import failed). Our design: the fast owned-field replica below
+// runs no Python code at all, so the order of its reads is unobservable.
+int enabled_exact() {
+    PyObject* d = combat_module_dict();
+    if (d == nullptr) return -1;
+    // An interned exact str in a module dict: no Python runs.
+    PyObject* v = PyDict_GetItemWithError(d, enabled_name());
+    if (v == Py_True) return 1;
+    if (v == Py_False) return 0;
+    if (v == nullptr && PyErr_Occurred()) return -1;
+    return 2;
+}
+
+// ── Owned and dict field reads (Stage 4b Task 3; Tasks 4-5 reuse) ─────────
+// `self.<field>` for the engine's mirrored fields, read in C exactly as the
+// field's descriptor reads it (spec 4b §2.2; recon §0):
+//
+// * kDict: a NativeField-family field (NativeField, NativeRefField,
+//   NativeMountRefField, PresenceField, ...): no __get__, the instance dict
+//   is the truth; a dict miss is the descriptor object itself (generic
+//   attribute lookup).
+// * kScalar / kPoint / kOptTuple: OwnedScalar, OwnedPoint, OwnedOptTuple,
+//   whose __get__ (native_combat.OwnedField.__get__ / _off_row,
+//   _OwnedAggregate.__get__, OwnedPoint._off_row / _read,
+//   OwnedOptTuple._read) is replicated in order: `_enabled` and `_nslot` in
+//   the dict -> the row (a stale handle, the mirror's ValueError, falls
+//   through) -> the dict -> `_off_row` (a live row with the mirror off is
+//   read) -> AttributeError(name), or None for an optional point never set.
+// * kGetSet: a getset descriptor (an object's `__dict__`); only the class
+//   fact is used.
+//
+// THE FAST PATH (our design) is taken only where it is provably the same
+// answer and runs no Python code at all: the receiver's type resolves
+// __getattribute__ to object's and the field's name to EXACTLY the
+// descriptor resolved from its owner class (identity; decided per type
+// version, the 4a mechanism, never per call), the descriptor is of the kind
+// replicated (checked once, at resolve), the instance dict is built and
+// holds only exact-str keys, `_enabled` is exactly True or False, and
+// `_nslot` is absent or an exact int within int64. Anything else is
+// PyObject_GetAttr(self, name), which runs the descriptor itself. A type
+// whose MRO puts another object under the name (Torpedo's `_radius`
+// property, a test's shadowing class) therefore takes the generic read; an
+// override of a METHOD is never checked here (the getter is the method).
+//
+// Every outcome of the fast replica that is not a value -- the
+// descriptor's AttributeError (a field never set, an unset row point), its
+// TypeError for a state-2 point, a mirror failure -- is handed to
+// PyObject_GetAttr instead, which runs the descriptor itself: the fast
+// replica ran no Python, so the re-read is unobservable, and the error is
+// then exactly Python's (its __context__, and what follows it: an engine
+// object's AttributeError goes on to TGObject.__getattr__, which raises a
+// fresh one for an underscore name).
+//
+// Each read returns what the descriptor returned, in the form that avoids an
+// allocation on the row path: 1 = the row's value (in *row / xyz / *vals);
+// 0 = a Python object (*obj, a new reference); -1 = an error is set.
+
+namespace cb = dauntless::combat;
+
+enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet };
+enum class ScalarType { kFloat, kInt, kBool };  // combat_get_scalar's result type
+
+struct FieldRef {
+    const char* module;  // where the owner class is defined
+    const char* owner;   // its qualname (a top-level class)
+    const char* name;    // the attribute
+    FieldKind kind;
+    // Resolved on first use (resolve_field):
+    int state = 0;                  // 0 unresolved, 1 fast-capable, 2 always generic
+    PyObject* name_str = nullptr;   // interned (strong)
+    PyObject* descr = nullptr;      // what the owner's MRO resolves the name to (strong)
+    cb::Field fid{};                // kScalar / kPoint / kOptTuple
+    ScalarType scalar = ScalarType::kFloat;  // kScalar
+    bool optional = false;          // kPoint
+    std::array<Verdict, kVerdicts> verdicts{};
+};
+
+struct RowScalar {
+    ScalarType type = ScalarType::kFloat;
+    double f = 0.0;
+    std::int64_t i = 0;
+};
+
+// A new reference to `obj.<attr>` (attr a C string), or nullptr.
+PyObject* attr_of(PyObject* obj, const char* attr) { return PyObject_GetAttrString(obj, attr); }
+
+// Resolve `f` once: its name, the owner's descriptor, and whether the kind
+// matches what the replica copies (else state 2: every read is generic).
+// 0 ok, -1 with an error (an import or lookup failed; tried again next time).
+int resolve_field(FieldRef& f) {
+    if (f.state != 0) return 0;
+    PyObject* name = PyUnicode_InternFromString(f.name);
+    if (name == nullptr) return -1;
+    PyObject* mod = PyImport_ImportModule(f.module);
+    PyObject* owner = mod ? attr_of(mod, f.owner) : nullptr;
+    Py_XDECREF(mod);
+    PyObject* nc = owner ? PyImport_ImportModule("engine.appc.native_combat") : nullptr;
+    if (nc == nullptr) {
+        Py_XDECREF(owner);
+        Py_DECREF(name);
+        return -1;
+    }
+    int ok = -1;
+    int usable = 0;
+    PyObject* descr = nullptr;
+    cb::Field fid{};
+    ScalarType scalar = ScalarType::kFloat;
+    bool optional = false;
+    do {
+        if (!PyType_Check(owner)) {
+            PyErr_Format(PyExc_SystemError, "resolve_field: %s.%s is not a class", f.module,
+                         f.owner);
+            break;
+        }
+        // The owner's MRO (no Python runs; no error set).
+        descr = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(owner), name);
+        if (descr == nullptr) {
+            PyErr_Format(PyExc_SystemError, "resolve_field: %s.%s has no %s", f.module,
+                         f.owner, f.name);
+            break;
+        }
+        Py_INCREF(descr);
+        if (f.kind == FieldKind::kGetSet) {
+            usable = Py_IS_TYPE(descr, &PyGetSetDescr_Type);
+            ok = 0;
+            break;
+        }
+        if (f.kind == FieldKind::kDict) {
+            PyObject* base = attr_of(nc, "NativeField");
+            if (base == nullptr) break;
+            const int is = PyObject_IsInstance(descr, base);
+            Py_DECREF(base);
+            if (is < 0) break;
+            usable = is && Py_TYPE(descr)->tp_descr_get == nullptr;
+            ok = 0;
+            break;
+        }
+        const char* cls_name = f.kind == FieldKind::kScalar  ? "OwnedScalar"
+                               : f.kind == FieldKind::kPoint ? "OwnedPoint"
+                                                             : "OwnedOptTuple";
+        PyObject* cls = attr_of(nc, cls_name);
+        if (cls == nullptr) break;
+        // Exactly that class: a subclass (TurnGoalSetpoint) may read
+        // differently, so it is read by Python.
+        usable = Py_TYPE(descr) == reinterpret_cast<PyTypeObject*>(cls);
+        Py_DECREF(cls);
+        if (!usable) {
+            ok = 0;
+            break;
+        }
+        // The field id, as the descriptor's own read takes it:
+        // native_combat._fid(descr._key).
+        PyObject* key = attr_of(descr, "_key");
+        PyObject* fid_fn = key ? attr_of(nc, "_fid") : nullptr;
+        PyObject* id = fid_fn ? PyObject_CallOneArg(fid_fn, key) : nullptr;
+        Py_XDECREF(fid_fn);
+        Py_XDECREF(key);
+        if (id == nullptr) break;
+        const long v = PyLong_AsLong(id);
+        Py_DECREF(id);
+        if (v == -1 && PyErr_Occurred()) break;
+        if (v < 0 || v >= static_cast<long>(cb::Field::kCount)) {
+            PyErr_Format(PyExc_SystemError, "resolve_field: %s: field id %ld", f.name, v);
+            break;
+        }
+        fid = static_cast<cb::Field>(v);
+        if (f.kind == FieldKind::kScalar) {
+            // The push code names the type combat_get_scalar returns.
+            PyObject* code = attr_of(descr, "_scalar");
+            if (code == nullptr) break;
+            const char* c = PyUnicode_Check(code) ? PyUnicode_AsUTF8(code) : nullptr;
+            if (c == nullptr) {
+                Py_DECREF(code);
+                if (!PyErr_Occurred())
+                    PyErr_Format(PyExc_SystemError, "resolve_field: %s: no push code", f.name);
+                break;
+            }
+            if (std::strcmp(c, "PUSH_FLOAT") == 0) scalar = ScalarType::kFloat;
+            else if (std::strcmp(c, "PUSH_INT") == 0 || std::strcmp(c, "PUSH_OPT_INT") == 0)
+                scalar = ScalarType::kInt;
+            else if (std::strcmp(c, "PUSH_BOOL") == 0 || std::strcmp(c, "PUSH_IS_TRUE") == 0)
+                scalar = ScalarType::kBool;
+            else usable = 0;
+            Py_DECREF(code);
+        } else if (f.kind == FieldKind::kPoint) {
+            PyObject* opt = attr_of(descr, "_optional");
+            if (opt == nullptr) break;
+            const int t = PyObject_IsTrue(opt);
+            Py_DECREF(opt);
+            if (t < 0) break;
+            optional = t != 0;
+        }
+        ok = 0;
+    } while (false);
+    Py_DECREF(nc);
+    Py_DECREF(owner);
+    if (ok < 0) {
+        Py_XDECREF(descr);
+        Py_DECREF(name);
+        return -1;
+    }
+    // The imports ran Python, which may have resolved `f` already: keep
+    // that and let this one go.
+    if (f.state != 0) {
+        Py_DECREF(descr);
+        Py_DECREF(name);
+        return 0;
+    }
+    f.name_str = name;
+    f.descr = descr;
+    f.fid = fid;
+    f.scalar = scalar;
+    f.optional = optional;
+    f.state = usable ? 1 : 2;
+    return 0;
+}
+
+// Does type `t` read `f` with the replicated descriptor? Object's
+// __getattribute__ and the name resolving to f.descr (identity), per type
+// version (dict_ok's cache; _PyType_Lookup runs no Python).
+bool field_type_fast(FieldRef& f, PyTypeObject* t) {
+    unsigned int tag = valid_tag(t);
+    if (tag != 0) {
+        const Verdict& v = f.verdicts[tag % kVerdicts];
+        if (v.tag == tag) return v.dict_ok;
+    }
+    const bool ok = _PyType_Lookup(t, getattribute_name()) == object_getattribute() &&
+                    _PyType_Lookup(t, f.name_str) == f.descr;
+    tag = valid_tag(t);
+    if (tag != 0) f.verdicts[tag % kVerdicts] = Verdict{tag, ok};
+    return ok;
+}
+
+// The instance dict (borrowed) when the fast replica applies to `self`,
+// else nullptr. `f` resolved.
+PyObject* fast_dict(FieldRef& f, PyObject* self) {
+#if defined(Py_GIL_DISABLED)
+    // Platform: the verdict cache is unlocked (as from_dict).
+    (void)f;
+    (void)self;
+    return nullptr;
+#else
+    if (f.state != 1) return nullptr;
+    PyObject* d = k1_built_dict(self);
+    if (d == nullptr || !str_keys_only(d)) return nullptr;
+    return field_type_fast(f, Py_TYPE(self)) ? d : nullptr;
+#endif
+}
+
+// `d.get("_nslot")` for the fast path: 1 with *h (an exact int within
+// int64), 0 absent; -1 anything else (None, an int subclass, a big int, a
+// str: the descriptor's own read decides what that does). No Python runs
+// (str keys only).
+int peek_nslot(PyObject* d, long long* h) {
+    PyObject* v = PyDict_GetItemWithError(d, nslot_name());
+    if (v == nullptr) {
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
+            return -1;
+        }
+        return 0;
+    }
+    if (!PyLong_CheckExact(v)) return -1;
+    int overflow = 0;
+    *h = PyLong_AsLongLongAndOverflow(v, &overflow);
+    if (overflow != 0 || (*h == -1 && PyErr_Occurred())) {
+        PyErr_Clear();
+        return -1;
+    }
+    return 1;
+}
+
+// The instance's fast-path state for an owned read: the dict, `_enabled`
+// and `_nslot`. 1 fast (all set), 0 generic, -1 error.
+int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* on, int* has, long long* h) {
+    if (resolve_field(f) < 0) return -1;
+    *d = fast_dict(f, self);
+    if (*d == nullptr) return 0;
+    *on = enabled_exact();
+    if (*on < 0) return -1;
+    if (*on == 2) return 0;
+    *has = peek_nslot(*d, h);
+    return *has < 0 ? 0 : 1;
+}
+
+// The row readers' results: kRowOk the value; kRowNone the field unset and
+// read as None (an optional point, an empty float list); kRowStale the
+// mirror's invalid_argument, which the descriptor catches as ValueError (a
+// stale handle, a field of the other storage type, "not a point field") and
+// falls through; kRowAsk anything else (the descriptor raises: a
+// non-optional point unset, a state-2 point, another mirror failure), which
+// the caller leaves to PyObject_GetAttr.
+enum RowRead { kRowOk, kRowNone, kRowStale, kRowAsk };
+
+// combat_get_scalar(h, fid, code) in C.
+RowRead row_scalar(const FieldRef& f, long long h, RowScalar* out) {
+    try {
+        out->type = f.scalar;
+        if (f.scalar == ScalarType::kFloat) out->f = cb::mirror().get_f(h, f.fid);
+        else out->i = cb::mirror().get_i(h, f.fid);
+        return kRowOk;
+    } catch (const std::invalid_argument&) {
+        return kRowStale;
+    } catch (const std::exception&) {
+        return kRowAsk;
+    }
+}
+
+// OwnedPoint._read(h) without building the point (combat_get_point's
+// cases, in its order).
+RowRead row_point(const FieldRef& f, long long h, double xyz[3]) {
+    std::vector<double> v;
+    try {
+        v = cb::mirror().get_fv(h, f.fid);
+    } catch (const std::invalid_argument&) {
+        return kRowStale;
+    } catch (const std::exception&) {
+        return kRowAsk;
+    }
+    if (v.empty()) return f.optional ? kRowNone : kRowAsk;  // AttributeError
+    if (v.size() == 4) return kRowAsk;                       // state 2: TypeError
+    if (v.size() != 3) return kRowStale;                     // "not a point field"
+    xyz[0] = v[0];
+    xyz[1] = v[1];
+    xyz[2] = v[2];
+    return kRowOk;
+}
+
+// combat_get_floats(h, fid) in C (OwnedOptTuple._read: an empty list is
+// None).
+RowRead row_floats(const FieldRef& f, long long h, std::vector<double>* out) {
+    try {
+        *out = cb::mirror().get_floats(h, f.fid);
+    } catch (const std::invalid_argument&) {
+        return kRowStale;
+    } catch (const std::exception&) {
+        return kRowAsk;
+    }
+    return out->empty() ? kRowNone : kRowOk;
+}
+
+// The dict's value for the field (a new reference in *obj) -> 0; a miss ->
+// 1, the caller's `_off_row`. No Python runs (str keys only).
+int dict_value(const FieldRef& f, PyObject* d, PyObject** obj) {
+    PyObject* v = PyDict_GetItemWithError(d, f.name_str);
+    if (v == nullptr) return 1;
+    *obj = Py_NewRef(v);
+    return 0;
+}
+
+// The generic read: PyObject_GetAttr(self, name) -> 0 with *obj, or -1.
+int ask_python(const FieldRef& f, PyObject* self, PyObject** obj) {
+    *obj = PyObject_GetAttr(self, f.name_str);
+    return *obj ? 0 : -1;
+}
+
+// A row read's result as the owned read's: 1 the value; 0 None in *obj;
+// -1 ask Python (the caller's ask_python); 2 fall through.
+int row_result(RowRead r, PyObject** obj) {
+    switch (r) {
+        case kRowOk: return 1;
+        case kRowNone: *obj = Py_NewRef(Py_None); return 0;
+        case kRowStale: return 2;
+        case kRowAsk: break;
+    }
+    return -1;
+}
+
+// `self.<f>` for an OwnedScalar (OwnedField.__get__ / _off_row): 1 the
+// row's value in *row, 0 *obj, -1 error.
+int owned_scalar(FieldRef& f, PyObject* self, RowScalar* row, PyObject** obj) {
+    PyObject* d;
+    int on = 0, has = 0;
+    long long h = 0;
+    const int fast = owned_fast(f, self, &d, &on, &has, &h);
+    if (fast < 0) return -1;
+    if (fast == 0) return ask_python(f, self, obj);
+    if (on && has) {
+        const RowRead r = row_scalar(f, h, row);
+        if (r == kRowOk) return 1;
+        if (r == kRowAsk) return ask_python(f, self, obj);
+    }
+    if (dict_value(f, d, obj) == 0) return 0;
+    // _off_row: a live row with the mirror off still holds the value.
+    if (has && !on) {
+        const RowRead r = row_scalar(f, h, row);
+        if (r == kRowOk) return 1;
+    }
+    return ask_python(f, self, obj);  // AttributeError, then __getattr__
+}
+
+// `self.<f>` for an OwnedPoint (_OwnedAggregate.__get__, OwnedPoint._off_row
+// / _read): 1 the row's point in xyz, 0 *obj (the dict's value, or None),
+// -1 error.
+int owned_point(FieldRef& f, PyObject* self, double xyz[3], PyObject** obj) {
+    PyObject* d;
+    int on = 0, has = 0;
+    long long h = 0;
+    const int fast = owned_fast(f, self, &d, &on, &has, &h);
+    if (fast < 0) return -1;
+    if (fast == 0) return ask_python(f, self, obj);
+    if (on && has) {
+        const int r = row_result(row_point(f, h, xyz), obj);
+        if (r == -1) return ask_python(f, self, obj);
+        if (r != 2) return r;
+    }
+    if (dict_value(f, d, obj) == 0) return 0;
+    if (f.optional && !has) {  // never set, no row: unset reads None
+        *obj = Py_NewRef(Py_None);
+        return 0;
+    }
+    if (has && !on) {
+        const int r = row_result(row_point(f, h, xyz), obj);
+        if (r == 0 || r == 1) return r;
+    }
+    return ask_python(f, self, obj);
+}
+
+// `self.<f>` for an OwnedOptTuple (_OwnedAggregate.__get__,
+// OwnedOptTuple._read): 1 the row's floats in *vals (non-empty: the
+// tuple's items), 0 *obj (None, or the dict's value), -1 error.
+int owned_opt_tuple(FieldRef& f, PyObject* self, std::vector<double>* vals, PyObject** obj) {
+    PyObject* d;
+    int on = 0, has = 0;
+    long long h = 0;
+    const int fast = owned_fast(f, self, &d, &on, &has, &h);
+    if (fast < 0) return -1;
+    if (fast == 0) return ask_python(f, self, obj);
+    if (on && has) {
+        const int r = row_result(row_floats(f, h, vals), obj);
+        if (r == -1) return ask_python(f, self, obj);
+        if (r != 2) return r;
+    }
+    if (dict_value(f, d, obj) == 0) return 0;
+    if (has && !on) {
+        const int r = row_result(row_floats(f, h, vals), obj);
+        if (r == 0 || r == 1) return r;
+    }
+    return ask_python(f, self, obj);
+}
+
+// `self.<f>` for a NativeField-family field: the dict's value, else the
+// descriptor itself (it has no __get__). A new reference, or nullptr.
+PyObject* dict_field(FieldRef& f, PyObject* self) {
+    if (resolve_field(f) < 0) return nullptr;
+    PyObject* d = fast_dict(f, self);
+    // The descriptor's class has no __get__ (checked at resolve; and here,
+    // as proxnear's fast_radius does, since a class gaining one does not
+    // move the receiver type's version).
+    if (d == nullptr || Py_TYPE(f.descr)->tp_descr_get != nullptr)
+        return PyObject_GetAttr(self, f.name_str);
+    PyObject* v = PyDict_GetItemWithError(d, f.name_str);
+    if (v != nullptr) return Py_NewRef(v);
+    if (PyErr_Occurred()) return nullptr;
+    return Py_NewRef(f.descr);
+}
+
+// The Python value combat_get_scalar returns for a row value.
+PyObject* scalar_object(const RowScalar& r) {
+    switch (r.type) {
+        case ScalarType::kFloat: return PyFloat_FromDouble(r.f);
+        case ScalarType::kBool: return PyBool_FromLong(r.i != 0);
+        case ScalarType::kInt: break;
+    }
+    return PyLong_FromLongLong(r.i);
+}
+
+// What the owned reads return, as the descriptor's object (the test
+// entries; Tasks 4-5 build their results from the row values directly).
+PyObject* owned_scalar_object(FieldRef& f, PyObject* self) {
+    RowScalar row;
+    PyObject* obj = nullptr;
+    const int r = owned_scalar(f, self, &row, &obj);
+    if (r < 0) return nullptr;
+    return r == 1 ? scalar_object(row) : obj;
+}
+
+PyObject* owned_point_object(FieldRef& f, PyObject* self) {
+    double xyz[3];
+    PyObject* obj = nullptr;
+    const int r = owned_point(f, self, xyz, &obj);
+    if (r < 0) return nullptr;
+    return r == 1 ? make_point_nothrow(xyz[0], xyz[1], xyz[2]) : obj;
+}
+
+// tuple(vals) as combat_get_floats builds it.
+PyObject* float_tuple(const std::vector<double>& vals) {
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(vals.size()));
+    if (t == nullptr) return nullptr;
+    for (std::size_t k = 0; k < vals.size(); ++k) {
+        PyObject* x = PyFloat_FromDouble(vals[k]);
+        if (x == nullptr) {
+            Py_DECREF(t);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(k), x);
+    }
+    return t;
+}
+
+PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self) {
+    std::vector<double> vals;
+    PyObject* obj = nullptr;
+    const int r = owned_opt_tuple(f, self, &vals, &obj);
+    if (r < 0) return nullptr;
+    return r == 1 ? float_tuple(vals) : obj;
+}
+
+// ── The row and dict getters (Stage 4b Task 3) ────────────────────────────
+// ObjectClass.GetRadius, PhysicsObjectClass.GetVelocityTG / GetVelocity /
+// GetAccelerationTG, ShipClass.IsDoingInSystemWarp / IsCloaked and
+// CloakingSubsystem.IsCloaked, each exactly its deleted body (frozen in
+// tests/helpers/oracle_app_getters.py) over the reads above: the same
+// operations in the same order, the same exceptions. The callees a body
+// named as module globals (`_point_copy`, `TGPoint3`, `math.isfinite`) are
+// taken once and held: a later patch of them is not followed (the Appc
+// contract). Float maths stays in this file (-ffp-contract=off).
+
+FieldRef g_radius{"engine.appc.objects", "ObjectClass", "_radius", FieldKind::kDict};
+FieldRef g_scale{"engine.appc.objects", "ObjectClass", "_scale", FieldKind::kDict};
+FieldRef g_velocity{"engine.appc.objects", "PhysicsObjectClass", "_velocity",
+                    FieldKind::kPoint};
+FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
+                        FieldKind::kOptTuple};
+FieldRef g_transit{"engine.appc.ships", "ShipClass", "_insystem_warp_transit",
+                   FieldKind::kDict};
+FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
+FieldRef g_cloaking_subsystem{"engine.appc.ships", "ShipClass", "_cloaking_subsystem",
+                              FieldKind::kDict};
+FieldRef g_cloak_state{"engine.appc.subsystems", "CloakingSubsystem", "_cloak_state",
+                       FieldKind::kScalar};
+
+struct RowCallees {
+    PyObject* point_copy = nullptr;  // _dauntless_host.point_copy (objects._point_copy)
+    PyObject* tgpoint3 = nullptr;    // engine.appc.math.TGPoint3
+    PyObject* isfinite = nullptr;    // math.isfinite
+    PyObject* zero = nullptr;        // 0.0, the body's constant
+    PyObject* index[3] = {nullptr, nullptr, nullptr};  // 0, 1, 2
+};
+
+// The callees (held for good), or nullptr with the import's error (tried
+// again next time).
+const RowCallees* row_callees() {
+    static RowCallees c;
+    if (c.zero != nullptr) return &c;
+    RowCallees n;
+    PyObject* host = PyImport_ImportModule("_dauntless_host");
+    PyObject* m = host ? PyImport_ImportModule("engine.appc.math") : nullptr;
+    PyObject* math = m ? PyImport_ImportModule("math") : nullptr;
+    if (math != nullptr) {
+        n.point_copy = attr_of(host, "point_copy");
+        n.tgpoint3 = n.point_copy ? attr_of(m, "TGPoint3") : nullptr;
+        n.isfinite = n.tgpoint3 ? attr_of(math, "isfinite") : nullptr;
+        bool ok = n.isfinite != nullptr;
+        for (int k = 0; ok && k < 3; ++k) ok = (n.index[k] = PyLong_FromLong(k)) != nullptr;
+        n.zero = ok ? PyFloat_FromDouble(0.0) : nullptr;
+    }
+    Py_XDECREF(math);
+    Py_XDECREF(m);
+    Py_XDECREF(host);
+    auto drop = [](RowCallees& x) {
+        Py_CLEAR(x.point_copy);
+        Py_CLEAR(x.tgpoint3);
+        Py_CLEAR(x.isfinite);
+        Py_CLEAR(x.zero);
+        for (PyObject*& i : x.index) Py_CLEAR(i);
+    };
+    if (n.zero == nullptr) {
+        drop(n);
+        return nullptr;
+    }
+    // The imports may have run Python that reached here and filled `c`.
+    if (c.zero != nullptr) {
+        drop(n);
+        return &c;
+    }
+    c = n;
+    return &c;
+}
+
+// ObjectClass.GetRadius: `r = self._radius; s = self._scale; if s > 0.0
+// and math.isfinite(s): return r * s; return r` -- `r` returned as the
+// dict holds it (an int stays that int).
+PyObject* get_radius(PyObject* self, PyObject*) {
+    PyObject* r = dict_field(g_radius, self);
+    if (r == nullptr) return nullptr;
+    PyObject* s = dict_field(g_scale, self);
+    if (s == nullptr) {
+        Py_DECREF(r);
+        return nullptr;
+    }
+    int applies;
+    if (PyFloat_CheckExact(s)) {
+        // float.__gt__ and math.isfinite on an exact float, in C.
+        const double v = PyFloat_AS_DOUBLE(s);
+        applies = v > 0.0 && std::isfinite(v);
+    } else {
+        const RowCallees* c = row_callees();
+        PyObject* gt = c ? PyObject_RichCompare(s, c->zero, Py_GT) : nullptr;
+        applies = gt ? PyObject_IsTrue(gt) : -1;
+        Py_XDECREF(gt);
+        if (applies > 0) {
+            PyObject* fin = PyObject_CallOneArg(c->isfinite, s);
+            applies = fin ? PyObject_IsTrue(fin) : -1;
+            Py_XDECREF(fin);
+        }
+    }
+    PyObject* out = nullptr;
+    if (applies > 0) {
+        if (PyFloat_CheckExact(r) && PyFloat_CheckExact(s))
+            out = PyFloat_FromDouble(PyFloat_AS_DOUBLE(r) * PyFloat_AS_DOUBLE(s));
+        else out = PyNumber_Multiply(r, s);
+    } else if (applies == 0) {
+        out = Py_NewRef(r);
+    }
+    Py_DECREF(s);
+    Py_DECREF(r);
+    return out;
+}
+
+// PhysicsObjectClass.GetVelocityTG / GetVelocity: `_point_copy(self._velocity)`.
+// The row's point is built once (the old body built the descriptor's point,
+// then copied it); any other value goes through point_copy itself.
+PyObject* velocity(PyObject* self) {
+    double xyz[3];
+    PyObject* v = nullptr;
+    const int r = owned_point(g_velocity, self, xyz, &v);
+    if (r < 0) return nullptr;
+    if (r == 1) return make_point_nothrow(xyz[0], xyz[1], xyz[2]);
+    const RowCallees* c = row_callees();
+    PyObject* out = c ? PyObject_CallOneArg(c->point_copy, v) : nullptr;
+    Py_DECREF(v);
+    return out;
+}
+
+PyObject* get_velocity_tg(PyObject* self, PyObject*) { return velocity(self); }
+
+// GetVelocity(self, space=DIRECTION_WORLD_SPACE): `space` is accepted and
+// not read, as the body. The argument errors are CPython 3.11's for that
+// signature (platform: the interpreter's wording), checked in its order
+// (keywords, then the positional count).
+PyObject* get_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                       PyObject* kwnames) {
+    static const char* const kQual = "PhysicsObjectClass.GetVelocity";
+    const Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    bool space_set = nargs >= 1;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        PyObject* kw = PyTuple_GET_ITEM(kwnames, k);
+        const bool is_space = PyUnicode_Check(kw) && PyUnicode_CompareWithASCIIString(kw, "space") == 0;
+        const bool is_self = PyUnicode_Check(kw) && PyUnicode_CompareWithASCIIString(kw, "self") == 0;
+        if (is_self || (is_space && space_set)) {
+            PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument '%U'", kQual, kw);
+            return nullptr;
+        }
+        if (!is_space) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", kQual,
+                         kw);
+            return nullptr;
+        }
+        space_set = true;
+    }
+    if (nargs > 1) {
+        PyErr_Format(PyExc_TypeError,
+                     "%s() takes from 1 to 2 positional arguments but %zd were given", kQual,
+                     nargs + 1);
+        return nullptr;
+    }
+    return velocity(self);
+}
+
+// PhysicsObjectClass.GetAccelerationTG: `a = self._acceleration; if a is
+// None: return TGPoint3(0.0, 0.0, 0.0); return TGPoint3(a[0], a[1], a[2])`.
+// The row's three floats build the point directly; any other value takes
+// the body's subscripts and TGPoint3 call.
+PyObject* get_acceleration_tg(PyObject* self, PyObject*) {
+    std::vector<double> vals;
+    PyObject* a = nullptr;
+    const int r = owned_opt_tuple(g_acceleration, self, &vals, &a);
+    if (r < 0) return nullptr;
+    if (r == 1) {
+        if (vals.size() == 3) return make_point_nothrow(vals[0], vals[1], vals[2]);
+        a = float_tuple(vals);
+        if (a == nullptr) return nullptr;
+    }
+    if (a == Py_None) {
+        Py_DECREF(a);
+        return make_point_nothrow(0.0, 0.0, 0.0);
+    }
+    const RowCallees* c = row_callees();
+    PyObject* item[3] = {nullptr, nullptr, nullptr};
+    bool ok = c != nullptr;
+    for (int k = 0; ok && k < 3; ++k) ok = (item[k] = PyObject_GetItem(a, c->index[k])) != nullptr;
+    Py_DECREF(a);
+    PyObject* out = ok ? PyObject_Vectorcall(c->tgpoint3, item, 3, nullptr) : nullptr;
+    for (PyObject* i : item) Py_XDECREF(i);
+    return out;
+}
+
+// `self.__dict__`, a new reference: the instance dict itself where the
+// type resolves `__dict__` to ShipClass's own getset (and __getattribute__
+// to object's) and the dict is built, else PyObject_GetAttr.
+PyObject* instance_dict_of(PyObject* self) {
+    if (resolve_field(g_ship_dict) < 0) return nullptr;
+#if !defined(Py_GIL_DISABLED)
+    if (g_ship_dict.state == 1 && field_type_fast(g_ship_dict, Py_TYPE(self))) {
+        PyObject* d = k1_built_dict(self);
+        if (d != nullptr) return Py_NewRef(d);
+    }
+#endif
+    return PyObject_GetAttr(self, g_ship_dict.name_str);
+}
+
+// ShipClass.IsDoingInSystemWarp: `if self._insystem_warp_transit is not
+// None: return 1; return 1 if self.__dict__.get("_doing_in_system_warp",
+// False) else 0`.
+PyObject* is_doing_in_system_warp(PyObject* self, PyObject*) {
+    PyObject* t = dict_field(g_transit, self);
+    if (t == nullptr) return nullptr;
+    const bool transit = t != Py_None;
+    Py_DECREF(t);
+    if (transit) return PyLong_FromLong(1);
+    static PyObject* key = PyUnicode_InternFromString("_doing_in_system_warp");
+    static PyObject* get = PyUnicode_InternFromString("get");
+    PyObject* d = instance_dict_of(self);
+    if (d == nullptr) return nullptr;
+    PyObject* v;
+    if (PyDict_CheckExact(d)) {
+        // dict.get (an exact dict's method cannot be replaced).
+        v = PyDict_GetItemWithError(d, key);
+        if (v == nullptr && PyErr_Occurred()) {
+            Py_DECREF(d);
+            return nullptr;
+        }
+        v = Py_NewRef(v ? v : Py_False);
+    } else {
+        PyObject* argv[3] = {d, key, Py_False};
+        v = PyObject_VectorcallMethod(get, argv, 3 | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr);
+    }
+    Py_DECREF(d);
+    if (v == nullptr) return nullptr;
+    const int truth = PyObject_IsTrue(v);
+    Py_DECREF(v);
+    return truth < 0 ? nullptr : PyLong_FromLong(truth);
+}
+
+// ShipClass.IsCloaked: `cloak = self._cloaking_subsystem; return 1 if
+// (cloak is not None and cloak.IsCloaked()) else 0` -- the cloak asked
+// through its own method (a subclass may override it).
+PyObject* ship_is_cloaked(PyObject* self, PyObject*) {
+    static PyObject* method = PyUnicode_InternFromString("IsCloaked");
+    PyObject* cloak = dict_field(g_cloaking_subsystem, self);
+    if (cloak == nullptr) return nullptr;
+    if (cloak == Py_None) {
+        Py_DECREF(cloak);
+        return PyLong_FromLong(0);
+    }
+    PyObject* r = PyObject_CallMethodNoArgs(cloak, method);
+    Py_DECREF(cloak);
+    if (r == nullptr) return nullptr;
+    const int truth = PyObject_IsTrue(r);
+    Py_DECREF(r);
+    return truth < 0 ? nullptr : PyLong_FromLong(truth);
+}
+
+// CloakingSubsystem.IsCloaked: `1 if self._cloak_state == self.CLOAK_CLOAKED
+// else 0` (the constant read through the instance, as the body).
+PyObject* cloak_is_cloaked(PyObject* self, PyObject*) {
+    static PyObject* constant = PyUnicode_InternFromString("CLOAK_CLOAKED");
+    RowScalar row;
+    PyObject* x = nullptr;
+    const int r = owned_scalar(g_cloak_state, self, &row, &x);
+    if (r < 0) return nullptr;
+    PyObject* y = PyObject_GetAttr(self, constant);
+    if (y == nullptr) {
+        Py_XDECREF(x);
+        return nullptr;
+    }
+    int eq = -1;
+    if (r == 1 && row.type == ScalarType::kInt && PyLong_CheckExact(y)) {
+        // int.__eq__ of two exact ints, in C.
+        int overflow = 0;
+        const long long yv = PyLong_AsLongLongAndOverflow(y, &overflow);
+        eq = overflow == 0 && yv == row.i;
+    } else {
+        if (r == 1) x = scalar_object(row);
+        PyObject* c = x ? PyObject_RichCompare(x, y, Py_EQ) : nullptr;
+        eq = c ? PyObject_IsTrue(c) : -1;
+        Py_XDECREF(c);
+    }
+    Py_XDECREF(x);
+    Py_DECREF(y);
+    return eq < 0 ? nullptr : PyLong_FromLong(eq);
+}
+
+// Test entries (tests/unit/test_stage4b_row_getters.py): `self.<field>`
+// through the owned-read family, one per kind, so the replica is checked
+// against the descriptor directly (the kinds Tasks 4-5 reuse included).
+FieldRef g_test_drift{"engine.appc.ships", "ShipClass", "_drift_velocity", FieldKind::kPoint};
+FieldRef g_test_ang{"engine.appc.ships", "ShipClass", "_current_angular_velocity",
+                    FieldKind::kPoint};
+FieldRef g_test_condition{"engine.appc.subsystems", "ShipSubsystem", "_condition",
+                          FieldKind::kScalar};
+FieldRef g_test_destroyed{"engine.appc.subsystems", "ShipSubsystem", "_destroyed",
+                          FieldKind::kScalar};
+
+PyObject* test_owned_drift(PyObject* self, PyObject*) {
+    return owned_point_object(g_test_drift, self);
+}
+PyObject* test_owned_ang(PyObject* self, PyObject*) {
+    return owned_point_object(g_test_ang, self);
+}
+PyObject* test_owned_condition(PyObject* self, PyObject*) {
+    return owned_scalar_object(g_test_condition, self);
+}
+PyObject* test_owned_destroyed(PyObject* self, PyObject*) {
+    return owned_scalar_object(g_test_destroyed, self);
+}
+PyObject* test_owned_cloak_state(PyObject* self, PyObject*) {
+    return owned_scalar_object(g_cloak_state, self);
+}
+PyObject* test_owned_acceleration(PyObject* self, PyObject*) {
+    return owned_opt_tuple_object(g_acceleration, self);
+}
+
+
+template <auto F>
+PyCFunction fast() {
+    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
+}
+
 struct Fixed {
     const char* id;
     PyCFunction fn;
@@ -926,6 +1784,21 @@ const Fixed kFixed[] = {
     {"ObjectClass.GetWorldLeftTG", &store_column<0, true>, METH_NOARGS},
     {"ObjectClass.GetWorldRotation", &get_world_rotation, METH_NOARGS},
     {"ObjectClass.GetRotation", &get_rotation, METH_NOARGS},
+    // The row and dict getters (Task 3).
+    {"ObjectClass.GetRadius", &get_radius, METH_NOARGS},
+    {"PhysicsObjectClass.GetVelocity", fast<get_velocity>(), METH_FASTCALL | METH_KEYWORDS},
+    {"PhysicsObjectClass.GetVelocityTG", &get_velocity_tg, METH_NOARGS},
+    {"PhysicsObjectClass.GetAccelerationTG", &get_acceleration_tg, METH_NOARGS},
+    {"ShipClass.IsDoingInSystemWarp", &is_doing_in_system_warp, METH_NOARGS},
+    {"ShipClass.IsCloaked", &ship_is_cloaked, METH_NOARGS},
+    {"CloakingSubsystem.IsCloaked", &cloak_is_cloaked, METH_NOARGS},
+    // The owned-read family, one entry per kind (tests only).
+    {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
+    {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
+    {"_test_owned_condition", &test_owned_condition, METH_NOARGS},
+    {"_test_owned_destroyed", &test_owned_destroyed, METH_NOARGS},
+    {"_test_owned_cloak_state", &test_owned_cloak_state, METH_NOARGS},
+    {"_test_owned_acceleration", &test_owned_acceleration, METH_NOARGS},
 };
 
 // install_fixed_getter(cls, method_name, getter_id, doc) -> None
@@ -1060,11 +1933,6 @@ PyObject* method_getter_target(PyObject*, PyObject* const* args, Py_ssize_t narg
     Py_RETURN_NONE;
 }
 
-template <auto F>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
-}
-
 PyMethodDef kDefs[] = {
     {"install_slot_getter", fast<install_slot_getter>(), METH_FASTCALL,
      "install_slot_getter(cls, method_name, attr_name, doc): put on `cls` a "
@@ -1093,18 +1961,12 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 int combat_enabled() {
-    // native_combat's module dict, held for good (an owned reference taken
-    // once, by import, on the first call). A monkeypatch or a module-level
-    // assignment writes this same dict, so the read is always current; there
-    // is no C copy of the flag (spec 4b §2.1, our design).
-    static PyObject* dict = nullptr;
-    static PyObject* name = PyUnicode_InternFromString("_enabled");
-    if (dict == nullptr) {
-        PyObject* m = PyImport_ImportModule("engine.appc.native_combat");
-        if (m == nullptr) return -1;
-        dict = Py_NewRef(PyModule_GetDict(m));
-        Py_DECREF(m);
-    }
+    // native_combat's module dict, held for good (combat_module_dict): the
+    // read is always current; there is no C copy of the flag (spec 4b §2.1,
+    // our design).
+    PyObject* dict = combat_module_dict();
+    if (dict == nullptr) return -1;
+    PyObject* name = enabled_name();
     // An exact, interned str looked up in a module dict: no Python runs
     // (its keys are str).
     PyObject* v = PyDict_GetItemWithError(dict, name);
