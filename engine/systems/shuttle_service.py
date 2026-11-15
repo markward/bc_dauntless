@@ -655,8 +655,11 @@ def ObjectExploding(pObject, pEvent):
     throes, which carries no killer."""
     try:
         import App
-        get = getattr(type(pEvent), "GetFiringPlayerID", None)
-        fid = get(pEvent) if get is not None else App.NULL_ID
+        # The event's CLASS really has it (implements skips BC's stub of it
+        # on WeaponHitEvent, engine/core/app_surface.py).
+        from engine.core.ids import implements
+        fid = pEvent.GetFiringPlayerID() \
+            if implements(pEvent, "GetFiringPlayerID") else App.NULL_ID
         killer = App.TGObject_GetTGObjectPtr(fid) if fid else None
         for s in _roster:
             if s.ship is pObject:

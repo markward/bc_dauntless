@@ -1,12 +1,15 @@
 """Observability for the engine's silent-stub layer.
 
-The core ``_Stub`` (``engine/core/ids.py``) is returned by
-``TGObject.__getattr__`` for any unimplemented engine method, so an absent
-capability is indistinguishable from a working no-op. This module *observes*
-that layer without changing its behavior: when enabled it records which stub
-attributes are accessed (the implementation roadmap) and where stubs are
-truth-tested (the data that decides whether flipping ``_Stub.__bool__`` is
-safe), then dumps a ranked report at exit.
+The core ``_Stub`` (``engine/core/ids.py``) is what an unimplemented engine
+method answers, so an absent capability is indistinguishable from a working
+no-op. A name in BC's own surface is an explicit stub on the class
+(``engine/core/app_surface.py``, Stage 4d), recorded here when it is
+CALLED, never when it is only accessed or ``hasattr``-probed (spec R4); any
+other name still falls through to ``TGObject.__getattr__``, which records on
+access. This module *observes* that layer without changing its behavior:
+when enabled it records which stubs are called (the implementation roadmap)
+and where stubs are truth-tested (the data that decides whether flipping
+``_Stub.__bool__`` is safe), then dumps a ranked report at exit.
 
 Constraints (see docs/superpowers/plans/2026-07-10-stub-observability.md):
 - OFF by default. When disabled every hook is one bool read + return, so the

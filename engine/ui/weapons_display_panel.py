@@ -208,8 +208,10 @@ def _speed_label_for(ship, player_control) -> str:
         impulse = int(getattr(player_control, "impulse_level", 0) or 0)
         under_ai = False
         if ship is not None:
-            get_ai = getattr(type(ship), "GetAI", None)
-            under_ai = callable(get_ai) and ship.GetAI() is not None
+            # Does the CLASS really have GetAI? implements(), which skips
+            # BC's GetAI stub on PhysicsObjectClass (engine/core/app_surface.py).
+            from engine.core.ids import implements
+            under_ai = implements(ship, "GetAI") and ship.GetAI() is not None
         if under_ai:
             velocity_gups = _ship_velocity_gups(ship)
         else:

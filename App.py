@@ -2318,3 +2318,10 @@ apply_constants(
 # engine/appc/c_getters.py): each defining module installed its own right
 # after the class body; this checks every one is in place (raises if not).
 _c_getters.install_all()
+
+# BC's own surface as explicit stubs (Stage 4d; engine/core/app_surface.py):
+# each class got its stubs when it was defined; this checks every TGObject
+# subclass names its BC class (or is engine-only) and that no stub shadows a
+# real method (raises if one does: boot fails loudly).
+from engine.core import app_surface as _app_surface  # noqa: E402
+_app_surface.verify()

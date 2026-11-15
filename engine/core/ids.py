@@ -250,11 +250,17 @@ def implements(obj, name: str) -> bool:
             return hit
     hit = False
     for klass in cls.__mro__:
-        if name in klass.__dict__:
+        attr = klass.__dict__.get(name, _MISSING)
+        # A marked stub (engine/core/app_surface.py) is BC surface we have
+        # NOT implemented: never an answer of yes.
+        if attr is not _MISSING and not _app_surface.is_stub(attr):
             hit = True
             break
     names[name] = hit
     return hit
+
+
+_MISSING = object()
 
 
 # class -> {method name -> bool}. See implements() for the staleness argument.
@@ -272,6 +278,13 @@ def clear_implements_cache() -> None:
 
 
 class TGObject:
+    def __init_subclass__(cls, **kwargs):
+        # BC's surface for the class, as explicit marked stubs
+        # (engine/core/app_surface.py; Stage 4d). TGAction's own hook calls
+        # this first, then wraps its Play/Start.
+        super().__init_subclass__(**kwargs)
+        _app_surface.install(cls)
+
     def __init__(self):
         self._obj_id = next(_counter)
         _registry[self._obj_id] = self
@@ -295,3 +308,8 @@ class TGObject:
 
 # The table's getters for TGObject, from the moment the class exists (Stage 4a).
 _c_getters.install(TGObject)
+
+# BC's TGObject surface as stubs (Stage 4d): imported here, after TGObject,
+# because app_surface reads TGObject and _Stub from this module.
+from engine.core import app_surface as _app_surface  # noqa: E402
+_app_surface.install(TGObject)

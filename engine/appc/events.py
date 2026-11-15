@@ -2,7 +2,7 @@ import sys
 import traceback
 import weakref
 from engine.appc import c_getters as _c_getters
-from engine.core.ids import TGObject
+from engine.core.ids import TGObject, implements
 from engine.core.ids import unregister as _release_id
 from engine.core.ids import hold_weakly as _hold_weakly
 from engine.core import stub_telemetry
@@ -632,13 +632,15 @@ def TGEventHandlerObject_Cast(obj):
     raised ValueError in CloseInfoTarget (E1M2 tactical tutorial).
 
     The surface is looked up on the CLASS, never through getattr: every
-    TGObject's __getattr__ vends a stub for any name. _TopWindow carries the
-    surface without subclassing TGEventHandlerObject.
+    TGObject's __getattr__ vends a stub for any name, and a class standing
+    for a BC handler class carries a marked stub of it (our Game: BC's is a
+    TGEventHandlerObject, ours is not), so `implements` (which skips stubs)
+    decides. _TopWindow carries the surface without subclassing
+    TGEventHandlerObject.
     """
     if isinstance(obj, TGEventHandlerObject):
         return obj
-    if obj is not None and any("RemoveHandlerForInstance" in vars(k)
-                               for k in type(obj).__mro__):
+    if obj is not None and implements(obj, "RemoveHandlerForInstance"):
         return obj
     return None
 

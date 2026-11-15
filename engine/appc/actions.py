@@ -17,6 +17,7 @@ import sys
 import traceback
 import weakref
 from engine.appc.events import TGEventHandlerObject, TGEvent
+from engine.core import app_surface
 from engine.core import ids as _ids
 from engine.core.ids import get_object_by_id, register, unregister
 
@@ -111,7 +112,10 @@ class TGAction(TGEventHandlerObject):
         super().__init_subclass__(**kwargs)
         for name in ("Play", "Start"):
             fn = cls.__dict__.get(name)
-            if fn is not None and not getattr(fn, "_registers", False):
+            # A marked stub (engine/core/app_surface.py) is not an action's
+            # Play/Start: left as it is, it stays recognisable as a stub.
+            if fn is not None and not getattr(fn, "_registers", False) \
+                    and not app_surface.is_stub(fn):
                 setattr(cls, name, _registering(fn))
 
     def __init__(self):
