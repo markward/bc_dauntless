@@ -540,6 +540,72 @@ def test_a_rebound_tgpoint3_global_is_followed(monkeypatch):
     assert out[:2] == ("raise", ZeroDivisionError), out
 
 
+def test_unit_is_read_after_get_world_rotation(monkeypatch):
+    """Review fix (Task 6 round 1): a factory `TGPoint3` that keeps the
+    stock points it returns, and a GetWorldRotation that moves the last one
+    (the unit): the body reads unit.x / .y / .z AFTER the call, so the
+    angle sees the move."""
+    saved = []
+
+    def factory(x, y, z):
+        p = TGPoint3(x, y, z)
+        saved.append(p)
+        return p
+
+    class S(ShipClass):
+        def GetWorldRotation(self):
+            saved[-1].y = 0.25
+            return ShipClass.GetWorldRotation(self)
+    s = S()
+    _pose(s, (0.0, 0.0, 0.0), _IDENTITY)
+    for mod in (ships, oracle):
+        monkeypatch.setattr(mod, "TGPoint3", factory)
+    out = _assert_same(s, TGPoint3(3.0, 4.0, 0.0), "probe", saved.clear)
+    assert out[1][4][1] == "0x1.51700e0c14b25p+0", out
+
+
+class _CollidingName(str):
+    """A ships-globals key that LOAD_GLOBAL compares with "TGPoint3" (same
+    hash): its __eq__ runs Python inside the global lookup."""
+    hook = None
+
+    def __hash__(self):
+        return hash("TGPoint3")
+
+    def __eq__(self, other):
+        if other == "TGPoint3" and _CollidingName.hook is not None:
+            _CollidingName.hook()
+        return str.__eq__("TGPoint3", other)
+
+
+def test_loc_is_read_after_the_global_lookup(monkeypatch):
+    """The body reads loc.x / .y / .z after LOAD_GLOBAL TGPoint3, which can
+    run Python (a colliding key's __eq__): a loc moved there is read moved."""
+    loc = TGPoint3(1.0, 2.0, 3.0)
+
+    class S(ShipClass):
+        def GetWorldLocation(self):
+            return loc
+    s = S()
+    _pose(s, (0.0, 0.0, 0.0), _IDENTITY)
+
+    def move():
+        loc.x = -7.5
+    monkeypatch.setattr(_CollidingName, "hook", move)
+    def reset():
+        loc.x = 1.0
+    try:
+        for mod in (ships, oracle):
+            monkeypatch.delattr(mod, "TGPoint3")
+            vars(mod)[_CollidingName("TGPoint3 (colliding)")] = TGPoint3
+        out = _assert_same(s, TGPoint3(4.0, 3.0, -1.0), "probe", reset)
+        assert out[1][1][2][1] == float.hex(4.0 - -7.5), out
+    finally:
+        for mod in (ships, oracle):
+            for k in [k for k in vars(mod) if type(k) is _CollidingName]:
+                del vars(mod)[k]
+
+
 # ── the fast path ───────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("mode", _MODES)

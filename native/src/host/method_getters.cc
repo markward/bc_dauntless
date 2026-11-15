@@ -2759,7 +2759,9 @@ struct Pt {
     }
 };
 
-// `loc = self.GetWorldLocation()`. 0, or -1 with the error.
+// `loc = self.GetWorldLocation()`. 0, or -1 with the error. Only a store
+// read (no object any Python can reach) leaves doubles; an object's
+// coordinates are read by the caller where the body reads them.
 int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
     if (reaches_fixed(g_loc_verdicts, self, k.get_world_location,
                       "ObjectClass.GetWorldLocation")) {
@@ -2779,15 +2781,16 @@ int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
                 store_failed(e);
                 return -1;
             }
+            // No TGPoint3 registered: the store getter raises here, at the
+            // call (make_point's RuntimeError), not later.
+            if (registered_point_type() == nullptr) return out->materialize();
             out->have = true;
             return 0;
         }
     } else {
         out->obj.reset(PyObject_CallMethodNoArgs(self, k.get_world_location));
     }
-    if (!out->obj) return -1;
-    out->have = point_doubles(out->obj.p, out->v);
-    return 0;
+    return out->obj ? 0 : -1;
 }
 
 // `forward = self.GetWorldRotation().GetCol(1)`. 0, or -1 with the error.
@@ -2864,9 +2867,12 @@ PyObject* get_relative_position_info(PyObject* self, PyObject* target) {
     // `TGPoint3` is looked up after the call, as the body's LOAD_GLOBAL.
     Own cls(load_global(k->globals, k->builtins, k->tgpoint3));
     if (!cls) return nullptr;
+    // Every coordinate read as a double is read where the body reads it,
+    // after any step that can run Python (the lookup above can: a colliding
+    // key's __eq__); here loc's, beside the target's (Task 6 review fix).
+    if (loc.obj) loc.have = point_doubles(loc.obj.p, loc.v);
     Own diff, distance, unit;
     double u[3];
-    bool have_u = false;
     double t[3];
     if (cls.p == reinterpret_cast<PyObject*>(g_vec.point) && loc.have &&
         point_doubles(target, t)) {
@@ -2885,7 +2891,6 @@ PyObject* get_relative_position_info(PyObject* self, PyObject* target) {
         u[0] = d[0] / dist;
         u[1] = d[1] / dist;
         u[2] = d[2] / dist;
-        have_u = true;
         unit.reset(make_point_nothrow(u[0], u[1], u[2]));
         if (!unit) return nullptr;
         distance.reset(PyFloat_FromDouble(dist));
@@ -2919,10 +2924,14 @@ PyObject* get_relative_position_info(PyObject* self, PyObject* target) {
         }
         unit.reset(PyObject_CallFunctionObjArgs(cls3.p, q[0].p, q[1].p, q[2].p, nullptr));
         if (!unit) return nullptr;
-        have_u = point_doubles(unit.p, u);
     }
     Pt fwd;
     if (relpos_forward(self, *k, &fwd) < 0) return nullptr;
+    // unit.x / .y / .z are read AFTER GetWorldRotation().GetCol(1), as the
+    // body reads them: that call can run Python which moves a unit it can
+    // reach (a factory global keeping its points) or patches TGPoint3
+    // (Task 6 review fix). Re-read in both branches.
+    const bool have_u = point_doubles(unit.p, u);
     PyObject* angle = nullptr;
     if (have_u && fwd.have) {
         double cos_a = u[0] * fwd.v[0] + u[1] * fwd.v[1] + u[2] * fwd.v[2];
