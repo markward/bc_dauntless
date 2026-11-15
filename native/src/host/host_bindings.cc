@@ -5421,12 +5421,10 @@ using dauntless::host::k1_built_dict;
 
 struct K0ScanNames {
     PyObject* nslot;
-    PyObject* tag_probe;  // any interned name: _PyType_Lookup assigns a tag
 };
 
 const K0ScanNames& k0_scan_names() {
-    static const K0ScanNames n{PyUnicode_InternFromString("_nslot"),
-                               PyUnicode_InternFromString("__init__")};
+    static const K0ScanNames n{PyUnicode_InternFromString("_nslot")};
     return n;
 }
 
@@ -5444,14 +5442,9 @@ const K0ScanNames& k0_scan_names() {
 // k1_built_dict, the managed-dict case read in place: instance_dict.h.
 using dauntless::host::k0_dict_of;
 
-// `t`'s version tag, assigned if it has none (0: none can be).
-unsigned int k0_type_tag(PyTypeObject* t) {
-    if ((t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) == 0)
-        (void)_PyType_Lookup(t, k0_scan_names().tag_probe);
-    return (t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) != 0
-               ? t->tp_version_tag
-               : 0u;
-}
+// `t`'s version tag, assigned if it has none (0: none can be): the one
+// version-aware reader, instance_dict.h's type_tag (Stage 4c).
+unsigned int k0_type_tag(PyTypeObject* t) { return dauntless::host::type_tag(t); }
 
 // `d`'s "_nslot" as a handle of `kind`, or -1: app_rows.h.
 using dauntless::host::k0_handle;
@@ -8234,7 +8227,7 @@ void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
 // set, false (no error) when the generic path must decide. No Python runs.
 K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
     PyTypeObject* t = o->ob_type;
-    const unsigned int tag = (t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) ? t->tp_version_tag : 0u;
+    const unsigned int tag = dauntless::host::type_tag(t);  // instance_dict.h
     if (t != m.type || tag != m.tag) {
         // decide() may run the memo's first-use self-test, which allocates and
         // so may run arbitrary code: hold `o` (borrowed from the caller's
@@ -11322,6 +11315,10 @@ PyMethodDef kDefs[] = {
 
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
+
+    // The version-tag helper's self-probe allocates: run it here, never first
+    // from a scan that must not (instance_dict.h, type_tag).
+    (void)dauntless::host::type_tag_ensure_probe();
 
     // Process-global developer-mode flag. Set in host_main.cc from --developer.
     // When loaded standalone (e.g. pytest), defaults to False; tests can
