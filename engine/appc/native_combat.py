@@ -5378,9 +5378,10 @@ def push_all_rigs() -> None:
 
 
 def _current_player():
-    """The current game's player as articulation._is_player reads it,
-    from the field (an overridden GetPlayer is not read: the Appc
-    contract)."""
+    """The current game's player, the one the native articulation step's
+    player rule reads (as the deleted Python ``_is_player`` did; frozen in
+    tests/helpers/oracle_articulation.py), from the field (an overridden
+    GetPlayer is not read: the Appc contract)."""
     from engine.core import game
     g = game._current_game
     return None if g is None else getattr(g, "_player", None)
@@ -6592,8 +6593,9 @@ def _pose_rows(entries) -> list:
 
 
 def _audit_posed(ship, row, name, flag) -> None:
-    """The pose table (MAP R10: a tick_ship that raised mid-loop leaves its
-    in-place writes unpushed) and the mount order."""
+    """The pose table (MAP R10, from when the Python tick_ship ran: one
+    that raised mid-loop left its in-place writes unpushed; the table is
+    still compared against the pose state) and the mount order."""
     try:
         want = (_pose_table(ship, _pose_names(ship)) if flag else [])
     except (TypeError, ValueError, OverflowError, IndexError):

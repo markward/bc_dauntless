@@ -42,7 +42,6 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
-from tests.helpers import oracle_articulation  # noqa: E402
 
 DT = 1.0 / 60.0
 SEED = 20261031
@@ -91,7 +90,9 @@ def scene():
     for p in parts:
         assert articulation.target_pose(p, "red") == part_pose.IDENTITY
         assert not part_pose.is_identity(articulation.target_pose(p, "cruise"))
-    assert oracle_articulation.state_for(bop) == "red"
+    # ...and its NPC rule's input says red: the native step's has-target bit
+    # (red is the NIF pose, so no transition record to read yet).
+    assert _h.combat_dump(bop.__dict__["_nslot"])["has_target"] == 1
     try:
         yield bop, galaxy
     finally:
@@ -216,16 +217,16 @@ def test_identity_target_offset_is_exact(scene):
 # ── The flag follows every pose writer ───────────────────────────────────────
 
 def test_flag_follows_transition(scene):
-    """red (identity) -> cruise (wings swung) -> red, through tick_ship's
-    in-place writes: 1 from the first tick a part leaves identity, 0 only
+    """red (identity) -> cruise (wings swung) -> red, through the native
+    articulation step's writes: 1 from the first tick a part leaves identity, 0 only
     once every part is back."""
     bop, galaxy = scene
     step_articulation(bop, DT)
     assert _flag(bop) == 0
 
     bop.SetTarget(None)                          # cruise: the wings swing up
-    assert oracle_articulation.state_for(bop) == "cruise"
     step_articulation(bop, DT)
+    assert articulation.transitions_of(bop)["left wing"][1] == "cruise"
     assert _off_identity(bop) == 1
     assert _flag(bop) == 1
     _audit_clean()
@@ -308,8 +309,8 @@ def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
         galaxy._articulation_leaf = "posed_red_leaf"
         articulated_part.restore({"posed_red_leaf": (part,)})
         galaxy.SetTarget(bop)
-        assert oracle_articulation.state_for(galaxy) == "red"
         step_articulation(galaxy, DT)
+        assert articulation.transitions_of(galaxy)["fin"][1] == "red"
         assert _flag(galaxy) == 1
         for _ in range(60):
             step_articulation(galaxy, DT)

@@ -278,6 +278,10 @@ class PosedFight:
         articulation.force_pose(cruise, "cruise")
         cruise.SetTarget(None)
         swing.SetTarget(self.foe(face_rng, swing))
+        # The frozen rule, as the scene's recorded rows below use: a golden
+        # scene (tools/golden_ab.py compares it with the base) stays as it
+        # was. (A native check here, the row's has_target, read 0 at this
+        # point of the setup in test_native_posed_differential; not chased.)
         assert oracle_articulation.state_for(swing) == "red"
         # A Galaxy whose phaser banks ride parts forced by name (the SPV's
         # force_state_poses + SetPhysicalParent; module docstring): K2
@@ -708,6 +712,9 @@ class PosedFight:
         for bop in self.posed:
             # The getters: the owned state (Stage 3c Task 13).
             poses = getattr(bop, "_articulation_poses", None) or {}
+            # The frozen rule's state, not the native transition record: a
+            # golden scene's row (tools/golden_ab.py compares it with the
+            # base), and a settled part has no record to read.
             rows.append((bop.GetName(), oracle_articulation.state_for(bop),
                          sorted(articulation.transitions_of(bop)),
                          sorted(part_severance.detached_parts(bop)),

@@ -19,7 +19,6 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
 from engine.core.loop import TICK_DELTA
-from tests.helpers import oracle_articulation
 from tests.helpers.articulation_stage import (  # noqa: F401
     rig_store, step_articulation)
 from tests.helpers.motion_stage import step_motion
@@ -211,17 +210,24 @@ def test_npc_parts_reach_their_warp_pose_before_it_leaves(rig_store):
     ship._articulation_leaf = "rigtest"
     warp_pose = articulation.target_pose(part, "warp")
     assert ship.InSystemWarp(target, 100.0) == 1
-    assert oracle_articulation.state_for(ship) == "warp"
     left_at = None
+    first_state = None
     for _ in range(20_000):
         if ship._insystem_warp_transit is None:
             break
         # The loop's order: the parts tick, then the ship moves.
         step_articulation(ship, _DT)
+        if first_state is None:
+            # The state the NATIVE step heads the part for (its transition
+            # record), from the first tick after acceptance.
+            first_state = articulation.transitions_of(ship)["wing"][1]
         y0 = ship.GetTranslate().y
         step_motion(ship, _DT)
         if left_at is None and ship.GetTranslate().y - y0 > 1.0:
             left_at = ship._articulation_poses["wing"]
+    assert first_state == "warp"
     assert left_at is not None
     assert articulation._poses_equal(left_at, warp_pose)
-    assert oracle_articulation.state_for(ship) == "cruise"
+    # Arrived: the next native step heads the part back to cruise.
+    step_articulation(ship, _DT)
+    assert articulation.transitions_of(ship)["wing"][1] == "cruise"

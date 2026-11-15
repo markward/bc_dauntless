@@ -42,7 +42,6 @@ from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
-from tests.helpers import oracle_articulation  # noqa: E402
 
 DT = 1.0 / 60.0
 LEAF = "birdofprey"
@@ -190,10 +189,12 @@ def test_pose_table_matches_articulation_poses(scene):
     # red's identity pose.
     articulation.force_pose(bop, "cruise")
     bop.SetTarget(_galaxy)
-    assert oracle_articulation.state_for(bop) == "red"
     seen_mid = False
-    for _ in range(200):
+    for i in range(200):
         step_articulation(bop, DT)
+        if i == 0:
+            # The native step heads the wings for red (its record).
+            assert articulation.transitions_of(bop)["left wing"][1] == "red"
         if nc._posed_flag(bop):
             _assert_table_matches(bop)
             seen_mid = seen_mid or bool(

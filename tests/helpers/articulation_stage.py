@@ -7,7 +7,9 @@ articulation piece (articulation_step.cc), and its frozen Python copy is
 tests/helpers/oracle_articulation.py. A unit test that drove the Python
 step drives the native one here instead:
 
-* ``rig(leaf, parts)`` registers a rig for `leaf` in the per-leaf store
+* ``install_rig(leaf, parts)`` (undone by ``restore_rigs``), or the
+  ``rig_store`` fixture's ``install(leaf, parts)`` (undone at teardown),
+  registers a rig for `leaf` in the per-leaf store
   (``articulated_part.restore``, which pushes it to C++); ``rigged_ship``
   makes a registered ``ShipClass`` with that leaf (``_articulation_leaf``
   is pushed on write);
@@ -69,9 +71,19 @@ def rigged_ship(leaf, name="Rigged"):
 
 def step_articulation(ship, dt: float = TICK_DELTA) -> None:
     """One native subsystem stage of `dt` over `ship` alone (module
-    docstring); fails if the stage skipped a piece."""
+    docstring); fails if the stage skipped a piece or refused the ship's
+    articulation (a refused ship holds its pose, so a test asserting that
+    it holds still could otherwise pass by stepping nothing)."""
+    from engine.appc import native_subsystems
     from tests.helpers.subsystem_stage import tick_subsystems
+    before = native_subsystems.articulation_refusals()
     tick_subsystems([ship], dt)
+    after = native_subsystems.articulation_refusals()
+    refused = {k: n - before.get(k, 0) for k, n in after.items()
+               if n != before.get(k, 0)}
+    if refused:
+        raise AssertionError(
+            "the native articulation step refused the ship: %r" % (refused,))
 
 
 #: The part of ``state_rig``: a distinct, non-identity pose per state.

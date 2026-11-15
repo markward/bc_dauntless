@@ -15,6 +15,11 @@ from engine.appc.subsystems import (
 )
 from engine.core.game import Game, Episode, Mission, _set_current_game
 
+# Its SDK AI trees (ConditionSingleShieldBelow looks its ship up BY NAME in
+# __del__) are collected at this test's teardown, not in a later test's
+# body (tests/conftest.py, collect_ai_trees).
+pytestmark = pytest.mark.collect_ai_trees
+
 
 @pytest.fixture
 def game_context():

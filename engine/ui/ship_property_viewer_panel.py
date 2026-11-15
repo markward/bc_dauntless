@@ -1041,8 +1041,9 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
 
     def _current_articulation_override(self):
         """`articulation.dev_override()` -- the state the 'K' dev keybinding
-        is forcing the rig toward, or None (the rig follows `state_for` /
-        alert level as normal). Read live, never mirrored: 'K' writes only
+        is forcing the rig toward, or None (the rig follows the native
+        articulation step's state rule -- alert level, target, warp -- as
+        normal). Read live, never mirrored: 'K' writes only
         the override, so any shadow copy here would silently disagree with
         the lock."""
         from engine.appc import articulation

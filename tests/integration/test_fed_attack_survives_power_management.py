@@ -19,12 +19,17 @@ import App
 from engine.appc.ai import ArtificialIntelligence, BuilderAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
-from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, SensorSubsystem,
 )
 from engine.appc.weapon_subsystems import PhaserSystem, TorpedoSystem, TorpedoAmmoType
 from engine.core.game import Game, Episode, Mission, _set_current_game
+from tests.helpers.motion_stage import step_motion
+
+# Its SDK AI trees (ConditionSingleShieldBelow looks its ship up BY NAME in
+# __del__) are collected at this test's teardown, not in a later test's
+# body (tests/conftest.py, collect_ai_trees).
+pytestmark = pytest.mark.collect_ai_trees
 
 US_DONE = ArtificialIntelligence.US_DONE
 

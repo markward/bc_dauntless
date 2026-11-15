@@ -13,8 +13,9 @@ in-system-warp follow-up, out of scope here. `tick` gates on
 App.Game_GetCurrentPlayer() for exactly that reason, not on its caller's
 discipline alone -- host_loop calls it once per frame with session.player,
 but a defensive gate costs nothing and matches every other player-only
-effect in this tree (engine.appc.warp._is_current_player,
-engine.appc.articulation._is_player).
+effect in this tree (engine.appc.warp._is_current_player; the deleted
+articulation._is_player, frozen in tests/helpers/oracle_articulation.py,
+was the same idiom).
 
 Containment (Mark, 2026-09-28: arriving near a planet from ANY direction
 counts as entering its region). A region contains the player inside its
@@ -86,7 +87,8 @@ def region_reach(body) -> float:
 def _is_current_player(ship) -> bool:
     """True when `ship` is the game's current player. Best-effort: False
     headlessly or whenever the game is not resolvable -- the same idiom as
-    engine.appc.warp._is_current_player / engine.appc.articulation._is_player."""
+    engine.appc.warp._is_current_player (and the deleted
+    articulation._is_player, frozen in tests/helpers/oracle_articulation.py)."""
     try:
         import App
         player = App.Game_GetCurrentPlayer()
