@@ -123,6 +123,14 @@ inline unsigned int raw_tag(PyTypeObject* t) {
     (void)t;
     return 0u;
 #elif PY_VERSION_HEX >= 0x030C0000
+    // A type that can never get a tag (budget spent, custom mro()) retries
+    // here on every read. Deliberately not memoised (our design): the retry
+    // is CPython's early-return check, ~2.3 ns a read measured on 3.13.7 and
+    // 3.14.5, less than one _PyType_Lookup miss on such a type (9-24 ns),
+    // and every 0 sends the caller down that slower path anyway. A memo of
+    // failed types could not see a later change (the tag is 0 either way)
+    // and, keyed by address, would need strong references whose release may
+    // run Python inside a scan.
     if (t->tp_version_tag == 0) (void)PyUnstable_Type_AssignVersionTag(t);
     return t->tp_version_tag;
 #else

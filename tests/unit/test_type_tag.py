@@ -163,7 +163,11 @@ def _python_calls(pm, radius):
 def test_proxnear_reads_the_helper():
     # Stock candidates' radii are read natively under the GetRadius memo,
     # which is keyed on the type's tag: with no tag (forced failure) the memo
-    # never applies and Python is consulted, with the same answer.
+    # never applies and Python is consulted, with the same answer. The memo
+    # remembers stock types only while the AI memos are on (3.11, not
+    # DAUNTLESS_AI_MEMOS=0); off, every query consults Python, so only the
+    # answers are compared.
+    memos = _memos_on()
     pSet = App.SetClass_Create()
     ships = []
     for i in range(4):
@@ -182,11 +186,13 @@ def test_proxnear_reads_the_helper():
     finally:
         _h._type_tag_force_fail(False)
     assert got == ships   # exact
-    assert calls > warm   # no tag: the memo never applies, Python is asked
+    if memos:
+        assert calls > warm   # no tag: the memo never applies, Python is asked
     pm.GetNearObjects(_origin(), 100.0)  # re-warm under real tags
     got, calls = _python_calls(pm, 100.0)
     assert got == ships
-    assert calls == warm
+    if memos:
+        assert calls == warm
 
 
 def test_method_getters_stay_exact_under_a_forced_failure(forced):
