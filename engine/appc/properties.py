@@ -2,6 +2,7 @@
 
 See docs/superpowers/specs/2026-05-08-model-property-manager-design.md.
 """
+from engine.appc import c_getters as _c_getters
 
 
 class TGModelProperty:
@@ -126,6 +127,11 @@ class TGModelProperty:
                 return self._field_value(field, args)
             return getter
         raise AttributeError(attr)
+
+
+# The condition getters' data-bag read holds these two methods as they are
+# defined here (engine/appc/c_getters.py, register_property_template).
+_c_getters.register_property_template(TGModelProperty)
 
 
 #: The data-bag fields a native Property row mirrors (native_combat.

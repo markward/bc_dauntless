@@ -292,6 +292,16 @@ def _condition_getters() -> tuple:
     )
 
 
+def register_property_template(cls) -> None:
+    """Hold TGModelProperty's own `__getattr__` and `_field_value` for the
+    condition getters (Stage 4b Task 5 review fix; our design): GetMaxCondition
+    reads a stock property's data bag in C only while the property's type
+    resolves both to exactly these, so they are taken here, right after the
+    class body (engine/appc/properties.py), before anything could patch
+    them. A later patch is then a per-type mismatch: the Python call."""
+    _h.condition_register_property(cls)
+
+
 def _key(cls) -> tuple:
     return (cls.__module__, cls.__qualname__)
 

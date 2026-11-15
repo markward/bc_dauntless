@@ -565,3 +565,69 @@ def test_the_getters_run_no_python(mode, monkeypatch):
         seen = [n for n in _python_calls(calls)
                 if not n.endswith("<locals>.calls")]
     assert seen == [], seen
+
+
+# ── a property __getattr__ patched before the first call (review fix 1) ─────
+# The bag read's facts (TGModelProperty's own __getattr__ / _field_value) are
+# static in the host module, so each case runs in a fresh process. A patch in
+# place before the first condition-getter call must be CALLED (the body
+# called it), never an error; undoing it returns to the C bag read.
+
+_PATCH_FIRST_PROBE = """
+    import sys
+    import _dauntless_host as h
+    if {skip_registration}:
+        # No eager registration: the facts are resolved lazily, at the
+        # first call, while the patch stands (and so are not the engine's).
+        h.condition_register_property = lambda cls: None
+    from engine.appc.properties import SubsystemProperty, TGModelProperty
+    from engine.appc.subsystems import ShipSubsystem
+    from tests.helpers import oracle_app_getters as oracle
+
+    real = TGModelProperty.__getattr__
+    seen = []
+
+    def wrapped(self, attr):
+        seen.append(attr)
+        return real(self, attr)
+    TGModelProperty.__getattr__ = wrapped
+    p = SubsystemProperty("P")
+    p.SetMaxCondition(300.0)
+    s = ShipSubsystem("S")
+    s._max_condition, s._condition, s._disabled_percentage = 100.0, 30.0, 0.5
+    s.SetProperty(p)
+    vars(p)
+    for name, body in sorted(oracle.CONDITION_GETTERS.items()):
+        want = body(s)
+        del seen[:]
+        got = getattr(s, name)()
+        assert type(got) is type(want) and repr(got) == repr(want), \\
+            (name, got, want)
+        if name != "IsDisabled":
+            assert seen == ["GetMaxCondition"], (name, seen)   # the patch ran
+    TGModelProperty.__getattr__ = real
+    calls = []
+
+    def prof(frame, event, arg):
+        if event == "call":
+            calls.append(frame.f_code.co_qualname)
+    s.GetMaxCondition()
+    sys.setprofile(prof)
+    try:
+        got = (s.GetMaxCondition(), s.GetConditionPercentage())
+    finally:
+        sys.setprofile(None)
+    assert got == (300.0, 0.1), got
+    assert calls == [], calls        # back on the C bag read
+    print("OK")
+"""
+
+
+@pytest.mark.parametrize("skip_registration", [False, True],
+                         ids=["registered", "lazy"])
+def test_a_property_getattr_patched_before_the_first_call(skip_registration):
+    from tests.unit.test_c_getters import _run_isolated
+    r = _run_isolated(_PATCH_FIRST_PROBE.format(
+        skip_registration=skip_registration))
+    assert r.returncode == 0 and r.stdout.strip().endswith("OK"), \
+        (r.stdout[-2000:], r.stderr[-4000:])
