@@ -83,10 +83,12 @@ def test_probe_restores_articulated_part_snapshot(sdk):
     from engine.appc import articulated_part
 
     real_before = dict(articulated_part._BY_LEAF)
-    sentinel = object()
-    articulated_part._BY_LEAF["galaxy"] = (sentinel,)
-    before = dict(articulated_part._BY_LEAF)
+    # A real part: the store pushes every write to the native rig store
+    # (Stage 3c Task 11), which reads the part's poses.
+    sentinel = articulated_part.ArticulatedPartProperty_Create("Sentinel")
     try:
+        articulated_part._BY_LEAF["galaxy"] = (sentinel,)
+        before = dict(articulated_part._BY_LEAF)
         stats.probe("Galaxy")
         assert articulated_part._BY_LEAF == before
         assert articulated_part._BY_LEAF["galaxy"][0] is sentinel
