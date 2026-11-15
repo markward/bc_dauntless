@@ -1007,7 +1007,7 @@ class _WarpDepartAction(TGAction):
         # 3. Drop the source set's RENDER instances. The set itself stands:
         #    departure is not a lifetime operation. BC's region modules delete
         #    a set only in Terminate(), which nothing calls; the bound is the
-        #    mission change (host_loop's _sets.clear()). Returning to this set
+        #    mission change (host_loop's DeleteAllSets()). Returning to this set
         #    re-realizes it through _realize_hook.
         if scene and src is not None and _teardown_hook is not None:
             try:

@@ -4380,7 +4380,7 @@ def reset_sdk_globals() -> None:
     # not decide the next mission's torpedoes.
     from engine.appc.weapon_subsystems import _reset_projectile_module_cache
     _reset_projectile_module_cache()
-    # MissionLib's viewscreen flag + master sequence; before _sets.clear()
+    # MissionLib's viewscreen flag + master sequence; before DeleteAllSets()
     # (see the helper).
     _reset_missionlib_state()
     # Re-apply the identifier-centric ShowPointerArrow/HidePointerArrows
@@ -4396,7 +4396,9 @@ def reset_sdk_globals() -> None:
         ui_attention.install()
     except Exception as _e:
         dev_mode.log_swallowed("ui_attention.install on swap", _e)
-    App.g_kSetManager._sets.clear()
+    # Every set goes, and every object in it (SetManager.DeleteAllSets
+    # releases them, as a campaign change's DeleteSet does).
+    App.g_kSetManager.DeleteAllSets()
     _reset_system_loader_state()
     # A new mission starts at render origin zero, both halves: the first
     # frame may be frozen (no _apply_render_origin), and its camera is then
@@ -4610,7 +4612,7 @@ def _reset_missionlib_state() -> None:
     # 2-second retry loop that never completes — the comm character (e.g. Liu
     # in E1M1) never speaks or renders. ResetViewscreen() clears the flag
     # (first thing it does) and re-enables the Hail/Contact menus; call it
-    # before _sets.clear() so its CallWaiting() still sees the live bridge.
+    # before DeleteAllSets() so its CallWaiting() still sees the live bridge.
     # Best-effort, matching the surrounding reset discipline.
     try:
         import MissionLib
@@ -7561,8 +7563,8 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import ship_death
     ship_death.reset()
     # Torpedoes in flight: their sets go with the swap, and so do they (a
-    # campaign mission change forgets only the deleted sets' ones,
-    # mission_change._clear_for_next_mission).
+    # campaign mission change's DeleteSet releases only the deleted sets'
+    # ones, with their other objects).
     projectiles.reset()
     from engine.rocks import death as _rock_death
     _rock_death.reset()

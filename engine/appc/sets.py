@@ -840,10 +840,24 @@ class SetManager:
         self._sets.pop(name, None)
 
     def DeleteSet(self, name: str) -> None:
-        self._sets.pop(name, None)
+        """Delete the set and every object in it, as BC does: each is
+        released as DeleteObjectFromSet releases it (objects.
+        forget_deleted_with_set; no events). Before, only the set was
+        dropped, and its ships stayed in the id registry with their AI for
+        the session -- a mission swap's among them (Stage 4c fixes Task 4)."""
+        pSet = self._sets.pop(name, None)
+        if pSet is not None:
+            from engine.appc.objects import forget_deleted_with_set
+            forget_deleted_with_set(pSet)
 
     def DeleteAllSets(self) -> None:
+        """DeleteSet for every set (SDK Maelstrom.Terminate; the dev mission
+        swap, engine.host_loop.reset_sdk_globals)."""
+        gone = list(self._sets.values())
         self._sets.clear()
+        from engine.appc.objects import forget_deleted_with_set
+        for pSet in gone:
+            forget_deleted_with_set(pSet)
 
     def GetNumSets(self) -> int:
         return len(self._sets)

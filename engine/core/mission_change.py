@@ -167,7 +167,7 @@ def _clear_for_next_mission(game, old_mission, old_episode) -> None:
     import App
     from engine import host_loop
     from engine import dev_tutorial_flag
-    from engine.appc import contact_index, projectiles, warp
+    from engine.appc import contact_index, warp
     from engine.appc.bridge_set import BridgeSet
 
     # Only the bridge set(s) and "warp" are kept. BC's native unload deletes
@@ -211,10 +211,12 @@ def _clear_for_next_mission(game, old_mission, old_episode) -> None:
                 warp._teardown_hook(pSet)
             except Exception:
                 traceback.print_exc()
+        # DeleteSet releases every object in it -- ships, their AI, ids,
+        # torpedoes in flight -- as DeleteObjectFromSet would, without
+        # events (objects.forget_deleted_with_set). One in a kept set is
+        # untouched.
         App.g_kSetManager.DeleteSet(name)
         contact_index.forget_set(pSet)
-        # Its torpedoes in flight go with it; one in a kept set flies on.
-        projectiles.forget_in_set(pSet)
     if player is not None and not player_kept:
         game.SetPlayer(None)
 

@@ -664,24 +664,11 @@ def forget(torpedo) -> None:
         pass
 
 
-def forget_in_set(pSet) -> None:
-    """`pSet` was deleted with everything in it (a campaign mission change
-    DeleteSets every set it does not carry over): its torpedoes stop flying
-    and their ids stop resolving, as a deleted object's do. Left in
-    `_active`, each flew on into the next mission for up to its TTL (60 s
-    default), holding its source and target ships, and its expire() would
-    post ET_TORPEDO_EXITED_SET there (read from the code, not seen live). No
-    event is posted here: the set and its objects are gone (our design)."""
-    from engine.appc.objects import release_ids
-    for t in [t for t in _active
-              if isinstance(t, Torpedo) and t._cset is pSet]:
-        forget(t)
-        release_ids(t)
-
-
 def reset() -> None:
-    """A mission swap: every set goes (the dev swap clears the set manager),
-    so every torpedo in flight goes with it, as forget_in_set. Called from
+    """A mission swap: every set goes (the dev swap deletes them all), so
+    every torpedo in flight goes with it, its id released. (A campaign
+    change's DeleteSet releases the deleted sets' torpedoes with their other
+    objects: objects.forget_deleted_with_set.) Called from
     engine.host_loop.reset_mission_state. One at a time: pop drops each
     torpedo's K3 row (native_combat.torpedo_row_drop), where clear() only
     marks the table dirty and its rows keep their torpedoes -- and so the
