@@ -4,7 +4,8 @@
 // docs/superpowers/specs/2026-11-15-native-app-stage4d-event-bus-design.md).
 // The handler bodies stay SDK Python; this is the machinery that walks to
 // them. Task 2: the instance handler chain; Task 3: AddEvent and its
-// dispatch. The frozen Python bodies it replaces are
+// dispatch; Task 4: handler registration and removal. The frozen Python
+// bodies it replaces are
 // tests/helpers/event_bus_oracle.py's, and the differential
 // (tests/helpers/event_bus_diff.py) proves these against them.
 //
@@ -14,10 +15,12 @@
 // attribute (the Appc contract, our design): a subclass's own ProcessEvent
 // wins and is called, as any Python override is.
 //
-// The tables are still the Python ones in this task (C++ takes them over in
-// Task 5, spec R1): an object's `_handlers` {type: [qualified name, ...]}
-// and its `_dispatch_stack` list, read through PyObject_GetAttr exactly where
-// the Python body read them, so the frame depth stays visible there.
+// The tables are still the Python ones (C++ takes them over in Task 5, spec
+// R1): an object's `_handlers` {type: [qualified name, ...]} and its
+// `_dispatch_stack` list, the manager's `_broadcast_handlers` and
+// `_method_handlers` (each method list a `_HandlerList` carrying its dedupe
+// index), read and mutated through the generic C API exactly where the
+// Python bodies did, so the frame depth stays visible there.
 #pragma once
 
 #include <Python.h>
@@ -102,6 +105,46 @@ PyObject* wrapper_process_event(PyObject* self, PyObject* event);
 // (_freed_types, _SWEEP_SMALL, _release_id ...) are read from events'
 // namespace at each use (spec R5).
 PyObject* add_event(PyObject* self, PyObject* event);
+
+// Registration (Task 4), each METH_FASTCALL | METH_KEYWORDS with the
+// Python signature, statement for statement the bodies they replaced:
+//
+// TGEventManager.AddBroadcastPythonFuncHandler(event_type, dest,
+// qualified_name, *extra): `_validate_event_type` (Python: its records are
+// unchanged), then `(dest, qualified_name, filter)` appended to
+// `_broadcast_handlers.setdefault(event_type, [])`; no dedupe. `extra[0]`
+// is the destination filter, held weakly where it can be (a weakref.ref,
+// else the object; our design: a handler filtered on a freed object can
+// never run).
+PyObject* add_func_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                           PyObject* kwnames);
+
+// TGEventManager.AddBroadcastPythonMethodHandler(event_type, wrapper,
+// method_name, target=None): an identical registration (same wrapper and
+// target by identity, same method) is kept ONCE (SDK-forced:
+// ConditionInRange.SetObjects re-registers on every run), in constant time:
+// the duplicate check reads the list's dedupe index (`_HandlerList._dedupe`
+// = [length, {(id(wrapper), method, id(target) or None): entry}, length at
+// last prune]), valid only while the list keeps that length (else rebuilt
+// by `_reindex`). A stale index hit (the indexed entry dead: its owner or
+// filter freed, the id possibly reused) or a list doubled since its last
+// prune (and at least `_PRUNE_FLOOR` long) is pruned of dead entries in
+// place first (our design: amortised constant time). The event type is
+// recorded in the wrapper's `_broadcast_types` (the freed-owner sweep).
+PyObject* add_method_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                             PyObject* kwnames);
+
+// TGEventManager.RemoveBroadcastHandler(event_type, dest_or_wrapper,
+// qualified_name_or_method, target=None), also installed as
+// RemoveBroadcastHandlerForInstance: the FIRST func entry whose object IS
+// `dest_or_wrapper` and whose name `==` the given one, else the first
+// method entry with that wrapper, an `==` method name and a live filter
+// that IS `target`; the scan walks the live list (an `==` may run Python).
+// Identity, not ==, for the object (SDK-forced: `_Stub.__eq__` is
+// type-based). A removed method entry leaves the dedupe index in step when
+// it was in step.
+PyObject* remove_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                         PyObject* kwnames);
 
 // event_bus_register(events_globals, wrapper_cls), METH_FASTCALL: hold
 // engine/appc/events.py's namespace (the globals the bodies read) and

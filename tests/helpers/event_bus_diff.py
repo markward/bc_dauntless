@@ -1974,6 +1974,62 @@ def max_chain_depth(impl, headroom=300, unresolvable=False):
     return lo
 
 
+def _nested_posts_complete(impl, n):
+    """True when `n` AddEvents nested in each other (a broadcast handler
+    posting the next event) all run, under the interpreter's OWN recursion
+    limit (not lowered: the default limit's depth is the one pinned). A
+    RecursionError deep down is a handler failure the enclosing walk logs,
+    so success is counted by the posts made, not by an exception."""
+    def body(w):
+        mgr = _mgr()
+        events = _events()
+        w.quiet = True
+        left = [n]
+
+        def nest(w, recv, ev):
+            if left[0] > 0:
+                left[0] -= 1
+                e = events.TGEvent()
+                e.SetEventType(T)
+                mgr.AddEvent(e)
+        w.scripts[_f(0)] = nest
+        mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+        e = events.TGEvent()
+        e.SetEventType(T)
+        try:
+            mgr.AddEvent(e)
+        except RecursionError:
+            return False
+        return left[0] == 0
+    out = []
+    with _isolated() as err:
+        with _impl_context(impl):
+            w = World(0, err, fuzzing=False)
+            try:
+                out.append(body(w))
+            finally:
+                w.close()
+    return out[0]
+
+
+def max_nested_post_depth(impl, cap=4000):
+    """The most AddEvents that nest (each posted by a broadcast handler of
+    the one before) under the interpreter's own recursion limit; ``inf``
+    if `cap` nest (no limit reached: never the oracle). Run it in a child
+    interpreter: a C bus that overflowed its stack would kill the caller."""
+    lo, hi = 1, cap
+    assert _nested_posts_complete(impl, lo)
+    if _nested_posts_complete(impl, hi):
+        return float("inf")
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if _nested_posts_complete(impl, mid):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 # -- comparison and teeth -------------------------------------------------
 
 def first_difference(a, b):

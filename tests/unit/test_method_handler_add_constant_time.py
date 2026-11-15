@@ -8,7 +8,6 @@ gl.ai hitch. The duplicate check now reads an index kept on the list.
 """
 import gc
 
-from engine.appc import events
 from engine.appc.events import (
     TGEvent_Create, TGEventManager, TGPythonInstanceWrapper,
 )
@@ -40,24 +39,30 @@ def _post(mgr, dest=None, event_type=42):
     mgr.AddEvent(evt)
 
 
-def test_registration_cost_does_not_grow_with_the_list(monkeypatch):
-    calls = [0]
-    real = events._handler_dead
+class _CountingWrapper(TGPythonInstanceWrapper):
+    """Counts the dead-entry checks made against its entries: each check
+    asks the entry's wrapper `_owner_gone()` first, and a wrapper class's
+    own `_owner_gone` is called by the bus (it is never a patch of a bus
+    internal: spec 4d R5)."""
+    checks = 0
 
-    def counting(entry):
-        calls[0] += 1
-        return real(entry)
+    def _owner_gone(self):
+        type(self).checks += 1
+        return super()._owner_gone()
 
-    monkeypatch.setattr(events, "_handler_dead", counting)
+
+def test_registration_cost_does_not_grow_with_the_list():
+    _CountingWrapper.checks = 0
     mgr = TGEventManager()
     rec = _Rec()
-    w = _wrapper(rec)
+    w = _CountingWrapper()
+    w.SetPyWrapper(rec)
     targets = [_Target() for _ in range(2000)]
     for t in targets:
         mgr.AddBroadcastPythonMethodHandler(42, w, "Hit", t)
     # A walk per add was ~n^2/2 = 2,000,000 checks; the doubling prune is
     # under 2 per handler in total.
-    assert calls[0] < 4 * len(targets)
+    assert 0 < _CountingWrapper.checks < 4 * len(targets)
     assert len(mgr._method_handlers[42]) == len(targets)
 
 

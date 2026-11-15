@@ -61,6 +61,14 @@ EB_NAME(g_sweep_small, "_SWEEP_SMALL")
 EB_NAME(g_handler_list, "_HandlerList")
 EB_NAME(g_reindex, "_reindex")
 EB_NAME(g_release_id, "_release_id")
+// Registration (Task 4).
+EB_NAME(n_setdefault, "setdefault")
+EB_NAME(n_dedupe, "_dedupe")
+EB_NAME(n_dunder_dict, "__dict__")
+EB_NAME(n_broadcast_types, "_broadcast_types")
+EB_NAME(n_add, "add")
+EB_NAME(g_validate_event_type, "_validate_event_type")
+EB_NAME(g_prune_floor, "_PRUNE_FLOOR")
 #undef EB_NAME
 
 // getattr's lookup: 1 found (*r owned), 0 an AttributeError (cleared), -1
@@ -655,8 +663,9 @@ bool filter_dead(PyObject* stored) {
 
 // `not _handler_dead(h)`'s test, inverted: 1 dead, 0 live, -1 error.
 // `_handler_dead` is `_owner_gone(entry[0]) or _filter_dead(entry[2])`; a
-// truthy `_owner_gone` answer is tested twice (the `or`, then the
-// listcomp's `not`), as the bytecode does.
+// truthy `_owner_gone` answer is RETURNED and tested again by the caller
+// (the listcomp's `not`, registration's `and not`), as the bytecode does:
+// that second test is the verdict.
 int handler_dead(PyObject* h) {
     PyObject* w = item(h, 0);
     if (w == nullptr) return -1;
@@ -665,8 +674,9 @@ int handler_dead(PyObject* h) {
     if (a == nullptr) return -1;
     int t = PyObject_IsTrue(a);
     if (t > 0) t = PyObject_IsTrue(a);
+    else if (t == 0) t = 2;  // falsy: on to the filter
     Py_DECREF(a);
-    if (t != 0) return t;
+    if (t != 2) return t;
     PyObject* s = item(h, 2);
     if (s == nullptr) return -1;
     const bool dead = filter_dead(s);
@@ -881,11 +891,17 @@ void keep_locals_with_traceback(const char* func, std::initializer_list<Local> l
         if (ok && l.value != nullptr && PyDict_SetItemString(held, l.name, l.value) < 0)
             ok = false;
     if (ok) {
+        // The file name in the filesystem encoding (surrogateescape), which
+        // PyCode_NewEmpty decodes back to exactly `__file__`: a non-UTF-8
+        // install path (Linux) arrives with lone surrogates, which UTF-8
+        // cannot encode (platform). Not encodable at all: a fallback name.
         PyObject* file = PyDict_GetItemString(g_bus.globals, "__file__");  // borrowed
+        PyObject* fs = file != nullptr && PyUnicode_Check(file) ? PyUnicode_EncodeFSDefault(file)
+                                                                : nullptr;
+        if (fs == nullptr) PyErr_Clear();
         PyCodeObject* code =
-            PyCode_NewEmpty(file != nullptr && PyUnicode_Check(file) ? PyUnicode_AsUTF8(file)
-                                                                      : "<event_bus>",
-                            func, 0);
+            PyCode_NewEmpty(fs != nullptr ? PyBytes_AS_STRING(fs) : "<event_bus>", func, 0);
+        Py_XDECREF(fs);
         if (code != nullptr) {
             frame = PyFrame_New(PyThreadState_Get(), code, g_bus.globals, held);
             Py_DECREF(code);
@@ -1419,6 +1435,605 @@ int release_event(PyObject* event) {
     return 0;
 }
 
+
+// ── Registration (Task 4) ──────────────────────────────────────────────────
+// AddBroadcastPythonFuncHandler, AddBroadcastPythonMethodHandler and
+// RemoveBroadcastHandler, statement for statement the frozen Python
+// (tests/helpers/event_bus_oracle.py), over the Python tables (C++ takes
+// them over in Task 5, spec R1). The module helpers only they called
+// (_weak_filter, _filter_target, _filter_dead, _handler_dead, _dedupe_of,
+// _handler_key) are inlined (their bodies run no Python); _reindex,
+// _validate_event_type, _HandlerList and _PRUNE_FLOOR are read as globals at
+// use, as LOAD_GLOBAL did (spec R5).
+
+// A method's Python signature bound from a METH_FASTCALL | METH_KEYWORDS
+// call (self excluded): `names` positional-or-keyword, the first `required`
+// without a default (the rest None when not given), and, with `star`, the
+// excess positionals as a tuple in *star (a new reference). Borrowed
+// references in out[]. The TypeError texts are CPython 3.11's (the
+// qualified name, self counted in the positional counts).
+bool bind(const char* qual, std::initializer_list<const char*> names, int required,
+          PyObject** star, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames,
+          PyObject** out) {
+    const int n = static_cast<int>(names.size());
+    const char* const* name = names.begin();
+    for (int i = 0; i < n; ++i) out[i] = i < nargs ? args[i] : nullptr;
+    const Py_ssize_t nkw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        PyObject* kw = PyTuple_GET_ITEM(kwnames, k);
+        int j = -2;  // -1: self
+        if (PyUnicode_Check(kw)) {
+            if (PyUnicode_CompareWithASCIIString(kw, "self") == 0) j = -1;
+            for (int i = 0; j == -2 && i < n; ++i)
+                if (PyUnicode_CompareWithASCIIString(kw, name[i]) == 0) j = i;
+        }
+        if (j == -2) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%S'", qual,
+                         kw);
+            return false;
+        }
+        if (j == -1 || out[j] != nullptr) {
+            PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument '%S'", qual,
+                         kw);
+            return false;
+        }
+        out[j] = args[nargs + k];
+    }
+    if (nargs > n) {
+        if (star == nullptr) {
+            if (required == n)
+                PyErr_Format(PyExc_TypeError,
+                             "%s() takes %d positional arguments but %zd were given", qual,
+                             n + 1, nargs + 1);
+            else
+                PyErr_Format(PyExc_TypeError,
+                             "%s() takes from %d to %d positional arguments but %zd were given",
+                             qual, required + 1, n + 1, nargs + 1);
+            return false;
+        }
+    }
+    int missing = 0;
+    for (int i = 0; i < required; ++i) missing += out[i] == nullptr;
+    if (missing > 0) {
+        // 'a' / 'a' and 'b' / 'a', 'b', and 'c' (CPython's format_missing).
+        PyObject* list = PyUnicode_FromString("");
+        int seen = 0;
+        for (int i = 0; list != nullptr && i < required; ++i) {
+            if (out[i] != nullptr) continue;
+            ++seen;
+            const char* sep = seen == 1 ? ""
+                              : seen < missing ? ", "
+                              : missing == 2   ? " and "
+                                               : ", and ";
+            PyObject* part = PyUnicode_FromFormat("%s'%s'", sep, name[i]);
+            PyObject* joined = part != nullptr ? PyUnicode_Concat(list, part) : nullptr;
+            Py_XDECREF(part);
+            Py_SETREF(list, joined);
+        }
+        if (list != nullptr) {
+            PyErr_Format(PyExc_TypeError, "%s() missing %d required positional argument%s: %U",
+                         qual, missing, missing == 1 ? "" : "s", list);
+            Py_DECREF(list);
+        }
+        return false;
+    }
+    for (int i = required; i < n; ++i)
+        if (out[i] == nullptr) out[i] = Py_None;
+    if (star != nullptr) {
+        *star = nargs > n ? PyTuple_New(nargs - n) : PyTuple_New(0);
+        if (*star == nullptr) return false;
+        for (Py_ssize_t i = n; i < nargs; ++i)
+            PyTuple_SET_ITEM(*star, i - n, Py_NewRef(args[i]));
+    }
+    return true;
+}
+
+// `_validate_event_type(event_type, <fmt> % name)`, in the body's order:
+// the global, then the `%` (BINARY_OP: the name's own __rmod__ may win),
+// then the call. Its records are its own (Python, unchanged).
+int validate_event_type(PyObject* event_type, const char* fmt, PyObject* name) {
+    PyObject* validate = load_global(g_validate_event_type());
+    if (validate == nullptr) return -1;
+    PyObject* f = PyUnicode_FromString(fmt);
+    PyObject* where = f != nullptr ? PyNumber_Remainder(f, name) : nullptr;
+    Py_XDECREF(f);
+    PyObject* r = where != nullptr
+                      ? PyObject_CallFunctionObjArgs(validate, event_type, where, nullptr)
+                      : nullptr;
+    Py_XDECREF(where);
+    Py_DECREF(validate);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+// `_weak_filter(target)`: None stays None; else `weakref.ref(target)` (the
+// shared plain reference, as weakref.ref() answers), or the object itself
+// when it cannot be weakly referenced (only TypeError caught). A new
+// reference; no Python runs. The filter matches by identity, so once
+// nothing else holds the object no event can name it and the handler can
+// never run again: BC drops such handlers with the destination object, and
+// SDK ConditionInRange.SetObjects relies on that (a fresh ObjectGroup per
+// retarget, the old one dropped, its handlers never removed; SDK-forced).
+PyObject* weak_filter(PyObject* target) {
+    if (target == Py_None) Py_RETURN_NONE;
+    PyObject* r = PyWeakref_NewRef(target, nullptr);
+    if (r != nullptr || !PyErr_ExceptionMatches(PyExc_TypeError)) return r;
+    PyErr_Clear();
+    return Py_NewRef(target);
+}
+
+// `_filter_target(stored)`: `stored()` for an exact weakref.ref, else
+// `stored`. A new reference; no Python runs.
+PyObject* filter_target(PyObject* stored) {
+    return PyWeakref_CheckRefExact(stored) ? call_ref(stored) : Py_NewRef(stored);
+}
+
+// `seq[i] = v` / `del seq[i]` (STORE_SUBSCR / DELETE_SUBSCR with an int).
+int set_index(PyObject* seq, Py_ssize_t i, PyObject* v) {
+    PyObject* k = PyLong_FromSsize_t(i);
+    if (k == nullptr) return -1;
+    const int rc = v != nullptr ? PyObject_SetItem(seq, k, v) : PyObject_DelItem(seq, k);
+    Py_DECREF(k);
+    return rc;
+}
+
+// `d.get(key)` (LOAD_METHOD get on `d`): dict's own for an exact dict. A
+// new reference.
+PyObject* dict_get(PyObject* d, PyObject* key) {
+    if (PyDict_CheckExact(d)) {
+        PyObject* v = PyDict_GetItemWithError(d, key);
+        if (v != nullptr) return Py_NewRef(v);
+        return PyErr_Occurred() ? nullptr : Py_NewRef(Py_None);
+    }
+    return PyObject_CallMethodOneArg(d, n_get(), key);
+}
+
+// `dedupe[0] <op> len(lst) + add`, in the bytecode's order (the item read
+// first) and truth-tested once (COMPARE_OP then POP_JUMP): 1, 0 or -1.
+int first_vs_len(PyObject* dedupe, PyObject* lst, Py_ssize_t add, int op) {
+    PyObject* a = item(dedupe, 0);
+    if (a == nullptr) return -1;
+    const Py_ssize_t n = PyObject_Size(lst);
+    PyObject* len = n >= 0 ? PyLong_FromSsize_t(n + add) : nullptr;
+    PyObject* c = len != nullptr ? PyObject_RichCompare(a, len, op) : nullptr;
+    Py_XDECREF(len);
+    Py_DECREF(a);
+    if (c == nullptr) return -1;
+    const int t = PyObject_IsTrue(c);
+    Py_DECREF(c);
+    return t;
+}
+
+// `len(x)` as an int object. A new reference.
+PyObject* len_of(PyObject* x) {
+    const Py_ssize_t n = PyObject_Size(x);
+    return n >= 0 ? PyLong_FromSsize_t(n) : nullptr;
+}
+
+// `(id(w), m, None if t is None else id(t))`, the dedupe-index key; `t`
+// nullptr is None. A new reference.
+PyObject* index_key(PyObject* w, PyObject* m, PyObject* t) {
+    PyObject* wid = PyLong_FromVoidPtr(w);
+    if (wid == nullptr) return nullptr;
+    PyObject* tid = t == nullptr || t == Py_None ? Py_NewRef(Py_None) : PyLong_FromVoidPtr(t);
+    if (tid == nullptr) {
+        Py_DECREF(wid);
+        return nullptr;
+    }
+    PyObject* key = PyTuple_Pack(3, wid, m, tid);
+    Py_DECREF(wid);
+    Py_DECREF(tid);
+    return key;
+}
+
+// `_handler_key(entry)`: `target = _filter_target(entry[2])`; a freed weak
+// filter (target None, entry[2] not None) has no key (None); else
+// `(id(entry[0]), entry[1], id(target) or None)`. A new reference.
+PyObject* handler_key(PyObject* entry) {
+    PyObject* stored = item(entry, 2);
+    if (stored == nullptr) return nullptr;
+    PyObject* target = filter_target(stored);
+    Py_DECREF(stored);
+    if (target == nullptr) return nullptr;
+    PyObject* key = nullptr;
+    if (target == Py_None) {
+        PyObject* again = item(entry, 2);
+        const bool freed = again != nullptr && again != Py_None;
+        if (again == nullptr) {
+            Py_DECREF(target);
+            return nullptr;
+        }
+        Py_DECREF(again);
+        if (freed) {
+            Py_DECREF(target);
+            Py_RETURN_NONE;
+        }
+    }
+    PyObject* w = item(entry, 0);
+    PyObject* m = w != nullptr ? item(entry, 1) : nullptr;
+    if (m != nullptr) key = index_key(w, m, target);
+    Py_XDECREF(m);
+    Py_XDECREF(w);
+    Py_DECREF(target);
+    return key;
+}
+
+// `_dedupe_of(handlers)`: `dedupe = handlers._dedupe`; rebuilt by
+// `_reindex(handlers)` when None or `dedupe[0] != len(handlers)` (the index
+// is valid only while the list keeps the length it was built at: code
+// outside the bus filters these lists in place). A new reference.
+PyObject* call_reindex(PyObject* handlers) {
+    PyObject* reindex = load_global(g_reindex());
+    if (reindex == nullptr) return nullptr;
+    PyObject* r = PyObject_CallOneArg(reindex, handlers);
+    Py_DECREF(reindex);
+    return r;
+}
+
+PyObject* dedupe_of(PyObject* handlers) {
+    PyObject* dedupe = PyObject_GetAttr(handlers, n_dedupe());
+    if (dedupe == nullptr) return nullptr;
+    if (dedupe != Py_None) {
+        const int stale = first_vs_len(dedupe, handlers, 0, Py_NE);
+        if (stale <= 0) {
+            if (stale == 0) return dedupe;
+            Py_DECREF(dedupe);
+            return nullptr;
+        }
+    }
+    Py_DECREF(dedupe);
+    return call_reindex(handlers);
+}
+
+// `handlers[:] = [h for h in handlers if not _handler_dead(h)]`.
+int prune_dead(PyObject* handlers) {
+    PyObject* kept = PyList_New(0);
+    PyObject* it = kept != nullptr ? PyObject_GetIter(handlers) : nullptr;
+    bool ok = it != nullptr;
+    while (ok) {
+        PyObject* h = PyIter_Next(it);
+        if (h == nullptr) {
+            ok = !PyErr_Occurred();
+            break;
+        }
+        const int dead = handler_dead(h);
+        if (dead < 0 || (dead == 0 && PyList_Append(kept, h) < 0)) ok = false;
+        Py_DECREF(h);
+    }
+    Py_XDECREF(it);
+    const int rc = ok ? assign_all(handlers, kept) : -1;
+    Py_XDECREF(kept);
+    return rc;
+}
+
+// AddBroadcastPythonMethodHandler's locals, released in its co_varnames
+// order (the arguments are the caller's, borrowed).
+struct MethodAddLocals {
+    PyObject* handlers = nullptr;
+    PyObject* dedupe = nullptr;
+    PyObject* key = nullptr;
+    PyObject* found = nullptr;
+    PyObject* entry = nullptr;
+    PyObject* types = nullptr;
+    ~MethodAddLocals() {
+        Py_XDECREF(handlers);
+        Py_XDECREF(dedupe);
+        Py_XDECREF(key);
+        Py_XDECREF(found);
+        Py_XDECREF(entry);
+        Py_XDECREF(types);
+    }
+};
+
+// The found entry still answers this registration: `found[0] is wrapper
+// and not _handler_dead(found) and _filter_target(found[2]) is target`.
+// 1 yes, 0 no (stale), -1 error.
+int still_registered(PyObject* found, PyObject* wrapper, PyObject* target) {
+    PyObject* w = item(found, 0);
+    if (w == nullptr) return -1;
+    const bool same = w == wrapper;
+    Py_DECREF(w);
+    if (!same) return 0;
+    const int dead = handler_dead(found);
+    if (dead != 0) return dead < 0 ? -1 : 0;
+    PyObject* stored = item(found, 2);
+    if (stored == nullptr) return -1;
+    PyObject* t = filter_target(stored);
+    Py_DECREF(stored);
+    if (t == nullptr) return -1;
+    const bool match = t == target;
+    Py_DECREF(t);
+    return match ? 1 : 0;
+}
+
+// `len(handlers) >= max(2 * dedupe[2], _PRUNE_FLOOR)`: 1, 0 or -1.
+// max() keeps its first argument unless the second is greater, as the
+// builtin does.
+int due_for_prune(PyObject* handlers, PyObject* dedupe) {
+    PyObject* len = len_of(handlers);
+    if (len == nullptr) return -1;
+    int rc = -1;
+    PyObject* two = PyLong_FromLong(2);
+    PyObject* last = two != nullptr ? item(dedupe, 2) : nullptr;
+    PyObject* twice = last != nullptr ? PyNumber_Multiply(two, last) : nullptr;
+    PyObject* floor = twice != nullptr ? load_global(g_prune_floor()) : nullptr;
+    if (floor != nullptr) {
+        const int greater = PyObject_RichCompareBool(floor, twice, Py_GT);
+        if (greater >= 0) {
+            PyObject* c = PyObject_RichCompare(len, greater ? floor : twice, Py_GE);
+            if (c != nullptr) {
+                rc = PyObject_IsTrue(c);
+                Py_DECREF(c);
+            }
+        }
+    }
+    Py_XDECREF(floor);
+    Py_XDECREF(twice);
+    Py_XDECREF(last);
+    Py_XDECREF(two);
+    Py_DECREF(len);
+    return rc;
+}
+
+int method_add_body(PyObject* self, PyObject* event_type, PyObject* wrapper,
+                    PyObject* method_name, PyObject* target, MethodAddLocals& L) {
+    if (validate_event_type(event_type, "AddBroadcastPythonMethodHandler(%s)", method_name) < 0)
+        return -1;
+    // handlers = self._method_handlers.get(event_type)
+    PyObject* h = table_lookup(self, n_method_handlers(), nullptr, event_type, false);
+    if (h == nullptr) return -1;
+    store(L.handlers, h);
+    // if type(handlers) is not _HandlerList: a fresh one, stored back.
+    PyObject* hl = load_global(g_handler_list());
+    if (hl == nullptr) return -1;
+    if (reinterpret_cast<PyObject*>(Py_TYPE(L.handlers)) != hl) {
+        // handlers = _HandlerList(handlers or ())
+        const int any = PyObject_IsTrue(L.handlers);
+        PyObject* fresh = nullptr;
+        if (any >= 0) {
+            PyObject* src = any ? Py_NewRef(L.handlers) : PyTuple_New(0);
+            if (src != nullptr) {
+                fresh = PyObject_CallOneArg(hl, src);
+                Py_DECREF(src);
+            }
+        }
+        Py_DECREF(hl);
+        if (fresh == nullptr) return -1;
+        store(L.handlers, fresh);
+        PyObject* table = PyObject_GetAttr(self, n_method_handlers());
+        if (table == nullptr) return -1;
+        const int set = PyObject_SetItem(table, event_type, L.handlers);
+        Py_DECREF(table);
+        if (set < 0) return -1;
+    } else {
+        Py_DECREF(hl);
+    }
+    PyObject* d = dedupe_of(L.handlers);
+    if (d == nullptr) return -1;
+    store(L.dedupe, d);
+    PyObject* k = index_key(wrapper, method_name, target);
+    if (k == nullptr) return -1;
+    store(L.key, k);
+    // found = dedupe[1].get(key)
+    PyObject* index = item(L.dedupe, 1);
+    if (index == nullptr) return -1;
+    PyObject* f = dict_get(index, L.key);
+    Py_DECREF(index);
+    if (f == nullptr) return -1;
+    store(L.found, f);
+    bool stale = false;
+    if (L.found != Py_None) {
+        const int same = still_registered(L.found, wrapper, target);
+        if (same < 0) return -1;
+        if (same) return 0;  // kept once
+        // The indexed entry is dead: its filter was freed (and the id
+        // possibly reused by `target`) or its owner was.
+        stale = true;
+    }
+    int prune = 1;
+    if (!stale) prune = due_for_prune(L.handlers, L.dedupe);
+    if (prune < 0) return -1;
+    if (prune) {
+        // In place: a dispatch in progress iterates a snapshot.
+        if (prune_dead(L.handlers) < 0) return -1;
+        PyObject* r = call_reindex(L.handlers);
+        if (r == nullptr) return -1;
+        store(L.dedupe, r);
+    }
+    // entry = (wrapper, method_name, _weak_filter(target))
+    PyObject* filter = weak_filter(target);
+    if (filter == nullptr) return -1;
+    PyObject* e = PyTuple_Pack(3, wrapper, method_name, filter);
+    Py_DECREF(filter);
+    if (e == nullptr) return -1;
+    store(L.entry, e);
+    if (append(L.handlers, L.entry) < 0) return -1;
+    // types = getattr(wrapper, "__dict__", {}).get("_broadcast_types")
+    PyObject* wd = nullptr;
+    const int has = lookup_attr(wrapper, n_dunder_dict(), &wd);
+    if (has < 0) return -1;
+    if (has == 0) {
+        wd = PyDict_New();
+        if (wd == nullptr) return -1;
+    }
+    PyObject* t = dict_get(wd, n_broadcast_types());
+    Py_DECREF(wd);
+    if (t == nullptr) return -1;
+    store(L.types, t);
+    if (L.types != Py_None) {
+        if (PySet_CheckExact(L.types)) {
+            if (PySet_Add(L.types, event_type) < 0) return -1;
+        } else {
+            PyObject* add = PyObject_GetAttr(L.types, n_add());
+            PyObject* r = add != nullptr ? PyObject_CallOneArg(add, event_type) : nullptr;
+            Py_XDECREF(add);
+            if (r == nullptr) return -1;
+            Py_DECREF(r);
+        }
+    }
+    // dedupe[1][key] = entry; dedupe[0] = len(handlers)
+    index = item(L.dedupe, 1);
+    if (index == nullptr) return -1;
+    const int put = PyObject_SetItem(index, L.key, L.entry);
+    Py_DECREF(index);
+    if (put < 0) return -1;
+    PyObject* len = len_of(L.handlers);
+    if (len == nullptr) return -1;
+    const int rc = set_index(L.dedupe, 0, len);
+    Py_DECREF(len);
+    return rc;
+}
+
+// RemoveBroadcastHandler's locals, released in its co_varnames order.
+struct RemoveLocals {
+    PyObject* func_handlers = nullptr;
+    PyObject* i = nullptr;
+    PyObject* d = nullptr;
+    PyObject* q = nullptr;
+    PyObject* _t = nullptr;
+    PyObject* method_handlers = nullptr;
+    PyObject* w = nullptr;
+    PyObject* m = nullptr;
+    PyObject* t = nullptr;
+    PyObject* entry = nullptr;
+    PyObject* dedupe = nullptr;
+    PyObject* key = nullptr;
+    ~RemoveLocals() {
+        Py_XDECREF(func_handlers);
+        Py_XDECREF(i);
+        Py_XDECREF(d);
+        Py_XDECREF(q);
+        Py_XDECREF(_t);
+        Py_XDECREF(method_handlers);
+        Py_XDECREF(w);
+        Py_XDECREF(m);
+        Py_XDECREF(t);
+        Py_XDECREF(entry);
+        Py_XDECREF(dedupe);
+        Py_XDECREF(key);
+    }
+};
+
+// `x == y`, truth-tested once (COMPARE_OP, POP_JUMP): 1, 0 or -1.
+int equal(PyObject* x, PyObject* y) {
+    PyObject* c = PyObject_RichCompare(x, y, Py_EQ);
+    if (c == nullptr) return -1;
+    const int t = PyObject_IsTrue(c);
+    Py_DECREF(c);
+    return t;
+}
+
+// `for i, (a, b, c) in enumerate(lst):` -- `match(L)` answers 1 to stop at
+// this entry (then *at is its index), 0 to go on, -1 on error. The LIVE
+// list through its own iterator (a match test may run Python that changes
+// it). 1 found, 0 exhausted, -1 error.
+template <class Match>
+int scan(PyObject* lst, PyObject*& li, PyObject*& la, PyObject*& lb, PyObject*& lc,
+         Py_ssize_t* at, Match match) {
+    PyObject* it = PyObject_GetIter(lst);
+    if (it == nullptr) return -1;
+    int rc = 0;
+    for (Py_ssize_t n = 0;; ++n) {
+        PyObject* row = PyIter_Next(it);
+        if (row == nullptr) {
+            if (PyErr_Occurred()) rc = -1;
+            break;
+        }
+        PyObject* idx = PyLong_FromSsize_t(n);
+        if (idx == nullptr) {
+            Py_DECREF(row);
+            rc = -1;
+            break;
+        }
+        store(li, idx);
+        PyObject* parts[3];
+        const bool ok = unpack(row, 3, parts);
+        Py_DECREF(row);
+        if (!ok) {
+            rc = -1;
+            break;
+        }
+        store(la, parts[0]);
+        store(lb, parts[1]);
+        store(lc, parts[2]);
+        rc = match();
+        if (rc != 0) {
+            *at = n;
+            break;
+        }
+    }
+    Py_DECREF(it);
+    return rc;
+}
+
+int remove_body(PyObject* self, PyObject* event_type, PyObject* dest_or_wrapper,
+                PyObject* name, PyObject* target, RemoveLocals& L) {
+    // Func handlers: (dest, qualified_name), the object by identity (`==`
+    // would match any _Stub: its __eq__ is type-based), the name by `==`.
+    PyObject* fh = table_lookup(self, n_broadcast_handlers(), nullptr, event_type, true);
+    if (fh == nullptr) return -1;
+    store(L.func_handlers, fh);
+    Py_ssize_t at = 0;
+    int found = scan(L.func_handlers, L.i, L.d, L.q, L._t, &at, [&]() -> int {
+        if (L.d != dest_or_wrapper) return 0;
+        return equal(L.q, name);
+    });
+    if (found < 0) return -1;
+    if (found) return set_index(L.func_handlers, at, nullptr);
+    // Method handlers: (wrapper, method_name, filter).
+    PyObject* mh = table_lookup(self, n_method_handlers(), nullptr, event_type, true);
+    if (mh == nullptr) return -1;
+    store(L.method_handlers, mh);
+    found = scan(L.method_handlers, L.i, L.w, L.m, L.t, &at, [&]() -> int {
+        if (L.w != dest_or_wrapper) return 0;
+        const int eq = equal(L.m, name);
+        if (eq <= 0) return eq;
+        if (filter_dead(L.t)) return 0;
+        PyObject* ft = filter_target(L.t);
+        if (ft == nullptr) return -1;
+        const bool same = ft == target;
+        Py_DECREF(ft);
+        return same ? 1 : 0;
+    });
+    if (found <= 0) return found;
+    // entry = method_handlers[i]; del method_handlers[i]
+    PyObject* e = item(L.method_handlers, at);
+    if (e == nullptr) return -1;
+    store(L.entry, e);
+    if (set_index(L.method_handlers, at, nullptr) < 0) return -1;
+    // Keep the dedupe index in step (it is rebuilt instead when it was
+    // already out of step with this list).
+    PyObject* dd = nullptr;
+    if (lookup_attr(L.method_handlers, n_dedupe(), &dd) < 0) return -1;
+    store(L.dedupe, dd != nullptr ? dd : Py_NewRef(Py_None));
+    if (L.dedupe == Py_None) return 0;
+    const int in_step = first_vs_len(L.dedupe, L.method_handlers, 1, Py_EQ);
+    if (in_step <= 0) return in_step;
+    PyObject* k = handler_key(L.entry);
+    if (k == nullptr) return -1;
+    store(L.key, k);
+    PyObject* index = item(L.dedupe, 1);
+    if (index == nullptr) return -1;
+    PyObject* got = dict_get(index, L.key);
+    Py_DECREF(index);
+    if (got == nullptr) return -1;
+    const bool same = got == L.entry;
+    Py_DECREF(got);
+    if (same) {
+        index = item(L.dedupe, 1);
+        if (index == nullptr) return -1;
+        const int del = PyObject_DelItem(index, L.key);
+        Py_DECREF(index);
+        if (del < 0) return -1;
+    }
+    PyObject* len = len_of(L.method_handlers);
+    if (len == nullptr) return -1;
+    const int rc = set_index(L.dedupe, 0, len);
+    Py_DECREF(len);
+    return rc;
+}
+
 }  // namespace
 
 PyObject* process_event(PyObject* self, PyObject* event) {
@@ -1590,6 +2205,99 @@ PyObject* add_event(PyObject* self, PyObject* event) {
     }
     restore_exception(exc);
     return nullptr;
+}
+
+PyObject* add_func_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                           PyObject* kwnames) {
+    PyObject* a[3];
+    PyObject* extra = nullptr;
+    if (!bind("TGEventManager.AddBroadcastPythonFuncHandler",
+              {"event_type", "dest", "qualified_name"}, 3, &extra, args, nargs, kwnames, a))
+        return nullptr;
+    PyObject* const event_type = a[0];
+    PyObject* const dest = a[1];
+    PyObject* const name = a[2];
+    int rc = validate_event_type(event_type, "AddBroadcastPythonFuncHandler(%s)", name);
+    if (rc == 0) {
+        // self._broadcast_handlers.setdefault(event_type, []).append(
+        //     (dest, qualified_name, _weak_filter(extra[0]) if extra else None))
+        rc = -1;
+        PyObject* table = PyObject_GetAttr(self, n_broadcast_handlers());
+        PyObject* lst = nullptr;
+        if (table != nullptr) {
+            PyObject* fresh = PyList_New(0);
+            if (fresh != nullptr) {
+                if (PyDict_CheckExact(table)) {
+                    lst = PyDict_SetDefault(table, event_type, fresh);
+                    Py_XINCREF(lst);
+                } else {
+                    lst = PyObject_CallMethodObjArgs(table, n_setdefault(), event_type, fresh,
+                                                     nullptr);
+                }
+                Py_DECREF(fresh);
+            }
+            Py_DECREF(table);
+        }
+        if (lst != nullptr) {
+            PyObject* filter = PyTuple_GET_SIZE(extra) > 0
+                                   ? weak_filter(PyTuple_GET_ITEM(extra, 0))
+                                   : Py_NewRef(Py_None);
+            PyObject* entry = filter != nullptr ? PyTuple_Pack(3, dest, name, filter) : nullptr;
+            Py_XDECREF(filter);
+            if (entry != nullptr) {
+                rc = append(lst, entry);
+                Py_DECREF(entry);
+            }
+            Py_DECREF(lst);
+        }
+    }
+    if (rc < 0)
+        keep_locals_with_traceback("AddBroadcastPythonFuncHandler",
+                                   {{"self", self}, {"event_type", event_type}, {"dest", dest},
+                                    {"qualified_name", name}, {"extra", extra}});
+    Py_DECREF(extra);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* add_method_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                             PyObject* kwnames) {
+    PyObject* a[4];
+    if (!bind("TGEventManager.AddBroadcastPythonMethodHandler",
+              {"event_type", "wrapper", "method_name", "target"}, 3, nullptr, args, nargs,
+              kwnames, a))
+        return nullptr;
+    MethodAddLocals L;
+    if (method_add_body(self, a[0], a[1], a[2], a[3], L) < 0) {
+        keep_locals_with_traceback(
+            "AddBroadcastPythonMethodHandler",
+            {{"self", self}, {"event_type", a[0]}, {"wrapper", a[1]}, {"method_name", a[2]},
+             {"target", a[3]}, {"handlers", L.handlers}, {"dedupe", L.dedupe},
+             {"key", L.key}, {"found", L.found}, {"entry", L.entry}, {"types", L.types}});
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* remove_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                         PyObject* kwnames) {
+    PyObject* a[4];
+    if (!bind("TGEventManager.RemoveBroadcastHandler",
+              {"event_type", "dest_or_wrapper", "qualified_name_or_method", "target"}, 3,
+              nullptr, args, nargs, kwnames, a))
+        return nullptr;
+    RemoveLocals L;
+    if (remove_body(self, a[0], a[1], a[2], a[3], L) < 0) {
+        keep_locals_with_traceback(
+            "RemoveBroadcastHandler",
+            {{"self", self}, {"event_type", a[0]}, {"dest_or_wrapper", a[1]},
+             {"qualified_name_or_method", a[2]}, {"target", a[3]},
+             {"func_handlers", L.func_handlers}, {"i", L.i}, {"d", L.d}, {"q", L.q},
+             {"_t", L._t}, {"method_handlers", L.method_handlers}, {"w", L.w}, {"m", L.m},
+             {"t", L.t}, {"entry", L.entry}, {"dedupe", L.dedupe}, {"key", L.key}});
+        return nullptr;
+    }
+    Py_RETURN_NONE;
 }
 
 PyObject* register_bus(PyObject*, PyObject* const* args, Py_ssize_t nargs) {

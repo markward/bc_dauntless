@@ -68,6 +68,17 @@ PORTED = frozenset({
     "TGEventManager._dispatch",
     "TGEventManager._sweep_freed_owners",
     "TGEventManager._drop_dead_method_handlers",
+    # Task 4: registration and removal, and the module helpers only they
+    # called (inlined into the C bodies).
+    "TGEventManager.AddBroadcastPythonFuncHandler",
+    "TGEventManager.AddBroadcastPythonMethodHandler",
+    "TGEventManager.RemoveBroadcastHandler",
+    "TGEventManager.RemoveBroadcastHandlerForInstance",
+    "events._owner_gone",
+    "events._weak_filter",
+    "events._filter_dead",
+    "events._handler_dead",
+    "events._dedupe_of",
 })
 
 #: What :func:`installed` binds, in order: (owner, attribute, oracle source).

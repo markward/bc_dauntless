@@ -314,12 +314,22 @@ def _computed_getters() -> tuple:
 
 def _event_bus() -> tuple:
     """The event bus's C methods (Stage 4d; native/src/host/event_bus.h):
-    the instance handler chain (Task 2) and AddEvent (Task 3). Not
+    the instance handler chain (Task 2), AddEvent (Task 3) and handler
+    registration (Task 4). Not
     getters: the same descriptor binding, for method bodies that are C
     (spec 4d R8). The frozen Python bodies are
     tests/helpers/event_bus_oracle.py's."""
     obj = ("engine.appc.events", "TGEventHandlerObject")
     wrapper = ("engine.appc.events", "TGPythonInstanceWrapper")
+    mgr = ("engine.appc.events", "TGEventManager")
+    remove = (
+        "Remove a previously-added broadcast handler.\n\n"
+        "Supports both `(eType, dest, qualified_name)` (func handler, legacy)\n"
+        "and `(eType, wrapper, method_name[, target])` (method handler, new).\n"
+        "Falls through to the func-handler list first; if not found there,\n"
+        "tries the method-handler list. The object is compared by identity\n"
+        "(`_Stub.__eq__` is type-based), the name with ==; the first match\n"
+        "goes (native/src/host/event_bus.h).")
     call_next = (
         "Pass control to the next (older) handler in the chain currently\n"
         "dispatching on this object. No-op outside a dispatch -- SDK handlers\n"
@@ -360,7 +370,7 @@ def _event_bus() -> tuple:
         wrapper + ("CallNextHandler", "TGEventHandlerObject.CallNextHandler",
                    call_next),
         # Task 3: AddEvent and the dispatch it runs.
-        ("engine.appc.events", "TGEventManager") + (
+        mgr + (
             "AddEvent", "TGEventManager.AddEvent",
             "Dispatch `event` now, then release it from the id registry.\n\n"
             "BC deletes an event once it has been processed; nothing looks "
@@ -376,6 +386,56 @@ def _event_bus() -> tuple:
             "func and\nmethod broadcasts over snapshots, oldest first, a "
             "failing one logged\nand the walk continued "
             "(native/src/host/event_bus.h)."),
+        # Task 4: handler registration and removal.
+        mgr + ("AddBroadcastPythonFuncHandler",
+               "TGEventManager.AddBroadcastPythonFuncHandler",
+               "Register a module-qualified broadcast handler.\n\n"
+               "`extra[0]`, when present, is BC's destination FILTER: "
+               "dispatch is\nrestricted to events whose destination IS that "
+               "object (identity, not\nequality -- `_Stub.__eq__` is "
+               "type-based, so == would match unrelated\nstubs). 10 SDK "
+               "sites pass one, including\nBridge/PowerDisplay.py:337-341, "
+               "whose tractor and cloak HUD handlers\nre-read state off "
+               "`pEvent.GetDestination()` and therefore repaint the\nPLAYER's "
+               "indicator from whatever ship the event names. Dropping the\n"
+               "filter made every NPC's cloak/tractor repaint the player's "
+               "HUD.\nMirrors AddBroadcastPythonMethodHandler, which has "
+               "always filtered.\n\nThe filter is held weakly, as the method "
+               "handlers' is: a handler\nfiltered on an object can never run "
+               "once that object is gone, and BC\ndrops it with the object. "
+               "PowerDisplay registers its HUD handlers\nfiltered on the "
+               "player's subsystems, and Quick Battle recreates the\nplayer "
+               "every battle, so each battle's old player stayed alive in\n"
+               "these lists (native/src/host/event_bus.h)."),
+        mgr + ("AddBroadcastPythonMethodHandler",
+               "TGEventManager.AddBroadcastPythonMethodHandler",
+               "Method-based broadcast handler. Mirrors "
+               "AddBroadcastPythonFuncHandler\nbut dispatches "
+               "`getattr(wrapper.GetPyWrapper(), method_name)(evt)`\ninstead "
+               "of a module-qualified function. `target` (if given) "
+               "restricts\ndispatch to events whose destination matches "
+               "`target` by identity;\nNone matches all events of "
+               "`event_type`.\n\nAn identical registration (same wrapper and "
+               "target by identity, same\nmethod) is kept ONCE. SDK "
+               "Conditions/ConditionInRange.SetObjects\nre-registers its "
+               "handlers on every run -- from SetTarget and from its\nown "
+               "GroupChanged handler, which re-registers GroupChanged itself "
+               "-- so\nappending blindly doubled that handler per "
+               "ET_OBJECT_GROUP_CHANGED.\nIdentity, not ==: `_Stub.__eq__` is "
+               "type-based.\n\nConstant time: the duplicate check reads an "
+               "index, never the list.\nSDK ConditionInRange.SetTarget "
+               "registers a handler set per AI\nretarget, and walking every "
+               "handler of the type per registration\n(thousands in a large "
+               "Quick Battle) made each retarget cost\nmilliseconds -- "
+               "several on one tick were the 25-30 ms gl.ai hitch.\nDead "
+               "entries (owner or filter freed) never run; they are dropped "
+               "at\ndispatch, as before, and here whenever the list has "
+               "doubled since\nits last prune, so the list stays within twice "
+               "its live size\n(native/src/host/event_bus.h)."),
+        mgr + ("RemoveBroadcastHandler", "TGEventManager.RemoveBroadcastHandler",
+               remove),
+        mgr + ("RemoveBroadcastHandlerForInstance",
+               "TGEventManager.RemoveBroadcastHandler", remove),
     )
 
 

@@ -3051,6 +3051,13 @@ const Fixed kFixed[] = {
     {"TGPythonInstanceWrapper.ProcessEvent", &event_bus::wrapper_process_event, METH_O},
     // ... and AddEvent with its dispatch (Task 3).
     {"TGEventManager.AddEvent", &event_bus::add_event, METH_O},
+    // ... and handler registration (Task 4).
+    {"TGEventManager.AddBroadcastPythonFuncHandler", fast<event_bus::add_func_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventManager.AddBroadcastPythonMethodHandler", fast<event_bus::add_method_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventManager.RemoveBroadcastHandler", fast<event_bus::remove_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},

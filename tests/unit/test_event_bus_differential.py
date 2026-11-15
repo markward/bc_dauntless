@@ -75,7 +75,8 @@ def test_oracle_bodies_match_the_python_still_in_events():
 
 #: INSTALL_PLAN entries whose events.py body is now C ("Owner.attr" ->
 #: what method_getter_target reports for the descriptor, or None for a
-#: body deleted outright). Task 2: the instance chain; Task 3: AddEvent.
+#: body deleted outright). Task 2: the instance chain; Task 3: AddEvent;
+#: Task 4: registration.
 _IN_C = {
     "TGEventHandlerObject.ProcessEvent":
         "fixed:TGEventHandlerObject.ProcessEvent",
@@ -92,6 +93,21 @@ _IN_C = {
     "TGEventManager._dispatch": None,
     "TGEventManager._sweep_freed_owners": None,
     "TGEventManager._drop_dead_method_handlers": None,
+    # Task 4: handler registration and removal; the module helpers only
+    # they called are inlined into them (C) and deleted ("events.<name>").
+    "TGEventManager.AddBroadcastPythonFuncHandler":
+        "fixed:TGEventManager.AddBroadcastPythonFuncHandler",
+    "TGEventManager.AddBroadcastPythonMethodHandler":
+        "fixed:TGEventManager.AddBroadcastPythonMethodHandler",
+    "TGEventManager.RemoveBroadcastHandler":
+        "fixed:TGEventManager.RemoveBroadcastHandler",
+    "TGEventManager.RemoveBroadcastHandlerForInstance":
+        "fixed:TGEventManager.RemoveBroadcastHandler",
+    "events._owner_gone": None,
+    "events._weak_filter": None,
+    "events._filter_dead": None,
+    "events._handler_dead": None,
+    "events._dedupe_of": None,
 }
 
 
@@ -103,7 +119,7 @@ def test_live_bus_runs_the_ported_bodies_in_c():
     from engine.appc import events
     for key, reads in _IN_C.items():
         owner, attr = key.split(".")
-        cls = getattr(events, owner)
+        cls = events if owner == "events" else getattr(events, owner)
         cur = vars(cls).get(attr)
         if reads is None:
             assert cur is None, key
@@ -484,6 +500,66 @@ def test_rf5_recursion_depth_class(unresolvable):
     """ % (unresolvable, unresolvable))
     ref, got = (float(x) for x in out.split())
     assert ref / 2 <= got <= ref * 2, (ref, got)
+
+
+def test_nested_add_event_depth_matches_the_oracle_at_the_default_limit():
+    """AddEvent nested in AddEvent (a broadcast handler posting the next
+    event) reaches the same depth as the oracle under the interpreter's own
+    default recursion limit (Task 3 review M4). Each nested post costs the
+    C bus one AddEvent descriptor call and one _dispatch Depth, the oracle
+    its two frames, and the handler's frame is the same Python frame, so on
+    CPython 3.11 the counts agree exactly (measured 199/199 at the default
+    limit of 1000). Probed in a child interpreter (rf5 style, faulthandler
+    on): a C stack overflow fails this test instead of killing the runner.
+
+    Platform: from 3.12 Py_EnterRecursiveCall counts C recursion separately
+    and this equality reads differently."""
+    out = _in_subprocess("""
+        import sys
+        from tests.helpers import event_bus_diff as diff
+        print(sys.getrecursionlimit(), diff.max_nested_post_depth("oracle"),
+              diff.max_nested_post_depth("live"))
+    """)
+    limit, ref, got = out.split()
+    assert limit == "1000", limit           # the interpreter default
+    assert ref != "inf" and got == ref, (ref, got)
+
+
+#: A traceback reaching a frame of the C bus (keep_locals_with_traceback)
+#: when events.__file__ is not valid UTF-8 (a non-UTF-8 install path on
+#: Linux arrives with lone surrogates under surrogateescape).
+_NON_UTF8_FILE = """
+    import traceback
+    from engine.appc import events
+
+    class Dest(events.TGEventHandlerObject):
+        def ProcessEvent(self, ev):
+            raise ValueError("dest")
+
+    events.__file__ = %r
+    mgr = events.TGEventManager()
+    ev = events.TGEvent()
+    ev.SetEventType(1001)
+    ev.SetDestination(Dest())
+    try:
+        mgr.AddEvent(ev)
+    except ValueError as e:
+        frames = [(f.filename, f.name, f.lineno)
+                  for f in traceback.extract_tb(e.__traceback__)]
+        print(ascii(frames[1]))
+"""
+
+
+@pytest.mark.parametrize("path, shown", [
+    # surrogateescape round-trips: the frame is filed under __file__ itself.
+    ("/install/\udcff/engine/appc/events.py",
+     "/install/\udcff/engine/appc/events.py"),
+    # not encodable at all: the fallback name.
+    ("/install/\ud800/engine/appc/events.py", "<event_bus>"),
+])
+def test_bus_frame_survives_a_non_utf8_events_file(path, shown):
+    out = _in_subprocess(_NON_UTF8_FILE % path)
+    assert out == ascii((shown, "_dispatch", 0)), out
 
 
 def test_getattr_suppresses_only_attribute_error():
