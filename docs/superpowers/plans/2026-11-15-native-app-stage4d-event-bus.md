@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The event bus's loops (instance chain, dispatch, registration) run in C over the Python-owned handler tables, behaviour identical to the Python bodies.
+**Goal:** The event bus's loops (instance chain, dispatch, registration) run in C, and C++ owns the handler tables; behaviour identical to the Python bodies.
 
-**Architecture:** `native/src/host/event_bus.{h,cc}` implements the walks against live Python tables (the `aitree.cc` model), installed as C method descriptors on the engine classes. A frozen oracle of the Python bodies plus a seeded re-entrant fuzz differential is the authority.
+**Architecture:** `native/src/host/event_bus.{h,cc}` implements the walks (first over the Python tables, then over C++-owned tables after Task 5), installed as C method descriptors on the engine classes. A frozen oracle of the Python bodies plus a seeded re-entrant fuzz differential is the authority.
 
 **Tech Stack:** C++ (`_dauntless_host`), CPython 3.11 C API (3.12-3.14 must compile and stay exact), Python (`engine/appc/events.py`), pytest, ctest.
 
@@ -54,5 +54,11 @@
 - [ ] Implement; `_SWEEP_SMALL` / `_PRUNE_FLOOR` read at use (R5).
 - [ ] Build; run those + differential (≥ 10,000 seeds once, then the default count) + tree guards → commit `perf(stage4d-events): handler registration in C`.
 
-### Task 5: docs
+### Task 5: C++ owns the handler tables
+**Files:** `event_bus.{h,cc}` (tables + public calls), `engine/appc/events.py` (the table attributes go; `TGEventManager`/`TGEventHandlerObject`/`TGPythonInstanceWrapper` keep their public API), the engine sites (spec R1 list: mission_change.py, ai_teardown.py, host_loop.py, station_hostility.py, warp_button.py, bridge_officers.py), `tools/mission_harness.py` + `tests/conftest.py` (clear via the reset call), `tests/helpers/event_bus_diff.py` (`tables_view`/`reset_tables` redirected), the 26 structural test files + the ~100 setup `.clear()` sites (grep `_method_handlers|_broadcast_handlers|\._handlers\b` in tests/, not tests/host).
+- [ ] Failing: public-call tests (clear all, drop by owner/predicate, insert engine step, listing) matching today's in-place mutations exactly; differential still green through the redirected view.
+- [ ] Implement; delete the Python table attributes (no compatibility shim — engine and tests use the calls).
+- [ ] Build; run every test file the grep finds, the differential (≥ 10,000 seeds once), `tests/integration/test_native_ai_ab.py`, `test_golden_fights.py`, tree guards → commit `refactor(stage4d-events): C++ owns the event handler tables`.
+
+### Task 6: docs
 - [ ] CLAUDE.md row "Native event bus" (tables Python-owned, C walks, late binding, the R3 re-read rule, oracle + differential paths) within the tests/docs budget; programme item 4 status; spec Outcome. Run `tests/docs` → commit `docs(stage4d-events): native event bus`.
