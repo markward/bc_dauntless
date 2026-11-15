@@ -23,7 +23,8 @@ A 4b C getter returns exactly what its deleted Python body returned, for every c
 - **Otherwise** the generic path: `PyObject_GetAttr` for each backing field, then the body's arithmetic in C.
 - Floats: the same IEEE operations in the same order as the body; `py_min`/`py_max` where the body uses `min`/`max`; results built with `PyFloat_FromDouble`, or the dict object returned as-is where the body returned it unconverted (e.g. `GetRadius`'s `return r` keeps an int an int).
 - Errors: the same exception type where the body raised (AttributeError on a missing field, TypeError on an unset-state point, `StaleHandleError` from the store).
-- Never copy the existing C readers that skip `_enabled` (`avoid::read_velocity` hb:7251, `fire::read_acceleration` hb:9516).
+- Never copy the existing C readers that skip `_enabled` (`avoid::read_velocity` hb:7251, `fire::read_acceleration` hb:9516). (Final fix wave: both now read through the shared owned-read helper, so they test `_enabled` first too.)
+- **Held capture** [ours; the one rule for 4b-4d getters]: engine-module callees and stdlib functions are held, never followed. Where a class body must be captured before anything could patch it, the module registers it at import: `TGModelProperty` (`condition_register_property`), `TGPoint3`/`TGMatrix3` (`point_register`, `matrix_register`, `relpos_register_vectors`), `subsystem_class_for_ct` (`subsystem_class_for_ct_register`, istype). Everything else is captured at the first call and then frozen: the `FieldRef` descriptors, the store and row callees (`engine.appc.math.TGPoint3`, `math.isfinite`), relpos's `math.acos`, the held module dicts. Read per call: the receiver's MRO (per type version) and instance dict, and the module globals a body names at call time (`native_combat._enabled`, `objects.DYING_THRESHOLD`, ships' `TGPoint3`).
 
 ### 2.3 The getters
 | Group | Getters | Notes |
@@ -43,7 +44,7 @@ Not converted [ours]: `GetAngularVelocityTG` (0 calls a tick, recon §9); `Weapo
 Recon §6 lists them, split by who they protect:
 - **Delete [ours: they check App code]:** `ai_native._READER_BODIES` / `_take_reader_bodies` / `reader_contract` / `object_reads_are_stock` and their surface counters; the store checks (`_native_store_ok`, `_select_store_ok`, `_fire_store_ok`, `_decide_store`, `_store_watched`, `_STORE_KEYS`); the C `readers` namespace and every use of it; `ai_optimized._native_scan_applies`; `weapon_subsystems._START_FIRING_SURFACE` and the C startfire gate; the App/engine halves of `_decide_avoid_surface`, `_decide_select_surface`, `_decide_fire_surface` and `_fire_helpers_stock`.
 - **Keep [SDK: they check SDK code or the SDK module's globals]:** `preprocessor_is_stock`, `stockmemo`; the SDK-environment halves of the three `_decide_*_surface` functions (`g["App"] is App`, the SDK module's `math` / builtins), with `surfacememo` for them.
-- **Replace with class facts (recon §6.3):** today the contracts also route the engine's own overrides to Python. Each must become a row fact set at registration (the 3e `nc._flags` pattern), never a per-call check: `ProximityCheck`'s radius (`GetRadius` returns `_proximity_radius`), whatever routes `RockClass` (`test_native_avoid_scan.py:325-341`; establish the cause first), `Torpedo` (already `_rowless_by_design`). A native reader must give each of these the same value the Python override gives.
+- *Superseded by §6 (Deviations): no class facts were added; the `radius_rule` row fact was dropped.* **Replace with class facts (recon §6.3):** today the contracts also route the engine's own overrides to Python. Each must become a row fact set at registration (the 3e `nc._flags` pattern), never a per-call check: `ProximityCheck`'s radius (`GetRadius` returns `_proximity_radius`), whatever routes `RockClass` (`test_native_avoid_scan.py:325-341`; establish the cause first), `Torpedo` (already `_rowless_by_design`). A native reader must give each of these the same value the Python override gives.
 - **Accepted behaviour change [programme §3.2]:** a test or mod patching an App getter no longer steers the native stand-ins for SDK Python. 3d ruling 5 is unaffected.
 
 ### 2.6 Carries from 4a
@@ -59,7 +60,7 @@ Recon §6 lists them, split by who they protect:
 
 ## 4. Exit
 - Every §2.3 getter a C descriptor; differentials green; stock counters unchanged; no golden or A/B expectation moved.
-- The death family owned; the contracts and store gates gone; the class facts in.
+- The death family owned; the contracts and store gates gone; the class facts in (*superseded by §6: none were needed*).
 - The re-measure (census + sampler, like 4a's SIG-237) and Mark's live check are **owed**, not run: both launch the game, so both wait for Mark's go.
 
 ## 5. Rulings (recorded, not asked)
@@ -78,10 +79,11 @@ Built on `ws/native-app-stage4b-store-getters` (from the 4a tip `2c34fa31e`), no
 1. `fe1ca944c` plumbing: `app_rows.h` (row helpers moved out of `host_bindings.cc`), `make_point`/`make_matrix`, `_enabled` read from C, the 4a carries.
 2. `6bb568fdc`, fix `e50094aee`: store getters (`GetWorldLocation`/`Rotation`, `GetTranslate`/`GetRotation`, six `GetWorld*TG`). Fix: getters identified by `PyMethodDef`, not address (MSVC ICF folds identical code).
 3. `7cc3def0b`: row and dict getters, with the shared owned-read helper family (`FieldRef`, kinds scalar/point/opt-tuple/dict/getset).
-4. `f43fdaebb`: the death family. `_dying`, `_dead`, `_life_time` are `OwnedScalar`, so C++ owns them; `IsDead`/`IsDying`/`GetLifeTime`/`SetLifeTime` in C.
+4. `f43fdaebb`: the death family. `_dying`, `_dead`, `_life_time` are `OwnedScalar`, so C++ owns them; `IsDead`/`IsDying`/`GetLifeTime` in C (`SetLifeTime` stays Python).
 5. `85f48dbcf`, fix `7c67f4a54`: condition getters. Fix: a patched `TGModelProperty.__getattr__` is called, never a `SystemError`.
 6. `a2efc4b37`, fix `03b275a08`: `GetRelativePositionInfo` in C. Fix: coordinates read where the body reads them (after the calls that can run Python).
-7. `50929b4f9`, fix `0900481bf`: reader contracts and App-surface/store gates deleted; class facts in their place.
+7. `50929b4f9`, fix `0900481bf`: reader contracts and App-surface/store gates deleted. Engine overrides of a reader name are pinned by the class-scan guard (`test_stage3e_class_facts.py`); ProximityCheck never reaches a native reader (GetNearObjects never yields one).
+8. Final fix wave (after the whole-branch review): the docs corrected; the held-capture rule stated once (§2.2) and `subsystem_class_for_ct` registered at import; `avoid::read_velocity` / `fire::read_acceleration` read through the owned-read helper (`_enabled` first; a pre-4b gap); a death-family go-live push test; retry-safe interned names (`init_names` at module init); `math.py` registers with no `hasattr` / ImportError guard (a stale or missing host fails its import).
 
 ### Deviations from the plan, and why
 - `GetMaxCondition` does not read the Property row or the `sensor_detect` ports: the row can be stale after a mirror-off `SetMaxCondition`. It reads the stock property's `_data` bag in C under type-version and instance checks, else calls Python.
@@ -98,4 +100,4 @@ Built on `ws/native-app-stage4b-store-getters` (from the 4a tip `2c34fa31e`), no
 ### Owed
 - Measurement (census + sampler) and the live check launch the game, so they wait for Mark. Mark measures Stages 3+4 as a whole, after 4c/4d and the post-4d full gate; he live-tests at the tip.
 - Found gap (pre-existing, for the final wave): `test_stage4a_getter_differential.py::test_stock_scene_objects_agree[motion_branches]` fails after `test_native_motion_driver.py`, `test_native_k3_differential.py` and other integration files in one process (a leftover `ArtificialIntelligence` is reachable). The full gate runs pytest in one process.
-- Minors deferred to the final wave: split `method_getters.cc` (~3150 lines); `math.py:113` guard style; a first-call capture of `subsystem_class_for_ct`.
+- Split `method_getters.cc` (~3260 lines) and fold its duplicated helpers: a pure move at the 4d tip (ruled), every new file `-ffp-contract=off`.
