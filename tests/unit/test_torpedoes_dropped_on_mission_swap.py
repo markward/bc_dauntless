@@ -34,6 +34,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import ship_lifecycle  # noqa: E402
+from engine.appc import torpedo_scan  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
@@ -109,6 +110,19 @@ def test_a_dirty_scan_holds_no_set():
     assert _alive(refs) == []
 
 
+def test_a_set_change_that_finds_the_table_replaced_adds_no_group():
+    """A torpedo changing set reads the scan table first: a replaced store
+    gives a new, dirty table (torpedo_scan.get_scan), and the set must not
+    then be joined to the group table the dirty mark just emptied."""
+    pSet, refs = _region("First")
+    projectiles._scan_rebuild(projectiles._scan_table())    # table live
+    other = SetClass_Create()
+    torpedo_scan._SCAN_STORE = None     # as a replaced transform store
+    refs[3]()._containing_set = other
+    assert projectiles._scan_dirty
+    assert projectiles._groups == {}
+
+
 def _dev_swap():
     from engine.host_loop import HostController, MissionSession
 
@@ -130,14 +144,20 @@ def _dev_swap():
 
 def test_the_dev_mission_swap_forgets_torpedoes_in_flight():
     """Every set goes on the dev swap, and with them every torpedo still in
-    flight: none flies on into the next mission, and none holds a ship."""
+    flight: none flies on into the next mission, and none holds a ship --
+    native combat's K3 row table included (a row holds its torpedo, and
+    only a K3 step, which needs a torpedo in flight, would reconcile a
+    table merely marked dirty)."""
     pSet, refs = _region("Old")
     projectiles._scan_rebuild(projectiles._scan_table())
+    nc.torpedo_table_rebuild(projectiles._active, dedupe=True)
+    assert len(nc._k3_rows) == 1 and not nc._k3_dirty
     del pSet
     _dev_swap()
     _set_current_game(None)
     assert list(projectiles._active) == []
     assert projectiles._groups == {}
+    assert nc._k3_rows == {}
     ids._registry.clear()   # test stand-in: no per-object delete on a swap
     _collect()
     assert _alive(refs) == []

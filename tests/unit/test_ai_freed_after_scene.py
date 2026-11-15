@@ -40,7 +40,8 @@ def _live_ai():
 
 def _combat_stress(tmp_path):
     """test_native_motion_driver.test_audit_clean_with_native_motion's
-    scene: 120 GameLoop ticks of an 8-ship combat_stress, then that test's
+    scene (tests/unit/test_native_motion_driver.py:680, copied: keep in
+    step): 120 GameLoop ticks of an 8-ship combat_stress, then that test's
     own teardown (its `_clean` fixture and its monkeypatch's undo)."""
     from tests.helpers import headless_mission
     from engine.core import step_memo
@@ -67,7 +68,10 @@ def test_a_combat_stress_scene_leaves_no_ai_for_the_next_test(tmp_path):
     from tests.helpers import bc_assets
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     gc.collect()
-    before = {id(r()) for r in _live_ai() if r() is not None}
+    # Held, not just their id()s: one that died could hand its id to a
+    # leaked scene AI and hide it.
+    earlier = [r() for r in _live_ai() if r() is not None]
+    before = {id(o) for o in earlier}
     _combat_stress(tmp_path)
     assert len(_live_ai()) > len(before)
     # Between the two tests: the per-test reset at this test's teardown

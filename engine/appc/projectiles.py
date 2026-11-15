@@ -325,9 +325,13 @@ class Torpedo(ObjectClass):
     def _containing_set(self, pSet):
         old = self._cset
         self._cset = pSet
-        if old is not pSet and self._scan_live == _scan_gen and not _scan_dirty:
-            _group_leave(old)
-            _scan_table().set_group(self.GetObjID(), _group_join(pSet))
+        if old is not pSet and self._scan_live == _scan_gen:
+            # The table first, as _scan_add: a replaced store marks it dirty
+            # (and empties _groups) here, before any group is joined.
+            scan = _scan_table()
+            if not _scan_dirty:
+                _group_leave(old)
+                scan.set_group(self.GetObjID(), _group_join(pSet))
         if _nc._enabled:
             _nc.push_torpedo_field(self, "_containing_set", pSet)
 
@@ -678,12 +682,13 @@ def forget_in_set(pSet) -> None:
 def reset() -> None:
     """A mission swap: every set goes (the dev swap clears the set manager),
     so every torpedo in flight goes with it, as forget_in_set. Called from
-    engine.host_loop.reset_mission_state."""
+    engine.host_loop.reset_mission_state. One at a time: pop drops each
+    torpedo's K3 row (native_combat.torpedo_row_drop), where clear() only
+    marks the table dirty and its rows keep their torpedoes -- and so the
+    old mission -- until a K3 step, which needs a torpedo in flight."""
     from engine.appc.objects import release_ids
-    gone = list(_active)
-    _active.clear()
-    for t in gone:
-        release_ids(t)
+    while _active:
+        release_ids(_active.pop())
 
 
 def get_by_id(obj_id):
