@@ -7428,11 +7428,17 @@ _k2_host_io = None
 # class not in _k2_seen_set has stale class flags).
 _k2_seen: list = []
 _k2_seen_set: set = set()
-# [ship_instances, its version, the iids table built on them]
+# [weakref.ref(ship_instances), its version, the iids table built on them].
+# WEAK (our design, Stage 4c fixes §2): the map is keyed by ships, and held
+# here it kept a dropped scene's ships alive until reset() or forget_rows.
+# Nothing needs the map itself: the table holds handles, and the kernels
+# keep their own copies. A dead ref is never `is` a live map's ref, so a
+# new map at a dead one's address is still a different key.
 _k2_iids_cache = [None, -1, None]
 # The key of the iids table the kernel holds (it keeps it across sessions):
-# [ship_instances or None, version]; _K2_UNSENT before any, and again after
-# forget_rows (every handle changes, and combat_clear empties the table).
+# [the cache's weakref.ref to ship_instances, or None, version]; _K2_UNSENT
+# before any, and again after forget_rows (every handle changes, and
+# combat_clear empties the table). Weak through the cache's ref, as it.
 _K2_UNSENT = object()
 _k2_iids_sent = [_K2_UNSENT, -1]
 
@@ -7543,10 +7549,11 @@ def _k2_iids(ship_instances) -> dict:
     only a test's forget_rows changes every handle, and it empties this
     cache)."""
     c = _k2_iids_cache
-    if c[0] is ship_instances and c[1] == ship_instances.version:
+    if c[0] is not None and c[0]() is ship_instances \
+            and c[1] == ship_instances.version:
         return c[2]
     table = _iids_table(ship_instances)
-    c[:] = [ship_instances, ship_instances.version, table]
+    c[:] = [weakref.ref(ship_instances), ship_instances.version, table]
     return table
 
 

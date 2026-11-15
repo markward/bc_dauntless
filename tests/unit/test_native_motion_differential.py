@@ -28,6 +28,7 @@ hands no row to Python and refuses none.
 """
 import gc
 import random
+import weakref
 
 import pytest
 
@@ -42,9 +43,10 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
+from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_lifecycle, ship_motion  # noqa: E402
+from engine.appc import ship_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
@@ -223,21 +225,24 @@ def _beat(rng, ships, nan_left):
                                         _vec(rng, 1.0), _vec(rng, 1.0))
 
 
-def _free_last_scene():
-    """Free the last run's scene now, as the fixture and the conftest do
-    between tests. native_combat's state, ship_lifecycle's live set and
-    engine.core.ids' registry each keep every ship alive until they are
-    reset, so the 80 scenes of the seeds were freed at once in the
-    teardown: over PENDING_FREES_WARN pending row frees, which
-    native_combat logged ("mirror frees pending"). Here each run starts
-    from a reset mirror, with the last scene collected and its frees
-    drained (as the game's tick boundary does)."""
-    nc.reset()
-    ship_lifecycle.reset()
+def _drop_scene(refs):
+    """Drop a run's scene as a mission swap does
+    (engine.host_loop.reset_mission_state) plus the per-test id registry
+    clear, collect it, drain its rows' frees (as the game's tick boundary
+    does), and assert every ship of it was freed: never nc.reset(). Stage
+    3c needed nc.reset() here (an iids pin or an undelivered effect kept
+    every ship alive); since Stage 4c fixes §2 the scene goes with what
+    held it, and the 80 scenes of the seeds are not left to the teardown
+    (over PENDING_FREES_WARN pending row frees, "mirror frees pending")."""
+    App.g_kSetManager._sets.clear()
+    _set_current_game(None)
+    host_loop.reset_mission_state(None)
     ids._registry.clear()
     gc.collect()
-    nc.configure({})
     nc.drain()
+    gc.collect()
+    assert [r().GetName() for r in refs if r() is not None] == []
+    assert nc.pending_frees() == []
 
 
 def _run(seed, oracle):
@@ -246,7 +251,6 @@ def _run(seed, oracle):
             oracle_motion.install(mp)
         App.g_kSetManager._sets.clear()
         _set_current_game(None)
-        _free_last_scene()
         rng = random.Random(seed)
         ships = _build(rng)
         nm.reset()
@@ -258,7 +262,11 @@ def _run(seed, oracle):
             ship_motion.tick_all_ship_motion(rng.choice(DTS))
             rows.append(golden_fight._pose_rows(ships)
                         + motion_fight.motion_rows(ships) + _law_rows(ships))
-        return rows, nm.counts()
+        counts = nm.counts()
+        refs = [weakref.ref(s) for s in ships]
+        del ships
+    _drop_scene(refs)
+    return rows, counts
 
 
 def _hexes(t):
@@ -370,7 +378,6 @@ def _run_warp(oracle):
         mp.setattr(warp_flight, "step", _warp_step)
         App.g_kSetManager._sets.clear()
         _set_current_game(None)
-        _free_last_scene()
         rng = random.Random(WARP_SEED)
         pSet = App.SetClass_Create()
         pSet.SetName("Warp")
@@ -396,7 +403,14 @@ def _run_warp(oracle):
             ship_motion.tick_all_ship_motion(rng.choice(DTS))
             rows.append(golden_fight._pose_rows(ships)
                         + motion_fight.motion_rows(ships) + _law_rows(ships))
-        return rows, nm.counts()
+        counts = nm.counts()
+        refs = [weakref.ref(s) for s in ships]
+        # This test's own holds on the scene: the stand-in flight's list
+        # and the build loop's locals.
+        _warp_step.ships = None
+        del ships, ship, pSet
+    _drop_scene(refs)
+    return rows, counts
 
 
 def test_warp_row_mid_set():
