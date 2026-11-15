@@ -12,7 +12,9 @@ set(HOST_BINDINGS_SOURCES
 
 # The AI tree engine (aitree.cc) must be bit-identical to the Python driver
 # it replaces, so no multiply-add may be contracted (the clang pragma in the
-# source too; MSVC: /fp:precise). On non-MSVC builds it is also optimised in
+# source too). MSVC gets /fp:precise, its default: whether that forbids FMA
+# contraction depends on the toolset version, so on Windows this is an
+# assumption [platform, unverified]. On non-MSVC builds it is also optimised in
 # Debug (Mark runs Debug; the AI stage is a frame cost), as native/src/combat
 # does. MSVC Debug builds leave it unoptimised: MSVC rejects /O2 beside the
 # Debug /RTC1, and stripping that directory-wide (native/src/combat's fix)
@@ -28,7 +30,9 @@ endif()
 # every SDK call of a converted App getter, so they are optimised in Debug
 # too (our design; same reason and same MSVC exception as aitree.cc above).
 # Stage 4b's getters replace Python float arithmetic and must round exactly
-# as it does, so no multiply-add may be contracted (this file only).
+# as it does, so no multiply-add may be contracted (this file only):
+# -ffp-contract=off. MSVC: /fp:precise, as aitree.cc above [platform,
+# unverified: whether it forbids contraction depends on the toolset].
 if(MSVC)
     set_source_files_properties(method_getters.cc PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()

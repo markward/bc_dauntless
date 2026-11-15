@@ -204,6 +204,44 @@ def test_fire_gates_ship_dead_sees_each_write():
         App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
+@pytest.mark.parametrize("before", ["preconfigure", "mirror_off"])
+def test_going_live_pushes_values_written_while_off(before, monkeypatch):
+    """Final review (Task 4 deferred): a value written while the mirror is
+    off sits in the dict; going live (native_combat._go_live -> resync)
+    pushes it into the row, which then owns it (the dict loses it), and the
+    C getters and the C++ readers return it. `_dead` feeds fire_gates'
+    ship_dead, `_dying` / `_life_time` the render feed."""
+    if before == "preconfigure":
+        monkeypatch.setattr(nc, "_enabled", False)
+    dead, dying, alive = _ship(), _ship(), _ship()
+    for s in (dead, dying, alive):
+        assert "_nslot" in vars(s)
+    if before == "mirror_off":
+        monkeypatch.setattr(nc, "_enabled", False)
+    dead._dead = True
+    dying.SetDying(1)
+    dying.SetLifeTime(4.25)
+    alive.SetLifeTime(_NAN)
+    for s, f in ((dead, "_dead"), (dying, "_dying"), (dying, "_life_time"),
+                 (alive, "_life_time")):
+        assert f in vars(s), (s, f)  # owned-guard: written while off, in the dict
+    nc._go_live()
+    assert nc._enabled is True
+    for s in (dead, dying, alive):
+        for f in _FIELDS:
+            assert f not in vars(s), (s, f)
+    rows = [_h.combat_dump(_slot(s)) for s in (dead, dying, alive)]
+    assert (rows[0]["_dead"], rows[0]["_dying"]) == (1, 0)
+    assert (rows[1]["_dead"], rows[1]["_dying"]) == (0, 1)
+    assert float(rows[1]["_life_time"]) == 4.25
+    assert math.isnan(float(rows[2]["_life_time"]))
+    assert (dead.IsDead(), dead.IsDying()) == (1, 0)
+    assert (dying.IsDead(), dying.IsDying(), dying.GetLifeTime()) == (0, 1, 4.25)
+    assert alive.IsDead() == 0 and math.isnan(alive.GetLifeTime())
+    for s in (dead, dying, alive):
+        _assert_all(s, ("went live", before))
+
+
 def test_the_render_feed_sees_each_dying_write():
     s = _ship()
 

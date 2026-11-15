@@ -6981,7 +6981,7 @@ PyObject* intern(const char* s) {
 
 struct Host {
     PyObject *s_GetObjID, *s_IsTypeOf, *s_NeedToAvoid;
-    PyObject *s_obj_id, *s_xform, *s_radius, *s_scale, *s_velocity;
+    PyObject *s_obj_id, *s_xform, *s_radius, *s_scale;
     PyObject *s_x, *s_y, *s_z, *s_cursor, *s_dict;
     PyObject *s_fPredictionTime, *s_lDontAvoidTypes, *s_GENERATION;
     PyObject *s_PhysicsObjectClass;
@@ -7012,7 +7012,6 @@ Host& host() {
         p->s_xform = intern("_xform");
         p->s_radius = intern("_radius");
         p->s_scale = intern("_scale");
-        p->s_velocity = intern("_velocity");
         p->s_x = intern("x");
         p->s_y = intern("y");
         p->s_z = intern("z");
@@ -7104,33 +7103,22 @@ bool read_position(PyObject* o, double out[3]) {
 
 // PhysicsObjectClass.GetVelocityTG: TGPoint3(v.x, v.y, v.z) of `_velocity`.
 // `_velocity` is owned by the object's mirror row since Stage 3c (an
-// OwnedPoint, spec 2026-11-14 section 4.1; our design), so with a live
-// Object row the value is the row's Vec3, read here with no Python code run
-// (the attribute would run the descriptor's __get__: final review I-1), as
-// fire::read_acceleration reads `_acceleration`. A row state other than 1
-// is no value the getter returns (0 unset: AttributeError; 2
-// unrepresentable: TypeError), so the read declines. Only a row-less object
-// is read through the attribute (its plain __dict__ value).
+// OwnedPoint, spec 2026-11-14 section 4.1; our design). It is read exactly
+// as the descriptor's __get__ reads it, with the C getters' owned-read
+// helper (method_getters::read_velocity_field; spec 4b §2.2):
+// `native_combat._enabled` first, then the row, the dict, the _off_row row
+// (the mirror off with a live row: a value written while off is in the dict
+// and wins), with no Python code run on the fast path. A read that raises
+// (0 unset: AttributeError; 2 unrepresentable: TypeError) declines; a value
+// that is not a row's is read through its x / y / z attributes.
 bool read_velocity(PyObject* o, double out[3]) {
-    namespace cb = dauntless::combat;
-    if (PyObject* d = k0_dict_of(o)) {
-        const std::int64_t h =
-            k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
-        if (h >= 0) {
-            if (const cb::ObjectRow* row = cb::mirror().object(h)) {
-                if (row->_velocity_state != 1) return false;
-                out[0] = row->_velocity[0];
-                out[1] = row->_velocity[1];
-                out[2] = row->_velocity[2];
-                return true;
-            }
-        }
-    }
-    PyObject* v = PyObject_GetAttr(o, host().s_velocity);
-    if (v == nullptr) {
+    PyObject* v = nullptr;
+    const int r = dauntless::host::method_getters::read_velocity_field(o, out, &v);
+    if (r < 0) {
         PyErr_Clear();
         return false;
     }
+    if (r == 1) return true;
     py::object keep = py::reinterpret_steal<py::object>(v);
     auto& h = host();
     return float_attr(v, h.s_x, out[0]) && float_attr(v, h.s_y, out[1]) &&
@@ -7289,9 +7277,11 @@ void read_all(Reads& r, PyObject* inst, PyObject* ship, double psr, bool psr_ok)
 //    Python body did. A cls that is not an exact int or a type takes the
 //    uncached resolve_class path.
 //  * subsystem_is_type_of(obj, cls): ShipSubsystem.IsTypeOf. The mapping is
-//    subsystem_types.subsystem_class_for_ct, taken at first use and held: a
-//    later patch of it is not followed (engine code; the Appc contract,
-//    Stage 4b spec 2026-11-15 §2.5, our design). Its answer is memoised
+//    subsystem_types.subsystem_class_for_ct, registered by that module at
+//    import (subsystem_class_for_ct_register, right after the def) and held:
+//    a patch of it, before or after the first call, is not followed (engine
+//    code; the Appc contract and the held-capture rule, Stage 4b spec
+//    2026-11-15 §2.2, our design). Its answer is memoised
 //    here only for an exact-int cls, and only against the table object that
 //    was cached when it was memoised (subsystem_types._CT_TABLE_CACHE, a
 //    tuple built once: a replaced table empties the memo). The isinstance
@@ -7305,13 +7295,17 @@ struct Host {
     PyObject* s_resolve_class;
     PyObject* subsystem_types;  // engine.appc.subsystem_types
     PyObject* s_table;          // "_CT_TABLE_CACHE"
-    PyObject* class_for_ct;     // subsystem_class_for_ct at first use (held)
     PyObject* ct_memo;          // int tag -> class / tuple / None
     PyObject* table_seen;       // the table the memo belongs to (held)
     PyObject* zero;
     PyObject* one;
     long long gen_seen;
 };
+
+// subsystem_types.subsystem_class_for_ct as that module registered it at
+// import (held for good; nullptr until then). Kept outside Host: the
+// registration runs inside Host's own first import of subsystem_types.
+PyObject* g_class_for_ct = nullptr;
 
 Host& host() {
     static Host* h = [] {
@@ -7325,7 +7319,6 @@ Host& host() {
         p->s_resolve_class = need(PyUnicode_InternFromString("resolve_class"));
         p->subsystem_types = need(PyImport_ImportModule("engine.appc.subsystem_types"));
         p->s_table = need(PyUnicode_InternFromString("_CT_TABLE_CACHE"));
-        p->class_for_ct = need(PyObject_GetAttrString(p->subsystem_types, "subsystem_class_for_ct"));
         p->ct_memo = need(PyDict_New());
         p->zero = need(PyLong_FromLong(0));
         p->one = need(PyLong_FromLong(1));
@@ -7431,7 +7424,16 @@ PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls) {
         }
     }
     if (target == nullptr) {
-        target = PyObject_CallOneArg(h.class_for_ct, cls);
+        // Host's import of subsystem_types registered it, unless that module
+        // was changed not to (an engine bug: say so).
+        if (g_class_for_ct == nullptr) {
+            Py_XDECREF(table);
+            PyErr_SetString(PyExc_SystemError,
+                            "subsystem_is_type_of: engine.appc.subsystem_types did not "
+                            "register subsystem_class_for_ct at import");
+            return nullptr;
+        }
+        target = PyObject_CallOneArg(g_class_for_ct, cls);
         if (target == nullptr) {
             Py_XDECREF(table);
             return nullptr;
@@ -7505,6 +7507,17 @@ PyObject* subsystem_is_type_of_fn(PyObject*, PyObject* const* args, Py_ssize_t n
     }
 }
 
+// subsystem_class_for_ct_register(fn): engine.appc.subsystem_types, right
+// after the def. Held for good; a second call (a reload) replaces it.
+PyObject* subsystem_class_for_ct_register_fn(PyObject*, PyObject* fn) {
+    if (!PyCallable_Check(fn)) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_class_for_ct_register(fn): fn is not callable");
+        return nullptr;
+    }
+    Py_XSETREF(g_class_for_ct, Py_NewRef(fn));
+    Py_RETURN_NONE;
+}
+
 PyMethodDef is_type_of_def = {
     "is_type_of",
     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&is_type_of_fn)),
@@ -7513,6 +7526,10 @@ PyMethodDef subsystem_is_type_of_def = {
     "subsystem_is_type_of",
     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&subsystem_is_type_of_fn)),
     METH_FASTCALL, "subsystem_is_type_of(obj, cls): ShipSubsystem.IsTypeOf."};
+PyMethodDef subsystem_class_for_ct_register_def = {
+    "subsystem_class_for_ct_register", &subsystem_class_for_ct_register_fn, METH_O,
+    "subsystem_class_for_ct_register(fn): hold subsystem_types.subsystem_class_for_ct "
+    "for subsystem_is_type_of (registered at that module's import)."};
 
 }  // namespace istype
 }  // namespace
@@ -8574,7 +8591,7 @@ struct Host {
     PyObject *s_GetPredictedPosition, *s_GetPositionTG, *s_GetDirection;
     PyObject *s_Subtract, *s_Add, *s_Set, *s_SetXYZ, *s_SqrLength, *s_Unitize, *s_Dot;
     PyObject *s_MultMatrixLeft, *s_Transpose, *s_set_from_tuple;
-    PyObject *s_x, *s_y, *s_z, *s_m[9], *s_dict, *s_acceleration, *s_position, *s_direction;
+    PyObject *s_x, *s_y, *s_z, *s_m[9], *s_dict, *s_position, *s_direction;
     PyObject *s_TGPoint3, *s_TorpedoSystem_Cast, *s_TractorBeamSystem_Cast, *s_PhaserSystem_Cast;
     PyObject *s_PulseWeaponSystem_Cast, *s_TorpedoTube_Cast, *s_PulseWeapon_Cast;
     PyObject *s_PhysicsObjectClass_Cast, *s_ShipClass_Cast;
@@ -8660,7 +8677,6 @@ Host& host() {
         const char* m[9] = {"m00", "m01", "m02", "m10", "m11", "m12", "m20", "m21", "m22"};
         for (int i = 0; i < 9; ++i) p->s_m[i] = intern(m[i]);
         p->s_dict = a.s_dict;
-        p->s_acceleration = intern("_acceleration");
         p->s_position = intern("_position");
         p->s_direction = intern("_direction");
         p->s_TGPoint3 = intern("TGPoint3");
@@ -9088,42 +9104,27 @@ Vec velocity(PyObject* o) {
 // PhysicsObjectClass.GetAccelerationTG: `self._acceleration`, zeros for
 // None, else TGPoint3(a[0], a[1], a[2]). A ship's `_acceleration` is owned by
 // its mirror row (native App layer Stage 3c, spec 2026-11-14 section 4.2; our
-// design): with a live Object row the value is the row's, [] (None) or three
-// doubles. Only without one is it a plain instance attribute, read from the
-// instance dict as before (a row-less ship, or a physics object that is not
-// a ship and has no such field: absent reads zeros). False: not readable
-// natively (the caller calls the Python getter).
+// design), read exactly as its descriptor reads it, with the C getters'
+// owned-read helper (method_getters::read_acceleration_field; spec 4b §2.2):
+// `native_combat._enabled` first, then the row ([] is None), the dict, the
+// _off_row row. Any other object takes the attribute read (a physics object
+// that is not a ship reads PhysicsObjectClass's class attribute None).
+// False: not readable natively (the caller calls the Python getter, which
+// raises what the read raised or indexes an odd value itself).
 bool read_acceleration(PyObject* o, cb::FireVec& out) {
-    PyObject* d = PyObject_GetAttr(o, host().s_dict);
-    if (d == nullptr) {
+    std::vector<double> vals;
+    PyObject* a = nullptr;
+    const int r = dauntless::host::method_getters::read_acceleration_field(o, &vals, &a);
+    if (r < 0) {
         PyErr_Clear();
         return false;
     }
-    py::object keep = py::reinterpret_steal<py::object>(d);
-    if (!PyDict_CheckExact(d)) return false;
-    const std::int64_t h =
-        k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
-    if (h >= 0) {
-        if (const cb::ObjectRow* row = cb::mirror().object(h)) {
-            const std::vector<double>& a = row->_acceleration;
-            if (a.empty()) {
-                out = cb::FireVec{0.0, 0.0, 0.0};
-                return true;
-            }
-            if (a.size() != 3) return false;
-            out = cb::FireVec{a[0], a[1], a[2]};
-            return true;
-        }
-    }
-    PyObject* a = PyDict_GetItemWithError(d, host().s_acceleration);
-    if (a == nullptr) {
-        if (PyErr_Occurred()) {
-            PyErr_Clear();
-            return false;
-        }
-        out = cb::FireVec{0.0, 0.0, 0.0};
+    if (r == 1) {
+        if (vals.size() != 3) return false;
+        out = cb::FireVec{vals[0], vals[1], vals[2]};
         return true;
     }
+    py::object keep = py::reinterpret_steal<py::object>(a);
     if (a == Py_None) {
         out = cb::FireVec{0.0, 0.0, 0.0};
         return true;
@@ -16680,6 +16681,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.add_object("subsystem_is_type_of",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &istype::subsystem_is_type_of_def, nullptr, m.attr("__name__").ptr())));
+    m.add_object("subsystem_class_for_ct_register",
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &istype::subsystem_class_for_ct_register_def, nullptr,
+                     m.attr("__name__").ptr())));
     m.add_object("start_firing",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &startfire::start_firing_def, nullptr, m.attr("__name__").ptr())));
@@ -17188,6 +17193,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.add_object(def.ml_name, py::reinterpret_steal<py::object>(fn));
     }
     // ── C method descriptors for the App getters (method_getters.h) ──────
+    if (dauntless::host::method_getters::init_names() < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
@@ -17211,6 +17217,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               dauntless::combat::FireVec v;
               if (!fire::read_acceleration(obj.ptr(), v)) return py::none();
               return py::make_tuple(v.x, v.y, v.z);
+          },
+          py::arg("obj"));
+    // Test only: the native AI readers' `_velocity` read
+    // (avoid::read_velocity; FireScript's GetVelocityTG too) of `obj`, as
+    // (vx, vy, vz), or None where it declines.
+    m.def("combat_ai_read_velocity",
+          [](py::handle obj) -> py::object {
+              double v[3];
+              if (!avoid::read_velocity(obj.ptr(), v)) return py::none();
+              return py::make_tuple(v[0], v[1], v[2]);
           },
           py::arg("obj"));
     // ── AvoidObstacles' obstacle scan (the `avoid` namespace above) ──────

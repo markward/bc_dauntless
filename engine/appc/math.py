@@ -11,10 +11,9 @@ that compute directions, dot products, and cross products behave correctly.
 
 import math as _math
 
-try:
-    import _dauntless_host as _h
-except ImportError:  # pure-Python runs: no native constructor
-    _h = None
+# The host is mandatory (native App layer Stage 4a): no pure-Python fallback.
+# A missing or stale binary fails this import, loudly (final review M-7).
+import _dauntless_host as _h
 
 
 class TGPoint3:
@@ -163,10 +162,9 @@ class TGPoint3:
         return f"TGPoint3({self.x}, {self.y}, {self.z})"
 
 
-if _h is not None and hasattr(_h, "point_register"):
-    # Native getters build TGPoint3 with its slots written directly; the
-    # binding validates the layout and raises if this class ever changes.
-    _h.point_register(TGPoint3)
+# Native getters build TGPoint3 with its slots written directly; the
+# binding validates the layout and raises if this class ever changes.
+_h.point_register(TGPoint3)
 
 
 class TGMatrix3:
@@ -421,19 +419,17 @@ class TGMatrix3:
         return f"TGMatrix3({self.as_tuple()})"
 
 
-if _h is not None and hasattr(_h, "matrix_register"):
-    # Native getters build TGMatrix3 with its nine slots written directly
-    # (make_matrix, Stage 4b); the binding validates the layout and raises
-    # if this class ever changes.
-    _h.matrix_register(TGMatrix3)
+# Native getters build TGMatrix3 with its nine slots written directly
+# (make_matrix, Stage 4b); the binding validates the layout and raises
+# if this class ever changes.
+_h.matrix_register(TGMatrix3)
 
 
-if _h is not None:
-    # ShipClass.GetRelativePositionInfo's C getter holds the members of both
-    # classes its body reaches, taken here before anything could patch them
-    # (engine/appc/c_getters.py, register_vector_templates; Stage 4b).
-    from engine.appc import c_getters as _c_getters
-    _c_getters.register_vector_templates(TGPoint3, TGMatrix3)
+# ShipClass.GetRelativePositionInfo's C getter holds the members of both
+# classes its body reaches, taken here before anything could patch them
+# (engine/appc/c_getters.py, register_vector_templates; Stage 4b).
+from engine.appc import c_getters as _c_getters  # noqa: E402
+_c_getters.register_vector_templates(TGPoint3, TGMatrix3)
 
 
 # ── Model-space direction constants ───────────────────────────────────────────

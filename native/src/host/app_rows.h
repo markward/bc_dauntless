@@ -20,9 +20,13 @@
 namespace dauntless::host {
 
 // "_nslot", interned: the instance-dict key of an object's mirror handle
-// (native_combat.register writes it; kind in bits >= 60).
+// (native_combat.register writes it; kind in bits >= 60). Retry-safe
+// (nullptr with MemoryError until it succeeds); interned at module init by
+// method_getters::init_names(), which fails the import instead, so its
+// readers below, which clear errors, never see nullptr.
 inline PyObject* nslot_name() {
-    static PyObject* n = PyUnicode_InternFromString("_nslot");
+    static PyObject* n = nullptr;
+    if (n == nullptr) n = PyUnicode_InternFromString("_nslot");
     return n;
 }
 

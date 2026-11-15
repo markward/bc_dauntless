@@ -126,3 +126,50 @@ def test_register_rejects_a_class_with_another_layout(bad):
 def test_register_rejects_a_non_class():
     with pytest.raises(ValueError, match="matrix_register: not a class"):
         _h.matrix_register(object())
+
+
+# ── a stale or missing host fails engine.appc.math's import, loudly ─────────
+#
+# Final review M-7 (the 4a sweep of dead ImportError fallbacks): the host is
+# mandatory, so math.py registers TGPoint3 / TGMatrix3 unconditionally. A
+# stale binary without one of its registration bindings, or no binary at
+# all, is an error at import, never a silent skip that surfaces later as a
+# RuntimeError from the first native point or rotation getter (CLAUDE.md:
+# a stale build is a loud AttributeError).
+
+_STALE_PROBE = """
+    import sys, types
+    import _dauntless_host as real
+    missing = %r
+    if missing is None:
+        sys.modules["_dauntless_host"] = None
+    else:
+        stub = types.ModuleType("_dauntless_host")
+        for k, v in vars(real).items():
+            if k not in (missing, "__name__", "__spec__", "__loader__"):
+                setattr(stub, k, v)
+        sys.modules["_dauntless_host"] = stub
+    try:
+        import engine.appc.math
+    except (AttributeError, ImportError) as e:
+        print("LOUD", type(e).__name__, e)
+    else:
+        print("SILENT")
+"""
+
+
+@pytest.mark.parametrize("missing", [None, "point_register", "matrix_register",
+                                     "relpos_register_vectors"])
+def test_a_stale_or_missing_host_fails_the_import(missing):
+    import os
+    import subprocess
+    import sys
+    import textwrap
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    r = subprocess.run([sys.executable, "-c",
+                        textwrap.dedent(_STALE_PROBE % (missing,))],
+                       capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert r.stdout.startswith("LOUD"), (r.stdout, r.stderr[-3000:])
+    if missing is not None:
+        assert missing in r.stdout, r.stdout

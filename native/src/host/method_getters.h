@@ -79,6 +79,7 @@
 #include <Python.h>
 
 #include <span>
+#include <vector>
 
 namespace dauntless::host::method_getters {
 
@@ -93,5 +94,25 @@ std::span<PyMethodDef> method_defs();
 // monkeypatch steers it. Every owned-field read in a C getter tests it
 // first, as the descriptors' __get__ does (pre-configure mode stays).
 int combat_enabled();
+
+// Intern the names the getters read inside type verdicts (which cannot
+// report an error) and look up object.__getattribute__: 0, or -1 with a
+// Python error. host_bindings.cc calls it at module init, before adding
+// these functions, so a failure fails the import (final review M-4).
+int init_names();
+
+// `self._velocity` (PhysicsObjectClass's OwnedPoint) and `self._acceleration`
+// (ShipClass's OwnedOptTuple), read exactly as the field's descriptor reads
+// it: the owned-read helpers the C getters use (spec 4b §2.2), so
+// `native_combat._enabled` is tested first and, with the mirror off and a
+// live row, a value written while off (in the dict) wins over the row. For
+// the native AI readers in host_bindings.cc (avoid::read_velocity,
+// fire::read_acceleration). 1: the row's value (three doubles in xyz; the
+// tuple's floats in *vals, non-empty); 0: the value the read gave, a new
+// reference in *obj (None, the dict's value, or what PyObject_GetAttr
+// returned where the fast replica does not apply); -1 with a Python error
+// (the read raised).
+int read_velocity_field(PyObject* self, double xyz[3], PyObject** obj);
+int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject** obj);
 
 }  // namespace dauntless::host::method_getters

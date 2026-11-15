@@ -1275,6 +1275,52 @@ def test_fire_script_reads_row_acceleration():
         nc.reset()
 
 
+def _reader_modes_ships(mode, monkeypatch):
+    """Two ships whose row holds (1, 2, 3) / (4, 5, 6) and, in mode
+    `mirror_off_written`, whose dict holds a newer (7, 8, 9) / (-1, -2, -3)
+    written with the mirror off (the dict wins for the descriptor), or, in
+    `mirror_off`, nothing newer (the descriptor's _off_row reads the row)."""
+    from engine.appc import native_combat as nc
+    from tests.helpers.rowless import forget_row
+    if mode == "preconfigure":
+        monkeypatch.setattr(nc, "_enabled", False)
+    ship = App.ShipClass_Create("Reader")
+    ship._acceleration = (1.0, 2.0, 3.0)
+    ship.SetVelocity(TGPoint3(4.0, 5.0, 6.0))
+    if mode == "rowless":
+        forget_row(ship)
+    elif mode.startswith("mirror_off"):
+        assert "_nslot" in ship.__dict__
+        monkeypatch.setattr(nc, "_enabled", False)
+        if mode == "mirror_off_written":
+            ship._acceleration = (7.0, 8.0, 9.0)
+            ship.SetVelocity(TGPoint3(-1.0, -2.0, -3.0))
+            assert "_acceleration" in ship.__dict__  # owned-guard: written while off
+            assert "_velocity" in ship.__dict__  # owned-guard: written while off
+    return ship
+
+
+@pytest.mark.parametrize("mode", ["configured", "preconfigure", "rowless",
+                                  "mirror_off", "mirror_off_written"])
+def test_the_native_readers_read_what_python_reads_in_every_mode(
+        mode, monkeypatch):
+    """Final fix wave (spec 2026-11-15 §2.2's owned-read rule, a pre-4b
+    gap): the native AI readers of `_velocity` (avoid::read_velocity, also
+    FireScript's GetVelocityTG) and `_acceleration` (fire::read_acceleration)
+    test `native_combat._enabled` first, as the fields' descriptors do. With
+    the mirror off and a live row, a value written while off sits in the
+    dict and wins; the row is read only when the dict has none."""
+    ship = _reader_modes_ships(mode, monkeypatch)
+    acc = ship.GetAccelerationTG()
+    vel = ship.GetVelocityTG()
+    assert _h.combat_ai_fire_read_acceleration(ship) == (acc.x, acc.y, acc.z)
+    assert _h.combat_ai_read_velocity(ship) == (vel.x, vel.y, vel.z)
+    if mode == "mirror_off_written":
+        assert (acc.x, vel.x) == (7.0, -1.0)
+    elif mode == "mirror_off":
+        assert (acc.x, vel.x) == (1.0, 4.0)
+
+
 # ── Stage 4b Task 7: no reader contracts ────────────────────────────────────
 
 def test_a_target_class_overriding_getworldlocation_is_read_from_the_store(

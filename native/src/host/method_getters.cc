@@ -73,16 +73,28 @@ std::vector<std::unique_ptr<Def>>& defs() {
     return v;
 }
 
-PyObject* getattribute_name() {
-    static PyObject* n = PyUnicode_InternFromString("__getattribute__");
-    return n;
+// ── Interned names ─────────────────────────────────────────────────────────
+// Every static interned name in this file is retry-safe: `slot` is filled
+// on first use and stays nullptr (MemoryError set) if that fails, so the next
+// call tries again; a caller that can report an error checks it. The names
+// read inside a type verdict (which cannot report one) are interned at
+// module init by init_names(), which fails the import instead (our design;
+// final review M-4).
+PyObject* interned(PyObject*& slot, const char* s) {
+    if (slot == nullptr) slot = PyUnicode_InternFromString(s);
+    return slot;
 }
 
-// object.__getattribute__ (borrowed; object's dict keeps it alive).
-PyObject* object_getattribute() {
-    static PyObject* f = _PyType_Lookup(&PyBaseObject_Type, getattribute_name());
-    return f;
-}
+PyObject* g_getattribute_name = nullptr;
+
+// "__getattribute__": never nullptr once init_names() has run (module init).
+PyObject* getattribute_name() { return interned(g_getattribute_name, "__getattribute__"); }
+
+// object.__getattribute__ (borrowed; object's dict keeps it alive), set by
+// init_names() at module init.
+PyObject* g_object_getattribute = nullptr;
+
+PyObject* object_getattribute() { return g_object_getattribute; }
 
 // The type's version tag, 0 when it has no valid one. Platform: 3.11 keeps
 // a stale tp_version_tag after PyType_Modified and marks validity with
@@ -623,29 +635,30 @@ PyObject* test_shared(PyObject* self, PyObject* /*unused*/) { return Py_NewRef(s
 //   wording is the interpreter's; a malformed `_xform` is a bug, never a
 //   game state, so only the type matters in practice).
 
-PyObject* xform_name() {
-    static PyObject* n = PyUnicode_InternFromString("_xform");
-    return n;
-}
+PyObject* g_xform_name = nullptr;
+
+PyObject* xform_name() { return interned(g_xform_name, "_xform"); }
 
 std::array<Verdict, kVerdicts> g_xform_verdicts{};
 
 // `self._xform`, a new reference, or nullptr with its error.
 PyObject* read_xform(PyObject* self) {
+    PyObject* name = xform_name();
+    if (name == nullptr) return nullptr;
 #if !defined(Py_GIL_DISABLED)
     // Platform: the verdict cache is unlocked (as from_dict).
     PyObject* d = k1_built_dict(self);
-    if (d != nullptr && dict_ok(g_xform_verdicts, xform_name(), Py_TYPE(self)) &&
+    if (d != nullptr && dict_ok(g_xform_verdicts, name, Py_TYPE(self)) &&
         str_keys_only(d)) {
         Py_INCREF(d);
-        PyObject* v = PyDict_GetItemWithError(d, xform_name());
+        PyObject* v = PyDict_GetItemWithError(d, name);
         Py_XINCREF(v);
         Py_DECREF(d);
         if (v != nullptr || PyErr_Occurred()) return v;
         // A miss ran no Python: PyObject_GetAttr sees the same object.
     }
 #endif
-    return PyObject_GetAttr(self, xform_name());
+    return PyObject_GetAttr(self, name);
 }
 
 // `x` an exact tuple of two exact ints in [0, 2^32): the handle in *i, *g.
@@ -918,10 +931,9 @@ PyObject* store_column(PyObject* self, PyObject*) {
 
 // ── native_combat._enabled, shared (Stage 4b) ─────────────────────────────
 
-PyObject* enabled_name() {
-    static PyObject* n = PyUnicode_InternFromString("_enabled");
-    return n;
-}
+PyObject* g_enabled_name = nullptr;
+
+PyObject* enabled_name() { return interned(g_enabled_name, "_enabled"); }
 
 // native_combat's module dict, borrowed (an owned reference held for good,
 // taken by import on the first call), or nullptr with the import's error. A
@@ -947,8 +959,10 @@ PyObject* combat_module_dict() {
 int enabled_exact() {
     PyObject* d = combat_module_dict();
     if (d == nullptr) return -1;
+    PyObject* name = enabled_name();
+    if (name == nullptr) return -1;
     // An interned exact str in a module dict: no Python runs.
-    PyObject* v = PyDict_GetItemWithError(d, enabled_name());
+    PyObject* v = PyDict_GetItemWithError(d, name);
     if (v == Py_True) return 1;
     if (v == Py_False) return 0;
     if (v == nullptr && PyErr_Occurred()) return -1;
@@ -1666,8 +1680,11 @@ PyObject* is_doing_in_system_warp(PyObject* self, PyObject*) {
     const bool transit = t != Py_None;
     Py_DECREF(t);
     if (transit) return PyLong_FromLong(1);
-    static PyObject* key = PyUnicode_InternFromString("_doing_in_system_warp");
-    static PyObject* get = PyUnicode_InternFromString("get");
+    static PyObject* key_slot = nullptr;
+    static PyObject* get_slot = nullptr;
+    PyObject* key = interned(key_slot, "_doing_in_system_warp");
+    PyObject* get = key ? interned(get_slot, "get") : nullptr;
+    if (get == nullptr) return nullptr;
     PyObject* d = instance_dict_of(self);
     if (d == nullptr) return nullptr;
     PyObject* v;
@@ -1694,7 +1711,9 @@ PyObject* is_doing_in_system_warp(PyObject* self, PyObject*) {
 // (cloak is not None and cloak.IsCloaked()) else 0` -- the cloak asked
 // through its own method (a subclass may override it).
 PyObject* ship_is_cloaked(PyObject* self, PyObject*) {
-    static PyObject* method = PyUnicode_InternFromString("IsCloaked");
+    static PyObject* method_slot = nullptr;
+    PyObject* method = interned(method_slot, "IsCloaked");
+    if (method == nullptr) return nullptr;
     PyObject* cloak = dict_field(g_cloaking_subsystem, self);
     if (cloak == nullptr) return nullptr;
     if (cloak == Py_None) {
@@ -1712,7 +1731,9 @@ PyObject* ship_is_cloaked(PyObject* self, PyObject*) {
 // CloakingSubsystem.IsCloaked: `1 if self._cloak_state == self.CLOAK_CLOAKED
 // else 0` (the constant read through the instance, as the body).
 PyObject* cloak_is_cloaked(PyObject* self, PyObject*) {
-    static PyObject* constant = PyUnicode_InternFromString("CLOAK_CLOAKED");
+    static PyObject* constant_slot = nullptr;
+    PyObject* constant = interned(constant_slot, "CLOAK_CLOAKED");
+    if (constant == nullptr) return nullptr;
     RowScalar row;
     PyObject* x = nullptr;
     const int r = owned_scalar(g_cloak_state, self, &row, &x);
@@ -1916,8 +1937,7 @@ struct PropertyFacts {
 // next time).
 PyObject* get_max_name() {
     static PyObject* n = nullptr;
-    if (n == nullptr) n = PyUnicode_InternFromString("GetMaxCondition");
-    return n;
+    return interned(n, "GetMaxCondition");
 }
 
 // The class's own function `name`, checked to be the engine's (defined in
@@ -3006,7 +3026,7 @@ PyCFunction fast() {
 struct Fixed {
     const char* id;
     PyCFunction fn;
-    int flags;  // METH_NOARGS or METH_O
+    int flags;  // METH_NOARGS, METH_O, or METH_FASTCALL | METH_KEYWORDS (GetVelocity)
 };
 
 const Fixed kFixed[] = {
@@ -3226,6 +3246,7 @@ int combat_enabled() {
     PyObject* dict = combat_module_dict();
     if (dict == nullptr) return -1;
     PyObject* name = enabled_name();
+    if (name == nullptr) return -1;
     // An exact, interned str looked up in a module dict: no Python runs
     // (its keys are str).
     PyObject* v = PyDict_GetItemWithError(dict, name);
@@ -3242,6 +3263,30 @@ int combat_enabled() {
     const int r = PyObject_IsTrue(v);
     Py_DECREF(v);
     return r;
+}
+
+int init_names() {
+    // The names a type verdict reads (it cannot report an error), and the
+    // shared row key (app_rows.h's nslot_name, read where errors are
+    // cleared): interned here, once, so they are never nullptr after a
+    // successful import.
+    if (getattribute_name() == nullptr || nslot_name() == nullptr) return -1;
+    if (g_object_getattribute == nullptr) {
+        g_object_getattribute = _PyType_Lookup(&PyBaseObject_Type, g_getattribute_name);
+        if (g_object_getattribute == nullptr) {
+            PyErr_SetString(PyExc_SystemError, "method_getters: object has no __getattribute__");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int read_velocity_field(PyObject* self, double xyz[3], PyObject** obj) {
+    return owned_point(g_velocity, self, xyz, obj);
+}
+
+int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject** obj) {
+    return owned_opt_tuple(g_acceleration, self, vals, obj);
 }
 
 std::span<PyMethodDef> method_defs() { return kDefs; }

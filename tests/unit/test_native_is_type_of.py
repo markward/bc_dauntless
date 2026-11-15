@@ -2,8 +2,11 @@
 the same exceptions as the Python bodies, a memo invalidated by the type
 registry's generation, and the native FireScript calling the native answer
 directly only when the subsystem's IsTypeOf is the stock body."""
+import os
 import random
+import subprocess
 import sys
+import textwrap
 
 import pytest
 
@@ -88,15 +91,38 @@ def test_the_subsystem_memo_follows_a_replaced_table(monkeypatch):
 
 
 def test_a_patched_class_for_ct_is_not_followed(monkeypatch):
-    """subsystem_class_for_ct is engine code, held at first use: a later
-    patch of it does not steer the native IsTypeOf (the Appc contract;
-    Stage 4b spec 2026-11-15 §2.5)."""
+    """subsystem_class_for_ct is engine code, held from subsystem_types'
+    import: a later patch of it does not steer the native IsTypeOf (the Appc
+    contract; Stage 4b spec 2026-11-15 §2.2's held-capture rule)."""
     sub = subsystems.PhaserSystem()
     tag = App.CT_HULL_SUBSYSTEM
     assert sub.IsTypeOf(tag) == 0
     monkeypatch.setattr(subsystem_types, "subsystem_class_for_ct",
                         lambda ct: subsystems.PhaserSystem)
     assert sub.IsTypeOf(tag) == 0
+
+
+_EAGER_PROBE = """
+    from engine.appc import subsystem_types, subsystems
+    from engine.appc.constants_generated import MODULE_CONSTANTS
+    tag = MODULE_CONSTANTS["CT_HULL_SUBSYSTEM"]
+    sub = subsystems.PhaserSystem()
+    # Patched BEFORE the first IsTypeOf call of the process.
+    subsystem_types.subsystem_class_for_ct = lambda ct: subsystems.PhaserSystem
+    print("VERDICT", sub.IsTypeOf(tag))
+"""
+
+
+def test_class_for_ct_is_held_from_import_not_from_the_first_call():
+    """Final review (M-3): subsystem_class_for_ct is registered with the host
+    when subsystem_types is imported, not captured on the first native call,
+    so a patch made before any IsTypeOf call is not followed either (no
+    order dependence between tests; the held-capture rule, spec 4b §2.2)."""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    r = subprocess.run([sys.executable, "-c", textwrap.dedent(_EAGER_PROBE)],
+                       capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert "VERDICT 0" in r.stdout, (r.stdout, r.stderr[-3000:])
 
 
 def test_errors_match_the_python_bodies():

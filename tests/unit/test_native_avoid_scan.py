@@ -442,6 +442,39 @@ def test_the_scan_reads_velocity_from_the_row_not_through_python():
     assert reads == []
 
 
+def test_the_scan_with_the_mirror_off_reads_velocity_as_python_does(
+        monkeypatch):
+    """Final fix wave (spec 2026-11-15 §2.2's owned-read rule, a pre-4b
+    gap): with the mirror switched off while the rows live, a velocity
+    written while off sits in the dict and is what `_velocity`'s descriptor
+    reads; the scan decides on those values, not on the rows' older ones."""
+    from engine.appc import native_combat as nc
+    rng = random.Random(20261115)
+    ship = _ship(1.0)
+    others = []
+    for _ in range(24):
+        o = _ship(rng.uniform(0.5, 2.0))
+        _place(o, rng, 12)
+        others.append(o)
+    pool = [ship] + others
+    for o in pool:
+        assert "_nslot" in o.__dict__
+        o.SetVelocity(TGPoint3(*(rng.uniform(-6.0, 6.0) for _ in range(3))))
+    inst = _inst(ship)
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    monkeypatch.setattr(nc, "_enabled", False)
+    for o in pool:   # written while off: into the dict, the rows unchanged
+        o.SetVelocity(TGPoint3(*(rng.uniform(-6.0, 6.0) for _ in range(3))))
+        assert "_velocity" in o.__dict__  # owned-guard: written while off, in the dict
+    want = _sdk_loop(inst, ship, psr, _ProximityIteration(pool))
+    monkeypatch.setattr(nc, "_enabled", True)
+    rows = _sdk_loop(inst, ship, psr, _ProximityIteration(pool))
+    monkeypatch.setattr(nc, "_enabled", False)
+    assert rows != want     # the rows and the dicts disagree on this scene
+    got = _h.combat_ai_avoid_scan(inst, ship, psr, _ProximityIteration(pool))
+    assert [id(o) for o in got] == [id(o) for o in want]
+
+
 # ── Stage 4b Task 7: no reader contracts ────────────────────────────────────
 #
 # The scan no longer asks whether an object's class resolves the App methods
