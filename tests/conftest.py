@@ -1373,6 +1373,14 @@ def _reset_leakable_engine_globals_body():
     # engine.host_loop.reset_sdk_globals).
     try:
         ev = App.g_kEventManager
+        # An instance-level patch of a manager method (monkeypatch.setattr
+        # or `mgr.AddEvent = mgr.AddEvent` on the instance) leaves a bound
+        # method in the instance dict after its undo, shadowing the class's
+        # method -- and anything installed there later (the event-bus
+        # oracle). Drop those leftovers.
+        for _name in [n for n in vars(ev)
+                      if callable(vars(ev)[n]) and hasattr(type(ev), n)]:
+            del vars(ev)[_name]
         ev._broadcast_handlers.clear()
         if hasattr(ev, "_method_handlers"):
             ev._method_handlers.clear()

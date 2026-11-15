@@ -75,7 +75,7 @@ def test_oracle_bodies_match_the_python_still_in_events():
 
 #: INSTALL_PLAN entries whose events.py body is now C ("Owner.attr" ->
 #: what method_getter_target reports for the descriptor, or None for a
-#: body deleted outright). Task 2: the instance chain.
+#: body deleted outright). Task 2: the instance chain; Task 3: AddEvent.
 _IN_C = {
     "TGEventHandlerObject.ProcessEvent":
         "fixed:TGEventHandlerObject.ProcessEvent",
@@ -86,6 +86,12 @@ _IN_C = {
         "fixed:TGPythonInstanceWrapper.ProcessEvent",
     "TGPythonInstanceWrapper.CallNextHandler":
         "fixed:TGEventHandlerObject.CallNextHandler",
+    # Task 3: AddEvent and the dispatch it runs (the freed-owner sweep and
+    # the drop are C helpers of it, no longer methods).
+    "TGEventManager.AddEvent": "fixed:TGEventManager.AddEvent",
+    "TGEventManager._dispatch": None,
+    "TGEventManager._sweep_freed_owners": None,
+    "TGEventManager._drop_dead_method_handlers": None,
 }
 
 
@@ -103,6 +109,24 @@ def test_live_bus_runs_the_ported_bodies_in_c():
             assert cur is None, key
             continue
         assert _h.method_getter_target(cur) == (cls, attr, reads), key
+
+
+def test_an_instance_shadow_of_a_manager_method_is_refused():
+    """A bound AddEvent left on the manager INSTANCE (what an instance-level
+    monkeypatch's undo leaves) would hide the oracle's class-level AddEvent,
+    so the differential would compare the live bus with itself: refused."""
+    import App
+    mgr = App.g_kEventManager
+    # Nothing left behind by an earlier test (tests/conftest.py drops it).
+    assert diff.shadowed_manager_methods() == []
+    mgr.AddEvent = mgr.AddEvent
+    try:
+        assert diff.shadowed_manager_methods() == ["AddEvent"]
+        with pytest.raises(AssertionError, match="shadows"):
+            diff.run(_SEED0, "oracle")
+    finally:
+        del vars(mgr)["AddEvent"]
+    assert diff.shadowed_manager_methods() == []
 
 
 def test_install_swaps_and_restores_exactly():
@@ -400,6 +424,19 @@ def test_rf4_owner_kept_alive_by_the_walk_until_it_moves_on():
     assert _calls_of(trace, "AddEvent") == ["Owner.m0", "Owner.m1",
                                             "Owner.m2"]
     assert _calls_of(trace, "AddEvent:after") == ["Owner.m2"]
+
+
+def test_walk_locals_live_with_a_propagating_exception():
+    """The oracle keeps a dispatch's locals alive with a propagating
+    exception's traceback (its frame object holds them), so the bus's C
+    walk must too (fuzz seed 7124 found the difference)."""
+    trace = diff.run_case("walk_locals_live_with_a_propagating_exception",
+                          "oracle")
+    assert ("result", "AddEvent", "raise", "_Abort", "m0") in trace
+    states = [r for r in trace if r[0] == "state"]
+    entries = [dict(s[1]["method"])[1001]["entries"] for s in states]
+    assert entries == [[("W0", "m0", ("w", "X0"))],      # held by the walk
+                       [("W0", "m0", ("w", "dead"))]]    # freed with it
 
 
 _DEEP_RESULTS = """

@@ -3049,6 +3049,8 @@ const Fixed kFixed[] = {
     {"TGEventHandlerObject.CallNextHandler", fast<event_bus::call_next_handler>(),
      METH_FASTCALL | METH_KEYWORDS},
     {"TGPythonInstanceWrapper.ProcessEvent", &event_bus::wrapper_process_event, METH_O},
+    // ... and AddEvent with its dispatch (Task 3).
+    {"TGEventManager.AddEvent", &event_bus::add_event, METH_O},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
@@ -3218,6 +3220,10 @@ PyMethodDef kDefs[] = {
      "relpos_register_vectors(point_cls, matrix_cls): hold TGPoint3 / "
      "TGMatrix3's members for GetRelativePositionInfo's fast path (math.py, "
      "after both class bodies)."},
+    {"event_bus_register", fast<event_bus::register_bus>(), METH_FASTCALL,
+     "event_bus_register(events_globals, wrapper_cls): hold events' namespace "
+     "and the wrapper's stock GetPyWrapper / _owner_gone for the C AddEvent "
+     "(event_bus.h; c_getters.register_event_bus)."},
     {"method_getter_target", fast<method_getter_target>(), METH_FASTCALL,
      "method_getter_target(descr) -> None | (cls, method_name, reads): what "
      "an installed C getter descriptor calls (c_getters.install_all)."},
@@ -3251,5 +3257,13 @@ int combat_enabled() {
 }
 
 std::span<PyMethodDef> method_defs() { return kDefs; }
+
+PyCFunction slot_getter_function(PyObject* descr) {
+    if (descr == nullptr || !Py_IS_TYPE(descr, &PyMethodDescr_Type)) return nullptr;
+    const PyCFunction f = reinterpret_cast<PyMethodDescrObject*>(descr)->d_method->ml_meth;
+    for (std::size_t i = 0; i < g_used; ++i)
+        if (kTrampolines[i] == f) return f;
+    return nullptr;
+}
 
 }  // namespace dauntless::host::method_getters

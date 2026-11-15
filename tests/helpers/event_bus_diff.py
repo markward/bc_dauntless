@@ -432,10 +432,30 @@ _DATA = ("_freed_types", "_freed_carry", "_SWEEP_SMALL", "_PRUNE_FLOOR",
          "_undefined_atexit_registered")
 
 
+def shadowed_manager_methods():
+    """Names of the manager's bus methods that its INSTANCE dict shadows.
+
+    An instance attribute wins over the class's method, so it would hide
+    whatever ``oracle.installed()`` puts on the class: the "oracle" run
+    would then run the live bus and the differential would compare it with
+    itself. ``monkeypatch.setattr(App.g_kEventManager, "AddEvent", f)``
+    leaves exactly that behind (its undo sets the saved BOUND method back
+    on the instance); tests/conftest.py's per-test reset drops it."""
+    mgr = _mgr()
+    return sorted(n for n in vars(mgr)
+                  if any(n == a for o, a, _k in _oracle.INSTALL_PLAN
+                         if o == "TGEventManager"))
+
+
 @contextlib.contextmanager
 def _isolated():
     events = _events()
     from engine.core import stub_telemetry
+    shadowed = shadowed_manager_methods()
+    assert not shadowed, (
+        "the event manager instance shadows its class's %s (a test's "
+        "instance-level patch left behind): the oracle cannot be installed"
+        % shadowed)
     gc_was = gc.isenabled()
     limit = sys.getrecursionlimit()
     _limit_before.append(limit)
@@ -1393,6 +1413,25 @@ def case_base_exception_from_broadcast_propagates(w):
     ev = w.event(T, None)
     w.post(ev)
     w.released(ev)
+
+
+@_case
+def case_walk_locals_live_with_a_propagating_exception(w):
+    """An exception leaving AddEvent keeps the walk's locals alive with its
+    traceback, as the Python frame did: here the filter target whose last
+    outside reference the handler dropped (after retargeting the event away
+    from it) is still alive when the caller's `except` records the state,
+    and freed with the exception."""
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", w.X[0])
+
+    def retarget_drop_abort(w, recv, ev):
+        ev.SetDestination(None)
+        w.X[0] = None
+        raise _Abort("m0")
+    w.scripts["Owner.m0"] = _once(retarget_drop_abort)
+    w.post(w.event(T, w.X[0]))
+    w.post(w.event(1002, None), "AddEvent:after")
 
 
 @_case

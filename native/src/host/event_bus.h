@@ -3,8 +3,9 @@
 // The event bus in C (native App layer Stage 4d; spec
 // docs/superpowers/specs/2026-11-15-native-app-stage4d-event-bus-design.md).
 // The handler bodies stay SDK Python; this is the machinery that walks to
-// them. Task 2: the instance handler chain. The frozen Python bodies it
-// replaces are tests/helpers/event_bus_oracle.py's, and the differential
+// them. Task 2: the instance handler chain; Task 3: AddEvent and its
+// dispatch. The frozen Python bodies it replaces are
+// tests/helpers/event_bus_oracle.py's, and the differential
 // (tests/helpers/event_bus_diff.py) proves these against them.
 //
 // Each function below is a method body installed on its class as a C method
@@ -65,5 +66,47 @@ PyObject* call_next_handler(PyObject* self, PyObject* const* args,
 // walk), `getattr(py, name, None)` (only AttributeError suppressed) and, if
 // not None, called with the event. No frame is pushed.
 PyObject* wrapper_process_event(PyObject* self, PyObject* event);
+
+// TGEventManager.AddEvent(event), METH_O (Task 3): dispatch `event` now,
+// synchronously, then release it from the id registry. Exactly the body
+// and the ones it ran (_dispatch, _sweep_freed_owners,
+// _drop_dead_method_handlers), in order:
+//  1. `if _freed_types:` the freed-owner sweep: per pending type, a method
+//     list of at most _SWEEP_SMALL entries, or one at least half dead, is
+//     pruned of dead entries; the rest waits in _freed_carry (our design).
+//  2. `dest = event.GetDestination()`; a TGEventHandlerObject destination's
+//     ProcessEvent is CALLED (an override wins), unguarded: its exception
+//     propagates and no broadcast runs.
+//  3. Func broadcasts over a snapshot of `_broadcast_handlers[type]`, oldest
+//     first: a weak filter whose object is gone prunes the live list once
+//     and skips; a filtered entry runs only while the event's destination
+//     IS the filter object; the name is resolved at that moment (spec R4)
+//     and called fn(dest, event); an Exception is logged through
+//     `self._log_broadcast_failure` (today's stderr text) and the walk goes
+//     on, anything else propagates.
+//  4. Method broadcasts over a snapshot of `_method_handlers[type]`, taken
+//     after step 3: the same filter rule; `wrapper.GetPyWrapper()` (the
+//     stock body inline, an override called; decided per type version);
+//     None prunes once if the owner is gone and skips; `getattr(py, method,
+//     None)` (only AttributeError suppressed) called with the event.
+//  5. `finally`: `_release_id(event._obj_id)`.
+// The destination is re-read for every filtered entry (spec R3): through
+// the 4a slot getter's own C function when the event's type resolves
+// GetDestination to it (per type version), else by calling GetDestination.
+// The walk holds what the Python locals held, for as long (dest, the
+// deref'd filter target, the resolved function, the owner and its bound
+// method, each until the next assignment to its name); when an error
+// leaves a body they stay alive with the exception's traceback, as the
+// Python frame's did (a frame object named after the body, filed under
+// events.py, holds them; our design). Globals
+// (_freed_types, _SWEEP_SMALL, _release_id ...) are read from events'
+// namespace at each use (spec R5).
+PyObject* add_event(PyObject* self, PyObject* event);
+
+// event_bus_register(events_globals, wrapper_cls), METH_FASTCALL: hold
+// engine/appc/events.py's namespace (the globals the bodies read) and
+// `wrapper_cls`'s own GetPyWrapper and _owner_gone (the stock bodies that
+// run inline). Called by events.py at import (c_getters.register_event_bus).
+PyObject* register_bus(PyObject* module, PyObject* const* args, Py_ssize_t nargs);
 
 }  // namespace dauntless::host::event_bus

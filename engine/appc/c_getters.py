@@ -314,9 +314,10 @@ def _computed_getters() -> tuple:
 
 def _event_bus() -> tuple:
     """The event bus's C methods (Stage 4d; native/src/host/event_bus.h):
-    the instance handler chain (Task 2). Not getters: the same descriptor
-    binding, for method bodies that are C (spec 4d R8). The frozen Python
-    bodies are tests/helpers/event_bus_oracle.py's."""
+    the instance handler chain (Task 2) and AddEvent (Task 3). Not
+    getters: the same descriptor binding, for method bodies that are C
+    (spec 4d R8). The frozen Python bodies are
+    tests/helpers/event_bus_oracle.py's."""
     obj = ("engine.appc.events", "TGEventHandlerObject")
     wrapper = ("engine.appc.events", "TGPythonInstanceWrapper")
     call_next = (
@@ -358,6 +359,23 @@ def _event_bus() -> tuple:
         # body), a no-op there in practice (its ProcessEvent pushes no frame).
         wrapper + ("CallNextHandler", "TGEventHandlerObject.CallNextHandler",
                    call_next),
+        # Task 3: AddEvent and the dispatch it runs.
+        ("engine.appc.events", "TGEventManager") + (
+            "AddEvent", "TGEventManager.AddEvent",
+            "Dispatch `event` now, then release it from the id registry.\n\n"
+            "BC deletes an event once it has been processed; nothing looks "
+            "one up\nby id afterwards (no SDK script does, and the engine's "
+            "id lookups\nare all for objects). Held in the registry, every "
+            "event ever posted\nstayed alive with the objects it names as "
+            "source and destination:\na 36-ship Quick Battle left ~7,000 "
+            "events behind per battle, and\nthey kept its ships and "
+            "ObjectGroups (with their handlers) alive.\nA holder that keeps "
+            "the event (a TGTimer, a button) still has it and\ncan post it "
+            "again; only the id lookup goes, as in dispatch_passes.\n\n"
+            "The destination's ProcessEvent runs first, unguarded; then the "
+            "func and\nmethod broadcasts over snapshots, oldest first, a "
+            "failing one logged\nand the walk continued "
+            "(native/src/host/event_bus.h)."),
     )
 
 
@@ -381,6 +399,18 @@ def register_property_template(cls) -> None:
     class body (engine/appc/properties.py), before anything could patch
     them. A later patch is then a per-type mismatch: the Python call."""
     _h.condition_register_property(cls)
+
+
+def register_event_bus(events_globals: dict, wrapper_cls) -> None:
+    """Hold engine/appc/events.py's namespace and `wrapper_cls`'s own
+    ``GetPyWrapper`` / ``_owner_gone`` for the C AddEvent (Stage 4d Task 3;
+    our design, as ``register_property_template``): the dispatch reads the
+    bus's globals (``_freed_types``, ``_SWEEP_SMALL``, ``_release_id`` ...)
+    from that namespace at each use, and runs those two methods' bodies
+    inline only while a wrapper's type resolves them to exactly these
+    (decided per type version; an override is called). events.py calls this
+    right after the wrapper's class body."""
+    _h.event_bus_register(events_globals, wrapper_cls)
 
 
 def _key(cls) -> tuple:

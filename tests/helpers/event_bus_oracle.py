@@ -62,6 +62,12 @@ PORTED = frozenset({
     "TGEventHandlerObject.CallNextHandler",
     "TGPythonInstanceWrapper.ProcessEvent",
     "TGPythonInstanceWrapper.CallNextHandler",
+    # Task 3: AddEvent and its dispatch (the sweep and the drop are C
+    # helpers of it).
+    "TGEventManager.AddEvent",
+    "TGEventManager._dispatch",
+    "TGEventManager._sweep_freed_owners",
+    "TGEventManager._drop_dead_method_handlers",
 })
 
 #: What :func:`installed` binds, in order: (owner, attribute, oracle source).

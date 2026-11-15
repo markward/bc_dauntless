@@ -723,6 +723,9 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
 
 
 _c_getters.install(TGPythonInstanceWrapper)
+# The C AddEvent reads this namespace's globals at use and inlines the
+# wrapper's own GetPyWrapper / _owner_gone (c_getters.register_event_bus).
+_c_getters.register_event_bus(globals(), TGPythonInstanceWrapper)
 
 
 def _owner_gone(wrapper) -> bool:
@@ -736,8 +739,9 @@ def _owner_gone(wrapper) -> bool:
 # {event_type: deaths since that list was last pruned}. Rebound, never
 # mutated, by the sweep, so a callback during the sweep lands in the new one.
 _freed_types: dict = {}
-# Deaths counted against a list too large to prune yet (TGEventManager.
-# _sweep_freed_owners); consulted again only when another owner dies.
+# Deaths counted against a list too large to prune yet (the freed-owner
+# sweep TGEventManager.AddEvent runs first, native/src/host/event_bus.h);
+# consulted again only when another owner dies.
 _freed_carry: dict = {}
 # A list this short is pruned on any death; a longer one once half of it is
 # dead, so pruning stays amortised O(1) per death (AI teardowns free tens of
@@ -983,122 +987,9 @@ class TGEventManager(TGObject):
 
     RemoveBroadcastHandlerForInstance = RemoveBroadcastHandler
 
-    def AddEvent(self, event: TGEvent) -> None:
-        """Dispatch `event` now, then release it from the id registry.
-
-        BC deletes an event once it has been processed; nothing looks one up
-        by id afterwards (no SDK script does, and the engine's id lookups
-        are all for objects). Held in the registry, every event ever posted
-        stayed alive with the objects it names as source and destination:
-        a 36-ship Quick Battle left ~7,000 events behind per battle, and
-        they kept its ships and ObjectGroups (with their handlers) alive.
-        A holder that keeps the event (a TGTimer, a button) still has it and
-        can post it again; only the id lookup goes, as in dispatch_passes."""
-        if _freed_types:
-            self._sweep_freed_owners()
-        try:
-            self._dispatch(event)
-        finally:
-            obj_id = getattr(event, "_obj_id", None)
-            if obj_id is not None:
-                _release_id(obj_id)
-
-    def _dispatch(self, event: TGEvent) -> None:
-        # Destination dispatch is deliberately UNguarded: engine-internal
-        # actions rely on ProcessEvent exceptions propagating (see
-        # test_loop_fail_bad_timer). Broadcast dispatch below is
-        # log-and-continue, matching original BC: embedded CPython printed
-        # the traceback and the engine kept ticking, so one broken SDK
-        # handler never killed the loop.
-        dest = event.GetDestination()
-        if dest is not None and isinstance(dest, TGEventHandlerObject):
-            dest.ProcessEvent(event)
-        # Func-broadcast handlers (existing). Iterate a SNAPSHOT of the list:
-        # SDK handlers re-register themselves mid-dispatch (PowerDisplay.
-        # HandleSetPlayer -> Init -> RemoveEventHandlers/AddEventHandlers);
-        # mutating the live list shifts later entries left, so the iterator
-        # skips the next sibling (bridge_officers.OnSetPlayer — the QB
-        # helm-wiring regression) and revisits the re-appended self instead.
-        func_pruned = False
-        for bd, name, target in list(
-            self._broadcast_handlers.get(event.GetEventType(), [])
-        ):
-            if type(target) is _WeakRef:
-                target = target()
-                if target is None:      # the filtered-on object was freed
-                    if not func_pruned:
-                        func_pruned = True
-                        funcs = self._broadcast_handlers.get(event.GetEventType())
-                        if funcs:
-                            funcs[:] = [h for h in funcs if not _filter_dead(h[2])]
-                    continue
-            if target is not None and event.GetDestination() is not target:
-                continue
-            fn = _resolve_handler(name)
-            if fn is not None:
-                try:
-                    fn(bd, event)
-                except Exception:
-                    self._log_broadcast_failure(name, event)
-        # Method-broadcast handlers (new). Snapshot for the same reason.
-        pruned = False
-        for entry in list(
-            self._method_handlers.get(event.GetEventType(), [])
-        ):
-            wrapper, method_name, target = entry
-            # Inline _handler_dead: this loop is hot (every hit event).
-            if type(target) is _WeakRef:
-                target = target()
-                if target is None:      # the filtered-on object was freed
-                    if not pruned:
-                        pruned = True
-                        self._drop_dead_method_handlers(event.GetEventType())
-                    continue
-            if target is not None and event.GetDestination() is not target:
-                continue
-            py = wrapper.GetPyWrapper()
-            if py is None:
-                if not pruned and _owner_gone(wrapper):
-                    pruned = True
-                    self._drop_dead_method_handlers(event.GetEventType())
-                continue
-            if py is not None:
-                method = getattr(py, method_name, None)
-                if method is not None:
-                    try:
-                        method(event)
-                    except Exception:
-                        self._log_broadcast_failure(
-                            "%s.%s" % (type(py).__name__, method_name), event
-                        )
-
-    def _sweep_freed_owners(self) -> None:
-        """Prune the handler lists of owners freed since the last event.
-
-        Without it a dead wrapper waited for its event type to be posted
-        again, and types that rarely fire (StartedOrbit, Entered/ExitedSet,
-        Entered/ExitedNebula, GroupChanged, ObjectDeleted) kept every
-        earlier Quick Battle's music and helm-orbit condition wrappers. OUR
-        design: BC drops a handler with its destination object, in C++."""
-        global _freed_types
-        pending, _freed_types = _freed_types, {}
-        for et, deaths in pending.items():
-            deaths += _freed_carry.pop(et, 0)
-            handlers = self._method_handlers.get(et)
-            if not handlers:
-                continue
-            if len(handlers) <= _SWEEP_SMALL or 2 * deaths >= len(handlers):
-                self._drop_dead_method_handlers(et)
-            else:
-                _freed_carry[et] = deaths
-
-    def _drop_dead_method_handlers(self, event_type: int) -> None:
-        """Drop every handler of `event_type` whose owner has been freed."""
-        handlers = self._method_handlers.get(event_type)
-        if handlers:
-            handlers[:] = [h for h in handlers if not _handler_dead(h)]
-            if type(handlers) is _HandlerList:
-                _reindex(handlers)
+    # AddEvent is a C method descriptor (native/src/host/event_bus.h): the
+    # dispatch, the freed-owner sweep and the dead-handler drop it ran are
+    # C; their frozen Python bodies are tests/helpers/event_bus_oracle.py's.
 
     @staticmethod
     def _log_broadcast_failure(handler_desc: str, event: TGEvent) -> None:
@@ -1112,6 +1003,9 @@ class TGEventManager(TGObject):
             file=sys.stderr,
         )
         traceback.print_exc(file=sys.stderr)
+
+
+_c_getters.install(TGEventManager)
 
 
 def dispatch_passes(event) -> bool:

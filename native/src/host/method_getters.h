@@ -94,4 +94,13 @@ std::span<PyMethodDef> method_defs();
 // first, as the descriptors' __get__ does (pre-configure mode stays).
 int combat_enabled();
 
+// The C function of `descr` when it is a slot getter's method descriptor
+// (made by install_slot_getter: a method_descriptor bound to one of the
+// slot trampolines), else nullptr. Calling it as fn(obj, nullptr) is
+// exactly the call `obj.<method>()` makes through that descriptor (minus
+// the descriptor's receiver check and recursion count). No error set, no
+// Python run. The event bus reads an event's destination with it (event_bus.h,
+// spec 4d R3).
+PyCFunction slot_getter_function(PyObject* descr);
+
 }  // namespace dauntless::host::method_getters
