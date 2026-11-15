@@ -164,6 +164,26 @@ def test_every_writer_of_the_snapshot_store_pushes():
     assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
 
 
+@pytest.mark.parametrize("leaf", [LEAF, "no_such_leaf"],
+                         ids=["replace", "new"])
+def test_a_write_the_push_refuses_leaves_the_store_unchanged(leaf):
+    """A value whose rig cannot be read (not a part: AttributeError out of
+    push_rig) is refused: the write raises and the store keeps what it
+    held, so the store and the native rig still agree and the next
+    configure's push_all_rigs does not raise on it. (Kept, it failed every
+    later test's reset: the full gate's cascade, test_qb_stats' sentinel.)"""
+    before = dict(articulated_part._BY_LEAF)
+    rig_before = _h.combat_get_rig(leaf)
+    with pytest.raises(AttributeError):
+        articulated_part._BY_LEAF[leaf] = (object(),)
+    assert articulated_part._BY_LEAF == before
+    assert _h.combat_get_rig(leaf) == rig_before
+    nc.reset()
+    _h.combat_clear()
+    nc.configure({})
+    assert _h.combat_get_rig(leaf) == rig_before
+
+
 def test_rigs_are_pushed_when_the_mirror_goes_live():
     nc.reset()
     _h.combat_clear()

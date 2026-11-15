@@ -143,6 +143,9 @@ def ArticulatedPartProperty_Create(name):
 # load last. Templates are load-time scaffolding, consumed at construction;
 # per-ship data has to be copied out of the manager at the moment it exists,
 # which is what snapshot_for_leaf does.
+_ABSENT = object()
+
+
 class _RigStore(dict):
     """The per-leaf snapshots: a dict that pushes every change to the
     native mirror's rig store (native App layer Stage 3c Task 11, spec 6.2;
@@ -151,8 +154,21 @@ class _RigStore(dict):
     dict reads."""
 
     def __setitem__(self, leaf, parts) -> None:
+        old = self.get(leaf, _ABSENT)
         super().__setitem__(leaf, parts)
-        _push(self, leaf)
+        try:
+            _push(self, leaf)
+        except BaseException:
+            # A rig the push could not read (push_rig raises before
+            # combat_set_rig, so the native rig is unchanged): the store
+            # keeps what it held, so the two still agree and the next
+            # push_all_rigs (every configure) does not re-raise on a value
+            # that never landed.
+            if old is _ABSENT:
+                super().__delitem__(leaf)
+            else:
+                super().__setitem__(leaf, old)
+            raise
 
     def __delitem__(self, leaf) -> None:
         super().__delitem__(leaf)
