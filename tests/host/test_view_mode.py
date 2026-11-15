@@ -295,6 +295,12 @@ def test_apply_input_in_bridge_keeps_ship_moving_under_real_player_control():
     top_window.reset_for_tests()
 
     class _FakeShip:
+        # The impulse law's vector and acceleration (ship_motion.
+        # step_vector_velocity): owned fields on ShipClass since Stage 3c,
+        # which read None on a row-less ship, as these defaults do.
+        _motion_vel = None
+        _acceleration = None
+
         def __init__(self):
             self._loc = TGPoint3(0.0, 0.0, 0.0)
             self._rot = TGMatrix3()
