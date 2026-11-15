@@ -310,10 +310,9 @@ def test_zero_acceleration_rows_hold_zero_in_the_row():
     handles = [s.__dict__["_nslot"] for s in ships]
     assert [s._acceleration for s in ships] == [None] * 4
     for _ in range(2):
-        stop, at, reason, refused = _h.combat_motion_step_rows(
+        stop, at, refused = _h.combat_motion_step_rows(
             handles, -1, DT, 0, False)
-        assert (stop, at, nm.REASONS[reason], refused) == (
-            nm.DONE, len(ships), "None", [])
+        assert (stop, at, refused) == (nm.DONE, len(ships), [])
         for s in ships:
             assert s._acceleration == (0.0, 0.0, 0.0)
             assert _h.combat_dump(s.__dict__["_nslot"])["_acceleration"] == \

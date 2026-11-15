@@ -895,7 +895,8 @@ def test_rowless_weapon_does_not_fire_until_its_row_returns():
         system, foe = _player_phasers_and_foe(scene)
         bank = system.GetWeapon(0)
         bank.SetChargeLevel(bank.GetMaxCharge() * 0.25)
-        forget_row(bank)
+        # The scene's queued entries are skipped as gone: not pinned here.
+        forget_row(bank, pending_ok=True)
         assert "_nslot" not in bank.__dict__
         level = bank.GetChargeLevel()
         assert level == bank.__dict__["_charge_level"]

@@ -5012,6 +5012,11 @@ PyObject* dmg_answer(DmgRun r) {
     return Py_NewRef(unrep);
 }
 
+// A target with no row (of its kind): native_combat counts it as a
+// refusal and the call does nothing (native App layer Stage 3e Task 6; our
+// design). Only a test's forget_rows or an unregistered fake makes one. A
+// None target is not row-less: it answers unrepresentable (the caller's
+// Python body runs, and raises as the reference does).
 PyObject* dmg_reason_no_row() {
     static PyObject* s = PyUnicode_InternFromString("no_row");
     return Py_NewRef(s);
@@ -5533,7 +5538,8 @@ bool k0_ship_handles(PyObject* ships, std::vector<std::int64_t>& out) {
 // Stage 3d spec §4.3 deleted the instance-patch check: the Appc contract).
 // Answers True (done natively), the reason the caller hands back to the
 // reference, counted by native_combat.damage_python_calls (Stage 3d spec
-// §4.4; our design): "no_row" (an object the mirror cannot name),
+// §4.4; our design): "no_row" (an object the mirror cannot name: since
+// Stage 3e Task 6 a refusal, native_combat.damage_refusals, nothing runs),
 // "unrepresentable" (a value float() refuses, the native chain fell back),
 // "class" (a class the chain has no port for) -- nothing changed -- or
 // None: anything this path does not decide exactly (an object with no
@@ -5700,7 +5706,8 @@ PyObject* combat_dmg_set_condition(PyObject*, PyObject* const* args,
     const int f = dmg_fast_float(value, &v);
     if (f < 0) return nullptr;
     if (f == 0) return dmg_reason_unrepresentable();
-    if (sh == 0 || sub_h == -1 || oh == 0) return dmg_reason_no_row();
+    if (sh == 0 || oh == 0) return dmg_reason_no_row();
+    if (sub_h == -1) return dmg_reason_unrepresentable();
     return dmg_fast_run(ctx, [&] {
         return damage_run_why(
             [&](cb::DamageOut& out) {
@@ -5752,7 +5759,8 @@ PyObject* combat_dmg_damage_system(PyObject*, PyObject* const* args,
     const int sh = dmg_fast_handle(sub, cb::Kind::Subsystem, &sub_h);
     const int kh = dmg_fast_held(source, &source_h);
     if (sh < 0 || oh < 0 || kh < 0) Py_RETURN_NONE;
-    if (oh == 0 || ship_h == -1 || sh == 0) return dmg_reason_no_row();
+    if (oh == 0 || sh == 0) return dmg_reason_no_row();
+    if (ship_h == -1) return dmg_reason_unrepresentable();
     const double amt = PyFloat_AS_DOUBLE(amount);
     return dmg_fast_run(ctx, [&] {
         return damage_run_why(
@@ -5796,7 +5804,8 @@ PyObject* combat_dmg_set_max_condition(PyObject*, PyObject* const* args,
     const int f = dmg_fast_float(value, &v);
     if (f < 0) return nullptr;
     if (f == 0) return dmg_reason_unrepresentable();
-    if (sh == 0 || sub_h == -1) return dmg_reason_no_row();
+    if (sh == 0) return dmg_reason_no_row();
+    if (sub_h == -1) return dmg_reason_unrepresentable();
     return dmg_fast_run(ctx, [&] {
         return damage_run_why(
             [&](cb::DamageOut& out) {
@@ -18668,9 +18677,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // fields it writes to the mirror rows, which own them (native App
         // layer Stage 3c, spec 2026-11-14 section 4.1): nothing is written
         // back into a Python object. A row it cannot answer is a refusal
-        // (section 4.3), returned with its reason for the count; only a
-        // row-less ship stops it (PythonRow). ValueError: `begin` out of
-        // range.
+        // (section 4.3), returned with its reason for the count; a
+        // row-less ship is one too (NoRow; native App layer Stage 3e Task
+        // 6). ValueError: `begin` out of range.
         m.def("combat_motion_constants",
               [] {
                   return py::make_tuple(cb::kFallbackMaxAccel,
@@ -18684,14 +18693,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // (roster::Cursor: the non-rock ships of every set, iter_non_rock_
         // ships' order, each set snapshotted when reached), one kernel call
         // per segment, from START to the end of the last set, stopping only
-        // for a row Python must run (WARP_ROW, PYTHON_ROW). The driver then
-        // runs it and calls again: NEXT resumes after the row, RESUME_AT at
-        // it, past its warp check; either re-scans the rest of the set from
-        // its snapshot first (classes and handles read again: a Python stop
-        // may delete, retarget, create or reclassify a ship). END drops a
-        // walk a raise left behind. Returns (stop, ship at the stop or
-        // None, reason, [(ship, reason) refused], kernel calls made,
-        // whether the stop is the resumed row itself).
+        // for a row Python must run (WARP_ROW). The driver then runs it and
+        // calls again: NEXT resumes after the row, RESUME_AT at it, past
+        // its warp check; either re-scans the rest of the set from its
+        // snapshot first (classes and handles read again: a Python stop may
+        // delete, retarget, create or reclassify a ship). END drops a walk
+        // a raise left behind. Returns (stop, ship at the stop or None,
+        // [(ship, reason) refused], kernel calls made).
         m.def("combat_motion_step",
               [](std::int64_t player, double dt, int mode) {
                   roster::Cursor& w = roster::motion_walk();
@@ -18699,24 +18707,22 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   std::int64_t calls = 0;
                   std::int64_t begin = 0;
                   bool resume = false;
-                  auto result = [&](int stop, py::object ship, int reason,
-                                    bool resumed) {
+                  auto result = [&](int stop, py::object ship) {
                       py::list refused;
                       for (auto& [o, why] : refusals)
                           refused.append(py::make_tuple(o, why));
-                      return py::make_tuple(stop, ship, reason, refused,
-                                            calls, resumed);
+                      return py::make_tuple(stop, ship, refused, calls);
                   };
                   const int done = static_cast<int>(cb::MotionStop::Done);
                   if (mode == kMotionWalkEnd) {
                       w.clear();
-                      return result(done, py::none(), 0, false);
+                      return result(done, py::none());
                   }
                   if (mode == kMotionWalkStart) {
                       w.begin(roster::Kind::NonRockShips);
                       if (!w.next_set()) {
                           w.clear();
-                          return result(done, py::none(), 0, false);
+                          return result(done, py::none());
                       }
                   } else if (mode == kMotionWalkNext ||
                              mode == kMotionWalkResumeAt) {
@@ -18753,9 +18759,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                               return result(
                                   static_cast<int>(r.stop),
                                   py::reinterpret_borrow<py::object>(
-                                      w.row(static_cast<std::size_t>(r.at))),
-                                  static_cast<int>(r.reason),
-                                  resume && r.at == begin);
+                                      w.row(static_cast<std::size_t>(r.at))));
                           }
                           if (!w.next_set()) break;
                           begin = 0;
@@ -18766,61 +18770,46 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       throw;
                   }
                   w.clear();
-                  return result(done, py::none(), 0, false);
+                  return result(done, py::none());
               },
               py::arg("player"), py::arg("dt"), py::arg("mode"),
               "One motion stage's walk by kernel M over the native roster, "
-              "committed to the mirror rows: (stop, ship, reason, refused, "
-              "calls, resumed) (native_motion.DONE / WARP_ROW / PYTHON_ROW, "
-              "native_motion.REASONS; refused: [(ship, reason)] rows passed "
-              "over, nothing of them written). mode: "
-              "native_motion._START / _NEXT / _RESUME_AT / _END.");
+              "committed to the mirror rows: (stop, ship, refused, calls) "
+              "(native_motion.DONE / WARP_ROW; refused: [(ship, reason)] "
+              "rows passed over, nothing of them written, reason by "
+              "native_motion.REASONS). mode: native_motion._START / _NEXT "
+              "/ _RESUME_AT / _END.");
         // THE ROCK DRIFT STAGE (Stage 3c, Task 8; spec 2026-11-14 section
         // 4.5): gl.rock_motion's drift.step over every rock, in iter_rocks'
         // order (the native Rocks roster, one kernel call per set segment),
-        // stopping only for a row-less rock, which Python's drift.step runs
-        // (PYTHON_ROW, NoRow; our design until Stage 3e). `resume` is the
-        // row to go on after (-1: begin). Returns (stop, rock or None,
-        // [(rock, reason)] refused, kernel calls made).
+        // to the end: nothing stops it (a row-less rock is a refusal, NoRow,
+        // since native App layer Stage 3e Task 6). START walks the stage;
+        // END drops a walk a raise left behind. Returns ([(rock, reason)]
+        // refused, kernel calls made).
         m.def("combat_rock_drift_step",
               [](double dt, int mode) {
                   roster::Cursor& w = roster::drift_walk();
                   std::vector<std::pair<py::object, int>> refusals;
                   std::int64_t calls = 0;
-                  std::int64_t begin = 0;
-                  auto result = [&](int stop, py::object rock) {
+                  auto result = [&] {
                       py::list refused;
                       for (auto& [o, why] : refusals)
                           refused.append(py::make_tuple(o, why));
-                      return py::make_tuple(stop, rock, refused, calls);
+                      return py::make_tuple(refused, calls);
                   };
-                  const int done = static_cast<int>(cb::MotionStop::Done);
                   if (mode == kMotionWalkEnd) {
                       w.clear();
-                      return result(done, py::none());
+                      return result();
                   }
-                  if (mode == kMotionWalkStart) {
-                      w.begin(roster::Kind::Rocks);
-                      if (!w.next_set()) {
-                          w.clear();
-                          return result(done, py::none());
-                      }
-                  } else if (mode == kMotionWalkNext) {
-                      if (w.at < 0 ||
-                          w.at >= static_cast<std::int64_t>(w.pos.size()))
-                          throw std::logic_error(
-                              "combat_rock_drift_step: no stop to resume");
-                      w.rescan_after(static_cast<std::size_t>(w.at), false);
-                      begin = w.at + 1;
-                  } else {
+                  if (mode != kMotionWalkStart)
                       throw std::invalid_argument(
                           "combat_rock_drift_step: mode " +
                           std::to_string(mode));
-                  }
+                  w.begin(roster::Kind::Rocks);
                   try {
-                      for (;;) {
+                      while (w.next_set()) {
                           const std::vector<std::int64_t>& rows = w.handles;
-                          w.at = -1;
+                          const std::int64_t begin = 0;
                           cb::MotionResult r = released_compute(
                               ComputeSite::Motion, [&] {
                                   return cb::drift_rows(
@@ -18834,27 +18823,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                   py::reinterpret_borrow<py::object>(
                                       w.row(static_cast<std::size_t>(f.at))),
                                   static_cast<int>(f.reason));
-                          if (r.stop != cb::MotionStop::Done) {
-                              w.at = r.at;
-                              return result(
-                                  static_cast<int>(r.stop),
-                                  py::reinterpret_borrow<py::object>(
-                                      w.row(static_cast<std::size_t>(r.at))));
-                          }
-                          if (!w.next_set()) break;
-                          begin = 0;
+                          if (r.stop != cb::MotionStop::Done)
+                              throw std::logic_error(
+                                  "combat_rock_drift_step: the drift walk "
+                                  "stopped");
                       }
                   } catch (...) {
                       w.clear();
                       throw;
                   }
                   w.clear();
-                  return result(done, py::none());
+                  return result();
               },
               py::arg("dt"), py::arg("mode"),
               "The rock drift stage by kernel M over the native rock roster: "
-              "(stop, rock, refused, calls); mode native_motion._START / "
-              "_NEXT / _END.");
+              "(refused, calls); mode native_motion._START / _END.");
         // Kernel M over explicit rows (tests: the kernel differentials):
         // one released_compute around motion_step alone, from rows[begin].
         // ValueError: `begin` out of range.
@@ -18872,14 +18855,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       refused.append(py::make_tuple(
                           f.at, static_cast<int>(f.reason)));
                   return py::make_tuple(static_cast<int>(r.stop), r.at,
-                                        static_cast<int>(r.reason), refused);
+                                        refused);
               },
               py::arg("handles"), py::arg("player"), py::arg("dt"),
               py::arg("begin"), py::arg("resume_past_warp"),
               "Kernel M from rows[begin], committed to the mirror rows "
-              "(tests): (stop, at, reason, refused) (native_motion.DONE / "
-              "WARP_ROW / PYTHON_ROW, native_motion.REASONS; refused: "
-              "[(row, reason)] rows passed over, nothing of them written).");
+              "(tests): (stop, at, refused) (native_motion.DONE / WARP_ROW; "
+              "refused: [(row, reason)] rows passed over, nothing of them "
+              "written, reason by native_motion.REASONS).");
         // A native roster, whole (tests; the tractor step and the publish
         // read theirs in C++): [(object, handle)], kind "ships" (every ship
         // of every set, rocks included: iter_ships) or "non_rock_ships"
@@ -20860,8 +20843,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // never by iid -- see CloakRow); `player_throttle` None or the
         // notch fraction; `player_warp` None or (drive, burst). Applies each
         // op to the renderer here. Returns the row indices the mirror could
-        // not answer (run ShipGlowController.update for those). `log` as
-        // render_feed_ships'.
+        // not answer (run ShipGlowController.update for those) and those it
+        // refused (an UnnamedRef read: no op, no Python; Stage 3e Task 6),
+        // as (fallback, refused). `log` as render_feed_ships'.
         m.def("render_feed_glow_update",
               [](const py::list& rows, double now, std::int64_t player_row,
                  std::optional<double> player_throttle,
@@ -20892,10 +20876,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       pos.push_back(i);
                   }
                   std::vector<cb::GlowOp> ops;
-                  std::vector<std::size_t> fb;
+                  std::vector<std::size_t> fb, rf;
                   cb::render_feed_glow_update(cb::mirror(), in, args,
-                                              cb::glow_cache(), ops, fb);
+                                              cb::glow_cache(), ops, fb, &rf);
                   for (std::size_t k : fb) fallback.push_back(pos[k]);
+                  std::vector<std::size_t> refused;
+                  refused.reserve(rf.size());
+                  for (std::size_t k : rf) refused.push_back(pos[k]);
                   std::vector<scenegraph::InstanceId> ids;
                   std::vector<py::handle> objs;
                   ids.reserve(in.size());
@@ -20906,7 +20893,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   }
                   apply_glow_ops(ops, ids, objs, log);
                   std::sort(fallback.begin(), fallback.end());
-                  return fallback;
+                  std::sort(refused.begin(), refused.end());
+                  return py::make_tuple(fallback, refused);
               },
               py::arg("rows"), py::arg("now"), py::arg("player_row"),
               py::arg("player_throttle"), py::arg("player_warp"),

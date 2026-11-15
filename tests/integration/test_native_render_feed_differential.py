@@ -281,7 +281,11 @@ def test_other_hides_scope_and_spv(monkeypatch):
     _ok(rd.Scene(s, player=spv, hides=hides), 5, expect_python=1)
 
 
-def test_rowless_ship_runs_python():
+def test_rowless_ship_is_refused():
+    """Stage 3e Task 6 (ROW-LESS SHIPS ARE REFUSED): a ship the mirror has
+    no row for (an unregistered fake) takes no Python body in the cloak
+    and running-light items: no shell, its light at 0.0, counted under
+    refusals no_row; the stock ship stays native."""
     class Duck:
         def GetCloakingSubsystem(self):
             return None
@@ -301,7 +305,19 @@ def test_rowless_ship_runs_python():
     s.ship_instances[duck] = _iid(17)
     s.ship_running_lights[_iid(17)] = 2.0
     _ship(s, "Stock", 18)
-    _ok(rd.Scene(s), 3, expect_python=2)
+    pairs = list(s.ship_instances.items())
+    decided, python = nrf.cloak(pairs, None)
+    assert (decided, python) == ({}, [])
+    levels, python = nrf.running_levels(
+        [(sh, i, s.ship_running_lights[i]) for sh, i in pairs], {}, 0.0)
+    assert python == []
+    assert levels[_iid(17)] == 0.0 and _iid(18) in levels
+    refused = {"no_row": 1, "dropped_ref": 0}
+    assert nrf.refusals()["cloak"] == refused
+    assert nrf.refusals()["running_lights"] == refused
+    c = nrf.counts()
+    for item in ("cloak", "running_lights"):
+        assert (c[item]["native_ships"], c[item]["python_ships"]) == (1, 0)
 
 
 # ── Item A: the ship render feed (Task 5) ───────────────────────────────────
@@ -589,11 +605,12 @@ def test_reused_iid_pushes_first_frame(monkeypatch, make_iid):
         App.g_kSetManager._sets.pop("RfdReuse", None)
 
 
-def test_rowless_ship_takes_python_and_pushes_afresh(monkeypatch, make_iid):
+def test_rowless_ship_is_refused_and_pushes_afresh_with_a_row(monkeypatch,
+                                                            make_iid):
     """A ship left with no row (row-less via forget_rows (3e Task 6); the
-    mirror wipe empties the native cache): the ship takes the Python path
-    and, its path having changed, pushes afresh (spec §6 call 8)."""
-    log = _NativeLog(monkeypatch)
+    mirror wipe empties the native cache) is refused (Stage 3e Task 6):
+    nothing is pushed for it and its path does not change. Its row back,
+    it pushes everything afresh natively (the cache forgot it)."""
     a, b = ShipClass_Create("A"), ShipClass_Create("B")
     ia, ib = make_iid(), make_iid()
     scene = rd.ShipScene({a: ia, b: ib})
@@ -602,11 +619,15 @@ def test_rowless_ship_takes_python_and_pushes_afresh(monkeypatch, make_iid):
     forget_row(a)
     assert _h.render_feed_ships_cached() == 0
     got = rd.ship_pushes(scene, 1)
+    assert rd._key(ia) not in got, got
+    assert nrf.refusals()["ships"] == {"no_row": 1, "dropped_ref": 0}
+    c = nrf.counts()["ships"]
+    assert (c["python_ships"], c["path_changes"]) == (0, 0), c
+    native_combat.register(a, "Object")
+    got = rd.ship_pushes(scene, 2)
     ops = [op[0] for op in got[rd._key(ia)]]
-    # The reset puts the live flag back to the native default; the Python
-    # path then pushes everything once.
-    assert ops == ["live", "emissive", "sim_source", "track"], ops
-    assert nrf.counts()["ships"]["path_changes"] == 1
+    assert ops[:2] == ["emissive", "sim_source"], ops
+    assert nrf.refusals()["ships"]["no_row"] == 1
 
 
 def test_ships_row_the_binding_keeps_rejecting_resets_once(monkeypatch,
@@ -1224,16 +1245,18 @@ def test_glow_getter_override_runs_python(make_iid):
     _ships_ok(scene, 4, glow_python=1)
 
 
-def test_glow_rowless_region_resets_once(monkeypatch, make_iid):
+def test_glow_rowless_region_is_refused(monkeypatch, make_iid):
     """A region subsystem left with no row (row-less via forget_rows (3e
-    Task 6); the mirror wipe empties the native state): the ship's glow
-    takes the Python path with a fresh controller state (everything pushed
-    once), and no frame after resets it again."""
-    log = _NativeLog(monkeypatch)
+    Task 6); the mirror wipe empties the native state): the ship's glow is
+    refused every frame (refusals dropped_ref; Stage 3e Task 6, before it
+    took the Python path): nothing pushed, no Python body. The other ship
+    re-registers through one Python frame (the wipe emptied its native
+    state: a binding fallback, then the Python -> native reset), so the
+    glow item counts exactly two path changes."""
     s, other = _glow_ship("S"), _glow_ship("O")
     iid, io = make_iid(), make_iid()
     scene = rd.ShipScene({s: iid, other: io}, player=s)
-    ctrl = _add_glow(scene, s)
+    _add_glow(scene, s)
     _add_glow(scene, other)
     before = _h.render_feed_glow_cached()
     for f in range(3):
@@ -1241,11 +1264,44 @@ def test_glow_rowless_region_resets_once(monkeypatch, make_iid):
     assert _h.render_feed_glow_cached() == before + 2
     forget_row(s.GetSensorSubsystem())
     assert _h.render_feed_glow_cached() == 0
-    got = rd.ship_pushes(scene, 3)
-    dims = [op for op in got[(rd._key(iid), "glow")] if op[0] == "glow_dim"]
-    assert len(dims) == len(ctrl._regions), "fresh state: every region"
-    for f in range(4, 8):
+    nrf.reset_counts(keep_paths=True)
+    for f in range(3, 8):
         assert (rd._key(iid), "glow") not in rd.ship_pushes(scene, f)
+    assert nrf.refusals()["glow"] == {"no_row": 0, "dropped_ref": 5}
+    c = nrf.counts()["glow"]
+    assert c["path_changes"] == 2, c
+    # O: one fallback frame (3), then native (4-7); S in neither.
+    assert (c["python_ships"], c["native_ships"]) == (1, 4), c
+
+
+def test_glow_region_max_condition_the_row_cannot_hold_is_refused(make_iid):
+    """Stage 3e Task 3's carry, done in Task 6: a region subsystem whose
+    Property holds a MaxCondition its row could not keep (MaxCondition_ok
+    0: the binding's read is an UnnamedRef) refuses the ship's glow
+    (refusals dropped_ref), never the Python body; a good value back, it
+    is stepped natively again."""
+    from engine.appc.properties import SubsystemProperty
+    s = _glow_ship("S")
+    iid = make_iid()
+    scene = rd.ShipScene({s: iid}, player=s)
+    sensors = s.GetSensorSubsystem()
+    prop = SubsystemProperty("Sensors")
+    prop.SetMaxCondition(100.0)
+    sensors.SetProperty(prop)
+    _add_glow(scene, s)
+    rd.ship_pushes(scene, 0)
+    assert nrf.counts()["glow"]["native_ships"] == 1
+    prop.SetMaxCondition("abc")
+    assert _h.combat_dump(prop.__dict__["_nslot"])["MaxCondition_ok"] == 0
+    nrf.reset_counts(keep_paths=True)
+    for f in range(1, 4):
+        assert (rd._key(iid), "glow") not in rd.ship_pushes(scene, f)
+    assert nrf.refusals()["glow"] == {"no_row": 0, "dropped_ref": 3}
+    c = nrf.counts()["glow"]
+    assert (c["python_ships"], c["path_changes"]) == (0, 0), c
+    prop.SetMaxCondition(100.0)
+    rd.ship_pushes(scene, 4)
+    assert nrf.counts()["glow"]["native_ships"] == 1
 
 
 def test_glow_rejected_row_registers_once(monkeypatch, make_iid):
@@ -1264,7 +1320,7 @@ def test_glow_rejected_row_registers_once(monkeypatch, make_iid):
         _h, "render_feed_glow_register",
         lambda *a, **k: calls.append(1) or real(*a, **k))
     monkeypatch.setattr(_h, "render_feed_glow_update",
-                        lambda rows, *a, **k: list(range(len(rows))))
+                        lambda rows, *a, **k: (list(range(len(rows))), []))
     for f in range(5):
         got = nrf.glow([(s, iid)], {iid: ctrl}, s, 0.1 * f, 0.0, None)
         assert [g[:2] for g in got] == [(s, iid)], "Python still renders it"
@@ -1711,7 +1767,9 @@ def test_emitters_follow_a_new_list_and_a_rowless_subsystem(make_iid,
     """A new session list (the SPV's refresh_ship_emitters, any assignment)
     registers afresh; a subsystem left with no row (row-less via
     forget_rows (3e Task 6); the mirror wipe empties the store) makes the
-    instance register again and, its subsystem row-less, run Python."""
+    instance register again and, its subsystem row-less, be refused (Stage
+    3e Task 6: refusals dropped_ref, no light and no Python body); the
+    other ship's lights are native as ever."""
     scene = _emit_scene(make_iid, viewed, ("A", "B"))
     a = list(scene.ship_instances)[0]
     ia = scene.ship_instances[a]
@@ -1728,7 +1786,19 @@ def test_emitters_follow_a_new_list_and_a_rowless_subsystem(make_iid,
     assert [d["intensity"] for d in _of(lights, 0, ia)] == [5.0]
     forget_row(sensors)
     assert _h.render_feed_emitters_cached() == 0
-    _emit_ok(scene, 3, expect_python=1)
+    b = list(scene.ship_instances)[1]
+    ib = scene.ship_instances[b]
+    nrf.reset_counts(keep_paths=True)
+    for _ in range(3):
+        got = nrf.emitter_lights(scene.ship_instances, scene.ship_emitters,
+                                 scene.player)
+        assert _of([got], 0, ia) == []
+        assert len(_of([got], 0, ib)) == len(
+            host_loop._build_emitter_light_render_data(
+                {b: ib}, scene.ship_emitters, player=scene.player))
+    assert nrf.refusals()["emitters"] == {"no_row": 0, "dropped_ref": 3}
+    c = nrf.counts()["emitters"]
+    assert (c["python_ships"], c["native_ships"]) == (0, 3), c
 
 
 class _EmitSession:

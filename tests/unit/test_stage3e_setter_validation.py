@@ -271,15 +271,22 @@ def test_sdk_setters_normalise_before_validation(row):
     """The SDK-facing setters normalise before the descriptor sees the
     value, so 3e's validation never meets what a setter accepted. Recorded
     on the base commit 4edec5634 (with a row and with none): SetMaxCondition("5") reads
-    5.0 max and condition, SetRadius("2") 2.0 (subsystem and ship), a
+    5.0 max and condition (with a row; row-less it is a refusal since Stage
+    3e Task 6), SetRadius("2") 2.0 (subsystem and ship), a
     phaser system's SetPowerLevel(1.0) 1 (row 1); every row kept."""
     sub = ShipSubsystem("S")
     ship = _ship()
     phasers = PhaserSystem("P")
     _maybe_forget(row)
     sub.SetMaxCondition("5")
-    assert sub.GetMaxCondition() == 5.0
-    assert sub.GetCondition() == 5.0
+    if row:
+        assert sub.GetMaxCondition() == 5.0
+        assert sub.GetCondition() == 5.0
+    else:
+        # Stage 3e Task 6: a row-less subsystem's SetMaxCondition is a
+        # refusal (damage_refusals no_row): nothing changes.
+        assert sub.GetMaxCondition() == 1.0
+        assert nc.damage_refusals() == {"no_row": 1}
     sub.SetRadius("2")
     assert sub.GetRadius() == 2.0
     ship.SetRadius("2")

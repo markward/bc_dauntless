@@ -14,7 +14,7 @@ import App  # noqa: F401  (loads the engine shim)
 from engine import hull_visibility
 from engine.host_loop import _push_cloak_refraction
 from engine.appc.subsystems import CloakingSubsystem
-from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers.subsystem_stage import ship_for, tick_subsystem
 
 
 import pytest
@@ -39,12 +39,12 @@ class _FakeRenderer:
         self.cloak_ships = list(ships)
 
 
-class _FakeShip:
-    def __init__(self, cloak=None):
-        self._cloak = cloak
-
-    def GetCloakingSubsystem(self):
-        return self._cloak
+def _FakeShip(cloak=None):
+    """A real ShipClass holding `cloak` (ship_for): the render feed decides
+    a ship's cloak from its mirror row, and a row-less duck-typed fake is a
+    refusal since native App layer Stage 3e Task 6 (nothing drawn)."""
+    from engine.appc.ships import ShipClass
+    return ship_for(cloak) if cloak is not None else ShipClass()
 
 
 class _FakeSession:

@@ -323,7 +323,8 @@ def test_severed_parts_are_pushed(scene):
     assert _row(bop)["art_detached"] == []
     assert part_severance.sever(bop, None, "left wing") == "left wing"
     assert _row(bop)["art_detached"] == ["left wing"]
-    forget_row(bop)
+    # The sever's queued entry is skipped as gone: not what this pins.
+    forget_row(bop, pending_ok=True)
     nc.register(bop, "Object")
     assert _row(bop)["art_detached"] == ["left wing"]
     part_severance.reset_ship(bop)

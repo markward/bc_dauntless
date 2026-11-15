@@ -33,10 +33,10 @@ using Mat3 = std::array<double, 9>;  // row-major, TGMatrix3's m00..m22
 constexpr double kModelSpace = 0.0;
 constexpr int64_t kModelSpaceI = 0;
 
-// The row is not the kernel's: NoRow and DroppedRef stop PythonRow at it
-// (the live Python reference row flies the ship until Stage 3e); every
-// other reason is a refusal (the row is passed over, nothing of it
-// written).
+// A row the kernel does not answer: every reason is a refusal (the row is
+// passed over, nothing of it written). NoRow and DroppedRef (a row-less
+// ship, or one whose impulse engine or pod has no row) were the Python
+// reference row's until native App layer Stage 3e Task 6 (our design).
 struct ToPython {
     MotionReason reason;
 };
@@ -455,8 +455,8 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
 //
 // An impulse-engine or pod ref the mirror cannot name (-2: a referent with
 // no row, which since Stage 3e only a test fake or a test's forget_rows
-// makes) or whose row is gone is DroppedRef: the ship's Python row until
-// Stage 3e Task 6, as for a row-less ship (our design, Stage 3c fix round 1).
+// makes) or whose row is gone is DroppedRef: a refusal, as for a row-less
+// ship (native App layer Stage 3e Task 6; our design).
 const SubsystemRow* ies_of(const Mirror& m, const ObjectRow& o) {
     const int64_t ref = o._impulse_engine_subsystem;
     if (ref == -1) return nullptr;
@@ -808,7 +808,7 @@ MotionResult walk_rows(Mirror& m, dauntless::TransformStore& store,
         throw std::invalid_argument("combat motion: begin " +
                                     std::to_string(begin) + " outside the " +
                                     std::to_string(n) + " rows");
-    MotionResult r{MotionStop::Done, n, MotionReason::None, {}, {}};
+    MotionResult r{MotionStop::Done, n, {}, {}};
     // Traced: at most one write per row, reserved up front, so commit's
     // append never allocates (and never throws) after a row's store and
     // mirror writes.
@@ -818,13 +818,6 @@ MotionResult walk_rows(Mirror& m, dauntless::TransformStore& store,
         try {
             p = plan_row(i);
         } catch (const ToPython& e) {
-            if (e.reason == MotionReason::NoRow ||
-                e.reason == MotionReason::DroppedRef) {
-                r.stop = MotionStop::PythonRow;
-                r.at = i;
-                r.reason = e.reason;
-                return r;
-            }
             r.refused.push_back({i, e.reason});
             continue;
         } catch (const UnnamedRef&) {
@@ -832,13 +825,12 @@ MotionResult walk_rows(Mirror& m, dauntless::TransformStore& store,
             // (impulse_fractions and the _is_offline / _out_of_action it
             // calls: a subsystem's _parent_subsystem, _parent_ship or
             // _property) that the mirror cannot name (-2) or whose row is
-            // gone. A dropped ref, as ies_of's: the ship's Python row, never
-            // a refusal, which would freeze it for the rest of the mission
-            // (our design, Stage 3c final fix wave, review M-5).
-            r.stop = MotionStop::PythonRow;
-            r.at = i;
-            r.reason = MotionReason::DroppedRef;
-            return r;
+            // gone, or a Property MaxCondition the row could not hold
+            // (MaxCondition_ok 0, Stage 3e Task 3). A dropped ref, as
+            // ies_of's: refused (native App layer Stage 3e Task 6; our
+            // design).
+            r.refused.push_back({i, MotionReason::DroppedRef});
+            continue;
         } catch (const std::invalid_argument&) {
             // Any other "answer in Python" of a helper (a parent ship that
             // is not a ShipClass row): Unrepresentable.

@@ -405,8 +405,8 @@ suspected subsystem fault can no longer be A/B'd against a Python copy. Look
 instead at `native_subsystems.skip_counts()` and the stderr `native subsystems:
 ... skipped` lines. A piece the mirror cannot run (a dropped row, an unnamed
 subsystem) is skipped, not run, and is counted and logged once per (piece,
-reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit failure. (Articulation is the exception: a ship with no mirror row runs the
-Python `tick_ship` until Stage 3e, counted `articulation_python_ticks`.) The
+reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit failure. (A ship with no mirror row is an articulation refusal too since Stage 3e Task 6,
+counted `articulation_refusals()["no_row"]`; no Python `tick_ship` runs.) The
 scene invariants assert zero skips; nothing records the stage; a unit test ticks
 its own ships through `tests/helpers/subsystem_stage.py`, which fails on any
 skip. The shield cadence above is unchanged.
@@ -435,8 +435,10 @@ be A/B'd against a Python copy; compare against `tests/helpers/oracle_motion.py`
 it, under `gl.rock_motion`). Articulation is a native
 step at the end of the subsystem walk; its render push (node overrides) and
 hull-piece sync run after the set's walk, still the same tick. Counters:
-`motion_refusals`, `motion_python_rows` (`no_row`, `dropped_ref`),
-`motion_warp_rows`, `articulation_refusals`, `articulation_python_ticks`,
+`motion_refusals` (with `no_row` and `dropped_ref` since Stage 3e Task 6,
+which deleted `motion_python_rows` and `articulation_python_ticks`: a
+row-less ship holds still, is not articulated and its AI tree is not
+walked), `motion_warp_rows`, `articulation_refusals`,
 `ai_driver.roster_refusals()`; each reads 0 in stock scenes except the warp
 rows during an in-system warp. A motion input the kernel cannot represent (an
 int or string speed) holds the ship still that tick instead of flying Python's

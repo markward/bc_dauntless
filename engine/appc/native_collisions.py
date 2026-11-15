@@ -3,14 +3,13 @@ spec docs/superpowers/specs/2026-11-12-native-app-stage1-collisions-design.md).
 
 ``collisions.tick_collisions`` always calls ``tick``. There is no switch:
 the A/B switch ``DAUNTLESS_NATIVE_COLLISIONS`` was deleted when the stage
-closed (live-verified and measured, SIG-233). The Python loop
-(``collisions._tick_python``) stays only as the whole-frame fallback below;
-its frozen reference copy is tests/helpers/collision_oracle.py. The counts
-reset per mission (``host_loop.reset_mission_state``).
+closed (live-verified and measured, SIG-233). The Python loop's frozen
+reference copy is tests/helpers/collision_oracle.py. The counts reset per
+mission (``host_loop.reset_mission_state``).
 
 THE DRIVER (``tick``). The roster is ``collisions.iter_collidables()``,
-unchanged (design section 6 call 8), held in a list for the whole step so
-no object it names is freed mid-step. Each entry is a (kind, key) of the C++
+unchanged (design section 6 call 8) less its refused entries (below), held
+in a list for the whole step so no object it names is freed mid-step. Each entry is a (kind, key) of the C++
 collision store: a mirror Object handle, or a debris chunk's key (its pose
 row pushed here first, so a chunk spawned after ``debris_chunk.tick`` has
 one). Then the native step (native/src/combat/src/collision_step.cc):
@@ -37,11 +36,17 @@ one). Then the native step (native/src/combat/src/collision_step.cc):
 * A chunk's moves are written back to ``chunk._loc`` (a new ``TGPoint3``,
   as ``SetTranslateXYZ``) before each record's side effects and at the end.
 
-WHOLE-FRAME PYTHON (counted ``python_frames``): a roster entry with no key
-(a duck-typed double, the mirror not live) runs the frame's Python loop
-(``collisions._tick_python``); a body the native snapshot cannot take runs
-the frame's pairs in Python (``collisions.resolve_collisions``) after the
-native overlay step, so no overlay is applied twice.
+A ROSTER ENTRY WITH NO KEY (neither a mirror row nor a chunk key: only a
+test's forget_rows or an unregistered double since native_combat._drop
+went) is a REFUSAL (native App layer Stage 3e Task 6, our design; before,
+the whole frame ran the Python loop): it is left out of the frame -- no
+overlay step, no pair -- counted ``refusals()["no_row"]`` and logged once;
+the rest of the frame runs natively.
+
+WHOLE-FRAME PYTHON (counted ``python_frames``): a body the native snapshot
+cannot take runs the frame's pairs in Python
+(``collisions.resolve_collisions``) after the native overlay step, so no
+overlay is applied twice.
 """
 from __future__ import annotations
 
@@ -55,6 +60,8 @@ IMPACT, GRIND, ASK = 1, 2, 3
 _COUNT_KEYS = ("native_frames", "python_frames", "impacts", "grinds", "asks")
 _counts: dict = {k: 0 for k in _COUNT_KEYS}
 _ask_reasons: dict = {}
+#: Roster entries refused, by reason (module docstring): "no_row".
+_refusals: dict = {"no_row": 0}
 _logged: set = set()
 
 
@@ -64,9 +71,18 @@ def counts() -> dict:
     return out
 
 
+def refusals() -> dict:
+    """Roster entries refused since the last reset, every reason present:
+    {"no_row": entries with neither a mirror row nor a chunk key, left out
+    of their frame}. 0 in the stock scenes."""
+    return dict(_refusals)
+
+
 def reset_counts() -> None:
     for k in _COUNT_KEYS:
         _counts[k] = 0
+    for k in _refusals:
+        _refusals[k] = 0
     _ask_reasons.clear()
 
 
@@ -148,16 +164,17 @@ def tick(dt: float, ship_instances=None) -> list:
     from engine.dev_combat_cheats import (disable_collisions_active,
                                           disable_npc_shields_active)
     h = nc._h
-    objects = list(C.iter_collidables())
+    objects = []
     kinds, keys = [], []
     chunks: dict = {}
     sets = list(_manager_sets())
-    for o in objects:
+    for o in C.iter_collidables():
         d = o.__dict__
         ck = d.get("_ckey")
         if ck is not None:
             collision_state.push_chunk(o)
             chunks[ck] = o
+            objects.append(o)
             kinds.append(1)
             keys.append(ck)
             s = d.get("_containing_set")
@@ -166,11 +183,14 @@ def tick(dt: float, ship_instances=None) -> list:
             continue
         slot = d.get("_nslot")
         if slot is None:
-            _counts["python_frames"] += 1
-            _log_once(("no-key", type(o).__name__),
-                      "a %s with no mirror row or chunk key: this frame's "
-                      "collisions run in Python" % type(o).__name__)
-            return C._tick_python(objects, dt, ship_instances)
+            # No key: refused, left out of the frame (module docstring).
+            _refusals["no_row"] += 1
+            nc._log_once(("collisions-no-row", type(o).__name__),
+                         "native collisions: refused a %s with no mirror "
+                         "row or chunk key (refusals no_row): it is left "
+                         "out of the frame" % type(o).__name__)
+            continue
+        objects.append(o)
         kinds.append(0)
         keys.append(slot)
     npc_off = bool(disable_npc_shields_active())

@@ -7,6 +7,11 @@ These tests patch the specific host_io.NAME wrapper and assert the damage path
 drives it — the same idiom Tasks 2 & 3 established for the input/window pollers
 and the 6 VFX setters.
 """
+# Their targets are duck-typed fakes with no mirror row: since native App
+# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
+# no_row, the call does nothing), so these pin the Python body itself,
+# combat._apply_hit (kept: the class / unrepresentable / reentrant /
+# pre-configure path).
 import pytest
 
 from engine import host_io
@@ -64,7 +69,7 @@ def test_apply_hit_shield_hit_routes_through_host_io(monkeypatch):
 
     ship = _Ship(_Shield(front_charge=1000.0))
     point = TGPoint3(0.0, 1.0, 0.0)  # FRONT face — body +Y.
-    combat.apply_hit(ship, damage=30.0, hit_point=point, source=None,
+    combat._apply_hit(ship, damage=30.0, hit_point=point, source=None,
                      normal=None, ship_instances={ship: 77},
                      weapon_type="torpedo")
     effect_queue.boundary()             # the tick boundary
@@ -94,7 +99,7 @@ def test_apply_hit_shield_flash_skipped_without_instance(monkeypatch):
     monkeypatch.setattr(host_io, "hull_damage_add_body", lambda *a, **k: None)
 
     ship = _Ship(_Shield(front_charge=1000.0))
-    combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0.0, 1.0, 0.0),
+    combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0.0, 1.0, 0.0),
                      source=None, normal=None, ship_instances=None,
                      weapon_type="torpedo")
     effect_queue.boundary()             # the tick boundary

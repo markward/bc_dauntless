@@ -61,7 +61,7 @@ def test_combat_scene_runs_every_piece_natively():
     ships = int(SHIPS) + 1
     assert rigged < ships, "the scene needs rigless ships too"
     assert counts["articulation"] == rigged * TICKS, (counts, rigged)
-    assert counts["articulation_python_ticks"] == 0, counts
+    assert "articulation_python_ticks" not in counts, counts   # 3e Task 6
     assert counts["entries"] > 0, counts
     for kind in ("CLOAK_DONE", "DECLOAK", "REPAIR_CANNOT",
                  "REPAIR_DONE", "SHIELD_CROSS", "BATTERY_CROSS"):

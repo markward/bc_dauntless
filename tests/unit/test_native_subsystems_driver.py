@@ -62,8 +62,7 @@ def _spy(mp, calls):
 def test_nothing_comes_back_to_python():
     """Every shield, power, cloak, repair and articulation piece is native:
     each rigged ship is articulated natively every stage, no Python
-    tick_ship runs for a ship with a row, and nothing is skipped or
-    refused."""
+    tick_ship runs, and nothing is skipped or refused."""
     from engine.appc.ship_iter import iter_non_rock_ships
     calls = []
     with pytest.MonkeyPatch.context() as mp:
@@ -78,12 +77,12 @@ def test_nothing_comes_back_to_python():
     assert len(names) == 3, names
     assert counts["stages"] == TICKS, counts
     assert counts["articulation"] == 3 * TICKS, counts
-    assert counts["articulation_python_ticks"] == 0, counts
+    assert "articulation_python_ticks" not in counts, counts
     assert counts["sessions"] == TICKS, counts
     assert calls == []
     assert native_subsystems.skip_counts() == {}
     assert native_subsystems.articulation_refusals() == {
-        "rig": 0, "state": 0, "math": 0}
+        "rig": 0, "state": 0, "math": 0, "no_row": 0}
 
 
 def _after_walk_hook(mp, fn):
@@ -136,8 +135,8 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     """Ruling R8-2: a ship with no row while it lives on (row-less via
     forget_rows (3e Task 6): since Stage 3e only a test can make one) has
     no Python stage to go to: its shield, power, cloak and repair pieces
-    are SKIPPED, counted and logged once; its articulation runs the live Python
-    tick_ship instead (until Stage 3e; counted articulation_python_ticks).
+    are SKIPPED, counted and logged once; its articulation is a refusal
+    (Stage 3e Task 6, articulation_refusals no_row): no Python tick_ship.
     Ship 0's render push (after the walk) forgets ship 0's own row and a
     later ship's: nothing is skipped that tick (the walk was over), and
     both are NO_ROW the next (no Python runs inside a walk, so no row is
@@ -154,7 +153,9 @@ def test_a_dropped_row_skips_its_pieces(capsys):
         def drop(ship):
             if ship is ships[0] and not dropped:
                 for s in (ships[0], ships[2]):
-                    forget_row(s)
+                    # After the walk: its queued entries are skipped as
+                    # gone (not what this pins).
+                    forget_row(s, pending_ok=True)
                     dropped.append(s.__dict__.get("_nslot"))
         _after_walk_hook(mp, drop)
         native_subsystems.reset_counts()
@@ -168,14 +169,11 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     # cloak) is still one skip: the ship's row is what the walk could not
     # read.
     assert skips == dict([((p, "NO_ROW"), 2) for p in four]), skips
-    # Articulation ran for every ship on both ticks: natively for every row,
-    # in Python for the two row-less ships on tick 2, in roster order.
+    # Articulation ran natively for every row on both ticks; the two
+    # row-less ships on tick 2 were refused, with no Python tick_ship.
     assert counts["articulation"] == len(ships) + 1, counts
-    assert counts["articulation_python_ticks"] == 2, counts
-    assert calls == [("articulation", ships[0].GetName(),
-                      game_loop.TICK_DELTA),
-                     ("articulation", ships[2].GetName(),
-                      game_loop.TICK_DELTA)], calls
+    assert native_subsystems.articulation_refusals()["no_row"] == 2
+    assert calls == [], calls
     err = capsys.readouterr().err
     assert err.count("skip NO_ROW)") == len(four), err
     # Logged ONCE per (piece, reason), however often it recurs -- and the
@@ -198,7 +196,8 @@ def test_a_skip_is_an_audit_failure():
         _world(mp, audit=True)
         ship = list(iter_non_rock_ships())[1]
         gen = ship.GetShields()
-        forget_row(gen)
+        # The world's queued entries are skipped as gone (not pinned here).
+        forget_row(gen, pending_ok=True)
         nc._failures.clear()
         native_subsystems.reset_counts()
         game_loop._update_ship_subsystems()

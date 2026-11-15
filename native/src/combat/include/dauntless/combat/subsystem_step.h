@@ -240,9 +240,9 @@
 // render push) and whose flag flipped (flag_flipped: the driver's
 // hull-piece sync), and the refusals (art_refusals). The state is the
 // row's own (Stage 3c Task 13: OWNED; Python reads it through
-// native_combat.OwnedPoseMap). A ship with no row keeps the Python
-// tick_ship until Stage 3e (spec §4.3): the driver runs it for a NO_ROW
-// skip's ship. `articulate` false (the frozen oracle's arm only, tests/
+// native_combat.OwnedPoseMap). A ship with no row is the driver's
+// articulation refusal (a NO_ROW skip's ship: articulation_refusals no_row;
+// native App layer Stage 3e Task 6). `articulate` false (the frozen oracle's arm only, tests/
 // helpers/oracle_articulation.py) leaves the piece out.
 
 namespace dauntless::combat {

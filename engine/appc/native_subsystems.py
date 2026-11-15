@@ -31,15 +31,14 @@ set's objects when the stage reaches that set). Per set:
    has_posed_parts and pose table. The pose state is the row's own (Task
    13: ``native_combat.OwnedPoseMap``); nothing is copied back.
 2. After the walk, in roster order (Python, as tick_ship's side effects ran
-   after it before; spec §6.4): a ship with no row runs the live Python
-   ``articulation.tick_ship`` until Stage 3e (spec §4.3; counted
-   ``articulation_python_ticks``); for a ship whose pose moved, its table's
-   names recorded and, on a flag flip, its hull pieces re-synced
-   (``native_combat.art_after_step``), then the render push
-   (``pose_sink.notify``). Ships are matched by the handles the walk ran
-   with: a row an earlier ship's after-walk Python dropped has handed its
-   pose state back into the ship's ``__dict__`` (hand_back_owned), and the
-   ship's render push still runs that tick.
+   after it before; spec §6.4): a ship with no row is a REFUSAL (native App
+   layer Stage 3e Task 6, our design; before, the live Python
+   ``articulation.tick_ship`` ran for it): its parts hold their pose,
+   counted ``articulation_refusals()["no_row"]`` and logged once; for a
+   ship whose pose moved, its table's names recorded and, on a flag flip,
+   its hull pieces re-synced (``native_combat.art_after_step``), then the
+   render push (``pose_sink.notify``). Ships are matched by the handles
+   the walk ran with.
 
 Then ONCE, after every set: ``effect_queue.flush(boundary=False)`` delivers
 the queued events (the damage kinds stay held for the boundary). So a
@@ -62,7 +61,7 @@ back into the Python objects, and a Python read is a read of the row.
 """
 import sys
 
-from engine.appc import articulation, effect_queue, native_combat, pose_sink
+from engine.appc import effect_queue, native_combat, pose_sink
 from engine.appc import ship_iter
 from engine.appc.ship_iter import iter_non_rock_ship_sets
 from engine.core import frame_profiler as _prof
@@ -76,14 +75,12 @@ except ImportError:     # pragma: no cover -- a build without the module
 # ── The counts ───────────────────────────────────────────────────────────────
 
 #: "articulation": rigged ships the native articulation step ran for, per
-#: stage (a refused ship is not counted); "articulation_python_ticks": the
-#: live Python tick_ship run for a ship with no row (Stage 3c Task 12; 0 in
-#: every stock scene).
-_counts = {"stages": 0, "sessions": 0, "articulation": 0, "entries": 0,
-           "articulation_python_ticks": 0}
+#: stage (a refused ship is not counted).
+_counts = {"stages": 0, "sessions": 0, "articulation": 0, "entries": 0}
 #: The articulation step's refusals by reason (articulation_step.h THE
-#: REFUSALS): ships that held their pose that stage.
-_art_refusals = {"rig": 0, "state": 0, "math": 0}
+#: REFUSALS, and "no_row": a ship with no mirror row, Stage 3e Task 6):
+#: ships that held their pose that stage.
+_art_refusals = {"rig": 0, "state": 0, "math": 0, "no_row": 0}
 #: What each refusal means, for its one log line.
 _ART_REFUSAL_TEXT = {
     "rig": "its leaf's rig could not be pushed (articulation_refusals "
@@ -92,6 +89,7 @@ _ART_REFUSAL_TEXT = {
              "'state')",
     "math": "its step would raise in Python (articulation_refusals "
             "'math')",
+    "no_row": "it has no mirror row (articulation_refusals 'no_row')",
 }
 #: The entries the walks queued, by kind name (event_counts()).
 _event_counts: dict = {}
@@ -154,8 +152,9 @@ def reset_counts() -> None:
 
 def articulation_refusals() -> dict:
     """The articulation step's refusals since the last reset, every reason
-    present: {"rig" | "state" | "math": ships refused} (articulation_step.h
-    THE REFUSALS). Every one is 0 in the stock scenes."""
+    present: {"rig" | "state" | "math": ships refused (articulation_step.h
+    THE REFUSALS) | "no_row": ships with no mirror row (Stage 3e Task 6)}.
+    Every one is 0 in the stock scenes."""
     return dict(_art_refusals)
 
 
@@ -281,24 +280,22 @@ def _step_set(ships, dt) -> None:
     if refused:
         _art_refused(refused, ships)
     rowless = {pos for pos, _piece, why, _sub in skips if why == _NO_ROW}
+    if rowless:
+        _art_refused([(pos, "no_row") for pos in sorted(rowless)], ships)
     moved = session.pose_changed
-    if rowless or moved:
-        _after_walk(ships, handles, dt, rowless, set(moved),
+    if moved:
+        _after_walk(ships, handles, rowless, set(moved),
                     set(session.flag_flipped))
 
 
-def _after_walk(ships, handles, dt, rowless, moved, flipped) -> None:
+def _after_walk(ships, handles, rowless, moved, flipped) -> None:
     """The set's articulation work left to Python, in roster order (module
     docstring, step 2): every one of them is what tick_ship did for that
     ship before, in the same place. `handles` are the ones the walk ran
-    with, never re-read: an earlier ship's after-walk Python may have
-    dropped a later ship's row since."""
+    with, never re-read. A row-less ship (`rowless`) was refused."""
     nc = native_combat
     for pos, ship in enumerate(ships):
         if pos in rowless:
-            # Row-less until Stage 3e (spec §4.3): the live Python step.
-            _counts["articulation_python_ticks"] += 1
-            articulation.tick_ship(ship, dt)
             continue
         h = handles[pos]
         if h in moved:

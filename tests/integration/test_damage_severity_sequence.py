@@ -6,6 +6,11 @@ Mocks the renderer and audio; asserts mutual-exclusivity (no tick has
 both a shield_hit call and a hit_vfx descriptor pushed for the same
 impact) and asserts the severity sequence.
 """
+# Their targets are duck-typed fakes with no mirror row: since native App
+# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
+# no_row, the call does nothing), so these pin the Python body itself,
+# combat._apply_hit (kept: the class / unrepresentable / reentrant /
+# pre-configure path).
 import pytest
 
 from engine import host_io
@@ -192,7 +197,7 @@ def test_severity_sequence_shield_then_hull_then_critical(setup):
     for tick in range(10):
         host_before = len(host.shield_hit_calls)
         snap_before = hit_vfx.snapshot()
-        combat.apply_hit(ship, damage=30.0, hit_point=point,
+        combat._apply_hit(ship, damage=30.0, hit_point=point,
                           source=None,
                           normal=TGPoint3(0.0, 1.0, 0.0),
                           ship_instances=ship_instances)
@@ -212,7 +217,7 @@ def test_camera_shake_fires_only_when_target_is_player(setup, monkeypatch):
     # Re-confirm ship IS player → energy should accumulate.
     camera_shake.reset()
     for _ in range(5):
-        combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+        combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                           source=None,
                           normal=None,
                           ship_instances=ship_instances)
@@ -232,7 +237,7 @@ def test_camera_shake_fires_only_when_target_is_player(setup, monkeypatch):
 
     camera_shake.reset()
     for _ in range(5):
-        combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+        combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                           source=None,
                           normal=None,
                           ship_instances=ship_instances)

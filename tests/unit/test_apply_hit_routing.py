@@ -8,7 +8,12 @@ import types
 import pytest
 
 from engine.appc.math import TGPoint3
-from engine.appc.combat import apply_hit
+# Their targets are duck-typed fakes with no mirror row: since native App
+# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
+# no_row, the call does nothing), so these pin the Python body itself,
+# combat._apply_hit (kept: the class / unrepresentable / reentrant /
+# pre-configure path).
+from engine.appc.combat import _apply_hit as apply_hit
 from engine.appc.events import ET_WEAPON_HIT
 from engine.appc import effect_queue
 
@@ -157,7 +162,7 @@ def test_apply_hit_calls_dispatch_with_absorbed_shields(monkeypatch):
     monkeypatch.setattr(hit_feedback, "dispatch", spy)
 
     ship = _make_ship_with_full_shield(face_charge=100.0)
-    combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+    combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                      source=None,
                      normal=TGPoint3(0, -1, 0))
     effect_queue.boundary()             # the tick boundary
@@ -180,7 +185,7 @@ def test_apply_hit_calls_dispatch_with_hull_bleed(monkeypatch):
     monkeypatch.setattr(hit_feedback, "dispatch", spy)
 
     ship = _make_ship_with_full_shield(face_charge=10.0)
-    combat.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+    combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                      source=None,
                      normal=None)
     effect_queue.boundary()             # the tick boundary
@@ -210,7 +215,7 @@ def test_apply_hit_dispatch_captures_subsystem_transition(monkeypatch):
                                           initial_dis=False,
                                           final_dmg=True,
                                           final_dis=True)
-    combat.apply_hit(ship, damage=50.0, hit_point=TGPoint3(0, 1, 0),
+    combat._apply_hit(ship, damage=50.0, hit_point=TGPoint3(0, 1, 0),
                      source=None,
                      normal=None)
     effect_queue.boundary()             # the tick boundary

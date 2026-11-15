@@ -929,8 +929,8 @@ def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
     `_push_cloak_refraction`. The native item D (engine/appc/
     native_render_feed.py, native App layer Stage 2) reads the level from
     the combat mirror and takes the fraction from it; without it (None)
-    every ship runs `_running_level_python`, as do gated, row-less and
-    SPV-previewed ships.
+    every ship runs `_running_level_python`, as do gated and SPV-previewed
+    ships (a row-less one is refused: level 0.0; Stage 3e Task 6).
     """
     lit = getattr(session, "ship_running_lights", None)
     if not lit:
@@ -977,7 +977,7 @@ def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
 
 def _running_level_python(ship, iid, phase, now) -> float:
     """One ship's running-light level, in Python: the per-ship fallback of
-    the native item D (a gated, row-less or SPV-previewed ship) and, with
+    the native item D (a gated or SPV-previewed ship) and, with
     the native render feed off, every ship."""
     from engine.appc import running_lights
     frac = 0.0
@@ -1017,8 +1017,8 @@ def _push_cloak_refraction(r, session, player) -> None:
 
     The decision per ship is native (item C, engine/appc/native_render_feed
     .py, native App layer Stage 2: read from the combat mirror's cloak row);
-    `_cloak_decision_python` is the per-ship fallback (gated or row-less
-    ships) and, with the native render feed off, every ship's.
+    `_cloak_decision_python` is the per-ship fallback (gated ships; a
+    row-less one is refused, Stage 3e Task 6) and, with the native render feed off, every ship's.
 
     Returns {iid: frac} for every ship whose cloak is engaged this frame
     (frac > 0), pushed or hidden: `_push_running_lights`'s cloak_fracs."""
@@ -9835,8 +9835,8 @@ def _sync_ship_articulation(session, ship, iid) -> None:
     """Push `ship`'s articulated part poses (BoP wings) to its render instance.
 
     READ-ONLY on game state: each part's pose is advanced on the sim tick by
-    the native articulation step (a row-less ship by
-    engine.appc.articulation.tick_ship) and owned by C++ (Stage 3c); it is
+    the native articulation step (a row-less ship is refused, Stage 3e
+    Task 6) and owned by C++ (Stage 3c); it is
     read here via `articulation.pose_for_part`. Called when the pose
     CHANGES (phase 3a):
     articulation notifies `pose_sink`, whose live sink is
@@ -9965,9 +9965,9 @@ def _ship_render_python(r, session, xform_buf, ship, iid, is_player, live,
     """One ship's render feed in Python: the emissive scale, the sim source
     and the interpolation mode, each against the session's "last pushed".
     The per-ship fallback of the native item A (engine/appc/
-    native_render_feed.py, native App layer Stage 2: a row-less or
-    SPV-previewed ship, or every ship while the dev forced-glow preview is
-    on) and, with the native render feed off, every ship's.
+    native_render_feed.py, native App layer Stage 2: an SPV-previewed
+    ship, a binding fallback, or every ship while the dev forced-glow
+    preview is on; a row-less ship is refused, Stage 3e Task 6) and, with the native render feed off, every ship's.
     `view_offset(ship)` is the sync's memoised _view_offset."""
     # Destroyed (dying/dead) ships lose self-illumination —
     # a dark hulk in space. Hull stays lit by external light.

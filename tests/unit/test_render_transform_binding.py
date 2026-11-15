@@ -80,6 +80,18 @@ def composed(monkeypatch):
     return calls
 
 
+def _ship(x=0.0):
+    """A real ShipClass at `x`: the render feed draws a ship from its mirror
+    row, and a row-less stand-in (an `_Obj`) is a refusal since native App
+    layer Stage 3e Task 6 (nothing drawn). The ship tests sync with every
+    iid in `python_iids` (the SPV's forced Python path), so the Python body
+    these pin runs, as it did for the stand-ins."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    ship.SetTranslateXYZ(x, 0.0, 0.0)
+    return ship
+
+
 def _sync(renderer, session, player, **kw):
     host_loop._sync_instance_transforms(
         renderer, session, player, NativeTransformBuffer(), 0.5,
@@ -100,12 +112,12 @@ def _scene_with_planet():
 def test_player_at_its_live_pose_is_composed_not_bound_or_pushed(
         bindings, composed):
     r = _FakeRenderer()
-    player = _Obj()
+    player = _ship()
     session = host_loop.MissionSession("t")
     session.ship_instances[player] = 1
     session.player = player
 
-    _sync(r, session, player)
+    _sync(r, session, player, python_iids={1})
 
     assert bindings == [], "a composed ship must not be store-bound"
     assert r.pushed == []
@@ -150,15 +162,17 @@ def test_no_ship_is_bound_or_pushed_in_either_player_mode(bindings, composed):
     """Interpolated or live, the player and every other ship are composed
     natively; none is pushed or bound."""
     r = _FakeRenderer()
-    player = _Obj()
-    other = _Obj(x=100.0)
+    player = _ship()
+    other = _ship(x=100.0)
     session = host_loop.MissionSession("t")
     session.ship_instances[player] = 1
     session.ship_instances[other] = 2
     session.player = player
 
-    _sync(r, session, player, player_is_interpolated=False)
-    _sync(r, session, player, player_is_interpolated=True)
+    _sync(r, session, player, player_is_interpolated=False,
+          python_iids={1, 2})
+    _sync(r, session, player, player_is_interpolated=True,
+          python_iids={1, 2})
 
     assert r.pushed == []
     assert bindings == []

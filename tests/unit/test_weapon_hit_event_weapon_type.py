@@ -14,6 +14,11 @@ and E8M2.WeaponHitMatan (== TORPEDO).  The last two reach the constants at
 CLASS scope (App.WeaponHitEvent.PHASER), which never goes through
 TGObject.__getattr__ — so they must be real class attributes, not stubs.
 """
+# Their targets are duck-typed fakes with no mirror row: since native App
+# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
+# no_row, the call does nothing), so these pin the Python body itself,
+# combat._apply_hit (kept: the class / unrepresentable / reentrant /
+# pre-configure path).
 import pytest
 
 import App
@@ -90,7 +95,7 @@ def hit_events(monkeypatch):
 
 
 def _hit(weapon_type):
-    combat.apply_hit(_Ship(), damage=50.0, hit_point=TGPoint3(0.0, 1.0, 0.0),
+    combat._apply_hit(_Ship(), damage=50.0, hit_point=TGPoint3(0.0, 1.0, 0.0),
                      source=None, weapon_type=weapon_type)
     effect_queue.boundary()             # the tick boundary
 

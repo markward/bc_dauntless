@@ -1205,27 +1205,9 @@ def tick_collisions(dt: float, ship_instances=None):
     excluded from pair resolution but its existing overlay still plays out.
 
     Always the native step (engine/appc/native_collisions.py; native App
-    layer Stage 1, no switch). The Python loop below is only its
-    whole-frame fallback; the frozen reference copy is
-    tests/helpers/collision_oracle.py."""
+    layer Stage 1, no switch). The Python loop's frozen reference copy is
+    tests/helpers/collision_oracle.py (native App layer Stage 3e Task 6
+    deleted its live copy, the whole-frame fallback for a roster entry
+    with no mirror row: such an entry is now refused)."""
     from engine.appc import native_collisions
     return native_collisions.tick(dt, ship_instances)
-
-
-def _tick_python(objects, dt: float, ship_instances=None):
-    """The Python collision loop over `objects` (iter_collidables' list):
-    the native driver's whole-frame fallback, for a roster entry with no
-    mirror row or chunk key (native_collisions.tick).
-
-    ⚠️ TEMPORARY. Delete this function, and the no-row branch in
-    native_collisions.tick that calls it, in native App layer Stage 3e
-    Task 6 (native_combat._drop went in Task 5; only a test's forget_rows
-    or a test double reaches it now). A Stage 3 exit
-    criterion: docs/superpowers/specs/
-    2026-11-11-native-app-layer-programme-design.md §4, item 3."""
-    _apply_overlay_all(objects, dt)
-    from engine.dev_combat_cheats import disable_collisions_active
-    if disable_collisions_active():
-        return []
-    return resolve_collisions([o for o in objects if _collisions_enabled(o)],
-                              ship_instances=ship_instances, dt=dt)

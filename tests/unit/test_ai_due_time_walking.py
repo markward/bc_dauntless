@@ -166,18 +166,18 @@ def test_due_stamp_owned(scene):
     assert ship._ai_next_walk_due == 0.0
 
 
-def test_a_row_less_ship_is_walked_every_tick_and_counted(scene, request):
-    """Stage 3c Task 9 (spec 5.1; our design): the stamp lives in the mirror
-    row, so a ship with no row stores none and is never slept. The native
-    roster counts each such walk (ai_roster_refusals no_row; stock = 0)."""
+def test_a_row_less_ship_is_refused_and_counted(scene):
+    """Stage 3e Task 6 (spec §4; our design): the roster (native under
+    both walkers) refuses a ship with no mirror row: its tree is not
+    walked, counted every tick (ai_roster_refusals no_row; stock = 0).
+    Before, it was walked every tick with no stamp kept."""
     node, ship = scene(interval=10.0, max_sleep=4)
     forget_row(ship)            # row-less via forget_rows (3e Task 6)
     assert "_nslot" not in ship.__dict__
     before = ai_driver.roster_refusals()["no_row"]
     _run(30)
-    assert node.walks == 30, "a row-less ship slept"
-    if request.node.callspec.params["scene"] == "native":
-        assert ai_driver.roster_refusals()["no_row"] - before == 30
+    assert node.walks == 0, "a row-less ship was walked"
+    assert ai_driver.roster_refusals()["no_row"] - before == 30
 
 
 def test_sleeping_actually_skips_walks(scene):

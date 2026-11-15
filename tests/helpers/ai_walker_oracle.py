@@ -1198,13 +1198,14 @@ def _tick_all_ai_python(game_time: float) -> None:
         # suppress its SDK AI so the two cloak drivers never conflict.
         if defensive_cloak.is_defensive(ship):
             continue
+        # A ship with no row is refused, not walked (native App layer Stage
+        # 3e Task 6, the native roster's admitted_row; changed with it).
+        if "_nslot" not in ship.__dict__:
+            continue
         if max_sleep:
             # Stage 3c Task 9: the stamp is the owned attribute; NaN (the
             # row's unset) and absence both read as "no stamp".
-            # A ship with no row stores no stamp and is walked every tick
-            # (spec 2026-11-14 5.1: the native roster's rule).
-            due = (getattr(ship, "_ai_next_walk_due", None)
-                   if "_nslot" in ship.__dict__ else None)
+            due = getattr(ship, "_ai_next_walk_due", None)
             if due is not None and due != due:
                 due = None
             # Bounded ABOVE as well as below. The stamp is an absolute game

@@ -204,7 +204,7 @@ def test_articulation_bit_exact(monkeypatch):
     # reference, the native piece in the native arm (no row-less ship).
     assert ref_calls == [] and nat_calls == [], (ref_calls[:5],
                                                  nat_calls[:5])
-    assert nat_counts["articulation_python_ticks"] == 0, nat_counts
+    assert "articulation_python_ticks" not in nat_counts, nat_counts
     assert not any(nat_refusals.values()), nat_refusals
     assert not any(refusals.values()), refusals
     # The articulation count is the native step's: none in the reference

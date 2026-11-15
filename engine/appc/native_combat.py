@@ -420,6 +420,8 @@ def reset() -> None:
         _dmg_counts[k] = 0
     for k in _dmg_python:
         _dmg_python[k] = 0
+    for k in _dmg_refusals:
+        _dmg_refusals[k] = 0
     _dmg_ctx[0] = None
     global _pulse_stale
     _pulse_stale = False
@@ -690,9 +692,9 @@ def _kind(name: str) -> int:
 #: A ref field's value for a non-None referent the mirror cannot name (an
 #: unregistered object, a wrong kind): kRefUnrepresentable in mirror.h. -1 is
 #: None. -2 is never "absent": each kernel decides what it does with one
-#: (kernel M: an impulse-engine or pod ref of -2 runs the ship's Python row
-#: until Stage 3e, counted motion_python_rows["dropped_ref"]; any other ref
-#: it cannot name is a refusal, Stage 3c).
+#: (kernel M: an impulse-engine or pod ref of -2 is a refusal, counted
+#: motion_refusals["dropped_ref"] (Stage 3e Task 6); any other ref it
+#: cannot name is a refusal too, Stage 3c).
 REF_NONE = -1
 REF_UNREPRESENTABLE = -2
 
@@ -2679,9 +2681,10 @@ class OwnedPoseMap(_OwnedAggregate):
     not a mapping of str names to 3x3 + 3 number poses (and, for
     transitions, a state of articulated_part.STATES and two numbers) raises
     TypeError and changes nothing; None is "absent". With no row (a row-less
-    ship: its Python tick_ship until Stage 3e) or the mirror off, it is a
-    plain __dict__ attribute holding the normalised dict; registration moves
-    it into the row, a row about to be freed hands it back (hand_back_owned).
+    ship: an articulation refusal since Stage 3e Task 6) or the mirror off,
+    it is a plain __dict__ attribute holding the normalised dict;
+    registration moves it into the row, a row about to be freed hands it
+    back (hand_back_owned).
     A poses write also re-derives the ship's has_posed_parts flag and pose
     table (push_posed_parts)."""
 
@@ -8697,8 +8700,8 @@ def _dmg_class_of(cls) -> int:
 #
 # REFUSED CALLS, COUNTED (Stage 3d spec §4.4; our design). A refused call
 # keeps its Python body, so an SDK call never becomes a silent no-op, and is
-# counted by reason in damage_python_calls(): `no_row` (the target or
-# subsystem has no row), `class` (a class the chain has no port for),
+# counted by reason in damage_python_calls(): `class` (a class the chain has
+# no port for),
 # `unrepresentable` (a value or reference the chain cannot hold, a chain
 # fallback), `reentrant` (the fast entry's
 # "decide in Python" None: no plain dict, a non-int `_nslot`, the reused
@@ -8706,6 +8709,12 @@ def _dmg_class_of(cls) -> int:
 # made before configure() (the first mission load) runs the Python body
 # and is not counted: the owned fields sit in `__dict__` until register
 # moves them in. Every reason reads 0 in stock play.
+#
+# A ROW-LESS TARGET (the ship or subsystem has no row of its kind: only a
+# test's forget_rows or an unregistered fake since _drop went) is a
+# refusal, not a Python body (native App layer Stage 3e Task 6, spec §4;
+# our design): the call does nothing, counted damage_refusals()["no_row"]
+# and logged once. A None target is not row-less: it is `unrepresentable`.
 #
 # OFF THE MAIN THREAD (Stage 3d final review I1; our design). A call made
 # on a thread other than the main one (an SDK finaliser, a mod's thread)
@@ -8724,14 +8733,15 @@ def _dmg_class_of(cls) -> int:
 
 _dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
-_dmg_python = {"no_row": 0, "class": 0, "unrepresentable": 0,
-               "reentrant": 0, "off_main": 0}
+_dmg_python = {"class": 0, "unrepresentable": 0, "reentrant": 0,
+               "off_main": 0}
+_dmg_refusals = {"no_row": 0}
 
 
 def damage_python_calls() -> dict:
     """Since the last reset(): the non-kernel damage calls that did not take
     the native chain directly, by reason (REFUSED CALLS, COUNTED). A
-    `no_row`, `class` or `unrepresentable` call ran its Python body; a
+    `class` or `unrepresentable` call ran its Python body; a
     `reentrant` one went to the Python steps (_set_condition_py,
     _damage_system_py), which may still finish natively; an `off_main` one
     was deferred to the drain (OFF THE MAIN THREAD), and its Python body
@@ -8740,9 +8750,29 @@ def damage_python_calls() -> dict:
     return dict(_dmg_python)
 
 
-def _dmg_refused(reason: str) -> bool:
+def damage_refusals() -> dict:
+    """Since the last reset(): the non-kernel damage calls refused with no
+    Python body (A ROW-LESS TARGET), by reason, every reason present:
+    {"no_row": calls on a ship or subsystem with no row}. 0 in stock."""
+    return dict(_dmg_refusals)
+
+
+def _dmg_no_row(what: str) -> bool:
+    """A ROW-LESS TARGET: count it, say so once; True, so the caller runs
+    no Python body (the call does nothing)."""
+    _dmg_refusals["no_row"] += 1
+    _log_once(("dmg-no-row", what),
+              "damage: refused a %s on an object with no mirror row "
+              "(damage_refusals no_row): it does nothing" % what)
+    return True
+
+
+def _dmg_refused(reason: str, what: str = "call") -> bool:
     """Count a refused call under `reason` (and the aggregate `fallbacks`);
-    False, for the caller to run its Python body."""
+    False, for the caller to run its Python body. `no_row` is A ROW-LESS
+    TARGET instead (True: nothing runs)."""
+    if reason == "no_row":
+        return _dmg_no_row(what)
     _dmg_counts["fallbacks"] += 1
     _dmg_python[reason] += 1
     return False
@@ -8902,8 +8932,10 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     # No instance attribute is looked for (spec Part A): the binding hands
     # back a ship the mirror cannot name whole (dmg_target_representable).
     ship_h = _dmg_handle(ship, "Object")
-    if ship_h is None or ship_h == REF_NONE:
-        return _dmg_refused("no_row")
+    if ship_h is None:
+        return _dmg_no_row("hit")
+    if ship_h == REF_NONE:
+        return _dmg_refused("unrepresentable")      # the reference raises
     import App
     from engine.appc import combat
     import engine.dev_combat_cheats as cheats
@@ -8988,12 +9020,13 @@ def set_condition(sub, value, killer=None, ship=None) -> bool:
     if done is None:
         _dmg_python["reentrant"] += 1
         return _set_condition_py(sub, value, killer, ship)
-    return _dmg_refused(done)
+    return _dmg_refused(done, "condition write")
 
 
 def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
     """set_condition's steps in Python (the call is counted `reentrant`
-    already: a refusal here adds to `fallbacks` only)."""
+    already: a refusal here adds to `fallbacks` only; a row-less target
+    is A ROW-LESS TARGET)."""
     sub_h = _dmg_handle(sub, "Subsystem")
     ship_h = _dmg_handle(ship, "Object")
     try:
@@ -9001,7 +9034,9 @@ def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
     except (TypeError, ValueError, OverflowError):
         _dmg_counts["fallbacks"] += 1
         return False                # the reference raises it
-    if sub_h is None or sub_h == REF_NONE or ship_h is None:
+    if sub_h is None or ship_h is None:
+        return _dmg_no_row("condition write")
+    if sub_h == REF_NONE:
         _dmg_counts["fallbacks"] += 1
         return False
     done = _dmg_call(_h.combat_set_condition, sub_h, v, _dmg_held(killer),
@@ -9028,7 +9063,7 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     if done is None:
         _dmg_python["reentrant"] += 1
         return _damage_system_py(ship, sub, amount, source)
-    return _dmg_refused(done)
+    return _dmg_refused(done, "DamageSystem")
 
 
 def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
@@ -9040,7 +9075,9 @@ def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
         return False
     ship_h = _dmg_handle(ship, "Object")
     sub_h = _dmg_handle(sub, "Subsystem")
-    if ship_h is None or ship_h == REF_NONE or sub_h is None:
+    if ship_h is None or sub_h is None:
+        return _dmg_no_row("DamageSystem")
+    if ship_h == REF_NONE:
         _dmg_counts["fallbacks"] += 1
         return False
     done = _dmg_call(_h.combat_damage_system, ship_h, sub_h, amount,
@@ -9055,7 +9092,8 @@ def set_max_condition(sub, value) -> bool:
     condition chain's _condition_changed (its COND_WATCH / SUBSYS_EVENT
     queued), in one binding call (THE FAST DAMAGE ENTRIES). A refusal is
     counted by its reason; None (a case the binding does not decide) is
-    counted `reentrant`; either way the caller runs its Python body. Not
+    counted `reentrant`; either way the caller runs its Python body (A
+    ROW-LESS TARGET excepted: nothing runs). Not
     counted in damage_counts(). Refused before the mirror is live
     (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     if not _enabled:
@@ -9065,7 +9103,8 @@ def set_max_condition(sub, value) -> bool:
     done = _h.combat_dmg_set_max_condition(sub, value, _dmg_context())
     if done is True:
         return True
-    return _dmg_refused("reentrant" if done is None else done)
+    return _dmg_refused("reentrant" if done is None else done,
+                        "SetMaxCondition")
 
 
 # ── Native damage in the kernels (spec 2026-11-02-native-damage §3 goal 2;

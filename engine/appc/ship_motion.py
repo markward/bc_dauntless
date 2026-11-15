@@ -3,12 +3,12 @@
 Native App layer Stage 3c: kernel M (native_motion, motion_step.cc) flies
 every ship that has a mirror row. What stays live here: the motion LAW the
 player's helm shares (step_vector_velocity, law_step_vector,
-_effective_motion, _cap_keep, _no_thrust, _ramp_toward), and the reference
-row (_step_ship_motion, _step_after_warp, _integrate_rotation) for a
-ROW-LESS ship only (a test's forget_rows or a test double, since Stage 3e
-deleted native_combat._drop), until Stage 3e Task 6. The frozen
-copy the differentials compare kernel M against is
-tests/helpers/oracle_motion.py. The description below is the law, which
+_effective_motion, _cap_keep, _no_thrust, _ramp_toward). The reference row
+(_step_ship_motion, _step_after_warp, _integrate_rotation) has no live
+caller since native App layer Stage 3e Task 6 (a row-less ship is a
+counted refusal, motion_refusals no_row: it holds still); tests read it as
+the Python reference. The frozen copy the differentials compare kernel M
+against is tests/helpers/oracle_motion.py. The description below is the law, which
 the kernel ports bit for bit.
 
 Reads each ship's `_speed_setpoint` / `_target_angular_velocity_setpoint`
@@ -254,10 +254,9 @@ def tick_all_ship_motion(dt: float) -> None:
     Kernel M flies the stage (native_motion.step_all); there is no switch
     (native App layer Stage 3c). Rocks are excluded from the motion rows --
     a rock's motion is never AI-driven (rock-class spec §1) -- but the
-    tractor step's roster includes them. A row-less ship runs
-    ``_step_ship_motion`` below, the live Python reference row, until Stage
-    3e; its frozen copy for the differentials is
-    tests/helpers/oracle_motion.py.
+    tractor step's roster includes them. A row-less ship is a counted
+    refusal (native App layer Stage 3e Task 6): it holds still. The frozen
+    Python step for the differentials is tests/helpers/oracle_motion.py.
 
     Then the tractor force (tick_tractors), then the publish.
     """
@@ -335,10 +334,8 @@ def _step_ship_motion(ship, dt: float) -> None:
 
 
 def _step_after_warp(ship, dt: float) -> None:
-    """The rest of `_step_ship_motion`, past its in-system warp check: what a
-    row-less row runs once warp_flight.step returned False (native_motion's
-    driver calls it for that row), and what every other row-less mobile row
-    runs."""
+    """The rest of `_step_ship_motion`, past its in-system warp check (the
+    Python reference; no live caller since Stage 3e Task 6)."""
     # A warp-in arrival is flown by its warp engine's dewarp drive
     # (WarpEngineSubsystem.step_dewarp_drive): it holds its heading and
     # slides onto its placement whatever setpoint its AI writes meanwhile.
@@ -491,6 +488,6 @@ def _integrate_rotation(ship, dt: float) -> None:
 
 
 # At the bottom, not with the imports above: native_motion imports this
-# module (the row-less path, _no_thrust), so the cycle resolves whichever
+# module (_no_thrust), so the cycle resolves whichever
 # module is imported first.
 from engine.appc import native_motion  # noqa: E402

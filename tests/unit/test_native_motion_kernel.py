@@ -17,7 +17,8 @@ tolerance: a mismatch is a bug in the port.
 The Python step is the frozen oracle's (tests/helpers/oracle_motion.py,
 native App layer Stage 3c). A row the kernel cannot answer is a REFUSAL
 (spec 2026-11-14 section 4.3): passed over with nothing written, returned
-with its reason; only a row-less ship stops the walk (PYTHON_ROW, NoRow).
+with its reason; a row-less ship is one too (NoRow, native App layer
+Stage 3e Task 6): the walk stops only at a warp row (WARP_ROW).
 
 These call the binding directly; the driver is
 tests/unit/test_native_motion_driver.py. What the kernel commits, field by
@@ -214,13 +215,12 @@ class _Snap:
 
 
 def _native(ships, player=None, dt=DT, begin=0, resume=False):
-    """(stop, at, reason, [(row, refusal reason), ...]), reasons by name."""
+    """(stop, at, [(row, refusal reason), ...]), reasons by name."""
     handles = [_slot(s) for s in ships]
     ph = -1 if player is None else _slot(player)
-    stop, at, reason, refused = _h.combat_motion_step_rows(
+    stop, at, refused = _h.combat_motion_step_rows(
         handles, ph, dt, begin, resume)
-    return (stop, at, nm.REASONS[reason],
-            [(i, nm.REASONS[r]) for i, r in refused])
+    return (stop, at, [(i, nm.REASONS[r]) for i, r in refused])
 
 
 _OWNED = ("_current_speed", "_current_angular_velocity", "_velocity",
@@ -250,7 +250,7 @@ def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False,
     for t in range(ticks):
         snaps = [_Snap(s) for s in ships]
         got = _native(ships, player, dt, begin, resume)
-        assert got == (nm.DONE, len(ships), "None", []), t
+        assert got == (nm.DONE, len(ships), []), t
         got = [_state(s) for s in ships]
         for s in ships:
             _assert_mirror(s)
@@ -495,8 +495,7 @@ def test_patched_steering_is_ignored(monkeypatch):
         assert calls == []
         counts = nm.counts()
         assert counts["native_calls"] == 3, counts
-        assert counts["motion_python_rows"] == {"no_row": 0,
-                                                "dropped_ref": 0}, counts
+        assert not any(counts["motion_refusals"].values()), counts
         assert ship._turn_goal_owns_setpoint is True
     finally:
         App.g_kSetManager._sets.clear()
@@ -517,7 +516,7 @@ def test_unrepresentable_goal_is_refused():
     ship._turn_goal_owns_setpoint = True
     before = _state(ship)
     row = _row_dump(ship)
-    assert _native([ship]) == (nm.DONE, 1, "None", [(0, "TurnGoal")])
+    assert _native([ship]) == (nm.DONE, 1, [(0, "TurnGoal")])
     assert _state(ship) == before
     assert _row_dump(ship) == row
 
@@ -736,7 +735,7 @@ def test_rows_python_raises_on_are_refused_untouched():
     for ship, exc in ((spinner, ValueError), (drifter, ZeroDivisionError)):
         before = _state(ship)
         row = _row_dump(ship)
-        assert _native([ship]) == (nm.DONE, 1, "None", [(0, "FallBack")])
+        assert _native([ship]) == (nm.DONE, 1, [(0, "FallBack")])
         assert _state(ship) == before
         assert _row_dump(ship) == row
         with pytest.raises(exc):
@@ -759,7 +758,7 @@ def test_unrepresentable_angular_velocity_is_refused_and_writes_nothing():
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _unrepresentable_cav(ship)
     row = _row_dump(ship)
-    assert _native([ship]) == (nm.DONE, 1, "None",
+    assert _native([ship]) == (nm.DONE, 1,
                                [(0, "Unrepresentable")])
     assert _row_dump(ship) == row
 
@@ -772,7 +771,7 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
         heading=(0.0, 1.0, 0.0), speed_policy="heading"))
     assert _h.combat_dump(_slot(ship))["_insystem_warp_transit"] == 1
     before = _state(ship)
-    assert _native([ship]) == (nm.WARP_ROW, 0, "None", [])
+    assert _native([ship]) == (nm.WARP_ROW, 0, [])
     assert _state(ship) == before
     # Resumed past the warp check (Python's warp_flight.step returned
     # False): the rest of the row is the ordinary step.
@@ -787,7 +786,7 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
         heading=(0.0, 1.0, 0.0), speed_policy="heading"))
     before = _state(ship)
     before_other = _state(other)
-    assert _native([ship, other], resume=True) == (nm.WARP_ROW, 1, "None",
+    assert _native([ship, other], resume=True) == (nm.WARP_ROW, 1,
                                                    [])
     assert _state(ship) != before               # committed
     assert _state(other) == before_other
@@ -805,7 +804,7 @@ def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
     _unrepresentable_cav(b)
     snap_a, snap_c = _Snap(a), _Snap(c)
     row_b = _row_dump(b)
-    assert _native([a, b, c]) == (nm.DONE, 3, "None",
+    assert _native([a, b, c]) == (nm.DONE, 3,
                                   [(1, "Unrepresentable")])
     got = [_state(a), _state(c)]
     assert got[0] != snap_a.state and got[1] != snap_c.state  # committed
@@ -817,21 +816,21 @@ def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
     assert got == [_state(a), _state(c)]
 
 
-def test_rows_before_a_no_row_stop_are_committed_and_after_untouched():
-    """A row-less ship (handle -1, or a dropped row) is the one stop:
-    PYTHON_ROW at it, NoRow; the rows before it committed, after it
-    untouched (the driver runs it in Python and resumes past it)."""
+def test_a_no_row_ship_is_refused_and_the_walk_goes_on():
+    """A row-less ship (handle -1) is a refusal (NoRow; native App layer
+    Stage 3e Task 6, before it stopped the walk for Python): the rows
+    before and after it are committed, and the walk is done."""
     a, _ = _ship("A")
     c, _ = _ship("C")
     for s in (a, c):
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     snap_a, before_c = _Snap(a), _state(c)
-    stop, at, reason, refused = _h.combat_motion_step_rows(
+    stop, at, refused = _h.combat_motion_step_rows(
         [_slot(a), -1, _slot(c)], -1, DT, 0, False)
-    assert (stop, at, nm.REASONS[reason], refused) == (nm.PYTHON_ROW, 1,
-                                                       "NoRow", [])
+    assert (stop, at, [(i, nm.REASONS[r]) for i, r in refused]) == (
+        nm.DONE, 3, [(1, "NoRow")])
     assert _state(a) != snap_a.state
-    assert _state(c) == before_c
+    assert _state(c) != before_c
 
 
 def test_handles_out_of_range_begin_raises():
@@ -841,7 +840,8 @@ def test_handles_out_of_range_begin_raises():
 
 
 def test_constants():
-    assert (nm.DONE, nm.WARP_ROW, nm.PYTHON_ROW) == (0, 1, 2)
+    assert (nm.DONE, nm.WARP_ROW) == (0, 1)
+    assert not hasattr(nm, "PYTHON_ROW")        # Stage 3e Task 6
     assert nm.REASONS == ("None", "NoRow", "DroppedRef", "Unrepresentable",
                           "FallBack", "BadTransform", "TurnGoal")
 
@@ -881,7 +881,7 @@ def test_tuple_velocity_is_refused_and_a_state_2_row_is_refused():
     assert _h.combat_dump(_slot(drifter))["_velocity_state"] == 1
     _h.combat_set_i(_slot(drifter), nc._fid("_velocity_state"), 2)
     row = _row_dump(drifter)
-    assert _native([drifter]) == (nm.DONE, 1, "None",
+    assert _native([drifter]) == (nm.DONE, 1,
                                   [(0, "Unrepresentable")])
     assert _row_dump(drifter) == row
 

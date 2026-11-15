@@ -7,19 +7,51 @@ test's: `forget_rows()` before a `combat_clear()` (the conftest's wipe).
 that had a row a fresh one and makes the mirror live again (resync pushes
 them all, sets first), so only `objs` are left without a row. Their owned
 values were handed back to their `__dict__` (hand_back_owned). Counters
-are kept. Every handle changes: read one only after the call.
+are kept.
 
-Tests using it exercise a row-less path; Stage 3e Task 6 turns the Python
-fallbacks among those into counted refusals, so they say "row-less via
-forget_rows (3e Task 6)" where they call it.
+Since Stage 3e Task 6 a row-less object meets a counted refusal in every
+stage (motion, drift, articulation, AI, collisions, damage, the render
+feed), never a Python fallback; tests using this exercise those refusals
+and say "row-less via forget_rows (3e Task 6)" where they call it.
+
+SIDE EFFECTS (the wipe is the whole mirror's, so the KEPT objects lose
+more than their handles):
+
+* Every handle changes: read one only after the call.
+* `combat_clear` empties every native table, so the kept objects' native
+  state goes too and is rebuilt only from what Python pushes again: the
+  collision overlay (knockback velocity) and disabled-collision ids, the
+  sensor latches, the render feed's caches (item A's "last pushed", the
+  glow state, the emitter store), the kernels' state and the launch
+  modules.
+* The native effect queue must be EMPTY at the call (asserted), unless
+  the test passes `pending_ok=True`: a waiting entry names handles the
+  clear invalidates, so at its delivery it is skipped as gone (counted
+  `skipped_gone`), its object or not. A batch already taken (a delivery in
+  progress: the call made from inside a handler) is resolved at take, so
+  its later entries are still delivered as their objects.
+* The mirror must be live (asserted): the call ends by making it live
+  (`_go_live()`), which would hide a test that meant to run with the mirror
+  off.
+* A Property referenced by a kept subsystem registers lazily at its
+  holder's push, so it gets a row again even when listed in `objs`; block
+  that in the test (e.g. a monkeypatch of `native_combat._is_property`).
 """
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
 
 
-def forget_row(*objs) -> None:
+def forget_row(*objs, pending_ok: bool = False) -> None:
+    assert nc._enabled, (
+        "forget_row: the mirror is not live; it makes it live at the end "
+        "(native_combat.configure() first)")
     nc.drain()
+    assert pending_ok or _h.combat_effect_size() == 0, (
+        "forget_row: %d native effect-queue entries wait; their handles "
+        "would not survive the wipe (deliver them first, or pass "
+        "pending_ok=True if their skip is what the test means)"
+        % _h.combat_effect_size())
     if not nc._kind_ids:
         nc._kind("Object")              # fills the kind table
     names = {v: k for k, v in nc._kind_ids.items()}

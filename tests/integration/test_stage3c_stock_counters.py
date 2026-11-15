@@ -4,8 +4,9 @@ ownership) cannot regress them.
 
 `assert_stock_counters` is the one place that names today's counters; later
 tasks rename keys inside it as they add counters (motion_refusals,
-motion_python_rows, articulation_refusals, articulation_python_ticks,
-ai_roster_refusals).
+articulation_refusals, ai_roster_refusals; Stage 3e Task 6 deleted
+motion_python_rows and articulation_python_ticks, whose row-less cases are
+refusals now, and added the collision, damage and render-feed refusals).
 """
 import pytest
 
@@ -26,11 +27,12 @@ pytestmark = pytest.mark.skipif(
 def assert_stock_counters(motion: dict, combat: dict) -> None:
     """A stock scene hands nothing to Python and refuses nothing."""
     stage = native_subsystems.counts()
-    assert stage["articulation_python_ticks"] == 0, stage
-    assert not any(native_subsystems.articulation_refusals().values()), \
-        native_subsystems.articulation_refusals()
-    assert motion["motion_python_rows"] == {"no_row": 0,
-                                            "dropped_ref": 0}, motion
+    assert "articulation_python_ticks" not in stage, stage
+    assert native_subsystems.articulation_refusals() == {
+        "rig": 0, "state": 0, "math": 0, "no_row": 0}
+    assert "motion_python_rows" not in motion, motion
+    assert motion["motion_refusals"]["no_row"] == 0, motion
+    assert motion["motion_refusals"]["dropped_ref"] == 0, motion
     assert not any(motion["motion_refusals"].values()), motion
     from engine.appc import ai_driver
     assert ai_driver.roster_refusals() == {"no_row": 0}, \
@@ -44,6 +46,12 @@ def assert_stock_counters(motion: dict, combat: dict) -> None:
         native_collisions.counts()
     feed = native_render_feed.counts()
     assert not any(c["python_ships"] for c in feed.values()), feed
+    # Stage 3e Task 6's refusals, every key at 0.
+    assert native_collisions.refusals() == {"no_row": 0}
+    assert nc.damage_refusals() == {"no_row": 0}
+    assert native_render_feed.refusals() == {
+        item: {"no_row": 0, "dropped_ref": 0}
+        for item in native_render_feed.ITEMS}
 
 
 @pytest.fixture(autouse=True)

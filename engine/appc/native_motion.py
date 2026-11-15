@@ -33,19 +33,16 @@ differentials install.
       (``ship_motion._no_thrust``); resume at the next row (``_NEXT``).
       False (an "ai" flight holding for its parts): resume AT the row, past
       its warp check (``_RESUME_AT``).
-    - ``PYTHON_ROW``: only a ROW-LESS ship (NoRow: it never had one, or a
-      test's forget_rows took it; Stage 3e deleted native_combat._drop),
-      or one whose impulse engine
-      or pod lost its row (DroppedRef: the ref reads -2 or its row is
-      gone; fix round 1 ruling: a refusal would freeze the ship for good).
-      It runs the live Python reference row (``_step_after_warp`` for the
-      resumed row, else ``_step_ship_motion``); a row-less ship's fields
-      live in its ``__dict__`` as the owned descriptors keep them with no
-      row. Counted ``motion_python_rows["no_row"]`` /
-      ``["dropped_ref"]``, 0 in stock. Deleted in Stage 3e Task 6 (our
-      design; the Stage 1 and 2 precedent).
-  The player's handle is read before every call. After any Python ran
-  (either stop), the native walk re-reads the rest of the set from that
+    - Stage 3e Task 6 deleted the other stop, PYTHON_ROW: a ROW-LESS ship
+      (NoRow: it never had one, or a test's forget_rows took it; Stage 3e
+      deleted native_combat._drop) and one whose impulse engine or pod (or
+      a pod's Property) has no row or holds a MaxCondition the row could
+      not keep (DroppedRef) are REFUSALS now, counted
+      ``motion_refusals["no_row"]`` / ``["dropped_ref"]``: the ship holds
+      still that tick (our design). No Python motion body runs live; the
+      frozen oracle (tests/helpers/oracle_motion.py) is the reference.
+  The player's handle is read before every call. After a warp row's
+  Python ran, the native walk re-reads the rest of the set from that
   set's snapshot (class, handle), so a handler inside a warp row's Python
   that deletes, retargets or creates a ship, or changes the player, is seen
   by the later rows exactly as the Python loop saw it. Later sets are read
@@ -53,7 +50,8 @@ differentials install.
 
 * REFUSALS (section 4.3, our design). A row the kernel cannot answer as
   Python would (Unrepresentable, FallBack -- where Python would raise --,
-  BadTransform, TurnGoal) is passed over with nothing of it written: the
+  BadTransform, TurnGoal) or has no row for (NoRow, DroppedRef: Stage 3e
+  Task 6) is passed over with nothing of it written: the
   ship does not move this tick. Counted ``motion_refusals`` by reason and
   logged once per reason; the walk goes on natively.
 
@@ -76,17 +74,16 @@ try:
 except ImportError:
     _h = None
 
-# MotionResult.stop (motion_step.h MotionStop)
-DONE, WARP_ROW, PYTHON_ROW = 0, 1, 2
+# MotionResult.stop (motion_step.h MotionStop). Stage 3e Task 6 deleted
+# PYTHON_ROW (2): its reasons are refusals.
+DONE, WARP_ROW = 0, 1
 
-# MotionResult.reason, by its int (motion_step.h MotionReason): None, NoRow
-# and DroppedRef (a PYTHON_ROW stop), the rest a refusal's.
+# A refusal's reason, by its int (motion_step.h MotionReason; 0 is None).
 REASONS = ("None", "NoRow", "DroppedRef", "Unrepresentable", "FallBack",
            "BadTransform", "TurnGoal")
-#: A PYTHON_ROW stop's counter key, by its reason.
-_PYTHON_ROW_KEYS = {"NoRow": "no_row", "DroppedRef": "dropped_ref"}
 #: A refusal's counter key, by its reason.
-_REFUSAL_KEYS = {"Unrepresentable": "unrepresentable",
+_REFUSAL_KEYS = {"NoRow": "no_row", "DroppedRef": "dropped_ref",
+                 "Unrepresentable": "unrepresentable",
                  "FallBack": "fall_back", "BadTransform": "bad_transform",
                  "TurnGoal": "turn_goal"}
 
@@ -97,14 +94,13 @@ _KERNEL_M = 5
 # ── The counts ───────────────────────────────────────────────────────────────
 
 _counts = {"native_calls": 0, "motion_warp_rows": 0}
-_python_rows = {k: 0 for k in _PYTHON_ROW_KEYS.values()}
 _refusals = {k: 0 for k in _REFUSAL_KEYS.values()}
 
 
 def reset() -> None:
     """The counts zeroed, kernel M's compute timer drained
     (native_combat.reset calls this)."""
-    for d in (_counts, _python_rows, _refusals):
+    for d in (_counts, _refusals):
         for k in d:
             d[k] = 0
     _tick_reset()
@@ -166,13 +162,13 @@ def publish_stage() -> None:
 
 def counts() -> dict:
     """Since the last reset(): ``native_calls`` (kernel M calls: set segments),
-    ``motion_warp_rows`` (warp_flight.step run for a warp row),
-    ``motion_python_rows`` ({"no_row": row-less rows, "dropped_ref": rows
-    whose impulse engine or pod lost its row, run in Python}) and
-    ``motion_refusals`` ({"unrepresentable" | "fall_back" | "bad_transform"
-    | "turn_goal": rows refused}), every key present."""
+    ``motion_warp_rows`` (warp_flight.step run for a warp row) and
+    ``motion_refusals`` ({"no_row" (a row-less ship or rock) |
+    "dropped_ref" (an impulse engine, pod or pod Property with no row, or
+    an unkeepable pod MaxCondition) | "unrepresentable" | "fall_back" |
+    "bad_transform" | "turn_goal": rows refused, held still}), every key
+    present."""
     out = dict(_counts)
-    out["motion_python_rows"] = dict(_python_rows)
     out["motion_refusals"] = dict(_refusals)
     return out
 
@@ -218,29 +214,20 @@ def step_all(dt: float) -> None:
         while True:
             # Includes the kernel's compute (motion.kernel).
             with _prof.scope("motion.step"):
-                stop, ship, reason, refused, calls, resumed = step(
-                    _player_handle(), dt, mode)
+                stop, ship, refused, calls = step(_player_handle(), dt, mode)
             _counts["native_calls"] += calls
             if refused:
                 _refused(refused)
             if stop == DONE:
                 finished = True
                 return
-            if stop == WARP_ROW:
-                _counts["motion_warp_rows"] += 1
-                if warp_flight.step(ship, dt):
-                    ship_motion._no_thrust(ship)
-                    mode = _NEXT
-                else:
-                    mode = _RESUME_AT
-            else:
-                # NoRow / DroppedRef: the live Python reference row, until 3e.
-                _python_rows[_PYTHON_ROW_KEYS[REASONS[reason]]] += 1
-                if resumed:
-                    ship_motion._step_after_warp(ship, dt)
-                else:
-                    ship_motion._step_ship_motion(ship, dt)
+            # WARP_ROW, the one stop left.
+            _counts["motion_warp_rows"] += 1
+            if warp_flight.step(ship, dt):
+                ship_motion._no_thrust(ship)
                 mode = _NEXT
+            else:
+                mode = _RESUME_AT
     finally:
         if not finished:
             # A raise (the kernel's or a Python row's) left the walk's
@@ -257,27 +244,19 @@ def drift_rocks(dt: float) -> None:
     """The rock drift stage (``gl.rock_motion``; native App layer Stage 3c,
     Task 8, spec 2026-11-14 section 4.5): kernel M's ``drift_step`` over the
     native Rocks roster (``iter_rocks``' order, each set snapshotted when
-    reached), one kernel call per set segment, committed to the rows. A
-    ROW-LESS rock runs the live ``drift.step`` (our design until Stage 3e,
-    section 4.3), counted ``motion_python_rows["no_row"]``; a row the kernel
-    cannot answer is a counted refusal, as in the motion stage."""
-    from engine.appc import drift
+    reached), one kernel call per set segment, committed to the rows, in
+    one binding call: nothing stops the walk. A ROW-LESS rock is a refusal
+    (``motion_refusals["no_row"]``; Stage 3e Task 6, our design), as is a
+    row the kernel cannot answer, as in the motion stage: it holds still."""
     step = _h.combat_rock_drift_step
-    mode = _START
     finished = False
     try:
-        while True:
-            with _prof.scope("motion.drift"):
-                stop, rock, refused, calls = step(dt, mode)
-            _counts["native_calls"] += calls
-            if refused:
-                _refused(refused)
-            if stop == DONE:
-                finished = True
-                return
-            _python_rows["no_row"] += 1
-            drift.step(rock, dt)
-            mode = _NEXT
+        with _prof.scope("motion.drift"):
+            refused, calls = step(dt, _START)
+        finished = True
+        _counts["native_calls"] += calls
+        if refused:
+            _refused(refused)
     finally:
         if not finished:
             step(dt, _END)

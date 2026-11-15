@@ -128,9 +128,12 @@ def test_cloaking_ship_is_hidden_by_the_cloak_reason():
     r = _R()
     c = CloakingSubsystem("Cloak")
     c.StartCloaking()
-    ship = _Ship(c)
+    # A real ShipClass holding the cloak: the cloak item reads its mirror
+    # row, and a row-less stand-in is a refusal since native App layer
+    # Stage 3e Task 6 (no shell, no hide).
+    from tests.helpers.subsystem_stage import ship_for, tick_subsystem
+    ship = ship_for(c)
     s = _Session({ship: 4})
-    from tests.helpers.subsystem_stage import tick_subsystem
     tick_subsystem(c, c._transition_duration * 0.5)
     hull_visibility.begin_frame()
     host_loop._push_cloak_refraction(r, s, None)

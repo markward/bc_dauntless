@@ -248,6 +248,34 @@ def test_freed_or_unregistered_handle_is_skipped_and_counted(calls):
                            "failed": 0, "damage": 0}
 
 
+def test_a_row_forgotten_by_a_delivery_keeps_its_later_entries(monkeypatch):
+    """Review minor 2, rewritten for Stage 3e Task 6 (row-less via
+    forget_rows (3e Task 6): _drop is gone): a delivered entry's handler
+    leaves another object row-less (forget_row: the whole mirror wiped and
+    every other row re-made, so every handle changes) whose kernel entry
+    comes LATER in the same batch. The batch left the queue before its
+    first delivery: its handles are resolved as it is TAKEN, before any
+    entry is delivered, so the later entry is still delivered as its
+    object."""
+    from tests.helpers.rowless import forget_row
+    nc.configure({})
+    log = []
+    a, b = _bank("A"), _bank("B")
+
+    def play(bank):
+        log.append(("play", bank.GetName()))
+        if bank is a:
+            forget_row(b)
+    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    with eq.scope():
+        eq.post(eq.FIRE_SOUND, a)
+        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+    assert "_nslot" not in b.__dict__
+    assert log == [("play", "A"), ("play", "B")]
+    assert eq.counts() == {"delivered": 2, "skipped_gone": 0,
+                           "failed": 0, "damage": 0}
+
+
 def test_a_reset_by_a_delivery_stops_its_batch(monkeypatch):
     """Final review 2: a delivered entry's handler resets the queue (a
     mission swap's native_combat.reset). The rest of the batch that entry

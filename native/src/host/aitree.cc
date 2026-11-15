@@ -455,8 +455,7 @@ PyObject* cap_of(PyObject* game_time, PyObject* max_sleep, PyObject* globals) {
 
 // The ship's mirror row (its `__dict__["_nslot"]` as an exact int handle),
 // or -1: no dict, no handle, a non-int one. Stage 3c Task 9 (spec 5.1; our
-// design): the AI due stamp lives in that Object row, never in the dict, so
-// a row-less ship stores no stamp and is walked every tick.
+// design): the AI due stamp lives in that Object row, never in the dict.
 std::int64_t ship_row(PyObject* ship, const Names* n) {
     Ref d(PyObject_GetAttr(ship, n->dict));
     if (!d) {
@@ -479,28 +478,61 @@ std::int64_t ship_row(PyObject* ship, const Names* n) {
     return v;
 }
 
-// Rosters that met a ship with no row (walked every tick, no stamp kept).
+// Ships the roster refused because they had no live Object row: their tree
+// is not walked (native App layer Stage 3e Task 6, spec §4; our design --
+// before, they were walked every tick with no stamp kept). Only a test's
+// forget_rows or a test fake makes one. `g_no_row_logged`: the one log
+// line since the count was last reset (native_combat._log_once's).
 unsigned long long g_no_row = 0;
+bool g_no_row_logged = false;
 
-// The ship's due stamp as a Python float, or None when it has none (NaN in
-// the row, or no row: counted), owned. A stale handle reads as no row.
-PyObject* walk_due_of(PyObject* ship, const Names* n) {
+// The ship's live Object row, or -1 (no handle, or one whose row is gone):
+// the roster refuses a -1 ship, counted (g_no_row) and logged once through
+// native_combat._log_once. Returns -2 with a Python error set when the log
+// call raised.
+std::int64_t admitted_row(PyObject* ship, const Names* n) {
     const std::int64_t h = ship_row(ship, n);
-    if (h >= 0) {
-        try {
-            const double v = dauntless::combat::mirror().get_f(
-                h, dauntless::combat::Field::ai_next_walk_due);
-            if (std::isnan(v)) Py_RETURN_NONE;
-            return PyFloat_FromDouble(v);
-        } catch (const std::invalid_argument&) {
-        }
-    }
+    if (h >= 0 && dauntless::combat::mirror().object(h) != nullptr) return h;
     ++g_no_row;
-    Py_RETURN_NONE;
+    if (!g_no_row_logged) {
+        g_no_row_logged = true;
+        Ref mod(PyImport_ImportModule("engine.appc.native_combat"));
+        if (!mod) return -2;
+        Ref fn(PyObject_GetAttrString(mod.get(), "_log_once"));
+        if (!fn) return -2;
+        Ref key(Py_BuildValue("(s)", "ai-roster-no-row"));
+        if (!key) return -2;
+        Ref msg(PyUnicode_FromFormat(
+            "native AI roster: refused a %s with no mirror row (roster_"
+            "refusals no_row): its AI tree is not walked",
+            Py_TYPE(ship)->tp_name));
+        if (!msg) return -2;
+        Ref r(PyObject_CallFunctionObjArgs(fn.get(), key.get(), msg.get(),
+                                           nullptr));
+        if (!r) return -2;
+    }
+    return -1;
 }
 
-// Store `v` (a number) as the ship's due stamp; a ship without a row stores
-// nothing. Returns false with a Python error set when `v` is no number.
+// The ship's due stamp (row `h`, the live Object row admitted_row just
+// found) as a Python float, or None when it has none (NaN, or the row is
+// gone since: a stale handle reads as no stamp), owned.
+PyObject* walk_due_of(std::int64_t h) {
+    double v;
+    try {
+        v = dauntless::combat::mirror().get_f(
+            h, dauntless::combat::Field::ai_next_walk_due);
+    } catch (const std::invalid_argument&) {
+        Py_RETURN_NONE;
+    }
+    if (std::isnan(v)) Py_RETURN_NONE;
+    return PyFloat_FromDouble(v);
+}
+
+// Store `v` (a number) as the ship's due stamp, in its row as the walk
+// found it: re-read here, since the tree just walked is Python (a test's
+// forget_rows inside it leaves the ship with no row, which stores
+// nothing). Returns false with a Python error set when `v` is no number.
 bool set_walk_due(PyObject* ship, PyObject* v, const Names* n) {
     const double d = PyFloat_AsDouble(v);
     if (d == -1.0 && PyErr_Occurred()) return false;
@@ -530,11 +562,11 @@ bool is_defensive(PyObject* ship) {
 }
 
 // The ship's has_ai row flag (ShipClass._ai is not None, pushed by every
-// write of the slot): 1 or 0, or -1 when the ship has no row (or a stale
-// handle), whose AI the roster then asks Python for, as before Task 10.
-int has_ai(PyObject* ship, const Names* n) {
-    const std::int64_t h = ship_row(ship, n);
-    if (h < 0) return -1;
+// write of the slot) for row `h`, the live Object row admitted_row found:
+// 1 or 0, or -1 when that row is gone since (only a test's forget_rows
+// inside a Python compare can do that), whose AI the roster then asks
+// Python for.
+int has_ai(std::int64_t h) {
     try {
         return dauntless::combat::mirror().get_i(
                    h, dauntless::combat::Field::has_ai) != 0;
@@ -613,7 +645,8 @@ int manager_sync() {
 // skip it, with no GetAI call (an overridden GetAI is ignored: the Appc
 // contract). So in the roster a skipped ship -- a rock, a hiding one, an
 // asleep one, one with no AI -- costs no Python call; only an awake ship
-// with an AI (or with no row: the no_row count) crosses into Python.
+// with an AI crosses into Python. A ship with no live row is refused
+// (admitted_row; the no_row count; Stage 3e Task 6): not walked.
 PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
     const Names* n = names();
     if (n == nullptr) return nullptr;
@@ -649,6 +682,10 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
         }
         // if defensive_cloak.is_defensive(ship): continue
         if (is_defensive(f.ship.get())) continue;
+        // No live row: refused, not walked (Stage 3e Task 6; our design).
+        const std::int64_t row = admitted_row(f.ship.get(), n);
+        if (row == -2) return nullptr;
+        if (row < 0) continue;
         // if max_sleep:
         //     due = ship._ai_next_walk_due (the row; None when unset)
         //     if due is not None and (
@@ -659,7 +696,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             if (ms < 0) return nullptr;
             if (ms) {
                 {
-                    Ref d(walk_due_of(f.ship.get(), n));
+                    Ref d(walk_due_of(row));
                     if (!d) return nullptr;
                     f.due = std::move(d);
                 }
@@ -679,7 +716,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
         // ai = ship.GetAI() if hasattr(ship, "GetAI") else None
         // A row saying "no AI" is that None, with no Python call (the
         // rebinding still releases the last ship's AI here, as Python's).
-        if (has_ai(f.ship.get(), n) == 0) {
+        if (has_ai(row) == 0) {
             f.ai = Ref(Py_NewRef(Py_None));
             continue;
         }
@@ -4106,7 +4143,10 @@ PyObject* roster_no_row(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs == 1) {
         const int t = PyObject_IsTrue(args[0]);
         if (t < 0) return nullptr;
-        if (t) g_no_row = 0;
+        if (t) {
+            g_no_row = 0;
+            g_no_row_logged = false;
+        }
     }
     return PyLong_FromUnsignedLongLong(v);
 }
@@ -4252,7 +4292,7 @@ PyMethodDef kDefs[] = {
     {"aitree_walk_min_due_reset", fast<walk_min_due_reset>(), METH_FASTCALL,
      "aitree_walk_min_due_reset(): the slot back to float('inf')."},
     {"aitree_roster_no_row", fast<roster_no_row>(), METH_FASTCALL,
-     "aitree_roster_no_row(reset=False) -> (zeroed after, when reset) ships the roster walked without a due stamp "
+     "aitree_roster_no_row(reset=False) -> (zeroed after, when reset) ships the roster refused (not walked) "
      "because they had no mirror row (ai_roster_refusals no_row)."},
     {"aitree_set_defensive", fast<set_defensive>(), METH_FASTCALL,
      "aitree_set_defensive(ids): mirror defensive_cloak._defensive (the id() "

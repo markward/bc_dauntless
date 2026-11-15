@@ -348,11 +348,16 @@ struct GlowInputs {
 // no registered state for the instance (or one registered for another
 // ship), a ship that is not a ShipClass row, and on a poll frame an
 // unrepresentable setpoint or impulse engine, a gone region subsystem or
-// one whose condition or predicates the mirror cannot answer.
+// one whose condition or predicates the mirror cannot answer. A region
+// read meeting a ref the mirror cannot name, or a Property MaxCondition its
+// row could not hold (UnnamedRef), goes to `refused` when given (the caller
+// refuses the ship: no op, no Python; native App layer Stage 3e Task 6,
+// our design), else to `fallback`.
 void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
                              const GlowInputs& in, GlowCache& cache,
                              std::vector<GlowOp>& ops,
-                             std::vector<size_t>& fallback);
+                             std::vector<size_t>& fallback,
+                             std::vector<size_t>* refused = nullptr);
 
 // ── Item E: emitter lights ───────────────────────────────────────────────
 // host_loop._build_emitter_light_render_data's per-ship body: the body-frame

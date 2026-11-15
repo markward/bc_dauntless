@@ -25,8 +25,9 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
 
-REASONS = {"no_row": 0, "class": 0, "unrepresentable": 0, "reentrant": 0,
-           "off_main": 0}
+# Stage 3e Task 6 moved `no_row` out: a row-less target is a refusal
+# (damage_refusals()), not a Python body.
+REASONS = {"class": 0, "unrepresentable": 0, "reentrant": 0, "off_main": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -55,18 +56,23 @@ def _moved(key):
     return want
 
 
-def test_damage_python_calls_has_exactly_the_five_reasons():
+def test_damage_python_calls_has_exactly_the_four_reasons():
     assert nc.damage_python_calls() == REASONS
+    assert nc.damage_refusals() == {"no_row": 0}
 
 
-def test_row_less_subsystem_condition_write_runs_python_and_counts():
+def test_row_less_subsystem_condition_write_is_refused_and_counts():
+    """Stage 3e Task 6: a condition write on a subsystem with no row does
+    nothing (damage_refusals no_row), with no Python body."""
     _ship_, sensor = _ship()
     nc.configure({})
     forget_row(sensor)          # row-less via forget_rows (3e Task 6)
     assert "_nslot" not in sensor.__dict__
+    before = sensor.GetCondition()
     sensor.SetCondition(3.0)
-    assert sensor.GetCondition() == 3.0
-    assert nc.damage_python_calls() == _moved("no_row")
+    assert sensor.GetCondition() == before
+    assert nc.damage_python_calls() == REASONS
+    assert nc.damage_refusals() == {"no_row": 1}
 
 
 def test_a_hit_on_a_non_ship_object_counts_class(monkeypatch):
@@ -136,9 +142,10 @@ def test_damage_python_calls_reset_with_the_mission_counts():
     nc.configure({})
     forget_row(sensor)          # row-less via forget_rows (3e Task 6)
     sensor.SetCondition(3.0)
-    assert nc.damage_python_calls()["no_row"] == 1
+    assert nc.damage_refusals()["no_row"] == 1
     nc.reset()
     assert nc.damage_python_calls() == REASONS
+    assert nc.damage_refusals() == {"no_row": 0}
 
 
 # ── Native SetMaxCondition (spec §3.4) ──────────────────────────────────────
@@ -217,13 +224,17 @@ def test_set_max_condition_native_answers_true():
     assert sensor.GetMaxCondition() == 300.0
 
 
-def test_set_max_condition_row_less_runs_python_and_counts():
+def test_set_max_condition_row_less_is_refused_and_counts():
+    """Stage 3e Task 6: SetMaxCondition on a subsystem with no row does
+    nothing (damage_refusals no_row), with no Python body."""
     _ship_, sensor = _ship()
     nc.configure({})
     forget_row(sensor)          # row-less via forget_rows (3e Task 6)
+    before = sensor.GetMaxCondition()
     sensor.SetMaxCondition(40.0)
-    assert sensor.GetMaxCondition() == 40.0
-    assert nc.damage_python_calls() == _moved("no_row")
+    assert sensor.GetMaxCondition() == before
+    assert nc.damage_python_calls() == REASONS
+    assert nc.damage_refusals() == {"no_row": 1}
 
 
 # ── Off-main calls are deferred to the drain (final review I1; our design) ──

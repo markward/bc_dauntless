@@ -118,8 +118,12 @@ def test_update_all_forwards_resolved_hit_normal(make_host):
 
 
 def test_torpedo_path_emits_decal_end_to_end(make_host):
-    """The full torpedo hit path (update_all -> apply_hit) emits a decal."""
-    from engine.appc.combat import apply_hit
+    """The full torpedo hit path (update_all -> apply_hit) emits a decal.
+    The target is a duck-typed fake with no mirror row, which
+    combat.apply_hit refuses since native App layer Stage 3e Task 6
+    (damage_refusals no_row): the Python body, combat._apply_hit, is the
+    reference pinned here."""
+    from engine.appc.combat import _apply_hit as apply_hit
     from engine.appc import damage_decals as dd
 
     src = _FakeShip(-100, 0, 0)

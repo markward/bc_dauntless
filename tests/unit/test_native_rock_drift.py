@@ -4,9 +4,10 @@ section 4.5).
 
 ``rocks.motion.tick_all`` (``gl.rock_motion``) steps every rock through
 ``native_motion.drift_rocks``: kernel M's ``drift_step`` over the native Rocks
-roster, one kernel call per set segment. ``drift.step`` stays live only for a
-ROW-LESS rock (spec section 4.3, our design until Stage 3e), counted
-``motion_python_rows["no_row"]``. The frozen oracle's ``drift_step``
+roster, one kernel call per set segment. A ROW-LESS rock is a refusal
+(native App layer Stage 3e Task 6, our design; before, the live
+``drift.step`` ran for it), counted ``motion_refusals["no_row"]``: it holds
+still. The frozen oracle's ``drift_step``
 (tests/helpers/oracle_motion.py) is the reference the poses are compared to.
 """
 import pytest
@@ -101,7 +102,7 @@ def test_rock_drift_native(monkeypatch):
         native.append([_pose(r) for r in rocks])
     assert calls == []
     counts = nm.counts()
-    assert counts["motion_python_rows"] == {"no_row": 0, "dropped_ref": 0}
+    assert not any(counts["motion_refusals"].values()), counts
     assert counts["native_calls"] == 120    # two sets' segments, 60 ticks
 
     App.g_kSetManager._sets.clear()
@@ -115,10 +116,11 @@ def test_rock_drift_native(monkeypatch):
     assert native[-1] != native[0]
 
 
-def test_row_less_rock_keeps_drifting_in_python(monkeypatch):
-    """A rock with no row (row-less via forget_rows (3e Task 6)) runs the
-    live drift.step, counted
-    no_row; the other rocks stay native."""
+def test_row_less_rock_holds_still(monkeypatch):
+    """A rock with no row (row-less via forget_rows (3e Task 6)) is a
+    refusal every tick, counted motion_refusals["no_row"] (Stage 3e Task
+    6): it holds still and no Python drift.step runs; the other rocks stay
+    native."""
     a, b, c = _scene()
     forget_row(b)
     calls = []
@@ -126,14 +128,14 @@ def test_row_less_rock_keeps_drifting_in_python(monkeypatch):
     monkeypatch.setattr(
         drift, "step", lambda obj, dt: calls.append(obj) or real(obj, dt))
     nm.reset()
-    p0 = _pose(b)
+    p0, pa = _pose(b), _pose(a)
     for _ in range(10):
         rock_motion.tick_all(DT)
-    assert calls == [b] * 10
-    assert _pose(b) != p0
-    assert nm.counts()["motion_python_rows"] == {"no_row": 10,
-                                                 "dropped_ref": 0}
-    assert _pose(a) != _pose(c)
+    assert calls == []
+    assert _pose(b) == p0
+    assert _pose(a) != pa
+    refusals = nm.counts()["motion_refusals"]
+    assert {k: n for k, n in refusals.items() if n} == {"no_row": 10}
 
 
 def test_rock_walk_leaves_ships_alone():

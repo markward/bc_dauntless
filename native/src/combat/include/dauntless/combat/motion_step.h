@@ -15,13 +15,13 @@
 // with the GIL released.
 //
 // The walk starts at rows[begin] and, per row, in Python's order:
-//   1. no live Object row: stop PythonRow (NoRow: the live Python reference
-//      row flies a row-less ship until Stage 3e Task 6 (a row-less ship:
-//      only a test fake or a test's forget_rows, since _drop went);
-//      spec 2026-11-14-native-app-stage3c-motion section 4.3, our design);
-//      an invalid transform: a refusal (BadTransform). An impulse-engine
-//      or pod ref the mirror cannot name or whose row is gone (a dropped
-//      row) stops PythonRow too (DroppedRef, the same Python row);
+//   1. no live Object row: a refusal (NoRow; a row-less ship is only a
+//      test fake or a test's forget_rows since _drop went; native App
+//      layer Stage 3e Task 6, our design: the ship holds still); an
+//      invalid transform: a refusal (BadTransform). An impulse-engine or
+//      pod ref the mirror cannot name or whose row is gone, or a pod
+//      Property MaxCondition the row could not hold, is a refusal too
+//      (DroppedRef);
 //   2. immobile (_static or _stationary): next row;
 //   3. an in-system warp flight: stop WarpRow (Python runs
 //      warp_flight.step), unless resume_past_warp and this is rows[begin]
@@ -80,9 +80,10 @@
 // Throws std::invalid_argument for a `begin` outside [0, rows.size()].
 namespace dauntless::combat {
 
-enum class MotionStop : int32_t { Done = 0, WarpRow = 1, PythonRow = 2 };
-// None, NoRow and DroppedRef (a PythonRow stop) or a refusal's reason (the
-// rest).
+// The one stop left is WarpRow (Python runs warp_flight.step). Stage 3e
+// Task 6 deleted PythonRow (2): its NoRow and DroppedRef are refusals.
+enum class MotionStop : int32_t { Done = 0, WarpRow = 1 };
+// A refusal's reason (None: no refusal).
 enum class MotionReason : int32_t {
     None = 0, NoRow, DroppedRef, Unrepresentable, FallBack, BadTransform,
     TurnGoal, kCount
@@ -116,7 +117,6 @@ struct MotionRefusal {
 struct MotionResult {
     MotionStop stop;
     int64_t at;
-    MotionReason reason;  // None, or NoRow / DroppedRef for a PythonRow stop
     std::vector<MotionWrite> writes;  // traced only (the tests')
     std::vector<MotionRefusal> refused;  // in walk order, from `begin`
 };
@@ -132,8 +132,8 @@ MotionResult motion_step(Mirror& m, dauntless::TransformStore& store,
 
 // drift.step over `rows` (the rock roster's Object handles), from rows[begin]:
 // each row's pose by its `_velocity` / `_angular_velocity`, nothing else
-// written. A row-less one stops PythonRow (NoRow: drift.step runs live, as
-// for a row-less ship); a row it cannot answer is refused as in motion_step.
+// written. A row-less one is refused (NoRow), as a row-less ship is, and so
+// is any row it cannot answer, as in motion_step: the walk never stops.
 // MotionResult::at / refused are positions in `rows`.
 MotionResult drift_rows(Mirror& m, dauntless::TransformStore& store,
                         const std::vector<int64_t>& rows, double dt,

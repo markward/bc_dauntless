@@ -104,7 +104,7 @@ TEST(MotionStep, BranchOrder) {
     r = w.step({b});
     EXPECT_EQ(r.stop, MotionStop::WarpRow);
     EXPECT_EQ(r.at, 0);
-    EXPECT_EQ(r.reason, MotionReason::None);
+    EXPECT_TRUE(r.refused.empty());
     // An arrival beats the setpoint-less drift.
     const int64_t c = w.ship();
     w.m.set_fv(c, Field::_velocity, {1.0, 0.0, 0.0});
@@ -118,19 +118,17 @@ TEST(MotionStep, BranchOrder) {
     EXPECT_EQ(w.pos(2)[0], 0.0);
     r = w.step({c});
     EXPECT_EQ(w.pos(2)[0], 1.0 * kDt);
-    // No row (or a dead one): the one stop, PythonRow (NoRow).
+    // No row (or a dead one): a refusal (NoRow; native App layer Stage 3e
+    // Task 6), the walk done.
     r = w.step({-1});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.at, 0);
-    EXPECT_EQ(r.reason, MotionReason::NoRow);
-    EXPECT_TRUE(r.refused.empty());
+    EXPECT_EQ(r.stop, MotionStop::Done);
+    EXPECT_TRUE(refused_one(r, 0, MotionReason::NoRow));
     // A bad transform: a refusal.
     const int64_t d = w.ship();
     w.store.free(w.xf[3].first, w.xf[3].second);
     r = w.step({d});
     EXPECT_TRUE(refused_one(r, 0, MotionReason::BadTransform));
     EXPECT_EQ(r.at, 1);
-    EXPECT_EQ(r.reason, MotionReason::None);
 }
 
 // A refusal writes nothing of its row and the walk goes on: the rows after
@@ -170,20 +168,19 @@ TEST(MotionStep, RefusalWritesNothingAndTheWalkGoesOn) {
     EXPECT_EQ(w.pos(2), pos);
 }
 
-// An impulse-engine or pod ref the mirror cannot name (-2, what a dropped
-// row leaves) or whose row is gone stops the walk like a row-less ship
-// (PythonRow, DroppedRef: the Python row until Stage 3e; fix round 1),
-// nothing of it written.
-TEST(MotionStep, DroppedImpulseRefStopsForPython) {
+// An impulse-engine or pod ref the mirror cannot name (-2: a referent with
+// no row) or whose row is gone is a refusal like a row-less ship
+// (DroppedRef; native App layer Stage 3e Task 6), nothing of it written,
+// and the walk goes on.
+TEST(MotionStep, DroppedImpulseRefIsRefused) {
     World w;
     const int64_t a = w.ship(), c = w.ship(200.0);
     for (int64_t h : {a, c}) w.setpoints(h, 5.0);
     const auto check = [&](const char* what) {
         const MotionResult r = w.step({a, c});
-        EXPECT_EQ(r.stop, MotionStop::PythonRow) << what;
-        EXPECT_EQ(r.at, 1) << what;
-        EXPECT_EQ(r.reason, MotionReason::DroppedRef) << what;
-        EXPECT_TRUE(r.refused.empty()) << what;
+        EXPECT_EQ(r.stop, MotionStop::Done) << what;
+        EXPECT_EQ(r.at, 2) << what;
+        EXPECT_TRUE(refused_one(r, 1, MotionReason::DroppedRef)) << what;
         ASSERT_EQ(r.writes.size(), 1u) << what;
         EXPECT_EQ(r.writes[0].row, 0u) << what;
         EXPECT_EQ(w.m.object(c)->_current_speed, 0.0) << what;
@@ -215,23 +212,31 @@ TEST(MotionStep, DroppedImpulseRefStopsForPython) {
     w.m.set_ref(pod, Field::_property, -1);
     w.m.set_ref(ies2, Field::_parent_ship, kRefUnrepresentable);
     check("engine _parent_ship -2");
+    // A pod Property whose MaxCondition its row could not hold (Stage 3e
+    // Task 3's ok flag 0) is the same refusal.
+    w.m.set_ref(ies2, Field::_parent_ship, -1);
+    const int64_t prop2 = w.m.register_row(Kind::Property);
+    w.m.set_i(prop2, Field::MaxCondition_ok, 0);
+    w.m.set_ref(pod, Field::_property, prop2);
+    check("pod _property MaxCondition not ok");
 }
 
-// A row-less ship stops the walk (PythonRow, NoRow: the driver flies it in
-// Python until Stage 3e); the rows before it committed, after it untouched.
-TEST(MotionStep, NoRowStopsBeforeTheRestOfTheWalk) {
+// A row-less ship is a refusal (NoRow; native App layer Stage 3e Task 6):
+// the walk goes on, the rows before and after it committed.
+TEST(MotionStep, NoRowIsRefusedAndTheWalkGoesOn) {
     World w;
     const int64_t a = w.ship(), c = w.ship(200.0);
     for (int64_t h : {a, c}) w.setpoints(h, 5.0);
     const MotionResult r = w.step({a, -1, c});
-    EXPECT_EQ(r.stop, MotionStop::PythonRow);
-    EXPECT_EQ(r.at, 1);
-    EXPECT_EQ(r.reason, MotionReason::NoRow);
-    ASSERT_EQ(r.writes.size(), 1u);
+    EXPECT_EQ(r.stop, MotionStop::Done);
+    EXPECT_EQ(r.at, 3);
+    EXPECT_TRUE(refused_one(r, 1, MotionReason::NoRow));
+    ASSERT_EQ(r.writes.size(), 2u);
     EXPECT_EQ(r.writes[0].row, 0u);
+    EXPECT_EQ(r.writes[1].row, 2u);
     EXPECT_NE(w.pos(0)[1], 0.0);
-    EXPECT_EQ(w.m.object(c)->_current_speed, 0.0);
-    EXPECT_EQ(w.pos(1)[1], 0.0);
+    EXPECT_EQ(w.m.object(c)->_current_speed, 5.0);
+    EXPECT_NE(w.pos(1)[1], 0.0);
 }
 
 TEST(MotionStep, ResumePastWarpOnlyForBegin) {

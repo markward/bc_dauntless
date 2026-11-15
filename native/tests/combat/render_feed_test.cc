@@ -851,6 +851,48 @@ TEST(render_feed, GlowFallsBack) {
     EXPECT_EQ(fb, (std::vector<size_t>{0}));
 }
 
+// A region read meeting a Property MaxCondition its row could not hold
+// (Stage 3e Task 3's ok flag 0: an UnnamedRef) is refused when the caller
+// asks for refusals (native App layer Stage 3e Task 6): no op, not a
+// fallback; without the out-param it falls back as before.
+TEST(render_feed, GlowRefusesAnUnnamedRef) {
+    GlowWorld g;
+    const int64_t pod = g.pod();
+    const int64_t prop = g.w.m.register_row(Kind::Property);
+    g.w.m.set_i(prop, Field::MaxCondition_ok, 0);
+    g.w.m.set_ref(pod, Field::_property, prop);
+    GlowCache cache;
+    cache.register_ship(iid(1), g.ship, {{0, pod, false, false}}, false);
+    GlowInputs in;
+    in.now = 1.0;
+    in.player_row = 0;
+    std::vector<GlowOp> ops;
+    // Twice: the refusal keeps the ship's registration (a fallback's row
+    // would be forgotten, and its next call would fall back on that).
+    for (int k = 0; k < 2; ++k) {
+        std::vector<size_t> fb, refused;
+        render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb,
+                                &refused);
+        EXPECT_TRUE(ops.empty()) << k;
+        EXPECT_TRUE(fb.empty()) << k;
+        EXPECT_EQ(refused, (std::vector<size_t>{0})) << k;
+    }
+    // A good value back: the region is stepped.
+    g.w.m.set_i(prop, Field::MaxCondition_ok, 1);
+    std::vector<size_t> fb, refused;
+    render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb,
+                            &refused);
+    EXPECT_FALSE(ops.empty());
+    EXPECT_TRUE(fb.empty() && refused.empty());
+    // Without the out-param the same read falls back.
+    g.w.m.set_i(prop, Field::MaxCondition_ok, 0);
+    in.now = 2.0;
+    ops.clear();
+    render_feed_glow_update(g.w.m, {{g.ship, iid(1)}}, in, cache, ops, fb);
+    EXPECT_TRUE(ops.empty());
+    EXPECT_EQ(fb, (std::vector<size_t>{0}));
+}
+
 // The cache forgets an instance, a ship row, a region's subsystem row, and
 // whatever a call neither registered nor served.
 TEST(render_feed, GlowCacheForgets) {

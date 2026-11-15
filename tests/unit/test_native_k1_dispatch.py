@@ -1635,7 +1635,8 @@ def test_dead_or_dropped_target_keeps_the_fire_time_values(monkeypatch):
         if t == 0:
             w.ships["Ahead"].SetDead(True)
         elif t == 31:
-            forget_row(w.ships["Ahead"])
+            # Mid-walk: the walk's queued entries are skipped as gone.
+            forget_row(w.ships["Ahead"], pending_ok=True)
 
     (rw, rl, _), (nw, nl, counts) = _launch_arms(
         monkeypatch, script, 40, inside=kill, until=32)

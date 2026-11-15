@@ -138,8 +138,7 @@ def test_motion_branches():
     _invariants("motion_branches")
     counts = native_motion.counts()
     assert counts["native_calls"] > 0, counts
-    assert counts["motion_python_rows"] == {"no_row": 0,
-                                            "dropped_ref": 0}, counts
+    assert "motion_python_rows" not in counts, counts      # 3e Task 6
     assert not any(counts["motion_refusals"].values()), counts
 
 

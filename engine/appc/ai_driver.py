@@ -851,9 +851,10 @@ def reset_roster_refusals() -> None:
 
 
 def roster_refusals() -> dict:
-    """What the native roster could not do natively (native App layer Stage 3c
-    Task 9; our design). `no_row`: ship-walks that found no mirror row to hold
-    the due stamp, so the ship was walked every tick. Stock play: 0."""
+    """What the native roster refused (native App layer Stage 3c Task 9;
+    Stage 3e Task 6; our design). `no_row`: ships met with no live mirror
+    row: their AI tree is not walked that tick (logged once). Only a test's
+    forget_rows or an unregistered fake makes one. Stock play: 0."""
     return {"no_row": int(_aitree("aitree_roster_no_row")())}
 
 

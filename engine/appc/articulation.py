@@ -455,10 +455,10 @@ def tick_ship(ship, dt: float) -> None:
     NATIVE SINCE STAGE 3c TASK 12: a ship with a mirror row is stepped by
     the subsystem stage's ARTICULATION piece (articulation_step.h, the C++
     port of this function, bit-exact against its frozen copy
-    tests/helpers/oracle_articulation.py), never by this function. This
-    stays the live step of a ship with NO row (native_subsystems runs it,
-    counted articulation_python_ticks) until Stage 3e (spec 2026-11-14
-    §4.3). ⚠️ A change here is a change to the C++ step: change both.
+    tests/helpers/oracle_articulation.py), never by this function; a ship
+    with NO row is refused (articulation_refusals no_row; native App layer
+    Stage 3e Task 6), so the game never runs this live. ⚠️ A change here is
+    a change to the C++ step: change both.
 
     The two dicts are owned (native_combat.OwnedPoseMap, Stage 3c Task 13):
     this works on copies and writes each back WHOLE when it changed (the

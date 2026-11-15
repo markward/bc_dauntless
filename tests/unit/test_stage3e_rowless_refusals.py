@@ -1,0 +1,282 @@
+"""Native App layer Stage 3e, Task 6 (spec 2026-11-14-native-app-stage3e-close
+§4, our design): an object with no mirror row meets a COUNTED REFUSAL in
+every stage, never a Python fallback.
+
+Since `native_combat._drop` went (Task 5), only a test's forget_rows (or an
+unregistered fake) can make a row-less object, so every refusal here reads 0
+in the stock scenes (tests/integration/test_stage3c_stock_counters.py). The
+refusal's outcome is "do nothing": the ship holds still (motion, drift), is
+not articulated, its AI tree is not walked, it does not collide, the render
+feed draws nothing new for it, and a hit or condition write on it does
+nothing.
+"""
+import types
+
+import pytest
+
+import App
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_register"),
+    reason="native combat bindings not built")
+
+from engine import host_loop  # noqa: E402
+from engine.appc import ai_driver, articulation, collisions, combat  # noqa: E402
+from engine.appc import drift, native_collisions  # noqa: E402
+from engine.appc import native_combat as nc  # noqa: E402
+from engine.appc import native_motion as nm  # noqa: E402
+from engine.appc import native_render_feed as nrf  # noqa: E402
+from engine.appc import native_subsystems, ship_motion  # noqa: E402
+from engine.appc.ai import PlainAI  # noqa: E402
+from engine.appc.math import TGPoint3  # noqa: E402
+from engine.appc.ships import ShipClass_Create  # noqa: E402
+from engine.appc.subsystems import (  # noqa: E402
+    HullSubsystem, ImpulseEngineSubsystem, SensorSubsystem, ShipSubsystem)
+from engine.core.game import _set_current_game  # noqa: E402
+from engine.rocks import motion as rock_motion  # noqa: E402
+from engine.rocks.rock import RockClass_Create  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers.viewed_set import release_viewed_set, viewed_set  # noqa: E402
+
+DT = 1.0 / 60.0
+MODEL = 0
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    _set_current_game(None)
+    App.g_kSetManager._sets.clear()
+    nc.reset()
+    native_collisions.reset_counts()
+    nrf.reset_counts()
+    nc.configure({})
+    yield
+    release_viewed_set()
+    App.g_kSetManager._sets.clear()
+    nc.reset()
+    native_collisions.reset_counts()
+    nrf.reset_counts()
+    _set_current_game(None)
+
+
+def _ship(name, pSet, pos):
+    ship = ShipClass_Create(name)
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(500.0)
+    ship.SetHull(hull)
+    sensors = SensorSubsystem("Sensors")
+    sensors.SetMaxCondition(100.0)
+    ship.SetSensorSubsystem(sensors)
+    ies = ImpulseEngineSubsystem("Impulse Engines")
+    ship.SetImpulseEngineSubsystem(ies)
+    ies._max_condition = 100.0
+    ies._condition = 100.0
+    ies.SetMaxSpeed(6.3)
+    ies.SetMaxAccel(1.5)
+    ies.SetMaxAngularVelocity(0.28)
+    ies.SetMaxAngularAccel(0.12)
+    ies.TurnOn()
+    pod = ShipSubsystem("pod")
+    pod.SetMaxCondition(2600.0)
+    ies.AddChildSubsystem(pod)
+    ship.SetRadius(2.0)                         # collidable
+    ship.SetTranslateXYZ(*pos)
+    pSet.AddObjectToSet(ship, name)
+    ship.SetSpeed(3.0, TGPoint3(0.2, 1.0, -0.1), MODEL)
+    ship.SetTargetAngularVelocityDirect(TGPoint3(0.05, -0.1, 0.2))
+    return ship
+
+
+def _pose(obj):
+    p = obj.GetTranslate()
+    return ((p.x, p.y, p.z), obj.GetWorldRotation().as_tuple())
+
+
+class _Spy:
+    """Records calls of the Python bodies a refusal must never reach."""
+
+    def __init__(self, monkeypatch):
+        self.calls = []
+        for mod, name in (
+                (ship_motion, "_step_ship_motion"),
+                (ship_motion, "_step_after_warp"),
+                (drift, "step"),
+                (articulation, "tick_ship"),
+                (collisions, "_tick_python"),
+                (collisions, "resolve_collisions"),
+                (combat, "_apply_hit"),
+                (host_loop, "_cloak_decision_python"),
+                (host_loop, "_running_level_python"),
+                (host_loop, "_ship_render_python"),
+                (host_loop, "_build_emitter_light_render_data")):
+            real = getattr(mod, name, None)
+            if real is None:
+                continue                # deleted (Stage 3e Task 6)
+            monkeypatch.setattr(mod, name, self._wrap(name, real))
+
+    def _wrap(self, name, real):
+        def spy(*a, **k):
+            self.calls.append(name)
+            return real(*a, **k)
+        return spy
+
+
+def test_forgotten_ship_is_refused_everywhere(monkeypatch):
+    """A ship (and a rock) left with no row by forget_rows meet each stage's
+    refusal exactly once per stage, run no Python body, and nothing
+    raises; the ship and the rock hold still."""
+    pSet = viewed_set()
+    gone = _ship("Gone", pSet, (0.0, 0.0, 0.0))
+    kept = _ship("Kept", pSet, (40.0, 0.0, 0.0))
+    gone.SetAI(PlainAI())
+    rock = RockClass_Create(1.0, name="Rock")
+    rock.SetTranslateXYZ(0.0, 1.0, 0.0)        # touching Gone
+    rock.SetVelocity(TGPoint3(0.5, -0.25, 0.125))
+    pSet.AddObjectToSet(rock, "Rock")
+    forget_row(gone, rock)
+    assert "_nslot" not in gone.__dict__ and "_nslot" not in rock.__dict__
+    assert "_nslot" in kept.__dict__
+    nm.reset()
+    spy = _Spy(monkeypatch)
+    walked = []
+    real_tick_ai = ai_driver.tick_ai
+    monkeypatch.setattr(ai_driver, "tick_ai",
+                        lambda ai, t: walked.append(ai) or real_tick_ai(ai, t))
+    p_gone, p_rock, p_kept = _pose(gone), _pose(rock), _pose(kept)
+
+    # Motion and rock drift: the ship and the rock hold still.
+    ship_motion.tick_all_ship_motion(DT)
+    rock_motion.tick_all(DT)
+    refusals = nm.counts()["motion_refusals"]
+    assert refusals["no_row"] == 2, refusals        # the ship, the rock
+    assert {k: n for k, n in refusals.items() if n} == {"no_row": 2}
+    assert _pose(gone) == p_gone and _pose(rock) == p_rock
+    assert _pose(kept) != p_kept                    # the stage went on
+    assert "motion_python_rows" not in nm.counts()
+
+    # Articulation (the subsystem stage's last piece): refused.
+    native_subsystems.step_all(DT)
+    assert native_subsystems.articulation_refusals()["no_row"] == 1
+    assert "articulation_python_ticks" not in native_subsystems.counts()
+
+    # AI: the tree is not walked.
+    ai_driver.reset_roster_refusals()
+    ai_driver.tick_all_ai(1.0)
+    assert ai_driver.roster_refusals() == {"no_row": 1}
+    assert gone.GetAI() not in walked
+
+    # Collisions: the ship and the rock are left out of the frame, which
+    # still runs natively.
+    native_collisions.tick(DT)
+    c = native_collisions.counts()
+    assert native_collisions.refusals() == {"no_row": 2}, c
+    assert c["native_frames"] == 1 and c["python_frames"] == 0, c
+    assert c["impacts"] == 0, c
+
+    # Damage: a hit on the row-less ship and a DamageSystem through it do
+    # nothing (its hull keeps its own row: a SetCondition on it is native).
+    hull = gone.GetHull()
+    before = hull.GetCondition()
+    combat.apply_hit(gone, 50.0, TGPoint3(0.0, 1.0, 0.0), None,
+                     bypass_shields=True)
+    gone.DamageSystem(hull, 20.0)
+    assert hull.GetCondition() == before
+    assert nc.damage_refusals() == {"no_row": 2}
+    assert "no_row" not in nc.damage_python_calls()
+
+    # The render feed: every item refuses the row-less ship, no Python body.
+    iid = _h.InstanceId()
+    pairs = [(gone, iid)]
+    decided, python = nrf.cloak(pairs, None)
+    assert (decided, python) == ({}, [])
+    levels, python = nrf.running_levels([(gone, iid, 1.0)], {}, 0.0)
+    assert (levels, python) == ({iid: 0.0}, [])
+    resets = []
+    covered, python = nrf.ships(pairs, None, False, 1.0, 1.0,
+                                lambda s, i: resets.append(i))
+    assert (covered, python, resets) == ([], [], [])
+    ctrl = types.SimpleNamespace(_native_reg=None)
+    assert nrf.glow(pairs, {iid: ctrl}, None, 0.0, None, None) == []
+    assert nrf.emitter_lights({gone: iid}, {iid: [object()]}, None) == []
+    feed = nrf.counts()
+    assert not any(n["python_ships"] for n in feed.values()), feed
+    assert nrf.refusals() == {
+        item: {"no_row": 1, "dropped_ref": 0} for item in nrf.ITEMS}
+
+    assert spy.calls == []
+
+
+def test_a_rowless_subsystem_is_refused(monkeypatch):
+    """A subsystem left with no row: a condition write on it does nothing
+    (damage_refusals no_row), and so does its SetMaxCondition; a ship whose
+    impulse pod has none holds still (motion_refusals dropped_ref)."""
+    pSet = App.SetClass_Create()
+    App.g_kSetManager._sets["S"] = pSet
+    ship = _ship("Ship", pSet, (0.0, 0.0, 0.0))
+    sensors = ship.GetSensorSubsystem()
+    pod = ship.GetImpulseEngineSubsystem().GetChildSubsystem(0)
+    forget_row(sensors, pod)
+    spy = _Spy(monkeypatch)
+    cond, top = sensors.GetCondition(), sensors.GetMaxCondition()
+    sensors.SetCondition(3.0)
+    sensors.SetMaxCondition(40.0)
+    assert (sensors.GetCondition(), sensors.GetMaxCondition()) == (cond, top)
+    assert nc.damage_refusals() == {"no_row": 2}
+    nm.reset()
+    p0 = _pose(ship)
+    ship_motion.tick_all_ship_motion(DT)
+    assert _pose(ship) == p0
+    refusals = nm.counts()["motion_refusals"]
+    assert {k: n for k, n in refusals.items() if n} == {"dropped_ref": 1}
+    assert spy.calls == []
+
+
+def test_a_property_max_condition_the_row_cannot_hold_holds_the_ship(
+        monkeypatch):
+    """Task 3's carry: a pod whose Property holds a MaxCondition the row
+    could not keep (MaxCondition_ok 0) is a motion refusal (dropped_ref),
+    never the Python reference row."""
+    from engine.appc.properties import SubsystemProperty
+    pSet = App.SetClass_Create()
+    App.g_kSetManager._sets["S"] = pSet
+    ship = _ship("Ship", pSet, (0.0, 0.0, 0.0))
+    pod = ship.GetImpulseEngineSubsystem().GetChildSubsystem(0)
+    prop = SubsystemProperty("pod")
+    prop.SetMaxCondition(2600.0)
+    pod.SetProperty(prop)
+    prop.SetMaxCondition("abc")
+    assert _h.combat_dump(prop.__dict__["_nslot"])["MaxCondition_ok"] == 0
+    spy = _Spy(monkeypatch)
+    nm.reset()
+    p0 = _pose(ship)
+    ship_motion.tick_all_ship_motion(DT)
+    assert _pose(ship) == p0
+    refusals = nm.counts()["motion_refusals"]
+    assert {k: n for k, n in refusals.items() if n} == {"dropped_ref": 1}
+    assert spy.calls == []
+
+
+def test_refusal_counts_reset_with_the_mission():
+    """Every new refusal count is mission-scoped: host_loop.
+    reset_mission_state (and native_combat.reset) zero them."""
+    pSet = viewed_set()
+    gone = _ship("Gone", pSet, (0.0, 0.0, 0.0))
+    _ship("Kept", pSet, (40.0, 0.0, 0.0))
+    forget_row(gone)
+    combat.apply_hit(gone, 50.0, TGPoint3(0.0, 1.0, 0.0), None,
+                     bypass_shields=True)
+    native_collisions.tick(DT)
+    nrf.cloak([(gone, _h.InstanceId())], None)
+    assert nc.damage_refusals()["no_row"] == 1
+    assert native_collisions.refusals()["no_row"] == 1
+    assert nrf.refusals()["cloak"]["no_row"] == 1
+    host_loop.reset_mission_state(None)
+    nc.reset()
+    assert nc.damage_refusals() == {"no_row": 0}
+    assert native_collisions.refusals() == {"no_row": 0}
+    assert not any(any(r.values()) for r in nrf.refusals().values())

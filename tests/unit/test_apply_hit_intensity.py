@@ -13,7 +13,12 @@ We model that with apply_hit(damage_hull=False):
 import pytest
 
 from engine import host_io
-from engine.appc.combat import apply_hit
+# Their targets are duck-typed fakes with no mirror row: since native App
+# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
+# no_row, the call does nothing), so these pin the Python body itself,
+# combat._apply_hit (kept: the class / unrepresentable / reentrant /
+# pre-configure path).
+from engine.appc.combat import _apply_hit as apply_hit
 from engine.appc import hit_feedback
 from engine.appc import damage_decals as dd
 from engine.appc import damage_eligibility as de

@@ -164,11 +164,11 @@ def test_python_owned_warp_row_publishes_its_python_pose(monkeypatch):
         _assert_all_fields(s, buf)
 
 
-def test_a_row_less_ship_flies_in_python_and_is_left_out():
-    """A ship with no row (row-less via forget_rows (3e Task 6)) flies on
-    the Python reference row
-    (NoRow, until Stage 3e); with no row it has no handle to publish, and
-    its neighbours are published as ever."""
+def test_a_row_less_ship_is_refused_and_left_out():
+    """A ship with no row (row-less via forget_rows (3e Task 6)) is a
+    motion refusal (NoRow, Stage 3e Task 6): it holds still; with no row
+    it has no handle to publish, and its neighbours are published as
+    ever."""
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.02, -0.005))
     m = _ship("M", pSet, (0.3, -0.1, 0.05))
@@ -177,9 +177,10 @@ def test_a_row_less_ship_flies_in_python_and_is_left_out():
     forget_row(m)
     p0 = m.GetTranslate()
     ship_motion.tick_all_ship_motion(DT)
-    assert nm.counts()["motion_python_rows"] == {"no_row": 1, "dropped_ref": 0}
+    refusals = nm.counts()["motion_refusals"]
+    assert {k: n for k, n in refusals.items() if n} == {"no_row": 1}
     p1 = m.GetTranslate()
-    assert (p1.x, p1.y, p1.z) != (p0.x, p0.y, p0.z)     # M ran in Python
+    assert (p1.x, p1.y, p1.z) == (p0.x, p0.y, p0.z)     # M held still
     _, buf = _published()
     assert len(buf) == 1
     _assert_all_fields(a, buf)

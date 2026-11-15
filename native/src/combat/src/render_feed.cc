@@ -510,7 +510,8 @@ GlowCache& glow_cache() {
 void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
                              const GlowInputs& in, GlowCache& cache,
                              std::vector<GlowOp>& ops,
-                             std::vector<size_t>& fallback) {
+                             std::vector<size_t>& fallback,
+                             std::vector<size_t>* refused) {
     struct Read {
         int8_t state;
         double cond;
@@ -563,6 +564,18 @@ void render_feed_glow_update(const Mirror& m, const std::vector<GlowRow>& rows,
                 rd.cond = condition_percentage(m, *sub);
                 reads.push_back(rd);
             }
+        } catch (const UnnamedRef&) {
+            // A region subsystem's ref the mirror cannot name, or a
+            // Property MaxCondition its row could not hold: refused, no
+            // Python (native App layer Stage 3e Task 6; our design). Its
+            // registration is kept (nothing of the call happened to it).
+            if (refused) {
+                cache.served(*s);
+                refused->push_back(i);
+            } else {
+                fallback.push_back(i);
+            }
+            continue;
         } catch (const std::exception&) {
             fallback.push_back(i);
             continue;
