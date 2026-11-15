@@ -212,9 +212,12 @@ phases 0-5a took about three days).
    ...) become thin reads of C++ state. The calls stay (SDK-forced); only
    their cost can go.
    **Status: Stage 4 is 4a-4d. 4a (C method descriptors for the simple
-   getters) is built on `ws/native-app-stage4a-getters`, not merged, not
-   live-checked. 4b-4d are next** (spec
-   `2026-11-15-native-app-stage4a-getters-design.md`).
+   getters, `ws/native-app-stage4a-getters`) and 4b (store, row, death,
+   condition and `GetRelativePositionInfo` getters, reader contracts deleted,
+   `ws/native-app-stage4b-store-getters`) are built, not merged, not
+   live-checked. 4c and 4d are in progress in parallel streams.** Mark
+   live-tests at the tip after the post-4d full gate (specs
+   `2026-11-15-native-app-stage4{a,b}-*-design.md`).
 5. **AI glue.** The tree walk is already native; what is left is the Python
    node objects and the forwarders. Re-measure after stage 4 before
    committing to it.

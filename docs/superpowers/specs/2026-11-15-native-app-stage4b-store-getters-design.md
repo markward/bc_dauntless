@@ -69,3 +69,33 @@ Recon §6 lists them, split by who they protect:
 - `GetAngularVelocityTG` and `WeaponSystem.IsDisabled` stay Python.
 - The pre-configure mode stays (3e §6): every owned read tests `_enabled` first.
 - Getters read live state; SDK Python runs between native stages (unchanged from 4a).
+
+## 6. Outcome
+
+Built on `ws/native-app-stage4b-store-getters` (from the 4a tip `2c34fa31e`), not merged, not live-checked, **not measured**.
+
+### What was built, per task
+1. `fe1ca944c` plumbing: `app_rows.h` (row helpers moved out of `host_bindings.cc`), `make_point`/`make_matrix`, `_enabled` read from C, the 4a carries.
+2. `6bb568fdc`, fix `e50094aee`: store getters (`GetWorldLocation`/`Rotation`, `GetTranslate`/`GetRotation`, six `GetWorld*TG`). Fix: getters identified by `PyMethodDef`, not address (MSVC ICF folds identical code).
+3. `7cc3def0b`: row and dict getters, with the shared owned-read helper family (`FieldRef`, kinds scalar/point/opt-tuple/dict/getset).
+4. `f43fdaebb`: the death family. `_dying`, `_dead`, `_life_time` are `OwnedScalar`, so C++ owns them; `IsDead`/`IsDying`/`GetLifeTime`/`SetLifeTime` in C.
+5. `85f48dbcf`, fix `7c67f4a54`: condition getters. Fix: a patched `TGModelProperty.__getattr__` is called, never a `SystemError`.
+6. `a2efc4b37`, fix `03b275a08`: `GetRelativePositionInfo` in C. Fix: coordinates read where the body reads them (after the calls that can run Python).
+7. `50929b4f9`, fix `0900481bf`: reader contracts and App-surface/store gates deleted; class facts in their place.
+
+### Deviations from the plan, and why
+- `GetMaxCondition` does not read the Property row or the `sensor_detect` ports: the row can be stale after a mirror-off `SetMaxCondition`. It reads the stock property's `_data` bag in C under type-version and instance checks, else calls Python.
+- `_velocity` is not a point-or-none field (unset reads 0,0,0; `_velocity_state` is unread), so the brief's unset/state-2 velocity cases are pinned on `_drift_velocity` / `_current_angular_velocity`.
+- `SetLifeTime("x")` silently returns (its own try/float/except is unchanged); both behaviours are pinned.
+- The `radius_rule` row fact was dropped, including its mirror-off `-1` branch: `GetNearObjects` never yields a `ProximityCheck`, so it was insurance for a ruled-out case. A test pins that invariant instead. `read_radius`/`fast_radius` are rule-free.
+- Two more App-internal gates went: `planet.py`'s `near_indices_sized` check and the per-call `class_for_ct` check in `istype` (captured at first use). `ship_forecast` uses `PyObject_TypeCheck`, so it no longer depends on the mirror mode.
+- FireScript's native `GetPredictedPosition` runs only for `is_ship_class=1` rows (a class fact); a test pins that a physics-object non-ShipClass target equals the Python path.
+- Six test-only `_test_owned_*` fixed entries pin the shared read helper per descriptor kind.
+
+### Deleted
+`_READER_BODIES`, `_take_reader_bodies`, `reader_contract`, `object_reads_are_stock` and their counters; `_native_store_ok`, `_select_store_ok`, `_fire_store_ok`, `_decide_store`, `_store_watched`, `_STORE_KEYS`; the C `readers` namespace; `ai_optimized._native_scan_applies`; the startfire surface gate; the App/engine halves of the `_decide_*_surface` functions; the ObjectClass Python-store getter path; the dead `_host_mod is None` fallbacks and `_is_type_of_py`. The `VisitBucket` gtest went with `SetIndex::visit_bucket`. `test_native_ai_ab.py` and the golden fights are unchanged.
+
+### Owed
+- Measurement (census + sampler) and the live check launch the game, so they wait for Mark. Mark measures Stages 3+4 as a whole, after 4c/4d and the post-4d full gate; he live-tests at the tip.
+- Found gap (pre-existing, for the final wave): `test_stage4a_getter_differential.py::test_stock_scene_objects_agree[motion_branches]` fails after `test_native_motion_driver.py`, `test_native_k3_differential.py` and other integration files in one process (a leftover `ArtificialIntelligence` is reachable). The full gate runs pytest in one process.
+- Minors deferred to the final wave: split `method_getters.cc` (~3150 lines); `math.py:113` guard style; a first-call capture of `subsystem_class_for_ct`.
