@@ -405,10 +405,12 @@ repair, articulation) runs in C++ only
 deleted the Python loop and its `DAUNTLESS_NATIVE_SUBSYSTEMS` switch, so a
 suspected subsystem fault can no longer be A/B'd against a Python copy. Look
 instead at `native_subsystems.skip_counts()` and the stderr `native subsystems:
-... skipped` lines. A piece the mirror cannot run (a dropped row, an unnamed
-subsystem) is skipped, not run, and is counted and logged once per (piece,
-reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit failure. (A ship with no mirror row is an articulation refusal too since Stage 3e Task 6,
-counted `articulation_refusals()["no_row"]`; no Python `tick_ship` runs.) The
+... skipped` lines. A piece the mirror cannot run (a ship with no row, a
+subsystem it cannot name) is skipped, not run, and is counted and logged once
+per (piece, reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit
+failure. (A ship with no mirror row is an articulation refusal too since Stage
+3e Task 6, counted `articulation_refusals()["no_row"]`; no Python `tick_ship`
+runs.) The
 scene invariants assert zero skips; nothing records the stage; a unit test ticks
 its own ships through `tests/helpers/subsystem_stage.py`, which fails on any
 skip. The shield cadence above is unchanged.
