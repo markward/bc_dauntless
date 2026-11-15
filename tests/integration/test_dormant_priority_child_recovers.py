@@ -31,11 +31,6 @@ from engine.appc.weapon_subsystems import PhaserSystem, TorpedoSystem, TorpedoAm
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from tests.helpers.motion_stage import step_motion
 
-# Its SDK AI trees (ConditionSingleShieldBelow looks its ship up BY NAME in
-# __del__) are collected at this test's teardown, not in a later test's
-# body (tests/conftest.py, collect_ai_trees).
-pytestmark = pytest.mark.collect_ai_trees
-
 US_DORMANT = ArtificialIntelligence.US_DORMANT
 
 

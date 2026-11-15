@@ -333,7 +333,10 @@ enum class Field : int32_t {
     // is ignored: the Appc contract).
     has_ai,
     // Stage 3c Task 11 (spec 6.2): what the articulation state rule reads of
-    // a ship (articulation.state_for). Object: has_target, ShipClass._target's
+    // a ship (articulation_step.cc state_for; the Python
+    // articulation.state_for it ports is deleted, frozen in
+    // tests/helpers/oracle_articulation.py).
+    // Object: has_target, ShipClass._target's
     // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), pushed by
     // a write of `_target` only when its truthiness changes
     // (native_combat.TruthField keyed has_target; register and resync push
@@ -409,9 +412,11 @@ struct RigPart {
 using Rig = std::vector<RigPart>;
 
 // A ship's articulation state (Stage 3c Task 12, spec 6.1; our design):
-// what articulation.tick_ship kept in `ship._articulation_poses` ({name:
-// pose}) and `ship._articulation_transitions` ({name: (pose0, state, u,
-// duration)}), as two lists in the dicts' insertion order (an update keeps
+// what the Python articulation.tick_ship (deleted, frozen in
+// tests/helpers/oracle_articulation.py) kept in
+// `ship._articulation_poses` ({name: pose}) and
+// `ship._articulation_transitions` ({name: (pose0, state, u, duration)}),
+// as two lists in the dicts' insertion order (an update keeps
 // its place, a removal closes the gap, a new name goes last: Python dict
 // order). Any name, rig or not (the SPV forces poses by name). The native
 // articulation step (articulation_step.h) steps it for a ship with a row.
@@ -432,8 +437,9 @@ struct ArtTransition {
     double u = 0.0, duration = 0.0;
 };
 struct ArtShipState {
-    // Python's attribute is present (not absent, not None): tick_ship
-    // creates both dicts on a rigged ship's first step.
+    // Python's attribute is present (not absent, not None): the step
+    // creates both dicts on a rigged ship's first step (as the deleted
+    // Python tick_ship did).
     bool poses_set = false, transitions_set = false;
     // Set only by a direct native write (combat_set_art_state_unrepresentable):
     // Python's OwnedPoseMap setter raises TypeError for a value it cannot

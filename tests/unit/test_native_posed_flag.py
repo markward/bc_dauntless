@@ -90,9 +90,16 @@ def scene():
     for p in parts:
         assert articulation.target_pose(p, "red") == part_pose.IDENTITY
         assert not part_pose.is_identity(articulation.target_pose(p, "cruise"))
-    # ...and its NPC rule's input says red: the native step's has-target bit
-    # (red is the NIF pose, so no transition record to read yet).
-    assert _h.combat_dump(bop.__dict__["_nslot"])["has_target"] == 1
+    # ...and the native state rule (articulation_step.cc state_for) gives
+    # red. Red is the NIF pose, so there is no transition record to read
+    # yet; every input the rule reads is checked instead, in its order: no
+    # dev override, not warping, not the player, an NPC with a target.
+    h = bop.__dict__["_nslot"]
+    g = _h.combat_dump_globals()
+    assert g["art_dev_override"] == -1
+    assert _h.combat_test_coll_is_warping(h) is False
+    assert g["player_handle"] != h
+    assert _h.combat_dump(h)["has_target"] == 1
     try:
         yield bop, galaxy
     finally:

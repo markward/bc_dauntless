@@ -280,8 +280,11 @@ class PosedFight:
         swing.SetTarget(self.foe(face_rng, swing))
         # The frozen rule, as the scene's recorded rows below use: a golden
         # scene (tools/golden_ab.py compares it with the base) stays as it
-        # was. (A native check here, the row's has_target, read 0 at this
-        # point of the setup in test_native_posed_differential; not chased.)
+        # was. The native row cannot be read here: nc.reset() above left the
+        # mirror off, so this SetTarget's has_target push is dropped
+        # (NativeField.__set__ pushes only while the mirror is live); the
+        # resync at nc.configure below pushes it. The native check follows
+        # that configure.
         assert oracle_articulation.state_for(swing) == "red"
         # A Galaxy whose phaser banks ride parts forced by name (the SPV's
         # force_state_poses + SetPhysicalParent; module docstring): K2
@@ -336,6 +339,10 @@ class PosedFight:
         step_memo.forget()
         nc.configure(env)
         assert nc._enabled
+        # The native rule's NPC input for the swinging Bird of Prey, now the
+        # configure's resync has pushed it: it has a target (red). A read,
+        # in both arms; no row records it.
+        assert _h.combat_dump(swing.__dict__["_nslot"])["has_target"] == 1
         if env is ORACLE:
             install_oracles(mp)
             # The articulation step's frozen oracle too (Stage 3c Task 12):

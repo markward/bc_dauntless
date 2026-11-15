@@ -841,12 +841,6 @@ def pytest_configure(config):
         "changed; the engine class guard (_guard_engine_classes) skips it")
     config.addinivalue_line(
         "markers",
-        "collect_ai_trees: the test ticks SDK AI trees itself; after the "
-        "per-test reset at its teardown, the cyclic GC collects them there "
-        "(_guard_engine_classes), so an SDK condition's __del__ never runs "
-        "inside a later test")
-    config.addinivalue_line(
-        "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "
         "the GENERATED tests/gate_tiers/deep_pytest.txt, never by hand. The "
         "merge gate (scripts/gate_merge.sh) runs -m 'not deep'")
@@ -1002,6 +996,47 @@ def pytest_collection_modifyitems(config, items):
 # explicitly-requested fixtures, it cleans the *previous* test's leaks without
 # clobbering the current test's own setup.
 def _reset_leakable_engine_globals():
+    """The per-test reset (its body: _reset_leakable_engine_globals_body),
+    then a collection of the AI trees it unpinned, only when it unpinned
+    one.
+
+    WHY THE COLLECTION. An AI tree is cyclic (each node holds its ship, the
+    ship its tree), so once a test's ships leave the registries this reset
+    clears (ids._registry, ship_lifecycle._live) only the cyclic GC frees
+    it, at whatever later allocation triggers one (platform: CPython's
+    cyclic GC). Freed inside a LATER test, an SDK condition's __del__ looks
+    its ship up BY NAME across every set (SDK-forced:
+    ConditionSingleShieldBelow.RemoveShieldWatcher does
+    ShipClass_GetObject(SetClass_GetNull(), name)) and acts on THAT test's
+    ship of the same name: with no shields it raises (an unraisable on an
+    unrelated test); with shields it silently removes one of that ship's
+    shield range checks, because range-check ids are a per-watcher counter
+    (engine/appc/float_range_watcher.py) and so collide. Collected here, the
+    __del__ runs in the test that built the tree.
+
+    WHEN. Only when the reset unpinned a tree: the AI driver's per-root-tick
+    scratch held one (release_root_scratch returns True; the game loop
+    drops the scratch after every tick_all_ai, a test calling
+    ai_driver.tick_ai itself never does), or a registered ship had an AI.
+    A collection on every test would cost the suite minutes (5-7 ms each).
+    The scratch release is a no-op inside a walk (_focus_depth non-zero).
+    The native walk restores the depth in a finally (aitree.cc, `_focus_depth
+    -= 1`), so only a test writing it directly can leave it set: between
+    tests no walk runs, so the depth is put back to 0 first.
+    """
+    from engine.appc import ai_driver as _ai_driver_scratch
+    from engine.core import ids as _ids_scan
+    had_ai_ship = any(
+        getattr(o, "__dict__", {}).get("_ai") is not None
+        for o in list(_ids_scan._registry.values()))
+    _ai_driver_scratch._focus_depth = 0
+    dropped = _ai_driver_scratch.release_root_scratch()
+    _reset_leakable_engine_globals_body()
+    if dropped or had_ai_ship:
+        gc.collect()
+
+
+def _reset_leakable_engine_globals_body():
     # GC freeze (engine/core/gc_freeze.py): the suite never runs frozen. A
     # test that arms and fails before its own finally is thawed here, before
     # and after every test. thaw() unfreezes a heap the module froze even
@@ -1580,14 +1615,6 @@ def _reset_leakable_engine_globals():
         _ai_driver.reset_script_error_log()
     except Exception:
         pass
-    # The AI driver's per-root-tick scratch (_reached_this_tick*,
-    # _ooa_cache) holds the last-ticked AI tree and its ship. The game loop
-    # drops it after every tick_all_ai (release_root_scratch); a test that
-    # calls ai_driver.tick_ai itself never reaches that line, and the tree
-    # stayed reachable into the next test. Not swallowed: the function
-    # exists, and a raise here is a real break.
-    from engine.appc import ai_driver as _ai_driver_scratch
-    _ai_driver_scratch.release_root_scratch()
     # Accumulator lists drained per mission tick in production (one list,
     # shared with headless_mission.clear_in_flight).
     from tests.helpers.in_flight import IN_FLIGHT as _in_flight
@@ -2244,19 +2271,6 @@ def _guard_engine_classes(request):
         # reset, which otherwise only runs at the NEXT test's setup: run it
         # now, so only a change the reset does not undo counts as a leak.
         _reset_leakable_engine_globals()
-        if request.node.get_closest_marker("collect_ai_trees") is not None:
-            # The reset just unpinned the test's AI trees (its ships leave
-            # ids._registry, ship_lifecycle._live, the AI driver's scratch),
-            # but a tree is cyclic, so only the GC frees it -- at whatever
-            # later allocation triggers one (platform: CPython's cyclic GC).
-            # Freed inside a LATER test, an SDK condition's __del__ looks its
-            # ship up by name across every set
-            # (ConditionSingleShieldBelow.RemoveShieldWatcher; SDK-forced)
-            # and finds that test's ship of the same name, raising an
-            # unraisable on an unrelated test. Collected here, with every
-            # set cleared, the lookup finds nothing. Opt-in per file: a
-            # collection per test would cost the whole suite.
-            gc.collect()
         _fail_on_mutations(_ENGINE_CLASS_GUARD.check())
 
 

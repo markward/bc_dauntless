@@ -102,7 +102,9 @@ bool pop_transition(ArtShipState& s, const std::string& name) {
     return false;
 }
 
-// articulation.state_for, read from the fields (articulation_step.h).
+// The Python articulation.state_for (deleted; frozen in
+// tests/helpers/oracle_articulation.py), read from the fields
+// (articulation_step.h).
 int32_t state_for(const Mirror& m, int64_t h, const ObjectRow& o) {
     if (coll_is_warping(m, h)) return static_cast<int32_t>(ArtState::Warp);
     if (m.player() == h) {
@@ -319,7 +321,8 @@ double transition_duration(const RigPart& part, const RigPose& current,
     return part.transition_seconds * f;
 }
 
-// articulation.tick_ship (articulation_step.h).
+// The Python articulation.tick_ship (deleted; frozen in
+// tests/helpers/oracle_articulation.py; articulation_step.h).
 ArtStepResult step(Mirror& m, int64_t h, double dt) {
     ArtStepResult res;
     const ObjectRow* o = m.object(h);
