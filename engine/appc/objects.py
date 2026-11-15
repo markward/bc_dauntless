@@ -189,11 +189,13 @@ class ObjectClass(TGEventHandlerObject):
         # The native combat mirror row (engine/appc/native_combat.py). Freed
         # by the same finalizer as the transform slot. A register that
         # raises (a class hiding a mirrored field; off the main thread)
-        # frees the slot it was given: no finalizer exists yet to do it.
+        # frees the slot it was given, and the row if one was made before
+        # the raise: no finalizer exists yet to do it.
         try:
             native_combat.register(self, "Object", finalize=False)
         except BaseException:
-            _release_transform_slot(_store, self._xform)
+            _release_transform_slot(_store, self._xform,
+                                    self.__dict__.get("_nslot"))
             raise
         # weakref.finalize, NOT __del__: ObjectClass instances sit in
         # reference cycles (they are event handlers and the event manager

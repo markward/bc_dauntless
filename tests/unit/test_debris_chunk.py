@@ -423,6 +423,7 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         c._loc = TGPoint3(0.0, 0.0, 0.0)
         c._vel = TGPoint3(+2.0, 0.0, 0.0)
         refused0 = nc.damage_refusals()["no_row"]
+        keyless0 = collision_state.refusals()["keyless"]
         eq.reset()
         native_collisions.reset_counts()
         hit_on = {"HIT_PRESENT": [], "WEAPON_HIT": []}
@@ -441,6 +442,9 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         assert native_collisions.counts()["impacts"] == 1, \
             native_collisions.counts()
         assert native_collisions.counts()["python_frames"] == 0
+        assert not any(native_collisions.refusals().values()), \
+            native_collisions.refusals()
+        assert collision_state.refusals()["keyless"] == keyless0
         assert c in hit_on["HIT_PRESENT"], hit_on
         assert c in hit_on["WEAPON_HIT"], hit_on
         assert ship in hit_on["HIT_PRESENT"], hit_on
