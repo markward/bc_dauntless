@@ -24,9 +24,10 @@ from the moment its class does. Engine modules build objects at import
 long before App.py finishes; a getter installed later would leave them a
 `__getattr__` stub. This module imports no engine class and no App, so any
 module can call `install` that early. `install_all()`, at the end of the
-root App.py, installs nothing: it checks every table entry is a
-method_descriptor on its class and raises if one is not, then records
-INSTALLED.
+root App.py, installs nothing: it checks every table entry is the C
+getter it names on its class (`_h.method_getter_target`: installed as that
+class's method, reading the table's attribute) and raises if one is not,
+then records INSTALLED.
 
 It is an ordinary class attribute (our design; the Appc contract): a
 subclass that defines the method keeps its own (SubtitleAction.GetObjID);
@@ -143,10 +144,30 @@ def _class_of(module: str, qualname: str):
     return obj
 
 
+def _not_installed(cls, method_name: str, reads: str):
+    """None when `cls`'s own `method_name` is the C getter the table asks
+    for: installed as (cls, method_name), reading `reads`. Else why not."""
+    descr = vars(cls).get(method_name)
+    kind = type(descr).__name__
+    if kind != "method_descriptor":
+        return kind
+    target = _h.method_getter_target(descr)
+    if target is None:
+        return "not a C getter"
+    owner, installed_as, got = target
+    if owner is not cls or installed_as != method_name:
+        return "installed as %s.%s" % (owner.__qualname__, installed_as)
+    if got != reads:
+        return "reads %s" % got
+    return None
+
+
 def install_all() -> None:
-    """Check every table entry is a method_descriptor on its class (each
-    defining module installed its own); raise RuntimeError naming every
-    one that is not. Then record INSTALLED."""
+    """Check every table entry is the C getter it names on its class (each
+    defining module installed its own): a method_descriptor installed as
+    that class's method, reading the table's attribute (or calling its
+    global). Raise RuntimeError naming every one that is not. Then record
+    INSTALLED."""
     global INSTALLED
     entries = [(m, q, meth, attr) for m, q, meth, attr, _doc in _table()]
     entries += [(m, q, meth, "%s.%s()" % (g, c))
@@ -159,10 +180,10 @@ def install_all() -> None:
             missing.append("%s.%s.%s (no such class)"
                            % (module, qualname, method_name))
             continue
-        kind = type(vars(cls).get(method_name)).__name__
-        if kind != "method_descriptor":
+        why = _not_installed(cls, method_name, reads)
+        if why is not None:
             missing.append("%s.%s.%s (%s)"
-                           % (module, qualname, method_name, kind))
+                           % (module, qualname, method_name, why))
         done.append((cls, method_name, reads))
     if missing:
         raise RuntimeError(

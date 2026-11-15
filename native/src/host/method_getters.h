@@ -9,7 +9,10 @@
 // install_slot_getter(cls, method_name, attr_name, doc) puts on `cls` a real
 // method_descriptor (PyDescr_NewMethod, METH_NOARGS) named `method_name`.
 // `obj.method_name()` takes CPython's method-descriptor call path: no Python
-// frame, no bound-method object. Its result is EXACTLY
+// frame for the method itself, no bound-method object. (The read it makes
+// may still run Python: a Python data descriptor of that name, such as
+// GetTarget's TruthField.__get__, a property or __getattr__ runs as it
+// would under the Python body.) Its result is EXACTLY
 // PyObject_GetAttr(obj, attr_name), the Python body `return self.<attr>`:
 // instance dict, the type's descriptors, __getattribute__ and __getattr__,
 // all as Python orders them.
@@ -27,6 +30,15 @@
 // scans' helper (instance_dict.h: managed dicts on 3.11-3.14); where it
 // cannot answer, the call is PyObject_GetAttr. The free-threaded build
 // always calls PyObject_GetAttr (platform: the verdict cache is unlocked).
+// In practice the shortcut serves only GetObjID on registered objects (its
+// dict is built at registration, and nothing named _obj_id is on the MRO).
+// The other Stage 4a getters take PyObject_GetAttr: their attribute is an
+// owned-field descriptor on the class (GetContainingSet, GetAI, GetShields,
+// GetHull, GetCloakingSubsystem, GetTarget), or the receiver's managed dict
+// is never built (events, timers, fresh AI nodes). So the per-call saving
+// is the descriptor call (no frame for the getter, no bound method); the
+// dict shortcut is incidental, and 4b's NativeField-backed getters never
+// reach it as written.
 //
 // It is an ordinary class attribute (the Appc contract; our design): a
 // subclass's own method wins, an assignment replaces it, and nothing gates
@@ -46,6 +58,8 @@
 //                       doc) -> None
 //   slot_getter_path(obj, cls, method_name) -> "dict" | "getattr"   (tests)
 //   slot_getter_pool() -> (trampolines used, capacity)              (tests)
+//   method_getter_target(descr) -> None | (cls, method_name, reads)
+//                                     (c_getters.install_all's check)
 #pragma once
 
 #include <Python.h>

@@ -225,6 +225,46 @@ def test_install_all_installs_nothing_and_raises_on_a_missing_getter(monkeypatch
         c_getters.install_all()
 
 
+def test_install_all_raises_on_a_descriptor_reading_another_attribute(monkeypatch):
+    C = _table_class(monkeypatch, "_ProbeWrongAttr", [("M", "_x")])
+    _h.install_slot_getter(C, "M", "_y", "")
+    with pytest.raises(RuntimeError, match=r"_ProbeWrongAttr.M \(reads _y\)"):
+        c_getters.install_all()
+    assert c_getters.INSTALLED == ()
+
+
+def test_install_all_raises_on_a_foreign_method_descriptor(monkeypatch):
+    C = _table_class(monkeypatch, "_ProbeForeign", [("M", "_x")])
+    C.M = str.upper  # a method_descriptor, but not one of ours
+    with pytest.raises(RuntimeError,
+                       match=r"_ProbeForeign.M \(not a C getter\)"):
+        c_getters.install_all()
+
+
+def test_install_all_raises_on_a_descriptor_installed_for_another_class(monkeypatch):
+    C = _table_class(monkeypatch, "_ProbeCopied", [("M", "_x")])
+
+    class Other:
+        pass
+    _install(Other)  # Other.M reads _x, but it is Other's getter
+    C.M = vars(Other)["M"]
+    with pytest.raises(RuntimeError, match=r"_ProbeCopied.M \(installed as "):
+        c_getters.install_all()
+
+
+def test_install_all_checks_a_global_call_reads_its_global(monkeypatch):
+    C = _table_class(monkeypatch, "_ProbeCall", [])
+    monkeypatch.setattr(c_getters, "_global_calls", lambda: (
+        (__name__, "_ProbeCall", "M", "g_kProbe", "get_time", "doc"),))
+    _h.install_global_call(C, "M", globals(), "g_kProbe", "other_call", "")
+    with pytest.raises(RuntimeError,
+                       match=r"_ProbeCall.M \(reads g_kProbe.other_call\(\)\)"):
+        c_getters.install_all()
+    _h.install_global_call(C, "M", globals(), "g_kProbe", "get_time", "")
+    c_getters.install_all()
+    assert c_getters.INSTALLED == ((C, "M", "g_kProbe.get_time()"),)
+
+
 def test_install_of_a_class_the_table_does_not_name_raises(monkeypatch):
     _table_class(monkeypatch, "_ProbeNamed", [("M", "_x")])
 
@@ -252,6 +292,58 @@ def test_bad_arguments_raise_type_error():
         _h.install_slot_getter(object(), "M", "_x", "")
     with pytest.raises(TypeError):
         _h.install_slot_getter(type("C", (), {}), 1, "_x", "")
+
+
+@pytest.mark.parametrize("args, match", [
+    ((), r"takes 6 arguments \(0 given\)"),
+    ((int, "M", {}, "g", "c"), r"takes 6 arguments \(5 given\)"),
+    ((object(), "M", {}, "g", "c", ""), "cls must be a class, not object"),
+    ((int, "M", [], "g", "c", ""), "globals must be a dict, not list"),
+    ((int, "M", type("D", (dict,), {})(), "g", "c", ""),
+     "globals must be a dict, not D"),
+    ((int, 1, {}, "g", "c", ""), "argument 2 must be str, not int"),
+    ((int, "M", {}, 1, "c", ""), "argument 4 must be str, not int"),
+    ((int, "M", {}, "g", 1, ""), "argument 5 must be str, not int"),
+    ((int, "M", {}, "g", "c", None), "argument 6 must be str, not NoneType"),
+])
+def test_install_global_call_bad_arguments_raise_type_error(args, match):
+    with pytest.raises(TypeError, match=match):
+        _h.install_global_call(*args)
+    assert "M" not in vars(int)
+
+
+def test_install_global_call_pool_full_raises():
+    # In its own process: a full pool cannot be emptied again.
+    r = _run_isolated("""
+    import _dauntless_host as h
+
+    class Mgr:
+        def get_time(self):
+            return 7.0
+
+    G = {"mgr": Mgr()}
+    classes = []
+    try:
+        while True:
+            C = type("C%d" % len(classes), (), {})
+            h.install_global_call(C, "M", G, "mgr", "get_time", "")
+            classes.append(C)
+    except RuntimeError as e:
+        print(len(classes))
+        print(e)
+    # The class that found the pool full got nothing; each installed one
+    # still works, and re-installing one reuses its own slot.
+    print("M" in vars(C))
+    print(all(c().M() == 7.0 for c in classes))
+    h.install_global_call(classes[0], "M", G, "mgr", "get_time", "")
+    print(classes[0]().M())
+    """)
+    assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+    assert r.stdout.splitlines() == [
+        "16",
+        "install_global_call: all 16 trampolines are in use "
+        "(raise kCallPool in method_getters.cc)",
+        "False", "True", "7.0"]
 
 
 def test_takes_no_arguments():
@@ -480,10 +572,98 @@ _DICT_SWAP_PROBE = """
 
 
 def test_an_instance_dict_replaced_during_the_lookup_is_exact():
+    # What this pins is the str-keys check: the K-keyed dict is of the
+    # GENERAL kind, so the getter never reads it and leaves the lookup to
+    # PyObject_GetAttr. The reference from_dict holds on the dict across its
+    # own lookup is defence in depth that no test can reach: with the
+    # str-keys check in place no Python runs during that lookup.
     r = _run_isolated(_DICT_SWAP_PROBE)
     assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
     getter, python = r.stdout.splitlines()
     assert getter == python
+
+
+# A re-install from inside the Python a call runs drops the slot's reference
+# to the name that call is looking up. The name is built at run time (never a
+# code constant), so the slot holds its only reference. The class's
+# __getattribute__ re-installs, clears the type cache (which may hold the
+# name too) and raises AttributeError; CPython's slot_tp_getattr_hook then
+# passes the SAME name pointer on to __getattr__, which allocates
+# same-sized strings over any freed block before reading it.
+_REINSTALL_PROBE_HEAD = """
+    import sys
+    import _dauntless_host as h
+
+    def fresh(*parts):
+        return "".join(parts)
+
+    # Equal to the looked-up name, a different object (not interned).
+    EXPECTED = fresh("_reentrant", "_name_", "probe")
+
+    class Reinstalls:
+        armed = True
+
+        def __getattribute__(self, name):
+            if Reinstalls.armed and name == EXPECTED:
+                Reinstalls.armed = False
+                REINSTALL()
+                sys._clear_type_cache()
+                raise AttributeError("re-installed")
+            return object.__getattribute__(self, name)
+
+        def __getattr__(self, name):
+            junk = [fresh("_reentrant", "_name_", "prob", str(i % 10))
+                    for i in range(4000)]
+            got = "getattr:" + name
+            del junk
+            return GETATTR_RESULT(got)
+"""
+
+
+def test_a_slot_reinstalled_during_its_own_lookup_keeps_the_name():
+    r = _run_isolated(_REINSTALL_PROBE_HEAD + """
+    def GETATTR_RESULT(got):
+        return got
+
+    class C(Reinstalls):
+        pass
+
+    def REINSTALL():
+        h.install_slot_getter(C, "M", fresh("_other", "_name"), "d")
+
+    h.install_slot_getter(C, "M", fresh("_reentrant", "_name_", "probe"), "d")
+    o = C()
+    print(o.M())
+    print(o.M())
+""")
+    assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+    assert r.stdout.splitlines() == ["getattr:_reentrant_name_probe",
+                                     "getattr:_other_name"]
+
+
+def test_a_global_call_reinstalled_during_its_own_lookup_keeps_the_name():
+    r = _run_isolated(_REINSTALL_PROBE_HEAD + """
+    def GETATTR_RESULT(got):
+        return lambda: got
+
+    class Owner:
+        pass
+
+    G = {"mgr": Reinstalls()}
+
+    def REINSTALL():
+        h.install_global_call(Owner, "M", G, "mgr", fresh("_other", "_name"),
+                              "d")
+
+    h.install_global_call(Owner, "M", G, "mgr",
+                          fresh("_reentrant", "_name_", "probe"), "d")
+    o = Owner()
+    print(o.M())
+    print(o.M())
+""")
+    assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+    assert r.stdout.splitlines() == ["getattr:_reentrant_name_probe",
+                                     "getattr:_other_name"]
 
 
 def test_a_failed_install_does_not_free_a_reentrant_install():

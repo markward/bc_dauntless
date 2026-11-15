@@ -121,6 +121,11 @@ bool dict_ok(Slot& s, PyTypeObject* t) {
 // other key (an int, a str subclass) can run a key's __eq__, which may
 // replace the instance dict or the class mid-lookup; such a dict is left to
 // PyObject_GetAttr, so a miss here never runs a second, observable lookup.
+// A dict that ever held such a key keeps the GENERAL kind for its life (and
+// so does a dict() copy of it), even once the key is deleted: that instance
+// takes PyObject_GetAttr from then on. Exact; perf only (CPython never
+// converts a keys object back; our design accepts it, as no engine code puts
+// a non-str key in an instance dict that we know of).
 // Platform: dk_kind is read from CPython's keys object, after dk_refcnt and
 // two uint8_t fields on GIL builds of 3.11-3.14 (pycore_dict.h struct
 // _dictkeysobject, checked against the 3.11 and 3.14 headers); any other
@@ -149,9 +154,11 @@ PyObject* from_dict(Slot& s, PyObject* self, bool* err) {
     (void)self;
     return nullptr;
 #else
-    if (!dict_ok(s, Py_TYPE(self))) return nullptr;
+    // The dict first: an instance whose managed dict was never built (an
+    // event, a timer, a fresh AI node) skips the verdict lookup.
     PyObject* d = k1_built_dict(self);
-    if (d == nullptr || !str_keys_only(d)) return nullptr;
+    if (d == nullptr) return nullptr;
+    if (!dict_ok(s, Py_TYPE(self)) || !str_keys_only(d)) return nullptr;
     // Held across the lookup, and the value taken before it is let go, as
     // _PyObject_GenericGetAttrWithDict does (str_keys_only means no Python
     // runs here; this keeps the read safe without relying on it).
@@ -171,7 +178,14 @@ PyObject* get(Slot& s, PyObject* self) {
     bool err;
     if (PyObject* v = from_dict(s, self, &err)) return v;
     if (err) return nullptr;
-    return PyObject_GetAttr(self, s.attr);
+    // The name is held for the call: the Python it can run (__getattribute__,
+    // a property, __getattr__) may re-install this slot, which drops the
+    // slot's reference, while CPython still uses the name (slot_tp_getattr_hook
+    // passes it on to __getattr__ after __getattribute__ fails).
+    PyObject* attr = Py_NewRef(s.attr);
+    PyObject* v = PyObject_GetAttr(self, attr);
+    Py_DECREF(attr);
+    return v;
 }
 
 template <std::size_t N>
@@ -378,7 +392,11 @@ PyObject* global_call(CallSlot& s) {
     // Held for the call: the call may rebind the global.
     PyObject* target = load_global(s);
     if (target == nullptr) return nullptr;
-    PyObject* r = PyObject_CallMethodNoArgs(target, s.call);
+    // The name too, as get() holds its own: the lookup and the call run
+    // Python that may re-install this slot.
+    PyObject* call = Py_NewRef(s.call);
+    PyObject* r = PyObject_CallMethodNoArgs(target, call);
+    Py_DECREF(call);
     Py_DECREF(target);
     return r;
 }
@@ -544,6 +562,35 @@ PyObject* slot_getter_pool(PyObject*, PyObject* const*, Py_ssize_t nargs) {
                          static_cast<Py_ssize_t>(kPool));
 }
 
+// method_getter_target(descr) -> None | (cls, method_name, reads): what a
+// descriptor made by install_slot_getter / install_global_call calls now,
+// found by its C function: the class and method name it was installed as,
+// and the attribute it reads (or "<global>.<call>()" for a global call).
+// None for anything else, a builtin method_descriptor included.
+// c_getters.install_all() checks the table with it.
+PyObject* method_getter_target(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "method_getter_target(descr)");
+        return nullptr;
+    }
+    if (!Py_IS_TYPE(args[0], &PyMethodDescr_Type)) Py_RETURN_NONE;
+    const PyCFunction f =
+        reinterpret_cast<PyMethodDescrObject*>(args[0])->d_method->ml_meth;
+    for (std::size_t i = 0; i < g_used; ++i) {
+        if (kTrampolines[i] != f) continue;
+        const Slot& s = g_slots[i];
+        return Py_BuildValue("(OOO)", s.owner, s.method, s.attr);
+    }
+    for (std::size_t i = 0; i < g_calls_used; ++i) {
+        if (kCallTrampolines[i] != f) continue;
+        const CallSlot& s = g_calls[i];
+        PyObject* reads = PyUnicode_FromFormat("%U.%U()", s.global, s.call);
+        if (reads == nullptr) return nullptr;
+        return Py_BuildValue("(OON)", s.owner, s.method, reads);
+    }
+    Py_RETURN_NONE;
+}
+
 template <auto F>
 PyCFunction fast() {
     return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
@@ -565,6 +612,9 @@ PyMethodDef kDefs[] = {
      "path the installed getter takes on `obj` (tests)."},
     {"slot_getter_pool", fast<slot_getter_pool>(), METH_FASTCALL,
      "slot_getter_pool() -> (trampolines used, capacity) (tests)."},
+    {"method_getter_target", fast<method_getter_target>(), METH_FASTCALL,
+     "method_getter_target(descr) -> None | (cls, method_name, reads): what "
+     "an installed C getter descriptor calls (c_getters.install_all)."},
 };
 
 }  // namespace
