@@ -268,3 +268,55 @@ DEATH_GETTERS = {
     "IsDying": DamageableObject_IsDying,
     "GetLifeTime": DamageableObject_GetLifeTime,
 }
+
+
+# ── Task 5: the condition getters (engine/appc/subsystems.py, ShipSubsystem) ─
+# The three bodies, verbatim. GetConditionPercentage asks `self.GetMaxCondition()`
+# through the method (on an engine subsystem, the C getter; a subclass may
+# override it). WeaponSystem.IsDisabled stays a Python override and is not here.
+
+def ShipSubsystem_GetMaxCondition(self) -> float:
+    # The property template is the authoritative max-condition, mirroring
+    # BC's C++ subsystems which delegate max to their property. This matters
+    # when a mission mutates the max AFTER load via the property — e.g. E1M2
+    # CreateDebris does pHull.GetProperty().SetMaxCondition(300) then
+    # SetCondition(300) to peg an asteroid at full health. Properties are
+    # SHARED templates (one per ship class), so per-ship current condition
+    # stays in self._condition while the (per-class) max comes from here.
+    prop = self._property
+    if prop is not None:
+        try:
+            pm = prop.GetMaxCondition()
+        except Exception:
+            pm = None
+        if pm is not None and float(pm) > 0.0:
+            return float(pm)
+    return self._max_condition
+
+
+def ShipSubsystem_GetConditionPercentage(self) -> float:
+    mx = self.GetMaxCondition()
+    if mx <= 0:
+        return 0.0
+    # Clamp: a mission may set condition above the (possibly lowered) max;
+    # 100% is the ship's intended full health, never an overflowing bar.
+    return max(0.0, min(1.0, self._condition / mx))
+
+
+def ShipSubsystem_IsDisabled(self) -> int:
+    """SDK Preprocessors.py:823, 974 — condition has fallen at or below
+    DisabledPercentage × MaxCondition. Mirrors the same heuristic the
+    rating loop applies via GetDisabledPercentage() / GetMaxCondition()
+    / GetCondition(); kept consistent so callers and raters agree."""
+    if self._max_condition <= 0.0:
+        return 0
+    threshold = self._disabled_percentage * self._max_condition
+    return 1 if self._condition <= threshold else 0
+
+
+#: The Task 5 getters: method name -> its frozen ShipSubsystem body.
+CONDITION_GETTERS = {
+    "GetMaxCondition": ShipSubsystem_GetMaxCondition,
+    "GetConditionPercentage": ShipSubsystem_GetConditionPercentage,
+    "IsDisabled": ShipSubsystem_IsDisabled,
+}

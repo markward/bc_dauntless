@@ -159,7 +159,7 @@ def _fixed() -> tuple:
         obj + ("GetRotation", "ObjectClass.GetRotation",
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
-    ) + _row_getters() + _death_getters()
+    ) + _row_getters() + _death_getters() + _condition_getters()
 
 
 def _row_getters() -> tuple:
@@ -247,6 +247,48 @@ def _death_getters() -> tuple:
                "The life time countdown (BC m_lifeTime): LIFETIME_UNSET "
                "(1e30) until\nSetLifeTime; Effects.DeathExplosion reads it "
                "to size the explosion."),
+    )
+
+
+def _condition_getters() -> tuple:
+    """The condition getters (Stage 4b Task 5): `_condition`,
+    `_max_condition` and `_disabled_percentage` read as their OwnedScalar
+    descriptors read them, `_property` from the dict, and the property's
+    max asked as the deleted body asked it (`prop.GetMaxCondition()`, any
+    Exception reading as none; a stock property's data bag read in C where
+    that is the same answer)."""
+    sub = ("engine.appc.subsystems", "ShipSubsystem")
+    return (
+        sub + ("GetMaxCondition", "ShipSubsystem.GetMaxCondition",
+               "The max condition: the property template's MaxCondition "
+               "when it is set\nand float() of it is > 0, else "
+               "_max_condition. The property template\nis the "
+               "authoritative max-condition, mirroring BC's C++ subsystems\n"
+               "which delegate max to their property. This matters when a "
+               "mission\nmutates the max AFTER load via the property -- "
+               "e.g. E1M2 CreateDebris\ndoes pHull.GetProperty()."
+               "SetMaxCondition(300) then SetCondition(300) to\npeg an "
+               "asteroid at full health. Properties are SHARED templates "
+               "(one\nper ship class), so per-ship current condition stays "
+               "in _condition\nwhile the (per-class) max comes from here. "
+               "Any Exception from the\nproperty's GetMaxCondition reads as "
+               "no property max; a max float()\nrefuses raises."),
+        sub + ("GetConditionPercentage",
+               "ShipSubsystem.GetConditionPercentage",
+               "The condition as a fraction of GetMaxCondition() (asked "
+               "through the\nmethod: a subclass may override it), clamped "
+               "to [0, 1]: a mission may\nset condition above the "
+               "(possibly lowered) max; 100% is the ship's\nintended full "
+               "health, never an overflowing bar. 0.0 when the max is\n"
+               "<= 0."),
+        sub + ("IsDisabled", "ShipSubsystem.IsDisabled",
+               "SDK Preprocessors.py:823, 974 -- condition has fallen at or "
+               "below\nDisabledPercentage x MaxCondition. Mirrors the same "
+               "heuristic the\nrating loop applies via "
+               "GetDisabledPercentage() / GetMaxCondition()\n/ "
+               "GetCondition(); kept consistent so callers and raters "
+               "agree.\nReads _max_condition, not the property max. 0 when "
+               "_max_condition <= 0."),
     )
 
 

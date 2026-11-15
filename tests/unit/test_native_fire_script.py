@@ -197,8 +197,17 @@ def _canon_id(obj_id):
 class _Recorder:
     def __init__(self):
         self.calls = []
+        # The recorded names called as C functions from Python bytecode (a
+        # C method getter, Stage 4b: GetConditionPercentage, IsDisabled, ...):
+        # seen, never compared (a native caller makes no such event).
+        self.c_calls = set()
 
     def __call__(self, frame, event, arg):
+        if event == "c_call":
+            name = getattr(arg, "__name__", None)
+            if name in _RECORDED:
+                self.c_calls.add(name)
+            return
         if event != "call":
             return
         code = frame.f_code
@@ -577,7 +586,8 @@ class _Scene:
 def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
     """One Update of each build under the same world change (made here
     unless `perturb` is False: the caller made it); returns the two
-    (outcome, calls, state, rng, digest) records."""
+    (outcome, calls, state, rng, digest, c_calls) records (c_calls: seen
+    only, never compared)."""
     out = []
     rng0 = _rng_state()
     for scene, native in ((sdk, False), (nat, True)):
@@ -595,7 +605,7 @@ def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
         finally:
             sys.setprofile(None)
         out.append((result, rec.calls, _state(scene.inst),
-                    _rng_state(), scene.digest()))
+                    _rng_state(), scene.digest(), rec.c_calls))
     monkeypatch.setattr(ai_native, "_force_python", False)
     return out
 
@@ -608,9 +618,9 @@ def _first_diff(a, b):
     callbacks = [c for c in b[1] if c[0] in _NOW_NATIVE]
     if callbacks:
         return "the native Update called back %r" % (callbacks[0],)
-    a = (a[0], [c for c in a[1] if c[0] not in _NOW_NATIVE]) + tuple(a[2:])
+    a = (a[0], [c for c in a[1] if c[0] not in _NOW_NATIVE]) + tuple(a[2:5])
     for label, x, y in zip(("outcome", "calls", "state", "rng", "digest"),
-                           a, b):
+                           a, b[:5]):
         if x != y:
             if label == "calls":
                 for i, (cx, cy) in enumerate(zip(x, y)):
@@ -810,6 +820,7 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         assert diff is None, "step %d of %s: %s" % (step, scene_name, diff)
         names = [c[0] for c in a[1]]
         seen_calls.update(names)
+        seen_calls.update(a[5])
         if a[0][0] == "raise":
             raised.add(a[0][1])
         if "PhysicsObjectClass_Cast" in names and sdk.accel_mode:

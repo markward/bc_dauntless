@@ -1834,6 +1834,496 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
     return owned_scalar_object(g_life_time, self);
 }
 
+// ── The condition getters (Stage 4b Task 5) ───────────────────────────────
+// ShipSubsystem.GetMaxCondition / GetConditionPercentage / IsDisabled, each
+// exactly its deleted body (oracle_app_getters.py CONDITION_GETTERS): the
+// same reads in the same order (IsDisabled reads `_max_condition` twice, as
+// the body does), each comparison and arithmetic step Python's (an IEEE
+// double op where both operands are floats, else the object protocol), and
+// min / max as the builtins fold them. `_condition`, `_max_condition` and
+// `_disabled_percentage` are OwnedScalar(float) (the owned-read family
+// above); `_property` is a PartKeyRefField (the dict is the truth).
+//
+// The property's max. The body calls `prop.GetMaxCondition()`; for a stock
+// property that is TGModelProperty.__getattr__'s generated getter, whose
+// whole effect is `prop._data.get(("MaxCondition", ()), None)`. The C getter
+// does that dict read itself only where it is the same answer (our design,
+// the brief's ruling, decided per type version and never per call): the
+// property's type resolves GetMaxCondition through TGModelProperty's own
+// __getattr__ and _field_value (no class defines GetMaxCondition or `_data`;
+// object's __getattribute__), and the instance names neither method and
+// holds `_data` as an exact dict. Anything else is the Python call. The
+// mirror's Property row (MaxCondition / _set / _ok) is NOT read: it is
+// pushed only while the mirror is on (push_property), so a max written with
+// the mirror off leaves it stale once the mirror is back on, and the body
+// read the bag (test_stage4b_condition_getters.py pins that case).
+// `_hashable_key(())` is `()` (`hash(())` succeeds): the helper is the held
+// module global's behaviour, not looked up per call (the Appc contract, as
+// Task 3's held callees).
+
+FieldRef g_property{"engine.appc.subsystems", "ShipSubsystem", "_property", FieldKind::kDict};
+FieldRef g_max_condition{"engine.appc.subsystems", "ShipSubsystem", "_max_condition",
+                         FieldKind::kScalar};
+FieldRef g_condition{"engine.appc.subsystems", "ShipSubsystem", "_condition",
+                     FieldKind::kScalar};
+FieldRef g_disabled_percentage{"engine.appc.subsystems", "ShipSubsystem",
+                               "_disabled_percentage", FieldKind::kScalar};
+
+// A larger direct-mapped verdict cache than kVerdicts: about fifteen
+// property classes and twenty subsystem classes reach these getters.
+constexpr std::size_t kTypeVerdicts = 64;
+using TypeVerdicts = std::array<Verdict, kTypeVerdicts>;
+
+// `decide(t)` for type `t`, cached per valid version tag (dict_ok's rule).
+template <class Decide>
+bool type_verdict(TypeVerdicts& cache, PyTypeObject* t, Decide&& decide) {
+    unsigned int tag = valid_tag(t);
+    if (tag != 0) {
+        const Verdict& v = cache[tag % kTypeVerdicts];
+        if (v.tag == tag) return v.dict_ok;
+    }
+    const bool ok = decide(t);
+    tag = valid_tag(t);
+    if (tag != 0) cache[tag % kTypeVerdicts] = Verdict{tag, ok};
+    return ok;
+}
+
+// What the stock property read needs, resolved once (held for good), or
+// nullptr with the import's error (tried again next time).
+struct PropertyFacts {
+    PyObject* getattr_fn = nullptr;      // TGModelProperty.__dict__["__getattr__"]
+    PyObject* field_value_fn = nullptr;  // TGModelProperty.__dict__["_field_value"]
+    getattrofunc getattro = nullptr;     // TGModelProperty's tp_getattro
+    PyObject* key = nullptr;             // ("MaxCondition", ())
+    PyObject* get_max = nullptr;         // "GetMaxCondition", interned
+    PyObject* getattr_name = nullptr;    // "__getattr__"
+    PyObject* field_value = nullptr;     // "_field_value"
+    PyObject* data = nullptr;            // "_data"
+    TypeVerdicts verdicts{};
+};
+
+// The class's own function `name`, checked to be the engine's (defined in
+// properties.py's namespace under that qualname), or nullptr (an error set).
+PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
+                       const char* qualname) {
+    PyObject* f = PyDict_GetItemString(reinterpret_cast<PyTypeObject*>(cls)->tp_dict, name);
+    PyObject* q = f && PyFunction_Check(f)
+                      ? reinterpret_cast<PyFunctionObject*>(f)->func_qualname
+                      : nullptr;
+    if (q == nullptr || PyFunction_GET_GLOBALS(f) != module_dict ||
+        PyUnicode_CompareWithASCIIString(q, qualname) != 0) {
+        PyErr_Format(PyExc_SystemError, "condition getters: %s is not the engine's", qualname);
+        return nullptr;
+    }
+    return Py_NewRef(f);
+}
+
+PropertyFacts* property_facts() {
+    static PropertyFacts p;
+    if (p.key != nullptr) return &p;
+    PyObject* m = PyImport_ImportModule("engine.appc.properties");
+    if (m == nullptr) return nullptr;
+    PyObject* cls = attr_of(m, "TGModelProperty");
+    PropertyFacts n;
+    bool ok = cls != nullptr && PyType_Check(cls);
+    if (cls != nullptr && !ok)
+        PyErr_SetString(PyExc_SystemError, "condition getters: TGModelProperty is not a class");
+    PyObject* md = PyModule_GetDict(m);
+    if (ok) ok = (n.getattr_fn = own_function(cls, md, "__getattr__",
+                                              "TGModelProperty.__getattr__")) != nullptr;
+    if (ok) ok = (n.field_value_fn = own_function(cls, md, "_field_value",
+                                                  "TGModelProperty._field_value")) != nullptr;
+    if (ok) n.getattro = reinterpret_cast<PyTypeObject*>(cls)->tp_getattro;
+    if (ok) ok = (n.get_max = PyUnicode_InternFromString("GetMaxCondition")) != nullptr;
+    if (ok) ok = (n.getattr_name = PyUnicode_InternFromString("__getattr__")) != nullptr;
+    if (ok) ok = (n.field_value = PyUnicode_InternFromString("_field_value")) != nullptr;
+    if (ok) ok = (n.data = PyUnicode_InternFromString("_data")) != nullptr;
+    if (ok) {
+        PyObject* empty = PyTuple_New(0);
+        PyObject* field = empty ? PyUnicode_FromString("MaxCondition") : nullptr;
+        n.key = field ? PyTuple_Pack(2, field, empty) : nullptr;
+        Py_XDECREF(field);
+        Py_XDECREF(empty);
+        ok = n.key != nullptr;
+    }
+    Py_XDECREF(cls);
+    Py_DECREF(m);
+    auto drop = [](PropertyFacts& x) {
+        Py_CLEAR(x.getattr_fn);
+        Py_CLEAR(x.field_value_fn);
+        Py_CLEAR(x.key);
+        Py_CLEAR(x.get_max);
+        Py_CLEAR(x.getattr_name);
+        Py_CLEAR(x.field_value);
+        Py_CLEAR(x.data);
+    };
+    if (!ok) {
+        drop(n);
+        return nullptr;
+    }
+    // The import may have run Python that reached here and filled `p`.
+    if (p.key != nullptr) {
+        drop(n);
+        return &p;
+    }
+    p = n;
+    return &p;
+}
+
+// `prop.GetMaxCondition()` answered by the bag read: 1 with *pm (a new
+// reference; nullptr with the dict lookup's error, which the body's try
+// sees), 0 when the read is not provably the same (the caller makes the
+// Python call; nothing observable ran), -1 with an error (resolve failed).
+int bag_max_condition(PyObject* prop, PyObject** pm) {
+#if defined(Py_GIL_DISABLED)
+    // Platform: the verdict cache is unlocked (as from_dict).
+    (void)prop;
+    (void)pm;
+    return 0;
+#else
+    PropertyFacts* f = property_facts();
+    if (f == nullptr) return -1;
+    PyTypeObject* t = Py_TYPE(prop);
+    const bool stock = type_verdict(f->verdicts, t, [f](PyTypeObject* x) {
+        return x->tp_getattro == f->getattro &&
+               _PyType_Lookup(x, getattribute_name()) == object_getattribute() &&
+               _PyType_Lookup(x, f->get_max) == nullptr &&
+               _PyType_Lookup(x, f->getattr_name) == f->getattr_fn &&
+               _PyType_Lookup(x, f->field_value) == f->field_value_fn &&
+               _PyType_Lookup(x, f->data) == nullptr;
+    });
+    if (!stock) return 0;
+    // The instance dict, after the last point Python could run (the
+    // resolve's import): str keys only, so these lookups run none.
+    PyObject* d = k1_built_dict(prop);
+    if (d == nullptr || !str_keys_only(d)) return 0;
+    if (PyDict_GetItemWithError(d, f->get_max) != nullptr ||
+        PyDict_GetItemWithError(d, f->field_value) != nullptr)
+        return 0;
+    PyObject* data = PyDict_GetItemWithError(d, f->data);
+    if (data == nullptr || !PyDict_CheckExact(data)) return 0;
+    // dict.get(key, None): the lookup a key's __eq__ may run is the body's
+    // own (an exact dict's get cannot be replaced). Held across it.
+    Py_INCREF(data);
+    PyObject* v = PyDict_GetItemWithError(data, f->key);
+    Py_XINCREF(v);
+    const bool err = v == nullptr && PyErr_Occurred();
+    Py_DECREF(data);
+    *pm = err ? nullptr : (v ? v : Py_NewRef(Py_None));
+    return 1;
+#endif
+}
+
+// A value read for the body's arithmetic: a double where it is a float (a
+// float row, or an exact float object), else the object (a new reference).
+// Non-copyable owner of `obj`.
+struct Num {
+    PyObject* obj = nullptr;
+    double d = 0.0;
+    Num() = default;
+    Num(const Num&) = delete;
+    Num& operator=(const Num&) = delete;
+    ~Num() { Py_XDECREF(obj); }
+    bool is_double() const { return obj == nullptr; }
+    // Takes `o` (a new reference): an exact float becomes its double.
+    void take(PyObject* o) {
+        if (PyFloat_CheckExact(o)) {
+            d = PyFloat_AS_DOUBLE(o);
+            Py_DECREF(o);
+        } else {
+            obj = o;
+        }
+    }
+    // An exact float held as an object becomes its double (the result of
+    // a call, kept as an object where its identity is the answer).
+    void normalize() {
+        if (obj != nullptr && PyFloat_CheckExact(obj)) {
+            d = PyFloat_AS_DOUBLE(obj);
+            Py_CLEAR(obj);
+        }
+    }
+    // The value as a Python object, a new reference (nullptr: an error).
+    PyObject* object() const { return obj ? Py_NewRef(obj) : PyFloat_FromDouble(d); }
+};
+
+// `self.<f>` (an OwnedScalar) into *out. 0, or -1 with an error.
+int read_num(FieldRef& f, PyObject* self, Num* out) {
+    RowScalar row;
+    PyObject* obj = nullptr;
+    const int r = owned_scalar(f, self, &row, &obj);
+    if (r < 0) return -1;
+    if (r == 1) {
+        if (row.type == ScalarType::kFloat) {
+            out->d = row.f;
+            return 0;
+        }
+        obj = scalar_object(row);
+        if (obj == nullptr) return -1;
+    }
+    out->take(obj);
+    return 0;
+}
+
+// The body's constants, held: 0.0, 1.0 and the int 0.
+struct CondConsts {
+    PyObject* fzero = nullptr;
+    PyObject* fone = nullptr;
+    PyObject* izero = nullptr;
+};
+
+const CondConsts* cond_consts() {
+    static CondConsts c;
+    if (c.izero != nullptr) return &c;
+    PyObject* a = PyFloat_FromDouble(0.0);
+    PyObject* b = a ? PyFloat_FromDouble(1.0) : nullptr;
+    PyObject* z = b ? PyLong_FromLong(0) : nullptr;
+    if (z == nullptr) {
+        Py_XDECREF(a);
+        Py_XDECREF(b);
+        return nullptr;
+    }
+    c.fzero = a;
+    c.fone = b;
+    c.izero = z;
+    return &c;
+}
+
+// The truth of `a <op> b`, once: 1 / 0, -1 with an error. Two doubles
+// compare in C (float.__richcmp__ of two floats; NaN compares false; a
+// float against the int 0 is the same exact comparison); else Python's
+// comparison and its truth.
+int num_compare(const Num& a, const Num& b, int op) {
+    if (a.is_double() && b.is_double()) {
+        switch (op) {
+            case Py_LE: return a.d <= b.d;
+            case Py_LT: return a.d < b.d;
+            case Py_GT: return a.d > b.d;
+            default: break;
+        }
+    }
+    PyObject* x = a.object();
+    PyObject* y = x ? b.object() : nullptr;
+    PyObject* c = y ? PyObject_RichCompare(x, y, op) : nullptr;
+    Py_XDECREF(x);
+    Py_XDECREF(y);
+    if (c == nullptr) return -1;
+    const int t = PyObject_IsTrue(c);
+    Py_DECREF(c);
+    return t;
+}
+
+// `a <op> k` for a held constant `k` (its double `kd`, its object `ko`):
+// as num_compare, `ko` used as is for the object comparison.
+int num_compare_const(const Num& a, double kd, PyObject* ko, int op) {
+    if (a.is_double() && PyFloat_CheckExact(ko)) {
+        Num k;
+        k.d = kd;
+        return num_compare(a, k, op);
+    }
+    if (a.is_double() && PyLong_CheckExact(ko) && op == Py_LE && kd == 0.0)
+        return a.d <= 0.0;  // float <= int 0: exact (NaN false)
+    PyObject* x = a.object();
+    PyObject* c = x ? PyObject_RichCompare(x, ko, op) : nullptr;
+    Py_XDECREF(x);
+    if (c == nullptr) return -1;
+    const int t = PyObject_IsTrue(c);
+    Py_DECREF(c);
+    return t;
+}
+
+// `a * b` / `a / b` into *out (Python's operator unless both are doubles;
+// float division by zero raises as float.__truediv__). 0, or -1.
+int num_binop(const Num& a, const Num& b, bool divide, Num* out) {
+    if (a.is_double() && b.is_double()) {
+        if (!divide) {
+            out->d = a.d * b.d;
+            return 0;
+        }
+        if (b.d == 0.0) {
+            PyErr_SetString(PyExc_ZeroDivisionError, "float division by zero");
+            return -1;
+        }
+        out->d = a.d / b.d;
+        return 0;
+    }
+    PyObject* x = a.object();
+    PyObject* y = x ? b.object() : nullptr;
+    PyObject* r = y ? (divide ? PyNumber_TrueDivide(x, y) : PyNumber_Multiply(x, y)) : nullptr;
+    Py_XDECREF(x);
+    Py_XDECREF(y);
+    if (r == nullptr) return -1;
+    out->take(r);
+    return 0;
+}
+
+// The body of GetMaxCondition, its result in *out: an object (pm itself
+// for an exact float pm, as `float(pm)` returns it; the dict's
+// `_max_condition` as held) or the row's double. 0, or -1 with an error.
+int max_condition(PyObject* self, Num* out) {
+    PyObject* prop = dict_field(g_property, self);
+    if (prop == nullptr) return -1;
+    if (prop != Py_None) {
+        // try: pm = prop.GetMaxCondition() / except Exception: pm = None
+        PyObject* pm = nullptr;
+        const int bag = bag_max_condition(prop, &pm);
+        if (bag < 0) {
+            Py_DECREF(prop);
+            return -1;
+        }
+        if (bag == 0) {
+            static PyObject* name = PyUnicode_InternFromString("GetMaxCondition");
+            pm = PyObject_CallMethodNoArgs(prop, name);
+        }
+        Py_DECREF(prop);
+        if (pm == nullptr) {
+            if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+            PyErr_Clear();
+            pm = Py_NewRef(Py_None);
+        }
+        // if pm is not None and float(pm) > 0.0: return float(pm)
+        if (pm != Py_None) {
+            if (PyFloat_CheckExact(pm)) {
+                // float(pm) is pm itself.
+                if (PyFloat_AS_DOUBLE(pm) > 0.0) {
+                    out->obj = pm;
+                    return 0;
+                }
+            } else {
+                // float(x) is PyNumber_Float(x) (float_new_impl; an exact
+                // str goes to PyFloat_FromString either way), whose result
+                // is an exact float (platform: 3.11+). Called twice, as the
+                // body calls it twice.
+                PyObject* f1 = PyNumber_Float(pm);
+                if (f1 == nullptr) {
+                    Py_DECREF(pm);
+                    return -1;
+                }
+                const bool gt = PyFloat_AS_DOUBLE(f1) > 0.0;
+                Py_DECREF(f1);
+                if (gt) {
+                    out->obj = PyNumber_Float(pm);
+                    Py_DECREF(pm);
+                    return out->obj ? 0 : -1;
+                }
+            }
+        }
+        Py_DECREF(pm);
+    } else {
+        Py_DECREF(prop);
+    }
+    // return self._max_condition
+    RowScalar row;
+    PyObject* obj = nullptr;
+    const int r = owned_scalar(g_max_condition, self, &row, &obj);
+    if (r < 0) return -1;
+    if (r == 1 && row.type == ScalarType::kFloat) {
+        out->d = row.f;
+        return 0;
+    }
+    out->obj = r == 1 ? scalar_object(row) : obj;
+    return out->obj ? 0 : -1;
+}
+
+PyObject* get_max_condition(PyObject* self, PyObject*) {
+    Num mx;
+    if (max_condition(self, &mx) < 0) return nullptr;
+    return mx.object();
+}
+
+// Does type `t` call this very getter for `self.GetMaxCondition()`? Its MRO
+// resolves the name to a fixed descriptor bound to
+// "ShipSubsystem.GetMaxCondition" (found by its PyMethodDef) whose class `t`
+// is a subclass of, under object's __getattribute__. Per type version.
+TypeVerdicts g_own_max_verdicts{};
+
+bool calls_own_max_condition(PyTypeObject* t) {
+    static PyObject* name = PyUnicode_InternFromString("GetMaxCondition");
+    return type_verdict(g_own_max_verdicts, t, [](PyTypeObject* x) {
+        if (_PyType_Lookup(x, getattribute_name()) != object_getattribute()) return false;
+        PyObject* found = _PyType_Lookup(x, name);
+        if (found == nullptr || !Py_IS_TYPE(found, &PyMethodDescr_Type)) return false;
+        const PyMethodDef* md = reinterpret_cast<PyMethodDescrObject*>(found)->d_method;
+        for (const auto& d : defs()) {
+            if (&d->def != md) continue;
+            return d->fixed_id != nullptr &&
+                   std::strcmp(d->fixed_id, "ShipSubsystem.GetMaxCondition") == 0 &&
+                   PyType_IsSubtype(x, reinterpret_cast<PyDescrObject*>(found)->d_type);
+        }
+        return false;
+    });
+}
+
+// `self.GetMaxCondition()` into *out: this getter's body directly where the
+// call would reach it (no instance attribute of that name: the dict is
+// built, str-keyed, and lacks it), else the method call. 0, or -1.
+int call_max_condition(PyObject* self, Num* out) {
+    static PyObject* name = PyUnicode_InternFromString("GetMaxCondition");
+#if !defined(Py_GIL_DISABLED)
+    if (calls_own_max_condition(Py_TYPE(self))) {
+        PyObject* d = k1_built_dict(self);
+        if (d != nullptr && str_keys_only(d) && PyDict_GetItemWithError(d, name) == nullptr) {
+            if (max_condition(self, out) < 0) return -1;
+            out->normalize();
+            return 0;
+        }
+    }
+#endif
+    PyObject* r = PyObject_CallMethodNoArgs(self, name);
+    if (r == nullptr) return -1;
+    out->take(r);
+    return 0;
+}
+
+// `mx = self.GetMaxCondition(); if mx <= 0: return 0.0; return max(0.0,
+// min(1.0, self._condition / mx))`. min / max are the builtins' left fold
+// over two items: min(a, b) is b when `b < a`, else a; max(a, b) is b when
+// `b > a`, else a (PyObject_RichCompareBool(item, best, op)), so a NaN
+// quotient reads 1.0.
+PyObject* get_condition_percentage(PyObject* self, PyObject*) {
+    const CondConsts* k = cond_consts();
+    if (k == nullptr) return nullptr;
+    Num mx;
+    if (call_max_condition(self, &mx) < 0) return nullptr;
+    const int le = num_compare_const(mx, 0.0, k->izero, Py_LE);
+    if (le < 0) return nullptr;
+    if (le) return PyFloat_FromDouble(0.0);
+    Num cond;
+    if (read_num(g_condition, self, &cond) < 0) return nullptr;
+    Num q;
+    if (num_binop(cond, mx, true, &q) < 0) return nullptr;
+    if (q.is_double()) {
+        const double lo = q.d < 1.0 ? q.d : 1.0;
+        return PyFloat_FromDouble(lo > 0.0 ? lo : 0.0);
+    }
+    // min(1.0, q), then max(0.0, that), on objects.
+    int lt = PyObject_RichCompareBool(q.obj, k->fone, Py_LT);
+    if (lt < 0) return nullptr;
+    PyObject* lo = lt ? q.obj : k->fone;
+    const int gt = PyObject_RichCompareBool(lo, k->fzero, Py_GT);
+    if (gt < 0) return nullptr;
+    return Py_NewRef(gt ? lo : k->fzero);
+}
+
+// `if self._max_condition <= 0.0: return 0; threshold =
+// self._disabled_percentage * self._max_condition; return 1 if
+// self._condition <= threshold else 0`.
+PyObject* is_disabled(PyObject* self, PyObject*) {
+    const CondConsts* k = cond_consts();
+    if (k == nullptr) return nullptr;
+    Num m1;
+    if (read_num(g_max_condition, self, &m1) < 0) return nullptr;
+    const int le = num_compare_const(m1, 0.0, k->fzero, Py_LE);
+    if (le < 0) return nullptr;
+    if (le) return PyLong_FromLong(0);
+    Num dp, m2, threshold, cond;
+    if (read_num(g_disabled_percentage, self, &dp) < 0) return nullptr;
+    if (read_num(g_max_condition, self, &m2) < 0) return nullptr;
+    if (num_binop(dp, m2, false, &threshold) < 0) return nullptr;
+    if (read_num(g_condition, self, &cond) < 0) return nullptr;
+    const int dis = num_compare(cond, threshold, Py_LE);
+    return dis < 0 ? nullptr : PyLong_FromLong(dis);
+}
+
 // Test entries (tests/unit/test_stage4b_row_getters.py): `self.<field>`
 // through the owned-read family, one per kind, so the replica is checked
 // against the descriptor directly (the kinds Tasks 4-5 reuse included).
@@ -1904,6 +2394,10 @@ const Fixed kFixed[] = {
     {"DamageableObject.IsDead", &is_dead, METH_NOARGS},
     {"DamageableObject.IsDying", &is_dying, METH_NOARGS},
     {"DamageableObject.GetLifeTime", &get_life_time, METH_NOARGS},
+    // The condition getters (Task 5).
+    {"ShipSubsystem.GetMaxCondition", &get_max_condition, METH_NOARGS},
+    {"ShipSubsystem.GetConditionPercentage", &get_condition_percentage, METH_NOARGS},
+    {"ShipSubsystem.IsDisabled", &is_disabled, METH_NOARGS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
