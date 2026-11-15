@@ -154,8 +154,9 @@ PyObject* from_dict(Slot& s, PyObject* self, bool* err) {
     (void)self;
     return nullptr;
 #else
-    // The dict first: an instance whose managed dict was never built (an
-    // event, a timer, a fresh AI node) skips the verdict lookup.
+    // The dict first (our design, perf only): an instance whose managed
+    // dict was never built (an event, a timer, a fresh AI node) skips the
+    // verdict lookup.
     PyObject* d = k1_built_dict(self);
     if (d == nullptr) return nullptr;
     if (!dict_ok(s, Py_TYPE(self)) || !str_keys_only(d)) return nullptr;
@@ -180,8 +181,9 @@ PyObject* get(Slot& s, PyObject* self) {
     if (err) return nullptr;
     // The name is held for the call: the Python it can run (__getattribute__,
     // a property, __getattr__) may re-install this slot, which drops the
-    // slot's reference, while CPython still uses the name (slot_tp_getattr_hook
-    // passes it on to __getattr__ after __getattribute__ fails).
+    // slot's reference, while CPython still uses the name (platform:
+    // slot_tp_getattr_hook passes it on to __getattr__ after
+    // __getattribute__ fails, holding no reference of its own).
     PyObject* attr = Py_NewRef(s.attr);
     PyObject* v = PyObject_GetAttr(self, attr);
     Py_DECREF(attr);
@@ -393,7 +395,8 @@ PyObject* global_call(CallSlot& s) {
     PyObject* target = load_global(s);
     if (target == nullptr) return nullptr;
     // The name too, as get() holds its own: the lookup and the call run
-    // Python that may re-install this slot.
+    // Python that may re-install this slot (platform: _PyObject_GetMethod
+    // and slot_tp_getattr_hook hold no reference to it).
     PyObject* call = Py_NewRef(s.call);
     PyObject* r = PyObject_CallMethodNoArgs(target, call);
     Py_DECREF(call);
