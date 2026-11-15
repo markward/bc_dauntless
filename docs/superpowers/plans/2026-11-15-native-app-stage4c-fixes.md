@@ -47,3 +47,9 @@
 - [ ] Reproduce: run `tests/unit/test_native_motion_driver.py` then the failing case in one process (`uv run pytest <motion_driver file> "tests/unit/test_stage4a_getter_differential.py::test_stock_scene_objects_agree[motion_branches]"`); referrer BFS from a surviving AI node; record the chain.
 - [ ] RED regression test in one process; fix the root (game leak → `reset_mission_state`; test-only → test helpers); then make the 4a test hermetic per spec §3.
 - [ ] Run the regression test, the two orders that failed, `tests/integration/test_native_k3_differential.py` + the 4a differential together, any test of `reset_mission_state` (grep), tree guards → commit `fix(stage4c): <root> no longer outlives a scene; 4a differential hermetic`.
+
+### Task 4: deleted sets' ships freed across a mission swap (added 2026-11-15; Task 3 finding)
+**Files:** the swap paths (`engine/core/mission_change.py`, `engine.host_loop.reset_mission_state`, the set-deletion path), `engine/core/ids.py` (id registry release), `ship_lifecycle`; test `tests/unit/test_ships_freed_on_mission_swap.py`.
+- [ ] RED: after a campaign-shaped `mission_change.change()` and after a dev-swap-shaped `reset_mission_state`, every ship of a deleted set is freed (weakref dead), its id no longer resolves (`GetObjectByID` → None), and it is not in `ship_lifecycle._live`; the carried-over player in the persistent "warp" set and the bridge set's objects are untouched and still resolve.
+- [ ] Fix where the deletion happens (one path both swaps use, if possible); no blanket rule beyond "an object deleted with its set is released as `DeleteObjectFromSet` would".
+- [ ] Run the new test, every mission_change / reset_mission_state / ship_lifecycle / id-registry test file (grep), `tests/integration/test_quickbattle_end_frees_battle.py`, the campaign warp-transition and in-process mission integration files, tree guards → commit `fix(stage4c): a mission swap releases the deleted sets' ships`.
