@@ -296,22 +296,35 @@ class _Listener:
 
 
 def test_handler_whose_target_was_freed_is_dropped():
+    """A handler filtered on a freed target never runs and the dispatch
+    drops it. Registration drops dead entries only on a stale index key (a
+    new target reusing a freed one's id; test_method_handler_add_constant_
+    time.py) or once the list has doubled, so `live` is made while the dead
+    targets still exist: no id can be reused, no add prunes, and the
+    dispatch must drop all five. (The old form asserted one entry right
+    after the adds, which held only while each new _Dest happened to reuse
+    the freed one's address: it failed in ~1.4% of heap states.)"""
     import gc
+    from engine.appc import events
     gc.disable()
     try:
         mgr = _fresh_manager()
         listener = _Listener()
-        for _ in range(5):
-            mgr.AddBroadcastPythonMethodHandler(
-                42, listener.pEventHandler, "Hit", _Dest())   # freed at once
+        dead = [_Dest() for _ in range(5)]
         live = _Dest()
+        for d in dead:
+            mgr.AddBroadcastPythonMethodHandler(
+                42, listener.pEventHandler, "Hit", d)
+        del d, dead                     # all five freed at once
         mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", live)
-        assert len(mgr._method_handlers[42]) == 1
+        assert len(mgr._method_handlers[42]) == 6, "premise: no add pruned"
         evt = TGEvent_Create()
         evt.SetEventType(42)
         evt.SetDestination(live)
         mgr.AddEvent(evt)
         assert listener.calls == 1
+        assert len(mgr._method_handlers[42]) == 1
+        assert events._filter_target(mgr._method_handlers[42][0][2]) is live
     finally:
         gc.enable()
 
