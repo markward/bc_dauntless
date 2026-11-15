@@ -345,7 +345,7 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
                                         _h.combat_roster_objects("ships")],
                                ShipClass),
             "roster_iter": (lambda: [o for o, _hd in
-                                     _h.combat_roster_iter("collidables")],
+                                     _h.combat_roster_iter("non_rock_ships")],
                             ShipClass),
         }
         _h.set_index_set_order([keep])
@@ -1026,6 +1026,10 @@ import random
 
 _KINDS = ("ships", "non_rock_ships", "rocks", "planets", "planets_no_sun",
           "collidables", "delete_me")
+# The kinds the lazy iterator serves (fix round 1 ruling): a member that
+# left every set is admitted on its snapshot's flags, exact only for the
+# ship and rock flags.
+_SHIP_KINDS = ("ships", "non_rock_ships", "rocks")
 
 
 def _admits(kind, obj):
@@ -1293,16 +1297,22 @@ def test_door_op_differential(_own_sets, seed):
     objects and handles (R1)."""
     world = _World(seed)
     ops, nonempty = set(), set()
+    reads_with_a_stub_held = 0
     for step in range(160):
         op = world.op()
         ops.add(op)
         _assert_all_rosters((seed, step, op))
         nonempty.update(k for k in _KINDS if _h.combat_roster_objects(k))
-    # The scene reached every case it claims to.
+        if any(isinstance(o, App._NamedStub)
+               for s in App.g_kSetManager._sets.values()
+               for o in s._objects.values()):
+            reads_with_a_stub_held += 1
+    # The scene reached every case it claims to, a _NamedStub member among
+    # them while the rosters were read.
     assert ops == {"add", "overwrite", "readd", "remove", "delete",
                    "second_name", "reclassify", "order", "delete_me"}
     assert nonempty == set(_KINDS)
-    assert any(isinstance(o, App._NamedStub) for o in world.pool)
+    assert reads_with_a_stub_held > 0
 
 
 def test_collidables_then_the_radius_filter_is_iter_collidables(_own_sets):
@@ -1378,24 +1388,17 @@ def test_review_focus_2_a_reclassified_rock_moves_between_rosters(_own_sets):
 
 def _lockstep(kind, world, stats, exclude):
     """Walk `kind`'s lazy native roster beside its Python generator, one
-    member at a time, random door ops between two members. Equal step by
-    step, but for the documented pass-over: a member that left every set
-    since its set was reached and has no row (the registry never had it;
-    counted in passed_row_less)."""
+    member at a time, random door ops between two members: equal step by
+    step, objects and handles. Every ship in the scene has a row, and the
+    pool keeps every object alive, so nothing is passed over."""
     py = _python_gen(kind)
     nat = _h.combat_roster_iter(kind)
     end = object()
-    skipped = 0
     ops = []
     while True:
         a = next(py, end)
         b = next(nat, end)
-        b_obj = end if b is end else b[0]
-        while (a is not end and a is not b_obj and not world.holders(a)
-               and set_index._handle(a) == -1):
-            skipped += 1
-            a = next(py, end)
-        assert a is b_obj, (kind, ops)
+        assert a is (end if b is end else b[0]), (kind, ops)
         if a is end:
             break
         assert b[1] == set_index._handle(a), (kind, ops)
@@ -1409,29 +1412,27 @@ def _lockstep(kind, world, stats, exclude):
                 held = world.held_ids()
                 exclude.update(id(o) for o in world.pool if id(o) not in held)
                 ops.append(world.op(exclude_reclassify=exclude))
-    assert nat.passed_row_less() == skipped, (kind, ops)
-    stats["skipped"] += skipped
+    assert nat.passed_row_less() == 0, (kind, ops)
     stats["ops"] += len(ops)
 
 
 def test_lazy_roster_follows_the_generator_with_python_mid_walk(_own_sets):
     """Review Focus 3: a walk that runs Python between members follows the
-    generator's snapshot-when-reached rule, for every kind, under random
-    door ops run between two members (a member added or removed in the set
-    being walked, in a set not reached yet, reclassified before it is
-    reached, the set order rewritten), seeded. The only difference is the
-    documented pass-over of a row-less member that left every set."""
-    stats = dict(yields=0, gone_yields=0, skipped=0, ops=0)
+    generator's snapshot-when-reached rule, for every ship kind (the lazy
+    iterator's), under random door ops run between two members (a member
+    added or removed in the set being walked, in a set not reached yet,
+    reclassified before it is reached, flagged SetDeleteMe, the set order
+    rewritten), seeded."""
+    stats = dict(yields=0, gone_yields=0, ops=0)
     for seed in range(6):
         world = _World(1000 + seed)
         for _ in range(80):
             world.op()
         exclude = set()
-        for kind in _KINDS:
+        for kind in _SHIP_KINDS:
             _lockstep(kind, world, stats, exclude)
             _assert_all_rosters((seed, kind))
-    # The walks reached the cases they claim to (the row-less pass-over
-    # has its own named test).
+    # The walks reached the cases they claim to.
     assert stats["yields"] > 300, stats
     assert stats["gone_yields"] > 0, stats
 
@@ -1514,31 +1515,24 @@ def test_r2_the_lazy_roster_passes_over_a_collected_ship(_own_sets):
     assert it.passed_row_less() == 0
 
 
-def test_lazy_roster_passes_over_a_rowless_member_that_left_every_set(
-        _own_sets):
-    """The documented pass-over (the AI roster's rule, roster::Lazy): a
-    row-less member (a torpedo: the torpedo table mirrors it) removed from
-    every set before the walk reaches it cannot be found again, so it is
-    passed over and counted; the generator, whose snapshot holds it, would
-    yield it."""
-    from engine.appc.projectiles import Torpedo
-    s = SetClass()
-    _own_sets["S"] = s
-    first, torp, last = Torpedo(), Torpedo(), Torpedo()
-    for i, t in enumerate((first, torp, last)):
-        s.AddObjectToSet(t, "T%d" % i)
-        t.SetDeleteMe(1)
-    assert set_index._handle(torp) == -1
-    it = _h.combat_roster_iter("delete_me")
-    obj, hd = next(it)
-    assert obj is first and hd == -1
-    s.RemoveObjectFromSet("T1")
-    assert [o for o, _ in it] == [last]
-    assert it.passed_row_less() == 1
-
-
 def test_roster_kinds_refuse_an_unknown_name():
     with pytest.raises(ValueError):
         _h.combat_roster_objects("moons")
     with pytest.raises(ValueError):
         _h.combat_roster_iter("moons")
+
+
+@pytest.mark.parametrize("kind", ["planets", "planets_no_sun", "collidables",
+                                  "delete_me"])
+def test_the_lazy_roster_serves_only_the_ship_kinds(kind):
+    """Fix round 1 ruling: combat_roster_iter refuses every kind but ships,
+    non_rock_ships and rocks. A member that left every set mid-walk is
+    admitted on its snapshot's flags, which a SetDeleteMe after it left
+    would make wrong, and a live row-less member (a torpedo) would be
+    passed over: neither is a recorded ruling, so those walks take the
+    snapshot (combat_roster_objects), which serves every kind."""
+    with pytest.raises(ValueError):
+        _h.combat_roster_iter(kind)
+    assert isinstance(_h.combat_roster_objects(kind), list)
+    for ok in _SHIP_KINDS:
+        iter(_h.combat_roster_iter(ok))

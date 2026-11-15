@@ -6689,6 +6689,13 @@ PyObject* registered(std::int64_t handle) {
 // reached is found through native_combat._registry by its handle, and
 // passed over when collected (R2) or row-less (counted).
 struct Lazy {
+    Lazy() = default;
+    Lazy(Lazy&&) = default;
+    Lazy& operator=(Lazy&&) = default;
+    // The set order released through release_all, as NonRockShips' own
+    // destructor does (a set's finaliser finds the cursor consistent).
+    ~Lazy() { release_all(); }
+
     Kind kind = Kind::NonRockShips;
     std::vector<py::object> sets;           // the set order as the walk began
     std::size_t next_set = 0;               // the next set to reach
@@ -18640,6 +18647,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // yields (object, handle or -1), the object owned. A member that
         // left every set since its set was reached and was collected is
         // passed over (R2); a row-less one too, counted (passed_row_less).
+        // SHIP KINDS ONLY (ships, non_rock_ships, rocks; Stage 4c Task 1
+        // fix round 1 ruling, our design): a member that left every set
+        // is admitted on its snapshot's flags, exact for the ship and rock
+        // flags (no stock path reclassifies an object no set holds) but not
+        // for delete-me (SetDeleteMe works on any object) nor for row-less
+        // non-ship members (a live torpedo would be passed over). Every
+        // other kind raises ValueError: use combat_roster_objects.
         struct RosterIter {
             roster::Kind kind = roster::Kind::Ships;
             bool started = false;
@@ -18673,11 +18687,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](const std::string& kind) {
                   RosterIter it;
                   it.kind = roster::parse_kind(kind);
+                  if (it.kind != roster::Kind::Ships &&
+                      it.kind != roster::Kind::NonRockShips &&
+                      it.kind != roster::Kind::Rocks)
+                      throw std::invalid_argument(
+                          "combat_roster_iter: kind must be 'ships', "
+                          "'non_rock_ships' or 'rocks', not '" + kind +
+                          "' (use combat_roster_objects)");
                   return it;
               },
               py::arg("kind"),
-              "A native roster as a lazy iterator of (object, handle or -1), "
-              "for a walk that runs Python between its members.");
+              "A native ship roster (ships, non_rock_ships, rocks) as a lazy "
+              "iterator of (object, handle or -1), for a walk that runs "
+              "Python between its members.");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
         // with the tick. GIL held: one short copy, mirror unwritten. With
