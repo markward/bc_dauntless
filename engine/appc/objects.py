@@ -20,19 +20,13 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.transform_store import (
     NativeTransformStore, StaleHandleError, get_store)
 
-try:  # the raw native point builder; absent without the host extension
-    from _dauntless_host import transform_point as _transform_point
-except ImportError:  # pragma: no cover - the Python store never reaches it
-    _transform_point = None
+# A plain import: c_getters (imported above) already requires the host
+# extension, so an ImportError fallback here could never run (Stage 4a).
+import _dauntless_host as _host_mod
 
-try:  # the native velocity copy
-    import _dauntless_host as _host_mod
-except ImportError:  # pragma: no cover - no host extension: pure Python
-    _host_mod = None
-
-
-def _point_copy_py(p):
-    return TGPoint3(p.x, p.y, p.z)
+# The raw native point builder; None on a stale build without it (the
+# readers raise AttributeError then, _no_transform_point).
+_transform_point = getattr(_host_mod, "transform_point", None)
 
 
 def _point_copy_stale(p):
@@ -42,10 +36,7 @@ def _point_copy_stale(p):
         "module '_dauntless_host' has no attribute 'point_copy'")
 
 
-if _host_mod is None:  # pragma: no cover
-    _point_copy = _point_copy_py
-else:
-    _point_copy = getattr(_host_mod, "point_copy", _point_copy_stale)
+_point_copy = getattr(_host_mod, "point_copy", _point_copy_stale)
 
 
 def _no_transform_point():
@@ -119,7 +110,8 @@ _ISTYPEOF_CACHE: dict = {}
 def _is_type_of_py(obj, cls, cache):
     # The reference body; the native one (host_bindings.cc istype::) answers
     # the same, and keeps `cache` (keyed (type, cls), emptied when the
-    # object_types generation moves).
+    # object_types generation moves). Never called at run time: the host
+    # extension is required (Stage 4a), so _is_type_of is always native.
     global _ISTYPEOF_GEN
     tc = type(cls)
     if tc is not int and not isinstance(cls, type):
@@ -150,10 +142,7 @@ def _is_type_of_stale(obj, cls, cache):
         "module '_dauntless_host' has no attribute 'is_type_of'")
 
 
-if _host_mod is None:  # pragma: no cover
-    _is_type_of = _is_type_of_py
-else:
-    _is_type_of = getattr(_host_mod, "is_type_of", _is_type_of_stale)
+_is_type_of = getattr(_host_mod, "is_type_of", _is_type_of_stale)
 
 
 class ObjectClass(TGEventHandlerObject):

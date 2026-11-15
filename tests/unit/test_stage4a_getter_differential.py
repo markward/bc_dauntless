@@ -52,18 +52,20 @@ _GAME_TIME = (App._UtopiaModule, "GetGameTime", "g_kTimerManager.get_time()")
 
 def _import_engine():
     """Every engine class that can inherit a getter, imported, so it can be
-    enumerated (a failing import would hide its classes)."""
-    import engine.appc
-    import engine.core
-    import engine.rocks
-    import engine.ui
+    enumerated (a failing import would hide its classes): every module of
+    every engine package, so an override in engine.wings, engine.systems,
+    engine.quickbattle, ... is seen too. No module needs skipping today."""
+    import engine
     failures = []
-    for pkg in (engine.appc, engine.core, engine.rocks, engine.ui):
-        for info in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
-            try:
-                importlib.import_module(info.name)
-            except Exception as e:  # noqa: BLE001 - collected, asserted
-                failures.append((info.name, repr(e)))
+
+    def unwalkable(name):
+        failures.append((name, "walk_packages could not import it"))
+    for info in pkgutil.walk_packages(engine.__path__, "engine.",
+                                      onerror=unwalkable):
+        try:
+            importlib.import_module(info.name)
+        except Exception as e:  # noqa: BLE001 - collected, asserted
+            failures.append((info.name, repr(e)))
     assert failures == [], failures
 
 

@@ -71,10 +71,11 @@ from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as _prof
 from engine.core import ids as _ids
 
-try:
-    import _dauntless_host as _h
-except ImportError:
-    _h = None  # bindings not built: nothing registers, Python answers.
+# A plain import: engine.core.ids (imported above) requires the host
+# extension through c_getters, so an ImportError fallback here could never
+# run (Stage 4a). The `_h is None` checks below stay: tests set it to None
+# to reach configure()'s "did not import" message.
+import _dauntless_host as _h
 
 # The mirror is live: configure() found every binding and the self-check
 # passed. Every kernel is native exactly then (fire_control_native).
