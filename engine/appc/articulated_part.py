@@ -292,8 +292,18 @@ def restore(snapshot) -> None:
 
 
 def reset() -> None:
-    """Clear every snapshot. Call on mission swap, and from test teardown --
-    _BY_LEAF is process-wide state."""
+    """Clear every snapshot. Called by the test suite's per-test reset
+    (tests/conftest.py) only.
+
+    NOT on a mission swap (our design, ruled 2026-11-15): _BY_LEAF holds one
+    entry per hardpoint file (per ship class), refreshed whenever a ship of
+    that class is created, because the SDK's loadspacehelper.CreateShip
+    reloads the hardpoint module every time (ClearLocalTemplates + reload;
+    SDK-forced) and sdk_overrides.on_sdk_module_exec re-snapshots it. The
+    player's ship rides a campaign mission change in the "warp" set and is
+    never recreated, so clearing here at a swap would leave it with no rig
+    until another ship of its class was built. The store is bounded by the
+    number of classes, like the module cache it mirrors."""
     global _GENERATION
     _GENERATION += 1
     _bump_part_gen()

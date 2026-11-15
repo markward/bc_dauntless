@@ -1995,8 +1995,15 @@ def _reset_leakable_engine_globals_body():
     # UNCONDITIONAL, every test: a membership check here let whichever test
     # ran first decide what every later test saw, including a test that loads
     # a real BoP through the SDK loader and snapshots the real file.
+    #
+    # Every other leaf is dropped first: _BY_LEAF is process-wide, one entry
+    # per hardpoint file, so a leaf a previous test seeded (or a junk value
+    # it wrote) would otherwise reach every later test. Test-only: the game
+    # never clears it on a mission swap (articulated_part.reset's docstring
+    # says why). Not swallowed: a raise here is a real break.
+    from engine.appc import articulated_part as _articulated_part
+    _articulated_part.reset()
     try:
-        from engine.appc import articulated_part as _articulated_part
         _articulated_part._BY_LEAF["birdofprey"] = bop_fixture_rig()
     except Exception:
         pass
