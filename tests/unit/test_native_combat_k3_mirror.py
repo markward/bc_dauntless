@@ -28,6 +28,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 
 
@@ -355,12 +356,12 @@ def test_update_all_pushes_age_and_velocity(on, scene):
 
 
 def test_dropped_target_row_reads_unrepresentable(on, scene):
-    """A target whose own row is dropped (it took the Python path) is still
+    """A target with no row of its own (row-less via forget_rows) is still
     the torpedo's target: the row reads -2, never None (which would fly the
     torpedo ballistic)."""
     t, target = _guided(scene)
     assert _row(t)["target"] == target.__dict__["_nslot"]
-    nc._drop(target)
+    forget_row(target)
     assert _row(t)["target"] == nc.REF_UNREPRESENTABLE
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()

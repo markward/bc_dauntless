@@ -19,6 +19,7 @@ from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShipSubsystem)
+from tests.helpers.rowless import forget_row
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
@@ -61,7 +62,7 @@ def test_damage_python_calls_has_exactly_the_five_reasons():
 def test_row_less_subsystem_condition_write_runs_python_and_counts():
     _ship_, sensor = _ship()
     nc.configure({})
-    nc._drop(sensor)
+    forget_row(sensor)          # row-less via forget_rows (3e Task 6)
     assert "_nslot" not in sensor.__dict__
     sensor.SetCondition(3.0)
     assert sensor.GetCondition() == 3.0
@@ -133,7 +134,7 @@ def test_unconfigured_call_runs_python_uncounted():
 def test_damage_python_calls_reset_with_the_mission_counts():
     _ship_, sensor = _ship()
     nc.configure({})
-    nc._drop(sensor)
+    forget_row(sensor)          # row-less via forget_rows (3e Task 6)
     sensor.SetCondition(3.0)
     assert nc.damage_python_calls()["no_row"] == 1
     nc.reset()
@@ -219,7 +220,7 @@ def test_set_max_condition_native_answers_true():
 def test_set_max_condition_row_less_runs_python_and_counts():
     _ship_, sensor = _ship()
     nc.configure({})
-    nc._drop(sensor)
+    forget_row(sensor)          # row-less via forget_rows (3e Task 6)
     sensor.SetMaxCondition(40.0)
     assert sensor.GetMaxCondition() == 40.0
     assert nc.damage_python_calls() == _moved("no_row")

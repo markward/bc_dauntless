@@ -17,6 +17,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 
 
@@ -63,11 +64,11 @@ def test_value_set_before_registration_survives_it():
     assert o.x == 1.25
 
 
-def test_drop_hands_owned_values_back():
+def test_forget_rows_hands_owned_values_back():
     o = _Owned()
     nc.register(o, "Subsystem")
     o.x = 3.0
-    nc._drop(o)
+    nc.forget_rows()
     assert "_nslot" not in o.__dict__
     assert o.__dict__["x"] == 3.0
     assert o.x == 3.0
@@ -185,7 +186,7 @@ def test_float_list_hands_back_as_a_list():
     o = _OwnedLists()
     nc.register(o, "Subsystem")
     o.faces = [1.5, 2.5]
-    nc._drop(o)
+    nc.forget_rows()
     assert o.__dict__["faces"] == [1.5, 2.5]
     assert type(o.__dict__["faces"]) is list
 
@@ -209,7 +210,7 @@ def test_ramp_reads_floats_and_nones_and_hands_back():
     assert "ramp" not in o.__dict__
     assert o.ramp == (0.5, None, 1.0)
     assert _h.combat_get_floats(_row(o), _fl("_ramp_set")) == (1.0, 0.0, 1.0)
-    nc._drop(o)
+    nc.forget_rows()
     assert o.__dict__["ramp"] == [0.5, None, 1.0]
 
 
@@ -221,8 +222,9 @@ def test_notified_set_reads_a_frozenset():
     assert isinstance(a.seen, frozenset)
     assert a.seen == frozenset({_row(b), _row(c)})
     assert "seen" not in a.__dict__
-    nc._drop(a)
-    assert a.__dict__["seen"] == {_row(b), _row(c)}
+    hb, hc = _row(b), _row(c)
+    nc.forget_rows()
+    assert a.__dict__["seen"] == {hb, hc}
 
 
 def test_new_bindings_are_required():
@@ -270,11 +272,11 @@ def test_adopted_watcher_write_goes_to_the_owner_row():
     assert w.GetWatchedVariable() == 0.25
 
 
-def test_adopted_watcher_value_handed_back_on_drop():
+def test_adopted_watcher_value_handed_back_by_forget_rows():
     s = _shield()
     w = s.GetShieldWatcher(3)
     _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 3, 0.5)
-    nc._drop(s)
+    nc.forget_rows()
     assert w.__dict__["_value"] == 0.5
     assert w.GetWatchedVariable() == 0.5
 
@@ -531,10 +533,11 @@ def test_unnameable_ref_survives_in_dict():
     nc.register(o2, "Subsystem")
     assert o2.t is plain
     assert _h.combat_get_ref(_row(o2), fid) == -2
-    # A referent whose row is dropped becomes unnameable, and stays.
+    # A referent with no row (only a test's forget_rows can make one,
+    # Stage 3e) is unnameable, and stays.
     s2 = _object()
     o.t = s2
-    nc._drop(s2)
+    forget_row(s2)
     assert o.t is s2
     assert _h.combat_get_ref(_row(o), fid) == -2
 
@@ -553,9 +556,10 @@ def test_owned_ref_list_reads_a_tuple_of_objects():
     _h.combat_set_ids(_row(o), fid, [-2, _row(c)])
     got = o.tl
     assert len(got) == 2 and got[0] is b and got[1] is c
-    # A member whose row is dropped keeps its place, now -2.
+    # A member with no row (a test's forget_rows, Stage 3e) keeps its
+    # place, as -2.
     o.tl = [a, b, c]
-    nc._drop(a)
+    forget_row(a)
     got = o.tl
     assert len(got) == 3 and got[0] is a and got[1] is b and got[2] is c
     assert _h.combat_get_ids(_row(o), fid) == (-2, -2, _row(c))
@@ -612,7 +616,7 @@ def test_resizable_list_resizes_the_row():
         _OwnedLists.faces.resize(_OwnedLists(), 2, 0.0)
 
 
-def test_drop_hands_back_refs_lists_offsets():
+def test_forget_rows_hands_back_refs_lists_offsets():
     o, s, a = _refs(), _object(), _object()
     b = _Plain()
     o.t = s
@@ -620,7 +624,14 @@ def test_drop_hands_back_refs_lists_offsets():
     o.tl = [a, b]
     o.off = TGPoint3(4.0, 5.0, 6.0)
     o.slots = [1.0, 2.0]
-    nc._drop(o)
+    # An unnameable ref hands back as itself; a ref the kernel rewrote
+    # from -2 to a handle hands back as that handle's object.
+    o2, plain = _refs(), _Plain()
+    o2.t = plain
+    o3 = _refs()
+    o3.t = plain
+    _h.combat_set_ref(_row(o3), nc._fid("_target"), _row(s))
+    nc.forget_rows()
     d = o.__dict__
     assert d["t"] is s
     assert d["parent"] is None
@@ -630,15 +641,6 @@ def test_drop_hands_back_refs_lists_offsets():
     assert d["slots"] == [1.0, 2.0]
     assert [k for k in d if k.startswith("tl") and k != "tl"] == []
     assert o.t is s and o.tl == d["tl"]
-    # An unnameable ref hands back as itself; a ref the kernel rewrote
-    # from -2 to a handle hands back as that handle's object.
-    o2, plain = _refs(), _Plain()
-    o2.t = plain
-    o3 = _refs()
-    o3.t = plain
-    _h.combat_set_ref(_row(o3), nc._fid("_target"), _row(s))
-    nc._drop(o2)
-    nc._drop(o3)
     assert o2.__dict__["t"] is plain
     assert o3.__dict__["t"] is s
 
@@ -711,7 +713,7 @@ def test_mirror_off_ref_write_survives_hand_back(monkeypatch):
     o.t = s
     monkeypatch.setattr(nc, "_enabled", False)
     o.t = s2                        # mirror off: a plain __dict__ store
-    nc._drop(o)
+    nc.forget_rows()
     assert o.__dict__["t"] is s2
 
 
@@ -882,9 +884,10 @@ def test_kernels_log_no_weapon_write():
     assert c["k1_records"] > 0 and c["k0_records"]["DONE"] > 0
 
 
-def test_dropped_weapon_does_not_fire_until_its_row_returns():
-    """Spec §3.3: a dropped weapon keeps its last values readable and is
-    neither charged nor fired while it has no row."""
+def test_rowless_weapon_does_not_fire_until_its_row_returns():
+    """Spec §3.3: a weapon with no row keeps its last values readable and
+    is neither charged nor fired while it has no row (row-less via
+    forget_rows (3e Task 6): no engine path takes a row away)."""
     from engine import host_loop
     from engine.core.loop import TICK_DELTA
     with pytest.MonkeyPatch.context() as mp:
@@ -892,7 +895,7 @@ def test_dropped_weapon_does_not_fire_until_its_row_returns():
         system, foe = _player_phasers_and_foe(scene)
         bank = system.GetWeapon(0)
         bank.SetChargeLevel(bank.GetMaxCharge() * 0.25)
-        nc._drop(bank)
+        forget_row(bank)
         assert "_nslot" not in bank.__dict__
         level = bank.GetChargeLevel()
         assert level == bank.__dict__["_charge_level"]
@@ -929,7 +932,7 @@ def test_pulse_watcher_value_reads_the_row():
         w._update(0.5)
         assert "_value" not in w.__dict__
         assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.5
-        nc._drop(cannon)
+        nc.forget_rows()
         assert w.__dict__["_value"] == 0.5
         assert w.GetWatchedVariable() == 0.5
 

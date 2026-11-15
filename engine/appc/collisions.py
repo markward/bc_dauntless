@@ -1218,8 +1218,9 @@ def _tick_python(objects, dt: float, ship_instances=None):
     mirror row or chunk key (native_collisions.tick).
 
     ⚠️ TEMPORARY. Delete this function, and the no-row branch in
-    native_collisions.tick that calls it, when native_combat._drop is
-    deleted at the end of native App layer Stage 3. A Stage 3 exit
+    native_collisions.tick that calls it, in native App layer Stage 3e
+    Task 6 (native_combat._drop went in Task 5; only a test's forget_rows
+    or a test double reaches it now). A Stage 3 exit
     criterion: docs/superpowers/specs/
     2026-11-11-native-app-layer-programme-design.md §4, item 3."""
     _apply_overlay_all(objects, dt)

@@ -36,6 +36,7 @@ from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 TBS = ws.TractorBeamSystem
 AHEAD = 30.0            # GU: inside TRACTOR_MAX_RANGE_GU (120)
@@ -338,22 +339,21 @@ def test_firing_write_and_the_starvation_stop(world):
 
 # ── Fix round 1: a tractor is never handed back ──────────────────────────────
 
-@pytest.mark.parametrize("dropped", ["tractor_system", "ship"])
+@pytest.mark.parametrize("rowless", ["tractor_system", "ship"])
 def test_unnamed_tractor_is_never_handed_to_python(world, monkeypatch,
-                                                   dropped):
-    """A ship whose tractor system has no mirror row (its ref pushes -2, as
-    after an unencodable `_engage_state` drops it) or a ship with no row:
-    the pump's tractor getter (the ship's, for a ship with no row) is a
-    counted no-fire -- tractor_row, unslotted_ship -- and the drop itself
-    one ("dropped", fire control native only, R3): nothing stops the engage
-    intent or runs a group walk on the projectors."""
+                                                   rowless):
+    """A ship whose tractor system has no mirror row (its ref pushes -2)
+    or a ship with no row (row-less via forget_rows (3e Task 6)): the
+    pump's tractor getter (the ship's, for a ship with no row) is a counted
+    no-fire -- tractor_row, unslotted_ship (fire control native only, R3):
+    nothing stops the engage intent or runs a group walk on the
+    projectors."""
     g, v = world.ships["Galaxy"], world.ships["Vorcha"]
     tractors = g.GetTractorBeamSystem()
     tractors.StartFiring(v)
     assert tractors.IsEngaged() and _lit(g)
-    nc._drop(tractors if dropped == "tractor_system" else g)
-    assert nc.counts()["k1_no_fire"]["dropped"] == 1
-    why = "tractor_row" if dropped == "tractor_system" else "unslotted_ship"
+    forget_row(tractors if rowless == "tractor_system" else g)
+    why = "tractor_row" if rowless == "tractor_system" else "unslotted_ship"
     before = nc.counts()["k1_no_fire"][why]
     world.tick()
     assert nc.counts()["k1_no_fire"][why] == before + 1
@@ -381,5 +381,5 @@ def test_tractor_default_roster_includes_rocks(monkeypatch):
     rock = RockClass_Create(1.0, name="TRock")
     pSet.AddObjectToSet(rock, "TRock")
     assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 0
-    nc._drop(rock)
+    forget_row(rock)        # row-less via forget_rows (3e Task 6)
     assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 1

@@ -776,8 +776,8 @@ def _canonical_rows(take):
 
 def run_scene(name: str, arm: str) -> list:
     """Run scene `name` as `arm` ("native": ARMS); its canonical per-tick
-    rows (module docstring). Asserts the scene's run had no no-fire and
-    dropped no row (k1_no_fire all zero, "dropped" included: R3)."""
+    rows (module docstring). Asserts the scene's run had no no-fire
+    (k1_no_fire all zero: R3)."""
     spec = SCENES[name]
     if arm not in ARMS:
         raise ValueError("golden arm %r: fire control is native only (M3), "

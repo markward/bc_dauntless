@@ -34,6 +34,7 @@ from tests.helpers.k1_fight import install_oracles
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.native_render_feeds import beam_dict, f32
 from tests.helpers.viewed_set import viewed  # noqa: F401  (fixture)
+from tests.helpers.rowless import forget_row
 
 pytestmark = pytest.mark.usefixtures("native_combat_on")
 
@@ -236,11 +237,12 @@ def test_an_overridden_is_hidden_is_not_obeyed(scene):
 
 
 def test_a_candidate_the_mirror_cannot_decide_keeps_the_target_end(scene):
-    """The blocker's row is dropped: first_blocker cannot answer from the
+    """The blocker has no row (row-less via forget_rows (3e Task 6)):
+    first_blocker cannot answer from the
     mirror (NeedPython), so the beam is drawn to its target's endpoint and
     one "blocker" skip is counted -- where K2 lands the damage too (its
     refusal `blocker`: unblocked)."""
-    nc._drop(scene.blocker)
+    forget_row(scene.blocker)
     scene.fire()
     beams = scene.feed()
     _assert_ends_at(beams, _render(scene.target.GetWorldLocation()))

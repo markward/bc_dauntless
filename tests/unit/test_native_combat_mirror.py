@@ -26,6 +26,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 
 
@@ -467,7 +468,8 @@ def test_unregistered_referent_is_unrepresentable_not_none():
 
 def test_containing_set_is_the_set_or_unrepresentable():
     """Sets register at SetClass init (Task 4), so an object in a set names
-    its row; a set whose row was dropped reads -2 on its members."""
+    its row; a set with no row (row-less via forget_rows) reads -2 on its
+    members."""
     nc.configure({})
     ship = App.ShipClass_Create("InSet")
     assert _dump(ship)["_containing_set"] == -1
@@ -476,7 +478,7 @@ def test_containing_set_is_the_set_or_unrepresentable():
     try:
         pSet.AddObjectToSet(ship, "InSet")
         assert _dump(ship)["_containing_set"] == _slot(pSet)
-        nc._drop(pSet)
+        forget_row(pSet)
         assert _dump(ship)["_containing_set"] == -2
     finally:
         App.g_kSetManager.DeleteSet("native_mirror_set_2")

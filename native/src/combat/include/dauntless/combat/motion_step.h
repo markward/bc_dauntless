@@ -16,7 +16,8 @@
 //
 // The walk starts at rows[begin] and, per row, in Python's order:
 //   1. no live Object row: stop PythonRow (NoRow: the live Python reference
-//      row flies a row-less ship until Stage 3e deletes native_combat._drop;
+//      row flies a row-less ship until Stage 3e Task 6 (a row-less ship:
+//      only a test fake or a test's forget_rows, since _drop went);
 //      spec 2026-11-14-native-app-stage3c-motion section 4.3, our design);
 //      an invalid transform: a refusal (BadTransform). An impulse-engine
 //      or pod ref the mirror cannot name or whose row is gone (a dropped

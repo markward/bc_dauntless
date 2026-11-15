@@ -39,6 +39,7 @@ from engine.appc.subsystems import (  # noqa: E402
     CloakingSubsystem, PowerSubsystem)
 from tests.helpers import render_feed_diff as rd  # noqa: E402
 from tests.helpers import render_feed_oracle as oracle  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = rd.DT
 DURATION = 0.5          # a short cloak transition: 30 frames
@@ -588,9 +589,9 @@ def test_reused_iid_pushes_first_frame(monkeypatch, make_iid):
         App.g_kSetManager._sets.pop("RfdReuse", None)
 
 
-def test_row_unregister_forgets_cache(monkeypatch, make_iid):
-    """A mirror row dropped mid-life (native_combat._drop): the native
-    cache forgets its iid at the unregister, the ship takes the Python path
+def test_rowless_ship_takes_python_and_pushes_afresh(monkeypatch, make_iid):
+    """A ship left with no row (row-less via forget_rows (3e Task 6); the
+    mirror wipe empties the native cache): the ship takes the Python path
     and, its path having changed, pushes afresh (spec §6 call 8)."""
     log = _NativeLog(monkeypatch)
     a, b = ShipClass_Create("A"), ShipClass_Create("B")
@@ -598,14 +599,13 @@ def test_row_unregister_forgets_cache(monkeypatch, make_iid):
     scene = rd.ShipScene({a: ia, b: ib})
     rd.ship_pushes(scene, 0)
     assert _h.render_feed_ships_cached() == 2
-    native_combat._drop(a)
-    assert _h.render_feed_ships_cached() == 1
+    forget_row(a)
+    assert _h.render_feed_ships_cached() == 0
     got = rd.ship_pushes(scene, 1)
     ops = [op[0] for op in got[rd._key(ia)]]
     # The reset puts the live flag back to the native default; the Python
     # path then pushes everything once.
     assert ops == ["live", "emissive", "sim_source", "track"], ops
-    assert rd._key(ib) not in got
     assert nrf.counts()["ships"]["path_changes"] == 1
 
 
@@ -1224,11 +1224,11 @@ def test_glow_getter_override_runs_python(make_iid):
     _ships_ok(scene, 4, glow_python=1)
 
 
-def test_glow_row_unregister_resets_once(monkeypatch, make_iid):
-    """A region subsystem's mirror row dropped mid-life: the native state
-    forgets it, the ship's glow takes the Python path with a fresh
-    controller state (one counted path change, everything pushed once), and
-    no frame after resets it again."""
+def test_glow_rowless_region_resets_once(monkeypatch, make_iid):
+    """A region subsystem left with no row (row-less via forget_rows (3e
+    Task 6); the mirror wipe empties the native state): the ship's glow
+    takes the Python path with a fresh controller state (everything pushed
+    once), and no frame after resets it again."""
     log = _NativeLog(monkeypatch)
     s, other = _glow_ship("S"), _glow_ship("O")
     iid, io = make_iid(), make_iid()
@@ -1239,16 +1239,13 @@ def test_glow_row_unregister_resets_once(monkeypatch, make_iid):
     for f in range(3):
         rd.ship_pushes(scene, f)
     assert _h.render_feed_glow_cached() == before + 2
-    native_combat._drop(s.GetSensorSubsystem())
-    assert _h.render_feed_glow_cached() == before + 1
+    forget_row(s.GetSensorSubsystem())
+    assert _h.render_feed_glow_cached() == 0
     got = rd.ship_pushes(scene, 3)
     dims = [op for op in got[(rd._key(iid), "glow")] if op[0] == "glow_dim"]
     assert len(dims) == len(ctrl._regions), "fresh state: every region"
-    assert (rd._key(io), "glow") not in got
     for f in range(4, 8):
         assert (rd._key(iid), "glow") not in rd.ship_pushes(scene, f)
-    c = nrf.counts()["glow"]
-    assert c["path_changes"] == 1
 
 
 def test_glow_rejected_row_registers_once(monkeypatch, make_iid):
@@ -1709,11 +1706,12 @@ def test_emitters_forced_preview_runs_python(make_iid, viewed, monkeypatch):
     assert nrf.counts()["emitters"]["path_changes"] == 0
 
 
-def test_emitters_follow_a_new_list_and_a_dropped_row(make_iid, viewed):
+def test_emitters_follow_a_new_list_and_a_rowless_subsystem(make_iid,
+                                                           viewed):
     """A new session list (the SPV's refresh_ship_emitters, any assignment)
-    registers afresh; a subsystem row dropped makes the store forget the
-    instance, which then registers again and, its subsystem row-less, runs
-    Python."""
+    registers afresh; a subsystem left with no row (row-less via
+    forget_rows (3e Task 6); the mirror wipe empties the store) makes the
+    instance register again and, its subsystem row-less, run Python."""
     scene = _emit_scene(make_iid, viewed, ("A", "B"))
     a = list(scene.ship_instances)[0]
     ia = scene.ship_instances[a]
@@ -1728,8 +1726,8 @@ def test_emitters_follow_a_new_list_and_a_dropped_row(make_iid, viewed):
     lights = []
     _emit_ok(scene, 2, lights=lights)
     assert [d["intensity"] for d in _of(lights, 0, ia)] == [5.0]
-    native_combat._drop(sensors)
-    assert _h.render_feed_emitters_cached() == base + 1
+    forget_row(sensors)
+    assert _h.render_feed_emitters_cached() == 0
     _emit_ok(scene, 3, expect_python=1)
 
 

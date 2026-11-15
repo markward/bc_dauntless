@@ -8,6 +8,7 @@ from engine.appc.ships import ShipClass
 
 import _dauntless_host as _h
 from tests.unit.test_hull_bounds_parts import WING_PT, BODY_PT, _nif, _pose
+from tests.helpers.rowless import forget_row
 
 
 def _handle(obj):
@@ -114,9 +115,11 @@ def test_pieces_cleared_at_mission_reset():
 
 
 def test_dropped_row_forgets_pieces_state():
+    """forget_rows (a test's mirror wipe) forgets hull_bounds' memo with
+    the row; a fresh row re-syncs the pieces."""
     ship, h = _rigged()
     assert "_native_pieces_state" in ship.__dict__
-    nc._drop(ship)
+    forget_row(ship)
     assert "_native_pieces_state" not in ship.__dict__
     nc.register(ship, "Object")
     h2 = _handle(ship)

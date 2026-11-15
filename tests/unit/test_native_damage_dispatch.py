@@ -29,6 +29,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem, ShipSubsystem)
+from tests.helpers.rowless import forget_row
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
@@ -171,15 +172,15 @@ def test_an_instance_patch_on_a_reachable_subsystem_is_not_honoured(where):
 def test_apply_hit_hands_back_an_unrepresentable_target():
     """Representability, kept and now answered by the binding from the
     mirror (damage.h dmg_target_representable): a ship one of whose
-    subsystems the mirror cannot name (the sensors' row dropped, so the
-    mount order names a freed row) is handed back, counted as a fallback,
+    subsystems the mirror cannot name (the sensors have no row: row-less
+    via forget_rows (3e Task 6)) is handed back, counted as a fallback,
     and the reference does the hit. The shields absorb it all, so the
     native hit itself would never walk the mount order: only the
     representability check hands it back."""
     ship = _ship()
     nc.configure({})
     sensor = ship.GetSensorSubsystem()
-    nc._drop(sensor)
+    forget_row(sensor)
     assert "_nslot" not in sensor.__dict__
     faces = _shield_faces(ship)
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
@@ -410,13 +411,13 @@ def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(
     went on without it (final review M-2). It now names it
     REF_UNREPRESENTABLE, and the hit is the reference's. (Only a value
     that bypassed the setter can be one; since Stage 3e resync raises on it
-    instead of dropping the row, so the row-less sensor is made by `_drop`
-    directly.)"""
+    instead of dropping the row, so the sensor's row is forgotten BEFORE
+    the bad value would be pushed: forget_row.)"""
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
     nc.configure({})
     sensor.__dict__["_position"] = "not a point"   # GetPosition() raises
-    nc._drop(sensor)
+    forget_row(sensor)
     if python:          # the reference: the Python damage path
         from tests.helpers.k1_fight import refuse_native_damage
         refuse_native_damage(monkeypatch)

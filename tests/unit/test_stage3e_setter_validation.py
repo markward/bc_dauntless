@@ -3,7 +3,7 @@ every mirrored descriptor validates at its setter. A value its row cannot
 hold raises TypeError before any write, with or without a row, and changes
 nothing: the object keeps its row (`_nslot`), the old value reads back and
 the row's dump is byte-identical. Before 3e the same write dropped the
-object's row (native_combat._drop)."""
+object's row (native_combat._drop, deleted in Stage 3e Task 5)."""
 import inspect
 
 import pytest

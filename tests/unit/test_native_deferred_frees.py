@@ -4,7 +4,7 @@ spec 2026-11-03 §2 goal 2, §4, ruling R2).
 Before a kernel may compute with the GIL released, nothing may mutate the
 mirror tables while it computes. So:
 
-- every mirror-row and transform-slot free (a finalizer, `_drop`, a replaced
+- every mirror-row and transform-slot free (a finalizer, a replaced
   Profile row) is RECORDED, and applied only at a drain point: the start of
   a kernel session (when no other session is open), the tick boundary, and
   the GameLoop's own end-of-tick. A pending row stays valid and its handle
@@ -142,34 +142,6 @@ def test_no_drain_while_a_kernel_session_is_open():
     finally:
         _h.combat_k1_abandon()
     nc.drain()
-    assert not _live(h)
-
-
-def test_a_main_thread_drop_frees_at_once():
-    """A live object's row dropped mid-walk is the kernels' "row gone"
-    protocol (test_native_k1_dispatch): never deferred on the main
-    thread."""
-    nc.configure({})
-    obj = _object()
-    h = obj.__dict__["_nslot"]
-    nc._drop(obj)
-    assert "_nslot" not in obj.__dict__
-    assert not _live(h)
-    assert nc.pending_frees() == []
-
-
-def test_an_off_main_drop_is_queued_whole():
-    """Off the main thread the drop itself waits for the drain: it frees
-    the row and re-pushes its referrers, both mirror writes."""
-    nc.configure({})
-    obj = _object()
-    h = obj.__dict__["_nslot"]
-    _in_thread(lambda: nc._drop(obj))
-    assert obj.__dict__["_nslot"] == h and _live(h)
-    assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_drop")]
-    nc.drain()
-    assert "_nslot" not in obj.__dict__
     assert not _live(h)
 
 

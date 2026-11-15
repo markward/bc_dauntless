@@ -36,6 +36,7 @@ from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from tests.helpers.k0_fight import (  # noqa: E402
     DT, GALAXY_VORCHA, World, charge_toggle_type, run_both,
 )
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 PHASER, PULSE, TRACTOR, TORPEDO = range(4)
 RELOAD_DELAY_S = 0.5
@@ -386,7 +387,7 @@ def test_rowless_ship_is_refused(monkeypatch):
                 bank.SetChargeLevel(0.0)
             for tube in tubes:
                 tube.SetNumReady(0)
-            nc._drop(w.ships["Vorcha"])
+            forget_row(w.ships["Vorcha"])
             for _ in range(80):
                 w.tick()
             assert all(b.GetChargeLevel() == 0.0 for b in banks)
@@ -534,7 +535,7 @@ def test_unadopted_watcher_owned_by_the_weapon_is_released():
 def test_a_delivered_handler_starts_a_session_of_its_own(monkeypatch):
     """No Python runs inside a K0 session (Stage 3b: the RUN_PYTHON records
     and the `nested` stand-down are gone): a weapon the mirror cannot name
-    (its row dropped) is refused, its patched UpdateCharge never called. A
+    (no row: forget_rows) is refused, its patched UpdateCharge never called. A
     queued reload's handler, delivered after the session ended, starts a
     session of its own."""
     calls, delivered = [], []
@@ -543,7 +544,7 @@ def test_a_delivered_handler_starts_a_session_of_its_own(monkeypatch):
         try:
             _galaxy_tubes_reload_together(w)
             bank = w.weapons("Galaxy", PHASER)[0]
-            nc._drop(bank)
+            forget_row(bank)
             bank.UpdateCharge = lambda dt: calls.append(dt)
 
             def hook(evt):
@@ -759,42 +760,6 @@ def test_watcher_adoption_pushes_its_value():
     fresh.__dict__["_value"] = 0.25         # a shadow copy, behind its back
     nc.audit_mirror()
     assert ("PulseWeapon", "_watch_value") in nc.audit_failures()
-
-
-def test_a_dropped_tubes_queued_reload_is_still_delivered(monkeypatch):
-    """Task 3 review, Minor 3: K0 queues a tube's TORPEDO_RELOAD by handle;
-    the tube's row is dropped (a value the mirror cannot hold) before the
-    scope ends. The entry names the live object instead (native_combat
-    ._drop rebinds it), so ET_TORPEDO_RELOAD is still posted, as the
-    Python reference posts it."""
-    from engine.appc import effect_queue as eq
-    with monkeypatch.context() as mp:
-        w = World(mp, True, "k0_drop")
-        try:
-            _galaxy_tubes_reload_together(w)
-            tubes = w.weapons("Galaxy", TORPEDO)
-            reloads = []
-            w.hooks.append(lambda evt: reloads.append(evt.GetDestination())
-                           if evt.GetEventType() == App.ET_TORPEDO_RELOAD
-                           else None)
-            for _ in range(120):
-                w.n += 1
-                w.clock[0] += DT
-                with eq.scope():
-                    host_loop._advance_weapons(list(w.order), DT)
-                    queued = _h.combat_effect_size()
-                    if queued and not reloads:
-                        dropped = [t for t in tubes if "_nslot" in t.__dict__]
-                        for t in dropped:
-                            nc._drop(t)
-                if reloads:
-                    break
-            assert reloads, "no reload in 120 ticks"
-            assert set(map(id, reloads)) <= set(map(id, tubes))
-            assert eq.counts()["skipped_gone"] == 0, eq.counts()
-            assert nc.counts()["k0_logged"]["reload"] == len(reloads)
-        finally:
-            w.close()
 
 
 def test_a_k0_session_outside_the_scope_delivers_at_its_end(monkeypatch):

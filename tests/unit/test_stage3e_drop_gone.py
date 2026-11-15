@@ -1,0 +1,104 @@
+"""Stage 3e Task 5 (spec docs/superpowers/specs/2026-11-14-native-app-stage3e-
+close-design.md §4; our design): `native_combat._drop` and its hand-back
+machinery are deleted. Nothing in the engine takes a live object's row
+away any more (a bad value raises TypeError at the setter, a stale handle
+raises ValueError, Property rows refuse with ok flags), so nothing is
+handed back to Python one object at a time. `hand_back_owned` stays: a
+test's `forget_rows` uses it.
+"""
+import pytest
+
+import App
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+pytestmark = pytest.mark.skipif(
+    _h is None or not hasattr(_h, "combat_register"),
+    reason="native combat bindings not built")
+
+from engine.appc import collision_state as cs  # noqa: E402
+from engine.appc import native_combat as nc  # noqa: E402
+from engine.appc import sensor_detection  # noqa: E402
+
+_DELETED = ("_drop", "_drop_queued", "_hand_latch_to_python",
+            "_hand_collision_state_to_python", "_repush_referrers",
+            "_unname_owned_referrers", "_k2_drop_epoch")
+
+
+@pytest.fixture(autouse=True)
+def _live():
+    nc.reset()
+    nc.configure({})
+    yield
+    nc.drain()
+    nc.reset()
+
+
+def test_drop_is_gone():
+    for name in _DELETED:
+        assert not hasattr(nc, name), name
+    for cls in (nc.OwnedRef, nc.OwnedRefList):
+        assert not hasattr(cls, "_unname"), cls.__name__
+    # The Python latch body stays: a row-less pair (a test fake) is still
+    # the Python's (spec §6 keeps the sensor _py_* bodies).
+    assert callable(sensor_detection._py_set_latched)
+    assert not hasattr(_h, "combat_effect_rebind")
+    assert "combat_effect_rebind" not in nc._REQUIRED_BINDINGS
+    assert "dropped" not in nc.counts()["k1_no_fire"]
+    assert callable(nc.hand_back_owned)         # forget_rows' own
+
+
+def test_forget_rows_resends_the_kernels_iids_tables():
+    """The iids tables are keyed on (the map, its version): a handle used
+    to change only through _drop (its epoch). forget_rows changes every
+    handle and combat_clear empties the kernels' tables, so it marks each
+    one unsent."""
+    nc._k2_iids_cache[:] = [object(), 3, {1: 2}]
+    for sent in (nc._k2_iids_sent, nc._k3_iids_sent, nc._beam_iids_sent):
+        sent[:] = [None, 7]
+    nc.forget_rows()
+    assert nc._k2_iids_cache == [None, -1, None]
+    for sent in (nc._k2_iids_sent, nc._k3_iids_sent, nc._beam_iids_sent):
+        assert sent == [nc._K2_UNSENT, -1]
+
+
+def test_obj_id_findable_on_a_stale_handle_raises():
+    """The id registry's hook pushes to the row like every other push: a
+    stale handle (only a test's combat_clear without forget_rows makes
+    one) raises, never passes silently (Task 4 review)."""
+    from engine.core import ids
+    ship = App.ShipClass_Create("Stale")
+    h = ship.__dict__["_nslot"]
+    _h.combat_unregister(h)
+    with pytest.raises(ValueError):
+        ids.unregister(ship.GetObjID())
+    assert ship.__dict__["_nslot"] == h
+
+
+def test_keyless_object_reads_defaults_and_refuses_writes(capsys):
+    """An object with neither a mirror row nor a chunk key (a duck-typed
+    test double; Torpedo, row-less by design, has no collision state)
+    keeps no collision state: it reads the defaults, and each write is a
+    refusal, counted and logged once (our design). Before 3e it kept the
+    values in its own __dict__ for _drop's hand-back."""
+    class Bare:
+        pass
+    o = Bare()
+    assert cs.key_of(o) is None
+    cs.clear()
+    cs.add_overlay(o, 1.0, 0.0, 0.0)
+    cs.set_overlay(o, None)
+    cs.set_collisions_on(o, False)
+    cs.set_collision_with(o, 7, False)
+    assert o.__dict__ == {}
+    assert cs.overlay(o) is None
+    assert cs.collisions_on(o) is True
+    assert cs.disabled_ids(o) == frozenset()
+    assert cs.refusals() == {"keyless": 4}
+    err = capsys.readouterr().err
+    assert err.count("collision state") == 1, err
+    cs.clear()
+    assert cs.refusals() == {"keyless": 0}

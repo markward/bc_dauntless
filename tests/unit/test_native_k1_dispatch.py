@@ -48,6 +48,7 @@ from engine.appc import physical_parents  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -1614,13 +1615,13 @@ def test_last_round_debits_like_python(monkeypatch):
 
 def test_dead_or_dropped_target_keeps_the_fire_time_values(monkeypatch):
     """Review Focus 5. The target dies after the weapons (and, the next
-    volley, its row is dropped: a value the mirror cannot hold) before the
+    volley, it has no row: row-less via forget_rows (3e Task 6)) before the
     boundary: the torpedo is spawned anyway with the target it fired at,
     as the recorded reference -- which spawned it mid-walk, the target
-    still alive -- did. From the drop on the Galaxy's torpedoes, whose
-    target list names a row gone, do not fire (fire control native only,
-    R3: counted, stale_row; the drop itself is counted, dropped), where
-    the reference walked on: compared up to the drop's tick."""
+    still alive -- did. From then on the Galaxy's torpedoes, whose target
+    list names a row-less ship, do not fire (fire control native only, R3:
+    counted, stale_row), where the reference walked on: compared up to that
+    tick."""
     def script(w, t):
         torps = w.ships["Galaxy"].GetTorpedoSystem()
         ahead = w.ships["Ahead"]
@@ -1634,13 +1635,12 @@ def test_dead_or_dropped_target_keeps_the_fire_time_values(monkeypatch):
         if t == 0:
             w.ships["Ahead"].SetDead(True)
         elif t == 31:
-            nc._drop(w.ships["Ahead"])
+            forget_row(w.ships["Ahead"])
 
     (rw, rl, _), (nw, nl, counts) = _launch_arms(
         monkeypatch, script, 40, inside=kill, until=32)
     assert [s[9] for s in nl.spawned] == ["Ahead", "Ahead"], nl.spawned
     assert counts["k1_logged"]["tube_launch"] == 2, counts
-    assert counts["k1_no_fire"]["dropped"] == 1, counts["k1_no_fire"]
     assert counts["k1_no_fire"]["stale_row"] > 0, counts["k1_no_fire"]
 
 
@@ -1801,7 +1801,7 @@ def test_launch_modules_are_released_with_their_rows(monkeypatch):
                      (cannon, sys.modules[ws.pulse_module_script(cannon)])):
         held = sys.getrefcount(mod)
         h = row.__dict__["_nslot"]
-        nc._drop(row)
+        forget_row(row)
         assert sys.getrefcount(mod) == held - 1, row
         # A handle no longer live takes no module: nothing would free it.
         _h.combat_set_launch_module(h, mod)

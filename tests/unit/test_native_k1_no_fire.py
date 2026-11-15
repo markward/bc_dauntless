@@ -11,7 +11,8 @@ logged once per why per session on stderr ("[native-combat] fire control:
 * Before a system's first shot of the tick its unreturned writes are rolled
   back: the tick is as if it had not walked (R2).
 * After a shot what happened is kept and the walk ends (R2).
-* A dropped row is the same no-fire, counted "dropped" (R3).
+* A row-less ship never fires: the pump's no-fire, unslotted_ship (R3;
+  only a test's forget_rows makes one since Stage 3e deleted _drop).
 * A ship whose part resolution raised does not fire, and the resolution is
   retried at every step (M8.4).
 * A walk's offset object is made from what the kernel recorded for the walk,
@@ -39,6 +40,7 @@ from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 _switch = k1._switch     # the dispatch module's per-test reset (autouse)
 
@@ -202,10 +204,10 @@ def test_no_fire_logged_once_per_reason(monkeypatch, capsys):
         w.close()
 
 
-def test_dropped_row_is_counted_no_fire(monkeypatch):
-    """R3: a row dropped (a value the mirror cannot encode, a stale handle)
-    is a no-fire, counted "dropped" and logged once; the ship it was then
-    never fires (the pump's unslotted_ship), nothing else does instead."""
+def test_rowless_ship_is_counted_no_fire(monkeypatch):
+    """R3: a ship with no row (row-less via forget_rows (3e Task 6)) never
+    fires (the pump's no-fire, unslotted_ship), nothing else does
+    instead."""
     w = k1.World(monkeypatch, True, k1._DUEL, "k1_nofire_drop")
     try:
         galaxy = w.ships["Galaxy"]
@@ -214,10 +216,8 @@ def test_dropped_row_is_counted_no_fire(monkeypatch):
         for _ in range(3):
             w.tick()
         assert nc.counts()["k1_logged"]["beam_edge"] > 0
-        nc._drop(galaxy)
+        forget_row(galaxy)
         assert "_nslot" not in galaxy.__dict__
-        c = nc.counts()["k1_no_fire"]
-        assert c["dropped"] == 1, c
         before = nc.counts()["k1_logged"]["beam_edge"]
         lit = [b for b in k1._weapons(g) if b._firing]
         for b in lit:

@@ -55,6 +55,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_k0  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.k1_fight import install_oracles  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
@@ -692,10 +693,11 @@ def test_instances_resent_after_mutation(monkeypatch):
 
 def test_iids_sent_only_when_their_key_changes(monkeypatch):
     """The kernel keeps the ship -> instance table across steps: a begin
-    sends "iids" only when the table's key (the map, its version, the drop
-    epoch) changed since it was last sent. Unchanged: no "iids" at all (the
-    binding rebuilt its map every begin). A mutation (version), a dropped
-    row (drop epoch), another map or no map at all: sent again. The fight's
+    sends "iids" only when the table's key (the map, its version) changed
+    since it was last sent, or the mirror was rebuilt (forget_rows: every
+    handle changed). Unchanged: no "iids" at all (the binding rebuilt its
+    map every begin). A mutation (version), a rebuilt mirror, another map
+    or no map at all: sent again. The fight's
     results are the differential's to compare; this pins the traffic."""
     sent = []
     begin = _h.combat_k2_begin
@@ -723,9 +725,9 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
             w.tick()
             assert [k for k, _ in sent] == ["begin", "begin"], sent
             assert sent[0][1] is not None and sent[1][1] is None, sent
-            # A dropped row (the drop epoch): sent again.
+            # A rebuilt mirror (a test's forget_rows, Stage 3e): sent again.
             del sent[:]
-            nc._drop(w.ships["Galaxy"].GetPhaserSystem().GetWeapon(0))
+            forget_row(w.ships["Galaxy"].GetPhaserSystem().GetWeapon(0))
             w.tick()
             assert sent and sent[0][1] is not None, sent
             # Another map, then none: each sent once.
@@ -922,8 +924,10 @@ def test_unviewed_set_traced_natively(monkeypatch):
 
 
 def test_a_dropped_target_row_refuses_its_banks(monkeypatch):
-    """A damage pulse's handler drops the target's mirror row (at the tick
-    boundary, where its HIT_PRESENT is delivered): from the next step the
+    """A damage pulse's handler leaves the target with no mirror row (at
+    the tick boundary, where its HIT_PRESENT is delivered; row-less via
+    forget_rows (3e Task 6): no engine path takes a row away): from the next
+    step the
     Galaxy's banks aimed at it cannot be walked (their target unnamed), so
     each is refused (stale_row: it does not fire), and the row-less Vor'cha
     itself is refused (unslotted_ship); no Python runs mid-walk. Native
@@ -935,7 +939,7 @@ def test_a_dropped_target_row_refuses_its_banks(monkeypatch):
         def drop(world):
             if world.n >= 50 and world.dropped is None:
                 world.dropped = world.n
-                nc._drop(world.ships["Vorcha"])
+                forget_row(world.ships["Vorcha"])
         w.after_hit.append(drop)
 
     def script(w, t):
@@ -1096,8 +1100,8 @@ def test_a_patched_stood_in_method_is_not_honoured(monkeypatch, cls, name):
 # REFUSALS). (Stage 3b Task 4 deleted the scan's "unclean" list and the
 # k2_stock class flag, which nothing acted on.) The tests
 # drive state through the engine's own paths (registration, descriptor
-# pushes, _drop, reclassify), never by editing `_nslot` or `__class__`
-# behind the mirror.
+# pushes, reclassify, a test's forget_rows), never by editing `_nslot` or
+# `__class__` behind the mirror.
 
 def _scan_world(mp, tag):
     """Both ships firing at each other, one tick run (the stock snapshot is
@@ -1116,20 +1120,20 @@ def _verdict(w):
 
 
 def test_a_bank_with_no_subsystem_row_is_refused_alone(monkeypatch):
-    """A bank the mirror cannot name (its row dropped) is refused by the
-    kernel (stale_row: it does not fire); its ship's other banks and the
-    other ship stay native."""
+    """A bank the mirror cannot name (no row: forget_rows, 3e Task 6) is
+    refused by the kernel (stale_row: it does not fire); its ship's other
+    banks and the other ship stay native."""
     with monkeypatch.context() as mp:
         w = _scan_world(mp, "k2_scan_row")
         try:
             g = w.ships["Galaxy"]
-            nc._drop(g.GetPhaserSystem().GetWeapon(1))
+            forget_row(g.GetPhaserSystem().GetWeapon(1))
             assert _verdict(w) == [nc.slot(s) for s in w.order]
         finally:
             w.close()
 
     def patch(mp, w):
-        nc._drop(w.ships["Galaxy"].GetPhaserSystem().GetWeapon(1))
+        forget_row(w.ships["Galaxy"].GetPhaserSystem().GetWeapon(1))
 
     counts = _one_native_step(monkeypatch, patch)
     assert counts["k2_records"] > 0, counts
@@ -1176,9 +1180,10 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
     """combat_k2_scan_rows reads one `_nslot` per ship and gives each
     ship's Object handle (-1: no row), whatever the ship holds: a
     subclassed bank or system, a bank or a target that never got a row, a
-    dropped bank row, a ship whose class was swapped, a ship with no phaser
-    system. The kernel refuses what it cannot represent (k2_beams.h); the
-    scan names nothing else (Stage 3b Task 4 deleted its "unclean" list)."""
+    bank whose row a test forgot (forget_rows), a ship whose class was
+    swapped, a ship with no phaser system. The kernel refuses what it
+    cannot represent (k2_beams.h); the scan names nothing else (Stage 3b
+    Task 4 deleted its "unclean" list)."""
 
     class SubBank(ws.PhaserBank):
         def take_dwell(self):
@@ -1221,7 +1226,7 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             nt._target = Unseen()
             assert _sub_dump(nt)["_target"] == nc.REF_UNREPRESENTABLE
             dsys = w.ships["Dropped"].GetPhaserSystem()
-            nc._drop(dsys.GetWeapon(1))
+            forget_row(dsys.GetWeapon(1))
             assert _sub_dump(dsys)["_children"][1] == nc.REF_UNREPRESENTABLE
             from engine.appc.ships import ShipClass
             mp.setattr(w.ships["Swapped"], "__class__",
@@ -1241,21 +1246,23 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             w.close()
 
 
-def test_a_dropped_bank_row_keeps_its_place(monkeypatch):
-    """A bank row dropped mid-mission (`_drop`): its system's `_children`
-    is re-pushed with -2 in the bank's place, never shortened (the kernel
-    refuses that bank alone); the ship's handle is read as before."""
+def test_a_rowless_bank_keeps_its_place(monkeypatch):
+    """A bank with no row (row-less via forget_rows (3e Task 6)): its
+    system's `_children` holds -2 in the bank's place, never shortened (the
+    kernel refuses that bank alone); the ship's handle is read as before."""
     with monkeypatch.context() as mp:
         w = _scan_world(mp, "k2_scan_drop")
         try:
             g = w.ships["Galaxy"]
             system = g.GetPhaserSystem()
-            before = _sub_dump(system)["_children"]
-            nc._drop(system.GetWeapon(1))
+            n = len(_sub_dump(system)["_children"])
+            forget_row(system.GetWeapon(1))
             after = _sub_dump(system)["_children"]
-            assert len(after) == len(before)
+            assert len(after) == n
             assert after[1] == nc.REF_UNREPRESENTABLE
-            assert after[:1] + after[2:] == before[:1] + before[2:]
+            assert list(after[:1]) + list(after[2:]) == [
+                system.GetWeapon(i).__dict__["_nslot"]
+                for i in range(n) if i != 1]
             assert _verdict(w) == [nc.slot(s) for s in w.order]
         finally:
             w.close()
@@ -1766,10 +1773,10 @@ def test_a_generation_bump_before_the_step_heals(monkeypatch):
 
 
 def test_an_unnameable_lock_is_refused_aim_point(monkeypatch):
-    """A lock the mirror cannot name (its row dropped): the aim point cannot
-    be read, so each of the Vor'cha's banks is refused (aim_point: it does
-    not fire this tick) from the drop on; never Python. Native only: the
-    Python reference has no rows to drop."""
+    """A lock the mirror cannot name (no row: forget_rows, 3e Task 6): the
+    aim point cannot be read, so each of the Vor'cha's banks is refused
+    (aim_point: it does not fire this tick) from then on; never Python.
+    Native only: the Python reference has no rows."""
 
     def script(w, t):
         v, bop = w.ships["Vorcha"], w.ships["BoP"]
@@ -1781,7 +1788,7 @@ def test_an_unnameable_lock_is_refused_aim_point(monkeypatch):
             v.GetPhaserSystem().SetSingleFire(0)
             v.GetPhaserSystem().StartFiring(bop)
         elif t == 60:
-            nc._drop(cannon)
+            forget_row(cannon)
 
     nat, counts = _native_only(monkeypatch, LOCK_ON_BOP, script, 120)
     hits = [c[1] for c in _calls(nat, "beam_contact") if c[2] == "BoP"]

@@ -27,6 +27,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL = 0
@@ -145,14 +146,15 @@ def test_steering_owns_the_setpoint_through_the_row_bit():
 
 def test_a_row_less_ship_keeps_its_fields_in_its_dict():
     """With no row the fields are plain attributes (Stage 3a's rule for an
-    owned field), handed back when a row is dropped."""
+    owned field), handed back when a row is forgotten (forget_rows, a
+    test's mirror wipe; 3e Task 6)."""
     pSet = _set()
     ship = _galaxy("Dropped", pSet)
     ship.SetSpeed(4.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(3):
         ship_motion.tick_all_ship_motion(DT)
     speed = ship._current_speed
-    nc._drop(ship)
+    forget_row(ship)
     assert "_nslot" not in ship.__dict__
     assert ship.__dict__["_current_speed"] == speed  # owned-guard: a row-less or handed-back value, or a test fixture
     assert ship._current_speed == speed

@@ -89,11 +89,9 @@ _counts = {"native_calls": 0, "fallbacks": 0}
 # native only, R2, R3; k1_no_fire, summed with the kernel's by name, and each
 # why logged once: _k1_no_fire): "no_row" (a weapon or system the mirror has
 # no row for), "unnamed_target" (a Fire whose target the mirror cannot
-# name), "sdk_can_fire" (a CanFire the mirror could not answer), "dropped"
-# (a row dropped: a value it cannot encode, or a stale handle; _drop) and
+# name), "sdk_can_fire" (a CanFire the mirror could not answer) and
 # "tractor_row" (a tractor StartFiring or a tractored ship with no row).
-_K1_PY_NO_FIRE = ("no_row", "unnamed_target", "sdk_can_fire", "dropped",
-                  "tractor_row")
+_K1_PY_NO_FIRE = ("no_row", "unnamed_target", "sdk_can_fire", "tractor_row")
 _k1_no_fire_py = dict.fromkeys(_K1_PY_NO_FIRE, 0)
 # K2 (Stage 3b: no whole-step stand-down is left; the kernel refuses what
 # it cannot represent, counts()["k2_refusals"]). The drain (run_k2, spec
@@ -147,7 +145,8 @@ OPT_INT = "opt int"
 #: NativeField type for a value the reader uses as a SEQUENCE INDEX
 #: (``PhaserSystem._power_level``, PHASER_DISCHARGE_BY_POWER_LEVEL[level]):
 #: pushes ``operator.index(value)``, so a float, which the index would
-#: reject (TypeError: rate 0.0), drops the row instead of reading as an int.
+#: reject (TypeError: rate 0.0), raises TypeError at the setter instead of
+#: reading as an int (Stage 3e; before it the row was dropped).
 INDEX = "index"
 
 # system name -> (the map's Profile object, its Profile row handle). One row
@@ -191,7 +190,6 @@ _REQUIRED_BINDINGS = (
     "combat_sensor_skip_counts",
     "combat_k4_eligible", "combat_k3_begin", "combat_set_part_poses",
     "combat_k0_begin", "combat_effect_take",
-    "combat_effect_rebind",
     "combat_apply_hit", "combat_dmg_set_condition",
     # Stage 3d: native SetMaxCondition, and the fast entries' reasons.
     "combat_dmg_set_max_condition",
@@ -429,19 +427,17 @@ def reset() -> None:
     _counts["fallbacks"] = 0
     for k in _k2_steps:
         _k2_steps[k] = 0
-    _k2_iids_cache[:] = [None, -1, -1, None]
-    _k2_iids_sent[:] = [_K2_UNSENT, -1, -1]
+    _k2_iids_cache[:] = [None, -1, None]
+    _k2_iids_sent[:] = [_K2_UNSENT, -1]
     _k2_present_sent[0] = None
-    global _k2_drop_epoch
-    _k2_drop_epoch += 1
     torpedo_table_clear()
     global _step
     _step = None
     for k in _K4_PY_REFUSALS:
         _k4_refusals_py[k] = 0
-    _k3_iids_sent[:] = [_K2_UNSENT, -1, -1]
+    _k3_iids_sent[:] = [_K2_UNSENT, -1]
     _k3_view_skips[0] = 0
-    _beam_iids_sent[:] = [_K2_UNSENT, -1, -1]
+    _beam_iids_sent[:] = [_K2_UNSENT, -1]
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
     # Entries a previous test left queued, and a scope it left open, go
@@ -708,151 +704,6 @@ def _slot_of(value):
     return d.get("_nslot")
 
 
-def _drop(obj) -> None:
-    """Unregister `obj`: its handle went stale (a test's combat_clear), or it
-    holds a value the mirror cannot represent. Its row is freed now, on the
-    main thread (no kernel session is open there: none runs Python). Off
-    the main thread the whole drop is queued for the next drain point
-    (drain(); spec 2026-11-03 ruling R2): it re-pushes referrers and set
-    members, which are mirror pushes. The finalizer's later unregister of
-    the same handle fails quietly.
-
-    What a drop costs fire control (M3: no Python copy takes over): a
-    dropped weapon, system or ship never fires again, and -- the larger
-    effect -- every system holding or listing the dropped object no longer
-    fires either (k1_no_fire stale_row each tick) until it lets it go. The
-    other kernels take their Python paths for it. Counted as fire control's
-    no-fire "dropped" and logged once (fire control native only, R3).
-
-    ⚠️ When this function is deleted (native App layer Stage 3), delete
-    collisions._tick_python and its caller in native_collisions.tick too:
-    the collision fallback exists only for rows dropped here. Programme
-    spec §4, item 3."""
-    h = obj.__dict__.get("_nslot")
-    if h is None:
-        return
-    if _off_main():
-        _queue_push(obj, _drop_queued, None, "_drop")
-        return
-    _k1_no_fire("dropped", "a %s row was dropped (a value the mirror "
-                "cannot encode, or a stale handle): every weapon system "
-                "holding or listing it stalls (no_fire stale_row) until it "
-                "lets it go, and it never fires itself"
-                % type(obj).__name__)
-    global _k2_drop_epoch
-    _k2_drop_epoch += 1         # K2's cached ship -> iid table names handles
-    if _enabled and (h >> _KIND_SHIFT) == _kind("Object"):
-        _hand_latch_to_python(obj, h)
-    _hand_collision_state_to_python(obj)
-    hand_back_owned(obj)        # before the row is freed
-    del obj.__dict__["_nslot"]
-    obj.__dict__.pop("_native_pieces_state", None)   # hull_bounds' memo
-    if _registry.get(h) is obj:
-        del _registry[h]
-    # Kernel entries naming the row and still queued would be skipped once
-    # it is gone (effect_queue._resolve), losing events the Python reference
-    # posts for this live object: they name the object instead (combat fire
-    # events Task 4). A FREED object (the finalizer's unregister) has none.
-    # Guarded like the other optional bindings: a .so without it has no
-    # queue to rebind.
-    if hasattr(_h, "combat_effect_rebind"):
-        _h.combat_effect_rebind(h, obj)
-    if _enabled and (h >> _KIND_SHIFT) in (_kind("Object"),
-                                           _kind("Subsystem")):
-        _unname_owned_referrers(obj, h)     # before the free (§3.3)
-    _apply_free(h, None)
-    if not _enabled:
-        return
-    # Rows that NAME the dropped object now read it as unrepresentable (-2),
-    # never as None (-1, what a freed handle reads) or as absent.
-    k = h >> _KIND_SHIFT
-    if k == _kind("Set"):
-        for member in list(getattr(obj, "_objects", {}).values()):
-            if member.__dict__.get("_containing_set") is obj:
-                _repush_field(member, "_containing_set")
-    elif k == _kind("Object"):
-        from engine.appc import contact_index
-        for pSet in contact_index.sets_holding(obj):
-            push_set_members(pSet)
-    if k in (_kind("Object"), _kind("Subsystem"), _kind("Ammo")):
-        _repush_referrers(obj)
-    if k == _kind("Object") and obj is _current_player():
-        push_player()       # the player is row-less now: -1 (Task 11)
-
-
-def _drop_queued(obj, _arg) -> None:
-    _drop(obj)
-
-
-def _repush_referrers(dropped) -> None:
-    """A freed handle reads as none (-1) in a ref and vanishes from a list;
-    the weapon fields that NAME the dropped object must read -2 instead
-    (R6), so they are re-pushed (they re-encode to -2 now that `_nslot` is
-    gone). An exceptional path (a value the mirror cannot hold), so the scan
-    of every row is acceptable."""
-    for h, other in list(_registry.items()):
-        d = other.__dict__
-        if other is dropped or d.get("_nslot") != h:
-            continue
-        for name, field in _fields_of(type(other)):
-            if not isinstance(field, NativeRefField) \
-                    and not isinstance(field, NativeRefList):
-                continue
-            value = d.get(name)
-            if value is dropped or (
-                    isinstance(value, (list, dict))
-                    and any(v is dropped for v in (
-                        value.values() if isinstance(value, dict)
-                        else value))):
-                field._push(other, h, value)
-
-
-def _hand_collision_state_to_python(obj) -> None:
-    """A dropped row's collision state (collision_store.h) is forgotten with
-    the row, but the object lives on: move any non-default value into the
-    `__dict__` names collision_state falls back to for a keyless object."""
-    from engine.appc import collision_state as cs
-    if cs.key_of(obj) is None:
-        return
-    ov = cs.overlay(obj)
-    on = cs.collisions_on(obj)
-    ids = cs.disabled_ids(obj)
-    d = obj.__dict__
-    if ov is not None:
-        d["_collision_velocity"] = ov
-    if not on:
-        d["_collisions_on"] = False
-    if ids:
-        d["_collision_disabled_ids"] = ids
-
-
-def _hand_latch_to_python(obj, h: int) -> None:
-    """Ruling R7 moves a pair's latch with its owner: a dropped row's pairs
-    leave the native latch (unregister erases them) and the pair now belongs
-    to the Python, so its broken locks are copied into sensor_detection's
-    `_broken` first. The other side is the dropped object or a registered one
-    (the native latch only ever holds registered pairs)."""
-    try:
-        pairs = _h.combat_latch_pairs(h)
-    except ValueError:
-        return
-    if not pairs:
-        return
-    from engine.appc import sensor_detection
-
-    def owner(handle):
-        if handle == h:
-            return obj
-        other = _registry.get(handle)
-        if other is None or other.__dict__.get("_nslot") != handle:
-            return None
-        return other
-    for oh, th in pairs:
-        o, t = owner(oh), owner(th)
-        if o is not None and t is not None:
-            sensor_detection._py_set_latched(o, t, True)
-
-
 def _repush_field(obj, name: str) -> None:
     h = obj.__dict__.get("_nslot")
     if h is None or name not in obj.__dict__:
@@ -1091,8 +942,8 @@ class OwnedField(NativeField):
     (AttributeError if never set); with the mirror switched off while the
     row lives, a write goes to the dict and a read is the dict's value, else
     the row's (_off_row). `register` moves a
-    value set earlier into the row; `_drop` / `hand_back_owned` move it back
-    out before the row is freed. Off the main thread a write is queued with
+    value set earlier into the row; `hand_back_owned` (forget_rows) moves it
+    back out before the rows are cleared. Off the main thread a write is queued with
     its value (a main-thread read sees it after the next drain). A write is
     validated first, as NativeField's (Stage 3e): a value the row cannot
     hold raises TypeError and changes nothing. Every engine declaration is
@@ -1140,7 +991,7 @@ class OwnedField(NativeField):
     def _off_row(self, d):
         """A read the dict cannot answer. With the mirror switched off (a
         reset) while the object's row lives on, the row still holds the
-        value: it is the only copy until forget_rows or a drop hands it back
+        value: it is the only copy until forget_rows hands it back
         (Stage 3b; a value written while off is in the dict and wins). Our
         design: reading the row beats losing the value, and matches the
         rule that the row owns it while it lives. Otherwise AttributeError,
@@ -1328,7 +1179,7 @@ class OwnedFloatList(_OwnedAggregate):
     list or tuple of ints and floats (not a str): anything else raises
     TypeError at the setter, with or without a row (Stage 3e); `set_at`
     takes what float() takes. A value set before the row existed moves into
-    it at registration; a drop hands it back as a list.
+    it at registration; forget_rows hands it back as a list.
 
     A whole-value write of another length resizes the row in the same call
     (combat_set_floats replaces the row's list), so a kernel reading the
@@ -1496,7 +1347,8 @@ class OwnedRampField(_OwnedAggregate):
 class OwnedNotifiedSet(_OwnedAggregate):
     """RepairSubsystem._cannot_complete_notified, owned: reads a frozenset
     of Subsystem handles (NotifiedSetField's encoding: a key the mirror has
-    no row for is not kept, so a drop hands back the handles only). A write
+    no row for is not kept, so forget_rows hands back the handles only). A
+    write
     must be iterable: anything else raises TypeError at the setter (Stage
     3e)."""
 
@@ -1568,14 +1420,14 @@ class OwnedRef(_OwnedRefKind):
     §3.3; our design): a weapon's `_target`, a system's `_held_target`.
     The row holds the referent's handle, -1 for None, or -2
     (REF_UNREPRESENTABLE) for a referent the mirror cannot name
-    (unregistered, another kind, or its row dropped).
+    (unregistered, or another kind).
 
     Read: a handle -> its object in `_registry`; -1 -> None; -2 -> the
     object kept in `__dict__[name]`. So a script-set target the mirror
     cannot name reads back as itself (SDK-forced: GetTarget returns what
     SetTarget was given). Write: pushes the handle and keeps no dict copy;
-    a referent with no handle pushes -2 and is kept in `__dict__`. A drop
-    hands back the object.
+    a referent with no handle pushes -2 and is kept in `__dict__`.
+    forget_rows hands back the object.
 
     The referent written is also kept alive in `<name>_keep`
     (_OwnedRefKind). ⚠️ A C++ writer must not store -2 here: the getter
@@ -1645,13 +1497,6 @@ class OwnedRef(_OwnedRefKind):
             return
         obj.__dict__.pop(self._name, None)
 
-    def _unname(self, obj, h, dropped, dh) -> None:
-        """`dropped`'s row `dh` is about to be freed: if this ref names it,
-        it holds -2 from now on, with `dropped` kept in `__dict__`."""
-        if _h.combat_get_ref(h, self._id()) == dh:
-            _h.combat_set_ref(h, self._id(), REF_UNREPRESENTABLE)
-            obj.__dict__[self._name] = dropped
-
 
 _NO_MEMBER = object()
 
@@ -1665,7 +1510,7 @@ class OwnedRefList(_OwnedRefKind):
     the row; a member the mirror cannot name is -2 there and kept, in
     order, in the `__dict__` side list `<name>_unnamed`, which the getter
     draws from at each -2 (SDK-forced: the list reads back the objects it
-    was given). A drop hands back a list.
+    was given). forget_rows hands back a list.
 
     The members written are also kept alive in `<name>_keep`
     (_OwnedRefKind).
@@ -1784,24 +1629,6 @@ class OwnedRefList(_OwnedRefKind):
         d.pop(self._side, None)
         d.pop(self._keep, None)     # __dict__[name] holds them from here
 
-    def _unname(self, obj, h, dropped, dh) -> None:
-        """`dropped`'s row `dh` is about to be freed: each place this list
-        names it holds -2 from now on, `dropped` in the side list there."""
-        ids = list(_h.combat_get_ids(h, self._id()))
-        if dh not in ids:
-            return
-        it = iter(obj.__dict__.get(self._side, ()))
-        unnamed = []
-        for i, t in enumerate(ids):
-            if t == dh:
-                ids[i] = REF_UNREPRESENTABLE
-                unnamed.append(dropped)
-            elif t == REF_UNREPRESENTABLE:
-                unnamed.append(next(it, _NO_MEMBER))
-        unnamed = [x for x in unnamed if x is not _NO_MEMBER]
-        _h.combat_set_ids(h, self._id(), ids)
-        obj.__dict__[self._side] = unnamed
-
 
 class OwnedOffset(_OwnedAggregate):
     """An aim offset the row OWNS (native App layer Stage 3b, spec §3.2;
@@ -1810,7 +1637,8 @@ class OwnedOffset(_OwnedAggregate):
     tuple) pushes "unset", as every reader's `isinstance(offset, TGPoint3)`
     already reads it. Reads a FRESH TGPoint3 built at the getter (programme
     §5.4: points stay Python values), or None; so a caller editing the
-    point it got changes nothing. A drop hands back a TGPoint3 or None."""
+    point it got changes nothing. forget_rows hands back a TGPoint3 or
+    None."""
 
     def __init__(self, key=None) -> None:
         super().__init__(OFFSET, key)
@@ -1985,24 +1813,6 @@ class TurnGoalSetpoint(OwnedPoint):
     def __set__(self, obj, value) -> None:
         super().__set__(obj, value)
         obj._turn_goal_owns_setpoint = False
-
-
-def _unname_owned_referrers(dropped, dh) -> None:
-    """`dropped`'s row `dh` is about to be freed: every OwnedRef and
-    OwnedRefList naming it holds -2 from now on, with `dropped` kept in its
-    holder's `__dict__`, so it still reads back as itself (spec §3.3; the
-    -2 a NativeRefField's re-push gives a dropped referent, R6). Read
-    before the free: a freed handle reads as none. An exceptional path, so
-    the scan of every row is acceptable, as for _repush_referrers."""
-    for h, other in list(_registry.items()):
-        if other is dropped or other.__dict__.get("_nslot") != h:
-            continue
-        for _name, field in _owned_fields_of(type(other)):
-            if isinstance(field, _OwnedRefKind):
-                try:
-                    field._unname(other, h, dropped, dh)
-                except ValueError:
-                    pass            # a stale holder: nothing to rewrite
 
 
 class NativeRefField(NativeField):
@@ -3733,12 +3543,13 @@ def forget_rows() -> None:
     """Test isolation, around a combat_clear(): every C++ row is gone, so
     every handle Python holds is stale. Forget them all at once. Call it
     BEFORE combat_clear(): an owned field's value is read back from its row
-    first (hand_back_owned), and after the clear the row is gone. Left to
-    discover it one push at a time, each stale object drops itself, re-pushes
-    its referrers and rescans the registry -- a cascade quadratic in the
-    objects earlier tests left alive (minutes in a full suite). The end state
-    is the same: every such object takes the Python path. Generations bump on
-    clear, so their finalizers cannot free a later row.
+    first (hand_back_owned), and after the clear the row is gone. Left
+    alone, each stale object's next push would raise (Stage 3e; before it
+    each dropped itself one push at a time, a cascade quadratic in the
+    objects earlier tests left alive). Every such object is row-less from
+    here: the only way an engine object is (Stage 3e deleted _drop).
+    Generations bump on clear, so their finalizers cannot free a later
+    row.
 
     The classes K2 has seen go too: with no row left, none has been seen
     (its class flags are pushed with the next row of it)."""
@@ -3756,6 +3567,13 @@ def forget_rows() -> None:
     torpedo_table_clear()   # owned torpedo values handed back first
     _k2_seen.clear()
     _k2_seen_set.clear()
+    # Every handle changes (the K2 iids cache is keyed on the map and its
+    # version only): the kernels' iids tables, which combat_clear empties,
+    # are built afresh and sent again.
+    _k2_iids_cache[:] = [None, -1, None]
+    _k2_iids_sent[:] = [_K2_UNSENT, -1]
+    _k3_iids_sent[:] = [_K2_UNSENT, -1]
+    _beam_iids_sent[:] = [_K2_UNSENT, -1]
 
 
 # ── Deferred frees and off-main pushes (spec 2026-11-03-kernels-off-the-lock
@@ -3769,10 +3587,8 @@ def forget_rows() -> None:
 #   (objects.py's finalizer), with the row's launch module
 #   (combat_unregister's k1_launch_module_release) and its part caches. A
 #   pending row stays valid, so its handle is not reused, until the drain.
-#   The one exception is a _drop on the main thread: a LIVE object's row
-#   leaving the mirror mid-walk is the kernels' "row gone" protocol, so it
-#   frees at once, between records, as before (off the main thread the
-#   whole _drop is queued, like a push).
+#   (A live object never loses its row: Stage 3e deleted _drop, the one
+#   exception that freed at once.)
 # - PUSHES made on a thread other than the main one (a finalizer or an SDK
 #   __del__ that ran there: ConditionPulseReady's RemoveRangeCheck pushes
 #   `_watch_checks`) are queued. Main-thread pushes keep their direct path.
@@ -4057,15 +3873,14 @@ def _obj_id_findable(obj, _findable) -> None:
 
 
 def _push_obj_id_findable(obj, _arg) -> None:
-    """Whether `obj`'s id resolves to it now, pushed to its row."""
+    """Whether `obj`'s id resolves to it now, pushed to its row. A stale
+    handle raises the binding's ValueError, like every other push (Stage
+    3e; only a test's combat_clear without forget_rows makes one)."""
     h = obj.__dict__.get("_nslot")
     if h is None:
         return
-    try:
-        _h.combat_set_obj_id_findable(
-            h, _ids.get_object_by_id(obj.GetObjID()) is obj)
-    except ValueError:
-        pass        # a combat_clear freed the row
+    _h.combat_set_obj_id_findable(
+        h, _ids.get_object_by_id(obj.GetObjID()) is obj)
 
 
 _ids._findable_hook = _obj_id_findable
@@ -5114,8 +4929,6 @@ def _push_all(obj, h, owned: bool = True) -> None:
     _push_extras(obj, h)
     d = obj.__dict__
     for name, field in _fields_of(type(obj)):
-        if "_nslot" not in d:
-            return              # dropped by a stale push
         if not owned and isinstance(field, OwnedField):
             continue
         if name in d:
@@ -5210,7 +5023,7 @@ def push_property(prop) -> None:
 
 def _list_entry(obj) -> int:
     """A ship / nebula list entry: the Object handle, or -2 for an object the
-    mirror cannot name (its row was dropped). It keeps its place: the list
+    mirror cannot name (no row: a test fake, or a test's forget_rows). It keeps its place: the list
     order IS contact_index's order, which occlusion iterates."""
     t = _slot_of(obj)
     if t is None or (t >> _KIND_SHIFT) != _kind("Object"):
@@ -5539,7 +5352,9 @@ def _current_player():
 
 
 def _player_handle() -> int:
-    """The player's Object row handle, -1 for no player or a row-less one."""
+    """The player's Object row handle, -1 for no player, or for one with no
+    Object row (a test fake, or a test's forget_rows: since Stage 3e deleted
+    _drop, a live player never loses its row, so no push is owed for it)."""
     p = _current_player()
     if p is None:
         return -1
@@ -5647,8 +5462,9 @@ def art_after_step(ship, h, flipped: bool) -> None:
     table's names recorded for a ship whose leaf is known (never changed by
     a step, so only when not recorded yet), and on a flag flip the hull
     pieces re-synced against the new table (hull_bounds.sync_native_pieces).
-    Nothing for a ship whose row an earlier ship's after-walk Python dropped
-    (`h` is no longer its row): there is no table to index or push to."""
+    Nothing for a ship whose row is no longer `h` (an earlier ship's
+    after-walk Python ran a test's forget_rows): there is no table to index
+    or push to."""
     if ship.__dict__.get("_nslot") != h:
         return
     if _leaf_known(ship) is not None and h not in _slot_names:
@@ -6033,11 +5849,11 @@ class OwnedMountKey(_OwnedTorp):
     is written (no Python re-push on a `_target_ship` write).
 
     Read: a FRESH tuple built from the row. An attributed key's target IS
-    the torpedo's `_target_ship`, read from that field (so a target whose
-    own row was dropped since still reads as itself); otherwise each ref is
-    its handle's object in `_registry`, None for -1, and for a ref the row
-    reads -2 (a referent the mirror could not name when Python wrote it, or
-    one whose row was dropped since) the object at that place of the key
+    the torpedo's `_target_ship`, read from that field (so a target with no
+    row of its own still reads as itself); otherwise each ref is its
+    handle's object in `_registry`, None for -1, and for a ref the row reads
+    -2 (a referent the mirror could not name when Python wrote it) the
+    object at that place of the key
     Python last wrote, kept in `<name>_keep`.
 
     Liveness (3b's OwnedRef rule, SDK-forced the referents stay alive, the
@@ -7574,13 +7390,13 @@ _k2_host_io = None
 # class not in _k2_seen_set has stale class flags).
 _k2_seen: list = []
 _k2_seen_set: set = set()
-# [ship_instances, its version, _k2_drop_epoch, the iids table built on them]
-_k2_iids_cache = [None, -1, -1, None]
-_k2_drop_epoch = 0
+# [ship_instances, its version, the iids table built on them]
+_k2_iids_cache = [None, -1, None]
 # The key of the iids table the kernel holds (it keeps it across sessions):
-# [ship_instances or None, version, drop epoch]; _K2_UNSENT before any.
+# [ship_instances or None, version]; _K2_UNSENT before any, and again after
+# forget_rows (every handle changes, and combat_clear empties the table).
 _K2_UNSENT = object()
-_k2_iids_sent = [_K2_UNSENT, -1, -1]
+_k2_iids_sent = [_K2_UNSENT, -1]
 
 
 def k2_snapshot_stock(host_loop_module) -> None:
@@ -7685,13 +7501,14 @@ def _k2_player_handle() -> int:
 
 def _k2_iids(ship_instances) -> dict:
     """{Object handle: iid} for a TrackedInstances, cached on (the map, its
-    version, the drop epoch): a key's handle changes only through _drop."""
+    version): a live object's handle never changes (Stage 3e deleted _drop;
+    only a test's forget_rows changes every handle, and it empties this
+    cache)."""
     c = _k2_iids_cache
-    if c[0] is ship_instances and c[1] == ship_instances.version \
-            and c[2] == _k2_drop_epoch:
-        return c[3]
+    if c[0] is ship_instances and c[1] == ship_instances.version:
+        return c[2]
     table = _iids_table(ship_instances)
-    c[:] = [ship_instances, ship_instances.version, _k2_drop_epoch, table]
+    c[:] = [ship_instances, ship_instances.version, table]
     return table
 
 
@@ -7743,13 +7560,12 @@ class _K2Context:
                 self.version = si.version
                 self.iids = _k2_iids(si)
                 c, sent = _k2_iids_cache, self.sent
-                if (sent[0] is not c[0] or sent[1] != c[1]
-                        or sent[2] != c[2]):
+                if sent[0] is not c[0] or sent[1] != c[1]:
                     d["iids"] = self.iids
-                    self.staged = c[:3]
+                    self.staged = c[:2]
         elif self.sent[0] is not None:
             d["iids"] = {}
-            self.staged = [None, -1, -1]
+            self.staged = [None, -1]
         cheat = bool(_k2_cheats.disable_npc_shields_active())
         player = _k2_player_handle() if cheat else REF_NONE
         if cheat != self.cheat or player != self.player:
@@ -8051,7 +7867,7 @@ def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
     t, use_memo, drift = _k1_clocks()
     _h.combat_k2_begin(handles, dt, t, use_memo, drift, ctx)
     if plain:
-        _k2_iids_sent[:] = [_K2_UNSENT, -1, -1]
+        _k2_iids_sent[:] = [_K2_UNSENT, -1]
     else:
         cx.commit()
     run_k2(ships, dt, ship_instances)
@@ -8085,7 +7901,7 @@ _BEAM_SKIPS = ("ship_row", "not_ship_class", "target_row", "containing_set",
 _beam_skips = dict.fromkeys(_BEAM_SKIPS, 0)
 # The key of the iids table combat_beam_feed holds (it keeps its own, apart
 # from K2's and K3's): as _k2_iids_sent.
-_beam_iids_sent = [_K2_UNSENT, -1, -1]
+_beam_iids_sent = [_K2_UNSENT, -1]
 _beam_step_memo = None
 
 
@@ -8219,10 +8035,10 @@ def beam_feed(ships, ship_instances, planet_instances=None,
     try:
         _n_p, _n_t, skipped = _h.combat_beam_feed(ships, ctx)
     except BaseException:
-        _beam_iids_sent[:] = [_K2_UNSENT, -1, -1]   # resend next frame
+        _beam_iids_sent[:] = [_K2_UNSENT, -1]   # resend next frame
         raise
     if plain:
-        _beam_iids_sent[:] = [_K2_UNSENT, -1, -1]
+        _beam_iids_sent[:] = [_K2_UNSENT, -1]
     else:
         cx.commit()
     if skipped:
@@ -8641,7 +8457,7 @@ def k4_update(player, ships) -> None:
 
 # The key of the iids table the K3 kernel holds (it keeps its own, apart from
 # K2's): as _k2_iids_sent.
-_k3_iids_sent = [_K2_UNSENT, -1, -1]
+_k3_iids_sent = [_K2_UNSENT, -1]
 _k3_proj = None
 # Sets whose view offset raised in _K3Context (omitted from the context),
 # counts()["k3_view_offset_skips"].
@@ -8780,7 +8596,7 @@ def run_k3(dt, all_ships, ship_instances) -> list:
     walk = _K1Walk()
     _h.combat_k3_begin(dt, (now_, drift), use_memo, ctx)
     if plain:
-        _k3_iids_sent[:] = [_K2_UNSENT, -1, -1]
+        _k3_iids_sent[:] = [_K2_UNSENT, -1]
     else:
         cx.commit()             # begin took the context
     return _k3_walk(ship_instances, walk)

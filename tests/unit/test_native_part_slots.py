@@ -40,6 +40,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
 LEAF = "birdofprey"
@@ -701,10 +702,12 @@ def test_a_leaf_on_a_class_without_the_descriptor_is_polled(
 
 
 def test_a_re_registered_ship_is_resolved(scene, resolved):
+    """A ship given a new row (forgotten by a test's mirror wipe, then
+    registered again) is resolved afresh."""
     bop, galaxy = scene
     _settle(bop, galaxy)
     resolved.clear()
-    nc._drop(galaxy)
+    forget_row(galaxy)
     nc.drain()
     nc.register(galaxy, "Object")
     assert "_nslot" in galaxy.__dict__

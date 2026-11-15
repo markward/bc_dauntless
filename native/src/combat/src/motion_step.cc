@@ -453,12 +453,10 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
 // instance overrides (the Appc contract, native App layer Stage 3c spec
 // section 4.3: an override was never seen by BC's engine).
 //
-// An impulse-engine or pod ref the mirror cannot name (-2: what
-// native_combat._drop leaves in its referrers, _repush_referrers) or whose
-// row is gone is DroppedRef: the ship's Python row until Stage 3e, as for a
-// row-less ship (our design, Stage 3c fix round 1; a refusal would freeze
-// the ship for the rest of the mission, since a dropped row never comes
-// back).
+// An impulse-engine or pod ref the mirror cannot name (-2: a referent with
+// no row, which since Stage 3e only a test fake or a test's forget_rows
+// makes) or whose row is gone is DroppedRef: the ship's Python row until
+// Stage 3e Task 6, as for a row-less ship (our design, Stage 3c fix round 1).
 const SubsystemRow* ies_of(const Mirror& m, const ObjectRow& o) {
     const int64_t ref = o._impulse_engine_subsystem;
     if (ref == -1) return nullptr;

@@ -36,6 +36,7 @@ from engine.appc import articulated_part, articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_subsystems  # noqa: E402
 from engine.core.loop import TICK_DELTA  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 LEAF = "birdofprey"
 WINGS = ("left wing", "left wing01")
@@ -324,8 +325,9 @@ def test_spawn_does_not_tick_every_ship_in_python(bop, monkeypatch):
 
 def test_a_row_dropped_after_the_walk_keeps_a_later_ships_push(
         bop, monkeypatch):
-    """An earlier ship's after-walk handler (its render push) drops a later
-    ship's row: the later ship's pose state, stepped natively in that walk,
+    """An earlier ship's after-walk handler (its render push) leaves a later
+    ship with no row (row-less via forget_rows (3e Task 6)): the later
+    ship's pose state, stepped natively in that walk,
     is handed back into its __dict__ (as every owned field is), and its own
     render push still runs that tick."""
     from engine.appc import pose_sink
@@ -341,7 +343,7 @@ def test_a_row_dropped_after_the_walk_keeps_a_later_ships_push(
         pushed.append(ship.GetName())
         if ship is bop and "_nslot" in late.__dict__:
             seen["stepped"] = _hex_native(late)
-            nc._drop(late)
+            forget_row(late)
         if ship is late:
             seen["after"] = _hex_dicts(late)
     monkeypatch.setattr(pose_sink, "_sink", sink)

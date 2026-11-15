@@ -50,11 +50,11 @@
 namespace dauntless::combat {
 
 // The fallback for a ref the mirror cannot name: it reads kRefUnrepresentable
-// (-2, what native_combat._drop leaves in its referrers) or names a row that
-// is gone. A std::invalid_argument, so every caller that hands any fallback
-// to Python still does; kernel M tells it apart, because a dropped row never
-// comes back: the ship's Python row (DroppedRef), never a refusal that would
-// freeze it (our design, Stage 3c final fix wave). Thrown for a Subsystem or
+// (-2: a referent with no row, which since Stage 3e only a test fake or a
+// test's forget_rows makes) or names a row that is gone. A
+// std::invalid_argument, so every caller that hands any fallback to Python
+// still does; kernel M tells it apart: the ship's Python row (DroppedRef)
+// until Stage 3e Task 6 (our design, Stage 3c final fix wave). Thrown for a Subsystem or
 // Object ref (`_parent_subsystem`, `_parent_ship`, ...) and a `_property`.
 struct UnnamedRef : std::invalid_argument {
     using std::invalid_argument::invalid_argument;

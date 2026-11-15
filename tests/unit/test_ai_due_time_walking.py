@@ -24,6 +24,7 @@ from tests.helpers import ai_walker_oracle as oracle
 from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
 from engine.appc.ships import ShipClass
+from tests.helpers.rowless import forget_row
 
 
 class _Ship(ShipClass):
@@ -169,9 +170,8 @@ def test_a_row_less_ship_is_walked_every_tick_and_counted(scene, request):
     """Stage 3c Task 9 (spec 5.1; our design): the stamp lives in the mirror
     row, so a ship with no row stores none and is never slept. The native
     roster counts each such walk (ai_roster_refusals no_row; stock = 0)."""
-    from engine.appc import native_combat
     node, ship = scene(interval=10.0, max_sleep=4)
-    native_combat._drop(ship)
+    forget_row(ship)            # row-less via forget_rows (3e Task 6)
     assert "_nslot" not in ship.__dict__
     before = ai_driver.roster_refusals()["no_row"]
     _run(30)
@@ -247,7 +247,7 @@ def test_the_has_ai_row_flag_follows_every_ai_writer():
     ship_death._mark_dead(ship)
     assert ship.GetAI() is None and _has_ai(ship) == 0
     ship.SetAI(PlainAI())
-    native_combat._drop(ship)
+    forget_row(ship)
     native_combat.register(ship, "Object")
     assert _has_ai(ship) == 1
     rock = ShipClass()

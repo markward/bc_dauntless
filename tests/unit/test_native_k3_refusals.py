@@ -44,6 +44,7 @@ from engine.systems import frames  # noqa: E402
 from tests.helpers import k3_fight  # noqa: E402
 from tests.unit.test_native_k3_dispatch import (  # noqa: E402
     DT, GALAXY_VORCHA, World, _Unnamed, _both, _calls, _hx)
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 #: Every K3 refusal reason (k3_projectiles.h K3Refusal), zeros included.
 K3_REASONS = {"table", "unrepresentable", "stale_ref", "torpedo_xform",
@@ -246,10 +247,11 @@ def test_a_raising_view_offset_is_omitted_and_counted(monkeypatch):
 # ── Per-ship and per-torpedo refusals (§4.4, §4.6) ───────────────────────────
 
 def _rowless_bop(w, mp):
-    """The Bird of Prey is in ships_list but has no mirror row (dropped):
+    """The Bird of Prey is in ships_list but has no mirror row (row-less
+    via forget_rows (3e Task 6)):
     the step scan leaves it out."""
     w.listed = [w.ships["Galaxy"], w.ships["Vorcha"], w.ships["Bop"]]
-    nc._drop(w.ships["Bop"])
+    forget_row(w.ships["Bop"])
 
 
 def _at_vorcha_and_bop(w, t):
@@ -388,7 +390,7 @@ def test_k3_walk_makes_no_python_call(monkeypatch):
             w.fire(g, (-0.5, 4.0, 0.0), (-3.0, 59.5, 1.0), target=v,
                    offset=TGPoint3(0.25, -1.5, 0.75))
         elif t == 1:
-            nc._drop(w.ships["Bop"])
+            forget_row(w.ships["Bop"])
 
     try:
         _nat, counts = _native(monkeypatch, script, 4,
@@ -449,7 +451,7 @@ def test_k3_hit_damage_lands_in_the_post_walk_batch(monkeypatch):
 # ── K4 (§4.4) ────────────────────────────────────────────────────────────────
 
 def test_k4_refusal_means_hull_only(monkeypatch):
-    """A player the mirror cannot name (its row dropped): K4 refuses
+    """A player the mirror cannot name (no row: forget_rows): K4 refuses
     (`player`) and decides that no ship is eligible for subsystem damage
     (hull only)."""
     with monkeypatch.context() as mp:
@@ -457,7 +459,7 @@ def test_k4_refusal_means_hull_only(monkeypatch):
         try:
             g = w.ships["Galaxy"]
             damage_eligibility.set_current({id(g), id(w.ships["Vorcha"])})
-            nc._drop(g)
+            forget_row(g)
             nc.step_scan(w.listed)
             nc.k4_update(g, w.listed)
             assert damage_eligibility.current() == frozenset()
@@ -476,7 +478,7 @@ def test_k4_reads_an_excluded_ship_as_ineligible(monkeypatch):
         w = World(mp, True, GALAXY_VORCHA + (BOP,), "k4_excluded")
         try:
             b = w.ships["Bop"]
-            nc._drop(b)
+            forget_row(b)
             ships = [w.ships["Galaxy"], w.ships["Vorcha"], b]
             nc.step_scan(ships)
             nc.k4_update(w.ships["Galaxy"], ships)

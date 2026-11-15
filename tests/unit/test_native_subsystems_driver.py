@@ -18,6 +18,7 @@ from engine.core import loop as game_loop
 from engine.appc import articulated_part
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers.rig_all_ships import rig_all_ships
+from tests.helpers.rowless import forget_row
 
 TICKS = 40      # past the first shield charge (tick 30 or 31)
 
@@ -132,12 +133,12 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
 
 
 def test_a_dropped_row_skips_its_pieces(capsys):
-    """Ruling R8-2: a ship whose row was freed while it lives on
-    (native_combat._drop: a value the mirror cannot hold) has no Python
-    stage to go to: its shield, power, cloak and repair pieces are SKIPPED,
-    counted and logged once; its articulation runs the live Python
+    """Ruling R8-2: a ship with no row while it lives on (row-less via
+    forget_rows (3e Task 6): since Stage 3e only a test can make one) has
+    no Python stage to go to: its shield, power, cloak and repair pieces
+    are SKIPPED, counted and logged once; its articulation runs the live Python
     tick_ship instead (until Stage 3e; counted articulation_python_ticks).
-    Ship 0's render push (after the walk) drops ship 0's own row and a
+    Ship 0's render push (after the walk) forgets ship 0's own row and a
     later ship's: nothing is skipped that tick (the walk was over), and
     both are NO_ROW the next (no Python runs inside a walk, so no row is
     ever lost mid-walk)."""
@@ -153,7 +154,7 @@ def test_a_dropped_row_skips_its_pieces(capsys):
         def drop(ship):
             if ship is ships[0] and not dropped:
                 for s in (ships[0], ships[2]):
-                    nc._drop(s)
+                    forget_row(s)
                     dropped.append(s.__dict__.get("_nslot"))
         _after_walk_hook(mp, drop)
         native_subsystems.reset_counts()
@@ -187,7 +188,8 @@ def test_a_dropped_row_skips_its_pieces(capsys):
 
 def test_a_skip_is_an_audit_failure():
     """Under DAUNTLESS_NATIVE_AUDIT=1 every skip is an audit failure (ruling
-    R8-1): a generator whose row was dropped reads unrepresentable from its
+    R8-1): a generator with no row (forget_rows) reads unrepresentable from
+    its
     ship (a REF skip) and from the plant's consumer list (the whole plant
     is a CONSUMER skip), and the stage never calls a Python copy for
     either."""
@@ -196,7 +198,7 @@ def test_a_skip_is_an_audit_failure():
         _world(mp, audit=True)
         ship = list(iter_non_rock_ships())[1]
         gen = ship.GetShields()
-        nc._drop(gen)
+        forget_row(gen)
         nc._failures.clear()
         native_subsystems.reset_counts()
         game_loop._update_ship_subsystems()

@@ -134,14 +134,14 @@ def test_bad_tuple_write_raises_type_error():
     assert o.mv == (1.0, 2.0, 3.0, 4.0)
 
 
-def test_drop_hands_values_back():
+def test_forget_rows_hands_values_back():
     o = _obj()
     o.ang = TGPoint3(1.0, 2.0, 3.0)
     o.opt = None
     o.drift = TGPoint3(7.0, 8.0, 9.0)
     o.mv = (1.0, 2.0, 3.0, 4.0)
     o.acc = None
-    nc._drop(o)
+    nc.forget_rows()
     d = o.__dict__
     assert "_nslot" not in d
     assert isinstance(d["ang"], TGPoint3) and _xyz(d["ang"]) == (1.0, 2.0, 3.0)
@@ -224,15 +224,15 @@ def test_off_main_write_queues_until_the_drain(monkeypatch):
 def test_a_state_2_row_reads_a_clear_type_error():
     """A point-or-none in state 2 (unrepresentable: the setter never writes
     one, only a direct native write can) reads TypeError naming it, never a
-    stale handle's fall back to the dict, and never None; a drop hands back
-    nothing for it."""
+    stale handle's fall back to the dict, and never None; forget_rows hands
+    back nothing for it."""
     o = _obj()
     o.ang = TGPoint3(1.0, 2.0, 3.0)
     _h.combat_set_fv(_row(o), nc._fid("_current_angular_velocity"),
                      [0.0, 0.0, 0.0, 0.0])
     with pytest.raises(TypeError, match="unrepresentable"):
         o.ang
-    nc._drop(o)
+    nc.forget_rows()
     assert "_nslot" not in o.__dict__ and "ang" not in o.__dict__
 
 
@@ -267,7 +267,7 @@ def test_owned_motion_scalar_bad_write_raises_and_keeps_the_row(
             setattr(ship, name, bad)
         assert "_nslot" in ship.__dict__, bad      # the row is kept
         assert getattr(ship, name) == good, bad    # and its value
-    nc._drop(ship)                                 # row-less: raises too
+    nc.forget_rows()                               # row-less: raises too
     assert "_nslot" not in ship.__dict__
     for bad in bads:
         with pytest.raises(TypeError):

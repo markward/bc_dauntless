@@ -17,6 +17,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 # (class, attribute, kind, a representable value)
 FIELDS = [
@@ -78,7 +79,7 @@ def test_owned_int_rejects_what_the_int64_row_cannot_hold(bad):
     sub = ShipSubsystem("IntBad")
     for registered in (True, False):
         if not registered:
-            nc._drop(sub)
+            forget_row(sub)
             assert "_nslot" not in sub.__dict__
         sub._threshold_state = 2
         with pytest.raises(TypeError, match="_threshold_state"):
@@ -161,13 +162,15 @@ def test_preconfigure_value_moves_into_row():
 
 
 def test_hand_back_at_drop():
+    """forget_rows (a test's mirror wipe; _drop went in Stage 3e) hands
+    every owned value back into the __dict__."""
     sub = ShipSubsystem("Drop")
     ship = App.ShipClass_Create("DropShip")
     for obj, cls in ((sub, ShipSubsystem), (ship, ShipClass)):
         for c, name, _k, value in FIELDS:
             if c is cls:
                 setattr(obj, name, value)
-        nc._drop(obj)
+        forget_row(obj)
         for c, name, _k, value in FIELDS:
             if c is cls:
                 assert obj.__dict__[name] == value
@@ -333,7 +336,7 @@ def test_foreign_watcher_raises_and_the_native_chain_keeps_the_subsystem():
 
 
 def test_hand_back_restores_watcher_value():
-    """At _drop the row's watcher value goes back into the watcher's own
+    """At forget_rows the row's watcher value goes back into the watcher's own
     dict; a replaced watcher takes its value back as it is released."""
     from engine.appc.float_range_watcher import FloatRangeWatcher
     sub = ShipSubsystem("HandBack")
@@ -341,7 +344,7 @@ def test_hand_back_restores_watcher_value():
     sub._condition_watcher = w
     w._value = 0.125
     assert "_value" not in w.__dict__
-    nc._drop(sub)
+    forget_row(sub)
     assert w.__dict__["_value"] == 0.125
     assert w._value == 0.125
     other = ShipSubsystem("Replaced")

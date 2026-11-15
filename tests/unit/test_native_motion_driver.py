@@ -51,6 +51,7 @@ from engine.appc.subsystems import (  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -894,14 +895,14 @@ def test_no_switch():
 
 
 def test_row_less_ship_keeps_flying():
-    """Review Focus 4: a ship whose row was dropped (native_combat._drop)
-    keeps flying on the live Python reference row until Stage 3e (spec
-    §4.3), counted motion_python_rows["no_row"], its motion fields handed
-    back into its __dict__."""
+    """Review Focus 4: a ship with no row (row-less via forget_rows (3e
+    Task 6)) keeps flying on the live Python reference row until Stage 3e
+    (spec §4.3), counted motion_python_rows["no_row"], its motion fields
+    handed back into its __dict__."""
     pSet = _set("S")
     ship = _ship("NoRow", pSet, (0.01, 0.0, 0.0))
     _fly(ship)
-    nc._drop(ship)
+    forget_row(ship)
     assert "_nslot" not in ship.__dict__
     nm.reset()
     p0 = _pose(ship)
@@ -978,7 +979,8 @@ def test_patched_motion_method_ignored(monkeypatch):
 @pytest.mark.parametrize("what", ["engine", "pod"])
 def test_dropped_impulse_ref_keeps_flying(what):
     """Ruling (fix round 1): a ship whose impulse engine (or one of its
-    pods) lost its row (native_combat._drop: the ref re-pushes as -2) runs
+    pods) has no row (row-less via forget_rows (3e Task 6): the ref pushes
+    as -2) runs
     the live Python row until Stage 3e, like a row-less ship, counted
     motion_python_rows["dropped_ref"] -- never refused, which would freeze
     it for the rest of the mission."""
@@ -986,7 +988,7 @@ def test_dropped_impulse_ref_keeps_flying(what):
     ship = _ship("Dropped", pSet, (0.01, 0.0, 0.0))
     _fly(ship)
     ies = ship.GetImpulseEngineSubsystem()
-    nc._drop(ies if what == "engine" else ies.GetChildSubsystem(1))
+    forget_row(ies if what == "engine" else ies.GetChildSubsystem(1))
     assert "_nslot" in ship.__dict__
     nm.reset()
     p0 = _pose(ship)
@@ -1002,13 +1004,11 @@ def test_dropped_impulse_ref_keeps_flying(what):
 
 
 def test_dropped_pod_property_keeps_flying():
-    """Final fix wave (M-5): a pod whose Property row was dropped (its
-    `_property` re-pushes as -2) is met inside impulse_fractions, past
-    ies_of's engine and pod checks. It is the same case as a dropped engine
-    or pod ref, so the ship runs the live Python row, counted
-    motion_python_rows["dropped_ref"], and is never refused: a refusal would
-    freeze it for the rest of the mission, since a dropped row never comes
-    back."""
+    """Final fix wave (M-5): a pod whose Property has no row (row-less via
+    forget_rows (3e Task 6): its `_property` pushes as -2) is met inside
+    impulse_fractions, past ies_of's engine and pod checks. It is the same
+    case as a row-less engine or pod ref, so the ship runs the live Python
+    row, counted motion_python_rows["dropped_ref"], and is never refused."""
     from engine.appc.properties import SubsystemProperty
     pSet = _set("S")
     ship = _ship("PodProp", pSet, (0.01, 0.0, 0.0))
@@ -1018,7 +1018,12 @@ def test_dropped_pod_property_keeps_flying():
     prop.SetMaxCondition(2600.0)
     pod.SetProperty(prop)
     assert "_nslot" in prop.__dict__
-    nc._drop(prop)
+    # A referenced Property registers lazily at its holder's push, so the
+    # resync would give it a row again: not this one (a test-only block).
+    real = nc._is_property
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(nc, "_is_property", lambda v: v is not prop and real(v))
+        forget_row(prop)
     assert "_nslot" not in prop.__dict__
     nm.reset()
     p0 = _pose(ship)
@@ -1039,7 +1044,7 @@ def test_row_less_ship_mid_set():
     once that tick, and every ship is bit-equal to the oracle's stage."""
     def build():
         ships = _odd_scene(lambda s: None)()
-        nc._drop(ships[1])
+        forget_row(ships[1])        # row-less via forget_rows (3e Task 6)
         return ships
 
     counts = _both(build, ticks=5)
@@ -1063,38 +1068,6 @@ def test_row_less_ship_mid_set():
         ship_motion.tick_all_ship_motion(DT)
     assert seen == [(nm._START, nm.PYTHON_ROW, "Odd", 1),
                     (nm._NEXT, nm.DONE, None, 1)], seen
-
-
-def test_resume_at_rereads_the_stopped_rows_handle(monkeypatch):
-    """After a warp row's Python step returns False the walk resumes AT the
-    row with its handle read again (roster::Cursor::rescan_after with
-    reread_stop): a step that gave the ship a new mirror row (drop + register,
-    here) is met on the NEW row, not handed to Python as a stale handle's
-    NoRow (Task 7 review item)."""
-    w_ship = []
-
-    def spy(ship, dt):
-        old = ship.__dict__["_nslot"]
-        nc._drop(ship)
-        nc.register(ship, "Object")
-        assert ship.__dict__["_nslot"] != old
-        w_ship.append(ship)
-        return False
-
-    monkeypatch.setattr(warp_flight, "step", spy)
-    a, w, c = _warp_scene()
-    nm.reset()
-    ship_motion.tick_all_ship_motion(DT)
-    assert w_ship == [w]
-    # The kernel met the NEW row: a stale handle would read as NoRow. On
-    # the new row its impulse engine's `_parent_ship` still names the
-    # dropped one (-2), which impulse_fractions meets: a dropped ref, so the
-    # ship's Python row, counted dropped_ref (review M-5) -- never no_row,
-    # and never a refusal.
-    counts = nm.counts()
-    assert counts["motion_python_rows"] == {"no_row": 0, "dropped_ref": 1}, \
-        counts
-    assert _refusals(counts) == {}, counts
 
 
 def test_the_stages_check_the_set_manager_natively(monkeypatch):

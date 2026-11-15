@@ -33,16 +33,17 @@ differentials install.
       (``ship_motion._no_thrust``); resume at the next row (``_NEXT``).
       False (an "ai" flight holding for its parts): resume AT the row, past
       its warp check (``_RESUME_AT``).
-    - ``PYTHON_ROW``: only a ROW-LESS ship (NoRow: ``native_combat._drop``
-      removed its row, or it never had one), or one whose impulse engine
+    - ``PYTHON_ROW``: only a ROW-LESS ship (NoRow: it never had one, or a
+      test's forget_rows took it; Stage 3e deleted native_combat._drop),
+      or one whose impulse engine
       or pod lost its row (DroppedRef: the ref reads -2 or its row is
       gone; fix round 1 ruling: a refusal would freeze the ship for good).
       It runs the live Python reference row (``_step_after_warp`` for the
       resumed row, else ``_step_ship_motion``); a row-less ship's fields
       live in its ``__dict__`` as the owned descriptors keep them with no
       row. Counted ``motion_python_rows["no_row"]`` /
-      ``["dropped_ref"]``, 0 in stock. Deleted with ``_drop`` in Stage 3e
-      (our design; the Stage 1 and 2 precedent).
+      ``["dropped_ref"]``, 0 in stock. Deleted in Stage 3e Task 6 (our
+      design; the Stage 1 and 2 precedent).
   The player's handle is read before every call. After any Python ran
   (either stop), the native walk re-reads the rest of the set from that
   set's snapshot (class, handle), so a handler inside a warp row's Python

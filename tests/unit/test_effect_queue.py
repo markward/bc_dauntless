@@ -248,55 +248,6 @@ def test_freed_or_unregistered_handle_is_skipped_and_counted(calls):
                            "failed": 0, "damage": 0}
 
 
-def test_a_dropped_rows_entries_are_still_delivered(calls, events):
-    """Task 3 review, Minor 3: an object whose row is DROPPED while kernel
-    entries naming it wait (native_combat._drop: a value the mirror cannot
-    hold) is still Python's live object, and the Python reference posts its
-    events: _drop rebinds those operands to the object before it frees the
-    row, so each entry is delivered, in its place. A WATCH's numbers and an
-    entry's other handles are kept."""
-    a, dropped = _bank("A"), _bank("Dropped")
-    tube = ws.TorpedoTube("T")
-    h = dropped.__dict__["_nslot"]
-    with eq.scope():
-        _post_native(eq.FIRE_SOUND, h)
-        eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.TORPEDO_RELOAD, tube.__dict__["_nslot"])
-        _post_native(eq.LOOP_STOP, h)
-        nc._drop(dropped)
-        nc._drop(tube)
-        assert "_nslot" not in dropped.__dict__
-    assert calls == [("play", "Dropped"), ("play", "A"), ("stop", "Dropped")]
-    assert [e[0] for e in events] == [App.ET_TORPEDO_RELOAD]
-    assert events[0][2] is tube
-    assert eq.counts() == {"delivered": 4, "skipped_gone": 0,
-                           "failed": 0, "damage": 0}
-    assert _h.combat_effect_size() == 0
-
-
-def test_a_row_dropped_by_a_delivery_keeps_its_later_entries(monkeypatch):
-    """Review minor 2: a delivered entry's handler drops another row
-    (native_combat._drop) whose kernel entry comes LATER in the same batch.
-    The batch left the queue before its first delivery (so _drop's rebind
-    cannot reach it): its handles are resolved as it is taken, before any
-    entry is delivered, and the later entry is still delivered."""
-    log = []
-    a, b = _bank("A"), _bank("B")
-
-    def play(bank):
-        log.append(("play", bank.GetName()))
-        if bank is a:
-            nc._drop(b)
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
-    with eq.scope():
-        eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
-    assert "_nslot" not in b.__dict__
-    assert log == [("play", "A"), ("play", "B")]
-    assert eq.counts() == {"delivered": 2, "skipped_gone": 0,
-                           "failed": 0, "damage": 0}
-
-
 def test_a_reset_by_a_delivery_stops_its_batch(monkeypatch):
     """Final review 2: a delivered entry's handler resets the queue (a
     mission swap's native_combat.reset). The rest of the batch that entry
@@ -324,22 +275,6 @@ def test_python_reference_keeps_its_object_alive(calls):
         eq.post(eq.FIRE_SOUND, _bank("Held"))
         gc.collect()
     assert calls == [("play", "Held")]
-
-
-def test_drop_without_the_rebind_binding_does_not_raise(monkeypatch):
-    """A stale .so with no combat_effect_rebind: dropping a row (switch
-    off) still works."""
-    import types
-    bank = _bank("A")
-    # Every other binding is the real one (combat_coll_get etc. are
-    # required bindings of any real .so, which a drop reads); only the
-    # rebind is missing.
-    stale = types.SimpleNamespace(**{
-        n: getattr(_h, n) for n in dir(_h)
-        if n.startswith("combat_") and n != "combat_effect_rebind"})
-    monkeypatch.setattr(nc, "_h", stale)
-    nc._drop(bank)
-    assert "_nslot" not in bank.__dict__
 
 
 # ── Decision 13 ──────────────────────────────────────────────────────────────

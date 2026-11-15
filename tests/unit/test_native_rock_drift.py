@@ -31,6 +31,7 @@ from engine.core.game import _set_current_game  # noqa: E402
 from engine.rocks import motion as rock_motion  # noqa: E402
 from engine.rocks.rock import RockClass_Create  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -115,10 +116,11 @@ def test_rock_drift_native(monkeypatch):
 
 
 def test_row_less_rock_keeps_drifting_in_python(monkeypatch):
-    """A rock whose row was dropped runs the live drift.step, counted
+    """A rock with no row (row-less via forget_rows (3e Task 6)) runs the
+    live drift.step, counted
     no_row; the other rocks stay native."""
     a, b, c = _scene()
-    nc._drop(b)
+    forget_row(b)
     calls = []
     real = drift.step
     monkeypatch.setattr(

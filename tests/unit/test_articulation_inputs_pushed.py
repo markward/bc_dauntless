@@ -40,6 +40,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import articulated_part, articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 LEAF = "birdofprey"
 STATES = ("cruise", "yellow", "red", "warp")
@@ -186,7 +187,7 @@ def test_set_target_flips_the_has_target_bit(scene):
     assert _row(bop)["has_target"] == 0
     # A row registered after the write carries it.
     bop.SetTarget(galaxy)
-    nc._drop(bop)
+    forget_row(bop)
     nc.register(bop, "Object")
     assert _row(bop)["has_target"] == 1
 
@@ -247,7 +248,7 @@ def test_set_player_pushes_the_handle(scene):
     assert _globals()["player_handle"] == galaxy.__dict__["_nslot"]
     # The player's row dropped (row-less: -1), then re-registered under a
     # new handle.
-    nc._drop(galaxy)
+    forget_row(galaxy)
     assert _globals()["player_handle"] == -1
     nc.register(galaxy, "Object")
     assert _globals()["player_handle"] == galaxy.__dict__["_nslot"]
@@ -309,7 +310,7 @@ def test_a_leaf_written_directly_is_pushed():
     assert _row(ship)["art_leaf"] == "galaxy"
     ship._articulation_leaf = ""
     assert _row(ship)["art_leaf"] == ""
-    nc._drop(ship)
+    forget_row(ship)
     nc.register(ship, "Object")
     assert _row(ship)["art_leaf"] == ""
 
@@ -322,7 +323,7 @@ def test_severed_parts_are_pushed(scene):
     assert _row(bop)["art_detached"] == []
     assert part_severance.sever(bop, None, "left wing") == "left wing"
     assert _row(bop)["art_detached"] == ["left wing"]
-    nc._drop(bop)
+    forget_row(bop)
     nc.register(bop, "Object")
     assert _row(bop)["art_detached"] == ["left wing"]
     part_severance.reset_ship(bop)
@@ -342,6 +343,6 @@ def test_the_mirror_audit_agrees_after_every_push(scene):
     articulation.set_dev_override("cruise")
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    nc._drop(bop)
+    forget_row(bop)
     nc.audit_mirror()
     assert nc.audit_failures() == []

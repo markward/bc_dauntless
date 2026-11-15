@@ -98,34 +98,6 @@ def test_unregistered_row_forgets_state():
     assert _h.combat_coll_get(*k) == (False, 0.0, 0.0, 0.0, True, ())
 
 
-def test_keyless_double_keeps_values_in_its_dict():
-    class Bare:
-        pass
-    o = Bare()
-    assert cs.key_of(o) is None
-    cs.add_overlay(o, 1.0, 0.0, 0.0)
-    assert o.__dict__["_collision_velocity"].x == 1.0
-    cs.set_collisions_on(o, False)
-    assert cs.collisions_on(o) is False
-    cs.set_collision_with(o, 7, False)
-    assert cs.disabled_ids(o) == frozenset((7,))
-
-
-def test_dropped_row_hands_state_back():
-    from engine.appc import native_combat as nc
-    s, peer = ShipClass(), ShipClass()
-    cs.add_overlay(s, 1.0, 2.0, 3.0)
-    s.SetCollisionsOn(0)
-    s.EnableCollisionsWith(peer, 0)
-    nc._drop(s)
-    assert "_nslot" not in s.__dict__
-    o = cs.overlay(s)
-    assert (o.x, o.y, o.z) == (1.0, 2.0, 3.0)
-    assert cs.collisions_on(s) is False
-    assert s.CanCollide() == 0
-    assert cs.disabled_ids(s) == frozenset((peer.GetObjID(),))
-
-
 def test_release_chunk_drops_key():
     from engine.appc import debris_chunk as dc
     p = ShipClass()

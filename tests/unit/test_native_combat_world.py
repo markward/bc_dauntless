@@ -23,6 +23,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import contact_index  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 ZERO = (0.0, 0.0, 0.0)
 
@@ -97,25 +98,27 @@ def test_containing_set_is_the_set_handle():
 
 
 def test_a_dropped_ship_reads_unrepresentable_in_its_set_list():
-    """A ship whose row was dropped (`_drop`; since Stage 3e an unencodable
-    value raises at the setter instead) stays in the Python bucket: the set
-    list keeps its place with -2, never shortens."""
+    """A ship with no row (row-less via forget_rows (3e Task 6): since
+    Stage 3e nothing in the engine takes a row away) stays in the set: the
+    set list keeps its place with -2, never shortens."""
     nc.configure({})
     pSet = _set("world_dropped")
     a, b = App.ShipClass_Create("DA"), App.ShipClass_Create("DB")
     pSet.AddObjectToSet(a, "DA")
     pSet.AddObjectToSet(b, "DB")
-    nc._drop(a)
+    forget_row(a)
     assert "_nslot" not in a.__dict__
     assert _dump(pSet)["ships"] == [-2, _slot(b)]
 
 
 def test_a_dropped_set_reads_unrepresentable_on_its_members():
+    """A set with no row (row-less via forget_rows) reads -2 on its
+    members."""
     nc.configure({})
     pSet = _set("world_dropped_set")
     ship = App.ShipClass_Create("Member")
     pSet.AddObjectToSet(ship, "Member")
-    nc._drop(pSet)
+    forget_row(pSet)
     assert _dump(ship)["_containing_set"] == -2
 
 

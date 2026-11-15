@@ -7,11 +7,14 @@ debris chunk, by its ``_ckey``. Everything in the engine reads and writes
 them through this module.
 
 An object with no key (a duck-typed test double with neither a mirror row
-nor a chunk key) keeps the three values in its own ``__dict__`` under the
-historical names (``_collision_velocity``, ``_collisions_on``,
-``_collision_disabled_ids``). That fallback is our design: the Python test
-doubles need it. ``obj.__dict__`` lookups, never getattr: TGObject's
-__getattr__ vends a truthy stub for unknown names.
+nor a chunk key; a Torpedo, row-less by design, has no collision state)
+keeps none (Stage 3e; our design): it reads the defaults (no overlay,
+collisions on, no disabled ids) and each write is a refusal, counted
+(``refusals()["keyless"]``, 0 in stock play) and logged once, that changes
+nothing. Before Stage 3e it kept the values in its own ``__dict__``, where
+native_combat._drop handed a dropped row's state back. ``obj.__dict__``
+lookups, never getattr: TGObject's __getattr__ vends a truthy stub for
+unknown names.
 """
 from __future__ import annotations
 
@@ -21,10 +24,24 @@ from engine.appc import native_combat as _nc
 _OBJECT = 0
 _CHUNK = 1
 _EMPTY = frozenset()
+_refusals = {"keyless": 0}
 
 
 def _h():
     return _nc._h
+
+
+def refusals() -> dict:
+    """Writes refused for an object with no key, since the last clear()."""
+    return dict(_refusals)
+
+
+def _refuse(obj, what: str) -> None:
+    _refusals["keyless"] += 1
+    _nc._log_once(("collision_state", "keyless"),
+                  "collision state: a %s write on a %s, which has neither a "
+                  "mirror row nor a chunk key -- refused, nothing changes "
+                  "(refusals keyless)" % (what, type(obj).__name__))
 
 
 def key_of(obj):
@@ -46,7 +63,7 @@ def overlay(obj):
     """A fresh copy of the overlay, or None if the object never collided."""
     k = key_of(obj)
     if k is None:
-        return obj.__dict__.get("_collision_velocity")
+        return None
     st = _h().combat_coll_get(*k)
     if not st[0]:
         return None
@@ -56,10 +73,7 @@ def overlay(obj):
 def set_overlay(obj, p) -> None:
     k = key_of(obj)
     if k is None:
-        if p is None:
-            obj.__dict__.pop("_collision_velocity", None)
-        else:
-            obj.__dict__["_collision_velocity"] = p
+        _refuse(obj, "overlay")
         return
     if p is None:
         _h().combat_coll_set_overlay(k[0], k[1], False, 0.0, 0.0, 0.0)
@@ -71,13 +85,7 @@ def add_overlay(obj, dx, dy, dz) -> None:
     """overlay += (dx, dy, dz) (x = x + dx), creating a zero overlay first."""
     k = key_of(obj)
     if k is None:
-        cv = obj.__dict__.get("_collision_velocity")
-        if cv is None:
-            cv = TGPoint3(0.0, 0.0, 0.0)
-            obj.__dict__["_collision_velocity"] = cv
-        cv.x = cv.x + dx
-        cv.y = cv.y + dy
-        cv.z = cv.z + dz
+        _refuse(obj, "overlay")
         return
     _h().combat_coll_add_overlay(k[0], k[1], dx, dy, dz)
 
@@ -85,14 +93,14 @@ def add_overlay(obj, dx, dy, dz) -> None:
 def collisions_on(obj) -> bool:
     k = key_of(obj)
     if k is None:
-        return bool(obj.__dict__.get("_collisions_on", True))
+        return True
     return bool(_h().combat_coll_get(*k)[4])
 
 
 def set_collisions_on(obj, on) -> None:
     k = key_of(obj)
     if k is None:
-        obj.__dict__["_collisions_on"] = bool(on)
+        _refuse(obj, "SetCollisionsOn")
         return
     _h().combat_coll_set_on(k[0], k[1], bool(on))
 
@@ -100,7 +108,7 @@ def set_collisions_on(obj, on) -> None:
 def disabled_ids(obj) -> frozenset:
     k = key_of(obj)
     if k is None:
-        return obj.__dict__.get("_collision_disabled_ids", _EMPTY)
+        return _EMPTY
     ids = _h().combat_coll_get(*k)[5]
     return frozenset(ids) if ids else _EMPTY
 
@@ -108,7 +116,7 @@ def disabled_ids(obj) -> frozenset:
 def set_disabled_ids(obj, ids) -> None:
     k = key_of(obj)
     if k is None:
-        obj.__dict__["_collision_disabled_ids"] = frozenset(ids)
+        _refuse(obj, "disabled-ids")
         return
     _h().combat_coll_set_disabled(k[0], k[1], sorted(ids))
 
@@ -156,6 +164,7 @@ def release_chunk(chunk) -> None:
 
 
 def clear() -> None:
+    _refusals["keyless"] = 0
     h = _h()
     if h is not None and hasattr(h, "combat_coll_clear"):
         h.combat_coll_clear()

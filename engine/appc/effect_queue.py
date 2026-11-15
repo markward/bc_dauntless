@@ -139,11 +139,10 @@ order with the scope closed -- so a delivered event's handler, and anything
 it produces, acts at once -- by the producer's own method (deferring() is
 False while the queue drains). A kernel entry naming an object freed or
 unregistered by the time its batch is taken is skipped and counted
-("skipped_gone"); a row DROPPED while its object lives (native_combat._drop:
-a value the mirror cannot hold) is not gone -- _drop first rebinds the
-entries still queued naming it to the object (combat_effect_rebind), and a
-batch being delivered had its handles resolved when it was taken (_drain),
-so either way they are delivered. Two consequences of delivering
+("skipped_gone"). A live object never loses its row (Stage 3e deleted
+native_combat._drop and the rebind that went with it), and a batch being
+delivered had its handles resolved when it was taken (_drain). Two
+consequences of delivering
 later than the reference acted:
   * A LOOP_STOP whose bank is gone by delivery (skipped_gone) stops
     nothing: the queue holds the bank, never its loop handle, so that loop
@@ -592,9 +591,8 @@ def flush(boundary: bool = True) -> None:
 def _drain() -> None:
     """Take and deliver until the queue is empty; errors into _errors. A
     batch's kernel handles are resolved as it is taken, before any of its
-    entries is delivered: a delivery that drops a row (native_combat._drop)
-    cannot rebind entries that already left the queue, so a later entry of
-    the same batch naming that row must hold its object already. A delivery
+    entries is delivered, so a later entry of the same batch holds its
+    object whatever an earlier delivery does to the mirror. A delivery
     that resets the queue (reset(): a mission swap) ends the drain: the rest
     of the batch is the old mission's, and is dropped like the queue."""
     epoch = _epoch

@@ -37,6 +37,7 @@ from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem  # noqa: E
 from engine.core import step_memo  # noqa: E402
 from tests.helpers.py_sensor_rules import _RowlessToSensors  # noqa: E402
 from tests.helpers.rocks import make_major_rock  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 #: The arms (configure() environments, told apart by identity). PY: the
 #: Python sensor rules for every object (the dispatchers see no rows);
@@ -458,10 +459,11 @@ def test_a_torpedo_uses_python(answered):
 
 
 def test_a_dropped_set_member_is_skipped_natively(answered):
-    """A set list entry whose row was dropped (it reads -2) is skipped by the
-    native occlusion walk -- not a blocker, counted -- so a pair in that set
-    is answered natively (Stage 3b Task 4 review; Python's occlusion treats
-    a failing member as not blocked), with Python's answer and latch."""
+    """A set list entry with no row (it reads -2; row-less via forget_rows
+    (3e Task 6)) is skipped by the native occlusion walk -- not a blocker,
+    counted -- so a pair in that set is answered natively (Stage 3b Task 4
+    review; Python's occlusion treats a failing member as not blocked),
+    with Python's answer and latch."""
     skipped = []
 
     def scenario():
@@ -472,7 +474,7 @@ def test_a_dropped_set_member_is_skipped_natively(answered):
         dropped = _bare(s, "dropped", 5000.0)
         # Its set entry now reads -2: occlusion's walk of the set's ships
         # reaches it and skips it.
-        nc._drop(dropped)
+        forget_row(dropped)
         trace = [(sd.can_detect(obs, tgt), _latch(obs, tgt))]
         tgt.SetTranslateXYZ(180.0, 0.0, 0.0)           # the hysteresis band
         trace.append((sd.can_detect(obs, tgt), _latch(obs, tgt)))
@@ -682,34 +684,6 @@ def test_audit_restores_probe_pair_latches(monkeypatch):
 
     assert _both(scenario, envs=(PY, AUDIT)) == [True, False, True, False]
     assert [f[0] for f in nc.audit_failures()] == ["can_detect"]
-
-
-@pytest.mark.parametrize("side", ["observer", "target"])
-def test_a_dropped_row_hands_its_latch_to_python(side, answered):
-    """A row dropped mid-session (`_drop`; since Stage 3e an unrepresentable
-    value raises at the setter instead, so the drop is direct) moves the pair
-    from the native latch to the Python's: a broken lock stays broken, so
-    the hysteresis band answers as in a Python-only game. Asked inside a
-    combat step too: the native memo entry goes with the row, and the Python
-    recomputes the same answer from the carried latch."""
-    def scenario():
-        s = _set()
-        _dense_nebula(s)
-        obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
-        tgt = _bare(s, "tgt", 0.0)                    # the dense core
-        trace = [sd.can_detect(obs, tgt), sd._latched(obs, tgt)]
-        tgt.SetTranslateXYZ(180.0, 0.0, 0.0)          # the band
-        with step_memo.combat_step():
-            trace.append(sd.can_detect(obs, tgt))
-            victim = obs if side == "observer" else tgt
-            nc._drop(victim)
-            trace.append(sd.can_detect(obs, tgt))
-        trace += [sd.can_detect(obs, tgt), sd._latched(obs, tgt)]
-        assert nc.slot(victim) is None
-        return trace
-
-    assert _both(scenario) == [False, True, False, False, False, True]
-    assert answered["combat_can_detect"] == 2
 
 
 # ── Dispatch counters (Task 7: the scene audit proves native ran) ────────────

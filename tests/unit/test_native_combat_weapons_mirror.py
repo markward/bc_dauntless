@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 
 
@@ -579,11 +580,13 @@ def test_pulse_cache_reset_is_lazy_and_audit_resolves_independently(
 
 
 def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
+    """An ammo type with no row (row-less via forget_rows (3e Task 6))
+    keeps its slot as -2."""
     galaxy = arena[0]
     torps = galaxy.GetTorpedoSystem()
     ammo = torps.GetAmmoType(0)
     assert _dump(torps)["_ammo_by_slot"] == [0, _slot(ammo)]
-    nc._drop(ammo)
+    forget_row(ammo)
     assert "_nslot" not in ammo.__dict__
     assert _dump(torps)["_ammo_by_slot"] == [0, nc.REF_UNREPRESENTABLE]
     nc.audit_mirror()

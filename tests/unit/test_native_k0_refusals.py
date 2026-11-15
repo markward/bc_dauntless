@@ -25,6 +25,7 @@ import App  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 PHASER = 0
 #: The nine K0Reason names left once `override` and `audit` went.
@@ -75,7 +76,8 @@ def _refusals():
 
 
 def test_row_less_weapon_is_refused_not_stepped_in_python(monkeypatch, spy):
-    """A bank whose row was dropped: the mirror names it -2 in its system's
+    """A bank with no row (row-less via forget_rows (3e Task 6)): the
+    mirror names it -2 in its system's
     children, so K0 refuses it (`unrepresentable`): its charge is unchanged
     and no Python UpdateCharge ran for it."""
     with monkeypatch.context() as mp:
@@ -83,7 +85,7 @@ def test_row_less_weapon_is_refused_not_stepped_in_python(monkeypatch, spy):
         try:
             bank = w.weapons("Galaxy", PHASER)[0]
             before = _half(bank)
-            nc._drop(bank)
+            forget_row(bank)
             w.tick()
             assert bank.GetChargeLevel() == before
             assert spy == []
@@ -100,7 +102,7 @@ def test_row_less_ship_is_refused_whole(monkeypatch, spy):
         try:
             banks = w.weapons("Vorcha", PHASER)
             before = [_half(b) for b in banks]
-            nc._drop(w.ships["Vorcha"])
+            forget_row(w.ships["Vorcha"])
             w.tick()
             w.tick()
             assert [b.GetChargeLevel() for b in banks] == before
@@ -116,7 +118,7 @@ def test_other_weapons_still_charge_beside_a_refusal(monkeypatch, spy):
         try:
             banks = w.weapons("Galaxy", PHASER)
             before = [_half(b) for b in banks]
-            nc._drop(banks[0])
+            forget_row(banks[0])
             w.tick()
             assert banks[0].GetChargeLevel() == before[0]
             for b, was in zip(banks[1:], before[1:]):
@@ -132,8 +134,7 @@ def test_refusal_is_logged_once_per_reason(monkeypatch, capsys):
         w = World(mp, True, "k0_refuse_log")
         try:
             banks = w.weapons("Galaxy", PHASER)
-            nc._drop(banks[0])
-            nc._drop(banks[1])
+            forget_row(banks[0], banks[1])
             capsys.readouterr()
             w.tick()
             w.tick()

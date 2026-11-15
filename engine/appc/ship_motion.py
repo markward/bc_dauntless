@@ -5,7 +5,8 @@ every ship that has a mirror row. What stays live here: the motion LAW the
 player's helm shares (step_vector_velocity, law_step_vector,
 _effective_motion, _cap_keep, _no_thrust, _ramp_toward), and the reference
 row (_step_ship_motion, _step_after_warp, _integrate_rotation) for a
-ROW-LESS ship only, until Stage 3e deletes native_combat._drop. The frozen
+ROW-LESS ship only (a test's forget_rows or a test double, since Stage 3e
+deleted native_combat._drop), until Stage 3e Task 6. The frozen
 copy the differentials compare kernel M against is
 tests/helpers/oracle_motion.py. The description below is the law, which
 the kernel ports bit for bit.

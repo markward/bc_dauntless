@@ -26,6 +26,7 @@ from tests.helpers import oracle_motion  # noqa: E402
 from tests.unit.test_native_motion_driver import (  # noqa: E402
     DT, _Flight, _drifting, _fly, _set, _ship)
 from engine.appc import warp_flight  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +98,7 @@ def test_a_later_teleport_does_not_change_the_buffer_until_the_next_stage():
 
 def test_ship_with_no_row_is_absent():
     pSet, a, b = _scene()
-    nc._drop(a)                 # row-less: its owned fields handed back
+    forget_row(a)                 # row-less: its owned fields handed back
     ship_motion.tick_all_ship_motion(DT)
     _, buf = _published()
     assert len(buf) == 1
@@ -164,7 +165,8 @@ def test_python_owned_warp_row_publishes_its_python_pose(monkeypatch):
 
 
 def test_a_row_less_ship_flies_in_python_and_is_left_out():
-    """A ship whose row was dropped flies on the Python reference row
+    """A ship with no row (row-less via forget_rows (3e Task 6)) flies on
+    the Python reference row
     (NoRow, until Stage 3e); with no row it has no handle to publish, and
     its neighbours are published as ever."""
     pSet = _set("S")
@@ -172,7 +174,7 @@ def test_a_row_less_ship_flies_in_python_and_is_left_out():
     m = _ship("M", pSet, (0.3, -0.1, 0.05))
     _fly(a)
     _drifting(m)
-    nc._drop(m)
+    forget_row(m)
     p0 = m.GetTranslate()
     ship_motion.tick_all_ship_motion(DT)
     assert nm.counts()["motion_python_rows"] == {"no_row": 1, "dropped_ref": 0}

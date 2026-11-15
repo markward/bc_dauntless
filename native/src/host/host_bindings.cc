@@ -4498,7 +4498,7 @@ private:
 //   [x] a queued push that meets a stale handle at the drain is logged
 //       once there and the drain carries on (drain()), not raised: the
 //       thread that made it is gone;
-//   [x] row frees (finalizers) and an off-main _drop: deferred to the drain;
+//   [x] row frees (finalizers): deferred to the drain;
 //   [x] the four non-kernel damage entries (apply_hit, set_condition,
 //       damage_system, set_max_condition): an off-main call is deferred
 //       whole to the drain, before it installs the process-wide applier
@@ -18424,8 +18424,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
         // ── The K3 torpedo table (torpedo_table.h) ───────────────────────
         // One row per in-flight torpedo in projectiles._active order, synced
-        // by engine/appc/native_combat.py (torpedo_row_add / _drop /
-        // torpedo_table_rebuild). Fields are named by the Python attribute
+        // by engine/appc/native_combat.py (torpedo_row_add /
+        // torpedo_row_drop / torpedo_table_rebuild). Fields are named by the Python attribute
         // (combat_torp_field_names). A stale handle raises ValueError.
         {
             auto tfld = [](int f) {
@@ -21669,18 +21669,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 return out;
             }, "Every queued entry, in emission order, as (kind, native, "
                "operands); the queue is empty after.");
-            m.def("combat_effect_rebind",
-                  [](std::int64_t handle, py::handle obj) {
-                      return hq::effect_queue().rebind(
-                          handle, obj.ptr(), [](void* p) -> void* {
-                              return Py_NewRef(static_cast<PyObject*>(p));
-                          });
-                  },
-                  py::arg("handle"), py::arg("obj"),
-                  "native_combat._drop, before it unregisters `handle`: "
-                  "every pending kernel operand naming it becomes `obj` "
-                  "(the queue holds a reference each), so its entries are "
-                  "still delivered. Returns how many were replaced.");
             m.def("combat_effect_clear",
                   [] { hq::effect_queue().clear(); },
                   "Drop every entry (native_combat.reset).");

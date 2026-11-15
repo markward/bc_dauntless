@@ -44,6 +44,7 @@ from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
 HULL = 1000.0
@@ -235,12 +236,13 @@ def _blocker_scene(scene):
 
 
 def test_row_less_blocker_is_unblocked_and_counted(scene, nexts):
-    """A ship in the line has no mirror row: the blocker question cannot be
+    """A ship in the line has no mirror row (row-less via forget_rows (3e
+    Task 6)): the blocker question cannot be
     answered from the mirror, so the beam is unblocked (refusal `blocker`)
     and the target takes the pulse. The row-less ship itself is refused
     whole (`unslotted_ship`)."""
     blocker, target = _blocker_scene(scene)
-    nc._drop(blocker)
+    forget_row(blocker)
     blocker_hull = _hull(blocker)
     scene.tick()
     assert _hull(target) < HULL
@@ -253,7 +255,7 @@ def test_row_less_blocker_is_unblocked_and_counted(scene, nexts):
 
 def test_refusal_is_logged_once_per_reason(scene, capsys):
     blocker, _target = _blocker_scene(scene)
-    nc._drop(blocker)
+    forget_row(blocker)
     scene.tick(3)
     assert _refusals()["blocker"] == 3
     err = capsys.readouterr().err
