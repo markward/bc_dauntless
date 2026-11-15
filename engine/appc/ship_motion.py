@@ -296,6 +296,11 @@ def _ramp_toward(current: float, target: float, step: float) -> float:
 def _step_ship_motion(ship, dt: float) -> None:
     """Advance one ship's transform by one tick.
 
+    REFERENCE ONLY; no engine caller (native kernel M is live: the motion
+    stage is native_motion.step_all, motion_step.cc; the Stage 3e Task 6
+    ruling keeps this readable copy of the law and its unit tests; the
+    frozen oracle is tests/helpers/oracle_motion.py).
+
     When no setpoint has ever been written, the manually flown player ship
     (driven via `_PlayerControl`, which yields to this integrator whenever a
     helm AI is installed) is left strictly alone; every other setpoint-less
@@ -334,8 +339,9 @@ def _step_ship_motion(ship, dt: float) -> None:
 
 
 def _step_after_warp(ship, dt: float) -> None:
-    """The rest of `_step_ship_motion`, past its in-system warp check (the
-    Python reference; no live caller since Stage 3e Task 6)."""
+    """The rest of `_step_ship_motion`, past its in-system warp check.
+    REFERENCE ONLY; no engine caller (native kernel M is live; Stage 3e
+    Task 6)."""
     # A warp-in arrival is flown by its warp engine's dewarp drive
     # (WarpEngineSubsystem.step_dewarp_drive): it holds its heading and
     # slides onto its placement whatever setpoint its AI writes meanwhile.

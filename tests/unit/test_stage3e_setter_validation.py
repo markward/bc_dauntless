@@ -187,6 +187,61 @@ def test_set_at_keeps_accepting_what_float_takes(row):
     assert sub._ramp_fraction[1] is None
 
 
+class _BadPoint(TGPoint3):
+    """A TGPoint3 whose x float() refuses (a component written raw)."""
+
+    def __getattribute__(self, name):
+        if name == "x":
+            return object()
+        return super().__getattribute__(name)
+
+
+@pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
+@pytest.mark.parametrize("factory,name,good,bad", [
+    (lambda: ShipSubsystem("V"), "_outer_shell_color", (1.0, 0.5, 0.0, 1.0),
+     (1.0, 0.5, 0.0, 10 ** 400)),
+    (lambda: WeaponSystem("V"), "_target_offset", TGPoint3(1.0, 2.0, 3.0),
+     _BadPoint()),
+], ids=["rgba-int-past-float", "offset-bad-component"])
+def test_a_total_encoding_validates_before_any_write(factory, name, good,
+                                                      bad, row):
+    """Final fix wave (Task 1 minor): RGBA and OFFSET map a value of the
+    wrong shape to unset, but a value of the right shape their encoding
+    still cannot take (an int past float's range in a colour, a TGPoint3
+    whose component float() refuses) raises TypeError at the setter before
+    anything is written, as every other field's (never after the dict
+    write, never at a later register)."""
+    obj = factory()
+    setattr(obj, name, good)
+    _maybe_forget(row)
+    before = _snap(getattr(obj, name))
+    with pytest.raises(TypeError):
+        setattr(obj, name, bad)
+    assert _snap(getattr(obj, name)) == before
+    assert ("_nslot" in obj.__dict__) is row
+
+
+def test_set_at_without_a_row_stores_what_the_row_would_hold():
+    """Final fix wave (Task 1 minor): set_at with no row stores float() of
+    the value (what the row would hold), not the raw value, so a numeric
+    string it accepted cannot make a later register raise half-way through
+    its push."""
+    sub = ShieldSubsystem("V")
+    sub._current_shields = [0.0] * 6
+    sub._ramp_fraction = [None] * 6
+    nc.forget_rows()
+    ShieldSubsystem._current_shields.set_at(sub, 0, "2.5")
+    ShieldSubsystem._ramp_fraction.set_at(sub, 1, "0.25")
+    assert sub.__dict__["_current_shields"][0] == 2.5
+    assert type(sub.__dict__["_current_shields"][0]) is float
+    assert sub.__dict__["_ramp_fraction"][1] == 0.25
+    assert type(sub.__dict__["_ramp_fraction"][1]) is float
+    nc.register(sub, "Subsystem")
+    assert "_nslot" in sub.__dict__
+    assert sub._current_shields[0] == 2.5
+    assert sub._ramp_fraction[1] == 0.25
+
+
 @pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
 @pytest.mark.parametrize("factory,name,value", [
     (lambda: WeaponSystem("V"), "_target", 5),

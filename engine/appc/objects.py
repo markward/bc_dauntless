@@ -187,8 +187,14 @@ class ObjectClass(TGEventHandlerObject):
         _store = get_store()
         self._xform = _store.alloc()
         # The native combat mirror row (engine/appc/native_combat.py). Freed
-        # by the same finalizer as the transform slot.
-        native_combat.register(self, "Object", finalize=False)
+        # by the same finalizer as the transform slot. A register that
+        # raises (a class hiding a mirrored field; off the main thread)
+        # frees the slot it was given: no finalizer exists yet to do it.
+        try:
+            native_combat.register(self, "Object", finalize=False)
+        except BaseException:
+            _release_transform_slot(_store, self._xform)
+            raise
         # weakref.finalize, NOT __del__: ObjectClass instances sit in
         # reference cycles (they are event handlers and the event manager
         # holds refs back), and __del__ on a cycle member is unreliable.

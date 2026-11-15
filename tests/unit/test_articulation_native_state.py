@@ -350,9 +350,14 @@ def test_a_row_dropped_after_the_walk_loses_a_later_ships_push(
         if ship is late:
             seen["after"] = _hex_dicts(late)
     monkeypatch.setattr(pose_sink, "_sink", sink)
+    from engine.appc import native_motion
+    lost = native_motion.counts()["collected_skips"]
     _stage(1)
     assert "_nslot" not in late.__dict__
     assert pushed == ["BoP1"], pushed
+    # The lost push is counted with motion's collected-ship skips (the
+    # Task 8 ruling; final fix wave).
+    assert native_motion.counts()["collected_skips"] == lost + 1
     assert _hex_dicts(late) == seen["stepped"]
     # The state is a plain __dict__ value now (a row-less ship's parts hold
     # this pose: an articulation no_row refusal from the next stage).

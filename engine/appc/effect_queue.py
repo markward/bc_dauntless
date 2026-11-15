@@ -148,8 +148,10 @@ later than the reference acted:
     nothing: the queue holds the bank, never its loop handle, so that loop
     would play on. Not reachable today: the host loop's tick list
     (`_ships_this_tick`) holds every ship, and through it its banks, alive
-    across the flush, and a bank whose row was dropped is rebound, not
-    skipped. Hold the handle in the entry if that ever changes.
+    across the flush, and nothing in the engine takes a live bank's row
+    away (Stage 3e deleted native_combat._drop; only a test's forget_rows
+    can, and its entries are skipped as gone). Hold the handle in the
+    entry if that ever changes.
   * A kernel WATCH names the weapon; it is delivered to the charge watcher
     the weapon holds AT DELIVERY (`weapon._charge_watcher`): a watcher
     swapped in between gets the crossing, the one swapped out does not.

@@ -47,7 +47,8 @@ differentials install.
   handle, resolved here through the weak ``native_combat._registry``. A
   ship collected mid-walk (only a warp row's Python can drop its last
   reference) is still stepped natively, its row living until the drain;
-  only its warp step is skipped that tick (the ruling).
+  only its warp step is skipped that tick (the ruling), counted
+  ``collected_skips``.
   The player's handle is read before every call. After a warp row's
   Python ran, the native walk re-reads the rest of the set from that
   set's snapshot (class, handle), so a handler inside a warp row's Python
@@ -68,9 +69,10 @@ differentials install.
   functions) was never seen by BC's engine, and kernel M ignores it.
 
 * A RAISE out of ``combat_motion_step`` (a bad_alloc mid-walk, the GIL
-  probe's throw) or out of a Python row propagates; the rows the kernel
-  committed stay committed (the rows own their fields), nothing more runs
-  this tick, and the walk's snapshot is dropped (``_END``).
+  probe's throw) or out of a warp row's ``warp_flight.step`` (the one
+  Python the walk stops for) propagates; the rows the kernel committed stay
+  committed (the rows own their fields), nothing more runs this tick, and
+  the walk's snapshot is dropped (``_END``).
 """
 import App
 from engine.appc import native_combat, ship_motion, warp_flight
@@ -100,7 +102,19 @@ _KERNEL_M = 5
 
 # ── The counts ───────────────────────────────────────────────────────────────
 
-_counts = {"native_calls": 0, "motion_warp_rows": 0}
+#: "collected_skips": Python hand-offs passed over because the object under
+#: a roster handle was collected (or, in a test, lost its row) since its set
+#: was reached: a warp row's warp_flight.step here, and the subsystem
+#: stage's after-walk articulation push (native_subsystems; the Stage 3e
+#: rulings: only the hand-off is lost, its row is stepped natively). Not a
+#: refusal (the row lives). 0 in stock.
+_counts = {"native_calls": 0, "motion_warp_rows": 0, "collected_skips": 0}
+
+
+def count_collected_skip() -> None:
+    """One Python hand-off lost to a collected object (``collected_skips``):
+    the motion stage's warp step, the articulation after-walk push."""
+    _counts["collected_skips"] += 1
 _refusals = {k: 0 for k in _REFUSAL_KEYS.values()}
 
 
@@ -169,7 +183,9 @@ def publish_stage() -> None:
 
 def counts() -> dict:
     """Since the last reset(): ``native_calls`` (kernel M calls: set segments),
-    ``motion_warp_rows`` (warp_flight.step run for a warp row) and
+    ``motion_warp_rows`` (warp_flight.step run for a warp row),
+    ``collected_skips`` (hand-offs lost to a collected object: a warp row's
+    step, the articulation after-walk push; 0 in stock) and
     ``motion_refusals`` ({"no_row" (a row-less ship or rock) |
     "dropped_ref" (an impulse engine, pod or pod Property with no row, or
     an unkeepable pod MaxCondition) | "unrepresentable" | "fall_back" |
@@ -194,16 +210,15 @@ def _refused(refused) -> None:
         why = REASONS[reason]
         key = _REFUSAL_KEYS[why]
         _refusals[key] += 1
-        if ("motion-refusal", key) in native_combat._logged_once:
-            continue
-        ship = _ship_of(handle)
-        name = ("a row-less ship" if ship is None and handle < 0
-                else "a collected ship" if ship is None
-                else repr(ship.GetName()))
-        native_combat._log_once(
-            ("motion-refusal", key),
-            "kernel M: refused %s (%s): the ship does not move this tick"
-            % (name, why))
+
+        def line(handle=handle, why=why):
+            ship = _ship_of(handle)
+            name = ("a row-less ship" if ship is None and handle < 0
+                    else "a collected ship" if ship is None
+                    else repr(ship.GetName()))
+            return ("kernel M: refused %s (%s): the ship does not move "
+                    "this tick" % (name, why))
+        native_combat._log_once(("motion-refusal", key), line)
 
 
 # ── The stage ────────────────────────────────────────────────────────────────
@@ -250,6 +265,7 @@ def step_all(dt: float) -> None:
             # ruling; our design).
             ship = _ship_of(handle)
             if ship is None:
+                count_collected_skip()
                 mode = _RESUME_AT
                 continue
             _counts["motion_warp_rows"] += 1
@@ -261,7 +277,7 @@ def step_all(dt: float) -> None:
             del ship
     finally:
         if not finished:
-            # A raise (the kernel's or a Python row's) left the walk's
+            # A raise (the kernel's or a warp row's) left the walk's
             # snapshot behind: drop it, so it keeps nothing alive.
             step(-1, dt, _END)
         ms, n = _h.combat_compute_take(_KERNEL_M)

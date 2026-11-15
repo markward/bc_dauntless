@@ -55,3 +55,5 @@ def test_stock_scene_refuses_nothing(scene):
     # (probed: debris_chunk.spawn is never called in any of SCENES); a stock
     # fight that severs one counts its chunk collisions here.
     assert nc.damage_python_calls()["by_design"] == 0
+    # A hand-off lost to a collected object (final fix wave): none.
+    assert native_motion.counts()["collected_skips"] == 0

@@ -26,18 +26,19 @@ tests/helpers/subsystem_stage.py. Per set:
 
 1. ONE native call, ``combat_subsys_run(None, ...)`` (the set the roster
    reached, read in place), runs the whole walk -- every ship's shield,
-   power, cloak and repair pieces (subsystem_step.h) -- with no Python call.
-   The SDK events the pieces report (watcher crossings, a breach, a forced
-   decloak, a cloak's completion, a repair that cannot be completed or is
-   done) go into the combat effect queue in walk order (effect_queue.py
-   STAGE_KINDS); the repair piece's condition values live in the rows (Stage 3d), so only
-   its queue entries are appended, in one batch after the walk (spec §3.4).
-   Each ship's last piece is ARTICULATION, native since Stage 3c Task 12
-   (articulation_step.h, the port of ``articulation.tick_ship``; spec
+   power, cloak and repair pieces (subsystem_step.h) -- with no Python
+   call. The SDK events the pieces report (watcher crossings, a breach, a
+   forced decloak, a cloak's completion, a repair that cannot be completed
+   or is done) go into the combat effect queue in walk order
+   (effect_queue.py STAGE_KINDS); the repair piece's condition values live
+   in the rows (Stage 3d), so only its queue entries are appended, in one
+   batch after the walk (spec §3.4). Each ship's last piece is
+   ARTICULATION, native since Stage 3c Task 12 (articulation_step.h, the
+   port of ``articulation.tick_ship``; spec
    docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
-   §6): it steps every rigged ship's parts and derives its
-   has_posed_parts and pose table. The pose state is the row's own (Task
-   13: ``native_combat.OwnedPoseMap``); nothing is copied back.
+   §6): it steps every rigged ship's parts and derives its has_posed_parts
+   and pose table. The pose state is the row's own (Task 13:
+   ``native_combat.OwnedPoseMap``); nothing is copied back.
 2. After the walk, in roster order (Python, as tick_ship's side effects ran
    after it before; spec §6.4): a ship with no row is a REFUSAL (native App
    layer Stage 3e Task 6, our design; before, the live Python
@@ -49,7 +50,8 @@ tests/helpers/subsystem_stage.py. Per set:
    walk ran with, through the weak ``native_combat._registry`` (the roster
    holds no Python object, Stage 3e Task 7): a ship collected since its
    set was reached is still walked natively (its row lives until the
-   drain) and only its Python after the walk is lost (the ruling).
+   drain) and only its Python after the walk is lost (the ruling), counted
+   ``native_motion.counts()["collected_skips"]``.
 
 Then ONCE, after every set: ``effect_queue.flush(boundary=False)`` delivers
 the queued events (the damage kinds stay held for the boundary). So a
@@ -147,7 +149,9 @@ def reset_counts() -> None:
 def articulation_refusals() -> dict:
     """The articulation step's refusals since the last reset, every reason
     present: {"rig" | "state" | "math": ships refused (articulation_step.h
-    THE REFUSALS) | "no_row": ships with no mirror row (Stage 3e Task 6)}.
+    THE REFUSALS) | "no_row": ships with no mirror row (Stage 3e Task 6),
+    rigless ones included -- unlike `counts()["articulation"]`, which
+    counts rigged ships only: a row-less ship's rig is not looked at}.
     Every one is 0 in the stock scenes."""
     return dict(_art_refusals)
 
@@ -203,9 +207,15 @@ _SKIP_TEXT = {
 
 def _ship_of(handle):
     """The object under a roster handle, from the weak
-    ``native_combat._registry``; None for -1 (no row) or a ship collected
-    since its set was reached."""
-    return native_combat._registry.get(handle) if handle >= 0 else None
+    ``native_combat._registry``, only while that object's own row is still
+    `handle` (``_nslot``); None for -1 (no row) or a ship collected (or
+    left row-less by a test's forget_rows) since its set was reached."""
+    if handle < 0:
+        return None
+    ship = native_combat._registry.get(handle)
+    if ship is None or ship.__dict__.get("_nslot") != handle:
+        return None
+    return ship
 
 
 def _name_of(handle, ship) -> str:
@@ -271,6 +281,10 @@ def _step_set(handles, dt, native_roster: bool = False) -> None:
         raise
     finally:
         _compute_taken()
+    if native_roster:
+        # The handles the walk ran: every position below indexes them (the
+        # roster's list is equal by construction; this is the authority).
+        handles = session.ships
     _counts["sessions"] += 1
     for kind, n in enumerate(session.entry_counts):
         if n:
@@ -297,14 +311,16 @@ def _after_walk(handles, rowless, moved, flipped) -> None:
     docstring, step 2): every one of them is what tick_ship did for that
     ship before, in the same place. `handles` are the ones the walk ran
     with, never re-read; each ship is found through the registry (a
-    collected one is passed over: the ruling). A row-less ship (`rowless`)
-    was refused."""
+    collected one is passed over, counted native_motion collected_skips:
+    the ruling). A row-less ship (`rowless`) was refused."""
     nc = native_combat
     for pos, h in enumerate(handles):
         if pos in rowless or h not in moved:
             continue
         ship = _ship_of(h)
         if ship is None:
+            from engine.appc import native_motion
+            native_motion.count_collected_skip()
             continue
         nc.art_after_step(ship, h, h in flipped)
         # The render instance's node overrides follow the sim pose per
@@ -317,15 +333,13 @@ def _art_refused(refused, handles) -> None:
     and say so once per reason."""
     for pos, why in refused:
         _art_refusals[why] = _art_refusals.get(why, 0) + 1
-        key = ("articulation-refusal", why)
-        if key in native_combat._logged_once:
-            continue
         h = handles[pos]
         native_combat._log_once(
-            key,
-            "native articulation: refused %s (%s): its parts hold their "
-            "pose" % (_name_of(h, _ship_of(h)),
-                      _ART_REFUSAL_TEXT.get(why, why)))
+            ("articulation-refusal", why),
+            lambda h=h, why=why: (
+                "native articulation: refused %s (%s): its parts hold "
+                "their pose" % (_name_of(h, _ship_of(h)),
+                                _ART_REFUSAL_TEXT.get(why, why))))
 
 
 def _skipped(session, handles) -> None:
@@ -336,16 +350,14 @@ def _skipped(session, handles) -> None:
     for pos, piece, why, _sub in _h.combat_subsys_skips(session):
         pname = _PIECE_NAMES.get(piece, piece)
         wname = _SKIP_NAMES.get(why, why)
-        key = ("subsystems-skip", pname, wname)
-        if key not in native_combat._logged_once:
-            h = handles[pos]
+
+        def line(h=handles[pos], pname=pname, wname=wname):
             ship = _ship_of(h)
-            native_combat._log_once(
-                key,
-                "native subsystems: %s skipped for %s (%s) -- not run "
-                "(skip %s)" % (pname, _name_of(h, None) if ship is None
-                               else type(ship).__name__,
-                               _SKIP_TEXT.get(wname, wname), wname))
+            return ("native subsystems: %s skipped for %s (%s) -- not run "
+                    "(skip %s)" % (pname, _name_of(h, None) if ship is None
+                                   else type(ship).__name__,
+                                   _SKIP_TEXT.get(wname, wname), wname))
+        native_combat._log_once(("subsystems-skip", pname, wname), line)
         if audit:
             native_combat._failures.append(
                 ("subsystem stage", "skip %s %s" % (pname, wname)))

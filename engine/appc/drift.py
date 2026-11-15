@@ -35,7 +35,8 @@ convention note.
 `engine.rocks.motion.step` is this exact step (a rock has no AI and no
 engines, so it was always drift-only); it now calls through here so
 there is one implementation. `engine.appc.ship_motion._step_ship_motion`
-falls back to this for any OTHER setpoint-less, non-player ship.
+falls back to this for any OTHER setpoint-less, non-player ship. All
+three are the Python reference only: the game drifts through kernel M.
 """
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
@@ -43,6 +44,10 @@ from engine.core.ids import implements
 
 
 def step(obj, dt: float) -> None:
+    """One object's drift and spin. REFERENCE ONLY; no engine caller
+    (native kernel M is live: rocks drift by native_motion.drift_rocks and
+    setpoint-less ships by the motion stage, motion_step.cc drift_step; the
+    Stage 3e Task 6 ruling keeps this readable copy and its unit tests)."""
     # Only a PhysicsObjectClass (ships, rocks) actually carries `_velocity` /
     # `_angular_velocity` (set in PhysicsObjectClass.__init__) -- a defensive
     # direct call on something else (e.g. a Waypoint, via

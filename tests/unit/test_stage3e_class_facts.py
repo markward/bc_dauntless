@@ -191,6 +191,20 @@ def test_has_shields_follows_max_shields_writes():
     assert _dump(s)["has_shields"] == s.HasShields() == 0
 
 
+def test_has_shields_is_a_left_to_right_loop_not_sum(monkeypatch):
+    """Final fix wave (Task 2 minor): HasShields adds the faces left to
+    right in an explicit loop, as the C++ derivation does, so the two agree
+    by construction: on Python 3.12+ sum() of floats is compensated
+    (1e16 + 1.0 - 1e16 is 1.0 there). Simulated here with math.fsum in the
+    module's `sum`."""
+    import math
+    from engine.appc import subsystems
+    monkeypatch.setattr(subsystems, "sum", math.fsum, raising=False)
+    s = _shields()
+    s._max_shields = [1e16, 1.0, -1e16, 0.0, 0.0, 0.0]
+    assert _dump(s)["has_shields"] == s.HasShields() == 0
+
+
 def test_has_shields_at_resync_is_derived_too():
     nc.reset()
     s = _shields()
@@ -294,6 +308,35 @@ def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
             pass
     with pytest.raises(TypeError):
         HidesRadius()
+
+
+def test_a_refused_register_frees_the_transform_slot():
+    """Final fix wave (Task 2 minor): ObjectClass allocates its transform
+    slot before register; a register that raises (a class hiding a
+    mirrored field) frees the slot again (at the next drain, as every slot
+    free), instead of leaking it with no finalizer to release it."""
+    import gc
+    from engine.appc.objects import get_store
+    from engine.appc.ships import ShipClass
+
+    class HidesRadius(ShipClass):
+        @property
+        def _radius(self):
+            return 1.0
+
+        @_radius.setter
+        def _radius(self, value):
+            pass
+    store = get_store()
+    gc.collect()
+    nc.drain()
+    before = store.live_count()
+    for _ in range(3):
+        with pytest.raises(TypeError):
+            HidesRadius()
+    gc.collect()
+    nc.drain()
+    assert store.live_count() == before
 
 
 def test_a_class_hiding_a_mirrored_ref_raises_at_register():

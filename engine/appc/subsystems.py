@@ -2245,8 +2245,13 @@ class ShieldSubsystem(PoweredSubsystem):
 
         The native mirror derives the row's has_shields from this same
         expression (native/src/combat/src/mirror.cc derive_after_floats):
-        change both."""
-        return 1 if sum(self._max_shields) > 0.0 else 0
+        change both. An explicit left-to-right loop, as the C++ one, never
+        sum(): on Python 3.12+ sum() of floats is compensated, and the two
+        would disagree (our design)."""
+        total = 0.0
+        for v in self._max_shields:
+            total += v
+        return 1 if total > 0.0 else 0
 
     def GetMaxShields(self, face: int) -> float:
         return self._max_shields[int(face)]

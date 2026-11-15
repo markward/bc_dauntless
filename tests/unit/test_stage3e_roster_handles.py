@@ -525,6 +525,8 @@ def test_a_ship_collected_mid_walk_is_still_stepped_natively(monkeypatch):
     assert calls == ["W1"]
     assert get_store().get_positions([xf])[0] != p0     # stepped natively
     assert _refusals() == {}
+    # The skipped warp step is counted (final fix wave; 0 in stock).
+    assert nm.counts()["collected_skips"] == 1
     nc.drain()
     p_c = _pose(c)
     ship_motion.tick_all_ship_motion(DT)                # the next tick: A,

@@ -120,11 +120,13 @@ IS_TRUE = "is True"
 VEC3 = "vec3"
 #: NativeField type for an RGBA colour (a beam's shell / core colour): a
 #: 4-tuple of real numbers pushes 4 doubles; anything else (None, a 3-tuple,
-#: a tuple holding a string) pushes "unset" -- unrepresentable, the row stays.
+#: a tuple holding a string) pushes "unset" -- unrepresentable, the row stays;
+#: a 4-tuple holding an int float() refuses raises TypeError at the setter.
 RGBA = "rgba"
 #: NativeField type for an aim offset (`_target_offset`, `_held_offset`):
 #: every Python reader tests `isinstance(offset, TGPoint3)`, so anything
-#: else -- None, a plain tuple -- pushes "unset", exactly as it reads.
+#: else -- None, a plain tuple -- pushes "unset", exactly as it reads; a
+#: TGPoint3 whose components float() refuses raises TypeError at the setter.
 OFFSET = "offset"
 #: NativeField type for MetaNebula ``_spheres``: a list of (x, y, z, r).
 SPHERES = "spheres"
@@ -165,11 +167,14 @@ _PUSH_CODE_NAMES = {float: "PUSH_FLOAT", int: "PUSH_INT", bool: "PUSH_BOOL",
 # Setter validation (Stage 3e, spec 2026-11-14 §2.1; our design): the value
 # types a NativeField of each type accepts with no check, because its row
 # encodes every value of them. A type absent here is checked by the field's
-# _validate; a type in _TOTAL_TYPES encodes every value (OFFSET, RGBA and
-# POINT_OR_NONE map any other value to unset / unrepresentable, IS_TRUE
-# tests `is True`), so it is never checked.
+# _validate; a type in _TOTAL_TYPES encodes every value (POINT_OR_NONE maps
+# any other value to unrepresentable, IS_TRUE tests `is True`), so it is
+# never checked. RGBA and OFFSET map a value of the wrong shape to unset but
+# are checked all the same (final fix wave): a colour holding an int past
+# float's range, or a TGPoint3 whose component float() refuses, raises at
+# the setter, before anything is written.
 _TRUSTED = {float: (float, bool), bool: (bool, int, float, type(None))}
-_TOTAL_TYPES = (IS_TRUE, OFFSET, POINT_OR_NONE, RGBA)
+_TOTAL_TYPES = (IS_TRUE, POINT_OR_NONE)
 _push_codes: dict = {}
 
 
@@ -769,9 +774,11 @@ class NativeField:
     OPT_INT (None too), a truth value for bool, operator.index within int64
     for INDEX, x/y/z or three items of float()s (or None) for VEC3, (x, y,
     z, r) float()s for SPHERES, an iterable of int()s within int64 for list
-    and set; IS_TRUE, OFFSET, POINT_OR_NONE and RGBA, and a subclass whose
-    encoding is total (`_total`), take every value. The value is stored as
-    given."""
+    and set; RGBA and OFFSET every value but a 4-tuple of numbers float()
+    refuses (an int past its range) and a TGPoint3 whose components float()
+    refuses (any other value is unset); IS_TRUE and POINT_OR_NONE, and a
+    subclass whose encoding is total (`_total`), take every value. The value
+    is stored as given."""
 
     #: The field's encoding takes every value: its writes are never checked.
     _total = False
@@ -945,12 +952,12 @@ class OwnedField(NativeField):
     is what Python sees. With no row it is a plain __dict__ attribute
     (AttributeError if never set); with the mirror switched off while the
     row lives, a write goes to the dict and a read is the dict's value, else
-    the row's (_off_row). `register` moves a
-    value set earlier into the row; `hand_back_owned` (forget_rows) moves it
-    back out before the rows are cleared. Off the main thread a write is queued with
-    its value (a main-thread read sees it after the next drain). A write is
-    validated first, as NativeField's (Stage 3e): a value the row cannot
-    hold raises TypeError and changes nothing. Every engine declaration is
+    the row's (_off_row). `register` moves a value set earlier into the
+    row; `hand_back_owned` (forget_rows) moves it back out before the rows
+    are cleared. Off the main thread a write is queued with its value (a
+    main-thread read sees it after the next drain). A write is validated
+    first, as NativeField's (Stage 3e): a value the row cannot hold raises
+    TypeError and changes nothing. Every engine declaration is
     the stricter OwnedScalar (Stage 3e): this base is the descriptor
     machinery its kin share."""
 
@@ -1259,7 +1266,9 @@ class OwnedFloatList(_OwnedAggregate):
         lst = d[self._name]
         if type(lst) is not list:
             lst = d[self._name] = list(lst)
-        lst[index] = value
+        # float(value), what the row holds: a numeric string stored raw
+        # would make a later register's push raise half-way (final wave).
+        lst[index] = f
 
 
 def _set_at_queued(obj, arg) -> None:
@@ -1315,7 +1324,8 @@ class OwnedRampField(_OwnedAggregate):
         lst = d[self._name]
         if type(lst) is not list:
             lst = d[self._name] = list(lst)
-        lst[index] = value
+        # None or float(value), as the row holds it (OwnedFloatList.set_at).
+        lst[index] = None if value is None else f
 
     @staticmethod
     def _encode(value):
@@ -1352,9 +1362,8 @@ class OwnedNotifiedSet(_OwnedAggregate):
     """RepairSubsystem._cannot_complete_notified, owned: reads a frozenset
     of Subsystem handles (NotifiedSetField's encoding: a key the mirror has
     no row for is not kept, so forget_rows hands back the handles only). A
-    write
-    must be iterable: anything else raises TypeError at the setter (Stage
-    3e)."""
+    write must be iterable: anything else raises TypeError at the setter
+    (Stage 3e)."""
 
     def __init__(self, key=None) -> None:
         super().__init__(set, key)
@@ -1646,6 +1655,15 @@ class OwnedOffset(_OwnedAggregate):
 
     def __init__(self, key=None) -> None:
         super().__init__(OFFSET, key)
+
+    def _validate(self, value):
+        """`value`, or TypeError for a TGPoint3 whose components float()
+        refuses (raised before anything is written: final fix wave)."""
+        try:
+            NativeField._encode(self, value)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
 
     def _read(self, h):
         f = self._fast
@@ -3639,11 +3657,15 @@ PENDING_FREES_WARN = 10_000
 _logged_once: set = set()
 
 
-def _log_once(key, message: str) -> None:
-    """One stderr line per `key`, the first time."""
+def _log_once(key, message) -> None:
+    """One stderr line per `key`, the first time. `message` is the line, or
+    a callable making it, called only then (a caller whose line costs a
+    registry lookup or a name to build passes one)."""
     if key in _logged_once:
         return
     _logged_once.add(key)
+    if callable(message):
+        message = message()
     sys.stderr.write("[native-combat] %s\n" % message)
 
 
@@ -5033,9 +5055,10 @@ def push_property(prop) -> None:
 # ── Sets, profiles and globals ───────────────────────────────────────────────
 
 def _list_entry(obj) -> int:
-    """A ship / nebula list entry: the Object handle, or -2 for an object the
-    mirror cannot name (no row: a test fake, or a test's forget_rows). It keeps its place: the list
-    order IS contact_index's order, which occlusion iterates."""
+    """A ship / nebula list entry: the Object handle, or -2 for an object
+    the mirror cannot name (no row: a test fake, or a test's forget_rows).
+    It keeps its place: the list order IS contact_index's order, which
+    occlusion iterates."""
     t = _slot_of(obj)
     if t is None or (t >> _KIND_SHIFT) != _kind("Object"):
         return REF_UNREPRESENTABLE

@@ -457,8 +457,10 @@ def tick_ship(ship, dt: float) -> None:
     port of this function, bit-exact against its frozen copy
     tests/helpers/oracle_articulation.py), never by this function; a ship
     with NO row is refused (articulation_refusals no_row; native App layer
-    Stage 3e Task 6), so the game never runs this live. ⚠️ A change here is
-    a change to the C++ step: change both.
+    Stage 3e Task 6), so the game never runs this live: REFERENCE ONLY; no
+    engine caller (the native articulation step is live; the Stage 3e Task
+    6 ruling keeps this readable copy and its unit tests). ⚠️ A change here
+    is a change to the C++ step: change both.
 
     The two dicts are owned (native_combat.OwnedPoseMap, Stage 3c Task 13):
     this works on copies and writes each back WHOLE when it changed (the
