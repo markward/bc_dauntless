@@ -13,8 +13,7 @@ collisions on, no disabled ids) and each write is a refusal, counted
 (``refusals()["keyless"]``, 0 in stock play) and logged once, that changes
 nothing. Before Stage 3e it kept the values in its own ``__dict__``, where
 native_combat._drop handed a dropped row's state back. ``obj.__dict__``
-lookups, never getattr: TGObject's __getattr__ vends a truthy stub for
-unknown names.
+lookups, never getattr: the object's own values only.
 """
 from __future__ import annotations
 

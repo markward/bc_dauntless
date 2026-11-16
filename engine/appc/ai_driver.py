@@ -432,8 +432,7 @@ def _sync_fire_script_target_subsystem(inst) -> None:
     """
     # Gate: FireScript instances only. lWeapons is the FireScript marker;
     # idTargetedSubsystem is set in FireScript.__init__ so it lives in
-    # __dict__ (bypass the _Stub __getattr__ that would otherwise mask a
-    # missing attr).
+    # __dict__ (the instance's own attribute only).
     if not hasattr(inst, "lWeapons"):
         return
     if "idTargetedSubsystem" not in getattr(inst, "__dict__", {}):

@@ -45,8 +45,8 @@ def node_world_position(node) -> Optional[tuple[float, float, float]]:
     """The node's position in the VIEWING set's local coordinates, or None
     when it cannot be resolved.
 
-    Coordinates MUST be real numbers. `TGObject.__getattr__` hands back a
-    chainable `_Stub` for any unimplemented attribute; a stub coerces to 0.0,
+    Coordinates MUST be real numbers. An unimplemented BC method is an
+    explicit stub handing back a chainable `_Stub`; a stub coerces to 0.0,
     which would be indistinguishable from a legitimate world-origin position
     if we let it through. Returning None here is only half the guard: the
     caller (`TGSound.Play`) is what actually turns a None position into a

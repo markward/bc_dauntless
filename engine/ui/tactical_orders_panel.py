@@ -19,7 +19,8 @@ IsDisabled()/IsChosen() — we only read it.
 Sub-step 3a (widget-construction probe) found g_pTacticsStatusUIMenu /
 g_pManeuversStatusUIMenu (STCharacterMenu instances) had no
 GetFirstChild/GetNextChild override, so SDK code (and this panel) walking
-their children via TGObject.__getattr__'s truthy _Stub never terminated.
+their children via TGObject's catch-all __getattr__ (removed in Stage 4d)
+and its truthy _Stub never terminated.
 Fixed at the widget layer: engine/appc/tg_ui/st_widgets.py's
 STCharacterMenu now has real sibling traversal, mirroring
 engine/appc/target_menu.py's STTargetMenu.
@@ -107,8 +108,8 @@ class TacticalOrdersPanel(Panel):
         #
         # Every check below uses ids.implements(), NOT hasattr() — STButton
         # has no IsDisabled() method (grep engine/appc/characters.py), so
-        # hasattr(button, "IsDisabled") was VACUOUSLY True via TGObject.
-        # __getattr__'s truthy _Stub fallback (engine/core/ids.py), making
+        # hasattr(button, "IsDisabled") was VACUOUSLY True via TGObject's
+        # catch-all __getattr__ (removed in Stage 4d; it now raises), making
         # button.IsDisabled() always return a truthy stub and every row
         # collapse to enabled=False regardless of the SDK's real
         # SetEnabled/SetDisabled state (round-tripped through the REAL

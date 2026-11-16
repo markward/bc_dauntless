@@ -875,8 +875,9 @@ def _silence_ship_weapons(ship):
 
     Ship-only. Both callers hand us every member of the source set — waypoints,
     light placements and planets included — and only a ShipClass carries weapon
-    systems. isinstance, NOT hasattr: TGObject.__getattr__ returns a truthy
-    _Stub for any missing engine method, so the four getters (and the
+    systems. isinstance, NOT hasattr: before Stage 4d TGObject's catch-all
+    __getattr__ returned a truthy _Stub for any missing engine method, so the
+    four getters (and the
     GetNumChildSubsystems probe on each result) were called on every inert set
     member on every warp. That is the whole of heatmap ranks 25-28 / 40-43 /
     53-56 / 78-81 / 99-102 / 115-118."""
@@ -1620,8 +1621,8 @@ def _region_menu_path(dest_module, course_menu):
         if isinstance(node, SortedRegionMenu):
             if node.GetRegionModule() == target:
                 return [node]
-        # __dict__ read, not getattr: TGObject.__getattr__ hands back a truthy
-        # _Stub for any missing name, and iterating a _Stub never terminates.
+        # __dict__ read, not getattr: the node's own children only (iterating
+        # a _Stub never terminates).
         # STMenu stores children flat; TGPane stores (child, x, y) triples —
         # the Set Course subtree is menus, but it hangs off panes, so accept
         # both rather than depend on which one a caller hands us.

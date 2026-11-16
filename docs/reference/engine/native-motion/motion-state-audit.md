@@ -99,7 +99,7 @@ Tests that touch it (not exhaustive): rebinding is the norm (`test_collision_sus
 
 ### 1.3 `_drift_velocity` (ShipClass, TGPoint3 or absent/None, world frame)
 
-**Never set in `__init__`**: absent until a ship first loses every pod. Readers use `getattr(ship, "_drift_velocity", None)`, which only works because `TGObject.__getattr__` raises for `_`-names (`engine/core/ids.py:229-238`; its comment names this field). Not mirrored. Rebound only.
+**Never set in `__init__`**: absent until a ship first loses every pod. Readers use `getattr(ship, "_drift_velocity", None)`, which works because a missing `_` name raises AttributeError (TGObject has no `__getattr__` since Stage 4d; its old catch-all raised for `_`-names too). Not mirrored. Rebound only.
 
 | Site | Op | When |
 |---|---|---|

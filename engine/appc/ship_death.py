@@ -218,8 +218,8 @@ def _mark_dead(ship) -> None:
     gate beats on it. A ship that died did not finish its orders."""
     if hasattr(ship, "SetDead"):
         ship.SetDead()
-    # ship.__dict__.get, not getattr: a TGObject.__getattr__ stub would
-    # otherwise masquerade as a real (but empty) _ai attribute.
+    # ship.__dict__.get, not getattr: only the ship's own _ai counts (before
+    # Stage 4d a catch-all stub could masquerade as one).
     ai = ship.__dict__.get("_ai")
     if ai is not None:
         try:

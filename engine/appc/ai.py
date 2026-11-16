@@ -453,8 +453,8 @@ class ArtificialIntelligence:
         # when this node's SDK script call (leaf Update, preprocessor method,
         # GotFocus/LostFocus) raises. (type_name, message), or None when no
         # error has occurred. Recorded for inspection (the AI inspector may
-        # surface it later); always eagerly initialised so a reader never
-        # sees a TGObject.__getattr__ stub in its place.
+        # surface it later); always eagerly initialised so a reader always
+        # finds it.
         self._last_script_error: "tuple | None" = None
         type(self)._allocate_id(self)
 
@@ -1224,10 +1224,9 @@ class BuilderAI(PreprocessingAI):
         self._dependencies: list = []          # (block_name, dep_block_name)
         self._dep_objects: list = []           # (block_name, attr, value)
         # Activation state — set by ai_driver._tick_builder on first tick.
-        # Eager init, not getattr-fallback: TGObject.__getattr__ in
-        # engine/core/ids.py returns a _Stub for missing attrs (not None),
-        # so the usual `getattr(self, "_field", None) is None` idiom is
-        # broken in this codebase.
+        # Eager init, not getattr-fallback (written when TGObject's
+        # catch-all __getattr__, removed in Stage 4d, broke the
+        # `getattr(self, "_field", None) is None` idiom).
         self._activated: bool = False
         self._activation_failed: bool = False
         self._activation_error: tuple[str, str] | None = None  # (exc_type, msg)

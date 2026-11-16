@@ -82,10 +82,10 @@ class TacticalControlWindow(TGPane):
 
         def _contains_menu(container, target_menu, depth):
             """Return the container if target_menu is a direct child, else None."""
-            # __dict__ read — TGObject.__getattr__ returns a truthy _Stub
-            # for missing attributes (never the getattr default), and
-            # iterating a _Stub is infinite (__getitem__ yields stubs for
-            # every index). STButton has no _children; this must yield [].
+            # __dict__ read — the container's own children only (written
+            # when TGObject's catch-all, removed in Stage 4d, answered a
+            # truthy _Stub, and iterating a _Stub is infinite). STButton has
+            # no _children; this must yield [].
             children = container.__dict__.get("_children", [])
             for item in children:
                 # TGPane stores tuples (child, x, y); _STStylizedWindow/STMenu
@@ -487,10 +487,10 @@ class _CinematicWindow(TGEventHandlerObject):
     once FindMainWindow(MWT_CINEMATIC) returned raw None.
 
     Inherits TGEventHandlerObject (-> TGObject) purely for a real,
-    stable GetObjID() and the catch-all __getattr__ safety net.
+    stable GetObjID() and its explicit BC stubs.
 
     IsWindowActive/IsInteractive are given explicit, BC-faithful normal-
-    state answers rather than being left to the truthy _Stub catch-all:
+    state answers rather than being left to a stub's truthy _Stub:
     several SDK sites call FindMainWindow(MWT_CINEMATIC) WITHOUT a None
     guard and then query these methods directly in an OR-guard (e.g.
     Bridge/TacticalInterfaceHandlers.GotFocus, MissionLib.ExitGame) —

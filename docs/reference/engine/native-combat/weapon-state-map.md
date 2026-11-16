@@ -169,7 +169,7 @@ SDK counts exclude `App.py` (`grep -rn --include='*.py' "\.<M>("`).
 | `SetForceUpdate` | TacticalInterfaceHandlers.py:363; TacticalControlHandlers.py:130 (player fire); E8M2.py:6467 (on a warp set, not a weapon) | player key press |
 | `StartFiring` / `StopFiring` / `StopFiringAtTarget` | 6 sites in 5 files / 16 sites in 9 files (Preprocessors FireScript :173-469; StarbaseAttack.py:115; E3M1) | AI FireScript per AI update (AI tree may sleep up to 4 ticks, CLAUDE.md perf-cadence row) |
 | `IsInTargetList` | AI/PlainAI/StarbaseAttack.py:114 | per AI update |
-| `GetTargetList` | AI/PlainAI/Warp.py:415 (`pTractor.GetTargetList()[0]`). Not defined on our WeaponSystem, so it hits the `__getattr__` stub (inferred; grep of WS) | rare |
+| `GetTargetList` | AI/PlainAI/Warp.py:415 (`pTractor.GetTargetList()[0]`). Not defined on our WeaponSystem, so it hits a stub (before Stage 4d the `__getattr__` catch-all's; now the explicit BC stub where BC's class has the name; inferred; grep of WS) | rare |
 | `UpdateCharge`, `ReloadTorpedo` | 0 SDK callers. SWIG surface: `EnergyWeapon.UpdateCharge`, `PhaserBank.UpdateCharge`, `TorpedoTube.ReloadTorpedo` (SDK App.py:6440, 6510, 6029). `UpdateReload` is our own name and not SWIG. | — |
 | Set/Inc/DecNumReady, Get/SetLastFireTime, GetReloadDelay, GetMaxReady, Get/SetGroupFireMode, GetForceUpdate, GetNumTargets, IsBeamOn, Get/SetPowerSetting, GetCooldownTime | 0 SDK callers | — |
 

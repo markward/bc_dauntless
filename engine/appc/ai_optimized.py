@@ -203,8 +203,8 @@ _PHASE_FALLBACK = [0]
 
 def _phase_key(node) -> int:
     """A stable small integer identifying `node`'s ship, for phase bucketing."""
-    # __dict__, not getattr: an engine-backed node inherits TGObject.__getattr__
-    # and would hand back a truthy _Stub for a missing pCodeAI.
+    # __dict__, not getattr: the node's own pCodeAI only (written when
+    # TGObject's catch-all, removed in Stage 4d, answered a missing one).
     ai = node.__dict__.get("pCodeAI")
     get_ship = getattr(ai, "GetShip", None) if ai is not None else None
     if callable(get_ship):
@@ -638,8 +638,8 @@ def _replace_manage_power(instance):
     """Swap the SDK's ManagePower stub for the engine-side class above."""
     # Carry the ctor arg across the swap, as the native ctor does by reading
     # bConservePower off the Python instance. __dict__ lookup, not getattr:
-    # TGObject.__getattr__ hands back a truthy _Stub for missing attrs, so
-    # getattr's default would never fire on an engine-backed instance.
+    # the instance's own constructor argument only (written when TGObject's
+    # catch-all, removed in Stage 4d, kept getattr's default from firing).
     params = getattr(instance, "__dict__", {})
     return ManagePower(params.get("bConservePower", 0))
 

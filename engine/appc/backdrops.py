@@ -100,8 +100,8 @@ class Backdrop(ObjectClass):
         # In real BC this regenerates the sphere mesh with the configured
         # poly count and UV mapping. We defer all geometry to the
         # renderer (cached & shared per-poly_count across all backdrops),
-        # so this is a no-op. Listed explicitly rather than caught by
-        # ObjectClass.__getattr__ so the name shows up in code search.
+        # so this is a no-op. Listed explicitly (it was once caught by
+        # TGObject's catch-all) so the name shows up in code search.
         return None
 
 

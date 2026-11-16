@@ -32,8 +32,8 @@ _warned = set()    # (leaf, part name)
 
 
 def _has_parent_api(obj):
-    # type(), not hasattr: TGObject.__getattr__ vends a truthy stub for any
-    # unknown name, so hasattr is vacuously true on a real object.
+    # type(), not hasattr on the instance: the class answers whether the
+    # API is there (before Stage 4d a catch-all made hasattr vacuously true).
     return hasattr(type(obj), "GetPhysicalParent")
 
 

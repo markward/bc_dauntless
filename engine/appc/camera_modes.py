@@ -169,8 +169,9 @@ def _target_alive(obj):
     # Waypoints / PlacementObjects don't implement IsDying (it is
     # DamageableObject surface) and never die -- they are the Source of every
     # placement/zoom camera shot, so they must read as alive. Ask the MRO:
-    # neither getattr-with-default nor hasattr can answer that on a TGObject,
-    # whose __getattr__ hands back a truthy recursive _Stub. (This used to
+    # neither getattr-with-default nor hasattr can answer that on a TGObject
+    # whose class has the BC name as a stub (a truthy recursive _Stub; before
+    # Stage 4d any missing name did, through a catch-all). (This used to
     # sniff the returned value for isinstance(_Stub), which worked but called
     # a stub on the camera target every frame -- Waypoint.IsDying, rank 4 of
     # docs/stub_heatmap.md.)
@@ -273,8 +274,8 @@ def _target_radius(obj, default=1.0):
     unscaled base radius would sit inside the drawn hull. A rock uses
     its effective radius (hull-radius fallback). That BC's own camera includes
     the scale is INFERRED, not RE'd (spec 2026-10-20-target-zoom-fit §6).
-    Asks the MRO — a TGObject's __getattr__ hands back a truthy recursive
-    _Stub, so hasattr/getattr cannot answer this (same reasoning as
+    Asks the MRO — an unimplemented BC method is an explicit stub handing
+    back a truthy recursive _Stub, so hasattr/getattr cannot answer this (same reasoning as
     _target_alive above)."""
     from engine.core.ids import implements
     if not implements(obj, "GetRadius"):
@@ -484,8 +485,9 @@ def _target_velocity(obj):
     """(vx, vy, vz) world velocity in GU/s, or zeros when the object has no
     real GetVelocityTG (it is PhysicsObjectClass surface, so waypoints and
     placements lack it). Asks the MRO for the same reason _target_alive does:
-    a TGObject's __getattr__ hands back a truthy _Stub whose arithmetic
-    silently collapses to 0, so hasattr/getattr cannot answer this."""
+    a stub (an explicit BC stub; before Stage 4d, the catch-all's) hands
+    back a truthy _Stub whose arithmetic silently collapses to 0, so
+    hasattr/getattr cannot answer this."""
     from engine.core.ids import implements
     if not implements(obj, "GetVelocityTG"):
         return (0.0, 0.0, 0.0)

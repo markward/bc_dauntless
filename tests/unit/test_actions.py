@@ -830,12 +830,12 @@ def test_unplayed_character_action_abort_does_not_cut_unrelated_audio(monkeypatc
     registered/master action.
 
     CORRECTION vs the path first suspected: TGSequence.Stop() does **not**
-    reach this. `hasattr(action, "Stop")` is vacuously True for ANY
-    TGObject lacking a genuine Stop() override -- TGObject.__getattr__ hands
-    back a truthy _Stub for any unknown name (engine/core/ids.py:121-126,
-    the exact "never grep/hasattr for Appc surface" trap this project's own
-    docs warn about) -- so Stop()'s per-step dispatch always takes the
-    `action.Stop()` branch (a no-op stub) for a CharacterAction, never
+    reach this. When written, `hasattr(action, "Stop")` was vacuously True
+    for ANY TGObject lacking a genuine Stop() override -- TGObject's
+    catch-all __getattr__ (removed in Stage 4d) handed back a truthy _Stub
+    for any unknown name, the exact "never grep/hasattr for Appc surface"
+    trap this project's own docs warn about -- so Stop()'s per-step dispatch
+    took the `action.Stop()` branch (a no-op stub) for a CharacterAction, never
     `action.Abort()`. Verified empirically with a spy on
     `CharacterAction.Abort` across a real `TGSequence.Stop()` call: zero
     invocations. Tested directly against `.Abort()` here instead, which is

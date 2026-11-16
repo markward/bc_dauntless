@@ -18,9 +18,9 @@ _next_widget_id = 0
 def ensure_widget_id(widget) -> int:
     """Assign (once) and return the widget's stable per-process id.
 
-    Reads via __dict__ — TGObject.__getattr__ returns a _Stub (not raising
-    AttributeError) for missing attributes, so a plain getattr-with-default
-    would never see the default and would return the stub as the id.
+    Reads via __dict__: the widget's own id only (written when TGObject's
+    catch-all, removed in Stage 4d, returned a _Stub for a missing
+    attribute, so getattr-with-default never saw the default).
     """
     global _next_widget_id
     wid = widget.__dict__.get("_widget_id")
@@ -80,8 +80,7 @@ class TGPane(TGEventHandlerObject):
         # engine/ui/ship_display_panel.py's ShipDisplayPanel) that implement
         # their own SetPosition/GetLeft/Layout and never opt into resolver
         # state. Only seed resolver state on real TGPane widgets — isinstance,
-        # not hasattr/getattr, because TGObject.__getattr__ vends a truthy
-        # _Stub for missing attributes on other engine base classes too.
+        # not hasattr/getattr: resolver state belongs to TGPane only.
         if isinstance(child, TGPane):
             child._ensure_layout_state()
             child._local_left = float(x)
@@ -95,9 +94,9 @@ class TGPane(TGEventHandlerObject):
 
     # ── SDK child-iteration API ──────────────────────────────────────────────
     # StylizedWindow.py walks panes with GetFirstChild/GetNextChild (its local
-    # GetChildren helper). These must exist as real methods: a missing name
-    # resolves to a truthy _Stub via TGObject.__getattr__ and the SDK's
-    # `while pChild:` loop never terminates.
+    # GetChildren helper). These must exist as real methods: as stubs they
+    # answer a truthy _Stub and the SDK's `while pChild:` loop never
+    # terminates.
 
     def GetFirstChild(self):
         return self._children[0][0] if self._children else None
@@ -191,10 +190,10 @@ class TGPane(TGEventHandlerObject):
     #   _abs_rect        : resolved absolute Rect (None until Layout runs)
     #   _align_spec      : optional (other, my_anchor, other_anchor) for AlignTo
     def _ensure_layout_state(self):
-        # Reads via __dict__, NOT hasattr: TGObject.__getattr__ (engine/core/ids.py)
-        # returns a truthy _Stub for any missing attribute instead of raising
-        # AttributeError, so hasattr(self, "_local_left") is always True and this
-        # guard would never initialize state. See ensure_widget_id() above for
+        # Reads via __dict__, NOT hasattr: written when TGObject's catch-all
+        # (removed in Stage 4d) returned a truthy _Stub for any missing
+        # attribute, so hasattr(self, "_local_left") was always True and this
+        # guard never initialized state. See ensure_widget_id() above for
         # the same gotcha on widget ids.
         if "_local_left" not in self.__dict__:
             self._local_left = 0.0
@@ -389,7 +388,7 @@ class TGParagraph(TGPane):
     # TGParagraph_SetStringW); only the W form was aliased, so
     # CinematicInterfaceHandlers.UpdateCameraModeText:255 -- which creates its
     # caption paragraph once and thereafter only calls SetString -- silently
-    # hit TGObject.__getattr__'s _Stub and froze the cinematic camera-mode
+    # hit TGObject's catch-all _Stub (since removed) and froze the cinematic camera-mode
     # caption on the first mode the player selected.
     SetStringW = SetText
     SetString = SetText

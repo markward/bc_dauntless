@@ -2,9 +2,9 @@
 
 All three regressions here were found by the post-implementation code review and
 proven by execution, not by reading. They share one root cause: in this codebase
-a wrong value does NOT raise. TGObject.__getattr__ (engine/core/ids.py:125)
-hands back a truthy, callable _Stub for any missing attribute, and _Stub's
-comparisons return False while its coercions return 0/0.0. So a broken guard
+a wrong value did NOT raise. TGObject's catch-all __getattr__ (removed in
+Stage 4d) handed back a truthy, callable _Stub for any missing attribute, and
+_Stub's comparisons return False while its coercions return 0/0.0. So a broken guard
 silently inverts instead of blowing up.
 """
 import pytest

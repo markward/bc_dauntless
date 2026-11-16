@@ -281,8 +281,8 @@ class ShipClass(DamageableObject):
         # Setpoints are AI-written; _current_* are integrator-owned and
         # ramp toward those setpoints each tick.
         # Setpoints default to None (no AI input yet) — explicitly stored
-        # as real instance attrs so getattr() returns None instead of the
-        # TGObject __getattr__ _Stub fallback. The integrator's
+        # as real instance attrs so getattr() returns None (written when
+        # TGObject's catch-all answered a _Stub instead). The integrator's
         # no-setpoint early-out depends on this.
         self._speed_setpoint = None
         self._target_angular_velocity_setpoint = None
@@ -300,8 +300,8 @@ class ShipClass(DamageableObject):
         # Active in-system warp: a warp_flight.WarpFlight while the ship is
         # warping, else None. Written by begin_warp_flight (InSystemWarp and
         # the player's dashes), advanced per tick by warp_flight.step,
-        # aborted by StopInSystemWarp / SetAI / ClearAI. Eager-init (real
-        # attr, not the truthy TGObject __getattr__ _Stub) — the integrator
+        # aborted by StopInSystemWarp / SetAI / ClearAI. Eager-init (a real
+        # attr) — the integrator
         # branches on it every tick.
         self._insystem_warp_transit = None
 

@@ -996,9 +996,9 @@ int enabled_exact() {
 // TypeError for a state-2 point, a mirror failure -- is handed to
 // PyObject_GetAttr instead, which runs the descriptor itself: the fast
 // replica ran no Python, so the re-read is unobservable, and the error is
-// then exactly Python's (its __context__, and what follows it: an engine
-// object's AttributeError goes on to TGObject.__getattr__, which raises a
-// fresh one for an underscore name).
+// then exactly Python's (its __context__, and what follows it: a class with
+// a __getattr__ of its own, TGModelProperty's, runs it; an engine object has
+// none since Stage 4d, so its AttributeError stands).
 //
 // Each read returns what the descriptor returned, in the form that avoids an
 // allocation on the row path: 1 = the row's value (in *row / xyz / *vals);

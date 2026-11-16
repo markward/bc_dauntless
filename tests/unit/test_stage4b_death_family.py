@@ -296,7 +296,7 @@ def test_every_mode_and_life_time(mode, life, monkeypatch):
 @pytest.mark.parametrize("enabled", [True, False])
 def test_every_inheriting_class_agrees_on_a_bare_instance(enabled, monkeypatch):
     """`cls.__new__(cls)`: no row, nothing in the dict: the descriptor's
-    AttributeError, then TGObject.__getattr__'s."""
+    AttributeError (TGObject has no __getattr__ since Stage 4d)."""
     _import_engine()
     monkeypatch.setattr(nc, "_enabled", enabled)
     n = 0

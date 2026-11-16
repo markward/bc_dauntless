@@ -67,8 +67,7 @@ def enable_object(obj) -> None:
 def is_dark(obj) -> bool:
     if not _glow_enabled:
         return True
-    # __dict__, never getattr: TGObject.__getattr__ hands back a truthy stub
-    # for a missing attribute.
+    # __dict__, never getattr: the object's own stamp only.
     return getattr(obj, "__dict__", {}).get(_ATTR) == _epoch
 
 

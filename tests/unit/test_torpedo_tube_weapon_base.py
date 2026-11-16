@@ -3,9 +3,9 @@
 sdk/Build/scripts/App.py:5758  class Weapon(ShipSubsystem)
 sdk/Build/scripts/App.py:5988  class TorpedoTube(Weapon)
 
-NOTE: every assertion here walks the MRO rather than using hasattr().
-TGObject.__getattr__ (engine/core/ids.py:125) returns a truthy _Stub for ANY
-missing attribute, so hasattr() is vacuously True on every subsystem and would
+NOTE: every assertion here walks the MRO rather than using hasattr(). An
+unimplemented BC method is an explicit stub (before Stage 4d, TGObject's
+catch-all __getattr__ answered ANY missing attribute), so hasattr() could
 make these tests pass even if the re-parent had not happened.
 """
 from engine.appc.subsystems import (
@@ -15,7 +15,7 @@ from engine.appc.subsystems import (
 
 def _mro_has(cls, name: str) -> bool:
     """True only if `name` is a REAL attribute on some class in the MRO.
-    Bypasses TGObject.__getattr__'s _Stub catch-all."""
+    Stubs (marked functions) count too: the check is the class layout."""
     return any(name in klass.__dict__ for klass in cls.__mro__)
 
 

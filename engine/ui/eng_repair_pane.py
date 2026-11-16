@@ -33,8 +33,8 @@ def _row(sub, register) -> dict:
     }
     # `sub` is a ShipSubsystem, not a TG widget — it carries no _highlighted
     # flag, so its node["highlighted"] is always False. apply() reads __dict__
-    # rather than getattr precisely so that stays False instead of picking up
-    # a truthy TGObject.__getattr__ stub.
+    # rather than getattr precisely so that stays False (before Stage 4d a
+    # getattr could pick up TGObject's catch-all truthy stub).
     ui_attention.apply(row, wid, sub)
     return row
 

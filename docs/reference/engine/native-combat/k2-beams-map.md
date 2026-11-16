@@ -270,7 +270,7 @@ if _cheats.disable_npc_shields_active():                                # dev_co
 return True
 ```
 
-On a non-ship target, `getattr(ship, "GetCloakingSubsystem", None)` and friends go through `TGObject.__getattr__` stubs, so the result is stub-driven. Native must fall back for such targets.
+On a non-ship target, `getattr(ship, "GetCloakingSubsystem", None)` and friends went through `TGObject.__getattr__` stubs (a catch-all, removed in Stage 4d; now an explicit BC stub where BC's class has the name, else getattr's default), so the result is stub-driven. Native must fall back for such targets.
 
 `shield_bubble_entry(ship, ray_origin, ray_direction, max_dist)`:
 

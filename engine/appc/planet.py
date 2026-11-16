@@ -386,9 +386,8 @@ class ProximityManager:
         self._objects: list = []
         # The cached candidate list (_cached); None until the first query.
         self._cand = None
-        # Eager init — TGObject.__getattr__ returns a truthy _Stub for
-        # missing attrs, so the lazy `getattr(..., None)` idiom would
-        # mis-resolve.  See engine/appc/events.py TGPythonInstanceWrapper.
+        # Eager init (written when TGObject's catch-all, removed in Stage
+        # 4d, made the lazy `getattr(..., None)` idiom mis-resolve).
         self._proximity_checks: list = []
 
     def AddObject(self, obj) -> None:

@@ -343,8 +343,8 @@ class _NotDying:
 def test_target_alive_waypoint_reads_alive():
     # A Waypoint does not implement IsDying (DamageableObject surface) and
     # never dies, so it must read as alive. Decided on the MRO: hasattr /
-    # getattr cannot answer it, because TGObject.__getattr__ hands back a
-    # truthy _Stub for any unknown engine name.
+    # getattr cannot answer it where the class has the BC name as a stub (a
+    # truthy _Stub; before Stage 4d any unknown name was one).
     assert _target_alive(Waypoint()) is True
 
 

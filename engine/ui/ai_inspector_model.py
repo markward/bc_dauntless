@@ -233,8 +233,8 @@ def serialize_ai_tree(ai) -> dict:
 def _has_attr_chain(obj, name: str) -> bool:
     """hasattr but only counting real instance/class attrs.
 
-    Some engine objects use __getattr__ stubs that make hasattr always
-    True; AI nodes don't, but be explicit about what we probe so the
+    An engine object answers hasattr True for a BC method it does not
+    implement (an explicit stub, engine/core/app_surface.py); AI nodes don't, but be explicit about what we probe so the
     branch selection above is unambiguous."""
     return name in getattr(obj, "__dict__", {}) or hasattr(type(obj), name)
 
@@ -318,7 +318,8 @@ def _defence_report(ship) -> dict:
 def _num(fn) -> Optional[float]:
     """Call a getter and keep the result only if it is a real number.
 
-    TGObject.__getattr__ hands back a truthy _Stub for any missing method, and
+    An unimplemented BC method is an explicit stub returning a truthy _Stub
+    (before Stage 4d, any missing name did, through a catch-all), and
     int(stub) is 0 -- which is how the first version of this report printed
     "ammo 0, can_fire True" for every ship. A value that is not a number is
     reported as None (unknown), never coerced.

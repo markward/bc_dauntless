@@ -42,7 +42,7 @@ def _query_hull_percentage(ship) -> int:
                 hull = None
         if hull is None:
             # A TGObject with no hull (a planet, a ship before its hardpoint
-            # loads) reads 0%, NOT the 100 above: TGObject's catch-all
+            # loads) reads 0%, NOT the 100 above: before Stage 4d TGObject's catch-all
             # answered GetHull / GetHullSubsystem with a stub hull whose
             # percentage coerced to 0. Kept as it was (Stage 4d R1); whether
             # it should read 100 is a separate decision.
@@ -148,8 +148,8 @@ def _query_has_shields(ship) -> bool:
     if ship is None:
         return False
     if isinstance(ship, TGObject) and not implements(ship, "GetShields"):
-        # A TGObject with no shield getter (a planet) reads True: TGObject's
-        # catch-all answered with a stub generator whose HasShields() was
+        # A TGObject with no shield getter (a planet) reads True: before Stage
+        # 4d TGObject's catch-all answered with a stub generator whose HasShields() was
         # truthy. Kept as it was (Stage 4d R1); its shield bar reads 0%
         # (_query_shield_percentage). Whether a planet should show the bar
         # at all is a separate decision.

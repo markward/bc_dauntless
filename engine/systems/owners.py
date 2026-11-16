@@ -11,9 +11,10 @@ shuttles: a battle-damaged shuttle goes back DOCKED, out of the world) sets
 `restores_after_battle = True`; the battle restore then neither records nor
 rebuilds those objects, it only keeps them out of BC's end-of-battle sweep.
 
-The tag lives in the object's `__dict__` and is only ever read from there:
-`TGObject.__getattr__` answers unknown names with a truthy stub, so a getattr
-read could make an untagged object look owned.
+The tag lives in the object's `__dict__` and is only ever read from there
+(written when TGObject's catch-all `__getattr__`, removed in Stage 4d,
+answered unknown names with a truthy stub that made an untagged object look
+owned).
 """
 from __future__ import annotations
 

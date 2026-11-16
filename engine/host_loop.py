@@ -7485,8 +7485,8 @@ def _process_object_deletions() -> None:
     to clear the battle; without this they linger in the set and on screen.
     After removal the per-tick reconciliation tears down their render instances.
     The flag is the set index's (native App layer Stage 4c Task 6; our
-    design): the truth of ``__dict__["_delete_me"]`` (never getattr, so a
-    TGObject __getattr__ _Stub can never masquerade as a truthy flag), read
+    design): the truth of ``__dict__["_delete_me"]`` (never getattr, the old
+    walk's read; no stub can masquerade as a truthy flag), read
     at the set door and pushed by SetDeleteMe, its only writer. Nothing
     flagged is one native read. Otherwise each set's flagged identifiers are
     read WHEN THE PASS REACHES THE SET, in slot order, as the old walk of its
@@ -8501,8 +8501,8 @@ def _compute_camera(view_mode, director, *, player, dt, pose_of=None) -> tuple:
 
 def _player_forward_speed_gups(player, rot) -> float:
     """velocity · ship-forward (rot.GetCol(1)) in GU/s — negative astern —
-    or 0 when the object has no real velocity surface (a TGObject's
-    __getattr__ hands back a truthy stub, so ask the MRO)."""
+    or 0 when the object has no real velocity surface (an unimplemented
+    BC method is an explicit stub, so ask the MRO)."""
     from engine.core.ids import implements
     if player is None or not implements(player, "GetVelocityTG"):
         return 0.0
@@ -8866,10 +8866,11 @@ def realize_set(controller, r, set_obj, *, is_bridge: bool,
         carrier = set_obj
         nif = set_obj.GetBackgroundModelNIF()
 
-    # NOTE: use __dict__, not getattr — the comm carrier is a SetClass whose
-    # __getattr__ returns a truthy _RendererStub for any unknown attribute, so
-    # getattr(carrier, "render_instance", None) would NEVER be None and the
-    # room geometry would never realize. __dict__ sees only real attributes.
+    # NOTE: use __dict__, not getattr — the comm carrier is a SetClass, whose
+    # catch-all __getattr__ (removed in Stage 4d) returned a truthy
+    # _RendererStub for any unknown attribute, so getattr(carrier,
+    # "render_instance", None) was NEVER None and the room geometry never
+    # realized. __dict__ sees only real attributes.
     if nif and carrier.__dict__.get("render_instance") is None:
         if is_bridge and controller.bridge_instance is not None:
             try:

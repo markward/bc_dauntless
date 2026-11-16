@@ -92,7 +92,7 @@ def begin(rock, killer=None) -> None:
 def _is_immovable(obj) -> bool:
     """A Planet (moons and suns included), or anything whose class says it is
     immobile (SetStatic / SetStationary ships). Class-level lookup, not
-    getattr on the instance: TGObject.__getattr__ vends a truthy _Stub."""
+    getattr on the instance: the class answers what it implements."""
     from engine.appc.planet import Planet
     if isinstance(obj, Planet):
         return True

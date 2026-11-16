@@ -415,7 +415,7 @@ class STTargetMenu(STTopLevelMenu):
 
         Defensive on both attributes: `_children` is a property, so anything
         that reads it during base-class construction would land here before
-        __init__ finishes. TGObject.__getattr__ raises for _private names, so
+        __init__ finishes. A missing _private name raises AttributeError, so
         getattr-with-default is the guard that works.
         """
         cache = getattr(self, "_row_cache", None)
@@ -557,9 +557,10 @@ class STTargetMenu(STTopLevelMenu):
         are iterated and each gets a child STMenu row under the ship row.
 
         Silently no-ops when ``ship`` is not a ``ShipClass`` instance.
-        Reason: ``TGObject.__getattr__`` returns ``_Stub()`` for any
-        missing attribute, so ``hasattr(obj, "StartGetSubsystemMatch")``
-        is True for every TGObject subclass — including the bridge
+        Reason: before Stage 4d ``TGObject``'s catch-all ``__getattr__``
+        returned ``_Stub()`` for any missing attribute, so
+        ``hasattr(obj, "StartGetSubsystemMatch")`` was True for every
+        TGObject subclass — including the bridge
         interior ObjectClass in the "bridge" set on this codebase.
         Iterating subsystems on such a stub leads to an infinite loop
         (``_Stub() is not None`` is True). The isinstance check rejects
@@ -766,7 +767,8 @@ def _reset_target_menu_singleton() -> None:
 # ── Lenient cast helpers ─────────────────────────────────────────────────────
 
 def STSubsystemMenu_Cast(obj):
-    """Mirrors STMenu_Cast lenient pass-through in characters.py."""
+    """Mirrors STMenu_Cast lenient pass-through in characters.py (a
+    passed-through object answers only its own BC surface: see there)."""
     if isinstance(obj, STSubsystemMenu):
         return obj
     if obj is None:

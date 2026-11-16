@@ -73,8 +73,9 @@ def test_stub_event_type_is_recorded_for_instance_level_registrar(monkeypatch):
 
 
 def test_stub_event_type_guard_holds_for_core_ids_stub(monkeypatch):
-    """engine.core.ids._Stub is the OTHER stub hierarchy (vended by
-    TGObject.__getattr__ for any unimplemented Appc method, e.g. an event
+    """engine.core.ids._Stub is the OTHER stub hierarchy (vended by an
+    explicit BC stub, before Stage 4d by TGObject's catch-all __getattr__,
+    for an unimplemented Appc method, e.g. an event
     type read off a real engine object rather than an App.ET_* constant). It
     has NO `_name` attribute -- it stores its name at `_stub_name` -- so
     `getattr(event_type, "_name", None)` triggers `_Stub.__getattr__`, which

@@ -235,7 +235,8 @@ def test_add_backdrop_assigns_name_to_object():
 
 
 def test_set_unrelated_renderer_methods_still_stub():
-    """Regression: catch-all _RendererStub still handles non-light methods."""
+    """Regression: SetClass's BC stubs (a _RendererStub each, once a
+    catch-all) still handle non-light methods."""
     pSet = App.SetClass_Create()
     # SetBackgroundModel is now implemented — call succeeds and records state.
     pSet.SetBackgroundModel("data/Models/Sets/X.nif", 0, 0, 0)
@@ -425,8 +426,8 @@ def test_get_targetable_objects_keeps_objects_with_no_istargetable_at_all():
     """The property default is permissive (properties.py:260), and an object
     that cannot answer must not silently vanish from the list — the same
     treatment camera_modes._target_alive gives a missing IsDying. Asked via
-    engine.core.ids.implements: hasattr() cannot answer it, because
-    TGObject.__getattr__ vends a truthy _Stub for every unknown name."""
+    engine.core.ids.implements: hasattr() cannot answer it where the class
+    has the BC name as a stub (before Stage 4d, every unknown name)."""
     from engine.core.ids import TGObject
 
     class _Bare(TGObject):
@@ -549,9 +550,10 @@ def test_get_nav_points_excludes_placements_not_flagged():
 
 
 def test_get_nav_points_excludes_ships():
-    """A ShipClass does not implement IsNavPoint, so TGObject.__getattr__ vends
-    a truthy _Stub for it — a hasattr/getattr filter would bill every ship in
-    the set as a nav point. Must be asked via engine.core.ids.implements."""
+    """A ShipClass does not implement IsNavPoint, so a stub answers it (an
+    explicit BC stub, or before Stage 4d TGObject's catch-all) with a truthy
+    _Stub — a hasattr/getattr filter would bill every ship in the set as a
+    nav point. Must be asked via engine.core.ids.implements."""
     from engine.appc.placement import Waypoint
 
     s = SetClass_Create()

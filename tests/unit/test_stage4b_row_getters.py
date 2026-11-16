@@ -218,8 +218,8 @@ def test_a_never_set_velocity_row_reads_the_rows_zeros(mode, monkeypatch):
 
 
 def test_a_bare_object_has_no_velocity():
-    """No row and nothing in the dict: the descriptor's AttributeError, then
-    TGObject.__getattr__'s for an underscore name (what Python raises)."""
+    """No row and nothing in the dict: the descriptor's AttributeError (what
+    Python raises; TGObject has no __getattr__ since Stage 4d)."""
     o = PhysicsObjectClass.__new__(PhysicsObjectClass)
     o.__dict__["_obj_id"] = -1
     out = _assert_same(o, ("PhysicsObjectClass", "GetVelocityTG"), "bare")

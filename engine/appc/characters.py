@@ -160,8 +160,9 @@ class STMenu(ObjectClass):
         self._focus = False
         # BC puts SetHighlighted on the TGUIObject base (sdk App.py:1293), so
         # submenu rows are highlightable too, not just leaf buttons. Without
-        # this, TGObject.__getattr__ answered SetHighlighted() with a silent
-        # _Stub and a submenu target could never light up.
+        # this, TGObject's catch-all (removed in Stage 4d) answered
+        # SetHighlighted() with a silent _Stub and a submenu target could
+        # never light up.
         self._highlighted = False
         self._event = None
 
@@ -283,7 +284,8 @@ class STMenu(ObjectClass):
         (tools/probes/results/q13b_method_surface.txt) carries RemoveItem +
         RemoveItemW on STMenu and every ST menu subclass; SWIG binds them at
         sdk/Build/scripts/App.py:7728-7729. Neither existed here, so both fell
-        through TGObject.__getattr__ to a truthy _Stub.
+        through TGObject's catch-all __getattr__ (since removed) to a truthy
+        _Stub.
 
         Bridge/ScienceMenuHandlers.ExitedSet:227 removes a departed object's
         row from Science -> "Scan Object" with this, and PropertyChange:277
@@ -414,7 +416,10 @@ def STMenu_Cast(obj):
     casting would return None and crash the next call.  Pass-through keeps
     the chain alive: real STMenu instances cast cleanly, NamedStub-style
     objects flow through unchanged so their ``__getattr__`` absorbs the
-    subsequent ``Close()`` / ``SetDisabled()`` calls.
+    subsequent ``Close()`` / ``SetDisabled()`` calls. Any other object also
+    flows through, and since Stage 4d answers only its own class's BC names:
+    a follow-up call outside them raises AttributeError (BC would crash on
+    that wrong-class cast too).
     """
     if isinstance(obj, STMenu):
         return obj
@@ -1354,9 +1359,8 @@ class CharacterClass(ObjectClass):
         # targeting the CHARACTER (kind="character") — distinguishable from a
         # bridge-set node (kind="object"). A multi-action TurnCaptain sequence
         # interleaves the officer's body clip (character node) with the chair
-        # clip (bridge node); capture picks the character action. (__dict__.get
-        # avoids TGObject.__getattr__ returning a truthy _Stub for the unset
-        # attribute.)
+        # clip (bridge node); capture picks the character action. (__dict__.get:
+        # the unset attribute reads None.)
         node = self.__dict__.get("_anim_node")
         if node is None:
             from engine.appc.anim_node import TGAnimNode
@@ -1365,8 +1369,8 @@ class CharacterClass(ObjectClass):
         return node
 
     # ── Speaking-state queries (Phase 1: never speaking) ────────────────────
-    # NOTE: this explicit method must exist — the Get* data-bag in __getattr__
-    # (below) would otherwise intercept GetLastTalkTime and return None, so the
+    # NOTE: this explicit method must exist — the Get* data-bag stub
+    # (_bag_method, above) would otherwise answer GetLastTalkTime with None, so the
     # SDK idiom `GetGameTime() - GetLastTalkTime()` becomes `float - None`
     # (TypeError, swallowed by event dispatch) and the idle-chatter gate is
     # silently defeated. The bus stamps _last_talk on every accepted line.
@@ -1374,8 +1378,8 @@ class CharacterClass(ObjectClass):
         from engine.appc import crew_speech
         return crew_speech.last_talk_time(self._character_name)
 
-    # Explicit numeric getters. WITHOUT these the __getattr__ data-bag returns
-    # None for a never-set field, and `GetGameTime() - GetBlinkChance()` becomes
+    # Explicit numeric getters. WITHOUT these the data-bag stub (_bag_method)
+    # returns None for a never-set field, and `GetGameTime() - GetBlinkChance()` becomes
     # `float - None` (TypeError, swallowed by event dispatch). BC's defaults:
     # BlinkChance 0.1f (ctor), RandomAnimationChance per-character (0.75 for
     # station officers, 0.01 for guests/extras — MissionLib.py:1578).

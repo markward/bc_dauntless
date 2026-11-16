@@ -77,7 +77,8 @@ posts `Source=self`, `Destination=self.GetParentShip()` from the existing
 ammo-reserve gate in `StartFiring`. It needed a prerequisite:
 `TorpedoSystem.GetNumReady()` did not exist — only `TorpedoTube.GetNumReady()`
 did — so both SDK handlers' branch on the *system's* `GetNumReady()` resolved
-through `TGObject.__getattr__` to a truthy `_Stub` (added, counting only child
+through `TGObject.__getattr__` (a catch-all, removed in Stage 4d) to a truthy
+`_Stub` (added, counting only child
 tubes whose own `GetNumReady()` is non-zero). Deliberately torpedo-scoped
 only: both handlers also cast the source to `PhaserSystem`/`TractorBeamSystem`
 and then use neither, so posting from those gates would be observationally

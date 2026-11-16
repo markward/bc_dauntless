@@ -11,8 +11,9 @@ Ground truth is the live-engine constant dump
 Three SDK call sites read them: MissionLib.FriendlyFireHandler (excludes
 tractor hits from the friendly-fire accumulator), E3M1.AmagonHit (== PHASER)
 and E8M2.WeaponHitMatan (== TORPEDO).  The last two reach the constants at
-CLASS scope (App.WeaponHitEvent.PHASER), which never goes through
-TGObject.__getattr__ — so they must be real class attributes, not stubs.
+CLASS scope (App.WeaponHitEvent.PHASER), which never went through
+TGObject's catch-all __getattr__ (removed in Stage 4d) — so they must be
+real class attributes, not stubs.
 """
 # Their targets are duck-typed fakes with no mirror row: since native App
 # layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals

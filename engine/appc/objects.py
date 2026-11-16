@@ -74,7 +74,7 @@ class _ObjectNodeRef(_NodeStub):
         # docstring) can be tagged/positioned by its owner's real frame
         # (engine.systems.frames), not the chainable _NodeStub fallback --
         # see engine.core.ids.implements, which requires the method to be
-        # defined here, not reachable only via __getattr__.
+        # defined here, not a stub.
         owner = self._owner()
         return None if owner is None else owner.GetContainingSet()
 
@@ -159,11 +159,11 @@ class ObjectClass(TGEventHandlerObject):
         self._containing_set = None
         # Set via SetDeleteMe(1); the host loop removes flagged objects from
         # their set each tick (BC's engine deletes delete-me-flagged objects).
-        # Eager init so the host's __dict__-based read never sees a TGObject
-        # __getattr__ _Stub (which is truthy and would delete everything).
+        # Eager init so the host's __dict__-based read always finds a real
+        # bool.
         self._delete_me: bool = False
         # Whether the bridge "Hail" menu offers this object as a target. Eager
-        # init (not a __getattr__ _Stub) so IsHailable / the change-guard read
+        # init (a real bool) so IsHailable / the change-guard read
         # a real bool. See SetHailable for the ET_HAILABLE_CHANGE broadcast.
         self._hailable: bool = False
         # Whether the Science station's "Scan Object"/"Scan Target" menus offer
@@ -624,8 +624,8 @@ class ObjectClass(TGEventHandlerObject):
     # GetWorldForwardTG and its five siblings (Backward, Up, Down, Right,
     # Left: column 1, 2 or 0 of R, negated for the opposite direction) are C
     # method descriptors reading the native transform store:
-    # engine/appc/c_getters.py (Stage 4b). They must exist (not fall through
-    # __getattr__ to a truthy _Stub): QuickBattle.GenerateShips does
+    # engine/appc/c_getters.py (Stage 4b). They must exist (not be stubs
+    # answering a truthy _Stub): QuickBattle.GenerateShips does
     # pShip.AlignToVectors(player.GetWorldBackwardTG(), player.GetWorldUpTG()),
     # and stub "vectors" build a degenerate rotation.
 

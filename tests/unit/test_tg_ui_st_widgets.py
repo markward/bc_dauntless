@@ -126,7 +126,8 @@ def test_new_casts():
     assert SortedRegionMenu_Cast(m) is m
     assert SortedRegionMenu_Cast(None) is None
     # Lenient pass-through (STMenu_Cast pattern): non-matching objects flow
-    # through so SDK call chains hit TGObject's stub-absorbing __getattr__.
+    # through and answer their own class's BC names (no catch-all since
+    # Stage 4d).
     assert SortedRegionMenu_Cast(b) is b
 
 

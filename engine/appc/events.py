@@ -130,8 +130,8 @@ class TGEvent(TGObject):
         self._destination: "TGEventHandlerObject | None" = None
         self._source: "TGObject | None" = None
         self._cstring: str = ""
-        # BC's TGIEvent handled flag — see SetHandled below. Eager init so
-        # TGObject.__getattr__ can never vend a truthy _Stub for it.
+        # BC's TGIEvent handled flag — see SetHandled below. Eager init: a
+        # reader always finds a real int.
         self._handled: int = 0
 
     def SetHandled(self) -> None:
@@ -570,8 +570,9 @@ def _validate_event_type(event_type, where: str) -> bool:
     if isinstance(event_type, int):
         return True
     # Read the INSTANCE __dict__ directly -- never `getattr(event_type, ...)`
-    # for a stub-carried name. Both stub hierarchies vend a fresh truthy stub
-    # from __getattr__ for ANY missing attribute (including a wrong guess at
+    # for a stub-carried name. Both stub classes (App._NamedStub,
+    # engine.core.ids._Stub) vend a fresh truthy stub from their own
+    # __getattr__ for ANY missing attribute (including a wrong guess at
     # the name field), so a `getattr(...) or repr(...)` fallback never reaches
     # `repr`: App._NamedStub stores the name at `_name`; engine.core.ids._Stub
     # stores it at `_stub_name` (no `_name` at all) -- guessing `_name` on the
@@ -615,7 +616,8 @@ _c_getters.install(TGEventHandlerObject)
 def instance_handlers(obj, event_type) -> list:
     """The qualified names registered on `obj` for `event_type`, oldest
     first, through its public listing (GetInstanceHandlers, looked up on the
-    CLASS: a TGObject vends a stub for any missing name); [] for an object
+    CLASS: an instance lookup could meet a stub; before Stage 4d a TGObject's
+    catch-all vended one for any missing name); [] for an object
     that has none (not a TGEventHandlerObject, None, a _TopWindow). A test
     double may define its own GetInstanceHandlers."""
     get = getattr(type(obj), "GetInstanceHandlers", None)
@@ -631,9 +633,8 @@ def TGEventHandlerObject_Cast(obj):
     handler outlived its g_lInfoCloseSource row and the next close event
     raised ValueError in CloseInfoTarget (E1M2 tactical tutorial).
 
-    The surface is looked up on the CLASS, never through getattr: every
-    TGObject's __getattr__ vends a stub for any name, and a class standing
-    for a BC handler class carries a marked stub of it (our Game: BC's is a
+    The surface is looked up on the CLASS, never through getattr: a class
+    standing for a BC handler class carries a marked stub of it (our Game: BC's is a
     TGEventHandlerObject, ours is not), so `implements` (which skips stubs)
     decides. _TopWindow carries the surface without subclassing
     TGEventHandlerObject.

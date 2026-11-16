@@ -949,7 +949,8 @@ def test_microbenchmark_python_body_vs_descriptor():
                 o.__dict__
         rows.append((built,) + tuple(_ns_per_call(o) for o in objs)
                     + (_h.slot_getter_path(objs[3], Desc, "M"),))
-    # TGObject's shape: a class with a __getattr__ stub. CPython's method
+    # TGObject's shape before Stage 4d: a class with a __getattr__ stub.
+    # CPython's method
     # call fast path needs tp_getattro == PyObject_GenericGetAttr, so on such
     # a class `o.M` builds a bound method for a Python body and a C
     # descriptor alike.

@@ -177,8 +177,9 @@ def _is_offline(sub) -> bool:
     parent = getattr(sub, "_parent_subsystem", None)
     if parent is not None and getattr(parent, "_radiation_out", False) is True:
         return True
-    # implements, NOT hasattr. TGObject.__getattr__ vends a truthy _Stub for
-    # any unknown name, so hasattr was vacuously True on every subsystem and
+    # implements, NOT hasattr. Before Stage 4d TGObject's catch-all vended a
+    # truthy _Stub for any unknown name, so hasattr was vacuously True on
+    # every subsystem and
     # the guard never guarded anything -- every call fell through to
     # GetParentShip() and a full _out_of_action (two more MRO walks), including
     # for subsystems that do not define the method at all.
@@ -569,7 +570,7 @@ class ShipSubsystem(TGEventHandlerObject):
         # hardpoint names ("Port Nacelle"), so return _name, matching the
         # ObjectClass.GetDisplayName fallback. Must be defined here (not
         # inherited): ShipSubsystem extends TGEventHandlerObject, not
-        # ObjectClass, and TGObject.__getattr__ would vend a _Stub.
+        # ObjectClass, and the name would otherwise be a stub.
         return self._name
 
     def GetProperty(self):
@@ -579,7 +580,7 @@ class ShipSubsystem(TGEventHandlerObject):
         self._property = prop
         # Mirror mounting axes + position onto the subsystem so per-emitter
         # spawn position and direction-gating consult the hardpoint values
-        # rather than falling through to TGObject's stub catch-all.
+        # rather than a stub.
         if prop is None:
             return
         if hasattr(prop, "GetPosition"):
@@ -598,9 +599,9 @@ class ShipSubsystem(TGEventHandlerObject):
             u = prop.GetUp()
             if isinstance(u, TGPoint3):
                 self._up = TGPoint3(u.x, u.y, u.z)
-        # hasattr is misleading on TGObject subclasses (fallback __getattr__
-        # synthesizes Get* / Set* for any name and the synthesized getter
-        # returns None when the key isn't set).  Only mirror when the return
+        # hasattr is misleading on property templates (TGModelProperty's
+        # data-bag __getattr__ synthesizes Get* / Set* for any name and the
+        # synthesized getter returns None when the key isn't set).  Only mirror when the return
         # value matches the expected shape.
         if hasattr(prop, "GetArcWidthAngles"):
             val = prop.GetArcWidthAngles()
@@ -749,8 +750,8 @@ class ShipSubsystem(TGEventHandlerObject):
         SDK consumers: Conditions/ConditionCriticalSystemBelow.py:76 (one
         child ConditionSystemBelow per critical subsystem, keyed by this) and
         AI/Preprocessors.py:153 (FireScript's weapon-system matching). This
-        was implemented nowhere, so it fell through to TGObject.__getattr__'s
-        truthy `_Stub`, StartGetSubsystemMatch(stub) hit its `else: return
+        was implemented nowhere, so it fell through to TGObject's catch-all
+        (removed in Stage 4d) and its truthy `_Stub`, StartGetSubsystemMatch(stub) hit its `else: return
         iter(())` branch, and the caller matched zero subsystems — silently,
         forever. See engine.appc.subsystem_types for why this needs a shared
         table rather than just returning `type(self)`.
@@ -2297,8 +2298,8 @@ class ShieldSubsystem(PoweredSubsystem):
         (`ShieldClass.GetNumShields`). No SDK script calls it, which is why it
         went missing for so long, but our own consumers do.
 
-        It must exist rather than fall through to TGObject.__getattr__: the
-        _Stub that returned is TRUTHY and coerces to 0, so a caller writing
+        It must exist rather than be a stub (once TGObject's catch-all): the
+        _Stub a stub returns is TRUTHY and coerces to 0, so a caller writing
         `range(int(shields.GetNumShields()))` iterates nothing and reports an
         empty result with no error. That is what blanked the AI inspector's
         `shield_percent_by_facing` for every ship.
@@ -3304,9 +3305,9 @@ def _get_xyz(ship) -> tuple:
     the helper is safe to call against a ship that hasn't been
     positioned yet (e.g. just spawned).
 
-    ⚠️ The accessor probe is `implements()`, NOT `hasattr()`. hasattr is
-    vacuously true for all five names on every TGObject — `__getattr__` vends a
-    truthy `_Stub` — so the loop always "found" GetTranslate first, called the
+    ⚠️ The accessor probe is `implements()`, NOT `hasattr()`. hasattr was
+    vacuously true for all five names on every TGObject before Stage 4d — the
+    catch-all `__getattr__` vended a truthy `_Stub` — so the loop always "found" GetTranslate first, called the
     stub, and read `.x/.y/.z` off it as 0.0. Any TGObject whose class does not
     really define GetTranslate but does define a later accessor therefore
     resolved to the ORIGIN instead of its position. Measured, not reasoned:
@@ -3350,10 +3351,9 @@ def _get_xyz(ship) -> tuple:
                 dev_mode.log_swallowed(f"ship position via {name}", _e)
     # Last resort — direct attribute access for the simplest possible shim.
     # Dead for every ObjectClass since the TransformStore migration: it no
-    # longer has a `_position` attribute at all, and engine/core/ids.py's
-    # TGObject.__getattr__ raises AttributeError (not a truthy _Stub) for
-    # single-underscore names, so hasattr() here is a real, honest False for
-    # it. Kept for non-ObjectClass duck-typed inputs (bare fakes/test
+    # longer has a `_position` attribute at all, and a missing
+    # single-underscore name raises AttributeError (not a truthy _Stub), so
+    # hasattr() here is a real, honest False for it. Kept for non-ObjectClass duck-typed inputs (bare fakes/test
     # doubles that set `_position` directly without implementing any of the
     # accessors above) — do not delete.
     if hasattr(ship, "_position"):

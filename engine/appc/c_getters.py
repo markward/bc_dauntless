@@ -25,8 +25,8 @@ WHEN (our design; Task 3 ruling A): each defining module calls
 engine/appc/{events,objects,ships,subsystems,ai,timers}.py, App.py), so a getter exists
 from the moment its class does. Engine modules build objects at import
 (characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
-long before App.py finishes; a getter installed later would leave them a
-`__getattr__` stub. This module imports no engine class and no App, so any
+long before App.py finishes; a getter installed later would leave them an
+explicit BC stub. This module imports no engine class and no App, so any
 module can call `install` that early. `install_all()`, at the end of the
 root App.py, installs nothing: it checks every table entry is the C
 getter it names on its class (`_h.method_getter_target`: installed as that
@@ -218,7 +218,7 @@ def _row_getters() -> tuple:
                 "1 if the ship's cloak has fully engaged, else 0. Ships with "
                 "no\ncloaking subsystem are never cloaked. SDK "
                 "ShipClass.IsCloaked.\n\nMust be a real 0/1, not a truthy "
-                "__getattr__ _Stub: HelmMenuHandlers.\nShipIdentified gates "
+                "_Stub: HelmMenuHandlers.\nShipIdentified gates "
                 "hail-button creation on `not pShip.IsCloaked()`, so\na stub "
                 "suppressed the Hail button for every non-cloaking "
                 "ship/station —\ne.g. E1M2's \"Haven Facility\" never "

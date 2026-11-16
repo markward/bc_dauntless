@@ -61,8 +61,9 @@ def test_no_sensor_subsystem_returns_fallback():
 def test_a_tgobject_that_models_no_sensor_subsystem_reaches_the_fallback():
     """The capability probe must be `ids.implements`, not `hasattr`.
 
-    `TGObject.__getattr__` vends a truthy `_Stub` for any undefined method, so
-    `hasattr(obj, "GetSensorSubsystem")` is True for EVERY engine object.
+    An unimplemented BC method is an explicit stub vending a truthy `_Stub`
+    (before Stage 4d TGObject's catch-all did for any name), so
+    `hasattr(obj, "GetSensorSubsystem")` is no answer.
     An ObjectClass therefore used to get a `_Stub` back, `_is_offline(_Stub)`
     answered truthy, and the function returned 0.0 — "blind" — for an object
     that simply does not model sensors. The documented answer for that is

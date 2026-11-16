@@ -679,14 +679,14 @@ class SetClass(TGEventHandlerObject):
 
         The flag is asked via ``engine.core.ids.implements`` rather than
         hasattr/getattr-with-default, which cannot answer it on a ``TGObject``
-        (``__getattr__`` hands back a truthy ``_Stub`` for every unknown name,
-        so every ship in the set would read as a nav point). Unlike
+        (an unimplemented BC method is an explicit stub handing back a truthy
+        ``_Stub``, so every ship in the set would read as a nav point). Unlike
         ``GetTargetableObjects`` below, an object that does not implement
         ``IsNavPoint`` is EXCLUDED, not kept: nav-pointness is opt-in state
         that only a ``PlacementObject`` carries, and BC's own default is
         ``SetNavPoint(0)`` — every generated ``*_P.py`` sets it explicitly.
 
-        Must not fall through ``__getattr__``: that vends a non-iterable
+        Must not be a stub: SetClass's stub vends a non-iterable
         ``_RendererStub``, which crashes the SDK's ``for pNavPoint in
         lNavPoints`` loop — the original reason this method exists.
         """
@@ -704,8 +704,8 @@ class SetClass(TGEventHandlerObject):
 
         Consumed by CinematicInterfaceHandlers.CameraTarget:356 — F3 in
         cinematic mode — which immediately does ``range(len(lSources))`` and
-        ``lSources[i]``. Must not fall through ``__getattr__``: that vends a
-        truthy, non-iterable ``_RendererStub``, which sails past the SDK's
+        ``lSources[i]``. Must not be a stub: SetClass's stub vends a truthy,
+        non-iterable ``_RendererStub``, which sails past the SDK's
         ``if lSources:`` guard and then raises
         ``TypeError: object of type '_RendererStub' has no len()``. Same bug
         class, and the same fix, as GetNavPoints just above.
@@ -717,8 +717,8 @@ class SetClass(TGEventHandlerObject):
 
         Both filters ask the MRO via engine.core.ids.implements rather than
         hasattr/getattr-with-default, which cannot answer the question on a
-        TGObject (its ``__getattr__`` hands back a truthy ``_Stub`` for every
-        unknown name, so hasattr is vacuously True and every object would look
+        TGObject (an unimplemented BC method is an explicit stub handing back
+        a truthy ``_Stub``, so hasattr is True and every object would look
         both targetable and dying). An object that does not implement the call
         at all is kept: IsTargetable's property default is permissive
         (properties.py:260), and an object with no IsDying plainly is alive —

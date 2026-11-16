@@ -598,10 +598,9 @@ def _join_source_set(torpedo: Torpedo, kset=LIVE_SET) -> None:
     track a torpedo its PeriodicCheck can never find.
     """
     if kset is LIVE_SET:
-        # `implements`, not hasattr (source_set): on a TGObject __getattr__
-        # hands back a truthy _Stub for any unknown name, so hasattr would
-        # be vacuously True and we would call a stub and get a _Stub "set"
-        # back. This also covers the legitimate case of a source that is not
+        # `implements`, not hasattr (source_set): an unimplemented BC method
+        # is an explicit stub, so hasattr would be True and we would call a
+        # stub and get a _Stub "set" back. This also covers the legitimate case of a source that is not
         # an ObjectClass at all — the projectile-motion fixtures fire from
         # bare fakes, and BC-side a torpedo can outlive its shooter. Same
         # degradation as "source is in no set".

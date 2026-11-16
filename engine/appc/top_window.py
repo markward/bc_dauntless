@@ -262,7 +262,7 @@ class _TopWindow:
 
     # ── Focus + z-order ────────────────────────────────────────
     # Unlike the TGObject widgets, _TopWindow is a plain class with no
-    # __getattr__ stub, so missing methods raise AttributeError. QuickBattle's
+    # explicit BC stubs, so missing methods raise AttributeError. QuickBattle's
     # OpenConfigDialog/CloseConfigDialog/StartQuickBattle call these to raise
     # the config pane and restore focus; we have no rendered z-order or focus
     # ring, so focus is a stored value and the moves reorder _children.

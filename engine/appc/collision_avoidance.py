@@ -176,8 +176,9 @@ def _world_velocity(obj) -> TGPoint3:
 
     The obstacle list is every object in the set, so `obj` is regularly a
     Planet / Waypoint — an ObjectClass, with no GetVelocity (that starts at
-    PhysicsObjectClass). implements(), NOT hasattr(): TGObject.__getattr__
-    hands back a truthy _Stub for any missing engine method, so the old call
+    PhysicsObjectClass). implements(), NOT hasattr(): before Stage 4d
+    TGObject's catch-all __getattr__ handed back a truthy _Stub for any
+    missing engine method, so the old call
     reached a stub on every planet, every evaluation (heatmap ranks 7-10,
     4,924 hits). It was harmless — TGPoint3 floats its args and _Stub.__float__
     is 0.0, so the components landed on exactly the zero vector
@@ -772,9 +773,9 @@ def course_override_for(node):
     ship = ai.GetShip() if hasattr(ai, "GetShip") else None
     if ship is None:
         return None, None
-    # __dict__, not getattr: an engine-backed node inherits TGObject's
-    # __getattr__, which vends a truthy _Stub for a missing name and would make
-    # "no previous override" read as a heading.
+    # __dict__, not getattr: only the node's own override counts (written
+    # when TGObject's catch-all, removed in Stage 4d, vended a truthy _Stub
+    # that made "no previous override" read as a heading).
     prev = node.__dict__.get("vOverrideDirection") or None
     _SCAN_COUNT[0] += 1
     r = _test_course_override(ship, previous_heading=prev)

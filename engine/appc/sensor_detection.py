@@ -254,8 +254,8 @@ def _cloak_subsystem(target):
     """The target's cloaking subsystem, or None if it has none.
 
     Resolves ``GetCloakingSubsystem`` via the target's *class*, not the
-    instance: ``TGObject.__getattr__`` vends a truthy ``_Stub`` for any method
-    a class doesn't define, so a plain ``target.GetCloakingSubsystem()`` on a
+    instance: an unimplemented BC method is an explicit stub vending a
+    truthy ``_Stub`` (before Stage 4d, any undefined name did), so a plain ``target.GetCloakingSubsystem()`` on a
     non-ship (planet, station) returns a stub whose ``.IsCloaked()`` is also
     truthy — which would wrongly treat every planet as cloaked and hide it from
     the sensors. Only ShipClass defines the real method; everything else has no
@@ -318,9 +318,9 @@ def _py_effective_sensor_range(ship) -> float:
     model a sensor subsystem or carry no BaseSensorRange.
 
     The capability probe is ``ids.implements``, NOT ``hasattr``:
-    ``TGObject.__getattr__`` vends a truthy ``_Stub`` for any undefined method,
-    so ``hasattr`` is vacuously True for every engine object and a non-ship
-    used to get a ``_Stub`` back — which ``_is_offline`` then read as offline,
+    an unimplemented BC method is an explicit stub vending a truthy ``_Stub``
+    (before Stage 4d, TGObject's catch-all did for any name), so ``hasattr``
+    is True and a non-ship used to get a ``_Stub`` back — which ``_is_offline`` then read as offline,
     silently answering 0.0 ("blind") instead of the `sensorless_range_gu` dial.
     """
     sensors = (ship.GetSensorSubsystem()

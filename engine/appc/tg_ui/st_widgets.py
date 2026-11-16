@@ -41,7 +41,7 @@ class STCharacterMenu(STMenu):
     # `pChild = pMenu.GetFirstChild(); while pChild: ... pChild =
     # pMenu.GetNextChild(pChild)`. STMenu (the base class) has no
     # GetFirstChild/GetNextChild, so those calls resolved to a truthy
-    # TGObject.__getattr__ _Stub and the `while pChild:` loop never
+    # _Stub (TGObject's catch-all, since removed) and the `while pChild:` loop never
     # terminated (confirmed live: Sub-step 3a probe hung). Mirrors
     # STTargetMenu's identical override in engine/appc/target_menu.py.
     def GetFirstChild(self):
@@ -356,7 +356,7 @@ class STSubPane(TGPane):
         (QuickBattle.py:1587) and drives the Low/Medium/High radio state
         through `g_pAIMenu.GetButtonW(label).SetChosen(n)` (:2485-2487,
         :2545-2555). Without this override the lookup fell through
-        TGObject.__getattr__ to a truthy _Stub and every SetChosen was a
+        TGObject's catch-all (since removed) to a truthy _Stub and every SetChosen was a
         silent no-op.
 
         Linear scan over TGPane's `_children` rather than a parallel
@@ -496,9 +496,11 @@ def SortedRegionMenu_Cast(obj):
     """Lenient pass-through, same rationale as characters.STMenu_Cast:
     SDK chains the result without null-guarding (Systems/Utils.py:70
     `pSystemMenu.ClearInfo()`, MissionLib.py:2613 `assert pMenu`), and the
-    input is often a plain STMenu auto-vivified by GetSubmenuW. Real
-    SortedRegionMenus cast cleanly; other objects flow through so their
-    TGObject stub-__getattr__ absorbs the follow-up calls."""
+    input may be a plain STMenu (GetSubmenuW is strict: it returns an
+    existing submenu). Real SortedRegionMenus cast cleanly; other objects
+    flow through and, since Stage 4d, answer only their own class's BC
+    names: a SortedRegionMenu-only call on one raises AttributeError (BC
+    would crash on that wrong-class cast too)."""
     if isinstance(obj, SortedRegionMenu):
         return obj
     if obj is None:

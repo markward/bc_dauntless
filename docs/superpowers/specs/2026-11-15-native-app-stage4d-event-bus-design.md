@@ -43,6 +43,7 @@ Built on `ws/native-app-stage4d-events`; not merged, not live-checked.
 - An escaping error links a synthetic traceback frame (`events.py`, line 0, `_dispatch`) so locals live as long as under Python. Two known differences (documented in `event_bus.h`): `frame.clear()` does not release them, and the logged traceback lacks the `_dispatch` frame lines.
 - ~1.6 KiB of C stack per `CallNextHandler` hop; `RecursionError` on main, 1 MiB and 16 MiB threads, a crash on 512 KiB threads; real SDK chains are under 20 hops.
 - `ProcessEvent` no longer accepts the event as a keyword.
+- `_request_alert` (`engine/host_loop.py`): if the XO's `GetMenu()` ever answered a stub, the old read of the menu's handler table answered a truthy stub and the event was posted; `instance_handlers` answers `[]`, so the level is now set directly. Benign, and effectively unreachable since the Stage 4d stubs stream (`CharacterClass.GetMenu` is real; no catch-all is left).
 
 **Measurements.** None in-game (R7). The differential passed 10,000 seeds; mutation checks (C mutants) were all caught; the 20k-round leak probe was flat; A/B and golden expectations did not move. No perf number exists yet.
 

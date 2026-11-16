@@ -72,10 +72,10 @@ class SDKMirrorPanel(Panel):
     def _has_real_snapshot(child) -> bool:
         """True only if `child` defines a genuine `_snapshot` method.
 
-        A plain `hasattr(child, "_snapshot")` is fooled by every TGObject:
-        `TGObject.__getattr__` returns a `_Stub` for any attribute name, so
-        `hasattr` is always True and calling the stub yields a `_Stub` that is
-        not JSON-serializable. QuickBattle.BuildDialog adds a bare `TGPane`
+        A plain `hasattr(child, "_snapshot")` was fooled by every TGObject
+        before Stage 4d: TGObject's catch-all `__getattr__` returned a `_Stub`
+        for any attribute name, so `hasattr` was always True and calling the
+        stub yielded a `_Stub` that is not JSON-serializable. QuickBattle.BuildDialog adds a bare `TGPane`
         (g_pPane) to the TopWindow, which surfaced exactly this. Mirror
         `TGSequence._has_real_start`: walk the MRO for a real definition.
         """

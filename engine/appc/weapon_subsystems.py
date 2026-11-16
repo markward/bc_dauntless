@@ -636,8 +636,8 @@ def _play_launch_sound(mod, torp) -> None:
             if snd is not None:
                 # Torpedo.GetNode() always returns a real (weak) node -- no
                 # hasattr guard needed here (that would be the vacuous-True
-                # TGObject.__getattr__ stub trap; GetNode is a real method on
-                # Torpedo, not a stub). Prefer no attachment over a wrong
+                # stub trap; GetNode is a real method on Torpedo, not a
+                # stub). Prefer no attachment over a wrong
                 # one: only Play() once a node is in hand, so a future
                 # projectile type that can't supply one never falls back to
                 # PlaySound's origin-pin bug.
@@ -1121,7 +1121,7 @@ class Weapon(ShipSubsystem):
     def __init__(self, name: str = ""):
         super().__init__(name)
         # Seeded here, not in the subclass: IsFiring() must return a real 0 on a
-        # fresh weapon.  Without this, __getattr__ hands back a truthy _Stub.
+        # fresh weapon (IsFiring reads it).
         self._firing: bool = False
         self._target = None
         self._target_offset = None
@@ -1747,7 +1747,7 @@ class TorpedoSystem(WeaponSystem):
         Bridge/TacticalCharacterHandlers.py:223) to separate "out of
         torpedoes" from "not reloaded yet". Ours defined GetNumReady only on
         TorpedoTube (:2378), so a system-level call resolved through
-        TGObject.__getattr__ to a truthy _Stub and neither handler could take
+        TGObject's catch-all (removed in Stage 4d) to a truthy _Stub and neither handler could take
         the branch it wanted.
         """
         ready = 0
@@ -2399,7 +2399,8 @@ class PhaserBank(_EnergyWeaponFireMixin, WeaponSystem):
         and AI/Setup.py.
 
         Must return a REAL int. Undefined, this resolved to a truthy
-        `_Stub` via TGObject.__getattr__, so the condition reported every
+        `_Stub` via TGObject's catch-all (removed in Stage 4d), so the
+        condition reported every
         target as in-arc and FedAttack fired with no arc discipline at all.
         The gap was latent rather than observed — `CanHit` never appears in
         docs/stub_heatmap.md, so the path did not execute in 201 recorded runs.

@@ -243,9 +243,9 @@ def _species_key_for(ship) -> str:
 def _has_charge_model(mount) -> bool:
     """True when the mount carries an energy-weapon charge reservoir.
 
-    isinstance, NOT hasattr: TGObject.__getattr__ returns a truthy _Stub for any
-    missing attribute, so `hasattr(mount, "GetMaxCharge")` is True even for a
-    torpedo tube -- which is where rank 2 of docs/stub_heatmap.md (1.2M hits)
+    isinstance, NOT hasattr: before Stage 4d TGObject's catch-all __getattr__
+    returned a truthy _Stub for any missing attribute, so
+    `hasattr(mount, "GetMaxCharge")` was True even for a torpedo tube -- which is where rank 2 of docs/stub_heatmap.md (1.2M hits)
     came from.
 
     Charge is an EnergyWeapon concept (sdk/.../App.py:6426-6440): PhaserBank,

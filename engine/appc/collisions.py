@@ -299,8 +299,8 @@ def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":
         # rotated into world space before it can be crossed with a world-space
         # contact arm. A ship's is owned by its mirror row (Stage 3c: the read
         # is the descriptor's); a DebrisChunk's is its own attribute. getattr
-        # with a default is safe: TGObject.__getattr__ raises AttributeError
-        # for a `_` name (engine/core/ids.py), it never hands back a _Stub.
+        # with a default is safe: a missing `_` name raises AttributeError,
+        # it never hands back a _Stub.
         cav = getattr(obj, "_current_angular_velocity", None)
         if cav is not None and (cav.x or cav.y or cav.z):
             w = TGPoint3(cav.x, cav.y, cav.z)
@@ -985,8 +985,8 @@ def _emit_cloaked_collision(obj_a, obj_b) -> None:
     cloaked or cloaking ship.  Raise-safe; the source is the cloaked ship."""
     import App
     for cloaked, other in ((obj_a, obj_b), (obj_b, obj_a)):
-        # Resolve on the class: TGObject.__getattr__ returns truthy stubs for
-        # missing methods, which would make planets look cloaked (#6).
+        # Resolve on the class: a stub (before Stage 4d, TGObject's
+        # catch-all) returns truthy stubs, which made planets look cloaked (#6).
         getter = getattr(type(cloaked), "GetCloakingSubsystem", None)
         if getter is None:
             continue
@@ -1122,8 +1122,7 @@ def resolve_collisions(objects, ship_instances=None, dt: float = 0.0):
     # has no slot -- reading `o._xform` on one raised AttributeError here,
     # inside tick_collisions, which host_loop.run() does not guard, so the
     # first severed chunk took the whole frame loop down. __dict__ probe,
-    # not hasattr: TGObject.__getattr__ vends a truthy _Stub for any unknown
-    # name, which would hand get_positions a non-handle.
+    # not hasattr: only an object's own handle may reach get_positions.
     stored = [o for o in objects if "_xform" in o.__dict__]
     positions = get_store().get_positions([o._xform for o in stored])
     by_id = {id(o): TGPoint3(*p) for o, p in zip(stored, positions)}

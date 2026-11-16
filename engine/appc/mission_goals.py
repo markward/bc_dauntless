@@ -8,7 +8,8 @@ BC's goal system has three entry points, all of which bottom out on the XO
   * ``MissionLib.DeleteAllGoals`` (pure Python) — ``KillChildren()``.
 
 Our ``Episode`` never implemented ``RegisterGoal``/``RemoveGoal`` (they fell
-through ``TGObject.__getattr__`` to a silent ``_Stub``), so objectives never
+through ``TGObject``'s catch-all ``__getattr__``, since removed, to a silent
+``_Stub``), so objectives never
 appeared and the mission's goal calls were no-ops. This module replicates the
 ``RegisterGoal`` side — the one Episode method ``AddGoal`` drives — and shares
 the submenu/label lookup so the button labels match what ``RemoveGoal`` looks

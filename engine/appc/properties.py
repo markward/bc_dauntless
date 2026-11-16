@@ -444,7 +444,8 @@ class WeaponProperty(SubsystemProperty):
     """Base for every emitter template. Stores the per-emitter body-frame
     basis (Direction = forward / firing axis, Up = arc-plane normal,
     Right = side axis) so SetDirection / SetRight / SetOrientation calls
-    from hardpoints land in typed slots rather than TGObject's catch-all.
+    from hardpoints land in typed slots rather than TGModelProperty's
+    data bag.
     """
     def __init__(self, name: str = ""):
         super().__init__(name)

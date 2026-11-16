@@ -169,8 +169,8 @@ def on_reclassified(obj) -> None:
 def _delete_me(obj) -> bool:
     """The SetDeleteMe flag as the old per-member deletion pass read it
     (tests/helpers/oracle_host_walks.py): the truth of
-    ``__dict__["_delete_me"]`` (never getattr: a TGObject __getattr__ _Stub
-    is truthy)."""
+    ``__dict__["_delete_me"]`` (never getattr: the instance's own flag
+    only)."""
     d = getattr(obj, "__dict__", None)
     return False if d is None else bool(d.get("_delete_me", False))
 

@@ -60,7 +60,7 @@ for ship in ships_list:
 - Getters: `ShipClass.GetPhaserSystem/GetPulseWeaponSystem/GetTractorBeamSystem/GetTorpedoSystem` (ships.py:1077/1079/1081/1075) return `_phaser_system`, `_pulse_weapon_system`, `_tractor_beam_system`, `_torpedo_system`.
 - `hasattr(sys_, "_can_engage")`:
   - It is True for Phaser, Pulse and Tractor (`_HeldFireWeaponSystem` subclasses).
-  - It is **False for TorpedoSystem**. `TGObject.__getattr__` raises AttributeError for single-underscore names (engine/core/ids.py:230), so torpedoes have **no range gate** in the pump.
+  - It is **False for TorpedoSystem**. A missing single-underscore name raises AttributeError (TGObject has no `__getattr__` since Stage 4d; its old catch-all raised for `_` names too), so torpedoes have **no range gate** in the pump.
 - `held.IsDead` uses **`hasattr`**, so on a TGObject the check is vacuously True. A target whose class lacks `IsDead`, for example `Planet(ObjectClass)` (planet.py:24), returns a **truthy `_Stub`** and is treated as **dead**, so the pump calls StopFiring. Non-TGObject test fakes without `IsDead` count as alive.
 - Branches by system:
 

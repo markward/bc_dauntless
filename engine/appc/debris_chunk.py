@@ -163,9 +163,9 @@ def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
     chunk = DebrisChunk(iid, origin_ship, cells, mass, radius_gu,
                         float(origin_ship.GetScale()) if hasattr(origin_ship, "GetScale") else 1.0,
                         centroid, loc, _copy_rot(rot), vel, angular, _next_obj_id)
-    # Class lookup, not getattr on the instance: TGObject.__getattr__ vends a
-    # truthy _Stub for any unknown name, and a fake parent in a test may
-    # carry no ObjID at all.
+    # Class lookup, not getattr on the instance: an unimplemented BC method
+    # is an explicit stub (engine/core/app_surface.py), and a fake parent in
+    # a test may carry no ObjID at all.
     if getattr(type(origin_ship), "GetObjID", None) is not None:
         collision_state.set_disabled_ids(
             chunk, frozenset((origin_ship.GetObjID(),)))

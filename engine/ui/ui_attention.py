@@ -65,8 +65,9 @@ def apply(node: dict, wid: int, widget) -> None:
     color = highlight_color(wid)
     if color is not None:
         node["attentionColor"] = color
-    # __dict__, never getattr: TGObject.__getattr__ answers any missing
-    # attribute with a TRUTHY _Stub, and the repair pane's rows are
+    # __dict__, never getattr: before Stage 4d TGObject's catch-all
+    # __getattr__ answered a missing attribute with a TRUTHY _Stub; the
+    # __dict__ read stays the rule. The repair pane's rows are
     # ShipSubsystems rather than TG widgets -- so getattr(widget,
     # "_highlighted", False) would light every repair row forever. Same
     # reasoning (and the same read) as CrewMenuPanel._contains.
