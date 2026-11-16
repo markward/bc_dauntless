@@ -221,6 +221,13 @@ phases 0-5a took about three days).
    not live-checked, no perf capture: C++ owns the handler tables, the
    chain/dispatch/registration loops are C, differential green at 10,000
    seeds** (spec `2026-11-15-native-app-stage4d-event-bus-design.md` §6).
+   **Stubs stream (4d): built on `ws/native-app-stage4d-stub`, brought onto
+   the Stage 4 integration line (`ws/native-app-stage4-integration`) after a
+   re-audit, not live-checked, post-4d full gate owed:** `TGObject`,
+   `CharacterClass`, `SetClass` and App's three singletons/typed events lose
+   their catch-all `__getattr__`; BC's unimplemented methods are explicit
+   generated stubs, a non-BC name raises (spec
+   `2026-11-15-native-app-stage4d-stubs-design.md`, §6 Outcome).
    Mark
    live-tests at the tip after the post-4d full gate (specs
    `2026-11-15-native-app-stage4{a,b}-*-design.md`).

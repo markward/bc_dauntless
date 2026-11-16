@@ -182,7 +182,7 @@ double world_radius(const Mirror& m, int64_t object) {
 bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
                    int64_t player) {
     const ObjectRow& t = obj(m, target);
-    // Anything else goes through TGObject.__getattr__ stubs (GetShields is
+    // Anything else goes through explicit BC stubs (Stage 4d; GetShields is
     // ShipClass's alone in the engine).
     if (!t.is_ship_class) fall_back("target is not a ShipClass");
     const int64_t sref = t._shield_subsystem;  // ship.GetShields()

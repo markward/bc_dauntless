@@ -500,10 +500,10 @@ class TGSequence(TGAction):
     @staticmethod
     def _has_real_start(action) -> bool:
         """Return True if the action has a genuine Start() method (not a
-        TGObject.__getattr__ _Stub).  We must check via the MRO rather than
-        hasattr() because TGObject.__getattr__ returns a _Stub for every
-        attribute name, so hasattr always returns True regardless of whether
-        Start is actually implemented."""
+        explicit BC stub).  We must check via the MRO rather than hasattr()
+        because a BC method name we have not implemented is an explicit stub
+        on the class (engine/core/app_surface.py, Stage 4d), so hasattr is
+        True whether or not Start is actually implemented."""
         for cls in type(action).__mro__:
             if "Start" in cls.__dict__:
                 return True

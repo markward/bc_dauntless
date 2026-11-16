@@ -1922,9 +1922,9 @@ def IsNull(obj) -> int:
       implemented set methods (GetFirstObject / GetNextObject) terminate
       after the first iteration instead of looping forever.
 
-    Note: TGObject.__getattr__ returns a truthy _Stub for any unknown attr,
-    so plain ``getattr(obj, "_is_null", False)`` would always succeed.
-    Inspect the instance dict directly to bypass the stub fallback.
+    Note: inspect the instance dict directly, not ``getattr(obj, "_is_null",
+    False)``, so a duck-typed object or stub answering any name cannot read
+    as null (TGObject itself has no catch-all since Stage 4d).
     """
     if obj is None:
         return 1

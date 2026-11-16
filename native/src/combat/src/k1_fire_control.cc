@@ -80,7 +80,7 @@ bool xform_ok(const Mirror& m, const ObjectRow& o) {
 
 // A TARGET's `hasattr(x, "IsDead") and x.IsDead()`: on an object whose class
 // has no IsDead (a planet: AI or a script can SetTarget one) both are
-// TGObject.__getattr__'s truthy _Stub, so it reads as dead -- held, the
+// TGObject's explicit BC stub for IsDead (Stage 4d; a truthy _Stub), so it reads as dead -- held, the
 // system stops; listed, it is pruned. Else ship_dead (a row it cannot read
 // throws: a no-fire). Never for the firing ship, whose real IsDead the
 // pre-scan requires.
@@ -870,7 +870,7 @@ bool Walker::pump_stops(int64_t sys, int64_t pump_ship) {
     // if held is not None and hasattr(sys_, "_can_engage") and not
     // sys_._can_engage(ship, held): PhaserSystem's PHASER_MAX_RANGE_GU gate
     // on the PUMP's ship; PulseWeaponSystem's is True; TorpedoSystem has no
-    // _can_engage (TGObject.__getattr__ refuses underscore names).
+    // _can_engage (a name BC's classes never had raises AttributeError; Stage 4d).
     if (held != -1 && s.weapon_kind == kPhaserSystem &&
         !_target_within_range_gu(m_, pump_ship, held,
                                  m_.globals().PHASER_MAX_RANGE_GU))

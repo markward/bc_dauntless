@@ -1171,7 +1171,7 @@ class ShipClass(DamageableObject):
         """Return this ship's ShipProperty from its property set, or None.
 
         SWIG surface App.py:5418. Absent here, ``GetShipProperty()`` fell
-        through TGObject.__getattr__ to a truthy _Stub, so
+        through to the explicit BC stub (a truthy _Stub), so
         Effects.GetDeathExplosionSound() -> getattr(mod, _Stub) raised
         ``TypeError: attribute name must be string, not '_Stub'`` inside the
         AsteroidExploding death script (swallowed by RunDeathScript). Mirrors
@@ -2130,8 +2130,8 @@ class ShipClass(DamageableObject):
 
     def GetDeathScript(self):
         """Return the stored death-script name, or None if none set. Read via
-        __dict__ because TGObject.__getattr__ returns a truthy _Stub for
-        missing attrs (the shim idiom)."""
+        __dict__ so a never-set name is None, not an attribute error
+        (the shim idiom; TGObject has no catch-all since Stage 4d)."""
         return self.__dict__.get("_death_script")
 
     def RunDeathScript(self) -> None:

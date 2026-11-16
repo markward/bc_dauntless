@@ -7,8 +7,9 @@ ConditionInRange.py:209). Every engine read/write of that state goes through
 this module so the stub guards live in one place.
 
 THE GUARD THAT MATTERS: is_ship_warping() is isinstance(ShipClass)-checked.
-A Planet has no GetWarpEngineSubsystem, so TGObject.__getattr__ returns a
-truthy _Stub, calling it returns a _Stub, and `_Stub != WES_NOT_WARPING` is
+A Planet has no GetWarpEngineSubsystem of its own, but it is a BC name, so
+the class carries an explicit stub (engine/core/app_surface.py, Stage 4d)
+that returns a truthy _Stub when called, and `_Stub != WES_NOT_WARPING` is
 True (App.py:1955) — duck-typing here would mark every planet, moon and sun in
 the game as warping, and (via collisions._collisions_enabled) make them all
 non-collidable.

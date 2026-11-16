@@ -9071,8 +9071,8 @@ def _reconcile_bridge_config(controller, r) -> bool:
     the last realise. Returns True when it did. No-op with no bridge set.
 
     Gated on isinstance(_bridge, BridgeSet), NOT hasattr(_bridge, "GetConfig")
-    -- SetClass.__getattr__ returns a truthy stub for ANY unknown attribute,
-    so hasattr is always True on any set and would never gate.
+    -- SetClass carries an explicit stub for every BC renderer name (Stage
+    4d), so hasattr is True for those on any set and would not gate.
     """
     import App as _App
     from engine.appc.bridge_set import BridgeSet

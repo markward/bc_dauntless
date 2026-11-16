@@ -547,7 +547,7 @@ bool jammed(const Mirror& m, int64_t observer, int64_t target) {
         if (!nr) continue;  // unnamed: jams nothing
         const ObjectRow& neb = *nr;
         // jammed does not cast: a plain App.Nebula would answer through a
-        // truthy _Stub (CDM §9.14). Only the Python can say what it says.
+        // truthy explicit stub (CDM §9.14). Only the Python can say what it says.
         if (!neb.is_meta_nebula) fall_back("plain Nebula in jammed");
         if (IsObjectInNebula(m, neb, observer) ||
             IsObjectInNebula(m, neb, target))

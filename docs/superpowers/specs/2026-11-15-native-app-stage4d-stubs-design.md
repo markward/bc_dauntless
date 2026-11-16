@@ -27,3 +27,68 @@ Generator drift test; installer tests (a BC name stubs, stays truthy, records on
 
 ## 5. Exit
 `TGObject`, `CharacterClass`, `SetClass`, `_TGTypedEvent`, `_UtopiaModule`, `_SystemWrapper` have no `__getattr__`; the surface table generated with a drift test; every reliance fixed and listed; no golden or A/B expectation moved. Measurement after the post-4d full gate.
+
+## 6. Outcome (built 2026-11-15/16 on `ws/native-app-stage4d-stub`; not merged, not live-checked)
+
+### What was built, per task
+1. **T1 `0166bd4cd`**: the BC method surface table, generated (`tools/gen_app_surface.py` from the committed stbc.exe measurements; `engine/appc/app_surface_generated.py`, drift-tested): 16,741 rows, 1,693 names over 211 TGObject-derived classes.
+2. **T2 `b9ae5cf1f`, `36563f68f`**: `engine/core/app_surface.py` installs explicit stubs per class from a central class map keyed `module:qualname` (an unmapped engine class fails at definition; a whole-engine import test catches gaps; the import cycle with `ids` fixed).
+3. **T3 `25cac883d`**: an audit recorder (a pytest plugin, deleted in T4) over 603 files found 20 engine sites relying on the catch-all; each was made explicit, keeping today's answer (R1). Zero engine or SDK rows on re-run.
+4. **T4 `d210edc86`, `0fe634f61`**: the catch-alls removed (TGObject, CharacterClass, SetClass, `_TGTypedEvent`, `_UtopiaModule`, `_SystemWrapper`); masks over inherited stubs outside a class's own BC surface; K1-K3 oracles given a frozen copy of the dead-target test; the 51 test-site rows rewritten (no assertion weakened).
+5. **T5**: this documentation.
+
+### Every engine site fixed in Task 3 (before -> after; all keep today's outcome, R1)
+1. `actions.py` TGSequence.Stop: Stop was called on every TGObject action (a no-op stub for those without one), never Abort -> explicit: sequence aborts; a real Stop is called; else left alone.
+2. `combat.py` `_iter_subsystems`: stub GetHull/GetSubsystems, no subsystems -> a TGObject with no GetSubsystems yields none.
+3. `combat.py` `shields_block` (DamageableObject, Planet): stub chain, False -> `implements(ship, "GetShields")` -> False.
+4. `events.py` AddEvent id release (typed events, ~28,600 hits): `_obj_id` was a stub, popped nothing -> only a TGObject event releases an id.
+5. `input.py` `_window_takes_raw_input` (_MainViewWindow): IsInteractive stub, True -> a TGObject with no IsInteractive of its own: True.
+6. `input.py` KeyboardBinding focus probe: GetFocus stub, no main window matched -> GetFocus only if implemented, else None.
+7. `objects.py` `ObjectGroup.broadcast_membership` (TGObject with no GetName): returned -> TGObject: implements -> None -> return.
+8. `sets.py` AddObjectToSet rename: SetName stub no-op -> only a real SetName is called.
+9. `objects.py` `_route_zero_crossing` (non-ship DamageableObject): stubs, nothing -> implements -> None: nothing.
+10. `ship_death.py` `begin`: RunDeathScript stub no-op -> called only if implemented.
+11. `ship_death.py` `_clear_target_locks`: GetTarget/SetTargetSubsystem stubs, skipped -> implements for both.
+12. `override_routing.py` `hardpoint_leaf_for_ship`: GetScript stub, import failed, None -> a TGObject with no GetScript gives None.
+13. `part_severance.py` `_mounted_subsystems` (a ShipClass planted in a subsystem slot, test-only): a "mount" at stub coordinates -> skipped, as its docstring always said. **The one deliberate exception to R1**; no production receiver.
+14. `shields.py` `_find_shield_property`: `getattr(ship, "subsystems", [])` gave a stub iterating empty -> a TGObject never has the flat list.
+15. `ship_display_panel.py` `_range_and_speed_to` (planet target): GetVelocityTG stub, speed 0.0 -> implements -> None -> 0.0.
+16. `target_list_view.py` `_query_hull_percentage`: ship with no hull or a planet read 0% -> kept explicitly (see kept-odd).
+17. `target_list_view.py` `_query_shield_percentage`: planet 0 -> implements -> 0.
+18. `target_list_view.py` `_query_has_shields`: planet True -> kept explicitly (see kept-odd).
+19. `manual_aim.py` `update` (planet target): IsDead stub truthy, revert -> `objects.target_reads_dead` (a TGObject with no IsDead reads dead, as the native kernels do).
+20. `ui_attention.py` `show_pointer_arrow` (a subsystem standing for its repair-queue row): IsCompletelyVisible stub, highlighted -> a TGObject with no IsCompletelyVisible of its own takes the arrow.
+
+No engine emitter posted the wrong event class (R5): the two SDK-row tests that posted a plain event now post the right one (TGIntEvent, TGFloatEvent). No `EXTRA_STUBS` were needed.
+
+### Names that now raise (for Mark)
+- **Any name outside a class's mapped BC surface**, on every TGObject subclass, CharacterClass (old bag: Set*/Add* stored, Get* read, Is* 0/1, else None), SetClass/BridgeSet/_NullSet (old `_RendererStub`), App's typed events, `g_kUtopiaModule`, `g_kSystemWrapper`. Reached only in tests (the 51 rows); none at an engine or SDK site in the 603-file audit.
+- **55 masked inherited names** (our tree's base has a BC stub the class's own BC class lacks; 108 masks on 12 classes, each class and its subclasses):
+  - KeyboardBinding, TGEventManager, TGInputManager: Destroy, GetObjType, IsTypeOf, Print.
+  - Light: AlignToObject, CanTargetObject, GetCollisionFlags, GetLocalRandomPointAndNormalOnModel, GetRelativePositionInfo, LineCollides, RefreshReplacedTextures, SetCollisionFlags.
+  - STMenu (and the ST*Menu family): the same eight plus GetNiObject.
+  - PhaserBank, PulseWeapon, TractorBeam: ClearTargetList, GetFiringChain, GetFiringChainName, GetLastGroupFired, GetLastWeaponFired, GetNextWeapon, GetNumFiringChains, GetTargetList, IsSingleFire, IsTryingToFire, RemoveFromTargetList, UpdateTargetList, UpdateWeapons.
+  - STRoundedButton: GetContainingWindow, GetText, IsChoosable, IsUseEndCapSpace, IsUsingEndCaps, SetMarkerHighlightedColor, SetMarkerNormalColor, SetMarkerSelectedColor, SetUseEndCapSpace.
+  - TGAction (every action): AddPythonMethodHandlerForInstance, GetAttrInt, GetAttrValue, LookupAttrInt, LookupAttrValue, LookupLocalAttrValue, RemoveAttr, SetAttrInt, SetAttrValue.
+  - TGFrame, TGIcon: FindPos, GetFocus, GetTrueNthChild, GetTrueNumChildren, MoveFocus, MoveToBack, MoveToFront, MoveTowardsBack, MoveTowardsFront, PrependChild, RemoveChild.
+  - Cost if wrong: a mod that relied on one of these now raises. Zero would-mask rows in the audit. A mask also hides a later class-level patch of the base's method (`verify()` reports it at boot).
+- **Dunders** (R7): explicit lookups get Python's defaults.
+
+### Kept-odd answers (unchanged by choice, R1; candidate GitHub issues)
+- A planet, or a ship before its hull loads, reads **hull 0%** in the target list (its docstring said 100).
+- A planet reads **has_shields True** (an empty bar).
+- A plain DamageableObject hit by `combat.apply_hit` would skip its hull branch (no production receiver).
+
+### Blind spots
+- **Class-level probes** (`getattr(type(x), "Name", None)`) are invisible to the recorder; a mask now raises on the class too.
+- **Uncalled chaining or access-only use** of a BC name (`obj.GetFoo.Bar`, `int(obj.GetFoo)`): a BC stub is a bound method on access, not a `_Stub`; on the App singletons access-only gives a bound method instead of a `_NamedStub` (still truthy). Never seen.
+- Coverage is the tests' coverage; the post-4d full gate is the backstop. Order-dependent failures seen identically at HEAD (they pass alone): `test_presentation_rng_falsifier`, `test_quickbattle_end_frees_battle`, `test_m1basic_initialize`, `test_stage4a_getter_differential[motion_branches]`; investigate in the full gate.
+
+### The incident (Task 4)
+To re-run the audit against HEAD, the Task 4 agent backed up its 32 changed files to the scratchpad and wrote HEAD content over the worktree (by `git show`, not a restoring git command), intending to restore. The controller flagged it as destructive and took a second copy. The agent restored by copy afterwards; `cmp` of all 32 files against the backup was identical, `git status` matched the saved one, and the backup equalled the controller's copy. Nothing was lost; no other worktree was touched.
+
+### Measured (CPython 3.11.15, micro-benchmark per call)
+- `ShipClass().GetName()`: 53.1 ns with a `__getattr__` added -> 27.5 ns now (22.5 ns for a one-attribute instance).
+- `CharacterClass().GetGender()`: 77.9 ns -> 59.8 ns.
+- Objects with 30 or more instance attributes (CharacterClass 39, ShipClass 78) specialise their method loads via the dict path (`LOAD_METHOD_WITH_DICT`), which alternates with the adaptive form (about 3105 vs 1888 of 5000 samples; cause not established). Smaller objects stay on the values form. Whole-game effect: to be measured after the post-4d full gate.
+

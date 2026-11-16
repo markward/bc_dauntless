@@ -115,8 +115,8 @@ def _weak_entry(obj, obj_id):
 def allocate_id() -> int:
     """Hand out the next object id without creating a TGObject. For classes
     that must be findable via TGObject_GetTGObjectPtr but deliberately are
-    NOT TGObjects (TGCondition: when TGObject still had its catch-all
-    __getattr__, its stubs would have hidden condition-script bugs)."""
+    NOT TGObjects (TGCondition: its explicit BC stubs, and before Stage 4d
+    TGObject's catch-all, would have hidden condition-script bugs)."""
     return next(_counter)
 
 

@@ -129,8 +129,8 @@ def world_radius(obj) -> float:
     A DebrisChunk is the exception: its GetRadius() is already its world size,
     and its GetScale() is the render scale of a SHARED model, not a size
     factor. Other duck-typed objects get radius x scale, the scale read
-    through the class (TGObject.__getattr__ vends a truthy _Stub for any
-    unknown name), with the same guard."""
+    through the class (a BC method we have not implemented is a truthy
+    explicit stub; Stage 4d), with the same guard."""
     from engine.appc.debris_chunk import DebrisChunk
     from engine.appc.objects import ObjectClass
     if isinstance(obj, ObjectClass):
@@ -165,7 +165,7 @@ def contact_radius(obj) -> float:
 def ghost_peer_gone(obj) -> bool:
     """Whether a ghosted pair member has left the world: a DebrisChunk no
     longer live, or anything dead or out of every set. Class-level lookups
-    (TGObject.__getattr__ vends a truthy _Stub for unknown names)."""
+    (a BC name we have not implemented is a truthy explicit stub)."""
     from engine.appc import debris_chunk
     if obj is None:
         return True
