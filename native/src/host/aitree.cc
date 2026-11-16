@@ -14,6 +14,7 @@
 #include "aitree.h"
 #include "native_roster.h"
 
+#include "dauntless/combat/defensive_cloak.h"
 #include "dauntless/combat/mirror.h"
 
 #include <algorithm>
@@ -527,19 +528,14 @@ bool set_walk_due(PyObject* ship, PyObject* v, std::int64_t found) {
     return true;
 }
 
-// Stage 3c Task 10 (spec 5.2; our design): defensive_cloak._defensive, the
-// id() set of the ships the defensive-cloak controller hides, mirrored whole
-// by every write of it (aitree_set_defensive, from defensive_cloak's set
-// subclass). An id() is the object's address, so the roster's test is the
-// very `id(ship) in _defensive` the Python roster made, for a ship with a
-// row or without one. A set of ids rather than a row flag because the
-// controller drops ids of ships that left play (`intersection_update`),
-// where only the id is at hand, and tests write the set directly.
-std::unordered_set<std::uintptr_t> g_defensive;
-
-bool is_defensive(PyObject* ship) {
-    return !g_defensive.empty() &&
-           g_defensive.count(reinterpret_cast<std::uintptr_t>(ship)) != 0;
+// Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; our
+// design): a ship the defensive-cloak controller hides is its row's
+// def_hiding (combat defensive_cloak.h), read by the roster's handle with no
+// Python call. A ship with no live row is not hiding (it is then refused by
+// admitted_row, counted).
+bool is_defensive(std::int64_t handle) {
+    return dauntless::combat::defensive_cloak::hiding(
+        dauntless::combat::mirror(), handle);
 }
 
 // The ship's has_ai row flag (ShipClass._ai is not None, pushed by every
@@ -622,8 +618,9 @@ int manager_sync() {
 // except where it reads Python to decide a skip (Stage 3c Task 10, spec 5.2;
 // our design). The ships come from the native set index in
 // iter_non_rock_ships' order, its lazy per-set snapshot included
-// (native_roster.h); `defensive_cloak.is_defensive(ship)` is the mirrored id
-// set; a ship whose row says it has no AI is skipped as `ai = None` would
+// (native_roster.h); `defensive_cloak.is_defensive(ship)` is the row's
+// def_hiding (Stage 4d Task 3); a ship whose row says it has no AI is
+// skipped as `ai = None` would
 // skip it, with no GetAI call (an overridden GetAI is ignored: the Appc
 // contract). So in the roster a skipped ship -- a rock, a hiding one, an
 // asleep one, one with no AI -- costs no Python call; only an awake ship
@@ -672,8 +669,8 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             }
             f.ship = Ref(next);  // the previous ship released here
         }
-        // if defensive_cloak.is_defensive(ship): continue
-        if (is_defensive(f.ship.get())) continue;
+        // if defensive_cloak.is_defensive(ship): continue  (the row)
+        if (is_defensive(handle)) continue;
         // No live row: refused, not walked (Stage 3e Task 6; our design).
         const std::int64_t row = admitted_row(f.ship.get(), handle);
         if (row == -2) return nullptr;
@@ -4143,51 +4140,17 @@ PyObject* roster_no_row(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return PyLong_FromUnsignedLongLong(v);
 }
 
-// aitree_set_defensive(ids): defensive_cloak._defensive is now exactly
-// `ids` (an iterable of id() ints). Built aside and swapped in, so a bad
-// item (TypeError, OverflowError) leaves the mirror as it was.
-PyObject* set_defensive(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+// aitree_is_defensive(handle): the roster's defensive-cloak skip for
+// Object handle `handle` (tests: the differential compares it with the
+// oracle's is_defensive).
+PyObject* is_defensive_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 1) {
-        PyErr_SetString(PyExc_TypeError, "aitree_set_defensive(ids)");
+        PyErr_SetString(PyExc_TypeError, "aitree_is_defensive(handle)");
         return nullptr;
     }
-    Ref it(PyObject_GetIter(args[0]));
-    if (!it) return nullptr;
-    std::unordered_set<std::uintptr_t> next;
-    for (;;) {
-        Ref item(PyIter_Next(it.get()));
-        if (!item) {
-            if (PyErr_Occurred()) return nullptr;
-            break;
-        }
-        if (!PyLong_Check(item.get())) {
-            PyErr_SetString(PyExc_TypeError, "aitree_set_defensive: ids are ints");
-            return nullptr;
-        }
-        const unsigned long long v = PyLong_AsUnsignedLongLong(item.get());
-        if (v == static_cast<unsigned long long>(-1) && PyErr_Occurred()) return nullptr;
-        next.insert(static_cast<std::uintptr_t>(v));
-    }
-    g_defensive.swap(next);
-    Py_RETURN_NONE;
-}
-
-// aitree_defensive(): the mirrored ids, sorted (tests).
-PyObject* defensive(PyObject*, PyObject* const*, Py_ssize_t nargs) {
-    if (nargs != 0) {
-        PyErr_SetString(PyExc_TypeError, "aitree_defensive()");
-        return nullptr;
-    }
-    std::vector<std::uintptr_t> ids(g_defensive.begin(), g_defensive.end());
-    std::sort(ids.begin(), ids.end());
-    Ref out(PyList_New(static_cast<Py_ssize_t>(ids.size())));
-    if (!out) return nullptr;
-    for (std::size_t i = 0; i < ids.size(); ++i) {
-        PyObject* v = PyLong_FromUnsignedLongLong(ids[i]);
-        if (v == nullptr) return nullptr;
-        PyList_SET_ITEM(out.get(), static_cast<Py_ssize_t>(i), v);
-    }
-    return out.steal();
+    const long long h = PyLong_AsLongLong(args[0]);
+    if (h == -1 && PyErr_Occurred()) return nullptr;
+    return PyBool_FromLong(is_defensive(static_cast<std::int64_t>(h)));
 }
 
 PyObject* roster_count(PyObject*, PyObject* const*, Py_ssize_t nargs) {
@@ -4286,11 +4249,9 @@ PyMethodDef kDefs[] = {
     {"aitree_roster_no_row", fast<roster_no_row>(), METH_FASTCALL,
      "aitree_roster_no_row(reset=False) -> (zeroed after, when reset) ships the roster refused (not walked) "
      "because they had no mirror row (ai_roster_refusals no_row)."},
-    {"aitree_set_defensive", fast<set_defensive>(), METH_FASTCALL,
-     "aitree_set_defensive(ids): mirror defensive_cloak._defensive (the id() "
-     "set of hiding ships) whole; the AI roster skips those ships natively."},
-    {"aitree_defensive", fast<defensive>(), METH_FASTCALL,
-     "aitree_defensive() -> the mirrored defensive ids, sorted."},
+    {"aitree_is_defensive", fast<is_defensive_py>(), METH_FASTCALL,
+     "aitree_is_defensive(handle) -> whether the AI roster skips the ship "
+     "as hiding (its row's def_hiding)."},
     {"aitree_roster_count", fast<roster_count>(), METH_FASTCALL,
      "aitree_roster_count() -> how many native rosters have started."},
     {"aitree_refresh_conditional", fast<refresh_conditional>(), METH_FASTCALL,

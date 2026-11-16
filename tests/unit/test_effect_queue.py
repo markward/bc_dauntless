@@ -84,8 +84,9 @@ def test_kinds_match_the_native_queue():
     assert native == {name: getattr(eq, name) for name in eq.KIND_NAMES}
     # 9 weapon kinds, the 2 tractor events (fire control native only, R8),
     # the subsystem stage's 7 kinds, the nebula tracker's 4 (Stage 4d
-    # Task 1), the radiation driver's 1 (Task 2), 7 damage kinds.
-    assert len(eq.KIND_NAMES) == 30
+    # Task 1), the radiation driver's 1 (Task 2), the defensive-cloak
+    # controller's 3 (Task 3), 7 damage kinds.
+    assert len(eq.KIND_NAMES) == 33
 
 
 # ── Order ────────────────────────────────────────────────────────────────────

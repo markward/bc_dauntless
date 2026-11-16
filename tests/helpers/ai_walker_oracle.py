@@ -1183,8 +1183,9 @@ def _tick_all_ai_python(game_time: float) -> None:
 
     THE REFERENCE for the native roster's ORDER and SKIPS (native App layer
     Stage 3c Task 10): the native roster reads the set index in this
-    generator's order (its lazy per-set snapshot included), the mirrored
-    ``_defensive`` id set and each row's has_ai flag, where this body calls
+    generator's order (its lazy per-set snapshot included), each row's
+    def_hiding (Stage 4d Task 3; is_defensive reads the same row) and
+    has_ai flag, where this body calls
     iter_non_rock_ships, is_defensive and GetAI. Kept Python on purpose: for
     stock ships both answer the same, which the walk differentials prove.
     One case this body cannot show (native App layer Stage 3e Task 7; the

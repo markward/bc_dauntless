@@ -134,7 +134,13 @@ TEST_F(EffectQueueTest, DamageKindsFollowTheWeaponKindsInOrder) {
     EXPECT_STREQ(dauntless::host::effect_kind_name(
                      static_cast<EffectKind>(nebula_first + 4)),
                  "RAD_ENV");
-    const int first = nebula_first + 5;
+    // Then the defensive-cloak controller's three (Task 3).
+    const char* cloak[] = {"CLOAK_BEGIN", "DECLOAK_BEGIN", "DEF_LOG"};
+    for (int i = 0; i < 3; ++i)
+        EXPECT_STREQ(dauntless::host::effect_kind_name(
+                         static_cast<EffectKind>(nebula_first + 5 + i)),
+                     cloak[i]);
+    const int first = nebula_first + 8;
     ASSERT_EQ(static_cast<int>(EffectKind::kCount), first + 7);
     for (int i = 0; i < 7; ++i)
         EXPECT_STREQ(dauntless::host::effect_kind_name(
@@ -162,6 +168,10 @@ TEST_F(EffectQueueTest, TheDamageKindsHaveFrozenOperandLayouts) {
     EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_RESTORE), "R");
     // The radiation driver's (Task 2).
     EXPECT_STREQ(effect_kind_operands(EffectKind::RAD_ENV), "RDD");
+    // The defensive-cloak controller's (Task 3).
+    EXPECT_STREQ(effect_kind_operands(EffectKind::CLOAK_BEGIN), "R");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::DECLOAK_BEGIN), "R");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::DEF_LOG), "RID");
     EXPECT_STREQ(effect_kind_operands(EffectKind::HIT_PRESENT),
                  "RHBDDDBDDDDRDDDIIDBBBBDDDBDDDBDDBBD");
     EXPECT_STREQ(effect_kind_operands(EffectKind::WEAPON_HIT),

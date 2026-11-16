@@ -97,6 +97,15 @@ enum class EffectKind : int {
     // when DELETED (the radiation kind's gone rule, effect_queue.py):
     RAD_ENV,             // RDD (ship, r, m)   ET_ENVIRONMENT_DAMAGE, then
                          //  apply_chunk(ship, r, m) if the chain passed
+    // The defensive-cloak controller's kinds (native App layer Stage 4d
+    // Task 3, spec 2026-11-16-native-app-stage4d-main-design.md 2.3;
+    // combat defensive_cloak.h THE ENTRIES): delivered on ANY flush like the
+    // stage kinds, never held for a boundary; skipped when the ship is
+    // DELETED (the cloak kinds' subject is the cloak, its gone rule reads
+    // the cloak's ship as the stage kinds' does; DEF_LOG's is the ship):
+    CLOAK_BEGIN,         // R (cloak)          StartCloaking's side effects
+    DECLOAK_BEGIN,       // R (cloak)          StopCloaking's side effects
+    DEF_LOG,             // RID (ship, code, hull fraction)  the dev trace
     // The damage kinds (spec 2026-11-02-native-damage-design.md M2, §4.3):
     // what a condition write and a hit REPORT, in today's synchronous order
     // minus nesting. Unlike the weapon kinds they are queued in both switch

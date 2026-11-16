@@ -134,7 +134,7 @@ def test_prunes_stale_id_when_ship_leaves_set():
 
     tick_defensive_cloak(1.0 / 60.0)
     assert not is_defensive(ship)
-    assert id(ship) not in defensive_cloak._defensive
+    assert defensive_cloak.state_of(ship) == (False, None, None)
     _reset()
 
 

@@ -3090,6 +3090,13 @@ class CloakingSubsystem(PoweredSubsystem):
             return
         self._cloak_state = self.CLOAK_CLOAKING
         self._transition_elapsed = 0.0
+        self._cloak_begin_effects()
+
+    def _cloak_begin_effects(self) -> None:
+        """StartCloaking's side effects, after its state change: the dev log,
+        ET_CLOAK_BEGINNING, the SFX and the weapon stop. Also the delivery of
+        the native defensive-cloak step's CLOAK_BEGIN (effect_queue; native
+        App layer Stage 4d Task 3), whose state change the step made."""
         self._cloak_dev_log("cloaking")
         self._fire("ET_CLOAK_BEGINNING")
         self._play_cloak_sfx("Cloak")
@@ -3109,6 +3116,12 @@ class CloakingSubsystem(PoweredSubsystem):
             return
         self._cloak_state = self.CLOAK_DECLOAKING
         self._transition_elapsed = 0.0
+        self._decloak_begin_effects()
+
+    def _decloak_begin_effects(self) -> None:
+        """StopCloaking's side effects, after its state change: the dev log,
+        ET_DECLOAK_BEGINNING and the SFX. Also the delivery of the native
+        defensive-cloak step's DECLOAK_BEGIN (as _cloak_begin_effects)."""
         self._cloak_dev_log("decloaking")
         self._fire("ET_DECLOAK_BEGINNING")
         self._play_cloak_sfx("Uncloak")
@@ -3280,6 +3293,24 @@ class CloakingSubsystem(PoweredSubsystem):
 # The table's getters for CloakingSubsystem (Stage 4b), from the moment the
 # class exists.
 _c_getters.install(CloakingSubsystem)
+
+
+# R5's stock identities for the native defensive-cloak controller (native
+# App layer Stage 4d Task 3; our design), per role the step reads a class
+# in, as installed, captured at import; native_combat._defensive_roles
+# compares a class's against them (def_sub_roles), so an override or a
+# later patch of the stock method is refused, never ignored.
+_STOCK_DEFENSIVE_CLOAK = tuple(
+    (name, getattr(CloakingSubsystem, name))
+    for name in ("IsDisabled", "IsDestroyed", "IsTryingToCloak",
+                 "StartCloaking", "StopCloaking"))
+_STOCK_DEFENSIVE_HULL = tuple(
+    (name, getattr(ShipSubsystem, name))
+    for name in ("GetConditionPercentage", "GetMaxCondition"))
+_STOCK_DEFENSIVE_POWER = tuple(
+    (name, getattr(PowerSubsystem, name))
+    for name in ("GetBackupBatteryLimit", "GetBackupBatteryPower",
+                 "GetProperty", "_prop_f"))
 
 
 # ── Module-level WarpEngineSubsystem helpers ─────────────────────────────────

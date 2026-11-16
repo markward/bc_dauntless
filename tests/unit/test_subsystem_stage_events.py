@@ -95,7 +95,10 @@ def test_kind_tables_agree():
     assert names[at + 8:at + 12] == ("NEB_ENTER", "NEB_ENV", "NEB_EXIT",
                                      "NEB_RESTORE")
     assert names[at + 12] == "RAD_ENV"
-    assert names[at + 13] == "COND_WATCH"
+    # The defensive-cloak controller's three (Task 3).
+    assert names[at + 13:at + 16] == ("CLOAK_BEGIN", "DECLOAK_BEGIN",
+                                      "DEF_LOG")
+    assert names[at + 16] == "COND_WATCH"
 
 
 def test_kind_classes_are_named_not_ranges():
@@ -108,6 +111,10 @@ def test_kind_classes_are_named_not_ranges():
     assert eq.RADIATION_KINDS == frozenset((eq.RAD_ENV,))
     assert not (eq.RADIATION_KINDS & (eq.STAGE_KINDS | eq.DAMAGE_KINDS
                                       | eq.NEBULA_KINDS))
+    assert eq.CLOAK_KINDS == frozenset((eq.CLOAK_BEGIN, eq.DECLOAK_BEGIN,
+                                        eq.DEF_LOG))
+    assert not (eq.CLOAK_KINDS & (eq.STAGE_KINDS | eq.DAMAGE_KINDS
+                                  | eq.NEBULA_KINDS | eq.RADIATION_KINDS))
     assert eq.DAMAGE_KINDS == frozenset(
         getattr(eq, n) for n in ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD",
                                  "ZERO_CROSS", "SPLASH", "HIT_PRESENT",

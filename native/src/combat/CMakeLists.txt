@@ -40,6 +40,7 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/subsystem_step.cc
     src/nebula_track.cc
     src/radiation_step.cc
+    src/defensive_cloak.cc
     src/beam_feed.cc
     src/torpedo_feed.cc
     src/set_index.cc

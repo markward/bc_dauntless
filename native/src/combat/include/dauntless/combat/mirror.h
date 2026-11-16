@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "dauntless/combat/defensive_cloak_state.h"
 #include "dauntless/combat/nebula_density.h"
 #include "dauntless/combat/nebula_state.h"
 #include "dauntless/combat/radiation_state.h"
@@ -386,6 +387,28 @@ enum class Field : int32_t {
     // flag: 0 only for a WarpEngineSubsystem class whose IsWarping is not
     // the stock one (R5).
     rad_accum, rad_accum_set, warp_lookup_stock, is_warping_stock,
+    // Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; the
+    // native defensive cloak, defensive_cloak.h). Object: the controller's
+    // per-ship state, OWNED by the row (defensive_cloak's former `_defensive`
+    // id set and `_elapsed` / `_cooldown` dicts): def_hiding (1 while the
+    // ship hides to repair; the AI roster skips it, aitree.cc), def_elapsed
+    // (seconds in the current episode; 0.0 when not hiding, which is
+    // `_elapsed.get(sid, 0.0)`), def_cooldown and def_cooldown_set (the
+    // re-hide cooldown left; set 0 = no entry). READ-ONLY to the generic
+    // setters: written only through Mirror::set_defensive (the step, the
+    // reset, a test's write), which keeps the tracked list the prune walks.
+    // def_ship_stock, a class flag: 1 for a ShipClass whose GetAI,
+    // GetTarget, GetHull, GetCloakingSubsystem and GetPowerSubsystem are
+    // the stock ones (R5, per type, against the functions captured at
+    // import). Subsystem: def_sub_roles, a class flag, a bit per role the
+    // step may read the class in (defensive_cloak.h kRole*): 1 a cloak
+    // (a CloakingSubsystem keeping the stock IsDisabled, IsDestroyed,
+    // IsTryingToCloak, StartCloaking, StopCloaking), 2 a hull (stock
+    // GetConditionPercentage and GetMaxCondition), 4 a power plant (a
+    // PowerSubsystem keeping the stock GetBackupBatteryLimit,
+    // GetBackupBatteryPower, GetProperty and _prop_f).
+    def_hiding, def_elapsed, def_cooldown, def_cooldown_set, def_ship_stock,
+    def_sub_roles,
     kCount
 };
 
@@ -577,6 +600,11 @@ struct ObjectRow {
     double nebula_sensor_base = 0.0;
     double rad_accum = 0.0;  // Stage 4d Task 2 (Field comment)
     int64_t rad_accum_set = 0, warp_lookup_stock = 0;
+    // Stage 4d Task 3 (Field comment). def_tracked (not a Field): the row
+    // is on DefensiveCloakState::tracked.
+    int64_t def_hiding = 0, def_cooldown_set = 0, def_ship_stock = 0;
+    double def_elapsed = 0.0, def_cooldown = 0.0;
+    bool def_tracked = false;
 };
 
 struct SubsystemRow {
@@ -702,6 +730,7 @@ struct SubsystemRow {
     std::vector<int64_t> _queue, _cannot_complete_notified;
     int64_t is_repair_bay = 0;
     int64_t is_warping_stock = 0;  // Stage 4d Task 2 (Field comment)
+    int64_t def_sub_roles = 0;     // Stage 4d Task 3 (Field comment)
 };
 
 struct PropertyRow {
@@ -899,6 +928,25 @@ public:
     RadiationState& radiation_state() { return radiation_; }
     const RadiationState& radiation_state() const { return radiation_; }
 
+    // The defensive-cloak controller's per-ship state (Stage 4d Task 3;
+    // defensive_cloak.h): the ONE writer of an Object row's def_hiding,
+    // def_elapsed, def_cooldown_set and def_cooldown (the generic setters
+    // refuse them). A row with any of them set goes on the tracked list
+    // (defensive_tracked(), in first-set order; a freed or since-cleared row
+    // may linger there until prune_defensive). Throws std::invalid_argument
+    // for a stale or non-Object handle.
+    void set_defensive(int64_t object, int64_t hiding, double elapsed,
+                       int64_t cooldown_set, double cooldown);
+    const std::vector<int64_t>& defensive_tracked() const {
+        return defensive_.tracked;
+    }
+    // The prune (tick_defensive_cloak's): every tracked row NOT in `keep`
+    // (sorted ascending) cleared, and the list left holding only live rows
+    // with state. clear_defensive: every tracked row cleared, the list
+    // emptied (reset_defensive_cloak_state).
+    void prune_defensive(const std::vector<int64_t>& keep_sorted);
+    void clear_defensive();
+
     // The live Object handle for a Python object id, or -1.
     int64_t find_by_obj_id(int64_t obj_id) const;
     // Whether find_by_obj_id finds Object row `handle` by its obj_id: off
@@ -1075,6 +1123,7 @@ private:
         sensor_.clear();
         nebula_.clear();
         radiation_.clear();
+        defensive_.clear();
     }
 
     const TransformStore& store_;
@@ -1090,6 +1139,7 @@ private:
     SensorState sensor_;
     NebulaTrackerState nebula_;
     RadiationState radiation_;
+    DefensiveCloakState defensive_;
     uint64_t epoch_ = 0;
     uint64_t part_gen_ = 1;
     // SubsystemRow::held_offset_stamp's source: never reused, clear()

@@ -2275,6 +2275,16 @@ def apply_pending_alert_levels() -> None:
 # a later patch of ShipClass's own method is refused, never ignored.
 _STOCK_GET_WARP_ENGINE_SUBSYSTEM = ShipClass.__dict__["GetWarpEngineSubsystem"]
 
+# R5's stock identities for the native defensive-cloak controller (native App
+# layer Stage 4d Task 3; our design): the ShipClass getters the step reads
+# as row fields (GetAI `_ai` has_ai, GetTarget `_target` has_target, GetHull,
+# GetCloakingSubsystem, GetPowerSubsystem), as installed (four are C
+# descriptors, c_getters), captured at import; native_combat._defensive_roles.
+_STOCK_DEFENSIVE_SHIP = tuple(
+    (name, ShipClass.__dict__[name])
+    for name in ("GetAI", "GetTarget", "GetHull", "GetCloakingSubsystem",
+                 "GetPowerSubsystem"))
+
 
 def ShipClass_Create(class_name: str = "") -> ShipClass:
     """Construct a ShipClass with default empty subsystem instances.

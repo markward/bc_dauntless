@@ -819,12 +819,20 @@ def test_scheduler_clear_ai_fires_ai_done_once():
     assert last[repr(("obj", "ShipClass", "Handed"))]["ai"] is not None
 
 
+def _hide(ship, hiding):
+    """The defensive-cloak controller's hiding flag on `ship`'s row (Stage
+    4d Task 3: the row's def_hiding, which the native roster and
+    defensive_cloak.is_defensive both read)."""
+    import _dauntless_host as h
+    h.combat_defensive_cloak_set(ship.__dict__["_nslot"], int(hiding), 0.0,
+                                 None)
+
+
 def _roster_glue_scene(mp):
-    """The defensive-cloak skip (the controller's own id() set, which the
-    native roster mirrors: Stage 3c Task 10), a monkeypatched sleep cap and
+    """The defensive-cloak skip (the ship row's def_hiding, which the native
+    roster reads: Stage 4d Task 3), a monkeypatched sleep cap and
     tick length, and an int due time (the owned stamp is a double, so it
     reads back as a float: spec 2026-11-14 section 8 item 3)."""
-    from engine.appc import defensive_cloak
     drv = _driver()
     hidden = _ship("Hidden")
     _install(hidden, _plist(hidden, "HRoot", (1, _leaf(hidden, "HL"))))
@@ -835,9 +843,9 @@ def _roster_glue_scene(mp):
 
     def step(i):
         if i == 5:
-            defensive_cloak._defensive.add(id(hidden))
+            _hide(hidden, True)
         if i == 12:
-            defensive_cloak._defensive.discard(id(hidden))
+            _hide(hidden, False)
         if i == 20:
             mp.setattr(drv, "_TICK_SECONDS", 1.0 / 30.0)
         if i == 40:
@@ -1009,22 +1017,21 @@ def test_ai_less_ship_skipped_natively(monkeypatch):
 
 
 def test_defensive_ship_skipped_natively(monkeypatch):
-    """A ship the defensive-cloak controller hides (``_defensive``, an id()
-    set) is skipped natively: no is_defensive call, its tree not walked;
+    """A ship the defensive-cloak controller hides (its row's def_hiding) is
+    skipped natively: no is_defensive call, its tree not walked;
     walked again once it leaves."""
-    from engine.appc import defensive_cloak
     from tests.helpers.ai_rows import roster_sets
     drv = _driver()
     monkeypatch.setattr(drv, "AI_MAX_SLEEP_TICKS", 0)
     ship, leaf = _counting_ship("Hiding", 0.0)
     roster_sets(monkeypatch, [("S1", [ship])])
-    defensive_cloak._defensive.add(id(ship))
+    _hide(ship, True)
     try:
         calls = _python_calls(drv.tick_all_ai, 1 / 60.0)
         assert leaf.n == 0
         assert set(calls) <= _FORWARDER_CALLS, calls
     finally:
-        defensive_cloak._defensive.discard(id(ship))
+        _hide(ship, False)
     drv.tick_all_ai(2 / 60.0)
     assert leaf.n == 1
 

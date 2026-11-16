@@ -1,31 +1,29 @@
 """Native App layer Stage 4c Task 5 (spec docs/superpowers/specs/
 2026-11-15-native-app-stage4c-rosters-design.md section 2.5, R1, R2, R5):
-the per-tick defensive-cloak and warp-state walks visit only CANDIDATE
-ships, in roster order; their per-ship bodies stay Python (Stage 4d moves
-them).
+the per-tick warp-state walk visits only CANDIDATE ships, in roster order;
+its per-ship bodies stay Python (Stage 4d Task 5 moves them).
 
 - tick_warp_states walks the `warp_active` roster: ships whose warp engine's
   row says a slide (`_dewarp_drive`) or a transition (`_transition_remaining`)
   is pending, tested when the walk reaches each one (the generator's rules).
-- tick_defensive_cloak walks a snapshot of the Ships roster (the old
-  `list(iter_ships())`), admitting a ship with an AI and a cloak slot, or one
-  the controller tracks, tested when reached; the state is pruned against
-  the WHOLE snapshot, as before.
 
-Each walk is compared with its frozen oracle (tests/helpers/
+The walk is compared with its frozen oracle (tests/helpers/
 cloak_warp_oracle.py) on the same scene, with Python mutating the scene
 between members; counters prove idle ships are never visited.
+
+The defensive-cloak walk this file also covered is native whole since Stage
+4d Task 3 (no Python runs between its members any more): its differential
+against the same oracle is tests/unit/test_stage4d_defensive_cloak.py.
 """
 import App
 import pytest
 
 import _dauntless_host as _h
-from engine.appc import defensive_cloak, native_combat as nc, warp_state
+from engine.appc import native_combat as nc, warp_state
 from engine.appc.placement import PlacementObject
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
-from engine.appc.subsystems import (CloakingSubsystem, HullSubsystem,
-                                    WarpEngineSubsystem)
+from engine.appc.subsystems import WarpEngineSubsystem
 from tests.helpers import cloak_warp_oracle as oracle
 
 W = WarpEngineSubsystem
@@ -36,11 +34,9 @@ DT = 1.0 / 60.0
 def _isolate():
     App.g_kSetManager._sets.clear()
     warp_state.reset()
-    defensive_cloak.reset_defensive_cloak_state()
     yield
     App.g_kSetManager._sets.clear()
     warp_state.reset()
-    defensive_cloak.reset_defensive_cloak_state()
 
 
 def _set(name):
@@ -242,142 +238,3 @@ def test_warp_walk_equals_the_generator(monkeypatch):
     assert any(n == "drive2" for t, n, _ in old[0] if t < 3)
     assert not any(n == "drive2" for t, n, _ in old[0] if t >= 3)
     assert any(n == "trans1" for t, n, _ in old[0] if t == 3)
-
-
-# ── Defensive cloak ─────────────────────────────────────────────────────────
-
-def _cloak_ship(keep, set_name, name, *, hull=1.0, ai=True, cloak=True,
-                target=None):
-    s = ShipClass()
-    _LABEL[id(s)] = name
-    s.SetName(name)
-    h = HullSubsystem("Hull")
-    h.SetMaxCondition(1000.0)
-    h.SetCondition(1000.0 * hull)
-    s.SetHull(h)
-    if cloak:
-        s.SetCloakingSubsystem(CloakingSubsystem("Cloak " + name))
-    if ai:
-        s.SetAI(object())
-    if target is not None:
-        s.SetTarget(target)
-    _set(set_name).AddObjectToSet(s, name)
-    keep.append(s)
-    return s
-
-
-def test_cloak_walk_visits_only_candidates(monkeypatch):
-    """Ships with no AI or no cloak, untracked, are never visited."""
-    keep = []
-    enemy = _cloak_ship(keep, "A", "enemy", ai=False, cloak=False)
-    for i in range(4):
-        _cloak_ship(keep, "A", "player%d" % i, ai=False, cloak=False)
-        _cloak_ship(keep, "B", "nocloak%d" % i, cloak=False)
-        _cloak_ship(keep, "B", "noai%d" % i, ai=False, target=enemy)
-    _cloak_ship(keep, "A", "hider", hull=0.2, target=enemy)
-    _cloak_ship(keep, "B", "healthy", target=enemy)
-    seen = []
-    real = defensive_cloak._update_ship
-    monkeypatch.setattr(defensive_cloak, "_update_ship",
-                        lambda ship, dt: seen.append(_label(ship))
-                        or real(ship, dt))
-    defensive_cloak.tick_defensive_cloak(DT)
-    assert seen == ["hider", "healthy"]
-    assert defensive_cloak.is_defensive(keep[-2])
-    # A tracked ship that lost its AI is still visited (its body forgets it).
-    keep[-2].ClearAI()
-    seen.clear()
-    defensive_cloak.tick_defensive_cloak(DT)
-    assert seen == ["hider", "healthy"]
-    assert not defensive_cloak.is_defensive(keep[-2])
-    seen.clear()
-    defensive_cloak.tick_defensive_cloak(DT)
-    assert seen == ["healthy"]
-
-
-def _cloak_trace_scene(walk, state, monkeypatch):
-    keep = []
-    enemy = _cloak_ship(keep, "A", "enemy", ai=False, cloak=False)
-    ships = {}
-    for set_name, name, kw in (
-            ("A", "hider", dict(hull=0.2)),
-            ("A", "healthy", dict(hull=0.9)),
-            ("A", "player", dict(ai=False, cloak=False)),
-            ("A", "hider2", dict(hull=0.5)),
-            ("A", "noai", dict(hull=0.2, ai=False)),
-            ("A", "twice", dict(hull=0.2)),
-            ("B", "victim", dict(hull=0.2)),
-            ("B", "leaver", dict(hull=0.2)),
-            ("B", "lostai", dict(hull=0.2)),
-            ("B", "nocloak", dict(hull=0.2, cloak=False)),
-            ("B", "cooled", dict(hull=0.2))):
-        ships[name] = _cloak_ship(keep, set_name, name, target=enemy, **kw)
-    _set("A").AddObjectToSet(ships["twice"], "twice2")   # listed twice
-    names = {id(s): _label(s) for s in keep}
-    tick = [0]
-    events = []
-    fire = CloakingSubsystem._fire
-
-    def spy_fire(self, event_attr):
-        ship = self.GetParentShip()
-        events.append((tick[0], _label(ship), event_attr))
-        # Python between members (ET_CLOAK_* handlers run synchronously):
-        if tick[0] == 2 and ship is ships["hider2"]:
-            ships["noai"].SetAI(object())            # a later ship gains an AI
-            _set("B").RemoveObjectFromSet("leaver")   # a tracked one leaves
-            ships["lostai"].ClearAI()                 # a tracked one loses it
-        return fire(self, event_attr)
-
-    monkeypatch.setattr(CloakingSubsystem, "_fire", spy_fire)
-    dts = [DT] * 12
-    dts[6] = defensive_cloak.DEFENSIVE_CLOAK_TIMEOUT_S + 1.0
-    trace = []
-    for t, dt in enumerate(dts):
-        tick[0] = t
-        if t == 2:
-            ships["hider2"].GetHull().SetCondition(200.0)
-        if t == 4:
-            _set("B").RemoveObjectFromSet("victim")    # before the tick
-        if t == 8:
-            ships["cooled"].ClearAI()                  # cooling, no AI
-        if t == 10:
-            _set("B").RemoveObjectFromSet("cooled")
-        walk(dt)
-        trace.append((
-            sorted(names[i] for i in state._defensive),
-            sorted((names[k], v) for k, v in state._elapsed.items()),
-            sorted((names[k], v) for k, v in state._cooldown.items()),
-            # The cloak state itself (no BC method returns it; a
-            # GetCloakState() call here read a catch-all stub, Stage 4d).
-            [(n, s.GetCloakingSubsystem()._cloak_state
-              if s.GetCloakingSubsystem() is not None else None)
-             for n, s in sorted(ships.items())]))
-    monkeypatch.undo()
-    return events, trace
-
-
-def test_cloak_walk_equals_the_old_walk(monkeypatch):
-    """ET_CLOAK_BEGINNING / ET_DECLOAK_BEGINNING in the same order, and the
-    same controller state every tick, as the frozen walk -- with handlers
-    giving a later ship an AI, removing a tracked ship and clearing a
-    tracked ship's AI mid-walk, and the prune against the whole snapshot."""
-    new = _cloak_trace_scene(defensive_cloak.tick_defensive_cloak,
-                             defensive_cloak, monkeypatch)
-    App.g_kSetManager._sets.clear()
-    defensive_cloak.reset_defensive_cloak_state()
-    oracle.reset_defensive_cloak_state()
-    old = _cloak_trace_scene(oracle.tick_defensive_cloak, oracle,
-                             monkeypatch)
-    assert new[0] == old[0]
-    assert new[1] == old[1]
-    entered = {n for _, n, e in old[0] if e == "ET_CLOAK_BEGINNING"}
-    assert {"hider", "hider2", "noai", "twice", "victim", "leaver",
-            "lostai", "cooled"} <= entered
-    assert any(e == "ET_DECLOAK_BEGINNING" for _, _, e in old[0])
-    # The prune: a tracked ship that left mid-walk is kept that tick, then
-    # dropped; one removed before a tick is dropped that tick.
-    assert "leaver" in old[1][2][0] and "leaver" not in old[1][3][0]
-    assert "victim" in old[1][3][0] and "victim" not in old[1][4][0]
-    # A cooling ship with no AI keeps its cooldown while it is in play.
-    assert "cooled" in [n for n, _ in old[1][9][2]]
-    assert "cooled" not in [n for n, _ in old[1][10][2]]

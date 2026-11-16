@@ -38,8 +38,7 @@
 //   aitree_walk_min_due()                 the slot's value
 //   aitree_walk_min_due_reset()           slot = float("inf")
 //   aitree_roster_count()                 how many rosters have started
-//   aitree_set_defensive(ids)             mirror defensive_cloak._defensive
-//   aitree_defensive()                    the mirrored ids, sorted (tests)
+//   aitree_is_defensive(handle)           the roster's hiding skip (tests)
 //   aitree_refresh_conditional(ai, globals)
 //   aitree_eval_conditional(ai, eval_fn, args, globals) -> pre-fold status
 //   aitree_condition_statuses(ai, globals) -> [c.GetStatus() for c in ...]
@@ -182,8 +181,8 @@
 //  - The roster (native App layer Stage 3c Task 10, spec 2026-11-14 5.2;
 //    our design) imports nothing and calls neither iter_non_rock_ships nor
 //    defensive_cloak.is_defensive: the ships come from the native set index
-//    (native_roster.h), the hiding ships from the mirrored id set
-//    (aitree_set_defensive), and a ship whose row's has_ai is 0 is skipped
+//    (native_roster.h), the hiding ships from their rows' def_hiding
+//    (Stage 4d Task 3), and a ship whose row's has_ai is 0 is skipped
 //    as `ai = None` would skip it, with no GetAI call. So a patched or
 //    wrapped iter_non_rock_ships / is_defensive, a non-ShipClass object, or
 //    an overridden GetAI answering an AI for a ship with an empty slot, is

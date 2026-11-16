@@ -124,6 +124,29 @@ loop sampled its new set). Delivered on any flush like the stage kinds, never
 held for a boundary; the damage kinds apply_chunk produces are held for the
 frame-end boundary as always (R2).
 
+THE DEFENSIVE-CLOAK KINDS (native App layer Stage 4d Task 3, spec
+2026-11-16-native-app-stage4d-main-design.md §2.3; R1-R3). The native
+defensive-cloak step (native/src/combat defensive_cloak.h, driven by
+defensive_cloak.tick_defensive_cloak inside its own session()) decides a
+whole tick -- the controller state on the ship rows and, where StartCloaking
+/ StopCloaking would act, the cloak's state and clock -- then its entries are
+delivered in emission order:
+  CLOAK_BEGIN(cloak)          StartCloaking's side effects
+                              (CloakingSubsystem._cloak_begin_effects: the
+                              dev log, ET_CLOAK_BEGINNING, the SFX, the
+                              weapon stop)
+  DECLOAK_BEGIN(cloak)        StopCloaking's (_decloak_begin_effects)
+  DEF_LOG(ship, code, pct)    the controller's dev trace (queued only in
+                              dev mode; defensive_cloak.deliver_log)
+ITS GONE RULE (R3; our design): skipped when the ship -- the cloak's, as for
+the stage kinds -- was DELETED by an earlier delivery: today's walk, deciding
+each ship after the earlier ships' handlers ran, read a deleted ship's
+torn-down AI as None and fired nothing for it; a ship killed or moved by an
+earlier delivery is served (the walk checked neither). One case differs, a
+dev print only: a ship deleted by the handler of its OWN event loses the
+DEF_LOG line that followed it. Delivered on any flush like the stage kinds,
+never held for a boundary.
+
 THE DAMAGE KINDS (spec 2026-11-02-native-damage-design.md M2, M5, §4.3;
 controller rulings R7-R9, I1-I4). What a condition write and a hit REPORT,
 in today's synchronous order minus nesting -- per write (subsystems.
@@ -275,6 +298,8 @@ KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
               "NEB_ENTER", "NEB_ENV", "NEB_EXIT", "NEB_RESTORE",
               # The radiation driver's kind (RADIATION_KINDS).
               "RAD_ENV",
+              # The defensive-cloak controller's kinds (CLOAK_KINDS).
+              "CLOAK_BEGIN", "DECLOAK_BEGIN", "DEF_LOG",
               # The damage kinds (THE DAMAGE KINDS above).
               "COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
               "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
@@ -282,7 +307,7 @@ KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
  AMMO_CONSUMED, TORPEDO_RELOAD, WATCH, SPAWN, TRACTOR_STARTED, TRACTOR_STOPPED,
  SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK, CLOAK_DONE, REPAIR_CANNOT,
  REPAIR_DONE, NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE, RAD_ENV,
- COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
+ CLOAK_BEGIN, DECLOAK_BEGIN, DEF_LOG, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
  WEAPON_HIT) = range(len(KIND_NAMES))
 #: The subsystem stage's kinds (native App layer Stage 3a): the SDK-visible
 #: events its walk reports. Delivered on ANY flush like the weapon kinds,
@@ -298,6 +323,11 @@ NEBULA_KINDS = frozenset((NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE))
 #: RADIATION KIND in the module docstring): delivered on ANY flush like the
 #: stage kinds, never held for a boundary, skipped when its ship is deleted.
 RADIATION_KINDS = frozenset((RAD_ENV,))
+#: The defensive-cloak controller's kinds (native App layer Stage 4d Task 3;
+#: THE DEFENSIVE-CLOAK KINDS in the module docstring): delivered on ANY flush
+#: like the stage kinds, never held for a boundary, skipped when the ship
+#: (the cloak's, for the first two) is deleted.
+CLOAK_KINDS = frozenset((CLOAK_BEGIN, DECLOAK_BEGIN, DEF_LOG))
 DAMAGE_KINDS = frozenset((COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS,
                           SPLASH, HIT_PRESENT, WEAPON_HIT))
 
@@ -368,6 +398,9 @@ OPERANDS = {
     NEB_EXIT: "RR",             # nebula, ship
     NEB_RESTORE: "R",           # ship
     RAD_ENV: "RDD",             # ship, r, m
+    CLOAK_BEGIN: "R",           # cloak
+    DECLOAK_BEGIN: "R",         # cloak
+    DEF_LOG: "RID",             # ship, defensive_cloak.LOG_* code, hull
     COND_WATCH: "RIDD",
     SUBSYS_EVENT: "RI",
     REPAIR_ADD: "R",
@@ -685,6 +718,9 @@ def _drain() -> None:
             elif kind in RADIATION_KINDS and _subject_gone(kind, ops):
                 _counts["skipped_gone"] += 1        # its gone rule (R3)
                 continue
+            elif kind in CLOAK_KINDS and _subject_gone(kind, ops):
+                _counts["skipped_gone"] += 1        # their gone rule (R3)
+                continue
             _counts["delivered"] += 1
             try:
                 _DELIVER[kind](*ops)
@@ -717,7 +753,7 @@ def _resolve(kind, ops):
 
 #: The kinds whose first operand is a subsystem, not a ship.
 _SUBSYSTEM_SUBJECT_KINDS = STAGE_KINDS | frozenset(
-    (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD))
+    (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, CLOAK_BEGIN, DECLOAK_BEGIN))
 
 
 def _subject_gone(kind, ops) -> bool:
@@ -872,6 +908,19 @@ def _rad_env(ship, r, m):
     radiation.deliver_env(ship, r, m)
 
 
+def _cloak_begin(cloak):
+    cloak._cloak_begin_effects()
+
+
+def _decloak_begin(cloak):
+    cloak._decloak_begin_effects()
+
+
+def _def_log(ship, code, pct):
+    from engine.appc import defensive_cloak
+    defensive_cloak.deliver_log(ship, code, pct)
+
+
 def _subsys_event(subsystem, which):
     subsystem._deliver_threshold_event(which)
 
@@ -944,5 +993,5 @@ _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,
             _tractor_started, _tractor_stopped, _shield_cross, _battery_cross,
             _breach, _decloak, _cloak_done, _repair_cannot, _repair_done,
             _neb_enter, _neb_env, _neb_exit, _neb_restore, _rad_env,
-            _cond_watch,
+            _cloak_begin, _decloak_begin, _def_log, _cond_watch,
             _subsys_event, _repair_add, _zero_cross, _splash, _hit_present, _weapon_hit)

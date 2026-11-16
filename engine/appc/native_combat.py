@@ -282,7 +282,6 @@ _REQUIRED_BINDINGS = (
     # The Stage 4c rosters: the planet / sun / delete-me kinds, read whole
     # or lazily, and SetDeleteMe's flag push.
     "combat_roster_objects", "combat_roster_iter", "set_index_set_delete_me",
-    "combat_cloak_roster",
     # The collision stage's members from the Collidables roster (4c Task 3).
     "combat_collidables",
     # THE BLOCKER's planets, read natively (4c Task 4).
@@ -298,6 +297,10 @@ _REQUIRED_BINDINGS = (
     "combat_radiation_outage_listed", "combat_radiation_outages",
     "combat_radiation_accumulators", "combat_radiation_reset",
     "combat_radiation_forget",
+    # The native defensive-cloak controller (Stage 4d Task 3).
+    "combat_defensive_cloak_step", "combat_defensive_cloak_state",
+    "combat_defensive_cloak_set", "combat_defensive_cloak_reset",
+    "combat_defensive_cloak_tracked", "aitree_is_defensive",
 )
 
 
@@ -444,6 +447,7 @@ def reset() -> None:
     _power_kind_by_type.clear()
     _nebula_stock_by_type.clear()
     _warp_stock_by_type.clear()
+    _defensive_stock_by_type.clear()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -484,6 +488,10 @@ def reset() -> None:
     _rad = sys.modules.get("engine.appc.radiation")
     if _rad is not None:
         _rad.reset_module()
+    # The native defensive-cloak controller's likewise (Stage 4d Task 3).
+    _dc = sys.modules.get("engine.appc.defensive_cloak")
+    if _dc is not None:
+        _dc.reset_module()
     if available():
         _h.combat_push_reset_counts()
         _h.combat_k1_reset_counts()
@@ -4075,6 +4083,9 @@ def _flags(obj, h) -> dict:
             # ship's warp engine through a stock GetWarpEngineSubsystem
             # (R5, per type).
             "warp_lookup_stock": _warp_stock(type(obj)),
+            # The native defensive-cloak controller's getters (R5, per
+            # type).
+            "def_ship_stock": _defensive_roles(type(obj)),
         }
     if k == _kind("Subsystem"):
         # has_shields is not here: the mirror derives it from _max_shields.
@@ -4086,7 +4097,10 @@ def _flags(obj, h) -> dict:
                 # The native repair piece runs this class's Update.
                 "is_repair_bay": _is_repair_bay(type(obj)),
                 # The native radiation driver's IsWarping (R5, per type).
-                "is_warping_stock": _warp_stock(type(obj))}
+                "is_warping_stock": _warp_stock(type(obj)),
+                # The roles the defensive-cloak controller may read the
+                # class in (R5, per type).
+                "def_sub_roles": _defensive_roles(type(obj))}
     return {}
 
 
@@ -4136,6 +4150,48 @@ def _warp_stock(cls) -> int:
         else:
             k = 1
         _warp_stock_by_type[cls] = k
+    return k
+
+
+_defensive_stock_by_type: dict = {}
+
+
+def _defensive_roles(cls) -> int:
+    """The native defensive-cloak controller's R5 flags (native App layer
+    Stage 4d Task 3, ruling R5; our design), per type, against the
+    functions captured at import (ships._STOCK_DEFENSIVE_SHIP, subsystems.
+    _STOCK_DEFENSIVE_*). For a ShipClass (def_ship_stock): 1 when GetAI,
+    GetTarget, GetHull, GetCloakingSubsystem and GetPowerSubsystem are the
+    stock ones, else 0; 1 for any other Object class (the step reads only
+    ShipClass rows). For a subsystem class (def_sub_roles): a bit per role
+    whose stock methods the class keeps (defensive_cloak.h kRole*): 1 a
+    CloakingSubsystem keeping IsDisabled, IsDestroyed, IsTryingToCloak,
+    StartCloaking and StopCloaking; 2 any keeping GetConditionPercentage and
+    GetMaxCondition (a hull); 4 a PowerSubsystem keeping
+    GetBackupBatteryLimit, GetBackupBatteryPower, GetProperty and _prop_f.
+    The step REFUSES a ship whose class, cloak, hull or plant lacks its
+    flag: counted, logged once, never mis-decided."""
+    k = _defensive_stock_by_type.get(cls)
+    if k is None:
+        from engine.appc import ships, subsystems
+
+        def keeps(stock):
+            return all(getattr(cls, n, None) is f for n, f in stock)
+        if issubclass(cls, ships.ShipClass):
+            k = int(keeps(ships._STOCK_DEFENSIVE_SHIP))
+        elif issubclass(cls, subsystems.ShipSubsystem):
+            k = 0
+            if (issubclass(cls, subsystems.CloakingSubsystem)
+                    and keeps(subsystems._STOCK_DEFENSIVE_CLOAK)):
+                k |= 1
+            if keeps(subsystems._STOCK_DEFENSIVE_HULL):
+                k |= 2
+            if (issubclass(cls, subsystems.PowerSubsystem)
+                    and keeps(subsystems._STOCK_DEFENSIVE_POWER)):
+                k |= 4
+        else:
+            k = 1
+        _defensive_stock_by_type[cls] = k
     return k
 
 

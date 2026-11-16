@@ -57,6 +57,7 @@
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/nebula_track.h"
 #include "dauntless/combat/radiation_step.h"
+#include "dauntless/combat/defensive_cloak.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
 #include "dauntless/combat/collision_geometry.h"
@@ -18993,88 +18994,91 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "warp_active) as a lazy "
               "iterator of (object, handle or -1), for a walk that runs "
               "Python between its members.");
-        // The defensive-cloak walk (Stage 4c Task 5, spec 2026-11-15-native-
-        // app-stage4c-rosters §2.5; the frozen walk is tests/helpers/
-        // cloak_warp_oracle.tick_defensive_cloak): the Ships roster read
-        // WHOLE at the call, as `list(iter_ships())` was (every member
-        // owned for the walk, as the list held them), then yielded, in
-        // roster order with multiplicity, only the members whose
-        // defensive_cloak._update_ship can do anything, tested when the
-        // walk REACHES each (handlers of the ET_CLOAK_* events it fires run
-        // Python between two members): a row with an AI (has_ai) and a
-        // cloak slot (_cloaking_subsystem not -1), or an id in `defensive`
-        // or `elapsed` (the controller's live containers: its body forgets
-        // such a ship when it lost either). Any other ship's body is
-        // `_forget` of an id in neither: nothing. The prefilter is "cloak
-        // slot + AI", a superset of the spec's "functional cloak + AI": a
-        // slot whose cloak is not functional is still admitted and the
-        // Python body decides. A member the mirror cannot answer for (a
-        // row-less or stale row) is admitted too; before configure() no
-        // roster exists, so that case is unreachable, not guarded. live_among(ids) answers the prune: the ids among `ids`
-        // of members of that whole snapshot (the old `live` set).
-        struct CloakRoster {
-            std::vector<std::pair<py::object, std::int64_t>> rows;
-            std::unordered_set<std::uintptr_t> ids;
-            std::size_t at = 0;
-            py::object defensive, elapsed;
-        };
-        py::class_<CloakRoster>(m, "combat_CloakRoster")
-            .def("__iter__", [](py::object self) { return self; })
-            .def("__next__",
-                 [](CloakRoster& it) {
-                     while (it.at < it.rows.size()) {
-                         const auto& [obj, h] = it.rows[it.at++];
-                         if (h >= 0) {
-                             const cb::ObjectRow* o = cb::mirror().object(h);
-                             if (o != nullptr &&
-                                 (o->has_ai == 0 ||
-                                  o->_cloaking_subsystem == -1)) {
-                                 py::object key = py::reinterpret_steal<py::object>(
-                                     PyLong_FromVoidPtr(obj.ptr()));
-                                 if (!key) throw py::error_already_set();
-                                 int in = PySequence_Contains(
-                                     it.defensive.ptr(), key.ptr());
-                                 if (in == 0)
-                                     in = PySequence_Contains(
-                                         it.elapsed.ptr(), key.ptr());
-                                 if (in < 0) throw py::error_already_set();
-                                 if (in == 0) continue;
-                             }
-                         }
-                         return py::make_tuple(obj, h);
-                     }
-                     throw py::stop_iteration();
-                 })
-            .def("live_among",
-                 [](const CloakRoster& it, const py::iterable& ids) {
-                     py::set out;
-                     for (py::handle id : ids) {
-                         void* p = PyLong_AsVoidPtr(id.ptr());
-                         if (p == nullptr && PyErr_Occurred())
-                             throw py::error_already_set();
-                         if (it.ids.count(reinterpret_cast<std::uintptr_t>(p)))
-                             out.add(id);
-                     }
-                     return out;
-                 },
-                 py::arg("ids"),
-                 "The ids among `ids` that are ids of members of the "
-                 "snapshot the walk began with.");
-        m.def("combat_cloak_roster",
-              [](py::object defensive, py::object elapsed) {
-                  CloakRoster it;
-                  it.rows = roster_rows(roster::Kind::Ships);
-                  it.ids.reserve(it.rows.size());
-                  for (const auto& r : it.rows)
-                      it.ids.insert(reinterpret_cast<std::uintptr_t>(r.first.ptr()));
-                  it.defensive = std::move(defensive);
-                  it.elapsed = std::move(elapsed);
-                  return it;
+        // ── The defensive-cloak controller (defensive_cloak.h; native App
+        // layer Stage 4d Task 3) ──────────────────────────────────────────
+        // tick_defensive_cloak: the Ships roster read whole at the call (as
+        // `list(iter_ships())`: every set in order, each set's members in
+        // `_objects` order, multiplicity kept; -1 for a member with no
+        // row), the whole step natively, then its entries appended to the
+        // effect queue in emission order as CLOAK_BEGIN / DECLOAK_BEGIN /
+        // DEF_LOG (their delivery is Python's: effect_queue). No Python
+        // runs in between.
+        m.def("combat_defensive_cloak_step",
+              [](double dt, bool dev) {
+                  namespace dc = cb::defensive_cloak;
+                  namespace hq = dauntless::host;
+                  const roster::Handles ships =
+                      roster::handles_of(roster::Kind::Ships, false);
+                  dc::DefensiveSession s =
+                      dc::step(cb::mirror(), ships.rows, dt, dev);
+                  hq::EffectQueue& q = hq::effect_queue();
+                  for (const dc::DefensiveEntry& e : s.entries) {
+                      switch (e.kind) {
+                          case dc::DefensiveEffect::CLOAK_BEGIN:
+                              q.append_native(hq::EffectKind::CLOAK_BEGIN,
+                                              e.subject);
+                              break;
+                          case dc::DefensiveEffect::DECLOAK_BEGIN:
+                              q.append_native(hq::EffectKind::DECLOAK_BEGIN,
+                                              e.subject);
+                              break;
+                          case dc::DefensiveEffect::LOG:
+                              q.append_native(
+                                  hq::EffectKind::DEF_LOG, e.subject,
+                                  hq::EffectInt{static_cast<std::int64_t>(
+                                      e.code)},
+                                  e.pct);
+                              break;
+                      }
+                  }
+                  py::dict refusals;
+                  for (size_t i = 0; i < s.refusals.size(); ++i)
+                      refusals[dc::defensive_refusal_name(
+                          static_cast<dc::DefensiveRefusal>(i))] =
+                          s.refusals[i];
+                  return py::make_tuple(refusals, s.not_stock);
               },
-              py::arg("defensive"), py::arg("elapsed"),
-              "defensive_cloak.tick_defensive_cloak's walk: the Ships roster "
-              "whole, yielding (object, handle or -1) for the candidates "
-              "only, tested when reached (see the binding's comment).");
+              py::arg("dt"), py::arg("dev"),
+              "One native defensive-cloak step over the Ships roster for a "
+              "tick of `dt` (defensive_cloak.h), the dev trace queued only "
+              "with `dev`: its entries appended to the effect queue as "
+              "CLOAK_BEGIN / DECLOAK_BEGIN / DEF_LOG; returns this call's "
+              "refusals ({reason: count}, [the handle of each NOT_STOCK "
+              "ship, cloak, hull or plant]).");
+        m.def("combat_defensive_cloak_state",
+              [](std::int64_t ship) -> py::object {
+                  const cb::ObjectRow* o =
+                      ship < 0 ? nullptr : cb::mirror().object(ship);
+                  if (o == nullptr) return py::none();
+                  return py::make_tuple(
+                      o->def_hiding != 0, o->def_elapsed,
+                      o->def_cooldown_set
+                          ? py::object(py::float_(o->def_cooldown))
+                          : py::object(py::none()));
+              },
+              py::arg("ship"),
+              "Object handle `ship`'s controller state, (hiding, elapsed, "
+              "cooldown or None); None for a handle that names no live "
+              "Object row.");
+        m.def("combat_defensive_cloak_set",
+              [](std::int64_t ship, std::int64_t hiding, double elapsed,
+                 std::optional<double> cooldown) {
+                  cb::mirror().set_defensive(ship, hiding, elapsed,
+                                             cooldown ? 1 : 0,
+                                             cooldown ? *cooldown : 0.0);
+              },
+              py::arg("ship"), py::arg("hiding"), py::arg("elapsed"),
+              py::arg("cooldown"),
+              "Write Object handle `ship`'s controller state (tests; the "
+              "step is the engine's only writer).");
+        m.def("combat_defensive_cloak_reset",
+              [] { cb::mirror().clear_defensive(); },
+              "reset_defensive_cloak_state: every row's controller state "
+              "cleared.");
+        m.def("combat_defensive_cloak_tracked",
+              [] { return cb::mirror().defensive_tracked(); },
+              "The Object handles on the controller's tracked list (rows "
+              "that held state at their last write; tests).");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
         // with the tick. GIL held: one short copy, mirror unwritten. With

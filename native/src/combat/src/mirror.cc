@@ -271,6 +271,12 @@ constexpr FieldInfo kInfo[] = {
     {"rad_accum_set", Kind::Object, FieldType::I},
     {"warp_lookup_stock", Kind::Object, FieldType::I},
     {"is_warping_stock", Kind::Subsystem, FieldType::I},
+    {"def_hiding", Kind::Object, FieldType::I},
+    {"def_elapsed", Kind::Object, FieldType::F},
+    {"def_cooldown", Kind::Object, FieldType::F},
+    {"def_cooldown_set", Kind::Object, FieldType::I},
+    {"def_ship_stock", Kind::Object, FieldType::I},
+    {"def_sub_roles", Kind::Subsystem, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -423,7 +429,11 @@ bool read_only(Field f) {
            f == Field::_target_angular_velocity_setpoint_state ||
            f == Field::_angular_velocity_state ||
            f == Field::_target_angular_velocity_fraction_state ||
-           f == Field::has_shields;  // derived from _max_shields
+           f == Field::has_shields ||  // derived from _max_shields
+           // The defensive-cloak state: Mirror::set_defensive only (it
+           // keeps the tracked list the prune walks).
+           f == Field::def_hiding || f == Field::def_elapsed ||
+           f == Field::def_cooldown || f == Field::def_cooldown_set;
 }
 
 // ShieldSubsystem.HasShields (subsystems.py): `1 if sum(self._max_shields) >
@@ -460,6 +470,8 @@ double* fptr(ObjectRow& r, Field f) {
         case Field::ai_next_walk_due: return &r.ai_next_walk_due;
         case Field::nebula_sensor_base: return &r.nebula_sensor_base;
         case Field::rad_accum: return &r.rad_accum;
+        case Field::def_elapsed: return &r.def_elapsed;
+        case Field::def_cooldown: return &r.def_cooldown;
         default: return nullptr;
     }
 }
@@ -504,6 +516,9 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::nebula_sensor_saved: return &r.nebula_sensor_saved;
         case Field::rad_accum_set: return &r.rad_accum_set;
         case Field::warp_lookup_stock: return &r.warp_lookup_stock;
+        case Field::def_hiding: return &r.def_hiding;
+        case Field::def_cooldown_set: return &r.def_cooldown_set;
+        case Field::def_ship_stock: return &r.def_ship_stock;
         default: return nullptr;
     }
 }
@@ -678,6 +693,7 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::power_kind: return &r.power_kind;
         case Field::is_repair_bay: return &r.is_repair_bay;
         case Field::is_warping_stock: return &r.is_warping_stock;
+        case Field::def_sub_roles: return &r.def_sub_roles;
         case Field::_warp_state: return &r._warp_state;
         case Field::dewarp_driving: return &r.dewarp_driving;
         case Field::transition_pending: return &r.transition_pending;
@@ -1020,6 +1036,59 @@ void Mirror::clear() {
     ++epoch_;
 }
 
+void Mirror::set_defensive(int64_t h, int64_t hiding, double elapsed,
+                           int64_t cooldown_set, double cooldown) {
+    ObjectRow& r = checked(objects_, h, Kind::Object);
+    r.def_hiding = hiding;
+    r.def_elapsed = elapsed;
+    r.def_cooldown_set = cooldown_set;
+    r.def_cooldown = cooldown;
+    if (!r.def_tracked && (hiding != 0 || elapsed != 0.0 ||
+                           cooldown_set != 0)) {
+        r.def_tracked = true;
+        defensive_.tracked.push_back(h);
+    }
+    ++epoch_;
+}
+
+void Mirror::prune_defensive(const std::vector<int64_t>& keep_sorted) {
+    std::vector<int64_t> kept;
+    kept.reserve(defensive_.tracked.size());
+    for (const int64_t h : defensive_.tracked) {
+        const ObjectRow* r = find(objects_, h, Kind::Object);
+        if (r == nullptr) continue;  // freed: its state went with it
+        ObjectRow& row = checked(objects_, h, Kind::Object);
+        if (!std::binary_search(keep_sorted.begin(), keep_sorted.end(), h)) {
+            row.def_hiding = 0;
+            row.def_elapsed = 0.0;
+            row.def_cooldown_set = 0;
+            row.def_cooldown = 0.0;
+        }
+        if (row.def_hiding != 0 || row.def_elapsed != 0.0 ||
+            row.def_cooldown_set != 0) {
+            kept.push_back(h);
+        } else {
+            row.def_tracked = false;
+        }
+    }
+    defensive_.tracked.swap(kept);
+    ++epoch_;
+}
+
+void Mirror::clear_defensive() {
+    for (const int64_t h : defensive_.tracked) {
+        if (find(objects_, h, Kind::Object) == nullptr) continue;
+        ObjectRow& row = checked(objects_, h, Kind::Object);
+        row.def_hiding = 0;
+        row.def_elapsed = 0.0;
+        row.def_cooldown_set = 0;
+        row.def_cooldown = 0.0;
+        row.def_tracked = false;
+    }
+    defensive_.tracked.clear();
+    ++epoch_;
+}
+
 void Mirror::clear_nebula_sensor_saved() {
     for (size_t i = 0; i < objects_.rows.size(); ++i)
         if (objects_.live[i]) objects_.rows[i].nebula_sensor_saved = 0;
@@ -1048,6 +1117,7 @@ void Mirror::set_obj_id_findable(int64_t h, bool findable) {
 
 void Mirror::set_f(int64_t h, Field f, double v) {
     if (info(f).type != FieldType::F) bad("not a double field", f);
+    if (read_only(f)) bad("read-only (constructor data or derived)", f);
     visit(h, info(f).kind, [&](auto& row) {
         double* p = fptr(row, f);
         if (!p) bad("field not on this row", f);
