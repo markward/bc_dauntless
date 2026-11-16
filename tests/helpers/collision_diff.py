@@ -134,11 +134,24 @@ def _patched(obj, name, value):
 def fresh_world() -> None:
     """What one arm must not inherit from the other: sets, broadcast
     handlers, live chunks and everything else in flight, the collision
-    store, the game clock, every RNG."""
+    store, the game clock, every RNG.
+
+    The previous world's sets are DELETED, as a mission swap and
+    tests/helpers/fresh_world._fresh_world delete them (DeleteAllSets
+    releases every object's id, AI tree and native row), the mission-scoped
+    module state is forgotten (host_loop.reset_mission_state), and what that
+    released is collected now, before this arm builds objects with the same
+    names (an SDK condition's __del__ looks its ship up by name). Dropping
+    the sets only (`_sets.clear()`) kept the first arm's world alive in the
+    id registry through the second."""
+    import gc
+    from engine import host_loop
     from engine.appc import debris_chunk, native_combat
     from tests.helpers import headless_mission
     from tests.helpers.k1_fight import _seed_every_rng
-    App.g_kSetManager._sets.clear()
+    App.g_kSetManager.DeleteAllSets()
+    host_loop.reset_mission_state(None)
+    gc.collect()
     App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     debris_chunk.clear(None)
     headless_mission.clear_in_flight()

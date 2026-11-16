@@ -4,41 +4,15 @@ docs/superpowers/specs/2026-06-12-bridge-menu-activation-design.md
 """
 import json
 import logging
-import sys
 
-import App
 import LoadBridge
 from engine.appc.windows import TacticalControlWindow
-from engine.appc.target_menu import _reset_target_menu_singleton
 from engine.appc.tg_ui import st_widgets
-from engine.core.game import Game, Episode, Mission, _set_current_game
-from engine.sdk_ui.widgets.ship_display import _reset_create_count as _reset_ship_display
+from engine.core.game import _set_current_game
+# The shared fresh world (also DELETES the previous world's sets, as a
+# swap does; this file's own copy only dropped them).
+from tests.helpers.fresh_world import _fresh_world
 from engine.ui.crew_menu_panel import CrewMenuPanel
-
-
-def _fresh_world():
-    TacticalControlWindow._instance = None
-    _reset_target_menu_singleton()
-    st_widgets._reset_module_state()
-    _reset_ship_display()
-    App.g_kSetManager._sets.clear()
-    # Handlers re-register on each Load; clear stale ones from prior tests.
-    App.g_kEventManager.RemoveAllBroadcastHandlers()
-    # Game/Episode/Mission scaffolding — mirrors
-    # tests/integration/test_crew_menu_round_trip.py's _make_game() exactly.
-    game = Game()
-    episode = Episode()
-    mission = Mission()
-    episode.SetCurrentMission(mission)
-    game.SetCurrentEpisode(episode)
-    _set_current_game(game)
-    # Drop any stale stub modules so the handlers' import chains see the
-    # real SDK modules.
-    for name in list(sys.modules):
-        mod = sys.modules[name]
-        if name.startswith("Bridge.") and "StubModule" in type(mod).__name__:
-            sys.modules.pop(name)
-    return game
 
 
 def test_load_builds_all_five_menus(caplog):

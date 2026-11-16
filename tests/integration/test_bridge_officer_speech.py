@@ -9,7 +9,6 @@ click the same way. Speech is asserted at crew_speech.emit — the single
 funnel every CharacterAction speak type routes through (engine/appc/ai.py).
 """
 import re
-import sys
 
 import pytest
 
@@ -19,38 +18,15 @@ from engine.appc import crew_speech
 from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass_Create
-from engine.appc.target_menu import _reset_target_menu_singleton
-from engine.appc.tg_ui import st_widgets
 from engine.appc.windows import TacticalControlWindow
 from engine.bridge_officers import configure_bridge_officers, announce_course_set
-from engine.core.game import Game, Episode, Mission, _set_current_game
-from engine.sdk_ui.widgets.ship_display import (
-    _reset_create_count as _reset_ship_display,
-)
+from engine.core.game import _set_current_game
+# The shared fresh world (also DELETES the previous world's sets, as a
+# swap does; this file's own copy only dropped them).
+from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.bc_assets import require_game_asset
 
 _HELM_HANDLERS = "Bridge.HelmCharacterHandlers"
-
-
-def _fresh_world():
-    # Mirrors tests/integration/test_bridge_menu_activation.py::_fresh_world.
-    TacticalControlWindow._instance = None
-    _reset_target_menu_singleton()
-    st_widgets._reset_module_state()
-    _reset_ship_display()
-    App.g_kSetManager._sets.clear()
-    App.g_kEventManager.RemoveAllBroadcastHandlers()
-    game = Game()
-    episode = Episode()
-    mission = Mission()
-    episode.SetCurrentMission(mission)
-    game.SetCurrentEpisode(episode)
-    _set_current_game(game)
-    for name in list(sys.modules):
-        mod = sys.modules[name]
-        if name.startswith("Bridge.") and "StubModule" in type(mod).__name__:
-            sys.modules.pop(name)
-    return game
 
 
 def _loaded_world(monkeypatch):

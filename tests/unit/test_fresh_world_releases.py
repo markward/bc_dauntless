@@ -1,6 +1,8 @@
-"""The test helper `tests/helpers/fresh_world._fresh_world` releases the
-previous world's sets, as a mission swap does (native App layer Stage 4d,
-Task 9; found in Task 8).
+"""The test helpers that make a fresh world -- `tests/helpers/fresh_world.
+_fresh_world` and the collision differential's `collision_diff.fresh_world`
+-- release the previous world's sets, as a mission swap does (native App
+layer Stage 4d, Task 9; found in Task 8; collision_diff in the final fix
+wave).
 
 It used to drop the sets (`_sets.clear()`) without deleting them, so every
 object of a test's first load stayed in the strong id registry -- with its
@@ -13,13 +15,22 @@ manager, releasing nothing. A swap deletes them
 import gc
 import weakref
 
+import pytest
+
 import App
 
 from engine.core import ids
+from tests.helpers import collision_diff
 from tests.helpers.fresh_world import _fresh_world
 
+#: Every helper that makes a fresh world (a differential arm's or a load's).
+_HELPERS = pytest.mark.parametrize(
+    "fresh", [_fresh_world, collision_diff.fresh_world],
+    ids=["fresh_world", "collision_diff"])
 
-def test_a_fresh_world_releases_the_previous_worlds_ships():
+
+@_HELPERS
+def test_a_fresh_world_releases_the_previous_worlds_ships(fresh):
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "FreshWorldOld")
     ship = App.ShipClass_Create("Old Ship")
@@ -27,7 +38,7 @@ def test_a_fresh_world_releases_the_previous_worlds_ships():
     sid = ship.GetObjID()
     assert ids.get_object_by_id(sid) is ship
 
-    _fresh_world()
+    fresh()
 
     assert App.g_kSetManager.GetSet("FreshWorldOld") is None
     assert ids.get_object_by_id(sid) is None   # released, as a swap does
@@ -52,7 +63,8 @@ class _Finaliser:
         self.log.append("finalised")
 
 
-def test_the_previous_worlds_finalisers_run_in_the_fresh_world_call():
+@_HELPERS
+def test_the_previous_worlds_finalisers_run_in_the_fresh_world_call(fresh):
     """Collected while the fresh world is made, before the next load builds
     ships with the same names, never by a later cyclic collection inside
     that world."""
@@ -65,17 +77,18 @@ def test_the_previous_worlds_finalisers_run_in_the_fresh_world_call():
     del ship, pSet
     gc.disable()            # no automatic collection can do it for us
     try:
-        _fresh_world()
+        fresh()
         assert log == ["finalised"]
     finally:
         gc.enable()
 
 
-def test_a_fresh_world_forgets_the_mission_scoped_state():
+@_HELPERS
+def test_a_fresh_world_forgets_the_mission_scoped_state(fresh):
     """What a swap forgets (host_loop.reset_mission_state) is forgotten:
     here a condition event the old world queued for the next tick
     boundary, which must not be posted into the new one."""
     from engine.appc import ai
     ai._pending_condition_events.append(("stale", "old world"))
-    _fresh_world()
+    fresh()
     assert list(ai._pending_condition_events) == []

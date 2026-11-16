@@ -9,9 +9,10 @@ from engine.core.game import Game, Episode, Mission, _set_current_game
 
 
 def _fresh_world():
-    # Mirror tests/integration/test_bridge_menu_activation.py::_fresh_world:
-    # reset the UI/menu singletons the SDK menu handlers touch, clear stale
-    # sets + event handlers, then build a Game/Episode/Mission context.
+    # Reset the UI/menu singletons the SDK menu handlers touch, delete the
+    # stale sets + clear event handlers, then build a Game/Episode/Mission
+    # context. (The bridge/officer integration tests that once kept their
+    # own copies of this import it now.)
     from engine.appc.windows import TacticalControlWindow
     from engine.appc.target_menu import _reset_target_menu_singleton
     from engine.appc.tg_ui import st_widgets

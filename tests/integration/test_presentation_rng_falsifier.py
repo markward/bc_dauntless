@@ -49,7 +49,6 @@ from tests.helpers.k3_fight import compare_calls, seed_every_rng
 from tests.helpers import k1_fight as k1d
 
 TICKS = k1d.LOOP_TICKS          # the deaths land inside the window
-WARM_UP_TICKS = 60
 SEED = 20261102
 NOISE_DRAWS = 7                 # presentation draws injected per tick
 # The SDK animation builders an officer runs on a hit and when idle.
@@ -146,7 +145,14 @@ def _arm(monkeypatch, ticks=TICKS, noisy=False):
 def test_cosmetic_noise_never_changes_the_fight(monkeypatch):
     # A first, discarded arm: the first combat_stress fight in a process
     # diverged from every later one in the K1 harness (its loop test).
-    _arm(monkeypatch, ticks=WARM_UP_TICKS)
+    # It fights the WHOLE window, as both arms do: each arm's fresh world
+    # deletes the one before, but a tree ClearAI/SetAI replaced is never
+    # torn down, so its SDK condition caches (ConditionIncomingTorps'
+    # g_dInternalInstances, keyed by ship names) survive into the next
+    # world. Each arm must start after a world of the same length, or the
+    # arms start with different leftovers (4d spec section 6 Follow-ups;
+    # test_ai_walk_differential.test_k1_gameloop_ai_trees, same fix).
+    _arm(monkeypatch)
     ref = _arm(monkeypatch)
     noisy = _arm(monkeypatch, noisy=True)
 

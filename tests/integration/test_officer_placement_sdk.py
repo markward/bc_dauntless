@@ -8,45 +8,14 @@ import pytest
 import App
 from engine import paths as _paths
 from tools import dev_sdk  # reads SDK source as reference data (spec 2026-11-11 decision 5)
-from engine.core.game import Game, Episode, Mission, _set_current_game
+from engine.core.game import _set_current_game
+# The shared fresh world (also DELETES the previous world's sets, as a
+# swap does; this file's own copy only dropped them).
+from tests.helpers.fresh_world import _fresh_world
 from engine.appc.bridge_placement import capture_placement
 from engine.appc.characters import CharacterClass
 
 SDK_LOADBRIDGE = dev_sdk.sdk_scripts() / "LoadBridge.py"
-
-
-def _fresh_world():
-    # Mirror tests/integration/test_bridge_menu_activation.py::_fresh_world:
-    # reset the UI/menu singletons the SDK menu handlers touch, clear stale
-    # sets + event handlers, then build a Game/Episode/Mission context.
-    from engine.appc.windows import TacticalControlWindow
-    from engine.appc.target_menu import _reset_target_menu_singleton
-    from engine.appc.tg_ui import st_widgets
-    from engine.sdk_ui.widgets.ship_display import (
-        _reset_create_count as _reset_ship_display,
-    )
-
-    TacticalControlWindow._instance = None
-    _reset_target_menu_singleton()
-    st_widgets._reset_module_state()
-    _reset_ship_display()
-    App.g_kSetManager._sets.clear()
-    # Handlers re-register on each Load; clear stale ones from prior tests.
-    App.g_kEventManager.RemoveAllBroadcastHandlers()
-    # Game/Episode/Mission scaffolding.
-    game = Game()
-    episode = Episode()
-    mission = Mission()
-    episode.SetCurrentMission(mission)
-    game.SetCurrentEpisode(episode)
-    _set_current_game(game)
-    # Drop any stale stub modules so the handlers' import chains see the
-    # real SDK modules.
-    for name in list(sys.modules):
-        mod = sys.modules[name]
-        if name.startswith("Bridge.") and "StubModule" in type(mod).__name__:
-            sys.modules.pop(name)
-    return game
 
 
 def _sdk_loader(path):
