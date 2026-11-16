@@ -193,7 +193,8 @@ def tick_defensive_cloak(dt: float) -> None:
     2026-11-15-native-app-stage4c-rosters section 2.5; our design): the
     native roster reads the Ships roster whole, as `list(iter_ships())` did,
     and yields in its order (multiplicity kept) each ship that has an AI and
-    a cloak slot by its mirror row, or that the controller tracks, tested
+    a cloak slot (not "a functional cloak": a superset of the spec's wording,
+    a non-functional slot is admitted and the body decides) by its mirror row, or that the controller tracks, tested
     when the walk reaches it (ET_CLOAK_* handlers run between two ships).
     Any other ship's _update_ship was a no-op. The prune still runs against
     that whole snapshot (live_among). The frozen walk: tests/helpers/

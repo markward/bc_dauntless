@@ -27,3 +27,19 @@ A randomised door-op differential (add, overwrite, remove, delete, reclassify, `
 
 ## 5. Exit
 No per-tick or per-frame Python walk of set membership remains on the sim path (ship list, collidables, cloak, warp states, K2 planets, deletions, active set); every replaced walk has a frozen oracle and a green differential; no golden or A/B expectation moved.
+
+## 6. Outcome
+Built on `ws/native-app-stage4c-rosters` (not merged, not live-checked). Commits per task (ledger `progress.md`): T1 `6b039ad68` (SetIndex flags `is_planet`/`is_sun`/`delete_me`, kinds, `combat_roster_objects`, shared `roster::Lazy`) + fix `ca712b7ae`; T2 `c581045a3` (ship list); T3 `a48fb17d2` (collisions); T4 `f7dfe8077` (K2 planets); T5 `89b31b585` (cloak and warp candidates); T6 `98faa5952` (deletions, active set); T7 docs.
+
+Deviations and rulings (ours):
+- `combat_roster_iter` (lazy) serves ship kinds only (ships, non_rock_ships, rocks, warp_active); other kinds raise `ValueError` (use `combat_roster_objects`). A snapshot-flag lazy walk would have admitted a left-every-set member differently from the Python scan.
+- No versioned planet-iid table (§2.4): the binding reads `planet_instances.get(planet)` per call by the planet itself, exact for row-less planets, holds no scene alive; planets are few.
+- Kernel handle intake (`k0_ship_handles` taking roster handles) not done: equal by audit, not construction; five bindings for one dict lookup.
+- Deletions read per set: the pass removes by (set, identifier) and decides a whole set at once, so it reads each set's flagged identifiers when it reaches the set (plus an O(1) global "anything flagged?" count), not the lazy iterator and not a whole-pass snapshot. It uses `held_sets` (including LEAVING sets, as the old scan did), not the spec's `sets_holding`.
+- Cloak prefilter is "cloak slot + AI", a superset of "functional cloak + AI". Warp walk admits by mirrored `dewarp_driving`/`transition_pending` row facts (unknown admitted).
+- Cloak and warp BODIES are 4d tasks (R5): "native defensive cloak", "warp-state step in kernel M".
+- `iter_collidables` stays as the oracle (`tests/helpers/collision_oracle.py`) and for collision_avoidance's test-only driver; `GetRadius` overrides are assumed side-effect-free. `combat_roster` stays an alias of `combat_roster_objects` until the stream merge (rename at the 4d tip).
+
+Measurements: none in-game; no golden or A/B expectation moved (golden 21, A/B green at each task).
+
+Follow-ups (from reviews): host_loop.py:26 hard import vs guarded import at :61; `DAUNTLESS_NATIVE_COMBAT=0` roster path untested; interning failure leaves `s_cset`/`s_get` null (OOM only); `hidden_facts` re-imports per planet while `IsHidden` is patched; test gaps (instance-assigned `GetWorldLocation`/`GetRadius`, int-coordinate override, one object in two sets flagged); no gtest for `warp_pending`; global flagged count disabled by flagged objects in sets outside `_sets` (perf only); at the 4c-fixes merge, check whether `DeleteSet` calls `forget_set` on a live set (a mid-pass `DeleteSet` would diverge).

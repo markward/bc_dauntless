@@ -41,7 +41,7 @@ The comment above the call states the intent: "Runs once per render frame after 
 
 ### 1.3 What one call does (`tick_collisions`, COL:1225-1241)
 
-1. `iter_collidables()` (COL:1205-1222): every `ShipClass` (rocks included) and `Planet` (moons, suns) with `GetRadius() > 0` in **every** set in `g_kSetManager._sets`, plus live `DebrisChunk`s.
+1. `iter_collidables()` (COL:1205-1222; **since Stage 4c Task 3 the live walk is the native `Collidables` roster via `combat_collidables`; this function survives as a frozen oracle (tests/helpers/collision_oracle.py) plus collision_avoidance's test-only driver**): every `ShipClass` (rocks included) and `Planet` (moons, suns) with `GetRadius() > 0` in **every** set in `g_kSetManager._sets`, plus live `DebrisChunk`s.
 2. `_apply_overlay_all(objects, dt)` (COL:1037-1054): each object's `_collision_velocity` overlay displaces it by `overlay × dt` (`SetTranslateXYZ`) and decays by `exp(-dt / 0.5)` (`COLLISION_DECAY_TAU`, COL:26). Runs even when the dev "Disable Collisions" toggle is on.
 3. Dev toggle `disable_collisions_active()` → return (COL:1237-1239).
 4. Filter `_collisions_enabled` (COL:238-259): the SDK `SetCollisionsOn` flag **and** `not is_ship_warping(obj)` (warp suppression).

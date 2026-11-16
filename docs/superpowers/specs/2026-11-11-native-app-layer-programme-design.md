@@ -215,7 +215,7 @@ phases 0-5a took about three days).
    getters, `ws/native-app-stage4a-getters`) and 4b (store, row, death,
    condition and `GetRelativePositionInfo` getters, reader contracts deleted,
    `ws/native-app-stage4b-store-getters`) are built, not merged, not
-   live-checked. 4c and 4d are in progress in parallel streams.** Mark
+   live-checked. 4c rosters (`ws/native-app-stage4c-rosters`) is built, not merged, not live-checked (outcome: spec `2026-11-15-native-app-stage4c-rosters-design.md` §6); 4d is in progress in a parallel stream.** Mark
    live-tests at the tip after the post-4d full gate (specs
    `2026-11-15-native-app-stage4{a,b}-*-design.md`).
    **Tracked to the end of Stage 4 (Mark 2026-11-15, "make sure we don't

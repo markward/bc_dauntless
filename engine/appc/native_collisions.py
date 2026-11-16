@@ -19,8 +19,9 @@ method_getters.cc, -ffp-contract=off), then the live debris chunks in
 (tests/helpers/collision_oracle.iter_collidables) entry for entry, so the
 pair order -- and with it ET_OBJECT_COLLISION / ET_PLANET_COLLISION order --
 is unchanged (tests/unit/test_stage4c_collidables_roster.py). No Python walk
-of set membership runs here; ``collisions.iter_collidables`` stays for
-collision_avoidance.
+of set membership runs here. ``collisions.iter_collidables`` stays ONLY
+for collision_avoidance's test-only driver (tick_collision_avoidance has no
+engine caller, pinned by test_avoid_obstacles_engine_node.py).
 
 THE DRIVER (``tick``). The roster (above) less its refused entries
 (below) is held in a list for the whole step so no object it names is

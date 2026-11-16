@@ -6504,9 +6504,11 @@ bool refresh(Member& mb) {
 // `_transition_remaining` is set (the sub row's dewarp_driving /
 // transition_pending, pushed by every write of either). Read NOW, from the
 // mirror, so a ship that left every set is read as exactly as a held one.
-// The body then runs in Python and decides for itself, so whatever the
-// mirror cannot answer is admitted (never a missed step): no row (R3), a
-// stale row, an unrepresentable slot (-2) or a stale sub row. Only an empty
+// The body then runs in Python and decides for itself, so a ship whose
+// answer is unknown is admitted (never a missed step): no row (R3, a
+// row-less member), a stale row, an unrepresentable slot (-2) or a stale
+// sub row. A pre-configure call is not admitted: it is unreachable (no
+// roster exists before configure(), so no guard is written). Only an empty
 // slot (-1, the body's `sub is None`) or a sub row with neither fact is
 // passed over. A subsystem of another class in the slot never sets either
 // fact (only WarpEngineSubsystem's attributes push them), as the body's
@@ -18715,6 +18717,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // member with no handle (R3) is returned apart, for the driver to
         // refuse and count as before; a GetRadius that raises leaves here
         // as the walk's exception did. (objects, handles, refused).
+        // radius_positive assumes a GetRadius override is side-effect-free
+        // (our design): the call runs once per member per tick, as the old
+        // walk's did, but a side effect would now be ordered before the
+        // chunk tail and not between members' pair work.
         m.def("combat_collidables",
               []() {
                   auto rows = roster_rows(roster::Kind::Collidables);
@@ -18967,9 +18973,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // cloak slot (_cloaking_subsystem not -1), or an id in `defensive`
         // or `elapsed` (the controller's live containers: its body forgets
         // such a ship when it lost either). Any other ship's body is
-        // `_forget` of an id in neither: nothing. What the mirror cannot
-        // answer (no row, a stale one) is admitted: the Python body
-        // decides. live_among(ids) answers the prune: the ids among `ids`
+        // `_forget` of an id in neither: nothing. The prefilter is "cloak
+        // slot + AI", a superset of the spec's "functional cloak + AI": a
+        // slot whose cloak is not functional is still admitted and the
+        // Python body decides. A member the mirror cannot answer for (a
+        // row-less or stale row) is admitted too; before configure() no
+        // roster exists, so that case is unreachable, not guarded. live_among(ids) answers the prune: the ids among `ids`
         // of members of that whole snapshot (the old `live` set).
         struct CloakRoster {
             std::vector<std::pair<py::object, std::int64_t>> rows;
