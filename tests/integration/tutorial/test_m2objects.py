@@ -33,13 +33,29 @@ def game_context():
     App.g_kTimerManager._timers.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     App.g_kSetManager._sets.clear()
+    _purge_tutorial_modules()
+
+
+def _purge_tutorial_modules():
+    """Drop the tutorial fixture's own modules so each test re-imports
+    M2Objects. Only those: shared SDK modules (MissionLib, loadspacehelper,
+    the Biranu system, ships.Galaxy) stay. Purging MissionLib split it in
+    two for the rest of the process -- every module imported before kept
+    the old object (Bridge.HelmMenuHandlers, WarpSequence, ...) -- and the
+    per-test reset clears g_dConditionEventTriggers only on the one in
+    sys.modules, so a later scene's condition triggers, registered through
+    the old one, kept its ships and AI trees alive for good
+    (tests/unit/test_ai_freed_after_scene.py failed after this file)."""
     for key in [k for k in sys.modules if k.startswith(_M2_PREFIXES)]:
         del sys.modules[key]
-    for key in [k for k in sys.modules if k in ("loadspacehelper", "MissionLib",
-                                                  "Systems.Biranu.Biranu1",
-                                                  "Systems.Biranu.Biranu",
-                                                  "ships.Galaxy")]:
-        del sys.modules[key]
+
+
+def test_teardown_purge_keeps_shared_sdk_modules():
+    import MissionLib
+    import loadspacehelper
+    before = (MissionLib, loadspacehelper)
+    _purge_tutorial_modules()
+    assert (sys.modules["MissionLib"], sys.modules["loadspacehelper"]) == before
 
 
 def test_create_starting_objects_places_ships(game_context):
