@@ -12,6 +12,7 @@
 #endif
 
 #include "aitree.h"
+#include "getters_internal.h"  // is_dying / is_dead, the walk's death check
 #include "native_roster.h"
 
 #include "dauntless/combat/defensive_cloak.h"
@@ -103,8 +104,6 @@ struct Names {
     PyObject* stock_walk;            // "_STOCK_WALK"
     PyObject* stock_handlers;        // "_STOCK_HANDLERS"
     PyObject* get_ship;              // "GetShip"
-    PyObject* ship_death;            // "ship_death"
-    PyObject* out_of_action;         // "_out_of_action"
     PyObject* dispatch_by_type;      // "_DISPATCH_BY_TYPE"
     PyObject* unresolved;            // "_UNRESOLVED"
     PyObject* resolve_dispatch;      // "_resolve_dispatch"
@@ -239,8 +238,6 @@ const Names* names() {
         {&n->stock_walk, "_STOCK_WALK"},
         {&n->stock_handlers, "_STOCK_HANDLERS"},
         {&n->get_ship, "GetShip"},
-        {&n->ship_death, "ship_death"},
-        {&n->out_of_action, "_out_of_action"},
         {&n->dispatch_by_type, "_DISPATCH_BY_TYPE"},
         {&n->unresolved, "_UNRESOLVED"},
         {&n->resolve_dispatch, "_resolve_dispatch"},
@@ -3666,6 +3663,48 @@ PyObject* run_handler(int kind, const Ctx& c, PyObject* ai, PyObject* gt) {
     return nullptr;
 }
 
+// The walk's death check (Stage 5a Task 1; our design, the SDK cannot see
+// the call): what `ship_death._out_of_action(ship)` answers for a ship that
+// is not None, decided in C. IsDying / IsDead are DamageableObject surface
+// only (SDK App.py; engine/appc/c_getters.py's death family), so a ship that
+// is not a DamageableObject (a Waypoint, a Planet's placement, a test fake
+// defining IsDying) is alive: 0, with no method looked up. Otherwise the C
+// getters `is_dying` then `is_dead`, both evaluated, in that order, each
+// truth-tested once, as the Python body's `dying or dead`; IsDying reads
+// objects.DYING_THRESHOLD at call time (the getter does). No override of
+// IsDying / IsDead is looked for (the Appc contract). 1 / 0, or -1 with an
+// error set. `ship_death._out_of_action` keeps its Python body for its
+// callers outside the walk (spec R2).
+unsigned long long g_death_checks = 0;  // native death computations
+PyObject* g_damageable = nullptr;       // DamageableObject, held for good
+
+int death_check(PyObject* ship) {
+    if (g_damageable == nullptr) {
+        Ref mod(PyImport_ImportModule("engine.appc.objects"));
+        if (!mod) return -1;
+        Ref cls(PyObject_GetAttrString(mod.get(), "DamageableObject"));
+        if (!cls) return -1;
+        if (!PyType_Check(cls.get())) {
+            PyErr_SetString(PyExc_TypeError,
+                            "aitree: engine.appc.objects.DamageableObject is not a type");
+            return -1;
+        }
+        g_damageable = cls.steal();
+    }
+    ++g_death_checks;
+    if (!PyObject_TypeCheck(ship, reinterpret_cast<PyTypeObject*>(g_damageable))) return 0;
+    namespace mg = dauntless::host::method_getters::detail;
+    Ref dying(mg::is_dying(ship, nullptr));
+    if (!dying) return -1;
+    const int t_dying = PyObject_IsTrue(dying.get());
+    if (t_dying < 0) return -1;
+    Ref dead(mg::is_dead(ship, nullptr));
+    if (!dead) return -1;
+    const int t_dead = PyObject_IsTrue(dead.get());
+    if (t_dead < 0) return -1;
+    return (t_dying || t_dead) ? 1 : 0;
+}
+
 // _dispatch_ai's body. Owned status.
 PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     const Names* n = c.n;
@@ -3723,14 +3762,12 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             }
             if (t) return return_done();
         } else {
-            // _dead = ship_death._out_of_action(ship)
+            // _dead = ship_death._out_of_action(ship), decided in C
+            // (death_check; Stage 5a Task 1)
             {
-                Ref sd(load_global(c.g, n->ship_death));
-                if (!sd) return nullptr;
-                Ref v(PyObject_CallMethodOneArg(sd.get(), n->out_of_action, f.ship.get()));
-                if (!v) return nullptr;
-                sd = Ref();
-                f.dead = std::move(v);
+                const int d = death_check(f.ship.get());
+                if (d < 0) return nullptr;
+                f.dead = Ref(Py_NewRef(d ? Py_True : Py_False));
             }
             // _ooa_cache[0] = ship
             // _ooa_cache[1] = _dead
@@ -3995,6 +4032,14 @@ PyObject* reconcile_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     }
     return Py_BuildValue("(KKKK)", g_s3_runs[0], g_s3_runs[1], g_s3_runs[2],
                          g_activation_skips);
+}
+
+PyObject* death_checks(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_death_checks()");
+        return nullptr;
+    }
+    return PyLong_FromUnsignedLongLong(g_death_checks);
 }
 
 PyObject* walk_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
@@ -4273,6 +4318,10 @@ PyMethodDef kDefs[] = {
     {"aitree_walk_counts", fast<walk_counts>(), METH_FASTCALL,
      "aitree_walk_counts() -> (native walks started, then native runs of each "
      "stock handler in ai_driver._STOCK_HANDLERS order)."},
+    {"aitree_death_checks", fast<death_checks>(), METH_FASTCALL,
+     "aitree_death_checks() -> how many times the walk has decided a ship's "
+     "out-of-action fact in C (the one-slot cache's misses), process "
+     "lifetime."},
     {"aitree_reconcile_counts", fast<reconcile_counts>(), METH_FASTCALL,
      "aitree_reconcile_counts() -> (native runs of _reconcile_focus, "
      "_flush_pending_got_focus and _reconcile_active, then stock SetActive / "

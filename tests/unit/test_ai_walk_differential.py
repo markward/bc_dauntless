@@ -536,20 +536,8 @@ def _escape_scene(mp):
     _install(s3, _pre(s3, "Pre3", inner, interval=0.3))
     ships.append(s3)
 
-    # 4: the out-of-action gate raises once (patched by the scene, wrapped
-    # by the harness, reached through ai_driver.ship_death)
-    s4 = single("Gate")
-    import engine.appc.ship_death as sd
-    real_ooa = sd._out_of_action
-    n4 = {"n": 0}
-
-    def flaky_ooa(ship):
-        if ship is s4:
-            n4["n"] += 1
-            if n4["n"] == 7:
-                raise _Boom("_out_of_action")
-        return real_ooa(ship)
-    mp.setattr(sd, "_out_of_action", flaky_ooa)
+    # (4, the out-of-action gate raising, is gone: since Stage 5a Task 1 the
+    # walk decides it in C and calls no Python for it.)
 
     # 5: a script Update that raises is SWALLOWED and reported once
     s5 = single("Swallowed", interval=0.0)
@@ -564,9 +552,9 @@ def _escape_scene(mp):
 def test_exceptions_escaping_the_walk_and_swallowed_ones():
     rec = awd.run_walk_diff(_escape_scene, 80)
     escaped = [e[1] for e in rec.log() if e[0] == "escaped"]
-    assert sorted(escaped) == ["ValueError", "_Boom", "_Boom", "_Boom"], escaped
+    assert sorted(escaped) == ["ValueError", "_Boom", "_Boom"], escaped
     assert [e[2] for e in rec.log() if e[0] == "escaped" and e[1] == "_Boom"] \
-        == ["GetNextUpdateTime", "_out_of_action", "IsInterruptable"]
+        == ["GetNextUpdateTime", "IsInterruptable"]
     errors = rec.ticks[-1][1]["errors"]
     assert any(k[1] == "_Boom" for k in errors), errors      # swallowed once
     assert len([k for k in errors if k[1] == "_Boom"]) == 1
@@ -624,16 +612,15 @@ def test_nested_root_walk_from_focus_and_update_hooks():
     assert _count(rec, "script.Update") > 10
 
     def nested(hook):
-        """Walks of the OTHER ship's tree (its out-of-action gate runs at each
-        node) recorded between a hook's call and its return."""
+        """Walks of the OTHER ship's tree (its root's GetShip, the walk
+        marker) recorded between a hook's call and its return."""
         depth, found = 0, 0
         for e in rec.log():
             if e[:2] == ("call", hook):
                 depth += 1
             elif e[:2] in (("ret", hook), ("raise", hook)):
                 depth -= 1
-            elif (depth and e[:2] == ("call", "_out_of_action")
-                    and e[2] == ("obj", "ShipClass", "Other")):
+            elif depth and awd.is_walk_of(e, "Other"):
                 found += 1
         return found
     assert nested("script.GotFocus") >= 1      # a root walk from GotFocus
@@ -686,15 +673,6 @@ def test_injected_node_type_and_patched_stock_handler_are_honoured():
 
 # ── the roster and its sleep scheduling (Task 2: native roster) ─────────────
 
-def _walked_ticks(rec, name):
-    """Ticks in which ship `name`'s tree was walked: its out-of-action gate
-    (called at the root of every walk) was logged for it."""
-    who = ("obj", "ShipClass", name)
-    return [t for t, (log, _s) in enumerate(rec.ticks)
-            if any(e[:2] == ("call", "_out_of_action") and e[2] == who
-                   for e in log)]
-
-
 def _sleeper_scene(mp):
     """A ship whose only leaf runs every 0.5 s sleeps to the 4-tick cap; an
     every-tick ship beside it is walked every tick."""
@@ -708,9 +686,9 @@ def _sleeper_scene(mp):
 
 def test_scheduler_skips_a_ship_while_it_sleeps():
     rec = awd.run_walk_diff(_sleeper_scene, 60)
-    slept = _walked_ticks(rec, "Sleeper")
+    slept = awd.walked_ticks(rec, "Sleeper")
     assert 12 <= len(slept) <= 16, slept               # capped at 4 ticks
-    assert _walked_ticks(rec, "Awake") == list(range(60))
+    assert awd.walked_ticks(rec, "Awake") == list(range(60))
     stamps = {s["ships"][repr(("obj", "ShipClass", "Sleeper"))]["walk_due"]
               for _l, s in rec.ticks}
     assert len(stamps) >= 12, stamps                   # stamped each walk
@@ -733,7 +711,7 @@ def _stale_stamp_scene(mp):
 
 def test_scheduler_ignores_a_stale_stamp_above_the_upper_bound():
     rec = awd.run_walk_diff(_stale_stamp_scene, 40)
-    walked = _walked_ticks(rec, "Stale")
+    walked = awd.walked_ticks(rec, "Stale")
     assert 0 in walked and 10 in walked, walked        # the stale stamp
     assert 30 not in walked and 31 not in walked, walked   # honoured
     assert any(t > 31 for t in walked), walked
@@ -754,7 +732,7 @@ def _set_ai_while_asleep_scene(mp):
 
 def test_scheduler_set_ai_on_a_sleeping_ship():
     rec = awd.run_walk_diff(_set_ai_while_asleep_scene, 20)
-    walked = _walked_ticks(rec, "Swap")
+    walked = awd.walked_ticks(rec, "Swap")
     assert walked[0] == 0 and 2 not in walked, walked  # asleep at the SetAI
     assert _count(rec, "ship.SetAI") == 1
     assert _count(rec, "fire_ai_done") == 1            # the old tree's
@@ -857,7 +835,7 @@ def _roster_glue_scene(mp):
 
 def test_scheduler_defensive_skip_patched_cap_and_int_due_time():
     rec = awd.run_walk_diff(_roster_glue_scene, 60)
-    hidden = _walked_ticks(rec, "Hidden")
+    hidden = awd.walked_ticks(rec, "Hidden")
     assert not set(range(5, 12)) & set(hidden), hidden
     assert set(range(0, 5)) <= set(hidden), hidden
     stamps = [s["ships"][repr(("obj", "ShipClass", "Timed"))]["walk_due"]
@@ -936,7 +914,7 @@ def test_scheduler_exceptions_escaping_the_roster():
     rec = awd.run_walk_diff(_roster_escape_scene, 14)
     escaped = [e[2] for e in rec.log() if e[0] == "escaped"]
     assert escaped == ["GetAI", "ClearAI"], escaped
-    c_walked = _walked_ticks(rec, "C")
+    c_walked = awd.walked_ticks(rec, "C")
     assert 6 not in c_walked and 9 not in c_walked
     assert 3 in c_walked and 7 in c_walked
 
@@ -1066,13 +1044,12 @@ def _mid_roster_scene(mp):
 
 def test_ship_added_mid_roster_ticked_this_tick():
     rec = awd.run_walk_diff(_mid_roster_scene, 5)
-    assert _walked_ticks(rec, "X")[:1] == [2], _walked_ticks(rec, "X")
+    assert awd.walked_ticks(rec, "X")[:1] == [2], awd.walked_ticks(rec, "X")
     tick2 = rec.ticks[2][0]
-    x_walks = [e for e in tick2 if e[:2] == ("call", "_out_of_action")
-               and e[2] == ("obj", "ShipClass", "X")]
+    x_walks = [e for e in tick2 if awd.is_walk_of(e, "X")]
     assert len(x_walks) == 2, tick2              # once per set
-    assert _walked_ticks(rec, "Y") == [0, 1], _walked_ticks(rec, "Y")
-    assert _walked_ticks(rec, "Z") == [3, 4], _walked_ticks(rec, "Z")
+    assert awd.walked_ticks(rec, "Y") == [0, 1], awd.walked_ticks(rec, "Y")
+    assert awd.walked_ticks(rec, "Z") == [3, 4], awd.walked_ticks(rec, "Z")
 
 
 def _reclassify_mid_set_scene(mp):
@@ -1099,11 +1076,9 @@ def _reclassify_mid_set_scene(mp):
 
 def test_a_member_reclassified_mid_set_is_tested_when_reached():
     rec = awd.run_walk_diff(_reclassify_mid_set_scene, 4)
-    walked_r = [t for t, (log, _s) in enumerate(rec.ticks)
-                if any(e[:2] == ("call", "_out_of_action")
-                       and e[2][-1] == "R" for e in log)]
+    walked_r = awd.walked_ticks(rec, "R")
     assert walked_r == [0, 1], walked_r
-    assert _walked_ticks(rec, "B") == [0, 1, 2, 3]
+    assert awd.walked_ticks(rec, "B") == [0, 1, 2, 3]
 
 
 def test_a_replaced_set_manager_is_seen_by_the_ai_roster(monkeypatch):
@@ -1241,9 +1216,7 @@ def test_roster_locals_are_released_where_python_releases_them():
     tick0 = rec.ticks[0][0]
     names = [(e[0], e[1], e[2] if len(e) > 2 else None) for e in tick0]
     del_b0 = names.index(("mark", "del status", "B0"))
-    c_walk = next(k for k, e in enumerate(tick0)
-                  if e[:2] == ("call", "_out_of_action")
-                  and e[2] == ("obj", "ShipClass", "C"))
+    c_walk = next(k for k, e in enumerate(tick0) if awd.is_walk_of(e, "C"))
     assert c_walk < del_b0, tick0
     assert ("del root", "PA") in marks and ("del root", "PB") in marks
 
@@ -1937,11 +1910,11 @@ def test_sequence_takes_n_once_and_reads_its_list_live():
 def _ooa_scene(mp):
     """The one-slot out-of-action cache: X's preprocessor walks Y's tree mid-walk (a
     nested, non-root tick_ai), which moves the slot to Y, so X's next node
-    re-asks; a hook writes `_ooa_cache[0] = None` as a test does; X dies at
-    tick 40. Every answer is a probe int whose release is marked: the
-    `_dead` local keeps it while the handler runs."""
+    re-decides; a hook writes `_ooa_cache[0] = None` as a test does; X dies
+    (SetDying) at tick 40. Since Stage 5a Task 1 the walk decides the fact
+    in C, so it is compared by its effect: which of X's nodes ran, and the
+    ClearAI that follows the root's US_DONE."""
     drv = _driver()
-    owner = awd.current()
     clock = {"i": 0}
     x, y = _ship("X"), _ship("Y")
     y_root = _plist(y, "YRoot", (1, _leaf(y, "YLeaf")))
@@ -1953,30 +1926,25 @@ def _ooa_scene(mp):
         if n % 5 == 0:
             drv._ooa_cache[0] = None
 
-    import engine.appc.ship_death as sd
-
-    def ooa(ship):
-        v = _Status(1 if ship is x and clock["i"] >= 40 else 0)
-        v.owner, v.tag = owner, "%s%d" % (ship.GetName(), clock["i"])
-        return v
-    mp.setattr(sd, "_out_of_action", ooa)
     # The hook runs in the preprocessor, so X's contained nodes are still
-    # dispatched after the slot has moved (and re-ask).
+    # dispatched after the slot has moved (and re-decide).
     _install(x, _plist(x, "XRoot", (1, _pre(x, "XPre", _plist(
         x, "XInner", (1, _leaf(x, "XLeaf"))), on_update=x_hook))))
 
     def step(i):
         clock["i"] = i
+        if i == 40:
+            x.SetDying(1)
         drv.tick_all_ai((i + 1) / 60.0)
     return awd.synthetic_scene(mp, [x], step, extra_ships=[y])
 
 
 def test_the_out_of_action_slot():
     rec = awd.run_walk_diff(_ooa_scene, 50)
-    asked = [e[2] for e in rec.log() if e[:2] == ("call", "_out_of_action")]
-    xs = asked.count(("obj", "ShipClass", "X"))
-    assert xs > 50, Counter(asked)                       # re-asked after Y
-    assert len(_marks(rec, "del status")) > 50
+    walked = awd.walked_ticks(rec, "X")
+    # Walked every tick up to its death: at tick 40 the root is US_DONE, the
+    # roster clears the AI, and nothing is walked after.
+    assert walked == list(range(41)), walked
     assert _count(rec, "ship.ClearAI") == 1             # X died at tick 40
 
 
@@ -2581,8 +2549,7 @@ def test_a_nested_root_walk_from_the_root_end():
                 depth += 1
             elif e[:2] in (("ret", hook), ("raise", hook)):
                 depth -= 1
-            elif (depth and e[:2] == ("call", "_out_of_action")
-                    and e[2] == ("obj", "ShipClass", ship)):
+            elif depth and awd.is_walk_of(e, ship):
                 found += 1
         return found
     assert nested_walks("cond.Activate", "Other") >= 1

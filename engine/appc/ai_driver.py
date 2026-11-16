@@ -31,11 +31,6 @@ from engine.appc.ai import (
     ConditionalAI, PreprocessingAI, BuilderAI, RandomAI, TGCondition,
 )
 from engine.appc import sensor_media
-# Module level, not deferred inside _dispatch_ai. ship_death imports nothing
-# from here, so there is no cycle to break -- and _dispatch_ai runs ~12.5 times
-# per ship per tick, so the deferred form was 127,200 importlib._handle_fromlist
-# calls in a 600-tick profile at 17 ships.
-from engine.appc import ship_death
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DONE = ArtificialIntelligence.US_DONE

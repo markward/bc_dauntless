@@ -1,29 +1,36 @@
-"""_dispatch_ai's single-slot out-of-action cache.
+"""The AI walk's out-of-action check and its single-slot cache.
 
-_out_of_action was re-asked on every node visit -- 772 visits/tick at 100
-ships, ~7.7 per ship -- for an answer that is per SHIP per tick. It is now
-cached in a single slot keyed on ship identity and reset at each root tick.
+A dying or dead ship issues no new orders: `_dispatch_ai` returns US_DONE
+for any node whose ship is out of action, without running it. The fact is
+per SHIP per root tick, so it is cached in a single slot keyed on ship
+identity (`ai_driver._ooa_cache`) and reset at each root tick.
 
-The saving is real and directly measured (0.632 -> 0.203 us/visit, ~5 ms per
-frame), but the thing worth testing is the scoping: a ship that dies between
-root ticks must be seen on the next one, and two ships in the same tick must
-not share an answer.
+Since native App layer Stage 5a Task 1 the walk decides the fact in C (our
+design; the SDK cannot see the call): a ship that is a `DamageableObject` is
+out of action when `IsDying()` or `IsDead()` (the C getters, both read, in
+that order); anything else (a Waypoint, a Planet's placement, a test fake)
+is walked as alive, because IsDying / IsDead are DamageableObject surface
+only (SDK App.py). `ship_death._out_of_action` keeps its Python body for its
+other callers (spec R2) and is never called by the walk.
+
+What is pinned here is the scoping (a ship that dies between root ticks is
+seen on the next one, two ships in the same tick do not share an answer, a
+grafted subtree of another ship gets its own verdict) and that the cache is
+consulted (one native computation per ship per root tick).
 """
 import pytest
 
-from engine.appc import ai_driver
+import _dauntless_host as _h
+
+from engine.appc import ai_driver, objects, ship_death
 from engine.appc.ai_driver import tick_ai, US_DONE, US_ACTIVE
 
 
-class _Ship:
-    def __init__(self, dying=False):
-        self._dying = dying
-
-    def IsDying(self):
-        return self._dying
-
-    def IsDead(self):
-        return False
+def _ship(name="S"):
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    ship.SetName(name)
+    return ship
 
 
 class _Node:
@@ -55,38 +62,60 @@ class _Node:
         return self._contained_ai
 
 
-def _install_handler(monkeypatch):
-    """Route _Node through a handler that just counts, so the test observes
-    exactly whether the gate let the node run."""
-    def handler(ai, game_time):
-        ai.ticks += 1
-        return US_ACTIVE
+def _handler(ai, game_time):
+    """Counts, then walks the contained node (a non-root tick_ai), so the
+    test observes exactly whether the gate let each node run."""
+    ai.ticks += 1
+    if ai._contained_ai is not None:
+        tick_ai(ai._contained_ai, game_time)
+    return US_ACTIVE
 
-    ai_driver._DISPATCH_BY_TYPE[_Node] = handler
+
+@pytest.fixture(autouse=True)
+def _install_handler():
+    ai_driver._DISPATCH_BY_TYPE[_Node] = _handler
     yield
     ai_driver._DISPATCH_BY_TYPE.pop(_Node, None)
 
 
-@pytest.fixture(autouse=True)
-def _handler():
-    yield from _install_handler(None)
-
-
 def test_a_live_ship_ticks_and_a_dying_one_does_not():
-    live = _Node(_Ship(dying=False))
-    dead = _Node(_Ship(dying=True))
+    live = _Node(_ship("Live"))
+    dying_ship = _ship("Dying")
+    dying_ship.SetDying(1)
+    dying = _Node(dying_ship)
     assert tick_ai(live, 0.0) == US_ACTIVE
     assert live.ticks == 1
-    assert tick_ai(dead, 0.0) == US_DONE
-    assert dead.ticks == 0
+    assert tick_ai(dying, 0.0) == US_DONE
+    assert dying.ticks == 0
+
+
+def test_a_dead_ship_is_out_of_action():
+    ship = _ship("Dead")
+    ship.SetDead()
+    node = _Node(ship)
+    assert tick_ai(node, 0.0) == US_DONE
+    assert node.ticks == 0
+
+
+def test_a_life_time_below_the_threshold_is_dying(monkeypatch):
+    """IsDying reads objects.DYING_THRESHOLD at call time, so the walk does
+    too: no copy of the threshold is taken anywhere."""
+    ship = _ship("Short")
+    ship.SetLifeTime(5.0)
+    node = _Node(ship)
+    assert tick_ai(node, 0.0) == US_DONE
+    monkeypatch.setattr(objects, "DYING_THRESHOLD", 1.0)
+    assert tick_ai(node, 0.0) == US_ACTIVE
+    assert node.ticks == 1
 
 
 def test_two_ships_in_the_same_tick_do_not_share_the_slot():
     """The slot holds one ship. Ship B must not inherit ship A's answer just
     because A was asked first -- which is what a slot reset only at frame
     boundaries would do."""
-    ship_a = _Ship(dying=False)
-    ship_b = _Ship(dying=True)
+    ship_a = _ship("A")
+    ship_b = _ship("B")
+    ship_b.SetDying(1)
     a, b = _Node(ship_a), _Node(ship_b)
 
     for _ in range(5):
@@ -98,13 +127,13 @@ def test_two_ships_in_the_same_tick_do_not_share_the_slot():
 
 def test_a_ship_that_dies_between_root_ticks_is_seen_on_the_next_one():
     """The reason the slot is reset per ROOT tick rather than held longer."""
-    ship = _Ship(dying=False)
+    ship = _ship()
     node = _Node(ship)
 
     assert tick_ai(node, 0.0) == US_ACTIVE
     assert node.ticks == 1
 
-    ship._dying = True
+    ship.SetDying(1)
     assert tick_ai(node, 0.0) == US_DONE, (
         "the slot outlived its root tick and served a stale 'alive'")
     assert node.ticks == 1
@@ -113,49 +142,74 @@ def test_a_ship_that_dies_between_root_ticks_is_seen_on_the_next_one():
 def test_a_ship_that_revives_between_root_ticks_is_also_seen():
     """Symmetric case -- a cached True must not latch either. Reviving is not
     a real game transition, but a cache that cannot go both ways is a cache
-    with a hidden direction, and that is worth knowing now rather than later.
-    """
-    ship = _Ship(dying=True)
+    with a hidden direction."""
+    ship = _ship()
+    ship.SetDying(1)
     node = _Node(ship)
 
     assert tick_ai(node, 0.0) == US_DONE
-    ship._dying = False
+    ship.SetDying(0)
     assert tick_ai(node, 0.0) == US_ACTIVE
     assert node.ticks == 1
 
 
-def test_the_slot_is_actually_being_used():
-    """Guard against the saving quietly disappearing: within one root tick the
-    ship must be asked ONCE however many nodes are visited.
+def test_one_death_check_per_ship_per_root_tick():
+    """Guard against the saving quietly disappearing: within one root tick
+    the ship is decided ONCE however many nodes are visited."""
+    ship = _ship()
+    parent = _Node(ship)
+    child = _Node(ship)
+    parent._contained_ai = child
 
-    Without this, a later refactor that re-asks per node would keep every test
-    above passing while restoring the full cost."""
-    calls = []
-    ship = _Ship(dying=False)
+    before = _h.aitree_death_checks()
+    tick_ai(parent, 0.0)
+    assert parent.ticks == 1 and child.ticks == 1, "the child never ran"
+    assert _h.aitree_death_checks() - before == 1
+    assert ai_driver._ooa_cache[0] is ship
+    assert ai_driver._ooa_cache[1] is False
 
-    class _CountingShip(_Ship):
+
+def test_a_grafted_subtree_of_another_ship_uses_its_own_verdict():
+    """HelmMenuHandlers.OverrideAIInternal grafts a tree driving another
+    ship: within one root walk each ship gets its own verdict."""
+    live = _ship("A")
+    dying = _ship("B")
+    dying.SetDying(1)
+    parent = _Node(live)
+    grafted = _Node(dying)
+    parent._contained_ai = grafted
+
+    before = _h.aitree_death_checks()
+    assert tick_ai(parent, 0.0) == US_ACTIVE
+    assert parent.ticks == 1 and grafted.ticks == 0
+    assert _h.aitree_death_checks() - before == 2
+    assert ai_driver._ooa_cache[0] is dying
+    assert ai_driver._ooa_cache[1] is True
+
+
+def test_a_non_damageable_ship_is_walked_as_alive():
+    """IsDying / IsDead are DamageableObject surface: a Waypoint has neither,
+    and a class that is not a DamageableObject is alive whatever methods it
+    defines (the walk does a type test, not a method lookup)."""
+    from engine.appc.placement import Waypoint
+
+    class _NotDamageable:
         def IsDying(self):
-            calls.append(1)
-            return False
+            return True
 
-    node = _Node(_CountingShip(dying=False))
-    child = _Node(node._ship)
-    node._contained_ai = child
+        def IsDead(self):
+            return True
 
-    def handler(ai, game_time):
-        ai.ticks += 1
-        if ai._contained_ai is not None:
-            tick_ai(ai._contained_ai, game_time)
-        return US_ACTIVE
+    for ship in (Waypoint(), _NotDamageable()):
+        node = _Node(ship)
+        assert tick_ai(node, 0.0) == US_ACTIVE, ship
+        assert node.ticks == 1
 
-    ai_driver._DISPATCH_BY_TYPE[_Node] = handler
-    try:
-        ai_driver._ooa_cache[0] = None
-        tick_ai(node, 0.0)
-    finally:
-        ai_driver._DISPATCH_BY_TYPE.pop(_Node, None)
 
-    assert node.ticks == 1 and child.ticks == 1, "the child never ran"
-    assert len(calls) == 1, (
-        "IsDying was asked %d times for one ship in one root tick; the slot "
-        "is not being consulted" % len(calls))
+def test_the_walk_never_calls_out_of_action(monkeypatch):
+    def _raise(ship):
+        raise AssertionError("the walk called ship_death._out_of_action")
+    monkeypatch.setattr(ship_death, "_out_of_action", _raise)
+    node = _Node(_ship())
+    assert tick_ai(node, 0.0) == US_ACTIVE
+    assert node.ticks == 1

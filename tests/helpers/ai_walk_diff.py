@@ -44,9 +44,15 @@ reaches:
 * BuilderAI: each ``BuilderCreateN`` in its module.
 
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
-``ship_death._out_of_action``, ``ai_driver._ensure_select_target_initialized``,
+``ai_driver._ensure_select_target_initialized``,
 ``ai_driver._sync_fire_script_target_subsystem``, ``ai_driver.fire_ai_done``
-and ``random.choice``. ``ClearAI`` / ``SetAI`` are wrapped on each ship.
+and ``random.choice``. ``ClearAI`` / ``SetAI`` are wrapped on each ship, and
+``GetShip`` on each ship's current root, logged as ``"root.GetShip"`` with
+`who` = the ship: both walkers call it first at every dispatch of the root,
+so it is the "this ship's tree was walked" marker (:func:`walked_ticks`).
+``ship_death._out_of_action`` is not wrapped: the native walk decides it in C
+(Stage 5a Task 1) and the oracle still calls it, unlogged; the two are
+compared by the effect (which nodes ran, the node states).
 The roster's own glue is not: since native App layer Stage 3c Task 10 the
 native roster reads the set index and decides the defensive-cloak, no-AI and
 sleep skips in C++, calling neither ``iter_non_rock_ships`` nor
@@ -79,11 +85,12 @@ either way. ``_reached_this_tick`` / ``_all`` /
 Task 2: ``_note_due`` writes it, reset per side) / ``_ooa_cache`` are
 walker-internal: a grep of engine/, tools/, tests/ and the SDK finds no reader
 outside ai_driver's walker functions (tests/unit/test_out_of_action_slot.py
-only WRITES ``_ooa_cache[0]``), and their effects are already compared through
+reads ``_ooa_cache`` only after a walk, to pin what the native walk stores),
+and their effects are already compared through
 the root lists (``_focused_preprocessors`` / ``_active_nodes``), the
-GotFocus/LostFocus/SetActive call order, ``_ai_next_walk_due`` and the logged
-``_out_of_action`` calls. A native walker keeps per-walk state on its own
-stack, so comparing them would be a false constraint.
+GotFocus/LostFocus/SetActive call order, ``_ai_next_walk_due``, the
+``root.GetShip`` markers and which nodes ran. A native walker keeps per-walk
+state on its own stack, so comparing them would be a false constraint.
 
 Nodes created mid-tick (SetAI / AddAI / SetContainedAI / BuilderCreateN) are
 instrumented the moment they are attached, so their calls are logged in that
@@ -198,13 +205,17 @@ class _Recorder:
 
     # ── the call log ─────────────────────────────────────────────────────────
     def _record(self, name, who, fn, args, kwargs):
-        self.log.append(("call", name, _norm(who), _norm(args), _norm(kwargs)))
+        return self._record_normed(name, _norm(who), fn, args, kwargs)
+
+    def _record_normed(self, name, nwho, fn, args, kwargs):
+        """:meth:`_record` with `who` already normalised (:func:`_norm`)."""
+        self.log.append(("call", name, nwho, _norm(args), _norm(kwargs)))
         try:
             result = fn(*args, **kwargs)
         except BaseException as exc:                         # noqa: BLE001
-            self.log.append(("raise", name, _norm(who), type(exc).__name__))
+            self.log.append(("raise", name, nwho, type(exc).__name__))
             raise
-        self.log.append(("ret", name, _norm(who), _norm(result)))
+        self.log.append(("ret", name, nwho, _norm(result)))
         return result
 
     def _wrapper(self, name, who, fn, after=None):
@@ -226,6 +237,31 @@ class _Recorder:
         if args and isinstance(args[0], ArtificialIntelligence):
             for n in self.nodes(args[0]):
                 self._instrument_node(n)
+        for ship, root in self.roots():
+            self._wrap_root(ship, root)
+
+    def _wrap_root(self, ship, root):
+        """The walk marker (Stage 5a Task 1, plan P7): wrap ``GetShip`` on
+        `ship`'s current root as ``"root.GetShip"``, `who` = the ship. Both
+        walkers call it first at every dispatch of that node, so every root
+        walk of the ship's tree logs it once. The ship is held weakly, so
+        the wrapper adds no reference to it (a lifetime scene watches when
+        objects are released)."""
+        import weakref
+        own = getattr(root, "__dict__", None)
+        if own is None or getattr(own.get("GetShip"), "_diff_wrapped", False):
+            return
+        fn = getattr(root, "GetShip", None)
+        if fn is None or not callable(fn):
+            return
+        ship_ref = weakref.ref(ship)
+        record = self._record_normed
+
+        @functools.wraps(fn)
+        def wrapped(*args, **kwargs):
+            return record("root.GetShip", _norm(ship_ref()), fn, args, kwargs)
+        wrapped._diff_wrapped = True
+        root.GetShip = wrapped
 
     def _wrap_attr(self, obj, attr, name, who, after=None):
         """Wrap ``obj.attr`` at instance level if the object really has it
@@ -284,6 +320,7 @@ class _Recorder:
                 self._wrap_attr(ship, attr, "ship." + attr,
                                 ("ship", ship.GetName()),
                                 self._instrument_new if attr == "SetAI" else None)
+            self._wrap_root(ship, root)
             for node in self.nodes(root):
                 self._instrument_node(node)
 
@@ -373,7 +410,7 @@ class _Recorder:
         """Wrap the module-level callables the driver reaches. Done once,
         before the first tick, so a native walker that resolves them through
         the module sees the wrappers."""
-        from engine.appc import ai_driver, ship_death
+        from engine.appc import ai_driver
         mp = self.mp
 
         def glue(mod, attr, name, who_of):
@@ -384,19 +421,11 @@ class _Recorder:
             wrapped._diff_wrapped = True
             mp.setattr(mod, attr, wrapped)
 
-        # Through a proxy bound in ai_driver, NOT by patching ship_death:
-        # the native motion stage reads ship_death._out_of_action and runs in
-        # Python when it is patched, which would change the scene.
-        record = self._record
-
-        class _DeathProxy:
-            def __getattr__(self, name):
-                return getattr(ship_death, name)
-
-            def _out_of_action(self, ship):
-                return record("_out_of_action", ship,
-                              ship_death._out_of_action, (ship,), {})
-        mp.setattr(ai_driver, "ship_death", _DeathProxy())
+        # ship_death._out_of_action is not wrapped: since Stage 5a Task 1 the
+        # native walk decides the fact in C and never calls it (the oracle
+        # still does, unlogged, through the ship_death oracle.install binds),
+        # so it is compared by its effect: which nodes ran (their calls and
+        # states), and `root.GetShip`, the walk marker (_wrap_root).
         glue(ai_driver, "_ensure_select_target_initialized",
              "_ensure_select_target_initialized", lambda a: None)
         glue(ai_driver, "_sync_fire_script_target_subsystem",
@@ -497,6 +526,22 @@ class Record:
 
     def log(self):
         return [e for log, _blob in self.packed for e in log]
+
+
+def is_walk_of(entry, ship_name):
+    """Whether log `entry` is the walk marker of ship `ship_name`: the
+    ``("call", "root.GetShip", ("obj", <type>, ship_name), ...)`` entry each
+    root walk of its tree logs (:meth:`_Recorder._wrap_root`)."""
+    who = entry[2] if len(entry) > 2 else None
+    return (entry[:2] == ("call", "root.GetShip") and isinstance(who, tuple)
+            and len(who) == 3 and who[0] == "obj" and who[2] == ship_name)
+
+
+def walked_ticks(rec, ship_name):
+    """Ticks in which ship `ship_name`'s tree was walked: its log has the
+    ship's ``root.GetShip`` marker (:func:`is_walk_of`)."""
+    return [t for t, (log, _blob) in enumerate(rec.packed)
+            if any(is_walk_of(e, ship_name) for e in log)]
 
 
 class Scene:

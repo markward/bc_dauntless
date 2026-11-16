@@ -115,13 +115,18 @@ def install(mp):
     """Make ai_driver run the Python walker for the length of `mp`'s test.
 
     Every function in :data:`WALKER_NAMES` is rebound onto ai_driver (global
-    scope = ai_driver's namespace) and ``_native_walker`` is set False for the
-    dispatchers. Undone by ``mp.undo()``. Returns the dict name -> installed
+    scope = ai_driver's namespace), ``_native_walker`` is set False for the
+    dispatchers and ``ship_death`` (the module) is bound on ai_driver for
+    ``_dispatch_ai``. Undone by ``mp.undo()``. Returns the dict name -> installed
     function."""
-    from engine.appc import ai_driver
+    from engine.appc import ai_driver, ship_death
     installed = {}
     for key, value in _RESTORED_GLOBALS.items():
         mp.setattr(ai_driver, key, value, raising=False)
+    # `_dispatch_ai` below calls `ship_death._out_of_action` through
+    # ai_driver's global `ship_death`, which the engine no longer imports
+    # since Stage 5a Task 1 (the native walk decides the fact in C).
+    mp.setattr(ai_driver, "ship_death", ship_death, raising=False)
     for name in WALKER_NAMES:
         installed[name] = clone(name)
         mp.setattr(ai_driver, name, installed[name], raising=False)

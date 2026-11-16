@@ -355,6 +355,16 @@ def test_mission_teardown_calls_ship_death_reset(monkeypatch):
 
 
 # --- Task 5: AI gate --------------------------------------------------------
+# A real ship: since native App layer Stage 5a Task 1 the AI walk decides
+# out-of-action in C from DamageableObject's IsDying / IsDead, so a fake that
+# is not a DamageableObject is walked as alive (FakeShip above is one).
+def _real_ship(name):
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    ship.SetName(name)
+    return ship
+
+
 def test_dying_ship_ai_tick_returns_done_without_running():
     from engine.appc import ai_driver
     from engine.appc.ai import PlainAI, ArtificialIntelligence
@@ -364,7 +374,7 @@ def test_dying_ship_ai_tick_returns_done_without_running():
             super().__init__()
             self._ship = ship
 
-    ship = FakeShip(name="AIShip")
+    ship = _real_ship("AIShip")
     ship.SetDying(True)
     ai = SpyAI(ship)
 
@@ -375,7 +385,7 @@ def test_dying_ship_ai_tick_returns_done_without_running():
 def test_alive_ship_ai_tick_not_gated():
     from engine.appc import ai_driver
     from engine.appc.ai import PlainAI
-    ship = FakeShip(name="LiveShip")  # not dying
+    ship = _real_ship("LiveShip")  # not dying
     ai = PlainAI()
     ai._ship = ship
     # Should not raise and should not be force-returned by the death gate.

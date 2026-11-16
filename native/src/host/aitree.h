@@ -54,6 +54,8 @@
 //   aitree_reconcile_counts()             (native runs of the three
 //                                         reconcilers, then SetActive /
 //                                         SetInactive calls skipped)
+//   aitree_death_checks()                 native out-of-action decisions
+//                                         (the one-slot cache's misses)
 //
 // S4, THE WALK. ai_driver's `tick_ai` forwards to `_aitree_tick`. The native
 // walk runs a driver function's body natively only while the module global of that name
@@ -130,6 +132,17 @@
 // hands it for a dEndTime preprocessor is a small native callable holding the
 // two values the lambda's cells hold and adding when called (inside the try,
 // as the lambda does).
+//
+// THE DEATH CHECK (native App layer Stage 5a Task 1; our design, the SDK
+// cannot see the call). `_dispatch_ai`'s `ship_death._out_of_action(ship)`
+// is decided in C, with no Python call and no module-global lookup: a ship
+// that is not a DamageableObject (PyObject_TypeCheck against
+// engine.appc.objects.DamageableObject, taken once and held) is alive;
+// otherwise the C getters IsDying then IsDead (both evaluated, in that
+// order; IsDying reads objects.DYING_THRESHOLD at call time). The verdict is
+// stored in `_ooa_cache[1]` as True / False at the statement Python stores
+// `_dead`. `ship_death._out_of_action` keeps its Python body for its callers
+// outside the walk (spec R2); the oracle still calls it.
 //
 // S2 resolves at call time, through `globals`: `_eval_conditional` (every
 // caller, the priority-child refresh included, runs it natively only while
@@ -217,6 +230,13 @@
 //    an exact set takes each id as the generator would yield it; any other
 //    receiver gets the ids as one list (its update() still runs once).
 //  - The arity probe counts `sum(1 for ...)` as a C integer (the same int).
+//  - The death check (Stage 5a Task 1) is a type test plus the C getters,
+//    not `ship_death._out_of_action`'s method calls: a patched
+//    `_out_of_action`, an IsDying / IsDead override or instance attribute on
+//    a DamageableObject, and a non-DamageableObject that defines IsDying /
+//    IsDead are not seen (the Appc contract; IsDying / IsDead are
+//    DamageableObject surface only, so every engine class answers the same
+//    as Python's MRO-guarded body). The oracle still calls `_out_of_action`.
 //  - On an exception, Python keeps the frame's locals alive through the
 //    traceback (the frame object) until the caller's `except` clause ends;
 //    the native roster releases them before it returns the error. A
