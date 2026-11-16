@@ -1,0 +1,370 @@
+"""The Stage 4 exit check (native App layer programme item 4; spec
+2026-11-16-native-app-stage4d-main §2.7): no per-tick or per-frame Python
+pass over ships remains on the sim path, except the ones named below.
+
+METHOD. A Python pass over ships is Python work whose size grows with the
+number of ships. So the same scene runs twice, through the host's own frame
+entry (host_loop._run_frame_sim, headless, tests/helpers/host_frame_fight; no
+binary): combat_stress with FLEET ships and with 2 x FLEET (the same type mix,
+doubled), an armed MetaNebula over the whole ring (so the nebula stage, the
+radiation stage and both of their deliveries run), cloaking ships (Warbird,
+Bird of Prey: the defensive cloak), and a real fight. After a warm-up, a
+sys.settrace probe counts the Python LINES each engine code object runs over
+the same frames in both runs. A code object that runs at least one more line
+per added ship, and either loops itself or is called at least once more per
+added ship, is doing per-ship Python work (a body with no loop that merely
+took another branch more often is not: `_has_loop`).
+
+Each such line is attributed to the nearest DRIVER on its Python stack (the
+first match walking f_back):
+- an SDK frame (BC's scripts: the SDK drives it, not the engine's sim loop);
+- one of the DRIVERS below, each allowed with its reason (per event, per
+  timer, per SDK process, a 1 Hz cadence, the AI tree's Python nodes);
+- otherwise "plain": engine Python on the sim path with no allowed driver.
+
+Every plain grower must be listed in REMAINING, the passes this check found at
+the Stage 4 exit and reported for a ruling (it does not fix them). A new
+per-ship Python pass fails here, naming itself; a REMAINING entry that no
+longer grows fails too, so the list cannot go stale.
+
+Also pinned: the four passes Stage 4d made native (defensive cloak, warp
+state, nebula tracker, radiation driver) and the AI walk's entry run every
+tick with Python bodies whose size does NOT grow with the fleet, and the
+Python ship-walk primitives (ship_iter, SetClass.GetObjectList, ...) are
+never entered on the sim path outside an allowed driver.
+
+Blind spots (our design): a pass run only in C (``list(d.values())``) is not
+Python and not counted; the render stand-ins of host_frame_fight
+(_reconcile_scene, _sync_instance_transforms: GL) and the frame's render
+half are outside the sim path and not run; a pass that never fires in the
+window (a warp, a death) is not seen -- the per-stage differentials cover
+those bodies.
+"""
+import collections
+import dis
+import os
+import sys
+import types
+
+import pytest
+
+import App
+
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
+
+from engine.core.loop import GameLoop
+from tests import conftest
+from tests.helpers import bc_assets, headless_mission
+from tests.helpers import host_frame_fight as hff
+
+pytestmark = pytest.mark.skipif(_h is None, reason="native module not built")
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+_TESTS = os.path.join(_ROOT, "tests") + os.sep
+
+# combat_stress's AI ships per run: the small fleet is one of each of its
+# eight types, the large one two of each (the same mix, doubled).
+FLEET = 8
+ADDED = FLEET
+
+# Untraced frames first (mission start, first sightings), then the traced
+# window: hff.FRAME_TICKS cycled (3, 1, 6, 0, 2 ticks; a frame with no tick
+# included), 72 ticks -- over a second of game time, so the 1 Hz cadences
+# (the sensor sweep) run in it.
+WARM_UP_FRAMES = 30
+TRACED_FRAMES = 30
+
+# A grower runs at least this many more lines in the large run: one line per
+# added ship, once in the window.
+GROWTH_FLOOR = ADDED
+
+# The allowed drivers: (module file relative to the project, co_qualname) ->
+# (own body may grow, reason). "own body may grow" is False for an entry that
+# hands the walk to C++: its own lines must stay flat.
+DRIVERS = {
+    ("engine/appc/effect_queue.py", "_drain"): (
+        True, "event time: one delivery per queued effect or SDK event "
+              "(the native stages' events, damage), never a walk over ships"),
+    ("engine/appc/timers.py", "TGTimerManager.tick"): (
+        True, "per SDK timer (g_kTimerManager), not per ship"),
+    ("engine/appc/time_slice.py", "TimeSliceProcessManager.tick"): (
+        True, "per SDK TimeSliceProcess (g_kAIManager), not per ship"),
+    ("engine/appc/sensor_contacts.py", "_sweep"): (
+        True, "the player's 1 Hz sensor sweep over its own set "
+              "(perf-cadences-and-latency.md): not per tick or frame"),
+    ("engine/appc/ai_driver.py", "tick_all_ai"): (
+        False, "the AI walk is native (aitree.cc); it calls the SDK AI "
+               "tree's Python node objects, preprocessors and driver hooks "
+               "per AI ship -- SDK-driven; programme item 5, AI glue "
+               "(CLAUDE.md Native AI tree engine row)"),
+}
+
+# Per-ship Python passes still on the sim path at the Stage 4 exit, found by
+# this check and reported for a ruling (Stage 4d Task 7 report). Key:
+# (module file, co_qualname) -> (runs every tick in the scene, what it is).
+REMAINING = {
+    ("engine/host_loop.py", "_all_ships_for_tick.<locals>.<listcomp>"): (
+        True, "sim.ship_list: the tick's ship list is built in Python, a "
+              "comprehension over the native Ships roster's (object, "
+              "handle) pairs; it feeds the weapons and combat passes"),
+    ("engine/appc/native_combat.py", "k1_pump"): (
+        True, "cb.held_weapons: K1's pump turns the ship list into row "
+              "handles in Python, slot(ship) per ship, before its native "
+              "session"),
+    ("engine/appc/native_combat.py", "slot"): (
+        True, "called once per ship by k1_pump's loop (above)"),
+    ("engine/appc/native_combat.py", "resolve_stale_part_slots"): (
+        False, "cb.eligibility / cb.held_weapons / cb.phasers: a Python scan "
+               "of the ship list whenever THE PENDING SET is not empty "
+               "(native_combat.py); in the 16-ship fight it scans on every "
+               "call, three a tick -- the 'every call sweeps, at the old "
+               "cost' case its comment names"),
+}
+
+# The four passes Stage 4d made native, and the AI walk's entry: each must run
+# in the window with a Python body that does not grow with the fleet.
+NATIVE_ENTRIES = (
+    ("engine/appc/defensive_cloak.py", "tick_defensive_cloak"),
+    ("engine/appc/warp_state.py", "tick_warp_states"),
+    ("engine/appc/nebula_runtime.py", "NebulaTracker.update"),
+    ("engine/appc/radiation.py", "RadiationDriver.update"),
+    ("engine/appc/ai_driver.py", "tick_all_ai"),
+)
+
+# The Python ship-walk primitives: never entered on the sim path outside an
+# allowed driver or SDK code (SDK scripts walk sets themselves: SDK-forced).
+WALK_PRIMITIVES = (
+    ("engine/appc/ship_iter.py", "iter_set_objects"),
+    ("engine/appc/ship_iter.py", "iter_ships"),
+    ("engine/appc/ship_iter.py", "iter_non_rock_ships"),
+    ("engine/appc/ship_iter.py", "iter_rocks"),
+    ("engine/appc/ship_iter.py", "iter_active_ships"),
+    ("engine/appc/sets.py", "SetClass.GetObjectList"),
+    ("engine/appc/sets.py", "SetClass.GetNebula"),
+    ("engine/appc/sets.py", "SetClass.GetNextObject"),
+    ("engine/host_loop.py", "_iter_ships_in_set"),
+)
+
+
+def _kind(filename):
+    if filename.startswith(_TESTS):
+        return "tests"
+    if filename.startswith(_ROOT + os.sep):
+        return "engine"
+    if "/lib/python3" in filename or filename.startswith("<"):
+        return "python"
+    return "sdk"
+
+
+def _key(code):
+    return (os.path.relpath(code.co_filename, _ROOT), code.co_qualname)
+
+
+class _Probe:
+    """sys.settrace: Python lines and calls per (origin, code object)."""
+
+    def __init__(self):
+        self.lines = collections.Counter()
+        self.calls = collections.Counter()
+        self.codes = {}
+        self._kinds = {}
+        self._drivers = {}
+
+    def _kind_of(self, code):
+        k = self._kinds.get(code)
+        if k is None:
+            k = self._kinds[code] = _kind(code.co_filename)
+        return k
+
+    def _driver_of(self, code):
+        d = self._drivers.get(code, 0)
+        if d == 0:
+            key = _key(code) if self._kind_of(code) == "engine" else None
+            d = self._drivers[code] = key if key in DRIVERS else None
+        return d
+
+    def _origin(self, frame):
+        f = frame.f_back
+        while f is not None:
+            code = f.f_code
+            if self._kind_of(code) == "sdk":
+                return "sdk"
+            d = self._driver_of(code)
+            if d is not None:
+                return d
+            f = f.f_back
+        return "plain"
+
+    def trace(self, frame, event, _arg):
+        code = frame.f_code
+        if self._kind_of(code) != "engine":
+            return None
+        own = self._driver_of(code)
+        origin = self._origin(frame)
+        # A driver's own body is attributed to itself.
+        key = (own if own is not None else origin, _key(code))
+        self.calls[key] += 1
+        self.codes[key[1]] = code
+        lines = self.lines
+
+        def local(_f, ev, _a):
+            if ev == "line":
+                lines[key] += 1
+            return local
+        return local
+
+
+def _run(mp, ships):
+    mp.setenv("DAUNTLESS_COMBAT_SHIPS", str(ships))
+    mp.delenv("DAUNTLESS_COMBAT_IDLE", raising=False)
+    mp.delenv("DAUNTLESS_COMBAT_WING_SIZE", raising=False)
+    headless_mission.clear_in_flight()
+    headless_mission.load(hff.MISSION)
+    loop = GameLoop(owns_boundary=False)
+    player = App.Game_GetCurrentPlayer()
+    scene = types.SimpleNamespace(player=player)
+    ctx = hff.headless_context(mp, scene, loop)
+    # An armed nebula over the whole ring: the nebula stage's ENTER/ENV
+    # events and the radiation stage's ride on them run every tick.
+    nebula = App.MetaNebula_Create(0.5, 0.5, 0.5, 100.0, 0.5, "i.tga",
+                                   "e.tga")
+    nebula.AddNebulaSphere(0.0, 0.0, 0.0, 5000.0)
+    nebula.SetupDamage(0.0, 1600.0)
+    player.GetContainingSet().AddObjectToSet(nebula, "Exit Check Nebula")
+    hff.drive(ctx, (1,), WARM_UP_FRAMES)
+    probe = _Probe()
+    from engine import host_loop
+    probe.ships = len(host_loop._all_ships_for_tick())
+    sys.settrace(probe.trace)
+    try:
+        hff.drive(ctx, hff.FRAME_TICKS, TRACED_FRAMES)
+    finally:
+        sys.settrace(None)
+    return probe
+
+
+@pytest.fixture(scope="module")
+def runs():
+    """Both runs, once for the module (about 4 s). A module fixture sets up
+    before the first test's per-test reset and outlives it, so it resets the
+    engine's leakable globals itself, before and after (as
+    test_ai_freed_after_scene does)."""
+    bc_assets.require_game_dir("data/Models/Ships/Galaxy")
+    conftest._reset_leakable_engine_globals()
+    mp = pytest.MonkeyPatch()
+    try:
+        small = _run(mp, FLEET)
+        mp.undo()
+        large = _run(mp, 2 * FLEET)
+    finally:
+        mp.undo()
+        conftest._reset_leakable_engine_globals()
+    return small, large
+
+
+_LOOP_OPS = frozenset(("FOR_ITER", "JUMP_BACKWARD",
+                       "JUMP_BACKWARD_NO_INTERRUPT"))
+
+
+def _has_loop(code):
+    """The code object loops itself (a for / while, or it IS a
+    comprehension): only such a body, or one called once per ship, can be a
+    pass over ships. A body with neither that runs more lines in the large
+    run took another branch (more scratch to drop, a different hit), which
+    is no pass."""
+    return any(i.opname in _LOOP_OPS for i in dis.get_instructions(code))
+
+
+def _growth(small, large):
+    """{(origin, code key): (lines small, lines large)} for every grower: at
+    least GROWTH_FLOOR more lines in the large run, and either a loop of its
+    own or called at least once more per added ship."""
+    out = {}
+    for key in set(small.lines) | set(large.lines):
+        lo, hi = small.lines.get(key, 0), large.lines.get(key, 0)
+        if hi - lo < GROWTH_FLOOR:
+            continue
+        code = large.codes.get(key[1]) or small.codes.get(key[1])
+        more_calls = large.calls.get(key, 0) - small.calls.get(key, 0)
+        if _has_loop(code) or more_calls >= ADDED:
+            out[key] = (lo, hi)
+    return out
+
+
+def _fmt(rows):
+    return "\n".join("  %s %s:%s  lines %d -> %d" % (
+        o if o in ("plain", "sdk") else "driver " + o[1], k[0], k[1], lo, hi)
+        for (o, k), (lo, hi) in sorted(rows.items(), key=str))
+
+
+def test_no_unlisted_python_pass_over_ships(runs):
+    small, large = runs
+    grown = _growth(small, large)
+    plain = {k: v for k, v in grown.items() if k[0] == "plain"}
+    if os.environ.get("STAGE4_EXIT_DUMP"):
+        with open(os.environ["STAGE4_EXIT_DUMP"], "w") as out:
+            out.write(_fmt(grown) + "\n")
+    unlisted = {k: v for k, v in plain.items() if k[1] not in REMAINING}
+    assert not unlisted, (
+        "per-ship Python work on the sim path with no allowed driver "
+        "(make it native, or rule it into REMAINING with a reason):\n"
+        + _fmt(unlisted))
+
+
+def test_every_remaining_pass_is_still_there(runs):
+    """REMAINING cannot go stale: an every-tick entry that no longer grows
+    has been fixed; delete it."""
+    small, large = runs
+    plain = {k[1] for k in _growth(small, large) if k[0] == "plain"}
+    gone = [k for k, (every_tick, _why) in REMAINING.items()
+            if every_tick and k not in plain]
+    assert not gone, "no longer a per-ship pass, delete from REMAINING: %r" % (
+        gone,)
+
+
+def test_driver_bodies_that_hand_the_walk_to_cpp_stay_flat(runs):
+    small, large = runs
+    for key, (may_grow, _why) in DRIVERS.items():
+        if may_grow:
+            continue
+        lo = small.lines.get((key, key), 0)
+        hi = large.lines.get((key, key), 0)
+        assert hi - lo < GROWTH_FLOOR, (key, lo, hi)
+
+
+@pytest.mark.parametrize("entry", NATIVE_ENTRIES, ids=lambda e: e[1])
+def test_the_native_passes_run_every_tick_with_flat_python(runs, entry):
+    small, large = runs
+    ticks = sum(hff.FRAME_TICKS) * TRACED_FRAMES // len(hff.FRAME_TICKS)
+    for probe in runs:
+        calls = sum(n for (o, k), n in probe.calls.items() if k == entry)
+        assert calls >= ticks, (entry, calls, ticks)
+    lo = sum(n for (o, k), n in small.lines.items() if k == entry)
+    hi = sum(n for (o, k), n in large.lines.items() if k == entry)
+    assert hi - lo < GROWTH_FLOOR, (entry, lo, hi)
+
+
+def test_no_python_walk_primitive_on_the_sim_path(runs):
+    hits = {}
+    for probe in runs:
+        for (origin, key), n in probe.calls.items():
+            if key in WALK_PRIMITIVES and origin == "plain":
+                hits[key] = hits.get(key, 0) + n
+    assert not hits, hits
+
+
+def test_the_scene_reaches_every_stage(runs):
+    """Non-vacuity: the large run has twice the AI ships (and the player),
+    the nebula's events are delivered, the 1 Hz sweep runs."""
+    small, large = runs
+    assert (small.ships, large.ships) == (FLEET + 1, 2 * FLEET + 1)
+    for probe in runs:
+        seen = {k for _o, k in probe.calls}
+        for key in (("engine/appc/nebula_runtime.py", "deliver_env"),
+                    ("engine/appc/effect_queue.py", "_drain"),
+                    ("engine/appc/sensor_contacts.py", "_sweep")):
+            assert key in seen, key
