@@ -39,7 +39,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import CloakingSubsystem, ShipSubsystem
-from tests.helpers import fire_glue_oracle, start_firing_oracle
+from tests.helpers import fire_glue_oracle, game_clock, start_firing_oracle
 from tests.helpers.attr_view import AttrView
 
 _h = importlib.import_module("_dauntless_host")
@@ -73,8 +73,9 @@ class World:
                  vorcha_at=(0.0, 230.0, 0.0)):
         nc.reset()
         nc.configure({})
-        self.clock = [100.0]
-        mp.setattr(ws, "_game_time", lambda: self.clock[0])
+        # The game clock itself (plan P2): the K1 session reads it in C,
+        # so a patch of weapon_subsystems._game_time would not be seen.
+        self.clock = game_clock.pin(mp, 100.0)
         self.tag = "start_firing_%d" % id(self)
         self.on_close = []
         self.event_log = None
@@ -785,8 +786,7 @@ def fire_scene_steps(n):
         w.trace = []
         seen_before = len(w.event_log.events)
         for _ in range(n):
-            w.clock[0] += 0.2
-            mp.setattr(App.g_kTimerManager, "_time", w.clock[0])
+            w.clock[0] += 0.2               # the game clock (game_clock)
             _perturb(w, mp, w.step_rng)
             ps = []
             for fire in w.fires:

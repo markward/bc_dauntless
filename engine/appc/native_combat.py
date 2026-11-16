@@ -297,6 +297,10 @@ _REQUIRED_BINDINGS = (
     # The part-slot sweep's candidates and the tick's ship list as objects
     # (Stage 4d Task 8).
     "combat_part_stale_ships", "combat_roster_object_list",
+    # The K1 session in C (Stage 5b Task 2): run_k1, _run_k1, _k1_entry,
+    # k1_system and k1_tractor_start forward to these.
+    "combat_k1_session_system", "combat_k1_session_tractor",
+    "combat_k1_session_run", "combat_k1_session_entry",
 )
 
 
@@ -7271,7 +7275,10 @@ def _compute_taken(k) -> None:
 
 
 def _k1_compute_enter() -> None:
-    """A K1 session starts: bank what the enclosing one computed so far."""
+    """A K1 session starts: bank what the enclosing one computed so far.
+    The C session (host_bindings.cc, k1session; Stage 5b Task 2) does this
+    in place and calls it (and _k1_compute_exit) only when `_k1_compute`
+    is not an exact list."""
     if _k1_compute:
         ms, n = _h.combat_compute_take(1)
         top = _k1_compute[-1]
@@ -7391,7 +7398,7 @@ def run_k1(dt, system=None) -> int:
     k1_tractor_start or THE SDK ROUTES) whole: its writes are made in the
     row only (Stage 3b: the row owns every field it writes) and its queue
     entries appended, their operands resolved through the session's applier
-    context (_applier_context; the previous context -- an outer session's
+    context ((pins, _registry); the previous context -- an outer session's
     -- is restored at the end). `system`, a system session's, is pinned.
     Returns the session's result (combat_k1_result: a Fire session's). The
     kernel's no-fire whys counted for the first time are logged, one line
@@ -7400,40 +7407,27 @@ def run_k1(dt, system=None) -> int:
     THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1, ruling F3):
     begun while nothing defers (StartFiring from gl.ai, from a delivered
     event's handler), the session opens its own deferral
-    (effect_queue.session) and delivers everything it produced at its end,
-    in emission order; inside the tick's scope (or an enclosing session)
-    that one delivers.
+    (effect_queue.session's, replicated in C) and delivers everything it
+    produced at its end, in emission order; inside the tick's scope (or an
+    enclosing session) that one delivers.
 
     On any exception the session is abandoned (the kernel undoes what it
-    wrote) and the exception re-raised."""
-    _k1_compute_enter()
-    try:
-        with _effect_queue.session():
-            return _run_k1(system)
-    finally:
-        _k1_compute_exit()
+    wrote) and the exception re-raised.
+
+    The body is C since Stage 5b Task 2 (host_bindings.cc, namespace
+    k1session; spec 2026-11-16-native-app-stage5b-fire-design.md B4): the
+    compute timers (_k1_compute), the deferral and the run in one call, the
+    module state read in place, Python called only when there is work. Its
+    frozen Python is tests/helpers/start_firing_oracle.py."""
+    return _h.combat_k1_session_run(dt, system)
 
 
 def _run_k1(system) -> int:
-    """run_k1's one call, inside the session's deferral."""
-    walk = _K1Walk()
-    if system is not None:
-        walk.pin(system)
-    prev = _UNSET
-    try:
-        prev = _h.combat_set_applier(_applier_context(walk))
-        rec = _h.combat_k1_next()
-        walk.result = _h.combat_k1_result()
-        _h.combat_k1_end()
-    except BaseException:
-        _h.combat_k1_abandon()
-        raise
-    finally:
-        if prev is not _UNSET:
-            _h.combat_set_applier(prev)
-    if rec[1]:
-        _k1_log_kernel_no_fires(rec[1])
-    return walk.result
+    """run_k1's body (C since Stage 5b Task 2): the session run whole for
+    `system`, opening its own compute row and deferral as run_k1 does.
+    Nothing in the engine calls it any more; kept as the name the frozen
+    oracle (tests/helpers/start_firing_oracle.py) installs over."""
+    return _h.combat_k1_session_run(0.0, system)
 
 
 def _k1_entry(ships) -> tuple:
@@ -7443,12 +7437,10 @@ def _k1_entry(ships) -> tuple:
     boundary: hits, deaths and damage may have bumped the generation; a
     resolution that raised is retried, M8.4). Returns the clocks. The
     mirror is made live first (fire_control_native: a call before
-    configure(), or a loud failure)."""
-    fire_control_native()
-    drain()
-    _refresh_stale_launches()
-    resolve_stale_part_slots(ships)
-    return _k1_clocks()
+    configure(), or a loud failure). C since Stage 5b Task 2: each step is
+    called only when it has work (drain, _refresh_stale_launches,
+    resolve_stale_part_slots), the clocks are _k1_clocks' replicas."""
+    return _h.combat_k1_session_entry(ships)
 
 
 def k1_pump(ships, dt) -> None:
@@ -7466,46 +7458,26 @@ def k1_pump(ships, dt) -> None:
 def k1_system(system, dt) -> None:
     """WeaponSystem.StartFiring's immediate update (dt 0) as one native
     session. A system with no Subsystem row does not fire (k1_no_fire
-    no_row, logged once)."""
-    fire_control_native()       # live before reading the row (a resync)
-    h = system.__dict__.get("_nslot")
-    if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
-        _k1_no_fire("no_row", "a weapon system with no mirror row")
-        return
-    # StartFiring runs inside gl.ai, an effect's handler, ...: the walk reads
-    # the parent ship's slots and, aiming at a posed target's offset, the
-    # target's.
-    t, use_memo, drift = _k1_entry(_k1_system_ships(system))
-    _h.combat_k1_begin_system(h, dt, t, use_memo, drift)
-    run_k1(dt, system=system)
+    no_row, logged once). The session walk reads the parent ship's part
+    slots and, aiming at a posed target's offset, the target's: those ships
+    are resolved at the entry when the slots are stale. C since Stage 5b
+    Task 2 (run_k1's docstring)."""
+    return _h.combat_k1_session_system(system, dt)
 
 
 def k1_tractor_start(system, target, offset) -> None:
     """TractorBeamSystem.StartFiring after its gates (fire control native
     only, M4; k1_fire_control.h, THE TRACTOR WALK): the engage intent is
-    recorded here, in Python, before the engage-range check -- so the pump
-    re-acquires when the geometry allows -- and the engage itself is a
-    native system session: the range check, the engage at `offset`, the
-    firing edge's event (an effect-queue entry, ruling R8). Every write the
-    kernel writes lands in the rows (a projector's `_firing`). A system
-    with no
-    mirror row engages nothing (k1_no_fire tractor_row, logged once)."""
-    system._add_target(target)
-    system._fire_held = True
-    system._held_target = target
-    system._held_offset = offset
-    fire_control_native()       # the mirror live (or a loud failure)
-    h = system.__dict__.get("_nslot")
-    if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
-        _k1_no_fire("tractor_row", "a tractor system with no mirror row "
-                    "engages nothing")
-        return
-    t, use_memo, drift = _k1_entry(_k1_system_ships(system))
-    th = REF_NONE if target is None else _handle_of(target, "Object")
-    _h.combat_k1_begin_tractor(
-        h, th, (offset.x, offset.y, offset.z)
-        if isinstance(offset, TGPoint3) else None, t, use_memo, drift)
-    run_k1(0.0, system=system)
+    recorded first (`_add_target`, `_fire_held`, `_held_target`,
+    `_held_offset`, each by its own descriptor), before the engage-range
+    check -- so the pump re-acquires when the geometry allows -- and the
+    engage itself is a native system session: the range check, the engage
+    at `offset`, the firing edge's event (an effect-queue entry, ruling
+    R8). Every write the kernel writes lands in the rows (a projector's
+    `_firing`). A system with no mirror row engages nothing (k1_no_fire
+    tractor_row, logged once). C since Stage 5b Task 2 (run_k1's
+    docstring)."""
+    return _h.combat_k1_session_tractor(system, target, offset)
 
 
 # ── THE SDK ROUTES (k1_fire_control.h; fire control native only, M8.1,
@@ -7649,17 +7621,6 @@ def tractor_force_step(ships, dt) -> None:
     if skipped:
         _log_once("tractor_force_skipped", "a tractor the mirror cannot "
                   "name moved nothing")
-
-
-def _k1_system_ships(system) -> list:
-    """The ships a system session's walk may read part slots of: the
-    parent ship and every entry of the system's target list."""
-    ship = system.GetParentShip()
-    ships = [] if ship is None else [ship]
-    for t in system._target_list:
-        if t is not None and hasattr(t, "__dict__"):
-            ships.append(t)
-    return ships
 
 
 # ── K0: the native charging kernel's driver (native weapon state) ─────────

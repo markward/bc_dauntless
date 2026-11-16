@@ -348,6 +348,12 @@ PORTED = frozenset({
     # Phase 6 AI part 3, task 6: WeaponSystem.StartFiring is
     # `_dauntless_host.start_firing` (its oracle is start_firing_py).
     "WeaponSystem.StartFiring",
+    # Stage 5b Task 2: the K1 session is C (host_bindings.cc, namespace
+    # k1session); the Python names are one-statement forwarders and
+    # _k1_system_ships is deleted.
+    "native_combat.k1_system", "native_combat.k1_tractor_start",
+    "native_combat._k1_entry", "native_combat._k1_system_ships",
+    "native_combat.run_k1", "native_combat._run_k1",
 })
 
 _BY_KEY = {e.key: e for e in ENTRIES}
