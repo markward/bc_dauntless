@@ -176,7 +176,12 @@ Default 4 ticks (~66 ms at 60 Hz). **`ForceUpdate` is therefore no longer
 "next tick."** Since Stage 3c the due stamp (`_ai_next_walk_due`) is C++-owned
 and the roster that decides sleep (set order, rock skip, defensive-cloak skip,
 no-AI skip) is native, so a sleeping or AI-less ship costs no Python call.
-`defensive_cloak.tick_defensive_cloak` still runs as a Python loop before it.
+The defensive cloak that runs before it (`gl.cloak`) is native too since
+Stage 4d (`defensive_cloak.cc`; the walk reads the row's `def_hiding`). Not a
+cadence, but a latency to know: its `ET_CLOAK_BEGINNING` /
+`ET_DECLOAK_BEGINNING` handlers run after the whole step, not between ships
+(spec 2026-11-16-native-app-stage4d-main R1), so a handler's change to
+another ship's AI reaches that ship's cloak decision on the next tick.
 A ship with no mirror row is not walked at all: it is left out of the
 roster and counted as a refusal (`ai_driver.roster_refusals()["no_row"]`,
 Stage 3e; only a test that forgets a row reaches it). The stamp reads back
@@ -364,7 +369,7 @@ every shift shows on multi-tick frames, i.e. below 60 fps.
 | 11 | A frame frozen by `sim.keys` (a dev key) | GameLoop ticks ran, combat did not | the frame's whole ticks run (*n* is decided at frame top). So that frame has `_ships_this_tick` set, and the render section applies the render origin and pushes combat feeds for the ticks that ran (a frame frozen from its top still runs none and pushes none) | `test_frame_frozen_mid_frame_still_runs_its_whole_ticks` |
 | 12 | Interpolation re-seat | prev = pose before the last GameLoop tick | prev = pose after whole tick *n−1* | `test_reseat_runs_after_the_penultimate_boundary` |
 | 14 | Tractor pull, HOLD and release latency | one FRAME after the K1 grip (the motion stage ran all of a frame's ticks before any combat) | one TICK, as Mark ruled | `tractor_modes` scene (was unchanged when recorded: headless, one tick a frame; no recording since 2026-11-10); ⚠️ Mark's live check |
-| 13 | Unchanged | — | collisions, debris, dash, hand-off, the frame-end boundary, nebula and radiation (still batched after all ticks, Mark's decision 3), the cadences above | existing tests |
+| 13 | Unchanged | — | collisions, debris, dash, hand-off, the frame-end boundary, nebula and radiation (still batched after all ticks, Mark's decision 3; since Stage 4d each is one native step per tick whose events are delivered at the end of its own effect-queue session, nebula first, R1/R2 of the 4d main spec), the cadences above | existing tests |
 
 The tests named are in `tests/integration/test_whole_ticks.py` (real host
 frames through `_run_frame_sim`, headless). Two more pins: a RecreatePlayer

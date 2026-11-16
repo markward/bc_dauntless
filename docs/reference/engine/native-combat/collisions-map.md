@@ -5,6 +5,8 @@ HL = `engine/host_loop.py`, COL = `engine/appc/collisions.py`, LP = `engine/core
 Line numbers are this worktree's. The event inventory's `HL:12825-12828` is now HL:12843-12847.
 Anything not read directly in code is marked **inferred**.
 
+> **Since native App layer Stage 4d (2026-11-16):** `warp_state.tick_warp_states` (rows below) is one native step per tick (`warp_in_step.cc`), still at `gl.warp_states` before motion, so the "a dewarp completing this frame is collidable this frame" ordering holds; the angular fields the collision walk reads are C++-owned. Line numbers are this map's commit's.
+
 ---
 
 ## 1. The collision pipeline today

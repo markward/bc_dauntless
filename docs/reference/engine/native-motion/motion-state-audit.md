@@ -2,6 +2,8 @@
 
 Read-only map, 2026-11-03, branch `project/combat_threading` at **`2369cba41`**. Every line number is at that commit (read with `git show`/`git grep`; the working tree is an older main). SDK lines are from the BC SDK scripts root (`paths.sdk_scripts()`). Input to `docs/superpowers/specs/2026-11-03-native-motion-and-proximity-design.md` §5.2 ("Python attributes become row-backed... Audit every reader and writer first"). Nothing was built, run or measured. Anything not read directly off the code is marked **inferred**.
 
+> **Since native App layer Stage 4d (2026-11-16)** this audit's ownership statements are out of date for these fields. `_angular_velocity` and `_angular_space` are C++-owned row fields (Task 4), read and written only through their descriptors (`_angular_space` carries a presence flag, so "absent until the first `SetAngularVelocity`" still holds). The warp-in slide and dewarp transition are a native step (`warp_in_step.cc`, Task 5): `_hold_ship`'s writes below (SS:2062-2065) are made by C++ at `gl.warp_states`, and `_warp_state`, `_transition_remaining`, `_dewarp_drive` and `_placement` are C++-owned. The line numbers are the 2026-11-03 commit's, unchanged; see `docs/reference/engine/motion-law.md` (Warp-in mode).
+
 Abbreviations:
 
 | Abbrev. | File |
@@ -167,7 +169,7 @@ Readers (engine): `DR:60` (gl.motion and gl.rock_motion), COL:300 (sim.collision
 
 ### 1.7 `_angular_velocity` and `_angular_space` (PhysicsObjectClass; scripted spin)
 
-`_angular_velocity` initialised OBJ:637; **`_angular_space` is NOT** (absent until the first `SetAngularVelocity`; `RockClass._become_rock` setdefaults it, `rocks/rock.py:24`). Readers use `getattr(..., DIRECTION_WORLD_SPACE)` (DR:71). Both rebound only. Not mirrored.
+`_angular_velocity` initialised OBJ:637; **`_angular_space` is NOT** (absent until the first `SetAngularVelocity`; `RockClass._become_rock` setdefaults it, `rocks/rock.py:24`). Readers use `getattr(..., DIRECTION_WORLD_SPACE)` (DR:71). Both rebound only. Not mirrored (at this commit; C++-owned since Stage 4d Task 4, see the note at the top).
 
 | Site | Op | When |
 |---|---|---|

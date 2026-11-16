@@ -2,7 +2,9 @@
 
 **Status:** Stage 0 (ground rules and measurement) on `ws/native-app-stage0`,
 off `project/native-app-layer`. Written 2026-11-11. Stage 3 (3a-3e) is closed
-pending Mark's live checks; Stage 4 is next (updated 2026-11-15).
+pending Mark's live checks. Stage 4 (4a-4d) is built, with its exit check,
+not merged, not live-checked; next are the full gate, the re-measure and
+Mark's live test at the tip (updated 2026-11-16, item 4).
 
 ## 1. Why
 
@@ -247,12 +249,42 @@ phases 0-5a took about three days).
    pre-configure mode, convert the ~94 remaining NativeField-family fields
    to C++-owned, move set membership into C++); until then the native
    SetIndex MIRRORS each set's `_objects`, and that mirror is the intended
-   Stage 4 end state, not unfinished Stage 4 work.
+   Stage 4 end state, not unfinished Stage 4 work (item 7).
+   **Status 2026-11-16: Stage 4 is complete as built (4a-4d), on
+   `ws/native-app-stage4d-main` (from the integration tip), not merged, not
+   live-checked, no perf capture.** The 4d main line made the four passes
+   native (nebula tracker, radiation driver, defensive cloak, warp-state
+   step), made `_angular_velocity`/`_angular_space` C++-owned, and split
+   `method_getters.cc` (spec `2026-11-16-native-app-stage4d-main-design.md`
+   §6). **The exit check** is a test,
+   `tests/unit/test_stage4_exit_no_python_ship_pass.py`: it runs
+   combat_stress with 8 and with 16 AI ships (the same mix doubled, an
+   armed nebula over the ring) through the host's own frame entry and counts
+   the Python lines each engine function runs; it finds no per-tick or
+   per-frame Python pass over ships on the sim path except its `REMAINING`
+   list, found at the exit and left for Mark's ruling: the tick's ship list
+   built in Python (`host_loop._all_ships_for_tick`), K1's pump turning that
+   list into row handles (`native_combat.k1_pump`), and
+   `native_combat.resolve_stale_part_slots`, which scans the list while the
+   part-slot pending set is not empty (every call in the 16-ship fight).
+   Allowed, each with its reason in the test: delivery per queued event,
+   per SDK timer and TimeSliceProcess, the player's 1 Hz sensor sweep, and
+   the AI tree's Python nodes (item 5). **Next:** the full gate
+   (`scripts/gate_full.sh`, Mark), the census and sampler re-measure
+   (Release), Mark's live test at the tip; then item 5, and item 7.
 5. **AI glue.** The tree walk is already native; what is left is the Python
    node objects and the forwarders. Re-measure after stage 4 before
    committing to it.
 6. **Long tail.** Sensors and contacts, warp, cameras and the rest move only
    when a profile shows them.
+7. **"No mirrors"** (a future project, named by Mark 2026-11-16: "we need to
+   do a project to clean these up later"; estimated 4-6 sessions). Retire
+   the pre-configure mode (configure before the first mission load, so no
+   field needs a Python copy for "before the mirror is live"), convert the
+   ~94 remaining NativeField-family fields (Python-owned, mirrored into the
+   rows) to C++-owned, and move set membership into C++ (a read-only `_objects`
+   view per the 4d recon §A design; until then the SetIndex mirrors
+   `_objects`).
 
 Upper bound (derived from SIG-230): stages 1-3 could take about 2 ms off each
 128-ship tick and about 2.5 ms off each frame; stages 4-5 are not yet sized.

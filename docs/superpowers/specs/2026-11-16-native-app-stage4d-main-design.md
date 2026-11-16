@@ -1,6 +1,6 @@
 # Native App layer Stage 4d (main line): the last per-tick Python passes over ships, and the getter split
 
-**Status:** design, 2026-11-16. Programme item 4 (Stage 4 = 4a-4d; set membership deferred to the future "No mirrors" project, Mark 2026-11-16). Branch `ws/native-app-stage4d-main` in `.claude/worktrees/native-app-stage0`, from the integration tip (4c rosters + 4c-fixes + 4d-events + 4d-stubs). Recon: `.superpowers/sdd/2026-11-16-native-app-stage4d-main/recon/report.md` (§B cloak, §C warp-state, §D split, §E radiation + nebula). Like-for-like: no approval round; Mark: run through 4d without waiting.
+**Status:** built 2026-11-16 (§6 Outcome), not merged, not live-checked. Programme item 4 (Stage 4 = 4a-4d; set membership deferred to the future "No mirrors" project, Mark 2026-11-16). Branch `ws/native-app-stage4d-main` in `.claude/worktrees/native-app-stage0`, from the integration tip (4c rosters + 4c-fixes + 4d-events + 4d-stubs). Recon: `.superpowers/sdd/2026-11-16-native-app-stage4d-main/recon/report.md` (§B cloak, §C warp-state, §D split, §E radiation + nebula). Like-for-like: no approval round; Mark: run through 4d without waiting.
 
 ## 1. Why
 Stage 4's exit (programme item 4): no per-tick Python pass over ships remains on the sim path. Four remain: the defensive-cloak decision, the warp-state step, the radiation driver and the nebula tracker. Each becomes a native step reading mirror rows, with SDK-visible events queued through the combat effect queue and delivered in today's emission order. Then `method_getters.cc` (≈3,600 lines, touched by four streams) is split, last.
@@ -29,3 +29,44 @@ Per task: a frozen oracle + seeded differential (cloak ≥ 2,000 scenes; warp bi
 
 ## 5. Exit
 The four passes native; the split done; the exit check green; docs updated. Then the full gate (Mark's ruling: after 4d), then the census + sampler re-measure.
+
+## 6. Outcome (built 2026-11-16 on `ws/native-app-stage4d-main`; not merged, not live-checked, nothing measured in game)
+
+### What was built, per task (commits)
+1. **Native nebula tracker**: `9f5af3972` (prep: exits in first-occurrence order of the ship list, its own test), `dc22fe8ac` (frozen oracle `tests/helpers/nebula_radiation_oracle.py`), `cc6a61071` (`nebula_track.cc`, the four NEB kinds, the `nebula_sensor_saved` row flag; 40-seed differential).
+2. **Native radiation driver**: `7d36ea6a9` (Task 1 review carries), `b5beb1857` (oracle), `86dd82ec7` (`ProfileRow.radiation`, `radiation_step.cc`, `RAD_ENV`; 73-test differential over 40 seeds).
+3. **Native defensive cloak**: `bf0a70781` (Task 2 carries: `point_in_spheres` out of line in `nebula_density.cc`; R3 text), `7ea151d0f` (oracle with no engine imports, R6), `9d1e60dfd` (`defensive_cloak.cc`, `def_*` row fields, `CLOAK_BEGIN`/`DECLOAK_BEGIN`/`DEF_LOG`; `g_defensive`, `aitree_set_defensive`, `_DefensiveIds` and `combat_cloak_roster` deleted; 2,000-scene differential).
+4. **`_angular_velocity` / `_angular_space` C++-owned**: `3fa40185b` (Task 3 carries), `d719769b2`.
+5. **Warp-state step**: `95c57eaa4` (Task 4 carries), `5ccd55e50` (oracle; the differential passed against the old walk first), `13d610433` (`warp_in_step.cc`, the four owned warp fields, the 4c `dewarp_driving`/`transition_pending` facts deleted).
+6. **The split**: `efe7459cf` (pure move into `method_getters.cc` + `getters_internal.h` + `getters_{owned,store,rows,relpos,rosters}.cc`, `DAUNTLESS_HOST_EXACT_FP_SOURCES` + `tests/tools/test_exact_fp_sources.py`), `d7a4c9aac` (folds, event_bus helpers, `_test_getter_fast_path` / `_test_prox_memo_hits`).
+7. **The exit check, carries and docs** (this section): `tests/unit/test_stage4_exit_no_python_ship_pass.py`; the fast-path hook's receiver check (a TypeError, as the descriptor's call); the comment, test and doc carries below; CLAUDE.md, the programme spec (item 4 status, item 7 "No mirrors"), `motion-law.md` (Warp-in mode), `perf-cadences-and-latency.md`, `event-inventory.md` §8 and the native-motion docs.
+
+No golden or A/B expectation moved in any task (`test_native_ai_ab.py`, `test_golden_fights.py` green at each); ctest `combat_` 640 → 695.
+
+### The Stage 4 exit check
+Method and allow-list: the test's module docstring. It runs combat_stress at 8 and 16 AI ships (the same mix doubled, an armed nebula over the ring, cloakers, a real fight) through `host_loop._run_frame_sim` headless and counts Python lines per engine function; per-ship work is what grows with the fleet. Result: the four passes this stage replaced, and the AI walk's entry, run every tick with flat Python bodies, and no ship-walk primitive (`ship_iter.*`, `SetClass.GetObjectList`, ...) is entered on the sim path. **Found, reported for a ruling, not fixed** (the test's `REMAINING`): the tick's ship list is built in Python (`host_loop._all_ships_for_tick`, a comprehension over the roster's pairs); K1's pump turns it into handles in Python (`native_combat.k1_pump` → `slot` per ship); `native_combat.resolve_stale_part_slots` scans the list in Python whenever its pending set is not empty, which in the 16-ship fight is every call (three a tick; the "every call sweeps, at the old cost" case its comment names). Allowed with a reason each: effect-queue delivery (per event), the SDK timer manager and TimeSliceProcess scheduler (per timer / process), the player's 1 Hz sensor sweep, the AI tree's Python nodes and driver hooks (programme item 5). Outside its reach: render-side walks (the 4c final review's list D), passes that never fire in the window (a warp, a death).
+
+### Rulings and accepted differences (from the ledger)
+- **R3 per kind**: the nebula kinds skip no deleted ship (the old loop served its snapshot); `RAD_ENV` skips one (relies on the fixed 1/60 tick: one chunk per occurrence); the cloak kinds use the subsystem rule, and a ship deleted by its OWN event's handler loses the dev-only `DEF_LOG` line.
+- **R1 consequences**: an ENTER handler moving a later ship reaches it next call; `def_hiding` already reads 1 inside an `ET_CLOAK_BEGINNING` handler; a tractor event pending when the nebula session ends is delivered there, earlier in the same frame than the frame-end boundary.
+- **R5 is per type, decided when the class's first mirror row registers** (cached until `native_combat.reset`): a patch made after that is not seen. The code comments that said "refused, never ignored" were wrong and are corrected (Task 7).
+- Sensor density is read at delivery (no SDK setter; equal for the SDK).
+- Freed rows: a freed nebula's track, a freed ship's place in inside lists, an outage on a freed subsystem row are dropped (Python kept the stale objects; differs only under id reuse). A refused ship's radiation accumulator is dropped; a row-less ship's outages end.
+- The defensive cloak's reserve gate refuses a plant when any of its five PowerProperty values is unrepresentable (the power piece's rule; unreachable for stock). The 4c candidate prefilter is gone: the step runs over every Ships roster member.
+- `_angular_space` carries a presence flag (deviation from the brief: without it a golden column moved None → 1 for 12 ships); kernel M now reads 0 as MODEL and any other int as WORLD (it used to refuse non-0/1; no engine writer passes another value); an unrepresentable value raises TypeError at the setter.
+- Warp step: a containing set the mirror cannot name (-2) refuses (Python slid on); an absent `_transition_remaining` reads None natively (only a `del` makes one); `step_dewarp_drive` / `tick_transition` stay as thin methods calling the native body (R5 names them; tests and the shuttle path call them). With the mirror off the step reads no live row: slides do not advance and the ship is held (pinned in Task 7). A parent whose own warp-engine slot is unnamed or freed refuses the slide's END, so the slide never lands and the ship stays held (R4; documented in `warp_in_step.h` and `motion-law.md`). `_placement`'s `_placement_keep` outlives a native clear until the next Python write (OwnedRef liveness).
+- Split: `call_max_condition` on `reaches_fixed` differs only in an unreachable error path; event_bus's `load_global` and its two memos are not folded (they differ). The hook's `slot_dict` site is never reported by it (`slot_getter_path` is that path's test surface; comment added).
+
+### Measured
+Nothing in game, no perf capture. Task 6's Debug micro-benchmark of the getters before and after the split: every difference within run-to-run noise.
+
+### Not run (they boot the binary) -- for the full gate
+`tests/host/test_frame_rate_independence.py` (edited in Task 1), `test_qb_late_arrivals.py`, `test_warp_state_host_wiring.py`.
+
+### Follow-ups
+- Mark's ruling on the exit check's `REMAINING` (native ship list / K1 handles / the part-slot scan).
+- Function-local imports on each `update()` / tick call of the four stages (about 10% of the old samples in the recon): perf only.
+- `nebula_runtime.NebulaTracker.ships_in_armed_nebula()` has no engine caller left (tests use it).
+- R5's per-type verdict is never re-checked after the first registration (all four stages).
+- The roster kinds `planets`, `planets_no_sun`, `delete_me` stay test-only (4c final review M-1, not revisited here).
+- Then: the full gate (Mark), the census and sampler re-measure (Release), Mark's live test at the tip; the "No mirrors" project (programme item 7).

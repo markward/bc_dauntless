@@ -99,6 +99,44 @@ within 1% on every run. Any other angular command ends the goal.
 (`_turn_goal_owns_setpoint`); a case it cannot hold is a counted refusal
 (`motion_refusals`), and the golden fights assert none occur.
 
+## Warp-in mode: the slide holds the ship, kernel M skips it (designed)
+
+A ship arriving by warp-in (`loadspacehelper.CreateShip(..., 1)`, warp-in
+spec 6.1) is not flown by the law for the 2.0 s of its slide: its pose is the
+slide's. Since native App layer Stage 4d Task 5 the slide and the dewarp
+transition after it are a native step, `native/src/combat/src/warp_in_step.cc`
+(kernel M's library, directory-wide `-ffp-contract=off`), run by
+`warp_state.tick_warp_states` at `gl.warp_states`, before `gl.motion`, over
+the `warp_active` roster; its own binding (not folded into the motion stage:
+shuttles, wings and the warp-in flash read arrival in between). It is a
+bit-exact port of `step_dewarp_drive` (with `_hold_ship`, `_end_dewarp_drive`)
+then `tick_transition`, frozen in `tests/helpers/cloak_warp_oracle.py`
+(differential: `tests/unit/test_stage4d_warp_state_step.py`, the 1/60 landing
+included). Per tick:
+
+- **The slide**: `elapsed += dt`; at `elapsed >= 2.0 - 1e-9` the ship is
+  held at the placement and the slide ends, else at the smoothstep lerp
+  `a + (b - a) * k`, `k = t*t*(3 - 2t)`, `t = elapsed / 2`.
+- **The hold** writes the law's own fields so it resumes cleanly: the store
+  pose, `_velocity` 0, `_angular_velocity` 0 with `_angular_space` WORLD (the
+  presence flag set), `_current_speed` 0, `_current_angular_velocity` 0. The
+  re-seed contract above needs nothing more (`_current_speed` is written).
+- **Kernel M does not fly an arriving ship**: the row's `arriving` flag
+  (`warp_state.is_arriving`) gives it `_no_thrust` and returns
+  (`motion_step.cc`), so the law never fights the slide.
+- **Refusals (R4)**: a row-less ship, a non-stock class (R5, decided per type
+  when its first row registers), an unnamed ref, an unwritable pose: nothing
+  of that ship is written this tick (counted, `native_motion.counts()
+  ["warp_refusals"]`). A parent whose own warp-engine slot is unnamed (-2) or
+  freed refuses the slide's END: the slide never lands, every later landing
+  tick refuses again, and the ship stays held where the last step put it.
+- **The mirror off** (before `native_combat.configure`, or switched off): the
+  step reads no live row, so slides do not advance and the ship is held
+  (pinned by `test_the_stage_with_the_mirror_switched_off_holds_the_ship`).
+  In play warps only run after configure.
+- `_placement`'s `_placement_keep` copy (OwnedRef liveness) outlives the
+  native end's clear until the next Python write of `_placement`.
+
 ## Acceleration is the controller's output (designed — Mark, 2026-11-06)
 
 `GetAccelerationTG` returns what the law commanded this tick:

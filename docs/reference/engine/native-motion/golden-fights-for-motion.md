@@ -2,6 +2,8 @@
 
 > **2026-11-10:** the committed golden-fight recordings are retired (`tests/fixtures/golden_fights/`, `golden_fight.record/check` and the `UPDATE_COMBAT_GOLDEN` re-record switch are gone). The scenes remain as invariant tests plus a live Python-vs-native motion check, and are compared across commits by `tools/golden_ab.py` (spec `docs/superpowers/specs/2026-11-10-golden-ab-and-github-ci-design.md`, Part B). References below to recordings and `UPDATE_COMBAT_GOLDEN` are historical.
 
+> **Since native App layer Stage 4d (2026-11-16):** `_angular_velocity` / `_angular_space` are C++-owned (no longer pushed inputs) and `tick_warp_states` is a native step (`warp_in_step.cc`, not a Python walk over ships). What the recorder reads (below) is unchanged.
+
 **Status:** reading notes, 2026-11-03, for phases 2 and 4 of `docs/superpowers/specs/2026-11-03-native-motion-and-proximity-design.md` (NMP). Nothing was built, run or measured. Facts carry file:line; anything else is marked **inferred**.
 
 **Sources and their state**
