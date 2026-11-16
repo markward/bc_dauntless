@@ -1,0 +1,31 @@
+# Native App layer Stage 4d (main line): the last per-tick Python passes over ships, and the getter split
+
+**Status:** design, 2026-11-16. Programme item 4 (Stage 4 = 4a-4d; set membership deferred to the future "No mirrors" project, Mark 2026-11-16). Branch `ws/native-app-stage4d-main` in `.claude/worktrees/native-app-stage0`, from the integration tip (4c rosters + 4c-fixes + 4d-events + 4d-stubs). Recon: `.superpowers/sdd/2026-11-16-native-app-stage4d-main/recon/report.md` (§B cloak, §C warp-state, §D split, §E radiation + nebula). Like-for-like: no approval round; Mark: run through 4d without waiting.
+
+## 1. Why
+Stage 4's exit (programme item 4): no per-tick Python pass over ships remains on the sim path. Four remain: the defensive-cloak decision, the warp-state step, the radiation driver and the nebula tracker. Each becomes a native step reading mirror rows, with SDK-visible events queued through the combat effect queue and delivered in today's emission order. Then `method_getters.cc` (≈3,600 lines, touched by four streams) is split, last.
+
+## 2. Scope
+1. **Native nebula tracker** (recon §E-A). Prep commit first: today's exit order iterates a CPython set of `id()`s (address-dependent) → change the Python reference to first-occurrence order in the ship list, then freeze the oracle. C++ `nebula_track.cc`: tracker state in the Mirror; per nebula first-sighting (keyed by the nebula row handle + generation; keep the re-arm-on-nebula-less-set quirk), armed (mirror `MetaNebula._damage`), per-nebula accumulator, the `IsObjectInNebula` twin; emits `NEB_ENTER` / `NEB_ENV` / `NEB_EXIT` / `NEB_RESTORE`; bindings `ships_in_armed_nebula`, `inside_any(player)`. Python delivery: ENTER fires ET_ENTERED_NEBULA then sensor scale then (first) the creation hit; ENV `passed = _fire(ENV)` then the listeners; EXIT fires ET_EXITED_NEBULA then sensor restore. A `nebula_sensor_saved` row flag replaces the per-tick restore walk. `NebulaTracker.update(pSet, dt)` stays the wrapper name.
+2. **Native radiation driver** (recon §E-B). `ProfileRow` gains a `radiation` column (same lerp + exact-breakpoint return as sensors). C++ `radiation_step.cc`: outage list (insertion order; end writes `_radiation_out = 0` on the row), per-ship accumulator on the row, the decision (warp twin, `shared` from the nebula tracker, r = `dist3` + the radiation column) → `RAD_ENV(ship, r, m)`. Python delivery: `if dispatch_passes(evt): apply_chunk(ship, r, m)` — the gate and its effect adjacent, in emission order (keeps R7 read-after-drain and the RNG order). Python keeps `apply_chunk`, `_maybe_start_outage` (registers natively), `on_local_event`, `_rng`, `reset`, `active_outages`.
+3. **Native defensive cloak** (recon §B). State → ship-row fields `def_hiding`, `def_elapsed`, `def_cooldown` (+ set flag); aitree reads `def_hiding` (delete `g_defensive`, `aitree_set_defensive`, `_DefensiveIds`). C++ `defensive_cloak.cc`: exactly `_update_ship`; writes `_cloak_state` / `_transition_elapsed` / `def_*`; emits `CLOAK_BEGIN` / `DECLOAK_BEGIN` only when Start/Stop would act, `DEF_LOG` only in dev; post-walk prune = today's `live_among`. Delivery = the side-effect half of `StartCloaking` / `StopCloaking`, factored so both share it.
+4. **`ObjectClass._angular_velocity` / `_angular_space` C++-owned** (recon §C prerequisite; no write-back allowed).
+5. **Warp-state step in kernel M** (recon §C). Own `_warp_state`, `_transition_remaining`, `_dewarp_drive` (16 floats + a read-only view), `_placement` (OwnedRef "Object"). C++ `warp_in_step` in `native/src/combat` (directory-wide `-ffp-contract=off`), same float order; its own binding at `gl.warp_states` (NOT folded into the motion stage: shuttles, wings and the flash read arrival before motion). Delete the 4c `dewarp_driving` / `transition_pending` PresenceFields.
+6. **Split `native/src/host/method_getters.cc`** (recon §D), last: commit 1 a pure move into `method_getters.cc` + `getters_internal.h` + `getters_owned/store/rows/relpos/rosters.cc`; commit 2 the folds (TagCache, dict_shortcut, call_max_condition on reaches_fixed, LazyHolder, null-checked interned names); one CMake `DAUNTLESS_HOST_EXACT_FP_SOURCES` list + a tree guard; a test-only fast-path hit counter (also re-proves "no tag → TypeMemo skipped", lost at integration); fold `event_bus.cc`'s duplicated helpers where they match.
+7. **Docs and the Stage 4 exit check:** CLAUDE.md rows; programme item 4 status incl. the "No mirrors" project; a test or a review that lists every per-tick / per-frame Python pass over ships on the sim path and finds none.
+
+## 3. Rulings (ours, recorded)
+- **R1 Decision before delivery** within one stage call is accepted (3a DECLOAK precedent): handlers run after the native walk, in emission order. No SDK handler of these events changes another ship's inputs within the call (checked in recon §B, §E).
+- **R2 Two radiation/nebula stages per `_tick_i`, nebula first, each its own `effect_queue.session()` flush**; damage kinds produced at delivery are still held for the frame-end boundary.
+- **R3 New effect kinds need a ship-subject "gone" rule** (today every STAGE kind treats `ops[0]` as a subsystem).
+- **R4 Row-less ships and unresolvable frames are refused and counted**; no Python fallback.
+- **R5 Stock-identity per type** (never per call) for `MetaNebula.IsObjectInNebula` / `GetDamage`, `WarpEngineSubsystem.IsWarping`, `ShipClass.GetWarpEngineSubsystem`, the cloak predicates: an override is refused, counted and logged once.
+- **R6 Frozen oracles** of every replaced body under `tests/helpers/`; the 4c cloak/warp oracle stops importing engine bodies in the same commit that ports them.
+- **R7 `has_target` truthiness == `is not None`** pinned by a test.
+- **R8** The split comes last, after every stream is merged.
+
+## 4. Tests
+Per task: a frozen oracle + seeded differential (cloak ≥ 2,000 scenes; warp bit-exact incl. dt = 1/60 landing; radiation/nebula worlds per recon §E); the named accepted-difference tests; ctest for each new C++ step; `tests/integration/test_native_ai_ab.py` and `test_golden_fights.py` unchanged (BLOCKED if they would move); focused files only.
+
+## 5. Exit
+The four passes native; the split done; the exit check green; docs updated. Then the full gate (Mark's ruling: after 4d), then the census + sampler re-measure.
