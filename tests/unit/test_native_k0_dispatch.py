@@ -80,7 +80,7 @@ def _fast_tubes(w):
 
 
 def _watch(w, cannon, fraction=0.6):
-    evt = App.TGEvent_Create()
+    evt = App.TGFloatEvent_Create()
     evt.SetEventType(charge_toggle_type())
     evt.SetDestination(cannon)
     cannon.GetChargeWatcher().AddRangeCheck(
@@ -490,10 +490,11 @@ def test_replacing_a_watcher_detaches_the_old_one():
     cannon = ws.PulseWeapon("c")
     old = cannon.GetChargeWatcher()
     cannon._charge_watcher = FloatRangeWatcher()
-    old.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, App.TGEvent_Create())
+    old.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH,
+                      App.TGFloatEvent_Create())
     assert cannon._watch_checks == 0
     cannon.GetChargeWatcher().AddRangeCheck(
-        0.5, FloatRangeWatcher.FRW_BOTH, App.TGEvent_Create())
+        0.5, FloatRangeWatcher.FRW_BOTH, App.TGFloatEvent_Create())
     assert cannon._watch_checks == 1
     assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_checks"] == 1
     shared = ws.PulseWeapon("d")
@@ -516,7 +517,7 @@ def test_unadopted_watcher_owned_by_the_weapon_is_released():
     assert cannon._watch_checks == nc.WATCH_ALWAYS
     assert loud._owner is None
     cid = loud.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH,
-                             App.TGEvent_Create())
+                             App.TGFloatEvent_Create())
     loud.RemoveRangeCheck(cid)
     assert cannon._watch_checks == nc.WATCH_ALWAYS
     assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_checks"] \

@@ -118,7 +118,7 @@ class _K0Scene(k1d._Scene):
             tube._reload_delay = RELOAD_DELAY_S
         for w in self.weapons:
             if isinstance(w, ws.PulseWeapon):
-                evt = App.TGEvent_Create()
+                evt = App.TGFloatEvent_Create()
                 evt.SetEventType(self.toggle)
                 evt.SetDestination(w)
                 w.GetChargeWatcher().AddRangeCheck(

@@ -204,6 +204,18 @@ def _run(monkeypatch, patch_setup):
         _LOG.append([])
         calls[w.native] = _LOG[-1]
         patch_setup(w)
+        # The log covers the run (setup and every tick), not the world's
+        # teardown: World.close deletes the set, which releases each ship's
+        # subsystem ids through iter_subsystems -- every group getter, the
+        # spied GetPhaserSystem among them (objects._release_own_ids, since
+        # Stage 4c fixes Task 4). That is the set deletion's own read, in
+        # both arms, not K0's; later spy calls land in a discarded list.
+        real_close = w.close
+
+        def close():
+            _LOG.append([])
+            real_close()
+        w.close = close
 
     try:
         _ref, _nat, counts = run_both(monkeypatch.context,
