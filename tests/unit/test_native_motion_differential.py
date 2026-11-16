@@ -50,7 +50,6 @@ from engine.appc import ship_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
-from engine.core import ids  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import golden_fight, motion_fight  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
@@ -235,16 +234,9 @@ def _drop_scene(refs):
     every ship alive); since Stage 4c fixes §2 the scene goes with what
     held it, and the 80 scenes of the seeds are not left to the teardown
     (over PENDING_FREES_WARN pending row frees, "mirror frees pending")."""
-    # The scene's Game (Game_SetCurrentPlayer made it) still holds its
-    # player: a swap leaves the old Game registered as well (fix-wave
-    # report, finding), so this one stand-in stays.
-    game = App.Game_GetCurrentGame()
-    _set_current_game(None)
-    if game is not None:
-        ids.unregister(game.GetObjID())
-    del game
     host_loop.reset_mission_state(None)
     App.g_kSetManager.DeleteAllSets()
+    host_loop.release_previous_game()   # the dev loader's next step
     gc.collect()
     nc.drain()
     gc.collect()

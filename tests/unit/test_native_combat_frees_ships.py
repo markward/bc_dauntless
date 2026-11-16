@@ -20,10 +20,10 @@ the motion differential. The holders, found by a refcount-gap bisect
   `test_the_effect_queue_holds_a_subject_until_the_boundary` pins that it
   is the only holder.
 
-"Dropped" is what a mission swap does (engine.host_loop.reset_mission_state,
-the list the swap and the per-test reset share) plus the per-test id
-registry clear (in the game a deleted object's ids are released one by one,
-objects.release_ids), then a collection and the drain the tick boundary
+"Dropped" is what a dev mission swap does (engine.host_loop.
+reset_mission_state, the list the swap and the per-test reset share; then
+SetManager.DeleteAllSets, which releases every object of every set; then
+release_previous_game), then a collection and the drain the tick boundary
 runs (pending row frees). Never nc.reset().
 """
 import gc
@@ -48,7 +48,6 @@ from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import ship_motion  # noqa: E402
-from engine.core import ids  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.unit import test_native_k2_dispatch as k2  # noqa: E402
 from tests.unit import test_native_motion_differential as md  # noqa: E402
@@ -72,16 +71,9 @@ def _collect():
 def _drop_scene():
     """Drop the scene as a mission swap does (no nc.reset):
     reset_mission_state, then reset_sdk_globals' DeleteAllSets."""
-    # The scene's Game (Game_SetCurrentPlayer made it) still holds its
-    # player: a swap leaves the old Game registered as well (fix-wave
-    # report, finding), so this one stand-in stays.
-    game = App.Game_GetCurrentGame()
-    _set_current_game(None)
-    if game is not None:
-        ids.unregister(game.GetObjID())
-    del game
     host_loop.reset_mission_state(None)
     App.g_kSetManager.DeleteAllSets()
+    host_loop.release_previous_game()   # the dev loader's next step
     _collect()
 
 
@@ -143,15 +135,8 @@ def test_the_effect_queue_holds_a_subject_until_the_boundary():
     holding them: its boundary frees every one."""
     refs = _motion_scene()
     assert effect_queue._q.combat_effect_size() > 0
-    # The scene's Game (Game_SetCurrentPlayer made it) still holds its
-    # player: a swap leaves the old Game registered as well (fix-wave
-    # report, finding), so this one stand-in stays.
-    game = App.Game_GetCurrentGame()
-    _set_current_game(None)
-    if game is not None:
-        ids.unregister(game.GetObjID())
-    del game
     App.g_kSetManager.DeleteAllSets()
+    host_loop.release_previous_game()   # the dev loader's next step
     _collect()
     assert len(_alive(refs)) > 0
     effect_queue.boundary()

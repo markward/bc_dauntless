@@ -942,7 +942,10 @@ def run_mission(module_name: str) -> tuple[str, Exception | None]:
     starts from the same baseline state.
     """
     from engine.core.game import Game, Episode, Mission, _set_current_game
+    from engine.host_loop import release_previous_game
 
+    # The previous run's Game, Episode and Mission go, as the dev loader's.
+    release_previous_game()
     mission = Mission()
     episode = Episode()
     episode.SetCurrentMission(mission)

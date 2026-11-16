@@ -349,3 +349,32 @@ def test_a_spared_ship_whose_warp_aborts_is_released(held_warps):
     assert ids.get_object_by_id(keldon.GetObjID()) is None
     assert keldon.__dict__.get("_deleted") is True
     assert keldon not in ship_lifecycle._live
+
+
+def test_the_dev_loader_lets_the_old_game_go(monkeypatch):
+    """The dev loader (the picker's swap, the headless harness:
+    host_loop._init_mission) builds a new Game, Episode and Mission. The
+    old ones left the id registry with nothing else: the old Game still
+    held its player, and through the player's dead set the whole old world
+    lived on."""
+    from engine import host_loop
+    old_game, player, _bridge = _world()
+    old_ep = old_game.GetCurrentEpisode()
+    old_mis = old_ep.GetCurrentMission()
+    region = App.g_kSetManager.GetSet("Beol4")
+    npc = _ship(region, "Old NPC")
+    player_set = SetClass_Create()
+    App.g_kSetManager.AddSet(player_set, "Home")
+    App.WarpSequence_GetWarpSet().RemoveObjectFromSet("player")
+    player_set.AddObjectToSet(player, "player")
+    _install("_t.New", Initialize=lambda m: None)
+    gone_ids = [o.GetObjID() for o in (old_game, old_ep, old_mis)]
+    refs = [weakref.ref(o) for o in (old_game, old_ep, old_mis, player, npc)]
+    mcf._ADDED_SETS[:] = []
+    del old_game, old_ep, old_mis, player, npc, region, player_set, _bridge
+    host_loop._init_mission("_t.New")
+    for oid in gone_ids:
+        assert ids.get_object_by_id(oid) is None
+    _set_current_game(None)
+    _collect()
+    assert [type(r()).__name__ for r in refs if r() is not None] == []

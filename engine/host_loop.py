@@ -4861,6 +4861,31 @@ def _init_campaign_music(game, mission_module_name: str) -> None:
         dev_mode.log_swallowed("campaign music init", e)
 
 
+def release_previous_game() -> None:
+    """The dev loader (the mission picker's swap, the headless harness)
+    builds a new Game, Episode and Mission; the old ones go. Each is a
+    TGObject, registered strongly when built (engine/core/ids.py), and
+    nothing unregistered them: the old Game still held its player, and
+    through the player's dead set the whole old world lived on after every
+    dev swap (Stage 4c fixes, final re-review). Their ids are released and
+    the old Game drops its player -- the field, no ET_SET_PLAYER: the old
+    mission's handlers are gone and the new one's not yet registered (our
+    design). A campaign change keeps its Game (mission_change)."""
+    from engine.core import ids
+    from engine.core.game import Game_GetCurrentGame, _set_current_game
+    game = Game_GetCurrentGame()
+    if game is None:
+        return
+    episode = game.GetCurrentEpisode()
+    mission = episode.GetCurrentMission() if episode is not None else None
+    for o in (mission, episode, game):
+        obj_id = getattr(o, "_obj_id", None) if o is not None else None
+        if obj_id is not None and ids._registry.get(obj_id) is o:
+            ids.unregister(obj_id)
+    game.__dict__["_player"] = None
+    _set_current_game(None)
+
+
 def _init_mission(mission_module_name: str):
     """Initialize a mission via the same path gameloop_harness uses.
 
@@ -4871,6 +4896,7 @@ def _init_mission(mission_module_name: str):
     import App
 
     reset_sdk_globals()
+    release_previous_game()
 
     mission = Mission()
     episode = Episode()
