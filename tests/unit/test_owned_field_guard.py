@@ -58,6 +58,8 @@ OWNED_NAMES = frozenset({
     "_condition", "_threshold_state",
     # Stage 4b: the death family (objects.py DamageableObject).
     "_dead", "_dying", "_life_time",
+    # Stage 4d Task 1: a ship's nebula-scaled sensor range (ships.py).
+    "_nebula_sensor_saved", "_nebula_sensor_base",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

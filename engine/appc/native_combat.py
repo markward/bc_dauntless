@@ -293,6 +293,11 @@ _REQUIRED_BINDINGS = (
     # The native nebula tracker (Stage 4d Task 1).
     "combat_nebula_step", "combat_nebula_ships_in_armed",
     "combat_nebula_inside_any", "combat_nebula_reset",
+    # The native radiation driver (Stage 4d Task 2).
+    "combat_radiation_step", "combat_radiation_outage_start",
+    "combat_radiation_outage_listed", "combat_radiation_outages",
+    "combat_radiation_accumulators", "combat_radiation_reset",
+    "combat_radiation_forget",
 )
 
 
@@ -438,6 +443,7 @@ def reset() -> None:
     _repair_bay_by_type.clear()
     _power_kind_by_type.clear()
     _nebula_stock_by_type.clear()
+    _warp_stock_by_type.clear()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -474,6 +480,10 @@ def reset() -> None:
     _neb = sys.modules.get("engine.appc.nebula_runtime")
     if _neb is not None:
         _neb.reset_module()
+    # The native radiation driver's likewise (Stage 4d Task 2).
+    _rad = sys.modules.get("engine.appc.radiation")
+    if _rad is not None:
+        _rad.reset_module()
     if available():
         _h.combat_push_reset_counts()
         _h.combat_k1_reset_counts()
@@ -4061,6 +4071,10 @@ def _flags(obj, h) -> dict:
             "is_ship_class": int(isinstance(obj, ShipClass)),
             # Weapon.FireDumb's warp-in hold (K1's native dumb fire).
             "arriving": _arriving_flag(obj),
+            # The native radiation driver's is_ship_warping reads the
+            # ship's warp engine through a stock GetWarpEngineSubsystem
+            # (R5, per type).
+            "warp_lookup_stock": _warp_stock(type(obj)),
         }
     if k == _kind("Subsystem"):
         # has_shields is not here: the mirror derives it from _max_shields.
@@ -4070,7 +4084,9 @@ def _flags(obj, h) -> dict:
                 # The native power piece's rules for this class.
                 "power_kind": _power_kind(type(obj)),
                 # The native repair piece runs this class's Update.
-                "is_repair_bay": _is_repair_bay(type(obj))}
+                "is_repair_bay": _is_repair_bay(type(obj)),
+                # The native radiation driver's IsWarping (R5, per type).
+                "is_warping_stock": _warp_stock(type(obj))}
     return {}
 
 
@@ -4093,6 +4109,33 @@ def _nebula_stock(cls) -> int:
                 and cls.IsObjectInNebula is nebula._STOCK_IS_OBJECT_IN_NEBULA
                 and cls.GetDamage is nebula._STOCK_GET_DAMAGE)
         _nebula_stock_by_type[cls] = k
+    return k
+
+
+_warp_stock_by_type: dict = {}
+
+
+def _warp_stock(cls) -> int:
+    """The native radiation driver's R5 flag (native App layer Stage 4d
+    Task 2, ruling R5; our design), per type, against the functions captured
+    at import: for a ShipClass, 1 when its GetWarpEngineSubsystem is
+    ShipClass's own (ships._STOCK_GET_WARP_ENGINE_SUBSYSTEM); for a
+    WarpEngineSubsystem, 1 when its IsWarping is the stock one
+    (subsystems._STOCK_IS_WARPING); 1 for any other class (the predicate
+    is not asked of it: warp_state.is_ship_warping's isinstance guards).
+    The step REFUSES a ship whose flag (or its warp engine's) is 0: counted,
+    logged once, never mis-decided."""
+    k = _warp_stock_by_type.get(cls)
+    if k is None:
+        from engine.appc import ships, subsystems
+        if issubclass(cls, ships.ShipClass):
+            k = int(cls.GetWarpEngineSubsystem
+                    is ships._STOCK_GET_WARP_ENGINE_SUBSYSTEM)
+        elif issubclass(cls, subsystems.WarpEngineSubsystem):
+            k = int(cls.IsWarping is subsystems._STOCK_IS_WARPING)
+        else:
+            k = 1
+        _warp_stock_by_type[cls] = k
     return k
 
 
@@ -5193,7 +5236,10 @@ def _resolve_frame(pSet):
 
 
 def _profile_rows(prof) -> tuple:
-    return ([(float(r.distance_gu), float(r.sensors)) for r in prof.rows],
+    """(rows, full_concealment): each row (distance_gu, sensors, radiation),
+    the columns the native side evaluates (profile_eval.h)."""
+    return ([(float(r.distance_gu), float(r.sensors), float(r.radiation))
+             for r in prof.rows],
             float(prof.full_concealment))
 
 

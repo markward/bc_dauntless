@@ -22,6 +22,7 @@ add_executable(combat_tests
     articulation_step_test.cc
     subsystem_step_test.cc
     nebula_track_test.cc
+    radiation_step_test.cc
     beam_feed_test.cc
     torpedo_feed_test.cc
     set_index_test.cc

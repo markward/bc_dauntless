@@ -11,6 +11,7 @@
 
 #include "dauntless/combat/nebula_density.h"
 #include "dauntless/combat/nebula_state.h"
+#include "dauntless/combat/radiation_state.h"
 #include "dauntless/combat/profile_eval.h"
 #include "dauntless/combat/sensor_state.h"
 #include "dauntless/combat/torpedo_table.h"
@@ -375,6 +376,16 @@ enum class Field : int32_t {
     // _nebula_sensor_saved / _nebula_sensor_base: the tracker's former
     // `_sensor_saved` dict): saved flag and the base range to restore.
     _damage, nebula_stock, nebula_sensor_saved, nebula_sensor_base,
+    // Stage 4d Task 2 (spec 2026-11-16-native-app-stage4d-main §2.2; the
+    // native radiation driver, radiation_step.h). Object: the ship's 16 Hz
+    // accumulator, OWNED by the row (RadiationDriver's former `_accum`
+    // dict; rad_accum_set 0 = no entry, read as 0.0), written by the step
+    // only; warp_lookup_stock, a class flag: 1 for a ShipClass whose class
+    // keeps the stock GetWarpEngineSubsystem (R5, per type, against the
+    // function captured at import). Subsystem: is_warping_stock, a class
+    // flag: 0 only for a WarpEngineSubsystem class whose IsWarping is not
+    // the stock one (R5).
+    rad_accum, rad_accum_set, warp_lookup_stock, is_warping_stock,
     kCount
 };
 
@@ -564,6 +575,8 @@ struct ObjectRow {
     std::vector<double> _damage;  // Stage 4d Task 1 (Field comment)
     int64_t nebula_stock = 0, nebula_sensor_saved = 0;
     double nebula_sensor_base = 0.0;
+    double rad_accum = 0.0;  // Stage 4d Task 2 (Field comment)
+    int64_t rad_accum_set = 0, warp_lookup_stock = 0;
 };
 
 struct SubsystemRow {
@@ -688,6 +701,7 @@ struct SubsystemRow {
            _repair_complexity = 0.0;
     std::vector<int64_t> _queue, _cannot_complete_notified;
     int64_t is_repair_bay = 0;
+    int64_t is_warping_stock = 0;  // Stage 4d Task 2 (Field comment)
 };
 
 struct PropertyRow {
@@ -880,6 +894,11 @@ public:
     const NebulaTrackerState& nebula_tracker() const { return nebula_; }
     void clear_nebula_sensor_saved();
 
+    // The native radiation driver's state (radiation_state.h), cleared with
+    // the mirror.
+    RadiationState& radiation_state() { return radiation_; }
+    const RadiationState& radiation_state() const { return radiation_; }
+
     // The live Object handle for a Python object id, or -1.
     int64_t find_by_obj_id(int64_t obj_id) const;
     // Whether find_by_obj_id finds Object row `handle` by its obj_id: off
@@ -1055,6 +1074,7 @@ private:
     void clear_owned_state() {
         sensor_.clear();
         nebula_.clear();
+        radiation_.clear();
     }
 
     const TransformStore& store_;
@@ -1069,6 +1089,7 @@ private:
     Globals globals_;
     SensorState sensor_;
     NebulaTrackerState nebula_;
+    RadiationState radiation_;
     uint64_t epoch_ = 0;
     uint64_t part_gen_ = 1;
     // SubsystemRow::held_offset_stamp's source: never reused, clear()

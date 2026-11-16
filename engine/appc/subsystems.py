@@ -2112,6 +2112,12 @@ class WarpEngineSubsystem(PoweredSubsystem):
         return self._warp_state != self.WES_NOT_WARPING
 
 
+# R5's stock identity for the native radiation driver (native App layer
+# Stage 4d Task 2; our design): WarpEngineSubsystem's own IsWarping, captured
+# at import (as ai_driver's _STOCK_WALK); native_combat._warp_stock.
+_STOCK_IS_WARPING = WarpEngineSubsystem.__dict__["IsWarping"]
+
+
 class ShieldSubsystem(PoweredSubsystem):
     """Six-face shield generator.
 

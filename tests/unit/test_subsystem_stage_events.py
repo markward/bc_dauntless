@@ -90,11 +90,12 @@ def test_kind_tables_agree():
     names = eq.KIND_NAMES
     at = names.index("TRACTOR_STOPPED")
     assert names[at + 1:at + 8] == STAGE_KINDS
-    # The nebula tracker's four kinds (Stage 4d Task 1), then the damage
-    # kinds.
+    # The nebula tracker's four kinds (Stage 4d Task 1), the radiation
+    # driver's one (Task 2), then the damage kinds.
     assert names[at + 8:at + 12] == ("NEB_ENTER", "NEB_ENV", "NEB_EXIT",
                                      "NEB_RESTORE")
-    assert names[at + 12] == "COND_WATCH"
+    assert names[at + 12] == "RAD_ENV"
+    assert names[at + 13] == "COND_WATCH"
 
 
 def test_kind_classes_are_named_not_ranges():
@@ -104,6 +105,9 @@ def test_kind_classes_are_named_not_ranges():
         getattr(eq, n) for n in ("NEB_ENTER", "NEB_ENV", "NEB_EXIT",
                                  "NEB_RESTORE"))
     assert not (eq.NEBULA_KINDS & (eq.STAGE_KINDS | eq.DAMAGE_KINDS))
+    assert eq.RADIATION_KINDS == frozenset((eq.RAD_ENV,))
+    assert not (eq.RADIATION_KINDS & (eq.STAGE_KINDS | eq.DAMAGE_KINDS
+                                      | eq.NEBULA_KINDS))
     assert eq.DAMAGE_KINDS == frozenset(
         getattr(eq, n) for n in ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD",
                                  "ZERO_CROSS", "SPLASH", "HIT_PRESENT",

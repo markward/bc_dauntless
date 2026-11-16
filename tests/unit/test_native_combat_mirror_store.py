@@ -75,9 +75,12 @@ def test_dump_reflects_setters():
     assert _h.combat_dump(st)["ships"] == [o]
     assert _h.combat_find_by_obj_id(99) == o
     pr = _h.combat_register(PROFILE)
-    _h.combat_set_profile_rows(pr, [(10.0, 0.5), (20.0, 1.0)], 0.25)
+    # (distance_gu, sensors, radiation): the radiation column is Stage 4d
+    # Task 2's (the native radiation driver).
+    _h.combat_set_profile_rows(pr, [(10.0, 0.5, 0.75), (20.0, 1.0, 0.0)],
+                               0.25)
     pd = _h.combat_dump(pr)
-    assert pd["rows"] == [(10.0, 0.5), (20.0, 1.0)]
+    assert pd["rows"] == [(10.0, 0.5, 0.75), (20.0, 1.0, 0.0)]
     assert pd["full_concealment"] == 0.25
 
 

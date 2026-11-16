@@ -90,6 +90,13 @@ enum class EffectKind : int {
     NEB_EXIT,            // RR (nebula, ship)  ET_EXITED_NEBULA, sensor
                          //  restore
     NEB_RESTORE,         // R (ship)           sensor restore
+    // The radiation driver's kind (native App layer Stage 4d Task 2, spec
+    // 2026-11-16-native-app-stage4d-main-design.md 2.2; combat
+    // radiation_step.h THE ENTRY): delivered on ANY flush like the stage
+    // kinds, never held for a boundary; its subject is the ship, skipped
+    // when DELETED (the radiation kind's gone rule, effect_queue.py):
+    RAD_ENV,             // RDD (ship, r, m)   ET_ENVIRONMENT_DAMAGE, then
+                         //  apply_chunk(ship, r, m) if the chain passed
     // The damage kinds (spec 2026-11-02-native-damage-design.md M2, §4.3):
     // what a condition write and a hit REPORT, in today's synchronous order
     // minus nesting. Unlike the weapon kinds they are queued in both switch

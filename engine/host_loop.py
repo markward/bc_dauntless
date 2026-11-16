@@ -11278,11 +11278,12 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             # may Start/StopFiring a tractor): earlier in the same frame
             # than the frame-end boundary that used to deliver it, ahead
             # of the nebula events (accepted, our design).
+            # The radiation stage is native too (engine/appc/radiation,
+            # Stage 4d Task 2): its own session, after the nebula's, reading
+            # the tracker's armed ships itself.
             for _tick_i in range(_sim_ticks_this_frame):
                 _nebula_tracker.update(_neb_set, TICK_DT)
-                _radiation_driver.update(
-                    _neb_set.GetClassObjectList(App.CT_SHIP), TICK_DT,
-                    shared=_nebula_tracker.ships_in_armed_nebula())
+                _radiation_driver.update(_neb_set, TICK_DT)
 
             # Shared nebula-state locals used by ALL nebula drivers
             # (thunder, hull-discharge, wake).  Computed once here so

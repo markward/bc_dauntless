@@ -130,7 +130,11 @@ TEST_F(EffectQueueTest, DamageKindsFollowTheWeaponKindsInOrder) {
         EXPECT_STREQ(dauntless::host::effect_kind_name(
                          static_cast<EffectKind>(nebula_first + i)),
                      nebula[i]);
-    const int first = nebula_first + 4;
+    // Then the radiation driver's one (Task 2).
+    EXPECT_STREQ(dauntless::host::effect_kind_name(
+                     static_cast<EffectKind>(nebula_first + 4)),
+                 "RAD_ENV");
+    const int first = nebula_first + 5;
     ASSERT_EQ(static_cast<int>(EffectKind::kCount), first + 7);
     for (int i = 0; i < 7; ++i)
         EXPECT_STREQ(dauntless::host::effect_kind_name(
@@ -156,6 +160,8 @@ TEST_F(EffectQueueTest, TheDamageKindsHaveFrozenOperandLayouts) {
     EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_ENV), "RR");
     EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_EXIT), "RR");
     EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_RESTORE), "R");
+    // The radiation driver's (Task 2).
+    EXPECT_STREQ(effect_kind_operands(EffectKind::RAD_ENV), "RDD");
     EXPECT_STREQ(effect_kind_operands(EffectKind::HIT_PRESENT),
                  "RHBDDDBDDDDRDDDIIDBBBBDDDBDDDBDDBBD");
     EXPECT_STREQ(effect_kind_operands(EffectKind::WEAPON_HIT),

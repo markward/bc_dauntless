@@ -267,6 +267,10 @@ constexpr FieldInfo kInfo[] = {
     {"nebula_stock", Kind::Object, FieldType::I},
     {"nebula_sensor_saved", Kind::Object, FieldType::I},
     {"nebula_sensor_base", Kind::Object, FieldType::F},
+    {"rad_accum", Kind::Object, FieldType::F},
+    {"rad_accum_set", Kind::Object, FieldType::I},
+    {"warp_lookup_stock", Kind::Object, FieldType::I},
+    {"is_warping_stock", Kind::Subsystem, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -455,6 +459,7 @@ double* fptr(ObjectRow& r, Field f) {
         case Field::_current_speed: return &r._current_speed;
         case Field::ai_next_walk_due: return &r.ai_next_walk_due;
         case Field::nebula_sensor_base: return &r.nebula_sensor_base;
+        case Field::rad_accum: return &r.rad_accum;
         default: return nullptr;
     }
 }
@@ -497,6 +502,8 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::alert_level: return &r.alert_level;
         case Field::nebula_stock: return &r.nebula_stock;
         case Field::nebula_sensor_saved: return &r.nebula_sensor_saved;
+        case Field::rad_accum_set: return &r.rad_accum_set;
+        case Field::warp_lookup_stock: return &r.warp_lookup_stock;
         default: return nullptr;
     }
 }
@@ -670,6 +677,7 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::DRAWS_DIRECT_FROM_MAIN: return &r.DRAWS_DIRECT_FROM_MAIN;
         case Field::power_kind: return &r.power_kind;
         case Field::is_repair_bay: return &r.is_repair_bay;
+        case Field::is_warping_stock: return &r.is_warping_stock;
         case Field::_warp_state: return &r._warp_state;
         case Field::dewarp_driving: return &r.dewarp_driving;
         case Field::transition_pending: return &r.transition_pending;

@@ -56,6 +56,7 @@
 #include "dauntless/combat/articulation_step.h"
 #include "dauntless/combat/subsystem_step.h"
 #include "dauntless/combat/nebula_track.h"
+#include "dauntless/combat/radiation_step.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
 #include "dauntless/combat/collision_geometry.h"
@@ -17091,6 +17092,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("rows"), py::arg("r"),
           "profile.evaluate(prof, r).sensors; rows: (distance_gu, sensors).");
+    m.def("combat_test_profile_radiation",
+          [](const std::vector<std::tuple<double, double, double>>& rows,
+             double r) {
+              std::vector<dauntless::combat::ProfileRow> v;
+              v.reserve(rows.size());
+              for (const auto& [d, sensors, rad] : rows)
+                  v.push_back({d, sensors, rad});
+              return dauntless::combat::evaluate_radiation(v.data(), v.size(),
+                                                           r);
+          },
+          py::arg("rows"), py::arg("r"),
+          "profile.evaluate(prof, r).radiation; rows: (distance_gu, "
+          "sensors, radiation).");
     m.def("combat_test_segment_hits",
           [](double ax, double ay, double az, double bx, double by, double bz,
              double cx, double cy, double cz, double r) {
@@ -17763,10 +17777,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_set_profile_rows",
               [](std::int64_t h,
-                 const std::vector<std::tuple<double, double>>& rows, double fc) {
+                 const std::vector<std::tuple<double, double, double>>& rows,
+                 double fc) {
+                  // (distance_gu, sensors, radiation): profile._profile_rows
                   std::vector<cb::ProfileRow> v;
                   v.reserve(rows.size());
-                  for (const auto& [d, s] : rows) v.push_back({d, s});
+                  for (const auto& [d, s, rad] : rows) v.push_back({d, s, rad});
                   cb::mirror().set_profile_rows(h, std::move(v), fc);
               });
         m.def("combat_set_frame",
@@ -18249,7 +18265,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     case cb::FieldType::Rows: {
                         py::list l;
                         for (const auto& r : mi.profile(h)->rows)
-                            l.append(py::make_tuple(r.distance_gu, r.sensors));
+                            l.append(py::make_tuple(r.distance_gu, r.sensors,
+                                                    r.radiation));
                         d[n] = l;
                         break;
                     }
@@ -20159,6 +20176,71 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { cb::nebula::reset(cb::mirror()); },
               "NebulaTracker.reset: the tracker's state gone, every row's "
               "nebula_sensor_saved cleared.");
+        // ── The radiation driver (radiation_step.h; Stage 4d Task 2) ─────
+        // The set's members from the set index, as combat_nebula_step reads
+        // them, the whole step natively, then its entries appended to the
+        // effect queue in emission order as RAD_ENV (delivery: radiation.
+        // deliver_env).
+        m.def("combat_radiation_step",
+              [](py::handle pset, double dt, double mult) {
+                  namespace rd = cb::radiation;
+                  namespace hq = dauntless::host;
+                  auto& ix = si::host().ix;
+                  std::vector<rd::RadiationMember> members;
+                  for (const si::Key k : ix.members(si::key_of(pset))) {
+                      rd::RadiationMember mb;
+                      if (const auto r = ix.record(k)) {
+                          mb.handle = r->handle;
+                          mb.ship = r->is_ship;
+                      }
+                      members.push_back(mb);
+                  }
+                  rd::RadiationSession s =
+                      rd::step(cb::mirror(), members, dt, mult);
+                  hq::EffectQueue& q = hq::effect_queue();
+                  for (const rd::RadiationEntry& e : s.entries)
+                      q.append_native(hq::EffectKind::RAD_ENV, e.ship, e.r,
+                                      e.m);
+                  py::dict refusals;
+                  for (size_t i = 0; i < s.refusals.size(); ++i)
+                      refusals[rd::radiation_refusal_name(
+                          static_cast<rd::RadiationRefusal>(i))] =
+                          s.refusals[i];
+                  return py::make_tuple(refusals, s.not_stock);
+              },
+              py::arg("pset"), py::arg("dt"), py::arg("mult"),
+              "One native radiation driver step over set `pset` for a tick "
+              "of `dt` at difficulty multiplier `mult` (radiation_step.h): "
+              "its entries appended to the effect queue as RAD_ENV; returns "
+              "this call's refusals ({reason: count}, [the handle of each "
+              "NOT_STOCK ship or warp engine]).");
+        m.def("combat_radiation_outage_start",
+              [](std::int64_t sub, std::int64_t ship, double seconds) {
+                  return cb::radiation::outage_start(cb::mirror(), sub, ship,
+                                                     seconds);
+              },
+              py::arg("sub"), py::arg("ship"), py::arg("seconds"),
+              "Subsystem `sub` out for `seconds` (its _radiation_out 1), "
+              "ship `ship` (-1 none); False when `sub` names no live row.");
+        m.def("combat_radiation_outage_listed",
+              [](std::int64_t sub) {
+                  return cb::radiation::outage_listed(cb::mirror(), sub);
+              },
+              py::arg("sub"), "Whether subsystem `sub` is out (listed).");
+        m.def("combat_radiation_outages",
+              [] { return cb::radiation::outages(cb::mirror()); },
+              "[(subsystem handle, seconds left)] in start order.");
+        m.def("combat_radiation_accumulators",
+              [] { return cb::radiation::accumulators(cb::mirror()); },
+              "[(ship handle, seconds banked)] for every accumulator.");
+        m.def("combat_radiation_reset",
+              [] { cb::radiation::reset(cb::mirror()); },
+              "RadiationDriver.reset: every outage ended (written 0), every "
+              "accumulator dropped.");
+        m.def("combat_radiation_forget",
+              [] { cb::radiation::forget(cb::mirror()); },
+              "A new RadiationDriver: the outage list and the accumulators "
+              "forgotten, nothing written.");
         // ── The tractor force (tractor_force.h) ──────────────────────────
         // One step over Object handles (host order, -1 for a ship with no
         // row; None: the native roster, roster::handles_of), writing the

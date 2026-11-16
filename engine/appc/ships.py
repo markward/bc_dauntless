@@ -2268,6 +2268,14 @@ def apply_pending_alert_levels() -> None:
         ship.SetAlertLevel(level)
 
 
+# R5's stock identity for the native radiation driver (native App layer
+# Stage 4d Task 2; our design): ShipClass's own GetWarpEngineSubsystem as
+# defined, captured at import (as ai_driver's _STOCK_WALK).
+# native_combat._warp_stock compares a class's against it, so an override or
+# a later patch of ShipClass's own method is refused, never ignored.
+_STOCK_GET_WARP_ENGINE_SUBSYSTEM = ShipClass.__dict__["GetWarpEngineSubsystem"]
+
+
 def ShipClass_Create(class_name: str = "") -> ShipClass:
     """Construct a ShipClass with default empty subsystem instances.
 

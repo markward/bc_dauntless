@@ -105,6 +105,25 @@ any flush like the stage kinds, never held for a boundary; the damage kinds
 a delivery produces (the creation hit's condition write) are held for the
 frame-end boundary as always (R2).
 
+THE RADIATION KIND (native App layer Stage 4d Task 2, spec
+2026-11-16-native-app-stage4d-main-design.md §2.2; R1-R3). The native
+radiation step (native/src/combat radiation_step.h, driven by
+radiation.RadiationDriver.update inside its own session()) decides a whole
+call, then its entries are delivered in emission order:
+  RAD_ENV(ship, r, m)         ET_ENVIRONMENT_DAMAGE to the ship and, if its
+                              handler chain ran to the end, apply_chunk(ship,
+                              r, m) at once: the gate and its damage adjacent
+                              (radiation.deliver_env), so a later chunk's
+                              handler reads what this one drained
+Its subject is the ship (operand 0). ITS GONE RULE (R3; our design): skipped
+when the ship was DELETED by its delivery (_subject_gone, the ship itself) --
+today's loop, deciding each ship after the earlier deliveries, re-read a
+deleted ship's frame and found no radiation; a ship killed or moved by an
+earlier delivery is served (a moved one is R1's accepted difference: today's
+loop sampled its new set). Delivered on any flush like the stage kinds, never
+held for a boundary; the damage kinds apply_chunk produces are held for the
+frame-end boundary as always (R2).
+
 THE DAMAGE KINDS (spec 2026-11-02-native-damage-design.md M2, M5, §4.3;
 controller rulings R7-R9, I1-I4). What a condition write and a hit REPORT,
 in today's synchronous order minus nesting -- per write (subsystems.
@@ -254,14 +273,16 @@ KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
               "CLOAK_DONE", "REPAIR_CANNOT", "REPAIR_DONE",
               # The nebula tracker's kinds (NEBULA_KINDS).
               "NEB_ENTER", "NEB_ENV", "NEB_EXIT", "NEB_RESTORE",
+              # The radiation driver's kind (RADIATION_KINDS).
+              "RAD_ENV",
               # The damage kinds (THE DAMAGE KINDS above).
               "COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
               "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
 (FIRE_SOUND, LOOP_STOP, WEAPON_FIRED, WEAPON_FIRE_FAILED, TORPEDO_FIRED,
  AMMO_CONSUMED, TORPEDO_RELOAD, WATCH, SPAWN, TRACTOR_STARTED, TRACTOR_STOPPED,
  SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK, CLOAK_DONE, REPAIR_CANNOT,
- REPAIR_DONE, NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE, COND_WATCH,
- SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
+ REPAIR_DONE, NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE, RAD_ENV,
+ COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
  WEAPON_HIT) = range(len(KIND_NAMES))
 #: The subsystem stage's kinds (native App layer Stage 3a): the SDK-visible
 #: events its walk reports. Delivered on ANY flush like the weapon kinds,
@@ -273,6 +294,10 @@ STAGE_KINDS = frozenset((SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK,
 #: KINDS in the module docstring): delivered on ANY flush like the stage
 #: kinds, never held for a boundary, and never skipped for a deleted ship.
 NEBULA_KINDS = frozenset((NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE))
+#: The radiation driver's kind (native App layer Stage 4d Task 2; THE
+#: RADIATION KIND in the module docstring): delivered on ANY flush like the
+#: stage kinds, never held for a boundary, skipped when its ship is deleted.
+RADIATION_KINDS = frozenset((RAD_ENV,))
 DAMAGE_KINDS = frozenset((COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS,
                           SPLASH, HIT_PRESENT, WEAPON_HIT))
 
@@ -342,6 +367,7 @@ OPERANDS = {
     NEB_ENV: "RR",              # nebula, ship
     NEB_EXIT: "RR",             # nebula, ship
     NEB_RESTORE: "R",           # ship
+    RAD_ENV: "RDD",             # ship, r, m
     COND_WATCH: "RIDD",
     SUBSYS_EVENT: "RI",
     REPAIR_ADD: "R",
@@ -656,6 +682,9 @@ def _drain() -> None:
             elif kind in STAGE_KINDS and _subject_gone(kind, ops):
                 _counts["skipped_gone"] += 1        # the gone rule (I4)
                 continue
+            elif kind in RADIATION_KINDS and _subject_gone(kind, ops):
+                _counts["skipped_gone"] += 1        # its gone rule (R3)
+                continue
             _counts["delivered"] += 1
             try:
                 _DELIVER[kind](*ops)
@@ -838,6 +867,11 @@ def _neb_restore(ship):
     nebula_runtime.deliver_restore(ship)
 
 
+def _rad_env(ship, r, m):
+    from engine.appc import radiation
+    radiation.deliver_env(ship, r, m)
+
+
 def _subsys_event(subsystem, which):
     subsystem._deliver_threshold_event(which)
 
@@ -909,5 +943,6 @@ _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,
             _torpedo_fired, _ammo_consumed, _torpedo_reload, _watch, _spawn,
             _tractor_started, _tractor_stopped, _shield_cross, _battery_cross,
             _breach, _decloak, _cloak_done, _repair_cannot, _repair_done,
-            _neb_enter, _neb_env, _neb_exit, _neb_restore, _cond_watch,
+            _neb_enter, _neb_env, _neb_exit, _neb_restore, _rad_env,
+            _cond_watch,
             _subsys_event, _repair_add, _zero_cross, _splash, _hit_present, _weapon_hit)

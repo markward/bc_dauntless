@@ -137,9 +137,10 @@ def test_the_layouts_are_the_native_ones():
     assert len(eq.HIT_PRESENT_FIELDS) == len(eq.OPERANDS[eq.HIT_PRESENT])
     assert len(eq.WEAPON_HIT_FIELDS) == len(eq.OPERANDS[eq.WEAPON_HIT])
     # every kind with a frozen layout: the damage kinds, the subsystem
-    # stage's and the nebula tracker's (Stage 4d Task 1)
+    # stage's, the nebula tracker's (Stage 4d Task 1) and the radiation
+    # driver's (Task 2)
     assert set(eq.OPERANDS) == set(eq.DAMAGE_KINDS | eq.STAGE_KINDS
-                                   | eq.NEBULA_KINDS)
+                                   | eq.NEBULA_KINDS | eq.RADIATION_KINDS)
 
 
 def test_the_code_operands_are_the_native_constants():

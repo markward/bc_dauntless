@@ -194,7 +194,7 @@ def test_frame_follows_mark_mapped_and_rename():
     assert _hex(row["star"]) == _hex(star)
     prow = _h.combat_dump(row["profile"])
     assert [_hex(r) for r in prow["rows"]] == [
-        _hex((r.distance_gu, r.sensors)) for r in prof.rows]
+        _hex((r.distance_gu, r.sensors, r.radiation)) for r in prof.rows]
     assert float(prow["full_concealment"]).hex() == float(
         prof.full_concealment).hex()
 

@@ -30,6 +30,7 @@ const char* effect_kind_name(EffectKind k) {
     case EffectKind::NEB_ENV: return "NEB_ENV";
     case EffectKind::NEB_EXIT: return "NEB_EXIT";
     case EffectKind::NEB_RESTORE: return "NEB_RESTORE";
+    case EffectKind::RAD_ENV: return "RAD_ENV";
     case EffectKind::COND_WATCH: return "COND_WATCH";
     case EffectKind::SUBSYS_EVENT: return "SUBSYS_EVENT";
     case EffectKind::REPAIR_ADD: return "REPAIR_ADD";
@@ -55,6 +56,7 @@ const char* effect_kind_operands(EffectKind k) {
     case EffectKind::NEB_ENV: return "RR";
     case EffectKind::NEB_EXIT: return "RR";
     case EffectKind::NEB_RESTORE: return "R";
+    case EffectKind::RAD_ENV: return "RDD";
     case EffectKind::COND_WATCH: return "RIDD";
     case EffectKind::SUBSYS_EVENT: return "RI";
     case EffectKind::REPAIR_ADD: return "R";
