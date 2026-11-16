@@ -4083,13 +4083,15 @@ def _nebula_stock(cls) -> int:
     our design): the native nebula tracker (nebula_track.h) stands in for
     the two and REFUSES a nebula of a class that overrides either (counted,
     logged once), never mis-deciding it. Decided per type, as the class is
-    when its first row registers."""
+    when its first row registers, against MetaNebula's functions as captured
+    at import (nebula._STOCK_*): a patch of MetaNebula's own method is not
+    stock either."""
     k = _nebula_stock_by_type.get(cls)
     if k is None:
-        from engine.appc.nebula import MetaNebula
-        k = int(issubclass(cls, MetaNebula)
-                and cls.IsObjectInNebula is MetaNebula.IsObjectInNebula
-                and cls.GetDamage is MetaNebula.GetDamage)
+        from engine.appc import nebula
+        k = int(issubclass(cls, nebula.MetaNebula)
+                and cls.IsObjectInNebula is nebula._STOCK_IS_OBJECT_IN_NEBULA
+                and cls.GetDamage is nebula._STOCK_GET_DAMAGE)
         _nebula_stock_by_type[cls] = k
     return k
 

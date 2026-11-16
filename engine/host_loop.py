@@ -11272,7 +11272,12 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             # Stage 4d, R2): the nebula step delivers its events at the end
             # of its own effect-queue session (engine/appc/nebula_runtime);
             # the damage kinds a delivery produces are held for the
-            # frame-end boundary below.
+            # frame-end boundary below. That session's end also delivers
+            # any tractor event still pending (an SDK handler run since
+            # _combat_tick_boundary -- player sync, contact proximity --
+            # may Start/StopFiring a tractor): earlier in the same frame
+            # than the frame-end boundary that used to deliver it, ahead
+            # of the nebula events (accepted, our design).
             for _tick_i in range(_sim_ticks_this_frame):
                 _nebula_tracker.update(_neb_set, TICK_DT)
                 _radiation_driver.update(

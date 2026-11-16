@@ -20137,13 +20137,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       refusals[nb::nebula_refusal_name(
                           static_cast<nb::NebulaRefusal>(i))] =
                           s.refusals[i];
-                  return refusals;
+                  return py::make_tuple(refusals, s.not_stock);
               },
               py::arg("pset"), py::arg("dt"),
               "One native nebula tracker step over set `pset` for a tick of "
               "`dt` (nebula_track.h): its entries appended to the effect "
               "queue as NEB_ENTER / NEB_ENV / NEB_EXIT / NEB_RESTORE; "
-              "returns this call's refusals {reason: count}.");
+              "returns this call's refusals ({reason: count}, [the Object "
+              "handle of each NOT_STOCK nebula]).");
         m.def("combat_nebula_ships_in_armed",
               [] { return cb::nebula::ships_in_armed(cb::mirror()); },
               "The Object handles of the ships inside a nebula whose last "

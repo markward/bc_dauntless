@@ -242,6 +242,31 @@ TEST(NebulaTrack, AFreedShipLeavesEveryInsideListAndResetClearsTheSavedFlags) {
     EXPECT_TRUE(again.entries[0].first);  // a fresh tracker
 }
 
+TEST(NebulaTrack, AFreedNebulasSlotReusedByANewOneIsAFreshFirstSighting) {
+    World w;
+    const int64_t n = w.nebula(100.0, 0.0, 1600.0);
+    const int64_t s = w.ship(0.0, 0.0, 0.0);
+    w.run();
+    ASSERT_EQ(w.m.nebula_tracker().tracks.size(), 1u);
+    w.m.unregister_row(n);
+    w.members.erase(w.members.begin());
+    // The freed nebula's track is gone with its row: the ship is no longer
+    // inside it, nor inside an armed one.
+    EXPECT_TRUE(w.m.nebula_tracker().tracks.empty());
+    EXPECT_FALSE(inside_any(w.m, s));
+    EXPECT_TRUE(ships_in_armed(w.m).empty());
+    // A new nebula takes the freed slot (same index, next generation).
+    const int64_t n2 = w.nebula(100.0, 0.0, 0.0);
+    ASSERT_NE(n2, n);
+    ASSERT_EQ(n2 & 0xFFFFFFFFLL, n & 0xFFFFFFFFLL);
+    NebulaSession b = w.run();
+    ASSERT_EQ(b.entries.size(), 1u);
+    EXPECT_EQ(b.entries[0].kind, NebulaEffect::ENTER);
+    EXPECT_EQ(b.entries[0].nebula, n2);
+    EXPECT_TRUE(b.entries[0].first);  // a fresh first sighting
+    EXPECT_EQ(w.m.nebula_tracker().tracks.size(), 1u);
+}
+
 TEST(NebulaTrack, TheMirrorClearDropsTheTracker) {
     World w;
     w.nebula(100.0, 0.0, 0.0);

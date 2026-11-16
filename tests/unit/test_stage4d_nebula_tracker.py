@@ -469,6 +469,24 @@ def test_a_nebula_type_overriding_a_stock_predicate_is_refused(cls, capsys):
     assert nebula_runtime.counts()["not_stock"] == before + 2
     err = capsys.readouterr().err
     assert err.count("overrides a stock MetaNebula predicate") == 1
+    assert cls.__name__ in err          # the line names the class
+
+
+@pytest.mark.parametrize("name", ["IsObjectInNebula", "GetDamage"])
+def test_a_patch_of_metanebula_itself_is_refused(name, monkeypatch):
+    """R5: the stock identities are MetaNebula's functions as captured at
+    import (as ai_driver's _STOCK_WALK), not the live class attribute: a
+    patch of MetaNebula's OWN method makes every MetaNebula not stock."""
+    from engine.appc import native_combat
+    monkeypatch.setattr(MetaNebula, name,
+                        lambda self, *a: getattr(type(self), "_x", 1))
+    native_combat._nebula_stock_by_type.clear()
+    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
+    before = nebula_runtime.counts()["not_stock"]
+    del _LOG[:]
+    _run_one(tracker, pset)
+    assert _LOG == []
+    assert nebula_runtime.counts()["not_stock"] == before + 1
 
 
 def test_a_row_less_ship_is_refused_and_counted():

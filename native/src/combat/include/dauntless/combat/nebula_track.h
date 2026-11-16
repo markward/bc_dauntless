@@ -93,6 +93,9 @@ struct NebulaSession {
     std::vector<NebulaEntry> entries;
     std::array<uint64_t, static_cast<size_t>(NebulaRefusal::kCount)>
         refusals{};
+    // The nebula of each NOT_STOCK refusal, in refusal order (Python's log
+    // line names its class).
+    std::vector<int64_t> not_stock;
 };
 
 // ENV_DAMAGE_EVENT_HZ (nebula_runtime.py): the environment event's rate.

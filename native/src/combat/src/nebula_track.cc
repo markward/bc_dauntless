@@ -56,14 +56,11 @@ bool contains(const std::vector<int64_t>& v, int64_t h) {
     return std::find(v.begin(), v.end(), h) != v.end();
 }
 
-// MetaNebula.IsObjectInNebula (nebula.py:56).
+// MetaNebula.IsObjectInNebula (nebula.py): the shared twin
+// (nebula_density.h point_in_spheres).
 bool in_nebula(const ObjectRow& neb, const Ship& s) {
-    const double px = s.x, py = s.y, pz = s.z;
-    for (const Sphere& sp : neb.spheres) {
-        const double dx = px - sp.x, dy = py - sp.y, dz = pz - sp.z;
-        if (dx * dx + dy * dy + dz * dz <= sp.r * sp.r) return true;
-    }
-    return false;
+    return point_in_spheres(neb.spheres.data(), neb.spheres.size(), s.x, s.y,
+                            s.z);
 }
 
 NebulaTrack& track_for(NebulaTrackerState& st, int64_t neb) {
@@ -137,6 +134,7 @@ NebulaSession step(Mirror& m, std::span<const NebulaMember> members,
         const ObjectRow& neb = *m.object(nh);
         if (!neb.nebula_stock) {
             refuse(out, NebulaRefusal::NOT_STOCK);
+            out.not_stock.push_back(nh);
             continue;
         }
         if (neb._damage.size() != 2) {

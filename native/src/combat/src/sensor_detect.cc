@@ -346,12 +346,8 @@ bool _same_set(const Mirror& m, int64_t observer, int64_t target) {
 // MetaNebula.IsObjectInNebula (nebula.py:56)
 bool IsObjectInNebula(const Mirror& m, const ObjectRow& neb, int64_t obj_h) {
     const auto loc = _get_xyz(m, obj(m, obj_h));  // obj.GetWorldLocation()
-    const double px = loc[0], py = loc[1], pz = loc[2];
-    for (const Sphere& s : neb.spheres) {
-        const double dx = px - s.x, dy = py - s.y, dz = pz - s.z;
-        if (dx * dx + dy * dy + dz * dz <= s.r * s.r) return true;
-    }
-    return false;
+    return point_in_spheres(neb.spheres.data(), neb.spheres.size(), loc[0],
+                            loc[1], loc[2]);
 }
 
 // sensor_detection._beyond_range_reach (sensor_detection.py:556)
