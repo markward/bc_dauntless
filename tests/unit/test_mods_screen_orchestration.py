@@ -104,6 +104,36 @@ def test_build_panel_passes_stock_classes_dict(monkeypatch):
     assert captured["stock_classes"]["Galaxy"]["era"] == "tng"
 
 
+def _capture_panel_args(monkeypatch, incomplete, mod_recs):
+    monkeypatch.setattr(mods_screen.ship_catalog, "incomplete_ships", lambda: incomplete)
+    monkeypatch.setattr(mods_screen.ship_catalog, "ships",
+                        lambda source: mod_recs if source == "mod" else [])
+    monkeypatch.setattr(mods_screen.ship_catalog, "species", lambda: [])
+    captured = {}
+
+    class _FakePanelCls:
+        def __init__(self, mode, editable, readonly, **kw):
+            captured.update(mode=mode, editable=editable, readonly=readonly)
+
+    import engine.ui.mods_screen_panel as _panel_mod
+    monkeypatch.setattr(_panel_mod, "ModsScreenPanel", _FakePanelCls)
+    return captured
+
+
+def test_build_panel_home_makes_every_mod_ship_editable(monkeypatch):
+    mod_recs = [_Rec("DCMPA"), _Rec("DCMPB")]
+    captured = _capture_panel_args(monkeypatch, [], mod_recs)
+    mods_screen._build_panel("home")
+    assert captured["editable"] == mod_recs and captured["readonly"] == []
+
+
+def test_build_panel_gate_keeps_complete_ships_read_only(monkeypatch):
+    a, b = _Rec("DCMPA"), _Rec("DCMPB")
+    captured = _capture_panel_args(monkeypatch, [a], [a, b])
+    mods_screen._build_panel("gate")
+    assert captured["editable"] == [a] and captured["readonly"] == [b]
+
+
 class _FakePanel:
     def __init__(self):
         self._outcome = None

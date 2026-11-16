@@ -124,7 +124,8 @@ function msRender() {
     foot += p.mode === 'gate'
         ? '<button class="cp-done-button" onclick="msSend(\'skip\')">Skip for now</button>' +
           '<button class="cp-done-button" onclick="msSend(\'continue\')"' + (p.can_continue ? '' : ' disabled') + '>Continue</button>'
-        : '<button class="cp-done-button" onclick="msSend(\'play\')">Play</button>';
+        : '<button class="cp-done-button" onclick="msSend(\'play\')"' + (p.can_play ? '' : ' disabled') + '>' +
+          msEsc(p.play_label) + '</button>';
     document.getElementById('ms-footer').innerHTML = foot;
     var ns = document.getElementById('ms-new-species');
     if (ns) { ns.focus(); }
