@@ -77,8 +77,11 @@ PyObject* process_event(PyObject* self, PyObject* event);
 // to None) is skipped to the next. The handler is called as fn(self, event).
 // Every hop, and every skipped name, takes one Py_EnterRecursiveCall, where
 // the Python body took one frame of _invoke_next_handler, so a deep chain
-// raises RecursionError at the depth the Python one did (never a C stack
-// overflow: the skips loop, holding their counts until the hop returns).
+// raises RecursionError within the same depth class as the Python one
+// (measured at the final review: CallNextHandler chains 1.25x the oracle's
+// depth, 74 vs 59; unresolvable-name skips and nested AddEvent posts equal),
+// never a C stack overflow: the skips loop, holding their counts until the
+// hop returns.
 PyObject* call_next_handler(PyObject* self, PyObject* const* args,
                             Py_ssize_t nargs, PyObject* kwnames);
 

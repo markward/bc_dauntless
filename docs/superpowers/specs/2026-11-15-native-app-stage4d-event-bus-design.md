@@ -42,8 +42,8 @@ Built on `ws/native-app-stage4d-events`; not merged, not live-checked.
 - The gameloop harness clears only the func table (as before).
 - An escaping error links a synthetic traceback frame (`events.py`, line 0, `_dispatch`) so locals live as long as under Python. Two known differences (documented in `event_bus.h`): `frame.clear()` does not release them, and the logged traceback lacks the `_dispatch` frame lines.
 - ~1.6 KiB of C stack per `CallNextHandler` hop; `RecursionError` on main, 1 MiB and 16 MiB threads, a crash on 512 KiB threads; real SDK chains are under 20 hops.
-- `ProcessEvent` no longer accepts the event as a keyword; a foreign object on the dispatch stack raises `TypeError`.
+- `ProcessEvent` no longer accepts the event as a keyword.
 
 **Measurements.** None in-game (R7). The differential passed 10,000 seeds; mutation checks (C mutants) were all caught; the 20k-round leak probe was flat; A/B and golden expectations did not move. No perf number exists yet.
 
-**Follow-ups.** BC's `RemoveAllBroadcastHandlersForObject` is not implemented (zero SDK callers; `RemoveBroadcastHandlersIf` could back it; check the stub heatmap after the gate). Windows 1 MiB main-thread stack depth is unmeasured. The 3.12+ code paths are not compiled here. Minor review items deferred to the final wave (TypeError qualname text, `GetBroadcastMethodIndex` is test-only on a production class, a double clear in test_set_transition_events).
+**Follow-ups.** BC's `RemoveAllBroadcastHandlersForObject` is not implemented (two SDK callers, multiplayer only: `Multiplayer/MissionMenusShared.py:268,277`; already a stub before this stream; `RemoveBroadcastHandlersIf` could back it; check the stub heatmap after the gate). Windows 1 MiB main-thread stack depth is unmeasured. The 3.12+ code paths are not compiled here. Minor review items deferred to the final wave (TypeError qualname text, `GetBroadcastMethodIndex` is test-only on a production class, a double clear in test_set_transition_events).
