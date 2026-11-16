@@ -347,7 +347,9 @@ def _cloak_trace_scene(walk, monkeypatch):
             sorted(names[i] for i in defensive_cloak._defensive),
             sorted((names[k], v) for k, v in defensive_cloak._elapsed.items()),
             sorted((names[k], v) for k, v in defensive_cloak._cooldown.items()),
-            [(n, s.GetCloakingSubsystem().GetCloakState()
+            # The cloak state itself (no BC method returns it; a
+            # GetCloakState() call here read a catch-all stub, Stage 4d).
+            [(n, s.GetCloakingSubsystem()._cloak_state
               if s.GetCloakingSubsystem() is not None else None)
              for n, s in sorted(ships.items())]))
     monkeypatch.undo()

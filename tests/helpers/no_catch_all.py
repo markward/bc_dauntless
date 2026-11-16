@@ -100,6 +100,14 @@ def strict(monkeypatch) -> list:
                         _reached=reached):
             if name.startswith("__") and name.endswith("__"):
                 raise AttributeError(name)      # R7: Python's default
+            if name == "_obj_id" and _u:
+                # AddEvent's id release is C's since Stage 4d-events
+                # (event_bus.cc release_event, a getattr with a None
+                # default). On a typed event the catch-all answered a stub,
+                # which released nothing; without it the lookup misses and
+                # releases nothing (integration ruling, final review I3).
+                # Answer as Task 4 will.
+                raise AttributeError(name)
             if name.startswith("_"):
                 if not _u:
                     return _orig(self, name)    # already raises today

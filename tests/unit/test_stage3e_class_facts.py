@@ -416,7 +416,31 @@ _COVERED = {
     # Row-less by design: its own GetVelocityTG returns a copy of
     # `_velocity`, the value the native read takes through the attribute.
     ("Torpedo", "GetVelocityTG"): "same value (a copy of _velocity)",
+    # Explicit BC stubs (Stage 4d stubs: BC's Torpedo is a physics object;
+    # ours derives from ObjectClass, so these were catch-all answers before
+    # and are now stubs in Torpedo's own dict). No native reader reproduces
+    # either for a Torpedo: PhysicsObjectClass_Cast(torpedo) is None, so
+    # FireScript's forecast never reads them; GetPredictedPosition is native
+    # for a ShipClass only (ship_forecast) and called otherwise; a Torpedo
+    # has no `_acceleration`, so read_acceleration falls back to calling the
+    # Python getter (the stub).
+    ("Torpedo", "GetPredictedPosition"): "a BC stub; never native for a torpedo",
+    ("Torpedo", "GetAccelerationTG"): "a BC stub; the native read calls it",
 }
+
+
+def test_a_torpedos_bc_stub_readers_are_never_read_natively():
+    """The two Torpedo entries of _COVERED: FireScript's forecast never
+    reaches a torpedo (the physics cast is None), and the native
+    acceleration read declines for one, so the Python getter (the BC stub)
+    answers, as it did through the catch-all."""
+    from engine.appc.projectiles import Torpedo
+    from engine.core import app_surface
+    torp = Torpedo()
+    assert App.PhysicsObjectClass_Cast(torp) is None
+    assert app_surface.is_stub(Torpedo.__dict__["GetPredictedPosition"])
+    assert app_surface.is_stub(Torpedo.__dict__["GetAccelerationTG"])
+    assert _h.combat_ai_fire_read_acceleration(torp) is None
 
 
 def test_every_engine_override_of_a_native_reader_is_covered():
