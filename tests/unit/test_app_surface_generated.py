@@ -67,3 +67,16 @@ def test_generator_output_is_byte_identical_to_the_checked_in_file():
     path = (pathlib.Path(__file__).resolve().parents[2]
             / "engine/appc/app_surface_generated.py")
     assert path.read_text(encoding="utf-8") == render()
+
+
+def test_a_class_naming_an_unknown_base_fails_with_its_name(monkeypatch):
+    """A classes row whose direct base is not a non-Ptr class of the dump
+    (an export drift) stops the generator naming both, not with a bare
+    KeyError."""
+    import pytest
+    from tools import gen_app_surface as gen
+    monkeypatch.setattr(gen, "load", lambda: (
+        {"Known": {"A"}, "Child": {"A", "B"}},
+        {"Known": (), "Child": ("Known", "Missing")}))
+    with pytest.raises(ValueError, match="Child.*Missing"):
+        gen.table()

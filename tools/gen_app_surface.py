@@ -33,14 +33,16 @@ Ptr twins, dunders and scalar rows are excluded.
 def load():
     """(surfaces, bases): full per-class name sets and direct-base tuples."""
     classes = {}
-    for r in csv.DictReader(open(CLASSES_CSV, newline="")):
-        if r["is_ptr"] != "1":
-            classes[r["class"]] = tuple(b for b in r["direct_bases"].split("|") if b)
+    with open(CLASSES_CSV, newline="") as fh:
+        for r in csv.DictReader(fh):
+            if r["is_ptr"] != "1":
+                classes[r["class"]] = tuple(b for b in r["direct_bases"].split("|") if b)
     full = {c: set() for c in classes}
-    for r in csv.DictReader(open(METHODS_CSV, newline="")):
-        c, m = r["python_class"], r["method"]
-        if c in full and m and not m.startswith("__"):
-            full[c].add(m)
+    with open(METHODS_CSV, newline="") as fh:
+        for r in csv.DictReader(fh):
+            c, m = r["python_class"], r["method"]
+            if c in full and m and not m.startswith("__"):
+                full[c].add(m)
     return full, classes
 
 
@@ -50,6 +52,9 @@ def table():
     for c in sorted(bases):
         inherited = set()
         for b in bases[c]:
+            if b not in full:
+                raise ValueError("%s names direct base %s, which is not a non-Ptr "
+                                 "class of %s" % (c, b, CLASSES_CSV.name))
             inherited |= full[b]
         out[c] = (bases[c], tuple(sorted(full[c] - inherited)))
     return out
