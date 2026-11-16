@@ -13,6 +13,16 @@
 
 namespace dauntless::combat {
 
+bool point_in_spheres(const Sphere* spheres, std::size_t n, double px,
+                      double py, double pz) {
+    for (std::size_t i = 0; i < n; ++i) {
+        const Sphere& s = spheres[i];
+        const double dx = px - s.x, dy = py - s.y, dz = pz - s.z;
+        if (dx * dx + dy * dy + dz * dz <= s.r * s.r) return true;
+    }
+    return false;
+}
+
 namespace {
 
 // Python `math.floor(x)` used as a number: it returns an int, and an int has

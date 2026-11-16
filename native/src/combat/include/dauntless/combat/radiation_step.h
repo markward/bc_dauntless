@@ -21,7 +21,7 @@
 //   _tick_outages: each outage in start order loses dt and ENDS (its
 //           subsystem's _radiation_out written 0, the entry dropped) at
 //           <= 0 seconds or when its ship is not one of this call's ships
-//           that is out of action neither dying nor dead;
+//           that is neither dying nor dead (not out of action);
 //   per ship occurrence, in member order, skipped when the difficulty
 //           multiplier m <= 0, the ship is warping (warp_state.
 //           is_ship_warping: its warp engine's _warp_state != 0), or it is
@@ -113,9 +113,10 @@ std::vector<std::pair<int64_t, double>> accumulators(const Mirror& m);
 // RadiationDriver.reset: every outage ended in start order (written 0 on
 // each live row) and every accumulator dropped.
 void reset(Mirror& m);
-// A new RadiationDriver: the list and the accumulators forgotten, NOTHING
-// written (the old driver's subsystems stay as they are, as today's Python
-// left them with its dict).
+// A new RadiationDriver: the list and the accumulators forgotten. The
+// accumulator fields are zeroed on their rows (rad_accum, rad_accum_set);
+// no _radiation_out is written (the old driver's subsystems stay as they
+// are, as today's Python left them with its dict).
 void forget(Mirror& m);
 
 }  // namespace dauntless::combat::radiation

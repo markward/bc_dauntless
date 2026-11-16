@@ -684,9 +684,11 @@ def test_an_unresolvable_frame_is_refused_and_counted(monkeypatch):
 
     def boom(_s):
         raise RuntimeError("no frame")
-    monkeypatch.setattr(frames, "frame_of", boom)
-    native_combat.push_set_frame(pset)
-    monkeypatch.undo()
+    # Its own MonkeyPatch: undoing the test's would also undo _isolate's
+    # event recording, and `_envs() == []` could then never fail.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(frames, "frame_of", boom)
+        native_combat.push_set_frame(pset)
     before = radiation.counts()["frame"]
     del _LOG[:]
     driver.update(pset, 1.0 / 16.0)
@@ -739,7 +741,14 @@ def test_an_outage_lasts_its_seconds(monkeypatch):
     while d.active_outages():
         d.update(pset, DT)
         ticks += 1
-    assert ticks == math.ceil(left / DT) or abs(ticks - left / DT) <= 1
+    # Exactly the oracle's count: seconds -= dt per call, ending at <= 0.
+    expected, secs = 0, left
+    while True:
+        secs -= DT
+        expected += 1
+        if secs <= 0.0:
+            break
+    assert ticks == expected
 
 
 def test_reset_ends_every_outage_and_a_new_driver_forgets_them(monkeypatch):
