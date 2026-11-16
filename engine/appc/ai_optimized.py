@@ -130,6 +130,14 @@ class ManagePower:
     PS_NORMAL on the native cadence does exactly.
     """
 
+    # The native AI walk's preprocessor kind (Stage 5a Task 5; our design):
+    # for an instance with no Update / GetNextUpdateTime of its own, the walk
+    # answers PS_NORMAL and 3.0 itself, with no Python call, so a patch of
+    # this class's two methods is not seen there (aitree.h). Swapped in
+    # unconditionally by class name (OPTIMIZED_PREPROCESSORS), so there is
+    # no SDK body to defer to.
+    _dauntless_walk_kind = "manage_power"
+
     def __init__(self, bConservePower=0):
         self.bConservePower = bConservePower
 
@@ -584,9 +592,19 @@ def _phased_avoidance_class(base: type) -> type:
         return _native_test_course_override(self)
     TestCourseOverride._dauntless_native_entry = True
 
+    # The native AI walk reads these two (Stage 5a Task 5; our design): for
+    # an instance with no Update of its own it calls `base.Update` (looked
+    # up at call time, so a patch of the SDK class is seen) under the
+    # `ai.avoid` scope and maps PS_DONE itself, and for one with no
+    # GetNextUpdateTime of its own it calls `_dauntless_avoid_next` and
+    # applies the phase factor in C (aitree.cc preprocessing_impl). Neither
+    # Update nor GetNextUpdateTime above is entered there; both stay the
+    # bodies Python callers (and the frozen oracle) run.
     cls = type("Phased" + base.__name__, (non_lethal,),
                {"GetNextUpdateTime": GetNextUpdateTime, "Update": Update,
-                "TestCourseOverride": TestCourseOverride})
+                "TestCourseOverride": TestCourseOverride,
+                "_dauntless_avoid_base": base,
+                "_dauntless_avoid_next": base_next_update})
     _PHASED_AVOIDANCE_CLASSES[base] = cls
     globals()[cls.__name__] = cls
     return cls

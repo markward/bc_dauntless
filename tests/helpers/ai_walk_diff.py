@@ -27,7 +27,16 @@ reaches:
   ``GetNextUpdateTime`` / ``GotFocus`` / ``LostFocus`` / ``Reset``;
 * PreprocessingAI: the preprocessor method named by ``_preprocessing_method``
   and the same hooks on its instance (``functools.wraps`` keeps
-  ``inspect.signature``, which the driver's arity probe reads, unchanged);
+  ``inspect.signature``, which the driver's arity probe reads, unchanged).
+  Not ``Update`` / ``GetNextUpdateTime`` on one of our kinds the native walk
+  runs itself (Stage 5a Task 5): an instance wrapper would shadow them and
+  send the native side back to our Python wrappers. A ``ManagePower``'s two
+  are compared by effect (``_last_preprocess_status``,
+  ``_next_update_time``); for phased avoidance the SDK base class's
+  ``Update`` is wrapped at CLASS level once per run, logged as
+  ``"sdk.<class>.Update"`` with `who` = the instance's ``pCodeAI``, since
+  both walkers call it (the oracle through our wrappers, the native walk
+  directly), and its phased ``GetNextUpdateTime`` is compared by effect;
 * ConditionalAI: the EvalFunc (a wrapper that still exposes ``__code__`` and
   ``__globals__``, so the driver's memoisable-function test gives the same
   verdict) and each condition's ``GetStatus`` / ``SetActive`` /
@@ -379,7 +388,10 @@ class _Recorder:
                              (d.get("_preprocessing_method") or "",))):
             if inst is None:
                 continue
+            skip = self._walk_kind_methods(inst)
             for h in _HOOKS + tuple(m for m in extra if m):
+                if h in skip:
+                    continue
                 self._wrap_attr(inst, h, "script." + h, who)
         fn = d.get("_evaluation_function")
         if fn is not None and not getattr(fn, "_diff_wrapped", False):
@@ -397,6 +409,43 @@ class _Recorder:
         mod_name = d.get("_module_name")
         if mod_name and "_blocks" in d:
             self._instrument_builder_module(node, mod_name)
+
+    def _walk_kind_methods(self, inst):
+        """The methods not to wrap on a preprocessing instance of one of our
+        kinds the native walk runs itself (Stage 5a Task 5): an instance
+        wrapper would SHADOW them and send the native side back to calling
+        our Python wrappers. ``Update`` and ``GetNextUpdateTime`` on a
+        ``ManagePower`` (compared by effect: the node's
+        ``_last_preprocess_status`` and ``_next_update_time``) or on a phased
+        avoidance instance, whose SDK ``Update`` is wrapped at CLASS level
+        instead (:meth:`_wrap_avoid_base`), so both sides log the SDK call."""
+        tp = type(inst)
+        if getattr(tp, "_dauntless_walk_kind", None) == "manage_power":
+            return ("Update", "GetNextUpdateTime")
+        base = getattr(tp, "_dauntless_avoid_base", None)
+        if base is not None:
+            self._wrap_avoid_base(base)
+            return ("Update", "GetNextUpdateTime")
+        return ()
+
+    def _wrap_avoid_base(self, base):
+        """Wrap the SDK class's ``Update`` once per run, logged as
+        ``"sdk.<class>.Update"`` with `who` = the instance's ``pCodeAI``.
+        Both walkers look it up on the base at call time (the oracle through
+        ``_non_lethal_class``'s body, the native walk directly)."""
+        if getattr(base.__dict__.get("Update"), "_diff_wrapped", False):
+            return
+        fn = base.Update
+        name = "sdk.%s.Update" % base.__name__
+        record = self._record_normed
+
+        @functools.wraps(fn)
+        def wrapped(self_, *args, **kwargs):
+            own = getattr(self_, "__dict__", {})
+            return record(name, _norm(own.get("pCodeAI")), fn,
+                          (self_,) + args, kwargs)
+        wrapped._diff_wrapped = True
+        self.mp.setattr(base, "Update", wrapped)
 
     def _wrap_status(self, cond):
         """Whether to wrap `cond`'s GetStatus: unless the scene asks for its

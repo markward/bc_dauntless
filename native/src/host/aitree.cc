@@ -183,6 +183,21 @@ struct Names {
     PyObject* is_active_in_tree;     // "_is_active_in_tree"
     PyObject* stock_set_active;      // "_STOCK_SET_ACTIVE"
     PyObject* stock_set_inactive;    // "_STOCK_SET_INACTIVE"
+    // Stage 5a Task 5, the preprocessor kinds.
+    PyObject* walk_kind;             // "_dauntless_walk_kind"
+    PyObject* manage_power;          // "manage_power"
+    PyObject* avoid_base;            // "_dauntless_avoid_base"
+    PyObject* avoid_next;            // "_dauntless_avoid_next"
+    PyObject* phase_applied;         // "_avoid_phase_applied"
+    PyObject* phase_fallback;        // "_PHASE_FALLBACK"
+    PyObject* get_obj_id;            // "GetObjID"
+    PyObject* enabled;               // "_enabled"
+    PyObject* scope;                 // "scope"
+    PyObject* ai_avoid;              // "ai.avoid"
+    PyObject* enter;                 // "__enter__"
+    PyObject* exit;                  // "__exit__"
+    PyObject* app;                   // "App"
+    PyObject* ps_done;               // "PS_DONE"
     PyObject* whole_slice;          // slice(None, None) (`x[:]`)
     PyObject* inf;                  // float("inf")
     PyObject* zero;                 // 0
@@ -190,6 +205,7 @@ struct Names {
     PyObject* two;                  // 2
     PyObject* fzero;                // 0.0
     PyObject* fone;                 // 1.0
+    PyObject* fthree;               // 3.0 (ManagePower's cadence)
 };
 
 Names* g_names = nullptr;
@@ -320,6 +336,20 @@ const Names* names() {
         {&n->is_active_in_tree, "_is_active_in_tree"},
         {&n->stock_set_active, "_STOCK_SET_ACTIVE"},
         {&n->stock_set_inactive, "_STOCK_SET_INACTIVE"},
+        {&n->walk_kind, "_dauntless_walk_kind"},
+        {&n->manage_power, "manage_power"},
+        {&n->avoid_base, "_dauntless_avoid_base"},
+        {&n->avoid_next, "_dauntless_avoid_next"},
+        {&n->phase_applied, "_avoid_phase_applied"},
+        {&n->phase_fallback, "_PHASE_FALLBACK"},
+        {&n->get_obj_id, "GetObjID"},
+        {&n->enabled, "_enabled"},
+        {&n->scope, "scope"},
+        {&n->ai_avoid, "ai.avoid"},
+        {&n->enter, "__enter__"},
+        {&n->exit, "__exit__"},
+        {&n->app, "App"},
+        {&n->ps_done, "PS_DONE"},
     };
     for (const S& s : strs) {
         *s.slot = PyUnicode_InternFromString(s.text);
@@ -331,9 +361,10 @@ const Names* names() {
     n->two = PyLong_FromLong(2);
     n->fzero = PyFloat_FromDouble(0.0);
     n->fone = PyFloat_FromDouble(1.0);
+    n->fthree = PyFloat_FromDouble(3.0);
     n->whole_slice = PySlice_New(Py_None, Py_None, nullptr);
     if (!n->inf || !n->zero || !n->one || !n->two ||
-        !n->fzero || !n->fone || !n->whole_slice)
+        !n->fzero || !n->fone || !n->fthree || !n->whole_slice)
         return nullptr;
     g_names = n;
     return n;
@@ -3372,6 +3403,257 @@ int is_ai_node(PyObject* obj) {
     return PyObject_TypeCheck(obj, reinterpret_cast<PyTypeObject*>(g_ai_node_type)) ? 1 : 0;
 }
 
+// ── Stage 5a Task 5: our preprocessor wrappers, decided in the walk ─────────
+//
+// Two preprocessor kinds of ours (engine/appc/ai_optimized.py) are run here
+// from a class flag, with none of our Python frames (our design; the SDK
+// cannot see them):
+//  - phased avoidance (`_dauntless_avoid_base` on the type): the SDK base
+//    class's `Update` (looked up on the base at call time, as
+//    `_non_lethal_class`'s body does) under the `ai.avoid` profiler scope
+//    while the profiler is on, PS_DONE read as PS_NORMAL; and the first
+//    reschedule's phase factor (`_phase_factor`) computed here;
+//  - ManagePower (`_dauntless_walk_kind == "manage_power"`): PS_NORMAL every
+//    3.0 s with no call at all.
+// Only for an instance with no `Update` / `GetNextUpdateTime` of its own
+// (Python's own attribute lookup order: an instance attribute shadows the
+// class's non-data descriptor, so that shadow is what Python would call,
+// and it is called here too).
+
+PyObject* g_ai_optimized = nullptr;   // engine.appc.ai_optimized, held for good
+PyObject* g_frame_profiler = nullptr; // engine.core.frame_profiler, held for good
+
+// The module `name`, imported once into `*slot` and held for good. Borrowed,
+// or nullptr with the import's error (tried again next time).
+PyObject* held_module(PyObject** slot, const char* name) {
+    if (*slot == nullptr) *slot = PyImport_ImportModule(name);
+    return *slot;
+}
+
+// ai_optimized's module global `name` (LOAD_GLOBAL in one of its functions).
+// Owned.
+PyObject* opt_global(PyObject* name) {
+    PyObject* mod = held_module(&g_ai_optimized, "engine.appc.ai_optimized");
+    if (mod == nullptr) return nullptr;
+    return load_global(PyModule_GetDict(mod), name);
+}
+
+// `App.PreprocessingAI.<name>` as ai_optimized's bodies read it, at call time.
+// Owned.
+PyObject* opt_ps(const Names* n, PyObject* name) {
+    Ref app(opt_global(n->app));
+    if (!app) return nullptr;
+    Ref cls(PyObject_GetAttr(app.get(), n->preprocessing_cls));
+    if (!cls) return nullptr;
+    return PyObject_GetAttr(cls.get(), name);
+}
+
+// Is `key` a key of `obj.__dict__`? 1 / 0 / -1.
+int in_own_dict(PyObject* obj, PyObject* key, const Names* n) {
+    Ref d(PyObject_GetAttr(obj, n->dict));
+    if (!d) return -1;
+    return PySequence_Contains(d.get(), key);
+}
+
+// `_phase_key(node)`'s answer for `node`, a phased avoidance instance: the
+// ship's abs(ObjID) for a real int, else the next `_PHASE_FALLBACK` ordinal.
+// Owned.
+PyObject* phase_key(const Names* n, PyObject* node) {
+    {
+        // ai = node.__dict__.get("pCodeAI")
+        Ref ai(obj_dict_get(node, n->pcodeai, nullptr, n));
+        if (!ai) return nullptr;
+        // get_ship = getattr(ai, "GetShip", None) if ai is not None else None
+        Ref get_ship(ai.get() != Py_None ? getattr_or(ai.get(), n->get_ship, Py_None)
+                                         : Py_NewRef(Py_None));
+        if (!get_ship) return nullptr;
+        if (PyCallable_Check(get_ship.get())) {
+            // try: ship = get_ship() / except Exception: ship = None
+            Ref ship(PyObject_CallNoArgs(get_ship.get()));
+            if (!ship) {
+                if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+                PyErr_Clear();
+                ship = Ref(Py_NewRef(Py_None));
+            }
+            if (ship.get() != Py_None) {
+                // try: obj_id = ship.GetObjID() / except Exception: obj_id = None
+                Ref obj_id(PyObject_CallMethodNoArgs(ship.get(), n->get_obj_id));
+                if (!obj_id) {
+                    if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+                    PyErr_Clear();
+                    obj_id = Ref(Py_NewRef(Py_None));
+                }
+                // if isinstance(obj_id, int) and not isinstance(obj_id, bool):
+                //     return abs(obj_id)
+                if (PyLong_Check(obj_id.get()) && !PyBool_Check(obj_id.get()))
+                    return PyNumber_Absolute(obj_id.get());
+            }
+        }
+    }
+    // _PHASE_FALLBACK[0] += 1; return _PHASE_FALLBACK[0]  (read at call time)
+    {
+        Ref box(opt_global(n->phase_fallback));
+        if (!box) return nullptr;
+        Ref v(PySequence_GetItem(box.get(), 0));
+        if (!v) return nullptr;
+        Ref nv(PyNumber_InPlaceAdd(v.get(), n->one));
+        if (!nv) return nullptr;
+        if (PySequence_SetItem(box.get(), 0, nv.get()) < 0) return nullptr;
+    }
+    Ref box(opt_global(n->phase_fallback));
+    if (!box) return nullptr;
+    return PySequence_GetItem(box.get(), 0);
+}
+
+// `_phase_factor(node)`: the key through ai_optimized.py's avalanche, then
+// `((h % 16) + 1) / 16.0`. Owned float.
+PyObject* phase_factor(const Names* n, PyObject* node) {
+    Ref key(phase_key(n, node));
+    if (!key) return nullptr;
+    // (key * 2654435761) & 0xFFFFFFFF depends only on key mod 2**32.
+    const unsigned long long k = PyLong_AsUnsignedLongLongMask(key.get());
+    if (k == static_cast<unsigned long long>(-1) && PyErr_Occurred()) return nullptr;
+    uint32_t h = static_cast<uint32_t>((k & 0xFFFFFFFFull) * 2654435761ull);
+    h ^= h >> 15;
+    h = static_cast<uint32_t>(static_cast<uint64_t>(h) * 2246822519ull);
+    h ^= h >> 13;
+    return PyFloat_FromDouble(static_cast<double>((h % 16) + 1) / 16.0);
+}
+
+// The phased avoidance step: `PhasedAvoidObstacles.Update` +
+// `_non_lethal_class`'s Update, with neither frame. `arg` is
+// `game_time + 1.0` (already computed, as the lambda did before the call)
+// or nullptr for arity 0. Owned result, or nullptr with the error set.
+PyObject* phased_update_body(const Names* n, PyObject* inst, PyObject* base, PyObject* arg) {
+    // result = base.Update(self, *args)   (the base's attribute at call time)
+    Ref upd(PyObject_GetAttr(base, n->update));
+    if (!upd) return nullptr;
+    PyObject* args[] = {inst, arg};
+    Ref result(PyObject_Vectorcall(upd.get(), args, arg != nullptr ? 2 : 1, nullptr));
+    if (!result) return nullptr;
+    upd = Ref();
+    // if result == App.PreprocessingAI.PS_DONE: return App.PreprocessingAI.PS_NORMAL
+    {
+        Ref done(opt_ps(n, n->ps_done));
+        if (!done) return nullptr;
+        const int eq = compare_owned(Ref(Py_NewRef(result.get())), std::move(done), Py_EQ);
+        if (eq < 0) return nullptr;
+        if (eq) return opt_ps(n, n->ps_normal);
+    }
+    return result.steal();
+}
+
+// The step under `with frame_profiler.scope("ai.avoid"):` while
+// `frame_profiler._enabled` (read at call time) is true; with the profiler
+// off, no scope at all (our design: the off path's generator did nothing).
+// `base_borrowed` is the type's `_dauntless_avoid_base` (held here, as the
+// enclosing scope's cell held it).
+PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base_borrowed, PyObject* arg) {
+    Ref hold(Py_NewRef(base_borrowed));
+    PyObject* base = hold.get();
+    PyObject* fp = held_module(&g_frame_profiler, "engine.core.frame_profiler");
+    if (fp == nullptr) return nullptr;
+    int on;
+    {
+        Ref e(PyObject_GetAttr(fp, n->enabled));
+        if (!e) return nullptr;
+        on = PyObject_IsTrue(e.get());
+        if (on < 0) return nullptr;
+    }
+    if (!on) return phased_update_body(n, inst, base, arg);
+    // with frame_profiler.scope("ai.avoid"):  (BEFORE_WITH's order: the
+    // manager, __enter__, __exit__, then __enter__ called)
+    Ref cm;
+    {
+        Ref scope(PyObject_GetAttr(fp, n->scope));
+        if (!scope) return nullptr;
+        cm = Ref(PyObject_CallOneArg(scope.get(), n->ai_avoid));
+        if (!cm) return nullptr;
+    }
+    Ref enter(PyObject_GetAttr(cm.get(), n->enter));
+    if (!enter) return nullptr;
+    Ref exit(PyObject_GetAttr(cm.get(), n->exit));
+    if (!exit) return nullptr;
+    {
+        Ref r(PyObject_CallNoArgs(enter.get()));
+        if (!r) return nullptr;
+    }
+    enter = Ref();
+    Ref result(phased_update_body(n, inst, base, arg));
+    if (result) {
+        PyObject* args[] = {Py_None, Py_None, Py_None};
+        Ref r(PyObject_Vectorcall(exit.get(), args, 3, nullptr));
+        if (!r) return nullptr;
+        return result.steal();
+    }
+    // The body raised: __exit__(type, value, tb) with the exception being
+    // handled (WITH_EXCEPT_START); a true answer swallows it, and the body
+    // then falls off its end (None).
+    PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    if (tb != nullptr) PyException_SetTraceback(v, tb);
+    Ref type(t), exc(v), trace(tb != nullptr ? tb : Py_NewRef(Py_None));
+    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
+    PyObject* prev = item->exc_value;
+    item->exc_value = Py_NewRef(exc.get());
+    Ref r;
+    {
+        PyObject* args[] = {type.get(), exc.get(), trace.get()};
+        r = Ref(PyObject_Vectorcall(exit.get(), args, 3, nullptr));
+    }
+    Py_XSETREF(item->exc_value, prev);
+    if (!r) return nullptr;
+    const int swallow = PyObject_IsTrue(r.get());
+    if (swallow < 0) return nullptr;
+    if (swallow) Py_RETURN_NONE;
+    PyErr_Restore(type.steal(), exc.steal(), tb != nullptr ? trace.steal() : nullptr);
+    return nullptr;
+}
+
+// `PhasedAvoidObstacles.GetNextUpdateTime(inst)` with no frame of ours:
+// `_dauntless_avoid_next` (the SDK's, captured at class build; None reads
+// 0.0), then the first-call-only phase latch in the instance's __dict__.
+// `next_fn` is borrowed. Owned.
+PyObject* phased_next(const Names* n, PyObject* inst, PyObject* next_fn) {
+    Ref hold(next_fn != nullptr ? Py_NewRef(next_fn) : Py_NewRef(Py_None));
+    Ref delay(hold.get() != Py_None ? PyObject_CallOneArg(hold.get(), inst)
+                                    : Py_NewRef(n->fzero));
+    if (!delay) return nullptr;
+    Ref state(PyObject_GetAttr(inst, n->dict));
+    if (!state) return nullptr;
+    {
+        Ref applied(dict_get(state.get(), n->phase_applied, nullptr, n));
+        if (!applied) return nullptr;
+        const int t = PyObject_IsTrue(applied.get());
+        if (t < 0) return nullptr;
+        if (t) return delay.steal();
+    }
+    if (PyObject_SetItem(state.get(), n->phase_applied, Py_True) < 0) return nullptr;
+    state = Ref();
+    Ref factor(phase_factor(n, inst));
+    if (!factor) return nullptr;
+    return PyNumber_Multiply(delay.get(), factor.get());
+}
+
+// Which of our kinds a preprocessing instance is, for the walk's step.
+enum class PreKind { kNone, kManagePower, kPhased };
+
+// The instance's kind by its type's flags (raw type lookups: nothing runs).
+PreKind pre_kind(const Names* n, PyObject* inst) {
+    PyTypeObject* tp = Py_TYPE(inst);
+    PyObject* wk = _PyType_Lookup(tp, n->walk_kind);  // borrowed
+    if (wk != nullptr && PyUnicode_Check(wk) && PyUnicode_Compare(wk, n->manage_power) == 0)
+        return PreKind::kManagePower;
+    if (_PyType_Lookup(tp, n->avoid_base) != nullptr) return PreKind::kPhased;
+    return PreKind::kNone;
+}
+
+// Is `method` the str "Update"? (getattr's name: a str equal to it.)
+bool is_update_method(const Names* n, PyObject* method) {
+    return PyUnicode_Check(method) && PyUnicode_Compare(method, n->update) == 0;
+}
+
 // _tick_preprocessing
 PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     const Names* n = c.n;
@@ -3529,21 +3811,58 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         if (due < 0) return nullptr;
     }
     if (due) {
-        // bound = getattr(inst, method)
-        if (bind_method(f) < 0) return nullptr;
+        // Stage 5a Task 5: our two preprocessor kinds (see pre_kind). The
+        // method must be "Update"; ManagePower also needs both methods
+        // un-shadowed, phased avoidance each one for its own half.
+        PreKind kind = is_update_method(n, f.method.get()) ? pre_kind(n, f.inst.get())
+                                                           : PreKind::kNone;
+        bool fast_update = false;
+        if (kind == PreKind::kManagePower) {
+            for (PyObject* name : {n->update, n->get_next_update_time}) {
+                const int own = in_own_dict(f.inst.get(), name, n);
+                if (own < 0) return nullptr;
+                if (own) kind = PreKind::kNone;
+            }
+            fast_update = kind == PreKind::kManagePower;
+        } else if (kind == PreKind::kPhased) {
+            const int own = in_own_dict(f.inst.get(), n->update, n);
+            if (own < 0) return nullptr;
+            fast_update = !own;
+        }
+        // bound = getattr(inst, method): only for a step that calls it (the
+        // lookup runs nothing for our kinds' un-shadowed methods)
+        if (!fast_update && bind_method(f) < 0) return nullptr;
         // if arity >= 1: result = _run_script_step(ai, lambda: bound(game_time + 1.0))
         // else:          result = _run_script_step(ai, bound)
         // Stage 5a Task 4: the call is made here, under the script-step
         // policy; `game_time + 1.0` sits inside the guarded region, as it
         // did inside the lambda.
-        {
+        if (kind == PreKind::kManagePower) {
+            // ManagePower.Update: `return App.PreprocessingAI.PS_NORMAL`.
+            Ref v(opt_ps(n, n->ps_normal));
+            if (!v) return nullptr;
+            f.result = std::move(v);
+        } else {
             const int ge = compare_owned(Ref(Py_NewRef(f.arity.get())), Ref(Py_NewRef(n->one)),
                                          Py_GE);
             if (ge < 0) return nullptr;
             PyObject* raw;
+            Ref arg;
             if (ge) {
-                Ref arg(add_obj(gt, n->fone));
-                raw = arg ? PyObject_CallOneArg(f.bound.get(), arg.get()) : nullptr;
+                arg = Ref(add_obj(gt, n->fone));
+                if (!arg) {
+                    raw = nullptr;
+                } else if (fast_update) {
+                    raw = phased_update(n, f.inst.get(),
+                                        _PyType_Lookup(Py_TYPE(f.inst.get()), n->avoid_base),
+                                        arg.get());
+                } else {
+                    raw = PyObject_CallOneArg(f.bound.get(), arg.get());
+                }
+            } else if (fast_update) {
+                raw = phased_update(n, f.inst.get(),
+                                    _PyType_Lookup(Py_TYPE(f.inst.get()), n->avoid_base),
+                                    nullptr);
             } else {
                 raw = PyObject_CallNoArgs(f.bound.get());
             }
@@ -3586,14 +3905,30 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
                 if (!r) return nullptr;
             }
         }
+        // Stage 5a Task 5: ManagePower's GetNextUpdateTime is 3.0; phased
+        // avoidance's (un-shadowed, looked at now: the step may have written
+        // the instance's dict) is phased_next. Otherwise:
         // next_update_fn = getattr(inst, "GetNextUpdateTime", None)
-        {
-            Ref v(getattr_or(f.inst.get(), n->get_next_update_time, Py_None));
-            if (!v) return nullptr;
-            f.next_update_fn = std::move(v);
-        }
         // nxt = next_update_fn() if callable(next_update_fn) else None
-        {
+        bool fast_next = kind == PreKind::kManagePower;
+        if (kind == PreKind::kPhased) {
+            const int own = in_own_dict(f.inst.get(), n->get_next_update_time, n);
+            if (own < 0) return nullptr;
+            fast_next = !own;
+        }
+        if (kind == PreKind::kManagePower) {
+            f.nxt = Ref(Py_NewRef(n->fthree));
+        } else if (fast_next) {
+            Ref v(phased_next(n, f.inst.get(),
+                              _PyType_Lookup(Py_TYPE(f.inst.get()), n->avoid_next)));
+            if (!v) return nullptr;
+            f.nxt = std::move(v);
+        } else {
+            {
+                Ref v(getattr_or(f.inst.get(), n->get_next_update_time, Py_None));
+                if (!v) return nullptr;
+                f.next_update_fn = std::move(v);
+            }
             Ref v(PyCallable_Check(f.next_update_fn.get())
                       ? PyObject_CallNoArgs(f.next_update_fn.get())
                       : Py_NewRef(Py_None));

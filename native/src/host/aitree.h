@@ -144,6 +144,32 @@
 // BaseException that is not an Exception propagates, unreported. An error
 // raised by the report propagates.
 //
+// THE PREPROCESSOR KINDS (native App layer Stage 5a Task 5; our design, the
+// SDK cannot see them). Two preprocessor classes of ours
+// (engine/appc/ai_optimized.py) carry a class flag, and the walk runs their
+// step itself when `_preprocessing_method` is "Update" and the instance
+// has no attribute of its own shadowing the method (Python's attribute
+// lookup order: an instance attribute is what Python would call, so it is
+// called here too):
+//  - phased avoidance (`_dauntless_avoid_base`, the SDK class): with no
+//    instance `Update`, the walk looks `Update` up on that base at call time
+//    and calls it with (inst, game_time + 1.0) (arity >= 1) or (inst,);
+//    a result equal to PS_DONE (App.PreprocessingAI's, read at call time)
+//    becomes PS_NORMAL. While `frame_profiler._enabled` is true (read at
+//    call time) that runs inside `frame_profiler.scope("ai.avoid")`'s
+//    __enter__ / __exit__, the exception passed to __exit__; with it false,
+//    no scope at all. With no instance `GetNextUpdateTime`, the interval is
+//    `_dauntless_avoid_next(inst)` (the SDK method captured at class build;
+//    None reads 0.0), times `_phase_factor` computed in C on the first call
+//    only (the `_avoid_phase_applied` latch in the instance's __dict__, kept
+//    where it is): the ship's abs(ObjID) for a real int, else the next
+//    `ai_optimized._PHASE_FALLBACK` ordinal (read at call time), through
+//    the avalanche hash, `((h % 16) + 1) / 16.0`.
+//  - ManagePower (`_dauntless_walk_kind == "manage_power"`), with neither
+//    method shadowed: PS_NORMAL and an interval of 3.0, no Python call.
+// The arity probe and `_preprocess_arity_cache` are unchanged (functools.wraps
+// keeps the SDK signature on our Update).
+//
 // THE DEATH CHECK (native App layer Stage 5a Task 1; our design, the SDK
 // cannot see the call). `_dispatch_ai`'s `ship_death._out_of_action(ship)`
 // is decided in C, with no Python call and no module-global lookup: a ship
@@ -275,6 +301,19 @@
 //    `_last_script_error` is still recorded. A patched `_run_script_step` is
 //    not seen by the walk; `_report_script_error` is. The step adds no
 //    Python frame, so the recursion limit counts one level fewer per step.
+//  - The preprocessor kinds (Stage 5a Task 5): our wrapper frames
+//    (`Phased*.Update`, `*_NonLethal.Update`, `Phased*.GetNextUpdateTime`,
+//    `_phase_factor`, `_phase_key`, `ManagePower.Update` /
+//    `GetNextUpdateTime`) are not entered, so a patch of any of them, of
+//    `frame_profiler.scope` while the profiler is off, or of
+//    `_PHASE_BUCKETS`, is not seen by the walk, nor is a subclass of the
+//    flagged classes that overrides Update / GetNextUpdateTime at class
+//    level (it inherits the flag; none exists). A patch of the SDK class's
+//    `Update`, and an instance attribute shadowing either method, are seen.
+//    A reported avoidance error's traceback starts at the SDK frame; the
+//    scope's __enter__ / __exit__ are found by generic attribute lookup
+//    rather than the special-method lookup `with` uses (the same functions
+//    for contextlib's manager).
 //  - On an exception, Python keeps the frame's locals alive through the
 //    traceback (the frame object) until the caller's `except` clause ends;
 //    the native roster releases them before it returns the error. A
