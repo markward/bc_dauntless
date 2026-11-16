@@ -77,3 +77,10 @@
 - [ ] Kernel handle intake: K0/K1/step_scan/K2/beam feed take the roster's handles directly (one native list per tick), so no per-ship `slot(ship)` Python call. Exactness: handles equal the `_nslot` each kernel reads today (prove per kernel with the existing K0-K4 differentials; a row-less ship still refused/handed as today).
 - [ ] `resolve_stale_part_slots`: find why it scans the whole ship list three times a tick in a 16-ship fight (a pending set that never empties?); fix the cause so it only visits ships with a stale part slot (a native pending list or a fixed leak); test it.
 - [ ] The exit test's `REMAINING` is empty; run it + the K0-K4 differentials + test_native_ai_ab.py + test_golden_fights.py + ctest + tree guards → commit.
+
+### Task 9: K0 tests broken by the catch-all removal; the patched-getter regression; _fresh_world (added 2026-11-16)
+**Files:** the K0 test files (dispatch, differential, `test_native_k0_patches_not_honoured`), whatever engine/native code the patched-getter regression points at, the test helper `_fresh_world`.
+- [ ] Nine K0 tests hand the watcher a plain TGEvent (no SetFloat since the catch-all went): give them the event class BC uses there (no assertion weakened); the K0 differential must prove something again (a mutant of K0 must fail it).
+- [ ] `test_native_k0_patches_not_honoured[ship_class_getter]`: the patched getter is now CALLED — find why (stub/mask install vs the native stock check? a fallback path?). If native K0 now calls Python per ship, that is a regression to fix in the engine (never honour the patch; never a per-call gate); if only the test's spy shape changed, fix the test. Explain.
+- [ ] `_fresh_world` leaks the previous load's world for any test that loads twice: delete the sets + reset between loads (as Task 8 did for the exit fixture).
+- [ ] Grep tests/unit + tests/integration for other fakes handing plain TGEvents where SDK-typed events are expected, and for tests not run since the stub merge (run the K0-K4, damage, subsystem, weapon, torpedo, tractor, cloak test files) — report anything else broken.
