@@ -2764,7 +2764,17 @@ def test_engine_glue_and_get_status_raising_escape_the_walk(wrap_status):
 # ── the real fights ──────────────────────────────────────────────────────────
 
 def test_k1_gameloop_ai_trees():
-    rec = awd.run_walk_diff(_k1_scene(), 600, warm_ticks=2, aba=True)
+    # The warm-up runs the whole fight (as test_ai_sdk_scripts_differential
+    # does): each side's load now deletes the world before it (tests/helpers/
+    # fresh_world.py), but the SDK's module-level Conditions/
+    # ConditionIncomingTorps g_dInternalInstances keeps the entries of AI
+    # trees a ship lost without a teardown (ShipClass.ClearAI / SetAI
+    # deactivate the old tree, they do not tear it down; Friend-3 and
+    # Enemy-3 are cleared in every run of this fight), so a side starts with
+    # the keys every earlier full fight left. A 2-tick warm-up left none: the
+    # Python side then built an internal instance (one more object id) where
+    # the native side reused the one the Python side left.
+    rec = awd.run_walk_diff(_k1_scene(), 600, warm_ticks=600, aba=True)
     calls = rec.calls()
     assert calls["script.Update"] > 100, calls
     assert calls["eval"] > 0 and calls["cond.GetStatus"] > 1000, calls
