@@ -10,7 +10,7 @@ JS = (ROOT / "js" / "mods_screen.js").read_text(encoding="utf-8")
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 
 ACCEPTED = {"tick", "tick-mod", "clear-ticks", "set", "star",
-            "continue", "skip", "play", "quit"}
+            "continue", "skip", "play", "quit", "esc"}
 
 
 def test_index_loads_the_page():
