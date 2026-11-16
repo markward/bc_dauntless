@@ -1,6 +1,7 @@
 import math
 import sys
 from engine.appc import c_getters as _c_getters
+from engine.core import app_surface as _app_surface
 from engine.core import stub_telemetry
 from engine.appc.constants_generated import CLASS_CONSTANTS, MODULE_CONSTANTS
 from engine.appc.constants_apply import DEVIATIONS, apply_constants
@@ -997,7 +998,30 @@ import random as _random
 from engine.appc import presentation_rng as _presentation_rng
 
 
+def _named_stub_method(name):
+    """_UtopiaModule's and _SystemWrapper's stub for BC method `name`
+    (installed by engine/core/app_surface.py for every BC name the class
+    does not implement): calling it answers what calling the _NamedStub
+    their old catch-all __getattr__ vended answered (Stage 4d removed it; a
+    name BC's class never had raises AttributeError, as in BC)."""
+    fn = _NAMED_STUB_METHODS.get(name)
+    if fn is None:
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return _NamedStub(name)._call(args, 2)
+        fn = _NAMED_STUB_METHODS[name] = _app_surface.mark(
+            fn, name, "a _NamedStub")
+    return fn
+
+
+_NAMED_STUB_METHODS = {}
+
+
 class _SystemWrapper:
+    # BC's TGSystemWrapperClass surface we do not implement: _NamedStubs.
+    _app_stub_factory = staticmethod(_named_stub_method)
+
     def __init__(self):
         self._rng = _random.Random()
 
@@ -1021,10 +1045,8 @@ class _SystemWrapper:
         generous deadline the always-zero return keeps work in-budget."""
         return 0.0
 
-    def __getattr__(self, name):
-        return _NamedStub(name)
 
-
+_app_surface.install_root(_SystemWrapper)
 g_kSystemWrapper = _SystemWrapper()
 
 # ── Event-type constants ────────────────────────────────────────────────────
@@ -1120,6 +1142,9 @@ def Game_SetPlayerHardpointFileName(filename: str) -> None:
 # ── UtopiaModule ───────────────────────────────────────────────────────────────
 
 class _UtopiaModule:
+    # BC's UtopiaModule surface we do not implement: _NamedStubs.
+    _app_stub_factory = staticmethod(_named_stub_method)
+
     def __init__(self):
         # Friendly-fire damage accumulator: tracks recent unintended-friendly
         # damage dealt by the player (MissionLib.py:3722-3724).  Crew comments
@@ -1268,12 +1293,11 @@ class _UtopiaModule:
     def GetNextEventType(self) -> int:
         return Game_GetNextEventType()
 
-    def __getattr__(self, name):
-        return _NamedStub(name)
-
 # The table's GetGameTime for _UtopiaModule, from the moment the class exists
 # (Stage 4a): engine/appc/c_getters.py.
 _c_getters.install(_UtopiaModule)
+# Then BC's surface as stubs (Stage 4d), around the real methods and getters.
+_app_surface.install_root(_UtopiaModule)
 
 _save_load_manager = SaveLoadManager()
 g_kUtopiaModule = _UtopiaModule()
@@ -1281,11 +1305,36 @@ g_kUtopiaModule = _UtopiaModule()
 
 # ── Typed event objects ────────────────────────────────────────────────────────
 # SDK scripts create these, store a typed value via Set*, then pass the event
-# to a handler which reads it back via Get*.  The stub's __getattr__ would lose
-# the stored value, so we need real storage.
+# to a handler which reads it back via Get*, so they need real storage.
+
+def _app_stub_method(name):
+    """_TGTypedEvent's stub for BC method `name` (installed by
+    engine/core/app_surface.py for every BC name the class does not
+    implement): a truthy App._Stub, as its old catch-all __getattr__
+    answered (Stage 4d removed it; a name BC's event class never had,
+    underscore names included, raises AttributeError, as in BC)."""
+    fn = _APP_STUB_METHODS.get(name)
+    if fn is None:
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return _Stub()
+        fn = _APP_STUB_METHODS[name] = _app_surface.mark(fn, name, "an App._Stub")
+    return fn
+
+
+_APP_STUB_METHODS = {}
+
 
 class _TGTypedEvent:
     """Base for Int/String/Float event objects."""
+    # BC's TGEvent surface (and each subclass's) we do not implement.
+    _app_stub_factory = staticmethod(_app_stub_method)
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        _app_surface.install(cls)
+
     def __init__(self):
         self._event_type = 0
         self._destination = None
@@ -1294,7 +1343,7 @@ class _TGTypedEvent:
     # engine/appc/c_getters.py.
     def SetEventType(self, t): self._event_type = t
     def SetDestination(self, d): self._destination = d
-    # Undefined (falling through to __getattr__'s _Stub) until 2026-09-19:
+    # Undefined (falling through to a catch-all __getattr__'s _Stub) until 2026-09-19:
     # SetSource was a no-op stub call and GetSource always returned a fresh,
     # non-None _Stub — silent because these route through THIS module's own
     # _Stub, not engine.core.stub_telemetry, so it never surfaced on the
@@ -1306,9 +1355,9 @@ class _TGTypedEvent:
     # float_range_watcher.py already called SetSource on these events and
     # relied on it silently doing nothing.
     def SetSource(self, s): self._source = s
-    def __getattr__(self, name): return _Stub()
 
 _c_getters.install(_TGTypedEvent)  # its table getters (Stage 4a)
+_app_surface.install_root(_TGTypedEvent)  # then BC's surface as stubs (4d)
 
 class _TGIntEvent(_TGTypedEvent):
     def __init__(self): super().__init__(); self._val = 0
@@ -2157,12 +2206,17 @@ class _NamedStub(_Stub):
         return f"<App._NamedStub {self._name!r}>"
 
     def __call__(self, *args, **kwargs):
+        return self._call(args, 2)
+
+    def _call(self, args, depth):
+        # `depth`: the caller's frame from here (2 = whoever called the
+        # callable that called this: __call__, or an explicit stub method).
         _stub_tracker.record(self._name)
         if _color_consumer_tracker.is_enabled():
             for a in args:
                 if isinstance(a, TGColorA):
                     import sys as _sys
-                    frame = _sys._getframe(1)
+                    frame = _sys._getframe(depth)
                     _color_consumer_tracker.record(
                         self._name, a, frame.f_code.co_filename, frame.f_lineno
                     )
@@ -2320,8 +2374,7 @@ apply_constants(
 _c_getters.install_all()
 
 # BC's own surface as explicit stubs (Stage 4d; engine/core/app_surface.py):
-# each class got its stubs when it was defined; this checks every TGObject
-# subclass names its BC class (or is engine-only) and that no stub shadows a
-# real method (raises if one does: boot fails loudly).
-from engine.core import app_surface as _app_surface  # noqa: E402
+# each class got its stubs when it was defined; this checks every App class
+# names its BC class (or is engine-only) and that no stub shadows a real
+# method (raises if one does: boot fails loudly).
 _app_surface.verify()

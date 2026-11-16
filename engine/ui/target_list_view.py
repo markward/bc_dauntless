@@ -24,9 +24,13 @@ from engine.ui.panel import Panel
 
 
 def _query_hull_percentage(ship) -> int:
-    """Return hull condition as an integer percentage 0-100, or 100 if
-    the ship has no hull subsystem (defensive — shouldn't happen on
-    real ships)."""
+    """Return hull condition as an integer percentage 0-100.
+
+    No hull at all: a TGObject (a planet, a ship before its hardpoint
+    loads) reads 0%, today's kept answer (Stage 4d R1: what TGObject's
+    catch-all used to give; whether it should read 100 is an open decision
+    for Mark). A non-TGObject without a hull getter, a hull without
+    GetConditionPercentage, or a hull that raises reads 100."""
     if ship is None:
         return 100
     hull = None
@@ -135,7 +139,12 @@ def _query_has_shields(ship) -> bool:
     Inert hulls (asteroids) still get a ShieldSubsystem, but with all six faces
     at MaxShields=0 — GetShieldPercentage() then reports 1.0 ("shields not a
     factor" for the AI), which would render a full bar. HasShields() lets the
-    view suppress the shield bar entirely for those targets."""
+    view suppress the shield bar entirely for those targets.
+
+    A TGObject with no GetShields of its own (a planet) reads True: today's
+    kept answer (Stage 4d R1: what TGObject's catch-all used to give), so a
+    planet shows an empty (0%) shield bar; whether it should show the bar at
+    all is an open decision for Mark."""
     if ship is None:
         return False
     if isinstance(ship, TGObject) and not implements(ship, "GetShields"):

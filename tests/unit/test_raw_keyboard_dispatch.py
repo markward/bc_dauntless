@@ -228,7 +228,7 @@ def test_interactivity_gates_the_raw_stream_both_ways():
 
 def test_a_focused_main_window_with_no_interactive_flag_still_wins():
     """The gate must key on a REAL int. A main window with no IsInteractive at
-    all vends a truthy _Stub whose int() is 0 — coercing that would silently
+    all used to vend a truthy _Stub (TGObject's catch-all) whose int() is 0 — coercing that would silently
     delete the whole focus prepend (the exact collapse class CLAUDE.md's
     numeric-coercion table exists to catch)."""
     from engine.appc import top_window
@@ -241,7 +241,8 @@ def test_a_focused_main_window_with_no_interactive_flag_still_wins():
         main.AddPythonFuncHandlerForInstance(
             App.ET_KEYBOARD, _HELPER + ".capture")
         tw.SetFocus(main)
-        assert not isinstance(main.IsInteractive(), int)    # a _Stub today
+        # BC's MainWindow has no IsInteractive: since Stage 4d it raises.
+        assert not hasattr(main, "IsInteractive")
         assert _raw_keyboard_destination() is main
     finally:
         _remove(root)
@@ -253,7 +254,6 @@ def test_a_main_window_with_no_interactive_flag_wins_without_the_catch_all(
     window with no IsInteractive of its own still takes the raw stream; the
     gate used to probe the catch-all's stub."""
     from engine.appc import top_window
-    from tests.helpers.no_catch_all import strict
     mod = _capture_module()
     root = _root_with_handler(mod)
     try:
@@ -263,9 +263,7 @@ def test_a_main_window_with_no_interactive_flag_wins_without_the_catch_all(
         main.AddPythonFuncHandlerForInstance(
             App.ET_KEYBOARD, _HELPER + ".capture")
         tw.SetFocus(main)
-        reached = strict(monkeypatch)
         assert _raw_keyboard_destination() is main
-        assert reached == []
     finally:
         _remove(root)
 

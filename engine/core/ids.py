@@ -115,16 +115,17 @@ def _weak_entry(obj, obj_id):
 def allocate_id() -> int:
     """Hand out the next object id without creating a TGObject. For classes
     that must be findable via TGObject_GetTGObjectPtr but deliberately are
-    NOT TGObjects (TGCondition — a TGObject's __getattr__ stub would hide
-    condition-script bugs behind truthy stubs)."""
+    NOT TGObjects (TGCondition: when TGObject still had its catch-all
+    __getattr__, its stubs would have hidden condition-script bugs)."""
     return next(_counter)
 
 
 class _Stub:
     """Recursive stub: attribute access and calls return another _Stub.
 
-    Returned by TGObject.__getattr__ for unimplemented engine methods so SDK
-    scripts can chain calls like pMission.GetFriendlyGroup().AddName(...).
+    Returned by the explicit stub of a BC method we have not implemented
+    (engine/core/app_surface.py) so SDK scripts can chain calls like
+    pMission.GetFriendlyGroup().AddName(...).
 
     Carries its own (name, owner) identity purely so stub_telemetry can report
     *what* was accessed; this does not change any behavior when telemetry is
@@ -208,11 +209,14 @@ class _Stub:
 def implements(obj, name: str) -> bool:
     """True iff `obj`'s class really defines `name` somewhere in its MRO.
 
-    The hasattr()-safe way to ask "does this object support this call?".
-    hasattr() cannot answer it on a TGObject: __getattr__ hands back a truthy
-    _Stub for any unknown non-underscore name, so hasattr() is vacuously True
-    for every engine method on every object (that is how TorpedoTube.UpdateCharge
-    reached 4.9M no-op stub hits -- see docs/stub_heatmap.md).
+    The way to ask "does this object really support this call?". hasattr()
+    cannot answer it for a BC name: the class carries an explicit stub for
+    every BC method it has and we have not implemented
+    (engine/core/app_surface.py), so hasattr() is True for it. Before Stage
+    4d a catch-all __getattr__ made hasattr() vacuously True for EVERY name
+    (that is how TorpedoTube.UpdateCharge reached 4.9M no-op stub hits --
+    see docs/stub_heatmap.md); a name the class's BC class never had now
+    raises AttributeError, as in BC.
     """
     # A plain loop, not any(... for ...). This is one of the hottest
     # primitives in the engine -- 254,400 calls in a 600-tick AI profile at 17
@@ -290,20 +294,12 @@ class TGObject:
         _registry[self._obj_id] = self
 
     # GetObjID is a C method descriptor: engine/appc/c_getters.py.
-
-    def __getattr__(self, name: str) -> _Stub:
-        # A single-underscore name is never engine surface: zero of the 36,538
-        # method rows in tools/probes/results/q13b_method_surface.txt (the live
-        # dump of the real BC engine) start with one. So every `_foo` here is
-        # one of OUR OWN Python internals, and handing back a truthy _Stub for
-        # it made hasattr() vacuously true and getattr(obj, name, default)
-        # never reach its default -- e.g. ship_motion's _drift_velocity
-        # snapshot. Raise, as a normal Python object would.
-        if name.startswith("_") and not (name.startswith("__") and name.endswith("__")):
-            raise AttributeError(name)
-        if stub_telemetry.ENABLED and not (name.startswith("__") and name.endswith("__")):
-            stub_telemetry.record_attr(type(self).__name__, name)
-        return _Stub(name, type(self).__name__)
+    #
+    # No __getattr__ (Stage 4d): BC's TGObject-derived classes had none, so
+    # a name a class's BC class never had raises AttributeError (SDK-forced),
+    # BC names we have not implemented are explicit stubs
+    # (engine/core/app_surface.py), and CPython can specialise every method
+    # load on an App object (platform: a class with __getattr__ cannot be).
 
 
 # The table's getters for TGObject, from the moment the class exists (Stage 4a).

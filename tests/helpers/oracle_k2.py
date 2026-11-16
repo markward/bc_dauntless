@@ -23,7 +23,7 @@ the reference the K2 differentials compare the native kernel against.
 differential no longer proves anything.
 """
 from engine.appc import beam_blockers, combat, hit_feedback
-from engine.appc.objects import target_reads_dead
+from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.appc.math import TGPoint3
 from engine.appc.sensor_detection import can_detect
 from engine.appc.subsystems import (

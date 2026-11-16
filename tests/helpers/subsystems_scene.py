@@ -24,6 +24,7 @@ from engine.appc.ship_iter import iter_non_rock_ships
 from engine.appc.subsystems import (ShipSubsystem, _notify_key,
                                     iter_subsystems)
 from engine.core import loop as game_loop
+from engine.core.ids import TGObject
 from engine.core.loop import TICK_DELTA
 from tests.helpers import golden_rows, headless_mission
 
@@ -159,6 +160,12 @@ class _World:
                     payload = _hex(evt.GetFloat())
                 except Exception:   # noqa: BLE001 -- not a float event
                     payload = None
+            elif isinstance(evt, (TGObject, App._TGTypedEvent)):
+                # An App event with no GetFloat (a plain TGEvent, a
+                # TGObjPtrEvent): the payload the catch-all's stub
+                # coerced to (0.0) before Stage 4d, kept so a scene's rows
+                # stay byte-identical across it (tools/golden_ab.py).
+                payload = _hex(0.0)
             self.events.append((self.tick, self.in_stage,
                                 self._etype(evt.GetEventType()),
                                 self.label(evt.GetSource()),

@@ -191,7 +191,9 @@ def test_friendly_fire_counts_pulses_not_frames(scene, monkeypatch):
     monkeypatch.setattr(MissionLib, "GetPlayer", lambda: scene.shooter)
     util = App.g_kUtopiaModule
     util.SetFriendlyFireWarningPoints(50.0)
-    util.SetFriendlyFireTolerance(1.0e9)
+    # (SetFriendlyFireTolerance, which this called, is no BC UtopiaModule
+    # method: the catch-all answered it with a no-op until Stage 4d, so the
+    # tolerance stayed at its default here, as it still does.)
     reports = []
     monkeypatch.setattr(MissionLib, "FriendlyFireWarningHandler",
                         lambda o, e: reports.append(e), raising=False)

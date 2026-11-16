@@ -907,7 +907,6 @@ def test_stop_leaves_a_stopless_action_alone_without_the_catch_all(monkeypatch):
     step with no Stop of its own (CharacterAction, TGConditionAction) is
     neither stopped nor aborted; the catch-all used to answer `Stop` with a
     no-op stub, and hasattr() would now say no and Abort it."""
-    from tests.helpers.no_catch_all import strict
     calls = []
     real_abort = App.CharacterAction.Abort
 
@@ -923,12 +922,10 @@ def test_stop_leaves_a_stopless_action_alone_without_the_catch_all(monkeypatch):
     s.AddAction(dep)
     s.AddAction(ca, dep, 1.0)
     s.Play()
-    reached = strict(monkeypatch)
 
     s.Stop()
 
     assert calls == []
-    assert reached == []
 
 
 def test_abort_of_inflight_turning_character_action_does_not_cut_the_channel(

@@ -35,13 +35,14 @@ def test_a_bc_stub_is_recorded_when_called_not_when_accessed():
     assert hits == {("TGObject", "Destroy"): 1}
 
 
-def test_a_name_bc_never_had_is_still_recorded_on_access():
-    # Still the catch-all __getattr__ until Stage 4d Task 4 removes it.
+def test_a_name_bc_never_had_raises_and_records_nothing():
+    # Stage 4d: no catch-all __getattr__; a name BC's TGObject never had
+    # raises AttributeError, as in BC, and is no stub to count.
     stub_telemetry.set_enabled(True)
     obj = TGObject()
-    obj.GetWarpCore  # not BC surface
-    hits = stub_telemetry.snapshot()["attr_hits"]
-    assert hits.get(("TGObject", "GetWarpCore")) == 1
+    with pytest.raises(AttributeError):
+        obj.GetWarpCore  # not BC surface
+    assert stub_telemetry.snapshot()["attr_hits"] == {}
 
 
 def test_chained_stub_access_records_with_breadcrumb():

@@ -390,10 +390,11 @@ def test_row_reads_enabled_from_real_stbutton_not_a_vacuous_stub():
 
     button = App.STButton_CreateW("TacticAggressive", None, 0)
 
-    # Sanity-check the exact footgun: hasattr() is vacuously True for a
-    # method the real widget does NOT implement, which is why the
-    # production fix uses ids.implements() instead.
-    assert hasattr(button, "IsDisabled") is True   # the trap
+    # The footgun this guarded: hasattr() was vacuously True for a method
+    # the real widget does NOT implement (TGObject's catch-all), which is why
+    # the production fix uses ids.implements(). Since Stage 4d the name BC's
+    # STButton never had raises, as in BC.
+    assert hasattr(button, "IsDisabled") is False
     assert ids.implements(button, "IsDisabled") is False   # the real answer
     assert ids.implements(button, "IsEnabled") is True
 

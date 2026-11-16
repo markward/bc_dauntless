@@ -37,7 +37,8 @@ def SetClass_MakeDisplayName(set_name):
 
 
 class _RendererStub:
-    """Returned by SetClass for renderer-only methods not needed in Phase 1.
+    """Returned by SetClass's stubs for its BC renderer-only methods not
+    needed yet (CreateCamera, DeleteLightFromSet, GetBackdropRoot, ...).
 
     Chainable: pSet.GetLight("x").AddIlluminatedObject(y) succeeds silently.
     Truthy: SDK guards like `if pCamera:` don't short-circuit.
@@ -92,7 +93,33 @@ def _load_set_index():
     return set_index
 
 
+_RENDERER_STUBS: dict = {}
+
+
+def _renderer_stub_method(name: str):
+    """SetClass's stub for BC method `name` (installed by
+    engine/core/app_surface.py for every BC name the class does not
+    implement): a fresh truthy, chainable _RendererStub, as SetClass's old
+    catch-all __getattr__ answered (Stage 4d removed it; a name BC's
+    SetClass never had raises AttributeError, as in BC)."""
+    fn = _RENDERER_STUBS.get(name)
+    if fn is not None:
+        return fn
+    from engine.core import app_surface
+    from engine.core import stub_telemetry
+
+    def fn(self, *args, **kwargs):
+        if stub_telemetry.ENABLED:
+            stub_telemetry.record_attr(type(self).__name__, name)
+        return _RendererStub()
+    fn = _RENDERER_STUBS[name] = app_surface.mark(fn, name, "a _RendererStub")
+    return fn
+
+
 class SetClass(TGEventHandlerObject):
+    # Renderer stubs for every BC name the class does not implement.
+    _app_stub_factory = staticmethod(_renderer_stub_method)
+
     def __init__(self):
         super().__init__()
         self._name: str = ""
@@ -167,13 +194,6 @@ class SetClass(TGEventHandlerObject):
                 # production reporting could log this; for the headless
                 # shim we swallow and continue.
                 pass
-
-    def __getattr__(self, name: str):
-        """Return a chainable stub for renderer-specific methods not needed in Phase 1
-        (CreateAmbientLight, SetBackgroundModel, GetLight, etc.)."""
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return lambda *args, **kwargs: _RendererStub()
 
     def GetName(self) -> str:
         return self._name

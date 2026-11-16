@@ -278,7 +278,7 @@ def test_stock_scene_objects_agree(scene, _scene_env):
 
 # ── review focus 2-4 ────────────────────────────────────────────────────────
 
-def test_a_missing_attribute_raises_the_bodys_error_or_gets_the_stub():
+def test_a_missing_attribute_raises_the_bodys_error():
     from engine.appc.ships import ShipClass
     from engine.core.ids import TGObject
     o = TGObject.__new__(TGObject)
@@ -286,15 +286,21 @@ def test_a_missing_attribute_raises_the_bodys_error_or_gets_the_stub():
         o.GetObjID()
     with pytest.raises(AttributeError) as py_err:
         oracle.TGObject_GetObjID(o)
-    assert str(c_err.value) == str(py_err.value) == "_obj_id"
+    # Python's own message since Stage 4d (the catch-all raised a bare
+    # AttributeError("_obj_id")); the same in both, and the same name.
+    assert str(c_err.value) == str(py_err.value)
+    assert c_err.value.name == py_err.value.name == "_obj_id"
     s = ShipClass.__new__(ShipClass)
     _assert_same(_outcome(ShipClass.GetAI, s),
                  _outcome(oracle.ShipClass_GetAI, s), "ship _ai")
-    # The App.py event shim's __getattr__ hands back a fresh _Stub.
+    # The App.py event shim lost its catch-all __getattr__ (Stage 4d): the
+    # missing slot raises in both, as the body always would on a TGObject.
     e = App._TGIntEvent.__new__(App._TGIntEvent)
-    got = e.GetSource()
-    assert type(got) is App._Stub
-    assert type(oracle._TGTypedEvent_GetSource(e)) is App._Stub
+    with pytest.raises(AttributeError) as c_err:
+        e.GetSource()
+    with pytest.raises(AttributeError) as py_err:
+        oracle._TGTypedEvent_GetSource(e)
+    assert str(c_err.value) == str(py_err.value)
 
 
 def test_a_property_of_that_name_goes_through_the_property():

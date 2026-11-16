@@ -25,7 +25,7 @@ import math
 
 from engine.appc import projectiles
 from engine.appc.math import TGPoint3
-from engine.appc.objects import target_reads_dead
+from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.systems.frames import shifted as _shifted
 
 _ZERO_OFFSET = (0.0, 0.0, 0.0)

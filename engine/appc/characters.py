@@ -14,9 +14,11 @@ plus per-character menu state).  Phase 1 model:
   to the character.
 * Explicit methods for the dozen or so most-called accessors
   (GetMenu, GetCharacterName, AddFacialImage, GetYesSir, ...).
-* Data-bag fallback for the long tail of setters (SetGender, SetSize,
-  SetBlinkChance, SetRandomAnimationChance, ...) so SDK round-trip
-  works without per-method boilerplate.
+* Data-bag methods for the long tail of BC setters/getters (SetGender,
+  SetSize, SetBlinkChance, SetRandomAnimationChance, ...) so SDK round-trip
+  works without per-method boilerplate: one per BC name, installed by
+  engine/core/app_surface.py (`_bag_method`); a name BC's CharacterClass
+  never had raises AttributeError, as in BC.
 
 GetMenu returns a STTopLevelMenu instance with real submenu/button
 children — the bridge dialog tree is built up by hardpoint scripts
@@ -445,7 +447,65 @@ def STTopLevelMenu_Cast(obj):
 
 # ── CharacterClass ───────────────────────────────────────────────────────────
 
+# The data bag for CharacterClass's long tail of BC setters/getters
+# (SetGender, SetSize, SetBlinkChance, SetRandomAnimationChance,
+# SetBlinkStages, SetAnimatedSpeaking, SetAudioMode, AddSoundToQueue, ...):
+# one method per BC name the class has and does not implement, installed by
+# engine/core/app_surface.py (Stage 4d: it replaced a catch-all __getattr__,
+# which answered EVERY name and kept CPython from specialising the class's
+# method loads). The answers are the old bag's, by name (our design):
+#   Set* / Add*  store data[name[3:]] (one argument, else the tuple)
+#   Get*         data.get(name[3:])
+#   Is*          1 if data.get(name[2:]) else 0
+#   anything else (Print, Destroy, MorphBody, ...): a no-op answering None.
+# A name BC's CharacterClass never had raises AttributeError, as in BC.
+_BAG_METHODS: dict = {}
+
+
+def _bag_method(name: str):
+    fn = _BAG_METHODS.get(name)
+    if fn is not None:
+        return fn
+    from engine.core import app_surface
+    from engine.core import stub_telemetry
+    if name.startswith("Set") or name.startswith("Add"):
+        field = name[3:]
+
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            self._data[field] = args[0] if len(args) == 1 else args
+        answer = "the data bag's store of %r" % field
+    elif name.startswith("Get"):
+        field = name[3:]
+
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return self._data.get(field)
+        answer = "the data bag's %r (None if unset)" % field
+    elif name.startswith("Is"):
+        field = name[2:]
+
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return 1 if self._data.get(field) else 0
+        answer = "1 if the data bag's %r is set, else 0" % field
+    else:
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return None
+        answer = "None (a no-op)"
+    fn = _BAG_METHODS[name] = app_surface.mark(fn, name, answer)
+    return fn
+
+
 class CharacterClass(ObjectClass):
+    # The data bag above, for every BC name the class does not implement.
+    _app_stub_factory = staticmethod(_bag_method)
+
     # State constants from sdk/.../App.py:4617-4660.  These drive
     # IsStanding / IsTurned / IsHidden / etc. boolean queries.
     # CS_* state flags — a BITFIELD (m_flags @ +0x80). Values from
@@ -1469,33 +1529,6 @@ class CharacterClass(ObjectClass):
                 self.TurnBack()
         except Exception:
             pass
-
-    # ── Data-bag fallback for the long tail of setters/getters ──────────────
-    # Catches SetGender, SetSize, SetBlinkChance, SetRandomAnimationChance,
-    # SetBlinkStages, SetAnimatedSpeaking, SetAudioMode, SetCurrentAnimation,
-    # SetAnimationDoneEvent, SetCurrentAnimation, SetFlags, ClearFlags,
-    # MorphBody, AddSoundToQueue, etc.
-    # Returns hard zeros / empty for layout-style getters where Phase 1
-    # has no real value.
-    def __getattr__(self, name: str):
-        if name.startswith("_"):
-            raise AttributeError(name)
-        from engine.core import stub_telemetry
-        stub_telemetry.record_attr("CharacterClass", name)
-        data = self._data
-        if name.startswith("Set") or name.startswith("Add"):
-            field = name[3:]
-            def setter(*args, **kwargs):
-                data[field] = args[0] if len(args) == 1 else args
-            return setter
-        if name.startswith("Get"):
-            field = name[3:]
-            return lambda *args, **kwargs: data.get(field)
-        if name.startswith("Is"):
-            field = name[2:]
-            return lambda *args, **kwargs: 1 if data.get(field) else 0
-        # Methods like ToolTip, MorphBody, etc. — silent no-op.
-        return lambda *args, **kwargs: None
 
 
 # ── Factories ────────────────────────────────────────────────────────────────

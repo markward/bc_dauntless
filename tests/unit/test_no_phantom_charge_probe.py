@@ -8,7 +8,8 @@ returns a truthy _Stub for any missing attribute. So host_loop CALLED that stub 
 every tube, every frame: 3.3M hits, rank 1 of docs/stub_heatmap.md.
 
 This test asserts the probe is gone by watching stub_telemetry, which is what the
-hasattr() lookup trips.
+hasattr() lookup tripped. Since Stage 4d TGObject has no catch-all: hasattr() is
+False for a name BC's class never had, as in BC.
 """
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube, _EnergyWeaponFireMixin
 from engine.core import stub_telemetry
@@ -19,12 +20,13 @@ def _mro_has(cls, name: str) -> bool:
     return any(name in klass.__dict__ for klass in cls.__mro__)
 
 
-def test_hasattr_is_vacuously_true_here():
-    """Guard-rail documenting WHY isinstance is required. If this ever fails,
-    _Stub's catch-all changed and the dispatch rule can be revisited."""
+def test_hasattr_is_false_here_as_in_bc():
+    """Guard-rail: hasattr() used to be vacuously True here (TGObject's
+    catch-all __getattr__), which is why the dispatch uses isinstance. Since
+    Stage 4d a name BC's TorpedoTube never had raises, as in BC."""
     tube = TorpedoTube("Forward Torpedo 1")
-    assert hasattr(tube, "UpdateCharge")          # !!! true, and it is a _Stub
-    assert hasattr(tube, "TotallyMadeUpMethod")   # !!! also true
+    assert not hasattr(tube, "UpdateCharge")
+    assert not hasattr(tube, "TotallyMadeUpMethod")
 
 
 def test_torpedo_tube_has_no_charge_api_in_its_mro():

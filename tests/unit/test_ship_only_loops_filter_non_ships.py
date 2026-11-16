@@ -190,7 +190,9 @@ def test_get_xyz_probes_the_accessor_with_implements_not_hasattr():
     # The premise: no real GetTranslate, but a real GetWorldLocation.
     assert not implements(subject, "GetTranslate")
     assert implements(subject, "GetWorldLocation")
-    assert hasattr(subject, "GetTranslate")       # ...and hasattr says yes
+    # ...and hasattr no longer says yes (TGObject's catch-all is gone,
+    # Stage 4d): implements() stays the rule _get_xyz uses.
+    assert not hasattr(subject, "GetTranslate")
 
     assert _get_xyz(subject) == (0.0, 500.0, 0.0)
 

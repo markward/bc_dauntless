@@ -726,9 +726,11 @@ def test_drop_and_watch_target_without_velocity_surface_drops_at_its_position(
         monkeypatch):
     """GetVelocityTG is PhysicsObjectClass surface — a waypoint / placement
     target has none, and must simply drop with no anticipation term instead of
-    raising. Decided on the MRO: this target is TGObject-derived, so
-    hasattr/getattr are vacuously true and calling the vended _Stub would both
-    lie (its arithmetic collapses to 0) and burn a heatmap hit every frame."""
+    raising. Decided on the MRO: this target is TGObject-derived, and while
+    TGObject had its catch-all __getattr__ hasattr/getattr were vacuously true
+    and calling the vended _Stub would both lie (its arithmetic collapses to
+    0) and burn a heatmap hit every frame. Since Stage 4d the name raises, as
+    in BC."""
     from engine.core import ids as _ids
     from engine.core import stub_telemetry
 
@@ -742,7 +744,7 @@ def test_drop_and_watch_target_without_velocity_surface_drops_at_its_position(
         def GetRadius(self):         return 1.0
 
     t = _NoVelocityTarget()
-    assert hasattr(t, "GetVelocityTG")             # !!! true, and it is a _Stub
+    assert not hasattr(t, "GetVelocityTG")         # no catch-all (Stage 4d)
 
     hits = []
     monkeypatch.setattr(stub_telemetry, "ENABLED", True)
@@ -954,8 +956,10 @@ def test_drop_and_watch_orbits_a_target_with_no_physics_surface(monkeypatch):
     """GetVelocityTG / GetAngularVelocityTG are PhysicsObjectClass surface; a
     waypoint or placement target has neither and never moves, so it must read
     as stationary (drift ON) rather than raising. Decided on the MRO — this
-    target is TGObject-derived, so hasattr is vacuously true and calling the
-    vended _Stub would both lie and burn a heatmap hit every frame."""
+    target is TGObject-derived, and while TGObject had its catch-all
+    __getattr__ hasattr was vacuously true and calling the vended _Stub would
+    both lie and burn a heatmap hit every frame. Since Stage 4d the name
+    raises, as in BC."""
     from engine.core import ids as _ids
     from engine.core import stub_telemetry
 
@@ -965,7 +969,7 @@ def test_drop_and_watch_orbits_a_target_with_no_physics_surface(monkeypatch):
         def GetRadius(self):         return 1.0
 
     t = _NoPhysicsTarget()
-    assert hasattr(t, "GetAngularVelocityTG")      # !!! true, and it is a _Stub
+    assert not hasattr(t, "GetAngularVelocityTG")  # no catch-all (Stage 4d)
 
     hits = []
     monkeypatch.setattr(stub_telemetry, "ENABLED", True)

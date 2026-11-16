@@ -35,9 +35,21 @@ def test_private_attribute_raises_attributeerror():
     assert not hasattr(obj, "_clip")
 
 
-def test_engine_surface_names_still_stub():
-    """Non-underscore (real SWIG surface) names keep the recursive stub, so SDK
-    scripts can still chain calls into unimplemented engine methods."""
+def test_bc_surface_names_still_stub():
+    """A name BC's TGObject has and we have not implemented (Print) is an
+    explicit stub answering the recursive _Stub, so SDK scripts can still
+    chain calls into unimplemented engine methods (Stage 4d,
+    engine/core/app_surface.py)."""
     obj = TGObject()
-    assert obj.GetFriendlyGroup().AddName("x") is not None
-    assert hasattr(obj, "SomeUnimplementedEngineCall")
+    assert obj.Print().AddName("x") is not None
+    assert hasattr(obj, "Destroy")
+
+
+def test_a_name_bc_never_had_raises():
+    """Stage 4d: TGObject has no catch-all __getattr__, so a name BC's
+    TGObject never had raises AttributeError, as in BC (GetFriendlyGroup is
+    Mission's, not TGObject's)."""
+    obj = TGObject()
+    with pytest.raises(AttributeError):
+        obj.GetFriendlyGroup
+    assert not hasattr(obj, "SomeUnimplementedEngineCall")

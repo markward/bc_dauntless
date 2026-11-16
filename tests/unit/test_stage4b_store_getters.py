@@ -250,7 +250,10 @@ def test_no_xform_raises_the_bodys_attribute_error():
     o = ObjectClass.__new__(ObjectClass)
     for name in _GETTERS:
         c = _outcome(operator.methodcaller(name), o)
-        assert c[:3] == ("raise", AttributeError, "_xform"), (name, c)
+        # Python's own message since Stage 4d removed TGObject's catch-all
+        # (which raised a bare AttributeError("_xform")).
+        assert c[:2] == ("raise", AttributeError) and "'_xform'" in c[2], \
+            (name, c)
     _assert_same(o, "no _xform")
 
 

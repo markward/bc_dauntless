@@ -5,8 +5,8 @@ class(es) it stands for and, at class definition (TGObject.__init_subclass__),
 puts one cached marked stub on the class for every BC name that class's
 surface has and nothing on its MRO implements. Spec
 docs/superpowers/specs/2026-11-15-native-app-stage4d-stubs-design.md §2.2-2.3,
-R4. The catch-all TGObject.__getattr__ is still present (Task 4 removes it),
-so a name BC never had still falls through to it here.
+R4. Since Task 4 there is no catch-all __getattr__: a name BC never had
+raises AttributeError (tests/unit/test_stage4d_no_catch_all.py).
 """
 import gc
 
@@ -160,7 +160,7 @@ def test_every_class_map_entry_names_a_live_class():
     App._repair_area_pane_class()
     from engine.appc import dialogue_patches
     dialogue_patches.play_then([], lambda: None)
-    live = {_key(c) for c in _subclasses()}
+    live = {_key(c) for c in app_surface._all_classes()}
     assert [k for k in app_surface.CLASS_MAP if k not in live] == []
 
 
@@ -172,8 +172,6 @@ def test_every_tgobject_subclass_is_mapped_or_engine_only():
 
 def test_every_bc_name_resolves_on_its_class():
     for cls in [TGObject] + _subclasses():
-        if app_surface.has_own_catch_all(cls):
-            continue  # CharacterClass / SetClass: their bag answers (Task 4)
         for bc in app_surface.bc_classes_of(cls):
             missing = [n for n in surface_of(bc) if not hasattr(cls, n)]
             assert not missing, (_key(cls), bc, missing[:5])
@@ -301,7 +299,7 @@ def test_no_engine_action_play_or_start_is_a_stub():
             assert not app_surface.is_stub(fn), (_key(cls), name)
 
 
-# -- classes with their own catch-all keep it (Task 4 converts them) ---------
+# -- the bag classes' own stubs win over a base's (Task 4 converted them) ----
 
 def test_a_base_stub_never_shadows_the_character_bag():
     char = CharacterClass()
@@ -320,9 +318,10 @@ def test_a_base_stub_never_shadows_the_set_bag():
         assert isinstance(s.Destroy(), _RendererStub)
 
 
-def test_the_catch_all_still_answers_a_name_bc_never_had():
-    # Task 4 makes this raise; until then nothing changes for it.
-    assert isinstance(TGObject().GetWarpCore(), _Stub)
+def test_a_name_bc_never_had_raises():
+    # Task 4 removed the catch-all: as in BC.
+    with pytest.raises(AttributeError):
+        TGObject().GetWarpCore()
 
 
 # -- class-level probes keep today's answer for a stubbed receiver -----------

@@ -248,13 +248,10 @@ def test_a_non_ship_damageable_dies_without_the_catch_all(monkeypatch):
     RunDeathScript of its own starts dying as before once TGObject's
     catch-all is gone (it used to answer both with stubs: no warp core to
     breach, a no-op death script)."""
-    from tests.helpers.no_catch_all import strict
     obj = FakeDamageable()
-    reached = strict(monkeypatch)
     obj.DamageSystem(obj.GetHull(), 100.0)
     effect_queue.boundary()
     assert obj.IsDying() == 1
-    assert reached == []
 
 
 def test_damaging_noncritical_subsystem_to_zero_does_not_trigger_death():
@@ -518,7 +515,10 @@ def test_death_broadcasts_object_destroyed_once():
     assert fired["count"] == 1
     assert fired["source_name"] == "Marked"
 
-    App.g_kEventManager.RemoveAllInstanceHandlers()
+    # BC's TGEventManager has no RemoveAllInstanceHandlers (the catch-all
+    # used to answer it with a no-op stub): remove the handler itself.
+    App.g_kEventManager.RemoveBroadcastHandler(
+        App.ET_OBJECT_DESTROYED, wrapper, "Destroyed", ship)
 
 
 # --- ET_OBJECT_EXPLODING broadcast (BC "started exploding") ------------------
@@ -575,7 +575,8 @@ def test_exploding_reaches_broadcast_func_handler_with_destination():
         assert fired["count"] == 1
         assert fired["dest_name"] == "Debris3"
     finally:
-        App.g_kEventManager.RemoveAllInstanceHandlers()
+        # (BC's TGEventManager has no RemoveAllInstanceHandlers: the
+        # catch-all used to answer it with a no-op stub.)
         App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
         del mod._on_exploding
 

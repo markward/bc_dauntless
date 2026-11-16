@@ -445,18 +445,15 @@ def test_adding_and_removing_a_bare_tgobject_needs_no_catch_all(monkeypatch):
     renamed and posts no group membership event (the catch-all used to
     answer both with stubs: a no-op rename, and a name no group holds)."""
     from engine.core.ids import TGObject
-    from tests.helpers.no_catch_all import strict
 
     class _Bare(TGObject):
         pass
 
     s = SetClass_Create()
     bare = _Bare()
-    reached = strict(monkeypatch)
     s.AddObjectToSet(bare, "bare")
     assert s.GetTargetableObjects(None, 0) == [bare]
     s.RemoveObjectFromSet("bare")
-    assert reached == []
 
 
 def test_get_targetable_objects_must_be_alive_flag_filters_dying_objects():

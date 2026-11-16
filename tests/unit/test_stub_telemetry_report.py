@@ -16,15 +16,16 @@ def _clean_telemetry():
 
 def test_end_to_end_report_names_hot_unimplemented_methods():
     stub_telemetry.set_enabled(True)
-    ship = TGObject()
+    obj = TGObject()
+    # BC stubs record when called (Stage 4d R4); simulate repeated hot calls.
     for _ in range(3):
-        ship.GetCloakingSubsystem   # simulate repeated hot access
-    ship.NumProbes
+        obj.Print()
+    obj.Destroy()
     report = stub_telemetry.dump_report()
-    assert "GetCloakingSubsystem" in report
-    assert "NumProbes" in report
+    assert "TGObject.Print" in report
+    assert "TGObject.Destroy" in report
     # hotter method ranks above the colder one
-    assert report.index("GetCloakingSubsystem") < report.index("NumProbes")
+    assert report.index("TGObject.Print") < report.index("TGObject.Destroy")
 
 
 def test_dev_mode_enable_is_noop_without_developer(monkeypatch):

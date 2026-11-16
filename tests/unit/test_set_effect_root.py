@@ -7,6 +7,8 @@ parented its particle controllers to a throwaway stub. The SDK contract
 (App.py:3536, all 9 call sites) is a stable NiNodePtr per set whose only
 downstream use is controller.AttachEffect(root).
 """
+import pytest
+
 from engine.appc import particles as P
 from engine.appc.sets import SetClass, SetEffectRoot, _RendererStub
 
@@ -57,8 +59,17 @@ def test_debris_explosion_attaches_to_real_root():
     assert isinstance(controller._attach_node, SetEffectRoot)
 
 
-def test_getattr_fallback_survives_for_other_renderer_methods():
+def test_bc_renderer_methods_keep_the_chainable_stub():
     pSet = _make_set()
-    # Any still-undefined renderer method keeps the chainable stub behaviour.
-    result = pSet.SomeUndefinedRendererMethod("x")
+    # A BC SetClass renderer method we have not implemented keeps the
+    # chainable stub (an explicit stub since Stage 4d).
+    result = pSet.GetBackdropRoot()
     assert isinstance(result, _RendererStub)
+    assert isinstance(result.AttachChild("x"), _RendererStub)
+
+
+def test_a_name_bc_never_had_raises():
+    # Stage 4d: SetClass has no catch-all __getattr__ any more.
+    pSet = _make_set()
+    with pytest.raises(AttributeError):
+        pSet.SomeUndefinedRendererMethod("x")

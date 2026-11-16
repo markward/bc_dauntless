@@ -156,7 +156,6 @@ def test_keyboard_event_routes_without_the_catch_all(monkeypatch):
     probe used to call the catch-all's stub."""
     import App
     from engine.appc.input import KS_NORMAL
-    from tests.helpers.no_catch_all import strict
 
     del _resolver_hits[:]
     em = TGEventManager()
@@ -173,11 +172,9 @@ def test_keyboard_event_routes_without_the_catch_all(monkeypatch):
     evt = TGKeyboardEvent()
     evt.SetUnicodeKey(App.WC_ALT_1)
     evt.SetKeyState(KS_NORMAL)
-    reached = strict(monkeypatch)
     kb.OnKeyboardEvent(None, evt)
 
     assert _resolver_hits == [top]
-    assert reached == []
 
 
 def test_keyboard_event_prefers_default_destination_when_it_handles(monkeypatch):

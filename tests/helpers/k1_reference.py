@@ -8,7 +8,7 @@ only -- nothing in the engine may import this module.
 import math as _math
 
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.objects import target_reads_dead
+from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.appc.weapon_subsystems import (_PULSE_DEFAULT_LIFETIME,
                                            _PULSE_RANGE_GATE_SECONDS,
                                            _TORPEDO_CONE_HALF_ANGLE)
