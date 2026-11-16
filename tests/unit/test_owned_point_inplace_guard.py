@@ -37,6 +37,7 @@ _ESCAPE = "# owned-guard:"
 OWNED_POINT_NAMES = frozenset({
     "_current_angular_velocity", "_velocity", "_drift_velocity",
     "_target_angular_velocity_setpoint", "_target_angular_velocity_fraction",
+    "_angular_velocity",
 })
 #: Every owned motion field (the points, plus the scalar, the two optional
 #: tuples and the turn goal's ownership bit).
@@ -181,6 +182,8 @@ def test_the_scan_catches_each_shape():
                     'p._drift_velocity.y, q = 1.0, 2',
                     'ship._target_angular_velocity_setpoint.Scale(2.0)',
                     'ship._velocity.SetXYZ(0.0, 0.0, 0.0)',
+                    'rock._angular_velocity.Scale(0.5)',
+                    'o.__dict__["_angular_velocity"]',
                     'o.__dict__["_motion_vel"]',
                     'o.__dict__.get("_acceleration")',
                     'o.__dict__.pop("_current_speed", 0)',
