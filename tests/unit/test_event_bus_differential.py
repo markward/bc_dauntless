@@ -235,6 +235,27 @@ def test_fuzz_oracle_matches_live():
                      "seed %d" % seed)
 
 
+def test_oracle_matches_live_under_a_forced_tag_failure():
+    """With every type version tag 0 (instance_dict.h's probe-failure path,
+    forced: TEST ONLY) the bus's per-type memos (GetDestination's getter,
+    the wrapper verdicts) never hit and decide afresh on every call; the
+    answers stay the oracle's (Stage 4d Task 6)."""
+    _h = pytest.importorskip("_dauntless_host")
+    _h._type_tag_force_fail(True)
+    try:
+        assert _h.type_tag_probe() is False
+        for seed in range(_SEED0, _SEED0 + min(_SEEDS, 100)):
+            _assert_same(diff.run(seed, "oracle"), diff.run(seed, "live"),
+                         "forced tag failure, seed %d" % seed)
+        for name in sorted(set(diff.CASES) - set(_DEEP_CASES)):
+            _assert_same(diff.run_case(name, "oracle"),
+                         diff.run_case(name, "live"),
+                         "forced tag failure, %s" % name)
+    finally:
+        _h._type_tag_force_fail(False)
+    assert _h.type_tag_probe() is True
+
+
 #: Seeds the reach floors below are measured over (fixed, so the floors
 #: keep their meaning whatever DAUNTLESS_EVENT_BUS_SEEDS is).
 _REACH_SEEDS = range(0, 300)

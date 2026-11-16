@@ -160,15 +160,9 @@ def _python_calls(pm, radius):
     return list(got), seen["calls"]
 
 
-def test_proxnear_reads_the_helper():
-    # Stock candidates' radii are read natively under the per-call TypeMemo
-    # (proxnear's fast_radius), which is keyed on the type's tag: with no tag
-    # (forced failure) the memo never applies and the generic read
-    # (avoid::read_radius) answers, with the same answer. Since Stage 4b
-    # dropped the radius rule (0900481bf) that fallback is native too, so
-    # neither path consults Python (no GetRadius, no planet._size): the
-    # query's Python calls are the same either way. The tag reader itself is
-    # pinned by test_no_tag_reader_outside_the_helper.
+def _proximity_scene():
+    """Four stock ships in one set, the proximity cache built and the memos
+    warm: (proximity manager, ships)."""
     pSet = App.SetClass_Create()
     ships = []
     for i in range(4):
@@ -179,6 +173,19 @@ def test_proxnear_reads_the_helper():
         ships.append(s)
     pm = pSet.GetProximityManager()
     pm.GetNearObjects(_origin(), 1.0)  # build the cache, warm the memos
+    return pm, ships
+
+
+def test_proxnear_reads_the_helper():
+    # Stock candidates' radii are read natively under the per-call TypeMemo
+    # (proxnear's fast_radius), which is keyed on the type's tag: with no tag
+    # (forced failure) the memo never applies and the generic read
+    # (avoid::read_radius) answers, with the same answer. Since Stage 4b
+    # dropped the radius rule (0900481bf) that fallback is native too, so
+    # neither path consults Python (no GetRadius, no planet._size): the
+    # query's Python calls are the same either way. The tag reader itself is
+    # pinned by test_no_tag_reader_outside_the_helper.
+    pm, ships = _proximity_scene()
     got, warm = _python_calls(pm, 100.0)  # the query's own Python, no more
     assert got == ships
     _h._type_tag_force_fail(True)
@@ -192,6 +199,28 @@ def test_proxnear_reads_the_helper():
     got, calls = _python_calls(pm, 100.0)
     assert got == ships
     assert calls == warm
+
+
+def test_proxnear_type_memo_is_skipped_without_a_tag():
+    # The proof 454473625 had to drop: since the fallback read went native,
+    # the query's Python calls no longer tell the per-call TypeMemo's fast
+    # read (`m.fast = tag != 0 && ...`) from the generic read, so the memo's
+    # own hit counter does (_test_prox_memo_hits, test only). With no tag
+    # (forced failure) the memo is never used; the answer stays exact.
+    pm, ships = _proximity_scene()
+    h0 = _h._test_prox_memo_hits()
+    assert list(pm.GetNearObjects(_origin(), 100.0)) == ships
+    h1 = _h._test_prox_memo_hits()
+    assert h1 >= h0 + len(ships)  # every stock radius came through the memo
+    _h._type_tag_force_fail(True)
+    try:
+        got = list(pm.GetNearObjects(_origin(), 100.0))
+    finally:
+        _h._type_tag_force_fail(False)
+    assert got == ships
+    assert _h._test_prox_memo_hits() == h1  # no tag: the memo never applied
+    assert list(pm.GetNearObjects(_origin(), 100.0)) == ships
+    assert _h._test_prox_memo_hits() >= h1 + len(ships)  # tags back: used again
 
 
 def test_method_getters_stay_exact_under_a_forced_failure(forced):

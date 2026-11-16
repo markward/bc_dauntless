@@ -237,18 +237,12 @@ int resolve_field(FieldRef& f) {
 
 // Does type `t` read `f` with the replicated descriptor? Object's
 // __getattribute__ and the name resolving to f.descr (identity), per type
-// version (dict_ok's cache; _PyType_Lookup runs no Python).
+// version (f.verdicts; _PyType_Lookup runs no Python).
 bool field_type_fast(FieldRef& f, PyTypeObject* t) {
-    unsigned int tag = valid_tag(t);
-    if (tag != 0) {
-        const Verdict& v = f.verdicts[tag % kVerdicts];
-        if (v.tag == tag) return v.dict_ok;
-    }
-    const bool ok = _PyType_Lookup(t, getattribute_name()) == object_getattribute() &&
-                    _PyType_Lookup(t, f.name_str) == f.descr;
-    tag = valid_tag(t);
-    if (tag != 0) f.verdicts[tag % kVerdicts] = Verdict{tag, ok};
-    return ok;
+    return f.verdicts.get(t, [&f](PyTypeObject* x) {
+        return _PyType_Lookup(x, getattribute_name()) == object_getattribute() &&
+               _PyType_Lookup(x, f.name_str) == f.descr;
+    });
 }
 
 namespace {
@@ -305,7 +299,9 @@ int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* on, int* has, lon
     *d = fast_dict(f, self);
     if (*d == nullptr) return 0;
     *has = peek_nslot(*d, h);
-    return *has < 0 ? 0 : 1;
+    if (*has < 0) return 0;
+    fast_hit(kFastOwnedFast);
+    return 1;
 }
 
 // The row readers' results: kRowOk the value; kRowNone the field unset and
@@ -477,6 +473,7 @@ PyObject* dict_field(FieldRef& f, PyObject* self) {
     // move the receiver type's version).
     if (d == nullptr || Py_TYPE(f.descr)->tp_descr_get != nullptr)
         return PyObject_GetAttr(self, f.name_str);
+    fast_hit(kFastDictField);
     PyObject* v = PyDict_GetItemWithError(d, f.name_str);
     if (v != nullptr) return Py_NewRef(v);
     if (PyErr_Occurred()) return nullptr;

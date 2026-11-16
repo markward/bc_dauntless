@@ -2,7 +2,9 @@
 //
 // What method_getters.cc and the getters_*.cc translation units share (the
 // native App layer's C getters, split out of method_getters.cc in Stage 4d
-// Task 6; method_getters.h is the public surface). Everything here is in
+// Task 6; method_getters.h is the public surface). event_bus.cc includes it
+// too, for the helpers it had copied byte for byte (interned, builtins_for,
+// the __getattribute__ name and object's). Everything here is in
 // namespace method_getters::detail with EXTERNAL linkage: every
 // single-instance object (defs(), the verdict caches, g_vec, the held facts,
 // the interned names) is DEFINED IN EXACTLY ONE .cc and only declared here.
@@ -38,15 +40,29 @@ namespace dauntless::host::method_getters::detail {
 
 // ── Shared mechanism (method_getters.cc) ───────────────────────────────────
 
-// One verdict per type version: may a call on an instance of that type read
-// the instance dict directly? Direct-mapped on the version tag, which
-// CPython assigns from a global counter and never reuses, and invalidates
-// when the type or any base changes (instance_dict.h's type_tag).
-struct Verdict {
-    unsigned int tag = 0;  // 0: empty
-    bool dict_ok = false;
+// ── Test-only fast-path counters (_test_getter_fast_path) ──────────────────
+// How many calls took each stock fast path; read only by the test hook in
+// method_getters.cc, never by a getter (no answer depends on them). Our
+// design: the proof that the split units share their verdict caches, held
+// facts and descriptor list (tests/unit/test_getter_fast_paths.py). The
+// names, in this order, are kFastSiteNames there.
+enum FastSite : int {
+    kFastSlotDict,       // a slot getter read the instance dict (from_dict)
+    kFastXformDict,      // `self._xform` read from the instance dict
+    kFastStoreRead,      // the transform store read directly (a valid handle)
+    kFastOwnedFast,      // an owned field's replica applied (owned_fast)
+    kFastDictField,      // a NativeField read from the instance dict
+    kFastShipDict,       // `self.__dict__` is the instance dict
+    kFastBagRead,        // the property's max read from its data bag
+    kFastOwnBody,        // `self.GetMaxCondition()` ran this getter's body
+    kFastReachesFixed,   // `self.<name>()` reached a fixed getter's body
+    kFastPointDoubles,   // a stock TGPoint3's coordinates read as doubles
+    kFastRelposDoubles,  // GetRelativePositionInfo's all-doubles branch
+    kFastHiddenBody,     // IsHidden's `return self._hidden` read inline
+    kFastSiteCount
 };
-constexpr std::size_t kVerdicts = 8;
+extern std::uint64_t g_fast_hits[kFastSiteCount];  // method_getters.cc
+inline void fast_hit(FastSite s) { ++g_fast_hits[s]; }
 
 // A descriptor keeps a pointer to its PyMethodDef and the names in it, so
 // they live as long as the process (a few bytes per install; never freed).
@@ -90,6 +106,48 @@ inline PyObject* object_getattribute() { return g_object_getattribute; }
 // one: instance_dict.h's type_tag, the one version-aware reader (Stage 4c).
 inline unsigned int valid_tag(PyTypeObject* t) { return type_tag(t); }
 
+// One verdict per type version. Direct-mapped on the version tag, which
+// CPython assigns from a global counter and never reuses, and invalidates
+// when the type or any base changes (instance_dict.h's type_tag).
+struct Verdict {
+    unsigned int tag = 0;  // 0: empty
+    bool ok = false;
+};
+
+// `decide(t)` for type `t`, cached per valid version tag in N direct-mapped
+// slots: a hit is the slot holding t's tag; a miss decides, re-reads the
+// tag after the decision's lookups (they run no Python) and stores the
+// verdict under it. With no valid tag (0) nothing is cached and every call
+// decides afresh: exact. One shape for every verdict cache (the slot
+// getters', the store's, the owned fields', the per-type facts').
+template <std::size_t N>
+struct TagCache {
+    std::array<Verdict, N> slots{};
+
+    template <class Decide>
+    bool get(PyTypeObject* t, Decide&& decide) {
+        unsigned int tag = valid_tag(t);
+        if (tag != 0) {
+            const Verdict& v = slots[tag % N];
+            if (v.tag == tag) return v.ok;
+        }
+        const bool ok = decide(t);
+        tag = valid_tag(t);  // re-read after the lookups (they run no Python)
+        if (tag != 0) slots[tag % N] = Verdict{tag, ok};
+        return ok;
+    }
+};
+
+// The slot getters', the store's and each owned field's cache: a handful of
+// classes each.
+constexpr std::size_t kVerdicts = 8;
+using Verdicts = TagCache<kVerdicts>;
+
+// A larger cache: about fifteen property classes and twenty subsystem
+// classes reach the condition getters.
+constexpr std::size_t kTypeVerdicts = 64;
+using TypeVerdicts = TagCache<kTypeVerdicts>;
+
 // Is a direct read of the instance dict the same answer as
 // PyObject_GetAttr(obj, attr) for every instance of `t`? Generic attribute
 // lookup (object.__getattribute__) consults, in order: a DATA descriptor on
@@ -109,17 +167,9 @@ inline bool decide(PyTypeObject* t, PyObject* attr) {
     return _PyType_Lookup(t, attr) == nullptr;
 }
 
-inline bool dict_ok(std::array<Verdict, kVerdicts>& verdicts, PyObject* attr,
-             PyTypeObject* t) {
-    unsigned int tag = valid_tag(t);
-    if (tag != 0) {
-        const Verdict& v = verdicts[tag % kVerdicts];
-        if (v.tag == tag) return v.dict_ok;
-    }
-    const bool ok = decide(t, attr);
-    tag = valid_tag(t);  // re-read after the lookups (they run no Python)
-    if (tag != 0) verdicts[tag % kVerdicts] = Verdict{tag, ok};
-    return ok;
+// decide(t, attr), per type version in `verdicts`.
+inline bool dict_ok(Verdicts& verdicts, PyObject* attr, PyTypeObject* t) {
+    return verdicts.get(t, [attr](PyTypeObject* x) { return decide(x, attr); });
 }
 
 // Can a lookup of an exact str in `d` run no Python code? Yes when every
@@ -150,36 +200,82 @@ inline bool str_keys_only(PyObject* d) {
 #endif
 }
 
+// The 4a shortcut, one body for the slot getters (from_dict) and the store
+// getters' `self._xform` (read_xform): a NEW reference to the instance-dict
+// value of `attr` where that is provably what PyObject_GetAttr(self, attr)
+// returns (decide() per type version in `verdicts`; the dict built and
+// str-keyed only), else nullptr; `*err` when the dict lookup raised. A miss
+// ran no Python code, so a PyObject_GetAttr after it sees what it would have
+// seen.
+inline PyObject* dict_shortcut(Verdicts& verdicts, PyObject* attr, PyObject* self,
+                               bool* err) {
+    *err = false;
+#if defined(Py_GIL_DISABLED)
+    // Platform: the verdict cache is unlocked; free-threaded builds always
+    // take PyObject_GetAttr (and the dict helper cannot read their managed
+    // dicts anyway).
+    (void)verdicts;
+    (void)attr;
+    (void)self;
+    return nullptr;
+#else
+    // The dict first (our design, perf only): an instance whose managed
+    // dict was never built (an event, a timer, a fresh AI node) skips the
+    // verdict lookup.
+    PyObject* d = k1_built_dict(self);
+    if (d == nullptr) return nullptr;
+    if (!dict_ok(verdicts, attr, Py_TYPE(self)) || !str_keys_only(d)) return nullptr;
+    // Held across the lookup, and the value taken before it is let go, as
+    // _PyObject_GenericGetAttrWithDict does (str_keys_only means no Python
+    // runs here; this keeps the read safe without relying on it).
+    Py_INCREF(d);
+    PyObject* v = PyDict_GetItemWithError(d, attr);
+    Py_XINCREF(v);
+    if (v == nullptr && PyErr_Occurred()) *err = true;
+    Py_DECREF(d);
+    return v;
+#endif
+}
+
+// A holder of held references built on first use and kept for good
+// (intentionally never released); a failed build is tried again on the next
+// call. T provides ready() (built), build() (0, or -1 with an error; may run
+// Python, imports included) and drop() (releases a partial or unwanted
+// build). The build's Python may reach the same holder and fill it first:
+// that one is kept and this build let go (no leak, no swap). One shape for
+// StoreCallees, RowCallees, ObjectsGlobals, CondConsts, RelposConsts,
+// PropertyFacts and HiddenFacts.
+template <class T>
+struct LazyHolder {
+    T held{};
+
+    T* get() {
+        if (held.ready()) return &held;
+        T n{};
+        if (n.build() < 0) {
+            n.drop();
+            return nullptr;
+        }
+        if (held.ready()) {
+            n.drop();
+            return &held;
+        }
+        held = n;
+        return &held;
+    }
+};
+
 // The global-call helpers others reuse (method_getters.cc).
 PyObject* raise_name_error(PyObject* name);
 PyObject* load_global(PyObject* globals, PyObject* builtins, PyObject* global);
 PyObject* builtins_for(PyObject* globals);
-
-// A larger direct-mapped verdict cache than kVerdicts: about fifteen
-// property classes and twenty subsystem classes reach these getters.
-constexpr std::size_t kTypeVerdicts = 64;
-using TypeVerdicts = std::array<Verdict, kTypeVerdicts>;
-
-// `decide(t)` for type `t`, cached per valid version tag (dict_ok's rule).
-template <class Decide>
-bool type_verdict(TypeVerdicts& cache, PyTypeObject* t, Decide&& decide) {
-    unsigned int tag = valid_tag(t);
-    if (tag != 0) {
-        const Verdict& v = cache[tag % kTypeVerdicts];
-        if (v.tag == tag) return v.dict_ok;
-    }
-    const bool ok = decide(t);
-    tag = valid_tag(t);
-    if (tag != 0) cache[tag % kTypeVerdicts] = Verdict{tag, ok};
-    return ok;
-}
 
 // Does type `t` call the fixed getter `id` for `self.<name>()`? Its MRO
 // resolves the name to a fixed descriptor bound to `id` (found by its
 // PyMethodDef) whose class `t` is a subclass of, under object's
 // __getattribute__. Per type version, in `cache` (one per (name, id)).
 inline bool calls_own_fixed(TypeVerdicts& cache, PyTypeObject* t, PyObject* name, const char* id) {
-    return type_verdict(cache, t, [name, id](PyTypeObject* x) {
+    return cache.get(t, [name, id](PyTypeObject* x) {
         if (_PyType_Lookup(x, getattribute_name()) != object_getattribute()) return false;
         PyObject* found = _PyType_Lookup(x, name);
         if (found == nullptr || !Py_IS_TYPE(found, &PyMethodDescr_Type)) return false;
@@ -203,8 +299,10 @@ inline bool reaches_fixed(TypeVerdicts& cache, PyObject* self, PyObject* name, c
 #else
     if (!calls_own_fixed(cache, Py_TYPE(self), name, id)) return false;
     PyObject* d = k1_built_dict(self);
-    return d != nullptr && str_keys_only(d) && PyDict_GetItemWithError(d, name) == nullptr &&
-           !PyErr_Occurred();
+    const bool reached = d != nullptr && str_keys_only(d) &&
+                         PyDict_GetItemWithError(d, name) == nullptr && !PyErr_Occurred();
+    if (reached) fast_hit(kFastReachesFixed);
+    return reached;
 #endif
 }
 
@@ -257,7 +355,7 @@ struct FieldRef {
     cb::Field fid{};                // kScalar / kPoint / kOptTuple
     ScalarType scalar = ScalarType::kFloat;  // kScalar
     bool optional = false;          // kPoint
-    std::array<Verdict, kVerdicts> verdicts{};
+    Verdicts verdicts{};
 };
 
 struct RowScalar {
@@ -292,8 +390,15 @@ struct RowCallees {
     PyObject* isfinite = nullptr;    // math.isfinite
     PyObject* zero = nullptr;        // 0.0, the body's constant
     PyObject* index[3] = {nullptr, nullptr, nullptr};  // 0, 1, 2
+
+    // LazyHolder's interface (getters_rows.cc).
+    bool ready() const;
+    void drop();
+    int build();
 };
 
+// The callees (held for good), or nullptr with the import's error (tried
+// again next time).
 const RowCallees* row_callees();
 PyObject* radius_of(PyObject* r, PyObject* s);
 PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,

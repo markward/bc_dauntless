@@ -160,6 +160,7 @@ int planet_location(PyObject* obj, PyObject* xyz[3]) {
         if (exact_handle(x, &i, &g) && g_vec.point != nullptr &&
             g_vec.point == registered_point_type() && point_stock()) {
             Py_DECREF(x);
+            fast_hit(kFastStoreRead);
             try {
                 const std::array<double, 3> p = dauntless::transform_store().position(i, g);
                 v[0] = p[0];
@@ -216,35 +217,34 @@ PyObject* planet_world_radius(PyObject* obj) {
 struct HiddenFacts {
     PyObject* fn = nullptr;
     TypeVerdicts verdicts{};
+
+    bool ready() const { return fn != nullptr; }
+    void drop() { Py_CLEAR(fn); }
+    int build() {
+        PyObject* m = PyImport_ImportModule("engine.appc.objects");
+        PyObject* cls = m ? attr_of(m, "ObjectClass") : nullptr;
+        fn = cls && PyType_Check(cls)
+                 ? own_function(cls, PyModule_GetDict(m), "IsHidden", "ObjectClass.IsHidden",
+                                "k2 planet rows")
+                 : nullptr;
+        Py_XDECREF(cls);
+        Py_XDECREF(m);
+        return ready() ? 0 : -1;
+    }
 };
 
-HiddenFacts g_hidden_facts;
+LazyHolder<HiddenFacts> g_hidden_facts;
 
 FieldRef g_hidden{"engine.appc.objects", "ObjectClass", "_hidden", FieldKind::kDict};
 
 // The facts, or nullptr when they cannot be had (the caller makes the call;
 // the resolve's own error is cleared, never the body's: as property_facts).
 HiddenFacts* hidden_facts() {
-    if (g_hidden_facts.fn != nullptr) return &g_hidden_facts;
-    PyObject* m = PyImport_ImportModule("engine.appc.objects");
-    PyObject* cls = m ? attr_of(m, "ObjectClass") : nullptr;
-    PyObject* fn = cls && PyType_Check(cls)
-                       ? own_function(cls, PyModule_GetDict(m), "IsHidden",
-                                      "ObjectClass.IsHidden", "k2 planet rows")
-                       : nullptr;
-    Py_XDECREF(cls);
-    Py_XDECREF(m);
-    if (fn == nullptr) {
-        PyErr_Clear();
-        return nullptr;
-    }
-    // The import may have run Python that resolved them meanwhile.
-    if (g_hidden_facts.fn != nullptr) {
-        Py_DECREF(fn);
-        return &g_hidden_facts;
-    }
-    g_hidden_facts.fn = fn;
-    return &g_hidden_facts;
+    // The import may run Python that resolves them meanwhile: then those
+    // are kept (LazyHolder).
+    HiddenFacts* f = g_hidden_facts.get();
+    if (f == nullptr) PyErr_Clear();
+    return f;
 }
 
 // `bool(obj.IsHidden())`: 1, 0, or -1 with the error.
@@ -255,7 +255,7 @@ int planet_hidden(PyObject* obj) {
     // Platform: the verdict cache is unlocked on free-threaded builds.
     if (HiddenFacts* f = hidden_facts()) {
         PyObject* fn = f->fn;
-        const bool stock = type_verdict(f->verdicts, Py_TYPE(obj), [fn, name](PyTypeObject* x) {
+        const bool stock = f->verdicts.get(Py_TYPE(obj), [fn, name](PyTypeObject* x) {
             return _PyType_Lookup(x, getattribute_name()) == object_getattribute() &&
                    _PyType_Lookup(x, name) == fn;
         });
@@ -264,6 +264,7 @@ int planet_hidden(PyObject* obj) {
             if (PyDict_GetItemWithError(d, name) == nullptr) {
                 if (PyErr_Occurred()) return -1;
                 // The body: `return self._hidden`, then bool() of it.
+                fast_hit(kFastHiddenBody);
                 PyObject* v = dict_field(g_hidden, obj);
                 if (v == nullptr) return -1;
                 const int t = PyObject_IsTrue(v);

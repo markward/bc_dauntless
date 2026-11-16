@@ -9,6 +9,7 @@
 // substituted on an exact builtin), and an exact str's rfind and slices.
 #include "event_bus.h"
 
+#include "getters_internal.h"  // the helpers shared with the C getters
 #include "instance_dict.h"  // type_tag (the version-tag reader)
 #include "method_getters.h"  // slot_getter_function (the R3 destination read)
 
@@ -24,11 +25,9 @@ namespace {
 // at module init (host_bindings.cc), so an interning failure fails the
 // import (the integrated line's convention, method_getters' init_names;
 // final review M-4) and a verdict that cannot report an error never meets
-// a null name. `interned` stays retry-safe for a read before that.
-PyObject* interned(PyObject*& slot, const char* s) {
-    if (slot == nullptr) slot = PyUnicode_InternFromString(s);
-    return slot;
-}
+// a null name. `interned` (the C getters' own, getters_internal.h) stays
+// retry-safe for a read before that.
+using method_getters::detail::interned;
 #define EB_NAMES(X) \
     X(n_event_tables, "_event_tables") \
     X(n_get, "get") \
@@ -47,7 +46,6 @@ PyObject* interned(PyObject*& slot, const char* s) {
     X(n_py_wrapper, "_py_wrapper") \
     X(n_owner_gone, "_owner_gone") \
     X(n_log_broadcast_failure, "_log_broadcast_failure") \
-    X(n_getattribute, "__getattribute__") \
     X(n_dunder_name, "__name__") \
     X(n_obj_id, "_obj_id") \
     X(n_items, "items") \
@@ -665,13 +663,9 @@ PyObject* load_global(PyObject* name) {
 }
 
 // The builtins a function defined with `globals` gets (3.11
-// _PyEval_BuiltinsFromGlobals). A new reference.
-PyObject* builtins_for(PyObject* globals) {
-    PyObject* b = PyDict_GetItemString(globals, "__builtins__");
-    if (b == nullptr) return Py_NewRef(PyEval_GetBuiltins());
-    if (PyModule_Check(b)) return Py_NewRef(PyModule_GetDict(b));
-    return Py_NewRef(b);
-}
+// _PyEval_BuiltinsFromGlobals). A new reference. The C getters' own
+// (method_getters.cc).
+using method_getters::detail::builtins_for;
 
 // STORE_FAST: the new value in, then the old one released (which may run
 // a weakref callback or a finalizer, at the point the Python body did).
@@ -686,11 +680,11 @@ inline void store(PyObject*& slot, PyObject* v) {
 // reader, instance_dict.h's (Stage 4c fixes §1).
 using dauntless::host::type_tag;
 
-// object.__getattribute__ (borrowed; object's dict keeps it alive), set by
-// init_names() at module init.
-PyObject* g_object_getattribute = nullptr;
-
-PyObject* object_getattribute() { return g_object_getattribute; }
+// object.__getattribute__ (borrowed; object's dict keeps it alive): the C
+// getters' own (getters_internal.h), set by method_getters::init_names(),
+// which init_names() below makes sure has run.
+using method_getters::detail::getattribute_name;  // "__getattribute__"
+using method_getters::detail::object_getattribute;
 
 // ── Per-type-version verdicts (never per call) ────────────────────────────
 // Direct-mapped on the version tag, which CPython never reuses and moves on
@@ -709,7 +703,7 @@ struct DestMemo {
 DestMemo g_dest_memo[kMemo];
 
 PyCFunction decide_destination(PyTypeObject* t) {
-    if (_PyType_Lookup(t, n_getattribute()) != object_getattribute()) return nullptr;
+    if (_PyType_Lookup(t, getattribute_name()) != object_getattribute()) return nullptr;
     PyObject* d = _PyType_Lookup(t, n_get_destination());
     PyCFunction fn = method_getters::slot_getter_function(d);
     if (fn == nullptr) return nullptr;
@@ -753,7 +747,7 @@ WrapperMemo wrapper_verdict(PyTypeObject* t) {
     }
     WrapperMemo m;
     m.tag = tag;
-    m.get_py_wrapper = _PyType_Lookup(t, n_getattribute()) == object_getattribute() &&
+    m.get_py_wrapper = _PyType_Lookup(t, getattribute_name()) == object_getattribute() &&
                        _PyType_Lookup(t, n_get_py_wrapper()) == g_bus.get_py_wrapper;
     m.owner_gone = _PyType_Lookup(t, n_owner_gone()) == g_bus.owner_gone;
     if (tag != 0) g_wrapper_memo[tag % kMemo] = m;
@@ -2415,14 +2409,9 @@ int init_names() {
     if (fn() == nullptr) return -1;
     EB_NAMES(EB_INIT)
 #undef EB_INIT
-    if (g_object_getattribute == nullptr) {
-        g_object_getattribute = _PyType_Lookup(&PyBaseObject_Type, n_getattribute());
-        if (g_object_getattribute == nullptr) {
-            PyErr_SetString(PyExc_SystemError, "event_bus: object has no __getattribute__");
-            return -1;
-        }
-    }
-    return 0;
+    // object.__getattribute__ (object_getattribute): method_getters'
+    // init_names sets it, once (a second call changes nothing).
+    return method_getters::init_names();
 }
 
 PyObject* process_event(PyObject* self, PyObject* event) {

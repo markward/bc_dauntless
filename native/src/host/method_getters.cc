@@ -27,6 +27,8 @@ std::vector<std::unique_ptr<Def>>& defs() {
     return v;
 }
 
+std::uint64_t g_fast_hits[kFastSiteCount] = {};
+
 // NameError for `name`, as CPython's own (its `name` attribute set).
 // Returns nullptr.
 PyObject* raise_name_error(PyObject* name) {
@@ -96,43 +98,21 @@ struct Slot {
     PyObject* owner = nullptr;   // the class it was installed on (strong)
     PyObject* method = nullptr;  // the method name, str (strong)
     PyObject* attr = nullptr;    // the attribute it reads, interned str (strong)
-    std::array<Verdict, kVerdicts> verdicts{};
+    Verdicts verdicts{};
     std::uint64_t generation = 0;  // bumped by every install into this slot
 };
 
 Slot g_slots[kPool];
 std::size_t g_used = 0;
 
-bool dict_ok(Slot& s, PyTypeObject* t) { return dict_ok(s.verdicts, s.attr, t); }
+bool dict_ok(Slot& s, PyTypeObject* t) { return detail::dict_ok(s.verdicts, s.attr, t); }
 
 // A NEW reference to the instance-dict value when the shortcut answers,
-// else nullptr; `*err` when the dict lookup raised.
+// else nullptr; `*err` when the dict lookup raised (dict_shortcut).
 PyObject* from_dict(Slot& s, PyObject* self, bool* err) {
-    *err = false;
-#if defined(Py_GIL_DISABLED)
-    // Platform: the verdict cache is unlocked; free-threaded builds always
-    // take PyObject_GetAttr (and the dict helper cannot read their managed
-    // dicts anyway).
-    (void)s;
-    (void)self;
-    return nullptr;
-#else
-    // The dict first (our design, perf only): an instance whose managed
-    // dict was never built (an event, a timer, a fresh AI node) skips the
-    // verdict lookup.
-    PyObject* d = k1_built_dict(self);
-    if (d == nullptr) return nullptr;
-    if (!dict_ok(s, Py_TYPE(self)) || !str_keys_only(d)) return nullptr;
-    // Held across the lookup, and the value taken before it is let go, as
-    // _PyObject_GenericGetAttrWithDict does (str_keys_only means no Python
-    // runs here; this keeps the read safe without relying on it).
-    Py_INCREF(d);
-    PyObject* v = PyDict_GetItemWithError(d, s.attr);
-    Py_XINCREF(v);
-    if (v == nullptr && PyErr_Occurred()) *err = true;
-    Py_DECREF(d);
+    PyObject* v = dict_shortcut(s.verdicts, s.attr, self, err);
+    if (v != nullptr) fast_hit(kFastSlotDict);
     return v;
-#endif
 }
 
 // The getter: PyObject_GetAttr(self, attr), the dict read first where
@@ -669,6 +649,94 @@ PyObject* install_fixed_getter(PyObject*, PyObject* const* args, Py_ssize_t narg
     Py_RETURN_NONE;
 }
 
+// The names of the fast-path sites, in FastSite order (getters_internal.h).
+const char* const kFastSiteNames[] = {
+    "slot_dict",   "xform_dict",    "store_read",     "owned_fast",
+    "dict_field",  "ship_dict",     "bag_read",       "own_body",
+    "reaches_fixed", "point_doubles", "relpos_doubles", "hidden_body",
+};
+static_assert(sizeof(kFastSiteNames) / sizeof(kFastSiteNames[0]) == kFastSiteCount);
+
+// The call `_test_getter_fast_path` makes for `id`: a fixed getter (kFixed,
+// called as its descriptor calls it, receiver check aside) or one of the
+// roster reads (method_getters.h). A new reference, or nullptr with an
+// error (KeyError for an unknown id).
+PyObject* call_for_fast_path(PyObject* obj, const char* id, PyObject* id_obj,
+                             PyObject* const* rest, Py_ssize_t nrest) {
+    for (const Fixed& e : kFixed) {
+        if (std::strcmp(e.id, id) != 0) continue;
+        if (e.flags == METH_NOARGS || e.flags == METH_O) {
+            const Py_ssize_t want = e.flags == METH_O ? 1 : 0;
+            if (nrest != want) {
+                PyErr_Format(PyExc_TypeError, "%s takes %zd argument(s) (%zd given)", id,
+                             want, nrest);
+                return nullptr;
+            }
+            return e.fn(obj, want ? rest[0] : nullptr);
+        }
+        using FastKw = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
+        return reinterpret_cast<FastKw>(reinterpret_cast<void (*)()>(e.fn))(obj, rest, nrest,
+                                                                             nullptr);
+    }
+    if (nrest != 0) {
+        PyErr_Format(PyExc_TypeError, "%s takes no arguments", id);
+        return nullptr;
+    }
+    if (std::strcmp(id, "radius_positive") == 0) {
+        const int t = radius_positive(obj);
+        return t < 0 ? nullptr : PyBool_FromLong(t);
+    }
+    if (std::strcmp(id, "k2_planet_location") == 0) {
+        PyObject* xyz[3];
+        if (k2_planet_location(obj, xyz) < 0) return nullptr;
+        PyObject* t = PyTuple_Pack(3, xyz[0], xyz[1], xyz[2]);
+        for (PyObject* c : xyz) Py_DECREF(c);
+        return t;
+    }
+    if (std::strcmp(id, "k2_planet_world_radius") == 0) return k2_planet_world_radius(obj);
+    if (std::strcmp(id, "k2_planet_hidden") == 0) {
+        const int t = k2_planet_hidden(obj);
+        return t < 0 ? nullptr : PyBool_FromLong(t);
+    }
+    PyErr_Format(PyExc_KeyError, "_test_getter_fast_path: no getter %R", id_obj);
+    return nullptr;
+}
+
+// _test_getter_fast_path(obj, getter_id, *args) -> (result, sites): TEST
+// ONLY. The getter's call on `obj` and the fast-path sites it passed through
+// (kFastSiteNames, in that order): proof that the split units share their
+// caches and facts (tests/unit/test_getter_fast_paths.py).
+PyObject* test_getter_fast_path(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs < 2 || !PyUnicode_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "_test_getter_fast_path(obj, getter_id: str, *args)");
+        return nullptr;
+    }
+    const char* id = PyUnicode_AsUTF8(args[1]);
+    if (id == nullptr) return nullptr;
+    std::uint64_t before[kFastSiteCount];
+    std::memcpy(before, g_fast_hits, sizeof before);
+    PyObject* r = call_for_fast_path(args[0], id, args[1], args + 2, nargs - 2);
+    if (r == nullptr) return nullptr;
+    PyObject* sites = PyList_New(0);
+    for (int k = 0; sites != nullptr && k < kFastSiteCount; ++k) {
+        if (g_fast_hits[k] == before[k]) continue;
+        PyObject* n = PyUnicode_FromString(kFastSiteNames[k]);
+        if (n == nullptr || PyList_Append(sites, n) < 0) Py_CLEAR(sites);
+        Py_XDECREF(n);
+    }
+    if (sites == nullptr) {
+        Py_DECREF(r);
+        return nullptr;
+    }
+    PyObject* t = PyList_AsTuple(sites);
+    Py_DECREF(sites);
+    if (t == nullptr) {
+        Py_DECREF(r);
+        return nullptr;
+    }
+    return Py_BuildValue("(NN)", r, t);
+}
+
 // slot_getter_path(obj, cls, method_name) -> "dict" | "getattr": the path a
 // call of the getter installed as cls.method_name takes on `obj` now (the
 // same decision as the call; reads nothing it would not). Tests only.
@@ -809,6 +877,10 @@ PyMethodDef kDefs[] = {
      "event_bus_register(events_globals, wrapper_cls): hold events' namespace "
      "and the wrapper's stock GetPyWrapper / _owner_gone for the C AddEvent "
      "(event_bus.h; c_getters.register_event_bus)."},
+    {"_test_getter_fast_path", fast<test_getter_fast_path>(), METH_FASTCALL,
+     "_test_getter_fast_path(obj, getter_id, *args) -> (result, sites): TEST "
+     "ONLY. Calls the fixed getter (or roster read) `getter_id` on `obj` and "
+     "names the stock fast paths it took (method_getters.cc)."},
     {"method_getter_target", fast<method_getter_target>(), METH_FASTCALL,
      "method_getter_target(descr) -> None | (cls, method_name, reads): what "
      "an installed C getter descriptor calls (c_getters.install_all)."},

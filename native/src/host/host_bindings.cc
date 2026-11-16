@@ -8082,6 +8082,11 @@ struct TypeMemo {
     bool fast = false;
 };
 
+// How many radius reads the memo's fast verdict served (fast_radius past
+// its `m.fast` test). TEST ONLY (_test_prox_memo_hits): proof that a type
+// with no version tag never uses the memo (tests/unit/test_type_tag.py).
+std::uint64_t g_memo_fast_hits = 0;
+
 void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
     auto& h = host();
     m.type = t;
@@ -8112,6 +8117,7 @@ K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
         Py_DECREF(o);
     }
     if (!m.fast) return false;
+    ++g_memo_fast_hits;
     const Host& h = *m.host;
     if (h.radius_field->ob_type->tp_descr_get != nullptr ||
         h.scale_field->ob_type->tp_descr_get != nullptr)
@@ -8315,6 +8321,15 @@ PyMethodDef prox_near_def = {
     METH_FASTCALL,
     "prox_near(cand, px, py, pz, r): ProximityManager._near_objects_cached, "
     "radii and participation read natively from the engine's state."};
+
+PyObject* prox_memo_hits_fn(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(g_memo_fast_hits);
+}
+
+PyMethodDef prox_memo_hits_def = {
+    "_test_prox_memo_hits", &prox_memo_hits_fn, METH_NOARGS,
+    "_test_prox_memo_hits() -> int: TEST ONLY. How many radius reads "
+    "prox_near's per-call TypeMemo served from its fast verdict."};
 
 }  // namespace proxnear
 }  // namespace
@@ -16818,6 +16833,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.add_object("prox_near",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &proxnear::prox_near_def, nullptr, m.attr("__name__").ptr())));
+    m.add_object("_test_prox_memo_hits",
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &proxnear::prox_memo_hits_def, nullptr, m.attr("__name__").ptr())));
     m.add_object("point_copy",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &g_point_copy_def, nullptr,

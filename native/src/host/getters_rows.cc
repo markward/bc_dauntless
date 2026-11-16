@@ -36,41 +36,36 @@ FieldRef g_cloak_state{"engine.appc.subsystems", "CloakingSubsystem", "_cloak_st
 // The callees (held for good), or nullptr with the import's error (tried
 // again next time).
 const RowCallees* row_callees() {
-    static RowCallees c;
-    if (c.zero != nullptr) return &c;
-    RowCallees n;
+    static LazyHolder<RowCallees> c;
+    return c.get();
+}
+
+bool RowCallees::ready() const { return zero != nullptr; }
+
+void RowCallees::drop() {
+    Py_CLEAR(point_copy);
+    Py_CLEAR(tgpoint3);
+    Py_CLEAR(isfinite);
+    Py_CLEAR(zero);
+    for (PyObject*& i : index) Py_CLEAR(i);
+}
+
+int RowCallees::build() {
     PyObject* host = PyImport_ImportModule("_dauntless_host");
     PyObject* m = host ? PyImport_ImportModule("engine.appc.math") : nullptr;
     PyObject* math = m ? PyImport_ImportModule("math") : nullptr;
     if (math != nullptr) {
-        n.point_copy = attr_of(host, "point_copy");
-        n.tgpoint3 = n.point_copy ? attr_of(m, "TGPoint3") : nullptr;
-        n.isfinite = n.tgpoint3 ? attr_of(math, "isfinite") : nullptr;
-        bool ok = n.isfinite != nullptr;
-        for (int k = 0; ok && k < 3; ++k) ok = (n.index[k] = PyLong_FromLong(k)) != nullptr;
-        n.zero = ok ? PyFloat_FromDouble(0.0) : nullptr;
+        point_copy = attr_of(host, "point_copy");
+        tgpoint3 = point_copy ? attr_of(m, "TGPoint3") : nullptr;
+        isfinite = tgpoint3 ? attr_of(math, "isfinite") : nullptr;
+        bool ok = isfinite != nullptr;
+        for (int k = 0; ok && k < 3; ++k) ok = (index[k] = PyLong_FromLong(k)) != nullptr;
+        zero = ok ? PyFloat_FromDouble(0.0) : nullptr;
     }
     Py_XDECREF(math);
     Py_XDECREF(m);
     Py_XDECREF(host);
-    auto drop = [](RowCallees& x) {
-        Py_CLEAR(x.point_copy);
-        Py_CLEAR(x.tgpoint3);
-        Py_CLEAR(x.isfinite);
-        Py_CLEAR(x.zero);
-        for (PyObject*& i : x.index) Py_CLEAR(i);
-    };
-    if (n.zero == nullptr) {
-        drop(n);
-        return nullptr;
-    }
-    // The imports may have run Python that reached here and filled `c`.
-    if (c.zero != nullptr) {
-        drop(n);
-        return &c;
-    }
-    c = n;
-    return &c;
+    return ready() ? 0 : -1;
 }
 
 // ObjectClass.GetRadius's body after its two reads, on the values read: `if
@@ -212,7 +207,10 @@ PyObject* instance_dict_of(PyObject* self) {
 #if !defined(Py_GIL_DISABLED)
     if (g_ship_dict.state == 1 && field_type_fast(g_ship_dict, Py_TYPE(self))) {
         PyObject* d = k1_built_dict(self);
-        if (d != nullptr) return Py_NewRef(d);
+        if (d != nullptr) {
+            fast_hit(kFastShipDict);
+            return Py_NewRef(d);
+        }
     }
 #endif
     return PyObject_GetAttr(self, g_ship_dict.name_str);
@@ -347,33 +345,27 @@ struct ObjectsGlobals {
     PyObject* globals = nullptr;
     PyObject* builtins = nullptr;
     PyObject* threshold = nullptr;  // "DYING_THRESHOLD", interned
+
+    bool ready() const { return threshold != nullptr; }
+    void drop() {
+        Py_CLEAR(globals);
+        Py_CLEAR(builtins);
+        Py_CLEAR(threshold);
+    }
+    int build() {
+        PyObject* m = PyImport_ImportModule("engine.appc.objects");
+        if (m == nullptr) return -1;
+        globals = Py_NewRef(PyModule_GetDict(m));
+        Py_DECREF(m);
+        builtins = builtins_for(globals);
+        threshold = PyUnicode_InternFromString("DYING_THRESHOLD");
+        return ready() ? 0 : -1;
+    }
 };
 
 const ObjectsGlobals* objects_globals() {
-    static ObjectsGlobals g;
-    if (g.threshold != nullptr) return &g;
-    PyObject* m = PyImport_ImportModule("engine.appc.objects");
-    if (m == nullptr) return nullptr;
-    PyObject* globals = Py_NewRef(PyModule_GetDict(m));
-    Py_DECREF(m);
-    PyObject* builtins = builtins_for(globals);
-    PyObject* name = PyUnicode_InternFromString("DYING_THRESHOLD");
-    if (name == nullptr) {
-        Py_DECREF(builtins);
-        Py_DECREF(globals);
-        return nullptr;
-    }
-    // The import may have run Python that reached here and filled `g`.
-    if (g.threshold != nullptr) {
-        Py_DECREF(name);
-        Py_DECREF(builtins);
-        Py_DECREF(globals);
-        return &g;
-    }
-    g.globals = globals;
-    g.builtins = builtins;
-    g.threshold = name;
-    return &g;
+    static LazyHolder<ObjectsGlobals> g;
+    return g.get();
 }
 
 
@@ -469,6 +461,10 @@ struct PropertyFacts {
     PyObject* field_value = nullptr;     // "_field_value"
     PyObject* data = nullptr;            // "_data"
     TypeVerdicts verdicts{};
+
+    bool ready() const { return key != nullptr; }
+    void drop();
+    int build();
 };
 
 // "GetMaxCondition", interned, or nullptr with MemoryError (tried again
@@ -500,14 +496,14 @@ PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
 
 namespace {
 
-void drop_facts(PropertyFacts& x) {
-    Py_CLEAR(x.getattr_fn);
-    Py_CLEAR(x.field_value_fn);
-    Py_CLEAR(x.key);
-    Py_CLEAR(x.get_max);
-    Py_CLEAR(x.getattr_name);
-    Py_CLEAR(x.field_value);
-    Py_CLEAR(x.data);
+void PropertyFacts::drop() {
+    Py_CLEAR(getattr_fn);
+    Py_CLEAR(field_value_fn);
+    Py_CLEAR(key);
+    Py_CLEAR(get_max);
+    Py_CLEAR(getattr_name);
+    Py_CLEAR(field_value);
+    Py_CLEAR(data);
 }
 
 // The facts of TGModelProperty `cls` (its module's namespace `md`) into
@@ -536,11 +532,21 @@ int resolve_property_facts(PyObject* cls, PyObject* md, PropertyFacts* out) {
         ok = n.key != nullptr;
     }
     if (!ok) {
-        drop_facts(n);
+        n.drop();
         return -1;
     }
     *out = n;
     return 0;
+}
+
+// The lazy resolve: TGModelProperty from its module.
+int PropertyFacts::build() {
+    PyObject* m = PyImport_ImportModule("engine.appc.properties");
+    PyObject* cls = m ? attr_of(m, "TGModelProperty") : nullptr;
+    const int rc = cls ? resolve_property_facts(cls, PyModule_GetDict(m), this) : -1;
+    Py_XDECREF(cls);
+    Py_XDECREF(m);
+    return rc;
 }
 
 // The facts, held for good. Taken EAGERLY (our design): properties.py
@@ -548,7 +554,7 @@ int resolve_property_facts(PyObject* cls, PyObject* md, PropertyFacts* out) {
 // (c_getters.register_property_template -> condition_register_property),
 // so the held __getattr__ / _field_value are the pristine ones, and a later
 // patch is only ever seen as a per-type mismatch (the Python call).
-PropertyFacts g_property_facts;
+LazyHolder<PropertyFacts> g_property_facts;
 
 // The facts, or nullptr when they cannot be had: then the bag is never
 // read in C and every property is asked through Python. NEVER raises: the
@@ -557,24 +563,11 @@ PropertyFacts g_property_facts;
 // failure) clears the error it made itself and the caller makes the
 // body's own call (Task 5 review fix 1). No error is pending on entry.
 PropertyFacts* property_facts() {
-    if (g_property_facts.key != nullptr) return &g_property_facts;
-    PyObject* m = PyImport_ImportModule("engine.appc.properties");
-    PyObject* cls = m ? attr_of(m, "TGModelProperty") : nullptr;
-    PropertyFacts n;
-    const int rc = cls ? resolve_property_facts(cls, PyModule_GetDict(m), &n) : -1;
-    Py_XDECREF(cls);
-    Py_XDECREF(m);
-    if (rc < 0) {
-        PyErr_Clear();  // this resolve's own error, never the body's
-        return nullptr;
-    }
-    // The import may have run Python that registered the facts meanwhile.
-    if (g_property_facts.key != nullptr) {
-        drop_facts(n);
-        return &g_property_facts;
-    }
-    g_property_facts = n;
-    return &g_property_facts;
+    // The import may run Python that registers the facts meanwhile: then
+    // those are kept (LazyHolder).
+    PropertyFacts* f = g_property_facts.get();
+    if (f == nullptr) PyErr_Clear();  // this resolve's own error, never the body's
+    return f;
 }
 
 
@@ -604,8 +597,8 @@ PyObject* condition_register_property(PyObject*, PyObject* cls) {
     const int rc = resolve_property_facts(cls, PyModule_GetDict(m), &n);
     Py_DECREF(m);
     if (rc < 0) return nullptr;
-    drop_facts(g_property_facts);
-    g_property_facts = n;
+    g_property_facts.held.drop();
+    g_property_facts.held = n;
     Py_RETURN_NONE;
 }
 
@@ -625,7 +618,7 @@ int bag_max_condition(PyObject* prop, PyObject** pm) {
     PropertyFacts* f = property_facts();
     if (f == nullptr) return 0;
     PyTypeObject* t = Py_TYPE(prop);
-    const bool stock = type_verdict(f->verdicts, t, [f](PyTypeObject* x) {
+    const bool stock = f->verdicts.get(t, [f](PyTypeObject* x) {
         return x->tp_getattro == f->getattro &&
                _PyType_Lookup(x, getattribute_name()) == object_getattribute() &&
                _PyType_Lookup(x, f->get_max) == nullptr &&
@@ -645,6 +638,7 @@ int bag_max_condition(PyObject* prop, PyObject** pm) {
     if (data == nullptr || !PyDict_CheckExact(data)) return 0;
     // dict.get(key, None): the lookup a key's __eq__ may run is the body's
     // own (an exact dict's get cannot be replaced). Held across it.
+    fast_hit(kFastBagRead);
     Py_INCREF(data);
     PyObject* v = PyDict_GetItemWithError(data, f->key);
     Py_XINCREF(v);
@@ -710,23 +704,24 @@ struct CondConsts {
     PyObject* fzero = nullptr;
     PyObject* fone = nullptr;
     PyObject* izero = nullptr;
+
+    bool ready() const { return izero != nullptr; }
+    void drop() {
+        Py_CLEAR(fzero);
+        Py_CLEAR(fone);
+        Py_CLEAR(izero);
+    }
+    int build() {
+        fzero = PyFloat_FromDouble(0.0);
+        fone = fzero ? PyFloat_FromDouble(1.0) : nullptr;
+        izero = fone ? PyLong_FromLong(0) : nullptr;
+        return ready() ? 0 : -1;
+    }
 };
 
 const CondConsts* cond_consts() {
-    static CondConsts c;
-    if (c.izero != nullptr) return &c;
-    PyObject* a = PyFloat_FromDouble(0.0);
-    PyObject* b = a ? PyFloat_FromDouble(1.0) : nullptr;
-    PyObject* z = b ? PyLong_FromLong(0) : nullptr;
-    if (z == nullptr) {
-        Py_XDECREF(a);
-        Py_XDECREF(b);
-        return nullptr;
-    }
-    c.fzero = a;
-    c.fone = b;
-    c.izero = z;
-    return &c;
+    static LazyHolder<CondConsts> c;
+    return c.get();
 }
 
 // The truth of `a <op> b`, once: 1 / 0, -1 with an error. Two doubles
@@ -875,29 +870,26 @@ PyObject* get_max_condition(PyObject* self, PyObject*) {
 
 namespace {
 
-// Does type `t` call this very getter for `self.GetMaxCondition()`?
+// Does `self.GetMaxCondition()` reach this very getter? Per type version.
 TypeVerdicts g_own_max_verdicts{};
 
-bool calls_own_max_condition(PyTypeObject* t, PyObject* name) {
-    return calls_own_fixed(g_own_max_verdicts, t, name, "ShipSubsystem.GetMaxCondition");
-}
-
 // `self.GetMaxCondition()` into *out: this getter's body directly where the
-// call would reach it (no instance attribute of that name: the dict is
-// built, str-keyed, and lacks it), else the method call. 0, or -1.
+// call would reach it (reaches_fixed: the type resolves the name to this
+// fixed getter, and the instance dict -- built, str-keyed -- lacks it),
+// else the method call. 0, or -1.
 int call_max_condition(PyObject* self, Num* out) {
     PyObject* name = get_max_name();
     if (name == nullptr) return -1;
-#if !defined(Py_GIL_DISABLED)
-    if (calls_own_max_condition(Py_TYPE(self), name)) {
-        PyObject* d = k1_built_dict(self);
-        if (d != nullptr && str_keys_only(d) && PyDict_GetItemWithError(d, name) == nullptr) {
-            if (max_condition(self, out) < 0) return -1;
-            out->normalize();
-            return 0;
-        }
+    if (reaches_fixed(g_own_max_verdicts, self, name, "ShipSubsystem.GetMaxCondition")) {
+        fast_hit(kFastOwnBody);
+        if (max_condition(self, out) < 0) return -1;
+        out->normalize();
+        return 0;
     }
-#endif
+    // The instance dict's lookup raised. Unreachable (an exact-str key in a
+    // str-keyed dict compares in C), and the Task 3/4 rule
+    // (radius_value, planet_location).
+    if (PyErr_Occurred()) return -1;
     PyObject* r = PyObject_CallMethodNoArgs(self, name);
     if (r == nullptr) return -1;
     out->take(r);

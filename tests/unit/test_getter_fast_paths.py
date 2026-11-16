@@ -1,0 +1,167 @@
+"""The C getters' stock fast paths are TAKEN, not merely exact.
+
+native/src/host/method_getters.cc was split into getters_*.cc (Stage 4d
+Task 6; spec docs/superpowers/specs/2026-11-16-native-app-stage4d-main-
+design.md section 2.6). Every verdict cache, held fact and the descriptor
+list the fast paths read must be ONE object shared by those units: a copy
+per unit would still compile, and every answer would stay exact (the
+differentials could not see it), but a fast path deciding from another
+unit's empty copy would silently go generic. So this file asks which fast
+paths a call actually took.
+
+Test-only surface: ``_test_getter_fast_path(obj, getter_id, *args)`` calls
+the fixed getter ``getter_id`` (or one of the roster reads named below) on
+``obj`` and returns ``(result, sites)``: what the call returned and the
+names of the fast-path sites it passed through, in a fixed order. The
+roster reads: ``radius_positive``, ``k2_planet_location``,
+``k2_planet_world_radius``, ``k2_planet_hidden``.
+"""
+import pytest
+
+import _dauntless_host as _h
+
+from engine.appc.math import TGMatrix3, TGPoint3
+from engine.appc.planet import Planet
+from engine.appc.properties import SubsystemProperty
+from engine.appc.ships import ShipClass
+from engine.appc.subsystems import ShipSubsystem
+
+_SITES = ("slot_dict", "xform_dict", "store_read", "owned_fast", "dict_field",
+          "ship_dict", "bag_read", "own_body", "reaches_fixed",
+          "point_doubles", "relpos_doubles", "hidden_body")
+
+
+def _sites(obj, getter_id, *args):
+    out, sites = _h._test_getter_fast_path(obj, getter_id, *args)
+    assert set(sites) <= set(_SITES)
+    assert list(sites) == [s for s in _SITES if s in sites]  # the fixed order
+    return out, set(sites)
+
+
+def _ship():
+    s = ShipClass()
+    s.SetTranslateXYZ(1.0, 2.0, 3.0)
+    return s
+
+
+def _subsystem():
+    sub = ShipSubsystem("Sub")
+    sub._max_condition, sub._condition, sub._disabled_percentage = 100.0, 40.0, 0.5
+    prop = SubsystemProperty("Prop")
+    prop.SetMaxCondition(200.0)
+    sub.SetProperty(prop)
+    return sub
+
+
+# ── each unit's fast path, on a stock engine object ────────────────────────
+
+@pytest.mark.parametrize("getter_id", [
+    "ObjectClass.GetWorldLocation", "ObjectClass.GetTranslate",
+    "ObjectClass.GetWorldRotation", "ObjectClass.GetRotation",
+    "ObjectClass.GetWorldForwardTG", "ObjectClass.GetWorldLeftTG"])
+def test_store_getters_read_the_store_directly(getter_id):
+    ship = _ship()
+    method = getter_id.split(".")[1]
+    out, sites = _sites(ship, getter_id)
+    assert {"xform_dict", "store_read"} <= sites
+    assert out == getattr(ship, method)()
+
+
+def test_get_radius_reads_the_instance_dict():
+    ship = _ship()
+    ship.SetRadius(2.5)
+    out, sites = _sites(ship, "ObjectClass.GetRadius")
+    assert "dict_field" in sites
+    assert out == ship.GetRadius()
+
+
+@pytest.mark.parametrize("getter_id", [
+    "PhysicsObjectClass.GetVelocityTG", "PhysicsObjectClass.GetAccelerationTG",
+    "DamageableObject.IsDead", "DamageableObject.IsDying",
+    "DamageableObject.GetLifeTime"])
+def test_owned_reads_take_the_replica(getter_id):
+    ship = _ship()
+    method = getter_id.split(".")[1]
+    out, sites = _sites(ship, getter_id)
+    assert "owned_fast" in sites
+    assert out == getattr(ship, method)()
+
+
+def test_is_doing_in_system_warp_reads_both_dicts():
+    ship = _ship()
+    out, sites = _sites(ship, "ShipClass.IsDoingInSystemWarp")
+    assert {"dict_field", "ship_dict"} <= sites
+    assert out == ship.IsDoingInSystemWarp()
+
+
+def test_condition_percentage_runs_its_own_max_and_reads_the_bag():
+    sub = _subsystem()
+    out, sites = _sites(sub, "ShipSubsystem.GetConditionPercentage")
+    # own_body: `self.GetMaxCondition()` reached this unit's own getter,
+    # found through the descriptor list method_getters.cc fills at install.
+    assert {"own_body", "bag_read", "dict_field", "owned_fast"} <= sites
+    assert out == sub.GetConditionPercentage() == 0.2
+
+
+def test_relative_position_runs_in_doubles():
+    ship = _ship()
+    out, sites = _sites(ship, "ShipClass.GetRelativePositionInfo",
+                        TGPoint3(4.0, 6.0, 3.0))
+    assert {"reaches_fixed", "xform_dict", "store_read", "point_doubles",
+            "relpos_doubles"} <= sites
+    assert out[1] == ship.GetRelativePositionInfo(TGPoint3(4.0, 6.0, 3.0))[1] == 5.0
+
+
+def test_the_radius_filter_reaches_get_radius():
+    ship = _ship()
+    ship.SetRadius(1.0)
+    out, sites = _sites(ship, "radius_positive")
+    assert {"reaches_fixed", "dict_field"} <= sites
+    assert out is True
+
+
+def test_the_planet_rows_take_their_fast_paths():
+    p = Planet()
+    p.SetTranslateXYZ(7.0, 8.0, 9.0)
+    out, sites = _sites(p, "k2_planet_location")
+    assert {"reaches_fixed", "xform_dict", "store_read"} <= sites
+    assert out == (7.0, 8.0, 9.0)
+    out, sites = _sites(p, "k2_planet_world_radius")
+    assert {"reaches_fixed", "dict_field"} <= sites
+    assert out == float(p.GetRadius())
+    out, sites = _sites(p, "k2_planet_hidden")
+    assert {"hidden_body", "dict_field"} <= sites
+    assert out is False
+
+
+# ── the hook reports a generic call as generic ─────────────────────────────
+
+def test_an_override_is_reported_generic():
+    class Moved(ShipClass):
+        def GetWorldLocation(self):
+            return TGPoint3(0.0, 0.0, 0.0)
+
+        def GetWorldRotation(self):
+            return TGMatrix3().MakeIdentity()
+
+    ship = Moved()
+    out, sites = _sites(ship, "ShipClass.GetRelativePositionInfo",
+                        TGPoint3(3.0, 4.0, 0.0))
+    assert not {"reaches_fixed", "xform_dict", "store_read"} & sites
+    assert out[1] == ship.GetRelativePositionInfo(TGPoint3(3.0, 4.0, 0.0))[1] == 5.0
+
+
+def test_a_dict_with_a_non_str_key_is_reported_generic():
+    # A non-str key can run Python during a lookup: such a dict is never
+    # read directly (str_keys_only), so GetRadius asks PyObject_GetAttr.
+    ship = _ship()
+    ship.SetRadius(3.0)
+    ship.__dict__[1] = "a non-str key"
+    out, sites = _sites(ship, "ObjectClass.GetRadius")
+    assert "dict_field" not in sites
+    assert out == ship.GetRadius() == 3.0
+
+
+def test_an_unknown_id_is_a_key_error():
+    with pytest.raises(KeyError):
+        _h._test_getter_fast_path(_ship(), "NoSuch.Getter")

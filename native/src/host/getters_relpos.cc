@@ -123,7 +123,7 @@ bool point_stock() {
 #if defined(Py_GIL_DISABLED)
     return false;  // platform: the verdict cache is unlocked (as from_dict)
 #else
-    return g_vec.point != nullptr && type_verdict(g_point_verdicts, g_vec.point, point_type_stock);
+    return g_vec.point != nullptr && g_point_verdicts.get(g_vec.point, point_type_stock);
 #endif
 }
 
@@ -133,7 +133,7 @@ namespace {
 // builds stock too.
 bool col1_stock() {
     return g_vec.matrix != nullptr && point_stock() &&
-           type_verdict(g_matrix_verdicts, g_vec.matrix, matrix_type_stock);
+           g_matrix_verdicts.get(g_vec.matrix, matrix_type_stock);
 }
 
 // The three object slots at `off` of `o` as doubles, when all hold exact
@@ -153,8 +153,10 @@ bool slot_doubles(PyObject* o, const Py_ssize_t off[3], double v[3]) {
 
 // `o.x`, `o.y`, `o.z` as doubles, where provably the slots' floats.
 bool point_doubles(PyObject* o, double v[3]) {
-    return g_vec.point != nullptr && Py_IS_TYPE(o, g_vec.point) && point_stock() &&
-           slot_doubles(o, g_vec.xyz_off, v);
+    const bool have = g_vec.point != nullptr && Py_IS_TYPE(o, g_vec.point) && point_stock() &&
+                      slot_doubles(o, g_vec.xyz_off, v);
+    if (have) fast_hit(kFastPointDoubles);
+    return have;
 }
 
 namespace {
@@ -267,61 +269,53 @@ struct RelposConsts {
     PyObject* minus_one = nullptr;  // -1.0
     PyObject* int_one = nullptr;    // 1 (GetCol's argument)
     PyObject* acos = nullptr;       // math.acos
+
+    bool ready() const { return acos != nullptr; }
+    void drop() {
+        Py_CLEAR(globals);
+        Py_CLEAR(builtins);
+        Py_CLEAR(tgpoint3);
+        Py_CLEAR(get_world_location);
+        Py_CLEAR(get_world_rotation);
+        Py_CLEAR(length);
+        Py_CLEAR(get_col);
+        for (PyObject*& o : xyz) Py_CLEAR(o);
+        Py_CLEAR(tiny);
+        Py_CLEAR(zero);
+        Py_CLEAR(one);
+        Py_CLEAR(minus_one);
+        Py_CLEAR(int_one);
+        Py_CLEAR(acos);
+    }
+    int build() {
+        PyObject* ships = PyImport_ImportModule("engine.appc.ships");
+        PyObject* math = ships ? PyImport_ImportModule("math") : nullptr;
+        if (math != nullptr) {
+            globals = Py_NewRef(PyModule_GetDict(ships));
+            builtins = builtins_for(globals);
+            static const char* const kXyz[3] = {"x", "y", "z"};
+            (void)((tgpoint3 = PyUnicode_InternFromString("TGPoint3")) &&
+                   (get_world_location = PyUnicode_InternFromString("GetWorldLocation")) &&
+                   (get_world_rotation = PyUnicode_InternFromString("GetWorldRotation")) &&
+                   (length = PyUnicode_InternFromString("Length")) &&
+                   (get_col = PyUnicode_InternFromString("GetCol")) &&
+                   (xyz[0] = PyUnicode_InternFromString(kXyz[0])) &&
+                   (xyz[1] = PyUnicode_InternFromString(kXyz[1])) &&
+                   (xyz[2] = PyUnicode_InternFromString(kXyz[2])) &&
+                   (tiny = PyFloat_FromDouble(1e-9)) && (zero = PyFloat_FromDouble(0.0)) &&
+                   (one = PyFloat_FromDouble(1.0)) && (minus_one = PyFloat_FromDouble(-1.0)) &&
+                   (int_one = PyLong_FromLong(1)) &&
+                   (acos = PyObject_GetAttrString(math, "acos")));
+        }
+        Py_XDECREF(math);
+        Py_XDECREF(ships);
+        return ready() ? 0 : -1;
+    }
 };
 
 const RelposConsts* relpos_consts() {
-    static RelposConsts c;
-    if (c.acos != nullptr) return &c;
-    RelposConsts n;
-    PyObject* ships = PyImport_ImportModule("engine.appc.ships");
-    PyObject* math = ships ? PyImport_ImportModule("math") : nullptr;
-    bool ok = math != nullptr;
-    if (ok) {
-        n.globals = Py_NewRef(PyModule_GetDict(ships));
-        n.builtins = builtins_for(n.globals);
-        static const char* const kXyz[3] = {"x", "y", "z"};
-        ok = (n.tgpoint3 = PyUnicode_InternFromString("TGPoint3")) &&
-             (n.get_world_location = PyUnicode_InternFromString("GetWorldLocation")) &&
-             (n.get_world_rotation = PyUnicode_InternFromString("GetWorldRotation")) &&
-             (n.length = PyUnicode_InternFromString("Length")) &&
-             (n.get_col = PyUnicode_InternFromString("GetCol")) &&
-             (n.xyz[0] = PyUnicode_InternFromString(kXyz[0])) &&
-             (n.xyz[1] = PyUnicode_InternFromString(kXyz[1])) &&
-             (n.xyz[2] = PyUnicode_InternFromString(kXyz[2])) &&
-             (n.tiny = PyFloat_FromDouble(1e-9)) && (n.zero = PyFloat_FromDouble(0.0)) &&
-             (n.one = PyFloat_FromDouble(1.0)) && (n.minus_one = PyFloat_FromDouble(-1.0)) &&
-             (n.int_one = PyLong_FromLong(1)) &&
-             (n.acos = PyObject_GetAttrString(math, "acos"));
-    }
-    Py_XDECREF(math);
-    Py_XDECREF(ships);
-    auto drop = [](RelposConsts& x) {
-        Py_CLEAR(x.globals);
-        Py_CLEAR(x.builtins);
-        Py_CLEAR(x.tgpoint3);
-        Py_CLEAR(x.get_world_location);
-        Py_CLEAR(x.get_world_rotation);
-        Py_CLEAR(x.length);
-        Py_CLEAR(x.get_col);
-        for (PyObject*& o : x.xyz) Py_CLEAR(o);
-        Py_CLEAR(x.tiny);
-        Py_CLEAR(x.zero);
-        Py_CLEAR(x.one);
-        Py_CLEAR(x.minus_one);
-        Py_CLEAR(x.int_one);
-        Py_CLEAR(x.acos);
-    };
-    if (!ok) {
-        drop(n);
-        return nullptr;
-    }
-    // The imports run Python, which may have reached here and filled `c`.
-    if (c.acos != nullptr) {
-        drop(n);
-        return &c;
-    }
-    c = n;
-    return &c;
+    static LazyHolder<RelposConsts> c;
+    return c.get();
 }
 
 
@@ -360,6 +354,7 @@ int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
             out->obj.reset(store_position_x(x));  // the store getter's own way
         } else {
             Py_DECREF(x);
+            fast_hit(kFastStoreRead);
             try {
                 const std::array<double, 3> p = dauntless::transform_store().position(i, g);
                 out->v[0] = p[0];
@@ -393,6 +388,7 @@ int relpos_forward(PyObject* self, const RelposConsts& k, Pt* out) {
             rot.reset(store_rotation_x(x));  // the store getter's own way
         } else {
             Py_DECREF(x);
+            fast_hit(kFastStoreRead);
             double m[9];
             try {
                 const std::array<double, 9> r = dauntless::transform_store().rotation(i, g);
@@ -470,6 +466,7 @@ PyObject* get_relative_position_info(PyObject* self, PyObject* target) {
         // All doubles: point_doubles(target) proved the class stock, so
         // loc.x, TGPoint3(...), diff.Length() and diff.x are the plain
         // float operations below.
+        fast_hit(kFastRelposDoubles);
         const double d[3] = {t[0] - loc.v[0], t[1] - loc.v[1], t[2] - loc.v[2]};
         const double dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         diff.reset(make_point_nothrow(d[0], d[1], d[2]));

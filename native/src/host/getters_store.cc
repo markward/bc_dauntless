@@ -48,7 +48,7 @@ PyObject* g_xform_name = nullptr;
 
 PyObject* xform_name() { return interned(g_xform_name, "_xform"); }
 
-std::array<Verdict, kVerdicts> g_xform_verdicts{};
+Verdicts g_xform_verdicts{};
 
 
 }  // namespace
@@ -57,19 +57,13 @@ std::array<Verdict, kVerdicts> g_xform_verdicts{};
 PyObject* read_xform(PyObject* self) {
     PyObject* name = xform_name();
     if (name == nullptr) return nullptr;
-#if !defined(Py_GIL_DISABLED)
-    // Platform: the verdict cache is unlocked (as from_dict).
-    PyObject* d = k1_built_dict(self);
-    if (d != nullptr && dict_ok(g_xform_verdicts, name, Py_TYPE(self)) &&
-        str_keys_only(d)) {
-        Py_INCREF(d);
-        PyObject* v = PyDict_GetItemWithError(d, name);
-        Py_XINCREF(v);
-        Py_DECREF(d);
-        if (v != nullptr || PyErr_Occurred()) return v;
-        // A miss ran no Python: PyObject_GetAttr sees the same object.
+    bool err;
+    if (PyObject* v = dict_shortcut(g_xform_verdicts, name, self, &err)) {
+        fast_hit(kFastXformDict);
+        return v;
     }
-#endif
+    if (err) return nullptr;
+    // A miss ran no Python: PyObject_GetAttr sees the same object.
     return PyObject_GetAttr(self, name);
 }
 
@@ -113,48 +107,40 @@ struct StoreCallees {
     PyObject* store = nullptr;              // a NativeTransformStore(_dauntless_host)
     PyObject* get_rotation = nullptr;       // NativeTransformStore.get_rotation
     PyObject* get_rotation_col = nullptr;   // NativeTransformStore.get_rotation_col
+
+    bool ready() const { return get_rotation_col != nullptr; }
+    void drop() {
+        Py_CLEAR(transform_point);
+        Py_CLEAR(store);
+        Py_CLEAR(get_rotation);
+        Py_CLEAR(get_rotation_col);
+    }
+    int build() {
+        PyObject* host = PyImport_ImportModule("_dauntless_host");
+        PyObject* ts = host ? PyImport_ImportModule("engine.appc.transform_store") : nullptr;
+        PyObject* cls = ts ? PyObject_GetAttrString(ts, "NativeTransformStore") : nullptr;
+        // The class's own functions, not a bound method or an instance lookup.
+        PyObject* own = cls ? PyObject_GetAttrString(cls, "__dict__") : nullptr;
+        if (own != nullptr) {
+            transform_point = PyObject_GetAttrString(host, "transform_point");
+            store = transform_point ? PyObject_CallOneArg(cls, host) : nullptr;
+            get_rotation = store ? PyMapping_GetItemString(own, "get_rotation") : nullptr;
+            get_rotation_col =
+                get_rotation ? PyMapping_GetItemString(own, "get_rotation_col") : nullptr;
+        }
+        Py_XDECREF(own);
+        Py_XDECREF(cls);
+        Py_XDECREF(ts);
+        Py_XDECREF(host);
+        return ready() ? 0 : -1;
+    }
 };
 
 // The callees (held for good), or nullptr with the import's error (tried
 // again next time).
 const StoreCallees* store_callees() {
-    static StoreCallees c;
-    if (c.get_rotation_col != nullptr) return &c;
-    StoreCallees n;
-    PyObject* host = PyImport_ImportModule("_dauntless_host");
-    PyObject* ts = host ? PyImport_ImportModule("engine.appc.transform_store") : nullptr;
-    PyObject* cls = ts ? PyObject_GetAttrString(ts, "NativeTransformStore") : nullptr;
-    // The class's own functions, not a bound method or an instance lookup.
-    PyObject* own = cls ? PyObject_GetAttrString(cls, "__dict__") : nullptr;
-    if (own != nullptr) {
-        n.transform_point = PyObject_GetAttrString(host, "transform_point");
-        n.store = n.transform_point ? PyObject_CallOneArg(cls, host) : nullptr;
-        n.get_rotation = n.store ? PyMapping_GetItemString(own, "get_rotation") : nullptr;
-        n.get_rotation_col =
-            n.get_rotation ? PyMapping_GetItemString(own, "get_rotation_col") : nullptr;
-    }
-    Py_XDECREF(own);
-    Py_XDECREF(cls);
-    Py_XDECREF(ts);
-    Py_XDECREF(host);
-    auto drop = [](StoreCallees& x) {
-        Py_CLEAR(x.transform_point);
-        Py_CLEAR(x.store);
-        Py_CLEAR(x.get_rotation);
-        Py_CLEAR(x.get_rotation_col);
-    };
-    if (n.get_rotation_col == nullptr) {
-        drop(n);
-        return nullptr;
-    }
-    // The imports run Python, which may have reached here again and filled
-    // `c` already: keep that set and let this one go (no leak, no swap).
-    if (c.get_rotation_col != nullptr) {
-        drop(n);
-        return &c;
-    }
-    c = n;
-    return &c;
+    static LazyHolder<StoreCallees> c;
+    return c.get();
 }
 
 // `f(*x)`'s argument tuple, as CALL_FUNCTION_EX builds it (3.11
@@ -233,6 +219,7 @@ PyObject* store_position_x(PyObject* x) {
     std::uint32_t i, g;
     if (exact_handle(x, &i, &g)) {
         Py_DECREF(x);
+        fast_hit(kFastStoreRead);
         std::array<double, 3> p;
         try {
             p = dauntless::transform_store().position(i, g);
@@ -282,6 +269,7 @@ PyObject* store_rotation_x(PyObject* x) {
     double m[9];
     if (exact_handle(x, &i, &g)) {
         Py_DECREF(x);
+        fast_hit(kFastStoreRead);
         try {
             const std::array<double, 9> r = dauntless::transform_store().rotation(i, g);
             std::memcpy(m, r.data(), sizeof m);
@@ -328,6 +316,7 @@ PyObject* store_column(PyObject* self, PyObject*) {
     double v[3];
     if (exact_handle(x, &i, &g)) {
         Py_DECREF(x);
+        fast_hit(kFastStoreRead);
         try {
             const std::array<double, 3> r = dauntless::transform_store().rotation_col(i, g, Col);
             v[0] = r[0];
