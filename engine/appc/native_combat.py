@@ -292,6 +292,8 @@ _REQUIRED_BINDINGS = (
     # The native warp-state step (Stage 4d Task 5).
     "combat_warp_states_step", "combat_warp_sub_step",
     "combat_warp_in_constants",
+    # The 16 Hz event rates' native twins (Stage 4d final fix wave).
+    "combat_env_event_hz",
     # The part-slot sweep's candidates and the tick's ship list as objects
     # (Stage 4d Task 8).
     "combat_part_stale_ships", "combat_roster_object_list",
@@ -4922,7 +4924,12 @@ def resolve_stale_part_slots(ships) -> None:
     LATER ship stale (`_part_epoch` moved: a bump, a leaf learned, a cache
     forgotten) finds the rest again from the next index, as the old scan
     would have reached them stale. A pending handle already fresh leaves the
-    set (Stage 4d Task 8, our design)."""
+    set (Stage 4d Task 8, our design).
+
+    Cost: the re-scan is from the next index, so the native passes are
+    O(n^2) at worst, if EVERY resolution moved `_part_epoch`. Resolutions
+    that move it are rare (a bump, a leaf learned), so fine today (final
+    review m7)."""
     if not _enabled:
         return
     if _part_polled:

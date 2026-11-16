@@ -597,3 +597,13 @@ def test_the_host_runs_the_nebula_stage_then_radiation_each_tick():
     assert 0 <= loop < neb < rad
     assert "_nebula_tracker.inside_any(player)" in src
     assert "_nebula_tracker._inside" not in src
+
+
+def test_the_native_env_damage_rate_is_the_pythons():
+    """nebula_track.h's kEnvDamageEventHz is nebula_runtime.
+    ENV_DAMAGE_EVENT_HZ's twin (final review I3), and the frozen oracle's
+    copy agrees."""
+    import _dauntless_host as _h
+    assert (_h.combat_env_event_hz()[1]
+            == nebula_runtime.ENV_DAMAGE_EVENT_HZ)
+    assert oracle.ENV_DAMAGE_EVENT_HZ == nebula_runtime.ENV_DAMAGE_EVENT_HZ

@@ -1,6 +1,11 @@
 """The Stage 4 exit check (native App layer programme item 4; spec
-2026-11-16-native-app-stage4d-main §2.7): no per-tick or per-frame Python
-pass over ships remains on the sim path, except the ones named below.
+2026-11-16-native-app-stage4d-main §2.7, §6): no per-tick or per-frame
+Python pass over ships remains on the sim path outside the allowed DRIVERS
+below. Three of those drivers still carry per-ship Python in steady state,
+and the exit holds with them as NAMED exceptions (final review I1, ruled
+2026-11-16; each reason in DRIVERS says which): (a) the SDK timer walk,
+(b) the AI tree's engine glue per AI ship, (c) SDK-visible event
+deliveries.
 
 METHOD. A Python pass over ships is Python work whose size grows with the
 number of ships. So the same scene runs twice, through the host's own frame
@@ -18,14 +23,14 @@ took another branch more often is not: `_has_loop`).
 Each such line is attributed to the nearest DRIVER on its Python stack (the
 first match walking f_back):
 - an SDK frame (BC's scripts: the SDK drives it, not the engine's sim loop);
-- one of the DRIVERS below, each allowed with its reason (per event, per
-  timer, per SDK process, a 1 Hz cadence, the AI tree's Python nodes);
+- one of the DRIVERS below, each allowed with its reason (the three named
+  exceptions, per SDK process, a 1 Hz cadence);
 - otherwise "plain": engine Python on the sim path with no allowed driver.
 
-Every plain grower must be listed in REMAINING, the passes this check found at
-the Stage 4 exit and reported for a ruling (it does not fix them). A new
-per-ship Python pass fails here, naming itself; a REMAINING entry that no
-longer grows fails too, so the list cannot go stale.
+Every plain grower must be listed in REMAINING, a pass ruled to stay (the
+three this check found at the exit were made native by Task 8, so it is
+empty). A new per-ship Python pass fails here, naming itself; a REMAINING
+entry that no longer grows fails too, so the list cannot go stale.
 
 Also pinned: the four passes Stage 4d made native (defensive cloak, warp
 state, nebula tracker, radiation driver) and the AI walk's entry run every
@@ -88,19 +93,40 @@ GROWTH_FLOOR = ADDED
 # hands the walk to C++: its own lines must stay flat.
 DRIVERS = {
     ("engine/appc/effect_queue.py", "_drain"): (
-        True, "event time: one delivery per queued effect or SDK event "
-              "(the native stages' events, damage), never a walk over ships"),
+        True, "NAMED EXCEPTION (c), SDK-visible event deliveries: one "
+              "delivery per queued effect or event (the native stages' "
+              "events, damage), never a walk over ships -- but per EVENT "
+              "into SDK Python handlers, and some streams are per ship: in "
+              "an armed nebula every contained ship gets "
+              "ET_ENVIRONMENT_DAMAGE at 16 Hz (SDK-forced: BC raises it per "
+              "contained ship), whose delivery includes the radiation "
+              "listener's Python profile sample "
+              "(RadiationDriver.on_local_event; our design); in a "
+              "radiation zone RAD_ENV is the same 16 Hz per-ship stream "
+              "(our design; not exercised by this scene). Not removable "
+              "while the handlers are Python"),
     ("engine/appc/timers.py", "TGTimerManager.tick"): (
-        True, "per SDK timer (g_kTimerManager), not per ship"),
+        True, "NAMED EXCEPTION (a), the SDK timer walk: walks EVERY SDK "
+              "timer (g_kTimerManager) in Python each tick, and the SDK's "
+              "AI conditions make about one timer per AI ship, so it grows "
+              "with the fleet. Timers were ruled out of Stage 4 (4a spec "
+              "section 6); the walk is our design (BC's timer manager is "
+              "C++). Follow-up: native timer walk (4d spec section 6)"),
     ("engine/appc/time_slice.py", "TimeSliceProcessManager.tick"): (
         True, "per SDK TimeSliceProcess (g_kAIManager), not per ship"),
     ("engine/appc/sensor_contacts.py", "_sweep"): (
         True, "the player's 1 Hz sensor sweep over its own set "
               "(perf-cadences-and-latency.md): not per tick or frame"),
     ("engine/appc/ai_driver.py", "tick_all_ai"): (
-        False, "the AI walk is native (aitree.cc); it calls the SDK AI "
-               "tree's Python node objects, preprocessors and driver hooks "
-               "per AI ship -- SDK-driven; programme item 5, AI glue "
+        False, "NAMED EXCEPTION (b), the AI tree's engine glue per AI "
+               "ship: the AI walk is native (aitree.cc) and its own body "
+               "stays flat, but under it run, per AI ship, the SDK tree's "
+               "Python nodes, preprocessors and conditions (SDK-driven) "
+               "AND engine driver glue (owned-field reads, ids.implements, "
+               "ai_driver._sync_fire_script_target_subsystem / "
+               "_ensure_select_target_initialized, "
+               "ship_death._out_of_action, GetSubsystems, "
+               "ai_optimized._fire_update, ...): Stage 5, programme item 5 "
                "(CLAUDE.md Native AI tree engine row)"),
 }
 
@@ -321,7 +347,15 @@ def test_no_unlisted_python_pass_over_ships(runs):
 
 def test_every_remaining_pass_is_still_there(runs):
     """REMAINING cannot go stale: an every-tick entry that no longer grows
-    has been fixed; delete it."""
+    has been fixed; delete it. Vacuous while REMAINING is empty (since
+    Stage 4d Task 8), kept for the next ruled entry; its shape is checked
+    so a malformed entry cannot slip past the loop."""
+    for key, value in REMAINING.items():
+        assert (isinstance(key, tuple) and len(key) == 2
+                and all(isinstance(k, str) for k in key)), key
+        assert (isinstance(value, tuple) and len(value) == 2
+                and isinstance(value[0], bool)
+                and isinstance(value[1], str) and value[1]), (key, value)
     small, large = runs
     plain = {k[1] for k in _growth(small, large) if k[0] == "plain"}
     gone = [k for k, (every_tick, _why) in REMAINING.items()

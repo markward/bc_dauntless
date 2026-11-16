@@ -243,7 +243,8 @@ phases 0-5a took about three days).
    × nebula each tick in a set holding a nebula); and the pure-move split
    of `native/src/host/method_getters.cc` at the 4d tip (the two radiation
    and nebula tasks added after the 4c final review, 2026-11-16). Stage 4
-   exit: no per-tick Python pass over ships remains on the sim path.
+   exit: no per-tick Python pass over ships remains on the sim path (met
+   with three named exceptions, listed under the 2026-11-16 status below).
    **Out of Stage 4 (Mark 2026-11-16):** C++-owned set membership is
    deferred to a future project named "No mirrors" (retire the
    pre-configure mode, convert the ~94 remaining NativeField-family fields
@@ -261,17 +262,43 @@ phases 0-5a took about three days).
    combat_stress with 8 and with 16 AI ships (the same mix doubled, an
    armed nebula over the ring) through the host's own frame entry and counts
    the Python lines each engine function runs; it finds no per-tick or
-   per-frame Python pass over ships on the sim path; its `REMAINING` list is
-   empty. The three passes it found at the exit were made native by 4d
+   per-frame Python pass over ships on the sim path outside its allowed
+   drivers; its `REMAINING` list is empty. The three passes it found at the
+   exit were made native by 4d
    Task 8: the tick's ship list is built in C
    (`combat_roster_object_list`), K1's pump reads its row handles in C (K2's
    read), and `native_combat.resolve_stale_part_slots` finds its candidates
    by one C pass (`combat_part_stale_ships`). The 16-ship fight's every-call
    scan was the check's own fixture keeping the 8-ship run's ships alive,
-   pending, in no list; a fresh pending entry now leaves the set. Allowed,
-   each with its reason in the test: delivery per queued event,
-   per SDK timer and TimeSliceProcess, the player's 1 Hz sensor sweep, and
-   the AI tree's Python nodes (item 5). **Next:** the full gate
+   pending, in no list; a fresh pending entry now leaves the set.
+   **The exit holds with three NAMED exceptions** (final whole-branch
+   review I1, ruled 2026-11-16), each an allowed driver of the check
+   (`DRIVERS`, reason in the test) that still carries per-ship Python in
+   steady state:
+   (a) **the SDK timer walk.** `TGTimerManager.tick`
+   (`engine/appc/timers.py`) walks EVERY timer in Python every tick, and
+   the SDK's AI conditions make about one timer per AI ship, so it grows
+   with the fleet. Timers were ruled out of Stage 4 (4a spec §6); the walk
+   itself is our design (BC's timer manager is C++; the SDK only needs
+   timers to fire on time). Named follow-up: **"native timer walk"** (4d
+   spec §6 Follow-ups).
+   (b) **the AI tree's engine glue per AI ship**, under the native walk
+   (`tick_all_ai`): owned-field reads, `ids.implements`,
+   `ai_driver._sync_fire_script_target_subsystem`,
+   `_ensure_select_target_initialized`, `ship_death._out_of_action`,
+   `GetSubsystems`, `ai_optimized._fire_update` and the like. Engine
+   Python, not SDK nodes: item 5.
+   (c) **SDK-visible event deliveries**, per EVENT into SDK Python
+   handlers, not removable while the handlers are Python: in an armed
+   nebula every contained ship gets `ET_ENVIRONMENT_DAMAGE` at 16 Hz
+   (SDK-forced: BC raises it per contained ship, measured), and its
+   delivery includes the radiation listener's Python profile sample
+   (`RadiationDriver.on_local_event`: our design); in a radiation zone the
+   same 16 Hz per-ship RAD_ENV stream (our design: radiation departs from
+   BC). The exit scene has no radial profile, so the RAD_ENV path is not
+   measured by the check.
+   Also allowed, and not per-ship-per-tick: per SDK TimeSliceProcess, and
+   the player's 1 Hz sensor sweep. **Next:** the full gate
    (`scripts/gate_full.sh`, Mark), the census and sampler re-measure
    (Release), Mark's live test at the tip; then item 5, and item 7.
 5. **AI glue.** The tree walk is already native; what is left is the Python

@@ -52,6 +52,10 @@ struct Ship {
     double x, y, z;
 };
 
+// A linear search, so the step's membership tests are O(n^2) in the ships
+// of one nebula. Fine at 128 ships, and the vectors keep the oracle's
+// emission order; a census entry if fleets grow (final review m8; our
+// design).
 bool contains(const std::vector<int64_t>& v, int64_t h) {
     return std::find(v.begin(), v.end(), h) != v.end();
 }

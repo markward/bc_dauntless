@@ -868,3 +868,12 @@ def test_reset_works_with_the_mirror_switched_off(monkeypatch):
     monkeypatch.setattr(native_combat, "_enabled", True)
     assert d.active_outages() == {}
     assert not any(s._radiation_out for s in a.GetSubsystems())
+
+
+def test_the_native_event_rate_is_the_pythons():
+    """radiation_step.h's kEventHz is radiation.EVENT_HZ's twin: the native
+    step emits RAD_ENV at kEventHz while apply_chunk sizes each chunk from
+    EVENT_HZ, so one edited alone would silently change the drain rate
+    (final review I3). And the frozen oracle's copy agrees."""
+    assert _h.combat_env_event_hz()[0] == radiation.EVENT_HZ
+    assert oracle.EVENT_HZ == radiation.EVENT_HZ

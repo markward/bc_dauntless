@@ -4159,8 +4159,12 @@ PyObject* k2_scan_rows(PyObject* ships, PyObject* obj_kind,
 // Anything not decided here -- no plain instance dict, a handle that is not
 // an exact int -- is a candidate: the sweep re-reads every candidate as the
 // old scan read it, so it raises or skips exactly as that scan did. The
-// loop runs no Python code and allocates nothing (exact-int keys, dict
-// lookups); the result list is built after it.
+// loop runs no Python code (exact-int keys, dict lookups); the result list
+// is built after it. It is NOT allocation-free: the candidate indexes go in
+// a std::vector, and on CPython 3.11+ k2_dict_of builds the instance dict
+// of a managed-dict object whose dict was never asked for (instance_dict.h;
+// platform). A registered ship's dict is built at registration (the mirror
+// fields write obj.__dict__), so in practice that build never happens here.
 PyObject* part_stale_ships(PyObject* ships, Py_ssize_t start,
                            PyObject* resolved, PyObject* gen,
                            PyObject* pending) {
@@ -19258,6 +19262,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(DEWARP_DRIVE_SECONDS, _LAND_EPSILON, WES_NOT_WARPING, "
               "DIRECTION_WORLD_SPACE, DYING_THRESHOLD): warp_in_step.h's "
               "twins of the Python constants (pinned equal by a test).");
+        m.def("combat_env_event_hz",
+              [] {
+                  return py::make_tuple(cb::radiation::kEventHz,
+                                        cb::nebula::kEnvDamageEventHz);
+              },
+              "(radiation EVENT_HZ, nebula ENV_DAMAGE_EVENT_HZ): "
+              "radiation_step.h's and nebula_track.h's twins of the "
+              "Python 16 Hz event rates (pinned equal by tests).");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
         // with the tick. GIL held: one short copy, mirror unwritten. With
