@@ -61,11 +61,12 @@
 - [ ] Build; run the new file + recon §C list + warp_in files + test_native_ai_ab.py + test_golden_fights.py + ctest + tree guards → commit.
 
 ### Task 6: split `method_getters.cc`
-**Files:** per recon §D; CMake exact-fp list + tree guard `tests/tools/test_exact_fp_sources.py`; test hook `getter_fast_path(obj, id)` (test-only) + a test that the fast path is taken for stock ships and a forced tag failure skips the TypeMemo; event_bus.cc duplicate helpers folded where identical.
+**Files:** per recon §D; CMake exact-fp list + tree guard `tests/tools/test_exact_fp_sources.py`; test hook `getter_fast_path(obj, id)` (test-only) + a test that the fast path is taken for stock ships; a test-only hit counter on proxnear's TypeMemo (host_bindings.cc `m.fast = tag != 0 && ...`) re-proving that a forced tag failure skips it (lost at integration, 454473625); an event-bus differential case under a forced tag failure; event_bus.cc duplicate helpers folded where identical.
 - [ ] Commit 1 pure move (build + the 4a/4b/4c getter files + event-bus differential + ctest green, no behaviour change).
 - [ ] Commit 2 folds (+ the hook test failing first).
 - [ ] Run the same set + tree guards → commit.
 
 ### Task 7: docs and the Stage 4 exit check
 - [ ] A test `tests/unit/test_stage4_exit_no_python_ship_pass.py` (or a reviewed list in the spec Outcome) that enumerates the per-tick / per-frame sim-path call sites and asserts none walks ships in Python (e.g. a frame-trace probe over one combat_stress-shaped in-process tick counting Python frames inside `iter_ships` / `_objects` iteration on the tick path).
+- [ ] The stubs stream's leftover doc minors (integration review I1): engine/core/app_surface.py docstring — an out-of-engine class named like a BC class IS mapped by name (bc_classes_of), not "adds nothing" (M3); characters.py `_NullMenuClass` (~1771) no longer has "the full (inert) menu surface" (M1); notes on a two-base mod class failing at definition (M2) and copy.copy carrying `_obj_id` (M5); the stubs spec §6 Outcome's two missing notes (M6); the stub-heatmap line (M7).
 - [ ] CLAUDE.md rows (Passive/Native motion/Native AI tree defensive, Radial system profile, nebula), programme item 4 status incl. the "No mirrors" project, `motion-law.md` warp-in mode, `perf-cadences-and-latency.md` if anything moved, event-inventory rows; spec Outcome. Run tests/docs → commit.
