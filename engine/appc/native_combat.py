@@ -131,19 +131,6 @@ RGBA = "rgba"
 OFFSET = "offset"
 #: NativeField type for MetaNebula ``_spheres``: a list of (x, y, z, r).
 SPHERES = "spheres"
-#: NativeField type for a TGPoint3-or-None the motion kernel reads (kernel M).
-#: No engine field uses it since Stage 4d Task 4: ShipClass's
-#: _current_angular_velocity, _drift_velocity and
-#: _target_angular_velocity_setpoint (Stage 3c) and
-#: PhysicsObjectClass._angular_velocity (4d) are OwnedPoints. None pushes
-#: [] (state 0), a TGPoint3 [x, y, z] (state 1), anything else [0.0] * 4
-#: (state 2: unrepresentable, kernel M refuses the row: Stage 3c).
-#: Never drops the row. The row keeps ``<name>_state`` beside the vector.
-#: KNOWN, NOT GUARDED: a TGPoint3's components are float()ed, so a string
-#: written straight into one (``p.x = "1"``) mirrors as a number where
-#: Python would raise; TGPoint3's own setters store floats, and no engine
-#: writer does this.
-POINT_OR_NONE = "point or none"
 #: NativeField type for an int-or-None (``TorpedoSystem._selected_slot``):
 #: None pushes -1 (slots are never negative).
 OPT_INT = "opt int"
@@ -170,14 +157,13 @@ _PUSH_CODE_NAMES = {float: "PUSH_FLOAT", int: "PUSH_INT", bool: "PUSH_BOOL",
 # Setter validation (Stage 3e, spec 2026-11-14 §2.1; our design): the value
 # types a NativeField of each type accepts with no check, because its row
 # encodes every value of them. A type absent here is checked by the field's
-# _validate; a type in _TOTAL_TYPES encodes every value (POINT_OR_NONE maps
-# any other value to unrepresentable, IS_TRUE tests `is True`), so it is
-# never checked. RGBA and OFFSET map a value of the wrong shape to unset but
+# _validate; a type in _TOTAL_TYPES encodes every value (IS_TRUE tests
+# `is True`), so it is never checked. RGBA and OFFSET map a value of the wrong shape to unset but
 # are checked all the same (final fix wave): a colour holding an int past
 # float's range, or a TGPoint3 whose component float() refuses, raises at
 # the setter, before anything is written.
 _TRUSTED = {float: (float, bool), bool: (bool, int, float, type(None))}
-_TOTAL_TYPES = (IS_TRUE, POINT_OR_NONE)
+_TOTAL_TYPES = (IS_TRUE,)
 _push_codes: dict = {}
 
 
@@ -817,7 +803,7 @@ class NativeField:
     z, r) float()s for SPHERES, an iterable of int()s within int64 for list
     and set; RGBA and OFFSET every value but a 4-tuple of numbers float()
     refuses (an int past its range) and a TGPoint3 whose components float()
-    refuses (any other value is unset); IS_TRUE and POINT_OR_NONE, and a
+    refuses (any other value is unset); IS_TRUE, and a
     subclass whose encoding is total (`_total`), take every value. The value
     is stored as given."""
 
@@ -911,15 +897,6 @@ class NativeField:
             if isinstance(value, TGPoint3):
                 return [float(value.x), float(value.y), float(value.z)]
             return []
-        if t is POINT_OR_NONE:
-            if value is None:
-                return []
-            if isinstance(value, TGPoint3):
-                try:
-                    return [float(value.x), float(value.y), float(value.z)]
-                except (TypeError, ValueError, OverflowError):
-                    pass
-            return [0.0, 0.0, 0.0, 0.0]
         if t is VEC3:
             if value is None:
                 return []
@@ -953,7 +930,7 @@ class NativeField:
             fn = _h.combat_set_f
         elif t is list or t is set:
             fn = _h.combat_set_ids
-        elif t is VEC3 or t is OFFSET or t is POINT_OR_NONE or t is RGBA:
+        elif t is VEC3 or t is OFFSET or t is RGBA:
             fn = _h.combat_set_fv
         else:
             fn = _h.combat_set_i
@@ -969,9 +946,7 @@ class NativeField:
         if self._type is set:
             return sorted(set(v)) == mirrored
         if self._type is VEC3 or self._type is OFFSET \
-                or self._type is POINT_OR_NONE or self._type is RGBA:
-            # A point-or-none dumps by its state: None, its 3 doubles, or 4
-            # zeros (combat_dump), so the vector alone decides the state.
+                or self._type is RGBA:
             if mirrored is None:
                 return v == []
             return _hexes(v) == _hexes(mirrored)

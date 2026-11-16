@@ -693,10 +693,13 @@ class PhysicsObjectClass(ObjectClass):
         self._angular_space = int(space)
 
     def GetAngularVelocity(self, space: int = DIRECTION_WORLD_SPACE) -> TGPoint3:
-        return TGPoint3(self._angular_velocity.x, self._angular_velocity.y, self._angular_velocity.z)
+        # One read: the owned spin is a native read and a fresh TGPoint3.
+        w = self._angular_velocity
+        return TGPoint3(w.x, w.y, w.z)
 
     def GetAngularVelocityTG(self) -> TGPoint3:
-        return TGPoint3(self._angular_velocity.x, self._angular_velocity.y, self._angular_velocity.z)
+        w = self._angular_velocity
+        return TGPoint3(w.x, w.y, w.z)
 
     # ── Mass / inertia ────────────────────────────────────────────────────────
 

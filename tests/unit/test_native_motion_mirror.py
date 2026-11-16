@@ -61,7 +61,7 @@ def _hex(values):
 # ── The encodings, spelled out independently ─────────────────────────────────
 
 def _point(value):
-    """(dumped vector, state) for a POINT_OR_NONE value."""
+    """(dumped vector, state) for a point-or-none row value."""
     if value is None:
         return None, 0
     if isinstance(value, TGPoint3):
