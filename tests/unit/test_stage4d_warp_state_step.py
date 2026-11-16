@@ -526,8 +526,11 @@ def test_set_warp_state_zero_mid_transition_cancels_it():
 _SUB_METHODS = ("step_dewarp_drive", "tick_transition", "_hold_ship",
                 "_end_dewarp_drive", "GetParentShip", "_climb_to_ship")
 _SUB_CONSTANTS = ("DEWARP_DRIVE_SECONDS", "_LAND_EPSILON", "WES_NOT_WARPING")
+# The hold writes the velocity the way the Python hold does, through the
+# engine's publish (_publish_velocity), not the SDK's SetVelocity.
 _SHIP_METHODS = ("IsDead", "IsDying", "GetContainingSet", "SetTranslate",
-                 "SetMatrixRotation", "SetVelocity", "SetAngularVelocity")
+                 "SetMatrixRotation", "_publish_velocity",
+                 "SetAngularVelocity")
 
 
 _OTHER_VALUE = {"DEWARP_DRIVE_SECONDS": 3.0, "_LAND_EPSILON": 1e-6,
@@ -581,6 +584,23 @@ def test_a_parent_class_overriding_a_replaced_method_is_refused(name):
     warp_state.tick_warp_states(DT)
     assert _refusals()["not_stock"] == n + 1
     assert _dump(sub) == before
+
+
+def test_a_parent_class_overriding_set_velocity_still_slides():
+    """The hold never calls the SDK's SetVelocity (it is a hard set of the
+    motion law's vector: ShipClass.SetVelocity), so a class overriding it
+    is stepped, not refused."""
+    cls = _odd(ShipClass, "SetVelocity")
+    s = cls()
+    s.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(s, "odd")
+    sub = s.GetWarpEngineSubsystem()
+    sub.SetPlacement(PlacementObject())
+    sub.SetWarpState(W.WES_WARPING)
+    sub.TransitionToState(W.WES_DEWARP_INITIATED)
+    n = _refusals()["not_stock"]
+    warp_state.tick_warp_states(DT)
+    assert _refusals()["not_stock"] == n
 
 
 def test_a_rock_keeps_its_own_stock_set_angular_velocity():

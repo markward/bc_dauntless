@@ -2343,7 +2343,7 @@ _STOCK_DEFENSIVE_SHIP = tuple(
 _STOCK_WARP_HOLD = tuple(
     (name, getattr(ShipClass, name))
     for name in ("IsDead", "IsDying", "GetContainingSet", "SetTranslate",
-                 "SetMatrixRotation", "SetVelocity"))
+                 "SetMatrixRotation", "_publish_velocity"))
 _STOCK_SET_ANGULAR_VELOCITY = getattr(ShipClass, "SetAngularVelocity")
 
 

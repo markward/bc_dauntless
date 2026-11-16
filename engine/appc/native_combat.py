@@ -4409,7 +4409,7 @@ def _warp_hold_stock(cls) -> int:
     """The native warp-state step's R5 flag for an Object class (Stage 4d
     Task 5, ruling R5; our design), per type: 1 for a ShipClass keeping the
     methods the slide's guards and hold stand in for (IsDead, IsDying,
-    GetContainingSet, SetTranslate, SetMatrixRotation, SetVelocity, as
+    GetContainingSet, SetTranslate, SetMatrixRotation, _publish_velocity, as
     ships._STOCK_WARP_HOLD captured them at import, and SetAngularVelocity,
     PhysicsObjectClass's or RockClass's own: the same writes), else 0. A
     slide whose parent's flag is 0 is REFUSED (counted, logged once)."""
