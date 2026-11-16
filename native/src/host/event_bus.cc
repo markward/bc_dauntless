@@ -9,6 +9,7 @@
 // substituted on an exact builtin), and an exact str's rfind and slices.
 #include "event_bus.h"
 
+#include "instance_dict.h"  // type_tag (the version-tag reader)
 #include "method_getters.h"  // slot_getter_function (the R3 destination read)
 
 #include <frameobject.h>  // PyFrame_New (keep_locals_with_traceback)
@@ -667,19 +668,10 @@ inline void store(PyObject*& slot, PyObject* v) {
     Py_XDECREF(old);
 }
 
-// `t`'s version tag, assigned if it has none; 0 when none can be. Platform:
-// 3.11 keeps a stale tag after PyType_Modified and marks validity with
-// Py_TPFLAGS_VALID_VERSION_TAG; 3.12+ zeroes the tag itself.
-unsigned int type_tag(PyTypeObject* t) {
-#if PY_VERSION_HEX >= 0x030C0000
-    if (t->tp_version_tag == 0) (void)_PyType_Lookup(t, n_getattribute());
-    return t->tp_version_tag;
-#else
-    if ((t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) == 0)
-        (void)_PyType_Lookup(t, n_getattribute());
-    return (t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) != 0 ? t->tp_version_tag : 0u;
-#endif
-}
+// `t`'s version tag, assigned if it has none; 0 when none can be (every
+// memo below then misses and decides afresh: exact). The one version-aware
+// reader, instance_dict.h's (Stage 4c fixes §1).
+using dauntless::host::type_tag;
 
 PyObject* object_getattribute() {
     static PyObject* f = _PyType_Lookup(&PyBaseObject_Type, n_getattribute());
