@@ -1790,6 +1790,10 @@ def test_the_non_interruptable_bypass():
     # Stage 5a Task 2; compared in the node state every tick).
     assert len(set(_states(rec, "_interruptable"))) == 2, \
         set(_states(rec, "_interruptable"))
+    # ... and the bypass decision was taken on many ticks: the node was
+    # non-interruptable in at least 20 of the compared snapshots.
+    held = [v for v in _states(rec, "_interruptable") if not v]
+    assert len(held) >= 20, len(held)
     assert _count(rec, "script.PreUpdate") >= 3, rec.calls()
     updates = [m for m in _marks(rec, "focus in Update") if m[0] == "Inner"]
     assert len(updates) >= 30, updates
@@ -2065,7 +2069,8 @@ def _sink_scene(patched=None, breakdown=False):
             orig = getattr(drv, patched)
 
             def through(*a, _orig=orig, _name=patched):
-                awd.mark(owner, "patched", _name)
+                if awd.glue_gate(_name, a):
+                    awd.mark(owner, "patched", _name)
                 return _orig(*a)
             mp.setattr(drv, patched, through)
         s1 = _ship("P")
@@ -2098,9 +2103,8 @@ def _sink_scene(patched=None, breakdown=False):
             1, _sleaf(s3, "SkipLeaf", owner=owner, interval=0.03))),
             owner=owner, interval=0.04)
         # SelectTarget-shaped (a callable DamageEvent, a bound pCodeAI), so
-        # _ensure_select_target_initialized is called; already initialised.
+        # _ensure_select_target_initialized is called; sentinel unset.
         skip._preprocessing_instance.DamageEvent = lambda pEvent: None
-        skip._preprocessing_instance._dauntless_codeaiset_done = True
         _install(s3, _plist(s3, "KRoot", (1, skip)))
 
         s4 = _ship("N")
@@ -2676,11 +2680,15 @@ def test_the_preprocessor_arity_cache_paths():
 class _SelectLike(Pre):
     """A SelectTarget-shaped preprocessor: a callable DamageEvent and a bound
     pCodeAI, so _tick_preprocessing calls _ensure_select_target_initialized.
-    Already initialised, so the real one returns at once."""
+    Uninitialised (the sentinel is never set: the scene's flaky stand-in
+    does not call the real one), so both walkers call it every visit; also
+    FireScript-shaped (`lWeapons`, `idTargetedSubsystem` in its own
+    __dict__), so `_sync_fire_script_target_subsystem` is called too."""
 
     def __init__(self, ai, **kw):
         super().__init__(ai, **kw)
-        self._dauntless_codeaiset_done = True
+        self.lWeapons = []
+        self.__dict__["idTargetedSubsystem"] = None
 
     def DamageEvent(self, pEvent):
         return None
@@ -2694,18 +2702,25 @@ def _glue_escape_scene(mp):
     counts = Counter()
     ships = []
 
-    def flaky(name, nth, orig):
+    def flaky(name, nth, glue, orig):
+        # Counts and raises only for a call the native walk would make
+        # (awd.glue_gate): the frozen oracle calls both names
+        # unconditionally. `_ensure`'s stand-in never calls the real one, so
+        # the sentinel stays unset and both sides call it every visit.
         def fn(*a):
+            if not awd.glue_gate(glue, a):
+                return orig(*a)
             counts[name] += 1
             if counts[name] == nth:
                 raise _Boom(name)
-            return orig(*a)
+            return None if orig is None else orig(*a)
         return fn
     mp.setattr(drv, "_sync_fire_script_target_subsystem",
-               flaky("_sync_fire", 5, drv._sync_fire_script_target_subsystem))
+               flaky("_sync_fire", 5, "_sync_fire_script_target_subsystem",
+                     drv._sync_fire_script_target_subsystem))
     mp.setattr(drv, "_ensure_select_target_initialized",
-               flaky("_ensure_select", 9,
-                     drv._ensure_select_target_initialized))
+               flaky("_ensure_select", 9, "_ensure_select_target_initialized",
+                     None))
     s1 = _ship("Sel")
     pre = _ai().PreprocessingAI_Create(s1, "SelPre")
     pre._preprocessing_instance = _SelectLike(pre, interval=0.05)

@@ -202,6 +202,19 @@ _NODE_METHODS = ("SetActive", "SetInactive", "ForceUpdate", "Reset")
 _HOOKS = ("Update", "GetNextUpdateTime", "GotFocus", "LostFocus", "Reset")
 
 
+def glue_gate(name, args):
+    """Would the native walk call the glue function `name` with `args`?
+    Mirrors the C gate (aitree.cc preprocessing_impl): the callee's own
+    early-out statements. Any other name: always."""
+    if name == "_ensure_select_target_initialized":
+        return not getattr(args[0], "_dauntless_codeaiset_done", False)
+    if name == "_sync_fire_script_target_subsystem":
+        inst = args[0]
+        return bool(hasattr(inst, "lWeapons")
+                    and "idTargetedSubsystem" in getattr(inst, "__dict__", {}))
+    return True
+
+
 class _Recorder:
     def __init__(self, mp, scene):
         self.mp = mp
@@ -438,10 +451,15 @@ class _Recorder:
         from engine.appc import ai_driver
         mp = self.mp
 
-        def glue(mod, attr, name, who_of):
+        def glue(mod, attr, name, who_of, gated=False):
             orig = getattr(mod, attr)
 
             def wrapped(*args, **kwargs):
+                if gated and not glue_gate(name, args):
+                    # Stage 5a Task 3: the native walk decides these two in
+                    # C and does not call; the oracle does, so an entry the
+                    # C gate would have refused calls through unlogged.
+                    return orig(*args, **kwargs)
                 return self._record(name, who_of(args), orig, args, kwargs)
             wrapped._diff_wrapped = True
             mp.setattr(mod, attr, wrapped)
@@ -452,9 +470,9 @@ class _Recorder:
         # so it is compared by its effect: which nodes ran (their calls and
         # states), and `root.GetShip`, the walk marker (_wrap_root).
         glue(ai_driver, "_ensure_select_target_initialized",
-             "_ensure_select_target_initialized", lambda a: None)
+             "_ensure_select_target_initialized", lambda a: None, gated=True)
         glue(ai_driver, "_sync_fire_script_target_subsystem",
-             "_sync_fire_script_target_subsystem", lambda a: None)
+             "_sync_fire_script_target_subsystem", lambda a: None, gated=True)
         glue(ai_driver, "fire_ai_done", "fire_ai_done",
              lambda a: a[1] if len(a) > 1 else None)
         glue(random, "choice", "random.choice", lambda a: None)

@@ -161,6 +161,9 @@ struct Names {
     PyObject* interruptable;         // "_interruptable"
     PyObject* last_preprocess_status; // "_last_preprocess_status"
     PyObject* sync_fire;             // "_sync_fire_script_target_subsystem"
+    PyObject* codeaiset_done;        // "_dauntless_codeaiset_done"
+    PyObject* lweapons;              // "lWeapons"
+    PyObject* id_targeted_sub;       // "idTargetedSubsystem"
     PyObject* ps_normal;             // "PS_NORMAL"
     PyObject* ps_skip_active;        // "PS_SKIP_ACTIVE"
     PyObject* ps_skip_dormant;       // "PS_SKIP_DORMANT"
@@ -296,6 +299,9 @@ const Names* names() {
         {&n->interruptable, "_interruptable"},
         {&n->last_preprocess_status, "_last_preprocess_status"},
         {&n->sync_fire, "_sync_fire_script_target_subsystem"},
+        {&n->codeaiset_done, "_dauntless_codeaiset_done"},
+        {&n->lweapons, "lWeapons"},
+        {&n->id_targeted_sub, "idTargetedSubsystem"},
         {&n->ps_normal, "PS_NORMAL"},
         {&n->ps_skip_active, "PS_SKIP_ACTIVE"},
         {&n->ps_skip_dormant, "PS_SKIP_DORMANT"},
@@ -3447,6 +3453,16 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             if (!pc) return nullptr;
             go = pc.get() != Py_None;
         }
+        // Stage 5a Task 3: the callee's first statement, `if getattr(inst,
+        // "_dauntless_codeaiset_done", False): return`, decided here; the
+        // body stays Python and is called by name when the gate passes.
+        if (go) {
+            Ref done(getattr_or(f.inst.get(), n->codeaiset_done, Py_False));
+            if (!done) return nullptr;
+            const int t = PyObject_IsTrue(done.get());
+            if (t < 0) return nullptr;
+            go = !t;
+        }
         if (go) {
             Ref fn(load_global(c.g, n->ensure_select));
             if (!fn) return nullptr;
@@ -3580,11 +3596,31 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         // ai._last_preprocess_status = result
         if (PyObject_SetAttr(ai, n->last_preprocess_status, f.result.get()) < 0) return nullptr;
         // _sync_fire_script_target_subsystem(inst)
+        // Stage 5a Task 3: the callee's first two statements decided here
+        // (`hasattr(inst, "lWeapons")`, then `"idTargetedSubsystem" in
+        // getattr(inst, "__dict__", {})`); the body stays Python.
         {
-            Ref fn(load_global(c.g, n->sync_fire));
-            if (!fn) return nullptr;
-            Ref r(PyObject_CallOneArg(fn.get(), f.inst.get()));
-            if (!r) return nullptr;
+            int go;
+            {
+                PyObject* w = nullptr;
+                go = lookup_attr(f.inst.get(), n->lweapons, &w);
+                Py_XDECREF(w);
+                if (go < 0) return nullptr;
+            }
+            if (go) {
+                Ref empty(PyDict_New());
+                if (!empty) return nullptr;
+                Ref d(getattr_or(f.inst.get(), n->dict, empty.get()));
+                if (!d) return nullptr;
+                go = PySequence_Contains(d.get(), n->id_targeted_sub);
+                if (go < 0) return nullptr;
+            }
+            if (go) {
+                Ref fn(load_global(c.g, n->sync_fire));
+                if (!fn) return nullptr;
+                Ref r(PyObject_CallOneArg(fn.get(), f.inst.get()));
+                if (!r) return nullptr;
+            }
         }
         // next_update_fn = getattr(inst, "GetNextUpdateTime", None)
         {

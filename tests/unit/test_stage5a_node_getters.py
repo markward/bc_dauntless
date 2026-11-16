@@ -144,14 +144,14 @@ def test_a_class_attribute_and_a_property_are_read_as_python_reads_them(
     setattr(WithProperty, attr,
             property(lambda self: "yes", lambda self, v: None))
     node = WithProperty(None, "p")
-    assert getattr(node, method)() == 1
+    assert _assert_same(node, method) == ("value", int, 1)
 
     class WithClassAttr(ArtificialIntelligence):
         pass
     node = WithClassAttr(None, "c")
     del node.__dict__[attr]
     setattr(WithClassAttr, attr, 0)
-    assert getattr(node, method)() == 0
+    assert _assert_same(node, method) == ("value", int, 0)
 
 
 @pytest.mark.parametrize("method,attr", _PAIRS)
