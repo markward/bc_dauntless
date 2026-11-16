@@ -86,7 +86,7 @@
 // S3, THE ROOT END. Each reconciler runs natively while its global is the
 // stock one (`_STOCK_WALK`), else it is called; the native bodies call
 // `_dispatch_lost_focus` and `_focus_instance_of` through the same gate, and
-// every LostFocus / GotFocus through `_run_script_step`. The order is
+// call every LostFocus / GotFocus as a script step (below). The order is
 // Python's: LostFocus in the root's previous `_focused_preprocessors` order,
 // GotFocus in arrival (`_pending_got_focus`) order, SetInactive in the
 // previous `_active_nodes` order, SetActive in reached order. The two
@@ -123,16 +123,25 @@
 // same; the timings carry one Python frame per node that the walk does not
 // have with the breakdown off. A diagnostic only.
 //
-// `_run_script_step` is CALLED BACK, never reproduced: its `except
-// Exception`, the `_last_script_error` record, the once-per-(node ID,
-// exception type) report and its printed traceback stay one Python body that
-// both walkers share, so they cannot drift; it runs only for a script step
-// (the whole walk made about 82 k Python callbacks in 3,246 ticks at 128
-// ships, C-438), so its one frame per step costs little next to the script
-// it runs. The `lambda: bound(game_time + 1.0)` _tick_preprocessing
-// hands it for a dEndTime preprocessor is a small native callable holding the
-// two values the lambda's cells hold and adding when called (inside the try,
-// as the lambda does).
+// THE SCRIPT STEP (native App layer Stage 5a Task 4; our design, the SDK
+// cannot see it). The walk calls each SDK script entry point itself (a leaf
+// Update, a preprocessor method, a GotFocus / LostFocus hook), with no
+// `_run_script_step` frame; for a dEndTime preprocessor it computes
+// `game_time + 1.0` inside the guarded region, as the old lambda did. On
+// success Python is not entered beyond the script. On an error that is an
+// Exception (`except Exception as exc:`), the walk attaches the traceback,
+// makes it the exception being handled (PyErr_SetHandledException, the
+// previous one restored afterwards, so `sys.exc_info()` and the
+// `__context__` of anything the report raises are what Python's `except`
+// block gives), calls the module global
+// `_report_script_error(ai, type(exc), exc, exc.__traceback__)`, by name at
+// the call (spec R8 class ii), and goes on with None. The policy (the
+// `_last_script_error` record, the once-per-(node ID, exception type)
+// report, the printed traceback, `traceback.print_exception` so the SDK
+// script's frames show) stays that one Python body, shared with
+// `_run_script_step`, which the oracle and any Python caller still use. A
+// BaseException that is not an Exception propagates, unreported. An error
+// raised by the report propagates.
 //
 // THE DEATH CHECK (native App layer Stage 5a Task 1; our design, the SDK
 // cannot see the call). `_dispatch_ai`'s `ship_death._out_of_action(ship)`
@@ -256,6 +265,13 @@
 //    node whose `_script_instance` is set, so an override or instance
 //    attribute of either is not seen there (the Appc contract). Neither has
 //    an override in engine/ or the SDK's node classes.
+//  - The script step (Stage 5a Task 4): a reported script error's
+//    traceback has no `_run_script_step` frame (it starts at the script's
+//    own frame), and a script call that raises before entering a Python
+//    frame (a wrong-arity call, a C callable) reports with `tb` None, so no
+//    "Traceback" block is printed for it. A patched `_run_script_step` is
+//    not seen by the walk; `_report_script_error` is. The step adds no
+//    Python frame, so the recursion limit counts one level fewer per step.
 //  - On an exception, Python keeps the frame's locals alive through the
 //    traceback (the frame object) until the caller's `except` clause ends;
 //    the native roster releases them before it returns the error. A

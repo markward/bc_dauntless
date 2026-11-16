@@ -75,3 +75,175 @@ def test_raising_preprocessor_does_not_stop_the_other_ship(capfd):
     captured = capfd.readouterr()
     assert captured.out == ""
     assert "[ai] Bad node 'PP' raised AttributeError: GetChildTargets — continuing" in captured.err
+
+
+# ── Stage 5a Task 4: the walk calls the script itself; Python only reports ──
+#
+# The native walk calls each SDK script entry point directly (no
+# `_run_script_step` frame) and enters Python only to report an `Exception`,
+# through `ai_driver._report_script_error` looked up by module-global name.
+# Today's policy is unchanged (our design): record, dedup, header, traceback.
+
+import sys
+
+import pytest
+
+from engine.appc import ai_driver
+from engine.appc.ai import PlainAI
+
+
+def _plain(ship_name="A", node_name="Boom", inst=None, cls=PlainAI):
+    App.g_kSetManager._sets.clear()
+    pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
+    ship = _ship(pSet, ship_name)
+    node = cls(ship, node_name)
+    node._script_instance = inst if inst is not None else _Boom()
+    return node
+
+
+def _raise(*_a, **_k):
+    raise AssertionError("the walk entered _run_script_step")
+
+
+def test_the_traceback_shows_the_script_frame(capfd):
+    plain = _plain()
+    tick_ai(plain, 0.0)
+    err = capfd.readouterr().err
+    assert "Traceback (most recent call last)" in err
+    assert "in Update" in err
+    assert 'raise RuntimeError("scripted failure")' in err
+
+
+def test_the_walk_does_not_enter_run_script_step(monkeypatch, capfd):
+    monkeypatch.setattr(ai_driver, "_run_script_step", _raise)
+    raising = _plain()
+    assert tick_ai(raising, 0.0) == ArtificialIntelligence.US_ACTIVE
+    assert raising._script_instance.calls == 1
+    assert raising._last_script_error == ("RuntimeError", "scripted failure")
+
+    class _Fine:
+        def __init__(self): self.calls = 0
+        def Update(self):
+            self.calls += 1
+            return ArtificialIntelligence.US_DONE
+    fine = _plain(node_name="Fine", inst=_Fine())
+    assert tick_ai(fine, 0.0) == ArtificialIntelligence.US_DONE
+    assert fine._script_instance.calls == 1
+
+
+def test_the_walk_reports_through_the_module_global(monkeypatch):
+    seen = []
+
+    def spy(ai, exc_type, exc, tb):
+        # Called inside the handled-exception window, as Python's `except`.
+        seen.append((ai, exc_type, exc, tb, sys.exc_info()[1]))
+        return "ignored"
+    monkeypatch.setattr(ai_driver, "_report_script_error", spy)
+    plain = _plain()
+    assert tick_ai(plain, 0.0) == ArtificialIntelligence.US_ACTIVE
+    [(ai, exc_type, exc, tb, handled)] = seen
+    assert ai is plain and exc_type is RuntimeError
+    assert isinstance(exc, RuntimeError) and str(exc) == "scripted failure"
+    assert tb is exc.__traceback__ and tb is not None
+    assert handled is exc
+    # The handled exception is restored once the report returns.
+    assert sys.exc_info() == (None, None, None)
+
+
+def test_the_handled_exception_of_an_outer_except_is_restored():
+    plain = _plain()
+    try:
+        raise ValueError("outer")
+    except ValueError as outer:
+        tick_ai(plain, 0.0)
+        assert sys.exc_info()[1] is outer
+    assert plain._last_script_error == ("RuntimeError", "scripted failure")
+
+
+class _Stop(BaseException):
+    pass
+
+
+def test_a_base_exception_escapes_unrecorded(capfd):
+    class _Stopper:
+        def Update(self):
+            raise _Stop("halt")
+    plain = _plain(inst=_Stopper())
+    with pytest.raises(_Stop):
+        tick_ai(plain, 0.0)
+    # ai.py initialises the record eagerly to None; the escape leaves it so.
+    assert plain._last_script_error is None
+    assert not ai_driver._reported_script_errors
+    assert capfd.readouterr().err == ""
+
+
+def test_a_dendtime_preprocessor_gets_game_time_plus_one():
+    got = []
+
+    class _OneArg:
+        def Update(self, dEndTime):
+            got.append(dEndTime)
+            return PreprocessingAI.PS_NORMAL
+    pp = PreprocessingAI_Create(ShipClass(), "PP")
+    pp.SetPreprocessingMethod(_OneArg(), "Update")
+    tick_ai(pp, 1)                       # an int game time: the 1.0 is a float
+    assert got == [2.0] and type(got[0]) is float
+
+
+def test_an_error_in_the_reporter_chains_the_script_error(capfd):
+    class _BadName(PlainAI):
+        def GetName(self):
+            raise KeyError("name")
+    plain = _plain(cls=_BadName)
+    with pytest.raises(KeyError) as info:
+        tick_ai(plain, 0.0)
+    ctx = info.value.__context__
+    assert isinstance(ctx, RuntimeError) and str(ctx) == "scripted failure"
+    assert plain._last_script_error == ("RuntimeError", "scripted failure")
+    assert sys.exc_info() == (None, None, None)
+
+
+def test_a_raising_got_focus_is_reported_once(capfd):
+    class _Focus:
+        def __init__(self): self.updates = 0
+        def GotFocus(self):
+            raise ValueError("focus failure")
+        def Update(self, dEndTime):
+            self.updates += 1
+            return PreprocessingAI.PS_NORMAL
+    App.g_kSetManager._sets.clear()
+    pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
+    ship = _ship(pSet, "F")
+    inst = _Focus()
+    pp = PreprocessingAI_Create(ship, "Focus")
+    pp.SetPreprocessingMethod(inst, "Update")
+    for t in (0.0, 1.0, 2.0):
+        tick_ai(pp, t)
+    assert inst.updates == 3
+    assert pp._last_script_error == ("ValueError", "focus failure")
+    err = capfd.readouterr().err
+    assert err.count("[ai] F node 'Focus' raised ValueError: focus failure — continuing") == 1
+    assert "in GotFocus" in err
+
+
+def test_run_script_step_keeps_the_policy_for_python_callers(capfd):
+    plain = _plain()
+    assert ai_driver._run_script_step(plain, lambda: 7) == 7
+    assert ai_driver._run_script_step(plain, plain._script_instance.Update) is None
+    assert plain._last_script_error == ("RuntimeError", "scripted failure")
+    err = capfd.readouterr().err
+    assert "[ai] A node 'Boom' raised RuntimeError: scripted failure — continuing" in err
+    assert 'raise RuntimeError("scripted failure")' in err
+    assert "in _run_script_step" in err
+    with pytest.raises(_Stop):
+        ai_driver._run_script_step(plain, lambda: (_ for _ in ()).throw(_Stop()))
+
+
+def test_run_script_step_reports_through_report_script_error(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ai_driver, "_report_script_error",
+                        lambda ai, t, e, tb: seen.append((ai, t, e, tb)))
+    plain = _plain()
+    assert ai_driver._run_script_step(plain, plain._script_instance.Update) is None
+    [(ai, t, e, tb)] = seen
+    assert ai is plain and t is RuntimeError and tb is e.__traceback__

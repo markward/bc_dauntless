@@ -115,13 +115,12 @@ def _timed_dispatch(handler, ai, game_time):
 _reported_script_errors: set = set()
 
 
-def _run_script_step(ai, call):
-    """Run one SDK script entry point (a leaf Update, a preprocessor method, or
-    a GotFocus/LostFocus hook) under BC's policy: a Python exception is
-    reported and the frame continues. Returns the call's result, or None on
-    failure -- every caller already maps None to "no status change"
-    (US_ACTIVE / PS_NORMAL) or simply ignores the return value (the focus
-    hooks).
+def _report_script_error(ai, exc_type, exc, tb):
+    """Report one SDK script entry point's `Exception` (a leaf Update, a
+    preprocessor method, or a GotFocus/LostFocus hook) under BC's policy: the
+    error is reported and the frame continues. The caller maps the step's
+    result to None, which every walk site reads as "no status change"
+    (US_ACTIVE / PS_NORMAL) or ignores (the focus hooks).
 
     The failure is recorded on the node for inspection (the AI inspector may
     surface it later) and reported UNCONDITIONALLY -- header line and
@@ -129,26 +128,46 @@ def _run_script_step(ai, call):
     embedded interpreter printed every script traceback to its own console;
     this matches events.py's `_log_broadcast_failure` policy for the same
     reason: a silently-swallowed script crash is worse than a noisy log.
+
+    The native walk (aitree.cc) calls the script itself and calls this, by
+    module-global name, only for an error that is an `Exception`, with that
+    exception set as the one being handled (so `sys.exc_info()` and an error
+    raised here chain as in an `except` block); a BaseException that is not
+    an Exception propagates unreported (Stage 5a Task 4; our design). The
+    traceback is printed from `tb` so the SDK script's frames show.
+    """
+    ai._last_script_error = (exc_type.__name__, str(exc))
+    key = (ai.GetID(), exc_type.__name__)
+    if key not in _reported_script_errors:
+        _reported_script_errors.add(key)
+        import sys
+        import traceback
+        ship = ai.GetShip()
+        name = ship.GetName() if ship is not None and hasattr(ship, "GetName") else "?"
+        print(f"[ai] {name} node '{ai.GetName()}' raised "
+              f"{exc_type.__name__}: {exc} — continuing", file=sys.stderr)
+        traceback.print_exception(exc_type, exc, tb, file=sys.stderr)
+
+
+def _run_script_step(ai, call):
+    """Run one SDK script entry point under `_report_script_error`'s policy.
+    Returns the call's result, or None after a reported `Exception`.
+
+    The native walk no longer calls this (it calls the script directly and
+    reports through `_report_script_error`, Stage 5a Task 4); it stays the
+    name for Python callers and the frozen walker oracle
+    (tests/helpers/ai_walker_oracle.py), on the same reporter.
     """
     try:
         return call()
     except Exception as exc:                     # noqa: BLE001 -- policy
-        ai._last_script_error = (type(exc).__name__, str(exc))
-        key = (ai.GetID(), type(exc).__name__)
-        if key not in _reported_script_errors:
-            _reported_script_errors.add(key)
-            import sys
-            import traceback
-            ship = ai.GetShip()
-            name = ship.GetName() if ship is not None and hasattr(ship, "GetName") else "?"
-            print(f"[ai] {name} node '{ai.GetName()}' raised "
-                  f"{type(exc).__name__}: {exc} — continuing", file=sys.stderr)
-            traceback.print_exc(file=sys.stderr)
+        _report_script_error(ai, type(exc), exc, exc.__traceback__)
         return None
 
 
 def reset_script_error_log() -> None:
-    """Clear the per-(node id, exception type) dedup log for _run_script_step.
+    """Clear the per-(node id, exception type) dedup log for
+    _report_script_error.
 
     node ids are recycled across missions (ArtificialIntelligence._next_id is
     process-lifetime but test/mission-scoped node objects are not), so a

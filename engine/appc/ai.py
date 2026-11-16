@@ -449,12 +449,13 @@ class ArtificialIntelligence:
         # reached this node on the active path this tick", set/cleared by
         # SetActive()/SetInactive() below.
         self._is_active_in_tree: bool = False
-        # Per-node script-exception record, set by ai_driver._run_script_step
-        # when this node's SDK script call (leaf Update, preprocessor method,
-        # GotFocus/LostFocus) raises. (type_name, message), or None when no
-        # error has occurred. Recorded for inspection (the AI inspector may
-        # surface it later); always eagerly initialised so a reader always
-        # finds it.
+        # Per-node script-exception record, set by
+        # ai_driver._report_script_error (from the native walk, or from
+        # _run_script_step for Python callers) when this node's SDK script
+        # call (leaf Update, preprocessor method, GotFocus/LostFocus) raises.
+        # (type_name, message), or None when no error has occurred. Recorded
+        # for inspection (the AI inspector may surface it later); always
+        # eagerly initialised so a reader always finds it.
         self._last_script_error: "tuple | None" = None
         type(self)._allocate_id(self)
 

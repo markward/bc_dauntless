@@ -545,6 +545,12 @@ def test_exceptions_escaping_the_walk_and_swallowed_ones():
     errors = rec.ticks[-1][1]["errors"]
     assert any(k[1] == "_Boom" for k in errors), errors      # swallowed once
     assert len([k for k in errors if k[1] == "_Boom"]) == 1
+    # Stage 5a Task 4: every swallowed raise goes through the module global
+    # `_report_script_error` on both sides (logged by the harness).
+    reports = {e[3] for e in rec.log()
+               if e[:2] == ("call", "_report_script_error")}
+    assert reports == {("tuple", "_Boom", "Update")}, reports
+    assert _count(rec, "_report_script_error") > 1     # reported every tick
 
 
 # ── nested root walks ────────────────────────────────────────────────────────
@@ -2127,7 +2133,7 @@ def test_every_stock_handler_runs_natively():
 _PATCHABLE = (
     "tick_ai", "_dispatch_ai", "_resolve_dispatch", "_tick_preprocessing",
     "_dispatch_priority_child", "_queue_got_focus", "_focus_instance_of",
-    "_retain_subtree_focus", "_note_due", "_note_due_ret", "_run_script_step",
+    "_retain_subtree_focus", "_note_due", "_note_due_ret",
     "_refresh_conditional_status", "_condition_statuses", "_any_condition",
     "_eval_conditional", "_activate_builder", "_reconcile_focus",
     "_flush_pending_got_focus", "_reconcile_active", "_dispatch_lost_focus",

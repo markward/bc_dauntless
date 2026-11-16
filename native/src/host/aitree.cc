@@ -118,7 +118,7 @@ struct Names {
     PyObject* get_script_instance;   // "GetScriptInstance"
     PyObject* update;                // "Update"
     PyObject* get_next_update_time;  // "GetNextUpdateTime"
-    PyObject* run_script_step;       // "_run_script_step"
+    PyObject* report_script_error;   // "_report_script_error"
     PyObject* note_due;              // "_note_due"
     PyObject* note_due_ret;          // "_note_due_ret"
     PyObject* queue_got_focus;       // "_queue_got_focus"
@@ -256,7 +256,7 @@ const Names* names() {
         {&n->get_script_instance, "GetScriptInstance"},
         {&n->update, "Update"},
         {&n->get_next_update_time, "GetNextUpdateTime"},
-        {&n->run_script_step, "_run_script_step"},
+        {&n->report_script_error, "_report_script_error"},
         {&n->note_due, "_note_due"},
         {&n->note_due_ret, "_note_due_ret"},
         {&n->queue_got_focus, "_queue_got_focus"},
@@ -1545,89 +1545,6 @@ int unpack2(PyObject* seq, Ref* a, Ref* b) {
     return 0;
 }
 
-// The `lambda: bound(game_time + 1.0)` _tick_preprocessing hands to
-// _run_script_step for a preprocessor taking dEndTime: a callable holding the
-// two values its closure cells hold, adding when called (inside
-// _run_script_step's try, as the lambda's body does).
-struct EndTimeCall {
-    PyObject_HEAD
-    PyObject* bound;
-    PyObject* game_time;
-};
-
-PyTypeObject* g_end_time_type = nullptr;
-
-int etc_traverse(PyObject* self, visitproc visit, void* arg) {
-    auto* o = reinterpret_cast<EndTimeCall*>(self);
-    Py_VISIT(o->bound);
-    Py_VISIT(o->game_time);
-    Py_VISIT(Py_TYPE(self));
-    return 0;
-}
-
-int etc_clear(PyObject* self) {
-    auto* o = reinterpret_cast<EndTimeCall*>(self);
-    Py_CLEAR(o->bound);
-    Py_CLEAR(o->game_time);
-    return 0;
-}
-
-void etc_dealloc(PyObject* self) {
-    PyTypeObject* tp = Py_TYPE(self);
-    PyObject_GC_UnTrack(self);
-    etc_clear(self);
-    tp->tp_free(self);
-    Py_DECREF(tp);
-}
-
-PyObject* etc_call(PyObject* self, PyObject* args, PyObject* kw) {
-    if (PyTuple_GET_SIZE(args) != 0) {
-        PyErr_Format(PyExc_TypeError,
-                     "<lambda>() takes 0 positional arguments but %zd were given",
-                     PyTuple_GET_SIZE(args));
-        return nullptr;
-    }
-    if (kw != nullptr && PyDict_GET_SIZE(kw) != 0) {
-        PyErr_SetString(PyExc_TypeError, "<lambda>() got an unexpected keyword argument");
-        return nullptr;
-    }
-    const Names* n = names();
-    if (n == nullptr) return nullptr;
-    auto* o = reinterpret_cast<EndTimeCall*>(self);
-    if (o->bound == nullptr) {
-        PyErr_SetString(PyExc_RuntimeError, "aitree end-time call cleared");
-        return nullptr;
-    }
-    Ref bound(Py_NewRef(o->bound));             // LOAD_DEREF bound
-    Ref arg(add_obj(o->game_time, n->fone));    // game_time + 1.0
-    if (!arg) return nullptr;
-    return PyObject_CallOneArg(bound.get(), arg.get());
-}
-
-PyObject* make_end_time_call(PyObject* bound, PyObject* game_time) {
-    if (g_end_time_type == nullptr) {
-        static PyType_Slot slots[] = {
-            {Py_tp_call, reinterpret_cast<void*>(etc_call)},
-            {Py_tp_dealloc, reinterpret_cast<void*>(etc_dealloc)},
-            {Py_tp_traverse, reinterpret_cast<void*>(etc_traverse)},
-            {Py_tp_clear, reinterpret_cast<void*>(etc_clear)},
-            {0, nullptr},
-        };
-        static PyType_Spec spec = {
-            "_dauntless_host.aitree_end_time_call", sizeof(EndTimeCall), 0,
-            Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC, slots};
-        PyObject* t = PyType_FromSpec(&spec);
-        if (t == nullptr) return nullptr;
-        g_end_time_type = reinterpret_cast<PyTypeObject*>(t);  // kept for good
-    }
-    EndTimeCall* o = PyObject_GC_New(EndTimeCall, g_end_time_type);
-    if (o == nullptr) return nullptr;
-    o->bound = Py_NewRef(bound);
-    o->game_time = Py_NewRef(game_time);
-    PyObject_GC_Track(reinterpret_cast<PyObject*>(o));
-    return reinterpret_cast<PyObject*>(o);
-}
-
 PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt);
 
 // `tick_ai(node, game_time)` with `fn` the global already loaded (LOAD_GLOBAL
@@ -1675,12 +1592,46 @@ int note_due_attr_stmt(const Ctx& c, PyObject* obj) {
     return r ? 0 : -1;
 }
 
-// `_run_script_step(ai, call)`, CALLED BACK, never reproduced: see aitree.h
-// (the exception policy, its log and its traceback stay one Python body).
+// The end of a script step (native App layer Stage 5a Task 4; our design):
+// `result` is what calling the SDK script entry point returned (owned, or
+// nullptr with the error set). This is `_run_script_step`'s `except
+// Exception as exc:` with no Python frame of ours: an error that is not an
+// Exception propagates as is; one that is gets its traceback attached, is
+// made the exception being handled (sys.exc_info(), and the __context__ of
+// anything raised while reporting), and goes to the module global
+// `_report_script_error(ai, type(exc), exc, exc.__traceback__)`, whose
+// policy (record, dedup, header, printed traceback) stays one Python body;
+// the handled exception is then restored. None after a report; nullptr when
+// the error propagates or the report raised. See aitree.h.
+PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
+    if (result != nullptr) return result;
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+    PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    Ref type(t), exc(v), trace(tb != nullptr ? tb : Py_NewRef(Py_None));
+    if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return nullptr;
+    PyObject* prev = PyErr_GetHandledException();
+    PyErr_SetHandledException(exc.get());
+    Ref r;
+    {
+        Ref fn(load_global(c.g, c.n->report_script_error));
+        if (fn) {
+            PyObject* exc_type = reinterpret_cast<PyObject*>(Py_TYPE(exc.get()));
+            PyObject* args[] = {ai, exc_type, exc.get(), trace.get()};
+            r = Ref(PyObject_Vectorcall(fn.get(), args, 4, nullptr));
+        }
+    }
+    PyErr_SetHandledException(prev);
+    Py_XDECREF(prev);
+    if (!r) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// `_run_script_step(ai, call)`'s statement, made natively: `call()` under
+// the script-step policy (script_step_result). Owned.
 PyObject* run_script_step(const Ctx& c, PyObject* ai, PyObject* call) {
-    Ref fn(load_global(c.g, c.n->run_script_step));
-    if (!fn) return nullptr;
-    return call2(fn.get(), ai, call);
+    return script_step_result(c, ai, PyObject_CallNoArgs(call));
 }
 
 // `_focus_instance_of(node)`'s body. Owned.
@@ -1965,11 +1916,12 @@ PyObject* eval_conditional_call(const Ctx& c, PyObject* ai, PyObject* eval_fn, P
 // ── S3: the root-end reconciliation ─────────────────────────────────────────
 // THE REFERENCE is the oracle's `_reconcile_focus`, `_dispatch_lost_focus`,
 // `_flush_pending_got_focus` and `_reconcile_active`; each step names the
-// statement it stands for. The calls out (LostFocus / GotFocus through
-// `_run_script_step`, `SetActive` / `SetInactive` through Python's own method
-// lookup) are the Python calls, in Python's order, with one exception: a
-// stock SetActive / SetInactive whose edge test says nothing changes is not
-// called (`activation_stmt`; aitree.h says why that is invisible).
+// statement it stands for. The calls out (LostFocus / GotFocus called
+// directly under the script-step policy, script_step_result; `SetActive` /
+// `SetInactive` through Python's own method lookup) are the Python calls, in
+// Python's order, with one exception: a stock SetActive / SetInactive whose
+// edge test says nothing changes is not called (`activation_stmt`; aitree.h
+// says why that is invisible).
 
 unsigned long long g_s3_runs[3] = {};          // native focus, flush, active
 unsigned long long g_activation_skips = 0;     // no-edge stock calls skipped
@@ -3572,19 +3524,22 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         if (bind_method(f) < 0) return nullptr;
         // if arity >= 1: result = _run_script_step(ai, lambda: bound(game_time + 1.0))
         // else:          result = _run_script_step(ai, bound)
+        // Stage 5a Task 4: the call is made here, under the script-step
+        // policy; `game_time + 1.0` sits inside the guarded region, as it
+        // did inside the lambda.
         {
             const int ge = compare_owned(Ref(Py_NewRef(f.arity.get())), Ref(Py_NewRef(n->one)),
                                          Py_GE);
             if (ge < 0) return nullptr;
-            Ref v;
-            {
-                Ref fn(load_global(c.g, n->run_script_step));
-                if (!fn) return nullptr;
-                Ref call(ge ? make_end_time_call(f.bound.get(), gt) : Py_NewRef(f.bound.get()));
-                if (!call) return nullptr;
-                v = Ref(call2(fn.get(), ai, call.get()));
-                if (!v) return nullptr;
+            PyObject* raw;
+            if (ge) {
+                Ref arg(add_obj(gt, n->fone));
+                raw = arg ? PyObject_CallOneArg(f.bound.get(), arg.get()) : nullptr;
+            } else {
+                raw = PyObject_CallNoArgs(f.bound.get());
             }
+            Ref v(script_step_result(c, ai, raw));
+            if (!v) return nullptr;
             f.result = std::move(v);
         }
         // if result is None: result = PS_NORMAL

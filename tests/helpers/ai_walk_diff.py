@@ -477,6 +477,22 @@ class _Recorder:
              lambda a: a[1] if len(a) > 1 else None)
         glue(random, "choice", "random.choice", lambda a: None)
 
+        # Stage 5a Task 4: both walkers report a script step's Exception
+        # through this module global (the oracle from `_run_script_step`,
+        # the native walk directly), so it is logged on both sides. Logged as
+        # (type name, message), never the traceback: the oracle's holds the
+        # `_run_script_step` frame and the native one does not (aitree.h),
+        # and a script raised from C (a wrong-arity call) has none natively.
+        report = ai_driver._report_script_error
+
+        def report_wrapped(ai, exc_type, exc, tb):
+            return self._record_normed(
+                "_report_script_error", _norm(ai),
+                lambda *_a: report(ai, exc_type, exc, tb),
+                (exc_type.__name__, str(exc)), {})
+        report_wrapped._diff_wrapped = True
+        mp.setattr(ai_driver, "_report_script_error", report_wrapped)
+
     # ── the state ────────────────────────────────────────────────────────────
     _NODE_FIELDS = (
         "_status", "_has_focus", "_got_focus_called", "_next_update_time",
