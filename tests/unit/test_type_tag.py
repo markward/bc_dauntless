@@ -161,13 +161,14 @@ def _python_calls(pm, radius):
 
 
 def test_proxnear_reads_the_helper():
-    # Stock candidates' radii are read natively under the GetRadius memo,
-    # which is keyed on the type's tag: with no tag (forced failure) the memo
-    # never applies and Python is consulted, with the same answer. The memo
-    # remembers stock types only while the AI memos are on (3.11, not
-    # DAUNTLESS_AI_MEMOS=0); off, every query consults Python, so only the
-    # answers are compared.
-    memos = _memos_on()
+    # Stock candidates' radii are read natively under the per-call TypeMemo
+    # (proxnear's fast_radius), which is keyed on the type's tag: with no tag
+    # (forced failure) the memo never applies and the generic read
+    # (avoid::read_radius) answers, with the same answer. Since Stage 4b
+    # dropped the radius rule (0900481bf) that fallback is native too, so
+    # neither path consults Python (no GetRadius, no planet._size): the
+    # query's Python calls are the same either way. The tag reader itself is
+    # pinned by test_no_tag_reader_outside_the_helper.
     pSet = App.SetClass_Create()
     ships = []
     for i in range(4):
@@ -186,13 +187,11 @@ def test_proxnear_reads_the_helper():
     finally:
         _h._type_tag_force_fail(False)
     assert got == ships   # exact
-    if memos:
-        assert calls > warm   # no tag: the memo never applies, Python is asked
+    assert calls == warm  # no tag: the native generic read, no Python asked
     pm.GetNearObjects(_origin(), 100.0)  # re-warm under real tags
     got, calls = _python_calls(pm, 100.0)
     assert got == ships
-    if memos:
-        assert calls == warm
+    assert calls == warm
 
 
 def test_method_getters_stay_exact_under_a_forced_failure(forced):
