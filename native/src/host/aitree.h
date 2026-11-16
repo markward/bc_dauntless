@@ -43,7 +43,8 @@
 //   aitree_is_defensive(handle)           the roster's hiding skip (tests)
 //   aitree_refresh_conditional(ai, globals)
 //   aitree_eval_conditional(ai, eval_fn, args, globals) -> pre-fold status
-//   aitree_conditional_counts()           (native S2 entries, direct reads)
+//   aitree_conditional_counts()           (native S2 entries, TGCondition
+//                                         statuses read from `_status`)
 //   aitree_run(name, globals, *args)      the native body of one ai_driver
 //                                         forwarder with a Python caller
 //                                         outside the walk (a `_tick_*`
@@ -54,8 +55,10 @@
 //   aitree_kind_cache_clear()             drop the per-type handler-kind
 //                                         cache (the test reset)
 //   aitree_reconcile_counts()             (native runs of the three
-//                                         reconcilers, then SetActive /
-//                                         SetInactive calls skipped)
+//                                         reconcilers, then native SetActive
+//                                         / SetInactive edge tests on an
+//                                         ArtificialIntelligence that found
+//                                         no edge)
 //   aitree_death_checks()                 native out-of-action computations
 //                                         (every one-slot cache miss,
 //                                         non-DamageableObject ones included)
@@ -137,24 +140,17 @@
 // as `list(reached)`: Python lists on the root, which
 // `ships._deactivate_ai_tree` resets and the AI inspector reads.
 //
-// `SetActive()` / `SetInactive()` stay Python calls, made through Python's own
-// method lookup on each node, EXCEPT one skip: the call is not made when
-//  (a) the lookup lands, unbound, on the stock ArtificialIntelligence method
-//      (`_STOCK_SET_ACTIVE` / `_STOCK_SET_INACTIVE`: the very function, still
-//      with its code; no instance attribute, subclass override or class
-//      patch), and
-//  (b) `_is_active_in_tree` can be read without running Python (generic
-//      attribute lookup, no descriptor of that name on the type) and is
-//      exactly True (SetActive) / exactly False (SetInactive).
-// Then the stock body, `if [not] self._is_active_in_tree: return`, would
-// read that attribute and return None at its first statement: nothing to
-// see but the call itself (the accepted divergences below). The capture in
-// ai_driver checks that the method's body is that shape instruction by
-// instruction and falls back to (None, None), never skipping, if it is not.
-// An edge, a non-bool value (its __bool__ is Python), a descriptor, a
-// shadowed or overridden method: always called. ConditionalAI has no
-// SetActive of its own; its edge reaches `_on_activated`, the condition
-// SetActive / Activate calls, through the stock method, which is called.
+// THE ACTIVATION EDGE (native App layer Stage 5a Task 6c; spec §2 item 6,
+// R1, plan P2; our design, the SDK cannot see it). `node.SetActive()` /
+// `node.SetInactive()` on an ArtificialIntelligence (PyObject_TypeCheck, the
+// class taken once and held) is not called: the walk runs the stock body,
+// `if [not] self._is_active_in_tree: return`, the store of True / False,
+// then `self._on_activated()` / `self._on_deactivated()`, on an edge only.
+// The attribute goes through Python's own lookup, store and truth test (a
+// descriptor or a non-bool value runs exactly as in the body), the hook
+// through Python's own method lookup (a subclass's hook is called;
+// ConditionalAI's is the condition SetActive / Activate calls). Any other
+// node (a test double) has its SetActive() / SetInactive() called (P2).
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
 // handler to the Python `_timed_dispatch`: a foreign type's handler, or for
@@ -219,8 +215,9 @@
 // otherwise the C getters IsDying then IsDead (both evaluated, in that
 // order; IsDying reads objects.DYING_THRESHOLD at call time). The verdict is
 // stored in the walk state's slot (the oracle's `_ooa_cache[1]`) as True /
-// False at the statement Python stores `_dead`. `ship_death._out_of_action` keeps its Python body for its callers
-// outside the walk (spec R2); the oracle still calls it.
+// False at the statement Python stores `_dead`. `ship_death._out_of_action`
+// keeps its Python body for its callers outside the walk (spec R2); the
+// oracle still calls it.
 //
 // THE NODE READS (native App layer Stage 5a Task 2; our design). Two node
 // methods the walk called are read instead. `contained.IsInterruptable()`
@@ -238,13 +235,12 @@
 // S2 resolves at call time, through `globals`: `_memoisable_evalfunc` (called on a
 // verdict miss, exactly as Python; the verdict itself is Python's memo in
 // `ai.__dict__["_evalfn_memoisable"]`, so no native memo needs
-// invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` is Python's own
-// method lookup (`_PyObject_GetMethod`, LOAD_METHOD's) every time; only when
-// it lands on `_STOCK_CONDITION_GETSTATUS` (TGCondition.GetStatus as taken
-// at import, the very function with its very code) is its body,
-// `return self._status`, run inline. An override, an instance attribute (the
-// differential harness's recording wrapper is one) or a patched class is
-// called.
+// invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
+// 6c; spec R1, plan P2; our design): for a TGCondition (PyObject_TypeCheck,
+// the class taken once and held) the walk runs its body,
+// `return self._status` (Python's own attribute lookup of `_status`), and
+// never looks the method up; any other object in a condition list (a test
+// double) has its GetStatus() called, through Python's own method lookup.
 //
 // Bit-exact with the Python roster: the same Python callbacks in the same
 // order, every callee resolved at call time through the lookup Python does,
@@ -264,13 +260,6 @@
 // are Python entry points into the walk, which never calls them.
 //
 // KNOWN, ACCEPTED DIVERGENCES:
-//  - The stock-body checks (`_same_body` in ai_driver, for GetStatus,
-//    SetActive and SetInactive) compare code flags with only CO_NESTED
-//    masked. A Python that sets further flags on a plain function (3.14's
-//    CO_METHOD / CO_HAS_DOCSTRING) makes the comparison fail, which FAILS
-//    CLOSED: the function is not taken as stock and is called every time.
-//    Safe, only slower; widen the mask (or the capture's shape check) when
-//    moving the embedded Python.
 //  - hasattr, getattr, callable and min are the builtins' semantics applied
 //    directly, not looked up through LOAD_GLOBAL, so a module-level shadow of
 //    one of those names in ai_driver is ignored natively (Python would call
@@ -293,14 +282,17 @@
 //    cyclic garbage) can run at a different point. Deferred, per the ledger.
 //  - `load_global` reads `globals["__builtins__"]`, not the builtins the
 //    running function captured at its creation.
-//  - A stock GetStatus read inline pushes no frame: a tracer or profiler
-//    (sys.settrace / setprofile, cProfile) does not see that call, and it
-//    cannot raise RecursionError at the recursion limit. Likewise a skipped
-//    no-edge SetActive / SetInactive.
-//  - The skip reads `_is_active_in_tree` from the instance dict once more
-//    than Python when it then calls (an edge). The read runs no Python
-//    unless the dict holds a non-str key with that key's hash and an
-//    __eq__, which nothing does.
+//  - The GetStatus and activation gates (Stage 5a Task 6c; spec R1): the
+//    walk never calls GetStatus on a TGCondition, nor SetActive /
+//    SetInactive on an ArtificialIntelligence, so an override, an instance
+//    attribute, a class patch or a reassigned `__code__` of any of them is
+//    not seen by the walk (the Appc contract; no engine TGCondition
+//    subclass overrides GetStatus and no AI node class overrides SetActive
+//    / SetInactive). Python callers outside the walk still call the
+//    methods. The walk's own run of their bodies pushes no frame: a tracer
+//    or profiler (sys.settrace / setprofile, cProfile) does not see it, and
+//    it cannot raise RecursionError at the recursion limit. The oracle
+//    still calls all three.
 //  - The walk's builtins (`id`, `len`, `isinstance`, `type`, `range`,
 //    `float`, `sum`, `getattr`, `callable`, TypeError/ValueError in the arity
 //    probe's except) likewise, and so is the `(TypeError, ValueError)` tuple.

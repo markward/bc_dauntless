@@ -1,0 +1,307 @@
+"""Stage 5a Task 6c: the walk's last gates on our own surface are gone.
+
+Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
+R1 (the Appc contract: no per-call gate honouring a Python override of an
+App method), §2 item 6; plan rulings P2, P6. Our design: the SDK sees none
+of this.
+
+* A ``TGCondition``'s status is read by the native walk from ``_status``
+  (``TGCondition.GetStatus``'s body); its ``GetStatus`` is never called, so
+  an override, an instance attribute or a class patch of it is not seen.
+* An ``ArtificialIntelligence``'s ``SetActive`` / ``SetInactive`` edge is
+  native: the walk truth-tests ``_is_active_in_tree``, stores it and calls
+  ``_on_activated`` / ``_on_deactivated`` only on an edge; the node's
+  ``SetActive`` / ``SetInactive`` are never called.
+* P2 (a type test, not an override check): any other object, a test double
+  in a condition list or a foreign node type, still has its own
+  ``GetStatus`` / ``SetActive`` / ``SetInactive`` called.
+"""
+import _dauntless_host as _h
+
+from engine.appc import ai_driver
+from engine.appc.ai import (
+    ArtificialIntelligence, ConditionalAI_Create, PlainAI,
+    PriorityListAI_Create, TGCondition)
+
+US_ACTIVE = ai_driver.US_ACTIVE
+US_DONE = ai_driver.US_DONE
+US_DORMANT = ai_driver.US_DORMANT
+
+
+class _Boom(Exception):
+    pass
+
+
+class _Script:
+    """A leaf script counting its Updates."""
+
+    def __init__(self):
+        self.runs = 0
+
+    def Update(self):
+        self.runs += 1
+        return US_ACTIVE
+
+    def GetNextUpdateTime(self):
+        return 0.0
+
+
+def _leaf(cls=PlainAI, name="leaf"):
+    ai = cls(None, name)
+    ai._script_instance = _Script()
+    return ai
+
+
+def _gated(conds, eval_fn, contained, name="gate"):
+    node = ConditionalAI_Create(None, name)
+    for c in conds:
+        node.AddCondition(c)
+    if eval_fn is not None:
+        node.SetEvaluationFunction(eval_fn)
+    node.SetContainedAI(contained)
+    return node
+
+
+def _pure(a, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT):
+    return ACTIVE if a else DORMANT
+
+
+def _reads():
+    """Process-lifetime count of condition statuses the native evaluation
+    read from ``_status`` (``aitree_conditional_counts()[1]``)."""
+    return _h.aitree_conditional_counts()[1]
+
+
+# ── GetStatus ────────────────────────────────────────────────────────────────
+
+def test_an_overriding_get_status_on_a_tgcondition_is_not_called():
+    """A TGCondition subclass whose GetStatus raises: the refresh reads
+    ``_status`` and never calls it, on both S2 paths (with and without an
+    EvalFunc)."""
+    class Own(TGCondition):
+        def GetStatus(self):
+            raise _Boom("GetStatus must not be called")
+
+    c = Own()
+    c.SetStatus(1)
+    seen = []
+
+    def EvalFunc(a, seen=seen, ACTIVE=US_ACTIVE):
+        seen.append(a)
+        return ACTIVE
+
+    ai = _gated([c], EvalFunc, _leaf())
+    before = _reads()
+    ai_driver._refresh_conditional_status(ai)
+    assert seen == [1] and ai._status == US_ACTIVE
+    bare = _gated([Own()], None, _leaf(), "bare")
+    bare._status = 99
+    ai_driver._refresh_conditional_status(bare)
+    assert bare._status == US_DORMANT
+    assert _reads() - before == 2
+
+
+def test_a_class_patch_of_get_status_is_not_called_by_the_walk(monkeypatch):
+    """TGCondition.GetStatus patched on the class to raise: the walk
+    (``_tick_conditional``'s reads, the priority list's refresh) reads
+    ``_status``, so the gated leaf runs."""
+    def boom(self):
+        raise _Boom("patched GetStatus must not be called")
+    monkeypatch.setattr(TGCondition, "GetStatus", boom)
+    c = TGCondition()
+    c._status = 1
+    leaf = _leaf()
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(_gated([c], _pure, leaf), 0)
+    assert ai_driver.tick_ai(root, 0.0) == US_ACTIVE
+    assert leaf._script_instance.runs == 1
+    c._status = 0
+    ai_driver.tick_ai(root, 1.0)
+    assert leaf._script_instance.runs == 1
+
+
+def test_a_condition_that_is_not_a_tgcondition_has_get_status_called():
+    """Review Focus 5 / P2: a condition that is not a TGCondition (a test
+    double) has its own GetStatus called, every read, in order."""
+    order = []
+
+    class _Cond:
+        def __init__(self, tag, status):
+            self.tag, self.status = tag, status
+
+        def GetStatus(self):
+            order.append(self.tag)
+            return self.status
+
+        def AddHandler(self, _owner):
+            pass
+
+        def SetActive(self):
+            pass
+
+        def SetInactive(self):
+            pass
+
+    stock = TGCondition()
+    stock.SetStatus(1)
+    a, b = _Cond("a", 1), _Cond("b", 0)
+    seen = []
+
+    def EvalFunc(x, y, z, seen=seen, ACTIVE=US_ACTIVE):
+        seen.append((x, y, z))
+        return ACTIVE
+    ai = _gated([a, stock, b], EvalFunc, _leaf())
+    before = _reads()
+    ai_driver._refresh_conditional_status(ai)
+    assert order == ["a", "b"] and seen == [(1, 1, 0)]
+    assert _reads() - before == 1                    # only the TGCondition
+
+
+# ── SetActive / SetInactive ──────────────────────────────────────────────────
+
+class _CountingCond(TGCondition):
+    """Counts the SetActive / SetInactive calls ConditionalAI's
+    ``_on_activated`` / ``_on_deactivated`` (Python) make on it."""
+
+    def __init__(self, status):
+        super().__init__()
+        self.SetStatus(status)
+        self.calls = []
+
+    def SetActive(self, *args):
+        self.calls.append("on")
+        super().SetActive(*args)
+
+    def SetInactive(self, *args):
+        self.calls.append("off")
+        super().SetInactive(*args)
+
+
+def test_an_edge_runs_on_activated_once():
+    """A ConditionalAI picked, held, dropped and held dropped by its
+    priority list: each of its conditions gets SetActive once on the way in
+    and SetInactive once on the way out, however many reconciliations it
+    stays in (or out); the reconcile counter's fourth slot counts the
+    no-edge tests."""
+    c1, c2 = _CountingCond(1), _CountingCond(1)
+
+    def Gate(a, b, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT):
+        return ACTIVE if a else DORMANT
+    gate = _gated([c1, c2], Gate, _leaf(name="gated"))
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(gate, 0)
+    root.AddAI(_leaf(name="fallback"), 1)
+    before = tuple(_h.aitree_reconcile_counts())
+    for t in range(4):
+        ai_driver.tick_ai(root, float(t))
+    assert c1.calls == ["on"] and c2.calls == ["on"]
+    assert gate._is_active_in_tree is True
+    c1.SetStatus(0)
+    for t in range(4, 8):
+        ai_driver.tick_ai(root, float(t))
+    assert c1.calls == ["on", "off"] and c2.calls == ["on", "off"]
+    assert gate._is_active_in_tree is False
+    after = tuple(_h.aitree_reconcile_counts())
+    # 8 walks: root + gate + gated leaf reached on 4, root + fallback on 4
+    # (20 SetActive tests), and gate + gated left once (2 SetInactive
+    # tests). Edges: root, gate, gated, fallback in; gate, gated out.
+    assert after[2] - before[2] == 8
+    assert after[3] - before[3] == (20 + 2) - 6
+
+
+def test_an_overriding_set_active_on_an_ai_node_is_not_called():
+    """An ArtificialIntelligence subclass whose SetActive / SetInactive
+    raise: the walk's reconciliation never calls them; the edge runs
+    natively and reaches the node's ``_on_activated`` / ``_on_deactivated``
+    (a method call, so a subclass hook runs)."""
+    hooks = []
+
+    class Loud(PlainAI):
+        def SetActive(self):
+            raise _Boom("SetActive must not be called")
+
+        def SetInactive(self):
+            raise _Boom("SetInactive must not be called")
+
+        def _on_activated(self):
+            hooks.append("activated")
+
+        def _on_deactivated(self):
+            hooks.append("deactivated")
+
+    cond = TGCondition()
+    cond.SetStatus(1)
+    loud = _leaf(Loud, "loud")
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(_gated([cond], _pure, loud), 0)
+    root.AddAI(_leaf(name="fallback"), 1)
+    ai_driver.tick_ai(root, 0.0)
+    ai_driver.tick_ai(root, 1.0)
+    assert hooks == ["activated"] and loud._is_active_in_tree is True
+    cond.SetStatus(0)
+    ai_driver.tick_ai(root, 2.0)
+    ai_driver.tick_ai(root, 3.0)
+    assert hooks == ["activated", "deactivated"]
+    assert loud._is_active_in_tree is False
+
+
+class _Foreign:
+    """A node type outside ArtificialIntelligence (a test type, P2)."""
+    _status = US_ACTIVE
+    _has_focus = False
+    _contained_ai = None
+
+    def __init__(self):
+        self.calls = []
+
+    def GetShip(self):
+        return None
+
+    def SetActive(self, *a):
+        self.calls.append("SetActive")
+
+    def SetInactive(self, *a):
+        self.calls.append("SetInactive")
+
+
+def test_a_foreign_non_ai_node_has_its_set_active_called(monkeypatch):
+    """Review Focus 5 / P2: a reached node that is not an
+    ArtificialIntelligence has its own SetActive called at every
+    reconciliation (no native edge), and its SetInactive when it leaves."""
+    assert not isinstance(_Foreign(), ArtificialIntelligence)
+    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Foreign,
+                        lambda ai, t: US_ACTIVE)
+    node = _Foreign()
+    for t in range(3):
+        ai_driver.tick_ai(node, float(t))
+    assert node.calls == ["SetActive"] * 3
+    other = _Foreign()
+    other._active_nodes = [node]
+    ai_driver.tick_ai(other, 3.0)
+    assert node.calls == ["SetActive"] * 3 + ["SetInactive"]
+    assert other.calls == ["SetActive"]
+
+
+def test_is_active_in_tree_goes_through_a_data_descriptor():
+    """``_is_active_in_tree`` as a property: the native edge reads it with
+    the getter (each reconciliation) and stores it with the setter (each
+    edge), as the Python body's attribute access does."""
+    log = []
+
+    class Described(PlainAI):
+        @property
+        def _is_active_in_tree(self):
+            v = self.__dict__.get("_described", False)
+            log.append(("get", v))
+            return v
+
+        @_is_active_in_tree.setter
+        def _is_active_in_tree(self, v):
+            log.append(("set", v))
+            self.__dict__["_described"] = v
+
+    node = _leaf(Described, "desc")
+    log.clear()                     # the constructor's own store
+    ai_driver.tick_ai(node, 0.0)
+    ai_driver.tick_ai(node, 1.0)
+    assert log == [("get", False), ("set", True), ("get", True)]

@@ -20,7 +20,6 @@ _next_update_time field; the driver consults it each tick.
 The Python walker itself is gone from the engine: it is frozen as the test
 oracle tests/helpers/ai_walker_oracle.py (see the forwarders section below).
 """
-import dis
 import inspect
 import os
 import random
@@ -28,7 +27,7 @@ import time as _time
 
 from engine.appc.ai import (
     ArtificialIntelligence, PlainAI, PriorityListAI, SequenceAI,
-    ConditionalAI, PreprocessingAI, BuilderAI, RandomAI, TGCondition,
+    ConditionalAI, PreprocessingAI, BuilderAI, RandomAI,
 )
 from engine.appc import sensor_media
 
@@ -336,7 +335,7 @@ def _memoisable_evalfunc(fn) -> bool:
 _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 
 
-# ── The condition evaluation (native; GetStatus's stock shape) ──────────────
+# ── The condition evaluation (native) ───────────────────────────────────────
 #
 # The condition evaluation is native (native/src/host/aitree.cc:
 # aitree_refresh_conditional, aitree_eval_conditional). The public names
@@ -346,59 +345,10 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # 5a Task 6a, spec R8 class i). The Python reference they were proven
 # against is the frozen test oracle, tests/helpers/ai_walker_oracle.py.
 #
-# A stock condition's GetStatus is TGCondition's own `return self._status`.
-# The native code reads `_status` directly, without the call, only when
-# `c.GetStatus` resolves (by Python's own method lookup) to exactly this
-# function with this code, taken at import, before anything can patch it;
-# anything else (an override, an instance attribute, a patched class) is
-# called.
-#
-# Self-validating: the capture checks that the code it takes really is
-# `return self._status` (compared, instruction by instruction, against a
-# reference body compiled here; see _same_body). A GetStatus patched BEFORE
-# this module is imported is therefore not taken as stock: the capture falls
-# back to (None, None), "no stock body", and every GetStatus is called.
-def _stock_get_status_shape(self):
-    return self._status
-
-
-def _same_body(code, ref) -> bool:
-    """Whether `code` is the body `ref` is: the same parameters, flags (bar
-    CO_NESTED, which says only where the function was defined) and no
-    closure, and the same instructions with the same resolved arguments
-    (constants, by type and value, names, jump targets). A docstring and
-    line numbers are not part of the comparison: a docstring is
-    co_consts[0], which shifts every LOAD_CONST index without changing what
-    is loaded."""
-    if (code.co_argcount != ref.co_argcount
-            or code.co_posonlyargcount != ref.co_posonlyargcount
-            or code.co_kwonlyargcount != ref.co_kwonlyargcount
-            or (code.co_flags | inspect.CO_NESTED)
-            != (ref.co_flags | inspect.CO_NESTED)
-            or code.co_freevars or code.co_cellvars):
-        return False
-
-    def body(c):
-        return [(i.opname, type(i.argval), i.argval)
-                for i in dis.get_instructions(c)]
-    return body(code) == body(ref)
-
-
-def _capture_stock(fn, shape):
-    """(fn, its code) when `fn` is a function running `shape`'s body, else
-    (None, None): no stock body, so the native side calls it every time."""
-    code = getattr(fn, "__code__", None)
-    if code is None or not _same_body(code, shape.__code__):
-        return None, None
-    return fn, code
-
-
-def _capture_stock_get_status():
-    return _capture_stock(TGCondition.__dict__["GetStatus"],
-                          _stock_get_status_shape)
-
-
-_STOCK_CONDITION_GETSTATUS = _capture_stock_get_status()
+# A TGCondition's status is read from `_status` (TGCondition.GetStatus's
+# body); its GetStatus is never called by the walk, so an override of it is
+# not seen (Stage 5a Task 6c, spec R1, the Appc contract; our design). Any
+# other object in a condition list (a test double) has its GetStatus called.
 
 
 def _subsystem_belongs_to(subsystem, target) -> bool:
@@ -789,7 +739,7 @@ _walk_min_due_get = _aitree("aitree_walk_min_due")
 _walk_min_due_reset = _aitree("aitree_walk_min_due_reset")
 # The native roster (aitree_tick_all), looked up per call.
 _aitree_tick_all = _aitree("aitree_tick_all")
-# The native condition evaluation (see _STOCK_CONDITION_GETSTATUS).
+# The native condition evaluation.
 _aitree_refresh_conditional = _aitree("aitree_refresh_conditional")
 _aitree_eval_conditional = _aitree("aitree_eval_conditional")
 # The native walk (aitree_tick): tick_ai, _dispatch_ai and every stock
@@ -918,40 +868,3 @@ def _refresh_conditional_status(ai: ConditionalAI) -> None:
 
 def _eval_conditional(ai, eval_fn, args):
     return _aitree_eval_conditional(ai, eval_fn, args, _GLOBALS)
-
-
-# The stock ArtificialIntelligence.SetActive / SetInactive, for the native
-# _reconcile_active's one skip. Python calls `node.SetActive()` /
-# `node.SetInactive()` on every node of the previous / reached lists; the
-# native side makes the same method lookup and calls whatever it finds,
-# EXCEPT that a call is skipped when all of these hold (aitree.h, "S3"):
-#
-#   * the lookup lands on exactly this function, with this code, unbound (no
-#     instance attribute shadows it, no subclass overrides it, the class is
-#     not patched);
-#   * `_is_active_in_tree` reads without running Python (no descriptor of
-#     that name on the type, so it comes from the instance dict);
-#   * it is exactly True (SetActive) / exactly False (SetInactive).
-#
-# Then the body below does nothing but read that attribute and return None
-# at its first statement, so the call is invisible. Self-validating like
-# _STOCK_CONDITION_GETSTATUS: a body that is not the shape below is not taken
-# as stock, (None, None), and every call is made.
-def _stock_set_active_shape(self):
-    if self._is_active_in_tree:
-        return
-    self._is_active_in_tree = True
-    self._on_activated()
-
-
-def _stock_set_inactive_shape(self):
-    if not self._is_active_in_tree:
-        return
-    self._is_active_in_tree = False
-    self._on_deactivated()
-
-
-_STOCK_SET_ACTIVE = _capture_stock(ArtificialIntelligence.__dict__["SetActive"],
-                                   _stock_set_active_shape)
-_STOCK_SET_INACTIVE = _capture_stock(
-    ArtificialIntelligence.__dict__["SetInactive"], _stock_set_inactive_shape)

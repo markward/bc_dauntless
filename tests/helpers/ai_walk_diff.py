@@ -39,25 +39,26 @@ reaches:
   directly), and its phased ``GetNextUpdateTime`` is compared by effect;
 * ConditionalAI: the EvalFunc (a wrapper that still exposes ``__code__`` and
   ``__globals__``, so the driver's memoisable-function test gives the same
-  verdict) and each condition's ``GetStatus`` / ``SetActive`` /
-  ``SetInactive``, and ``Activate`` / ``Deactivate`` of a ConditionScript's
-  instance. An instance-level ``GetStatus`` wrapper SHADOWS the class's, so
-  the native condition evaluation calls it too; a scene built with
-  ``wrap_condition_status=False`` leaves every ``GetStatus`` alone, so the
-  native side reads a stock condition's ``_status`` directly (compared
-  through the EvalFunc arguments and the node states; a custom GetStatus logs
+  verdict) and each condition's ``SetActive`` / ``SetInactive`` (called by
+  the node's ``_on_activated`` / ``_on_deactivated``, Python, on both
+  sides), and ``Activate`` / ``Deactivate`` of a ConditionScript's
+  instance. A condition's ``GetStatus`` is never wrapped: since Stage 5a
+  Task 6c the native walk reads a TGCondition's ``_status`` and never calls
+  its ``GetStatus`` (the oracle still calls it), so the reads are compared
+  through the EvalFunc arguments and the node states (a test double that is
+  not a TGCondition has its GetStatus called by both sides, and may log
   itself with :func:`mark`);
-* every node: ``SetActive`` / ``SetInactive`` / ``ForceUpdate`` /
-  ``Reset``. ``IsInterruptable`` is not wrapped: since Stage 5a Task 2 the
-  native walk reads ``_interruptable`` instead of calling it (the oracle
-  still calls the method, now the C getter with the same answer); the two
-  are compared through ``_interruptable`` in the node state and which nodes
-  ran. An instance-level ``SetActive`` /
-  ``SetInactive`` wrapper SHADOWS the class's, so the native reconciliation
-  calls it every time; a scene built with ``wrap_node_activation=False``
-  leaves those two alone, so the native side may skip a stock call whose edge
-  test says nothing changes (compared through ``_is_active_in_tree``, the
-  conditions' own ``SetActive`` / ``SetInactive`` and the node states);
+* every node: ``ForceUpdate`` / ``Reset``. ``IsInterruptable`` is not
+  wrapped: since Stage 5a Task 2 the native walk reads ``_interruptable``
+  instead of calling it (the oracle still calls the method, now the C getter
+  with the same answer); the two are compared through ``_interruptable`` in
+  the node state and which nodes ran. ``SetActive`` / ``SetInactive`` are not
+  wrapped either: since Stage 5a Task 6c the native walk runs an
+  ArtificialIntelligence's edge itself (the edge test, the store,
+  ``_on_activated`` / ``_on_deactivated`` on an edge) and never calls the
+  methods (the oracle still calls them); compared through
+  ``_is_active_in_tree``, the conditions' own ``SetActive`` /
+  ``SetInactive`` and the node states;
 * BuilderAI: each ``BuilderCreateN`` in its module.
 
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
@@ -102,7 +103,7 @@ reached-ids / pending lists, the out-of-action slot, and the walk-min-due
 slot, native since Task 2: ``_note_due`` writes it, reset per side) is
 walker-internal, and its effects are compared through the root lists
 (``_focused_preprocessors`` / ``_active_nodes``), the GotFocus / LostFocus /
-SetActive call order, ``_ai_next_walk_due``, the ``root.GetShip`` markers,
+condition SetActive / SetInactive call order, ``_ai_next_walk_due``, the ``root.GetShip`` markers,
 which nodes ran, and its LIFETIME: the scenes' finaliser marks. Its release
 is the same on both sides (plan P3): each root walk's start rebinds it, and
 the roster's return drops it (natively inside ``aitree_tick_all``; on the
@@ -207,7 +208,7 @@ class _EvalWrap:
 
 
 #: Node-level entry points the driver or a re-entrant script reaches.
-_NODE_METHODS = ("SetActive", "SetInactive", "ForceUpdate", "Reset")
+_NODE_METHODS = ("ForceUpdate", "Reset")
 #: Script-instance hooks.
 _HOOKS = ("Update", "GetNextUpdateTime", "GotFocus", "LostFocus", "Reset")
 
@@ -365,8 +366,6 @@ class _Recorder:
     def _instrument_node(self, node):
         who = node.GetID()
         for m in _NODE_METHODS:
-            if m in ("SetActive", "SetInactive") and not self._wrap_activation():
-                continue
             self._wrap_attr(node, m, "node." + m, who)
         for m in ("AddAI", "SetContainedAI"):
             self._wrap_attr(node, m, "node." + m, who, self._instrument_new)
@@ -399,9 +398,7 @@ class _Recorder:
             node._evaluation_function = _EvalWrap(fn, self._record, who)
         for cond in d.get("_conditions") or ():
             cwho = ("cond", cond.GetObjID())
-            for m in ("GetStatus", "SetActive", "SetInactive"):
-                if m == "GetStatus" and not self._wrap_status(cond):
-                    continue
+            for m in ("SetActive", "SetInactive"):
                 self._wrap_attr(cond, m, "cond." + m, cwho)
             ci = getattr(cond, "__dict__", {}).get("_instance")
             if ci is not None:
@@ -447,21 +444,6 @@ class _Recorder:
                           (self_,) + args, kwargs)
         wrapped._diff_wrapped = True
         self.mp.setattr(base, "Update", wrapped)
-
-    def _wrap_status(self, cond):
-        """Whether to wrap `cond`'s GetStatus: unless the scene asks for its
-        conditions' GetStatus to be left alone (``wrap_condition_status``).
-        An instance wrapper is a SHADOW, which the native walker must (and
-        does) call, so with the default every read goes through Python and is
-        logged; unwrapped, the native walker reads a stock condition's
-        ``_status`` directly and calls any other GetStatus itself (such a
-        scene's custom GetStatus logs itself with :func:`mark`)."""
-        return self.scene is None or self.scene.wrap_condition_status
-
-    def _wrap_activation(self):
-        """Whether to wrap each node's SetActive / SetInactive (unless the
-        scene asks for them to be left alone: ``wrap_node_activation``)."""
-        return self.scene is None or self.scene.wrap_node_activation
 
     def _instrument_builder_module(self, node, mod_name):
         import sys
@@ -659,20 +641,9 @@ class Scene:
     ``ships()`` the current roster; ``step(i)`` runs tick ``i`` (default:
     ``tick_all_ai`` at game time ``(i + 1) / 60``)."""
 
-    def __init__(self, ships, step=None, extra_ships=(),
-                 wrap_condition_status=True, wrap_node_activation=True):
+    def __init__(self, ships, step=None, extra_ships=()):
         self._ships = ships
         self._step = step
-        #: Wrap (and log) every node's SetActive / SetInactive. Off: a stock
-        #: one is left to each walker (the native reconciliation skips a call
-        #: whose edge test says nothing changes) and compared through
-        #: ``_is_active_in_tree``, the conditions' calls and the node states.
-        self.wrap_node_activation = wrap_node_activation
-        #: Wrap (and log) every condition's GetStatus. Off: the reads are left
-        #: to each walker (the native one reads a stock condition's
-        #: ``_status`` directly) and are compared through the EvalFunc
-        #: arguments, the node states and the scene's own marks instead.
-        self.wrap_condition_status = wrap_condition_status
         #: Ships outside the walked roster whose trees the scene ticks itself
         #: (a nested walk); instrumented and snapshotted like the roster.
         self.extra_ships = list(extra_ships)
@@ -688,8 +659,7 @@ class Scene:
         ai_driver.tick_all_ai((i + 1) / 60.0)
 
 
-def synthetic_scene(mp, ships, step=None, extra_ships=(),
-                    wrap_condition_status=True, wrap_node_activation=True):
+def synthetic_scene(mp, ships, step=None, extra_ships=()):
     """A :class:`Scene` over hand-built `ships`. Both rosters read the real
     sets (the native one through the set index, Stage 3c Task 10), so: when
     no ship is in a set yet, one set holding exactly `ships`, in order,
@@ -707,9 +677,7 @@ def synthetic_scene(mp, ships, step=None, extra_ships=(),
         roster_sets(mp, [("AIWalkDiff", roster)])
     elif not all(held):
         raise ValueError("synthetic_scene: some ships are in a set, some not")
-    return Scene(roster, step, extra_ships=extra_ships,
-                 wrap_condition_status=wrap_condition_status,
-                 wrap_node_activation=wrap_node_activation)
+    return Scene(roster, step, extra_ships=extra_ships)
 
 
 def _bases():
@@ -787,9 +755,9 @@ def _native_roster_count():
 
 
 def _native_conditional_counts():
-    """(native condition-evaluation entries, stock ``_status`` reads) in this
-    process (``aitree_conditional_counts``). Read around a side to prove which
-    condition evaluation ran."""
+    """(native condition-evaluation entries, TGCondition ``_status`` reads)
+    in this process (``aitree_conditional_counts``). Read around a side to
+    prove which condition evaluation ran."""
     import _dauntless_host
     return tuple(_dauntless_host.aitree_conditional_counts())
 
@@ -807,8 +775,8 @@ def _native_walk_counts():
 
 def _native_reconcile_counts():
     """(native runs of _reconcile_focus, _flush_pending_got_focus and
-    _reconcile_active, then SetActive / SetInactive calls skipped as no-edge)
-    in this process (``aitree_reconcile_counts``). Read around a side to prove
+    _reconcile_active, then native SetActive / SetInactive edge tests on an
+    ArtificialIntelligence that found no edge) in this process (``aitree_reconcile_counts``). Read around a side to prove
     which reconciliation ran."""
     import _dauntless_host
     return tuple(_dauntless_host.aitree_reconcile_counts())
@@ -826,7 +794,7 @@ def run_side(scene, ticks, native, bases=None):
         if not native:
             oracle.install(mp)
         entries = {"python": 0, "native": 0, "native_roster": 0,
-                   "python_s2": 0, "native_s2": 0, "stock_status_reads": 0,
+                   "python_s2": 0, "native_s2": 0,
                    "python_s4": 0, "native_walk": 0,
                    "native_handlers": (0,) * 7,
                    "native_reconcile": (0, 0, 0), "activation_skips": 0}
@@ -883,7 +851,6 @@ def run_side(scene, ticks, native, bases=None):
             entries["native_roster"] = _native_roster_count() - roster_before
             s2_after = _native_conditional_counts()
             entries["native_s2"] = s2_after[0] - s2_before[0]
-            entries["stock_status_reads"] = s2_after[1] - s2_before[1]
             s4_after = _native_walk_counts()
             entries["native_walk"] = s4_after[0] - s4_before[0]
             entries["native_handlers"] = tuple(
@@ -984,12 +951,12 @@ def run_walk_diff(scene, ticks, warm_ticks=0, aba=False):
     never ran it natively (``aitree_reconcile_counts``), and the native side
     ran at least one of the three reconcilers natively whenever it ran the
     native walk. The native side's counts are on the returned record as
-    ``native_entries`` (``native_s2``, ``stock_status_reads``,
+    ``native_entries`` (``native_s2``,
     ``native_walk``, ``native_handlers``: per stock handler kind, in
     ``aitree_walk_counts``' order; ``native_reconcile``: native runs of
     _reconcile_focus, _flush_pending_got_focus, _reconcile_active;
-    ``activation_skips``: stock SetActive / SetInactive calls skipped as
-    no-edge).
+    ``activation_skips``: native SetActive / SetInactive edge tests on an
+    ArtificialIntelligence that found no edge).
 
     `aba`: run Python, native, Python and require the second Python run to
     match the native one too (an asymmetric warm-up would otherwise bias the

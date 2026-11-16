@@ -20,8 +20,8 @@ _SRC = pathlib.Path(ai_driver.__file__).read_text()
 _TREE = ast.parse(_SRC)
 
 #: Names that were a Python walker body, a forwarder with no Python caller
-#: outside the walk, or one of the walk's stock-identity gates (Stage 5a Task
-#: 6a), and no longer exist at all.
+#: outside the walk, or one of the walk's stock-identity gates (Stage 5a Tasks
+#: 6a and 6c), and no longer exist at all.
 GONE = (
     "_native_walker", "_tick_ai_python", "_tick_all_ai_python",
     "_tick_all_ai_native", "_refresh_conditional_status_python",
@@ -37,6 +37,13 @@ GONE = (
     "_focus_depth", "_ooa_cache", "_reached_this_tick",
     "_reached_this_tick_all", "_reached_this_tick_all_ids",
     "_pending_got_focus", "release_root_scratch",
+    # The GetStatus and SetActive / SetInactive gates (Stage 5a Task 6c):
+    # the walk reads a TGCondition's `_status` and runs an
+    # ArtificialIntelligence's activation edge natively.
+    "_STOCK_CONDITION_GETSTATUS", "_STOCK_SET_ACTIVE", "_STOCK_SET_INACTIVE",
+    "_stock_get_status_shape", "_stock_set_active_shape",
+    "_stock_set_inactive_shape", "_same_body", "_capture_stock",
+    "_capture_stock_get_status",
 )
 
 #: Names that stay (Python entry points into the native walk, with a Python
@@ -94,7 +101,5 @@ def test_the_native_gate_names_survive():
                  "_memoisable_evalfunc", "_MEMO_KEY_TYPES",
                  "AI_MAX_SLEEP_TICKS", "_TICK_SECONDS", "_AI_BREAKDOWN",
                  "_timed_dispatch",
-                 "_STOCK_SET_ACTIVE", "_STOCK_SET_INACTIVE",
-                 "_STOCK_CONDITION_GETSTATUS",
                  "_note_due", "_note_due_ret"):
         assert hasattr(ai_driver, name), name

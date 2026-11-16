@@ -30,7 +30,7 @@ assert _h is not None and hasattr(_h, "aitree_roster_count") and hasattr(
     _h, "combat_k1_next"), "stale build: rebuild build/ (cmake --build build -j)"
 
 
-def _k1_scene(dumb_fire=False, wrap_status=True, wrap_activation=True):
+def _k1_scene(dumb_fire=False):
     def build(mp):
         from engine import host_loop
         from engine.appc import sensor_contacts
@@ -55,9 +55,7 @@ def _k1_scene(dumb_fire=False, wrap_status=True, wrap_activation=True):
             host_loop._combat_tick_boundary()
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        return awd.Scene(lambda: list(iter_ships()), step,
-                         wrap_condition_status=wrap_status,
-                         wrap_node_activation=wrap_activation)
+        return awd.Scene(lambda: list(iter_ships()), step)
     return build
 
 
@@ -1333,15 +1331,14 @@ def test_roster_releases_the_ai_local_at_an_ai_less_ship():
 # _eval_conditional (memo included). The harness proves the native side ran it
 # (aitree_conditional_counts) and never the Python bodies.
 
-def _s2_scene_of(mp, ships, actions=None, wrap_status=True):
+def _s2_scene_of(mp, ships, actions=None):
     actions = actions or {}
 
     def step(i):
         if i in actions:
             actions[i]()
         _driver().tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, ships, step,
-                               wrap_condition_status=wrap_status)
+    return awd.synthetic_scene(mp, ships, step)
 
 
 def _gated(ship, name, conds, fn, contained):
@@ -1452,70 +1449,6 @@ def test_conditional_a_non_memoisable_evalfunc():
     assert ("int", US_DORMANT) in statuses and ("int", US_ACTIVE) in statuses
 
 
-def _custom_status_scene(mp):
-    """A condition class with its own GetStatus, an instance whose dict
-    shadows the stock GetStatus, a class-level patch of TGCondition.GetStatus
-    mid-run, and stock conditions read directly. Nothing is wrapped: each
-    non-stock GetStatus marks its own call, so the order is in the log."""
-    ai = _ai()
-    owner = awd.current()
-
-    class OwnStatus(ai.TGCondition):
-        def __init__(self):
-            super().__init__()
-            self.n = 0
-
-        def GetStatus(self):
-            self.n += 1
-            awd.mark(owner, "own", self.GetObjID(), self.n)
-            return (self.n // 3) % 2        # flips every third read
-
-    ship = _ship()
-    own = OwnStatus()
-    shadowed = _cond(0)
-    flips = {"n": 0}
-
-    def shadow():
-        flips["n"] += 1
-        awd.mark(owner, "shadow", flips["n"])
-        return flips["n"] % 2
-    shadowed.GetStatus = shadow
-    stock_a, stock_b = _cond(1), _cond(0)
-
-    def Both(a, b, c, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT):
-        return ACTIVE if (a and (b or c)) else DORMANT
-
-    real = ai.TGCondition.__dict__["GetStatus"]
-
-    def patched(self):
-        awd.mark(owner, "patched", self.GetObjID())
-        return 1 - real(self)
-
-    root = _plist(ship, "Root",
-                  (1, _gated(ship, "Mixed", [stock_a, own, shadowed], Both,
-                             _leaf(ship, "MixedLeaf"))),
-                  (2, _gated(ship, "AnyRule", [stock_b, own], None,
-                             _leaf(ship, "AnyLeaf"))),
-                  (3, _leaf(ship, "Idle", interval=0.1)))
-    _install(ship, root)
-    return _s2_scene_of(
-        mp, [ship], {8: lambda: stock_b.SetStatus(1),
-                     16: lambda: mp.setattr(ai.TGCondition, "GetStatus",
-                                            patched),
-                     24: lambda: mp.setattr(ai.TGCondition, "GetStatus",
-                                            real)},
-        wrap_status=False)
-
-
-def test_conditional_a_condition_class_with_its_own_get_status():
-    rec = awd.run_walk_diff(_custom_status_scene, 30)
-    kinds = Counter(e[1] for e in rec.log() if e[0] == "mark")
-    assert kinds["own"] >= 20 and kinds["shadow"] >= 15, kinds
-    assert kinds["patched"] >= 4, kinds
-    assert _count(rec, "cond.GetStatus") == 0, rec.calls()
-    assert rec.native_entries["stock_status_reads"] > 0, rec.native_entries
-
-
 def _direct_status_scene(mp):
     """Stock conditions whose `_status` a test writes directly (no SetStatus,
     so no handler and no event): the refresh must still see each write. Covers
@@ -1564,25 +1497,26 @@ def _direct_status_scene(mp):
         15: lambda: write(a, 0),
         16: lambda: write(d, 1),
         18: lambda: write(lone_cond, 1),
-        24: lambda: write(lone_cond, 0)}, wrap_status=False)
+        24: lambda: write(lone_cond, 0)})
 
 
 def test_conditional_status_written_directly_by_a_test():
     rec = awd.run_walk_diff(_direct_status_scene, 40)
-    assert rec.native_entries["stock_status_reads"] > 50, rec.native_entries
-    assert _count(rec, "cond.GetStatus") == 0, rec.calls()
     statuses = _states(rec, "_status")
     assert ("int", US_DONE) in statuses          # the fold, and leaves ending
     assert _count(rec, "eval") > 0
 
 
 def _s2_lifetime_scene(mp):
-    """When the condition evaluation lets go of what it read: a custom
-    GetStatus and an EvalFunc returning _Status objects (an int subclass, so
-    never a memo key, and `int(status)` makes a new int). The refresh holds
-    its `args` until it returns, _eval_conditional drops the EvalFunc's own
-    result at `status = int(status)`, and _tick_conditional holds its args
-    across the contained AI's tick."""
+    """When the condition evaluation lets go of what it read: a condition
+    whose GetStatus and an EvalFunc return _Status objects (an int subclass,
+    so never a memo key, and `int(status)` makes a new int). The refresh
+    holds its `args` until it returns, _eval_conditional drops the EvalFunc's
+    own result at `status = int(status)`, and _tick_conditional holds its
+    args across the contained AI's tick. The condition is not a TGCondition
+    (plan P2: both walkers call its GetStatus; a TGCondition's is never
+    called natively since Stage 5a Task 6c); it keeps a TGCondition for its
+    status, ID and handlers."""
     ai = _ai()
     owner = awd.current()
     made = {"n": 0}
@@ -1592,10 +1526,28 @@ def _s2_lifetime_scene(mp):
         s.owner, s.tag = owner, tag
         return s
 
-    class Marked(ai.TGCondition):
+    class Marked:
+        def __init__(self):
+            self._cond = ai.TGCondition()
+
+        def GetObjID(self):
+            return self._cond.GetObjID()
+
+        def AddHandler(self, handler):
+            self._cond.AddHandler(handler)
+
+        def SetStatus(self, v):
+            self._cond.SetStatus(v)
+
+        def SetActive(self, *a):
+            self._cond.SetActive(*a)
+
+        def SetInactive(self, *a):
+            self._cond.SetInactive(*a)
+
         def GetStatus(self):
             made["n"] += 1
-            return status(self._status, "c%d" % made["n"])
+            return status(self._cond._status, "c%d" % made["n"])
 
     ship = _ship()
     m1, m2 = Marked(), Marked()
@@ -1613,8 +1565,7 @@ def _s2_lifetime_scene(mp):
                   (2, _gated(ship, "NoEval", [Marked()], None,
                              _leaf(ship, "NoEvalLeaf"))))
     _install(ship, root)
-    return _s2_scene_of(mp, [ship], {3: lambda: m2.SetStatus(0)},
-                        wrap_status=False)
+    return _s2_scene_of(mp, [ship], {3: lambda: m2.SetStatus(0)})
 
 
 def test_conditional_locals_are_released_where_python_releases_them():
@@ -2246,11 +2197,13 @@ def test_harness_catches_a_native_side_that_runs_the_python_walk():
 #
 # From Task 5 the root end of a native walk is native too: _reconcile_focus
 # (with _dispatch_lost_focus), _flush_pending_got_focus and _reconcile_active.
-# The harness proves the native side ran them natively. SetActive /
-# SetInactive stay Python calls; the native side skips only a STOCK one with
-# no instance shadow whose edge test says nothing changes, which a scene can
-# reach only with wrap_node_activation=False (otherwise the harness's own
-# instance wrappers shadow every node's, and must all be called).
+# The harness proves the native side ran them natively. Since Stage 5a Task
+# 6c an ArtificialIntelligence's SetActive / SetInactive edge is native too
+# (the edge test, the store and, on an edge, _on_activated / _on_deactivated;
+# the methods are never called), so the harness does not wrap them: the
+# reconciliation is compared through `_is_active_in_tree`, the conditions'
+# SetActive / SetInactive (made by ConditionalAI's hooks, Python) and the
+# node states.
 
 def _node_ids(snap, ship_name):
     for key, row in snap["ships"].items():
@@ -2260,19 +2213,24 @@ def _node_ids(snap, ship_name):
 
 
 def _phase_positions(rec, tick, ship_name):
-    """Positions, in tick `tick`'s call log, of ship `ship_name`'s LostFocus,
-    GotFocus, node SetInactive and node SetActive calls."""
+    """Positions, in tick `tick`'s call log, of ship `ship_name`'s LostFocus
+    and GotFocus calls (by node), and of every condition SetInactive and
+    SetActive call (made by its ConditionalAI's `_on_deactivated` /
+    `_on_activated` on an edge; ship T's gates are on a separate ship and
+    hand over at other ticks)."""
     log, snap = rec.ticks[tick]
     ids = {("int", i) for i in _node_ids(snap, ship_name)}
     out = {"script.LostFocus": [], "script.GotFocus": [],
-           "node.SetInactive": [], "node.SetActive": []}
+           "cond.SetInactive": [], "cond.SetActive": []}
     for k, e in enumerate(log):
-        if e[0] == "call" and e[1] in out and e[2] in ids:
+        if e[0] != "call" or e[1] not in out:
+            continue
+        if e[1].startswith("cond.") or e[2] in ids:
             out[e[1]].append(k)
     return out
 
 
-def _handover_scene(wrap_activation=True, latch=False):
+def _handover_scene(latch=False):
     """Two branches of one priority list hand the path to each other: a
     gated preprocessing branch A (gate open at ticks 20-39 and 60+) over the
     always-ready branch B. Each handover is LostFocus of the leaving nodes,
@@ -2310,8 +2268,7 @@ def _handover_scene(wrap_activation=True, latch=False):
         return _scene_of(mp, [s, t], {
             20: lambda: cond.SetStatus(1), 40: lambda: cond.SetStatus(0),
             50: lambda: t_cond.SetStatus(0), 60: lambda: cond.SetStatus(1),
-            70: lambda: t_cond.SetStatus(1)},
-            wrap_node_activation=wrap_activation)
+            70: lambda: t_cond.SetStatus(1)})
     return build
 
 
@@ -2328,7 +2285,7 @@ def test_the_root_end_runs_its_four_phases_natively_in_order():
     for t in _handover_ticks(rec):
         pos = _phase_positions(rec, t, "H")
         lost, got = pos["script.LostFocus"], pos["script.GotFocus"]
-        off, on = pos["node.SetInactive"], pos["node.SetActive"]
+        off, on = pos["cond.SetInactive"], pos["cond.SetActive"]
         if not lost:
             continue                   # ship T's handover
         assert len(lost) >= 2 and len(got) >= 2 and off and on, (t, pos)
@@ -2351,57 +2308,10 @@ def test_a_got_focus_latched_before_the_flush_is_skipped():
 
 
 def test_stock_no_edge_activation_calls_are_skipped_natively():
-    rec = awd.run_walk_diff(_handover_scene(wrap_activation=False), 90)
+    rec = awd.run_walk_diff(_handover_scene(), 90)
     calls = rec.calls()
-    assert calls["node.SetActive"] == 0 and calls["node.SetInactive"] == 0
     assert calls["cond.SetInactive"] >= 2 and calls["cond.SetActive"] >= 2
     assert rec.native_entries["activation_skips"] > 50, rec.native_entries
-
-
-def test_the_stock_activation_capture_checks_its_shape():
-    """_STOCK_SET_ACTIVE / _STOCK_SET_INACTIVE are taken at import, each
-    checked against the body the native skip relies on (a docstring is
-    ignored); anything else falls back to (None, None): never skipped."""
-    drv = _driver()
-    AI = _ai().ArtificialIntelligence
-    on, off = AI.__dict__["SetActive"], AI.__dict__["SetInactive"]
-    assert drv._STOCK_SET_ACTIVE == (on, on.__code__)
-    assert drv._STOCK_SET_INACTIVE == (off, off.__code__)
-    code = on.__code__
-
-    def louder(self):
-        if self._is_active_in_tree:
-            return 1
-        self._is_active_in_tree = True
-        self._on_activated()
-
-    def plain(self):
-        if self._is_active_in_tree:
-            return
-        self._is_active_in_tree = True
-        self._on_activated()
-    try:
-        on.__code__ = louder.__code__
-        assert drv._capture_stock(on, drv._stock_set_active_shape) == (
-            None, None)
-        on.__code__ = plain.__code__
-        assert drv._capture_stock(on, drv._stock_set_active_shape) == (
-            on, plain.__code__)
-        assert drv._capture_stock(off, drv._stock_set_active_shape) == (
-            None, None)
-    finally:
-        on.__code__ = code
-
-
-def test_without_a_stock_capture_nothing_is_skipped():
-    def build(mp):
-        drv = _driver()
-        mp.setattr(drv, "_STOCK_SET_ACTIVE", (None, None))
-        mp.setattr(drv, "_STOCK_SET_INACTIVE", (None, None))
-        return _handover_scene(wrap_activation=False)(mp)
-    rec = awd.run_walk_diff(build, 60)
-    assert rec.native_entries["activation_skips"] == 0, rec.native_entries
-    assert rec.calls()["cond.SetActive"] >= 2
 
 
 class _Truth:
@@ -2416,20 +2326,14 @@ class _Truth:
 
 
 def _patched_activation_scene(mp):
-    """SetActive / SetInactive that must be CALLED by the native side (the
-    harness leaves every node's alone here): a subclass override, an instance
-    shadow, a class-level patch (ticks 30-49), a reassigned __code__ (ticks
-    60-69), a data descriptor for `_is_active_in_tree`, and a non-bool value
-    whose truth test runs Python (SetActive with a truthy one, SetInactive
-    with a falsy one)."""
+    """The native activation edge reads and writes `_is_active_in_tree`
+    exactly as the stock body does (the harness wraps no node's SetActive /
+    SetInactive; the native side never calls them, Stage 5a Task 6c): a data
+    descriptor for `_is_active_in_tree` (its getter on every edge test, its
+    setter on every edge), and a non-bool value whose truth test runs Python
+    (SetActive with a truthy one, SetInactive with a falsy one)."""
     owner = awd.current()
     ai = _ai()
-    AI = ai.ArtificialIntelligence
-
-    class Overridden(ai.PlainAI):
-        def SetActive(self):
-            awd.mark(owner, "override SetActive", self.GetName())
-            super().SetActive()
 
     class Described(ai.PlainAI):
         @property
@@ -2439,18 +2343,12 @@ def _patched_activation_scene(mp):
 
         @_is_active_in_tree.setter
         def _is_active_in_tree(self, v):
+            awd.mark(owner, "descriptor write", self.GetName(), v)
             self.__dict__["_described"] = v
 
     s = _ship("P")
     steps = (US_ACTIVE, US_DONE)            # so the sequence moves along
-    over = Overridden(s, "Over")
-    over._script_instance = ScriptedLeaf(over, steps, owner, interval=0.02)
-    shadow = _sleaf(s, "Shadow", steps, owner=owner, interval=0.03)
-
-    def shadow_set_active():
-        awd.mark(owner, "shadow SetActive")
-        AI.SetActive(shadow)
-    shadow.SetActive = shadow_set_active
+    plain = _sleaf(s, "Plain", steps, owner=owner, interval=0.03)
     desc = Described(s, "Desc")
     desc._script_instance = ScriptedLeaf(desc, steps, owner, interval=0.04)
     truthy = _sleaf(s, "Truthy", steps, owner=owner, interval=0.02)
@@ -2458,28 +2356,13 @@ def _patched_activation_scene(mp):
     cond = _cond(1)
     seq = _ai().SequenceAI_Create(s, "Seq")
     seq.SetLoopCount(-1)
-    for n in (over, shadow, desc, truthy):
+    for n in (plain, desc, truthy):
         seq.AddAI(n)
     _install(s, _plist(s, "PRoot", (1, seq)))
     g = _ship("G")
     gated = _conditional(g, "Gated", cond, falsy)
     _install(g, _plist(g, "GRoot", (1, gated), (2, _sleaf(
         g, "GFallback", owner=owner, interval=0.03))))
-    stock_set_active = AI.__dict__["SetActive"]
-    stock_code = stock_set_active.__code__
-
-    def swapped(self):                   # the stock body, plus a logged call
-        self.ForceUpdate()
-        if self._is_active_in_tree:
-            return
-        self._is_active_in_tree = True
-        self._on_activated()
-
-    def class_patch():
-        def patched(self):
-            awd.mark(owner, "class SetActive", self.GetName())
-            return stock_set_active(self)
-        mp.setattr(AI, "SetActive", patched)
 
     def falsy_leaves():
         falsy.__dict__["_is_active_in_tree"] = _Truth(owner, False, "falsy")
@@ -2490,26 +2373,17 @@ def _patched_activation_scene(mp):
             "_is_active_in_tree", _Truth(owner, True, "truthy")),
         12: falsy_leaves,
         20: lambda: cond.SetStatus(1),
-        30: class_patch,
-        50: lambda: mp.setattr(AI, "SetActive", stock_set_active),
-        60: lambda: mp.setattr(stock_set_active, "__code__",
-                               swapped.__code__),
-        70: lambda: mp.setattr(stock_set_active, "__code__", stock_code),
     }
-    return _scene_of(mp, [s, g], actions, wrap_node_activation=False)
+    return _scene_of(mp, [s, g], actions)
 
 
-def test_a_set_active_that_is_not_the_stock_one_is_called():
+def test_the_activation_edge_reads_and_writes_like_the_stock_body():
     rec = awd.run_walk_diff(_patched_activation_scene, 90)
-    over = _marks(rec, "override SetActive")
-    shadow = _marks(rec, "shadow SetActive")
-    # called on every reconciliation that reaches them, not only on edges
-    assert len(over) >= 10 and len(shadow) >= 10, (len(over), len(shadow))
     assert len(_marks(rec, "descriptor read")) >= 10
+    writes = _marks(rec, "descriptor write")
+    assert ("Desc", True) in writes and ("Desc", False) in writes, writes
     assert ("truthy", True) in _marks(rec, "truth")
     assert ("falsy", False) in _marks(rec, "truth")
-    assert len(_marks(rec, "class SetActive")) >= 10
-    assert rec.calls()["node.ForceUpdate"] >= 5      # the swapped __code__
     assert rec.native_entries["activation_skips"] > 0, rec.native_entries
 
 
@@ -2731,9 +2605,9 @@ class _SelectLike(Pre):
 
 
 def _glue_escape_scene(mp):
-    """_sync_fire_script_target_subsystem, _ensure_select_target_initialized
-    and a condition's GetStatus each raise once: the exception escapes the
-    walk (and the roster) at the point Python's does."""
+    """_sync_fire_script_target_subsystem and
+    _ensure_select_target_initialized each raise once: the exception escapes
+    the walk (and the roster) at the point Python's does."""
     drv = _driver()
     counts = Counter()
     ships = []
@@ -2765,35 +2639,16 @@ def _glue_escape_scene(mp):
     _install(s1, _plist(s1, "SelRoot", (1, pre)))
     ships.append(s1)
 
-    s2 = _ship("Cond")
-
-    class FlakyCond(_ai().TGCondition):
-        def GetStatus(self):
-            counts["GetStatus"] += 1
-            if counts["GetStatus"] == 7:
-                raise _Boom("GetStatus")
-            return self._status
-    c = FlakyCond()
-    c.SetStatus(1)
-    _install(s2, _plist(s2, "CondRoot", (1, _gated(
-        s2, "CondGate", [c], lambda a: US_ACTIVE if a else US_DORMANT,
-        _leaf(s2, "CondLeaf", interval=0.02)))))
-    ships.append(s2)
     s3 = _ship("After")
     _install(s3, _plist(s3, "AfterRoot", (1, _leaf(s3, "AfterLeaf"))))
     ships.append(s3)
     return _scene_of(mp, ships)
 
 
-@pytest.mark.parametrize("wrap_status", [True, False])
-def test_engine_glue_and_get_status_raising_escape_the_walk(wrap_status):
-    def build(mp):
-        scene = _glue_escape_scene(mp)
-        scene.wrap_condition_status = wrap_status
-        return scene
-    rec = awd.run_walk_diff(build, 40)
+def test_engine_glue_raising_escapes_the_walk():
+    rec = awd.run_walk_diff(_glue_escape_scene, 40)
     escaped = sorted(e[2] for e in rec.log() if e[0] == "escaped")
-    assert escaped == ["GetStatus", "_ensure_select", "_sync_fire"], escaped
+    assert escaped == ["_ensure_select", "_sync_fire"], escaped
 
 
 # ── the real fights ──────────────────────────────────────────────────────────
@@ -2812,27 +2667,15 @@ def test_k1_gameloop_ai_trees():
     rec = awd.run_walk_diff(_k1_scene(), 600, warm_ticks=600, aba=True)
     calls = rec.calls()
     assert calls["script.Update"] > 100, calls
-    assert calls["eval"] > 0 and calls["cond.GetStatus"] > 1000, calls
-    assert calls["script.GotFocus"] > 0 and calls["node.SetActive"] > 0
+    # Condition reads and node activation edges are native (Stage 5a Task
+    # 6c): compared by effect, the EvalFunc arguments, the conditions' own
+    # SetActive (made by their ConditionalAI's _on_activated) and the node
+    # states.
+    assert calls["eval"] > 0 and calls["cond.SetActive"] > 0, calls
+    assert calls["script.GotFocus"] > 0
+    assert rec.native_entries["activation_skips"] > 1000, rec.native_entries
     assert calls["_sync_fire_script_target_subsystem"] > 0
     assert calls["_ensure_select_target_initialized"] > 0
-
-
-def test_k1_gameloop_ai_trees_with_direct_condition_reads():
-    """The same fight with no GetStatus and no node SetActive / SetInactive
-    wrapped: the SDK's ConditionScripts (stock TGCondition.GetStatus) are
-    read directly by the native side and called by the Python side, and a
-    stock no-edge SetActive / SetInactive is skipped natively and called by
-    the Python side; compared through every EvalFunc's arguments, the
-    conditions' own SetActive / SetInactive and the node states."""
-    rec = awd.run_walk_diff(_k1_scene(wrap_status=False,
-                                      wrap_activation=False), 150,
-                            warm_ticks=2)
-    calls = rec.calls()
-    assert calls["eval"] > 0 and calls["cond.GetStatus"] == 0, calls
-    assert calls["node.SetActive"] == 0 and calls["cond.SetActive"] > 0
-    assert rec.native_entries["stock_status_reads"] > 1000, rec.native_entries
-    assert rec.native_entries["activation_skips"] > 1000, rec.native_entries
 
 
 def test_sdk_dumb_fire_trees():

@@ -80,7 +80,6 @@ struct Names {
     PyObject* status;               // "_status"
     PyObject* contained_ai;         // "_contained_ai"
     PyObject* get_status;           // "GetStatus"
-    PyObject* stock_get_status;     // "_STOCK_CONDITION_GETSTATUS"
     PyObject* us_active;            // "US_ACTIVE"
     PyObject* us_dormant;           // "US_DORMANT"
     PyObject* memoisable;           // "_memoisable_evalfunc"
@@ -93,7 +92,6 @@ struct Names {
     PyObject* unresolved;            // "_UNRESOLVED"
     PyObject* resolve_dispatch;      // "_resolve_dispatch"
     PyObject* timed_dispatch;        // "_timed_dispatch"
-    PyObject* append;                // "append"
     PyObject* remove;                // "remove"
     PyObject* has_focus;             // "_has_focus"
     PyObject* next_update_time;      // "_next_update_time"
@@ -155,8 +153,8 @@ struct Names {
     PyObject* set_active;            // "SetActive"
     PyObject* set_inactive;          // "SetInactive"
     PyObject* is_active_in_tree;     // "_is_active_in_tree"
-    PyObject* stock_set_active;      // "_STOCK_SET_ACTIVE"
-    PyObject* stock_set_inactive;    // "_STOCK_SET_INACTIVE"
+    PyObject* on_activated;          // "_on_activated"
+    PyObject* on_deactivated;        // "_on_deactivated"
     // Stage 5a Task 5, the preprocessor kinds.
     PyObject* walk_kind;             // "_dauntless_walk_kind"
     PyObject* manage_power;          // "manage_power"
@@ -209,7 +207,6 @@ const Names* names() {
         {&n->status, "_status"},
         {&n->contained_ai, "_contained_ai"},
         {&n->get_status, "GetStatus"},
-        {&n->stock_get_status, "_STOCK_CONDITION_GETSTATUS"},
         {&n->us_active, "US_ACTIVE"},
         {&n->us_dormant, "US_DORMANT"},
         {&n->memoisable, "_memoisable_evalfunc"},
@@ -221,7 +218,6 @@ const Names* names() {
         {&n->unresolved, "_UNRESOLVED"},
         {&n->resolve_dispatch, "_resolve_dispatch"},
         {&n->timed_dispatch, "_timed_dispatch"},
-        {&n->append, "append"},
         {&n->remove, "remove"},
         {&n->has_focus, "_has_focus"},
         {&n->next_update_time, "_next_update_time"},
@@ -282,8 +278,8 @@ const Names* names() {
         {&n->set_active, "SetActive"},
         {&n->set_inactive, "SetInactive"},
         {&n->is_active_in_tree, "_is_active_in_tree"},
-        {&n->stock_set_active, "_STOCK_SET_ACTIVE"},
-        {&n->stock_set_inactive, "_STOCK_SET_INACTIVE"},
+        {&n->on_activated, "_on_activated"},
+        {&n->on_deactivated, "_on_deactivated"},
         {&n->walk_kind, "_dauntless_walk_kind"},
         {&n->manage_power, "manage_power"},
         {&n->avoid_base, "_dauntless_avoid_base"},
@@ -807,7 +803,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
 // generator `any`/`all` stopped early, when it is dropped right after).
 
 unsigned long long g_s2_runs = 0;         // native S2 entries
-unsigned long long g_stock_reads = 0;     // GetStatus calls read directly
+unsigned long long g_status_reads = 0;    // TGCondition statuses read from _status
 
 // `seq[i]` (BINARY_SUBSCR with a constant int): an exact tuple in range is
 // read directly; anything else is Python's subscript. Owned.
@@ -855,63 +851,58 @@ int own_dict_set(PyObject* obj, PyObject* key, PyObject* value, const Names* n) 
     return PyObject_SetItem(d.get(), key, value);
 }
 
-// The stock GetStatus, `_STOCK_CONDITION_GETSTATUS` = (function, its code
-// at import), read from ai_driver's globals per native entry.
-struct StockStatus {
-    Ref fn, code;
-};
-
-int stock_status_of(PyObject* g, const Names* n, StockStatus* out) {
-    Ref pair(load_global(g, n->stock_get_status));
-    if (!pair) return -1;
-    if (!PyTuple_CheckExact(pair.get()) || PyTuple_GET_SIZE(pair.get()) != 2) {
-        PyErr_SetString(PyExc_TypeError,
-                        "ai_driver._STOCK_CONDITION_GETSTATUS must be (function, code)");
-        return -1;
+// Is `obj` an instance of the engine.appc.ai class `name` (imported once and
+// held for good in `*slot`)? 1 / 0, or -1 with the import's error (tried
+// again next time). A type test: a subclass is one, whatever it overrides
+// (plan P2, PF6; our design).
+int is_ai_class_instance(PyObject* obj, PyObject** slot, const char* name) {
+    if (*slot == nullptr) {
+        Ref mod(PyImport_ImportModule("engine.appc.ai"));
+        if (!mod) return -1;
+        Ref cls(PyObject_GetAttrString(mod.get(), name));
+        if (!cls) return -1;
+        if (!PyType_Check(cls.get())) {
+            PyErr_Format(PyExc_TypeError, "aitree: engine.appc.ai.%s is not a type", name);
+            return -1;
+        }
+        *slot = cls.steal();
     }
-    out->fn = Ref(Py_NewRef(PyTuple_GET_ITEM(pair.get(), 0)));
-    out->code = Ref(Py_NewRef(PyTuple_GET_ITEM(pair.get(), 1)));
-    return 0;
+    return PyObject_TypeCheck(obj, reinterpret_cast<PyTypeObject*>(*slot)) ? 1 : 0;
 }
 
-// `c.GetStatus()`: Python's method lookup (LOAD_METHOD), then the call --
-// except that when the lookup lands on the stock TGCondition.GetStatus (the
-// very function, still with its own code) its body, `return self._status`,
-// is run here instead of called. An instance attribute, a subclass override
-// or a patched class is whatever the lookup finds, and is called. Owned.
-PyObject* condition_status(PyObject* c, const StockStatus& stock, const Names* n) {
-#if PY_VERSION_HEX < 0x030C0000
-    PyObject* m = nullptr;
-    const int unbound = _PyObject_GetMethod(c, n->get_status, &m);
-    if (m == nullptr) return nullptr;
-    Ref meth(m);
-    if (unbound) {
-        if (m == stock.fn.get() && PyFunction_Check(m) &&
-            PyFunction_GET_CODE(m) == stock.code.get()) {
-            ++g_stock_reads;
-            return PyObject_GetAttr(c, n->status);
-        }
-        PyObject* a[1] = {c};
-        return PyObject_Vectorcall(m, a, 1, nullptr);
+PyObject* g_ai_node_type = nullptr;  // ArtificialIntelligence, held for good
+PyObject* g_condition_type = nullptr;  // TGCondition, held for good
+
+// An engine.appc.ai.ArtificialIntelligence?
+int is_ai_node(PyObject* obj) {
+    return is_ai_class_instance(obj, &g_ai_node_type, "ArtificialIntelligence");
+}
+
+// An engine.appc.ai.TGCondition?
+int is_tg_condition(PyObject* obj) {
+    return is_ai_class_instance(obj, &g_condition_type, "TGCondition");
+}
+
+// `c.GetStatus()` (Stage 5a Task 6c; spec R1, plan P2; our design, the SDK
+// cannot see it). For a TGCondition (is_tg_condition, a type test) the walk
+// runs TGCondition.GetStatus's body, `return self._status`
+// (PyObject_GetAttr: Python's own attribute lookup of `_status`), and never
+// looks the method up, so an override, an instance attribute or a class
+// patch of GetStatus on a TGCondition is not seen (the Appc contract). Any
+// other object in a condition list (a test double) has its GetStatus()
+// called, through Python's own method lookup. Owned.
+PyObject* condition_status(PyObject* c, const Names* n) {
+    const int tg = is_tg_condition(c);
+    if (tg < 0) return nullptr;
+    if (tg) {
+        ++g_status_reads;
+        return PyObject_GetAttr(c, n->status);
     }
-    return PyObject_CallNoArgs(m);
-#else
-    Ref meth(PyObject_GetAttr(c, n->get_status));
-    if (!meth) return nullptr;
-    if (PyMethod_Check(meth.get()) && PyMethod_GET_SELF(meth.get()) == c) {
-        PyObject* f = PyMethod_GET_FUNCTION(meth.get());
-        if (f == stock.fn.get() && PyFunction_Check(f) &&
-            PyFunction_GET_CODE(f) == stock.code.get()) {
-            ++g_stock_reads;
-            return PyObject_GetAttr(c, n->status);
-        }
-    }
-    return PyObject_CallNoArgs(meth.get());
-#endif
+    return PyObject_CallMethodNoArgs(c, n->get_status);
 }
 
 // `[c.GetStatus() for c in ai._conditions]`. Owned list.
-PyObject* statuses_of(PyObject* ai, const StockStatus& stock, const Names* n) {
+PyObject* statuses_of(PyObject* ai, const Names* n) {
     // LOAD_ATTR _conditions; GET_ITER (the list ref goes, the iterator stays)
     Ref it;
     {
@@ -933,7 +924,7 @@ PyObject* statuses_of(PyObject* ai, const StockStatus& stock, const Names* n) {
             }
             c = std::move(next);
         }
-        Ref v(condition_status(c.get(), stock, n));
+        Ref v(condition_status(c.get(), n));
         if (!v) return nullptr;
         if (PyList_Append(out.get(), v.get()) < 0) return nullptr;
     }
@@ -944,7 +935,7 @@ PyObject* statuses_of(PyObject* ai, const StockStatus& stock, const Names* n) {
 
 // `any(c.GetStatus() != 0 for c in ai._conditions)`: 1, 0, or -1 (error).
 // Stops at the first non-zero, as `any` does.
-int any_condition_of(PyObject* ai, const StockStatus& stock, const Names* n) {
+int any_condition_of(PyObject* ai, const Names* n) {
     Ref it;
     {
         Ref conds(PyObject_GetAttr(ai, n->conditions));
@@ -964,7 +955,7 @@ int any_condition_of(PyObject* ai, const StockStatus& stock, const Names* n) {
             }
             c = std::move(next);
         }
-        Ref v(condition_status(c.get(), stock, n));
+        Ref v(condition_status(c.get(), n));
         if (!v) return -1;
         // COMPARE_OP != 0 (the status released), YIELD; any(): truth, then
         // the yielded value released.
@@ -1180,8 +1171,6 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
     const Names* n = names();
     if (n == nullptr) return nullptr;
     ++g_s2_runs;
-    StockStatus stock;
-    if (stock_status_of(g, n, &stock) < 0) return nullptr;
     // The frame's locals (co_varnames: ai, eval_fn, args).
     struct Frame {
         Ref eval_fn, args;
@@ -1196,7 +1185,7 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
     if (!f.eval_fn) return nullptr;
     if (f.eval_fn.get() != Py_None) {
         // args = [c.GetStatus() for c in ai._conditions]
-        f.args = Ref(statuses_of(ai, stock, n));
+        f.args = Ref(statuses_of(ai, n));
         if (!f.args) return nullptr;
         // ai._status = _eval_conditional(ai, eval_fn, args)
         {
@@ -1261,7 +1250,7 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
         }
     }
     // ai._status = US_ACTIVE if any(c.GetStatus() != 0 for c in ...) else US_DORMANT
-    const int any = any_condition_of(ai, stock, n);
+    const int any = any_condition_of(ai, n);
     if (any < 0) return nullptr;
     Ref value(load_global(g, any ? n->us_active : n->us_dormant));
     if (!value) return nullptr;
@@ -1350,17 +1339,21 @@ void ws_store_raw(PyObject** slot, PyObject* value) {
 }
 
 // The record's initial values (the module's `= []` / `= set()` / `[None,
-// False]`), on first use. 0 / -1.
+// False]`), on first use. An allocation can run the cyclic GC, and with it a
+// finaliser that starts a walk (and so readies the record) first: the mark
+// is checked again once all four exist, and each field is stored through
+// ws_store_raw, so nothing is overwritten unreleased. 0 / -1.
 int ws_ready() {
     if (g_ws.reached != nullptr) return 0;
     Ref r(PyList_New(0)), a(PyList_New(0)), ids(PySet_New(nullptr)), p(PyList_New(0));
     if (!r || !a || !ids || !p) return -1;
+    if (g_ws.reached != nullptr) return 0;  // readied by a finaliser meanwhile
     ws_store_raw(&g_ws.ooa_ship, Py_NewRef(Py_None));
     ws_store_raw(&g_ws.ooa_dead, Py_NewRef(Py_False));
-    g_ws.reached_all = a.steal();
-    g_ws.reached_all_ids = ids.steal();
-    g_ws.pending = p.steal();
-    g_ws.reached = r.steal();  // last: the "ready" mark
+    ws_store_raw(&g_ws.reached_all, a.steal());
+    ws_store_raw(&g_ws.reached_all_ids, ids.steal());
+    ws_store_raw(&g_ws.pending, p.steal());
+    ws_store_raw(&g_ws.reached, r.steal());  // last: the "ready" mark
     return 0;
 }
 
@@ -1474,13 +1467,6 @@ int set_attr_global(const Ctx& c, PyObject* obj, PyObject* attr, PyObject* gname
     Ref v(load_global(c.g, gname));
     if (!v) return -1;
     return PyObject_SetAttr(obj, attr, v.get());
-}
-
-// `lst.append(item)`: an exact list's own append; anything else, the method.
-int list_append(PyObject* lst, PyObject* item, const Names* n) {
-    if (PyList_CheckExact(lst)) return PyList_Append(lst, item);
-    Ref r(PyObject_CallMethodOneArg(lst, n->append, item));
-    return r ? 0 : -1;
 }
 
 // `<walk-state list>.append(item)` (an exact list: no Python runs).
@@ -1756,13 +1742,14 @@ PyObject* queue_got_focus_impl(const Ctx& c, PyObject* node) {
             }
         }
     }
-    // _pending_got_focus.append((node, inst))
+    // _pending_got_focus.append((node, inst))   (the list loaded first, as
+    // LOAD_GLOBAL precedes BUILD_TUPLE; an exact list: no Python runs)
     {
         Ref l(ws_load(&WalkState::pending));
         if (!l) return nullptr;
         Ref t(PyTuple_Pack(2, node, f.inst.get()));
         if (!t) return nullptr;
-        if (list_append(l.get(), t.get(), n) < 0) return nullptr;
+        if (PyList_Append(l.get(), t.get()) < 0) return nullptr;
     }
     f.release();
     Py_RETURN_NONE;
@@ -1881,17 +1868,13 @@ int refresh_stmt(const Ctx& c, PyObject* child) {
 // `_condition_statuses(ai)`'s body. Owned.
 PyObject* condition_statuses_call(const Ctx& c, PyObject* ai) {
     ++g_s2_runs;
-    StockStatus stock;
-    if (stock_status_of(c.g, c.n, &stock) < 0) return nullptr;
-    return statuses_of(ai, stock, c.n);
+    return statuses_of(ai, c.n);
 }
 
 // `_any_condition(ai)`'s body. Owned (a bool).
 PyObject* any_condition_call(const Ctx& c, PyObject* ai) {
     ++g_s2_runs;
-    StockStatus stock;
-    if (stock_status_of(c.g, c.n, &stock) < 0) return nullptr;
-    const int any = any_condition_of(ai, stock, c.n);
+    const int any = any_condition_of(ai, c.n);
     if (any < 0) return nullptr;
     return Py_NewRef(any ? Py_True : Py_False);
 }
@@ -1907,14 +1890,15 @@ PyObject* eval_conditional_call(const Ctx& c, PyObject* ai, PyObject* eval_fn, P
 // THE REFERENCE is the oracle's `_reconcile_focus`, `_dispatch_lost_focus`,
 // `_flush_pending_got_focus` and `_reconcile_active`; each step names the
 // statement it stands for. The calls out (LostFocus / GotFocus called
-// directly under the script-step policy, script_step_result; `SetActive` /
-// `SetInactive` through Python's own method lookup) are the Python calls, in
-// Python's order, with one exception: a stock SetActive / SetInactive whose
-// edge test says nothing changes is not called (`activation_stmt`; aitree.h
-// says why that is invisible).
+// directly under the script-step policy, script_step_result) are the Python
+// calls, in Python's order. `SetActive` / `SetInactive` on an
+// ArtificialIntelligence run as their stock body, natively: the edge test,
+// the store and, on an edge only, `_on_activated` / `_on_deactivated`
+// (`activation_stmt`; Stage 5a Task 6c); any other node has its method
+// called.
 
 unsigned long long g_s3_runs[3] = {};          // native focus, flush, active
-unsigned long long g_activation_skips = 0;     // no-edge stock calls skipped
+unsigned long long g_no_edge_tests = 0;        // AI-node edge tests, no edge
 
 // `{id(n) for n in reached}`, the set comprehension: its iterator (`.0`)
 // and loop variable `n` are its own frame's locals, released in that order
@@ -2124,91 +2108,46 @@ PyObject* flush_pending_impl(const Ctx& c) {
     Py_RETURN_NONE;
 }
 
-// The stock SetActive or SetInactive, `_STOCK_SET_ACTIVE` /
-// `_STOCK_SET_INACTIVE` = (function, its code at import), or (None, None)
-// when the capture did not recognise the body (then nothing is skipped).
-struct StockMethod {
-    Ref fn, code;
-};
-
-int stock_method_of(const Ctx& c, PyObject* gname, StockMethod* out) {
-    Ref pair(load_global(c.g, gname));
-    if (!pair) return -1;
-    if (!PyTuple_CheckExact(pair.get()) || PyTuple_GET_SIZE(pair.get()) != 2) {
-        PyErr_Format(PyExc_TypeError, "ai_driver.%U must be (function, code)", gname);
-        return -1;
+// `node.SetActive()` / `node.SetInactive()` as a statement (Stage 5a Task
+// 6c; spec §2 item 6, R1, plan P2; our design, the SDK cannot see it). For
+// an ArtificialIntelligence (is_ai_node, a type test) the walk runs the
+// stock body itself and never looks the method up:
+//     if [not] self._is_active_in_tree: return
+//     self._is_active_in_tree = True / False
+//     self._on_activated() / self._on_deactivated()
+// `_is_active_in_tree` goes through Python's own attribute lookup, store
+// and truth test (a descriptor or a non-bool value runs as in the body),
+// the hook through Python's own method lookup (a subclass's hook is
+// called). An override, instance attribute or class patch of SetActive /
+// SetInactive on an ArtificialIntelligence is not seen (the Appc contract;
+// no AI node class overrides either). Any other node (a test double) has
+// its own method called. `activate`: SetActive, else SetInactive. 0 / -1.
+int activation_stmt(const Ctx& c, PyObject* node, bool activate) {
+    const Names* n = c.n;
+    const int ai = is_ai_node(node);
+    if (ai < 0) return -1;
+    if (!ai) {
+        Ref r(PyObject_CallMethodNoArgs(node, activate ? n->set_active : n->set_inactive));
+        return r ? 0 : -1;
     }
-    out->fn = Ref(Py_NewRef(PyTuple_GET_ITEM(pair.get(), 0)));
-    out->code = Ref(Py_NewRef(PyTuple_GET_ITEM(pair.get(), 1)));
-    return 0;
-}
-
-// `fn` is the stock method, still running its code.
-bool is_stock_method(PyObject* fn, const StockMethod& stock) {
-    return fn == stock.fn.get() && PyFunction_Check(fn) &&
-           PyFunction_GET_CODE(fn) == stock.code.get();
-}
-
-// The stock body's first statement, `if [not] self._is_active_in_tree:
-// return`, would return without running Python: the attribute comes from the
-// instance (no descriptor of that name on the type, generic attribute
-// lookup) and is exactly `unchanged` (True for SetActive, False for
-// SetInactive), whose truth test runs nothing. 1 skip, 0 call, -1 error.
-int edge_unchanged(PyObject* node, PyObject* unchanged, const Names* n) {
-    PyTypeObject* tp = Py_TYPE(node);
-    if (tp->tp_getattro != PyObject_GenericGetAttr) return 0;
-    PyObject* descr = _PyType_Lookup(tp, n->is_active_in_tree);  // borrowed, runs nothing
-    if (descr != nullptr && Py_TYPE(descr)->tp_descr_get != nullptr) return 0;
-    Ref v(PyObject_GenericGetAttr(node, n->is_active_in_tree));
-    if (!v) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
-        PyErr_Clear();  // the call raises it again, as Python's would
+    // if [not] self._is_active_in_tree: return   (the value released after
+    // its truth test, as POP_JUMP_IF_* does)
+    int active;
+    {
+        Ref v(PyObject_GetAttr(node, n->is_active_in_tree));
+        if (!v) return -1;
+        active = PyObject_IsTrue(v.get());
+    }
+    if (active < 0) return -1;
+    if ((active != 0) == activate) {
+        ++g_no_edge_tests;
         return 0;
     }
-    return v.get() == unchanged;
-}
-
-// `node.SetActive()` / `node.SetInactive()` as a statement: Python's method
-// lookup (LOAD_METHOD), then the call -- skipped only when the lookup lands
-// on the stock method, unbound, and `edge_unchanged`. The callable is
-// released before the result, as CALL then POP_TOP do. 0 / -1.
-int activation_stmt(const Ctx& c, PyObject* node, PyObject* name, const StockMethod& stock,
-                    PyObject* unchanged) {
-#if PY_VERSION_HEX < 0x030C0000
-    PyObject* m = nullptr;
-    const int unbound = _PyObject_GetMethod(node, name, &m);
-    if (m == nullptr) return -1;
-    Ref meth(m);
-    Ref r;
-    if (unbound) {
-        if (is_stock_method(m, stock)) {
-            const int same = edge_unchanged(node, unchanged, c.n);
-            if (same < 0) return -1;
-            if (same) {
-                ++g_activation_skips;
-                return 0;
-            }
-        }
-        PyObject* a[1] = {node};
-        r = Ref(PyObject_Vectorcall(m, a, 1, nullptr));
-    } else {
-        r = Ref(PyObject_CallNoArgs(m));
-    }
-#else
-    Ref meth(PyObject_GetAttr(node, name));
-    if (!meth) return -1;
-    if (PyMethod_Check(meth.get()) && PyMethod_GET_SELF(meth.get()) == node &&
-        is_stock_method(PyMethod_GET_FUNCTION(meth.get()), stock)) {
-        const int same = edge_unchanged(node, unchanged, c.n);
-        if (same < 0) return -1;
-        if (same) {
-            ++g_activation_skips;
-            return 0;
-        }
-    }
-    Ref r(PyObject_CallNoArgs(meth.get()));
-#endif
-    meth = Ref();
+    // self._is_active_in_tree = True / False
+    if (PyObject_SetAttr(node, n->is_active_in_tree, activate ? Py_True : Py_False) < 0)
+        return -1;
+    // self._on_activated() / self._on_deactivated()
+    Ref r(PyObject_CallMethodNoArgs(node, activate ? n->on_activated : n->on_deactivated));
     return r ? 0 : -1;
 }
 
@@ -2226,10 +2165,6 @@ PyObject* reconcile_active_impl(const Ctx& c, PyObject* root_ai, Ref reached) {
         ~Frame() { release(); }
     } f;
     f.reached = std::move(reached);
-    StockMethod on, off;
-    if (stock_method_of(c, n->stock_set_active, &on) < 0 ||
-        stock_method_of(c, n->stock_set_inactive, &off) < 0)
-        return nullptr;
     // reached_ids = {id(n) for n in reached}
     std::vector<void*> ids;
     if (id_set_of(f.reached.get(), &ids) < 0) return nullptr;
@@ -2254,7 +2189,7 @@ PyObject* reconcile_active_impl(const Ctx& c, PyObject* root_ai, Ref reached) {
             }
             f.node = std::move(x);
             if (!has_id(ids, f.node.get()) &&
-                activation_stmt(c, f.node.get(), n->set_inactive, off, Py_False) < 0)
+                activation_stmt(c, f.node.get(), /*activate=*/false) < 0)
                 return nullptr;
         }
     }
@@ -2270,7 +2205,7 @@ PyObject* reconcile_active_impl(const Ctx& c, PyObject* root_ai, Ref reached) {
                 break;
             }
             f.node = std::move(x);
-            if (activation_stmt(c, f.node.get(), n->set_active, on, Py_True) < 0) return nullptr;
+            if (activation_stmt(c, f.node.get(), /*activate=*/true) < 0) return nullptr;
         }
     }
     // root_ai._active_nodes = list(reached)
@@ -3274,27 +3209,6 @@ int map_ps(const Ctx& c, PyObject* ai, PyObject* value) {
         return 1;
     }
     return 0;
-}
-
-// Is `obj` an engine.appc.ai.ArtificialIntelligence (the class imported once
-// and held for good)? 1 / 0, or -1 with the import's error (tried again next
-// time). A type test: a subclass is one, whatever it overrides.
-PyObject* g_ai_node_type = nullptr;  // ArtificialIntelligence, held for good
-
-int is_ai_node(PyObject* obj) {
-    if (g_ai_node_type == nullptr) {
-        Ref mod(PyImport_ImportModule("engine.appc.ai"));
-        if (!mod) return -1;
-        Ref cls(PyObject_GetAttrString(mod.get(), "ArtificialIntelligence"));
-        if (!cls) return -1;
-        if (!PyType_Check(cls.get())) {
-            PyErr_SetString(PyExc_TypeError,
-                            "aitree: engine.appc.ai.ArtificialIntelligence is not a type");
-            return -1;
-        }
-        g_ai_node_type = cls.steal();
-    }
-    return PyObject_TypeCheck(obj, reinterpret_cast<PyTypeObject*>(g_ai_node_type)) ? 1 : 0;
 }
 
 // ── Stage 5a Task 5: our preprocessor wrappers, decided in the walk ─────────
@@ -4351,7 +4265,7 @@ PyObject* reconcile_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
         return nullptr;
     }
     return Py_BuildValue("(KKKK)", g_s3_runs[0], g_s3_runs[1], g_s3_runs[2],
-                         g_activation_skips);
+                         g_no_edge_tests);
 }
 
 PyObject* set_phase_key_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
@@ -4435,7 +4349,7 @@ PyObject* conditional_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_conditional_counts()");
         return nullptr;
     }
-    return Py_BuildValue("(KK)", g_s2_runs, g_stock_reads);
+    return Py_BuildValue("(KK)", g_s2_runs, g_status_reads);
 }
 
 PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
@@ -4672,11 +4586,11 @@ PyMethodDef kDefs[] = {
      "a walk; else whether it dropped something (the test reset)."},
     {"aitree_reconcile_counts", fast<reconcile_counts>(), METH_FASTCALL,
      "aitree_reconcile_counts() -> (native runs of _reconcile_focus, "
-     "_flush_pending_got_focus and _reconcile_active, then stock SetActive / "
-     "SetInactive calls skipped as no-edge)."},
+     "_flush_pending_got_focus and _reconcile_active, then native SetActive / "
+     "SetInactive edge tests on an ArtificialIntelligence that found no edge)."},
     {"aitree_conditional_counts", fast<conditional_counts>(), METH_FASTCALL,
      "aitree_conditional_counts() -> (native condition-evaluation entries, "
-     "stock GetStatus calls read directly)."},
+     "TGCondition statuses read from _status)."},
 };
 
 }  // namespace
