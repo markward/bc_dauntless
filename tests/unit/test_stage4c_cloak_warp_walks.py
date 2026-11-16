@@ -295,7 +295,7 @@ def test_cloak_walk_visits_only_candidates(monkeypatch):
     assert seen == ["healthy"]
 
 
-def _cloak_trace_scene(walk, monkeypatch):
+def _cloak_trace_scene(walk, state, monkeypatch):
     keep = []
     enemy = _cloak_ship(keep, "A", "enemy", ai=False, cloak=False)
     ships = {}
@@ -344,9 +344,9 @@ def _cloak_trace_scene(walk, monkeypatch):
             _set("B").RemoveObjectFromSet("cooled")
         walk(dt)
         trace.append((
-            sorted(names[i] for i in defensive_cloak._defensive),
-            sorted((names[k], v) for k, v in defensive_cloak._elapsed.items()),
-            sorted((names[k], v) for k, v in defensive_cloak._cooldown.items()),
+            sorted(names[i] for i in state._defensive),
+            sorted((names[k], v) for k, v in state._elapsed.items()),
+            sorted((names[k], v) for k, v in state._cooldown.items()),
             # The cloak state itself (no BC method returns it; a
             # GetCloakState() call here read a catch-all stub, Stage 4d).
             [(n, s.GetCloakingSubsystem()._cloak_state
@@ -362,10 +362,12 @@ def test_cloak_walk_equals_the_old_walk(monkeypatch):
     giving a later ship an AI, removing a tracked ship and clearing a
     tracked ship's AI mid-walk, and the prune against the whole snapshot."""
     new = _cloak_trace_scene(defensive_cloak.tick_defensive_cloak,
-                             monkeypatch)
+                             defensive_cloak, monkeypatch)
     App.g_kSetManager._sets.clear()
     defensive_cloak.reset_defensive_cloak_state()
-    old = _cloak_trace_scene(oracle.tick_defensive_cloak, monkeypatch)
+    oracle.reset_defensive_cloak_state()
+    old = _cloak_trace_scene(oracle.tick_defensive_cloak, oracle,
+                             monkeypatch)
     assert new[0] == old[0]
     assert new[1] == old[1]
     entered = {n for _, n, e in old[0] if e == "ET_CLOAK_BEGINNING"}
