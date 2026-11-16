@@ -68,7 +68,7 @@ def test_a_func_handler_filter_is_held_weakly():
     evt = TGEvent_Create()
     evt.SetEventType(42)
     mgr.AddEvent(evt)                   # the dead entry goes at dispatch
-    assert mgr._broadcast_handlers[42] == []
+    assert mgr.GetBroadcastHandlers()[42] == []
 
 
 def test_a_condition_does_not_keep_its_handler_alive():
@@ -134,10 +134,11 @@ def test_a_deleted_ships_ai_is_torn_down_at_once():
             evt.SetDestination(wrapper)
             App.g_kEventManager.AddEvent(evt)
         assert calls == []
-        assert not any(h[0] is wrapper
-                       for h in App.g_kEventManager._method_handlers.get(42, ()))
+        assert not any(
+            h[0] is wrapper for h in
+            App.g_kEventManager.GetBroadcastMethodHandlers().get(42, ()))
     finally:
-        App.g_kEventManager._method_handlers.pop(42, None)
+        App.g_kEventManager.RemoveAllBroadcastHandlers(42, funcs=False)
 
 
 def test_a_deleted_menu_child_is_freed_but_found_while_held():

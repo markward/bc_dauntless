@@ -215,7 +215,13 @@ phases 0-5a took about three days).
    getters, `ws/native-app-stage4a-getters`) and 4b (store, row, death,
    condition and `GetRelativePositionInfo` getters, reader contracts deleted,
    `ws/native-app-stage4b-store-getters`) are built, not merged, not
-   live-checked. 4c rosters (`ws/native-app-stage4c-rosters`) is built, not merged, not live-checked (outcome: spec `2026-11-15-native-app-stage4c-rosters-design.md` §6); 4d is in progress in a parallel stream.** Mark
+   live-checked. 4c rosters (`ws/native-app-stage4c-rosters`) is built, not merged, not live-checked (outcome: spec `2026-11-15-native-app-stage4c-rosters-design.md` §6); 4d is in progress in parallel streams.**
+   **Event-bus stream (4d): built on `ws/native-app-stage4d-events`, merged
+   into the Stage 4 integration line (`ws/native-app-stage4-integration`),
+   not live-checked, no perf capture: C++ owns the handler tables, the
+   chain/dispatch/registration loops are C, differential green at 10,000
+   seeds** (spec `2026-11-15-native-app-stage4d-event-bus-design.md` §6).
+   Mark
    live-tests at the tip after the post-4d full gate (specs
    `2026-11-15-native-app-stage4{a,b}-*-design.md`).
    **Tracked to the end of Stage 4 (Mark 2026-11-15, "make sure we don't

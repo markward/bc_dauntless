@@ -41,7 +41,8 @@ def captured():
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_TORPEDO_FIRED, object(), __name__ + "._collect")
     yield seen
-    App.g_kEventManager._broadcast_handlers.pop(App.ET_TORPEDO_FIRED, None)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(App.ET_TORPEDO_FIRED,
+                                                   methods=False)
 
 
 def _armed_tube(script) -> TorpedoTube:

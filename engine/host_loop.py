@@ -2272,7 +2272,8 @@ def _request_alert(player, est, level) -> None:
     from engine.appc.characters import CharacterClass_GetObjectStrict
     xo = CharacterClass_GetObjectStrict(App.g_kSetManager.GetSet("bridge"), "XO")
     menu = xo.GetMenu() if xo is not None else None
-    if menu is None or not menu._handlers.get(App.ET_SET_ALERT_LEVEL):
+    from engine.appc.events import instance_handlers
+    if menu is None or not instance_handlers(menu, App.ET_SET_ALERT_LEVEL):
         player.SetAlertLevel(level)
         return
     evt = App.TGIntEvent_Create()
@@ -4324,7 +4325,7 @@ def reset_sdk_globals() -> None:
     Called once at start-of-mission and again on every in-process swap.
     Keep this list in lockstep with what the SDK actually mutates.
 
-    After clearing _broadcast_handlers the engine's own keyboard-dispatch
+    After clearing the broadcast handlers the engine's own keyboard-dispatch
     handler is immediately re-registered so that the input pipeline stays
     functional across mission swaps.  _next_event_type_id is reset to 1200
     — just above the stable ET_INPUT_* block (1001–1053) — so dynamic
@@ -4351,9 +4352,7 @@ def reset_sdk_globals() -> None:
     # Clear the event manager's handler tables so stale handlers from the
     # prior mission don't fire against the new mission's state. SDK
     # conditions register handlers on g_kEventManager during mission init.
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     register_input_handlers(App.g_kEventManager)
     # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships.
     from engine.appc import ships as _ships
@@ -12205,7 +12204,7 @@ def run(mission_name: Optional[str] = None,
             # reset_sdk_globals() call (swap or initial load). The handler
             # object (_hit_reactions) is swap-safe — it re-fetches player and
             # characters per event via lambdas. Only the registration entry in
-            # g_kEventManager._broadcast_handlers is wiped by reset_sdk_globals,
+            # g_kEventManager's broadcast handlers are wiped by reset_sdk_globals,
             # so we re-add it here via the persistent wrapper.
             _App.g_kEventManager.AddBroadcastPythonMethodHandler(
                 _App.ET_WEAPON_HIT, _hit_wrapper, "on_weapon_hit", None)

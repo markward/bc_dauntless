@@ -99,9 +99,7 @@ def _bridge_world():
     st_widgets._reset_module_state()
     _reset_ship_display()
     App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     App.g_kTimerManager._timers.clear()
     App.g_kTimerManager._time = 0.0
     game = Game(); episode = Episode(); mission = Mission()

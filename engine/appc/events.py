@@ -593,76 +593,33 @@ def _validate_event_type(event_type, where: str) -> bool:
 
 
 class TGEventHandlerObject(TGObject):
-    def __init__(self):
-        super().__init__()
-        # {event_type: [qualified_handler_name, ...]}  (registration order)
-        self._handlers: dict[int, list[str]] = {}
-        # In-flight dispatch frames (one per nested ProcessEvent on this
-        # object) so CallNextHandler can advance the handler chain. Eager init
-        # so TGObject.__getattr__ never vends a truthy _Stub for it.
-        self._dispatch_stack: list = []
+    # The object's handler tables (its instance handlers and in-flight
+    # dispatch frames; a wrapper's own method handlers too) are C++'s
+    # (native/src/host/event_bus.h, Stage 4d Task 5): an opaque table object
+    # set here by the first registration, never read or written from
+    # Python. The class default None: an object that never registers
+    # allocates nothing. Reach the tables through the public calls
+    # (AddPythonFuncHandlerForInstance, RemoveHandlerForInstance,
+    # RemoveAllInstanceHandlers, AddOldestPythonFuncHandlerForInstance,
+    # GetInstanceHandlers, GetAllInstanceHandlers, GetDispatchDepth),
+    # ProcessEvent and CallNextHandler: all C method descriptors (their
+    # docstrings are in engine/appc/c_getters.py's _event_bus() /
+    # _event_tables()). The frozen Python bodies are
+    # tests/helpers/event_bus_oracle.py's.
+    _event_tables = None
 
-    def AddPythonFuncHandlerForInstance(self, event_type: int, qualified_name: str) -> None:
-        _validate_event_type(event_type, "AddPythonFuncHandlerForInstance(%s)" % qualified_name)
-        self._handlers.setdefault(event_type, []).append(qualified_name)
 
-    def RemoveHandlerForInstance(self, event_type: int, qualified_name: str) -> None:
-        handlers = self._handlers.get(event_type, [])
-        if qualified_name in handlers:
-            handlers.remove(qualified_name)
+_c_getters.install(TGEventHandlerObject)
 
-    def RemoveAllInstanceHandlers(self) -> None:
-        self._handlers.clear()
 
-    def ProcessEvent(self, event: TGEvent) -> None:
-        """Dispatch through this object's instance-handler chain, BC-faithfully.
-
-        BC's handler chain is LIFO: the MOST-RECENTLY-registered handler runs
-        first, and control passes to the next (older) handler ONLY when a
-        handler calls ``pObject.CallNextHandler(pEvent)``. A handler that
-        returns without calling it STOPS the chain. This is load-bearing: on
-        the Helm menu both HelmMenuHandlers.Hail (registered first, at bridge
-        load) and E1M2.HailHandler (registered later, at mission init) handle
-        ET_HAIL. HailHandler runs first, handles "Haven"/"Facility", and
-        returns without CallNextHandler — so the generic Hail "no response"
-        never fires and the mission's Soams sequence runs cleanly. Running all
-        handlers forward (the old behaviour) let both fire, so hailing the
-        colony played "no response" and stepped on the mission dialogue."""
-        names = self._handlers.get(event.GetEventType(), [])
-        if not names:
-            return
-        frame = [list(reversed(names)), 0, event, False]   # [chain, next_index, event, passed]
-        self._dispatch_stack.append(frame)
-        try:
-            self._invoke_next_handler(frame)
-        finally:
-            self._dispatch_stack.pop()
-            event._chain_passed = frame[3]
-
-    def _invoke_next_handler(self, frame) -> None:
-        chain, index, event = frame[0], frame[1], frame[2]
-        if index >= len(chain):
-            frame[3] = True
-            return
-        frame[1] = index + 1
-        fn = _resolve_handler(chain[index])
-        if fn is None:
-            # Unresolvable handler (module/func gone) — skip to the next rather
-            # than silently stalling the chain (which would drop the default).
-            self._invoke_next_handler(frame)
-            return
-        # Exceptions propagate: the gameloop harness relies on a crashing
-        # handler surfacing as a loop failure (test_loop_fail_bad_timer), and
-        # button-click dispatch swallows+logs at SendActivationEvent.
-        fn(self, event)
-
-    def CallNextHandler(self, event=None) -> None:
-        """Pass control to the next (older) handler in the chain currently
-        dispatching on this object. No-op outside a dispatch — SDK handlers
-        call it defensively, and it's the chain terminator when the current
-        handler is the oldest."""
-        if self._dispatch_stack:
-            self._invoke_next_handler(self._dispatch_stack[-1])
+def instance_handlers(obj, event_type) -> list:
+    """The qualified names registered on `obj` for `event_type`, oldest
+    first, through its public listing (GetInstanceHandlers, looked up on the
+    CLASS: a TGObject vends a stub for any missing name); [] for an object
+    that has none (not a TGEventHandlerObject, None, a _TopWindow). A test
+    double may define its own GetInstanceHandlers."""
+    get = getattr(type(obj), "GetInstanceHandlers", None)
+    return get(obj, event_type) if get is not None else []
 
 
 def TGEventHandlerObject_Cast(obj):
@@ -707,10 +664,8 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
         _hold_weakly(self)
         self._py_wrapper = None
         self._py_ref = None             # weakref to an owner (SetPyWrapper)
-        # Dict initialized eagerly because TGObject.__getattr__ returns a
-        # _Stub (not None) for missing attrs, so the lazy `getattr(..., None)`
-        # idiom would silently mis-route registrations into a throwaway Stub.
-        self._method_handlers: dict[int, list[str]] = {}
+        # Its own method handlers (AddPythonMethodHandlerForInstance) are in
+        # the C++ tables, as the base class's are.
         # Event types this wrapper has broadcast handlers for: where its
         # entries are to be pruned once a weakly held owner is freed.
         self._broadcast_types: set[int] = set()
@@ -753,40 +708,24 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
         ref = self._py_ref
         return ref is not None and ref() is None
 
-    def AddPythonMethodHandlerForInstance(self, event_type: int, method_name: str) -> None:
-        """Register a self-targeted method handler. Used by SDK conditions
-        that listen for events sent directly to the wrapper (e.g. timer
-        events) rather than broadcast across the bus."""
-        _validate_event_type(event_type, "AddPythonMethodHandlerForInstance(%s)" % method_name)
-        self._method_handlers.setdefault(event_type, []).append(method_name)
-
-    def ProcessEvent(self, event):
-        """Dispatch a direct-to-wrapper event to the registered method on
-        the wrapped Python instance. Overrides the parent's qualified-
-        function dispatch since this wrapper uses instance methods."""
-        names = self._method_handlers.get(event.GetEventType(), [])
-        py = self.GetPyWrapper()
-        if py is None:
-            return
-        for name in names:
-            fn = getattr(py, name, None)
-            if fn is not None:
-                fn(event)
+    # AddPythonMethodHandlerForInstance, GetAllInstanceMethodHandlers,
+    # ProcessEvent and CallNextHandler are C method descriptors
+    # (native/src/host/event_bus.h), as on TGEventHandlerObject.
 
 
-def _owner_gone(wrapper) -> bool:
-    """True for a wrapper whose weakly held owner is gone. Anything without
-    the method (a stub, a test double) is never treated as dead."""
-    gone = getattr(type(wrapper), "_owner_gone", None)
-    return gone is not None and gone(wrapper)
+_c_getters.install(TGPythonInstanceWrapper)
+# The C AddEvent reads this namespace's globals at use and inlines the
+# wrapper's own GetPyWrapper / _owner_gone (c_getters.register_event_bus).
+_c_getters.register_event_bus(globals(), TGPythonInstanceWrapper)
 
 
 # Freed owners' event types, waiting for the next AddEvent to prune them:
 # {event_type: deaths since that list was last pruned}. Rebound, never
 # mutated, by the sweep, so a callback during the sweep lands in the new one.
 _freed_types: dict = {}
-# Deaths counted against a list too large to prune yet (TGEventManager.
-# _sweep_freed_owners); consulted again only when another owner dies.
+# Deaths counted against a list too large to prune yet (the freed-owner
+# sweep TGEventManager.AddEvent runs first, native/src/host/event_bus.h);
+# consulted again only when another owner dies.
 _freed_carry: dict = {}
 # A list this short is pruned on any death; a longer one once half of it is
 # dead, so pruning stays amortised O(1) per death (AI teardowns free tens of
@@ -815,339 +754,29 @@ def _owner_freed_callback(wrapper):
     return freed
 
 
-_WeakRef = weakref.ref
-
-
-def _weak_filter(target):
-    """A method handler's destination filter, held weakly where possible.
-
-    The filter matches by identity, so once nothing else holds the object no
-    event can name it and the handler can never run again. BC drops such
-    handlers with the destination object; SDK ConditionInRange.SetObjects
-    relies on that (a fresh ObjectGroup per retarget, the old one dropped,
-    its handlers never removed)."""
-    if target is None:
-        return None
-    try:
-        return weakref.ref(target)
-    except TypeError:
-        return target                   # not weakly referenceable: as before
-
-
-def _filter_target(stored):
-    return stored() if type(stored) is _WeakRef else stored
-
-
-def _filter_dead(stored) -> bool:
-    return type(stored) is _WeakRef and stored() is None
-
-
-def _handler_dead(entry) -> bool:
-    """A (wrapper, method, filter) entry that can never run again: its owner
-    was freed, or the one object it was filtered on was."""
-    return _owner_gone(entry[0]) or _filter_dead(entry[2])
-
-
-# A handler list is pruned of dead entries on registration only once it
-# reaches this size and twice its size after the last prune (amortised
-# constant time per registration).
+# A method-handler list is pruned of dead entries on registration only once
+# it reaches this size and twice its size after the last prune (amortised
+# constant time per registration). Read at each registration by the C
+# AddBroadcastPythonMethodHandler (native/src/host/event_bus.h; spec 4d R5).
 _PRUNE_FLOOR = 32
 
 
-class _HandlerList(list):
-    """One event type's method-handler list, carrying the dedupe index that
-    AddBroadcastPythonMethodHandler reads instead of walking the list.
-
-    `_dedupe` is [length, {key: entry}, length at last prune] or None. It is
-    valid only while the list still has that length: code outside the event
-    manager filters these lists in place (mission_change's
-    _drop_event_handlers), and any such change rebuilds it on the next
-    registration. It lives on the list, not the manager, so clearing
-    `_method_handlers` frees the index with the entries."""
-    __slots__ = ("_dedupe",)
-
-    def __init__(self, *args):
-        super().__init__(*args)
-        self._dedupe = None
-
-
-def _reindex(handlers: "_HandlerList") -> list:
-    keys = {}
-    for h in handlers:
-        key = _handler_key(h)
-        if key is not None and key not in keys:
-            keys[key] = h           # the first occurrence: the one that runs
-    dedupe = [len(handlers), keys, len(handlers)]
-    handlers._dedupe = dedupe
-    return dedupe
-
-
-def _dedupe_of(handlers: "_HandlerList") -> list:
-    dedupe = handlers._dedupe
-    if dedupe is None or dedupe[0] != len(handlers):
-        dedupe = _reindex(handlers)
-    return dedupe
-
-
-def _handler_key(entry):
-    """The dedupe-index key of a stored (wrapper, method, filter) entry:
-    (id(wrapper), method, id(filter target) or None). None for an entry
-    whose filter is already freed: it can never match a registration."""
-    target = _filter_target(entry[2])
-    if target is None:
-        if entry[2] is not None:
-            return None
-        return (id(entry[0]), entry[1], None)
-    return (id(entry[0]), entry[1], id(target))
-
-
 class TGEventManager(TGObject):
-    def __init__(self):
-        super().__init__()
-        # {event_type: [(dest_obj, qualified_name, target), ...]}
-        self._broadcast_handlers: dict[
-            int, list[tuple["TGEventHandlerObject", str, object]]] = {}
-        # {event_type: [(wrapper, method_name, filter), ...]}; `filter` is
-        # None, a weakref to the destination object, or the object itself
-        # when it cannot be weakly referenced (_weak_filter). Eager init —
-        # see TGPythonInstanceWrapper note about TGObject.__getattr__ stubs.
-        self._method_handlers: dict[
-            int, list[tuple["TGPythonInstanceWrapper", str, object]]
-        ] = {}
-
-    def AddBroadcastPythonFuncHandler(
-        self, event_type: int, dest: "TGEventHandlerObject", qualified_name: str, *extra
-    ) -> None:
-        """Register a module-qualified broadcast handler.
-
-        `extra[0]`, when present, is BC's destination FILTER: dispatch is
-        restricted to events whose destination IS that object (identity, not
-        equality -- `_Stub.__eq__` is type-based, so == would match unrelated
-        stubs). 10 SDK sites pass one, including
-        Bridge/PowerDisplay.py:337-341, whose tractor and cloak HUD handlers
-        re-read state off `pEvent.GetDestination()` and therefore repaint the
-        PLAYER's indicator from whatever ship the event names. Dropping the
-        filter made every NPC's cloak/tractor repaint the player's HUD.
-        Mirrors AddBroadcastPythonMethodHandler, which has always filtered.
-
-        The filter is held weakly (_weak_filter), as the method handlers'
-        is: a handler filtered on an object can never run once that object
-        is gone, and BC drops it with the object. PowerDisplay registers
-        its HUD handlers filtered on the player's subsystems, and Quick
-        Battle recreates the player every battle, so each battle's old
-        player stayed alive in these lists."""
-        _validate_event_type(event_type, "AddBroadcastPythonFuncHandler(%s)" % qualified_name)
-        self._broadcast_handlers.setdefault(event_type, []).append(
-            (dest, qualified_name, _weak_filter(extra[0]) if extra else None))
-
-    def AddBroadcastPythonMethodHandler(
-        self, event_type: int, wrapper: "TGPythonInstanceWrapper",
-        method_name: str, target=None,
-    ) -> None:
-        """Method-based broadcast handler. Mirrors AddBroadcastPythonFuncHandler
-        but dispatches `getattr(wrapper.GetPyWrapper(), method_name)(evt)`
-        instead of a module-qualified function. `target` (if given) restricts
-        dispatch to events whose destination matches `target` by identity;
-        None matches all events of `event_type`.
-
-        An identical registration (same wrapper and target by identity, same
-        method) is kept ONCE. SDK Conditions/ConditionInRange.SetObjects
-        re-registers its handlers on every run -- from SetTarget and from its
-        own GroupChanged handler, which re-registers GroupChanged itself -- so
-        appending blindly doubled that handler per ET_OBJECT_GROUP_CHANGED.
-        Identity, not ==: `_Stub.__eq__` is type-based.
-
-        Constant time: the duplicate check reads an index, never the list.
-        SDK ConditionInRange.SetTarget registers a handler set per AI
-        retarget, and walking every handler of the type per registration
-        (thousands in a large Quick Battle) made each retarget cost
-        milliseconds -- several on one tick were the 25-30 ms gl.ai hitch.
-        Dead entries (owner or filter freed) never run; they are dropped at
-        dispatch, as before, and here whenever the list has doubled since
-        its last prune, so the list stays within twice its live size."""
-        _validate_event_type(event_type, "AddBroadcastPythonMethodHandler(%s)" % method_name)
-        handlers = self._method_handlers.get(event_type)
-        if type(handlers) is not _HandlerList:
-            handlers = _HandlerList(handlers or ())
-            self._method_handlers[event_type] = handlers
-        dedupe = _dedupe_of(handlers)
-        key = (id(wrapper), method_name,
-               None if target is None else id(target))
-        found = dedupe[1].get(key)
-        stale = False
-        if found is not None:
-            if (found[0] is wrapper and not _handler_dead(found)
-                    and _filter_target(found[2]) is target):
-                return
-            # The indexed entry is dead: its filter was freed (and the id
-            # possibly reused by `target`) or its owner was.
-            stale = True
-        if stale or len(handlers) >= max(2 * dedupe[2], _PRUNE_FLOOR):
-            # In place: a dispatch in progress iterates a snapshot.
-            handlers[:] = [h for h in handlers if not _handler_dead(h)]
-            dedupe = _reindex(handlers)
-        entry = (wrapper, method_name, _weak_filter(target))
-        handlers.append(entry)
-        types = getattr(wrapper, "__dict__", {}).get("_broadcast_types")
-        if types is not None:
-            types.add(event_type)
-        dedupe[1][key] = entry
-        dedupe[0] = len(handlers)
-
-    def RemoveBroadcastHandler(
-        self, event_type: int, dest_or_wrapper, qualified_name_or_method: str,
-        target=None,
-    ) -> None:
-        """Remove a previously-added broadcast handler.
-
-        Supports both `(eType, dest, qualified_name)` (func handler, legacy)
-        and `(eType, wrapper, method_name[, target])` (method handler, new).
-        Falls through to the func-handler list first; if not found there,
-        tries the method-handler list."""
-        # Func handlers: (dest, qualified_name).  Identity-compare the object.
-        # `entry in list` / list.remove() compare with ==, and _Stub.__eq__ is
-        # TYPE-based -- any all-stub tuple equals any other, so == would delete
-        # the WRONG handler. Only the first element needs to be a stub.
-        func_handlers = self._broadcast_handlers.get(event_type, [])
-        for i, (d, q, _t) in enumerate(func_handlers):
-            if d is dest_or_wrapper and q == qualified_name_or_method:
-                del func_handlers[i]
-                return
-        # Method handlers: (wrapper, method_name, target).
-        method_handlers = self._method_handlers.get(event_type, [])
-        for i, (w, m, t) in enumerate(method_handlers):
-            if (w is dest_or_wrapper and m == qualified_name_or_method
-                    and not _filter_dead(t) and _filter_target(t) is target):
-                entry = method_handlers[i]
-                del method_handlers[i]
-                # Keep the dedupe index in step (it is rebuilt instead when
-                # it was already out of step with this list).
-                dedupe = getattr(method_handlers, "_dedupe", None)
-                if dedupe is not None and dedupe[0] == len(method_handlers) + 1:
-                    key = _handler_key(entry)
-                    if dedupe[1].get(key) is entry:
-                        del dedupe[1][key]
-                    dedupe[0] = len(method_handlers)
-                return
-
-    RemoveBroadcastHandlerForInstance = RemoveBroadcastHandler
-
-    def AddEvent(self, event: TGEvent) -> None:
-        """Dispatch `event` now, then release it from the id registry.
-
-        BC deletes an event once it has been processed; nothing looks one up
-        by id afterwards (no SDK script does, and the engine's id lookups
-        are all for objects). Held in the registry, every event ever posted
-        stayed alive with the objects it names as source and destination:
-        a 36-ship Quick Battle left ~7,000 events behind per battle, and
-        they kept its ships and ObjectGroups (with their handlers) alive.
-        A holder that keeps the event (a TGTimer, a button) still has it and
-        can post it again; only the id lookup goes, as in dispatch_passes."""
-        if _freed_types:
-            self._sweep_freed_owners()
-        try:
-            self._dispatch(event)
-        finally:
-            obj_id = getattr(event, "_obj_id", None)
-            if obj_id is not None:
-                _release_id(obj_id)
-
-    def _dispatch(self, event: TGEvent) -> None:
-        # Destination dispatch is deliberately UNguarded: engine-internal
-        # actions rely on ProcessEvent exceptions propagating (see
-        # test_loop_fail_bad_timer). Broadcast dispatch below is
-        # log-and-continue, matching original BC: embedded CPython printed
-        # the traceback and the engine kept ticking, so one broken SDK
-        # handler never killed the loop.
-        dest = event.GetDestination()
-        if dest is not None and isinstance(dest, TGEventHandlerObject):
-            dest.ProcessEvent(event)
-        # Func-broadcast handlers (existing). Iterate a SNAPSHOT of the list:
-        # SDK handlers re-register themselves mid-dispatch (PowerDisplay.
-        # HandleSetPlayer -> Init -> RemoveEventHandlers/AddEventHandlers);
-        # mutating the live list shifts later entries left, so the iterator
-        # skips the next sibling (bridge_officers.OnSetPlayer — the QB
-        # helm-wiring regression) and revisits the re-appended self instead.
-        func_pruned = False
-        for bd, name, target in list(
-            self._broadcast_handlers.get(event.GetEventType(), [])
-        ):
-            if type(target) is _WeakRef:
-                target = target()
-                if target is None:      # the filtered-on object was freed
-                    if not func_pruned:
-                        func_pruned = True
-                        funcs = self._broadcast_handlers.get(event.GetEventType())
-                        if funcs:
-                            funcs[:] = [h for h in funcs if not _filter_dead(h[2])]
-                    continue
-            if target is not None and event.GetDestination() is not target:
-                continue
-            fn = _resolve_handler(name)
-            if fn is not None:
-                try:
-                    fn(bd, event)
-                except Exception:
-                    self._log_broadcast_failure(name, event)
-        # Method-broadcast handlers (new). Snapshot for the same reason.
-        pruned = False
-        for entry in list(
-            self._method_handlers.get(event.GetEventType(), [])
-        ):
-            wrapper, method_name, target = entry
-            # Inline _handler_dead: this loop is hot (every hit event).
-            if type(target) is _WeakRef:
-                target = target()
-                if target is None:      # the filtered-on object was freed
-                    if not pruned:
-                        pruned = True
-                        self._drop_dead_method_handlers(event.GetEventType())
-                    continue
-            if target is not None and event.GetDestination() is not target:
-                continue
-            py = wrapper.GetPyWrapper()
-            if py is None:
-                if not pruned and _owner_gone(wrapper):
-                    pruned = True
-                    self._drop_dead_method_handlers(event.GetEventType())
-                continue
-            if py is not None:
-                method = getattr(py, method_name, None)
-                if method is not None:
-                    try:
-                        method(event)
-                    except Exception:
-                        self._log_broadcast_failure(
-                            "%s.%s" % (type(py).__name__, method_name), event
-                        )
-
-    def _sweep_freed_owners(self) -> None:
-        """Prune the handler lists of owners freed since the last event.
-
-        Without it a dead wrapper waited for its event type to be posted
-        again, and types that rarely fire (StartedOrbit, Entered/ExitedSet,
-        Entered/ExitedNebula, GroupChanged, ObjectDeleted) kept every
-        earlier Quick Battle's music and helm-orbit condition wrappers. OUR
-        design: BC drops a handler with its destination object, in C++."""
-        global _freed_types
-        pending, _freed_types = _freed_types, {}
-        for et, deaths in pending.items():
-            deaths += _freed_carry.pop(et, 0)
-            handlers = self._method_handlers.get(et)
-            if not handlers:
-                continue
-            if len(handlers) <= _SWEEP_SMALL or 2 * deaths >= len(handlers):
-                self._drop_dead_method_handlers(et)
-            else:
-                _freed_carry[et] = deaths
-
-    def _drop_dead_method_handlers(self, event_type: int) -> None:
-        """Drop every handler of `event_type` whose owner has been freed."""
-        handlers = self._method_handlers.get(event_type)
-        if handlers:
-            handlers[:] = [h for h in handlers if not _handler_dead(h)]
-            if type(handlers) is _HandlerList:
-                _reindex(handlers)
+    # The broadcast tables ({event_type: [(dest, qualified_name, filter),
+    # ...]} for func handlers, {event_type: [(wrapper, method_name, filter),
+    # ...]} for method handlers, each method list with its dedupe index) are
+    # C++'s (native/src/host/event_bus.h, Stage 4d Task 5): an opaque table
+    # object set here by the first registration, the class default None.
+    # Reach them through the public calls: AddBroadcastPythonFuncHandler,
+    # AddBroadcastPythonMethodHandler, RemoveBroadcastHandler (also
+    # RemoveBroadcastHandlerForInstance), RemoveAllBroadcastHandlers,
+    # RemoveBroadcastHandlersIf, GetBroadcastHandlers,
+    # GetBroadcastMethodHandlers, GetBroadcastMethodIndex, and AddEvent (the
+    # dispatch, the freed-owner sweep and the dead-handler drop): all C
+    # method descriptors (their docstrings are in engine/appc/c_getters.py's
+    # _event_bus() / _event_tables()). The frozen Python bodies are
+    # tests/helpers/event_bus_oracle.py's.
+    _event_tables = None
 
     @staticmethod
     def _log_broadcast_failure(handler_desc: str, event: TGEvent) -> None:
@@ -1161,6 +790,9 @@ class TGEventManager(TGObject):
             file=sys.stderr,
         )
         traceback.print_exc(file=sys.stderr)
+
+
+_c_getters.install(TGEventManager)
 
 
 def dispatch_passes(event) -> bool:

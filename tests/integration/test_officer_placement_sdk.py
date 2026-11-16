@@ -32,9 +32,7 @@ def _fresh_world():
     _reset_ship_display()
     App.g_kSetManager._sets.clear()
     # Handlers re-register on each Load; clear stale ones from prior tests.
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     # Game/Episode/Mission scaffolding.
     game = Game()
     episode = Episode()

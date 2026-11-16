@@ -49,7 +49,7 @@ def _post(mgr, event_type=_OTHER):
 
 
 def _wrappers(mgr, event_type=_RARE):
-    return [h[0] for h in mgr._method_handlers.get(event_type, [])]
+    return [h[0] for h in mgr.GetBroadcastMethodHandlers().get(event_type, [])]
 
 
 def test_a_freed_owners_handler_is_dropped_by_the_next_event():
@@ -71,9 +71,9 @@ def test_nothing_is_pruned_inside_the_weakref_callback():
     mgr = TGEventManager()
     _Owner(mgr)                 # freed at once (refcount)
     gc.collect()
-    assert len(mgr._method_handlers[_RARE]) == 1
+    assert len(mgr.GetBroadcastMethodHandlers()[_RARE]) == 1
     _post(mgr)
-    assert mgr._method_handlers[_RARE] == []
+    assert mgr.GetBroadcastMethodHandlers()[_RARE] == []
 
 
 def test_a_large_list_is_pruned_once_half_of_it_is_dead(monkeypatch):
@@ -84,7 +84,7 @@ def test_a_large_list_is_pruned_once_half_of_it_is_dead(monkeypatch):
         owners.pop()
     gc.collect()
     _post(mgr)
-    assert len(mgr._method_handlers[_RARE]) == 10
+    assert len(mgr.GetBroadcastMethodHandlers()[_RARE]) == 10
     owners.pop()                # 5 of 10: pruned
     gc.collect()
     _post(mgr)

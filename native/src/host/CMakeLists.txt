@@ -6,6 +6,7 @@ set(HOST_BINDINGS_SOURCES
     host_bindings.cc
     aitree.cc
     method_getters.cc
+    event_bus.cc
     frame_dump.cc
     combat_write_apply.cc
 )
@@ -37,6 +38,16 @@ if(MSVC)
     set_source_files_properties(method_getters.cc PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()
     set_source_files_properties(method_getters.cc PROPERTIES
+        COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
+endif()
+
+# The event bus in C (event_bus.cc, native App layer Stage 4d) runs on every
+# event dispatch: optimised in Debug and built with method_getters.cc's
+# flags (our design, spec 4d R8; it does no float arithmetic today).
+if(MSVC)
+    set_source_files_properties(event_bus.cc PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+    set_source_files_properties(event_bus.cc PROPERTIES
         COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
 endif()
 

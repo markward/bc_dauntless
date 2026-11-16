@@ -9,6 +9,7 @@ from engine.core.ids import TGObject
 from engine.appc.constants_generated import MODULE_CONSTANTS
 from engine.appc.events import (
     TGBoolEvent, TGEvent, TGEventManager, TGKeyboardEvent, ET_KEYBOARD_EVENT,
+    instance_handlers,
 )
 
 
@@ -252,8 +253,7 @@ def _raw_keyboard_destination():
         events_obj = getattr(top, "_events", None)
         candidates.append(events_obj if events_obj is not None else top)
     for cand in candidates:
-        handlers = getattr(cand, "_handlers", None)
-        if isinstance(handlers, dict) and handlers.get(et):
+        if instance_handlers(cand, et):
             return cand
     return None
 
@@ -546,7 +546,7 @@ class KeyboardBinding(TGObject):
             # The real _TopWindow (engine/appc/top_window.py) stores its
             # instance-handler chain by COMPOSITION on `_events` (a real
             # TGEventHandlerObject) rather than inheriting one directly, so
-            # `top` itself has no `_handlers` dict and isinstance-fails
+            # `top` itself has no instance handlers and isinstance-fails
             # TGEventManager.AddEvent's destination check. Route through
             # `_events` when present so both the handler-probe below and the
             # eventual AddEvent dispatch land on an object that actually
@@ -556,8 +556,7 @@ class KeyboardBinding(TGObject):
             events_obj = getattr(top, "_events", None)
             candidates.append(events_obj if events_obj is not None else top)
         for cand in candidates:
-            handlers = getattr(cand, "_handlers", None)
-            if isinstance(handlers, dict) and handlers.get(int(event_type)):
+            if instance_handlers(cand, int(event_type)):
                 return cand
         return tcw
 

@@ -29,8 +29,7 @@ def _capture_ai_done():
 
 
 def _teardown():
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
     App.g_kSetManager._sets.clear()
 
 

@@ -53,7 +53,8 @@ def recorded_events():
             getattr(App, name), object(), __name__ + "._collect")
     yield seen
     for name in names:
-        App.g_kEventManager._broadcast_handlers.pop(getattr(App, name), None)
+        App.g_kEventManager.RemoveAllBroadcastHandlers(getattr(App, name),
+                                                       methods=False)
 
 
 def _patched_sound():

@@ -151,7 +151,7 @@ def _arm_binding(wc, event_type):
     # The App-module-load registration can have been cleared by an earlier
     # test's world reset; re-arm it only if it is actually missing, because
     # registering twice would double-deliver every bound key.
-    live = App.g_kEventManager._broadcast_handlers.get(ET_KEYBOARD_EVENT, [])
+    live = App.g_kEventManager.GetBroadcastHandlers().get(ET_KEYBOARD_EVENT, [])
     if not any(n.endswith("_OnKeyboardEvent_Dispatch") for _d, n, _t in live):
         register_input_handlers(App.g_kEventManager)
 

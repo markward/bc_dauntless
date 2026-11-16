@@ -10,8 +10,7 @@ from engine.appc.subsystems import (
 
 
 def _reset_handlers():
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 def test_draw_mode_constants():

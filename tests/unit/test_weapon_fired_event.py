@@ -33,7 +33,8 @@ def fired():
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_WEAPON_FIRED, object(), __name__ + "._collect")
     yield seen
-    App.g_kEventManager._broadcast_handlers.pop(App.ET_WEAPON_FIRED, None)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(App.ET_WEAPON_FIRED,
+                                                   methods=False)
 
 
 def _Target():
@@ -79,7 +80,8 @@ def test_tube_launch_carries_the_target_and_keeps_its_order(fired):
         t1.Fire(target, None)
     finally:
         for n in names:
-            App.g_kEventManager._broadcast_handlers.pop(getattr(App, n), None)
+            App.g_kEventManager.RemoveAllBroadcastHandlers(getattr(App, n),
+                                                           methods=False)
     assert len(fired) == 1 and fired[0].GetObjPtr() is target
     assert order.index(App.ET_TORPEDO_FIRED) < order.index(App.ET_WEAPON_FIRED)
 

@@ -276,9 +276,9 @@ def _make_button(cmd, menu):
 
 
 def _ensure_handler(menu) -> None:
+    from engine.appc.events import instance_handlers
     et = _event_type()
-    handlers = menu.__dict__.get("_handlers", {})
-    if _HANDLER_PATH in handlers.get(et, []):
+    if _HANDLER_PATH in instance_handlers(menu, et):
         return
     menu.AddPythonFuncHandlerForInstance(et, _HANDLER_PATH)
 

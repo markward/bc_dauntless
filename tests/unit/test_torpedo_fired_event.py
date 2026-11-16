@@ -58,7 +58,8 @@ def captured():
             getattr(App, name), object(), __name__ + "._collect")
     yield seen
     for name in ("ET_TORPEDO_FIRED", "ET_TORPEDO_RELOAD"):
-        App.g_kEventManager._broadcast_handlers.pop(getattr(App, name), None)
+        App.g_kEventManager.RemoveAllBroadcastHandlers(getattr(App, name),
+                                                       methods=False)
 
 
 def _armed_tube() -> TorpedoTube:

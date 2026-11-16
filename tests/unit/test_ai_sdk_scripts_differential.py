@@ -83,9 +83,7 @@ def _retire_previous_side():
     from engine.appc.objects import ObjectGroup
     from engine.core import ids
     App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     ObjectGroup._live.clear()
     ObjectGroup._by_name.clear()
     projectiles._active.clear()

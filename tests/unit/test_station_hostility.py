@@ -230,7 +230,7 @@ def test_inactive_does_nothing(world):
 def test_activate_twice_registers_once(world):
     sh.activate()
     names = [n for _d, n, _t in
-             App.g_kEventManager._broadcast_handlers[App.ET_WEAPON_HIT]]
+             App.g_kEventManager.GetBroadcastHandlers()[App.ET_WEAPON_HIT]]
     assert names.count(HANDLER) == 1
 
 

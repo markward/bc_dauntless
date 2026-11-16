@@ -2,6 +2,7 @@
 #include "method_getters.h"
 
 #include "app_rows.h"  // the row helpers and make_matrix (Stage 4b getters)
+#include "event_bus.h"  // the instance handler chain (Stage 4d)
 #include "instance_dict.h"
 
 #include <structmember.h>  // PyMemberDef (the slot offsets, Task 6)
@@ -3288,7 +3289,7 @@ PyCFunction fast() {
 struct Fixed {
     const char* id;
     PyCFunction fn;
-    int flags;  // METH_NOARGS, METH_O, or METH_FASTCALL | METH_KEYWORDS (GetVelocity)
+    int flags;  // METH_NOARGS, METH_O or METH_FASTCALL | METH_KEYWORDS
 };
 
 const Fixed kFixed[] = {
@@ -3325,6 +3326,45 @@ const Fixed kFixed[] = {
     {"ShipSubsystem.IsDisabled", &is_disabled, METH_NOARGS},
     // GetRelativePositionInfo (Task 6).
     {"ShipClass.GetRelativePositionInfo", &get_relative_position_info, METH_O},
+    // The event bus (Stage 4d, event_bus.h): the instance handler chain.
+    {"TGEventHandlerObject.ProcessEvent", &event_bus::process_event, METH_O},
+    {"TGEventHandlerObject.CallNextHandler", fast<event_bus::call_next_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"TGPythonInstanceWrapper.ProcessEvent", &event_bus::wrapper_process_event, METH_O},
+    // ... and AddEvent with its dispatch (Task 3).
+    {"TGEventManager.AddEvent", &event_bus::add_event, METH_O},
+    // ... and handler registration (Task 4).
+    {"TGEventManager.AddBroadcastPythonFuncHandler", fast<event_bus::add_func_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventManager.AddBroadcastPythonMethodHandler", fast<event_bus::add_method_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventManager.RemoveBroadcastHandler", fast<event_bus::remove_handler>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    // ... and the tables' public calls (Task 5): the tables are C++'s.
+    {"TGEventHandlerObject.AddPythonFuncHandlerForInstance",
+     fast<event_bus::add_instance_handler>(), METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventHandlerObject.RemoveHandlerForInstance",
+     fast<event_bus::remove_instance_handler>(), METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventHandlerObject.RemoveAllInstanceHandlers",
+     &event_bus::remove_all_instance_handlers, METH_NOARGS},
+    {"TGEventHandlerObject.AddOldestPythonFuncHandlerForInstance",
+     fast<event_bus::add_oldest_instance_handler>(), METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventHandlerObject.GetInstanceHandlers", &event_bus::get_instance_handlers, METH_O},
+    {"TGEventHandlerObject.GetAllInstanceHandlers", &event_bus::get_all_instance_handlers,
+     METH_NOARGS},
+    {"TGEventHandlerObject.GetDispatchDepth", &event_bus::get_dispatch_depth, METH_NOARGS},
+    {"TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance",
+     fast<event_bus::add_wrapper_method_handler>(), METH_FASTCALL | METH_KEYWORDS},
+    {"TGPythonInstanceWrapper.GetAllInstanceMethodHandlers",
+     &event_bus::get_all_wrapper_method_handlers, METH_NOARGS},
+    {"TGEventManager.GetBroadcastHandlers", &event_bus::get_broadcast_handlers, METH_NOARGS},
+    {"TGEventManager.GetBroadcastMethodHandlers", &event_bus::get_broadcast_method_handlers,
+     METH_NOARGS},
+    {"TGEventManager.GetBroadcastMethodIndex", &event_bus::get_broadcast_method_index, METH_O},
+    {"TGEventManager.RemoveAllBroadcastHandlers",
+     fast<event_bus::remove_all_broadcast_handlers>(), METH_FASTCALL | METH_KEYWORDS},
+    {"TGEventManager.RemoveBroadcastHandlersIf", fast<event_bus::remove_broadcast_handlers_if>(),
+     METH_FASTCALL | METH_KEYWORDS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
@@ -3524,6 +3564,10 @@ PyMethodDef kDefs[] = {
      "relpos_register_vectors(point_cls, matrix_cls): hold TGPoint3 / "
      "TGMatrix3's members for GetRelativePositionInfo's fast path (math.py, "
      "after both class bodies)."},
+    {"event_bus_register", fast<event_bus::register_bus>(), METH_FASTCALL,
+     "event_bus_register(events_globals, wrapper_cls): hold events' namespace "
+     "and the wrapper's stock GetPyWrapper / _owner_gone for the C AddEvent "
+     "(event_bus.h; c_getters.register_event_bus)."},
     {"method_getter_target", fast<method_getter_target>(), METH_FASTCALL,
      "method_getter_target(descr) -> None | (cls, method_name, reads): what "
      "an installed C getter descriptor calls (c_getters.install_all)."},
@@ -3592,5 +3636,13 @@ PyObject* k2_planet_world_radius(PyObject* obj) { return planet_world_radius(obj
 int k2_planet_hidden(PyObject* obj) { return planet_hidden(obj); }
 
 std::span<PyMethodDef> method_defs() { return kDefs; }
+
+PyCFunction slot_getter_function(PyObject* descr) {
+    if (descr == nullptr || !Py_IS_TYPE(descr, &PyMethodDescr_Type)) return nullptr;
+    const PyCFunction f = reinterpret_cast<PyMethodDescrObject*>(descr)->d_method->ml_meth;
+    for (std::size_t i = 0; i < g_used; ++i)
+        if (kTrampolines[i] == f) return f;
+    return nullptr;
+}
 
 }  // namespace dauntless::host::method_getters

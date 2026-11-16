@@ -960,7 +960,9 @@ def run_mission(module_name: str) -> tuple[str, Exception | None]:
     App.g_kTimerManager._timers.clear()
     App.g_kRealtimeTimerManager._time = 0.0
     App.g_kRealtimeTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    # The func broadcast table only: the harness has never cleared the
+    # method broadcast handlers here (behaviour kept as it was).
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     # As the game's swap: every set and its objects (releases their ids).
     App.g_kSetManager.DeleteAllSets()
     _waypoint_registry.clear()

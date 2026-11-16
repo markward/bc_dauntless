@@ -333,12 +333,9 @@ def _drop_event_handlers(gone: set) -> None:
     rest. The kept bridge's menus registered theirs once, when the bridge set
     was created (LoadBridge.CreateAndPopulateBridgeSet), and will not again."""
     import App
-    em = App.g_kEventManager
-    for handlers in em._broadcast_handlers.values():
-        handlers[:] = [h for h in handlers
-                       if h[0] is None or id(h[0]) not in gone]
-    for handlers in em._method_handlers.values():
-        handlers[:] = [h for h in handlers if not _mission_scoped(h[0])]
+    App.g_kEventManager.RemoveBroadcastHandlersIf(
+        funcs=lambda dest, _name: dest is not None and id(dest) in gone,
+        methods=lambda wrapper, _method: _mission_scoped(wrapper))
 
 
 def _mission_scoped(wrapper) -> bool:

@@ -95,7 +95,10 @@ def world(monkeypatch):
             name = s.GetName() if s is not None else None
         w.events.append((evt.GetEventType(), name, evt))
         orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", _add)
+    # In the instance DICT: undo deletes the key. A setattr on the instance
+    # would be undone by setting the saved bound method back on it, which
+    # then shadows the class's AddEvent for every later test.
+    monkeypatch.setitem(vars(App.g_kEventManager), "AddEvent", _add)
 
     w.flashes = []
     monkeypatch.setattr(dash, "_on_engage_fx", lambda p: w.flashes.append(

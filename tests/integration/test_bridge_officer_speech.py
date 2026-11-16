@@ -39,9 +39,7 @@ def _fresh_world():
     st_widgets._reset_module_state()
     _reset_ship_display()
     App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     game = Game()
     episode = Episode()
     mission = Mission()
@@ -218,7 +216,7 @@ def test_configure_wires_brex_without_error(bridge_world):
              player.GetPowerSubsystem().GetBackupBatteryWatcher(),
              ".BackupBatteryLevelChange")):
         et = getattr(App, et_name)
-        registered = App.g_kEventManager._broadcast_handlers.get(et, [])
+        registered = App.g_kEventManager.GetBroadcastHandlers().get(et, [])
         assert any(qn == eng + handler for _dest, qn, _target in registered), et_name
         assert any(ev.GetEventType() == et
                    for _t, _d, ev in watcher._checks.values()), et_name
@@ -236,17 +234,17 @@ def test_configure_registers_helm_handlers(bridge_world):
                    (App.ET_SET_COURSE, ".SetCourse"),
                    (App.ET_DOCK, ".HelmDock"),
                    (App.ET_ALL_STOP, ".AllStop")):
-        assert helm._handlers.get(et, []).count(_HELM_HANDLERS + fn) == 1
+        assert helm.GetInstanceHandlers(et).count(_HELM_HANDLERS + fn) == 1
     orbit = helm.GetSubmenuW("Orbit Planet")
-    assert orbit._handlers.get(App.ET_ORBIT_PLANET, []).count(
+    assert orbit.GetInstanceHandlers(App.ET_ORBIT_PLANET).count(
         _HELM_HANDLERS + ".OrbitPlanet") == 1
 
     # Once per load: a second configure (AttachMenuToHelm self-detaches, and
     # the Communicate shim remove-then-adds) must not double-register.
     configure_bridge_officers(bridge, player)
-    assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+    assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
         _HELM_HANDLERS + ".AllStop") == 1
-    assert helm._handlers.get(App.ET_COMMUNICATE, []).count(
+    assert helm.GetInstanceHandlers(App.ET_COMMUNICATE).count(
         "engine.bridge_officers.CommunicateToReport") == 1
 
 
@@ -332,22 +330,22 @@ def test_quickbattle_late_player_wires_officers_via_set_player(monkeypatch):
         from engine.bridge_officers import wire_after_mission_load
         wire_after_mission_load()
         helm = _helm_menu()
-        assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+        assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
             _HELM_HANDLERS + ".AllStop") == 0   # nothing wired at load
 
         s, player, haven = _make_player_world()
         game.SetPlayer(player)                  # battle start
 
-        assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+        assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
             _HELM_HANDLERS + ".AllStop") == 1
 
         # Battle restart: a NEW player ship, SetPlayer again — officers
         # re-wire to it without double registration.
         s2, player2, _ = _make_player_world()
         game.SetPlayer(player2)
-        assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+        assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
             _HELM_HANDLERS + ".AllStop") == 1
-        assert helm._handlers.get(App.ET_COMMUNICATE, []).count(
+        assert helm.GetInstanceHandlers(App.ET_COMMUNICATE).count(
             "engine.bridge_officers.CommunicateToReport") == 1
 
         calls = _capture_speech(monkeypatch)
@@ -375,5 +373,5 @@ def test_one_station_raising_does_not_silence_the_others(bridge_world,
     assert isinstance(results["Felix"], RuntimeError)
     assert results["Kiska"] is None, results["Kiska"]
     helm = _helm_menu()
-    assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+    assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
         _HELM_HANDLERS + ".AllStop") == 1

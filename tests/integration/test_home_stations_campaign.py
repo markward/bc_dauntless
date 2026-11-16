@@ -54,7 +54,7 @@ def test_e7m3_reuses_the_resupply_station_on_arrival(no_logged_failures):
     assert mod.bAscella3Arrive
     assert ascella3.GetObject("Resupply Station") is st
     assert len(_named(ascella3, "Resupply Station")) == 1
-    handlers = st._handlers.get(App.ET_SUBSYSTEM_COMPLETELY_DISABLED, [])
+    handlers = st.GetInstanceHandlers(App.ET_SUBSYSTEM_COMPLETELY_DISABLED)
     assert any(h.endswith(".DisableSystemHandler") for h in handlers), handlers
 
 

@@ -85,20 +85,17 @@ def silence(owners) -> None:
         for v in list(getattr(o, "__dict__", {}).values()):
             if isinstance(v, TGPythonInstanceWrapper):
                 wrappers[id(v)] = v
-    em = App.g_kEventManager
-    for handlers in list(em._method_handlers.values()):
-        hit = False
-        for w, _m, _f in handlers:
-            if id(w) in wrappers:
-                hit = True
-                continue
-            get = getattr(type(w), "GetPyWrapper", None)
-            if get is not None and owned(get(w)):
-                wrappers[id(w)] = w
-                hit = True
-        if hit:
-            # In place: a dispatch in progress iterates a snapshot.
-            handlers[:] = [h for h in handlers if id(h[0]) not in wrappers]
+    def teardown(w, _method) -> bool:
+        if id(w) in wrappers:
+            return True
+        get = getattr(type(w), "GetPyWrapper", None)
+        if get is not None and owned(get(w)):
+            wrappers[id(w)] = w
+            return True
+        return False
+
+    # In place: a dispatch in progress iterates a snapshot.
+    App.g_kEventManager.RemoveBroadcastHandlersIf(methods=teardown)
     for w in wrappers.values():
         # Events addressed to the wrapper (an AI timer's) now reach nobody.
         w.SetPyWrapper(None)

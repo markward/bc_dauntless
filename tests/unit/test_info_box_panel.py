@@ -273,8 +273,8 @@ def test_destroy_info_box_unhooks_its_handler_from_the_close_target():
 
     MissionLib.DestroyInfoBox(box.GetObjID())
 
-    assert "MissionLib.CloseInfoTarget" not in officer._handlers.get(
-        App.ET_CHARACTER_MENU, [])
+    assert "MissionLib.CloseInfoTarget" not in officer.GetInstanceHandlers(
+        App.ET_CHARACTER_MENU)
     dispatch_character_menu(officer, is_open=False)   # raised ValueError
 
 
