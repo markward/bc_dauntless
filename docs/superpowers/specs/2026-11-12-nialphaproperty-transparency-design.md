@@ -1,6 +1,6 @@
 # NiAlphaProperty transparency — design
 
-Status: implemented on branch feat/nialpha-transparency, 2026-11-12; awaiting Mark's live check (§8).
+Status: merged into release/0.4 2026-11-15; live-verified by Mark 2026-11-16. Still owed: an A/B frame-time capture (§5 anti-goal, argued, not measured).
 
 ## 1. Intent
 
