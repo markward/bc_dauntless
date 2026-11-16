@@ -67,18 +67,11 @@ def _system(w, kind):
 
 def _build(kind, *setup):
     """`build` for fire_diff.run: the world for `kind` (the tractor turned
-    on: off by default), then each `setup(w, mp)` in turn.
-
-    An earlier test's objects collected now would leave their row frees
-    pending (the prescan's `prescan_pending`): they are collected and
-    drained first, so a scene starts with both deques empty, as after a
-    tick boundary's drain."""
+    on: off by default), then each `setup(w, mp)` in turn."""
     def build(mp):
         w = fire_diff.World(mp, kinds=_KINDS[kind][0])
         if kind == "tractor":
             w.firer.GetTractorBeamSystem().TurnOn()
-        gc.collect()
-        nc.drain()
         for fn in setup:
             fn(w, mp)
         return w
@@ -203,14 +196,15 @@ def _rowless_target(w, mp):
     rowless.forget_row(w.target)
 
 
-class _Owner:
-    """A weakly referenceable owner for a queued push."""
-
-
-def _pending_push(w, mp):
-    owner = _Owner()
-    w.on_close.append(lambda: owner)        # kept alive with the world
-    nc._queue_push(owner, lambda obj, arg: None, None, "fire_diff_test")
+def _pending_push(which):
+    """A push queued for the system, the firing ship or the target (a write
+    made off the main thread, waiting for the drain): its row is behind."""
+    def setup(w, mp):
+        obj = {"ship": w.firer, "target": w.target}.get(which)
+        if obj is None:
+            obj = _system(w, which)
+        nc._queue_push(obj, lambda o, arg: None, None, "fire_diff_test")
+    return setup
 
 
 def _probe_walk(w, mp):
@@ -234,7 +228,11 @@ _FALLBACK_SCENES = {
     "rowless_system": (_rowless_system, "prescan_system_row"),
     "rowless_ship": (lambda kind: _rowless_ship, "prescan_ship_row"),
     "rowless_target": (lambda kind: _rowless_target, "prescan_target_row"),
-    "pending_push": (lambda kind: _pending_push, "prescan_pending"),
+    "pending_push_system": (_pending_push, "prescan_pending"),
+    "pending_push_ship": (lambda kind: _pending_push("ship"),
+                          "prescan_pending"),
+    "pending_push_target": (lambda kind: _pending_push("target"),
+                            "prescan_pending"),
     "probe_walk": (lambda kind: _probe_walk, "prescan_probe_walk"),
     "audit": (lambda kind: _audit, "prescan_audit"),
     "rowless_parent": (_rowless_parent, "prescan_gate_row"),
@@ -252,6 +250,34 @@ def test_fallback_scenes_match_and_are_counted(kind, scene):
         {k: 0 for k in _FALLBACK_KEYS - {key}}, seen.counts
     # The fallback is the old body: its gates are called by name.
     assert "_is_offline" in _gates_called(seen), seen.frames
+
+
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+def test_a_pending_row_free_takes_no_fallback(kind):
+    """R-T3a (amends B2): a row free waiting for the drain -- an unrelated
+    object collected mid-tick, as a cyclic GC does at any time -- leaves no
+    row the prescan reads behind: the rows answer, nothing is counted, and
+    the effects equal the Python body's."""
+    pending = []
+
+    def collected(w, mp):
+        loose = ws.ShipSubsystem("FireDiffLoose")
+        assert "_nslot" in loose.__dict__
+        del loose
+        gc.collect()
+
+    def act_of(seen):
+        inner = _act(kind, seen=seen)
+
+        def act(w, mp):
+            pending.append(len(nc.pending_frees()))
+            return inner(w, mp)
+        return act
+    seen = _Seen()
+    _pair(_build(kind, collected), act_of, seen)
+    assert pending[-1] > 0, "no row free was pending"
+    assert not any(seen.counts.values()), seen.counts
+    assert _gates_called(seen) == [], seen.frames
 
 
 def test_the_prescan_also_falls_back_with_the_mirror_off():
@@ -282,8 +308,6 @@ def test_the_seeded_fire_scene_counts_no_fallback(seed):
     steps = fire_diff.fire_scene_steps(40)
 
     def act(w, mp):
-        gc.collect()        # an earlier test's objects (see _build)
-        nc.drain()
         steps(w, mp)
         counts.append(dict(nc.counts()["fire_fallbacks"]))
     fire_diff.run("engine", fire_diff.fire_scene(seed), act, seed=seed)

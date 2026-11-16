@@ -18,7 +18,6 @@ SetForceUpdate) is the engine's state since Stage 4b (spec 2026-11-15
 §2.5): a patch of one of those App methods is never called. A class or
 instance patch of StartFiring itself is seen by every attribute caller."""
 import ast
-import gc
 import sys
 import types
 
@@ -74,13 +73,9 @@ def _pair(build, act):
 
 
 def _scene(scenario, *more):
-    """`build`: the world (an earlier test's collected objects drained, so
-    no row free is pending: see test_start_firing_kinds_native._build),
-    `scenario`, then each of `more`."""
+    """`build`: the world, `scenario`, then each of `more`."""
     def build(mp):
         w = _World(mp)
-        gc.collect()
-        nc.drain()
         # The part slots resolved, as after a step boundary: the K1
         # session's ship list (GetParentShip, Task 2) is then not built.
         nc.resolve_stale_part_slots(list(w.ships))
@@ -473,8 +468,6 @@ def test_held_can_engage_still_calls_get_parent_ship():
     def build(*more):
         def b(mp):
             w = _World(mp, kinds=("Vorcha", "Galaxy"))
-            gc.collect()
-            nc.drain()
             nc.resolve_stale_part_slots(list(w.ships))
             for fn in more:
                 fn(w, mp)

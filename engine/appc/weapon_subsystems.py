@@ -1514,9 +1514,14 @@ class WeaponSystem(PoweredSubsystem):
 # the Appc contract, our design); a class or instance patch of StartFiring
 # itself is seen by every attribute caller, as in Python.
 #
-# Each is installed right after its class body: a class created later
-# (PhaserSystem, PhaserBank, ...) must find the real attribute, not the
-# app_surface stub (engine/core/app_surface.py) its parent had until then.
+# Each is installed right after its class body, not in one block after the
+# last class (plan P7, amended by the controller's ruling): app_surface
+# (engine/core/app_surface.py) runs at each class's creation
+# (TGObject.__init_subclass__), stubbing a BC method the class lacks and
+# masking an inherited stub on a BC class that never had it. A late install
+# left WeaponSystem's StartFiring a stub while PhaserBank, PulseWeapon and
+# TractorBeam were created, so they were masked and app_surface.verify()
+# failed at `import App`.
 # The host extension is required (engine.core.ids imports c_getters, which
 # imports it): a stale module fails this import, naming
 # install_start_firing.
@@ -2057,7 +2062,11 @@ def _same_set(a, b) -> bool:
     return set_a is not None and set_a is frames.containing_set(b)
 
 
-# StartFiring: the torpedo kind (see WeaponSystem's install above).
+# StartFiring: the torpedo kind, installed here, right after the class body
+# and before any subclass is created: app_surface (engine/core/
+# app_surface.py) stubs or masks a BC method a class lacks at its
+# creation, so a later install would leave the subclasses masked (see
+# WeaponSystem's install above).
 _host_mod.install_start_firing(TorpedoSystem, "torpedo")
 
 
@@ -2113,7 +2122,11 @@ class _HeldFireWeaponSystem(WeaponSystem):
         return True
 
 
-# StartFiring: the held kind (see WeaponSystem's install above).
+# StartFiring: the held kind, installed here, right after the class body
+# and before any subclass is created: app_surface (engine/core/
+# app_surface.py) stubs or masks a BC method a class lacks at its
+# creation, so a later install would leave the subclasses masked (see
+# WeaponSystem's install above).
 _host_mod.install_start_firing(_HeldFireWeaponSystem, "held")
 
 
@@ -2321,7 +2334,11 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
         self._sync_firing_event()
 
 
-# StartFiring: the tractor kind (see WeaponSystem's install above).
+# StartFiring: the tractor kind, installed here, right after the class body
+# and before any subclass is created: app_surface (engine/core/
+# app_surface.py) stubs or masks a BC method a class lacks at its
+# creation, so a later install would leave the subclasses masked (see
+# WeaponSystem's install above).
 _host_mod.install_start_firing(TractorBeamSystem, "tractor")
 
 

@@ -9433,8 +9433,9 @@ PyMethodDef entry_def = {
 // nativectx::kEngine:
 //   * the held kind and the tractor's `target is None` bail;
 //   * THE PRESCAN (B2), before any gate (can_detect writes its latch and
-//     memo): native_combat._enabled exactly True; _pending_frees and
-//     _pending_pushes empty; the system's live Subsystem row of a weapon-
+//     memo): native_combat._enabled exactly True; no push queued
+//     (_pending_pushes empty; a pending row free is no reason, R-T3a); the
+//     system's live Subsystem row of a weapon-
 //     system kind, its class reading attributes generically; its climbed
 //     ship's live, damageable, placed Object row; a non-None target's live,
 //     placed Object row; sensor_detection._walking_probes and
@@ -9505,7 +9506,7 @@ struct Host {
     PyObject *s_is_on, *s_IsOn, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_GetCurrentAmmoType, *s_unlimited, *s_GetAvailable;
-    PyObject *s_enabled, *s_pending_frees, *s_pending_pushes, *s_audit;
+    PyObject *s_enabled, *s_pending_pushes, *s_audit;
     PyObject *s_walking_probes, *s_counts, *s_native_calls, *s_fallbacks;
     PyObject *s_py_can_detect, *s_App, *s_g_kUtopiaModule, *s_GetGameTime, *s_now;
     PyObject *s_getattribute, *s_nslot;
@@ -9542,7 +9543,6 @@ Host& host() {
         p->s_unlimited = intern("_unlimited");
         p->s_GetAvailable = intern("GetAvailable");
         p->s_enabled = intern("_enabled");
-        p->s_pending_frees = intern("_pending_frees");
         p->s_pending_pushes = intern("_pending_pushes");
         p->s_audit = intern("_audit");
         p->s_walking_probes = intern("_walking_probes");
@@ -9759,9 +9759,18 @@ std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, 
         if (en.p != Py_True) return Key::prescan_disabled;
     }
     {
-        Ref frees = global(h.nc_d, h.s_pending_frees);
+        // A queued push (a write made off the main thread, waiting for the
+        // drain) leaves its row behind its Python copy. The gates read rows
+        // well past the system, ship and target (children, the parent
+        // system, the cloak, the ammo, and through can_detect the set's
+        // sensors, nebulae and rocks), so any queued push counts as one
+        // they may read. Pending row FREES do not: a freed row is a
+        // collected object's, never one held alive here, and the Python
+        // gates' own native can_detect never drained them either (R-T3a,
+        // amends B2; stock play queues no push: every write is the main
+        // thread's).
         Ref pushes = global(h.nc_d, h.s_pending_pushes);
-        if (truth(frees.p) || truth(pushes.p)) return Key::prescan_pending;
+        if (truth(pushes.p)) return Key::prescan_pending;
     }
     const cb::Mirror& m = cb::mirror();
     r.sys = row_of(h, sys, cb::Kind::Subsystem);
