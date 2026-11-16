@@ -160,7 +160,7 @@ def _fixed() -> tuple:
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
-        _computed_getters() + _event_bus()
+        _computed_getters() + _event_bus() + _node_getters()
 
 
 def _row_getters() -> tuple:
@@ -248,6 +248,30 @@ def _death_getters() -> tuple:
                "The life time countdown (BC m_lifeTime): LIFETIME_UNSET "
                "(1e30) until\nSetLifeTime; Effects.DeathExplosion reads it "
                "to size the explosion."),
+    )
+
+
+def _node_getters() -> tuple:
+    """The AI node getters (native App layer Stage 5a Task 2; spec
+    docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
+    R4): each is its deleted body ``1 if self.<attr> else 0``, one generic
+    attribute read and one truth test in C, no override check (the Appc
+    contract). The frozen bodies are
+    tests/helpers/oracle_app_getters.py's ``NODE_GETTERS``. ``IsActive``
+    (``self._status == self.US_ACTIVE``) stays Python."""
+    node = ("engine.appc.ai", "ArtificialIntelligence")
+    return (
+        node + ("IsInterruptable", "ArtificialIntelligence.IsInterruptable",
+                "1 if the node is interruptable (SetInterruptable; default "
+                "1), else 0.\nA PreprocessingAI over an ACTIVE contained "
+                "node that is not\ninterruptable skips its preprocessor "
+                "(AI/Compound/Defend.py,\nCallDamageAI.py set it); the "
+                "native walk reads `_interruptable`\nfor that itself."),
+        node + ("HasFocus", "ArtificialIntelligence.HasFocus",
+                "1 if the node is on the active dispatch path (the walk "
+                "sets the\nfocus latch on every node it reaches), else 0."),
+        node + ("IsPaused", "ArtificialIntelligence.IsPaused",
+                "1 if the node is paused (Pause / Unpause), else 0."),
     )
 
 

@@ -515,11 +515,11 @@ class ArtificialIntelligence:
         return [ai for ai in self.GetAllAIsInTree() if ai.HasFocus()]
 
     # ── Status ───────────────────────────────────────────────────────────────
+    # HasFocus / IsPaused / IsInterruptable are C method descriptors:
+    # engine/appc/c_getters.py (_node_getters). IsActive stays Python.
     def IsActive(self) -> int:            return 1 if self._status == self.US_ACTIVE else 0
-    def HasFocus(self) -> int:            return 1 if self._has_focus else 0
     def Pause(self) -> None:              self._paused = True
     def Unpause(self) -> None:            self._paused = False
-    def IsPaused(self) -> int:            return 1 if self._paused else 0
     def Reset(self) -> None:
         """Re-arm this node: ACTIVE, due immediately, and tell the script.
 
@@ -541,7 +541,6 @@ class ArtificialIntelligence:
                 dev_mode.log_swallowed("AI script Reset", _e)
 
     def SetInterruptable(self, v) -> None: self._interruptable = bool(v)
-    def IsInterruptable(self) -> int:     return 1 if self._interruptable else 0
 
     # ── External-function dispatch ──────────────────────────────────────────
     # SDK SelectTarget.CallSetTargetFunctions iterates every AI in the tree

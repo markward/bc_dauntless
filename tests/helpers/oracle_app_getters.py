@@ -359,3 +359,21 @@ def ShipClass_GetRelativePositionInfo(self, target_vec):
     elif cos_a < -1.0: cos_a = -1.0
     angle = _math.acos(cos_a)
     return diff, distance, unit, angle
+
+
+# ── Stage 5a Task 2: the node getters (engine/appc/ai.py, ArtificialIntelligence)
+# The three bodies, verbatim (spec docs/superpowers/specs/2026-11-16-native-
+# app-stage5a-walk-glue-design.md R4). IsActive (`self._status ==
+# self.US_ACTIVE`) is not a truth-of-attribute body and stays Python.
+
+def ArtificialIntelligence_HasFocus(self) -> int:            return 1 if self._has_focus else 0
+def ArtificialIntelligence_IsPaused(self) -> int:            return 1 if self._paused else 0
+def ArtificialIntelligence_IsInterruptable(self) -> int:     return 1 if self._interruptable else 0
+
+
+#: The Stage 5a node getters: method name -> its frozen ArtificialIntelligence body.
+NODE_GETTERS = {
+    "IsInterruptable": ArtificialIntelligence_IsInterruptable,
+    "HasFocus": ArtificialIntelligence_HasFocus,
+    "IsPaused": ArtificialIntelligence_IsPaused,
+}

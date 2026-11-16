@@ -414,6 +414,10 @@ PyObject* cloak_is_cloaked(PyObject* self, PyObject*);
 PyObject* is_dead(PyObject* self, PyObject*);
 PyObject* is_dying(PyObject* self, PyObject*);
 PyObject* get_life_time(PyObject* self, PyObject*);
+// The AI node getters (Stage 5a Task 2): `1 if self.<attr> else 0`.
+PyObject* ai_is_interruptable(PyObject* self, PyObject*);
+PyObject* ai_has_focus(PyObject* self, PyObject*);
+PyObject* ai_is_paused(PyObject* self, PyObject*);
 PyObject* condition_register_property(PyObject*, PyObject* cls);
 PyObject* get_max_condition(PyObject* self, PyObject*);
 PyObject* get_condition_percentage(PyObject* self, PyObject*);

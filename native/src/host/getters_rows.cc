@@ -412,6 +412,44 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
     return owned_scalar_object(g_life_time, self);
 }
 
+// ── The AI node getters (Stage 5a Task 2) ─────────────────────────────────
+// ArtificialIntelligence.IsInterruptable / HasFocus / IsPaused, each exactly
+// its deleted body `1 if self.<attr> else 0` (oracle_app_getters.py
+// NODE_GETTERS): one generic attribute read (PyObject_GetAttr, so a property,
+// a class attribute or __getattr__ answers as Python's LOAD_ATTR would), one
+// truth test, an int. Errors propagate. No override is looked for (the Appc
+// contract; spec 2026-11-16-native-app-stage5a-walk-glue-design.md R4). Our
+// design.
+
+namespace {
+
+PyObject* truth_of_attr(PyObject* self, PyObject*& name, const char* attr) {
+    if (interned(name, attr) == nullptr) return nullptr;
+    PyObject* v = PyObject_GetAttr(self, name);
+    if (v == nullptr) return nullptr;
+    const int t = PyObject_IsTrue(v);
+    Py_DECREF(v);
+    return t < 0 ? nullptr : PyLong_FromLong(t);
+}
+
+PyObject* g_n_interruptable = nullptr;  // "_interruptable"
+PyObject* g_n_has_focus = nullptr;      // "_has_focus"
+PyObject* g_n_paused = nullptr;         // "_paused"
+
+}  // namespace
+
+PyObject* ai_is_interruptable(PyObject* self, PyObject*) {
+    return truth_of_attr(self, g_n_interruptable, "_interruptable");
+}
+
+PyObject* ai_has_focus(PyObject* self, PyObject*) {
+    return truth_of_attr(self, g_n_has_focus, "_has_focus");
+}
+
+PyObject* ai_is_paused(PyObject* self, PyObject*) {
+    return truth_of_attr(self, g_n_paused, "_paused");
+}
+
 // ── The condition getters (Stage 4b Task 5) ───────────────────────────────
 // ShipSubsystem.GetMaxCondition / GetConditionPercentage / IsDisabled, each
 // exactly its deleted body (oracle_app_getters.py CONDITION_GETTERS): the

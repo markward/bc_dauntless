@@ -145,6 +145,19 @@
 // `_dead`. `ship_death._out_of_action` keeps its Python body for its callers
 // outside the walk (spec R2); the oracle still calls it.
 //
+// THE NODE READS (native App layer Stage 5a Task 2; our design). Two node
+// methods the walk called are read instead. `contained.IsInterruptable()`
+// in `_tick_preprocessing`'s bypass: IsInterruptable is now the C getter
+// `1 if self._interruptable else 0` (c_getters._node_getters, as HasFocus and
+// IsPaused), so for an ArtificialIntelligence (PyObject_TypeCheck, the class
+// taken once and held) the walk truth-tests `contained._interruptable`
+// (generic attribute lookup) once; any other contained object, a test
+// double, has its IsInterruptable() called (plan ruling PF6, a type test).
+// `ai.GetScriptInstance()` in `_tick_plain`: the walk reads
+// `ai._script_instance` (generic attribute lookup) and calls the method
+// only when that is None (it builds the lazy `_AIScriptInstance`, Python).
+// The oracle still calls both methods.
+//
 // S2 resolves at call time, through `globals`: `_eval_conditional` (every
 // caller, the priority-child refresh included, runs it natively only while
 // the global is the stock function with its stock code and binding, and
@@ -238,6 +251,11 @@
 //    IsDead are not seen (the Appc contract; IsDying / IsDead are
 //    DamageableObject surface only, so every engine class answers the same
 //    as Python's MRO-guarded body). The oracle still calls `_out_of_action`.
+//  - The node reads (Stage 5a Task 2): the walk does not call
+//    IsInterruptable on an ArtificialIntelligence, or GetScriptInstance on a
+//    node whose `_script_instance` is set, so an override or instance
+//    attribute of either is not seen there (the Appc contract). Neither has
+//    an override in engine/ or the SDK's node classes.
 //  - On an exception, Python keeps the frame's locals alive through the
 //    traceback (the frame object) until the caller's `except` clause ends;
 //    the native roster releases them before it returns the error. A

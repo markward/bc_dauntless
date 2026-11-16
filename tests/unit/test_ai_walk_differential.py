@@ -521,23 +521,10 @@ def _escape_scene(mp):
         return "not-a-status" if inst2.n == 4 else US_ACTIVE
     inst2.Update = bad_status
 
-    # 3: IsInterruptable raises on the contained node of a preprocessor
-    s3 = _ship("Interruptable")
-    inner = _leaf(s3, "Inner", interval=0.5)
-    inner._interruptable = False
-    n3 = {"n": 0}
-
-    def raising_interruptable():
-        n3["n"] += 1
-        if n3["n"] == 5:
-            raise _Boom("IsInterruptable")
-        return False
-    inner.IsInterruptable = raising_interruptable
-    _install(s3, _pre(s3, "Pre3", inner, interval=0.3))
-    ships.append(s3)
-
-    # (4, the out-of-action gate raising, is gone: since Stage 5a Task 1 the
-    # walk decides it in C and calls no Python for it.)
+    # (3, an instance-level IsInterruptable raising, is gone: since Stage 5a
+    # Task 2 the walk reads `_interruptable` and never calls the method, plan
+    # ruling P1. 4, the out-of-action gate raising, is gone: since Stage 5a
+    # Task 1 the walk decides it in C and calls no Python for it.)
 
     # 5: a script Update that raises is SWALLOWED and reported once
     s5 = single("Swallowed", interval=0.0)
@@ -552,9 +539,9 @@ def _escape_scene(mp):
 def test_exceptions_escaping_the_walk_and_swallowed_ones():
     rec = awd.run_walk_diff(_escape_scene, 80)
     escaped = [e[1] for e in rec.log() if e[0] == "escaped"]
-    assert sorted(escaped) == ["ValueError", "_Boom", "_Boom"], escaped
+    assert sorted(escaped) == ["ValueError", "_Boom"], escaped
     assert [e[2] for e in rec.log() if e[0] == "escaped" and e[1] == "_Boom"] \
-        == ["GetNextUpdateTime", "IsInterruptable"]
+        == ["GetNextUpdateTime"]
     errors = rec.ticks[-1][1]["errors"]
     assert any(k[1] == "_Boom" for k in errors), errors      # swallowed once
     assert len([k for k in errors if k[1] == "_Boom"]) == 1
@@ -632,6 +619,7 @@ def test_nested_root_walk_from_focus_and_update_hooks():
 
 def _injected_scene(mp):
     drv = _driver()
+    owner = awd.current()
     ArtificialIntelligence = _ai().ArtificialIntelligence
 
     class Gate(ArtificialIntelligence):
@@ -642,7 +630,7 @@ def _injected_scene(mp):
             self._contained_ai = child       # so the harness finds the subtree
 
     def gate_handler(ai, game_time):
-        ai.IsInterruptable()                      # logged: proves it ran
+        awd.mark(owner, "gate", "Gate")           # proves it ran
         drv.tick_ai(ai._child, game_time)
         ai._status = ai._child._status
         return ai._status
@@ -652,7 +640,7 @@ def _injected_scene(mp):
     stock = drv._tick_plain
 
     def patched_plain(ai, game_time):
-        ai.IsInterruptable()
+        awd.mark(owner, "gate", "PlainAI")
         return stock(ai, game_time)
     mp.setitem(drv._DISPATCH_BY_TYPE, PlainAI, patched_plain)
 
@@ -665,10 +653,11 @@ def _injected_scene(mp):
 
 def test_injected_node_type_and_patched_stock_handler_are_honoured():
     rec = awd.run_walk_diff(_injected_scene, 120)
-    # Gate handler + patched PlainAI handler each log an IsInterruptable.
+    # Gate handler + patched PlainAI handler each mark every run.
     walks = _count(rec, "script.Update")
     assert walks >= 20, rec.calls()
-    assert _count(rec, "node.IsInterruptable") >= 2 * walks, rec.calls()
+    marks = Counter(_marks(rec, "gate"))
+    assert marks[("Gate",)] >= walks and marks[("PlainAI",)] >= walks, marks
 
 
 # ── the roster and its sleep scheduling (Task 2: native roster) ─────────────
@@ -1797,7 +1786,10 @@ def _bypass_scene(mp):
 
 def test_the_non_interruptable_bypass():
     rec = awd.run_walk_diff(_bypass_scene, 160)
-    assert _count(rec, "node.IsInterruptable") >= 20, rec.calls()
+    # The flag took both values (the walk reads `_interruptable` itself since
+    # Stage 5a Task 2; compared in the node state every tick).
+    assert len(set(_states(rec, "_interruptable"))) == 2, \
+        set(_states(rec, "_interruptable"))
     assert _count(rec, "script.PreUpdate") >= 3, rec.calls()
     updates = [m for m in _marks(rec, "focus in Update") if m[0] == "Inner"]
     assert len(updates) >= 30, updates

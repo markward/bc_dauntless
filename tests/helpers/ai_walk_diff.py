@@ -19,7 +19,11 @@ tick the recorder walks every ship's tree and wraps, at INSTANCE level (so the
 class, and every other tree, is untouched), the entry points the driver
 reaches:
 
-* PlainAI: ``GetScriptInstance``; the script instance's ``Update`` /
+* PlainAI: ``GetScriptInstance``, logged only for a call made while the
+  node's ``_script_instance`` is None (since Stage 5a Task 2 the native walk
+  reads ``_script_instance`` and calls the method only then; the oracle
+  calls it every step, and its other calls are compared by their effect,
+  the instance the step then drives); the script instance's ``Update`` /
   ``GetNextUpdateTime`` / ``GotFocus`` / ``LostFocus`` / ``Reset``;
 * PreprocessingAI: the preprocessor method named by ``_preprocessing_method``
   and the same hooks on its instance (``functools.wraps`` keeps
@@ -34,8 +38,12 @@ reaches:
   native side reads a stock condition's ``_status`` directly (compared
   through the EvalFunc arguments and the node states; a custom GetStatus logs
   itself with :func:`mark`);
-* every node: ``SetActive`` / ``SetInactive`` / ``IsInterruptable`` /
-  ``ForceUpdate`` / ``Reset``. An instance-level ``SetActive`` /
+* every node: ``SetActive`` / ``SetInactive`` / ``ForceUpdate`` /
+  ``Reset``. ``IsInterruptable`` is not wrapped: since Stage 5a Task 2 the
+  native walk reads ``_interruptable`` instead of calling it (the oracle
+  still calls the method, now the C getter with the same answer); the two
+  are compared through ``_interruptable`` in the node state and which nodes
+  ran. An instance-level ``SetActive`` /
   ``SetInactive`` wrapper SHADOWS the class's, so the native reconciliation
   calls it every time; a scene built with ``wrap_node_activation=False``
   leaves those two alone, so the native side may skip a stock call whose edge
@@ -189,8 +197,7 @@ class _EvalWrap:
 
 
 #: Node-level entry points the driver or a re-entrant script reaches.
-_NODE_METHODS = ("SetActive", "SetInactive", "IsInterruptable",
-                 "ForceUpdate", "Reset")
+_NODE_METHODS = ("SetActive", "SetInactive", "ForceUpdate", "Reset")
 #: Script-instance hooks.
 _HOOKS = ("Update", "GetNextUpdateTime", "GotFocus", "LostFocus", "Reset")
 
@@ -219,11 +226,19 @@ class _Recorder:
         self.log.append(("ret", name, nwho, _norm(result)))
         return result
 
-    def _wrapper(self, name, who, fn, after=None):
+    def _wrapper(self, name, who, fn, after=None, gate=None):
+        """`fn` wrapped to log its call as `name`. With a `gate`, a call for
+        which ``gate(args)`` is false at entry calls through unlogged (a
+        call only one walker makes; Stage 5a)."""
         record = self._record
 
         @functools.wraps(fn)
         def wrapped(*args, **kwargs):
+            if gate is not None and not gate(args):
+                result = fn(*args, **kwargs)
+                if after is not None:
+                    after(args)
+                return result
             result = record(name, who, fn, args, kwargs)
             if after is not None:
                 after(args)
@@ -263,7 +278,7 @@ class _Recorder:
         wrapped._diff_wrapped = True
         root.GetShip = wrapped
 
-    def _wrap_attr(self, obj, attr, name, who, after=None):
+    def _wrap_attr(self, obj, attr, name, who, after=None, gate=None):
         """Wrap ``obj.attr`` at instance level if the object really has it
         (statically: a data-bag's ``__getattr__`` lambdas are not wrapped)."""
         import inspect
@@ -278,7 +293,7 @@ class _Recorder:
             fn = getattr(obj, attr)
             if not callable(fn):
                 return
-            setattr(obj, attr, self._wrapper(name, who, fn, after))
+            setattr(obj, attr, self._wrapper(name, who, fn, after, gate))
         except (AttributeError, TypeError):
             return
 
@@ -335,7 +350,17 @@ class _Recorder:
         d = node.__dict__
         from engine.appc.ai import PlainAI
         if isinstance(node, PlainAI):
-            self._wrap_attr(node, "GetScriptInstance", "GetScriptInstance", who)
+            # Logged only while `_script_instance` is None: the one case the
+            # native walk still calls it (Stage 5a Task 2). The node is held
+            # weakly (a lifetime scene watches when objects are released).
+            node_ref = weakref.ref(node)
+
+            def no_instance(_args, node_ref=node_ref):
+                n = node_ref()
+                return n is not None and \
+                    n.__dict__.get("_script_instance") is None
+            self._wrap_attr(node, "GetScriptInstance", "GetScriptInstance",
+                            who, gate=no_instance)
         for inst, extra in ((d.get("_script_instance"), ()),
                             (d.get("_preprocessing_instance"),
                              (d.get("_preprocessing_method") or "",))):

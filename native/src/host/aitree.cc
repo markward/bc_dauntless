@@ -158,6 +158,7 @@ struct Names {
     PyObject* positional_only;       // "POSITIONAL_ONLY"
     PyObject* positional_or_keyword; // "POSITIONAL_OR_KEYWORD"
     PyObject* is_interruptable;      // "IsInterruptable"
+    PyObject* interruptable;         // "_interruptable"
     PyObject* last_preprocess_status; // "_last_preprocess_status"
     PyObject* sync_fire;             // "_sync_fire_script_target_subsystem"
     PyObject* ps_normal;             // "PS_NORMAL"
@@ -292,6 +293,7 @@ const Names* names() {
         {&n->positional_only, "POSITIONAL_ONLY"},
         {&n->positional_or_keyword, "POSITIONAL_OR_KEYWORD"},
         {&n->is_interruptable, "IsInterruptable"},
+        {&n->interruptable, "_interruptable"},
         {&n->last_preprocess_status, "_last_preprocess_status"},
         {&n->sync_fire, "_sync_fire_script_target_subsystem"},
         {&n->ps_normal, "PS_NORMAL"},
@@ -2419,10 +2421,20 @@ PyObject* plain_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             return return_status(ai, n, f);
         }
     }
-    // inst = ai.GetScriptInstance()
+    // inst = ai.GetScriptInstance(), whose body is
+    //     if self._script_instance is None: <build the lazy data-bag>
+    //     return self._script_instance
+    // read here (Stage 5a Task 2): `ai._script_instance` by generic
+    // attribute lookup, and the method called only when that is None (the
+    // lazy _AIScriptInstance stays Python). An override of GetScriptInstance
+    // is not seen while the instance is set (the Appc contract). Our design.
     {
-        Ref v(PyObject_CallMethodNoArgs(ai, n->get_script_instance));
+        Ref v(PyObject_GetAttr(ai, n->script_instance));
         if (!v) return nullptr;
+        if (v.get() == Py_None) {
+            v = Ref(PyObject_CallMethodNoArgs(ai, n->get_script_instance));
+            if (!v) return nullptr;
+        }
         f.inst = std::move(v);
     }
     // update_fn = getattr(inst, "Update", None)
@@ -3372,6 +3384,27 @@ int map_ps(const Ctx& c, PyObject* ai, PyObject* value) {
     return 0;
 }
 
+// Is `obj` an engine.appc.ai.ArtificialIntelligence (the class imported once
+// and held for good)? 1 / 0, or -1 with the import's error (tried again next
+// time). A type test: a subclass is one, whatever it overrides.
+PyObject* g_ai_node_type = nullptr;  // ArtificialIntelligence, held for good
+
+int is_ai_node(PyObject* obj) {
+    if (g_ai_node_type == nullptr) {
+        Ref mod(PyImport_ImportModule("engine.appc.ai"));
+        if (!mod) return -1;
+        Ref cls(PyObject_GetAttrString(mod.get(), "ArtificialIntelligence"));
+        if (!cls) return -1;
+        if (!PyType_Check(cls.get())) {
+            PyErr_SetString(PyExc_TypeError,
+                            "aitree: engine.appc.ai.ArtificialIntelligence is not a type");
+            return -1;
+        }
+        g_ai_node_type = cls.steal();
+    }
+    return PyObject_TypeCheck(obj, reinterpret_cast<PyTypeObject*>(g_ai_node_type)) ? 1 : 0;
+}
+
 // _tick_preprocessing
 PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     const Names* n = c.n;
@@ -3481,6 +3514,13 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     //     ai._status = US_ACTIVE
     //     tick_ai(contained, game_time)
     //     return ai._status
+    // IsInterruptable is the C getter `1 if self._interruptable else 0`
+    // (Stage 5a Task 2), so for an ArtificialIntelligence the walk reads
+    // `contained._interruptable` by generic attribute lookup and truth-tests
+    // it once: the method is not called and an override of it is not seen
+    // (the Appc contract). Any other contained object (a test double) has
+    // its IsInterruptable() called, a type test (plan ruling PF6, as P2).
+    // Our design.
     {
         int bypass = f.contained.get() != Py_None;
         if (bypass) {
@@ -3488,7 +3528,10 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             if (bypass < 0) return nullptr;
         }
         if (bypass) {
-            Ref r(PyObject_CallMethodNoArgs(f.contained.get(), n->is_interruptable));
+            const int is_node = is_ai_node(f.contained.get());
+            if (is_node < 0) return nullptr;
+            Ref r(is_node ? PyObject_GetAttr(f.contained.get(), n->interruptable)
+                          : PyObject_CallMethodNoArgs(f.contained.get(), n->is_interruptable));
             if (!r) return nullptr;
             const int t = PyObject_IsTrue(r.get());
             if (t < 0) return nullptr;

@@ -541,6 +541,10 @@ const Fixed kFixed[] = {
     {"DamageableObject.IsDead", &is_dead, METH_NOARGS},
     {"DamageableObject.IsDying", &is_dying, METH_NOARGS},
     {"DamageableObject.GetLifeTime", &get_life_time, METH_NOARGS},
+    // The AI node getters (Stage 5a Task 2).
+    {"ArtificialIntelligence.IsInterruptable", &ai_is_interruptable, METH_NOARGS},
+    {"ArtificialIntelligence.HasFocus", &ai_has_focus, METH_NOARGS},
+    {"ArtificialIntelligence.IsPaused", &ai_is_paused, METH_NOARGS},
     // The condition getters (Task 5).
     {"ShipSubsystem.GetMaxCondition", &get_max_condition, METH_NOARGS},
     {"ShipSubsystem.GetConditionPercentage", &get_condition_percentage, METH_NOARGS},

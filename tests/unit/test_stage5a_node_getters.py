@@ -1,0 +1,356 @@
+"""Stage 5a Task 2: the AI node getters are C method descriptors, and the
+native AI walk reads ``_interruptable`` and ``_script_instance`` itself.
+
+Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
+§2.2 and R4. ``ArtificialIntelligence.IsInterruptable`` / ``HasFocus`` /
+``IsPaused`` are fixed-function C getters (``c_getters._fixed()``,
+``_dauntless_host.install_fixed_getter``), each exactly its deleted body
+``1 if self.<attr> else 0`` (frozen in tests/helpers/oracle_app_getters.py,
+``NODE_GETTERS``); no override check (the Appc contract). ``IsActive`` stays
+Python.
+
+The walk (native/src/host/aitree.cc): a PreprocessingAI's non-interruptable
+bypass truth-tests ``contained._interruptable`` once instead of calling
+``IsInterruptable()`` when the contained object is an ArtificialIntelligence
+(any other object, a test double, still has its ``IsInterruptable()`` called:
+a type test, ruling PF6); a PlainAI step reads ``ai._script_instance`` and
+calls ``GetScriptInstance()`` only when that is None.
+"""
+import operator
+
+import pytest
+
+import _dauntless_host as _h
+
+import App
+from engine.appc import ai_driver
+from engine.appc import c_getters
+from engine.appc.ai import (
+    ArtificialIntelligence, PlainAI, PlainAI_Create, PreprocessingAI_Create)
+from tests.helpers import oracle_app_getters as oracle
+from tests.unit.test_stage4a_getter_differential import (
+    _definer, _engine_classes, _import_engine)
+
+_PAIRS = [("IsInterruptable", "_interruptable"), ("HasFocus", "_has_focus"),
+          ("IsPaused", "_paused")]
+_US_ACTIVE = ArtificialIntelligence.US_ACTIVE
+
+
+def _node():
+    return ArtificialIntelligence(None, "n")
+
+
+def _outcome(call, obj):
+    try:
+        v = call(obj)
+        return ("value", type(v), v)
+    except Exception as e:  # noqa: BLE001 - compared, not swallowed
+        return ("raise", type(e), str(e), getattr(e, "name", None),
+                getattr(e, "obj", None) is obj, type(e.__cause__),
+                type(e.__context__))
+
+
+def _assert_same(obj, method):
+    py = _outcome(oracle.NODE_GETTERS[method], obj)
+    for how, call in (("method", operator.methodcaller(method)),
+                      ("bound", lambda o: getattr(o, method)()),
+                      ("unbound",
+                       lambda o: getattr(ArtificialIntelligence, method)(o))):
+        got = _outcome(call, obj)
+        assert got == py, (method, how, got, py)
+    return py
+
+
+# ── the table ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("method,attr", _PAIRS)
+def test_each_is_a_fixed_c_descriptor_and_its_body_is_gone(method, attr):
+    rows = {(q, m): gid for _mod, q, m, gid, _doc in c_getters._fixed()}
+    gid = "ArtificialIntelligence." + method
+    assert rows.get(("ArtificialIntelligence", method)) == gid
+    d = ArtificialIntelligence.__dict__[method]
+    assert type(d).__name__ == "method_descriptor", d
+    assert _h.method_getter_target(d) == (ArtificialIntelligence, method,
+                                          "fixed:" + gid)
+    assert (ArtificialIntelligence, method, "fixed:" + gid) in \
+        c_getters.INSTALLED
+    assert d.__doc__
+
+
+def test_is_active_stays_python():
+    assert type(ArtificialIntelligence.__dict__["IsActive"]).__name__ == \
+        "function"
+
+
+def test_every_engine_node_class_inherits_the_descriptors():
+    _import_engine()
+    for method, _attr in _PAIRS:
+        installed = ArtificialIntelligence.__dict__[method]
+        for cls in _engine_classes(ArtificialIntelligence):
+            assert _definer(cls, method) is ArtificialIntelligence, (cls, method)
+            assert getattr(cls, method) is installed
+
+
+# ── the differential against the frozen bodies ──────────────────────────────
+
+class _Truth:
+    def __init__(self, t):
+        self.t = t
+
+    def __bool__(self):
+        return self.t
+
+
+@pytest.mark.parametrize("method,attr", _PAIRS)
+@pytest.mark.parametrize("value", [True, False, 0, 1, 2, "", "x", None, 0.0,
+                                   float("nan"), [], [0], _Truth(True),
+                                   _Truth(False)])
+def test_each_matches_the_frozen_body(method, attr, value):
+    node = _node()
+    node.__dict__[attr] = value
+    got = getattr(node, method)()
+    assert got == oracle.NODE_GETTERS[method](node) and type(got) is int
+    _assert_same(node, method)
+
+
+@pytest.mark.parametrize("method,attr", _PAIRS)
+def test_a_missing_attribute_raises_like_the_body(method, attr):
+    node = _node()
+    del node.__dict__[attr]
+    py = _assert_same(node, method)
+    assert py[:3] == ("raise", AttributeError,
+                      "'ArtificialIntelligence' object has no attribute '%s'"
+                      % attr), py
+
+
+class _BadBool:
+    def __bool__(self):
+        raise ZeroDivisionError("bad truth")
+
+
+@pytest.mark.parametrize("method,attr", _PAIRS)
+def test_a_raising_truth_test_propagates(method, attr):
+    node = _node()
+    node.__dict__[attr] = _BadBool()
+    py = _assert_same(node, method)
+    assert py[:3] == ("raise", ZeroDivisionError, "bad truth"), py
+
+
+@pytest.mark.parametrize("method,attr", _PAIRS)
+def test_a_class_attribute_and_a_property_are_read_as_python_reads_them(
+        method, attr):
+    class WithProperty(ArtificialIntelligence):
+        pass
+    setattr(WithProperty, attr,
+            property(lambda self: "yes", lambda self, v: None))
+    node = WithProperty(None, "p")
+    assert getattr(node, method)() == 1
+
+    class WithClassAttr(ArtificialIntelligence):
+        pass
+    node = WithClassAttr(None, "c")
+    del node.__dict__[attr]
+    setattr(WithClassAttr, attr, 0)
+    assert getattr(node, method)() == 0
+
+
+@pytest.mark.parametrize("method,attr", _PAIRS)
+def test_a_subclass_override_wins(method, attr):
+    class Sub(ArtificialIntelligence):
+        pass
+    setattr(Sub, method, lambda self: 7)
+    assert getattr(Sub(None, "s"), method)() == 7
+    node = _node()
+    setattr(node, method, lambda: 8)          # an instance shadow, too
+    assert getattr(node, method)() == 8
+
+
+def test_the_setters_round_trip():
+    node = _node()
+    assert (node.IsInterruptable(), node.HasFocus(), node.IsPaused()) == \
+        (1, 0, 0)
+    node.SetInterruptable(0)
+    node.Pause()
+    node._has_focus = True
+    assert (node.IsInterruptable(), node.HasFocus(), node.IsPaused()) == \
+        (0, 1, 1)
+    node.Unpause()
+    assert node.IsPaused() == 0
+
+
+# ── the walk reads `_interruptable` ─────────────────────────────────────────
+
+class _Child:
+    def __init__(self):
+        self.updates = 0
+
+    def GetNextUpdateTime(self):
+        return 0.0
+
+    def Update(self):
+        self.updates += 1
+        return _US_ACTIVE
+
+
+class _Blocker:
+    """A preprocessor that would suppress the child (PS_SKIP_ACTIVE)."""
+    def __init__(self):
+        self.updates = 0
+
+    def Update(self, dEndTime):
+        self.updates += 1
+        return App.PreprocessingAI.PS_SKIP_ACTIVE
+
+
+def _preprocessed(interruptable):
+    node = PreprocessingAI_Create(None, "wrap")
+    child_ai = PlainAI_Create(None, "child")
+    child = _Child()
+    child_ai._script_instance = child
+    child_ai.SetInterruptable(interruptable)
+    node.SetContainedAI(child_ai)
+    pre = _Blocker()
+    node.SetPreprocessingMethod(pre, "Update")
+    return node, pre, child, child_ai
+
+
+def _raise(*_a, **_k):
+    raise AssertionError("the walk called IsInterruptable")
+
+
+def test_the_walk_reads_interruptable_without_the_method(monkeypatch):
+    monkeypatch.setattr(ArtificialIntelligence, "IsInterruptable", _raise)
+    # An active, non-interruptable contained node still bypasses...
+    node, pre, child, child_ai = _preprocessed(0)
+    ai_driver.tick_ai(node, 0.0)
+    assert (child.updates, pre.updates) == (1, 0)
+    # ... an interruptable one does not ...
+    node, pre, child, child_ai = _preprocessed(1)
+    ai_driver.tick_ai(node, 0.0)
+    assert (child.updates, pre.updates) == (0, 1)
+    # ... and the flag's truth is Python's, read at each walk.
+    node, pre, child, child_ai = _preprocessed(1)
+    child_ai._interruptable = _Truth(False)
+    ai_driver.tick_ai(node, 0.0)
+    assert (child.updates, pre.updates) == (1, 0)
+    child_ai._interruptable = "x"
+    ai_driver.tick_ai(node, 1.0)
+    assert (child.updates, pre.updates) == (1, 1)
+
+
+def test_an_instance_override_of_is_interruptable_is_not_seen():
+    """The Appc contract (SIG-235): the walk never asks the method."""
+    node, pre, child, child_ai = _preprocessed(1)
+    child_ai.IsInterruptable = lambda: 0
+    ai_driver.tick_ai(node, 0.0)
+    assert (child.updates, pre.updates) == (0, 1)
+
+
+def test_a_raising_interruptable_truth_test_escapes_the_walk():
+    node, pre, child, child_ai = _preprocessed(1)
+    child_ai._interruptable = _BadBool()
+    with pytest.raises(ZeroDivisionError, match="bad truth"):
+        ai_driver.tick_ai(node, 0.0)
+    assert (child.updates, pre.updates) == (0, 0)
+
+
+def test_a_missing_interruptable_escapes_the_walk():
+    node, pre, child, child_ai = _preprocessed(1)
+    del child_ai.__dict__["_interruptable"]
+    with pytest.raises(AttributeError, match="_interruptable"):
+        ai_driver.tick_ai(node, 0.0)
+
+
+class _Foreign:
+    """A contained object that is not an ArtificialIntelligence (a test
+    double): it has no `_interruptable`; its own IsInterruptable is called
+    (ruling PF6)."""
+    def __init__(self, interruptable):
+        self._status = _US_ACTIVE
+        self.asked = 0
+        self.ticks = 0
+        self._interruptable_answer = interruptable
+
+    def IsInterruptable(self):
+        self.asked += 1
+        return self._interruptable_answer
+
+    def SetActive(self):
+        pass
+
+    def SetInactive(self):
+        pass
+
+
+def _foreign_handler(ai, game_time):
+    ai.ticks += 1
+    return ai._status
+
+
+@pytest.mark.parametrize("answer,bypassed", [(0, True), (1, False)])
+def test_a_foreign_contained_object_has_its_method_called(
+        monkeypatch, answer, bypassed):
+    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Foreign, _foreign_handler)
+    node = PreprocessingAI_Create(None, "wrap")
+    foreign = _Foreign(answer)
+    node._contained_ai = foreign
+    pre = _Blocker()
+    node.SetPreprocessingMethod(pre, "Update")
+    ai_driver.tick_ai(node, 0.0)
+    assert foreign.asked == 1
+    assert (foreign.ticks, pre.updates) == ((1, 0) if bypassed else (0, 1))
+
+
+# ── the walk reads `_script_instance` ───────────────────────────────────────
+
+def _counting(calls, child):
+    def GetScriptInstance(self):
+        calls["n"] += 1
+        if self._script_instance is None:
+            self._script_instance = child
+        return self._script_instance
+    return GetScriptInstance
+
+
+def test_the_walk_reads_the_script_instance_without_the_method(monkeypatch):
+    calls = {"n": 0}
+    child = _Child()
+    monkeypatch.setattr(PlainAI, "GetScriptInstance", _counting(calls, child))
+    # An instance already set: the method is never called.
+    ai = PlainAI_Create(None, "set")
+    ai._script_instance = child
+    for i in range(5):
+        ai_driver.tick_ai(ai, float(i))
+    assert (calls["n"], child.updates) == (0, 5)
+    # None: called once (it builds the instance), then never again.
+    other = _Child()
+    monkeypatch.setattr(PlainAI, "GetScriptInstance", _counting(calls, other))
+    ai = PlainAI_Create(None, "lazy")
+    assert ai._script_instance is None
+    for i in range(5):
+        ai_driver.tick_ai(ai, float(i))
+    assert (calls["n"], other.updates) == (1, 5)
+
+
+def test_a_falsy_script_instance_is_used_as_it_is(monkeypatch):
+    """Only None asks the method (an identity test, not a truth test)."""
+    calls = {"n": 0}
+
+    class Falsy(_Child):
+        def __bool__(self):
+            return False
+    child = Falsy()
+    monkeypatch.setattr(PlainAI, "GetScriptInstance",
+                        _counting(calls, _Child()))
+    ai = PlainAI_Create(None, "falsy")
+    ai._script_instance = child
+    ai_driver.tick_ai(ai, 0.0)
+    assert (calls["n"], child.updates) == (0, 1)
+
+
+def test_the_stock_lazy_instance_is_still_built():
+    ai = PlainAI_Create(None, "stock")
+    assert ai._script_instance is None
+    ai_driver.tick_ai(ai, 0.0)
+    assert ai._script_instance is not None
+    assert type(ai._script_instance).__name__ == "_AIScriptInstance"
