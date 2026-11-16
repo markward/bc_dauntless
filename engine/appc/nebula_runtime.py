@@ -221,13 +221,16 @@ class NebulaTracker:
                         passed = _fire(App.ET_ENVIRONMENT_DAMAGE, nebula, ship)
                         for listener in self.env_listeners:
                             listener(ship, passed)
-            # Exits: ships that were inside last tick but are not now.
+            # Exits: ships that were inside last tick but are not now, in
+            # the order they first appear in `ships` (our design, native App
+            # layer Stage 4d: a set of ids iterates in an address-dependent
+            # order). One no longer in `ships` exits silently.
             exited_ids = prev - now
             if exited_ids:
-                by_id = {id(s): s for s in ships}
-                for sid in exited_ids:
-                    ship = by_id.get(sid)
-                    if ship is not None:
+                for ship in ships:
+                    sid = id(ship)
+                    if sid in exited_ids:
+                        exited_ids.discard(sid)
                         _fire(App.ET_EXITED_NEBULA, nebula, ship)
                         self._restore_sensor(ship)
             self._inside[key] = now

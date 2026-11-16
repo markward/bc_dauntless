@@ -394,3 +394,39 @@ def test_aggregate_nebulae_empty_when_none():
     from engine.host_loop import _aggregate_nebulae
     s = App.SetClass_Create()
     assert _aggregate_nebulae(s) == []
+
+
+# ── Exit order (native App layer Stage 4d prep): deterministic ───────────────
+# The EXIT events of one tick go out in the order the ships first appear in
+# the ship list, never in a set-of-ids order (address-dependent).
+
+def test_exits_of_one_tick_go_out_in_ship_list_order():
+    import App
+    s = App.SetClass_Create()
+    n = App.MetaNebula_Create(0.1, 0.1, 0.1, 100.0, 1.0, "i.tga", "e.tga")
+    n.AddNebulaSphere(0.0, 0.0, 0.0, 100.0)
+    s.AddObjectToSet(n, "neb")
+    ships = []
+    for i in range(12):
+        ship = App.ShipClass_Create("S%d" % i)
+        ship.SetTranslateXYZ(0.0, 0.0, 0.0)
+        s.AddObjectToSet(ship, "S%d" % i)
+        ships.append(ship)
+    # Neither creation nor address order: the list the tracker is given.
+    order = sorted(ships, key=id, reverse=True)
+    order = order[1::2] + order[0::2]
+    seen = []
+    import sys, types
+    mod = types.ModuleType("_neb_exit_order")
+    mod.h = lambda o, e: (seen.append(e.GetDestination().GetName()),
+                          o.CallNextHandler(e))
+    sys.modules["_neb_exit_order"] = mod
+    for ship in ships:
+        ship.AddPythonFuncHandlerForInstance(App.ET_EXITED_NEBULA,
+                                             "_neb_exit_order.h")
+    tracker = NebulaTracker()
+    tracker.update(s, order + order[:3], 1.0 / 60.0)    # all inside
+    for ship in ships:
+        ship.SetTranslateXYZ(0.0, 5000.0, 0.0)
+    tracker.update(s, order + order[:3], 1.0 / 60.0)    # all out at once
+    assert seen == [ship.GetName() for ship in order]
