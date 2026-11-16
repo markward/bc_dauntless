@@ -3,7 +3,9 @@
 The tree is walked top-down each frame by C++ (native/src/host/aitree.{h,cc})
 over the live node objects of ai.py; this module keeps what the walk calls back
 into (the script-step guard, the dispatch table, the builder activation, the
-engine glue) and the names the walk gates on. Mirrors the SDK
+engine glue). The walk gates on none of this module's names: its own
+bodies are native and not patchable (5a spec R1); the one-statement
+forwarders below are Python entry points for Python callers. Mirrors the SDK
 ArtificialIntelligence dispatch semantics (sdk/Build/scripts/App.py:4922-5232):
 
 * PlainAI         -- call script_instance.Update() at GetNextUpdateTime() cadence
@@ -18,7 +20,10 @@ The driver is *not* TimeSliceProcess-based. PlainAI carries its own
 _next_update_time field; the driver consults it each tick.
 
 The Python walker itself is gone from the engine: it is frozen as the test
-oracle tests/helpers/ai_walker_oracle.py (see the forwarders section below).
+oracle tests/helpers/ai_walker_oracle.py (see the forwarders section below). The walk's death check, node getters,
+script steps, avoidance / ManagePower kinds and walk state are C++ (5a spec
+§2); dispatch is by stock node class (R9), `_DISPATCH_BY_TYPE` only for a
+foreign type.
 """
 import inspect
 import os

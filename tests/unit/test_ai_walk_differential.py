@@ -520,8 +520,8 @@ def _escape_scene(mp):
     inst2.Update = bad_status
 
     # (3, an instance-level IsInterruptable raising, is gone: since Stage 5a
-    # Task 2 the walk reads `_interruptable` and never calls the method, plan
-    # ruling P1. 4, the out-of-action gate raising, is gone: since Stage 5a
+    # Task 2 the walk reads `_interruptable` and never calls the method, 5a
+    # spec §2 item 2. 4, the out-of-action gate raising, is gone: since Stage 5a
     # Task 1 the walk decides it in C and calls no Python for it.)
 
     # 5: a script Update that raises is SWALLOWED and reported once
@@ -1514,7 +1514,7 @@ def _s2_lifetime_scene(mp):
     holds its `args` until it returns, _eval_conditional drops the EvalFunc's
     own result at `status = int(status)`, and _tick_conditional holds its
     args across the contained AI's tick. The condition is not a TGCondition
-    (plan P2: both walkers call its GetStatus; a TGCondition's is never
+    (5a spec R1: both walkers call its GetStatus; a TGCondition's is never
     called natively since Stage 5a Task 6c); it keeps a TGCondition for its
     status, ID and handlers."""
     ai = _ai()
@@ -2170,7 +2170,7 @@ def test_the_ai_breakdown_path_dispatches_through_timed_dispatch():
 
 def _oracle_call(name, *args):
     """The oracle's `name` run on the native side, inside ``oracle.install``
-    (plan ruling PF1: its globals bound fresh, so the ai_driver names the
+    (5a spec §2 item 6: its globals bound fresh, so the ai_driver names the
     engine deleted are never read bare), undone at once."""
     with pytest.MonkeyPatch.context() as m2:
         oracle.install(m2)
@@ -2641,7 +2641,7 @@ def _glue_escape_scene(mp):
     ships.append(s1)
 
     class RaisingCond:
-        """Not a TGCondition (plan P2: both walkers call its GetStatus);
+        """Not a TGCondition (5a spec R1: both walkers call its GetStatus);
         keeps a TGCondition for its status, ID and handlers. Its GetStatus
         raises once: the read escapes the walk and the roster at Python's
         point (6c review carry)."""

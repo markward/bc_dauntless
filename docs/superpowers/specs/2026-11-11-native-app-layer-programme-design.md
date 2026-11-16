@@ -70,10 +70,12 @@ PR, and a drop-in mod gets a deliberate extension point when it needs one
   patches. The per-tick `_overridden` / stock-surface checks are deleted with
   the stage that owns them.
 - Mods that replace **SDK Python** (scripts, AI preprocessors, conditions)
-  keep working: that code stays Python, and the existing gates that run a
-  native stand-in only while the SDK function is the stock one
-  (`ai_native.preprocessor_is_stock`, the AI tree's stock-identity gate) stay.
-  That part is SDK-forced.
+  keep working: that code stays Python, and the gate that runs a native
+  stand-in only while the SDK function is the stock one
+  (`ai_native.preprocessor_is_stock`) stays. That part is SDK-forced. (The AI
+  tree's own stock-identity gate, `_STOCK_WALK` and its siblings, was our
+  test seam, not SDK-forced: the SDK never references `ai_driver` or an
+  underscore node field. Stage 5a deleted it, spec R1.)
 
 ### 3.3 What the thin App classes must still allow (SDK-forced, Stage 0 audit)
 
@@ -306,8 +308,10 @@ phases 0-5a took about three days).
    (`scripts/gate_full.sh`, Mark), the census and sampler re-measure
    (Release), Mark's live test at the tip; then item 5, and item 7.
 5. **AI glue.** The tree walk is already native; what is left is the Python
-   node objects and the forwarders. Re-measure after stage 4 before
-   committing to it.
+   node objects and the forwarders. Stage 5 = 5a / 5b / 5c. **5a** (the
+   walk's own glue native, seams deleted) is built, not merged, not live-checked;
+   **5b** (FireScript to K1) is in progress in parallel; **5c** (the AI node
+   table) is next.
 6. **Long tail.** Sensors and contacts, warp, cameras and the rest move only
    when a profile shows them.
 7. **"No mirrors"** (a future project, named by Mark 2026-11-16: "we need to

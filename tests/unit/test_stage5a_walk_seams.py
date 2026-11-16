@@ -1,7 +1,7 @@
 """Stage 5a Task 6a: the AI walk's seams are native; dispatch is by type.
 
 Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
-R1, R8 (class i), R9; plan ruling P8. Our design: the SDK sees none of this.
+R1, R8 (class i), R9. Our design: the SDK sees none of this.
 
 The native walk (native/src/host/aitree.cc) runs the bodies of ai_driver's
 walk forwarders (``tick_ai``, ``_dispatch_ai``, the ``_tick_*`` handlers, the
@@ -225,7 +225,7 @@ def test_the_roster_spy_sees_each_roster_walk_once_and_no_script_getai(
     assert calls["script"] == 3
 
 
-# ── the roster-walk spy's contract (P8), under both rosters ─────────────────
+# ── the roster-walk spy's contract, under both rosters ─────────────────
 
 @pytest.fixture(params=["native", "oracle"])
 def roster(request, monkeypatch):

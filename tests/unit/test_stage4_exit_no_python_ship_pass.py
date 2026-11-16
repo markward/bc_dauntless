@@ -123,10 +123,9 @@ DRIVERS = {
                "stays flat, but under it run, per AI ship, the SDK tree's "
                "Python nodes, preprocessors and conditions (SDK-driven) "
                "AND engine driver glue (owned-field reads, ids.implements, "
-               "ai_driver._sync_fire_script_target_subsystem / "
-               "_ensure_select_target_initialized, "
-               "ship_death._out_of_action, GetSubsystems, "
-               "ai_optimized._fire_update, ...): Stage 5, programme item 5 "
+               "ai_driver._sync_fire_script_target_subsystem, "
+               "ai_optimized._fire_update, the K1 chain, ...): Stage 5b, "
+               "programme item 5 "
                "(CLAUDE.md Native AI tree engine row)"),
 }
 

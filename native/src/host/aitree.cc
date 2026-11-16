@@ -854,7 +854,7 @@ int own_dict_set(PyObject* obj, PyObject* key, PyObject* value, const Names* n) 
 // Is `obj` an instance of the engine.appc.ai class `name` (imported once and
 // held for good in `*slot`)? 1 / 0, or -1 with the import's error (tried
 // again next time). A type test: a subclass is one, whatever it overrides
-// (plan P2, PF6; our design).
+// (5a spec R1; our design).
 int is_ai_class_instance(PyObject* obj, PyObject** slot, const char* name) {
     if (*slot == nullptr) {
         Ref mod(PyImport_ImportModule("engine.appc.ai"));
@@ -883,7 +883,7 @@ int is_tg_condition(PyObject* obj) {
     return is_ai_class_instance(obj, &g_condition_type, "TGCondition");
 }
 
-// `c.GetStatus()` (Stage 5a Task 6c; spec R1, plan P2; our design, the SDK
+// `c.GetStatus()` (Stage 5a Task 6c; spec R1; our design, the SDK
 // cannot see it). For a TGCondition (is_tg_condition, a type test) the walk
 // runs TGCondition.GetStatus's body, `return self._status`
 // (PyObject_GetAttr: Python's own attribute lookup of `_status`), and never
@@ -1298,10 +1298,10 @@ enum Kind {
 };
 unsigned long long g_kind_runs[kKinds] = {};   // native runs per stock handler
 
-// The walk state (Stage 5a Task 6b; spec §2 item 6, R10; plan P3, P4; our
+// The walk state (Stage 5a Task 6b; spec §2 item 6, R10; our
 // design, the SDK sees none of it). ONE "current" record for the process,
 // standing for the oracle's module globals one field each:
-//   depth            `_focus_depth` (a C counter: P4)
+//   depth            `_focus_depth` (a C counter)
 //   ooa_ship / dead  `_ooa_cache[0]` / `_ooa_cache[1]`
 //   reached          `_reached_this_tick`
 //   reached_all      `_reached_this_tick_all`
@@ -1379,7 +1379,7 @@ int ws_rebind_fresh(WsField field) {
 // frozen), the body that left ai_driver: inside a walk (`depth != 0`) it
 // drops nothing; else the out-of-action slot's ship goes, then each
 // non-empty collection is rebound empty, in that order. 1 when it dropped
-// something, 0 when not, -1 on error. `depth` is not touched (P3).
+// something, 0 when not, -1 on error. `depth` is not touched.
 int release_walk_state() {
     if (g_ws.depth != 0) return 0;
     if (ws_ready() < 0) return -1;
@@ -2109,7 +2109,7 @@ PyObject* flush_pending_impl(const Ctx& c) {
 }
 
 // `node.SetActive()` / `node.SetInactive()` as a statement (Stage 5a Task
-// 6c; spec §2 item 6, R1, plan P2; our design, the SDK cannot see it). For
+// 6c; spec §2 item 6, R1; our design, the SDK cannot see it). For
 // an ArtificialIntelligence (is_ai_node, a type test) the walk runs the
 // stock body itself and never looks the method up:
 //     if [not] self._is_active_in_tree: return
@@ -3617,7 +3617,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // `contained._interruptable` by generic attribute lookup and truth-tests
     // it once: the method is not called and an override of it is not seen
     // (the Appc contract). Any other contained object (a test double) has
-    // its IsInterruptable() called, a type test (plan ruling PF6, as P2).
+    // its IsInterruptable() called, a type test (5a spec R1).
     // Our design.
     {
         int bypass = f.contained.get() != Py_None;
@@ -3925,7 +3925,7 @@ int death_check(PyObject* ship) {
 // test type), which alone is dispatched through `_DISPATCH_BY_TYPE` /
 // `_resolve_dispatch`. A handler put in `_DISPATCH_BY_TYPE` for a stock
 // type is not looked at. The cache holds a strong reference to each type
-// (plan P5): `aitree_kind_cache_clear()` drops them (the test reset).
+// (5a spec R9): `aitree_kind_cache_clear()` drops them (the test reset).
 struct StockClass {
     const char* name;
     int kind;
@@ -4168,7 +4168,7 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     return r.steal();
 }
 
-// `_focus_depth += 1` / `-= 1`: the walk state's C counter (P4). Python's
+// `_focus_depth += 1` / `-= 1`: the walk state's C counter. Python's
 // int could not overflow; a C long nested this deep cannot exist (the
 // recursion limit stops the walk long before).
 void bump_depth(long delta) { g_ws.depth += delta; }
@@ -4197,7 +4197,7 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     //     _pending_got_focus = []
     // Field by field, each new object stored before the old one is released
     // (STORE_GLOBAL's order): a finaliser the release runs, or a root walk
-    // it starts, sees the new state (P3; R10).
+    // it starts, sees the new state (spec R10).
     if (is_root) {
         if (ws_ready() < 0) return nullptr;
         ws_store(&WalkState::ooa_ship, Py_NewRef(Py_None));
@@ -4365,7 +4365,7 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     }
     // The roster has returned (its locals released): the walk state is
     // dropped, as the game loop's `release_root_scratch()` after
-    // `tick_all_ai` did (P3), with an error pending too. Its own error, on
+    // `tick_all_ai` did (spec §2 item 6), with an error pending too. Its own error, on
     // the error path, has the roster's as its context.
     if (r == nullptr) {
         PyObject *et, *ev, *etb;

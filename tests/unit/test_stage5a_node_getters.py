@@ -239,7 +239,7 @@ def test_the_walk_reads_interruptable_without_the_method(monkeypatch):
 
 
 def test_an_instance_override_of_is_interruptable_is_not_seen():
-    """The Appc contract (SIG-235): the walk never asks the method."""
+    """The Appc contract (5a spec R1): the walk never asks the method."""
     node, pre, child, child_ai = _preprocessed(1)
     child_ai.IsInterruptable = lambda: 0
     ai_driver.tick_ai(node, 0.0)

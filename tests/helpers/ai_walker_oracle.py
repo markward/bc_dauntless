@@ -80,7 +80,7 @@ _RESTORED_GLOBALS = {"_native_walker": False}
 def _fresh_walk_globals():
     """The walk state the bodies below keep in ai_driver's module globals,
     which the engine no longer defines (Stage 5a Task 6b: the native walk
-    keeps it in C). FRESH objects on every call (plan P4), so one install's
+    keeps it in C). FRESH objects on every call (5a spec §2 item 6), so one install's
     lists never leak into the next."""
     return {"_focus_depth": 0,
             "_ooa_cache": [None, False],
@@ -354,7 +354,7 @@ def _reconcile_active(root_ai, reached) -> None:
     see tests/integration/test_defensive_cloak_cadence.py's _InertAI), so
     SetActive/SetInactive are called unconditionally here. (The native
     reconciliation skips only a stock call that would return at its first
-    statement; see _STOCK_SET_ACTIVE.)"""
+    statement; the native walk runs the stock body itself, 5a spec R1.)"""
     reached_ids = {id(n) for n in reached}
     for node in getattr(root_ai, "_active_nodes", ()):
         if id(node) not in reached_ids:
@@ -1306,7 +1306,7 @@ def _tick_all_ai_python(game_time: float) -> None:
 # -- the walk state's release, verbatim from ai_driver as of 8364801f5 ------
 #
 # Deleted from the engine in Stage 5a Task 6b: the native roster drops its C
-# walk state when it returns (aitree.cc, plan P3). The differential harness
+# walk state when it returns (aitree.cc, 5a spec §2 item 6). The differential harness
 # calls this after the oracle roster returns, the point the game loop called
 # it (tests/helpers/ai_walk_diff.py, run_side).
 

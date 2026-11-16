@@ -76,7 +76,8 @@
 // `_dispatch_ai`, the `_tick_*` handlers, `_dispatch_priority_child`,
 // `_queue_got_focus`, `_focus_instance_of`, `_retain_subtree_focus`, the
 // reconcilers and `_dispatch_lost_focus`, the S2 names, `_note_due` and
-// `_note_due_ret`) directly, with no lookup of their module globals: a patch,
+// `_note_due_ret`; those with no Python caller outside the walk are deleted
+// from ai_driver, the others stay as forwarders) directly, with no lookup of their module globals: a patch,
 // wrapper or reassigned `__code__` of one of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
 // `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
@@ -96,8 +97,7 @@
 // its handler is called; a handler put there for a stock type is not looked
 // at.
 //
-// THE WALK STATE (native App layer Stage 5a Task 6b; spec §2 item 6, R10;
-// plan P3, P4; our design, the SDK sees none of it). The oracle's six walk
+// THE WALK STATE (native App layer Stage 5a Task 6b; spec §2 item 6, R10; our design, the SDK sees none of it). The oracle's six walk
 // globals (`_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
 // `_reached_this_tick_all`, `_reached_this_tick_all_ids`,
 // `_pending_got_focus`) are ONE process-wide C record, `WalkState` in
@@ -116,7 +116,7 @@
 //    tick_ai at the root end) replaces the record, and the outer root's
 //    remaining root-end steps read the inner walk's lists, exactly as
 //    Python's rebinding did. No save / restore.
-//  - P3: `aitree_tick_all` drops the state when the roster returns (its
+//  - Roster end: `aitree_tick_all` drops the state when the roster returns (its
 //    locals already released), normally or with an error pending: the
 //    slot's ship to None, each non-empty collection rebound empty, the depth
 //    untouched; the oracle's `release_root_scratch()` body, which the game
@@ -141,7 +141,7 @@
 // `ships._deactivate_ai_tree` resets and the AI inspector reads.
 //
 // THE ACTIVATION EDGE (native App layer Stage 5a Task 6c; spec §2 item 6,
-// R1, plan P2; our design, the SDK cannot see it). `node.SetActive()` /
+// R1; our design, the SDK cannot see it). `node.SetActive()` /
 // `node.SetInactive()` on an ArtificialIntelligence (PyObject_TypeCheck, the
 // class taken once and held) is not called: the walk runs the stock body,
 // `if [not] self._is_active_in_tree: return`, the store of True / False,
@@ -150,7 +150,7 @@
 // descriptor or a non-bool value runs exactly as in the body), the hook
 // through Python's own method lookup (a subclass's hook is called;
 // ConditionalAI's is the condition SetActive / Activate calls). Any other
-// node (a test double) has its SetActive() / SetInactive() called (P2).
+// node (a test double) has its SetActive() / SetInactive() called (spec R1).
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
 // handler to the Python `_timed_dispatch`: a foreign type's handler, or for
@@ -226,7 +226,7 @@
 // IsPaused), so for an ArtificialIntelligence (PyObject_TypeCheck, the class
 // taken once and held) the walk truth-tests `contained._interruptable`
 // (generic attribute lookup) once; any other contained object, a test
-// double, has its IsInterruptable() called (plan ruling PF6, a type test).
+// double, has its IsInterruptable() called (a type test).
 // `ai.GetScriptInstance()` in `_tick_plain`: the walk reads
 // `ai._script_instance` (generic attribute lookup) and calls the method
 // only when that is None (it builds the lazy `_AIScriptInstance`, Python).
@@ -236,7 +236,7 @@
 // verdict miss, exactly as Python; the verdict itself is Python's memo in
 // `ai.__dict__["_evalfn_memoisable"]`, so no native memo needs
 // invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
-// 6c; spec R1, plan P2; our design): for a TGCondition (PyObject_TypeCheck,
+// 6c; spec R1; our design): for a TGCondition (PyObject_TypeCheck,
 // the class taken once and held) the walk runs its body,
 // `return self._status` (Python's own attribute lookup of `_status`), and
 // never looks the method up; any other object in a condition list (a test

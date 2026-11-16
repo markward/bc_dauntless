@@ -105,7 +105,7 @@ walker-internal, and its effects are compared through the root lists
 (``_focused_preprocessors`` / ``_active_nodes``), the GotFocus / LostFocus /
 condition SetActive / SetInactive call order, ``_ai_next_walk_due``, the
 ``root.GetShip`` markers, which nodes ran, and its LIFETIME: the scenes'
-finaliser marks. Its release is the same on both sides (plan P3): each root
+finaliser marks. Its release is the same on both sides (5a spec §2 item 6): each root
 walk's start rebinds it, and the roster's return drops it (natively inside
 ``aitree_tick_all``; on the Python side ``run_side`` calls the oracle's
 frozen ``release_root_scratch`` after the oracle roster returns).
@@ -281,7 +281,7 @@ class _Recorder:
             self._wrap_root(ship, root)
 
     def _wrap_root(self, ship, root):
-        """The walk marker (Stage 5a Task 1, plan P7): wrap ``GetShip`` on
+        """The walk marker (Stage 5a Task 1): wrap ``GetShip`` on
         `ship`'s current root as ``"root.GetShip"``, `who` = the ship. Both
         walkers call it first at every dispatch of that node, so every root
         walk of the ship's tree logs it once. The ship is held weakly, so
@@ -736,8 +736,8 @@ def _focus_depth(native):
 
 
 def release_walk_state():
-    """Drop the running side's walk state as its roster's return does (plan
-    P3): ``aitree_release_walk_state()`` natively, the oracle's frozen
+    """Drop the running side's walk state as its roster's return does (5a spec
+    §2 item 6): ``aitree_release_walk_state()`` natively, the oracle's frozen
     ``release_root_scratch()`` on the Python side. False, dropping nothing,
     inside a walk; else whether it dropped something."""
     if is_native():
@@ -813,7 +813,7 @@ def run_side(scene, ticks, native, bases=None):
         #
         # The Python side then drops the oracle's walk state, where the game
         # loop called release_root_scratch() and where the native roster
-        # drops its own (plan P3), whether the roster returned or raised.
+        # drops its own (5a spec §2 item 6), whether the roster returned or raised.
         if native:
             def counted_entry(game_time, _orig=ai_driver.tick_all_ai):
                 entries["native"] += 1

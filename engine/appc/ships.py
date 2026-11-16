@@ -354,7 +354,7 @@ class ShipClass(DamageableObject):
     def _deactivate_ai_tree(ai) -> None:
         """Clear tree-activation AND focus state across `ai`'s whole subtree.
 
-        `ai_driver._reconcile_active` tracks the active-node set PER ROOT
+        The native AI walk's active-node reconcile (aitree.cc) tracks the active-node set PER ROOT
         (``root_ai._active_nodes``), so a node's ``_is_active_in_tree`` flag
         can only be cleared by the same root that set it. That breaks the
         SDK's real re-parenting idiom (HelmMenuHandlers.OverrideAIInternal):
@@ -372,7 +372,7 @@ class ShipClass(DamageableObject):
 
         The FOCUS lifecycle has exactly the same per-root latching design
         (``root_ai._focused_preprocessors``, ``node._has_focus``,
-        ``node._got_focus_called`` — see ``ai_driver._reconcile_focus``) and so
+        ``node._got_focus_called`` — see the native walk's focus reconcile in aitree.cc) and so
         needs exactly the same teardown, for three reasons:
 
         * ``AI/PlainAI/Warp.LostFocus`` (:217) RE-ENABLES THE COLLISIONS IT
@@ -2317,7 +2317,7 @@ def apply_pending_alert_levels() -> None:
 
 # R5's stock identity for the native radiation driver (native App layer
 # Stage 4d Task 2; our design): ShipClass's own GetWarpEngineSubsystem as
-# defined, captured at import (as ai_driver's _STOCK_WALK).
+# defined, captured at import.
 # native_combat._warp_stock compares a class's against it, so an override, or
 # a patch of ShipClass's own method made before the class's first mirror row
 # registers, is refused. Cached per type at that registration (until

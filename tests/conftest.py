@@ -1737,7 +1737,7 @@ def _reset_leakable_engine_globals_body():
     # lazily on the next visit, so clearing costs one isinstance chain per
     # node type. The native walk's per-type handler-kind cache (spec R9) holds
     # a strong reference to every node type it has seen, a test's own
-    # classes included (plan P5): cleared beside it.
+    # classes included (5a spec R9): cleared beside it.
     try:
         from engine.appc import ai_driver as _ai_driver
         _ai_driver._DISPATCH_BY_TYPE.clear()

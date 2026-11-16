@@ -2132,7 +2132,7 @@ class WarpEngineSubsystem(PoweredSubsystem):
 
 # R5's stock identity for the native radiation driver (native App layer
 # Stage 4d Task 2; our design): WarpEngineSubsystem's own IsWarping, captured
-# at import (as ai_driver's _STOCK_WALK); native_combat._warp_stock.
+# at import; native_combat._warp_stock.
 _STOCK_IS_WARPING = WarpEngineSubsystem.__dict__["IsWarping"]
 
 # R5's stock identities for the native warp-state step (native App layer

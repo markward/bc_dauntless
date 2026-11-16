@@ -2,7 +2,7 @@
 
 Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 R1 (the Appc contract: no per-call gate honouring a Python override of an
-App method), §2 item 6; plan rulings P2, P6. Our design: the SDK sees none
+App method), §2 item 6; R1. Our design: the SDK sees none
 of this.
 
 * A ``TGCondition``'s status is read by the native walk from ``_status``

@@ -413,8 +413,8 @@ def test_a_typo_in_the_sleep_env_var_falls_back_instead_of_killing_the_engine(
 def test_the_autouse_reset_clears_the_implements_and_dispatch_caches():
     """Both caches are keyed on a CLASS and live for the whole process.
 
-    implements() answers from _IMPLEMENTS_CACHE and _dispatch_ai from
-    _DISPATCH_BY_TYPE, so a test that monkeypatches a class method -- or installs
+    implements() answers from _IMPLEMENTS_CACHE and the walk's foreign-type
+    lookup (_resolve_dispatch) from _DISPATCH_BY_TYPE, so a test that monkeypatches a class method -- or installs
     a stand-in handler, as two AI test modules do -- poisons every LATER test in
     the same process. Order-dependent, silent, and exactly the class of leak
     tests/conftest.py's autouse reset exists to close.
@@ -437,7 +437,7 @@ def test_the_autouse_reset_clears_the_implements_and_dispatch_caches():
 
 def test_the_autouse_reset_releases_the_node_types_the_walk_saw():
     """The native walk's per-type handler-kind cache (Stage 5a Task 6a, spec
-    R9) holds a strong reference to every node type it has seen (plan P5):
+    R9) holds a strong reference to every node type it has seen (5a spec R9):
     the reset drops them, so a test's own node class, walked once, is
     collectable after it. (A kind never changes for a type, so the clear is
     observable only through this release.)"""

@@ -45,7 +45,7 @@ def test_plain_ai_gets_got_focus_once_on_entering_the_path():
 
 def test_got_focus_latch_not_set_when_ticked_before_script_module_lands():
     """A PlainAI ticked before SetScriptModule() has _script_instance is None
-    on that tick. _dispatch_got_focus must not latch "GotFocus already fired"
+    on that tick. the walk must not latch "GotFocus already fired"
     in that case -- else the real script's GotFocus never runs once the
     module lands. Not reachable through the standard SDK wiring order
     (PlainAI_Create -> SetScriptModule before the tree runs), so this is a
@@ -66,13 +66,13 @@ def test_got_focus_latch_not_set_when_ticked_before_script_module_lands():
 
 class _FalsyLeaf(_Leaf):
     """A script instance that is falsy in a boolean context (defines
-    __len__ returning 0) -- must still be picked by _focus_instance_of."""
+    __len__ returning 0) -- must still be picked as the focus instance."""
     def __len__(self):
         return 0
 
 
 def test_focus_instance_of_picks_a_falsy_script_instance():
-    """_focus_instance_of must use an explicit `is not None` check between
+    """The walk's focus-instance pick must use an explicit `is not None` check between
     _script_instance and _preprocessing_instance, not `or` -- an `or` would
     fall through to the (absent, None) _preprocessing_instance slot whenever
     the script instance itself happens to be falsy, silently swallowing

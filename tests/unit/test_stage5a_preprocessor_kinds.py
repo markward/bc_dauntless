@@ -17,7 +17,7 @@ has no ``Update`` / ``GetNextUpdateTime`` of its own:
   PS_NORMAL on a 3.0 s cadence with no Python call at all.
 
 The native phase factor is pinned against ``ai_optimized._phase_factor``
-over a seeded sweep (plan ruling PF8), fallback counter included.
+over a seeded sweep (5a spec §2 item 5), fallback counter included.
 """
 import random
 import sys

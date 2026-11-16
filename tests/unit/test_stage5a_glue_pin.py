@@ -39,6 +39,8 @@ TARGET_Y = 30.0
 #: (f_globals["__name__"], co_qualname), each with its reason: our glue still
 #: called by name behind its C gate, SDK-forced edge hooks on engine classes,
 #: and 5b's chain.
+# ALLOWED is the named SUPERSET (every callee the walk may enter once); the
+# real pin is PER_SHIP below, the exact per-ship counts.
 ALLOWED = {
     ("engine.appc.ai_driver", "_ensure_select_target_initialized"): "gated: first visit",
     ("engine.appc.ai_driver", "_sync_fire_script_target_subsystem"): "gated: FireScript; body 5b",

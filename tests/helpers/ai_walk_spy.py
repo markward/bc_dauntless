@@ -1,6 +1,6 @@
 """See each root walk the AI roster makes, without patching the walk.
 
-Native App layer Stage 5a Task 6a (plan ruling P8; our design). The walk's
+Native App layer Stage 5a Task 6a (our design). The walk's
 forwarders (``ai_driver.tick_ai``, the ``_tick_*`` handlers, ...) are no
 longer looked up by the native walk, so a test can no longer patch one to
 watch the roster's walks. What it can watch is the roster's own call: the
