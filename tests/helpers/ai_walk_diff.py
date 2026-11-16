@@ -105,8 +105,8 @@ walker-internal, and its effects are compared through the root lists
 (``_focused_preprocessors`` / ``_active_nodes``), the GotFocus / LostFocus /
 condition SetActive / SetInactive call order, ``_ai_next_walk_due``, the
 ``root.GetShip`` markers, which nodes ran, and its LIFETIME: the scenes'
-finaliser marks. Its release is the same on both sides (5a spec §2 item 6): each root
-walk's start rebinds it, and the roster's return drops it (natively inside
+finaliser marks. Its release is the same on both sides (5a spec §2 item 6):
+each root walk's start rebinds it, and the roster's return drops it (natively inside
 ``aitree_tick_all``; on the Python side ``run_side`` calls the oracle's
 frozen ``release_root_scratch`` after the oracle roster returns).
 :func:`release_walk_state` is that drop, for a scene, on the side running.
@@ -813,7 +813,8 @@ def run_side(scene, ticks, native, bases=None):
         #
         # The Python side then drops the oracle's walk state, where the game
         # loop called release_root_scratch() and where the native roster
-        # drops its own (5a spec §2 item 6), whether the roster returned or raised.
+        # drops its own (5a spec §2 item 6), whether the roster returned or
+        # raised.
         if native:
             def counted_entry(game_time, _orig=ai_driver.tick_all_ai):
                 entries["native"] += 1

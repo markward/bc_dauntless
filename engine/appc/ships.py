@@ -354,7 +354,8 @@ class ShipClass(DamageableObject):
     def _deactivate_ai_tree(ai) -> None:
         """Clear tree-activation AND focus state across `ai`'s whole subtree.
 
-        The native AI walk's active-node reconcile (aitree.cc) tracks the active-node set PER ROOT
+        The native AI walk's active-node reconcile (aitree.cc) tracks the
+        active-node set PER ROOT
         (``root_ai._active_nodes``), so a node's ``_is_active_in_tree`` flag
         can only be cleared by the same root that set it. That breaks the
         SDK's real re-parenting idiom (HelmMenuHandlers.OverrideAIInternal):
@@ -372,8 +373,8 @@ class ShipClass(DamageableObject):
 
         The FOCUS lifecycle has exactly the same per-root latching design
         (``root_ai._focused_preprocessors``, ``node._has_focus``,
-        ``node._got_focus_called`` — see the native walk's focus reconcile in aitree.cc) and so
-        needs exactly the same teardown, for three reasons:
+        ``node._got_focus_called`` — see the native walk's focus reconcile in
+        aitree.cc) and so needs exactly the same teardown, for three reasons:
 
         * ``AI/PlainAI/Warp.LostFocus`` (:217) RE-ENABLES THE COLLISIONS IT
           DISABLED. Detach a warping ship's AI without dispatching it and the

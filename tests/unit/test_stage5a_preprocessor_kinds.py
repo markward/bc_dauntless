@@ -17,7 +17,7 @@ has no ``Update`` / ``GetNextUpdateTime`` of its own:
   PS_NORMAL on a 3.0 s cadence with no Python call at all.
 
 The native phase factor is pinned against ``ai_optimized._phase_factor``
-over a seeded sweep (5a spec §2 item 5), fallback counter included.
+over a seeded sweep (the 5a plan, Task 5), fallback counter included.
 """
 import random
 import sys
@@ -335,7 +335,7 @@ def test_the_native_phase_factor_matches_python(obj_id):
 
 
 def test_a_seeded_sweep_of_ten_thousand_ids_matches_python():
-    """Plan ruling PF8: the native hash against the Python one over a seeded
+    """5a plan, Task 5 (phase factor): the native hash against the Python one over a seeded
     sweep, small and strided ids, negatives, and ids wider than 64 bits (the
     mask)."""
     rng = random.Random(0x5A5)

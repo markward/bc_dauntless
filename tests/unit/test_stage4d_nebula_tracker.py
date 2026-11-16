@@ -475,7 +475,7 @@ def test_a_nebula_type_overriding_a_stock_predicate_is_refused(cls, capsys):
 @pytest.mark.parametrize("name", ["IsObjectInNebula", "GetDamage"])
 def test_a_patch_of_metanebula_itself_is_refused(name, monkeypatch):
     """R5: the stock identities are MetaNebula's functions as captured at
-    import (as ai_driver's _STOCK_WALK), not the live class attribute: a
+    import, not the live class attribute: a
     patch of MetaNebula's OWN method makes every MetaNebula not stock."""
     from engine.appc import native_combat
     monkeypatch.setattr(MetaNebula, name,

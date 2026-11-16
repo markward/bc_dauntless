@@ -43,3 +43,34 @@ def test_b_the_previous_tests_ship_was_freed():
     assert registry_texture._pending == {}
     gc.collect()
     assert _left["ship"]() is None, gc.get_referrers(_left["ship"]())
+
+
+# A test that drives ai_driver.tick_all_ai itself and then drops its ships:
+# the native roster drops its own walk state on return and no registered ship
+# holds an AI, so only the roster count tells the per-test reset that a
+# cyclic AI tree may be waiting for the cyclic GC (conftest
+# _reset_leakable_engine_globals, "WHEN").
+_cyc = {}
+
+
+class _Cyc:
+    def __init__(self):
+        self.me = self
+
+
+def test_c_drives_the_roster_directly_and_leaves_a_cycle():
+    from engine.appc import ai_driver
+    gc.disable()
+    try:
+        obj = _Cyc()
+        _cyc["ref"] = weakref.ref(obj)
+        gc.collect()  # alive here: promoted out of the young generation
+        ai_driver.tick_all_ai(1.0 / 60.0)
+        del obj
+        assert _cyc["ref"]() is not None
+    finally:
+        gc.enable()
+
+
+def test_d_the_reset_collected_the_cycle_after_a_direct_roster_tick():
+    assert _cyc["ref"]() is None

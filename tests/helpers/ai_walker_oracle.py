@@ -80,8 +80,8 @@ _RESTORED_GLOBALS = {"_native_walker": False}
 def _fresh_walk_globals():
     """The walk state the bodies below keep in ai_driver's module globals,
     which the engine no longer defines (Stage 5a Task 6b: the native walk
-    keeps it in C). FRESH objects on every call (5a spec §2 item 6), so one install's
-    lists never leak into the next."""
+    keeps it in C). FRESH objects on every call (5a spec §2 item 6), so one
+    install's lists never leak into the next."""
     return {"_focus_depth": 0,
             "_ooa_cache": [None, False],
             "_reached_this_tick": [],
@@ -1306,9 +1306,9 @@ def _tick_all_ai_python(game_time: float) -> None:
 # -- the walk state's release, verbatim from ai_driver as of 8364801f5 ------
 #
 # Deleted from the engine in Stage 5a Task 6b: the native roster drops its C
-# walk state when it returns (aitree.cc, 5a spec §2 item 6). The differential harness
-# calls this after the oracle roster returns, the point the game loop called
-# it (tests/helpers/ai_walk_diff.py, run_side).
+# walk state when it returns (aitree.cc, 5a spec §2 item 6). The
+# differential harness calls this after the oracle roster returns, the point
+# the game loop called it (tests/helpers/ai_walk_diff.py, run_side).
 
 def release_root_scratch() -> bool:
     """Reset the per-root-tick scratch the walk leaves behind, exactly as the

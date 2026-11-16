@@ -1,5 +1,5 @@
-"""Stage 5a Task 6b: the AI walk's scratch state is C++ (spec R10, §2 item 6;
-R10). Our design: the SDK sees none of this.
+"""Stage 5a Task 6b: the AI walk's scratch state is C++ (spec R10, §2 item 6).
+Our design: the SDK sees none of this.
 
 The walk state (the depth counter, the one-slot out-of-action cache, the
 reached / reached-all / reached-ids / pending-GotFocus lists) was six module

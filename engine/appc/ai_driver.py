@@ -20,10 +20,10 @@ The driver is *not* TimeSliceProcess-based. PlainAI carries its own
 _next_update_time field; the driver consults it each tick.
 
 The Python walker itself is gone from the engine: it is frozen as the test
-oracle tests/helpers/ai_walker_oracle.py (see the forwarders section below). The walk's death check, node getters,
-script steps, avoidance / ManagePower kinds and walk state are C++ (5a spec
-§2); dispatch is by stock node class (R9), `_DISPATCH_BY_TYPE` only for a
-foreign type.
+oracle tests/helpers/ai_walker_oracle.py (see the forwarders section below).
+The walk's death check, node getters, script steps, avoidance / ManagePower
+kinds and walk state are C++ (5a spec §2); dispatch is by stock node class
+(R9), `_DISPATCH_BY_TYPE` only for a foreign type.
 """
 import inspect
 import os

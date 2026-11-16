@@ -40,6 +40,8 @@
 //   aitree_walk_min_due()                 the slot's value
 //   aitree_walk_min_due_reset()           slot = float("inf")
 //   aitree_roster_count()                 how many rosters have started
+//   aitree_set_phase_key_fn(fn_or_None)   the test-only phase-key hook (below)
+//   aitree_phase_key_fn()                 the hook now set (None if none)
 //   aitree_is_defensive(handle)           the roster's hiding skip (tests)
 //   aitree_refresh_conditional(ai, globals)
 //   aitree_eval_conditional(ai, eval_fn, args, globals) -> pre-fold status
@@ -77,8 +79,9 @@
 // `_queue_got_focus`, `_focus_instance_of`, `_retain_subtree_focus`, the
 // reconcilers and `_dispatch_lost_focus`, the S2 names, `_note_due` and
 // `_note_due_ret`; those with no Python caller outside the walk are deleted
-// from ai_driver, the others stay as forwarders) directly, with no lookup of their module globals: a patch,
-// wrapper or reassigned `__code__` of one of them is not seen by the walk.
+// from ai_driver, the others stay as forwarders) directly, with no lookup
+// of their module globals: a patch, wrapper or reassigned `__code__` of one
+// of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
 // `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
 // behind their C gates, `_activate_builder`, `_memoisable_evalfunc`,
@@ -97,8 +100,8 @@
 // its handler is called; a handler put there for a stock type is not looked
 // at.
 //
-// THE WALK STATE (native App layer Stage 5a Task 6b; spec §2 item 6, R10; our design, the SDK sees none of it). The oracle's six walk
-// globals (`_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
+// THE WALK STATE (native App layer Stage 5a Task 6b; spec §2 item 6, R10;
+// our design, the SDK sees none of it). The oracle's six walk globals (`_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
 // `_reached_this_tick_all`, `_reached_this_tick_all_ids`,
 // `_pending_got_focus`) are ONE process-wide C record, `WalkState` in
 // aitree.cc: a depth counter (a C long), the out-of-action slot (ship,
@@ -232,8 +235,8 @@
 // only when that is None (it builds the lazy `_AIScriptInstance`, Python).
 // The oracle still calls both methods.
 //
-// S2 resolves at call time, through `globals`: `_memoisable_evalfunc` (called on a
-// verdict miss, exactly as Python; the verdict itself is Python's memo in
+// S2 resolves at call time, through `globals`: `_memoisable_evalfunc`
+// (called on a verdict miss, exactly as Python; the verdict itself is Python's memo in
 // `ai.__dict__["_evalfn_memoisable"]`, so no native memo needs
 // invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
 // 6c; spec R1; our design): for a TGCondition (PyObject_TypeCheck,

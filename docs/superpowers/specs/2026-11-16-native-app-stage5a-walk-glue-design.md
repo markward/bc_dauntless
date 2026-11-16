@@ -70,9 +70,9 @@ Tests deleted with their seams: the differential went from 89 to 66 tests (scene
 ### 6.2 Rulings and accepted divergences
 
 - R1-R10 above stand. Plan rulings P1-P9 were accepted as written (consistent with R1-R10); R8's "stay defined" wording is corrected in §1 per the 6a scan: a forwarder with no Python caller outside the walk is deleted.
-- **Script-step error report**: an exception raised in a C-called script step reaches `_report_script_error` with `tb` None, so the header and the exception line still print but our wrapper frame is gone (accepted).
+- **Script-step error report**: an exception raised in a C-called script step reaches `_report_script_error` with a traceback starting at the script's own frame (our wrapper frame is gone, accepted); `tb` is None only for an error raised before any Python frame (wrong arity, a C callable), where the header and the exception line still print.
 - **Raise-path walk-state drop**: the roster drops the walk state even when it raises (the old module globals were released at the next walk): only finaliser timing in an already-failed frame (accepted).
-- **Subclass overrides of our own wrapper classes** (`PhasedAvoidObstacles`, the non-lethal family, `ManagePower`) are not seen by the walk (R1); the same for patches of `ai_optimized._phase_key` / `_PHASE_ATTR`: the seam is the test-only `aitree_set_phase_key_fn` hook (set by `tests/helpers/k1_fight.py`'s deterministic loop and cleared by the per-test reset). Found by review: without it the k1 differentials, golden fights and A/B would have moved.
+- **Subclass overrides of our own wrapper classes** (`PhasedAvoidObstacles`, `ManagePower`; of the non-lethal family only the AvoidObstacles non-lethal base under the phased class is bypassed, `FireScript_NonLethal.Update` is still called) are not seen by the walk (R1); the same for patches of `ai_optimized._phase_key` / `_PHASE_ATTR`: the seam is the test-only `aitree_set_phase_key_fn` hook (set by `tests/helpers/k1_fight.py`'s deterministic loop and cleared by the per-test reset). Found by review: without it the k1 differentials, golden fights and A/B would have moved.
 - **Type tests**: a node is an `ArtificialIntelligence` and a condition a `TGCondition` by `PyObject_TypeCheck` (a subclass is one, whatever it overrides); any other contained object (a test double) has its `IsInterruptable()` / `SetActive()` / `SetInactive()` / `GetStatus()` called. A test fake defining `IsDying` on a non-`DamageableObject` is walked as alive.
 - The condition-read exception escape is pinned by a non-`TGCondition` double (differential `_glue_escape_scene`).
 - `native_combat._fid` (once per process per row field) is in the glue pin's `ALLOWED`; exact per-ship counts are updated by 5b with its own entries.
@@ -81,6 +81,16 @@ Tests deleted with their seams: the differential went from 89 to 66 tests (scene
 
 As §3. 5a removed none of the SDK-forced calls and none of 5b's or 5c's.
 
-### 6.4 Launches owed (Task 9, Mark's consent, one batch)
+### 6.4 Launches owed (Task 9, Mark's consent, one batch; muted, `OPEN_STBC_AUDIO=0`)
 
-`tests/integration/test_native_ai_ab.py`; `tests/integration/test_golden_fights.py`; the differential's `_k1_scene` cases and `test_k1_gameloop_ai_trees` (the real proof of the phase-key hook); `test_sdk_dumb_fire_trees`; `tests/host/test_wings_tree.py`; `tests/host/test_qb_km_targeting.py`; `test_stage3e_roster_handles::test_roster_order_equals_head_on_stock_scenes`; `tests/integration/test_quickbattle_end_frees_battle.py`; `test_ai_freed_after_scene`; the Stage 4 exit test. No perf-register row: nothing was measured (§5).
+- `tests/unit/test_ai_walk_differential.py -k "k1_gameloop or sdk_dumb_fire"` (the real proof of the phase-key hook).
+- `tests/integration/test_native_ai_ab.py` and `tests/integration/test_golden_fights.py` (must not move).
+- `tests/unit/test_stage3e_roster_handles.py::test_roster_order_equals_head_on_stock_scenes`.
+- `tests/integration/test_quickbattle_end_frees_battle.py`; `test_ai_freed_after_scene.py`.
+- `tests/integration/test_avoidance_does_not_suppress_combat.py`; `tests/unit/test_combat_stress_avoidance_default.py`.
+- `tests/host/test_wings_tree.py`; `tests/host/test_qb_km_targeting.py`.
+- Users of `k1_fight._deterministic_loop` (the phase-key hook): `test_native_render_feed_differential.py`, `test_native_collisions_differential.py`, `test_presentation_rng_falsifier.py`, the host-frame fight users.
+- `tests/unit/test_stage4_exit_no_python_ship_pass.py` (after the 5b merge); 5b's own list.
+- **Cross-build golden A/B (R5's only cross-commit proof).** `test_golden_fights.py` asserts invariants only and `test_native_ai_ab.py` compares two arms of one build, so neither can show 5a moving behaviour against pre-5a. Run an in-tree golden A/B (the scratchpad `ab_driver.py` pattern, not `tools/golden_ab.py`) against a base build of release/0.4 `1391f919c` (code-identical to `1ce9f9ada`). Golden scenes built with `k1d._Scene` do not install the phase hook, so they exercise the native ObjID key: this A/B is the proof for that path.
+
+No perf-register row: nothing was measured (§5).

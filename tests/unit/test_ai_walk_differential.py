@@ -1514,7 +1514,7 @@ def _s2_lifetime_scene(mp):
     holds its `args` until it returns, _eval_conditional drops the EvalFunc's
     own result at `status = int(status)`, and _tick_conditional holds its
     args across the contained AI's tick. The condition is not a TGCondition
-    (5a spec R1: both walkers call its GetStatus; a TGCondition's is never
+    (5a plan ruling P2: both walkers call its GetStatus; a TGCondition's is never
     called natively since Stage 5a Task 6c); it keeps a TGCondition for its
     status, ID and handlers."""
     ai = _ai()
@@ -2641,7 +2641,7 @@ def _glue_escape_scene(mp):
     ships.append(s1)
 
     class RaisingCond:
-        """Not a TGCondition (5a spec R1: both walkers call its GetStatus);
+        """Not a TGCondition (5a plan ruling P2: both walkers call its GetStatus);
         keeps a TGCondition for its status, ID and handlers. Its GetStatus
         raises once: the read escapes the walk and the roster at Python's
         point (6c review carry)."""

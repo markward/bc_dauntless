@@ -995,6 +995,9 @@ def pytest_collection_modifyitems(config, items):
 # those persisting across the file's tests. Because it runs before
 # explicitly-requested fixtures, it cleans the *previous* test's leaks without
 # clobbering the current test's own setup.
+_last_roster_count = [None]
+
+
 def _reset_leakable_engine_globals():
     """The per-test reset (its body: _reset_leakable_engine_globals_body),
     then a collection of the AI trees it unpinned, only when it unpinned
@@ -1017,7 +1020,10 @@ def _reset_leakable_engine_globals():
     WHEN. Only when the reset unpinned a tree: the AI walk's state held one
     (aitree_release_walk_state returns True; the native roster drops the
     state when it returns, a test calling ai_driver.tick_ai itself never
-    does), or a registered ship had an AI. A collection on every test
+    does), a registered ship had an AI, or a native roster started since
+    the last reset (aitree_roster_count changed: a test that drives
+    tick_all_ai directly and then clears its ships leaves the roster
+    nothing to release and no registered ship, yet a cyclic tree). A collection on every test
     would cost the suite minutes (5-7 ms each). The walk state is one C
     record (native/src/host/aitree.cc, Stage 5a Task 6b) whose depth the
     walk restores on every exit and Python cannot write, so between tests
@@ -1029,8 +1035,11 @@ def _reset_leakable_engine_globals():
         getattr(o, "__dict__", {}).get("_ai") is not None
         for o in list(_ids_scan._registry.values()))
     dropped = _dauntless_host.aitree_release_walk_state()
+    rosters = _dauntless_host.aitree_roster_count()
+    rostered = rosters != _last_roster_count[0]
+    _last_roster_count[0] = rosters
     _reset_leakable_engine_globals_body()
-    if dropped or had_ai_ship:
+    if dropped or had_ai_ship or rostered:
         gc.collect()
 
 

@@ -13,7 +13,7 @@ The walk (native/src/host/aitree.cc): a PreprocessingAI's non-interruptable
 bypass truth-tests ``contained._interruptable`` once instead of calling
 ``IsInterruptable()`` when the contained object is an ArtificialIntelligence
 (any other object, a test double, still has its ``IsInterruptable()`` called:
-a type test, ruling PF6); a PlainAI step reads ``ai._script_instance`` and
+a type test, 5a plan ruling P2); a PlainAI step reads ``ai._script_instance`` and
 calls ``GetScriptInstance()`` only when that is None.
 """
 import operator
@@ -239,7 +239,7 @@ def test_the_walk_reads_interruptable_without_the_method(monkeypatch):
 
 
 def test_an_instance_override_of_is_interruptable_is_not_seen():
-    """The Appc contract (5a spec R1): the walk never asks the method."""
+    """The Appc contract (5a plan ruling P2): the walk never asks the method."""
     node, pre, child, child_ai = _preprocessed(1)
     child_ai.IsInterruptable = lambda: 0
     ai_driver.tick_ai(node, 0.0)
@@ -264,7 +264,7 @@ def test_a_missing_interruptable_escapes_the_walk():
 class _Foreign:
     """A contained object that is not an ArtificialIntelligence (a test
     double): it has no `_interruptable`; its own IsInterruptable is called
-    (ruling PF6)."""
+    (5a plan ruling P2)."""
     def __init__(self, interruptable):
         self._status = _US_ACTIVE
         self.asked = 0
