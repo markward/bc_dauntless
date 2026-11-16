@@ -282,7 +282,7 @@ def test_planet_blocker_native_equals_python():
 
 def test_hidden_planet_never_blocks_native_equals_python():
     """Spec section 4.1: a hidden planet in the line never blocks. The
-    feeder carries planet.IsHidden() in the planet row (_k2_planet_rows),
+    feeder carries planet.IsHidden() in the planet row (combat_k2_planets),
     so the kernel skips it with no refusal and the target takes the hits."""
     def build(s):
         _shooter_blocker_target(s, blocker_at=(500.0, 500.0, 0.0))

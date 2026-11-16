@@ -18677,6 +18677,160 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "The collision stage's members: (objects, handles, refused) "
               "-- the Collidables roster with GetRadius() > 0.0, in "
               "iter_collidables' order; `refused` the row-less ones.");
+        // THE BLOCKER's planets (Stage 4c Task 4, spec 2026-11-15-native-
+        // app-stage4c-rosters-design.md section 2.4; the frozen walk is
+        // tests/helpers/oracle_k2_planets: _k2_step_sets, _k2_planet_rows):
+        // (sets, rows), the walk's exactly, for K2's per-step context and
+        // the beam feed (native_combat._K2PhaserContext, beam_feed):
+        //  - sets: [(Set handle, set)] -- each ship's __dict__
+        //    ["_containing_set"] (not None), once, in first-seen order, kept
+        //    when its __dict__["_nslot"] is exactly an int Set handle;
+        //  - rows: for each of those sets, its members from the set index
+        //    (`_objects`' slot order, with multiplicity; snapshotted and
+        //    owned when the walk reaches the set) whose Planet flag (a Sun
+        //    included; isinstance Planet, pushed at the door and on
+        //    reclassification) is set, each kept when frames.containing_
+        //    set(obj) is that set, as (set handle, Object handle or -1,
+        //    cx, cy, cz, world radius, planet_instances.get(obj), hidden)
+        //    -- method_getters' k2_planet_* reads, in the walk's order (the
+        //    call's own answer wherever an override would be reached).
+        // `planet_instances` is read as `planet_instances or {}`: its truth
+        // once, then `.get(obj)` per row (an exact dict's lookup inline; any
+        // other mapping's own get). No table of it is built or held (our
+        // design): a planet's entry is looked up by the planet itself, so
+        // a row-less planet's entry is found too, and the map can never
+        // keep a scene alive. A read that raises leaves here as the walk's
+        // exception did. Two differences, unreachable with engine classes
+        // [our design]: a set's members are its snapshot when reached (the
+        // walk's live `_objects.values()` would raise if an override
+        // changed the set mid-walk), and a member's Planet flag is read
+        // then (an override reclassifying a member mid-walk).
+        m.def("combat_k2_planets",
+              [](py::handle ships, py::handle planet_instances) {
+                  namespace mg = dauntless::host::method_getters;
+                  const long long set_kind = static_cast<long long>(cb::Kind::Set);
+                  const long long obj_kind = static_cast<long long>(cb::Kind::Object);
+                  static PyObject* s_cset =
+                      PyUnicode_InternFromString("_containing_set");
+                  PyObject* nslot = dauntless::host::nslot_name();
+                  if (s_cset == nullptr || nslot == nullptr)
+                      throw py::error_already_set();
+                  // `_slot_of(o)` kept when `type(h) is int and (h >> 60)
+                  // == kind`: borrowed, or nullptr (none; no error set).
+                  auto kind_handle = [nslot](PyObject* o, long long kind) -> PyObject* {
+                      PyObject* d = dauntless::host::k2_dict_of(o);
+                      if (d == nullptr) return nullptr;
+                      PyObject* h = PyDict_GetItemWithError(d, nslot);
+                      if (h == nullptr) {
+                          if (PyErr_Occurred()) throw py::error_already_set();
+                          return nullptr;
+                      }
+                      if (!PyLong_CheckExact(h)) return nullptr;
+                      int overflow = 0;
+                      const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
+                      // |h| >= 2^63: h >> 60 is past every kind (0..5).
+                      if (overflow != 0) return nullptr;
+                      return (v >> 60) == kind ? h : nullptr;
+                  };
+                  // The step's sets.
+                  py::list sets;
+                  std::vector<std::pair<py::object, py::object>> step;
+                  std::vector<py::object> seen;  // owned: identities stay unique
+                  py::object seq = py::reinterpret_steal<py::object>(
+                      PySequence_Fast(ships.ptr(), "ships must be iterable"));
+                  if (!seq) throw py::error_already_set();
+                  const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq.ptr());
+                  for (Py_ssize_t i = 0; i < n; ++i) {
+                      PyObject* ship = PySequence_Fast_GET_ITEM(seq.ptr(), i);
+                      PyObject* d = dauntless::host::k2_dict_of(ship);
+                      if (d == nullptr) continue;
+                      PyObject* ps = PyDict_GetItemWithError(d, s_cset);
+                      if (ps == nullptr) {
+                          if (PyErr_Occurred()) throw py::error_already_set();
+                          continue;
+                      }
+                      if (ps == Py_None) continue;
+                      bool dup = false;
+                      for (const py::object& o : seen)
+                          if (o.ptr() == ps) dup = true;
+                      if (dup) continue;
+                      seen.push_back(py::reinterpret_borrow<py::object>(ps));
+                      PyObject* h = kind_handle(ps, set_kind);
+                      if (h == nullptr) continue;
+                      step.emplace_back(py::reinterpret_borrow<py::object>(h),
+                                        py::reinterpret_borrow<py::object>(ps));
+                  }
+                  for (auto& [h, ps] : step) sets.append(py::make_tuple(h, ps));
+                  // `pi = planet_instances or {}`.
+                  int pi_truth = 0;
+                  if (!planet_instances.is_none()) {
+                      pi_truth = PyObject_IsTrue(planet_instances.ptr());
+                      if (pi_truth < 0) throw py::error_already_set();
+                  }
+                  py::list rows;
+                  py::object none_handle = py::int_(-1);
+                  for (auto& [h, ps] : step) {
+                      // The set's members, owned as read (no Python runs
+                      // between the index read and these INCREFs).
+                      std::vector<py::object> planets;
+                      {
+                          auto& sh = si::host();
+                          const std::vector<si::Key> keys = sh.ix.members(si::key_of(ps));
+                          planets.reserve(keys.size());
+                          for (si::Key k : keys) {
+                              const auto r = sh.ix.record(k);
+                              if (r && r->is_planet)
+                                  planets.push_back(py::reinterpret_borrow<py::object>(
+                                      si::member(k)));
+                          }
+                      }
+                      for (const py::object& obj : planets) {
+                          const int in = mg::k2_planet_contained(obj.ptr(), ps.ptr());
+                          if (in < 0) throw py::error_already_set();
+                          if (in == 0) continue;
+                          PyObject* ph = kind_handle(obj.ptr(), obj_kind);
+                          py::object handle = ph ? py::reinterpret_borrow<py::object>(ph)
+                                                 : none_handle;
+                          PyObject* xyz[3];
+                          if (mg::k2_planet_location(obj.ptr(), xyz) < 0)
+                              throw py::error_already_set();
+                          py::object cx = py::reinterpret_steal<py::object>(xyz[0]);
+                          py::object cy = py::reinterpret_steal<py::object>(xyz[1]);
+                          py::object cz = py::reinterpret_steal<py::object>(xyz[2]);
+                          py::object radius = py::reinterpret_steal<py::object>(
+                              mg::k2_planet_world_radius(obj.ptr()));
+                          if (!radius) throw py::error_already_set();
+                          py::object iid = py::none();
+                          if (pi_truth) {
+                              PyObject* v;
+                              if (PyDict_CheckExact(planet_instances.ptr())) {
+                                  v = PyDict_GetItemWithError(planet_instances.ptr(),
+                                                              obj.ptr());
+                                  if (v == nullptr && PyErr_Occurred())
+                                      throw py::error_already_set();
+                                  v = v ? Py_NewRef(v) : Py_NewRef(Py_None);
+                              } else {
+                                  static PyObject* s_get = PyUnicode_InternFromString("get");
+                                  if (s_get == nullptr) throw py::error_already_set();
+                                  v = PyObject_CallMethodOneArg(planet_instances.ptr(),
+                                                                s_get, obj.ptr());
+                                  if (v == nullptr) throw py::error_already_set();
+                              }
+                              iid = py::reinterpret_steal<py::object>(v);
+                          }
+                          const int hidden = mg::k2_planet_hidden(obj.ptr());
+                          if (hidden < 0) throw py::error_already_set();
+                          rows.append(py::make_tuple(h, handle, cx, cy, cz, radius, iid,
+                                                     py::bool_(hidden != 0)));
+                      }
+                  }
+                  return py::make_tuple(sets, rows);
+              },
+              py::arg("ships"), py::arg("planet_instances"),
+              "THE BLOCKER's planets: (sets, rows) -- the step's [(Set "
+              "handle, set)] and [(set handle, Object handle or -1, cx, cy, "
+              "cz, radius, planet_instances.get(planet), hidden)], "
+              "native_combat's old _k2_step_sets / _k2_planet_rows.");
         // A native roster, lazily, for a walk that runs Python between its
         // members (Stage 4c; roster::Lazy, the AI roster's rules): it
         // begins at the first next(), as a generator's body does, and
@@ -20292,7 +20446,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // THE DAMAGE PULSE (k2_beams.h; k2_pulse_ctx's keys).
             if (d.contains("pulse"))
                 c.pulse = k2_pulse_ctx(d["pulse"].cast<py::dict>());
-            // THE BLOCKER (k2_beams.h; native_combat._k2_planet_rows).
+            // THE BLOCKER (k2_beams.h; combat_k2_planets' rows).
             if (d.contains("planets")) {
                 std::vector<cb::BeamPlanet> planets;
                 for (auto row : d["planets"]) {

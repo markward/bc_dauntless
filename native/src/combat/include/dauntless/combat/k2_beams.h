@@ -152,9 +152,9 @@
 // A class overriding what first_blocker reads from the mirror (IsDead,
 // IsHidden, GetWorldLocation, GetShields, ...) is not obeyed (the Appc
 // contract). A planet's IsHidden is not read from the mirror: the driver
-// calls it for every planet row (BeamPlanet::hidden, _k2_planet_rows' last
-// field), so a hidden planet is skipped exactly where the Python skips it,
-// rowed or not.
+// reads it for every planet row (BeamPlanet::hidden, combat_k2_planets' last
+// field: the planet's own IsHidden answer, Stage 4c Task 4), so a hidden
+// planet is skipped exactly where the Python skips it, rowed or not.
 //
 // NATIVE ANSWERS (spec §4.3; our design, as K1 and the beam feed answer):
 //   - `target.IsDead()` on a target with no real IsDead (is_damageable
@@ -403,7 +403,7 @@ struct K2Context {
     K2PulseCtx pulse;
     // THE BLOCKER: every Planet (a Sun included) of the sets the step's
     // ships are in, each set's in its object order (beam_block.h
-    // BeamPlanet; native_combat._k2_planet_rows).
+    // BeamPlanet; _dauntless_host.combat_k2_planets).
     std::vector<BeamPlanet> planets;
 };
 

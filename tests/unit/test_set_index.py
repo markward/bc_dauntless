@@ -330,6 +330,25 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         keep = FakeSet()  # a live set the member-returning bindings read
         _h.set_index_add(keep, "ship", ship, True, 7, -1)
         _h.set_index_add(keep, "neb", neb, False, -1, -1)
+        # Stage 4c Task 4: K2's planet rows read a Set-rowed set's planets
+        # (a set apart, so the rosters above never see the planet).
+        from engine.appc.planet import Planet
+        pkeep = FakeSet()
+        pkeep.__dict__["_nslot"] = 3 << 60  # a Set handle
+        planet = object.__new__(Planet)
+        planet._xform = _h.transform_alloc()
+        planet.__dict__.update(_radius=3.0, _scale=1.0, _hidden=False,
+                               _containing_set=pkeep)
+        _h.set_index_add(pkeep, "planet", planet, False, -1, -1,
+                         is_planet=True)
+        carrier = FakeSet()
+        carrier._containing_set = pkeep
+
+        def k2_planets():
+            sets, rows = _h.combat_k2_planets([carrier], None)
+            assert len(rows) == 1, rows
+            return [s for _x, s in sets]
+
         gc.collect()
         base = _h.set_index_tracked()["sets"]
         CALLS = {
@@ -352,6 +371,8 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
             # Stage 4c Task 3: the collision stage's members (this ship
             # has no handle, so it comes back refused).
             "collidables": (lambda: _h.combat_collidables()[2], ShipClass),
+            # Stage 4c Task 4: THE BLOCKER's planets (the step's sets).
+            "k2_planets": (k2_planets, FakeSet),
         }
         _h.set_index_set_order([keep])
         for name, (call, kind) in CALLS.items():
@@ -1022,7 +1043,7 @@ def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
 #                   GetRadius() > 0 filter (the radius is read per row by
 #                   the consumer, Task 3) and without the debris-chunk tail
 #   planets         the K2 planet walk's class filter (isinstance Planet,
-#                   a Sun included; native_combat._k2_planet_rows)
+#                   a Sun included; tests/helpers/oracle_k2_planets)
 #   planets_no_sun  isinstance Planet and not Sun
 #   delete_me       host_loop._process_object_deletions' selection
 #                   (``obj.__dict__.get("_delete_me", False)``), member order

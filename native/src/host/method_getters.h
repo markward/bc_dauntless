@@ -122,4 +122,22 @@ int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject*
 // version), else the method call; float maths in that file (R6). GIL held.
 int radius_positive(PyObject* obj);
 
+// THE BLOCKER's per-planet reads (Stage 4c Task 4; combat_k2_planets in
+// host_bindings.cc), each exactly the frozen walk's
+// (tests/helpers/oracle_k2_planets._k2_planet_rows), in its order:
+//   k2_planet_contained   `frames.containing_set(obj) is pset`: 1 / 0 / -1
+//   k2_planet_location    `c = obj.GetWorldLocation()`, then c.x, c.y, c.z
+//                         as new references in xyz[]: 0 / -1
+//   k2_planet_world_radius  `float(obj.GetRadius())` (collisions.
+//                         world_radius of an ObjectClass): new ref / nullptr
+//   k2_planet_hidden      `bool(obj.IsHidden())`: 1 / 0 / -1
+// A body this file holds (GetWorldLocation, GetRadius, and IsHidden's
+// `return self._hidden`) runs here where the call would reach it (per type
+// version, and the instance names no such attribute); anything else is the
+// call. -1 / nullptr with a Python error. GIL held.
+int k2_planet_contained(PyObject* obj, PyObject* pset);
+int k2_planet_location(PyObject* obj, PyObject* xyz[3]);
+PyObject* k2_planet_world_radius(PyObject* obj);
+int k2_planet_hidden(PyObject* obj);
+
 }  // namespace dauntless::host::method_getters
