@@ -4530,6 +4530,21 @@ std::array<ComputeTimer, kComputeKernels>& compute_timers() {
     return t;
 }
 
+// Kernel `kernel`'s compute since the last take, then zeroed: the one
+// read-and-reset, for combat_compute_take and the C K1 session's compute
+// rows (Stage 5b). `kernel` 0 <= k < kComputeKernels (the caller checks).
+struct ComputeTaken {
+    double ms;
+    std::int64_t calls;
+};
+
+ComputeTaken compute_take(int kernel) {
+    ComputeTimer& t = compute_timers()[static_cast<size_t>(kernel)];
+    const ComputeTimer taken = t;
+    t = ComputeTimer{};
+    return {static_cast<double>(taken.ns) / 1e6, taken.calls};
+}
+
 class ComputeSpan {
 public:
     explicit ComputeSpan(int kernel)
@@ -7180,6 +7195,88 @@ PyMethodDef native_context_def = {
     "\"engine\" or \"stand-in\" (spec B11), or None outside every one."};
 
 }  // namespace nativectx
+
+// ── Raw-reference helpers shared by the native bodies below (avoid, the K1
+// session, startfire; Stage 5b) ─────────────────────────────────────────────
+// References are raw (Ref), not py::object: a Debug build's py::object
+// checks the GIL on every inc/dec. Our design.
+namespace pyhelp {
+
+// An owned reference, released at scope end.
+struct Ref {
+    PyObject* p = nullptr;
+    K0_INLINE Ref() = default;
+    K0_INLINE explicit Ref(PyObject* o) : p(o) {}
+    K0_INLINE Ref(Ref&& o) noexcept : p(o.p) { o.p = nullptr; }
+    K0_INLINE Ref& operator=(Ref&& o) noexcept {
+        PyObject* old = p;
+        p = o.p;
+        o.p = nullptr;
+        Py_XDECREF(old);
+        return *this;
+    }
+    Ref(const Ref&) = delete;
+    Ref& operator=(const Ref&) = delete;
+    K0_INLINE ~Ref() { Py_XDECREF(p); }
+    K0_INLINE PyObject* release() {
+        PyObject* o = p;
+        p = nullptr;
+        return o;
+    }
+};
+
+K0_INLINE Ref own(PyObject* o) {
+    if (o == nullptr) throw py::error_already_set();
+    return Ref(o);
+}
+
+K0_INLINE Ref borrow(PyObject* o) {
+    Py_INCREF(o);
+    return Ref(o);
+}
+
+K0_INLINE bool truth(PyObject* o) {
+    const int t = PyObject_IsTrue(o);
+    if (t < 0) throw py::error_already_set();
+    return t == 1;
+}
+
+}  // namespace pyhelp
+
+// ── K1's step: one session whole (combat_k1_next and the C K1 session) ─────
+// The kernel's compute runs with the GIL released, and only it (THE GIL
+// RELEASE): it makes no CPython call. The appends after it (their operands
+// resolved through the session's applier context, K1Held) keep the lock.
+// No write goes to Python (native App layer Stage 3b: the rows own every
+// field K1 writes, k1_fire_control.h THE TRACE).
+// tests/unit/test_native_k1_holds_gil.py guards it.
+struct K1Step {
+    int kind;
+    std::uint64_t no_fire_new;   // K1NoFire bits counted for the first time
+};
+
+K1Step k1_step() {
+    namespace cb = dauntless::combat;
+    const cb::K1Record r = released_compute(ComputeSite::K1, [] {
+        return cb::k1_kernel().next();
+    });
+    k1_append_entries(r.entries);
+    return {static_cast<int>(r.kind), r.no_fire_new};
+}
+
+// The K1NoFire names of `bits`, in order, as a tuple (owned).
+pyhelp::Ref k1_no_fire_names(std::uint64_t bits) {
+    namespace cb = dauntless::combat;
+    pyhelp::Ref names = pyhelp::own(PyList_New(0));
+    for (std::size_t i = 0; i < static_cast<std::size_t>(cb::K1NoFire::kCount); ++i) {
+        if (((bits >> i) & 1u) == 0) continue;
+        pyhelp::Ref s =
+            pyhelp::own(PyUnicode_FromString(cb::k1_no_fire_name(static_cast<cb::K1NoFire>(i))));
+        if (PyList_Append(names.p, s.p) < 0) throw py::error_already_set();
+    }
+    return pyhelp::own(PyList_AsTuple(names.p));
+}
+
 }  // namespace
 
 // ── AvoidObstacles' obstacle scan (engine/appc/ai_optimized.py) ─────────────
@@ -7282,11 +7379,7 @@ py::object own(PyObject* o) {
     return py::reinterpret_steal<py::object>(o);
 }
 
-bool truth(PyObject* o) {
-    int r = PyObject_IsTrue(o);
-    if (r < 0) throw py::error_already_set();
-    return r == 1;
-}
+using pyhelp::truth;
 
 // A plain Python float as a double; false (no error set) for anything else.
 bool exact_float(PyObject* o, double& out) {
@@ -7790,8 +7883,12 @@ PyMethodDef subsystem_class_for_ct_register_def = {
 //     _refresh_stale_launches() only when `_pulse_stale` is not exactly
 //     False or a `ws._pulse_modules[script]` is not `sys.modules`'s;
 //     resolve_stale_part_slots(ships) only when `_part_polled` holds an
-//     entry, `_part_swept != _part_gen` or `_part_pending` is non-empty (the
-//     ship list is built only then: its reads have no side effects);
+//     entry, `_part_swept != _part_gen` or `_part_pending` is non-empty;
+//   * the ship list: its `system._target_list` read is made where Python
+//     made it (before the entry, every system session), because that read
+//     tidies a kernel-cleared list (THE TARGET-LIST READ, below); the list
+//     itself (GetParentShip, the members' `__dict__` test) is built only
+//     when the part slots need it (those reads have no side effects);
 //   * the clocks are replicas of _k1_clocks (the Utopia game time,
 //     step_memo.active(), native_combat.now()); a read that raises is
 //     answered by the Python clock (which logs, or swallows);
@@ -7818,43 +7915,11 @@ namespace k1session {
 
 namespace cb = dauntless::combat;
 
-struct Ref {
-    PyObject* p = nullptr;
-    Ref() = default;
-    explicit Ref(PyObject* o) : p(o) {}
-    Ref(Ref&& o) noexcept : p(o.p) { o.p = nullptr; }
-    Ref& operator=(Ref&& o) noexcept {
-        PyObject* old = p;
-        p = o.p;
-        o.p = nullptr;
-        Py_XDECREF(old);
-        return *this;
-    }
-    Ref(const Ref&) = delete;
-    Ref& operator=(const Ref&) = delete;
-    ~Ref() { Py_XDECREF(p); }
-    PyObject* release() {
-        PyObject* o = p;
-        p = nullptr;
-        return o;
-    }
-};
-
-Ref own(PyObject* o) {
-    if (o == nullptr) throw py::error_already_set();
-    return Ref(o);
-}
-
-Ref borrow(PyObject* o) {
-    Py_INCREF(o);
-    return Ref(o);
-}
-
-bool truth(PyObject* o) {
-    const int t = PyObject_IsTrue(o);
-    if (t < 0) throw py::error_already_set();
-    return t == 1;
-}
+// The owned-reference helpers (pyhelp, shared).
+using pyhelp::borrow;
+using pyhelp::own;
+using pyhelp::Ref;
+using pyhelp::truth;
 
 // Inside a catch block: the in-flight exception as a Python error
 // (py::error_already_set), a C++ one translated as pybind translates it at
@@ -7914,6 +7979,8 @@ struct Host {
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
     PyObject *s_add_target, *s_fire_held, *s_held_target, *s_held_offset;
     PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App, *kw_boundary;
+    PyObject *s_OwnedRefList, *s_fast, *s_side, *s_keep, *s_getattribute;
+    PyObject* object_getattribute;   // object.__getattribute__ (static)
     PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
     PyObject *zero, *one, *sixty, *k1_index, *float_zero;
 };
@@ -7991,6 +8058,13 @@ Host& host() {
         p->s_y = intern("y");
         p->s_z = intern("z");
         p->s__App = intern("_App");
+        p->s_OwnedRefList = intern("OwnedRefList");
+        p->s_fast = intern("_fast");
+        p->s_side = intern("_side");
+        p->s_keep = intern("_keep");
+        p->s_getattribute = intern("__getattribute__");
+        p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
+        if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
         p->kw_boundary = PyTuple_Pack(1, p->s_boundary);
         if (p->kw_boundary == nullptr) throw py::error_already_set();
         p->why_no_row = intern("no_row");
@@ -8281,14 +8355,124 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
     return c;
 }
 
+// `d.pop(key, None)` on an exact dict.
+void dict_pop(PyObject* d, PyObject* key) {
+    PyObject* v = PyDict_GetItemWithError(d, key);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return;
+    }
+    if (PyDict_DelItem(d, key) < 0) throw py::error_already_set();
+}
+
+// `o.<name>` for an object of a plain type (object's __getattribute__, no
+// __getattr__ hook): true with `out`; false (no error) when the type is not
+// plain or the attribute is missing. Runs no Python code.
+bool plain_attr(PyObject* o, PyObject* name, Ref& out) {
+    if (Py_TYPE(o)->tp_getattro != PyObject_GenericGetAttr) return false;
+    PyObject* v = PyObject_GenericGetAttr(o, name);
+    if (v == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
+        PyErr_Clear();
+        return false;
+    }
+    out = Ref(v);
+    return true;
+}
+
+// THE TARGET-LIST READ (review R-T2a). Python's k1_system and
+// k1_tractor_start evaluated _k1_system_ships(system) BEFORE _k1_entry,
+// every session, and its `system._target_list` read (OwnedRefList.__get__)
+// has a side effect: a list a kernel cleared is tidied (_tidy pops
+// `<name>_unnamed` when the row holds no -2 entry and `<name>_keep` when it
+// is empty). The read is replicated here, at that point, for the stock
+// shape: the class's `_target_list` is exactly an OwnedRefList (field id
+// cached), object's __getattribute__, `_enabled` True, the row readable,
+// no -2 entry (so no side-list mismatch to count) and a `_registry` with no
+// removals pending (WeakValueDictionary.get would commit them). Its
+// members are read from `_registry` as _members reads them. Null (nothing
+// done) when the shape is not that: the caller makes the Python read.
+Ref target_members_native(Host& h, PyObject* sys, std::int64_t row) {
+    PyTypeObject* t = Py_TYPE(sys);
+    if (_PyType_Lookup(t, h.s_getattribute) != h.object_getattribute) return Ref();
+    PyObject* descr = _PyType_Lookup(t, h.s_target_list);   // borrowed
+    if (descr == nullptr) return Ref();
+    {
+        Ref cls = global(h.nc_d, h.s_OwnedRefList);
+        if (reinterpret_cast<PyObject*>(Py_TYPE(descr)) != cls.p) return Ref();
+        Ref en = global(h.nc_d, h.s_enabled);
+        if (en.p != Py_True) return Ref();
+    }
+    Ref hold_descr = borrow(descr);
+    // The descriptor's own attributes, read as `self._fast` etc. read them
+    // (an instance's attributes may live in its inline values, no dict).
+    Ref fast, side, keep;
+    if (!plain_attr(descr, h.s_fast, fast) || !plain_attr(descr, h.s_side, side) ||
+        !plain_attr(descr, h.s_keep, keep))
+        return Ref();
+    if (!PyLong_CheckExact(fast.p) || !PyUnicode_CheckExact(side.p) ||
+        !PyUnicode_CheckExact(keep.p))
+        return Ref();
+    // `obj.__dict__`, as the getter reads it.
+    Ref d = own(PyObject_GetAttr(sys, h.s_dict));
+    if (!PyDict_CheckExact(d.p)) return Ref();
+    const long f = PyLong_AsLong(fast.p);
+    if (f == -1 && PyErr_Occurred()) {
+        PyErr_Clear();
+        return Ref();
+    }
+    if (f < 0 || f >= static_cast<long>(cb::Field::kCount)) return Ref();
+    std::vector<std::int64_t> ids;
+    try {
+        ids = cb::mirror().get_ids(row, static_cast<cb::Field>(f));
+    } catch (...) {
+        return Ref();   // a stale handle: the Python read decides
+    }
+    for (std::int64_t id : ids)
+        if (id == cb::kRefUnrepresentable) return Ref();
+    Ref reg = global(h.nc_d, h.s_registry);
+    Ref data, removals;
+    if (!plain_attr(reg.p, h.s_data, data) || !plain_attr(reg.p, h.s_pending_removals, removals))
+        return Ref();
+    if (!PyDict_CheckExact(data.p) || !PyList_CheckExact(removals.p) ||
+        PyList_GET_SIZE(removals.p) != 0)
+        return Ref();
+    Ref& hold_data = data;
+    // _members: `_registry.get(t, _NO_MEMBER)` per handle, a dead one left out.
+    Ref members = own(PyList_New(0));
+    for (std::int64_t id : ids) {
+        Ref key = own(PyLong_FromLongLong(id));
+        PyObject* wr = PyDict_GetItemWithError(hold_data.p, key.p);   // borrowed
+        if (wr == nullptr) {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            continue;
+        }
+        Ref held_wr = borrow(wr);
+        Ref o = own(PyObject_CallNoArgs(held_wr.p));
+        if (o.p != Py_None && PyList_Append(members.p, o.p) < 0) throw py::error_already_set();
+    }
+    // `if not ids or (side in d and -2 not in ids): _tidy(d, ids)` with no
+    // -2 entry: the side list goes, and the keep of an empty list.
+    dict_pop(d.p, side.p);
+    if (ids.empty()) dict_pop(d.p, keep.p);
+    return members;
+}
+
+// The old point's read: its members (owned), the read's side effects made.
+Ref target_members(Host& h, PyObject* sys, std::int64_t row) {
+    Ref members = target_members_native(h, sys, row);
+    if (members.p != nullptr) return members;
+    return own(PyObject_GetAttr(sys, h.s_target_list));   // the Python read
+}
+
 // The ships a system session's walk may read part slots of: the parent
-// ship and every entry of the system's target list (_k1_system_ships).
-Ref system_ships(Host& h, PyObject* sys) {
+// ship and every entry of the system's target list (_k1_system_ships;
+// `members` the list as read at the session's start).
+Ref system_ships(Host& h, PyObject* sys, PyObject* members) {
     Ref ship = own(PyObject_CallMethodNoArgs(sys, h.s_GetParentShip));
     Ref ships = own(PyList_New(0));
     if (ship.p != Py_None && PyList_Append(ships.p, ship.p) < 0) throw py::error_already_set();
-    Ref targets = own(PyObject_GetAttr(sys, h.s_target_list));
-    Ref it = own(PyObject_GetIter(targets.p));
+    Ref it = own(PyObject_GetIter(members));
     while (PyObject* t = PyIter_Next(it.p)) {
         Ref item(t);
         if (t == Py_None) continue;
@@ -8304,18 +8488,8 @@ Ref system_ships(Host& h, PyObject* sys) {
 
 // ── The compute timers (_k1_compute_enter / _exit; plan P3) ───────────────
 
-struct Taken {
-    double ms;
-    std::int64_t calls;
-};
-
 // combat_compute_take(1).
-Taken take_k1() {
-    ComputeTimer& t = compute_timers()[1];
-    const ComputeTimer taken = t;
-    t = ComputeTimer{};
-    return {static_cast<double>(taken.ns) / 1e6, taken.calls};
-}
+ComputeTaken take_k1() { return compute_take(1); }
 
 // `top[i] += v`.
 void add_into(PyObject* top, Py_ssize_t i, PyObject* v) {
@@ -8339,7 +8513,7 @@ void compute_enter(Host& h) {
         return;
     }
     if (PyList_GET_SIZE(stack.p) != 0) {
-        const Taken k = take_k1();
+        const ComputeTaken k = take_k1();
         Ref top = borrow(PyList_GET_ITEM(stack.p, PyList_GET_SIZE(stack.p) - 1));
         Ref ms = own(PyFloat_FromDouble(k.ms));
         Ref n = own(PyLong_FromLongLong(k.calls));
@@ -8366,7 +8540,7 @@ void compute_exit(Host& h) {
         call_global(h.nc_d, h.s_k1_compute_exit, {});
         return;
     }
-    const Taken k = take_k1();
+    const ComputeTaken k = take_k1();
     if (PyList_GET_SIZE(stack.p) == 0) return;   // reset() mid-session (tests)
     Ref top = own(PyObject_CallMethod(stack.p, "pop", nullptr));
     Ref fast = own(PySequence_Fast(top.p, "cannot unpack non-iterable object"));
@@ -8454,25 +8628,6 @@ void note_delivery_error(Host& h, PyObject* body, PyObject* x) {
 
 // ── The run (_run_k1) ─────────────────────────────────────────────────────
 
-// combat_k1_next's body: the session whole, its entries appended; the
-// no_fire_new names (a tuple, empty when none). A twin of the binding's
-// lambda (combat_k1_next, below): change both.
-std::uint64_t next_record() {
-    const cb::K1Record r = released_compute(ComputeSite::K1, [] { return cb::k1_kernel().next(); });
-    k1_append_entries(r.entries);
-    return r.no_fire_new;
-}
-
-Ref no_fire_names(std::uint64_t bits) {
-    Ref names = own(PyList_New(0));
-    for (std::size_t i = 0; i < static_cast<std::size_t>(cb::K1NoFire::kCount); ++i) {
-        if (((bits >> i) & 1u) == 0) continue;
-        Ref s = own(PyUnicode_FromString(cb::k1_no_fire_name(static_cast<cb::K1NoFire>(i))));
-        if (PyList_Append(names.p, s.p) < 0) throw py::error_already_set();
-    }
-    return own(PyList_AsTuple(names.p));
-}
-
 // combat_set_applier(ctx): the previous context (owned).
 Ref set_applier(PyObject* ctx) {
     return own(dauntless::host::write_applier().set_context(ctx));
@@ -8485,16 +8640,17 @@ Ref body(Host& h, PyObject* sys) {
         Ref s = slot_of(h, sys);
         if (s.p != nullptr && PyDict_SetItem(pins.p, s.p, sys) < 0) throw py::error_already_set();
     }
-    Ref registry = global(h.nc_d, h.s_registry);
-    Ref ctx = own(PyTuple_Pack(2, pins.p, registry.p));
     Ref prev;
     bool have_prev = false;
     std::uint64_t fresh = 0;
     std::int64_t result = 0;
     try {
+        // _applier_context(walk): (pins, _registry), built inside the try.
+        Ref registry = global(h.nc_d, h.s_registry);
+        Ref ctx = own(PyTuple_Pack(2, pins.p, registry.p));
         prev = set_applier(ctx.p);
         have_prev = true;
-        fresh = kernel([] { return next_record(); });
+        fresh = kernel([] { return k1_step().no_fire_new; });   // combat_k1_next
         result = kernel([] { return cb::k1_kernel().result(); });
         kernel([] { cb::k1_kernel().end(); });
     } catch (...) {
@@ -8523,7 +8679,7 @@ Ref body(Host& h, PyObject* sys) {
     }
     set_applier(prev.p);
     if (fresh != 0) {
-        Ref names = no_fire_names(fresh);
+        Ref names = k1_no_fire_names(fresh);
         call_global(h.nc_d, h.s_k1_log_kernel_no_fires, {names.p});
     }
     return own(PyLong_FromLongLong(result));
@@ -8593,7 +8749,10 @@ void system(PyObject* sys, double dt) {
         call_global(h.nc_d, h.s_k1_no_fire, {h.why_no_row, h.msg_no_row});
         return;
     }
-    const Clocks c = entry(h, [&] { return system_ships(h, sys); });
+    // _k1_entry(_k1_system_ships(system)): the target list read first.
+    Ref members = target_members(h, sys, row);
+    const Clocks c = entry(h, [&] { return system_ships(h, sys, members.p); });
+    members = Ref();   // the argument list's lifetime: the entry's call
     kernel([&] { cb::k1_kernel().begin_system(row, dt, c.now, c.use_memo, c.drift); });
     run_session(sys);
 }
@@ -8613,7 +8772,10 @@ void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
         call_global(h.nc_d, h.s_k1_no_fire, {h.why_tractor_row, h.msg_tractor_row});
         return;
     }
-    const Clocks c = entry(h, [&] { return system_ships(h, sys); });
+    // _k1_entry(_k1_system_ships(system)): the target list read first.
+    Ref members = target_members(h, sys, row);
+    const Clocks c = entry(h, [&] { return system_ships(h, sys, members.p); });
+    members = Ref();   // the argument list's lifetime: the entry's call
     // th = REF_NONE if target is None else _handle_of(target, "Object")
     std::int64_t th = -1;
     if (target != Py_None) {
@@ -8809,39 +8971,11 @@ Host& host() {
     return *h;
 }
 
-// An owned reference, released at scope end.
-struct Ref {
-    PyObject* p = nullptr;
-    K0_INLINE Ref() = default;
-    K0_INLINE explicit Ref(PyObject* o) : p(o) {}
-    K0_INLINE Ref(Ref&& o) noexcept : p(o.p) { o.p = nullptr; }
-    K0_INLINE Ref& operator=(Ref&& o) noexcept {
-        PyObject* old = p;
-        p = o.p;
-        o.p = nullptr;
-        Py_XDECREF(old);
-        return *this;
-    }
-    Ref(const Ref&) = delete;
-    Ref& operator=(const Ref&) = delete;
-    K0_INLINE ~Ref() { Py_XDECREF(p); }
-};
-
-K0_INLINE Ref own(PyObject* o) {
-    if (o == nullptr) throw py::error_already_set();
-    return Ref(o);
-}
-
-K0_INLINE Ref borrow(PyObject* o) {
-    Py_INCREF(o);
-    return Ref(o);
-}
-
-K0_INLINE bool truth(PyObject* o) {
-    const int t = PyObject_IsTrue(o);
-    if (t < 0) throw py::error_already_set();
-    return t == 1;
-}
+// The owned-reference helpers (pyhelp, shared).
+using pyhelp::borrow;
+using pyhelp::own;
+using pyhelp::Ref;
+using pyhelp::truth;
 
 // The generic read, decided per type and re-decided when its version tag
 // moves (Task 5's TypeMemo, for any name): `plain` -- its __getattribute__
@@ -20874,25 +21008,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "weapon.CanFire() from the mirror: (ok, clear_depleted). "
               "ValueError when the mirror cannot answer.");
         m.def("combat_k1_next", [] {
-            // The kernel's compute runs with the GIL released, and only it
-            // (THE GIL RELEASE): it makes no CPython call. The appends after
-            // it (their operands resolved) keep the lock.
-            // tests/unit/test_native_k1_holds_gil.py guards it.
-            cb::K1Record r = released_compute(ComputeSite::K1, [] {
-                return cb::k1_kernel().next();
-            });
-            // No write goes to Python (native App layer Stage 3b: the rows
-            // own every field K1 writes, k1_fire_control.h THE TRACE); the
-            // entries' operands resolve through the session's applier
-            // context (K1Held).
-            k1_append_entries(r.entries);
-            py::list fresh;
-            for (size_t i = 0;
-                 i < static_cast<size_t>(cb::K1NoFire::kCount); ++i)
-                if ((r.no_fire_new >> i) & 1u)
-                    fresh.append(cb::k1_no_fire_name(
-                        static_cast<cb::K1NoFire>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), py::tuple(fresh));
+            // k1_step: the released compute and the entry appends (THE GIL
+            // RELEASE; shared with the C K1 session, Stage 5b).
+            const K1Step r = k1_step();
+            return py::make_tuple(
+                r.kind, py::reinterpret_steal<py::tuple>(
+                            k1_no_fire_names(r.no_fire_new).release()));
         }, "The top session's record, the whole session: (DONE, "
            "no_fire_new) (see combat_k1_kinds).");
         m.def("combat_k1_walk_manual_offset",
@@ -23538,12 +23659,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       throw py::value_error(
                           "combat_compute_take: kernel 0-6 (K0-K4, M, "
                           "the subsystem walk)");
-                  ComputeTimer& t =
-                      compute_timers()[static_cast<size_t>(kernel)];
-                  const ComputeTimer taken = t;
-                  t = ComputeTimer{};
-                  return py::make_tuple(static_cast<double>(taken.ns) / 1e6,
-                                        taken.calls);
+                  const ComputeTaken taken = compute_take(kernel);
+                  return py::make_tuple(taken.ms, taken.calls);
               },
               py::arg("kernel"),
               "(ms, calls): kernel K<kernel>'s compute-only time since the "

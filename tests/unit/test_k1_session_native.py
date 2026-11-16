@@ -192,6 +192,34 @@ def test_stale_part_slots_are_resolved():
     assert _result(run)[0] == (("bool", False), ("bool", True), ("int", 0))
 
 
+def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
+    """Review R-T2a: Python's k1_system read `system._target_list` (its
+    _k1_system_ships) before the entry, every session; that read tidies a
+    list a kernel cleared (OwnedRefList._tidy pops `_target_list_keep` /
+    `_unnamed`). StartFiring(None) reaches the session with no other read
+    of the list (add_target is skipped for None; the torpedoes' preamble
+    passes None on, the held kinds' bail), so only that read tidies: the C
+    session makes the same tidy at the same point."""
+    def act(w, mp):
+        ph = w.firer.GetTorpedoSystem()
+        ph.StartFiring(w.target)
+        kept = "_target_list_keep" in ph.__dict__
+        w.target.SetDead(1)
+        for _ in range(5):                  # the kernel's StopFiring clear
+            w.clock[0] += 0.2
+            nc.k1_pump(w.ships, 0.2)
+        cleared = (_h.combat_get_ids(
+            ph.__dict__["_nslot"],
+            ws.WeaponSystem.__dict__["_target_list"]._id()) == (),
+            "_target_list_keep" in ph.__dict__)
+        ph.StartFiring(None)
+        return kept, cleared, "_target_list_keep" in ph.__dict__
+    run = _pair(_world(), act)
+    assert _result(run)[0] == (("bool", True),
+                               (("bool", True), ("bool", True)),
+                               ("bool", False))
+
+
 # A delivered ET_WEAPON_FIRED starts a nested K1 session (the torpedoes'
 # StartFiring) inside the outer session's end-of-session delivery.
 _NESTED: list = []
@@ -428,11 +456,12 @@ def test_session_enters_no_python_frame_when_idle(monkeypatch):
         def prof(frame, event, arg):
             if event == "call" and frame.f_globals.get("__name__") in watched:
                 entered.append(frame.f_code.co_name)
+        old = sys.getprofile()
         sys.setprofile(prof)
         try:
             _h.combat_k1_session_system(ph, 0.0)
         finally:
-            sys.setprofile(None)
+            sys.setprofile(old)
         assert entered == []
         assert nc.counts()["k1_records"] == records + 1   # it ran
     finally:

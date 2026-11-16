@@ -17,7 +17,9 @@ guards the source:
 
 - each of K0-K3's next() bindings, K3's apply_hits, kernel M's steps and
   the subsystem stage's walk (combat_subsys_run, Stage 3d) makes ONE
-  released_compute call whose lambda is nothing but the kernel call;
+  released_compute call whose lambda is nothing but the kernel call -- K1's
+  through the one shared step function, k1_step (Stage 5b: combat_k1_next
+  and the C K1 session both call it, FUNCTIONS below);
 - the helper releases the GIL before it opens the compute timer (the span
   never counts the re-acquire) and runs only the compute under it;
 - no combat_* binding releases the GIL any other way, and K4 and can_detect
@@ -37,7 +39,6 @@ BINDINGS = (Path(__file__).resolve().parents[2] / "native" / "src" / "host"
 # binding -> (its ComputeSite, the one compute call the release wraps)
 RELEASED = {
     "combat_k0_next": ("K0", "k.next()"),
-    "combat_k1_next": ("K1", "cb::k1_kernel().next()"),
     "combat_k2_next": ("K2", "cb::k2_kernel().next()"),
     "combat_k3_next": ("K3", "cb::k3_kernel().next()"),
     "combat_k3_apply_hits": (
@@ -55,6 +56,13 @@ RELEASED = {
     "combat_subsys_run": (
         "Subsystems", "cb::subsystems::run(cb::mirror(), ships, dt, "
                       "articulate)"),
+}
+
+# free function -> (its ComputeSite, the one compute call the release
+# wraps): the shared steps the bindings call (Stage 5b: K1's step serves
+# combat_k1_next and the C K1 session, host_bindings.cc k1session).
+FUNCTIONS = {
+    "k1_step": ("K1", "cb::k1_kernel().next()"),
 }
 
 # Any of these inside a binding would release (or let pybind release) the
@@ -123,6 +131,24 @@ def _bindings(source):
     return out
 
 
+def _function(source, name):
+    """(code, raw) of the free function `name`'s whole body, stripped and
+    raw (the definition must be unique)."""
+    text, code = source
+    found = [m for m in re.finditer(r"\b%s\(\) \{" % re.escape(name), code)]
+    assert len(found) == 1, (name, len(found))
+    start = found[0].end() - 1
+    depth = 0
+    for j in range(start, len(code)):
+        if code[j] == "{":
+            depth += 1
+        elif code[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[start:j + 1], text[start:j + 1]
+    raise AssertionError("unbalanced body: %s" % name)
+
+
 def _norm(s):
     """Whitespace collapsed to one space, and none kept just inside a
     bracket, so a reflowed call (a break after "(") reads like its one-line
@@ -131,10 +157,14 @@ def _norm(s):
     return re.sub(r"([(\[]) | ([)\]])", r"\1\2", s)
 
 
-@pytest.mark.parametrize("name", sorted(RELEASED))
+@pytest.mark.parametrize("name", sorted(RELEASED) + sorted(FUNCTIONS))
 def test_the_release_wraps_exactly_the_compute_call(source, name):
-    site_name, call = RELEASED[name]
-    code, raw = _bindings(source)[name]
+    if name in FUNCTIONS:
+        site_name, call = FUNCTIONS[name]
+        code, raw = _function(source, name)
+    else:
+        site_name, call = RELEASED[name]
+        code, raw = _bindings(source)[name]
     sites = [m.start() for m in re.finditer(r"\breleased_compute\(", code)]
     assert len(sites) == 1, (name, len(sites))
     s, e = _call_span(code, sites[0])
@@ -150,12 +180,31 @@ def test_k1_applies_after_the_release(source):
     stays outside the released lambda, and nothing runs before it: the walk
     check's scan and the launch recheck went with fire control's Python
     copy (fire control native only, M3), and the write apply with the
-    weapon write-back (Stage 3b: K1 writes the rows only)."""
-    code, _raw = _bindings(source)["combat_k1_next"]
+    weapon write-back (Stage 3b: K1 writes the rows only). The step is
+    the shared k1_step (Stage 5b)."""
+    code, _raw = _function(source, "k1_step")
     at = code.index("released_compute(")
+    s, e = _call_span(code, at)
+    assert code.index("k1_append_entries(") > e
     for gone in ("k1_scan(", "k1_launch_recheck(", "applier.apply("):
         assert gone not in code, gone
     assert code.index("k1_append_entries(") > at
+
+
+def test_k1s_two_callers_step_through_the_shared_function(source):
+    """combat_k1_next and the C K1 session (k1session) both run the session
+    through k1_step, and K1's compute site is released nowhere else."""
+    text, code = source
+    binding, _raw = _bindings(source)["combat_k1_next"]
+    assert "k1_step()" in binding and "released_compute" not in binding
+    m = re.search(r"\bnamespace k1session \{", code)
+    assert m, "no k1session namespace"
+    # Its end is marked by a comment: found in the raw text (the stripped
+    # code is the same length).
+    session = code[m.end():text.index("}  // namespace k1session")]
+    assert "k1_step()" in session
+    assert "released_compute" not in session
+    assert len(re.findall(r"ComputeSite::K1\b", code)) == 1
 
 
 def test_k2_and_k3_cpython_stays_outside_the_release(source):
