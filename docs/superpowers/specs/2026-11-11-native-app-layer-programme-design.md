@@ -253,7 +253,11 @@ phases 0-5a took about three days).
    Stage 4 end state, not unfinished Stage 4 work (item 7).
    **Status 2026-11-16: Stage 4 is complete as built (4a-4d), on
    `ws/native-app-stage4d-main` (from the integration tip), not merged, not
-   live-checked, no perf capture.** The 4d main line made the four passes
+   live-checked.** Frame time of Stages 3 + 4 together (Release, Stage 2
+   close `a9cf4cc10` against the Stage 4 tip `a8dc63451`, `perf-register.md`
+   SIG-239): no regression; at 128 ships `sim` ≈ 7.4 → 4.7 ms a tick and the
+   CPU frame ≈ 13.4 → 11.6 ms, `gl.ai` unchanged within its noise (every run
+   pinned at 60 Hz, so the saving shows as `cef.pump` slack). The 4d main line made the four passes
    native (nebula tracker, radiation driver, defensive cloak, warp-state
    step), made `_angular_velocity`/`_angular_space` C++-owned, and split
    `method_getters.cc` (spec `2026-11-16-native-app-stage4d-main-design.md`
