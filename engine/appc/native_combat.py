@@ -287,6 +287,9 @@ _REQUIRED_BINDINGS = (
     "combat_collidables",
     # THE BLOCKER's planets, read natively (4c Task 4).
     "combat_k2_planets",
+    # The host's deletion pass and active set from the index (4c Task 6).
+    "set_index_held_sets", "set_index_delete_me_pending",
+    "set_index_flagged_identifiers",
 )
 
 

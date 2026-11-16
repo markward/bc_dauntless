@@ -252,32 +252,28 @@ def test_doomed_battle_is_not_frozen_before_its_sweep(armed, monkeypatch):
     would keep the battle's cycles alive to the next teardown."""
     import App
     import engine.host_loop as hl
-    from engine.appc import objects as objects_mod
-    monkeypatch.setattr(objects_mod, "broadcast_object_deleted",
-                        lambda obj: None)
+    from engine.appc.objects import ObjectClass
+    from engine.appc.sets import SetClass
 
-    class _Ship:
+    class _Ship(ObjectClass):
         pass
-
-    class _Set:
-        def __init__(self):
-            self._objects = {}
-
-        def RemoveObjectFromSet(self, name):
-            self._objects.pop(name, None)
 
     fired = []
     ship = _Ship()
     ship.self_ref = ship                          # a reference cycle
     weakref.finalize(ship, fired.append, True)
-    pset = _Set()
-    pset._objects["Enemy 1"] = ship
+    # A real set and SetDeleteMe: the sweep reads the flag from the set
+    # index, which the set door and SetDeleteMe keep (Stage 4c Task 6). The
+    # real delete broadcast runs: its forget_deleted drops the id registry's
+    # strong entry for the object, as in production.
+    pset = SetClass()
+    pset.AddObjectToSet(ship, "Enemy 1")
     ship_instances = {ship: 7}                    # session.ship_instances
     monkeypatch.setitem(App.g_kSetManager._sets, "QBDoomed", pset)
     del ship
 
     # Mid-frame End: flag, then sim_restore's request.
-    pset._objects["Enemy 1"].__dict__["_delete_me"] = True
+    pset._objects["Enemy 1"].SetDeleteMe(1)
     gc_freeze.request()
 
     def reconcile():                              # _reconcile_runtime_instances

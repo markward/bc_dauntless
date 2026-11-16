@@ -170,8 +170,17 @@ public:
 
     // Sets holding `obj` under a non-LEAVING entry (the contact view).
     std::vector<IndexKey> sets_holding(IndexKey obj) const;
-    // Every set holding `obj`, LEAVING entries included (reclassification).
+    // Every set holding `obj`, LEAVING entries included (reclassification;
+    // the host's active set, Stage 4c Task 6).
     std::vector<IndexKey> held_sets(IndexKey obj) const;
+    // Stage 4c Task 6 (the host's deletion pass; our design): how many held
+    // objects are flagged delete-me (one per object, whatever its entries),
+    // kept as the flags change, so a frame with nothing flagged is one read;
+    // and the identifiers of `set`'s entries whose object is flagged, in
+    // slot order, LEAVING entries included (`[k for k, o in
+    // set._objects.items() if o's flag]`). Empty for an unknown set.
+    std::size_t delete_me_records() const { return delete_me_records_; }
+    std::vector<std::string> flagged_idents(IndexKey set) const;
     std::size_t object_records() const { return objs_.size(); }
     std::size_t entry_count() const;  // entries across every set
     std::size_t entry_count(IndexKey set) const;  // 0 for an unknown set
@@ -220,6 +229,8 @@ private:
     std::vector<IndexKey> set_order_;
     std::unordered_map<IndexKey, ObjInfo> objs_;
     uint64_t next_serial_ = 1;
+    std::size_t delete_me_records_ = 0;  // objs_ records with delete_me
+    void put_delete_me(ObjInfo& oi, bool delete_me);
 };
 
 }  // namespace dauntless::combat

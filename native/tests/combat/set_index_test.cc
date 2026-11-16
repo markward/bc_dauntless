@@ -501,3 +501,58 @@ TEST(SetIndex, PlanetSunAndDeleteMeFlags) {
     ix.set_delete_me(D, true);
     EXPECT_EQ(ix.record(D)->serial, serial);
 }
+
+// Stage 4c Task 6: the deletion pass's reads. delete_me_records() is the
+// number of held objects flagged (records only: an object under two names
+// counts once); flagged_idents(set) the set's flagged entries' identifiers
+// in slot order, LEAVING entries included.
+TEST(SetIndex, DeleteMeCountAndFlaggedIdents) {
+    SetIndex ix;
+    auto add = [&](IndexKey set, const char* id, IndexKey o, bool del) {
+        ix.add(set, id, o, false, kNoTarget, kNoId, false, kNoHandle, false,
+               false, del);
+    };
+    EXPECT_EQ(ix.delete_me_records(), 0u);
+    add(S, "a", A, false);
+    add(S, "b", B, true);
+    add(S, "c", C, false);
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    ix.set_delete_me(A, true);
+    ix.set_delete_me(A, true);  // idempotent
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    add(S, "a2", A, true);      // a second name: still one record
+    add(S2, "x", A, true);
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    EXPECT_EQ(ix.flagged_idents(S), (std::vector<std::string>{"a", "b", "a2"}));
+    // An overwrite keeps the slot; a re-add goes last; LEAVING is included.
+    add(S, "c", D, true);
+    ix.remove(S, "a");
+    add(S, "a", A, true);
+    ix.hide_contacts(S);
+    EXPECT_EQ(ix.flagged_idents(S),
+              (std::vector<std::string>{"b", "c", "a2", "a"}));
+    EXPECT_EQ(ix.delete_me_records(), 3u);  // A, B, D (C is gone)
+    // A later add's flag is the object's (unflags every entry of it).
+    add(S2, "y", A, false);
+    EXPECT_EQ(ix.flagged_idents(S), (std::vector<std::string>{"b", "c"}));
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    // An add that overwrites the object's own only entry.
+    add(S2, "d", D, false);
+    ix.remove(S, "c");
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    add(S2, "d", D, true);       // its only entry, overwritten by itself
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    // The last removal erases the record and its flag.
+    ix.remove(S, "b");
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    ix.set_delete_me(B, true);   // held by no set: nothing
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    // forget_set and reset.
+    ix.forget_set(S2);
+    EXPECT_EQ(ix.delete_me_records(), 0u);
+    add(S, "t", T, true);
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    ix.reset();
+    EXPECT_EQ(ix.delete_me_records(), 0u);
+    EXPECT_TRUE(ix.flagged_idents(S).empty());  // an unknown set
+}

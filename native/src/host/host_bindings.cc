@@ -17256,6 +17256,29 @@ PYBIND11_MODULE(_dauntless_host, m) {
               return si::objects([&] { return h.ix.sets_holding(si::key_of(obj)); });
           },
           "Every set holding obj under an entry that is not leaving.");
+    // THE HOST'S PER-FRAME WALKS (native App layer Stage 4c Task 6; spec
+    // 2026-11-15-native-app-stage4c-rosters R1; our design): the deletion
+    // pass and the active set ask the index instead of walking every member.
+    m.def("set_index_held_sets",
+          [](py::handle obj) {
+              auto& h = si::host();
+              return si::objects([&] { return h.ix.held_sets(si::key_of(obj)); });
+          },
+          py::arg("obj"),
+          "Every set holding obj, LEAVING entries included (as `_objects` "
+          "still holds them), first-entry order.");
+    m.def("set_index_delete_me_pending",
+          [] { return si::host().ix.delete_me_records(); },
+          "How many objects some set holds are flagged SetDeleteMe (one per "
+          "object): 0 means the deletion pass has nothing to do.");
+    m.def("set_index_flagged_identifiers",
+          [](py::handle set) {
+              // Owned C++ strings first; the str objects are made after.
+              return si::host().ix.flagged_idents(si::key_of(set));
+          },
+          py::arg("set"),
+          "The identifiers of set's flagged entries, in `_objects` order, "
+          "LEAVING entries included; [] for an unknown set.");
     m.def("set_index_set_target",
           [](py::handle ship, std::int64_t target_id) {
               si::host().ix.set_target(si::key_of(ship), target_id);

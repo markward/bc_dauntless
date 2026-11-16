@@ -39,7 +39,10 @@ void SetIndex::hold(IndexKey obj, IndexKey set, int64_t delta) {
         if (it->first != set) continue;
         it->second += delta;
         if (it->second <= 0) held.erase(it);
-        if (held.empty()) objs_.erase(oi);
+        if (held.empty()) {
+            if (oi->second.delete_me) --delete_me_records_;
+            objs_.erase(oi);
+        }
         return;
     }
     if (delta > 0) held.emplace_back(set, delta);
@@ -120,7 +123,7 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
     oi.is_rock = is_rock;
     oi.is_planet = is_planet;
     oi.is_sun = is_sun;
-    oi.delete_me = delete_me;
+    put_delete_me(oi, delete_me);
     oi.target = target_id;
     oi.id = obj_id;
     oi.handle = handle;
@@ -214,7 +217,25 @@ void SetIndex::set_is_sun(IndexKey obj, bool is_sun) {
 void SetIndex::set_delete_me(IndexKey obj, bool delete_me) {
     auto found = objs_.find(obj);
     if (found == objs_.end()) return;  // held by no set: add brings it
-    found->second.delete_me = delete_me;
+    put_delete_me(found->second, delete_me);
+}
+
+void SetIndex::put_delete_me(ObjInfo& oi, bool delete_me) {
+    if (oi.delete_me == delete_me) return;
+    oi.delete_me = delete_me;
+    if (delete_me) ++delete_me_records_;
+    else --delete_me_records_;
+}
+
+std::vector<std::string> SetIndex::flagged_idents(IndexKey set) const {
+    std::vector<std::string> out;
+    auto si = sets_.find(set);
+    if (si == sets_.end()) return out;
+    for (auto& [seq, e] : si->second.entries) {
+        auto oi = objs_.find(e.obj);
+        if (oi != objs_.end() && oi->second.delete_me) out.push_back(e.ident);
+    }
+    return out;
 }
 
 void SetIndex::set_handle(IndexKey obj, int64_t handle) {
@@ -428,6 +449,7 @@ std::vector<IndexKey> SetIndex::reset() {
     sets_.clear();
     set_order_.clear();
     objs_.clear();
+    delete_me_records_ = 0;
     return out;
 }
 

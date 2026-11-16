@@ -6028,11 +6028,18 @@ def _resolve_active_set(player):
     ):
         return rendered
     if player is not None:
-        for s in App.g_kSetManager._sets.values():
-            if any(o is player for o in getattr(s, "_objects", {}).values()):
-                if (getattr(s, "_lights", None) or
-                    getattr(s, "_backdrops", None)):
-                    return s
+        # The sets holding the player come from the set index (its entries
+        # mirror every `_objects`, LEAVING ones included), not a walk of
+        # every member (native App layer Stage 4c Task 6; our design). Still
+        # tested in _sets order: the first holding lit set wins.
+        from engine.appc import set_index
+        held = set_index.held_sets(player)
+        if held:
+            for s in App.g_kSetManager._sets.values():
+                if any(h is s for h in held):
+                    if (getattr(s, "_lights", None) or
+                        getattr(s, "_backdrops", None)):
+                        return s
     return None
 
 
@@ -7404,8 +7411,17 @@ def _process_object_deletions() -> None:
     EndSimulation ("End Combat") flags every non-player ship + torpedo this way
     to clear the battle; without this they linger in the set and on screen.
     After removal the per-tick reconciliation tears down their render instances.
-    Reads the flag via __dict__ (not getattr) so a TGObject __getattr__ _Stub
-    can never masquerade as a truthy flag and delete live objects."""
+    The flag is the set index's (native App layer Stage 4c Task 6; our
+    design): the truth of ``__dict__["_delete_me"]`` (never getattr, so a
+    TGObject __getattr__ _Stub can never masquerade as a truthy flag), read
+    at the set door and pushed by SetDeleteMe, its only writer. Nothing
+    flagged is one native read. Otherwise each set's flagged identifiers are
+    read WHEN THE PASS REACHES THE SET, in slot order, as the old walk of its
+    members did, so an object a handler flags in a set not reached yet goes
+    this pass (the frozen oracle: tests/helpers/oracle_host_walks.py)."""
+    from engine.appc import set_index
+    if not set_index.delete_me_pending():
+        return
     import App
     sets = getattr(App.g_kSetManager, "_sets", None)
     if not sets:
@@ -7414,8 +7430,7 @@ def _process_object_deletions() -> None:
         objs = getattr(pSet, "_objects", None)
         if not objs:
             continue
-        doomed = [name for name, obj in list(objs.items())
-                  if obj.__dict__.get("_delete_me", False)]
+        doomed = set_index.flagged_identifiers(pSet)
         for name in doomed:
             obj = objs.get(name)
             # A flagged ship can still fire before this sweep removes it

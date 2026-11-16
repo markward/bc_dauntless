@@ -33,7 +33,10 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   `on_reclassified` (a class fact, never per call), and the object's
   SetDeleteMe flag (``__dict__["_delete_me"]``), read at the door and
   pushed by `on_delete_me` (from ObjectClass.SetDeleteMe, its only writer):
-  the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them.
+  the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them, and
+  the host's deletion pass reads the delete-me flag (`delete_me_pending`,
+  `flagged_identifiers`; Stage 4c Task 6). A write of ``_delete_me`` that
+  bypasses SetDeleteMe on an object a set holds is not seen.
 - **Handles.** Each object's mirror handle (`_nslot`, -1 for none), passed
   at the door, pushed by `native_combat.register` and cleared by
   `native_combat.forget_rows` (native App layer Stage 3e Task 7): the native
@@ -164,9 +167,10 @@ def on_reclassified(obj) -> None:
 
 
 def _delete_me(obj) -> bool:
-    """The SetDeleteMe flag as host_loop._process_object_deletions reads it:
-    the truth of ``__dict__["_delete_me"]`` (never getattr: a TGObject
-    __getattr__ _Stub is truthy)."""
+    """The SetDeleteMe flag as the old per-member deletion pass read it
+    (tests/helpers/oracle_host_walks.py): the truth of
+    ``__dict__["_delete_me"]`` (never getattr: a TGObject __getattr__ _Stub
+    is truthy)."""
     d = getattr(obj, "__dict__", None)
     return False if d is None else bool(d.get("_delete_me", False))
 
@@ -249,6 +253,30 @@ def nebulae_in(pSet) -> tuple:
 def sets_holding(obj) -> list:
     """Every set holding `obj` under an entry that is not leaving."""
     return _h.set_index_sets_holding(obj)
+
+
+def held_sets(obj) -> list:
+    """Every set holding `obj`, LEAVING entries included (an entry stays in
+    `_objects` until its removal door pops it, and while a mission swap has
+    hidden its set), first-entry order: the sets ``any(o is obj for o in
+    s._objects.values())`` is true for (host_loop._resolve_active_set,
+    native App layer Stage 4c Task 6)."""
+    return _h.set_index_held_sets(obj)
+
+
+def delete_me_pending() -> int:
+    """How many objects some set holds are flagged SetDeleteMe (one per
+    object): 0 means host_loop._process_object_deletions has nothing to do
+    (Stage 4c Task 6)."""
+    return _h.set_index_delete_me_pending()
+
+
+def flagged_identifiers(pSet) -> list:
+    """`pSet`'s flagged entries' identifiers, in `_objects` order, LEAVING
+    entries included: ``[k for k, o in pSet._objects.items() if
+    o.__dict__.get("_delete_me", False)]``, read from the index (Stage 4c
+    Task 6). [] for a set the index does not hold."""
+    return _h.set_index_flagged_identifiers(pSet)
 
 
 def entry_count(pSet) -> int:
