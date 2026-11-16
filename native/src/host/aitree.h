@@ -8,17 +8,18 @@
 // kept equal to this walk: a change here changes the oracle in the same
 // commit), the reference the differential harness
 // (tests/helpers/ai_walk_diff.py) holds this walker equal to. In ai_driver
-// the same names are one-statement FORWARDERS into this unit (`aitree_run`
-// for the ones without a binding of their own): patch points, and the
-// "stock" identities the gates below compare against. There is no
-// `_native_walker` flag any more; the walk is always this one.
+// the names with a Python caller outside the walk are one-statement
+// FORWARDERS into this unit (`aitree_run` for the ones without a binding of
+// their own): Python entry points, not patch points (Stage 5a Task 6a, spec
+// R1 / R8 class i; the forwarders with no such caller are deleted). There is
+// no `_native_walker` flag any more; the walk is always this one.
 //
 // Task 2 (S1): the per-tick ROSTER and its sleep scheduling, i.e.
 // `_tick_all_ai_python` in C++ (since native App layer Stage 3c Task 10
 // its ship list, rock, defensive-cloak, no-AI and sleep skips decided with
 // no Python call: see the roster divergence below), plus the walk's
-// min-due slot that `_note_due` writes. Each root walk goes through
-// `tick_ai`'s stock gate (native from Task 4). Task 3 (S2): the CONDITION
+// min-due slot that `_note_due` writes. Each root walk is the native walk
+// (Task 4). Task 3 (S2): the CONDITION
 // EVALUATION,
 // ai_driver's `_refresh_conditional_status_python`,
 // `_eval_conditional_python` (the memo in `ai.__dict__["_evalfn_cache"]`
@@ -41,16 +42,16 @@
 //   aitree_is_defensive(handle)           the roster's hiding skip (tests)
 //   aitree_refresh_conditional(ai, globals)
 //   aitree_eval_conditional(ai, eval_fn, args, globals) -> pre-fold status
-//   aitree_condition_statuses(ai, globals) -> [c.GetStatus() for c in ...]
-//   aitree_any_condition(ai, globals) -> any(c.GetStatus() != 0 for c ...)
 //   aitree_conditional_counts()           (native S2 entries, direct reads)
 //   aitree_run(name, globals, *args)      the native body of one ai_driver
-//                                         forwarder (_tick_plain, _dispatch_ai,
-//                                         _reconcile_focus, ...): what a
-//                                         wrapper calling the original lands in
+//                                         forwarder with a Python caller
+//                                         outside the walk (a `_tick_*`
+//                                         handler, `_dispatch_lost_focus`)
 //   aitree_tick(ai, game_time, globals)   tick_ai with the native walker
 //   aitree_walk_counts()                  (native walks, then native runs of
 //                                         each stock handler kind)
+//   aitree_kind_cache_clear()             drop the per-type handler-kind
+//                                         cache (the test reset)
 //   aitree_reconcile_counts()             (native runs of the three
 //                                         reconcilers, then SetActive /
 //                                         SetInactive calls skipped)
@@ -58,35 +59,47 @@
 //                                         (every one-slot cache miss,
 //                                         non-DamageableObject ones included)
 //
-// S4, THE WALK. ai_driver's `tick_ai` forwards to `_aitree_tick`. The native
-// walk runs a driver function's body natively only while the module global of that name
-// is the stock one, as captured at import in `_STOCK_WALK` (name -> (function,
-// code)) or, for a handler from `_DISPATCH_BY_TYPE` / `_resolve_dispatch`,
-// `_STOCK_HANDLERS` (function -> (kind, code)): the very function, still with
-// its own code. Anything else in its place (a test's injected handler, a
-// monkeypatch, a wrapper, a reassigned __code__) is CALLED, at the point the
-// old Python walk called it. A stock forwarder that names a binding of its
-// own (tick_ai, the four S2 names) is inlined only while that binding is
-// still ours; otherwise the forwarder itself is called (and lands in the same
-// binding). `_note_due` is run inline only while the global is our builtin.
-// `_note_due_ret` is the one stock name that is still a two-statement Python
-// body, inlined likewise.
+// S4, THE WALK (native App layer Stage 5a Task 6a; spec R1, R8, R9; our
+// design, the SDK references neither ai_driver nor these names). ai_driver's
+// `tick_ai` forwards to `_aitree_tick`. The walk runs the bodies of the
+// driver functions whose body IS the walk (spec R8 class i: `tick_ai`,
+// `_dispatch_ai`, the `_tick_*` handlers, `_dispatch_priority_child`,
+// `_queue_got_focus`, `_focus_instance_of`, `_retain_subtree_focus`, the
+// reconcilers and `_dispatch_lost_focus`, the S2 names, `_note_due` and
+// `_note_due_ret`) directly, with no lookup of their module globals: a patch,
+// wrapper or reassigned `__code__` of one of them is not seen by the walk.
+// Glue with a real Python body of its own (class ii:
+// `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
+// behind their C gates, `_activate_builder`, `_memoisable_evalfunc`,
+// `fire_ai_done`, `_report_script_error`, `_resolve_dispatch`,
+// `_timed_dispatch`) is still called by its module-global name at the call.
+//
+// Dispatch is by type (R9). A node's handler kind is the first of BuilderAI,
+// PreprocessingAI, ConditionalAI, PriorityListAI, SequenceAI, RandomAI,
+// PlainAI (engine.appc.ai, imported once and held) its type subclasses
+// (`issubclass`, `_resolve_dispatch`'s order), decided once per type and
+// cached, the cache holding a strong reference to each type
+// (`aitree_kind_cache_clear()`, called by the test suite's per-test reset).
+// Only a type that subclasses none of them (a test type: no engine or compat
+// class subclasses an AI node outside ai.py) is dispatched through
+// `_DISPATCH_BY_TYPE` / `_resolve_dispatch`, as Python's `_dispatch_ai`, and
+// its handler is called; a handler put there for a stock type is not looked
+// at.
 //
 // The walk state is ai_driver's MODULE GLOBALS, read and rebound exactly
 // where Python reads and rebinds them: `_focus_depth`, `_ooa_cache`,
 // `_reached_this_tick`, `_reached_this_tick_all`, `_reached_this_tick_all_ids`
 // and `_pending_got_focus`. Not a native copy, deliberately (ruled in Task
-// 4, kept in Task 5 for exactness): a patched reconciler, or a Python
-// handler (an injected type's, a patched stock one calling the original),
+// 4, kept in Task 5 for exactness): a Python handler (a foreign type's)
 // reads or appends to them by name; and a root walk nested in a focus or
 // activation hook rebinds them under the outer root, whose next root-end step
 // then reads the REBOUND lists (`_tick_ai_python` loads each one as it calls
 // the reconciler), which is Python's visible behaviour (Review Focus 4).
 //
-// S3, THE ROOT END. Each reconciler runs natively while its global is the
-// stock one (`_STOCK_WALK`), else it is called; the native bodies call
-// `_dispatch_lost_focus` and `_focus_instance_of` through the same gate, and
-// call every LostFocus / GotFocus as a script step (below). The order is
+// S3, THE ROOT END. Each reconciler runs natively, with no lookup of its
+// module global (Stage 5a Task 6a), as do `_dispatch_lost_focus` and
+// `_focus_instance_of` inside them; every LostFocus / GotFocus is called as
+// a script step (below). The order is
 // Python's: LostFocus in the root's previous `_focused_preprocessors` order,
 // GotFocus in arrival (`_pending_got_focus`) order, SetInactive in the
 // previous `_active_nodes` order, SetActive in reached order. The two
@@ -118,10 +131,12 @@
 // SetActive / Activate calls, through the stock method, which is called.
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
-// handler to the Python `_timed_dispatch`, which calls the handler's
-// forwarder (and so the native body) under a timer. The results are the
-// same; the timings carry one Python frame per node that the walk does not
-// have with the breakdown off. A diagnostic only.
+// handler to the Python `_timed_dispatch`: a foreign type's handler, or for
+// a stock kind the ai_driver global `_tick_<kind>` (its forwarder) read by
+// name at that dispatch, which `_timed_dispatch` calls (and so the native
+// body) under a timer. The results are the same; the timings carry one
+// Python frame per node that the walk does not have with the breakdown off.
+// A diagnostic only.
 //
 // THE SCRIPT STEP (native App layer Stage 5a Task 4; our design, the SDK
 // cannot see it). The walk calls each SDK script entry point itself (a leaf
@@ -194,10 +209,7 @@
 // only when that is None (it builds the lazy `_AIScriptInstance`, Python).
 // The oracle still calls both methods.
 //
-// S2 resolves at call time, through `globals`: `_eval_conditional` (every
-// caller, the priority-child refresh included, runs it natively only while
-// the global is the stock function with its stock code and binding, and
-// calls whatever replaced it otherwise), `_memoisable_evalfunc` (called on a
+// S2 resolves at call time, through `globals`: `_memoisable_evalfunc` (called on a
 // verdict miss, exactly as Python; the verdict itself is Python's memo in
 // `ai.__dict__["_evalfn_memoisable"]`, so no native memo needs
 // invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` is Python's own
@@ -222,12 +234,8 @@
 // co_varnames order at return (_PyFrame_Clear). A finaliser (SDK conditions
 // tear down in __del__) therefore runs at the same point under both rosters.
 //
-// `_aitree_run` and `_GLOBALS` are NOT patch points: the stock forwarders
-// that go through `aitree_run` (the `_tick_*` handlers, `_dispatch_ai`, the
-// focus helpers) are inlined without re-checking that those two module
-// globals are still ours, as the `tick_ai` and S2 forwarders are re-checked
-// (a per-node dict lookup for nothing a real caller does). Patch the
-// forwarder's own global (`_tick_plain`, ...) instead.
+// `_aitree_run` and `_GLOBALS` are not patch points either: the forwarders
+// are Python entry points into the walk, which never calls them.
 //
 // KNOWN, ACCEPTED DIVERGENCES:
 //  - The stock-body checks (`_same_body` in ai_driver, for GetStatus,
@@ -320,6 +328,20 @@
 //    scope's __enter__ / __exit__ are found by generic attribute lookup
 //    rather than the special-method lookup `with` uses (the same functions
 //    for contextlib's manager).
+//  - The seams (Stage 5a Task 6a; spec R1, R8, R9): the walk does not look
+//    up its class (i) driver names, so a patch of `tick_ai`, `_dispatch_ai`,
+//    a `_tick_*` handler, a focus helper, a reconciler, an S2 name,
+//    `_note_due` or `_note_due_ret` (a wrapper, a replacement, a reassigned
+//    `__code__`, from a test or from a callback mid-walk) is not seen by the
+//    walk; a Python caller of the name still reaches the native body. A
+//    stock node type's handler is its kind: an entry for it in
+//    `_DISPATCH_BY_TYPE`, or a patched `_resolve_dispatch` answering for it,
+//    is not seen (the oracle still dispatches through both). The kind of a
+//    type is decided once: a type whose bases are reassigned after its first
+//    walk keeps its first kind until `aitree_kind_cache_clear()`, as its
+//    `_DISPATCH_BY_TYPE` entry kept its handler. With the breakdown on, a
+//    stock kind's handler is read by name (`_tick_<kind>`), where Python
+//    hands `_timed_dispatch` the `_DISPATCH_BY_TYPE` entry.
 //  - On an exception, Python keeps the frame's locals alive through the
 //    traceback (the frame object) until the caller's `except` clause ends;
 //    the native roster releases them before it returns the error. A

@@ -23,7 +23,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <new>
-#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -69,7 +69,6 @@ struct Names {
     PyObject* done_fired;           // "_done_event_fired"
     PyObject* max_sleep;            // "AI_MAX_SLEEP_TICKS"
     PyObject* tick_seconds;         // "_TICK_SECONDS"
-    PyObject* tick_ai;              // "tick_ai"
     PyObject* us_done;              // "US_DONE"
     PyObject* fire_ai_done;         // "fire_ai_done"
     PyObject* ai_breakdown;         // "_AI_BREAKDOWN"
@@ -81,7 +80,6 @@ struct Names {
     PyObject* status;               // "_status"
     PyObject* contained_ai;         // "_contained_ai"
     PyObject* get_status;           // "GetStatus"
-    PyObject* eval_conditional;     // "_eval_conditional"
     PyObject* stock_get_status;     // "_STOCK_CONDITION_GETSTATUS"
     PyObject* us_active;            // "US_ACTIVE"
     PyObject* us_dormant;           // "US_DORMANT"
@@ -96,13 +94,6 @@ struct Names {
     PyObject* reached_all;           // "_reached_this_tick_all"
     PyObject* reached_all_ids;       // "_reached_this_tick_all_ids"
     PyObject* pending;               // "_pending_got_focus"
-    PyObject* dispatch_ai;           // "_dispatch_ai"
-    PyObject* reconcile_focus;       // "_reconcile_focus"
-    PyObject* flush_pending;         // "_flush_pending_got_focus"
-    PyObject* reconcile_active;      // "_reconcile_active"
-    PyObject* aitree_tick;           // "_aitree_tick"
-    PyObject* stock_walk;            // "_STOCK_WALK"
-    PyObject* stock_handlers;        // "_STOCK_HANDLERS"
     PyObject* get_ship;              // "GetShip"
     PyObject* dispatch_by_type;      // "_DISPATCH_BY_TYPE"
     PyObject* unresolved;            // "_UNRESOLVED"
@@ -119,19 +110,12 @@ struct Names {
     PyObject* update;                // "Update"
     PyObject* get_next_update_time;  // "GetNextUpdateTime"
     PyObject* report_script_error;   // "_report_script_error"
-    PyObject* note_due;              // "_note_due"
-    PyObject* note_due_ret;          // "_note_due_ret"
-    PyObject* queue_got_focus;       // "_queue_got_focus"
-    PyObject* focus_instance_of;     // "_focus_instance_of"
     PyObject* got_focus_called;      // "_got_focus_called"
     PyObject* script_instance;       // "_script_instance"
     PyObject* preprocessing_instance; // "_preprocessing_instance"
     PyObject* ais;                   // "_ais"
     PyObject* conditional_cls;       // "ConditionalAI"
     PyObject* preprocessing_cls;     // "PreprocessingAI"
-    PyObject* refresh_cond;          // "_refresh_conditional_status"
-    PyObject* aitree_refresh;        // "_aitree_refresh_conditional"
-    PyObject* dispatch_priority_child; // "_dispatch_priority_child"
     PyObject* current_index;         // "_current_index"
     PyObject* loops_remaining;       // "_loops_remaining"
     PyObject* skip_dormant;          // "_skip_dormant"
@@ -139,11 +123,6 @@ struct Names {
     PyObject* untried;               // "_untried"
     PyObject* random;                // "random"
     PyObject* choice;                // "choice"
-    PyObject* condition_statuses;    // "_condition_statuses"
-    PyObject* aitree_statuses;       // "_aitree_condition_statuses"
-    PyObject* any_condition;         // "_any_condition"
-    PyObject* aitree_any;            // "_aitree_any_condition"
-    PyObject* aitree_eval;           // "_aitree_eval_conditional"
     PyObject* preprocessing_method;  // "_preprocessing_method"
     PyObject* damage_event;          // "DamageEvent"
     PyObject* pcodeai;               // "pCodeAI"
@@ -167,15 +146,19 @@ struct Names {
     PyObject* ps_normal;             // "PS_NORMAL"
     PyObject* ps_skip_active;        // "PS_SKIP_ACTIVE"
     PyObject* ps_skip_dormant;       // "PS_SKIP_DORMANT"
-    PyObject* retain_focus;          // "_retain_subtree_focus"
     PyObject* activation_failed;     // "_activation_failed"
     PyObject* activated;             // "_activated"
     PyObject* activate_builder;      // "_activate_builder"
     PyObject* tick_preprocessing;    // "_tick_preprocessing"
+    PyObject* tick_plain;            // "_tick_plain"
+    PyObject* tick_priority_list;    // "_tick_priority_list"
+    PyObject* tick_sequence;         // "_tick_sequence"
+    PyObject* tick_random;           // "_tick_random"
+    PyObject* tick_conditional;      // "_tick_conditional"
+    PyObject* tick_builder;          // "_tick_builder"
     // S3, the root-end reconciliation.
     PyObject* focused_preprocessors; // "_focused_preprocessors"
     PyObject* active_nodes;          // "_active_nodes"
-    PyObject* dispatch_lost_focus;   // "_dispatch_lost_focus"
     PyObject* lost_focus;            // "LostFocus"
     PyObject* got_focus;             // "GotFocus"
     PyObject* set_active;            // "SetActive"
@@ -225,7 +208,6 @@ const Names* names() {
         {&n->done_fired, "_done_event_fired"},
         {&n->max_sleep, "AI_MAX_SLEEP_TICKS"},
         {&n->tick_seconds, "_TICK_SECONDS"},
-        {&n->tick_ai, "tick_ai"},
         {&n->us_done, "US_DONE"},
         {&n->fire_ai_done, "fire_ai_done"},
         {&n->ai_breakdown, "_AI_BREAKDOWN"},
@@ -236,7 +218,6 @@ const Names* names() {
         {&n->status, "_status"},
         {&n->contained_ai, "_contained_ai"},
         {&n->get_status, "GetStatus"},
-        {&n->eval_conditional, "_eval_conditional"},
         {&n->stock_get_status, "_STOCK_CONDITION_GETSTATUS"},
         {&n->us_active, "US_ACTIVE"},
         {&n->us_dormant, "US_DORMANT"},
@@ -250,13 +231,6 @@ const Names* names() {
         {&n->reached_all, "_reached_this_tick_all"},
         {&n->reached_all_ids, "_reached_this_tick_all_ids"},
         {&n->pending, "_pending_got_focus"},
-        {&n->dispatch_ai, "_dispatch_ai"},
-        {&n->reconcile_focus, "_reconcile_focus"},
-        {&n->flush_pending, "_flush_pending_got_focus"},
-        {&n->reconcile_active, "_reconcile_active"},
-        {&n->aitree_tick, "_aitree_tick"},
-        {&n->stock_walk, "_STOCK_WALK"},
-        {&n->stock_handlers, "_STOCK_HANDLERS"},
         {&n->get_ship, "GetShip"},
         {&n->dispatch_by_type, "_DISPATCH_BY_TYPE"},
         {&n->unresolved, "_UNRESOLVED"},
@@ -273,19 +247,12 @@ const Names* names() {
         {&n->update, "Update"},
         {&n->get_next_update_time, "GetNextUpdateTime"},
         {&n->report_script_error, "_report_script_error"},
-        {&n->note_due, "_note_due"},
-        {&n->note_due_ret, "_note_due_ret"},
-        {&n->queue_got_focus, "_queue_got_focus"},
-        {&n->focus_instance_of, "_focus_instance_of"},
         {&n->got_focus_called, "_got_focus_called"},
         {&n->script_instance, "_script_instance"},
         {&n->preprocessing_instance, "_preprocessing_instance"},
         {&n->ais, "_ais"},
         {&n->conditional_cls, "ConditionalAI"},
         {&n->preprocessing_cls, "PreprocessingAI"},
-        {&n->refresh_cond, "_refresh_conditional_status"},
-        {&n->aitree_refresh, "_aitree_refresh_conditional"},
-        {&n->dispatch_priority_child, "_dispatch_priority_child"},
         {&n->current_index, "_current_index"},
         {&n->loops_remaining, "_loops_remaining"},
         {&n->skip_dormant, "_skip_dormant"},
@@ -293,11 +260,6 @@ const Names* names() {
         {&n->untried, "_untried"},
         {&n->random, "random"},
         {&n->choice, "choice"},
-        {&n->condition_statuses, "_condition_statuses"},
-        {&n->aitree_statuses, "_aitree_condition_statuses"},
-        {&n->any_condition, "_any_condition"},
-        {&n->aitree_any, "_aitree_any_condition"},
-        {&n->aitree_eval, "_aitree_eval_conditional"},
         {&n->preprocessing_method, "_preprocessing_method"},
         {&n->damage_event, "DamageEvent"},
         {&n->pcodeai, "pCodeAI"},
@@ -321,14 +283,18 @@ const Names* names() {
         {&n->ps_normal, "PS_NORMAL"},
         {&n->ps_skip_active, "PS_SKIP_ACTIVE"},
         {&n->ps_skip_dormant, "PS_SKIP_DORMANT"},
-        {&n->retain_focus, "_retain_subtree_focus"},
         {&n->activation_failed, "_activation_failed"},
         {&n->activated, "_activated"},
         {&n->activate_builder, "_activate_builder"},
         {&n->tick_preprocessing, "_tick_preprocessing"},
+        {&n->tick_plain, "_tick_plain"},
+        {&n->tick_priority_list, "_tick_priority_list"},
+        {&n->tick_sequence, "_tick_sequence"},
+        {&n->tick_random, "_tick_random"},
+        {&n->tick_conditional, "_tick_conditional"},
+        {&n->tick_builder, "_tick_builder"},
         {&n->focused_preprocessors, "_focused_preprocessors"},
         {&n->active_nodes, "_active_nodes"},
-        {&n->dispatch_lost_focus, "_dispatch_lost_focus"},
         {&n->lost_focus, "LostFocus"},
         {&n->got_focus, "GotFocus"},
         {&n->set_active, "SetActive"},
@@ -376,8 +342,8 @@ struct Ctx {
     const Names* n;
 };
 
-// The walk (S4, below): `tick_ai(node, game_time)` with the global loaded.
-PyObject* run_tick(const Ctx& c, PyObject* fn, PyObject* node, PyObject* gt);
+// The walk (S4, below): the body of `tick_ai(node, game_time)`.
+PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt);
 
 // ── the walk's min-due slot (Python: `_walk_min_due[0]`) ────────────────────
 // Holds the very object `_note_due` was given (an int due time stays an int,
@@ -761,11 +727,11 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
         // if ai is not None:
         if (f.ai.get() == Py_None) continue;
         // _walk_min_due[0] = float("inf"); status = tick_ai(ai, game_time)
+        // (the native walk, with no lookup of the module global: Stage 5a
+        // Task 6a, spec R8 class i)
         set_min_due(n->inf);
         {
-            Ref fn(load_global(g, n->tick_ai));
-            if (!fn) return nullptr;
-            Ref value(run_tick(Ctx{g, n}, fn.get(), f.ai.get(), game_time));
+            Ref value(tick_impl(Ctx{g, n}, f.ai.get(), game_time));
             if (!value) return nullptr;
             f.status = std::move(value);
         }
@@ -1252,9 +1218,9 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
         if (!f.args) return nullptr;
         // ai._status = _eval_conditional(ai, eval_fn, args)
         {
-            // The call goes through the same routing as _tick_conditional's:
-            // native only while the global is stock (same code, same binding).
-            // refresh_impl already counted this entry (++g_s2_runs above).
+            // `_eval_conditional`'s body, natively, as _tick_conditional's
+            // (no lookup of the global: Stage 5a Task 6a). refresh_impl
+            // already counted this entry (++g_s2_runs above).
             Ref value(eval_conditional_call(Ctx{g, n}, ai, f.eval_fn.get(), f.args.get(),
                                             /*count_entry=*/false));
             if (!value) return nullptr;
@@ -1329,16 +1295,19 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
 // (`_dispatch_priority_child`, `_queue_got_focus`, `_focus_instance_of`,
 // `_retain_subtree_focus`, `_note_due_ret`); each step names the statement it
 // stands for. The rules (aitree.h) in short:
-//  - every module global is read when Python reads it (LOAD_GLOBAL), the walk
-//    state included: `_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
+//  - the walk state is read when Python reads it (LOAD_GLOBAL):
+//    `_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
 //    `_reached_this_tick_all(_ids)` and `_pending_got_focus` stay ai_driver's
 //    module globals, rebound at a root walk as Python rebinds them, so a
-//    Python handler (a patched one, or a test's), a patched reconciler and
-//    the native root end (S3, below) see exactly the lists Python's walk
-//    would hand them;
-//  - a driver function runs natively only while its global is the stock one
-//    (`_STOCK_WALK` / `_STOCK_HANDLERS`: the very function with its code at
-//    import); anything else in its place is called, at the same point;
+//    Python handler (a foreign type's) and the native root end (S3, below)
+//    see exactly the lists Python's walk would hand them;
+//  - the driver functions (`tick_ai`, `_dispatch_ai`, the `_tick_*`
+//    handlers, the helpers above, the reconcilers, the S2 names) run their
+//    native bodies directly, with no lookup of their module globals (Stage
+//    5a Task 6a, spec R1 / R8 class i), and a stock node type's handler is
+//    its kind (spec R9, kind_of below); glue with a Python body of its own
+//    (`_activate_builder`, `_memoisable_evalfunc`, `fire_ai_done`, ...) is
+//    still called by its module-global name at the call (R8 class ii);
 //  - each Python local is an owned slot at function scope, rebound by
 //    move-assignment where Python rebinds it, released in co_varnames order
 //    at return (cells after plain locals).
@@ -1346,7 +1315,7 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
 unsigned long long g_tick_runs = 0;            // native walks started
 enum Kind {
     kNotStock = 0,
-    kPlain = 1,  // _STOCK_HANDLERS' order
+    kPlain = 1,  // aitree_walk_counts' order
     kPriorityList,
     kSequence,
     kRandom,
@@ -1356,13 +1325,6 @@ enum Kind {
     kKinds
 };
 unsigned long long g_kind_runs[kKinds] = {};   // native runs per stock handler
-
-PyObject* tick(PyObject*, PyObject* const*, Py_ssize_t);
-PyObject* note_due(PyObject*, PyObject* const*, Py_ssize_t);
-PyObject* refresh_conditional(PyObject*, PyObject* const*, Py_ssize_t);
-PyObject* eval_conditional(PyObject*, PyObject* const*, Py_ssize_t);
-PyObject* condition_statuses(PyObject*, PyObject* const*, Py_ssize_t);
-PyObject* any_condition(PyObject*, PyObject* const*, Py_ssize_t);
 
 template <auto F>
 PyCFunction fast() {
@@ -1384,66 +1346,6 @@ int note_due_value(PyObject* when) {
     if (lt < 0) return -1;
     if (lt) set_min_due(when);
     return 0;
-}
-
-// `fn` is this module's builtin `impl` (the binding as registered).
-bool our_builtin(PyObject* fn, PyCFunction impl) {
-    return PyCFunction_Check(fn) && PyCFunction_GET_FUNCTION(fn) == impl;
-}
-
-// 1: `fn` is ai_driver's stock function `name` (`_STOCK_WALK[name]`: the very
-// function, still running the code it had at import); 0: anything else; -1:
-// an error. A function hashes by identity, so the lookup runs no Python.
-int stock_fn(const Ctx& c, PyObject* name, PyObject* fn) {
-    if (!PyFunction_Check(fn)) return 0;
-    Ref table(load_global(c.g, c.n->stock_walk));
-    if (!table) return -1;
-    if (!PyDict_Check(table.get())) {
-        PyErr_SetString(PyExc_TypeError, "ai_driver._STOCK_WALK must be a dict");
-        return -1;
-    }
-    PyObject* pair = PyDict_GetItemWithError(table.get(), name);  // borrowed, used at once
-    if (pair == nullptr) return PyErr_Occurred() ? -1 : 0;
-    if (!PyTuple_Check(pair) || PyTuple_GET_SIZE(pair) != 2) {
-        PyErr_SetString(PyExc_TypeError, "ai_driver._STOCK_WALK values must be (function, code)");
-        return -1;
-    }
-    return PyTuple_GET_ITEM(pair, 0) == fn && PyFunction_GET_CODE(fn) == PyTuple_GET_ITEM(pair, 1);
-}
-
-// The stock handler kind of `handler` (`_STOCK_HANDLERS[handler]`, code
-// unchanged), kNotStock for anything else, -1 on an error.
-int handler_kind(const Ctx& c, PyObject* handler) {
-    if (!PyFunction_Check(handler)) return kNotStock;
-    Ref table(load_global(c.g, c.n->stock_handlers));
-    if (!table) return -1;
-    if (!PyDict_Check(table.get())) {
-        PyErr_SetString(PyExc_TypeError, "ai_driver._STOCK_HANDLERS must be a dict");
-        return -1;
-    }
-    PyObject* entry = PyDict_GetItemWithError(table.get(), handler);  // borrowed, used at once
-    if (entry == nullptr) return PyErr_Occurred() ? -1 : kNotStock;
-    if (!PyTuple_Check(entry) || PyTuple_GET_SIZE(entry) != 2 ||
-        !PyLong_Check(PyTuple_GET_ITEM(entry, 0))) {
-        PyErr_SetString(PyExc_TypeError, "ai_driver._STOCK_HANDLERS values must be (kind, code)");
-        return -1;
-    }
-    if (PyFunction_GET_CODE(handler) != PyTuple_GET_ITEM(entry, 1)) return kNotStock;
-    const long kind = PyLong_AsLong(PyTuple_GET_ITEM(entry, 0));
-    if (kind == -1 && PyErr_Occurred()) return -1;
-    return kind > kNotStock && kind < kKinds ? static_cast<int>(kind) : kNotStock;
-}
-
-// A stock forwarder `name` (`return <binding>(...)`, e.g. tick_ai) would run
-// our native `impl` now: 1. 0: call the global itself (it is not stock, or
-// the binding it would call has been replaced). -1: an error.
-int routes_native(const Ctx& c, PyObject* name, PyObject* fn, PyObject* binding,
-                  PyCFunction impl) {
-    const int s = stock_fn(c, name, fn);
-    if (s <= 0) return s;
-    Ref b(load_global(c.g, binding));
-    if (!b) return -1;
-    return our_builtin(b.get(), impl) ? 1 : 0;
 }
 
 PyObject* call2(PyObject* fn, PyObject* a, PyObject* b) {
@@ -1576,51 +1478,33 @@ int unpack2(PyObject* seq, Ref* a, Ref* b) {
     return 0;
 }
 
-PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt);
-
-// `tick_ai(node, game_time)` with `fn` the global already loaded (LOAD_GLOBAL
-// comes before the arguments): natively when the stock tick_ai would select
-// the native walk, else the global is called. Owned status.
-PyObject* run_tick(const Ctx& c, PyObject* fn, PyObject* node, PyObject* gt) {
-    const int r = routes_native(c, c.n->tick_ai, fn, c.n->aitree_tick, fast<tick>());
-    if (r < 0) return nullptr;
-    if (r) return tick_impl(c, node, gt);
-    return call2(fn, node, gt);
-}
-
-// `tick_ai(node, game_time)` as a statement (its result popped). 0 / -1.
+// `tick_ai(node, game_time)` as a statement (its result popped): the native
+// walk itself, with no lookup of the module global (Stage 5a Task 6a, spec
+// R1 / R8 class i: a patched `tick_ai` is not seen by the walk). 0 / -1.
 int tick_stmt(const Ctx& c, PyObject* node, PyObject* gt) {
-    Ref fn(load_global(c.g, c.n->tick_ai));
-    if (!fn) return -1;
-    Ref r(run_tick(c, fn.get(), node, gt));
+    Ref r(tick_impl(c, node, gt));
     return r ? 0 : -1;
 }
 
-// `tick_ai(obj.<attr>, game_time)` as a statement: the callee loaded, then
-// the attribute; the argument goes with the callee's frame, before the
-// result is popped. 0 / -1.
+// `tick_ai(obj.<attr>, game_time)` as a statement: the attribute, then the
+// walk; the argument goes with the callee's frame, before the result is
+// popped. 0 / -1.
 int tick_attr_stmt(const Ctx& c, PyObject* obj, PyObject* attr, PyObject* gt) {
-    Ref fn(load_global(c.g, c.n->tick_ai));
-    if (!fn) return -1;
     Ref arg(PyObject_GetAttr(obj, attr));
     if (!arg) return -1;
-    Ref r(run_tick(c, fn.get(), arg.get(), gt));
+    Ref r(tick_impl(c, arg.get(), gt));
     if (!r) return -1;
     arg = Ref();
     r = Ref();
     return 0;
 }
 
-// `_note_due(obj._next_update_time)` as a statement: the callee loaded, then
-// the attribute. Our builtin runs inline; anything else is called. 0 / -1.
+// `_note_due(obj._next_update_time)` as a statement: the attribute, then the
+// native body (note_due_value), with no lookup of the module global. 0 / -1.
 int note_due_attr_stmt(const Ctx& c, PyObject* obj) {
-    Ref fn(load_global(c.g, c.n->note_due));
-    if (!fn) return -1;
     Ref when(PyObject_GetAttr(obj, c.n->next_update_time));
     if (!when) return -1;
-    if (our_builtin(fn.get(), fast<note_due>())) return note_due_value(when.get());
-    Ref r(PyObject_CallOneArg(fn.get(), when.get()));
-    return r ? 0 : -1;
+    return note_due_value(when.get());
 }
 
 // `body()` run with `exc` as the exception being handled, as inside an
@@ -1755,15 +1639,10 @@ PyObject* queue_got_focus_impl(const Ctx& c, PyObject* node) {
             Py_RETURN_NONE;
         }
     }
-    // inst = _focus_instance_of(node)
+    // inst = _focus_instance_of(node)   (its body, natively)
     {
-        Ref fn(load_global(c.g, n->focus_instance_of));
-        if (!fn) return nullptr;
-        const int s = stock_fn(c, n->focus_instance_of, fn.get());
-        if (s < 0) return nullptr;
-        Ref v(s ? focus_instance_of_impl(c, node) : PyObject_CallOneArg(fn.get(), node));
+        Ref v(focus_instance_of_impl(c, node));
         if (!v) return nullptr;
-        fn = Ref();
         f.inst = std::move(v);
     }
     // if inst is None: return
@@ -1811,13 +1690,9 @@ PyObject* queue_got_focus_impl(const Ctx& c, PyObject* node) {
     Py_RETURN_NONE;
 }
 
-// `_queue_got_focus(node)` as a statement. 0 / -1.
+// `_queue_got_focus(node)` as a statement (its body, natively). 0 / -1.
 int queue_got_focus_stmt(const Ctx& c, PyObject* node) {
-    Ref fn(load_global(c.g, c.n->queue_got_focus));
-    if (!fn) return -1;
-    const int s = stock_fn(c, c.n->queue_got_focus, fn.get());
-    if (s < 0) return -1;
-    Ref r(s ? queue_got_focus_impl(c, node) : PyObject_CallOneArg(fn.get(), node));
+    Ref r(queue_got_focus_impl(c, node));
     return r ? 0 : -1;
 }
 
@@ -1907,49 +1782,34 @@ PyObject* retain_subtree_focus_impl(const Ctx& c, PyObject* ai) {
     Py_RETURN_NONE;
 }
 
-// `_retain_subtree_focus(ai)` as a statement. 0 / -1.
+// `_retain_subtree_focus(ai)` as a statement (its body, natively). 0 / -1.
 int retain_subtree_focus_stmt(const Ctx& c, PyObject* ai) {
-    Ref fn(load_global(c.g, c.n->retain_focus));
-    if (!fn) return -1;
-    const int s = stock_fn(c, c.n->retain_focus, fn.get());
-    if (s < 0) return -1;
-    Ref r(s ? retain_subtree_focus_impl(c, ai) : PyObject_CallOneArg(fn.get(), ai));
+    Ref r(retain_subtree_focus_impl(c, ai));
     return r ? 0 : -1;
 }
 
+// The S2 names below run their native bodies with no lookup of the module
+// global (Stage 5a Task 6a, spec R1 / R8 class i): a patch of
+// `_refresh_conditional_status`, `_eval_conditional` (or a swapped
+// `__code__`) is not seen by the walk; the forwarders stay the Python entry
+// points into the same bodies.
+
 // `_refresh_conditional_status(child)` as a statement. 0 / -1.
 int refresh_stmt(const Ctx& c, PyObject* child) {
-    Ref fn(load_global(c.g, c.n->refresh_cond));
-    if (!fn) return -1;
-    const int r = routes_native(c, c.n->refresh_cond, fn.get(), c.n->aitree_refresh,
-                                fast<refresh_conditional>());
-    if (r < 0) return -1;
-    Ref v(r ? refresh_impl(child, c.g) : PyObject_CallOneArg(fn.get(), child));
+    Ref v(refresh_impl(child, c.g));
     return v ? 0 : -1;
 }
 
-// `_condition_statuses(ai)`. Owned.
+// `_condition_statuses(ai)`'s body. Owned.
 PyObject* condition_statuses_call(const Ctx& c, PyObject* ai) {
-    Ref fn(load_global(c.g, c.n->condition_statuses));
-    if (!fn) return nullptr;
-    const int r = routes_native(c, c.n->condition_statuses, fn.get(), c.n->aitree_statuses,
-                                fast<condition_statuses>());
-    if (r < 0) return nullptr;
-    if (!r) return PyObject_CallOneArg(fn.get(), ai);
     ++g_s2_runs;
     StockStatus stock;
     if (stock_status_of(c.g, c.n, &stock) < 0) return nullptr;
     return statuses_of(ai, stock, c.n);
 }
 
-// `_any_condition(ai)`. Owned (a bool, natively).
+// `_any_condition(ai)`'s body. Owned (a bool).
 PyObject* any_condition_call(const Ctx& c, PyObject* ai) {
-    Ref fn(load_global(c.g, c.n->any_condition));
-    if (!fn) return nullptr;
-    const int r = routes_native(c, c.n->any_condition, fn.get(), c.n->aitree_any,
-                                fast<any_condition>());
-    if (r < 0) return nullptr;
-    if (!r) return PyObject_CallOneArg(fn.get(), ai);
     ++g_s2_runs;
     StockStatus stock;
     if (stock_status_of(c.g, c.n, &stock) < 0) return nullptr;
@@ -1958,15 +1818,9 @@ PyObject* any_condition_call(const Ctx& c, PyObject* ai) {
     return Py_NewRef(any ? Py_True : Py_False);
 }
 
-// `_eval_conditional(ai, eval_fn, args)`. Owned.
+// `_eval_conditional(ai, eval_fn, args)`'s body. Owned.
 PyObject* eval_conditional_call(const Ctx& c, PyObject* ai, PyObject* eval_fn, PyObject* args,
                                  bool count_entry) {
-    Ref fn(load_global(c.g, c.n->eval_conditional));
-    if (!fn) return nullptr;
-    const int r = routes_native(c, c.n->eval_conditional, fn.get(), c.n->aitree_eval,
-                                fast<eval_conditional>());
-    if (r < 0) return nullptr;
-    if (!r) return call3(fn.get(), ai, eval_fn, args);
     if (count_entry) ++g_s2_runs;
     return eval_impl(ai, eval_fn, args, c.g, c.n);
 }
@@ -2022,15 +1876,10 @@ PyObject* dispatch_lost_focus_impl(const Ctx& c, PyObject* node) {
         }
         ~Frame() { release(); }
     } f;
-    // inst = _focus_instance_of(node)
+    // inst = _focus_instance_of(node)   (its body, natively)
     {
-        Ref fn(load_global(c.g, n->focus_instance_of));
-        if (!fn) return nullptr;
-        const int s = stock_fn(c, n->focus_instance_of, fn.get());
-        if (s < 0) return nullptr;
-        Ref v(s ? focus_instance_of_impl(c, node) : PyObject_CallOneArg(fn.get(), node));
+        Ref v(focus_instance_of_impl(c, node));
         if (!v) return nullptr;
-        fn = Ref();
         f.inst = std::move(v);
     }
     // lost = getattr(inst, "LostFocus", None) if inst is not None else None
@@ -2053,13 +1902,9 @@ PyObject* dispatch_lost_focus_impl(const Ctx& c, PyObject* node) {
     Py_RETURN_NONE;
 }
 
-// `_dispatch_lost_focus(node)` as a statement. 0 / -1.
+// `_dispatch_lost_focus(node)` as a statement (its body, natively). 0 / -1.
 int dispatch_lost_focus_stmt(const Ctx& c, PyObject* node) {
-    Ref fn(load_global(c.g, c.n->dispatch_lost_focus));
-    if (!fn) return -1;
-    const int s = stock_fn(c, c.n->dispatch_lost_focus, fn.get());
-    if (s < 0) return -1;
-    Ref r(s ? dispatch_lost_focus_impl(c, node) : PyObject_CallOneArg(fn.get(), node));
+    Ref r(dispatch_lost_focus_impl(c, node));
     return r ? 0 : -1;
 }
 
@@ -2357,32 +2202,20 @@ PyObject* reconcile_active_impl(const Ctx& c, PyObject* root_ai, Ref reached) {
 }
 
 // `<reconciler>(ai, <walk-state global>)` as a statement, at the root end:
-// the callee loaded, then the list; run natively while the callee is stock.
-int reconcile_stmt(const Ctx& c, PyObject* fname, PyObject* lname, PyObject* ai,
+// the list loaded and handed to the reconciler's native body (no lookup of
+// the reconciler's module global: Stage 5a Task 6a, spec R8 class i).
+int reconcile_stmt(const Ctx& c, PyObject* lname, PyObject* ai,
                    PyObject* (*impl)(const Ctx&, PyObject*, Ref)) {
-    Ref fn(load_global(c.g, fname));
-    if (!fn) return -1;
     Ref reached(load_global(c.g, lname));
     if (!reached) return -1;
-    const int s = stock_fn(c, fname, fn.get());
-    if (s < 0) return -1;
-    Ref r(s ? impl(c, ai, std::move(reached)) : call2(fn.get(), ai, reached.get()));
-    if (!r) return -1;
-    reached = Ref();
-    fn = Ref();
-    return 0;
+    Ref r(impl(c, ai, std::move(reached)));
+    return r ? 0 : -1;
 }
 
-// `_flush_pending_got_focus()` as a statement. 0 / -1.
+// `_flush_pending_got_focus()` as a statement (its body, natively). 0 / -1.
 int flush_stmt(const Ctx& c) {
-    Ref fn(load_global(c.g, c.n->flush_pending));
-    if (!fn) return -1;
-    const int s = stock_fn(c, c.n->flush_pending, fn.get());
-    if (s < 0) return -1;
-    Ref r(s ? flush_pending_impl(c) : PyObject_CallNoArgs(fn.get()));
-    if (!r) return -1;
-    fn = Ref();
-    return 0;
+    Ref r(flush_pending_impl(c));
+    return r ? 0 : -1;
 }
 
 // ── the stock handlers ──────────────────────────────────────────────────────
@@ -2626,14 +2459,10 @@ PyObject* dispatch_priority_child_impl(const Ctx& c, PyObject* child, PyObject* 
     return return_status(child, n, f);
 }
 
-// `_dispatch_priority_child(child, game_time)`. Owned status.
+// `_dispatch_priority_child(child, game_time)` (its body, natively). Owned
+// status.
 PyObject* dispatch_priority_child_call(const Ctx& c, PyObject* child, PyObject* gt) {
-    Ref fn(load_global(c.g, c.n->dispatch_priority_child));
-    if (!fn) return nullptr;
-    const int s = stock_fn(c, c.n->dispatch_priority_child, fn.get());
-    if (s < 0) return nullptr;
-    if (s) return dispatch_priority_child_impl(c, child, gt);
-    return call2(fn.get(), child, gt);
+    return dispatch_priority_child_impl(c, child, gt);
 }
 
 // `isinstance(obj, <global class>)`. 1, 0, -1.
@@ -2643,32 +2472,14 @@ int isinstance_global(const Ctx& c, PyObject* obj, PyObject* gname) {
     return PyObject_IsInstance(obj, cls.get());
 }
 
-// `_note_due_ret(child._next_update_time)`'s truth: the callee loaded, then
-// the attribute. The stock body (`_note_due(when); return True`) runs
-// inline. 1, 0, -1.
+// `_note_due_ret(child._next_update_time)`'s truth: the attribute, then
+// the body (`_note_due(when); return True`) inline, with no lookup of either
+// module global (Stage 5a Task 6a, spec R8 class i). 1, or -1.
 int note_due_ret_test(const Ctx& c, PyObject* child) {
-    Ref fn(load_global(c.g, c.n->note_due_ret));
-    if (!fn) return -1;
     Ref when(PyObject_GetAttr(child, c.n->next_update_time));
     if (!when) return -1;
-    const int s = stock_fn(c, c.n->note_due_ret, fn.get());
-    if (s < 0) return -1;
-    if (s) {
-        // _note_due(when); return True
-        Ref nd(load_global(c.g, c.n->note_due));
-        if (!nd) return -1;
-        if (our_builtin(nd.get(), fast<note_due>())) {
-            if (note_due_value(when.get()) < 0) return -1;
-        } else {
-            Ref r(PyObject_CallOneArg(nd.get(), when.get()));
-            if (!r) return -1;
-        }
-        return 1;
-    }
-    Ref r(PyObject_CallOneArg(fn.get(), when.get()));
-    if (!r) return -1;
-    when = Ref();
-    return PyObject_IsTrue(r.get());
+    if (note_due_value(when.get()) < 0) return -1;
+    return 1;
 }
 
 // _tick_priority_list
@@ -4063,13 +3874,8 @@ PyObject* builder_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             if (t) return load_global(c.g, n->us_done);
         }
     }
-    // return _tick_preprocessing(ai, game_time)
-    Ref fn(load_global(c.g, n->tick_preprocessing));
-    if (!fn) return nullptr;
-    const int s = stock_fn(c, n->tick_preprocessing, fn.get());
-    if (s < 0) return nullptr;
-    if (s) return preprocessing_impl(c, ai, gt);
-    return call2(fn.get(), ai, gt);
+    // return _tick_preprocessing(ai, game_time)   (its body, natively)
+    return preprocessing_impl(c, ai, gt);
 }
 
 PyObject* run_handler(int kind, const Ctx& c, PyObject* ai, PyObject* gt) {
@@ -4129,6 +3935,98 @@ int death_check(PyObject* ship) {
     const int t_dead = PyObject_IsTrue(dead.get());
     if (t_dead < 0) return -1;
     return (t_dying || t_dead) ? 1 : 0;
+}
+
+// ── the handler kind of a node type (Stage 5a Task 6a, spec R9) ───────────
+// Our design. A node's kind is the first stock node class of
+// engine.appc.ai its type subclasses, in `_resolve_dispatch`'s order
+// (BuilderAI, PreprocessingAI, ConditionalAI, PriorityListAI, SequenceAI,
+// RandomAI, PlainAI; `issubclass`, PyObject_IsSubclass), decided once per
+// type and cached: kNotStock for a type that subclasses none of them (a
+// test type), which alone is dispatched through `_DISPATCH_BY_TYPE` /
+// `_resolve_dispatch`. A handler put in `_DISPATCH_BY_TYPE` for a stock
+// type is not looked at. The cache holds a strong reference to each type
+// (plan P5): `aitree_kind_cache_clear()` drops them (the test reset).
+struct StockClass {
+    const char* name;
+    int kind;
+};
+constexpr StockClass kStockClasses[] = {
+    {"BuilderAI", kBuilder},       {"PreprocessingAI", kPreprocessing},
+    {"ConditionalAI", kConditional}, {"PriorityListAI", kPriorityList},
+    {"SequenceAI", kSequence},     {"RandomAI", kRandom},
+    {"PlainAI", kPlain},
+};
+constexpr std::size_t kStockCount = sizeof(kStockClasses) / sizeof(kStockClasses[0]);
+PyObject* g_stock_classes[kStockCount] = {};  // held for good
+std::unordered_map<PyObject*, int>* g_kind_cache = nullptr;  // type (owned) -> kind
+
+// The stock classes, imported once. 0, or -1 with an error (tried again
+// next time).
+int load_stock_classes() {
+    if (g_stock_classes[kStockCount - 1] != nullptr) return 0;
+    Ref mod(PyImport_ImportModule("engine.appc.ai"));
+    if (!mod) return -1;
+    PyObject* got[kStockCount] = {};
+    for (std::size_t i = 0; i < kStockCount; ++i) {
+        PyObject* cls = PyObject_GetAttrString(mod.get(), kStockClasses[i].name);
+        if (cls != nullptr && !PyType_Check(cls)) {
+            Py_DECREF(cls);
+            cls = nullptr;
+            PyErr_Format(PyExc_TypeError, "aitree: engine.appc.ai.%s is not a type",
+                         kStockClasses[i].name);
+        }
+        if (cls == nullptr) {
+            for (std::size_t k = 0; k < i; ++k) Py_DECREF(got[k]);
+            return -1;
+        }
+        got[i] = cls;
+    }
+    for (std::size_t i = 0; i < kStockCount; ++i) g_stock_classes[i] = got[i];
+    return 0;
+}
+
+// `type`'s handler kind (kNotStock for none), or -1 with an error set.
+int kind_of(PyObject* type) {
+    if (g_kind_cache != nullptr) {
+        auto it = g_kind_cache->find(type);
+        if (it != g_kind_cache->end()) return it->second;
+    }
+    if (load_stock_classes() < 0) return -1;
+    int kind = kNotStock;
+    for (std::size_t i = 0; i < kStockCount; ++i) {
+        const int r = PyObject_IsSubclass(type, g_stock_classes[i]);
+        if (r < 0) return -1;
+        if (r) {
+            kind = kStockClasses[i].kind;
+            break;
+        }
+    }
+    if (g_kind_cache == nullptr) g_kind_cache = new std::unordered_map<PyObject*, int>();
+    if (g_kind_cache->emplace(type, kind).second) Py_INCREF(type);
+    return kind;
+}
+
+// Drop every cached type (the map emptied first: a release may run Python).
+void kind_cache_clear() {
+    if (g_kind_cache == nullptr || g_kind_cache->empty()) return;
+    std::unordered_map<PyObject*, int> old;
+    old.swap(*g_kind_cache);
+    for (auto& entry : old) Py_DECREF(entry.first);
+}
+
+// The ai_driver global naming kind `kind`'s forwarder (`_tick_plain`, ...).
+PyObject* tick_name_of(const Names* n, int kind) {
+    switch (kind) {
+        case kPlain: return n->tick_plain;
+        case kPriorityList: return n->tick_priority_list;
+        case kSequence: return n->tick_sequence;
+        case kRandom: return n->tick_random;
+        case kConditional: return n->tick_conditional;
+        case kPreprocessing: return n->tick_preprocessing;
+        case kBuilder: return n->tick_builder;
+        default: return nullptr;
+    }
 }
 
 // _dispatch_ai's body. Owned status.
@@ -4243,44 +4141,52 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     }
     // node_type = type(ai)
     f.node_type = Ref(Py_NewRef(reinterpret_cast<PyObject*>(Py_TYPE(ai))));
-    // handler = _DISPATCH_BY_TYPE.get(node_type, _UNRESOLVED)
-    {
-        Ref table(load_global(c.g, n->dispatch_by_type));
-        if (!table) return nullptr;
-        Ref unresolved(load_global(c.g, n->unresolved));
-        if (!unresolved) return nullptr;
-        Ref v(dict_get(table.get(), f.node_type.get(), unresolved.get(), n));
-        if (!v) return nullptr;
-        table = Ref();
-        unresolved = Ref();
-        f.handler = std::move(v);
-    }
-    // if handler is _UNRESOLVED:
-    //     handler = _DISPATCH_BY_TYPE[node_type] = _resolve_dispatch(node_type)
-    {
-        bool unresolved;
+    // The handler kind, by type (spec R9; kind_of above). Only a type that
+    // is no stock node class reads `_DISPATCH_BY_TYPE` / `_resolve_dispatch`.
+    const int kind = kind_of(f.node_type.get());
+    if (kind < 0) return nullptr;
+    if (kind == kNotStock) {
+        // handler = _DISPATCH_BY_TYPE.get(node_type, _UNRESOLVED)
         {
-            Ref u(load_global(c.g, n->unresolved));
-            if (!u) return nullptr;
-            unresolved = f.handler.get() == u.get();
-        }
-        if (unresolved) {
-            Ref v;
-            {
-                Ref fn(load_global(c.g, n->resolve_dispatch));
-                if (!fn) return nullptr;
-                v = Ref(PyObject_CallOneArg(fn.get(), f.node_type.get()));
-                if (!v) return nullptr;
-            }
-            f.handler = Ref(Py_NewRef(v.get()));
             Ref table(load_global(c.g, n->dispatch_by_type));
             if (!table) return nullptr;
-            if (PyObject_SetItem(table.get(), f.node_type.get(), v.get()) < 0) return nullptr;
+            Ref unresolved(load_global(c.g, n->unresolved));
+            if (!unresolved) return nullptr;
+            Ref v(dict_get(table.get(), f.node_type.get(), unresolved.get(), n));
+            if (!v) return nullptr;
+            table = Ref();
+            unresolved = Ref();
+            f.handler = std::move(v);
         }
+        // if handler is _UNRESOLVED:
+        //     handler = _DISPATCH_BY_TYPE[node_type] = _resolve_dispatch(node_type)
+        {
+            bool unresolved;
+            {
+                Ref u(load_global(c.g, n->unresolved));
+                if (!u) return nullptr;
+                unresolved = f.handler.get() == u.get();
+            }
+            if (unresolved) {
+                Ref v;
+                {
+                    Ref fn(load_global(c.g, n->resolve_dispatch));
+                    if (!fn) return nullptr;
+                    v = Ref(PyObject_CallOneArg(fn.get(), f.node_type.get()));
+                    if (!v) return nullptr;
+                }
+                f.handler = Ref(Py_NewRef(v.get()));
+                Ref table(load_global(c.g, n->dispatch_by_type));
+                if (!table) return nullptr;
+                if (PyObject_SetItem(table.get(), f.node_type.get(), v.get()) < 0) return nullptr;
+            }
+        }
+        // if handler is None: return ai._status
+        if (f.handler.get() == Py_None) return return_status(ai, n, f);
     }
-    // if handler is None: return ai._status
-    if (f.handler.get() == Py_None) return return_status(ai, n, f);
     // if _AI_BREAKDOWN is not None: return _timed_dispatch(handler, ai, game_time)
+    // (a stock kind's handler is the ai_driver global `_tick_<kind>`, its
+    // forwarder, read by name here: a diagnostic path, see aitree.h)
     {
         bool timed;
         {
@@ -4289,6 +4195,11 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             timed = bd.get() != Py_None;
         }
         if (timed) {
+            if (kind != kNotStock) {
+                Ref h(load_global(c.g, tick_name_of(n, kind)));
+                if (!h) return nullptr;
+                f.handler = std::move(h);
+            }
             Ref r;
             {
                 Ref fn(load_global(c.g, n->timed_dispatch));
@@ -4300,10 +4211,9 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             return r.steal();
         }
     }
-    // return handler(ai, game_time)
-    const int kind = handler_kind(c, f.handler.get());
-    if (kind < 0) return nullptr;
-    Ref r(kind ? run_handler(kind, c, ai, gt) : call2(f.handler.get(), ai, gt));
+    // return handler(ai, game_time)   (a stock kind's body, natively)
+    Ref r(kind != kNotStock ? run_handler(kind, c, ai, gt)
+                            : call2(f.handler.get(), ai, gt));
     if (!r) return nullptr;
     f.release();
     return r.steal();
@@ -4387,14 +4297,7 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         // A std::bad_alloc from the native walk becomes MemoryError HERE, so
         // the `finally` below (the depth restore) still runs.
         try {
-            Ref fn(load_global(c.g, n->dispatch_ai));
-            if (fn) {
-                const int s = stock_fn(c, n->dispatch_ai, fn.get());
-                if (s > 0)
-                    value = Ref(dispatch_impl(c, ai, gt));
-                else if (s == 0)
-                    value = Ref(call2(fn.get(), ai, gt));
-            }
+            value = Ref(dispatch_impl(c, ai, gt));  // `_dispatch_ai`'s body
         } catch (const std::bad_alloc&) {
             value = Ref();
             PyErr_NoMemory();
@@ -4422,11 +4325,9 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         int go = PyObject_IsTrue(f.is_root.get());
         if (go < 0) return nullptr;
         if (go && ai != Py_None) {
-            if (reconcile_stmt(c, n->reconcile_focus, n->reached, ai, reconcile_focus_impl) < 0)
-                return nullptr;
+            if (reconcile_stmt(c, n->reached, ai, reconcile_focus_impl) < 0) return nullptr;
             if (flush_stmt(c) < 0) return nullptr;
-            if (reconcile_stmt(c, n->reconcile_active, n->reached_all, ai,
-                               reconcile_active_impl) < 0)
+            if (reconcile_stmt(c, n->reached_all, ai, reconcile_active_impl) < 0)
                 return nullptr;
         }
     }
@@ -4527,36 +4428,13 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     });
 }
 
-PyObject* condition_statuses(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2 || !PyDict_Check(args[1])) {
-        PyErr_SetString(PyExc_TypeError, "aitree_condition_statuses(ai, globals: dict)");
+PyObject* kind_cache_clear_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_kind_cache_clear()");
         return nullptr;
     }
-    return guarded([&]() -> PyObject* {
-        const Names* n = names();
-        if (n == nullptr) return nullptr;
-        ++g_s2_runs;
-        StockStatus stock;
-        if (stock_status_of(args[1], n, &stock) < 0) return nullptr;
-        return statuses_of(args[0], stock, n);
-    });
-}
-
-PyObject* any_condition(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2 || !PyDict_Check(args[1])) {
-        PyErr_SetString(PyExc_TypeError, "aitree_any_condition(ai, globals: dict)");
-        return nullptr;
-    }
-    return guarded([&]() -> PyObject* {
-        const Names* n = names();
-        if (n == nullptr) return nullptr;
-        ++g_s2_runs;
-        StockStatus stock;
-        if (stock_status_of(args[1], n, &stock) < 0) return nullptr;
-        const int any = any_condition_of(args[0], stock, n);
-        if (any < 0) return nullptr;
-        return Py_NewRef(any ? Py_True : Py_False);
-    });
+    kind_cache_clear();
+    Py_RETURN_NONE;
 }
 
 PyObject* conditional_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
@@ -4649,11 +4527,12 @@ PyObject* roster_count(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 }
 
 // aitree_run(name, globals, *args): the native body of one of ai_driver's
-// forwarders (its `_tick_plain`, `_dispatch_ai`, `_reconcile_focus`, ...).
-// The walk runs these inline while the module global is the stock forwarder;
-// the forwarder itself is what a patched wrapper (or a test, or ships.py)
-// reaches by calling the original, and it lands here. `name` is the Python
-// function's name; globals is ai_driver's module dict.
+// forwarders with a Python caller outside the walk (Stage 5a Task 6a): the
+// seven `_tick_*` handlers (`_resolve_dispatch`'s answers, which
+// `_timed_dispatch` and a foreign type's handler call) and
+// `_dispatch_lost_focus` (ships._deactivate_ai_tree). The walk itself runs
+// these bodies directly. `name` is the Python function's name; globals is
+// ai_driver's module dict.
 PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs < 2 || !PyUnicode_Check(args[0]) || !PyDict_Check(args[1])) {
         PyErr_SetString(PyExc_TypeError, "aitree_run(name, globals: dict, *args)");
@@ -4672,15 +4551,7 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         {"_tick_conditional", 2, kConditional},
         {"_tick_preprocessing", 2, kPreprocessing},
         {"_tick_builder", 2, kBuilder},
-        {"_dispatch_ai", 2, 0},
-        {"_dispatch_priority_child", 2, 0},
-        {"_queue_got_focus", 1, 0},
-        {"_focus_instance_of", 1, 0},
-        {"_retain_subtree_focus", 1, 0},
         {"_dispatch_lost_focus", 1, 0},
-        {"_reconcile_focus", 2, 0},
-        {"_reconcile_active", 2, 0},
-        {"_flush_pending_got_focus", 0, 0},
     };
     const Entry* e = nullptr;
     for (const Entry& cand : kEntries) {
@@ -4704,28 +4575,18 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         const Ctx c{args[1], n};
         PyObject* const* a = args + 2;
         if (e->kind != 0) return run_handler(e->kind, c, a[0], a[1]);
-        const std::string_view f = e->name;
-        if (f == "_dispatch_ai") return dispatch_impl(c, a[0], a[1]);
-        if (f == "_dispatch_priority_child") return dispatch_priority_child_impl(c, a[0], a[1]);
-        if (f == "_queue_got_focus") return queue_got_focus_impl(c, a[0]);
-        if (f == "_focus_instance_of") return focus_instance_of_impl(c, a[0]);
-        if (f == "_retain_subtree_focus") return retain_subtree_focus_impl(c, a[0]);
-        if (f == "_dispatch_lost_focus") return dispatch_lost_focus_impl(c, a[0]);
-        if (f == "_reconcile_focus") return reconcile_focus_impl(c, a[0], Ref(Py_NewRef(a[1])));
-        if (f == "_reconcile_active") return reconcile_active_impl(c, a[0], Ref(Py_NewRef(a[1])));
-        return flush_pending_impl(c);
+        return dispatch_lost_focus_impl(c, a[0]);
     });
 }
 
 PyMethodDef kDefs[] = {
     {"aitree_run", fast<run>(), METH_FASTCALL,
      "aitree_run(name, globals, *args): the native body of the ai_driver "
-     "forwarder `name` (_tick_plain, _dispatch_ai, _reconcile_focus, ...)."},
+     "forwarder `name` (a _tick_* handler, or _dispatch_lost_focus)."},
     {"aitree_tick_all", fast<tick_all>(), METH_FASTCALL,
      "aitree_tick_all(game_time, globals): ai_driver's per-tick roster and "
-     "sleep scheduling; each root walk is the native walk while ai_driver's "
-     "tick_ai is still the stock forwarder, else tick_ai is called; "
-     "`globals` is ai_driver's module dict."},
+     "sleep scheduling; each root walk is the native walk (ai_driver's "
+     "tick_ai is not looked up); `globals` is ai_driver's module dict."},
     {"aitree_note_due", fast<note_due>(), METH_FASTCALL,
      "aitree_note_due(when): record a node's next-update time in the walk in "
      "progress (ai_driver._note_due)."},
@@ -4748,19 +4609,18 @@ PyMethodDef kDefs[] = {
     {"aitree_eval_conditional", fast<eval_conditional>(), METH_FASTCALL,
      "aitree_eval_conditional(ai, eval_fn, args, globals) -> ai_driver's "
      "_eval_conditional: the pre-fold status, through the memo."},
-    {"aitree_condition_statuses", fast<condition_statuses>(), METH_FASTCALL,
-     "aitree_condition_statuses(ai, globals) -> "
-     "[c.GetStatus() for c in ai._conditions]."},
-    {"aitree_any_condition", fast<any_condition>(), METH_FASTCALL,
-     "aitree_any_condition(ai, globals) -> "
-     "any(c.GetStatus() != 0 for c in ai._conditions)."},
     {"aitree_tick", fast<tick>(), METH_FASTCALL,
      "aitree_tick(ai, game_time, globals): ai_driver's tick_ai (the native "
      "walk: _dispatch_ai and every stock _tick_* handler); `globals` is "
      "ai_driver's module dict."},
     {"aitree_walk_counts", fast<walk_counts>(), METH_FASTCALL,
      "aitree_walk_counts() -> (native walks started, then native runs of each "
-     "stock handler in ai_driver._STOCK_HANDLERS order)."},
+     "stock handler kind: plain, priority list, sequence, random, "
+     "conditional, preprocessing, builder)."},
+    {"aitree_kind_cache_clear", fast<kind_cache_clear_py>(), METH_FASTCALL,
+     "aitree_kind_cache_clear(): drop the walk's per-type handler-kind cache "
+     "(it holds a strong reference to each node type it has seen; the test "
+     "suite's per-test reset calls this)."},
     {"aitree_set_phase_key_fn", fast<set_phase_key_fn>(), METH_FASTCALL,
      "aitree_set_phase_key_fn(fn_or_None): TEST-ONLY. With a callable, the "
      "walk's avoidance phase factor keys on fn(node), where "

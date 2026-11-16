@@ -775,7 +775,9 @@ def _native_conditional_counts():
 
 def _native_walk_counts():
     """(native walks started, (native runs of each stock handler kind, in
-    ai_driver._STOCK_HANDLERS order)) in this process (``aitree_walk_counts``).
+    aitree_walk_counts' order: plain, priority list, sequence, random,
+    conditional, preprocessing, builder)) in this process
+    (``aitree_walk_counts``).
     Read around a side to prove which walk ran."""
     import _dauntless_host
     ticks, *kinds = _dauntless_host.aitree_walk_counts()
@@ -945,7 +947,7 @@ def run_walk_diff(scene, ticks, warm_ticks=0, aba=False):
     native walk. The native side's counts are on the returned record as
     ``native_entries`` (``native_s2``, ``stock_status_reads``,
     ``native_walk``, ``native_handlers``: per stock handler kind, in
-    ``ai_driver._STOCK_HANDLERS`` order; ``native_reconcile``: native runs of
+    ``aitree_walk_counts``' order; ``native_reconcile``: native runs of
     _reconcile_focus, _flush_pending_got_focus, _reconcile_active;
     ``activation_skips``: stock SetActive / SetInactive calls skipped as
     no-edge).

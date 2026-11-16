@@ -40,6 +40,7 @@ from engine.appc.subsystems import (  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from engine.rocks import motion as rock_motion  # noqa: E402
 from engine.rocks.rock import RockClass_Create  # noqa: E402
+from tests.helpers import ai_walk_spy  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.viewed_set import release_viewed_set, viewed_set  # noqa: E402
 
@@ -141,10 +142,6 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     assert "_nslot" in kept.__dict__
     nm.reset()
     spy = _Spy(monkeypatch)
-    walked = []
-    real_tick_ai = ai_driver.tick_ai
-    monkeypatch.setattr(ai_driver, "tick_ai",
-                        lambda ai, t: walked.append(ai) or real_tick_ai(ai, t))
     p_gone, p_rock, p_kept = _pose(gone), _pose(rock), _pose(kept)
 
     # Motion and rock drift: the ship and the rock hold still.
@@ -162,11 +159,15 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     assert native_subsystems.articulation_refusals()["no_row"] == 1
     assert "articulation_python_ticks" not in native_subsystems.counts()
 
-    # AI: the tree is not walked.
+    # AI: the tree is not walked (the roster's walks seen where it makes
+    # them, tests/helpers/ai_walk_spy.py); Kept's is.
+    kept.SetAI(PlainAI())
+    walked = []
+    ai_walk_spy.watch_roster_walks(monkeypatch, [gone, kept], walked.append)
     ai_driver.reset_roster_refusals()
     ai_driver.tick_all_ai(1.0)
     assert ai_driver.roster_refusals() == {"no_row": 1}
-    assert gone.GetAI() not in walked
+    assert walked == [kept]
 
     # Collisions: the ship and the rock are left out of the frame, which
     # still runs natively.

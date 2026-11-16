@@ -80,8 +80,9 @@ _pending_got_focus: list = []
 #
 # With the native walker (aitree.cc) the breakdown costs a Python frame per
 # node: when it is on, the native _dispatch_ai hands each handler to the
-# Python _timed_dispatch below, which calls the handler's forwarder (which
-# runs the native body). The walk's results are identical, and the self-times
+# Python _timed_dispatch below (a stock node's handler is the `_tick_<kind>`
+# global, read by name at that dispatch), which calls the handler's forwarder
+# (which runs the native body). The walk's results are identical, and the self-times
 # are those of the native handler bodies plus that forwarder frame, so read
 # them as relative weights, never as the cost of the walk with the breakdown
 # off (aitree.h says the same).
@@ -207,14 +208,21 @@ def ai_breakdown_report(ticks: int = 0) -> str:
 # is ORDER-SENSITIVE -- a class that is both a BuilderAI and a PreprocessingAI
 # must resolve to builder, as it did before) is what populates the cache, so
 # whatever it would have chosen is what gets stored.
-# [ship, is_out_of_action] for the CURRENT root tick only; see _dispatch_ai.
+# [ship, is_out_of_action] for the CURRENT root tick only; see aitree.cc
+# dispatch_impl (`_dispatch_ai`'s body).
 _ooa_cache: list = [None, False]
 
 
+# Since Stage 5a Task 6a (spec R9) the native walk reads this only for a node
+# type that subclasses none of the seven stock node classes (a test type): a
+# stock type's handler is its kind, decided natively once per type
+# (aitree.cc kind_of, cleared by aitree_kind_cache_clear), and an entry here
+# for a stock type is not looked at.
 _DISPATCH_BY_TYPE: dict = {}
 
 # "Nothing stored for this type yet" -- distinct from the stored None that
-# _resolve_dispatch returns for a type matching no handler. See _dispatch_ai.
+# _resolve_dispatch returns for a type matching no handler. See aitree.cc
+# dispatch_impl.
 _UNRESOLVED = object()
 
 
@@ -353,12 +361,12 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # ── The condition evaluation (native; GetStatus's stock shape) ──────────────
 #
 # The condition evaluation is native (native/src/host/aitree.cc:
-# aitree_refresh_conditional, aitree_eval_conditional, aitree_condition_
-# statuses, aitree_any_condition). The public names (_refresh_conditional_
-# status, _eval_conditional, _condition_statuses, _any_condition) forward to
-# those bindings, so a test patching one of them is honoured by the walk. The
-# Python reference they were proven against is the frozen test oracle,
-# tests/helpers/ai_walker_oracle.py.
+# aitree_refresh_conditional, aitree_eval_conditional). The public names
+# _refresh_conditional_status and _eval_conditional forward to those
+# bindings, for Python callers; the walk runs the same bodies without
+# looking either name up, so a patch of one is not seen by the walk (Stage
+# 5a Task 6a, spec R8 class i). The Python reference they were proven
+# against is the frozen test oracle, tests/helpers/ai_walker_oracle.py.
 #
 # A stock condition's GetStatus is TGCondition's own `return self._status`.
 # The native code reads `_status` directly, without the call, only when
@@ -775,10 +783,11 @@ def _aitree(name):
 # _note_due(when): record a node's next-update time during the walk in
 # progress, into the walk's min-due slot (`if when < slot: slot = when`; the
 # slot holds the very object given, so an int due time stays an int). NATIVE
-# since phase 6 AI part 4 task 2, so the native roster reads the slot directly;
-# the native walk reaches it through this name, looked up at each call, so a
-# monkeypatched _note_due is still what the walk calls (the test oracle, in
-# tests/helpers/ai_walker_oracle.py, does the same).
+# since phase 6 AI part 4 task 2, so the native roster reads the slot directly.
+# The native walk runs that body itself, with no lookup of this name (Stage 5a
+# Task 6a, spec R8 class i): this name is the Python entry point into the
+# slot, and what the frozen test oracle (tests/helpers/ai_walker_oracle.py)
+# calls.
 #
 # Called from every site that gates on game_time >= _next_update_time and can
 # still ACT on that gate, so the tree's sleep can never outlast the soonest
@@ -805,10 +814,8 @@ _aitree_tick_all = _aitree("aitree_tick_all")
 # The native condition evaluation (see _STOCK_CONDITION_GETSTATUS).
 _aitree_refresh_conditional = _aitree("aitree_refresh_conditional")
 _aitree_eval_conditional = _aitree("aitree_eval_conditional")
-_aitree_condition_statuses = _aitree("aitree_condition_statuses")
-_aitree_any_condition = _aitree("aitree_any_condition")
 # The native walk (aitree_tick): tick_ai, _dispatch_ai and every stock
-# _tick_* handler. See _STOCK_WALK.
+# _tick_* handler.
 _aitree_tick = _aitree("aitree_tick")
 _GLOBALS = globals()
 
@@ -817,30 +824,43 @@ def _note_due_ret(when: float) -> bool:
     """_note_due in expression position; always True so it can be AND-ed into
     an existing condition without changing it.
 
-    Stays Python on purpose: it calls _note_due through the module global, so a
-    monkeypatched _note_due is honoured at this site too (a native twin would
-    have to re-check the global on every call to do the same)."""
+    The native walk runs this body itself (aitree.cc `note_due_ret_test`),
+    with no lookup of this name or of _note_due (Stage 5a Task 6a, spec R8
+    class i). It stays defined, by name, as the frozen oracle's callee and
+    for the scheduler-invariant scans (spec R7)."""
     _note_due(when)
     return True
 
 
-# ── The AI tree walker is native; these names forward to it ─────────────────
+# ── The AI tree walker is native; these names are its Python entry points ───
 #
 # The tree is walked in C++ (native/src/host/aitree.{h,cc}) over the live
 # Python node objects in ai.py; Python stays the only authority for node
-# state. The walk itself runs a driver function's body natively only while
-# the module global of that name is the stock FORWARDER below, so the name
-# stays what it always was: a patch point. A test or mod may wrap or replace
-# any of them (the native walk then CALLS the replacement, at the point the
-# old Python walker called it), and a wrapper calling the original lands in
-# the forwarder, which runs the native body (aitree_run).
+# state. The walk runs every driver body natively and looks none of the
+# names below up (native App layer Stage 5a Task 6a, spec R1 and R8 class i;
+# our design: the SDK references neither ai_driver nor these names): a patch
+# of one of them is not seen by the walk. A stock node type (the seven
+# classes `_resolve_dispatch` names) is dispatched by its kind (spec R9);
+# only a type that is none of them (a test type) goes through
+# _DISPATCH_BY_TYPE / _resolve_dispatch, whose handler is called.
+#
+# What stays here is what a Python caller outside the walk uses: the roster
+# and walk entry points (tick_all_ai, tick_ai), the seven `_tick_*` handlers
+# (`_resolve_dispatch` answers them, the DAUNTLESS_AI_BREAKDOWN
+# `_timed_dispatch` calls them, the oracle and a foreign type's handler may
+# too), `_dispatch_lost_focus` (ships._deactivate_ai_tree) and the two S2
+# entry points. The forwarders with no Python caller (`_dispatch_ai`, the
+# focus helpers, the reconcilers, `_dispatch_priority_child`,
+# `_condition_statuses`, `_any_condition`) are gone with the gates that read
+# them.
 #
 # The Python walker that used to stand behind these names is gone from the
 # engine (Mark, 2026-11-07: ported code keeps no permanent Python copy). It
 # is frozen as a test oracle, tests/helpers/ai_walker_oracle.py, which the
 # differential harness (tests/helpers/ai_walk_diff.py) runs on its "Python
-# side". Adding a node type or a hook to the walk means adding it to the
-# native walker, or dispatching it to Python through _DISPATCH_BY_TYPE.
+# side"; `oracle.install` binds the names it needs. Adding a node type or a
+# hook to the walk means adding it to the native walker, or dispatching it
+# to Python through _DISPATCH_BY_TYPE.
 _aitree_run = _aitree("aitree_run")
 
 
@@ -905,14 +925,11 @@ def release_root_scratch() -> bool:
 
 
 def tick_ai(ai, game_time: float) -> int:
-    """Tick one AI subtree (the native walk). Every caller -- the rosters, the
-    handlers, a script -- comes through this name, so a test patching
-    ``tick_ai`` is honoured."""
+    """Tick one AI subtree (the native walk): the Python entry point (a
+    script, a test, a foreign type's handler). The roster and the walk run
+    the same body without looking this name up, so a patch of it is not
+    seen by them (Stage 5a Task 6a)."""
     return _aitree_tick(ai, game_time, _GLOBALS)
-
-
-def _dispatch_ai(ai, game_time: float) -> int:
-    return _aitree_run("_dispatch_ai", _GLOBALS, ai, game_time)
 
 
 def _tick_plain(ai, game_time: float) -> int:
@@ -943,25 +960,6 @@ def _tick_builder(ai, game_time: float) -> int:
     return _aitree_run("_tick_builder", _GLOBALS, ai, game_time)
 
 
-def _dispatch_priority_child(child, game_time: float) -> int:
-    return _aitree_run("_dispatch_priority_child", _GLOBALS, child, game_time)
-
-
-def _queue_got_focus(node) -> None:
-    return _aitree_run("_queue_got_focus", _GLOBALS, node)
-
-
-def _focus_instance_of(node):
-    """The Python script instance that carries a node's focus hooks
-    (_script_instance of a PlainAI, _preprocessing_instance of a
-    PreprocessingAI)."""
-    return _aitree_run("_focus_instance_of", _GLOBALS, node)
-
-
-def _retain_subtree_focus(ai) -> None:
-    return _aitree_run("_retain_subtree_focus", _GLOBALS, ai)
-
-
 def _dispatch_lost_focus(node) -> None:
     """Call the node's script instance's LostFocus() (if any) and clear the
     focus latches so a later re-entry re-fires GotFocus(). Also called by
@@ -969,72 +967,12 @@ def _dispatch_lost_focus(node) -> None:
     return _aitree_run("_dispatch_lost_focus", _GLOBALS, node)
 
 
-def _reconcile_focus(root_ai, reached) -> None:
-    return _aitree_run("_reconcile_focus", _GLOBALS, root_ai, reached)
-
-
-def _flush_pending_got_focus() -> None:
-    return _aitree_run("_flush_pending_got_focus", _GLOBALS)
-
-
-def _reconcile_active(root_ai, reached) -> None:
-    return _aitree_run("_reconcile_active", _GLOBALS, root_ai, reached)
-
-
 def _refresh_conditional_status(ai: ConditionalAI) -> None:
     _aitree_refresh_conditional(ai, _GLOBALS)
 
 
-def _condition_statuses(ai: ConditionalAI) -> list:
-    return _aitree_condition_statuses(ai, _GLOBALS)
-
-
-def _any_condition(ai: ConditionalAI) -> bool:
-    return _aitree_any_condition(ai, _GLOBALS)
-
-
 def _eval_conditional(ai, eval_fn, args):
     return _aitree_eval_conditional(ai, eval_fn, args, _GLOBALS)
-
-
-# ── The native walk's stock identities ──────────────────────────────────────
-#
-# The native walk (aitree_tick) runs a driver function's body natively only
-# while the module global of that name is still the function defined above,
-# with its own code, as captured here at import; anything else in its place
-# (a monkeypatch, a wrapper, a reassigned __code__) is CALLED, at the point
-# the Python walker would call it. Each global is read at the moment the
-# Python walker reads it, so a patch made mid-walk is honoured too.
-#
-# _STOCK_WALK: global name -> (function, its code at import). The forwarders
-# (tick_ai, the four condition-evaluation names, the reconcilers, ...) are
-# inlined natively only while they are stock and, for the ones that name a
-# separate binding, the binding they would call is still the native one;
-# otherwise the forwarder itself is called.
-#
-# _STOCK_HANDLERS: a stock _tick_* handler -> (its native kind, its code). A
-# handler found in _DISPATCH_BY_TYPE (or returned by _resolve_dispatch) runs
-# natively only when it is one of these, unchanged. The kinds are the native
-# walk's handler numbers (aitree.cc, `enum Kind`), in this order.
-# _note_due_ret is the one stock name that is still a Python body (two
-# statements, see its docstring); everything else here forwards to native.
-def _stock(fn):
-    return fn, fn.__code__
-
-
-_STOCK_WALK = {
-    fn.__name__: _stock(fn) for fn in (
-        tick_ai, _dispatch_ai, _tick_preprocessing, _dispatch_priority_child,
-        _queue_got_focus, _focus_instance_of, _retain_subtree_focus,
-        _note_due_ret, _refresh_conditional_status, _condition_statuses,
-        _any_condition, _eval_conditional, _reconcile_focus,
-        _dispatch_lost_focus, _flush_pending_got_focus, _reconcile_active)
-}
-_STOCK_HANDLERS = {
-    fn: (kind, fn.__code__) for kind, fn in enumerate((
-        _tick_plain, _tick_priority_list, _tick_sequence, _tick_random,
-        _tick_conditional, _tick_preprocessing, _tick_builder), start=1)
-}
 
 
 # The stock ArtificialIntelligence.SetActive / SetInactive, for the native

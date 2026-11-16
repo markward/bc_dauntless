@@ -50,6 +50,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem)
 from engine.appc.transform_store import get_store  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
+from tests.helpers import ai_walk_spy  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
@@ -199,30 +200,33 @@ def _trace(name, ai, monkeypatch):
     ai_seen = [0]
     disorder = []
     real_all = ai_driver.tick_all_ai
-    real_ta = ai_driver.tick_ai
+
+    def walk_spy(sh):
+        # A root walk of `sh`'s tree, seen where the roster makes it (its
+        # GetAI call, tests/helpers/ai_walk_spy.py; Stage 5a Task 6a: the
+        # roster no longer looks tick_ai up).
+        if walk["roster"]:
+            ai_seen[0] += 1
+            try:
+                walk["at"] = walk["roster"].index(id(sh), walk["at"]) + 1
+            except ValueError:
+                disorder.append((sh.GetName(), len(ticks)))
 
     def all_spy(game_time):
         got = _h.combat_roster("non_rock_ships")
         check(got)
         walk["roster"] = [id(o) for o, _ in got]
         walk["at"] = 0
+        # Watched before the roster runs (a ship already watched is not
+        # wrapped again).
+        ai_walk_spy.watch_roster_walks(monkeypatch, [o for o, _ in got],
+                                       walk_spy)
         try:
             return real_all(game_time)
         finally:
             walk["roster"] = []
-
-    def ta_spy(ai_obj, game_time):
-        sh = ai_obj.GetShip()
-        if sh is not None and walk["roster"] and sh.GetAI() is ai_obj:
-            ai_seen[0] += 1
-            try:
-                walk["at"] = walk["roster"].index(id(sh), walk["at"]) + 1
-            except ValueError:
-                disorder.append((sh.GetName(), len(ticks)))
-        return real_ta(ai_obj, game_time)
     if ai:
         monkeypatch.setattr(ai_driver, "tick_all_ai", all_spy)
-        monkeypatch.setattr(ai_driver, "tick_ai", ta_spy)
     golden_fight.run_scene(name, golden_fight.SCENES[name].arm)
     motion = hashlib.sha256(json.dumps(ticks).encode()).hexdigest()
     return motion, ai_seen[0], disorder, bad
@@ -308,19 +312,10 @@ def test_the_drift_tractor_and_publish_walks_leave_every_refcount():
     assert _refcounts(watched) == before
 
 
-_owner = {}
-
-
 def _ai_ship(name, pSet, pos):
     ship = _ship(name, pSet, pos)
-    ai = PlainAI()
-    ship.SetAI(ai)
-    _owner[id(ai)] = weakref.ref(ship)
+    ship.SetAI(PlainAI())
     return ship
-
-
-def _ship_of(ai):
-    return _owner[id(ai)]()
 
 
 def test_the_ai_roster_holds_only_the_ship_it_ticks(monkeypatch):
@@ -340,14 +335,13 @@ def test_the_ai_roster_holds_only_the_ship_it_ticks(monkeypatch):
 
     before = [measure(a), measure(b), measure(c)]
     during = []
-    real = ai_driver.tick_ai
 
-    def spy(ai, game_time):
-        ship = _ship_of(ai)
+    def spy(ship):
+        # At the roster's GetAI call before the ship's walk
+        # (tests/helpers/ai_walk_spy.py).
         during.append((ship.GetName(), measure(ship)))
-        return real(ai, game_time)
 
-    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    ai_walk_spy.watch_roster_walks(monkeypatch, [a, b, c], spy)
     ai_driver.tick_all_ai(1.0)
     assert during == list(zip(["A", "B", "C"], before))
 
@@ -552,19 +546,19 @@ def test_a_ship_collected_mid_ai_walk_is_not_ticked(monkeypatch):
     d = _ai_ship("D", pSet, (15.0, 0.0, 0.0))
     gone = weakref.ref(pSet.GetObject("B"))
     ticked = []
-    real = ai_driver.tick_ai
 
-    def spy(ai, game_time):
-        ship = _ship_of(ai)
+    def spy(ship):
+        # At the roster's GetAI call before the ship's walk
+        # (tests/helpers/ai_walk_spy.py; it holds the ship weakly).
         ticked.append(ship.GetName())
         if ship is a:
             pSet.DeleteObjectFromSet("B")
             pSet.RemoveObjectFromSet("C")       # alive: the test holds it
             gc.collect()
             assert gone() is None
-        return real(ai, game_time)
 
-    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    ai_walk_spy.watch_roster_walks(
+        monkeypatch, [a, pSet.GetObject("B"), c, d], spy)
     ai_driver.tick_all_ai(1.0)
     assert ticked == ["A", "C", "D"]
     assert ai_driver.roster_refusals() == {"no_row": 0}
@@ -582,16 +576,15 @@ def test_a_rowless_ship_leaving_every_set_mid_ai_walk_is_counted(monkeypatch):
     r = _ai_ship("R", pSet, (5.0, 0.0, 0.0))
     forget_row(r)
     ticked = []
-    real = ai_driver.tick_ai
 
-    def spy(ai, game_time):
-        ship = _ship_of(ai)
+    def spy(ship):
+        # At the roster's GetAI call before the ship's walk
+        # (tests/helpers/ai_walk_spy.py).
         ticked.append(ship.GetName())
         if ship is a:
             pSet.RemoveObjectFromSet("R")       # alive: the test holds it
-        return real(ai, game_time)
 
-    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    ai_walk_spy.watch_roster_walks(monkeypatch, [a, r], spy)
     before = ai_driver.roster_refusals()["no_row"]
     ai_driver.tick_all_ai(1.0)
     assert ticked == ["A"]
@@ -618,10 +611,10 @@ def test_a_stranger_at_a_collected_ships_address_is_not_ticked_in_its_place(
     gone = weakref.ref(pSet.GetObject("B"))
     ticked = []
     made = []
-    real = ai_driver.tick_ai
 
-    def spy(ai, game_time):
-        ship = _ship_of(ai)
+    def spy(ship):
+        # At the roster's GetAI call before the ship's walk
+        # (tests/helpers/ai_walk_spy.py; it holds the ship weakly).
         ticked.append(ship.GetName())
         if ship is a and not made:
             pSet.DeleteObjectFromSet("B")
@@ -635,14 +628,13 @@ def test_a_stranger_at_a_collected_ships_address_is_not_ticked_in_its_place(
                 if id(cand) == old_id:
                     cand.__init__()
                     cand.SetName("X")
-                    ai_x = PlainAI()
-                    cand.SetAI(ai_x)
-                    _owner[id(ai_x)] = weakref.ref(cand)
+                    cand.SetAI(PlainAI())
                     later.AddObjectToSet(cand, "X")
+                    ai_walk_spy.watch_roster_walks(monkeypatch, [cand], spy)
                     break
-        return real(ai, game_time)
 
-    monkeypatch.setattr(ai_driver, "tick_ai", spy)
+    ai_walk_spy.watch_roster_walks(
+        monkeypatch, [a, pSet.GetObject("B"), c], spy)
     ai_driver.tick_all_ai(1.0)
     if not made or id(made[-1]) != old_id:
         pytest.skip("CPython did not reuse the collected ship's address")

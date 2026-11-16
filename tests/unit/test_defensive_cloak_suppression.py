@@ -5,16 +5,9 @@ import App
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import CloakingSubsystem, HullSubsystem
 from engine.appc import defensive_cloak
+from engine.appc.ai import PlainAI
 from engine.appc.ai_driver import tick_all_ai
-
-
-class _CountingAI:
-    """Minimal AI marker whose GetShip()/tick is observable."""
-    def __init__(self, ship):
-        self._ship = ship
-        self.ticks = 0
-    def GetShip(self):
-        return self._ship
+from tests.helpers import ai_walk_spy
 
 
 def _reset():
@@ -29,24 +22,24 @@ def test_defensive_ship_sdk_ai_is_suppressed(monkeypatch):
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
     pSet.AddObjectToSet(ship, "S1")
-    ai = _CountingAI(ship)
+    ai = PlainAI(ship, "Counting")
     ship.SetAI(ai)
 
-    # Count tick_ai dispatches per ship via monkeypatch on the driver's tick_ai.
-    import engine.appc.ai_driver as drv
+    # The roster's walks of this ship, seen where the roster makes them
+    # (tests/helpers/ai_walk_spy.py: its GetAI call before each root walk).
     seen = []
-    monkeypatch.setattr(drv, "tick_ai", lambda a, game_time: seen.append(a) or 0)
+    ai_walk_spy.watch_roster_walks(monkeypatch, [ship], seen.append)
 
     # NORMAL: ship's AI is ticked.
     tick_all_ai(game_time=0.0)
-    assert ai in seen
+    assert seen == [ship]
 
     # DEFENSIVE (the row's def_hiding): ship's AI is skipped.
     import _dauntless_host as h
     h.combat_defensive_cloak_set(ship.__dict__["_nslot"], 1, 0.0, None)
     seen.clear()
     tick_all_ai(game_time=1.0)
-    assert ai not in seen
+    assert seen == []
     _reset()
 
 

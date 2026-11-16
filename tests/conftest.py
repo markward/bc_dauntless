@@ -1732,16 +1732,24 @@ def _reset_leakable_engine_globals_body():
     except Exception:
         pass
     # Same leak class, same key (a class): ai_driver._DISPATCH_BY_TYPE caches
-    # the resolved AI handler per node type for the whole process. Two AI test
-    # modules install a stand-in handler for their own node class, and a third
-    # (test_ai_scheduler_invariants) wraps the real _tick_plain to count walks —
-    # any of those surviving into an unrelated later test silently replaces the
-    # driver's dispatch. Production repopulates it lazily on the next visit, so
-    # clearing costs one isinstance chain per node type.
+    # the resolved AI handler per (foreign, since Stage 5a Task 6a) node type
+    # for the whole process. AI test modules install a stand-in handler for
+    # their own node class; one surviving into an unrelated later test
+    # silently replaces the driver's dispatch. Production repopulates it
+    # lazily on the next visit, so clearing costs one isinstance chain per
+    # node type. The native walk's per-type handler-kind cache (spec R9) holds
+    # a strong reference to every node type it has seen, a test's own
+    # classes included (plan P5): cleared beside it.
     try:
         from engine.appc import ai_driver as _ai_driver
         _ai_driver._DISPATCH_BY_TYPE.clear()
     except Exception:
+        pass
+    try:
+        import _dauntless_host as _h_kind
+        if hasattr(_h_kind, "aitree_kind_cache_clear"):
+            _h_kind.aitree_kind_cache_clear()
+    except ImportError:
         pass
     # The AI walk's TEST-ONLY phase-key hook (Stage 5a Task 5,
     # aitree_set_phase_key_fn): k1_fight._deterministic_loop sets it and its

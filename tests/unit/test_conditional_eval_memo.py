@@ -651,53 +651,49 @@ def test_eval_conditional_returns_the_pre_fold_answer():
     assert _eval_conditional(ai, EvalFunc, [1]) == 1
 
 
-def test_a_patched_eval_conditional_is_called_by_the_refresh(monkeypatch):
-    """The refresh calls _eval_conditional through the module, so a patch
-    is honoured by both walkers."""
-    seen = []
-
-    def fake(ai, fn, args):
-        seen.append(list(args))
-        return US_DONE
-    monkeypatch.setattr(ai_driver, "_eval_conditional", fake)
-    ai = _conditional([_Cond(1), _Cond(0)], lambda a, b: US_ACTIVE)
-    _refresh_conditional_status(ai)
-    assert seen == [[1, 0]] and ai._status == US_DONE
-
-
-def test_tick_conditional_reads_and_evaluates_through_s2(walker):
+def test_tick_conditional_reads_and_evaluates_through_s2(walker, monkeypatch):
     """_tick_conditional's status reads: the EvalFunc path and the
-    any-non-zero path, with the contained AI ticked only when ACTIVE."""
+    any-non-zero path, with the contained AI ticked only when ACTIVE. The
+    contained AI is a foreign node type whose `_DISPATCH_BY_TYPE` handler
+    records each walk of it (both walkers dispatch a foreign type through
+    that table; the native walk does not look `tick_ai` up, Stage 5a Task
+    6a)."""
     from engine.appc.ai_driver import _tick_conditional
 
     class _Child:
+        _has_focus = False
+        _contained_ai = None
+
         def __init__(self):
             self._status = US_ACTIVE
 
+        def SetActive(self):
+            pass
+
+        def SetInactive(self):
+            pass
+
     ticked = []
+    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Child,
+                        lambda node, t: ticked.append(node) or US_ACTIVE)
     monkey_child = _Child()
     c = TGCondition()
     ai = _conditional([c], lambda a, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT:
                       ACTIVE if a else DORMANT)
     ai._contained_ai = monkey_child
-    real_tick = ai_driver.tick_ai
-    ai_driver.tick_ai = lambda node, t: ticked.append(node) or US_ACTIVE
-    try:
-        before = _native_counts()
-        assert _tick_conditional(ai, 0.0) == US_DORMANT and ticked == []
-        c._status = 1
-        assert _tick_conditional(ai, 0.0) == US_ACTIVE and ticked == [
-            monkey_child]
-        bare = ConditionalAI()
-        assert _tick_conditional(bare, 0.0) == US_DORMANT
-        bare.AddCondition(_Cond(0))
-        bare.AddCondition(c)
-        bare._contained_ai = monkey_child
-        assert _tick_conditional(bare, 0.0) == US_ACTIVE
-        assert ticked == [monkey_child, monkey_child]
-        after = _native_counts()
-    finally:
-        ai_driver.tick_ai = real_tick
+    before = _native_counts()
+    assert _tick_conditional(ai, 0.0) == US_DORMANT and ticked == []
+    c._status = 1
+    assert _tick_conditional(ai, 0.0) == US_ACTIVE and ticked == [
+        monkey_child]
+    bare = ConditionalAI()
+    assert _tick_conditional(bare, 0.0) == US_DORMANT
+    bare.AddCondition(_Cond(0))
+    bare.AddCondition(c)
+    bare._contained_ai = monkey_child
+    assert _tick_conditional(bare, 0.0) == US_ACTIVE
+    assert ticked == [monkey_child, monkey_child]
+    after = _native_counts()
     assert (after[0] > before[0]) == (walker == "native")
 
 

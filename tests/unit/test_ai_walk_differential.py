@@ -621,7 +621,12 @@ def test_nested_root_walk_from_focus_and_update_hooks():
     assert nested("script.Update") >= 1        # a non-root walk from Update
 
 
-# ── a node type outside the stock set, and a patched stock handler ───────────
+# ── a node type outside the stock set ────────────────────────────────────────
+#
+# Since Stage 5a Task 6a (spec R9) a stock node type is dispatched by its
+# kind and a handler in _DISPATCH_BY_TYPE for it is not looked at
+# (tests/unit/test_stage5a_walk_seams.py); a foreign type still goes through
+# _DISPATCH_BY_TYPE on both sides.
 
 def _injected_scene(mp):
     drv = _driver()
@@ -642,13 +647,6 @@ def _injected_scene(mp):
         return ai._status
 
     mp.setitem(drv._DISPATCH_BY_TYPE, Gate, gate_handler)
-    PlainAI = _ai().PlainAI
-    stock = drv._tick_plain
-
-    def patched_plain(ai, game_time):
-        awd.mark(owner, "gate", "PlainAI")
-        return stock(ai, game_time)
-    mp.setitem(drv._DISPATCH_BY_TYPE, PlainAI, patched_plain)
 
     ship = _ship()
     leaf = _leaf(ship, "Leaf", interval=0.05, done_after=40)
@@ -657,13 +655,13 @@ def _injected_scene(mp):
     return _scene_of(mp, [ship])
 
 
-def test_injected_node_type_and_patched_stock_handler_are_honoured():
+def test_an_injected_node_type_is_honoured():
     rec = awd.run_walk_diff(_injected_scene, 120)
-    # Gate handler + patched PlainAI handler each mark every run.
+    # The Gate handler marks every run.
     walks = _count(rec, "script.Update")
     assert walks >= 20, rec.calls()
     marks = Counter(_marks(rec, "gate"))
-    assert marks[("Gate",)] >= walks and marks[("PlainAI",)] >= walks, marks
+    assert marks[("Gate",)] >= walks and set(marks) == {("Gate",)}, marks
 
 
 # ── the roster and its sleep scheduling (Task 2: native roster) ─────────────
@@ -1217,28 +1215,29 @@ def test_roster_locals_are_released_where_python_releases_them():
 
 
 def _root_lifetime_scene(mp):
-    """The `ai` local itself. A real root walk keeps the root alive in the
-    driver's per-root scratch until the next root walk, which masks when
-    the roster lets go, so here the probe roots skip the walk (tick_ai is
-    replaced for them, read per call by both rosters). A: its root ends and
-    is ClearAI'd. B: its root ends after installing a successor (the
-    not-still-installed path); its GetAI marks itself, so the release of A's
-    root is pinned from below too. C: a real tree after both."""
+    """A cleared or replaced root's release. The probe roots are a foreign
+    type whose _DISPATCH_BY_TYPE handler ends them at once (Stage 5a Task
+    6a: neither roster looks tick_ai up, so the roots are walked). A: its
+    root ends and is ClearAI'd. B: its root ends after installing a
+    successor (the not-still-installed path); its GetAI marks itself, so the
+    release of A's root is pinned from below too. C: a real tree after both.
+    A root walk keeps the root in the driver's per-root scratch
+    (`_reached_this_tick_all`) until the next root walk rebinds it, so A's
+    root is released at the start of B's root walk: the walk-state release,
+    which follows (and so masks) the roster's `ai` local release at B's
+    GetAI."""
     drv = _driver()
-    real_tick_ai = drv.tick_ai
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     made = {"n": 0}
     owner = awd.current()
 
-    def tick_ai(ai, game_time):
-        if not isinstance(ai, _ProbeRoot):
-            return real_tick_ai(ai, game_time)
+    def handler(ai, game_time):
         if ai._name.startswith("PB"):
             made["n"] += 1
             b.SetAI(_ProbeRoot(9_200_010 + made["n"], "PB%d" % made["n"],
                                None))
         return US_DONE
-    mp.setattr(drv, "tick_ai", tick_ai)
+    mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
     a.SetAI(_ProbeRoot(9_200_001, "PA", None))
     b.SetAI(_ProbeRoot(9_200_002, "PB0", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
@@ -1255,9 +1254,10 @@ def test_roster_releases_a_cleared_or_replaced_root_where_python_does():
     rec = awd.run_walk_diff(_root_lifetime_scene, 4)
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
-    # Python's `ai` holds A's cleared root until B's GetAI rebinds it: after
-    # B's GetAI (so after A's ClearAI returned), before B's root (walked
-    # next) calls SetAI.
+    # Python's `ai` lets A's cleared root go at B's GetAI, and the walk state
+    # (`_reached_this_tick_all`) at B's root walk's start: so after B's
+    # GetAI (so after A's ClearAI returned), before B's root's handler
+    # calls SetAI.
     a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
                            None))
     b_get = tick0.index(("mark", "B.GetAI"))
@@ -1269,22 +1269,24 @@ def test_roster_releases_a_cleared_or_replaced_root_where_python_does():
 
 
 def _ai_less_lifetime_scene(mp):
-    """The `ai` local at an AI-less ship. A: its probe root ends and is
+    """The release of a root ClearAI'd before an AI-less ship. A: its probe
+    root (a foreign type whose _DISPATCH_BY_TYPE handler ends it at once:
+    Stage 5a Task 6a, neither roster looks tick_ai up) ends and is
     ClearAI'd. B: no AI at all (the player's case), skipped by the native
     roster from its has_ai row flag with no GetAI call (Stage 3c Task 10).
-    C: a real tree whose GetAI marks itself. Python rebinds `ai` to B's
-    GetAI() (None), releasing A's root before C's GetAI; the native skip
-    rebinds it too."""
+    C: a real tree whose GetAI marks itself. The roster's `ai` local lets
+    A's root go at B (Python rebinds it to B's GetAI(), None; the native skip
+    rebinds it too), but A's root walk left the root in the driver's
+    per-root scratch (`_reached_this_tick_all`), which holds it until the
+    next root walk, C's, rebinds it: so the release this scene sees is that
+    walk-state release, after C's GetAI and before C's tree runs."""
     drv = _driver()
-    real_tick_ai = drv.tick_ai
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     owner = awd.current()
 
-    def tick_ai(ai, game_time):
-        if not isinstance(ai, _ProbeRoot):
-            return real_tick_ai(ai, game_time)
+    def handler(ai, game_time):
         return US_DONE
-    mp.setattr(drv, "tick_ai", tick_ai)
+    mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
     a.SetAI(_ProbeRoot(9_300_001, "PA", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
     real_get = c.GetAI
@@ -1296,12 +1298,14 @@ def _ai_less_lifetime_scene(mp):
     return _scene_of(mp, [a, b, c])
 
 
-def test_roster_releases_the_ai_local_at_an_ai_less_ship():
+def test_a_root_cleared_before_an_ai_less_ship_is_released_at_the_next_walk():
     rec = awd.run_walk_diff(_ai_less_lifetime_scene, 2)
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
     c_get = tick0.index(("mark", "C.GetAI"))
-    assert del_pa < c_get, tick0
+    c_walk = next(k for k, e in enumerate(tick0) if awd.is_walk_of(e, "C"))
+    # The walk-state release at C's root walk's start (the scene docstring).
+    assert c_get < del_pa < c_walk, tick0
 
 
 # ── condition evaluation (S2) ────────────────────────────────────────────────
@@ -1612,13 +1616,16 @@ def test_harness_catches_a_native_side_that_runs_the_python_s2():
     def build(mp):
         ship = _ship()
         cond = _cond(1)
-        _install(ship, _plist(ship, "Root", (1, _gated(
-            ship, "G", [cond], lambda b: US_ACTIVE, _leaf(ship, "L")))))
+        gated = _gated(ship, "G", [cond], lambda b: US_ACTIVE,
+                       _leaf(ship, "L"))
+        _install(ship, _plist(ship, "Root", (1, gated)))
         drv = _driver()
-        mp.setattr(drv, "_aitree_refresh_conditional",
-                   lambda ai, g: oracle.clone(
-                       "_refresh_conditional_status_python")(ai))
-        return awd.synthetic_scene(mp, [ship])
+
+        def step(i):
+            drv.tick_all_ai((i + 1) / 60.0)
+            if awd.is_native():
+                _oracle_call("_refresh_conditional_status_python", gated)
+        return awd.synthetic_scene(mp, [ship], step)
     with pytest.raises(AssertionError,
                        match="ran the Python condition evaluation"):
         awd.run_walk_diff(build, 5)
@@ -2130,14 +2137,18 @@ def test_every_stock_handler_runs_natively():
     assert _count(rec, "random.choice") >= 2 and _count(rec, "eval") > 0
 
 
+#: The glue with a Python body of its own that the walk still calls by its
+#: module-global name (spec R8 class ii). The forwarders whose body is the
+#: native walk (class i: tick_ai, the `_tick_*` handlers, the focus helpers,
+#: the reconcilers, the S2 names, `_note_due` / `_note_due_ret`) are not
+#: looked up by the walk since Stage 5a Task 6a, so a patch of one is not
+#: seen (tests/unit/test_stage5a_walk_seams.py); `_resolve_dispatch` is
+#: class ii but this scene's node types are all stock, which the native walk
+#: dispatches by kind without it (test_ai_scheduler_invariants.py patches
+#: it for a foreign type).
 _PATCHABLE = (
-    "tick_ai", "_dispatch_ai", "_resolve_dispatch", "_tick_preprocessing",
-    "_dispatch_priority_child", "_queue_got_focus", "_focus_instance_of",
-    "_retain_subtree_focus", "_note_due", "_note_due_ret",
-    "_refresh_conditional_status", "_condition_statuses", "_any_condition",
-    "_eval_conditional", "_activate_builder", "_reconcile_focus",
-    "_flush_pending_got_focus", "_reconcile_active", "_dispatch_lost_focus",
-    "_ensure_select_target_initialized")
+    "_activate_builder", "_ensure_select_target_initialized",
+    "_memoisable_evalfunc")
 
 
 @pytest.mark.parametrize("name", _PATCHABLE)
@@ -2148,20 +2159,19 @@ def test_a_patched_driver_function_is_called_by_both_walkers(name):
 
 
 def test_a_stock_walk_never_enters_a_forwarder():
-    """A forwarder (ai_driver's `_tick_plain`, `_dispatch_ai`, ...) runs the
-    native body through aitree_run, so a walk that fell back to calling one
+    """A forwarder (ai_driver's `_tick_plain`, `tick_ai`, ...) runs the
+    native body through its binding, so a walk that fell back to calling one
     would pass every differential and silently give back SIG-208's gain. A
-    stock walk must inline them all. Counted with sys.setprofile on the
-    forwarders' code objects, so no module global is swapped (a swap would
-    defeat the identity gate and make this vacuous)."""
+    stock walk must run them all natively. Counted with sys.setprofile on
+    the kept forwarders' code objects (the seven `_tick_*`,
+    `_dispatch_lost_focus`, `tick_ai` and the two S2 entry points)."""
     drv = _driver()
     names = [n for n, v in vars(drv).items()
              if isinstance(v, types.FunctionType)
              and v.__code__.co_names[:1] == ("_aitree_run",)] + [
-        "tick_ai", "_refresh_conditional_status", "_condition_statuses",
-        "_any_condition", "_eval_conditional"]
+        "tick_ai", "_refresh_conditional_status", "_eval_conditional"]
     codes = {getattr(drv, n).__code__: n for n in names}
-    assert len(codes) == 21, sorted(codes.values())
+    assert len(codes) == 11, sorted(codes.values())
     entered = Counter()
 
     def prof(frame, event, _arg):
@@ -2185,14 +2195,27 @@ def test_the_ai_breakdown_path_dispatches_through_timed_dispatch():
                for e in rec.log())
 
 
+def _oracle_call(name, *args):
+    """The oracle's `name` run on the native side, inside ``oracle.install``
+    (plan ruling PF1: its globals bound fresh, so the ai_driver names the
+    engine deleted are never read bare), undone at once."""
+    with pytest.MonkeyPatch.context() as m2:
+        oracle.install(m2)
+        return oracle.clone(name)(*args)
+
+
 def test_harness_catches_a_native_side_that_runs_the_python_walk():
     def build(mp):
         ship = _ship()
         _install(ship, _plist(ship, "Root", (1, _leaf(ship, "Leaf"))))
         drv = _driver()
-        mp.setattr(drv, "_aitree_tick",
-                   lambda ai, t, g: oracle.clone("_tick_ai_python")(ai, t))
-        return awd.synthetic_scene(mp, [ship])
+
+        def step(i):
+            t = (i + 1) / 60.0
+            drv.tick_all_ai(t)
+            if awd.is_native():
+                _oracle_call("_tick_ai_python", ship.GetAI(), t)
+        return awd.synthetic_scene(mp, [ship], step)
     with pytest.raises(AssertionError, match="ran the Python walk"):
         awd.run_walk_diff(build, 5)
 
@@ -2585,21 +2608,6 @@ def test_a_nested_root_walk_from_the_root_end():
     assert nested_walks("script.LostFocus", "Main") >= 1
 
 
-def test_harness_catches_a_native_side_that_runs_the_python_reconciliation():
-    def build(mp):
-        ship = _ship()
-        _install(ship, _plist(ship, "Root", (1, _leaf(ship, "Leaf"))))
-        drv = _driver()
-        for n in ("_reconcile_focus", "_flush_pending_got_focus",
-                  "_reconcile_active"):
-            orig = oracle.clone(n)
-            mp.setattr(drv, n, lambda *a, _o=orig: _o(*a))
-        return awd.synthetic_scene(mp, [ship])
-    with pytest.raises(AssertionError,
-                       match="never ran the native reconciliation"):
-        awd.run_walk_diff(build, 5)
-
-
 # ── the preprocessor arity cache (Task 4 review) ─────────────────────────────
 
 class _BadSig:
@@ -2869,7 +2877,7 @@ def test_harness_catches_a_native_side_that_runs_the_python_walker():
         def step(i):
             t = (i + 1) / 60.0
             if awd.is_native() and i > 0:
-                oracle.clone("_tick_all_ai_python")(t)     # the oracle's roster
+                _oracle_call("_tick_all_ai_python", t)     # the oracle's roster
             else:
                 drv.tick_all_ai(t)
         return awd.synthetic_scene(mp, [ship], step)
@@ -2895,105 +2903,3 @@ def test_harness_catches_a_wrong_sleep_stamp():
         awd.run_walk_diff(_negative_scene("stamp"), 30)
     assert "tick 11" in str(err.value) and "walk_due" in str(err.value), \
         err.value
-
-
-# ── a swapped S2 forwarder body is honoured on every path ────────────────────
-
-def _swap_eval(ai, eval_fn, args):
-    return eval_fn(0)
-
-
-def _swap_refresh(ai):
-    ai._status = 2
-
-
-def _swap_statuses(ai):
-    return [0] * len(ai._conditions)
-
-
-def _swap_any(ai):
-    return False
-
-
-_S2_SWAPS = {
-    "_eval_conditional": _swap_eval,
-    "_refresh_conditional_status": _swap_refresh,
-    "_condition_statuses": _swap_statuses,
-    "_any_condition": _swap_any,
-}
-
-
-def _swapped_s2_scene(target):
-    """`ai_driver.<target>.__code__` is replaced at tick 4, with the memo
-    warm. The same gate sits under a priority list (the refresh path), at a
-    root with an EvalFunc and at a root without one."""
-    def scene(mp):
-        drv = _driver()
-        owner = awd.current()
-
-        def Gate(b, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT):
-            return ACTIVE if b else DORMANT
-        ships = []
-        s1 = _ship("PL")
-        _install(s1, _plist(s1, "Root", (1, _gated(
-            s1, "G", [_cond(1)], Gate, _sleaf(s1, "L1", owner=owner))),
-            (2, _sleaf(s1, "Low", owner=owner))))
-        s2 = _ship("Root")
-        _install(s2, _gated(s2, "G2", [_cond(1)], Gate,
-                            _sleaf(s2, "L2", owner=owner)))
-        s3 = _ship("NoEval")
-        _install(s3, _gated(s3, "G3", [_cond(1)], None,
-                            _sleaf(s3, "L3", owner=owner)))
-        ships = [s1, s2, s3]
-        fn = getattr(drv, target)
-        return _scene_of(mp, ships, {
-            4: lambda: mp.setattr(fn, "__code__", _S2_SWAPS[target].__code__)})
-    return scene
-
-
-@pytest.mark.parametrize("target", sorted(_S2_SWAPS))
-def test_a_swapped_s2_forwarder_body_is_honoured(target):
-    rec = awd.run_walk_diff(_swapped_s2_scene(target), 12)
-    if target == "_eval_conditional":
-        swapped = [e for e in rec.log() if e[0] == "call" and e[1] == "eval"
-                   and e[3] == ("tuple", ("int", 0))]
-        assert len(swapped) >= 3, rec.calls()
-
-
-def _midwalk_patch_scene(mp):
-    """A driver global patched from inside an SDK callback, mid-walk: a leaf's
-    Update swaps `_note_due` and `_flush_pending_got_focus` (both looked up by
-    name at each use; `_DISPATCH_BY_TYPE` caches its handlers, so a `_tick_*`
-    patch is not live on either side) for marking wrappers at its 3rd Update
-    and back at its 7th. Both walkers must call the wrappers from the very
-    next use."""
-    drv = _driver()
-    owner = awd.current()
-    real_flush, real_note = drv._flush_pending_got_focus, drv._note_due
-
-    def wrapped_flush():
-        awd.mark(owner, "flush")
-        return real_flush()
-
-    def wrapped_note(when):
-        awd.mark(owner, "note_due")
-        return real_note(when)
-
-    def hook(n):
-        if n == 3:
-            mp.setattr(drv, "_flush_pending_got_focus", wrapped_flush)
-            mp.setattr(drv, "_note_due", wrapped_note)
-        if n == 7:
-            mp.setattr(drv, "_flush_pending_got_focus", real_flush)
-            mp.setattr(drv, "_note_due", real_note)
-    s = _ship("P")
-    _install(s, _plist(s, "Root",
-                       (1, _leaf(s, "Patcher", on_update=hook, interval=0.03)),
-                       (2, _leaf(s, "Other", interval=0.05))))
-    return _scene_of(mp, [s])
-
-
-def test_a_driver_global_patched_from_a_callback_mid_walk():
-    rec = awd.run_walk_diff(_midwalk_patch_scene, 40)
-    assert len(_marks(rec, "flush")) >= 2, rec.calls()
-    assert len(_marks(rec, "note_due")) >= 2, rec.calls()

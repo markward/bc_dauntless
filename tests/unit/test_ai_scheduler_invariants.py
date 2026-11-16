@@ -25,6 +25,7 @@ import pathlib
 import pytest
 
 from engine.appc import ai_driver
+from tests.helpers import ai_walk_spy
 from tests.helpers import ai_walker_oracle as oracle
 from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai import (PlainAI, PreprocessingAI, PriorityListAI)
@@ -83,17 +84,22 @@ def drive(monkeypatch, request):
     if request.param == "python":
         oracle.install(monkeypatch)
 
-    def run(ai, ticks, max_sleep, start=0.0):
+    def run(ai, ticks, max_sleep, start=0.0, on_walk=None):
+        """`on_walk(game_time)`: called at each roster walk of the tree
+        (tests/helpers/ai_walk_spy.py, either roster)."""
         ship = _Ship(ai)
         ai._ship = ship
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
         # The roster is the real sets (both rosters read them: the oracle
         # through iter_non_rock_ships, the native one through the set index).
         roster_sets(monkeypatch, [("S", [ship])])
-        t = start
+        now = [start]
+        if on_walk is not None:
+            ai_walk_spy.watch_roster_walks(
+                monkeypatch, [ship], lambda _ship: on_walk(now[0]))
         for _ in range(ticks):
-            t += TICK
-            tick_all_ai(game_time=t)
+            now[0] += TICK
+            tick_all_ai(game_time=now[0])
         return ship
 
     return run
@@ -293,7 +299,7 @@ def test_the_aitree_cc_gate_scan_bites():
              "    return compare_owned(t, t, Py_LT);\n}\n")
     assert _unrecorded_due_gates(multi) == ["gate2"]
     names = {name for name, _r, _c in _cc_functions(text)}
-    assert {"eval_impl", "routes_native", "reconcile_stmt"} <= names, (
+    assert {"eval_impl", "eval_conditional_call", "reconcile_stmt"} <= names, (
         "multi-line signatures are not scanned")
 
 
@@ -307,20 +313,15 @@ def test_a_node_that_just_ran_does_not_force_a_walk_on_the_very_next_tick(
     287 walks for 96 runs at cap 4, where ~192 would do.
 
     Driven through the REAL _tick_plain -- a double reproducing the gate would
-    only be testing itself.
+    only be testing itself. The roster's walks are counted where the roster
+    makes them (tests/helpers/ai_walk_spy.py), not through a patched handler:
+    a stock node type's handler is not looked up since Stage 5a Task 6a.
     """
     walks = []
-    real = ai_driver._tick_plain
-
-    def counting(ai, game_time):
-        walks.append((game_time, ai._script_instance.runs))
-        return real(ai, game_time)
-
-    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, PlainAI, counting)
-
     ai = PlainAI()
     ai._script_instance = _Script(0.5)      # 30 ticks: far past the 4-tick cap
-    drive(ai, ticks=12, max_sleep=4)
+    drive(ai, ticks=12, max_sleep=4,
+          on_walk=lambda t: walks.append((t, ai._script_instance.runs)))
 
     ran_at = next(i for i, (_t, runs_before) in enumerate(walks)
                   if walks[i + 1][1] > runs_before) if len(walks) > 1 else None
@@ -432,3 +433,66 @@ def test_the_autouse_reset_clears_the_implements_and_dispatch_caches():
         "implements() would keep answering from a monkeypatched class")
     assert _Poison not in ai_driver._DISPATCH_BY_TYPE, (
         "a stand-in AI handler survives into unrelated later tests")
+
+
+def test_the_autouse_reset_clears_the_native_kind_cache(monkeypatch):
+    """The native walk's per-type handler-kind cache (Stage 5a Task 6a, spec
+    R9) and _DISPATCH_BY_TYPE are both per type: after the reset, a fresh
+    walk of a foreign type (the only kind that reaches _resolve_dispatch)
+    consults _resolve_dispatch again. A foreign type's kind is "foreign"
+    before and after, so the kind cache's own clear is shown by its release
+    (the next test)."""
+    from tests import conftest
+    resolved = []
+    real = ai_driver._resolve_dispatch
+
+    def counting(node_type):
+        resolved.append(node_type)
+        return real(node_type)
+    monkeypatch.setattr(ai_driver, "_resolve_dispatch", counting)
+
+    class _Foreign:
+        _status = US_ACTIVE
+        _has_focus = False
+        _contained_ai = None
+
+        def GetShip(self):
+            return None
+
+        def SetActive(self, *a):
+            pass
+
+        def SetInactive(self, *a):
+            pass
+
+    def handler(ai, game_time):
+        return US_ACTIVE
+    node = _Foreign()
+    ai_driver._DISPATCH_BY_TYPE[_Foreign] = handler
+    ai_driver.tick_ai(node, 0.0)
+    assert resolved == []                   # the handler is installed
+    conftest._reset_leakable_engine_globals()
+    ai_driver.tick_ai(node, 0.0)
+    assert resolved == [_Foreign], (
+        "the reset left the walk's kind or handler for a foreign type cached")
+    ai_driver._DISPATCH_BY_TYPE.pop(_Foreign, None)
+
+
+def test_the_autouse_reset_releases_the_node_types_the_walk_saw():
+    """The kind cache's strong references (plan P5) are dropped by the reset:
+    a test's own node class, walked once, is collectable after it. (A foreign
+    type's kind is always "foreign", so only its release shows the clear.)"""
+    import gc
+    import weakref
+    from tests import conftest
+
+    def make():
+        class _Probe(PlainAI):
+            pass
+        node = _Probe()
+        ai_driver.tick_ai(node, 0.0)
+        return weakref.ref(_Probe)
+    gone = make()
+    conftest._reset_leakable_engine_globals()
+    gc.collect()
+    assert gone() is None, "the walk's kind cache still holds a test's class"
