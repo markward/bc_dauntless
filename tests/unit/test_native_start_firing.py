@@ -8,8 +8,6 @@ still win: the three subclass bodies keep their own gates and call the base;
 a patched gate function is called. StartFiring's own surface (IsOn,
 _add_target, SetForceUpdate) is the engine's state since Stage 4b (spec
 2026-11-15 §2.5): a patch of one of those App methods is not called."""
-import importlib
-import math
 import sys
 
 import pytest
@@ -18,14 +16,17 @@ _h = pytest.importorskip("_dauntless_host")
 
 import App
 from engine.appc import native_combat as nc
-from engine.appc import sensor_detection
 from engine.appc import weapon_subsystems as ws
-from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.subsystems import CloakingSubsystem
+from engine.appc.math import TGPoint3
 from engine.core import ids
 from tests.helpers.start_firing_oracle import start_firing_py
 from tests.helpers.attr_view import AttrView
-
+# The world, its scenarios and the labels live in the 5b effect differential
+# (moved there by Stage 5b Task 1).
+from tests.helpers.fire_diff import SCENARIOS as _SCENARIOS
+from tests.helpers.fire_diff import World as _World
+from tests.helpers.fire_diff import label as _label
+from tests.helpers.fire_diff import writes as _writes
 
 
 @pytest.fixture(autouse=True)
@@ -36,48 +37,6 @@ def _reset():
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
-def _load_hardpoint(ship, name):
-    mod_name = "ships.Hardpoints." + name
-    App.g_kModelPropertyManager.ClearLocalTemplates()
-    if mod_name in sys.modules:
-        importlib.reload(sys.modules[mod_name])
-    else:
-        importlib.import_module(mod_name)
-    sys.modules[mod_name].LoadPropertySet(ship.GetPropertySet())
-    ship.SetupProperties()
-
-
-class _World:
-    """A Galaxy and a Vorcha in one set (the Vorcha 230 GU ahead: in phaser
-    range), the mirror live, the weapons' clock pinned."""
-
-    def __init__(self, mp, vorcha_at=(0.0, 230.0, 0.0)):
-        nc.reset()
-        nc.configure({})
-        mp.setattr(ws, "_game_time", lambda: 100.0)
-        self.tag = "start_firing_%d" % id(self)
-        self.set = App.SetClass_Create()
-        App.g_kSetManager.AddSet(self.set, self.tag)
-        self.galaxy = self._ship("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0)
-        self.vorcha = self._ship("Vorcha", "vorcha", vorcha_at, math.pi)
-
-    def _ship(self, name, hardpoint, at, yaw):
-        ship = App.ShipClass_Create(name)
-        _load_hardpoint(ship, hardpoint)
-        ship.SetTranslateXYZ(*at)
-        m = TGMatrix3()
-        m.MakeZRotation(yaw)
-        ship.SetMatrixRotation(m)
-        self.set.AddObjectToSet(ship, name)
-        return ship
-
-    def close(self):
-        App.g_kSetManager.DeleteSet(self.tag)
-
-
-# The Python functions the native body calls back (the reference body calls
-# the same ones): the gates themselves and what they call. Their call order
-# is the gate order.
 _LEAVES = frozenset((
     "_is_offline", "_cloak_blocks_fire", "_dewarp_blocks_fire",
     "_target_undetectable", "_can_engage", "GetParentShip", "IsDisabled",
@@ -101,118 +60,6 @@ def _leaf_calls(fn):
     finally:
         sys.setprofile(None)
     return seen
-
-
-def _writes(system):
-    d = AttrView(system)
-    return (d.get("_fire_held"), d.get("_held_target"), d.get("_held_offset"),
-            list(d.get("_target_list", ())), d.get("_force_update"))
-
-
-def _label(w, v):
-    if v is w.galaxy:
-        return "Galaxy"
-    if v is w.vorcha:
-        return "Vorcha"
-    if isinstance(v, list):
-        return [_label(w, x) for x in v]
-    if isinstance(v, tuple):
-        return tuple(_label(w, x) for x in v)
-    if isinstance(v, TGPoint3):
-        return ("pt", v.x, v.y, v.z)
-    return (type(v).__name__, v)
-
-
-# ── Scenarios: each makes ONE gate fail (or none) ───────────────────────────
-
-def _off(w, mp):
-    w.galaxy.GetPhaserSystem().TurnOff()
-    w.galaxy.GetTorpedoSystem().TurnOff()
-
-
-def _disabled(w, mp):
-    for c in w.galaxy.GetPhaserSystem()._children:
-        c._condition = c._disabled_percentage * c._max_condition
-
-
-def _destroyed(w, mp):
-    w.galaxy.GetPhaserSystem().SetDestroyed(1)
-
-
-def _radiation(w, mp):
-    w.galaxy.GetPhaserSystem()._radiation_out = True
-
-
-def _radiation_truthy_not_true(w, mp):
-    w.galaxy.GetPhaserSystem()._radiation_out = 1     # `is True` only
-
-
-def _parent_radiation(w, mp):
-    holder = ws.ShipSubsystem("Holder")
-    holder._radiation_out = True
-    w.galaxy.GetPhaserSystem()._parent_subsystem = holder
-
-
-def _dying(w, mp):
-    w.galaxy.SetDying(1)
-
-
-def _dead(w, mp):
-    w.galaxy.SetDead(1)
-
-
-def _cloaked(w, mp):
-    cloak = CloakingSubsystem("Cloak")
-    cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
-    w.galaxy._cloaking_subsystem = cloak
-
-
-def _decloaking(w, mp):
-    cloak = CloakingSubsystem("Cloak")
-    cloak._cloak_state = CloakingSubsystem.CLOAK_DECLOAKING
-    w.galaxy._cloaking_subsystem = cloak
-
-
-def _dewarping(w, mp):
-    from engine.appc.subsystems import _DewarpDrive
-    w.galaxy.GetWarpEngineSubsystem()._dewarp_drive = _DewarpDrive(
-        TGPoint3(), TGPoint3(), TGMatrix3())
-
-
-def _undetectable(w, mp):
-    mp.setattr(sensor_detection, "can_detect", lambda ship, target: False)
-
-
-def _can_detect_raises(w, mp):
-    def boom(ship, target):
-        raise RuntimeError("sensor fault")
-    mp.setattr(sensor_detection, "can_detect", boom)
-
-
-def _out_of_range(w, mp):
-    w.vorcha.SetTranslateXYZ(0.0, 1000.0, 0.0)
-
-
-def _cloaked_and_undetectable(w, mp):
-    _cloaked(w, mp)
-    _undetectable(w, mp)
-
-
-def _nothing(w, mp):
-    pass
-
-
-_SCENARIOS = {
-    "off": _off, "disabled": _disabled, "destroyed": _destroyed,
-    "radiation": _radiation,
-    "radiation_truthy_not_true": _radiation_truthy_not_true,
-    "parent_radiation": _parent_radiation, "dying": _dying, "dead": _dead,
-    "cloaked": _cloaked, "decloaking": _decloaking, "dewarping": _dewarping,
-    "undetectable": _undetectable, "can_detect_raises": _can_detect_raises,
-    "out_of_range": _out_of_range,
-    "cloaked_and_undetectable": _cloaked_and_undetectable,
-    "nothing": _nothing,
-}
 
 
 def _run(monkeypatch, scenario, body, system_of, target_of):

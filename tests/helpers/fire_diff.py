@@ -1,0 +1,711 @@
+"""The Stage 5b effect differential: one scene built twice, run once on the
+live engine and once with the frozen oracles installed (tests/helpers/
+start_firing_oracle.py, tests/helpers/fire_glue_oracle.py), and compared by
+EFFECT, since a native port no longer makes the Python calls an oracle body
+makes (spec docs/superpowers/specs/2026-11-16-native-app-stage5b-fire-
+design.md §2; plan Task 1).
+
+The effects (:func:`effects`): every mirrored object's ``combat_dump`` row
+with handles and object ids mapped to labels, its ``__dict__`` and owned
+fields labelled; the fire events in delivery order (:class:`EventLog`); the
+effect queue's, the combat mirror's and ai_native's counters; both RNG
+streams; each ship's can_detect latch row.
+
+The start-firing world (:class:`World`), its scenario table
+(:data:`SCENARIOS`), :func:`label` and ``writes`` moved here from
+tests/unit/test_native_start_firing.py (which imports them back) and were
+generalised to a firer and a target of any two kinds. A scenario acts on the
+FIRER (every weapon system it has), so the table serves every weapon kind.
+
+A TEST helper. Our design throughout.
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib
+import math
+import random
+import re
+import sys
+
+import pytest
+
+import App
+from engine.appc import ai_native, effect_queue
+from engine.appc import native_combat as nc
+from engine.appc import sensor_detection
+from engine.appc import weapon_subsystems as ws
+from engine.appc.math import TGMatrix3, TGPoint3
+from engine.appc.sets import SetClass
+from engine.appc.ships import ShipClass
+from engine.appc.subsystems import CloakingSubsystem, ShipSubsystem
+from tests.helpers import fire_glue_oracle, start_firing_oracle
+from tests.helpers.attr_view import AttrView
+
+_h = importlib.import_module("_dauntless_host")
+
+
+def _load_hardpoint(ship, name):
+    mod_name = "ships.Hardpoints." + name
+    App.g_kModelPropertyManager.ClearLocalTemplates()
+    if mod_name in sys.modules:
+        importlib.reload(sys.modules[mod_name])
+    else:
+        importlib.import_module(mod_name)
+    sys.modules[mod_name].LoadPropertySet(ship.GetPropertySet())
+    ship.SetupProperties()
+
+
+#: The firer's weapon-system getters a scenario acts on.
+_WEAPON_GETTERS = ("GetPhaserSystem", "GetPulseWeaponSystem",
+                   "GetTorpedoSystem", "GetTractorBeamSystem")
+
+
+class World:
+    """Two ships in one set: the firer (``kinds[0]``) at the origin facing
+    +y and the target (``kinds[1]``) at `vorcha_at` facing it (by default
+    230 GU ahead: in phaser range); the mirror live, the weapons' clock
+    pinned (``clock[0]``, 100.0 unless a scene moves it). Each ship is also
+    an attribute named after its kind in lower case (``galaxy``,
+    ``vorcha``)."""
+
+    def __init__(self, mp, kinds=("Galaxy", "Vorcha"),
+                 vorcha_at=(0.0, 230.0, 0.0)):
+        nc.reset()
+        nc.configure({})
+        self.clock = [100.0]
+        mp.setattr(ws, "_game_time", lambda: self.clock[0])
+        self.tag = "start_firing_%d" % id(self)
+        self.on_close = []
+        self.event_log = None
+        self.trace = None
+        self.set = App.SetClass_Create()
+        App.g_kSetManager.AddSet(self.set, self.tag)
+        self.ships = [self._ship(kinds[0], (0.0, 0.0, 0.0), 0.0),
+                      self._ship(kinds[1], vorcha_at, math.pi)]
+        self.firer, self.target = self.ships
+        for ship in self.ships:
+            setattr(self, ship.GetName().lower(), ship)
+
+    def _ship(self, name, at, yaw):
+        ship = App.ShipClass_Create(name)
+        _load_hardpoint(ship, name.lower())
+        ship.SetTranslateXYZ(*at)
+        m = TGMatrix3()
+        m.MakeZRotation(yaw)
+        ship.SetMatrixRotation(m)
+        self.set.AddObjectToSet(ship, name)
+        return ship
+
+    def weapon_systems(self, ship=None):
+        ship = self.firer if ship is None else ship
+        out = []
+        for getter in _WEAPON_GETTERS:
+            system = getattr(ship, getter)()
+            if system is not None:
+                out.append(system)
+        return out
+
+    def objects(self) -> dict:
+        """{label: object} for every ship and subsystem of the world."""
+        out = {}
+        for ship in self.ships:
+            out[ship.GetName()] = ship
+            for sub in _all_subsystems(ship):
+                out[repr(label(self, sub))] = sub
+        for i, fire in enumerate(getattr(self, "fires", ())):
+            out["FireScript %d" % i] = fire.inst
+        return out
+
+    def close(self):
+        while self.on_close:
+            self.on_close.pop()()
+        App.g_kSetManager.DeleteSet(self.tag)
+
+
+def _all_subsystems(ship):
+    out = []
+
+    def walk(sub):
+        out.append(sub)
+        for i in range(sub.GetNumChildSubsystems()):
+            walk(sub.GetChildSubsystem(i))
+    for sub in ship.GetSubsystems():
+        walk(sub)
+    return out
+
+
+def writes(system):
+    """StartFiring's owned writes on `system`, as attributes."""
+    d = AttrView(system)
+    return (d.get("_fire_held"), d.get("_held_target"), d.get("_held_offset"),
+            list(d.get("_target_list", ())), d.get("_force_update"))
+
+
+def _ship_of(sub):
+    climb = getattr(sub, "_climb_to_ship", None)
+    ship = climb() if callable(climb) else None
+    return ship.GetName() if ship is not None else None
+
+
+def label(world, v):
+    """`v` by what it IS, never by id: a world ship by its name, a subsystem
+    by (ship, type, name), a point by its coordinates, a float by its hex."""
+    if world is not None and any(v is s for s in world.ships):
+        return v.GetName()
+    if isinstance(v, float):
+        return ("float", v.hex())
+    if v is None or isinstance(v, (bool, int, str)):
+        return (type(v).__name__, v)
+    if isinstance(v, list):
+        return [label(world, x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(label(world, x) for x in v)
+    if isinstance(v, dict):
+        return ("dict", sorted((repr(label(world, k)), label(world, x))
+                               for k, x in v.items()))
+    if isinstance(v, TGPoint3):
+        return ("pt", v.x, v.y, v.z)
+    if isinstance(v, TGMatrix3):
+        return ("mat", label(world, tuple(v.as_tuple())))
+    if isinstance(v, ShipSubsystem):
+        return ("sub", _ship_of(v), type(v).__name__, v.GetName())
+    if isinstance(v, SetClass):
+        return ("set",)
+    name = getattr(v, "GetName", None)
+    if callable(name):
+        try:
+            # A spawned object's name ends in a process-wide counter
+            # ("Torpedo 17"): by its stem only.
+            return ("obj", type(v).__name__,
+                    re.sub(r"\d+$", "#", str(name())))
+        except Exception:                       # noqa: BLE001 -- a label only
+            pass
+    return ("other", type(v).__name__)
+
+
+# ── Scenarios: each makes ONE gate fail (or none), on the firer ─────────────
+
+def _off(w, mp):
+    for system in w.weapon_systems():
+        system.TurnOff()
+
+
+def _disabled(w, mp):
+    for system in w.weapon_systems():
+        for c in system._children:
+            c._condition = c._disabled_percentage * c._max_condition
+
+
+def _destroyed(w, mp):
+    for system in w.weapon_systems():
+        system.SetDestroyed(1)
+
+
+def _radiation(w, mp):
+    for system in w.weapon_systems():
+        system._radiation_out = True
+
+
+def _radiation_truthy_not_true(w, mp):
+    for system in w.weapon_systems():
+        system._radiation_out = 1     # `is True` only
+
+
+def _parent_radiation(w, mp):
+    holder = ws.ShipSubsystem("Holder")
+    holder._radiation_out = True
+    for system in w.weapon_systems():
+        system._parent_subsystem = holder
+
+
+def _dying(w, mp):
+    w.firer.SetDying(1)
+
+
+def _dead(w, mp):
+    w.firer.SetDead(1)
+
+
+def _cloaked(w, mp):
+    cloak = CloakingSubsystem("Cloak")
+    cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+    w.firer._cloaking_subsystem = cloak
+
+
+def _decloaking(w, mp):
+    cloak = CloakingSubsystem("Cloak")
+    cloak._cloak_state = CloakingSubsystem.CLOAK_DECLOAKING
+    w.firer._cloaking_subsystem = cloak
+
+
+def _dewarping(w, mp):
+    from engine.appc.subsystems import _DewarpDrive
+    w.firer.GetWarpEngineSubsystem()._dewarp_drive = _DewarpDrive(
+        TGPoint3(), TGPoint3(), TGMatrix3())
+
+
+def _undetectable(w, mp):
+    mp.setattr(sensor_detection, "can_detect", lambda ship, target: False)
+
+
+def _can_detect_raises(w, mp):
+    def boom(ship, target):
+        raise RuntimeError("sensor fault")
+    mp.setattr(sensor_detection, "can_detect", boom)
+
+
+def _out_of_range(w, mp):
+    w.target.SetTranslateXYZ(0.0, 1000.0, 0.0)
+
+
+def _cloaked_and_undetectable(w, mp):
+    _cloaked(w, mp)
+    _undetectable(w, mp)
+
+
+def _nothing(w, mp):
+    pass
+
+
+SCENARIOS = {
+    "off": _off, "disabled": _disabled, "destroyed": _destroyed,
+    "radiation": _radiation,
+    "radiation_truthy_not_true": _radiation_truthy_not_true,
+    "parent_radiation": _parent_radiation, "dying": _dying, "dead": _dead,
+    "cloaked": _cloaked, "decloaking": _decloaking, "dewarping": _dewarping,
+    "undetectable": _undetectable, "can_detect_raises": _can_detect_raises,
+    "out_of_range": _out_of_range,
+    "cloaked_and_undetectable": _cloaked_and_undetectable,
+    "nothing": _nothing,
+}
+
+
+# ── The fire events ─────────────────────────────────────────────────────────
+
+_EVENT_WORDS = ("FIR", "TRACTOR", "TORPEDO", "WEAPON")
+_HANDLER = __name__ + "._event_seen"
+_ACTIVE: list = []
+
+
+def _event_names() -> dict:
+    """{event type: name} for every App.ET_* naming a fire, tractor,
+    torpedo or weapon event (types two names share: both, joined)."""
+    names: dict = {}
+    for name in sorted(dir(App)):
+        if name.startswith("ET_") and any(w in name for w in _EVENT_WORDS):
+            value = getattr(App, name)
+            if isinstance(value, int):
+                names.setdefault(value, []).append(name)
+    return {k: "|".join(v) for k, v in names.items()}
+
+
+def _event_seen(_dest, event):
+    log = _ACTIVE[-1]
+    log.events.append((log.names.get(event.GetEventType()),
+                       label(log.world, event.GetSource()),
+                       label(log.world, event.GetDestination())))
+
+
+class EventLog:
+    """One broadcast handler for every fire, tractor, torpedo and weapon
+    event type: (type name, source label, destination label), in delivery
+    order."""
+
+    def __init__(self, world=None):
+        self.world = world
+        self.events = []
+        self.names = _event_names()
+
+    def __enter__(self):
+        for et in sorted(self.names):
+            App.g_kEventManager.AddBroadcastPythonFuncHandler(
+                et, None, _HANDLER)
+        _ACTIVE.append(self)
+        return self
+
+    def __exit__(self, *exc):
+        _ACTIVE.remove(self)
+        for et in sorted(self.names):
+            App.g_kEventManager.RemoveBroadcastHandler(et, None, _HANDLER)
+        return False
+
+
+# ── The effect snapshot ─────────────────────────────────────────────────────
+
+#: Row fields holding mirror handles (or lists of them) that no Python
+#: descriptor names, with the kind they refer to (the rest, and their
+#: kinds, are found from the descriptors' ``_target``).
+_NATIVE_REF_KEYS = {
+    "mount_order": "Subsystem", "_powered_consumers": "Subsystem",
+    "_containing_set": "Set", "_hull": "Subsystem",
+}
+#: Row fields holding object ids.
+_ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
+#: Row fields that are an address: the process's, the transform store's.
+_DROPPED_KEYS = frozenset({"py_id", "xform_index", "xform_gen"})
+_REF_DESCRIPTORS = (nc.NativeRefField, nc.NativeRefList, nc._OwnedRefKind)
+
+
+def _ref_keys(obj) -> dict:
+    """{row field: the mirror kind id its handles have}."""
+    names = dict(_NATIVE_REF_KEYS)
+    for klass in reversed(type(obj).__mro__):
+        for k, v in vars(klass).items():
+            if isinstance(v, _REF_DESCRIPTORS):
+                names[k] = v._target
+    return {k: nc._kind(t) for k, t in names.items()}
+
+
+def _by_id(world, obj_id):
+    if not isinstance(obj_id, int) or obj_id < 0:
+        return ("int", obj_id)
+    obj = App.TGObject_GetTGObjectPtr(obj_id)
+    return ("id", None if obj is None else label(world, obj))
+
+
+def _map(world, v, fn):
+    if isinstance(v, (list, tuple)):
+        return type(v)(_map(world, x, fn) for x in v)
+    return fn(v)
+
+
+def _scalar(v):
+    if isinstance(v, float):
+        return ("float", v.hex())
+    return v
+
+
+def _row(world, obj, handles):
+    h = obj.__dict__.get("_nslot")
+    if h is None:
+        return None
+    try:
+        dump = _h.combat_dump(h)
+    except ValueError as exc:
+        return ("stale", str(exc))
+    refs = _ref_keys(obj)
+    out = {}
+    for k, v in dump.items():
+        if k in _DROPPED_KEYS:
+            continue
+        if k in refs:
+            kind = refs[k]
+            out[k] = _map(world, v, lambda x, kind=kind: handles.get(
+                x, ("ref", x >> nc._KIND_SHIFT)) if isinstance(x, int)
+                and x >= 0 and (x >> nc._KIND_SHIFT) == kind else x)
+        elif k in _ID_KEYS:
+            out[k] = _map(world, v, lambda x: _by_id(world, x))
+        else:
+            out[k] = _map(world, v, _scalar)
+            _assert_no_handle(k, v, handles)
+    return out
+
+
+def _assert_no_handle(key, v, handles):
+    """A row field not known to hold refs must hold no live handle: a new
+    ref field would otherwise compare raw handles, which differ between two
+    builds of one scene."""
+    if isinstance(v, (list, tuple)):
+        for x in v:
+            _assert_no_handle(key, x, handles)
+    elif isinstance(v, int) and not isinstance(v, bool) and v >= (1 << 32) \
+            and v in handles:
+        raise AssertionError("fire_diff: row field %r holds handle %d (%r): "
+                             "add it to _NATIVE_REF_KEYS" % (key, v,
+                                                             handles[v]))
+
+
+#: __dict__ entries that are identity, not state.
+_DICT_SKIP = frozenset({"_nslot", "_obj_id", "_xform"})
+
+
+def _dict(world, obj):
+    out = {}
+    for k, v in obj.__dict__.items():
+        if k in _DICT_SKIP:
+            continue
+        if k.startswith("id") and isinstance(v, int):
+            out[k] = _by_id(world, v)
+        elif k == "dTargetSubsystemRating" and isinstance(v, dict):
+            out[k] = sorted((repr(_by_id(world, i)), label(world, r))
+                            for i, r in v.items())
+        else:
+            out[k] = label(world, v)
+    return out
+
+
+def _owned(world, obj):
+    if isinstance(obj, ws.WeaponSystem):
+        return label(world, writes(obj))
+    if isinstance(obj, ShipClass):
+        d = AttrView(obj)
+        return label(world, (d.get("_target_subsystem"), d.get("_target")))
+    return None
+
+
+def effects(world, objects) -> dict:
+    """Every effect of a run, by label (see the module docstring)."""
+    handles = {h: label(world, o) for h, o in list(nc._registry.items())}
+    rows, dicts, owned, latch = {}, {}, {}, {}
+    for name, obj in sorted(objects.items()):
+        rows[name] = _row(world, obj, handles)
+        dicts[name] = _dict(world, obj)
+        owned[name] = _owned(world, obj)
+        if isinstance(obj, ShipClass) and "_nslot" in obj.__dict__:
+            # The observers latched against it: Object handles, sorted by
+            # handle, so by label here.
+            snap = _h.combat_latch_snapshot(obj.__dict__["_nslot"])
+            latch[name] = sorted((handles.get(x, ("ref", x)) for x in snap),
+                                 key=repr)
+    return {
+        "rows": rows, "dicts": dicts, "owned": owned, "latch": latch,
+        "events": list(world.event_log.events)
+        if world.event_log is not None else None,
+        "effect_queue": dict(effect_queue._counts),
+        "nc": nc.counts(),
+        "ai_native": ai_native.stats(),
+        "rng": (App.g_kSystemWrapper._rng.getstate(), random.getstate()),
+    }
+
+
+# ── The two-sided run ───────────────────────────────────────────────────────
+
+def _outcome(world, fn):
+    """("ok", the labelled result) or ("raise", type name, message)."""
+    try:
+        return ("ok", label(world, fn()))
+    except Exception as exc:                     # noqa: BLE001 -- compared
+        return ("raise", type(exc).__name__, str(exc))
+
+
+def _split(mutations):
+    sf, fg = {}, {}
+    for key, edits in (mutations or {}).items():
+        if key in start_firing_oracle.KEYS:
+            sf[key] = edits
+        elif key in fire_glue_oracle.KEYS:
+            fg[key] = edits
+        else:
+            raise AssertionError("no such oracle key: %r" % key)
+    return sf, fg
+
+
+@contextlib.contextmanager
+def _profiling(entered, codes):
+    if entered is None:
+        yield
+        return
+
+    def prof(frame, event, arg):
+        if event == "call":
+            key = codes.get(frame.f_code)
+            if key is not None:
+                entered.add(key)
+    sys.setprofile(prof)
+    try:
+        yield
+    finally:
+        sys.setprofile(None)
+
+
+def _codes(built) -> dict:
+    out = {}
+    for key, fns in built.items():
+        for fn in fns if isinstance(fns, list) else [fns]:
+            if fn.__code__.co_filename == contextlib.__file__:
+                fn = fn.__wrapped__         # a contextmanager's generator
+            out[fn.__code__] = key
+    return out
+
+
+def run(side, build, act, mutations=None, *, seed=0, entered=None) -> dict:
+    """One fresh world (`build(mp)`), `act(world, mp)` run on it, every
+    effect returned. `side` "engine" runs the live code; "oracle" runs it
+    inside both oracles' installed() blocks, with `mutations` applied (an
+    engine run takes none). `random` and the wrapper RNG are seeded from
+    `seed` first. `entered`, a set, collects the oracle keys whose body
+    the act entered (oracle side)."""
+    assert side in ("engine", "oracle"), side
+    sf, fg = _split(mutations)
+    assert side == "oracle" or not (sf or fg), "an engine run is unmutated"
+    with pytest.MonkeyPatch.context() as mp, contextlib.ExitStack() as stack:
+        random.seed(seed)
+        App.g_kSystemWrapper._rng.seed(seed)
+        ai_native.reset_stats()
+        codes = {}
+        if side == "oracle":
+            codes.update(_codes(stack.enter_context(
+                start_firing_oracle.installed(sf))))
+            codes.update(_codes(stack.enter_context(
+                fire_glue_oracle.installed(fg))))
+        world = build(mp)
+        try:
+            with EventLog(world) as log:
+                world.event_log = log
+                with _profiling(entered, codes):
+                    out = _outcome(world, lambda: act(world, mp))
+            return {
+                "outcome": out,
+                "trace": world.trace,
+                "effects": effects(world, world.objects()),
+                "events": list(log.events),
+            }
+        finally:
+            world.close()
+
+
+def first_difference(a, b, path="") -> str:
+    """Where two run results first differ (for an assertion message)."""
+    if type(a) is not type(b):
+        return "%s: %r / %r" % (path, a, b)
+    if isinstance(a, dict):
+        for k in sorted(set(a) | set(b), key=repr):
+            if a.get(k, "<absent>") != b.get(k, "<absent>"):
+                return first_difference(a.get(k, "<absent>"),
+                                        b.get(k, "<absent>"),
+                                        "%s[%r]" % (path, k))
+    if isinstance(a, (list, tuple)):
+        for i, (x, y) in enumerate(zip(a, b)):
+            if x != y:
+                return first_difference(x, y, "%s[%d]" % (path, i))
+        if len(a) != len(b):
+            return "%s: length %d / %d" % (path, len(a), len(b))
+    return "%s: %r / %r" % (path, a, b)
+
+
+# ── The seeded fire scene: FireScript.Update, the sync and the K1 pump ──────
+
+def _disc(rng, kind):
+    from engine.rocks import density
+    radius = rng.uniform(150.0, 600.0)
+    common = dict(id=1, frame="FireDiff", centre_gu=(
+        rng.uniform(-50, 50), rng.uniform(100, 300), rng.uniform(-50, 50)),
+        normal=(0.0, 0.0, 1.0), families={"silicate": 1.0}, seed=1,
+        procedural=False, view_space=True)
+    if kind == "sphere":
+        return density.DiscSource(
+            table=[], outer_fade_gu=0.0, scale_height_frac=0.0,
+            scale_height_min_gu=0.0, shape="sphere", sphere_radius_gu=radius,
+            sphere_edge_frac=rng.uniform(0.0, 0.6), **common)
+    return density.DiscSource(
+        table=[(0.0, rng.uniform(0.3, 1.0)), (radius, rng.uniform(0.0, 1.0))],
+        outer_fade_gu=rng.uniform(0.0, 200.0),
+        scale_height_frac=rng.uniform(0.0, 0.3),
+        scale_height_min_gu=rng.uniform(5.0, 60.0), shape="disc", **common)
+
+
+class _Fire:
+    """One FireScript node on `ship` aiming at `target_name`."""
+
+    def __init__(self, ship, target_name, getters, rng):
+        import AI.Preprocessors as pp
+        from engine.appc.ai import PreprocessingAI_Create
+        kw = rng.choice(({}, {"DisableBeforeDestroy": 1},
+                         {"DisableOnly": 1}, {"HighPower": 0}))
+        self.target = target_name
+        self.fs = pp.FireScript(target_name, **kw)
+        for ct in rng.sample((App.CT_SHIELD_SUBSYSTEM,
+                              App.CT_IMPULSE_ENGINE_SUBSYSTEM,
+                              App.CT_WARP_ENGINE_SUBSYSTEM,
+                              App.CT_SENSOR_SUBSYSTEM,
+                              App.CT_PHASER_SYSTEM,
+                              App.CT_TORPEDO_SYSTEM), rng.randint(0, 3)):
+            self.fs.AddTargetSubsystem(ct, rng.randint(1, 3))
+        self.node = PreprocessingAI_Create(ship, "Fire")
+        self.node.SetPreprocessingMethod(self.fs, "Update")
+        self.inst = self.node.GetPreprocessingInstance()
+        assert type(self.inst).__name__ == "FireScript_NonLethal"
+        for getter in getters:
+            system = getattr(ship, getter)()
+            if system is not None:
+                self.inst.AddWeaponSystem(system)
+
+
+def fire_scene(seed):
+    """`build` for a seeded fire scene: the Galaxy (and, for odd seeds, the
+    Vorcha back) runs a FireScript; the AI sensor gate is installed; the
+    viewed set is the scene's; some seeds put the target in a rock field
+    (a sphere, or a disc that density.evaluate answers)."""
+    def build(mp):
+        from engine.appc import ai_sensor_gate
+        from engine.rocks import far_tier
+        rng = random.Random(seed * 7919 + 1)
+        w = World(mp)
+        ai_sensor_gate.install_ai_sensor_gate()
+        w.on_close.append(ai_sensor_gate.uninstall_ai_sensor_gate)
+        mp.setattr(App.g_kSetManager, "_rendered_set_name", w.tag)
+        field = rng.choice((None, "sphere", "disc"))
+        mp.setattr(far_tier, "_tiles",
+                   [] if field is None else [_disc(rng, field)])
+        mp.setattr(far_tier, "_belt_cache", {})
+        galaxy_weapons = [g for g in ("GetPhaserSystem", "GetTorpedoSystem",
+                                      "GetTractorBeamSystem")
+                          if rng.random() < 0.7] or ["GetPhaserSystem"]
+        w.fires = [_Fire(w.galaxy, "Vorcha", galaxy_weapons, rng)]
+        if seed % 2:
+            w.fires.append(_Fire(w.vorcha, "Galaxy", (
+                "GetPulseWeaponSystem", "GetTorpedoSystem"), rng))
+        if rng.random() < 0.8:
+            w.galaxy.SetTarget("Vorcha")
+        cloak = w.vorcha.GetCloakingSubsystem()
+        if cloak is None:
+            cloak = CloakingSubsystem("Cloak")
+            w.vorcha._cloaking_subsystem = cloak
+        w.cloak = cloak
+        w.step_rng = random.Random(seed * 104729 + 3)
+        return w
+    return build
+
+
+def _perturb(w, mp, rng):
+    dist = rng.uniform(40.0, 420.0)
+    angle = rng.uniform(-0.6, 0.6)
+    w.vorcha.SetTranslateXYZ(dist * math.sin(angle), dist * math.cos(angle),
+                             rng.uniform(-30.0, 30.0))
+    m = TGMatrix3()
+    m.MakeZRotation(math.pi + rng.uniform(-0.5, 0.5))
+    w.vorcha.SetMatrixRotation(m)
+    r = rng.random()
+    if r < 0.15:
+        w.cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+    elif r < 0.5:
+        w.cloak._cloak_state = CloakingSubsystem.CLOAK_DECLOAKED
+    if rng.random() < 0.3:
+        subs = [s for s in _all_subsystems(w.vorcha) if not s.IsCritical()]
+        sub = rng.choice(subs)
+        sub.SetCondition(rng.choice((0.0, 0.2, 0.6, 1.0))
+                         * sub.GetMaxCondition())
+    if rng.random() < 0.1:
+        w.galaxy.SetTarget(None if rng.random() < 0.5 else "Vorcha")
+    for fire in w.fires:
+        # A target that is not in the set for a step: the SDK Update
+        # returns PS_DONE, which the wrapper maps.
+        fire.inst.sTarget = "Nobody" if rng.random() < 0.1 else fire.target
+
+
+def fire_scene_steps(n):
+    """`act` for :func:`fire_scene`: `n` steps of 0.2 s, each moving the
+    world (from the scene's step RNG), then every FireScript's Update, the
+    target-subsystem sync after it (both looked up at call time, as the
+    walk does) and one K1 pump. The trace records each step's PS codes and
+    the Galaxy's target subsystem."""
+    def act(w, mp):
+        from engine.appc import ai_driver
+        w.trace = []
+        for _ in range(n):
+            w.clock[0] += 0.2
+            mp.setattr(App.g_kTimerManager, "_time", w.clock[0])
+            _perturb(w, mp, w.step_rng)
+            ps = []
+            for fire in w.fires:
+                ps.append(_outcome(w, lambda: fire.inst.Update(w.clock[0])))
+                ps.append(_outcome(
+                    w, lambda: ai_driver._sync_fire_script_target_subsystem(
+                        fire.inst)))
+            ps.append(_outcome(w, lambda: nc.k1_pump(w.ships, 0.2)))
+            sub = AttrView(w.galaxy).get("_target_subsystem")
+            w.trace.append({"ps": ps, "sync": None if sub is None
+                            else label(w, sub)})
+        return None
+    return act
