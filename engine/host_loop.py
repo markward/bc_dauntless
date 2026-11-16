@@ -8931,8 +8931,12 @@ def realize_set(controller, r, set_obj, *, is_bridge: bool,
             iid = r.create_comm_instance(handle) if handle is not None else None
         if iid is not None:
             r.set_world_transform(iid, IDENTITY_MAT4)
-            if hasattr(carrier, "render_instance"):
-                carrier.render_instance = iid
+            # Unconditional: a comm carrier is a plain SetClass with no
+            # render_instance until this line sets it. A hasattr() guard here
+            # was only ever True through SetClass's catch-all __getattr__
+            # (removed in Stage 4d); without the write, the per-tick
+            # _realize_comm_sets sweep rebuilt every comm room each tick.
+            carrier.render_instance = iid
             controller.nif_to_handle[nif_abs] = handle
             if is_bridge:
                 controller.bridge_instance = iid

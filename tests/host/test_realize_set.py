@@ -311,10 +311,12 @@ def test_realize_all_sets_assigns_stable_comm_set_ids_and_tags_instances(monkeyp
     tagged via r.set_comm_set_id(iid, set_id). The bridge set gets no id."""
     import App as _App
     from engine.appc.sets import SetClass
-    from engine.appc.bridge_set import BridgeObjectClass
+    from engine.appc.bridge_set import BridgeObjectClass, BridgeSet_Create
 
     _App.g_kSetManager._sets.clear()
-    bridge = SetClass(); bridge.SetName("bridge")
+    # SDK LoadBridge builds the bridge with BridgeSet_Create; GetViewScreen is
+    # BridgeSet surface only (BC's SetClass has none).
+    bridge = BridgeSet_Create(); bridge.SetName("bridge")
     bridge.AddObjectToSet(BridgeObjectClass("b.nif"), "bridge")
     a = SetClass(); a.SetName("AlphaSet"); a.SetBackgroundModel("a.nif")
     b = SetClass(); b.SetName("BetaSet"); b.SetBackgroundModel("b2.nif")

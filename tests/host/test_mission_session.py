@@ -27,7 +27,8 @@ def test_reset_sdk_globals_clears_state():
     App.g_kRealtimeTimerManager._timers["y"] = object()
     # An int type: a non-int key would be recorded as an undefined type.
     App.g_kEventManager.AddBroadcastPythonFuncHandler(987654, object(), "m.f")
-    App.g_kSetManager._sets["s"] = object()
+    # A real set: DeleteAllSets releases each deleted set's objects.
+    App.g_kSetManager._sets["s"] = App.SetClass_Create()
     _waypoint_registry["w"] = object()
     App._next_event_type_id = 999
 
