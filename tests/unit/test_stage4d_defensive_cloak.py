@@ -601,6 +601,7 @@ def test_a_type_overriding_a_stock_predicate_is_refused(kind, capsys):
     ("ShipSubsystem", "GetMaxCondition"),
     ("PowerSubsystem", "GetBackupBatteryLimit"),
     ("PowerSubsystem", "GetBackupBatteryPower"),
+    ("PowerSubsystem", "GetProperty"), ("PowerSubsystem", "_prop_f"),
 ])
 def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
                                                      monkeypatch):
@@ -612,7 +613,8 @@ def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
     monkeypatch.setattr(cls, name, lambda self, *a: real(self, *a))
     native_combat._defensive_stock_by_type.clear()
     a, b = _r1_scene()
-    if name in ("GetBackupBatteryLimit", "GetBackupBatteryPower"):
+    if name in ("GetBackupBatteryLimit", "GetBackupBatteryPower",
+                "GetProperty", "_prop_f"):
         for s in (a, b):
             p = PowerSubsystem("Warp Core")
             prop = PowerProperty("Warp Core")
@@ -642,12 +644,16 @@ def test_a_row_less_ship_is_refused_and_counted():
 
 
 def test_the_stage_with_the_mirror_switched_off_never_raises(monkeypatch):
-    """Before configure (the mirror off): reset and the step run, and
-    is_defensive reads False; nothing raises."""
-    a, _b = _r1_scene()
+    """Before configure (the mirror off, the scene built then): reset and
+    the step run without raising, nothing is decided (no event), and
+    is_defensive reads False for both ships that would otherwise hide."""
     monkeypatch.setattr(native_combat, "_enabled", False)
+    a, b = _r1_scene()
     defensive_cloak.reset_defensive_cloak_state()
     defensive_cloak.tick_defensive_cloak(DT)
+    assert [e for e in _LOG if e[0] == "EVT"] == []
+    assert defensive_cloak.is_defensive(a) is False
+    assert defensive_cloak.is_defensive(b) is False
 
 
 # ── R7: has_target truthiness ────────────────────────────────────────────────

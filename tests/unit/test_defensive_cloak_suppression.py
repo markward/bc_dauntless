@@ -24,9 +24,13 @@ def _reset():
 
 def test_defensive_ship_sdk_ai_is_suppressed(monkeypatch):
     _reset()
-    pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
-    ship = ShipClass(); pSet.AddObjectToSet(ship, "S1")
-    ai = _CountingAI(ship); ship.SetAI(ai)
+    pSet = App.SetClass_Create()
+    pSet.SetName("S")
+    App.g_kSetManager._sets["S"] = pSet
+    ship = ShipClass()
+    pSet.AddObjectToSet(ship, "S1")
+    ai = _CountingAI(ship)
+    ship.SetAI(ai)
 
     # Count tick_ai dispatches per ship via monkeypatch on the driver's tick_ai.
     import engine.appc.ai_driver as drv
@@ -52,8 +56,11 @@ def test_the_roster_reads_the_hiding_flag_by_handle():
     reads; no id() set is mirrored any more."""
     import _dauntless_host as h
     _reset()
-    pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
-    ship = ShipClass(); pSet.AddObjectToSet(ship, "S1")
+    pSet = App.SetClass_Create()
+    pSet.SetName("S")
+    App.g_kSetManager._sets["S"] = pSet
+    ship = ShipClass()
+    pSet.AddObjectToSet(ship, "S1")
     slot = ship.__dict__["_nslot"]
     assert not h.aitree_is_defensive(slot)
     assert not hasattr(h, "aitree_set_defensive")
