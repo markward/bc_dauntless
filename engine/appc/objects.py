@@ -682,6 +682,16 @@ class PhysicsObjectClass(ObjectClass):
     def SetVelocity(self, v: TGPoint3) -> None:
         self._velocity = TGPoint3(v.x, v.y, v.z)
 
+    def _publish_velocity(self, v: TGPoint3) -> None:
+        """The ENGINE's own velocity publish: writes ``_velocity`` and
+        nothing else (kernel M's native write, done from Python). Every
+        engine path that moves a ship itself (the helm, warp flights, dashes,
+        warp ends and arrivals, rock pieces) publishes through this, never
+        through the SDK's ``SetVelocity``: on a ship that is a hard set of
+        the motion law's vector too (ShipClass.SetVelocity), and those
+        paths keep the law's state on purpose (our design)."""
+        self._velocity = TGPoint3(v.x, v.y, v.z)
+
     # GetVelocity, GetVelocityTG and GetAccelerationTG are C method
     # descriptors (their docstrings are there): engine/appc/c_getters.py.
 

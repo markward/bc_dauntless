@@ -150,7 +150,7 @@ def _step_after_warp(ship, dt: float) -> None:
         ship.SetTranslateXYZ(
             p.x + drift_vec.x * dt, p.y + drift_vec.y * dt, p.z + drift_vec.z * dt,
         )
-        ship.SetVelocity(TGPoint3(drift_vec.x, drift_vec.y, drift_vec.z))
+        ship._publish_velocity(TGPoint3(drift_vec.x, drift_vec.y, drift_vec.z))
         _integrate_rotation(ship, dt)   # residual angular momentum, held
         _no_thrust(ship)
         return
@@ -177,7 +177,7 @@ def _step_after_warp(ship, dt: float) -> None:
     if vx or vy or vz:
         p = ship.GetTranslate()
         ship.SetTranslateXYZ(p.x + vx * dt, p.y + vy * dt, p.z + vz * dt)
-    ship.SetVelocity(TGPoint3(vx, vy, vz))
+    ship._publish_velocity(TGPoint3(vx, vy, vz))
 
     # -- Angular ramp toward (capped) target --
     # A stored turn goal (TurnToward* / TurnDirectionsToDirections) re-plans

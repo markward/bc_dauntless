@@ -28,6 +28,8 @@ class _Placed:
     def PlaceObjectByName(self, name): self.placed_as = name
     def GetWorldForwardTG(self): return self._heading
     def SetVelocity(self, v): self._velocity = v
+    # The engine's own publish (PhysicsObjectClass._publish_velocity).
+    _publish_velocity = SetVelocity
     def GetVelocity(self): return self._velocity
 
 

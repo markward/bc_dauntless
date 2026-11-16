@@ -364,7 +364,11 @@ def test_no_ai_manual_flight_path_unchanged():
     ship publishes zero."""
     pc = _PlayerControl()
     player = _player_with_ies()
-    player.SetVelocity(TGPoint3(9.0, 9.0, 9.0))   # stale, must be overwritten
+    # A stale PUBLISHED velocity (the engine's own write): the SDK's
+    # SetVelocity is a hard set of the law's vector now (ShipClass.
+    # SetVelocity, tests/unit/test_set_velocity_reseeds_law.py), not a
+    # stale value.
+    player._publish_velocity(TGPoint3(9.0, 9.0, 9.0))   # must be overwritten
 
     pc.apply(player, _DT, _Host())
 

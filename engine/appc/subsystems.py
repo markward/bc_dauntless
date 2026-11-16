@@ -2080,7 +2080,7 @@ class WarpEngineSubsystem(PoweredSubsystem):
         ship.SetTranslate(pos)
         ship.SetMatrixRotation(self._dewarp_drive.rotation)
         zero = TGPoint3(0.0, 0.0, 0.0)
-        ship.SetVelocity(zero)
+        ship._publish_velocity(zero)
         ship.SetAngularVelocity(zero)
         ship._current_speed = 0.0
         ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)

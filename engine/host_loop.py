@@ -2764,7 +2764,7 @@ class _PlayerControl:
     # Orbit Planet, All Stop/Stay, Intercept...), the AI's setpoints +
     # kernel M's motion row (native_motion; motion_step.cc) own BOTH translation and
     # rotation; apply() must not run its ship-motion path or it clobbers the
-    # integrator (unconditional SetVelocity at the bottom of apply() zeroes
+    # integrator (the unconditional velocity publish at the bottom of apply() zeroes
     # the AI-set velocity; _apply_body_rotation fights the AI's angular
     # setpoints). The rate mapping between the two integrators: ship
     # ._current_angular_velocity applies (x, z, y) about (X, Z, Y) with no
@@ -2902,7 +2902,7 @@ class _PlayerControl:
                 player.SetTranslateXYZ(p.x + fwd.x * s * dt,
                                        p.y + fwd.y * s * dt,
                                        p.z + fwd.z * s * dt)
-                player.SetVelocity(TGPoint3(fwd.x * s, fwd.y * s, fwd.z * s))
+                player._publish_velocity(TGPoint3(fwd.x * s, fwd.y * s, fwd.z * s))
             return
         # A dash (engine/appc/dash.py) owns the ship from the press to the
         # drop-out: steering, throttle and every other key are inert, read
@@ -2959,7 +2959,7 @@ class _PlayerControl:
                     if full_impulse > 0.0:
                         fwd = player.GetWorldRotation().GetCol(1)
                         self._current_speed = full_impulse
-                        player.SetVelocity(TGPoint3(fwd.x * full_impulse,
+                        player._publish_velocity(TGPoint3(fwd.x * full_impulse,
                                                      fwd.y * full_impulse,
                                                      fwd.z * full_impulse))
                 self._ai_owned = False
@@ -3022,7 +3022,7 @@ class _PlayerControl:
             d = self._drift_velocity
             p = player.GetTranslate()
             player.SetTranslateXYZ(p.x + d.x * dt, p.y + d.y * dt, p.z + d.z * dt)
-            player.SetVelocity(TGPoint3(d.x, d.y, d.z))
+            player._publish_velocity(TGPoint3(d.x, d.y, d.z))
             _no_thrust(player)
             return
 
@@ -3096,7 +3096,7 @@ class _PlayerControl:
         vx, vy, vz, self._current_speed = step_vector_velocity(
             player, forward, self._current_speed, target_speed, accel, dt,
             snap=not em.has_linear)
-        player.SetVelocity(TGPoint3(vx, vy, vz))
+        player._publish_velocity(TGPoint3(vx, vy, vz))
         if vx or vy or vz:
             p = player.GetTranslate()
             player.SetTranslateXYZ(p.x + vx * dt, p.y + vy * dt, p.z + vz * dt)

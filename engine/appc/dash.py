@@ -286,7 +286,7 @@ def start_set_course(player, dest_set, placement_name, queues,
     warp._stand_down_player_ai(player)
     player._speed_setpoint = None
     player._target_angular_velocity_setpoint = None
-    player.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    player._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
     _begin_parts_hold(player, st)
 
     # warp_button.engage greyed the whole Helm menu (WarpPressed's
@@ -459,7 +459,7 @@ def _align(player, st, s) -> None:
     player.SetMatrixRotation(turn.MultMatrix(st.rot0))
     p = st.pos0
     player.SetTranslateXYZ(p.x, p.y, p.z)
-    player.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    player._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
 
 
 def _cruise(player, st, dt) -> None:
@@ -469,7 +469,7 @@ def _cruise(player, st, dt) -> None:
     p = player.GetTranslate()
     player.SetTranslateXYZ(p.x + h[0] * s * dt, p.y + h[1] * s * dt,
                            p.z + h[2] * s * dt)
-    player.SetVelocity(TGPoint3(h[0] * s, h[1] * s, h[2] * s))
+    player._publish_velocity(TGPoint3(h[0] * s, h[1] * s, h[2] * s))
 
 
 def _cancel(player, st) -> None:
@@ -510,7 +510,7 @@ def abandon(ship) -> None:
         return
     _cancel(ship, st)
     ship._current_speed = 0.0
-    ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    ship._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
 
 
 def _engage(player, st, flight=None) -> None:
@@ -559,7 +559,7 @@ def drop_out(player, reason) -> None:
         _cancel(player, st)
         if st.pending is not None:      # a heading hold was cruising
             player._current_speed = 0.0
-            player.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+            player._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
         return
     del player.__dict__["_dash"]
     from engine.appc import dash_helm, warp_state
@@ -572,7 +572,7 @@ def drop_out(player, reason) -> None:
     # ship at its engaged impulse speed along the heading.
     if st.flight.ended_reason != "body":
         player._current_speed = 0.0
-        player.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+        player._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
 
     src = frames.containing_set(player)
     if st.flight.ended_reason == "arrived":
@@ -706,4 +706,4 @@ def _step_arrival_turn(player, dt: float) -> None:
     elif step > 0.0:
         player.SetMatrixRotation(
             TGMatrix3().MakeRotation(step, axis).MultMatrix(R))
-    player.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    player._publish_velocity(TGPoint3(0.0, 0.0, 0.0))

@@ -311,6 +311,8 @@ def test_apply_input_in_bridge_keeps_ship_moving_under_real_player_control():
         def SetTranslateXYZ(self, x, y, z):
             self._loc = TGPoint3(x, y, z)
         def SetVelocity(self, v): self._vel = TGPoint3(v.x, v.y, v.z)
+        # The helm's publish (PhysicsObjectClass._publish_velocity).
+        _publish_velocity = SetVelocity
         def GetVelocity(self):    return self._vel
         # No ImpulseEngineSubsystem → _PlayerControl falls back to legacy
         # IMPULSE_UNIT * level for target speed.

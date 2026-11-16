@@ -269,7 +269,7 @@ def _break_up(rock, pSet, name, killer=None) -> None:
                 piece.SetTargetable(0)    # still solid: shoot it by aiming
             piece.SetTranslateXYZ(*at)
             piece.SetMatrixRotation(R)
-            piece.SetVelocity(TGPoint3(*vel))
+            piece._publish_velocity(TGPoint3(*vel))
             piece.SetAngularVelocity(TGPoint3(*ang))
             pSet.AddObjectToSet(piece, piece_name)
             pieces.append(piece)

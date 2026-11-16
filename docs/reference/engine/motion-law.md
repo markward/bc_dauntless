@@ -59,6 +59,50 @@ set-to-set arrival (`warp._PlacePlayerAction`), and so do the helm's warp
 burst and dash branches (`host_loop._drop_motion_vel`). The warp-in slide
 writes `_current_speed = 0`, so it needs nothing.
 
+**The SDK's `SetVelocity` is a hard set of the law's vector.** SDK-forced:
+BC's law acts on the velocity vector itself, so a script's hard stop
+(`StopShip` "so the ship doesn't drift"; `DockWithStarbase.
+SetupDockPositions`: `SetVelocity(0)`, then `PlaceObjectByName("Docking
+Entry")` facing the bay) is where the next step starts. Before 2026-11-16
+it wrote only `_velocity`, the law flew on along its stored vector, and
+E1M1's first dock, pressed at speed, slid sideways off the bay axis and
+through the station's wall. `ShipClass.SetVelocity` now writes
+`_motion_vel = (vx, vy, vz, _current_speed)`, so the law trusts the written
+vector. Our design, three parts:
+
+- The speed record `_current_speed` is left alone. `[3]` copies it so the
+  vector is trusted, and the law's next step re-derives the speed from the
+  written vector. So a setpoint-less drifter (`drift_step` flies its
+  `_velocity`, never the law) keeps its speed record, as before. The
+  alternative (`_current_speed = ±|v|`, signed by the nose) was A/B'd. It
+  moved only the golden `motion_branches` drifters' `_current_speed`
+  (0 → 1.118 on every tick); positions and velocities were identical.
+- A write that already is the law's own start changes nothing, bit for
+  bit. That is the trusted `_motion_vel[:3]`, or zero for a ship with no
+  trusted vector and speed 0, which the law would re-seed at rest anyway.
+- The engine's own velocity publishes never go through it. That covers the
+  helm, warp flights and their ends, dashes, the set-to-set arrival, the
+  warp-in hold, rock pieces and promotions, and the frozen oracle's drift
+  and law publishes. They use `PhysicsObjectClass._publish_velocity`, which
+  writes `_velocity` only, as kernel M does natively. Those paths keep or
+  drop the law's state on purpose.
+
+⚠️ The manually flown player is only half covered (open). Its helm
+(`_PlayerControl`) passes the law its OWN speed, not the ship's record.
+
+- When the two match, the helm flies the written vector. That happens at
+  rest, where both are 0, so a script's push on a parked, hand-flown player
+  now eases off instead of being dropped.
+- Otherwise the law re-seeds along the nose at the helm's speed, and the
+  write has no lasting effect, as before.
+
+The dock is covered: `SetPlayerAI` hands the ship to the AI first, and
+`_sync_ship_integrator_from_control` copies the helm's speed onto the ship
+before `SetupDockPositions` runs. Tests:
+`tests/unit/test_set_velocity_reseeds_law.py`, and
+`tests/host/test_e1m1_dock_at_speed.py` (a real E1M1 dock at full impulse
+flies the from-rest path).
+
 Taking the helm from the AI (`_PlayerControl._sync_control_from_ship`)
 resumes the vector's own speed, `_motion_vel[3]`, so the vector stays
 trusted and a ship taken over mid-turn keeps its course lag. With no vector

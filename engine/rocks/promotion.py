@@ -161,7 +161,7 @@ def _promote(view_set, anchor, key, hit, now) -> None:
         TGMatrix3().MakeRotation(hit["phase"] + spin * now, TGPoint3(*axis)))
     rock.SetAngularVelocity(TGPoint3(*(a * spin for a in axis)),
                             App.DIRECTION_WORLD_SPACE)
-    rock.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    rock._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
     rock.SetTargetable(1)
     rock.SetScannable(1)
     rock.SetHailable(0)

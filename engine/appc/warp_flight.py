@@ -312,7 +312,7 @@ def _finish(ship, flight, reason, system_xyz, direction) -> None:
         speed = ship._current_speed
     flight.drop_point = tuple(system_xyz)
     ship._end_in_system_warp(reason)
-    ship.SetVelocity(TGPoint3(direction[0] * speed, direction[1] * speed,
+    ship._publish_velocity(TGPoint3(direction[0] * speed, direction[1] * speed,
                               direction[2] * speed))
     if flight.speed_policy == "ai":
         # One warp per StopInSystemWarp cycle (Intercept's contract).
@@ -419,7 +419,7 @@ def _step_ship_target(ship, flight, dt) -> None:
         if h is not first:
             _face(ship, h)
             flight._last_dir = h
-            ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+            ship._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
             return
     # A plan is never "arrived at": its end is where the target WAS. Spent
     # before the live drop point came into clear view, it is re-planned.
@@ -508,7 +508,7 @@ def _straight_at_target(ship, flight, dt, p, t, drop, v_t=_ZERO) -> None:
     else:
         ship.SetTranslateXYZ(p[0] + h[0] * step_gu, p[1] + h[1] * step_gu,
                              p[2] + h[2] * step_gu)
-        ship.SetVelocity(TGPoint3(h[0] * warp_speed, h[1] * warp_speed,
+        ship._publish_velocity(TGPoint3(h[0] * warp_speed, h[1] * warp_speed,
                                   h[2] * warp_speed))
 
 
@@ -530,7 +530,7 @@ def _advance_along(ship, flight, dt, speed, s_end, arrive=True) -> None:
             _finish(ship, flight, "arrived", end, tangent)
         else:
             flight._path = None
-            ship.SetVelocity(TGPoint3(tangent[0] * speed, tangent[1] * speed,
+            ship._publish_velocity(TGPoint3(tangent[0] * speed, tangent[1] * speed,
                                       tangent[2] * speed))
         return
     flight._s = s
@@ -538,7 +538,7 @@ def _advance_along(ship, flight, dt, speed, s_end, arrive=True) -> None:
     _set_local(ship, path.point_at(s))
     _face(ship, tangent)
     flight._last_dir = tangent
-    ship.SetVelocity(TGPoint3(tangent[0] * speed, tangent[1] * speed,
+    ship._publish_velocity(TGPoint3(tangent[0] * speed, tangent[1] * speed,
                               tangent[2] * speed))
 
 
@@ -569,4 +569,4 @@ def _step_heading(ship, flight, dt) -> None:
         return
     _set_local(ship, (p_sys[0] + h[0] * step_gu, p_sys[1] + h[1] * step_gu,
                       p_sys[2] + h[2] * step_gu))
-    ship.SetVelocity(TGPoint3(h[0] * speed, h[1] * speed, h[2] * speed))
+    ship._publish_velocity(TGPoint3(h[0] * speed, h[1] * speed, h[2] * speed))

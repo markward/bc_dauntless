@@ -554,6 +554,43 @@ class ShipClass(DamageableObject):
         with GetImpulse (which is magnitude-only) to recover signed throttle."""
         return 1 if self._current_speed < 0.0 else 0
 
+    def SetVelocity(self, v: TGPoint3) -> None:
+        """Set the velocity (SDK PhysicsObjectClass.SetVelocity): a hard set
+        of the vector the motion law flies.
+
+        SDK-forced: BC's impulse law acts on the velocity vector itself, so
+        the SDK's hard stops (``StopShip`` "so the ship doesn't drift",
+        ``DockWithStarbase.SetupDockPositions``'s ``SetVelocity(0)`` before
+        it places the ship facing the bay) are what the law's next step
+        starts from. Ours keeps that vector in ``_motion_vel`` and trusts it
+        while ``_current_speed == _motion_vel[3]`` (the re-seed contract,
+        ship_motion.step_vector_velocity); writing only ``_velocity`` left
+        the law flying its old vector, and a ship docked at speed slid
+        sideways along its old course (E1M1's first dock).
+
+        So the written vector becomes the law's: ``_motion_vel = (vx, vy,
+        vz, _current_speed)``, through its owned-field descriptor (kernel
+        M's row sees it). Our design: ``_current_speed`` is left as it is,
+        and ``[3]`` copies it so the vector is trusted; the speed stays what
+        the law last returned until its next step, which re-derives it from
+        the written vector (a setpoint-less drifter, which the law never
+        flies, keeps its speed record as before). Nothing is written when
+        the write already is the law's own start: the trusted
+        ``_motion_vel[:3]``, or zero for a ship with no trusted vector and
+        speed 0 (the law would re-seed it at rest anyway), so the no-op is
+        bit exact. The engine's own publishes never come here
+        (PhysicsObjectClass._publish_velocity)."""
+        super().SetVelocity(v)
+        x, y, z = float(v.x), float(v.y), float(v.z)
+        mv = self._motion_vel
+        cs = self._current_speed
+        if mv is not None and cs == mv[3]:
+            if (x, y, z) == (mv[0], mv[1], mv[2]):
+                return
+        elif cs == 0.0 and x == 0.0 and y == 0.0 and z == 0.0:
+            return
+        self._motion_vel = (x, y, z, float(cs))
+
     def CompleteStop(self) -> None:
         """Halt the ship immediately (SDK ShipClass.CompleteStop): zero the
         current linear + angular velocity AND their setpoints so the integrator
@@ -1073,8 +1110,10 @@ class ShipClass(DamageableObject):
         warp can fire, arrival sets it so boundary drift cannot re-warp.
 
         Zeroes `_velocity` for EVERY ending reason (abort, stop, arrival):
-        warp_flight.step published the flight's cruise velocity via
-        SetVelocity purely for telemetry (camera smear, speed readouts), and
+        warp_flight.step published the flight's cruise velocity
+        (`_publish_velocity`, never the SDK's SetVelocity, which would
+        re-seed the motion law) purely for telemetry (camera smear, speed
+        readouts), and
         a setpoint-less ship (no AI) has nothing else to overwrite it next
         tick — kernel M's drift step would otherwise keep flying it at warp
         speed forever once the transit that was driving it stops. A caller
@@ -1096,7 +1135,7 @@ class ShipClass(DamageableObject):
         if getattr(flight, "ended_reason", "") is None:
             flight.ended_reason = reason
         self._insystem_warp_transit = None
-        self.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+        self._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
         self._motion_vel = None
         from engine.appc import warp_flight
         warp_flight.end_ai_warp(self, flight)   # "ai" flights only

@@ -204,6 +204,10 @@ def step_vector_velocity(ship, forward, current_speed: float, target_speed: floa
     without writing ``_current_speed`` (a warp flight's end, a set-to-set
     arrival, the helm's warp burst and dash) drops the vector instead,
     ``ship._motion_vel = None`` (docs/reference/engine/motion-law.md).
+    The SDK's hard set, ``ShipClass.SetVelocity``, replaces the vector with
+    the written one and ``[3] = _current_speed``, so the next step starts
+    from it; the engine's own publishes write ``_velocity`` only
+    (``_publish_velocity``).
 
     It also records the ship's acceleration, the law's own output
     (Mark 2026-11-06): ``_acceleration = (v - v0) / dt``, where v0 is the

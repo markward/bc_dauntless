@@ -78,6 +78,9 @@ class _FakeShip:
     def SetVelocity(self, v):
         self._vel = _FakePoint(v.x, v.y, v.z)
 
+    # The helm's publish (PhysicsObjectClass._publish_velocity).
+    _publish_velocity = SetVelocity
+
     def GetVelocity(self):
         return _FakePoint(self._vel.x, self._vel.y, self._vel.z)
 
