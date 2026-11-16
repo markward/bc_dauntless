@@ -243,12 +243,21 @@ _ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip")}}
 @pytest.mark.parametrize("scene", _SCENES)
 def test_stock_scene_objects_agree(scene, _scene_env):
     from tests.helpers import golden_fight
-    golden_fight.run_scene(scene, "native")
     getters = _getters()
     owners = tuple({g[0] for g in getters})
+    # Only the scene's own objects and the process singletons it runs on
+    # (App.g_kTimerManager, ...): one an earlier test left alive (a holder
+    # it outlived) must not fail this one. Held in a list for the walk, so
+    # no id() of theirs is reused by a scene object.
+    gc.collect()
+    singletons = {id(v) for v in vars(App).values()}
+    earlier = [o for o in gc.get_objects()
+               if isinstance(o, owners) and id(o) not in singletons]
+    earlier_ids = {id(o) for o in earlier}
+    golden_fight.run_scene(scene, "native")
     seen = {}
     for o in gc.get_objects():
-        if not isinstance(o, owners):
+        if not isinstance(o, owners) or id(o) in earlier_ids:
             continue
         for owner, meth, _attr, body in getters:
             if not isinstance(o, owner) or \

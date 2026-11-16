@@ -36,8 +36,8 @@ constexpr std::size_t kPool = 256;
 
 // One verdict per type version: may a call on an instance of that type read
 // the instance dict directly? Direct-mapped on the version tag, which
-// CPython assigns from a global counter and never reuses, and clears (3.11:
-// the VALID flag) when the type or any base changes.
+// CPython assigns from a global counter and never reuses, and invalidates
+// when the type or any base changes (instance_dict.h's type_tag).
 struct Verdict {
     unsigned int tag = 0;  // 0: empty
     bool dict_ok = false;
@@ -96,19 +96,9 @@ PyObject* g_object_getattribute = nullptr;
 
 PyObject* object_getattribute() { return g_object_getattribute; }
 
-// The type's version tag, 0 when it has no valid one. Platform: 3.11 keeps
-// a stale tp_version_tag after PyType_Modified and marks validity with
-// Py_TPFLAGS_VALID_VERSION_TAG; 3.12+ zeroes the tag itself on modification
-// (0 is never a valid tag) and, on 3.14 at least, never sets the flag on a
-// heap class, so there the tag is read directly.
-unsigned int valid_tag(PyTypeObject* t) {
-#if PY_VERSION_HEX >= 0x030C0000
-    return t->tp_version_tag;
-#else
-    return (t->tp_flags & Py_TPFLAGS_VALID_VERSION_TAG) != 0 ? t->tp_version_tag
-                                                              : 0u;
-#endif
-}
+// The type's version tag, assigned if it has none; 0 when it has no valid
+// one: instance_dict.h's type_tag, the one version-aware reader (Stage 4c).
+unsigned int valid_tag(PyTypeObject* t) { return type_tag(t); }
 
 // Is a direct read of the instance dict the same answer as
 // PyObject_GetAttr(obj, attr) for every instance of `t`? Generic attribute
@@ -137,7 +127,7 @@ bool dict_ok(std::array<Verdict, kVerdicts>& verdicts, PyObject* attr,
         if (v.tag == tag) return v.dict_ok;
     }
     const bool ok = decide(t, attr);
-    tag = valid_tag(t);  // decide's lookups assign a tag if the type had none
+    tag = valid_tag(t);  // re-read after the lookups (they run no Python)
     if (tag != 0) verdicts[tag % kVerdicts] = Verdict{tag, ok};
     return ok;
 }
@@ -3476,7 +3466,37 @@ PyObject* method_getter_target(PyObject*, PyObject* const* args, Py_ssize_t narg
     Py_RETURN_NONE;
 }
 
+// ── The version-tag helper's test surface (instance_dict.h, Stage 4c) ─────
+PyObject* type_tag_of(PyObject*, PyObject* cls) {
+    if (!PyType_Check(cls)) {
+        PyErr_SetString(PyExc_TypeError, "type_tag_of(cls: type)");
+        return nullptr;
+    }
+    return PyLong_FromUnsignedLong(type_tag(reinterpret_cast<PyTypeObject*>(cls)));
+}
+
+PyObject* type_tag_probe(PyObject*, PyObject*) {
+    return PyBool_FromLong(type_tag_live() ? 1 : 0);
+}
+
+PyObject* type_tag_force_fail_(PyObject*, PyObject* flag) {
+    const int on = PyObject_IsTrue(flag);
+    if (on < 0) return nullptr;
+    type_tag_force_fail(on == 1);
+    Py_RETURN_NONE;
+}
+
 PyMethodDef kDefs[] = {
+    {"type_tag_of", &type_tag_of, METH_O,
+     "type_tag_of(cls) -> int: cls's version tag as every native cache reads "
+     "it (instance_dict.h's type_tag; 0: none) (tests)."},
+    {"type_tag_probe", &type_tag_probe, METH_NOARGS,
+     "type_tag_probe() -> bool: whether type_tag hands out tags (its "
+     "once-per-process self-probe passed and no forced failure) (tests)."},
+    {"_type_tag_force_fail", &type_tag_force_fail_, METH_O,
+     "_type_tag_force_fail(flag): TEST ONLY. True forces type_tag's probe-"
+     "failure path (every tag 0: every cache misses, answers stay exact); "
+     "False lifts it."},
     {"install_slot_getter", fast<install_slot_getter>(), METH_FASTCALL,
      "install_slot_getter(cls, method_name, attr_name, doc): put on `cls` a "
      "C method descriptor `method_name` whose call is exactly "

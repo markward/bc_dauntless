@@ -74,6 +74,9 @@
 //   method_getter_target(descr) -> None | (cls, method_name, reads)
 //                                     (c_getters.install_all's check;
 //                                     reads "fixed:<id>" for a fixed getter)
+//   type_tag_of(cls) -> int / type_tag_probe() -> bool /
+//   _type_tag_force_fail(flag)        (tests: instance_dict.h's type_tag,
+//                                     Stage 4c; the last is TEST ONLY)
 #pragma once
 
 #include <Python.h>

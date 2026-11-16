@@ -1628,20 +1628,77 @@ def forget_deleted(obj) -> None:
     dispatched. Without it, Quick Battle's End freed nothing: every later
     battle carried each earlier one's ships, AI trees, conditions, event
     handlers, proximity checks, native combat rows and transform slots."""
+    forget_deleted_all((obj,))
+
+
+def forget_deleted_all(objs) -> None:
+    """forget_deleted for each of `objs`, with ONE id-registry scan for what
+    is attached to them (release_ids' scan, per object, copies the whole
+    registry: a mission swap deleting a set of a hundred objects would copy
+    it a hundred times). Each is marked gone first (THE GONE-OBJECT RULE:
+    an effect-queue entry naming it is skipped at delivery,
+    effect_queue._subject_gone) -- broadcast_object_deleted marks it before
+    its notice too; a set deletion posts none."""
     from engine.appc.projectiles import Torpedo, forget as _forget_torpedo
-    if isinstance(obj, Torpedo):
-        _forget_torpedo(obj)
-    else:
-        from engine.appc import ai_teardown, planet, registry_texture
-        from engine.appc import ship_lifecycle, target_menu
-        from engine.appc.ships import ShipClass
-        if isinstance(obj, ShipClass):
-            ai_teardown.tear_down(obj)
-        planet.forget_deleted(obj)
-        ship_lifecycle.forget(obj)
-        registry_texture.forget(obj)
-        target_menu.forget_ship(obj)
-    release_ids(obj)
+    attached = []
+    for obj in objs:
+        d = getattr(obj, "__dict__", None)
+        if d is not None:
+            d["_deleted"] = True
+        if isinstance(obj, Torpedo):
+            _forget_torpedo(obj)
+        else:
+            from engine.appc import ai_teardown, planet, registry_texture
+            from engine.appc import ship_lifecycle, target_menu
+            from engine.appc.ships import ShipClass
+            if isinstance(obj, ShipClass):
+                ai_teardown.tear_down(obj)
+            planet.forget_deleted(obj)
+            ship_lifecycle.forget(obj)
+            registry_texture.forget(obj)
+            target_menu.forget_ship(obj)
+            attached.append(obj)
+        _release_own_ids(obj)
+    _release_attached_ids(attached)
+
+
+def forget_deleted_with_sets(sets, spare_in_transit) -> None:
+    """`sets` were deleted, and every object in them with them (SetManager.
+    DeleteSet / DeleteAllSets / delete_sets: a mission swap's sets, a
+    system's Terminate, E8M2's "we won't be returning"). Each is released as
+    DeleteObjectFromSet releases it (forget_deleted), without its delete
+    notice or set-exit broadcasts: no event was ever posted for these, and
+    a swap runs this while the old mission's handlers are still registered
+    (our design; what BC posts here is unknown). Unlike DeleteObjectFromSet
+    it stays listed in the dead set, with that set as its containing set: a
+    deleted set keeps answering like its dict (ruling: tests/unit/
+    test_set_index.py, test_a_set_deleted_by_a_mission_change_still_answers
+    _like_its_dict) and `_objects` has one writer, the three doors
+    (test_objects_dict_has_one_writer). Not released:
+      - an object whose containing set is another set (moved out under a
+        stale name): not these sets' to delete;
+      - with `spare_in_transit`, a ship a playing WarpSequence holds
+        (warp.ships_in_transit): its sequence owns it and carries it on to
+        its destination, AI and id intact, as before (ruling, Stage 4c
+        fixes Task 4). A swap passes False: it stops every warp but the
+        player's, whose ship is in the kept "warp" set.
+    Each set's own id goes too. One id-registry scan for all of them."""
+    transit = ()
+    if spare_in_transit:
+        from engine.appc import warp
+        transit = warp.ships_in_transit()
+    objs = []
+    for pSet in sets:
+        for obj in list(pSet._objects.values()):
+            if getattr(obj, "_containing_set", pSet) is not pSet:
+                continue
+            if id(obj) in transit:
+                continue
+            objs.append(obj)
+    if objs:
+        forget_deleted_all(objs)
+    for pSet in sets:
+        _release_own_ids(pSet)
 
 
 def release_ids(obj) -> None:
@@ -1655,6 +1712,16 @@ def release_ids(obj) -> None:
     slot: a Quick Battle's End freed nothing, and every battle after the
     first ran with all earlier ones still attached. Called AFTER the
     delete notice, whose handlers receive the object."""
+    from engine.appc.projectiles import Torpedo
+    _release_own_ids(obj)
+    # One registry scan per deletion -- never for a torpedo, which has
+    # nothing attached and is released on every hit.
+    if not isinstance(obj, Torpedo):
+        _release_attached_ids((obj,))
+
+
+def _release_own_ids(obj) -> None:
+    """The object's own id and its subsystems'."""
     from engine.core.ids import unregister
     obj_id = getattr(obj, "_obj_id", None)
     if obj_id is None:
@@ -1667,16 +1734,19 @@ def release_ids(obj) -> None:
             sub_id = getattr(sub, "_obj_id", None)
             if sub_id is not None:
                 unregister(sub_id)
-    # What is part of the object and goes with it in BC, but is registered
-    # on its own: subsystems a re-run of the ship's setup replaced (no longer
-    # reachable from the ship, still pointing at it through _parent_ship),
-    # and proximity checks attached to it (ProximityCheck._anchor, stored
-    # as _anchor_obj). One registry scan per deletion -- never for a
-    # torpedo, which has neither and is released on every hit.
-    from engine.appc.projectiles import Torpedo
-    if isinstance(obj, Torpedo):
+
+
+def _release_attached_ids(objs) -> None:
+    """What is part of one of `objs` and goes with it in BC, but is
+    registered on its own: subsystems a re-run of the ship's setup replaced
+    (no longer reachable from the ship, still pointing at it through
+    _parent_ship), and proximity checks attached to it (ProximityCheck.
+    _anchor, stored as _anchor_obj). One registry scan for all of them."""
+    gone = {id(o) for o in objs if getattr(o, "_obj_id", None) is not None}
+    if not gone:
         return
     from engine.core import ids
+    from engine.core.ids import unregister
     # dict.copy(), not list(items()): that allocated a tuple per entry, any
     # of which could start a collection whose finalizers (SDK conditions
     # tear down in __del__) register or unregister ids mid-copy, and the
@@ -1684,8 +1754,8 @@ def release_ids(obj) -> None:
     # runs in C with no per-entry allocation, so no Python code runs in it.
     for oid, o in ids._registry.copy().items():
         d = getattr(o, "__dict__", None)
-        if d is not None and (d.get("_parent_ship") is obj
-                              or d.get("_anchor_obj") is obj):
+        if d is not None and (id(d.get("_parent_ship")) in gone
+                              or id(d.get("_anchor_obj")) in gone):
             unregister(oid)
 
 

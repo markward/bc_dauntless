@@ -75,14 +75,30 @@ def _is_speech(action) -> bool:
                                            CharacterAction.AT_SAY_LINE_AFTER_TURN))
 
 
+# The actions whose Play/Start is running right now, outermost first (a
+# script action loading a mission runs the change from inside its own Play):
+# engine.core.mission_change keeps them, and the sequences holding them.
+_executing: "list[TGAction]" = []
+
+
+def executing_actions() -> tuple:
+    """The actions whose Play/Start is on the stack now, outermost first."""
+    return tuple(_executing)
+
+
 def _registering(fn):
     """`fn` (an action's Play or Start), re-registering the action first: a
     finished action left the id registry (TGAction.Completed), and a replay
-    is findable by id while it plays."""
+    is findable by id while it plays. Recorded in `_executing` while it
+    runs."""
     @functools.wraps(fn)
     def play(self, *args, **kwargs):
         register(self)
-        return fn(self, *args, **kwargs)
+        _executing.append(self)
+        try:
+            return fn(self, *args, **kwargs)
+        finally:
+            _executing.pop()
     play._registers = True
     return play
 

@@ -186,7 +186,7 @@ def _clear_for_next_mission(game, old_mission, old_episode) -> None:
             doomed.append((name, pSet))
     player_kept = any(player_set is s for s in kept_sets)
 
-    survivors = _survivor_ids(player)
+    survivors = _survivor_ids(player) | _executing_ids()
     # Handlers owned by what is going away. The Mission (and a replaced
     # Episode) is dropped by the loaders; a deleted set's objects go with it.
     gone = {id(old_mission)}
@@ -211,7 +211,15 @@ def _clear_for_next_mission(game, old_mission, old_episode) -> None:
                 warp._teardown_hook(pSet)
             except Exception:
                 traceback.print_exc()
-        App.g_kSetManager.DeleteSet(name)
+    # Deleting a set releases every object in it -- ships, their AI, ids,
+    # torpedoes in flight -- as DeleteObjectFromSet would, without events
+    # (objects.forget_deleted_with_sets), in one batch. Nothing is spared as
+    # in transit: the change stops every warp but the player's (timers
+    # below), and the player's ship is in the kept "warp" set. One in a
+    # kept set is untouched.
+    App.g_kSetManager.delete_sets([name for name, _s in doomed],
+                                  spare_in_transit=False)
+    for _name, pSet in doomed:
         contact_index.forget_set(pSet)
     if player is not None and not player_kept:
         game.SetPlayer(None)
@@ -265,11 +273,42 @@ def _survivor_ids(player) -> set:
     if player is None:
         return set()
     from engine.core import ids
-    from engine.appc.actions import TGSequence
     from engine.appc.warp import WarpSequence
-    stack = [o for o in list(ids._registry.values())
-             if isinstance(o, WarpSequence) and o.IsPlaying()
-             and o.GetShip() is player]
+    return _subtree_ids([o for o in list(ids._registry.values())
+                         if isinstance(o, WarpSequence) and o.IsPlaying()
+                         and o.GetShip() is player])
+
+
+def _executing_ids() -> set:
+    """ids of the actions running the change and the whole tree of every
+    sequence holding one, up to its root: a DIRECT load from a script action
+    inside a sequence (SDK E2M6 StartEpisode3, E5M4 LoadNext) runs the
+    change from inside that sequence, whose later steps and completion carry
+    on into the next mission, as they did before swaps stopped the old
+    mission's actions (host_loop._stop_orphaned_actions; our design)."""
+    from engine.appc import actions
+    from engine.core import ids
+    running = actions.executing_actions()
+    if not running:
+        return set()
+    parent = {}
+    for o in list(ids._registry.values()):
+        if isinstance(o, actions.TGSequence):
+            for step in o._steps:
+                parent.setdefault(id(step.action), o)
+    roots = []
+    for action in running:
+        top = action
+        while id(top) in parent:
+            top = parent[id(top)]
+        roots.append(top)
+    return _subtree_ids(roots)
+
+
+def _subtree_ids(roots) -> set:
+    """ids of `roots` and every action they schedule, recursively."""
+    from engine.appc.actions import TGSequence
+    stack = list(roots)
     keep = set()
     while stack:
         action = stack.pop()

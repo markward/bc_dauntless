@@ -840,10 +840,34 @@ class SetManager:
         self._sets.pop(name, None)
 
     def DeleteSet(self, name: str) -> None:
-        self._sets.pop(name, None)
+        """Delete the set and every object in it, as BC does: each is
+        released as DeleteObjectFromSet releases it (objects.
+        forget_deleted_with_sets; no events), except a ship still in
+        transit on a playing warp (E8M2.py:1613 deletes sets mid-mission).
+        Before, only the set was dropped, and its ships stayed in the id
+        registry with their AI for the session -- a mission swap's among
+        them (Stage 4c fixes Task 4)."""
+        self.delete_sets((name,), spare_in_transit=True)
 
     def DeleteAllSets(self) -> None:
-        self._sets.clear()
+        """Every set and its objects (SDK Maelstrom.Terminate, the game's
+        end; the dev mission swap, engine.host_loop.reset_sdk_globals, which
+        has already stopped every warp): nothing is spared."""
+        self.delete_sets(tuple(self._sets), spare_in_transit=False)
+
+    def delete_sets(self, names, spare_in_transit) -> None:
+        """Engine-internal (not SWIG surface): delete the named sets in one
+        batch -- one id-registry scan for all their objects. A campaign
+        mission change passes spare_in_transit=False (mission_change: it
+        stops every warp but the player's, in the kept "warp" set)."""
+        gone = []
+        for name in names:
+            pSet = self._sets.pop(name, None)
+            if pSet is not None:
+                gone.append(pSet)
+        if gone:
+            from engine.appc.objects import forget_deleted_with_sets
+            forget_deleted_with_sets(gone, spare_in_transit)
 
     def GetNumSets(self) -> int:
         return len(self._sets)

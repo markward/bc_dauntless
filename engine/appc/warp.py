@@ -1007,7 +1007,7 @@ class _WarpDepartAction(TGAction):
         # 3. Drop the source set's RENDER instances. The set itself stands:
         #    departure is not a lifetime operation. BC's region modules delete
         #    a set only in Terminate(), which nothing calls; the bound is the
-        #    mission change (host_loop's _sets.clear()). Returning to this set
+        #    mission change (host_loop's DeleteAllSets()). Returning to this set
         #    re-realizes it through _realize_hook.
         if scene and src is not None and _teardown_hook is not None:
             try:
@@ -1150,11 +1150,32 @@ class WarpSequence(TGSequence):
         super().Abort()
         self._detach_from_engine()
         self._end_preload()
+        self._release_if_stranded()
 
     def Stop(self) -> None:
         # A stopped warp ends its preload exactly as an aborted one does.
         super().Stop()
         self._end_preload()
+        self._release_if_stranded()
+
+    def _release_if_stranded(self) -> None:
+        """A ship spared when its set was deleted (SetManager.DeleteSet:
+        this sequence owned it, ships_in_transit) and still in that dead
+        set: nothing will carry it out now, so it is released as it would
+        have been at the delete (objects.forget_deleted_all; our design,
+        Stage 4c fixes). A ship that already left (in the warp set or its
+        destination) or was never in a set is untouched."""
+        import App
+        ship = self._ship
+        d = getattr(ship, "__dict__", None)
+        if d is None or d.get("_deleted") is True:
+            return
+        pSet = getattr(ship, "_containing_set", None)
+        if pSet is None or any(
+                s is pSet for s in App.g_kSetManager._sets.values()):
+            return
+        from engine.appc.objects import forget_deleted_all
+        forget_deleted_all((ship,))
 
     def _end_preload(self) -> None:
         """End the preload this warp began (the player's), once -- and only
@@ -1191,6 +1212,24 @@ class WarpSequence(TGSequence):
     # condition fire for every warp in the game (heatmap rank 95).
     def GetDestinationMission(self):  return self._dest_mission
     def GetDestinationEpisode(self):  return self._dest_episode
+
+
+def ships_in_transit() -> set:
+    """id()s of the ships a PLAYING WarpSequence holds: from its Play() to
+    its Completed/Abort/Stop, the sequence owns its ship -- _WarpDepartAction
+    re-adds it to the warp set and the arrival places it in the destination,
+    by reference. A set deleted under such a ship (E8M2's DeleteSet while
+    Matan's Keldon departs) must not release it (objects.
+    forget_deleted_with_sets). Read from the sequences' own fields in the id
+    registry, where a playing action stays registered (actions.py): a ship
+    with no warp engine warps too, so its engine's GetWarpSequence() is not
+    the fact."""
+    from engine.core import ids
+    out = set()
+    for o in ids._registry.copy().values():
+        if isinstance(o, WarpSequence) and o.__dict__.get("_playing") is True:
+            out.add(id(o.__dict__.get("_ship")))
+    return out
 
 
 def WarpSequence_Cast(obj):

@@ -70,9 +70,10 @@ Timing facts that matter for a hook:
 
 ### 1.3 Set lifetime and teardown
 
-- `SetManager.DeleteSet` / `RemoveSet` (SETS:654-658) only pop the name. The `SetClass`, its `_objects` and its `ProximityManager` live on while anything refers to them. 103 SDK files call `DeleteSet`. Neither method calls `contact_index.forget_set`.
+- `SetManager.DeleteSet` / `RemoveSet` pop the name (and `DeleteSet` releases the set's objects, see below). The `SetClass`, its `_objects` and its `ProximityManager` live on while anything refers to them. 103 SDK files call `DeleteSet`. Neither method calls `contact_index.forget_set`.
 - A carry-over mission change (`engine/core/mission_change.py:176-205`) runs `DeleteSet` + `contact_index.forget_set` for every set except `"bridge"` and `"warp"`.
-- A swap or reload (HL:4800 `contact_index.reset()`, HL:4824 `App.g_kSetManager._sets.clear()`; `tools/mission_harness.py:947`) drops the manager's references. The sets go when the GC collects them. The Set row is freed by its `weakref.finalize` (NC:1458-1460) at the next drain.
+- A swap or reload (HL `contact_index.reset()`, then `App.g_kSetManager.DeleteAllSets()` in `reset_sdk_globals`; `tools/mission_harness.py` `run_mission` does the same) drops the manager's references. The sets go when the GC collects them. The Set row is freed by its `weakref.finalize` (NC:1458-1460) at the next drain.
+- Since Stage 4c fixes Task 4, `DeleteSet` / `DeleteAllSets` also release every object in the deleted set (`objects.forget_deleted_with_sets`, no events) — ids, AI, ship_lifecycle, torpedoes — except a ship a playing WarpSequence holds (`DeleteSet` only). Spec `2026-11-15-native-app-stage4c-fixes-design.md` §5.
 - `SetClass.SetName` (SETS:161-165) renames in place (QuickBattle's "Dupe", SDK `QuickBattle.py:2678`) and pushes the frame. Membership is unchanged.
 - `AddSet` under an existing name orphans the old set (SETS:647-649) without touching its members.
 

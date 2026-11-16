@@ -325,9 +325,13 @@ class Torpedo(ObjectClass):
     def _containing_set(self, pSet):
         old = self._cset
         self._cset = pSet
-        if old is not pSet and self._scan_live == _scan_gen and not _scan_dirty:
-            _group_leave(old)
-            _scan_table().set_group(self.GetObjID(), _group_join(pSet))
+        if old is not pSet and self._scan_live == _scan_gen:
+            # The table first, as _scan_add: a replaced store marks it dirty
+            # (and empties _groups) here, before any group is joined.
+            scan = _scan_table()
+            if not _scan_dirty:
+                _group_leave(old)
+                scan.set_group(self.GetObjID(), _group_join(pSet))
         if _nc._enabled:
             _nc.push_torpedo_field(self, "_containing_set", pSet)
 
@@ -450,6 +454,8 @@ def sized_torpedo_in(pSet) -> bool:
 #
 # `_groups` is the set behind each live row's group id (id(set), 0 = no set)
 # and how many rows hold it: incoming_ids turns it into one offset per set.
+# It holds its sets strongly, so it is emptied the moment the table goes
+# dirty (_scan_mark_dirty), not at the next rebuild.
 
 _scan_gen: int = 1
 _scan_dirty: bool = True
@@ -466,8 +472,15 @@ def _scan_reset() -> None:
 
 
 def _scan_mark_dirty() -> None:
+    """The table waits for its rebuild, which redoes every group: `_groups`
+    goes now. Kept, it held each set strongly until the next incoming-
+    torpedo query -- after a mission swap, the old mission's sets, ships and
+    AI trees for as long as the new one's AI asked nothing (our design;
+    Stage 4c fixes task 3). Nothing reads it while dirty: incoming_ids
+    rebuilds first and every writer checks `_scan_dirty`."""
     global _scan_dirty
     _scan_dirty = True
+    _groups.clear()
 
 
 def _source_key(src):
@@ -649,6 +662,20 @@ def forget(torpedo) -> None:
         _active.remove(torpedo)
     except ValueError:
         pass
+
+
+def reset() -> None:
+    """A mission swap: every set goes (the dev swap deletes them all), so
+    every torpedo in flight goes with it, its id released. (A campaign
+    change's DeleteSet releases the deleted sets' torpedoes with their other
+    objects: objects.forget_deleted_with_sets.) Called from
+    engine.host_loop.reset_mission_state. One at a time: pop drops each
+    torpedo's K3 row (native_combat.torpedo_row_drop), where clear() only
+    marks the table dirty and its rows keep their torpedoes -- and so the
+    old mission -- until a K3 step, which needs a torpedo in flight."""
+    from engine.appc.objects import release_ids
+    while _active:
+        release_ids(_active.pop())
 
 
 def get_by_id(obj_id):

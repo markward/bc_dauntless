@@ -4380,7 +4380,7 @@ def reset_sdk_globals() -> None:
     # not decide the next mission's torpedoes.
     from engine.appc.weapon_subsystems import _reset_projectile_module_cache
     _reset_projectile_module_cache()
-    # MissionLib's viewscreen flag + master sequence; before _sets.clear()
+    # MissionLib's viewscreen flag + master sequence; before DeleteAllSets()
     # (see the helper).
     _reset_missionlib_state()
     # Re-apply the identifier-centric ShowPointerArrow/HidePointerArrows
@@ -4396,7 +4396,9 @@ def reset_sdk_globals() -> None:
         ui_attention.install()
     except Exception as _e:
         dev_mode.log_swallowed("ui_attention.install on swap", _e)
-    App.g_kSetManager._sets.clear()
+    # Every set goes, and every object in it (SetManager.DeleteAllSets
+    # releases them, as a campaign change's DeleteSet does).
+    App.g_kSetManager.DeleteAllSets()
     _reset_system_loader_state()
     # A new mission starts at render origin zero, both halves: the first
     # frame may be frozen (no _apply_render_origin), and its camera is then
@@ -4536,6 +4538,52 @@ def _reset_timers(keep=None) -> None:
         for action in list(_appc_actions._deferred_playing):
             if id(action) not in keep:
                 _appc_actions._deferred_playing.discard(action)
+    _stop_orphaned_actions(keep)
+
+
+def _stop_orphaned_actions(keep=None) -> None:
+    """The actions still playing whose timers just died (all, or all but the
+    ids in `keep`) can never complete: they read not-playing and leave the
+    id registry, as a finished action does (TGAction.Completed). Left
+    registered, a sequence playing at a swap -- an NPC's warp, a cutscene --
+    kept its ship and everything else it holds alive for the session, after
+    the swap had released them (Stage 4c fixes, final review). Nothing is
+    posted: no completion event, no Abort (our design; the swap drops every
+    handler and timer of the old mission the same way).
+
+    The steps of a stopped sequence go with it, nested sequences included
+    (the walk mission_change._survivor_ids makes): every action is
+    registered when built, and one never reached -- an NPC warp's
+    _WarpDepartAction -- holds its ship too."""
+    from engine.appc import warp_state
+    from engine.appc.actions import TGAction, TGSequence
+    from engine.appc.warp import WarpSequence
+    from engine.core import ids
+    stack = [o for o in ids._registry.copy().values()
+             if isinstance(o, TGAction) and o.__dict__.get("_playing") is True
+             and (keep is None or id(o) not in keep)]
+    seen = set()
+    while stack:
+        action = stack.pop()
+        if (not isinstance(action, TGAction) or id(action) in seen
+                or (keep is not None and id(action) in keep)):
+            continue
+        seen.add(id(action))
+        action._playing = False
+        obj_id = getattr(action, "_obj_id", None)
+        if obj_id is not None and ids._registry.get(obj_id) is action:
+            ids.unregister(obj_id)
+        if isinstance(action, WarpSequence):
+            # Its ship is no longer flying the flythrough: drop it from the
+            # registry the host's animator sync would only clear once every
+            # warp (the player's carried one included) had ended.
+            ship = action.__dict__.get("_ship")
+            if ship is not None and warp_state.is_flythrough(ship):
+                warp_state.end_flythrough(ship)
+        if isinstance(action, TGSequence):
+            for step in action._steps:
+                stack.append(step.action)
+                stack.append(step.dependency)
 
 
 def _reset_action_registry(keep=None) -> None:
@@ -4610,7 +4658,7 @@ def _reset_missionlib_state() -> None:
     # 2-second retry loop that never completes — the comm character (e.g. Liu
     # in E1M1) never speaks or renders. ResetViewscreen() clears the flag
     # (first thing it does) and re-enables the Hail/Contact menus; call it
-    # before _sets.clear() so its CallWaiting() still sees the live bridge.
+    # before DeleteAllSets() so its CallWaiting() still sees the live bridge.
     # Best-effort, matching the surrounding reset discipline.
     try:
         import MissionLib
@@ -4813,6 +4861,31 @@ def _init_campaign_music(game, mission_module_name: str) -> None:
         dev_mode.log_swallowed("campaign music init", e)
 
 
+def release_previous_game() -> None:
+    """The dev loader (the mission picker's swap, the headless harness)
+    builds a new Game, Episode and Mission; the old ones go. Each is a
+    TGObject, registered strongly when built (engine/core/ids.py), and
+    nothing unregistered them: the old Game still held its player, and
+    through the player's dead set the whole old world lived on after every
+    dev swap (Stage 4c fixes, final re-review). Their ids are released and
+    the old Game drops its player -- the field, no ET_SET_PLAYER: the old
+    mission's handlers are gone and the new one's not yet registered (our
+    design). A campaign change keeps its Game (mission_change)."""
+    from engine.core import ids
+    from engine.core.game import Game_GetCurrentGame, _set_current_game
+    game = Game_GetCurrentGame()
+    if game is None:
+        return
+    episode = game.GetCurrentEpisode()
+    mission = episode.GetCurrentMission() if episode is not None else None
+    for o in (mission, episode, game):
+        obj_id = getattr(o, "_obj_id", None) if o is not None else None
+        if obj_id is not None and ids._registry.get(obj_id) is o:
+            ids.unregister(obj_id)
+    game.__dict__["_player"] = None
+    _set_current_game(None)
+
+
 def _init_mission(mission_module_name: str):
     """Initialize a mission via the same path gameloop_harness uses.
 
@@ -4823,6 +4896,7 @@ def _init_mission(mission_module_name: str):
     import App
 
     reset_sdk_globals()
+    release_previous_game()
 
     mission = Mission()
     episode = Episode()
@@ -7575,6 +7649,10 @@ def reset_mission_state(renderer=None) -> None:
     _tg_sound.stop_sfx_loops()
     from engine.appc import ship_death
     ship_death.reset()
+    # Torpedoes in flight: their sets go with the swap, and so do they (a
+    # campaign mission change's DeleteSet releases only the deleted sets'
+    # ones, with their other objects).
+    projectiles.reset()
     from engine.rocks import death as _rock_death
     _rock_death.reset()
     from engine.appc import debris_chunk as _debris_chunk
