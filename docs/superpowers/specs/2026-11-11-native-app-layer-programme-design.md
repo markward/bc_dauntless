@@ -219,11 +219,22 @@ phases 0-5a took about three days).
    live-tests at the tip after the post-4d full gate (specs
    `2026-11-15-native-app-stage4{a,b}-*-design.md`).
    **Tracked to the end of Stage 4 (Mark 2026-11-15, "make sure we don't
-   miss them"):** two named 4d main-line tasks, "native defensive cloak"
-   (decision in C++, `ET_CLOAK_*` through the combat effect queue) and
-   "warp-state step in kernel M"; and the pure-move split of
-   `native/src/host/method_getters.cc` at the 4d tip. Stage 4 exit: no
-   per-tick Python pass over ships remains on the sim path.
+   miss them"):** four named 4d main-line tasks, "native defensive cloak"
+   (decision in C++, `ET_CLOAK_*` through the combat effect queue),
+   "warp-state step in kernel M", "native radiation driver"
+   (`RadiationDriver.update`, `engine/host_loop.py` ~11199, every ship of
+   the active set each tick; `ET_ENVIRONMENT_DAMAGE` through the effect
+   queue) and "native nebula tracker" (`NebulaTracker.update`, ~11195, ship
+   × nebula each tick in a set holding a nebula); and the pure-move split
+   of `native/src/host/method_getters.cc` at the 4d tip (the two radiation
+   and nebula tasks added after the 4c final review, 2026-11-16). Stage 4
+   exit: no per-tick Python pass over ships remains on the sim path.
+   **Out of Stage 4 (Mark 2026-11-16):** C++-owned set membership is
+   deferred to a future project named "No mirrors" (retire the
+   pre-configure mode, convert the ~94 remaining NativeField-family fields
+   to C++-owned, move set membership into C++); until then the native
+   SetIndex MIRRORS each set's `_objects`, and that mirror is the intended
+   Stage 4 end state, not unfinished Stage 4 work.
 5. **AI glue.** The tree walk is already native; what is left is the Python
    node objects and the forwarders. Re-measure after stage 4 before
    committing to it.
