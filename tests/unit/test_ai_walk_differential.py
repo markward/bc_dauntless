@@ -1907,17 +1907,26 @@ def test_sequence_takes_n_once_and_reads_its_list_live():
     assert _count(rec, "eval") >= 12, rec.calls()
 
 
+#: The tick Y starts dying in `_ooa_scene` (X lives until tick 40).
+_OOA_Y_DIES = 20
+
+
 def _ooa_scene(mp):
     """The one-slot out-of-action cache: X's preprocessor walks Y's tree mid-walk (a
     nested, non-root tick_ai), which moves the slot to Y, so X's next node
-    re-decides; a hook writes `_ooa_cache[0] = None` as a test does; X dies
-    (SetDying) at tick 40. Since Stage 5a Task 1 the walk decides the fact
-    in C, so it is compared by its effect: which of X's nodes ran, and the
-    ClearAI that follows the root's US_DONE."""
+    re-decides; a hook writes `_ooa_cache[0] = None` as a test does. Y dies
+    (SetDying) at tick _OOA_Y_DIES while X lives, so from then on the slot
+    holds (Y, dead) when X's contained nodes are dispatched: a walk serving
+    Y's verdict to them would leave XLeaf unrun. X dies at tick 40. Since
+    Stage 5a Task 1 the walk decides the fact in C, so it is compared by its
+    effect: which leaves ran (marked per tick), the walks, and the ClearAI
+    that follows X's root US_DONE."""
     drv = _driver()
+    owner = awd.current()
     clock = {"i": 0}
     x, y = _ship("X"), _ship("Y")
-    y_root = _plist(y, "YRoot", (1, _leaf(y, "YLeaf")))
+    y_root = _plist(y, "YRoot", (1, _leaf(
+        y, "YLeaf", on_update=lambda n: awd.mark(owner, "yleaf", clock["i"]))))
     _install(y, y_root)
 
     def x_hook(n):
@@ -1929,10 +1938,15 @@ def _ooa_scene(mp):
     # The hook runs in the preprocessor, so X's contained nodes are still
     # dispatched after the slot has moved (and re-decide).
     _install(x, _plist(x, "XRoot", (1, _pre(x, "XPre", _plist(
-        x, "XInner", (1, _leaf(x, "XLeaf"))), on_update=x_hook))))
+        x, "XInner", (1, _leaf(
+            x, "XLeaf",
+            on_update=lambda n: awd.mark(owner, "xleaf", clock["i"])))),
+        on_update=x_hook))))
 
     def step(i):
         clock["i"] = i
+        if i == _OOA_Y_DIES:
+            y.SetDying(1)
         if i == 40:
             x.SetDying(1)
         drv.tick_all_ai((i + 1) / 60.0)
@@ -1946,6 +1960,17 @@ def test_the_out_of_action_slot():
     # roster clears the AI, and nothing is walked after.
     assert walked == list(range(41)), walked
     assert _count(rec, "ship.ClearAI") == 1             # X died at tick 40
+    # Y's tree was walked (nested, from X's hook) while it was dying, so the
+    # slot held (Y, dead) before X's contained nodes ran on those ticks...
+    y_dying_walks = [t for t in awd.walked_ticks(rec, "Y")
+                     if _OOA_Y_DIES <= t < 40]
+    assert len(y_dying_walks) >= 5, awd.walked_ticks(rec, "Y")
+    marks = [e[1:] for e in rec.log() if e[0] == "mark"]
+    assert sorted({t for k, t in marks if k == "yleaf"}) \
+        == list(range(2, _OOA_Y_DIES, 3)), marks        # Y ran until dying
+    # ... and X's leaf still ran on every tick X lived, those included.
+    assert sorted(t for k, t in marks if k == "xleaf") == list(range(40)), \
+        marks
 
 
 class _StampLeaf(Leaf):

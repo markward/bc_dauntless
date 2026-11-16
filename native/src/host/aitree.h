@@ -54,8 +54,9 @@
 //   aitree_reconcile_counts()             (native runs of the three
 //                                         reconcilers, then SetActive /
 //                                         SetInactive calls skipped)
-//   aitree_death_checks()                 native out-of-action decisions
-//                                         (the one-slot cache's misses)
+//   aitree_death_checks()                 native out-of-action computations
+//                                         (every one-slot cache miss,
+//                                         non-DamageableObject ones included)
 //
 // S4, THE WALK. ai_driver's `tick_ai` forwards to `_aitree_tick`. The native
 // walk runs a driver function's body natively only while the module global of that name

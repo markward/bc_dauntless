@@ -3675,6 +3675,8 @@ PyObject* run_handler(int kind, const Ctx& c, PyObject* ai, PyObject* gt) {
 // IsDying / IsDead is looked for (the Appc contract). 1 / 0, or -1 with an
 // error set. `ship_death._out_of_action` keeps its Python body for its
 // callers outside the walk (spec R2).
+// g_death_checks counts every computation (each miss of the one-slot cache),
+// a non-DamageableObject's 0 included.
 unsigned long long g_death_checks = 0;  // native death computations
 PyObject* g_damageable = nullptr;       // DamageableObject, held for good
 
@@ -4319,9 +4321,9 @@ PyMethodDef kDefs[] = {
      "aitree_walk_counts() -> (native walks started, then native runs of each "
      "stock handler in ai_driver._STOCK_HANDLERS order)."},
     {"aitree_death_checks", fast<death_checks>(), METH_FASTCALL,
-     "aitree_death_checks() -> how many times the walk has decided a ship's "
-     "out-of-action fact in C (the one-slot cache's misses), process "
-     "lifetime."},
+     "aitree_death_checks() -> how many times the walk has computed a "
+     "ship's out-of-action fact in C: every miss of the one-slot cache, "
+     "non-DamageableObject decisions included; process lifetime."},
     {"aitree_reconcile_counts", fast<reconcile_counts>(), METH_FASTCALL,
      "aitree_reconcile_counts() -> (native runs of _reconcile_focus, "
      "_flush_pending_got_focus and _reconcile_active, then stock SetActive / "

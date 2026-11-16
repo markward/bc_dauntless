@@ -63,11 +63,14 @@ class _Node:
 
 
 def _handler(ai, game_time):
-    """Counts, then walks the contained node (a non-root tick_ai), so the
-    test observes exactly whether the gate let each node run."""
+    """Counts, then walks the contained node and then each node in `_then`
+    (non-root tick_ai calls), so the test observes exactly whether the gate
+    let each node run."""
     ai.ticks += 1
     if ai._contained_ai is not None:
         tick_ai(ai._contained_ai, game_time)
+    for node in getattr(ai, "_then", ()):
+        tick_ai(node, game_time)
     return US_ACTIVE
 
 
@@ -187,10 +190,34 @@ def test_a_grafted_subtree_of_another_ship_uses_its_own_verdict():
     assert ai_driver._ooa_cache[1] is True
 
 
+def test_back_on_the_first_ship_after_a_grafted_dying_one():
+    """The B -> A direction: after a node on dying B moved the slot to
+    (B, dead), the next node on live A re-decides and runs. A slot that
+    served B's verdict to A (a dead verdict latched for the rest of the
+    root walk) would leave A's second node US_DONE."""
+    a = _ship("A")
+    b = _ship("B")
+    b.SetDying(1)
+    parent = _Node(a)
+    grafted = _Node(b)
+    second = _Node(a)
+    parent._then = [grafted, second]
+
+    before = _h.aitree_death_checks()
+    assert tick_ai(parent, 0.0) == US_ACTIVE
+    assert grafted.ticks == 0
+    assert parent.ticks == 1 and second.ticks == 1
+    assert _h.aitree_death_checks() - before == 3        # A, B, A again
+    assert ai_driver._ooa_cache[0] is a
+    assert ai_driver._ooa_cache[1] is False
+
+
 def test_a_non_damageable_ship_is_walked_as_alive():
-    """IsDying / IsDead are DamageableObject surface: a Waypoint has neither,
-    and a class that is not a DamageableObject is alive whatever methods it
-    defines (the walk does a type test, not a method lookup)."""
+    """IsDying / IsDead are DamageableObject surface. A Waypoint has
+    neither, so it reads alive under any check (a regression guard only);
+    `_NotDamageable` is the case that exercises the type test: it defines
+    IsDying / IsDead returning True and is still alive, because the walk
+    tests the type, not the methods."""
     from engine.appc.placement import Waypoint
 
     class _NotDamageable:

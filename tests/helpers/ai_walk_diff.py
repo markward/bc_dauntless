@@ -112,6 +112,7 @@ import functools
 import itertools
 import pickle
 import random
+import weakref
 import zlib
 from collections import Counter
 from collections.abc import Sequence
@@ -247,7 +248,6 @@ class _Recorder:
         walk of the ship's tree logs it once. The ship is held weakly, so
         the wrapper adds no reference to it (a lifetime scene watches when
         objects are released)."""
-        import weakref
         own = getattr(root, "__dict__", None)
         if own is None or getattr(own.get("GetShip"), "_diff_wrapped", False):
             return
