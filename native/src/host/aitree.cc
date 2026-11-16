@@ -1597,8 +1597,9 @@ int note_due_attr_stmt(const Ctx& c, PyObject* obj) {
 // nullptr with the error set). This is `_run_script_step`'s `except
 // Exception as exc:` with no Python frame of ours: an error that is not an
 // Exception propagates as is; one that is gets its traceback attached, is
-// made the exception being handled (sys.exc_info(), and the __context__ of
-// anything raised while reporting), and goes to the module global
+// made the exception being handled (the thread's topmost exc_info item:
+// sys.exc_info(), and the __context__ of anything raised while reporting),
+// and goes to the module global
 // `_report_script_error(ai, type(exc), exc, exc.__traceback__)`, whose
 // policy (record, dedup, header, printed traceback) stays one Python body;
 // the handled exception is then restored. None after a report; nullptr when
@@ -1611,8 +1612,15 @@ PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
     PyErr_NormalizeException(&t, &v, &tb);
     Ref type(t), exc(v), trace(tb != nullptr ? tb : Py_NewRef(Py_None));
     if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return nullptr;
-    PyObject* prev = PyErr_GetHandledException();
-    PyErr_SetHandledException(exc.get());
+    // The thread's topmost exc_info item, saved and restored as is (an
+    // `except` block's PUSH_EXC_INFO / POP_EXCEPT). Not PyErr_Get/
+    // SetHandledException: inside a generator whose own item is empty the
+    // getter reads through to the outer item and the setter would then
+    // write that into the generator's item, which it would carry past the
+    // outer `except` (Task 4 review). [platform: CPython's exc_info stack]
+    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
+    PyObject* prev = item->exc_value;  // owned by the item; taken over here
+    item->exc_value = Py_NewRef(exc.get());
     Ref r;
     {
         Ref fn(load_global(c.g, c.n->report_script_error));
@@ -1622,8 +1630,9 @@ PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
             r = Ref(PyObject_Vectorcall(fn.get(), args, 4, nullptr));
         }
     }
-    PyErr_SetHandledException(prev);
-    Py_XDECREF(prev);
+    // The report ran Python, but returns with the same item on top (every
+    // frame and generator pops what it pushes).
+    Py_XSETREF(item->exc_value, prev);
     if (!r) return nullptr;
     Py_RETURN_NONE;
 }

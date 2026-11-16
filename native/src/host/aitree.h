@@ -130,10 +130,11 @@
 // `game_time + 1.0` inside the guarded region, as the old lambda did. On
 // success Python is not entered beyond the script. On an error that is an
 // Exception (`except Exception as exc:`), the walk attaches the traceback,
-// makes it the exception being handled (PyErr_SetHandledException, the
-// previous one restored afterwards, so `sys.exc_info()` and the
-// `__context__` of anything the report raises are what Python's `except`
-// block gives), calls the module global
+// makes it the exception being handled (written into the thread's topmost
+// exc_info item, whose previous value is restored exactly afterwards, as
+// Python's `except` block does, a generator's own empty item included; so
+// `sys.exc_info()` and the `__context__` of anything the report raises are
+// what that block gives), calls the module global
 // `_report_script_error(ai, type(exc), exc, exc.__traceback__)`, by name at
 // the call (spec R8 class ii), and goes on with None. The policy (the
 // `_last_script_error` record, the once-per-(node ID, exception type)
@@ -269,7 +270,9 @@
 //    traceback has no `_run_script_step` frame (it starts at the script's
 //    own frame), and a script call that raises before entering a Python
 //    frame (a wrong-arity call, a C callable) reports with `tb` None, so no
-//    "Traceback" block is printed for it. A patched `_run_script_step` is
+//    "Traceback" block is printed for it; the `[ai] ... raised` header and
+//    the exception line (`TypeError: ...`) still print, and
+//    `_last_script_error` is still recorded. A patched `_run_script_step` is
 //    not seen by the walk; `_report_script_error` is. The step adds no
 //    Python frame, so the recursion limit counts one level fewer per step.
 //  - On an exception, Python keeps the frame's locals alive through the

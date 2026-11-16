@@ -247,3 +247,45 @@ def test_run_script_step_reports_through_report_script_error(monkeypatch):
     assert ai_driver._run_script_step(plain, plain._script_instance.Update) is None
     [(ai, t, e, tb)] = seen
     assert ai is plain and t is RuntimeError and tb is e.__traceback__
+
+
+def test_a_report_inside_a_generator_leaves_its_handled_exception_empty():
+    """The walk saves and restores the thread's topmost exc_info item
+    itself. A generator running under an outer `except` has its OWN item,
+    empty: PyErr_GetHandledException would read through it to the outer
+    exception and PyErr_SetHandledException would then write that into the
+    generator's item, which the generator would carry past the outer
+    `except` (Python's `except` block in `_run_script_step` restores the
+    item it found: empty)."""
+    plain = _plain()
+
+    def walker():
+        tick_ai(plain, 0.0)
+        yield sys.exc_info()[1]
+        yield sys.exc_info()[1]
+
+    try:
+        raise ValueError("outer")
+    except ValueError as outer:
+        g = walker()
+        assert next(g) is outer          # read through the empty item
+    assert sys.exc_info() == (None, None, None)
+    assert next(g) is None               # the generator's own item is empty
+    assert plain._last_script_error == ("RuntimeError", "scripted failure")
+
+
+def test_a_script_raising_from_c_reports_its_header_and_exception_line(capfd):
+    """A step that raises before a Python frame of the script exists (a
+    wrong-arity Update, raised by the call itself in C) reaches the reporter
+    with `tb` None natively: no "Traceback" block, but the header and the
+    exception line still print, and the error is recorded."""
+    class _WrongArity:
+        def Update(self, missing):
+            return ArtificialIntelligence.US_ACTIVE
+    plain = _plain(node_name="Arity", inst=_WrongArity())
+    assert tick_ai(plain, 0.0) == ArtificialIntelligence.US_ACTIVE
+    assert plain._last_script_error[0] == "TypeError"
+    assert "missing" in plain._last_script_error[1]
+    err = capfd.readouterr().err
+    assert "[ai] A node 'Arity' raised TypeError: " in err
+    assert "\nTypeError: " in err and "missing 1 required positional argument" in err
