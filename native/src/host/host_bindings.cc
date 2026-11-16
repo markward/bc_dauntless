@@ -4140,6 +4140,93 @@ PyObject* k2_scan_rows(PyObject* ships, PyObject* obj_kind,
     return handles;
 }
 
+// ── combat_part_stale_ships ──────────────────────────────────────────────────
+// native_combat.resolve_stale_part_slots' candidates (THE PENDING SET there;
+// native App layer Stage 4d Task 8): the indexes i >= start of `ships` (a
+// list or tuple) of the entries the sweep may have to resolve, in list
+// order, by ONE C pass over their instance dicts -- the sweep then runs
+// Python only for those, not for every ship of the list. An entry is left
+// out only when its dict, read here, says the old scan would skip it or
+// call it for nothing:
+//   - no "_nslot", or None (the scan's `continue`);
+//   - its handle stamped `gen` in `resolved` (native_combat._resolved_gen:
+//     the scan's `_resolved_gen.get(h) != _part_gen` is false);
+//   - with `pending` a dict (the generation has not moved since the last
+//     sweep), its handle not in `pending`: then only a pending handle can be
+//     stale with a known leaf, and resolving one with no leaf does nothing
+//     (the pending set's invariant, the one its no-scan early return already
+//     relies on).
+// Anything not decided here -- no plain instance dict, a handle that is not
+// an exact int -- is a candidate: the sweep re-reads every candidate as the
+// old scan read it, so it raises or skips exactly as that scan did. The
+// loop runs no Python code and allocates nothing (exact-int keys, dict
+// lookups); the result list is built after it.
+PyObject* part_stale_ships(PyObject* ships, Py_ssize_t start,
+                           PyObject* resolved, PyObject* gen,
+                           PyObject* pending) {
+    if (!PyList_CheckExact(ships) && !PyTuple_CheckExact(ships)) {
+        PyErr_SetString(PyExc_TypeError,
+                        "combat_part_stale_ships: ships: a list or tuple");
+        return nullptr;
+    }
+    if (!PyDict_CheckExact(resolved) ||
+        (pending != Py_None && !PyDict_CheckExact(pending))) {
+        PyErr_SetString(PyExc_TypeError,
+                        "combat_part_stale_ships: resolved (and pending, "
+                        "unless None) must be dicts");
+        return nullptr;
+    }
+    PyObject* nslot = k2_scan_names().nslot;
+    const Py_ssize_t n = PySequence_Fast_GET_SIZE(ships);
+    PyObject* const* items = PySequence_Fast_ITEMS(ships);
+    std::vector<Py_ssize_t> found;
+    for (Py_ssize_t i = start < 0 ? 0 : start; i < n; ++i) {
+        PyObject* d = k2_dict_of(items[i]);
+        if (d == nullptr) {
+            found.push_back(i);
+            continue;
+        }
+        PyObject* h = PyDict_GetItemWithError(d, nslot);
+        if (h == nullptr) {
+            if (PyErr_Occurred()) return nullptr;
+            continue;
+        }
+        if (h == Py_None) continue;
+        if (!PyLong_CheckExact(h)) {
+            found.push_back(i);
+            continue;
+        }
+        PyObject* stamp = PyDict_GetItemWithError(resolved, h);
+        if (stamp == nullptr && PyErr_Occurred()) return nullptr;
+        if (stamp != nullptr) {
+            if (!PyLong_CheckExact(stamp) || !PyLong_CheckExact(gen)) {
+                found.push_back(i);
+                continue;
+            }
+            const int same = PyObject_RichCompareBool(stamp, gen, Py_EQ);
+            if (same < 0) return nullptr;
+            if (same == 1) continue;
+        }
+        if (pending != Py_None) {
+            const int in = PyDict_Contains(pending, h);
+            if (in < 0) return nullptr;
+            if (in == 0) continue;
+        }
+        found.push_back(i);
+    }
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(found.size()));
+    if (out == nullptr) return nullptr;
+    for (size_t k = 0; k < found.size(); ++k) {
+        PyObject* v = PyLong_FromSsize_t(found[k]);
+        if (v == nullptr) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+        PyList_SET_ITEM(out, static_cast<Py_ssize_t>(k), v);
+    }
+    return out;
+}
+
 // ── combat_step_scan ─────────────────────────────────────────────────────────
 // The per-step ship scan K4 and K3 share (step_scan.h; spec 2026-11-01 §4.1),
 // a C loop over the instance dicts like k2_scan_rows (raw CPython calls: a
@@ -18757,6 +18844,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "members).");
         m.def("combat_roster", roster_objects, py::arg("kind"),
               "combat_roster_objects under its Stage 3c name (tests).");
+        // The same read, the objects alone, for a caller that never reads
+        // the handles (host_loop._all_ships_for_tick, sim.ship_list; native
+        // App layer Stage 4d Task 8): the same order and multiplicity, with
+        // no (object, handle) pair for Python to unpack per member.
+        m.def("combat_roster_object_list",
+              [](const std::string& kind) {
+                  auto rows = roster_rows(roster::parse_kind(kind));
+                  py::list out;
+                  for (auto& row : rows) out.append(std::move(row.first));
+                  return out;
+              },
+              py::arg("kind"),
+              "A native roster, whole, as combat_roster_objects reads it: "
+              "[object] in set order (a new list; a snapshot).");
         // The collision stage's members (Stage 4c Task 3, spec 2026-11-15-
         // native-app-stage4c-rosters-design.md section 2.3; the frozen walk
         // is tests/helpers/collision_oracle.iter_collidables): the
@@ -21636,6 +21737,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
               "[handle, ...]: each ship's Object handle, -1 none (see "
               "k2_scan_rows).");
+        // The part-slot sweep's candidates (part_stale_ships; Stage 4d
+        // Task 8).
+        m.def("combat_part_stale_ships",
+              [](py::handle ships, Py_ssize_t start, py::handle resolved,
+                 py::handle gen, py::handle pending) {
+                  PyObject* r = part_stale_ships(ships.ptr(), start,
+                                                 resolved.ptr(), gen.ptr(),
+                                                 pending.ptr());
+                  if (r == nullptr) throw py::error_already_set();
+                  return py::reinterpret_steal<py::list>(r);
+              },
+              py::arg("ships"), py::arg("start"), py::arg("resolved"),
+              py::arg("gen"), py::arg("pending"),
+              "[index, ...]: the entries of `ships` from `start` that "
+              "resolve_stale_part_slots may have to resolve, in order "
+              "(`resolved` its _resolved_gen, `gen` _part_gen, `pending` "
+              "_part_pending or None while the generation moved; see "
+              "part_stale_ships).");
         m.def("combat_k2_next", [] {
             // Compute with the GIL released (THE GIL RELEASE), as
             // combat_k1_next: the kernel and the trace hooks touch no Python

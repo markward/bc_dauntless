@@ -292,6 +292,9 @@ _REQUIRED_BINDINGS = (
     # The native warp-state step (Stage 4d Task 5).
     "combat_warp_states_step", "combat_warp_sub_step",
     "combat_warp_in_constants",
+    # The part-slot sweep's candidates and the tick's ship list as objects
+    # (Stage 4d Task 8).
+    "combat_part_stale_ships", "combat_roster_object_list",
 )
 
 
@@ -4536,22 +4539,31 @@ _resolved_gen: dict = {}
 #   * a _resolved_gen entry goes: _forget_part_caches() (every handle:
 #     `_part_swept = 0`), push_mount_order (bumps too), a freed row (dead).
 # A handle leaves the pending set only when its resolution stamps it fresh
-# (resolve_part_slots) or it can do nothing (its leaf is unknown again; its
-# row is freed). A resolution that does not stamp (it raised, its table
-# could not be pushed, the row changed, the generation moved under it)
-# leaves it pending, as does a ship absent from this sweep's `ships`: a
-# later sweep of another list still finds it. When the generation moved, a
-# sweep ends by making "every leafed handle" explicit: the ones still stale,
-# by state (_part_prune). The sweep itself is the old scan, unchanged (same
-# ships, same order, same test), so it resolves exactly what it did; while
-# some pending ship is in no list (a dead ship a script still holds, say)
-# every call sweeps, at the old cost.
+# (resolve_part_slots), a sweep finds it already fresh (stamped at this
+# generation: a leaf written again over resolved slots), or it can do nothing
+# (its leaf is unknown again; its row is freed). A resolution that does not
+# stamp (it raised, its table could not be pushed, the row changed, the
+# generation moved under it) leaves it pending, as does a ship absent from this
+# sweep's `ships`: a later sweep of another list still finds it. When the
+# generation moved, a sweep ends by making "every leafed handle" explicit: the
+# ones still stale, by state (_part_prune). The sweep resolves exactly what the
+# old Python scan did (same ships, same order, same test), but finds them by
+# one native pass over `ships` (combat_part_stale_ships; Stage 4d Task 8):
+# while the generation has not moved only a pending ship can be stale with a
+# leaf, so a pending ship in no list (a dead ship a script still holds; the
+# Stage 4 exit check's fight, which held an earlier run's nine) costs one C
+# pass a call, never a Python scan of the list.
 _part_pending: dict = {}        # leafed handle -> None, maybe stale
 _part_leafed: "weakref.WeakValueDictionary[int, object]" = \
     weakref.WeakValueDictionary()
 _part_polled: "weakref.WeakValueDictionary[int, object]" = \
     weakref.WeakValueDictionary()
 _part_swept = 0                 # the _part_gen the last prune ran at
+# Moves at every write that can make a ship stale or pending while a sweep
+# runs (bump_part_gen, _forget_part_caches, a handle marked pending): the
+# sweep then finds its remaining candidates again (resolve_stale_part_slots;
+# Stage 4d Task 8).
+_part_epoch = 0
 
 
 def part_gen() -> int:
@@ -4564,8 +4576,9 @@ def bump_part_gen() -> None:
     far reads stale. Pushed at once (a kernel may run before the next step
     boundary). Counted even while native is off -- nothing is pushed then,
     and turning it on bumps again (resync)."""
-    global _part_gen
+    global _part_gen, _part_epoch
     _part_gen += 1
+    _part_epoch += 1
     if _enabled:
         if _off_main():         # the generation as it stands at the drain
             _queue_push(_PART_GEN, _push_part_gen, None, "part_gen")
@@ -4586,7 +4599,8 @@ def _push_part_gen(_owner, _arg) -> None:
 
 
 def _forget_part_caches(h=None) -> None:
-    global _part_swept
+    global _part_swept, _part_epoch
+    _part_epoch += 1
     if h is None:
         _slot_names.clear()
         _resolved_gen.clear()
@@ -4603,10 +4617,12 @@ def _forget_part_caches(h=None) -> None:
 def _part_mark(obj) -> None:
     """`obj`'s row may have stale slots it can now resolve: its leaf became
     known (PartLeafField), or it registered with one (THE PENDING SET)."""
+    global _part_epoch
     h = obj.__dict__.get("_nslot")
     if h is not None and _leaf_known(obj) is not None:
         _part_leafed[h] = obj
         _part_pending[h] = None
+        _part_epoch += 1
 
 
 def _part_registered(obj, h) -> None:
@@ -4623,6 +4639,7 @@ def _part_poll() -> None:
     """Rows whose class shadows PartLeafField: one whose leaf is known now
     is pending (and polled no longer: a known leaf only changes what a
     resolution finds, never whether the slots are stale)."""
+    global _part_epoch
     for h, obj in list(_part_polled.items()):
         if obj.__dict__.get("_nslot") != h:
             _part_polled.pop(h, None)
@@ -4630,6 +4647,7 @@ def _part_poll() -> None:
             _part_polled.pop(h, None)
             _part_leafed[h] = obj
             _part_pending[h] = None
+            _part_epoch += 1
 
 
 def _part_prune() -> None:
@@ -4637,7 +4655,7 @@ def _part_prune() -> None:
     is pending" becomes explicit -- the ones still stale, by state, join the
     pending set (whose own members stay: each leaves only as THE PENDING
     SET says)."""
-    global _part_swept
+    global _part_swept, _part_epoch
     gen = _part_gen
     resolved = _resolved_gen
     for h, obj in list(_part_leafed.items()):
@@ -4645,6 +4663,7 @@ def _part_prune() -> None:
                 and _leaf_known(obj) is not None):
             _part_pending[h] = None
     _part_swept = gen
+    _part_epoch += 1
 
 
 class PartLeafField:
@@ -4895,21 +4914,48 @@ def resolve_part_slots(ship) -> None:
 def resolve_stale_part_slots(ships) -> None:
     """At a step boundary: resolve every ship of `ships` whose slots were
     resolved at an older generation (or never). Nothing to do -- no leafed
-    handle maybe stale (THE PENDING SET) -- costs no scan of `ships`."""
+    handle maybe stale (THE PENDING SET) -- costs no scan of `ships`.
+    Otherwise ONE native pass over `ships` finds the candidates
+    (combat_part_stale_ships: while the generation has not moved, only the
+    pending ships of the list), and each is tested here as the old Python
+    scan tested every ship, in list order. A resolution that may have made a
+    LATER ship stale (`_part_epoch` moved: a bump, a leaf learned, a cache
+    forgotten) finds the rest again from the next index, as the old scan
+    would have reached them stale. A pending handle already fresh leaves the
+    set (Stage 4d Task 8, our design)."""
     if not _enabled:
         return
     if _part_polled:
         _part_poll()
     if _part_swept == _part_gen and not _part_pending:
         return
-    for ship in ships:
-        d = ship.__dict__
-        h = d.get("_nslot")
-        if h is None:
-            continue
-        if _resolved_gen.get(h) != _part_gen:
-            resolve_part_slots(ship)
-    if _part_swept != _part_gen:
+    seq = ships if type(ships) is list or type(ships) is tuple \
+        else list(ships)
+    start = 0
+    while True:
+        gen, epoch = _part_gen, _part_epoch
+        found = _h.combat_part_stale_ships(
+            seq, start, _resolved_gen, gen,
+            _part_pending if _part_swept == gen else None)
+        for i in found:
+            ship = seq[i]
+            h = ship.__dict__.get("_nslot")
+            if h is not None and _resolved_gen.get(h) != _part_gen:
+                resolve_part_slots(ship)
+            if _part_epoch != epoch:
+                start = i + 1
+                break
+        else:
+            break
+    if _part_swept == _part_gen:
+        # A pending handle stamped at this generation is not stale (a leaf
+        # written again over resolved slots, a polled row resolved before
+        # its poll): no sweep would resolve it, so it leaves here, or the
+        # set never empties and every call pays the pass above.
+        gen = _part_gen
+        for h in [h for h in _part_pending if _resolved_gen.get(h) == gen]:
+            del _part_pending[h]
+    else:
         _part_prune()
 
 
@@ -7403,11 +7449,10 @@ def k1_pump(ships, dt) -> None:
     control native only, M3). `ships` is a list; a ship with no Object row
     is passed as -1 and does not fire (k1_no_fire unslotted_ship)."""
     t, use_memo, drift = _k1_entry(ships)   # live before reading slots
-    handles = []
-    for ship in ships:
-        h = slot(ship)
-        handles.append(REF_NONE if h is None else h)
-    _h.combat_k1_begin_pump(handles, dt, t, use_memo, drift)
+    # Each ship's slot(ship), REF_NONE for None, read in C (the K2 read:
+    # combat_k2_scan_rows, the same dict entry, kind test and refusals, at
+    # the same moment; Stage 4d Task 8).
+    _h.combat_k1_begin_pump(_k2_ship_handles(ships), dt, t, use_memo, drift)
     run_k1(dt)
 
 

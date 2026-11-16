@@ -42,6 +42,7 @@ those bodies.
 """
 import collections
 import dis
+import gc
 import os
 import sys
 import types
@@ -103,27 +104,14 @@ DRIVERS = {
                "(CLAUDE.md Native AI tree engine row)"),
 }
 
-# Per-ship Python passes still on the sim path at the Stage 4 exit, found by
-# this check and reported for a ruling (Stage 4d Task 7 report). Key:
+# Per-ship Python passes still on the sim path, each ruled with a reason. Key:
 # (module file, co_qualname) -> (runs every tick in the scene, what it is).
-REMAINING = {
-    ("engine/host_loop.py", "_all_ships_for_tick.<locals>.<listcomp>"): (
-        True, "sim.ship_list: the tick's ship list is built in Python, a "
-              "comprehension over the native Ships roster's (object, "
-              "handle) pairs; it feeds the weapons and combat passes"),
-    ("engine/appc/native_combat.py", "k1_pump"): (
-        True, "cb.held_weapons: K1's pump turns the ship list into row "
-              "handles in Python, slot(ship) per ship, before its native "
-              "session"),
-    ("engine/appc/native_combat.py", "slot"): (
-        True, "called once per ship by k1_pump's loop (above)"),
-    ("engine/appc/native_combat.py", "resolve_stale_part_slots"): (
-        False, "cb.eligibility / cb.held_weapons / cb.phasers: a Python scan "
-               "of the ship list whenever THE PENDING SET is not empty "
-               "(native_combat.py); in the 16-ship fight it scans on every "
-               "call, three a tick -- the 'every call sweeps, at the old "
-               "cost' case its comment names"),
-}
+# Empty since Stage 4d Task 8, which made native the three the Stage 4 exit
+# found (Task 7 report): the tick's ship list (_all_ships_for_tick's
+# comprehension), K1's pump handles (k1_pump's slot(ship) loop) and the
+# part-slot sweep's scan of the list while THE PENDING SET held a ship in no
+# list (resolve_stale_part_slots).
+REMAINING = {}
 
 # The four passes Stage 4d made native, and the AI walk's entry: each must run
 # in the window with a Python body that does not grow with the fleet.
@@ -235,6 +223,11 @@ def _run(mp, ships):
     nebula.AddNebulaSphere(0.0, 0.0, 0.0, 5000.0)
     nebula.SetupDamage(0.0, 1600.0)
     player.GetContainingSet().AddObjectToSet(nebula, "Exit Check Nebula")
+    # What the load released (a previous run's world, once its last holder
+    # -- placement's waypoint by name, say -- was replaced) is collected now,
+    # its rows freed in the warm-up, not by the cyclic collector inside the
+    # window.
+    gc.collect()
     hff.drive(ctx, (1,), WARM_UP_FRAMES)
     probe = _Probe()
     from engine import host_loop
@@ -251,14 +244,25 @@ def _run(mp, ships):
 def runs():
     """Both runs, once for the module (about 4 s). A module fixture sets up
     before the first test's per-test reset and outlives it, so it resets the
-    engine's leakable globals itself, before and after (as
-    test_ai_freed_after_scene does)."""
+    engine's leakable globals itself, before, between and after the runs (as
+    test_ai_freed_after_scene does). Between, the first run's sets are also
+    deleted, as a mission swap deletes them (SetManager.DeleteAllSets, which
+    releases every object's id): the second load's fresh world only drops
+    them, so the 8-ship run's ships lived on in the id registry through the
+    16-ship run -- leafed, their part slots pending, in no list -- and the
+    large run measured the small run's leftovers, not its own fleet (Stage
+    4d Task 8). A fresh world dropping them left them to the cyclic
+    collector, which freed them inside the large run's window."""
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     conftest._reset_leakable_engine_globals()
     mp = pytest.MonkeyPatch()
     try:
         small = _run(mp, FLEET)
         mp.undo()
+        # The first run released as a mission swap releases it (its rows
+        # freed in the large run's warm-up: _run's collect).
+        App.g_kSetManager.DeleteAllSets()
+        conftest._reset_leakable_engine_globals()
         large = _run(mp, 2 * FLEET)
     finally:
         mp.undo()

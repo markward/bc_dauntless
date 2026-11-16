@@ -367,3 +367,37 @@ def test_held_planet_stops_the_system(monkeypatch):
         assert not any(c.values()), c
     finally:
         w.close()
+
+
+def test_the_pump_reads_each_ships_slot_in_c(monkeypatch):
+    """Stage 4d Task 8: the pump's handles are read in C (combat_k2_scan_rows,
+    K2's read), each exactly what slot(ship) gave the old Python loop
+    (REF_NONE for None) at the same moment, after the session's entry: a
+    ship's Object handle; -1 for a row-less ship, a None `_nslot` and a
+    handle of another kind (a Subsystem's). Each -1 is the pump's no-fire,
+    unslotted_ship."""
+    import types
+    w = k1.World(monkeypatch, True, k1._DUEL, "k1_pump_handles")
+    try:
+        galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
+        forget_row(vorcha)
+        sub_h = galaxy.GetPhaserSystem().__dict__["_nslot"]
+        assert (sub_h >> nc._KIND_SHIFT) != nc._kind("Object")
+        ships = [galaxy, vorcha, types.SimpleNamespace(_nslot=None),
+                 types.SimpleNamespace(_nslot=sub_h)]
+        seen = []
+        real = nc._h.combat_k1_begin_pump
+
+        def spy(handles, *a):
+            seen.append((list(handles),
+                         [nc.REF_NONE if nc.slot(s) is None else nc.slot(s)
+                          for s in ships]))
+            return real(handles, *a)
+        monkeypatch.setattr(nc._h, "combat_k1_begin_pump", spy)
+        before = nc.counts()["k1_no_fire"]["unslotted_ship"]
+        nc.k1_pump(ships, 1.0 / 60.0)
+        got, want = seen[0]
+        assert got == want == [galaxy.__dict__["_nslot"], -1, -1, -1]
+        assert nc.counts()["k1_no_fire"]["unslotted_ship"] == before + 3
+    finally:
+        w.close()

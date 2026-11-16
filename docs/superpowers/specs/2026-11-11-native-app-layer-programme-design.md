@@ -261,13 +261,15 @@ phases 0-5a took about three days).
    combat_stress with 8 and with 16 AI ships (the same mix doubled, an
    armed nebula over the ring) through the host's own frame entry and counts
    the Python lines each engine function runs; it finds no per-tick or
-   per-frame Python pass over ships on the sim path except its `REMAINING`
-   list, found at the exit and left for Mark's ruling: the tick's ship list
-   built in Python (`host_loop._all_ships_for_tick`), K1's pump turning that
-   list into row handles (`native_combat.k1_pump`), and
-   `native_combat.resolve_stale_part_slots`, which scans the list while the
-   part-slot pending set is not empty (every call in the 16-ship fight).
-   Allowed, each with its reason in the test: delivery per queued event,
+   per-frame Python pass over ships on the sim path; its `REMAINING` list is
+   empty. The three passes it found at the exit were made native by 4d
+   Task 8: the tick's ship list is built in C
+   (`combat_roster_object_list`), K1's pump reads its row handles in C (K2's
+   read), and `native_combat.resolve_stale_part_slots` finds its candidates
+   by one C pass (`combat_part_stale_ships`). The 16-ship fight's every-call
+   scan was the check's own fixture keeping the 8-ship run's ships alive,
+   pending, in no list; a fresh pending entry now leaves the set. Allowed,
+   each with its reason in the test: delivery per queued event,
    per SDK timer and TimeSliceProcess, the player's 1 Hz sensor sweep, and
    the AI tree's Python nodes (item 5). **Next:** the full gate
    (`scripts/gate_full.sh`, Mark), the census and sampler re-measure

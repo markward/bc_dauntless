@@ -2146,8 +2146,10 @@ def _all_ships_for_tick() -> list:
     SDK-visible]. A snapshot: no Python runs while it is read. A ship with
     no mirror row is listed, as iter_ships lists it (R3); the kernels
     refuse it as before. An error propagates, as the old generator's did
-    at the caller's list()."""
-    return [obj for obj, _handle in _native_host.combat_roster_objects("ships")]
+    at the caller's list(). The list is built in C
+    (``combat_roster_object_list``: the same read, objects only; Stage 4d
+    Task 8), so no Python runs per ship."""
+    return _native_host.combat_roster_object_list("ships")
 
 
 def _extract_ypr(R) -> tuple:

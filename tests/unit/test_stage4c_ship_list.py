@@ -12,6 +12,7 @@ tests/unit/test_set_index.py.
 """
 import pytest
 
+import _dauntless_host as _native_host
 import App
 
 from engine import host_loop
@@ -35,6 +36,10 @@ def _tick_list(monkeypatch):
         mp.setattr(host_loop, "_iter_ships", _no_python_walk, raising=False)
         got = host_loop._all_ships_for_tick()
     assert type(got) is list
+    # Built in C (Stage 4d Task 8): the roster's own read, objects only --
+    # the (object, handle) pairs' objects, same order and multiplicity.
+    pairs = _native_host.combat_roster_objects("ships")
+    assert [id(o) for o in got] == [id(o) for o, _h in pairs]
     return got, want
 
 

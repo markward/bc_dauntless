@@ -771,6 +771,147 @@ def test_a_mount_order_push_resolves_its_ship(scene, resolved):
     assert galaxy in resolved
 
 
+# ── Only the stale ships of the list are visited (Stage 4d Task 8) ──────────
+# The sweep's candidates come from ONE native pass over `ships`
+# (combat_part_stale_ships): a ship whose slots are fresh, or that has no
+# row, costs no Python, and while the generation has not moved only a ship
+# of THE PENDING SET is a candidate. So a pending ship the list does not
+# hold (a ship something still holds after its set went: the Stage 4 exit
+# check's 16-ship fight held the 8-ship run's nine) no longer makes every
+# call a Python scan of the list.
+
+@pytest.fixture
+def visits(monkeypatch):
+    """Every resolve_part_slots call, leafed ship or not, in order."""
+    calls = []
+    real = nc.resolve_part_slots
+
+    def spy(ship):
+        calls.append(ship)
+        return real(ship)
+    monkeypatch.setattr(nc, "resolve_part_slots", spy)
+    return calls
+
+
+def _sweep_lines(ships):
+    """The Python lines one resolve_stale_part_slots call runs in its own
+    body."""
+    code = nc.resolve_stale_part_slots.__code__
+    lines = [0]
+
+    def local(_f, event, _a):
+        if event == "line":
+            lines[0] += 1
+        return local
+
+    def tracer(frame, _event, _arg):
+        return local if frame.f_code is code else None
+    sys.settrace(tracer)
+    try:
+        nc.resolve_stale_part_slots(ships)
+    finally:
+        sys.settrace(None)
+    return lines[0]
+
+
+def _held_pending(bop, galaxy):
+    """A leafed Bird of Prey in no list the sweeps see, pending: resolved
+    once, then a bump, then sweeps of the scene's ships only."""
+    held = _ship("Held", "birdofprey", "ships.BirdOfPrey",
+                 at=(0.0, -600.0, 0.0))
+    _settle(bop, galaxy, held)
+    nc.bump_part_gen()
+    _settle(bop, galaxy)
+    assert held.__dict__["_nslot"] in nc._part_pending
+    return held
+
+
+def test_a_pending_ship_in_no_list_costs_no_python_per_listed_ship(
+        scene, visits):
+    bop, galaxy = scene
+    held = _held_pending(bop, galaxy)
+    visits.clear()
+    few = _sweep_lines([bop, galaxy])
+    many = _sweep_lines([bop, galaxy] * 10)
+    assert visits == []
+    assert many == few, (few, many)
+    # Still pending (THE PENDING SET: a later sweep of a list holding it
+    # resolves it).
+    assert held.__dict__["_nslot"] in nc._part_pending
+    nc.resolve_stale_part_slots([bop, held])
+    assert visits == [held]
+    assert nc._resolved_gen[held.__dict__["_nslot"]] == nc.part_gen()
+
+
+def test_the_sweep_visits_exactly_the_stale_ships_of_the_list(
+        scene, visits):
+    """No generation move: only the pending ships of the list are visited,
+    in list order -- not a ship with no leaf (never resolved; the old scan
+    called it, to do nothing), not the fresh ones, not the pending one the
+    list lacks."""
+    bop, galaxy = scene
+    _held_pending(bop, galaxy)
+    # Built before the settle (a new ship's mount order bumps the
+    # generation).
+    no_leaf = _ship("NoLeaf", "birdofprey", None, at=(0.0, -900.0, 0.0))
+    late = _late_bop("BoP7", bop, galaxy, no_leaf)
+    assert nc._leaf_known(no_leaf) is None
+    visits.clear()
+    nc.resolve_stale_part_slots([bop, no_leaf, galaxy, late])
+    assert visits == [late]
+    nc.resolve_stale_part_slots([bop, no_leaf, galaxy, late])
+    assert visits == [late]
+
+
+def test_a_ship_made_pending_during_a_sweep_is_resolved_in_it(
+        scene, visits, monkeypatch):
+    """A leaf learned while an earlier ship of the list resolves: the old
+    scan reached the later ship stale and resolved it in the same sweep, so
+    the candidates are found again after that resolution."""
+    bop, galaxy = scene
+    later = _ship("BoP9", "birdofprey", None, at=(0.0, -900.0, 0.0))
+    late = _late_bop("BoP8", bop, galaxy, later)
+    gen = nc.part_gen()
+    real = nc.resolve_part_slots        # the spy
+
+    def learn_on_late(ship):
+        real(ship)
+        if ship is late and nc._leaf_known(later) is None:
+            later.SetScript("ships.BirdOfPrey")
+    monkeypatch.setattr(nc, "resolve_part_slots", learn_on_late)
+    visits.clear()
+    nc.resolve_stale_part_slots([bop, galaxy, late, later])
+    assert nc.part_gen() == gen         # no bump: the pending set's path
+    assert visits == [late, later]
+    assert nc._resolved_gen[later.__dict__["_nslot"]] == gen
+
+
+def test_a_fresh_ship_marked_pending_leaves_the_set(scene, visits):
+    """A leaf written again over resolved slots marks the row pending, but
+    its slots are stamped at this generation: no sweep resolves it (the old
+    scan did not either), and it leaves the pending set at the next sweep.
+    Before, it stayed, and every later call scanned the list."""
+    bop, galaxy = scene
+    _settle(bop, galaxy)
+    gen = nc.part_gen()
+    bop._articulation_leaf = LEAF
+    h = bop.__dict__["_nslot"]
+    assert h in nc._part_pending and nc.part_gen() == gen
+    visits.clear()
+    nc.resolve_stale_part_slots([bop, galaxy])
+    assert visits == []
+    assert not nc._part_pending
+
+
+def test_a_ship_listed_twice_is_resolved_once(scene, visits):
+    bop, galaxy = scene
+    _settle(bop, galaxy)
+    nc.bump_part_gen()
+    visits.clear()
+    nc.resolve_stale_part_slots([bop, galaxy, bop])
+    assert visits == [bop, galaxy]
+
+
 # ── A leaf learned late ──────────────────────────────────────────────────────
 
 def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
