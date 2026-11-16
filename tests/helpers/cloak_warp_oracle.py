@@ -19,10 +19,19 @@ the native step makes and the side effects it queues, calling the cloak's
 own ``_cloak_dev_log`` / ``_fire`` / ``_play_cloak_sfx`` / ``_stop_weapons``).
 Nothing here imports an engine body it replaces (R6).
 
-The warp-state walk is still the Stage 4c copy: ``engine.appc.warp_state.
-tick_warp_states`` (the ``iter_ships()`` GENERATOR, Python running between
-members) with its per-ship bodies imported from the engine, where they stay
-until Stage 4d Task 5 moves them.
+The warp-state walk is frozen WHOLE too (Stage 4d Task 5 moves its bodies
+to C++, native/src/combat/src/warp_in_step.cc): ``engine.appc.warp_state.
+tick_warp_states`` as it stood before the native rosters (the
+``iter_ships()`` GENERATOR, Python running between members, each ship's
+``_warp_subsystem``), and verbatim copies of
+``WarpEngineSubsystem.step_dewarp_drive`` / ``tick_transition`` /
+``_hold_ship`` / ``_end_dewarp_drive`` with its class constants, called on
+the subsystem. The slide's state is the oracle's OWN mutable copy
+(``_Drive``), seeded from the subsystem's ``_dewarp_drive`` (the row) at each
+visit and written back whole after the step, so ``drive.elapsed += dt``
+reads as it did on the old mutable ``_DewarpDrive``; every other write is
+the body's own attribute write. Nothing here imports an engine body it
+replaces (R6).
 
 FROZEN: nothing here is maintained alongside the engine. It is the reference
 tests/unit/test_stage4d_defensive_cloak.py and tests/unit/
@@ -31,8 +40,10 @@ controller's or the walk's behaviour changes this oracle IN THE SAME COMMIT,
 or the differentials no longer prove anything.
 """
 import engine.dev_mode as dev_mode
-from engine.appc import warp_state as _ws
+from engine.appc import native_combat
+from engine.appc.math import TGPoint3
 from engine.appc.ship_iter import iter_ships
+from engine.appc.subsystems import WarpEngineSubsystem
 
 # ── The defensive-cloak controller (engine/appc/defensive_cloak.py, frozen) ──
 
@@ -205,13 +216,102 @@ def _reserve_recovered(ship) -> bool:
     return reserve >= CLOAK_REENTRY_RESERVE_FRACTION * limit
 
 
-# ── The warp-state walk (Stage 4c copy; bodies still the engine's) ──────────
+# ── The warp-state walk (engine/appc/warp_state.py and WarpEngineSubsystem,
+# frozen) ────────────────────────────────────────────────────────────────
+
+WES_NOT_WARPING = 0
+DEWARP_DRIVE_SECONDS = 2.0
+_LAND_EPSILON = 1e-9
+
+
+class _Drive:
+    """The oracle's own mutable copy of one warp-in slide (the old
+    ``_DewarpDrive``): exit point -> placement, held at `rotation`."""
+    __slots__ = ("start", "end", "rotation", "elapsed")
+
+    def __init__(self, start, end, rotation, elapsed):
+        self.start = start
+        self.end = end
+        self.rotation = rotation
+        self.elapsed = elapsed
+
+
+def _drive_of(sub):
+    """`sub`'s slide seeded from its row, or None."""
+    v = sub._dewarp_drive
+    if v is None:
+        return None
+    return _Drive(v.start, v.end, v.rotation, v.elapsed)
+
+
+def _warp_subsystem(ship):
+    """The ship's WarpEngineSubsystem, or None. Ships can legitimately be built
+    without one, and GetWarpEngineSubsystem() then returns a real None."""
+    sub = ship.GetWarpEngineSubsystem()
+    return sub if isinstance(sub, WarpEngineSubsystem) else None
+
 
 def tick_warp_states(dt: float) -> None:
     """Advance every ship's warp-in slide, then its pending dewarp transition
     (see WarpEngineSubsystem.TransitionToState)."""
     for ship in iter_ships():
-        sub = _ws._warp_subsystem(ship)
+        sub = _warp_subsystem(ship)
         if sub is not None:
-            sub.step_dewarp_drive(dt)
-            sub.tick_transition(dt)
+            step_dewarp_drive(sub, dt)
+            tick_transition(sub, dt)
+
+
+def _hold_ship(drive, ship, pos) -> None:
+    ship.SetTranslate(pos)
+    ship.SetMatrixRotation(drive.rotation)
+    zero = TGPoint3(0.0, 0.0, 0.0)
+    ship.SetVelocity(zero)
+    ship.SetAngularVelocity(zero)
+    ship._current_speed = 0.0
+    ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
+
+
+def _end_dewarp_drive(sub) -> None:
+    sub._dewarp_drive = None
+    sub._placement = None
+    native_combat.push_arriving(sub.GetParentShip())
+
+
+def step_dewarp_drive(sub, dt: float) -> None:
+    """Advance the warp-in slide by `dt` seconds of game time; on landing
+    snap exactly onto the placement and clear it. A dead / dying / setless
+    ship is released without being moved."""
+    drive = _drive_of(sub)
+    if drive is None:
+        return
+    ship = sub.GetParentShip()
+    if (ship is None or ship.IsDead() or ship.IsDying()
+            or ship.GetContainingSet() is None):
+        _end_dewarp_drive(sub)
+        return
+    drive.elapsed += float(dt)
+    t = drive.elapsed / DEWARP_DRIVE_SECONDS
+    if drive.elapsed >= DEWARP_DRIVE_SECONDS - _LAND_EPSILON:
+        _hold_ship(drive, ship, drive.end)
+        _end_dewarp_drive(sub)
+        return
+    k = t * t * (3.0 - 2.0 * t)
+    a, b = drive.start, drive.end
+    _hold_ship(drive, ship, TGPoint3(a.x + (b.x - a.x) * k,
+                                     a.y + (b.y - a.y) * k,
+                                     a.z + (b.z - a.z) * k))
+    sub._dewarp_drive = drive      # the oracle's copy, written back whole
+
+
+def tick_transition(sub, dt: float) -> None:
+    """Advance a pending dewarp transition; land on WES_NOT_WARPING when it
+    expires."""
+    remaining = sub._transition_remaining
+    if remaining is None:
+        return
+    remaining -= float(dt)
+    if remaining <= _LAND_EPSILON:
+        sub._warp_state = WES_NOT_WARPING
+        sub._transition_remaining = None
+    else:
+        sub._transition_remaining = remaining

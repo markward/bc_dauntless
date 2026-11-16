@@ -7,9 +7,9 @@ its per-ship bodies stay Python (Stage 4d Task 5 moves them).
   row says a slide (`_dewarp_drive`) or a transition (`_transition_remaining`)
   is pending, tested when the walk reaches each one (the generator's rules).
 
-The walk is compared with its frozen oracle (tests/helpers/
-cloak_warp_oracle.py) on the same scene, with Python mutating the scene
-between members; counters prove idle ships are never visited.
+Counters prove idle ships are never visited. The walk's comparison with
+its frozen oracle is tests/unit/test_stage4d_warp_state_step.py since Stage
+4d Task 5 froze the bodies (the oracle no longer calls the engine's).
 
 The defensive-cloak walk this file also covered is native whole since Stage
 4d Task 3 (no Python runs between its members any more): its differential
@@ -24,7 +24,6 @@ from engine.appc.placement import PlacementObject
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
-from tests.helpers import cloak_warp_oracle as oracle
 
 W = WarpEngineSubsystem
 DT = 1.0 / 60.0
@@ -145,96 +144,3 @@ def test_warp_walk_visits_only_active_ships(monkeypatch):
     seen.clear()
     warp_state.tick_warp_states(DT)
     assert seen == []
-
-
-def _warp_trace_scene(walk, monkeypatch):
-    """One scene, `walk` ticked over it, Python mutating the scene between
-    members; returns (effective step order, per-tick state)."""
-    keep = []
-    a = {n: _warp_ship(keep, "A", n) for n in
-         ("idle1", "drive1", "trans1", "idle2", "twice", "idle3")}
-    _warp_ship(keep, "A", "nowarp", warp=False)
-    _set("A").AddObjectToSet(a["twice"], "twice2")   # listed twice
-    b = {n: _warp_ship(keep, "B", n) for n in ("drive2", "idle4", "trans2")}
-    _start_drive(a["drive1"], 60.0)
-    _start_drive(b["drive2"], -40.0)
-    _start_transition(a["trans1"], 0.4)
-    _start_transition(a["twice"], 0.7)
-    _start_transition(b["trans2"], 1.3)
-    every = {}
-    every.update(a)
-    every.update(b)
-    tick = [0]
-    steps = []
-
-    def mid_walk(name):
-        # Python between members (the generator's rules, R1), at tick 3,
-        # while the walk is at drive1 in set A.
-        if tick[0] != 3 or name != "drive1":
-            return
-        _start_transition(a["idle2"], 0.5)          # a later member wakes
-        b["trans2"].GetWarpEngineSubsystem().SetWarpState(W.WES_NOT_WARPING)
-        late = _warp_ship(keep, "B", "late")        # an unreached set gains
-        _start_transition(late, 0.3)
-        every["late"] = late
-        _set("A").RemoveObjectFromSet("trans1")      # left every set, later
-        _set("B").RemoveObjectFromSet("drive2")      # an unreached set loses
-        early = _warp_ship(keep, "A", "early")       # the walked set gains
-        _start_transition(early, 0.3)
-        every["early"] = early
-
-    step_drive = W.step_dewarp_drive
-    tick_trans = W.tick_transition
-
-    def spy_drive(self, dt):
-        name = _label(self.GetParentShip())
-        if self._dewarp_drive is not None:
-            steps.append((tick[0], name, "drive"))
-        mid_walk(name)
-        return step_drive(self, dt)
-
-    def spy_trans(self, dt):
-        if self._transition_remaining is not None:
-            steps.append((tick[0], _label(self.GetParentShip()), "trans"))
-        return tick_trans(self, dt)
-
-    monkeypatch.setattr(W, "step_dewarp_drive", spy_drive)
-    monkeypatch.setattr(W, "tick_transition", spy_trans)
-    states = []
-    for t in range(150):
-        tick[0] = t
-        walk(DT)
-        row = []
-        for name in sorted(every):
-            s = every[name]
-            sub = s.GetWarpEngineSubsystem()
-            drive = sub._dewarp_drive
-            loc = s.GetWorldLocation()
-            row.append((name, sub.GetWarpState(), sub._transition_remaining,
-                        None if drive is None else drive.elapsed,
-                        (loc.x, loc.y, loc.z)))
-        states.append(row)
-    monkeypatch.undo()
-    return steps, states
-
-
-def test_warp_walk_equals_the_generator(monkeypatch):
-    """The roster walk and the frozen generator give the same effective
-    steps, in the same order, and the same states, with Python waking,
-    clearing, adding and removing ships between members."""
-    new = _warp_trace_scene(warp_state.tick_warp_states, monkeypatch)
-    App.g_kSetManager._sets.clear()
-    warp_state.reset()
-    old = _warp_trace_scene(oracle.tick_warp_states, monkeypatch)
-    assert new[0] == old[0]
-    assert new[1] == old[1]
-    names = {n for _, n, _ in old[0]}
-    # Every case ran: the late waker, the unreached set's newcomer, the
-    # member that left every set, the doubly listed ship.
-    assert {"idle2", "late", "trans1", "twice", "drive1", "drive2"} <= names
-    assert "early" in {n for t, n, _ in old[0] if t > 3}
-    assert not any(n == "early" for t, n, _ in old[0] if t == 3)
-    assert sum(1 for t, n, k in old[0] if t == 0 and n == "twice") == 2
-    assert any(n == "drive2" for t, n, _ in old[0] if t < 3)
-    assert not any(n == "drive2" for t, n, _ in old[0] if t >= 3)
-    assert any(n == "trans1" for t, n, _ in old[0] if t == 3)
