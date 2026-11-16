@@ -356,6 +356,14 @@ enum class Field : int32_t {
     // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
     // fire control's K1NoFire::PropertyValue). 1 for every stock hardpoint.
     MaxCondition_ok, groups_ok, chains_ok,
+    // Stage 4c Task 5 (spec 2026-11-15-native-app-stage4c-rosters §2.5; our
+    // design). Subsystem: WarpEngineSubsystem._dewarp_drive is not None
+    // (dewarp_driving) and _transition_remaining is not None
+    // (transition_pending), pushed by every write of either attribute
+    // (native_combat.PresenceField). The `warp_active` roster
+    // (warp_state.tick_warp_states) reads them through the ship's
+    // _warp_engine_subsystem ref: a ship with neither is never visited.
+    dewarp_driving, transition_pending,
     kCount
 };
 
@@ -637,6 +645,7 @@ struct SubsystemRow {
     double _power_percentage_wanted = 0.0, _max_speed = 0.0, _max_accel = 0.0,
            _max_angular_velocity = 0.0, _max_angular_accel = 0.0;
     int64_t _warp_state = 0;
+    int64_t dewarp_driving = 0, transition_pending = 0;  // Stage 4c Task 5
     // Posed parts: the index into the owning ship's part_poses of the part
     // Python resolved for this subsystem's own mount (detachment ignored;
     // -1 = no posable part), stamped with the global part_gen at

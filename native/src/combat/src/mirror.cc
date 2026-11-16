@@ -261,6 +261,8 @@ constexpr FieldInfo kInfo[] = {
     {"MaxCondition_ok", Kind::Property, FieldType::I},
     {"groups_ok", Kind::Property, FieldType::I},
     {"chains_ok", Kind::Property, FieldType::I},
+    {"dewarp_driving", Kind::Subsystem, FieldType::I},
+    {"transition_pending", Kind::Subsystem, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -661,6 +663,8 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::power_kind: return &r.power_kind;
         case Field::is_repair_bay: return &r.is_repair_bay;
         case Field::_warp_state: return &r._warp_state;
+        case Field::dewarp_driving: return &r.dewarp_driving;
+        case Field::transition_pending: return &r.transition_pending;
         default: return nullptr;
     }
 }

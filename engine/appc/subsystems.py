@@ -1877,6 +1877,12 @@ class WarpEngineSubsystem(PoweredSubsystem):
     # SDK consumers: WarpSequence.py, mission scripts checking warp transitions.
     # The collision step's twin of warp_state.is_ship_warping reads it.
     _warp_state = NativeField(int)
+    # Whether a dewarp transition / a warp-in slide is pending, mirrored
+    # (`is not None`) by every write: warp_state.tick_warp_states' roster
+    # (`warp_active`) visits only a ship whose warp engine has one (native
+    # App layer Stage 4c Task 5; our design).
+    _transition_remaining = native_combat.PresenceField(key="transition_pending")
+    _dewarp_drive = native_combat.PresenceField(key="dewarp_driving")
 
     WES_NOT_WARPING       = 0
     WES_WARP_INITIATED    = 1

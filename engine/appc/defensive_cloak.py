@@ -9,7 +9,6 @@ the cloak.
 
 Spec: docs/superpowers/specs/2026-07-07-cloak-survival-resource-design.md.
 """
-from engine.appc.ship_iter import iter_ships
 import engine.dev_mode as dev_mode
 
 # The AI roster's native half (native/src/host/aitree.cc): the defensive
@@ -188,14 +187,24 @@ def _dev_log(ship, verb: str) -> None:
 
 def tick_defensive_cloak(dt: float) -> None:
     """Per-frame controller. Runs BEFORE tick_all_ai each frame; ships it marks
-    DEFENSIVE have their SDK AI suppressed by tick_all_ai this frame."""
-    ships = list(iter_ships())
-    for ship in ships:
+    DEFENSIVE have their SDK AI suppressed by tick_all_ai this frame.
+
+    Only CANDIDATES are visited (native App layer Stage 4c Task 5, spec
+    2026-11-15-native-app-stage4c-rosters section 2.5; our design): the
+    native roster reads the Ships roster whole, as `list(iter_ships())` did,
+    and yields in its order (multiplicity kept) each ship that has an AI and
+    a cloak slot by its mirror row, or that the controller tracks, tested
+    when the walk reaches it (ET_CLOAK_* handlers run between two ships).
+    Any other ship's _update_ship was a no-op. The prune still runs against
+    that whole snapshot (live_among). The frozen walk: tests/helpers/
+    cloak_warp_oracle.py. The body moves to C++ in Stage 4d (spec R5)."""
+    walk = _host.combat_cloak_roster(_defensive, _elapsed)
+    for ship, _handle in walk:
         _update_ship(ship, dt)
 
     # Drop state for ships that left play so the dicts can't grow unbounded
     # (mirrors collision_avoidance.tick_collision_avoidance).
-    live = {id(s) for s in ships}
+    live = walk.live_among({*_defensive, *_elapsed, *_cooldown})
     _defensive.intersection_update(live)
     for d in (_elapsed, _cooldown):
         for sid in [k for k in d if k not in live]:

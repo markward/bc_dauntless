@@ -19,6 +19,13 @@ Spec: docs/superpowers/specs/2026-07-13-warp-collision-suppression-design.md
 from engine.appc.subsystems import WarpEngineSubsystem
 from engine.appc.ships import ShipClass
 
+# The native rosters (the engine needs the host module: CLAUDE.md, Build
+# layout); a missing one fails at the first walk, never at import.
+try:
+    import _dauntless_host as _host
+except ImportError:  # pragma: no cover - the engine needs the host module
+    _host = None
+
 # Ships the timed flythrough warp is currently flying (engine/appc/warp.py).
 # A LIST, not a single slot: the SDK's Warp AI/action can warp an NPC out
 # through the same entry point while the player's own flythrough is still
@@ -110,9 +117,18 @@ def tick_warp_states(dt: float) -> None:
     GameLoop.tick, before ship motion -- so it is frozen under pause, the
     headless harness drives it too, and (the host runs the sim ticks before
     collisions.tick_collisions) a dewarp that completes this frame is
-    collidable this frame rather than next."""
-    from engine.appc.ship_iter import iter_ships
-    for ship in iter_ships():
+    collidable this frame rather than next.
+
+    Only CANDIDATES are visited (native App layer Stage 4c Task 5, spec
+    2026-11-15-native-app-stage4c-rosters section 2.5; our design): the
+    native `warp_active` roster yields, in iter_ships' order and with the
+    generator's rules (each set read when the walk reaches it, each member
+    tested when reached), the ships whose warp engine's mirror row has a
+    slide or a transition pending (WarpEngineSubsystem._dewarp_drive /
+    _transition_remaining, pushed by every write). Every other ship's body
+    was a no-op. The frozen walk: tests/helpers/cloak_warp_oracle.py. The
+    body moves to kernel M in Stage 4d (spec R5)."""
+    for ship, _handle in _host.combat_roster_iter("warp_active"):
         sub = _warp_subsystem(ship)
         if sub is not None:
             sub.step_dewarp_drive(dt)

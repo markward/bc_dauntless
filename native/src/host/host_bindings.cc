@@ -6408,7 +6408,9 @@ bool contact_nonempty(Host& h, Key set) {
 //    consumer's, read per row) and Kind::DeleteMe (the SetDeleteMe flag:
 //    _process_object_deletions' selection), from flags pushed the same way
 //    (the planet and sun flags at add and reclassification, delete-me at
-//    add and by SetDeleteMe);
+//    add and by SetDeleteMe); Stage 4c Task 5 adds Kind::WarpActive, a ship
+//    whose warp engine's mirror row has a slide or a transition pending,
+//    read from the MIRROR when the member is tested (warp_pending);
 //  - each row's handle is the index's (pushed at the door from `_nslot`, by
 //    native_combat.register and cleared by forget_rows; Stage 3e Task 7),
 //    read when the row is scanned.
@@ -6443,6 +6445,8 @@ enum class Kind : int {
     PlanetsNoSun = 4,
     Collidables = 5,   // a ship (rocks included) or a planet
     DeleteMe = 6,      // flagged SetDeleteMe
+    WarpActive = 7,    // Stage 4c Task 5: a ship whose warp engine has a
+                       // slide or a transition pending (warp_pending)
 };
 
 Kind parse_kind(const std::string& kind) {
@@ -6453,10 +6457,11 @@ Kind parse_kind(const std::string& kind) {
     if (kind == "planets_no_sun") return Kind::PlanetsNoSun;
     if (kind == "collidables") return Kind::Collidables;
     if (kind == "delete_me") return Kind::DeleteMe;
+    if (kind == "warp_active") return Kind::WarpActive;
     throw std::invalid_argument(
         "roster: kind must be 'ships', 'non_rock_ships', 'rocks', "
-        "'planets', 'planets_no_sun', 'collidables' or 'delete_me', not '" +
-        kind + "'");
+        "'planets', 'planets_no_sun', 'collidables', 'delete_me' or "
+        "'warp_active', not '" + kind + "'");
 }
 
 struct Member {
@@ -6490,6 +6495,35 @@ bool refresh(Member& mb) {
     return true;
 }
 
+// Kind::WarpActive's row test (Stage 4c Task 5, spec 2026-11-15-native-
+// app-stage4c-rosters §2.5; our design): whether warp_state.tick_warp_states'
+// body can do anything to the ship of Object row `h`. The body is
+// `sub = ship.GetWarpEngineSubsystem()` (the `_warp_engine_subsystem` slot,
+// mirrored as a Subsystem ref), then sub.step_dewarp_drive and
+// sub.tick_transition, which return at once unless `_dewarp_drive` or
+// `_transition_remaining` is set (the sub row's dewarp_driving /
+// transition_pending, pushed by every write of either). Read NOW, from the
+// mirror, so a ship that left every set is read as exactly as a held one.
+// The body then runs in Python and decides for itself, so whatever the
+// mirror cannot answer is admitted (never a missed step): no row (R3), a
+// stale row, an unrepresentable slot (-2) or a stale sub row. Only an empty
+// slot (-1, the body's `sub is None`) or a sub row with neither fact is
+// passed over. A subsystem of another class in the slot never sets either
+// fact (only WarpEngineSubsystem's attributes push them), as the body's
+// isinstance check passes it over.
+bool warp_pending(std::int64_t h) {
+    if (h < 0) return true;
+    const auto& mi = dauntless::combat::mirror();
+    const dauntless::combat::ObjectRow* o = mi.object(h);
+    if (o == nullptr) return true;
+    const std::int64_t ref = o->_warp_engine_subsystem;
+    if (ref == -1) return false;
+    if (ref < 0) return true;
+    const dauntless::combat::SubsystemRow* sub = mi.subsystem(ref);
+    if (sub == nullptr) return true;
+    return sub->dewarp_driving != 0 || sub->transition_pending != 0;
+}
+
 bool admits_flags(Kind kind, const Member& mb) {
     switch (kind) {
         case Kind::Ships: return mb.ship;                       // iter_ships
@@ -6499,6 +6533,8 @@ bool admits_flags(Kind kind, const Member& mb) {
         case Kind::PlanetsNoSun: return mb.planet && !mb.sun;
         case Kind::Collidables: return mb.ship || mb.planet;    // (ShipClass, Planet)
         case Kind::DeleteMe: return mb.delete_me;               // `_delete_me`
+        case Kind::WarpActive:                                  // tick_warp_states
+            return mb.ship && warp_pending(mb.handle);
     }
     return false;
 }
@@ -18842,8 +18878,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // is admitted on its snapshot's flags, exact for the ship and rock
         // flags (no stock path reclassifies an object no set holds) but not
         // for delete-me (SetDeleteMe works on any object) nor for row-less
-        // non-ship members (a live torpedo would be passed over). Every
-        // other kind raises ValueError: use combat_roster_objects.
+        // non-ship members (a live torpedo would be passed over). Stage 4c
+        // Task 5 adds warp_active (tick_warp_states' candidates): a ship
+        // kind whose extra test (warp_pending) reads the mirror row when
+        // the member is reached, so it is exact for a member that left
+        // every set too. Every other kind raises ValueError: use
+        // combat_roster_objects.
         struct RosterIter {
             roster::Kind kind = roster::Kind::Ships;
             bool started = false;
@@ -18879,17 +18919,98 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   it.kind = roster::parse_kind(kind);
                   if (it.kind != roster::Kind::Ships &&
                       it.kind != roster::Kind::NonRockShips &&
-                      it.kind != roster::Kind::Rocks)
+                      it.kind != roster::Kind::Rocks &&
+                      it.kind != roster::Kind::WarpActive)
                       throw std::invalid_argument(
                           "combat_roster_iter: kind must be 'ships', "
-                          "'non_rock_ships' or 'rocks', not '" + kind +
-                          "' (use combat_roster_objects)");
+                          "'non_rock_ships', 'rocks' or 'warp_active', not '" +
+                          kind + "' (use combat_roster_objects)");
                   return it;
               },
               py::arg("kind"),
-              "A native ship roster (ships, non_rock_ships, rocks) as a lazy "
+              "A native ship roster (ships, non_rock_ships, rocks, "
+              "warp_active) as a lazy "
               "iterator of (object, handle or -1), for a walk that runs "
               "Python between its members.");
+        // The defensive-cloak walk (Stage 4c Task 5, spec 2026-11-15-native-
+        // app-stage4c-rosters §2.5; the frozen walk is tests/helpers/
+        // cloak_warp_oracle.tick_defensive_cloak): the Ships roster read
+        // WHOLE at the call, as `list(iter_ships())` was (every member
+        // owned for the walk, as the list held them), then yielded, in
+        // roster order with multiplicity, only the members whose
+        // defensive_cloak._update_ship can do anything, tested when the
+        // walk REACHES each (handlers of the ET_CLOAK_* events it fires run
+        // Python between two members): a row with an AI (has_ai) and a
+        // cloak slot (_cloaking_subsystem not -1), or an id in `defensive`
+        // or `elapsed` (the controller's live containers: its body forgets
+        // such a ship when it lost either). Any other ship's body is
+        // `_forget` of an id in neither: nothing. What the mirror cannot
+        // answer (no row, a stale one) is admitted: the Python body
+        // decides. live_among(ids) answers the prune: the ids among `ids`
+        // of members of that whole snapshot (the old `live` set).
+        struct CloakRoster {
+            std::vector<std::pair<py::object, std::int64_t>> rows;
+            std::unordered_set<std::uintptr_t> ids;
+            std::size_t at = 0;
+            py::object defensive, elapsed;
+        };
+        py::class_<CloakRoster>(m, "combat_CloakRoster")
+            .def("__iter__", [](py::object self) { return self; })
+            .def("__next__",
+                 [](CloakRoster& it) {
+                     while (it.at < it.rows.size()) {
+                         const auto& [obj, h] = it.rows[it.at++];
+                         if (h >= 0) {
+                             const cb::ObjectRow* o = cb::mirror().object(h);
+                             if (o != nullptr &&
+                                 (o->has_ai == 0 ||
+                                  o->_cloaking_subsystem == -1)) {
+                                 py::object key = py::reinterpret_steal<py::object>(
+                                     PyLong_FromVoidPtr(obj.ptr()));
+                                 if (!key) throw py::error_already_set();
+                                 int in = PySequence_Contains(
+                                     it.defensive.ptr(), key.ptr());
+                                 if (in == 0)
+                                     in = PySequence_Contains(
+                                         it.elapsed.ptr(), key.ptr());
+                                 if (in < 0) throw py::error_already_set();
+                                 if (in == 0) continue;
+                             }
+                         }
+                         return py::make_tuple(obj, h);
+                     }
+                     throw py::stop_iteration();
+                 })
+            .def("live_among",
+                 [](const CloakRoster& it, const py::iterable& ids) {
+                     py::set out;
+                     for (py::handle id : ids) {
+                         void* p = PyLong_AsVoidPtr(id.ptr());
+                         if (p == nullptr && PyErr_Occurred())
+                             throw py::error_already_set();
+                         if (it.ids.count(reinterpret_cast<std::uintptr_t>(p)))
+                             out.add(id);
+                     }
+                     return out;
+                 },
+                 py::arg("ids"),
+                 "The ids among `ids` that are ids of members of the "
+                 "snapshot the walk began with.");
+        m.def("combat_cloak_roster",
+              [](py::object defensive, py::object elapsed) {
+                  CloakRoster it;
+                  it.rows = roster_rows(roster::Kind::Ships);
+                  it.ids.reserve(it.rows.size());
+                  for (const auto& r : it.rows)
+                      it.ids.insert(reinterpret_cast<std::uintptr_t>(r.first.ptr()));
+                  it.defensive = std::move(defensive);
+                  it.elapsed = std::move(elapsed);
+                  return it;
+              },
+              py::arg("defensive"), py::arg("elapsed"),
+              "defensive_cloak.tick_defensive_cloak's walk: the Ships roster "
+              "whole, yielding (object, handle or -1) for the candidates "
+              "only, tested when reached (see the binding's comment).");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
         // with the tick. GIL held: one short copy, mirror unwritten. With
