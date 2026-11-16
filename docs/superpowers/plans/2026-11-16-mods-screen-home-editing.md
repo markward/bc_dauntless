@@ -121,14 +121,14 @@ def test_home_write_error_keeps_screen_open_and_edits():
     ev(p, "play")
     assert p.outcome == "play"
 
-def test_home_esc_plays_without_changes_and_quits_with_them():
+def test_home_esc_plays_without_changes_and_is_ignored_with_them():
     p = home(done("DCMPA"))
     p.handle_key_esc()
     assert p.outcome == "play"
     p = home(done("DCMPA"), writer=lambda rows: pytest.fail("must not write"))
     ev(p, "set", "DCMPA", "playable", "0")
     p.handle_key_esc()
-    assert p.outcome == "quit"
+    assert p.outcome is None and row(p, "DCMPA")["playable"] is False
 
 def test_home_intro_and_gate_payload_keys():
     assert payload(home(done("DCMPA")))["intro"] == (
@@ -150,7 +150,7 @@ Expected: the new `test_home_*` tests FAIL (rows not editable / missing payload 
 - Extract from `_on_continue` a method `_write_answers(self, r: _Row, flags: dict) -> dict` (the existing MANDATORY + `variant_of`/`class_default` rules, unchanged) and `_write_answers_all(self) -> dict[str, dict]` (file → answers, editable rows only, one `_default_flags()` call). `_on_continue` uses them; its behaviour is unchanged.
 - `_changed(self) -> list[_Row]`: editable rows whose `_write_answers_all()[file] != self._opening[file]`.
 - `_on_play`: home only. Clear the error; if not `_ready()`, return. If no changes, outcome `"play"`. Else write `WriteRow`s for the changed rows only through `self._writer`; on `GateWriteError` set `self._error` and return; on success outcome `"play"`.
-- `handle_key_esc`: home only; outcome `"quit"` if `_changed()` else `"play"`.
+- `handle_key_esc`: home only; no effect if `_changed()`, else outcome `"play"`.
 - `_INTROS["home"]`: the exact string in Global Constraints.
 - `_snapshot`: add `changed`, `play_label`, `can_play`; in home mode with ≥1 change and no incomplete rows, `status` is `"1 ship changed"` / `"N ships changed"`.
 

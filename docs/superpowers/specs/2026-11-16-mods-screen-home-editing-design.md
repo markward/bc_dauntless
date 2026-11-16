@@ -60,8 +60,10 @@ file so the gate asks again) is not something a player can be expected to do.
   outcome is `play` and boot proceeds. A `GateWriteError` keeps the screen
   open with the red error line, as in the gate.
 - **Play with no changes.** Boots, writes nothing.
-- **Esc.** Like Quit when there are unsaved changes (discards without
-  asking); like Play when there are none.
+- **Esc.** Does nothing while there are unsaved changes (Quit closes the
+  whole game, so Esc must not discard edits by quitting; the gate already
+  ignores Esc); like Play when there are none. (Revised with Mark
+  2026-11-16; the first draft had Esc act as Quit.)
 - **Quit.** Exits without writing.
 
 ## Decided by Mark
@@ -71,7 +73,6 @@ file so the gate asks again) is not something a player can be expected to do.
 
 ## Builder's calls (stated, approved with the design)
 
-- Esc discards unsaved changes without a prompt.
 - A written file holds all of the ship's details, not only the changed field
   (if the mod author later changes another field, the player's file still
   wins).
