@@ -47,7 +47,7 @@ from engine import host_loop  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_lifecycle, ship_motion  # noqa: E402
+from engine.appc import ship_motion  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.unit import test_native_k2_dispatch as k2  # noqa: E402
@@ -70,11 +70,18 @@ def _collect():
 
 
 def _drop_scene():
-    """Drop the scene as a mission swap does (no nc.reset)."""
-    App.g_kSetManager._sets.clear()
+    """Drop the scene as a mission swap does (no nc.reset):
+    reset_mission_state, then reset_sdk_globals' DeleteAllSets."""
+    # The scene's Game (Game_SetCurrentPlayer made it) still holds its
+    # player: a swap leaves the old Game registered as well (fix-wave
+    # report, finding), so this one stand-in stays.
+    game = App.Game_GetCurrentGame()
     _set_current_game(None)
+    if game is not None:
+        ids.unregister(game.GetObjID())
+    del game
     host_loop.reset_mission_state(None)
-    ids._registry.clear()
+    App.g_kSetManager.DeleteAllSets()
     _collect()
 
 
@@ -136,10 +143,15 @@ def test_the_effect_queue_holds_a_subject_until_the_boundary():
     holding them: its boundary frees every one."""
     refs = _motion_scene()
     assert effect_queue._q.combat_effect_size() > 0
-    App.g_kSetManager._sets.clear()
+    # The scene's Game (Game_SetCurrentPlayer made it) still holds its
+    # player: a swap leaves the old Game registered as well (fix-wave
+    # report, finding), so this one stand-in stays.
+    game = App.Game_GetCurrentGame()
     _set_current_game(None)
-    ship_lifecycle.reset()
-    ids._registry.clear()
+    if game is not None:
+        ids.unregister(game.GetObjID())
+    del game
+    App.g_kSetManager.DeleteAllSets()
     _collect()
     assert len(_alive(refs)) > 0
     effect_queue.boundary()

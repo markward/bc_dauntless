@@ -11317,8 +11317,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
     // The version-tag helper's self-probe allocates: run it here, never first
-    // from a scan that must not (instance_dict.h, type_tag).
-    (void)dauntless::host::type_tag_ensure_probe();
+    // from a scan that must not (instance_dict.h, type_tag). A failure turns
+    // every tag cache off (exact, slower): say so once, or a future CPython's
+    // rule change shows up only as an unexplained slowdown.
+    if (!dauntless::host::type_tag_ensure_probe()) {
+        std::fprintf(stderr,
+                     "[_dauntless_host] type version tag self-probe failed "
+                     "on Python %s: every tag cache is off (exact, slower)\n",
+                     Py_GetVersion());
+    }
 
     // Process-global developer-mode flag. Set in host_main.cc from --developer.
     // When loaded standalone (e.g. pytest), defaults to False; tests can

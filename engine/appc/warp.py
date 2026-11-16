@@ -1150,11 +1150,32 @@ class WarpSequence(TGSequence):
         super().Abort()
         self._detach_from_engine()
         self._end_preload()
+        self._release_if_stranded()
 
     def Stop(self) -> None:
         # A stopped warp ends its preload exactly as an aborted one does.
         super().Stop()
         self._end_preload()
+        self._release_if_stranded()
+
+    def _release_if_stranded(self) -> None:
+        """A ship spared when its set was deleted (SetManager.DeleteSet:
+        this sequence owned it, ships_in_transit) and still in that dead
+        set: nothing will carry it out now, so it is released as it would
+        have been at the delete (objects.forget_deleted_all; our design,
+        Stage 4c fixes). A ship that already left (in the warp set or its
+        destination) or was never in a set is untouched."""
+        import App
+        ship = self._ship
+        d = getattr(ship, "__dict__", None)
+        if d is None or d.get("_deleted") is True:
+            return
+        pSet = getattr(ship, "_containing_set", None)
+        if pSet is None or any(
+                s is pSet for s in App.g_kSetManager._sets.values()):
+            return
+        from engine.appc.objects import forget_deleted_all
+        forget_deleted_all((ship,))
 
     def _end_preload(self) -> None:
         """End the preload this warp began (the player's), once -- and only

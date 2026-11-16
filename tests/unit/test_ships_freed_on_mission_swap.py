@@ -265,3 +265,87 @@ def test_a_ship_warping_out_when_its_set_is_deleted_arrives_intact(
         warp.configure_warp_vfx(start=None, stop=None, enabled=None,
                                 vantage_of=None)
         sys.modules.pop(dest, None)
+
+
+# ── Sequences still playing at a swap (fix wave, final review) ──────────────
+
+@pytest.fixture
+def held_warps():
+    """The timed flythrough, so a warp stays playing (as in the game)."""
+    import sys
+    from engine.appc import warp
+    warp.configure_warp_vfx(
+        enabled=lambda: True, start=lambda *a, **k: None, stop=lambda: None,
+        vantage_of=lambda key: None)
+    made = []
+
+    def start(ship, name):
+        dest = _dest_module(name)
+        made.append(dest)
+        seq = warp.WarpSequence_Create(ship, dest, 0.0, "Player Start")
+        seq.Play()
+        assert seq.IsPlaying()
+        return seq
+    yield start
+    warp.configure_warp_vfx(start=None, stop=None, enabled=None,
+                            vantage_of=None)
+    for dest in made:
+        sys.modules.pop(dest, None)
+
+
+def test_the_dev_swap_stops_an_npcs_warp_and_frees_it(held_warps):
+    """A sequence playing when the dev swap drops every timer is dead: it
+    leaves the id registry, and no longer keeps its ship alive."""
+    App.g_kSetManager._sets.clear()
+    region = SetClass_Create()
+    App.g_kSetManager.AddSet(region, "Region")
+    npc = _ship(region, "Leaver")
+    seq = held_warps(npc, "Elsewhere")
+    seq_id = seq.GetObjID()
+    refs = [weakref.ref(npc), weakref.ref(seq)]
+    del npc, seq, region
+    _dev_swap()
+    _set_current_game(None)
+    assert ids.get_object_by_id(seq_id) is None
+    _collect()
+    assert [r() for r in refs if r() is not None] == []
+
+
+def test_a_mission_change_stops_an_npcs_warp_and_keeps_the_players(
+        held_warps):
+    """The campaign change keeps the player's warp (the one carrying it
+    across, mission_change._survivor_ids) and stops every other: an NPC
+    warping out of a deleted set is freed with its sequence."""
+    _game, player, _bridge = _world()
+    _install("_t.Old", Terminate=lambda m: None)
+    _install("_t.New", Initialize=lambda m: None)
+    old = App.g_kSetManager.GetSet("Beol4")
+    npc = _ship(old, "Leaver")
+    npc_seq = held_warps(npc, "Elsewhere")
+    player_seq = held_warps(player, "Next")
+    npc_seq_id = npc_seq.GetObjID()
+    refs = [weakref.ref(npc), weakref.ref(npc_seq)]
+    mcf._ADDED_SETS[:] = [s for s in mcf._ADDED_SETS if s is not old]
+    del npc, npc_seq, old
+    assert mission_change.change(mission="_t.New") is True
+    assert ids.get_object_by_id(npc_seq_id) is None
+    assert player_seq.IsPlaying()
+    assert ids.get_object_by_id(player_seq.GetObjID()) is player_seq
+    assert ids.get_object_by_id(player.GetObjID()) is player
+    _collect()
+    assert [r() for r in refs if r() is not None] == []
+
+
+def test_a_spared_ship_whose_warp_aborts_is_released(held_warps):
+    """Spared because its warp owned it; the warp aborts before it leaves
+    the deleted set, so nothing will ever carry it out: released then, as
+    it would have been at the delete."""
+    _player, away = _mid_mission()
+    keldon = _ship(away, "Keldon")
+    seq = held_warps(keldon, "OD1Like")
+    App.g_kSetManager.DeleteSet("Away")
+    assert ids.get_object_by_id(keldon.GetObjID()) is keldon
+    seq.Abort()
+    assert ids.get_object_by_id(keldon.GetObjID()) is None
+    assert keldon.__dict__.get("_deleted") is True
+    assert keldon not in ship_lifecycle._live

@@ -158,7 +158,6 @@ def test_the_dev_mission_swap_forgets_torpedoes_in_flight():
     assert list(projectiles._active) == []
     assert projectiles._groups == {}
     assert nc._k3_rows == {}
-    ids._registry.clear()   # test stand-in: no per-object delete on a swap
     _collect()
     assert _alive(refs) == []
 
@@ -166,9 +165,9 @@ def test_the_dev_mission_swap_forgets_torpedoes_in_flight():
 def test_a_mission_change_forgets_the_deleted_sets_torpedoes():
     """A campaign change deletes every set but the bridge and "warp": the
     torpedoes in the deleted sets stop flying and their ids stop resolving;
-    one in a kept set flies on. (Their ships are not checked freed here: a
-    campaign change leaves a deleted set's ships in ship_lifecycle, a
-    separate holder; task 3 report, follow-ups.)"""
+    one in a kept set flies on. (The deleted set's ships are released with
+    it -- tests/unit/test_ships_freed_on_mission_swap.py; "Beol A" is not
+    checked freed here, the kept torpedo still targets it.)"""
     _game, player, _bridge = _world()
     _install("_t.Old", Terminate=lambda m: None)
     _install("_t.New", Initialize=lambda m: None)

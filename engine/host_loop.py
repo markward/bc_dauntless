@@ -4538,6 +4538,52 @@ def _reset_timers(keep=None) -> None:
         for action in list(_appc_actions._deferred_playing):
             if id(action) not in keep:
                 _appc_actions._deferred_playing.discard(action)
+    _stop_orphaned_actions(keep)
+
+
+def _stop_orphaned_actions(keep=None) -> None:
+    """The actions still playing whose timers just died (all, or all but the
+    ids in `keep`) can never complete: they read not-playing and leave the
+    id registry, as a finished action does (TGAction.Completed). Left
+    registered, a sequence playing at a swap -- an NPC's warp, a cutscene --
+    kept its ship and everything else it holds alive for the session, after
+    the swap had released them (Stage 4c fixes, final review). Nothing is
+    posted: no completion event, no Abort (our design; the swap drops every
+    handler and timer of the old mission the same way).
+
+    The steps of a stopped sequence go with it, nested sequences included
+    (the walk mission_change._survivor_ids makes): every action is
+    registered when built, and one never reached -- an NPC warp's
+    _WarpDepartAction -- holds its ship too."""
+    from engine.appc import warp_state
+    from engine.appc.actions import TGAction, TGSequence
+    from engine.appc.warp import WarpSequence
+    from engine.core import ids
+    stack = [o for o in ids._registry.copy().values()
+             if isinstance(o, TGAction) and o.__dict__.get("_playing") is True
+             and (keep is None or id(o) not in keep)]
+    seen = set()
+    while stack:
+        action = stack.pop()
+        if (not isinstance(action, TGAction) or id(action) in seen
+                or (keep is not None and id(action) in keep)):
+            continue
+        seen.add(id(action))
+        action._playing = False
+        obj_id = getattr(action, "_obj_id", None)
+        if obj_id is not None and ids._registry.get(obj_id) is action:
+            ids.unregister(obj_id)
+        if isinstance(action, WarpSequence):
+            # Its ship is no longer flying the flythrough: drop it from the
+            # registry the host's animator sync would only clear once every
+            # warp (the player's carried one included) had ended.
+            ship = action.__dict__.get("_ship")
+            if ship is not None and warp_state.is_flythrough(ship):
+                warp_state.end_flythrough(ship)
+        if isinstance(action, TGSequence):
+            for step in action._steps:
+                stack.append(step.action)
+                stack.append(step.dependency)
 
 
 def _reset_action_registry(keep=None) -> None:

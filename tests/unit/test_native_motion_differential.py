@@ -227,17 +227,24 @@ def _beat(rng, ships, nan_left):
 
 def _drop_scene(refs):
     """Drop a run's scene as a mission swap does
-    (engine.host_loop.reset_mission_state) plus the per-test id registry
-    clear, collect it, drain its rows' frees (as the game's tick boundary
+    (engine.host_loop.reset_mission_state, then reset_sdk_globals'
+    SetManager.DeleteAllSets, which releases every object of every set:
+    Stage 4c fixes Task 4), collect it, drain its rows' frees (as the game's tick boundary
     does), and assert every ship of it was freed: never nc.reset(). Stage
     3c needed nc.reset() here (an iids pin or an undelivered effect kept
     every ship alive); since Stage 4c fixes §2 the scene goes with what
     held it, and the 80 scenes of the seeds are not left to the teardown
     (over PENDING_FREES_WARN pending row frees, "mirror frees pending")."""
-    App.g_kSetManager._sets.clear()
+    # The scene's Game (Game_SetCurrentPlayer made it) still holds its
+    # player: a swap leaves the old Game registered as well (fix-wave
+    # report, finding), so this one stand-in stays.
+    game = App.Game_GetCurrentGame()
     _set_current_game(None)
+    if game is not None:
+        ids.unregister(game.GetObjID())
+    del game
     host_loop.reset_mission_state(None)
-    ids._registry.clear()
+    App.g_kSetManager.DeleteAllSets()
     gc.collect()
     nc.drain()
     gc.collect()
