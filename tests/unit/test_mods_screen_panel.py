@@ -186,13 +186,121 @@ def test_continue_clears_a_stale_error_before_writing():
     assert p.outcome == "continue" and payload(p)["error"] == ""
 
 
-def test_home_mode_is_read_only_with_play():
-    ro = rec("DCMPDone", values={"title": "Done", "era": ("DS9", "DS9"), "role": "tactical",
-                                 "species": "Federation", "playable": True}, missing=())
-    p = ModsScreenPanel("home", [], [ro], species=SPECIES, stock_classes=STOCK)
+def home(*records, writer=None):
+    return ModsScreenPanel("home", list(records), [], species=SPECIES, stock_classes=STOCK,
+                           writer=writer)
+
+
+def done(ship_id, **over):
+    """A complete mod ship, as home mode receives every mod ship."""
+    values = {"title": ship_id[4:] or ship_id, "era": ("DS9", "DS9"), "role": "tactical",
+              "species": "Federation", "playable": True}
+    return rec(ship_id, values=values, missing=(), **over)
+
+
+def test_home_mode_header_and_esc_plays():
+    p = home(done("DCMPDone"))
     assert payload(p)["mode"] == "home" and payload(p)["header"] == "Mod Ships"
     p.handle_key_esc()
     assert p.outcome == "play"
+
+
+def test_home_rows_are_editable_and_tickable():
+    p = home(done("DCMPA"))
+    assert row(p, "DCMPA")["editable"] is True
+    ev(p, "tick", "DCMPA")
+    assert payload(p)["ticked"] == 1
+
+
+def test_home_play_without_edits_writes_nothing():
+    # sub_menu would make the gate's suggestions fill variant_of: home mode
+    # must not, or opening the screen would count as a change.
+    p = home(done("DCMPA", sub_menu="Defiant Class"), done("DCMPB"),
+             writer=lambda rows: pytest.fail("must not write"))
+    assert payload(p)["changed"] == 0 and payload(p)["play_label"] == "Play"
+    assert row(p, "DCMPA")["variant_of"] is None
+    ev(p, "play")
+    assert p.outcome == "play"
+
+
+def test_home_playable_edit_saves_only_that_ship():
+    written = []
+    p = home(done("DCMPA"), done("DCMPB"), writer=lambda rows: written.extend(rows))
+    ev(p, "set", "DCMPA", "playable", "0")
+    pl = payload(p)
+    assert (pl["changed"], pl["play_label"], pl["status"]) == (1, "Save and Play", "1 ship changed")
+    ev(p, "play")
+    assert p.outcome == "play"
+    (w,) = written
+    assert w.ship_id == "DCMPA" and w.answers["playable"] is False
+    assert set(w.answers) >= {"title", "species", "era", "role", "playable"}
+
+
+def test_home_edit_and_revert_is_not_a_change():
+    p = home(done("DCMPA"))
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "set", "DCMPA", "playable", "1")
+    assert payload(p)["changed"] == 0
+
+
+def test_home_tick_mod_playable_writes_only_that_mod():
+    written = []
+    p = home(done("DCMPA"), done("DCMPB"), done("XA", mod="Other"),
+             writer=lambda rows: written.extend(rows))
+    ev(p, "tick-mod", "DCMPv2")
+    ev(p, "set", "DCMPA", "playable", "0")
+    assert payload(p)["status"] == "2 ships changed"
+    ev(p, "play")
+    assert sorted(w.ship_id for w in written) == ["DCMPA", "DCMPB"]
+
+
+def test_home_star_move_writes_both_members():
+    written = []
+    a = done("DCMPA", variant_of="Defiant", class_default=True)
+    b = done("DCMPB", variant_of="Defiant")
+    p = home(a, b, writer=lambda rows: written.extend(rows))
+    ev(p, "star", "DCMPB")
+    ev(p, "play")
+    assert {w.ship_id: w.answers["class_default"] for w in written} == {
+        "DCMPA": False, "DCMPB": True}
+
+
+def test_home_invalid_row_disables_play():
+    p = home(done("DCMPA"), writer=lambda rows: pytest.fail("must not write"))
+    ev(p, "set", "DCMPA", "title", "")
+    assert payload(p)["can_play"] is False
+    ev(p, "play")
+    assert p.outcome is None
+
+
+def test_home_write_error_keeps_screen_open_and_edits():
+    calls = []
+
+    def flaky(rows):
+        calls.append(rows)
+        if len(calls) == 1:
+            raise GateWriteError("/mods/x/zz_Dauntless_DCMPA.py: Permission denied")
+    p = home(done("DCMPA"), writer=flaky)
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "play")
+    assert p.outcome is None and "Permission denied" in payload(p)["error"]
+    assert row(p, "DCMPA")["playable"] is False
+    ev(p, "play")
+    assert p.outcome == "play" and payload(p)["error"] == ""
+
+
+def test_home_esc_plays_without_changes_and_is_ignored_with_them():
+    p = home(done("DCMPA"), writer=lambda rows: pytest.fail("must not write"))
+    ev(p, "set", "DCMPA", "playable", "0")
+    p.handle_key_esc()
+    assert p.outcome is None and row(p, "DCMPA")["playable"] is False
+
+
+def test_home_intro_and_gate_payload_keys():
+    assert payload(home(done("DCMPA")))["intro"] == (
+        "Every ship your installed mods add. Click any detail to change it; your changes "
+        "are saved into each mod's folder when you press Save and Play.")
+    assert payload(gate(rec("DCMPA")))["play_label"] == "Play"
 
 
 def test_esc_does_nothing_in_gate_mode():
