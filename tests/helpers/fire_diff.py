@@ -117,10 +117,34 @@ class World:
             out["FireScript %d" % i] = fire.inst
         return out
 
+    def fire_objects(self) -> dict:
+        """{label: object} for the ships and every weapon system with its
+        banks, tubes and projectors: what a fire step writes. The per-step
+        snapshot reads these, without ``__dict__``s (the run's end compares
+        every object, dicts included): the whole world each step made the
+        seeded scenes about 1.5x slower again (48 s vs 33 s for the 64
+        seeds here)."""
+        out = {}
+        for ship in self.ships:
+            out[ship.GetName()] = ship
+            for system in self.weapon_systems(ship):
+                for sub in [system] + _descendants(system):
+                    out[repr(label(self, sub))] = sub
+        return out
+
     def close(self):
         while self.on_close:
             self.on_close.pop()()
         App.g_kSetManager.DeleteSet(self.tag)
+
+
+def _descendants(sub):
+    out = []
+    for i in range(sub.GetNumChildSubsystems()):
+        child = sub.GetChildSubsystem(i)
+        out.append(child)
+        out.extend(_descendants(child))
+    return out
 
 
 def _all_subsystems(ship):
@@ -268,6 +292,42 @@ def _nothing(w, mp):
     pass
 
 
+#: The concealing nebula (sensor_detection.py:762-775): a dense sphere of
+#: radius 200 GU (tests/unit/test_nebula_concealment.py's), its concealment
+#: above LOCK_BREAK_T at the core and inside the hysteresis band
+#: [LOCK_BREAK_T - HYSTERESIS, LOCK_BREAK_T) 180 GU out (test_concealment_
+#: latch_lifetime.py's _BAND_X). The firer stays outside it.
+NEBULA_RADIUS_GU = 200.0
+NEBULA_BAND_GU = 180.0
+
+
+def add_nebula(w, centre):
+    neb = App.MetaNebula_Create(0.5, 0.5, 0.7, 145.0, 1.0, "i.tga", "e.tga")
+    neb.SetupDamage(0.0, 0.0)
+    neb.AddNebulaSphere(centre[0], centre[1], centre[2], NEBULA_RADIUS_GU)
+    neb.SetFbmDials(0.02, 3.0, 0.0)
+    w.set.AddObjectToSet(neb, "FireDiffNebula")
+    return neb
+
+
+def _nebula_core(w, mp):
+    """The target at the core, above LOCK_BREAK_T: the lock breaks."""
+    loc = w.target.GetWorldLocation()
+    add_nebula(w, (loc.x, loc.y, loc.z))
+
+
+def _nebula_band(w, mp):
+    """The target in the hysteresis band with the firer's pair already
+    latched (one can_detect with the target at the core first): the latch,
+    not the band value alone, keeps it hidden."""
+    loc = w.target.GetWorldLocation()
+    at = (loc.x, loc.y, loc.z)
+    add_nebula(w, (at[0] - NEBULA_BAND_GU, at[1], at[2]))
+    w.target.SetTranslateXYZ(at[0] - NEBULA_BAND_GU, at[1], at[2])
+    sensor_detection.can_detect(w.firer, w.target)
+    w.target.SetTranslateXYZ(*at)
+
+
 SCENARIOS = {
     "off": _off, "disabled": _disabled, "destroyed": _destroyed,
     "radiation": _radiation,
@@ -278,6 +338,7 @@ SCENARIOS = {
     "out_of_range": _out_of_range,
     "cloaked_and_undetectable": _cloaked_and_undetectable,
     "nothing": _nothing,
+    "nebula_core": _nebula_core, "nebula_band": _nebula_band,
 }
 
 
@@ -444,13 +505,31 @@ def _owned(world, obj):
     return None
 
 
-def effects(world, objects) -> dict:
-    """Every effect of a run, by label (see the module docstring)."""
+#: nc.counts() keys left out of the effects. "fast_pushes" counts the
+#: scalar pushes a Python descriptor makes through combat_push_scalar: B5's
+#: C write replica (Task 3) writes the row without it, so the count moves
+#: while every effect stays equal. Every other counter is kept (the
+#: _run_k1 and _fire_update mutations bite through k1_logged / ai_native).
+_COUNTS_LEFT_OUT = ("fast_pushes",)
+
+
+def _nc_counts():
+    counts = nc.counts()
+    for key in _COUNTS_LEFT_OUT:
+        del counts[key]
+    return counts
+
+
+def state(world, objects, dicts=True) -> dict:
+    """The game-visible state: rows, ``__dict__``s (unless `dicts` is
+    False), owned fields and latch rows, by label."""
     handles = {h: label(world, o) for h, o in list(nc._registry.items())}
-    rows, dicts, owned, latch = {}, {}, {}, {}
+    rows, owned, latch = {}, {}, {}
+    dicts = {} if dicts else None
     for name, obj in sorted(objects.items()):
         rows[name] = _row(world, obj, handles)
-        dicts[name] = _dict(world, obj)
+        if dicts is not None:
+            dicts[name] = _dict(world, obj)
         owned[name] = _owned(world, obj)
         if isinstance(obj, ShipClass) and "_nslot" in obj.__dict__:
             # The observers latched against it: Object handles, sorted by
@@ -458,12 +537,17 @@ def effects(world, objects) -> dict:
             snap = _h.combat_latch_snapshot(obj.__dict__["_nslot"])
             latch[name] = sorted((handles.get(x, ("ref", x)) for x in snap),
                                  key=repr)
+    return {"rows": rows, "dicts": dicts, "owned": owned, "latch": latch}
+
+
+def effects(world, objects) -> dict:
+    """Every effect of a run, by label (see the module docstring)."""
     return {
-        "rows": rows, "dicts": dicts, "owned": owned, "latch": latch,
+        **state(world, objects),
         "events": list(world.event_log.events)
         if world.event_log is not None else None,
         "effect_queue": dict(effect_queue._counts),
-        "nc": nc.counts(),
+        "nc": _nc_counts(),
         "ai_native": ai_native.stats(),
         "rng": (App.g_kSystemWrapper._rng.getstate(), random.getstate()),
     }
@@ -639,6 +723,10 @@ def fire_scene(seed):
         mp.setattr(far_tier, "_tiles",
                    [] if field is None else [_disc(rng, field)])
         mp.setattr(far_tier, "_belt_cache", {})
+        if rng.random() < 0.4:
+            # A concealing nebula the target moves through (_perturb).
+            add_nebula(w, (rng.uniform(-60, 60), rng.uniform(150, 300),
+                           rng.uniform(-30, 30)))
         galaxy_weapons = [g for g in ("GetPhaserSystem", "GetTorpedoSystem",
                                       "GetTractorBeamSystem")
                           if rng.random() < 0.7] or ["GetPhaserSystem"]
@@ -688,11 +776,14 @@ def fire_scene_steps(n):
     """`act` for :func:`fire_scene`: `n` steps of 0.2 s, each moving the
     world (from the scene's step RNG), then every FireScript's Update, the
     target-subsystem sync after it (both looked up at call time, as the
-    walk does) and one K1 pump. The trace records each step's PS codes and
-    the Galaxy's target subsystem."""
+    walk does) and one K1 pump. The trace records each step's PS codes, the
+    Galaxy's target subsystem, the events delivered in the step and the
+    game-visible :func:`state` after it, so a difference is seen at the
+    step it happens even if a later step hides it."""
     def act(w, mp):
         from engine.appc import ai_driver
         w.trace = []
+        seen_before = len(w.event_log.events)
         for _ in range(n):
             w.clock[0] += 0.2
             mp.setattr(App.g_kTimerManager, "_time", w.clock[0])
@@ -705,7 +796,12 @@ def fire_scene_steps(n):
                         fire.inst)))
             ps.append(_outcome(w, lambda: nc.k1_pump(w.ships, 0.2)))
             sub = AttrView(w.galaxy).get("_target_subsystem")
+            seen = len(w.event_log.events)
             w.trace.append({"ps": ps, "sync": None if sub is None
-                            else label(w, sub)})
+                            else label(w, sub),
+                            "events": w.event_log.events[seen_before:seen],
+                            "state": state(w, w.fire_objects(),
+                                           dicts=False)})
+            seen_before = seen
         return None
     return act

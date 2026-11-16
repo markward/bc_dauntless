@@ -18,6 +18,7 @@ _h = pytest.importorskip("_dauntless_host")
 
 import App
 from engine.appc import ai_optimized
+from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
 from tests.helpers import fire_diff, fire_glue_oracle, start_firing_oracle
 
@@ -240,6 +241,14 @@ def test_the_harness_is_deterministic():
     assert a["outcome"] == ("ok", ("NoneType", None))
 
 
+def test_only_fast_pushes_is_left_out_of_the_counters():
+    """B5's C write replica (Task 3) skips combat_push_scalar, so that count
+    alone is not an effect; every other counter is compared."""
+    counts = _scenario_run("engine", "nothing", "phaser")["effects"]["nc"]
+    assert "fast_pushes" not in counts
+    assert set(counts) == set(nc.counts()) - {"fast_pushes"}
+
+
 def test_the_scenes_fire():
     """The comparison is about something: the phaser run latches and fires,
     the scene fires and picks subsystems."""
@@ -250,11 +259,50 @@ def test_the_scenes_fire():
     assert picked
 
 
+@pytest.mark.parametrize("scenario", ["nebula_core", "nebula_band"])
+def test_the_nebula_scenarios_conceal_and_latch(monkeypatch, scenario):
+    """Anti-vacuity for the latch: the core sits above LOCK_BREAK_T, the
+    band inside [LOCK_BREAK_T - HYSTERESIS, LOCK_BREAK_T), and a StartFiring
+    run at either ends with the firer latched against the target, so
+    effects["latch"] is compared with content."""
+    from engine.appc import sensor_detection as sd
+    w = fire_diff.World(monkeypatch)
+    try:
+        fire_diff.SCENARIOS[scenario](w, monkeypatch)
+        conceal = sd.concealment_at(w.target)
+        if scenario == "nebula_core":
+            assert conceal >= sd.LOCK_BREAK_T
+        else:
+            assert sd.LOCK_BREAK_T - sd.HYSTERESIS <= conceal \
+                < sd.LOCK_BREAK_T
+    finally:
+        w.close()
+    for kind in sorted(_KINDS):
+        run = _scenario_run("engine", scenario, kind)
+        (firer, target), _getter = _KINDS[kind]
+        # The tractor's StartFiring has no detectability gate: only the
+        # band scenario's own can_detect latched it.
+        want = [] if (kind, scenario) == ("tractor", "nebula_core") \
+            else [firer]
+        assert run["effects"]["latch"][target] == want, kind
+
+
+def test_some_seeded_scene_steps_hold_a_latch():
+    latched = [s for s in range(8) if any(
+        any(r["state"]["latch"].values())
+        for r in _scene_run("engine", s)["trace"])]
+    assert latched
+
+
 # ── The harness bites ───────────────────────────────────────────────────────
 
 _MUTATIONS = [
     ("scenario", {"WeaponSystem.StartFiring": [
         ("self._fire_held = True", "pass")]}),
+    # Seen only in the counters (k1_logged.beam_sustain_skips), never in a
+    # step's rows, owned fields or events: abandon() after DONE pops the
+    # same session end() pops (k1_fire_control.cc K1Kernel::end/abandon),
+    # and its binding's only extra is forget_offset_sources(), a cache.
     ("scene", {"native_combat._run_k1": [
         ("_h.combat_k1_end()", "_h.combat_k1_abandon()")]}),
     ("scene", {"ai_driver._sync_fire_script_target_subsystem": [
@@ -272,10 +320,15 @@ _MUTATIONS = [
 ]
 
 
+#: Scenes where a K1 session re-reads the offset sources (the _run_k1
+#: mutation's only effect shows there).
+_MUTATION_SEEDS = (4, 10)
+
+
 def _mutation_run(where, side, mutations=None):
     if where == "scenario":
         return _scenario_run(side, "nothing", "phaser", mutations=mutations)
-    return [_scene_run(side, s, mutations=mutations) for s in range(4)]
+    return [_scene_run(side, s, mutations=mutations) for s in _MUTATION_SEEDS]
 
 
 @pytest.mark.parametrize("where, mutation", _MUTATIONS,

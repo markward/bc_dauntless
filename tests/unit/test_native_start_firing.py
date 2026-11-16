@@ -23,10 +23,14 @@ from tests.helpers.start_firing_oracle import start_firing_py
 from tests.helpers.attr_view import AttrView
 # The world, its scenarios and the labels live in the 5b effect differential
 # (moved there by Stage 5b Task 1).
-from tests.helpers.fire_diff import SCENARIOS as _SCENARIOS
+from tests.helpers import fire_diff
 from tests.helpers.fire_diff import World as _World
 from tests.helpers.fire_diff import label as _label
 from tests.helpers.fire_diff import writes as _writes
+
+#: A local copy: a test below adds a scenario of its own, which must never
+#: reach the shared table.
+_SCENARIOS = dict(fire_diff.SCENARIOS)
 
 
 @pytest.fixture(autouse=True)

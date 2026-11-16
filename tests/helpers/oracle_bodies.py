@@ -3,7 +3,9 @@ start_firing_oracle.py, tests/helpers/fire_glue_oracle.py): build a frozen
 body from its text, bind it onto its live owner for a ``with`` block, put
 back exactly what was there, and compare a body's AST with the live one.
 
-A TEST helper, not engine code. Our design throughout (none of it is
+Shared HARNESS machinery: it holds no frozen body, so it is outside the
+oracles' EVOLUTION RULE and may change like any test helper (as long as
+the oracle tests stay green). A TEST helper, not engine code. Our design throughout (none of it is
 SDK-forced): the oracle bodies are kept as text in the oracle modules and
 recompiled per install, so a mutation (a textual edit) can be applied and
 the names a body reads are the live owner module's, looked up at call time.
@@ -178,13 +180,13 @@ def ast_of_function(obj) -> str:
 
 
 def nested_def(obj, name: str) -> str:
-    """The ast.dump of the FunctionDef `name` nested in `obj`'s body (the
-    first one, walking the tree): a closure compared on its own text, so an
-    edit elsewhere in the enclosing function does not count."""
-    for node in ast.walk(ast.parse(source_text(obj))):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.dump(node)
-    raise LookupError("no nested def %r" % name)
+    """The ast.dump of THE FunctionDef `name` nested in `obj`'s body: a
+    closure compared on its own text, so an edit elsewhere in the enclosing
+    function does not count. Exactly one may match."""
+    found = [node for node in ast.walk(ast.parse(source_text(obj)))
+             if isinstance(node, ast.FunctionDef) and node.name == name]
+    assert len(found) == 1, "%d nested defs named %r" % (len(found), name)
+    return ast.dump(found[0])
 
 
 def live_function(entry: Entry):
