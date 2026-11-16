@@ -21,6 +21,7 @@ from engine.appc.actions import TGAction, TGSequence
 from engine.appc.app_surface_generated import surface_of
 from engine.appc.characters import CharacterClass
 from engine.appc.sets import SetClass, _NullSet, _RendererStub
+from engine.appc.ships import ShipClass
 from engine.core import app_surface, stub_telemetry
 from engine.core.ids import TGObject, _Stub, implements
 
@@ -242,29 +243,15 @@ def _is_specialised(op):
     return op not in ("LOAD_METHOD", "LOAD_ATTR") and not op.endswith("ADAPTIVE")
 
 
-def _small_character():
-    # Platform (CPython 3.11, measured): an instance with 30 or more
-    # instance attributes never gets a specialised method load, catch-all
-    # or not (a full CharacterClass has 39, a ShipClass 78), and once one
-    # such instance exists the class's shared instance keys stop serving
-    # small ones too. The check here is that NOTHING ON THE CLASS's MRO
-    # stops it, so it uses a small instance of an empty fresh subclass
-    # (its own shared keys, the same MRO plus one empty class).
-    class _Fresh(CharacterClass):
-        pass
-    c = _Fresh.__new__(_Fresh)
-    c._data = {}
-    return c
-
-
 @pytest.mark.parametrize("make,name,args", [
     (TGObject, "Print", ()),
-    (_small_character, "GetGender", ()),
+    (CharacterClass, "GetGender", ()),
+    (ShipClass, "GetName", ()),
     (SetClass, "GetName", ()),
     (App._TGIntEvent, "GetInt", ()),
     (lambda: App.g_kUtopiaModule, "GetMaxTorpedoLoad", (0,)),
     (lambda: App.g_kSystemWrapper, "GetTimeSinceFrameStart", ()),
-], ids=["TGObject", "CharacterClass", "SetClass", "_TGIntEvent",
+], ids=["TGObject", "CharacterClass", "ShipClass", "SetClass", "_TGIntEvent",
         "_UtopiaModule", "_SystemWrapper"])
 def test_a_method_load_specialises(make, name, args):
     obj = make()
@@ -272,7 +259,15 @@ def test_a_method_load_specialises(make, name, args):
     exec("def call(o):\n    return o.%s(%s)\n"
          % (name, ", ".join(repr(a) for a in args)), ns)
     call = ns["call"]
-    for _ in range(64):
+    # Platform (CPython 3.11.15, measured in Task 4's fix round): an
+    # instance with 30+ attributes (a real CharacterClass has 39, a
+    # ShipClass 78) has its own dict, and its method load specialises to
+    # LOAD_METHOD_WITH_DICT but does not stay there: sampled after every
+    # call it alternates with LOAD_METHOD_ADAPTIVE (~62/38) on one
+    # unchanging object. So: specialised at SOME point during warm-up. A
+    # class with a __getattr__ on its MRO never gets there.
+    seen = []
+    for _ in range(256):
         call(obj)
-    op = _load_op(call, name)
-    assert _is_specialised(op), op
+        seen.append(_load_op(call, name))
+    assert any(_is_specialised(op) for op in seen), sorted(set(seen))

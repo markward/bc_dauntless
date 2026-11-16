@@ -39,7 +39,9 @@ a TypeError at definition: a new App class must say what it stands for.
 `verify` (end of App.py import) checks every installed class is mapped or
 engine-only and that no stub or mask shadows a real attribute later on its
 MRO (a real method assigned to a base after a subclass got a stub of that
-name).
+name). The same holds for a mask: a later class-level patch of a base's
+method (e.g. a test patching TGEventHandlerObject.GetAttrInt) stays hidden
+behind a subclass's mask (TGAction's) and only verify() reports it.
 """
 from __future__ import annotations
 

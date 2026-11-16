@@ -191,9 +191,13 @@ def test_friendly_fire_counts_pulses_not_frames(scene, monkeypatch):
     monkeypatch.setattr(MissionLib, "GetPlayer", lambda: scene.shooter)
     util = App.g_kUtopiaModule
     util.SetFriendlyFireWarningPoints(50.0)
-    # (SetFriendlyFireTolerance, which this called, is no BC UtopiaModule
-    # method: the catch-all answered it with a no-op until Stage 4d, so the
-    # tolerance stayed at its default here, as it still does.)
+    # A huge tolerance, so friendly fire never trips the game-over path.
+    # BC's setter is SetMaxFriendlyFire (read back as
+    # GetFriendlyFireTolerance); this called SetFriendlyFireTolerance, no
+    # BC UtopiaModule method, which the catch-all answered with a no-op
+    # until Stage 4d.
+    prev_tolerance = util.GetFriendlyFireTolerance()
+    util.SetMaxFriendlyFire(1.0e9)
     reports = []
     monkeypatch.setattr(MissionLib, "FriendlyFireWarningHandler",
                         lambda o, e: reports.append(e), raising=False)
@@ -211,6 +215,7 @@ def test_friendly_fire_counts_pulses_not_frames(scene, monkeypatch):
             sum(e.GetDamage() for e in _events))
     finally:
         MissionLib.ShutdownFriendlyFire()
+        util.SetMaxFriendlyFire(prev_tolerance)
 
 
 @pytest.mark.parametrize("patched", [False, True])

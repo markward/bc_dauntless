@@ -254,6 +254,9 @@ def test_no_xform_raises_the_bodys_attribute_error():
         # (which raised a bare AttributeError("_xform")).
         assert c[:2] == ("raise", AttributeError) and "'_xform'" in c[2], \
             (name, c)
+        with pytest.raises(AttributeError) as err:
+            getattr(o, name)()
+        assert err.value.name == "_xform", (name, err.value.name)
     _assert_same(o, "no _xform")
 
 
