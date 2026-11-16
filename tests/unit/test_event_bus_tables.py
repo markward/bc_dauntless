@@ -15,9 +15,12 @@ frozen oracle in the fuzz.
 from __future__ import annotations
 
 import gc
+import os
+import subprocess
 import sys
 import types
 import weakref
+from pathlib import Path
 
 import pytest
 
@@ -404,3 +407,36 @@ def test_no_leak_over_many_registrations():
         del mgr, obj, w, o
     gc.collect()
     assert len(gc.get_objects()) - before < 50
+
+
+_UNREGISTERED = """
+import _dauntless_host as h
+
+class M:
+    pass
+
+h.install_fixed_getter(M, "AddBroadcastPythonFuncHandler",
+                       "TGEventManager.AddBroadcastPythonFuncHandler", "t")
+try:
+    M().AddBroadcastPythonFuncHandler(1, None, "m.a")
+except SystemError as e:
+    print("before event_bus_register" in str(e))
+"""
+
+
+def test_a_registration_before_the_bus_is_registered_raises():
+    """A bus call that reads events' globals before event_bus_register
+    (events.py registers at its own import, so unreachable in the engine)
+    raises SystemError, as AddEvent does, instead of dereferencing the
+    missing namespace (final review 2: load_global's null check). In a
+    child interpreter that never imports events."""
+    root = Path(__file__).resolve().parents[2]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(root / "build" / "python")]
+        + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
+    r = subprocess.run([sys.executable, "-X", "faulthandler", "-c", _UNREGISTERED],
+                       cwd=root, env=env, capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+    assert r.stdout.strip().splitlines()[-1] == "True"

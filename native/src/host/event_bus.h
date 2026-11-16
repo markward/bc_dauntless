@@ -41,6 +41,12 @@
 
 namespace dauntless::host::event_bus {
 
+// Intern every name the bus reads and look up object.__getattribute__: 0,
+// or -1 with a Python error. host_bindings.cc calls it at module init,
+// before adding the bus's functions, so a failure fails the import (the
+// convention of method_getters::init_names; final review M-4).
+int init_names();
+
 // TGEventHandlerObject.ProcessEvent(event), METH_O. BC's chain is LIFO: the
 // most recently registered handler runs first, and the next (older) one
 // runs only when a handler calls pObject.CallNextHandler(pEvent); a handler

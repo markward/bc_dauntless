@@ -20,53 +20,57 @@
 namespace dauntless::host::event_bus {
 namespace {
 
-// Interned names, made on first use and held for the process.
+// Interned names, held for the process: every one is made by init_names()
+// at module init (host_bindings.cc), so an interning failure fails the
+// import (the integrated line's convention, method_getters' init_names;
+// final review M-4) and a verdict that cannot report an error never meets
+// a null name. `interned` stays retry-safe for a read before that.
 PyObject* interned(PyObject*& slot, const char* s) {
     if (slot == nullptr) slot = PyUnicode_InternFromString(s);
     return slot;
 }
-#define EB_NAME(fn, text)                    \
-    PyObject* fn() {                         \
-        static PyObject* n = nullptr;        \
-        return interned(n, text);            \
-    }
-EB_NAME(n_event_tables, "_event_tables")
-EB_NAME(n_get, "get")
-EB_NAME(n_get_event_type, "GetEventType")
-EB_NAME(n_get_py_wrapper, "GetPyWrapper")
-EB_NAME(n_append, "append")
-EB_NAME(n_pop, "pop")
-EB_NAME(n_chain_passed, "_chain_passed")
-EB_NAME(n_rfind, "rfind")
-EB_NAME(n_dot, ".")
-EB_NAME(n_event, "event")
-// AddEvent (Task 3).
-EB_NAME(n_get_destination, "GetDestination")
-EB_NAME(n_process_event, "ProcessEvent")
-EB_NAME(n_py_ref, "_py_ref")
-EB_NAME(n_py_wrapper, "_py_wrapper")
-EB_NAME(n_owner_gone, "_owner_gone")
-EB_NAME(n_log_broadcast_failure, "_log_broadcast_failure")
-EB_NAME(n_getattribute, "__getattribute__")
-EB_NAME(n_dunder_name, "__name__")
-EB_NAME(n_obj_id, "_obj_id")
-EB_NAME(n_items, "items")
-EB_NAME(n_dict_pop, "pop")
-EB_NAME(g_tg_event_handler_object, "TGEventHandlerObject")
-EB_NAME(g_freed_types, "_freed_types")
-EB_NAME(g_freed_carry, "_freed_carry")
-EB_NAME(g_sweep_small, "_SWEEP_SMALL")
-EB_NAME(g_release_id, "_release_id")
-// Registration (Task 4).
-EB_NAME(n_dunder_dict, "__dict__")
-EB_NAME(n_broadcast_types, "_broadcast_types")
-EB_NAME(n_add, "add")
-EB_NAME(g_validate_event_type, "_validate_event_type")
-EB_NAME(g_prune_floor, "_PRUNE_FLOOR")
-// The tables' public calls (Task 5).
-EB_NAME(n_remove, "remove")
-EB_NAME(n_funcs, "funcs")
-EB_NAME(n_methods, "methods")
+#define EB_NAMES(X) \
+    X(n_event_tables, "_event_tables") \
+    X(n_get, "get") \
+    X(n_get_event_type, "GetEventType") \
+    X(n_get_py_wrapper, "GetPyWrapper") \
+    X(n_append, "append") \
+    X(n_pop, "pop") \
+    X(n_chain_passed, "_chain_passed") \
+    X(n_rfind, "rfind") \
+    X(n_dot, ".") \
+    X(n_event, "event") \
+    /* AddEvent (Task 3). */ \
+    X(n_get_destination, "GetDestination") \
+    X(n_process_event, "ProcessEvent") \
+    X(n_py_ref, "_py_ref") \
+    X(n_py_wrapper, "_py_wrapper") \
+    X(n_owner_gone, "_owner_gone") \
+    X(n_log_broadcast_failure, "_log_broadcast_failure") \
+    X(n_getattribute, "__getattribute__") \
+    X(n_dunder_name, "__name__") \
+    X(n_obj_id, "_obj_id") \
+    X(n_items, "items") \
+    X(n_dict_pop, "pop") \
+    X(g_tg_event_handler_object, "TGEventHandlerObject") \
+    X(g_freed_types, "_freed_types") \
+    X(g_freed_carry, "_freed_carry") \
+    X(g_sweep_small, "_SWEEP_SMALL") \
+    X(g_release_id, "_release_id") \
+    /* Registration (Task 4). */ \
+    X(n_dunder_dict, "__dict__") \
+    X(n_broadcast_types, "_broadcast_types") \
+    X(n_add, "add") \
+    X(g_validate_event_type, "_validate_event_type") \
+    X(g_prune_floor, "_PRUNE_FLOOR") \
+    /* The tables' public calls (Task 5). */ \
+    X(n_remove, "remove") \
+    X(n_funcs, "funcs") \
+    X(n_methods, "methods")
+#define EB_NAME(fn, text)                                  \
+    PyObject* g_name_##fn = nullptr;                       \
+    PyObject* fn() { return interned(g_name_##fn, text); }
+EB_NAMES(EB_NAME)
 #undef EB_NAME
 
 // getattr's lookup: 1 found (*r owned), 0 an AttributeError (cleared), -1
@@ -633,7 +637,16 @@ Bus g_bus;
 // A name the bodies read as a global, LOAD_GLOBAL's way: events' namespace,
 // then its builtins; NameError as CPython's. Read at every use, never held
 // (spec R5: a test rebinding _SWEEP_SMALL steers the sweep). A new reference.
+// Before event_bus_register (unreachable in the engine: events.py registers
+// at its own import), SystemError, as AddEvent raises.
 PyObject* load_global(PyObject* name) {
+    if (g_bus.globals == nullptr) {
+        PyErr_Format(PyExc_SystemError,
+                     "event bus global '%U' read before event_bus_register "
+                     "(engine/appc/events.py registers at import)",
+                     name);
+        return nullptr;
+    }
     PyObject* v = PyDict_GetItemWithError(g_bus.globals, name);
     if (v != nullptr) return Py_NewRef(v);
     if (PyErr_Occurred()) return nullptr;
@@ -673,10 +686,11 @@ inline void store(PyObject*& slot, PyObject* v) {
 // reader, instance_dict.h's (Stage 4c fixes §1).
 using dauntless::host::type_tag;
 
-PyObject* object_getattribute() {
-    static PyObject* f = _PyType_Lookup(&PyBaseObject_Type, n_getattribute());
-    return f;
-}
+// object.__getattribute__ (borrowed; object's dict keeps it alive), set by
+// init_names() at module init.
+PyObject* g_object_getattribute = nullptr;
+
+PyObject* object_getattribute() { return g_object_getattribute; }
 
 // ── Per-type-version verdicts (never per call) ────────────────────────────
 // Direct-mapped on the version tag, which CPython never reuses and moves on
@@ -1070,7 +1084,9 @@ void keep_locals_with_traceback(const char* func, std::initializer_list<Local> l
     PyErr_Fetch(&et, &ev, &etb);
 #endif
     PyFrameObject* frame = nullptr;
-    PyObject* held = PyDict_New();
+    // No namespace (before event_bus_register): no frame, only its lifetime
+    // is lost.
+    PyObject* held = g_bus.globals != nullptr ? PyDict_New() : nullptr;
     bool ok = held != nullptr;
     for (const Local& l : locals)
         if (ok && l.value != nullptr && PyDict_SetItemString(held, l.name, l.value) < 0)
@@ -2393,6 +2409,21 @@ int filter_table(PyObject* self, Field f, PyObject* test) {
 }
 
 }  // namespace
+
+int init_names() {
+#define EB_INIT(fn, text) \
+    if (fn() == nullptr) return -1;
+    EB_NAMES(EB_INIT)
+#undef EB_INIT
+    if (g_object_getattribute == nullptr) {
+        g_object_getattribute = _PyType_Lookup(&PyBaseObject_Type, n_getattribute());
+        if (g_object_getattribute == nullptr) {
+            PyErr_SetString(PyExc_SystemError, "event_bus: object has no __getattribute__");
+            return -1;
+        }
+    }
+    return 0;
+}
 
 PyObject* process_event(PyObject* self, PyObject* event) {
     PyObject* names = table_get(self, &Tables::handlers, event);
