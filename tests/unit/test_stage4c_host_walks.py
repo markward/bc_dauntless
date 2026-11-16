@@ -387,6 +387,67 @@ def test_review_focus_5_flagged_ahead_of_the_pass_goes_in_the_old_order(
     assert got == want
 
 
+def test_one_flagged_object_held_by_two_sets_goes_as_the_oracle(
+        scene, spies):
+    """Final review: one flagged object held by two sets (and under two
+    names in the first) is ONE count in the index but a flagged identifier
+    per entry in each set. The pass removes and broadcasts it per entry, set
+    by set, in the oracle's order, leaves the same members, and the count
+    is back at its base once no set holds it."""
+    def sweep_with(sweep):
+        gc.collect()
+        base = set_index.delete_me_pending()
+        log = []
+        a, b = SetClass(), SetClass()
+        App.g_kSetManager._sets["A"] = a
+        App.g_kSetManager._sets["B"] = b
+        for name, s in (("A", a), ("B", b)):
+            s.subscribe(lambda ev, obj, ident, _n=name:
+                        log.append((ev, _n, ident, _label(obj))))
+        objs = {}
+        for n in ("a1", "both", "a2", "b1"):
+            o = ObjectClass()
+            o.__dict__["_lbl"] = n
+            objs[n] = o
+        a.AddObjectToSet(objs["a1"], "a1")
+        a.AddObjectToSet(objs["both"], "both")
+        a.AddObjectToSet(objs["a2"], "a2")
+        a.AddObjectToSet(objs["both"], "alias")
+        b.AddObjectToSet(objs["b1"], "b1")
+        b.AddObjectToSet(objs["both"], "inB")
+        objs["both"].SetDeleteMe(1)
+        assert set_index.delete_me_pending() == base + 1
+        assert set_index.flagged_identifiers(a) == ["both", "alias"]
+        assert set_index.flagged_identifiers(b) == ["inB"]
+
+        class _W:
+            pass
+        w = _W()
+        w.log = log
+        w.during_pass = lambda obj: None
+        del log[:]
+        _ACTIVE.append(w)
+        try:
+            sweep()
+        finally:
+            _ACTIVE.pop()
+        left = (list(dict.keys(a._objects)), list(dict.keys(b._objects)))
+        pending = set_index.delete_me_pending() - base
+        for s in (a, b):
+            s._subscribers.clear()
+        App.g_kSetManager._sets.clear()
+        return log, left, pending
+
+    want = sweep_with(oracle.process_object_deletions)
+    got = sweep_with(hl._process_object_deletions)
+    assert [e for e in want[0] if e[0] in ("silence", "deleted")] == [
+        ("silence", "both"), ("deleted", "both"),
+        ("silence", "both"), ("deleted", "both"),
+        ("silence", "both"), ("deleted", "both")]
+    assert want[1:] == ((["a1", "a2"], ["b1"]), 0)
+    assert got == want
+
+
 def test_a_flagged_pass_walks_no_member_in_python(scene, spies):
     """With objects flagged, the pass reads each reached set's flagged
     identifiers from the index: no set's members are walked in Python."""

@@ -2789,10 +2789,16 @@ PyObject* get_radius_name() {
     return interned(n, "GetRadius");
 }
 
-int radius_positive_of(PyObject* self) {
+// `self.GetRadius()`, the one body behind radius_positive_of and
+// planet_world_radius. Where the call would reach ObjectClass.GetRadius
+// (reaches_fixed) its body runs here on its two reads: 1 with *d set when
+// both are exact floats (in doubles, no allocation), else 0 with *v a new
+// reference (radius_of on the values read). Anything else is the method
+// call itself: 0 with *v its result. -1 with the error.
+int radius_value(PyObject* self, double* d, PyObject** v) {
+    *v = nullptr;
     PyObject* name = get_radius_name();
     if (name == nullptr) return -1;
-    PyObject* v;
     if (reaches_fixed(g_radius_verdicts, self, name, "ObjectClass.GetRadius")) {
         PyObject* r = dict_field(g_radius, self);
         if (r == nullptr) return -1;
@@ -2806,15 +2812,23 @@ int radius_positive_of(PyObject* self) {
             const double sv = PyFloat_AS_DOUBLE(s);
             Py_DECREF(s);
             Py_DECREF(r);
-            const double radius = (sv > 0.0 && std::isfinite(sv)) ? rv * sv : rv;
-            return radius > 0.0 ? 1 : 0;
+            *d = (sv > 0.0 && std::isfinite(sv)) ? rv * sv : rv;
+            return 1;
         }
-        v = radius_of(r, s);
+        *v = radius_of(r, s);
     } else {
         if (PyErr_Occurred()) return -1;  // the instance dict's lookup raised
-        v = PyObject_CallMethodNoArgs(self, name);
+        *v = PyObject_CallMethodNoArgs(self, name);
     }
-    if (v == nullptr) return -1;
+    return *v == nullptr ? -1 : 0;
+}
+
+int radius_positive_of(PyObject* self) {
+    double d;
+    PyObject* v;
+    const int got = radius_value(self, &d, &v);
+    if (got < 0) return -1;
+    if (got == 1) return d > 0.0 ? 1 : 0;
     int out;
     if (PyFloat_CheckExact(v)) {
         out = PyFloat_AS_DOUBLE(v) > 0.0 ? 1 : 0;
@@ -2941,30 +2955,11 @@ int planet_location(PyObject* obj, PyObject* xyz[3]) {
 
 // `float(obj.GetRadius())`: a new reference, or nullptr with the error.
 PyObject* planet_world_radius(PyObject* obj) {
-    PyObject* name = get_radius_name();
-    if (name == nullptr) return nullptr;
+    double d;
     PyObject* v;
-    if (reaches_fixed(g_radius_verdicts, obj, name, "ObjectClass.GetRadius")) {
-        PyObject* r = dict_field(g_radius, obj);
-        if (r == nullptr) return nullptr;
-        PyObject* s = dict_field(g_scale, obj);
-        if (s == nullptr) {
-            Py_DECREF(r);
-            return nullptr;
-        }
-        if (PyFloat_CheckExact(r) && PyFloat_CheckExact(s)) {
-            const double rv = PyFloat_AS_DOUBLE(r);
-            const double sv = PyFloat_AS_DOUBLE(s);
-            Py_DECREF(s);
-            Py_DECREF(r);
-            return PyFloat_FromDouble((sv > 0.0 && std::isfinite(sv)) ? rv * sv : rv);
-        }
-        v = radius_of(r, s);
-    } else {
-        if (PyErr_Occurred()) return nullptr;  // the instance dict's lookup raised
-        v = PyObject_CallMethodNoArgs(obj, name);
-    }
-    if (v == nullptr) return nullptr;
+    const int got = radius_value(obj, &d, &v);
+    if (got < 0) return nullptr;
+    if (got == 1) return PyFloat_FromDouble(d);
     // float(v): float_new on an exact str is PyFloat_FromString, which is
     // also PyNumber_Float's last step; everything else is PyNumber_Float.
     PyObject* f = PyNumber_Float(v);

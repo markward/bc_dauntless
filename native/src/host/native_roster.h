@@ -47,9 +47,9 @@ public:
 
     // The next ship, a NEW reference, with its mirror handle (the index's:
     // -1 for a row-less ship) in `*handle`; nullptr once no set is left (no
-    // error set; the set order is released by then) or when finding a
-    // member that left every set raised (the error set). Throws
-    // std::bad_alloc only.
+    // error set; the set order is released by then) or when the first
+    // call's set-manager sync, or finding a member that left every set,
+    // raised (the error set). Throws std::bad_alloc only.
     PyObject* next(std::int64_t* handle);
 
     // Members passed over because they left every set since their set was

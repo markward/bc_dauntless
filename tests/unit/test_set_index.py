@@ -1564,6 +1564,32 @@ def test_the_lazy_roster_serves_only_the_ship_kinds(kind):
         iter(_h.combat_roster_iter(ok))
 
 
+def test_a_lazy_walk_sees_a_replaced_set_manager(monkeypatch):
+    """Final review M-3: the lazy roster (roster::Lazy) registers a REPLACED
+    App.g_kSetManager when its walk begins, as Cursor::begin does, so a walk
+    begun with no stage's sync before it reads the new manager's sets, not
+    the old manager's order. Nothing here calls current_manager_sync."""
+    from engine.appc import sets as sets_mod
+    from engine.appc.sets import SetManager
+    old = App.g_kSetManager
+    sets_mod.current_manager_sync()     # the old manager is the current one
+    mine = _ship("NewManagersShip")
+    pSet = SetClass()
+    new = SetManager()
+    new._sets["NM"] = pSet
+    pSet.AddObjectToSet(mine, "NewManagersShip")
+    try:
+        monkeypatch.setattr(App, "g_kSetManager", new)
+        for kind in _SHIP_KINDS:
+            got = [o for o, _hd in _h.combat_roster_iter(kind)]
+            want = [] if kind == "rocks" else [mine]
+            assert got == want, kind
+        assert sets_mod._current_manager is new
+    finally:
+        monkeypatch.undo()
+        sets_mod.register_current_manager(old)
+
+
 # ── Stage 4c Task 2: the per-tick ship list is the Ships roster ─────────────
 # host_loop._all_ships_for_tick (sim.ship_list) reads combat_roster_objects
 # ("ships"); ship_iter.iter_ships stays as its frozen oracle (spec R1, R4).

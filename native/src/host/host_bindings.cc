@@ -6741,11 +6741,16 @@ struct Lazy {
     std::size_t at = 0;                     // the next member to test
     std::uint64_t row_less_passed = 0;      // passed_row_less()
 
-    // Owned copies of the set order: Py_INCREF only.
-    void begin(Kind k) {
+    // The registered set manager first, as Cursor::begin (final review
+    // M-3: every roster entry point syncs, so no caller can forget it),
+    // then owned copies of the set order: Py_INCREF only. 0, or -1 with
+    // the error set (the walk then holds nothing).
+    int begin(Kind k) {
         release_all();
+        if (dauntless::host::aitree::sets_manager_sync() < 0) return -1;
         kind = k;
         sets = si::host().order;
+        return 0;
     }
 
     // A released set can run its finaliser: the set order is moved out
@@ -6813,17 +6818,23 @@ namespace dauntless::host::native_roster {
 
 // The shared lazy roster (roster::Lazy), kind NonRockShips: its AI needs
 // Python, so a collected ship is passed over (the ruling).
+// The walk begins at the first next() (Lazy::begin's manager sync can
+// raise, and next() is where an error is reported); nothing runs between
+// the construction and that call (aitree's tick_all_impl).
 struct NonRockShips::Impl {
     roster::Lazy lazy;
+    bool started = false;
 };
 
-NonRockShips::NonRockShips() : impl_(std::make_unique<Impl>()) {
-    impl_->lazy.begin(roster::Kind::NonRockShips);
-}
+NonRockShips::NonRockShips() : impl_(std::make_unique<Impl>()) {}
 
 NonRockShips::~NonRockShips() { impl_->lazy.release_all(); }
 
 PyObject* NonRockShips::next(std::int64_t* handle) {
+    if (!impl_->started) {
+        impl_->started = true;
+        if (impl_->lazy.begin(roster::Kind::NonRockShips) < 0) return nullptr;
+    }
     return impl_->lazy.next(handle);
 }
 
@@ -18923,11 +18934,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             .def("__next__",
                  [](RosterIter& it) {
                      if (!it.started) {
-                         // The registered set manager first, as every
-                         // native roster's begin (Cursor::begin).
-                         if (dauntless::host::aitree::sets_manager_sync() < 0)
+                         if (it.lazy.begin(it.kind) < 0)
                              throw py::error_already_set();
-                         it.lazy.begin(it.kind);
                          it.started = true;
                      }
                      std::int64_t handle = -1;
