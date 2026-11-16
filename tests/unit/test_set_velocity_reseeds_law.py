@@ -375,3 +375,60 @@ def test_a_push_on_a_moving_hand_flown_player_is_flown():
     lat, _along = _lateral_along(ship)
     assert 1.9 < lat < 2.0, lat
 
+# ── Every impulse pod out: the drift snapshot (review I2) ───────────────────
+
+def _drifting(env):
+    """Cruising at full impulse, then every pod destroyed: the law flies
+    the frozen drift snapshot (_drift_velocity)."""
+    ship = _ship("Galaxy", _set())
+    _arm(env)
+    ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    _ticks(8 * 60)
+    ies = ship.GetImpulseEngineSubsystem()
+    for i in range(ies.GetNumChildSubsystems()):
+        ies.GetChildSubsystem(i).SetCondition(0.0)
+    _ticks(2)
+    assert ship._drift_velocity is not None
+    return ship
+
+
+@ARMS
+def test_a_hard_stop_stops_a_ship_with_every_pod_out(env):
+    """SDK-forced: SetVelocity sets the velocity, engines or not."""
+    ship = _drifting(env)
+    ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    p0 = _vec(ship.GetTranslate())
+    _ticks(30)
+    assert _vec(ship.GetTranslate()) == p0
+    assert _vec(ship.GetVelocityTG()) == (0.0, 0.0, 0.0)
+
+
+@ARMS
+def test_a_push_moves_a_ship_with_every_pod_out(env):
+    """E2M1's tractor push on the Karoon (engines disabled): the written
+    vector is what the ship drifts on."""
+    ship = _drifting(env)
+    ship.SetVelocity(TGPoint3(1.0, -2.0, 0.5))
+    p0 = _vec(ship.GetTranslate())
+    _ticks(60)
+    p1 = _vec(ship.GetTranslate())
+    for a, b, v in zip(p1, p0, (1.0, -2.0, 0.5)):
+        assert abs((a - b) - v) < 1e-9, (p0, p1)
+
+
+@MODES
+def test_set_velocity_replaces_a_standing_drift_snapshot(mode):
+    ship = _ship_in(mode)
+    ship._drift_velocity = TGPoint3(0.0, 6.0, 0.0)
+    ship.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
+    assert _vec(ship._drift_velocity) == (1.0, 2.0, 3.0)
+
+
+@MODES
+def test_set_velocity_takes_no_drift_snapshot_where_none_stands(mode):
+    """Only an engines-out ship has a snapshot: a powered ship's next step
+    would read one as 'engines back' and re-seed its speed from it."""
+    ship = _ship_in(mode)
+    assert ship._drift_velocity is None
+    ship.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
+    assert ship._drift_velocity is None

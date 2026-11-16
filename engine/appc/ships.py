@@ -582,6 +582,14 @@ class ShipClass(DamageableObject):
         (PhysicsObjectClass._publish_velocity)."""
         super().SetVelocity(v)
         x, y, z = float(v.x), float(v.y), float(v.z)
+        # Every impulse pod out: the ship flies its frozen drift snapshot,
+        # not the law (kernel M and the oracle's engines-out branch), so a
+        # standing snapshot takes the written vector (SDK-forced: E2M1's
+        # tractor push on the disabled-engines Karoon). None stays None: a
+        # powered ship's next step reads a snapshot as "engines back" and
+        # re-seeds its speed from it.
+        if self._drift_velocity is not None:
+            self._drift_velocity = TGPoint3(x, y, z)
         mv = self._motion_vel
         cs = self._current_speed
         if mv is not None and cs == mv[3]:

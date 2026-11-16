@@ -118,6 +118,16 @@ Not covered: the helm's own engines-out drift snapshot
 (`_PlayerControl._drift_velocity`) ignores a push on a hand-flown player
 with every pod out (open).
 
+**Every impulse pod out (SDK-forced).** A ship with every pod out flies
+its frozen drift snapshot (`_drift_velocity`), not the law. `SetVelocity`
+replaces a standing snapshot with the written vector, through its owned
+descriptor, so kernel M and the oracle both drift on it. E2M1's tractor
+push on the disabled-engines Karoon is one case. A snapshot is never
+CREATED by `SetVelocity`: a powered ship's next step would read it as
+"engines back" and re-seed its speed from it. Gap: a push in the same
+tick the last pod goes out, before the first drift step takes the
+snapshot, is lost. That step snapshots the nose at `_current_speed`.
+
 Taking the helm from the AI (`_PlayerControl._sync_control_from_ship`)
 resumes the vector's own speed, `_motion_vel[3]`, so the vector stays
 trusted and a ship taken over mid-turn keeps its course lag. With no vector
