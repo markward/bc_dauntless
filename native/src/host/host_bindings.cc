@@ -58,6 +58,7 @@
 #include "dauntless/combat/nebula_track.h"
 #include "dauntless/combat/radiation_step.h"
 #include "dauntless/combat/defensive_cloak.h"
+#include "dauntless/combat/warp_in_step.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
 #include "dauntless/combat/collision_geometry.h"
@@ -6493,23 +6494,19 @@ bool refresh(Member& mb) {
 }
 
 // Kind::WarpActive's row test (Stage 4c Task 5, spec 2026-11-15-native-
-// app-stage4c-rosters §2.5; our design): whether warp_state.tick_warp_states'
-// body can do anything to the ship of Object row `h`. The body is
-// `sub = ship.GetWarpEngineSubsystem()` (the `_warp_engine_subsystem` slot,
-// mirrored as a Subsystem ref), then sub.step_dewarp_drive and
-// sub.tick_transition, which return at once unless `_dewarp_drive` or
-// `_transition_remaining` is set (the sub row's dewarp_driving /
-// transition_pending, pushed by every write of either). Read NOW, from the
+// app-stage4c-rosters §2.5; Stage 4d Task 5 reads the owned rows; our
+// design): whether the warp-state step (warp_in_step.h) can do anything to
+// the ship of Object row `h`: its `_warp_engine_subsystem` (a Subsystem
+// ref) holds a slide (`_dewarp_drive`) or a transition
+// (`_transition_remaining`), both owned by the sub's row. Read NOW, from the
 // mirror, so a ship that left every set is read as exactly as a held one.
-// The body then runs in Python and decides for itself, so a ship whose
-// answer is unknown is admitted (never a missed step): no row (R3, a
-// row-less member), a stale row, an unrepresentable slot (-2) or a stale
-// sub row. A pre-configure call is not admitted: it is unreachable (no
-// roster exists before configure(), so no guard is written). Only an empty
-// slot (-1, the body's `sub is None`) or a sub row with neither fact is
-// passed over. A subsystem of another class in the slot never sets either
-// fact (only WarpEngineSubsystem's attributes push them), as the body's
-// isinstance check passes it over.
+// A ship whose answer is unknown is admitted (the step decides, refusing
+// what it cannot answer: counted): no row (R4, a row-less member), a stale
+// row, an unrepresentable slot (-2) or a stale sub row. Only an empty slot
+// (-1, the body's `sub is None`) or a sub row with neither is passed over.
+// A subsystem of another class in the slot holds neither (only
+// WarpEngineSubsystem declares them), as the body's isinstance check
+// passes it over.
 bool warp_pending(std::int64_t h) {
     if (h < 0) return true;
     const auto& mi = dauntless::combat::mirror();
@@ -6520,7 +6517,7 @@ bool warp_pending(std::int64_t h) {
     if (ref < 0) return true;
     const dauntless::combat::SubsystemRow* sub = mi.subsystem(ref);
     if (sub == nullptr) return true;
-    return sub->dewarp_driving != 0 || sub->transition_pending != 0;
+    return !sub->_dewarp_drive.empty() || !sub->_transition_remaining.empty();
 }
 
 bool admits_flags(Kind kind, const Member& mb) {
@@ -19079,6 +19076,69 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { return cb::mirror().defensive_tracked(); },
               "The Object handles on the controller's tracked list (rows "
               "that held state at their last write; tests).");
+        // ── The warp-state step (warp_in_step.h; native App layer Stage 4d
+        // Task 5) ─────────────────────────────────────────────────────────
+        // warp_state.tick_warp_states at gl.warp_states: the warp_active
+        // roster read whole at the call (every set in order, each set's
+        // members in `_objects` order, multiplicity kept; a member is
+        // admitted on the row's slide or transition, -1 for one with no
+        // row), then warp_in_step per handle in that order. No Python runs
+        // in between and no event is emitted. Admission read at the
+        // snapshot is exact: a step only ever clears a slide or a
+        // transition, so it never makes a later member admissible, and a
+        // later member an earlier step cleared reads nothing to do.
+        m.def("combat_warp_states_step",
+              [](double dt) {
+                  namespace wi = cb::warp_in;
+                  const roster::Handles ships =
+                      roster::handles_of(roster::Kind::WarpActive, false);
+                  py::list refused;
+                  for (const std::int64_t h : ships.rows) {
+                      const wi::WarpStepResult r = wi::warp_in_step(
+                          cb::mirror(), dauntless::transform_store(), h, dt);
+                      if (r.refusal != wi::WarpRefusal::None)
+                          refused.append(py::make_tuple(
+                              h, wi::warp_refusal_name(r.refusal),
+                              r.not_stock));
+                  }
+                  return refused;
+              },
+              py::arg("dt"),
+              "One native warp-state step (warp_in_step.h) over the "
+              "warp_active roster for a tick of `dt`: [(ship handle, "
+              "reason, the not-stock handle or -1)] for each ship refused "
+              "(nothing of it written).");
+        m.def("combat_warp_sub_step",
+              [](std::int64_t sub, double dt, int part) {
+                  namespace wi = cb::warp_in;
+                  wi::WarpStepResult r;
+                  if (part == 0)
+                      r = wi::dewarp_drive_step(
+                          cb::mirror(), dauntless::transform_store(), sub,
+                          dt);
+                  else if (part == 1)
+                      r = wi::transition_step(cb::mirror(), sub, dt);
+                  else
+                      throw std::invalid_argument(
+                          "combat_warp_sub_step: part must be 0 (the "
+                          "slide) or 1 (the transition)");
+                  return py::make_tuple(wi::warp_refusal_name(r.refusal),
+                                        r.not_stock);
+              },
+              py::arg("sub"), py::arg("dt"), py::arg("part"),
+              "One warp engine's step_dewarp_drive (part 0) or "
+              "tick_transition (part 1) natively: (reason, the not-stock "
+              "handle or -1); reason 'none' when it ran.");
+        m.def("combat_warp_in_constants",
+              [] {
+                  namespace wi = cb::warp_in;
+                  return py::make_tuple(wi::kDriveSeconds, wi::kLandEpsilon,
+                                        wi::kNotWarping, wi::kWorldSpace,
+                                        wi::kDyingThreshold);
+              },
+              "(DEWARP_DRIVE_SECONDS, _LAND_EPSILON, WES_NOT_WARPING, "
+              "DIRECTION_WORLD_SPACE, DYING_THRESHOLD): warp_in_step.h's "
+              "twins of the Python constants (pinned equal by a test).");
         // The published-pose buffer (published_poses.h): the motion stage's
         // last act copies each ship row's pose and velocity here, tagged
         // with the tick. GIL held: one short copy, mirror unwritten. With

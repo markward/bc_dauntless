@@ -368,14 +368,6 @@ enum class Field : int32_t {
     // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
     // fire control's K1NoFire::PropertyValue). 1 for every stock hardpoint.
     MaxCondition_ok, groups_ok, chains_ok,
-    // Stage 4c Task 5 (spec 2026-11-15-native-app-stage4c-rosters §2.5; our
-    // design). Subsystem: WarpEngineSubsystem._dewarp_drive is not None
-    // (dewarp_driving) and _transition_remaining is not None
-    // (transition_pending), pushed by every write of either attribute
-    // (native_combat.PresenceField). The `warp_active` roster
-    // (warp_state.tick_warp_states) reads them through the ship's
-    // _warp_engine_subsystem ref: a ship with neither is never visited.
-    dewarp_driving, transition_pending,
     // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
     // native nebula tracker, nebula_track.h). Object: a MetaNebula's
     // `_damage` (hull, shields), as two doubles (native_combat.
@@ -418,6 +410,29 @@ enum class Field : int32_t {
     // GetBackupBatteryPower, GetProperty and _prop_f).
     def_hiding, def_elapsed, def_cooldown, def_cooldown_set, def_ship_stock,
     def_sub_roles,
+    // Stage 4d Task 5 (spec 2026-11-16-native-app-stage4d-main §2.5; the
+    // native warp-state step, warp_in_step.h; our design). Subsystem, OWNED
+    // by the row (WarpEngineSubsystem; native_combat.OwnedOptFloat /
+    // OwnedOptView / OwnedRef): _transition_remaining as a FloatList ([]
+    // None, [seconds]) with _transition_remaining_set beside it (1 once
+    // written: any set_floats of the field sets it, so a native write is a
+    // write; only Python's `del` clears it, the attribute then ABSENT);
+    // _dewarp_drive, the warp-in slide, as a FloatList ([] None, or 16
+    // doubles: start x/y/z, end x/y/z, the held rotation's nine entries
+    // row-major, elapsed); _placement, the PlacementObject the ship arrives
+    // at (an Object ref, -1 None). The `warp_active` roster
+    // (warp_state.tick_warp_states) admits a ship whose warp engine has a
+    // slide or a transition. warp_in_kind, a class flag (R5, per type):
+    // 0 not a WarpEngineSubsystem, 1 one keeping the stock step_dewarp_drive,
+    // tick_transition, _hold_ship, _end_dewarp_drive, GetParentShip,
+    // _climb_to_ship and class constants, 2 any other WarpEngineSubsystem.
+    // Object: warp_hold_stock, a class flag: 1 for a ShipClass keeping the
+    // stock IsDead, IsDying, GetContainingSet, SetTranslate,
+    // SetMatrixRotation, SetVelocity and SetAngularVelocity (PhysicsObject-
+    // Class's or RockClass's), the methods the slide's hold and guards
+    // stand in for; else 0.
+    _transition_remaining, _transition_remaining_set, _dewarp_drive,
+    _placement, warp_in_kind, warp_hold_stock,
     kCount
 };
 
@@ -613,6 +628,7 @@ struct ObjectRow {
     // Stage 4d Task 3 (Field comment). def_tracked (not a Field): the row
     // is on DefensiveCloakState::tracked.
     int64_t def_hiding = 0, def_cooldown_set = 0, def_ship_stock = 0;
+    int64_t warp_hold_stock = 0;  // Stage 4d Task 5 (Field comment above)
     double def_elapsed = 0.0, def_cooldown = 0.0;
     bool def_tracked = false;
 };
@@ -710,7 +726,9 @@ struct SubsystemRow {
     double _power_percentage_wanted = 0.0, _max_speed = 0.0, _max_accel = 0.0,
            _max_angular_velocity = 0.0, _max_angular_accel = 0.0;
     int64_t _warp_state = 0;
-    int64_t dewarp_driving = 0, transition_pending = 0;  // Stage 4c Task 5
+    // The warp-state step (Field comment above; Stage 4d Task 5).
+    std::vector<double> _transition_remaining, _dewarp_drive;
+    int64_t _transition_remaining_set = 0, _placement = -1, warp_in_kind = 0;
     // Posed parts: the index into the owning ship's part_poses of the part
     // Python resolved for this subsystem's own mount (detachment ignored;
     // -1 = no posable part), stamped with the global part_gen at

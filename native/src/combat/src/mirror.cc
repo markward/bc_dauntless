@@ -262,8 +262,6 @@ constexpr FieldInfo kInfo[] = {
     {"MaxCondition_ok", Kind::Property, FieldType::I},
     {"groups_ok", Kind::Property, FieldType::I},
     {"chains_ok", Kind::Property, FieldType::I},
-    {"dewarp_driving", Kind::Subsystem, FieldType::I},
-    {"transition_pending", Kind::Subsystem, FieldType::I},
     {"_damage", Kind::Object, FieldType::FloatList},
     {"nebula_stock", Kind::Object, FieldType::I},
     {"nebula_sensor_saved", Kind::Object, FieldType::I},
@@ -278,6 +276,12 @@ constexpr FieldInfo kInfo[] = {
     {"def_cooldown_set", Kind::Object, FieldType::I},
     {"def_ship_stock", Kind::Object, FieldType::I},
     {"def_sub_roles", Kind::Subsystem, FieldType::I},
+    {"_transition_remaining", Kind::Subsystem, FieldType::FloatList},
+    {"_transition_remaining_set", Kind::Subsystem, FieldType::I},
+    {"_dewarp_drive", Kind::Subsystem, FieldType::FloatList},
+    {"_placement", Kind::Subsystem, FieldType::Ref},
+    {"warp_in_kind", Kind::Subsystem, FieldType::I},
+    {"warp_hold_stock", Kind::Object, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -392,6 +396,7 @@ Kind ref_target_kind(Field f) {
         case Field::_impulse_engine_subsystem: return Kind::Subsystem;
         case Field::_parent_ship:
         case Field::_held_target:
+        case Field::_placement:
         case Field::_target: return Kind::Object;
         case Field::_property: return Kind::Property;
         case Field::profile: return Kind::Profile;
@@ -445,6 +450,9 @@ bool read_only(Field f) {
 // §2.3; our design: the flag is the row's fact, never a Python call).
 template <class R> void derive_after_floats(R&, Field) {}
 void derive_after_floats(SubsystemRow& r, Field f) {
+    // A write of the owned _transition_remaining, Python's or native, makes
+    // it present (Stage 4d Task 5; Field::_transition_remaining_set).
+    if (f == Field::_transition_remaining) r._transition_remaining_set = 1;
     if (f != Field::_max_shields) return;
     double sum = 0.0;
     for (const double v : r._max_shields) sum += v;
@@ -521,6 +529,7 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::def_hiding: return &r.def_hiding;
         case Field::def_cooldown_set: return &r.def_cooldown_set;
         case Field::def_ship_stock: return &r.def_ship_stock;
+        case Field::warp_hold_stock: return &r.warp_hold_stock;
         default: return nullptr;
     }
 }
@@ -697,8 +706,9 @@ int64_t* iptr(SubsystemRow& r, Field f) {
         case Field::is_warping_stock: return &r.is_warping_stock;
         case Field::def_sub_roles: return &r.def_sub_roles;
         case Field::_warp_state: return &r._warp_state;
-        case Field::dewarp_driving: return &r.dewarp_driving;
-        case Field::transition_pending: return &r.transition_pending;
+        case Field::_transition_remaining_set:
+            return &r._transition_remaining_set;
+        case Field::warp_in_kind: return &r.warp_in_kind;
         default: return nullptr;
     }
 }
@@ -709,6 +719,7 @@ int64_t* rptr(SubsystemRow& r, Field f) {
         case Field::_property: return &r._property;
         case Field::_held_target: return &r._held_target;
         case Field::_target: return &r._target;
+        case Field::_placement: return &r._placement;
         default: return nullptr;
     }
 }
@@ -738,6 +749,8 @@ std::vector<double>* flptr(SubsystemRow& r, Field f) {
         case Field::shield_watch_checks: return &r.shield_watch_checks;
         case Field::power_watch_values: return &r.power_watch_values;
         case Field::power_watch_checks: return &r.power_watch_checks;
+        case Field::_transition_remaining: return &r._transition_remaining;
+        case Field::_dewarp_drive: return &r._dewarp_drive;
         default: return nullptr;
     }
 }

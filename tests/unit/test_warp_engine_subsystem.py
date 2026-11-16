@@ -70,7 +70,7 @@ def test_set_warp_state_not_warping_cancels_a_pending_transition():
     w.SetWarpState(WarpEngineSubsystem.WES_NOT_WARPING)
     w.tick_transition(0.0)
     assert w.GetWarpState() == WarpEngineSubsystem.WES_NOT_WARPING
-    assert w.__dict__.get("_transition_remaining") is None
+    assert w._transition_remaining is None
 
 
 # --- warp-in placement + exit point -------------------------------------

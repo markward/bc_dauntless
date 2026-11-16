@@ -174,7 +174,9 @@ def _decloaking(w, mp):
 
 
 def _dewarping(w, mp):
-    w.galaxy.GetWarpEngineSubsystem()._dewarp_drive = object()
+    from engine.appc.subsystems import _DewarpDrive
+    w.galaxy.GetWarpEngineSubsystem()._dewarp_drive = _DewarpDrive(
+        TGPoint3(), TGPoint3(), TGMatrix3())
 
 
 def _undetectable(w, mp):

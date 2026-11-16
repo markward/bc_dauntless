@@ -289,6 +289,9 @@ _REQUIRED_BINDINGS = (
     "combat_defensive_cloak_step", "combat_defensive_cloak_state",
     "combat_defensive_cloak_set", "combat_defensive_cloak_reset",
     "combat_defensive_cloak_tracked", "aitree_is_defensive",
+    # The native warp-state step (Stage 4d Task 5).
+    "combat_warp_states_step", "combat_warp_sub_step",
+    "combat_warp_in_constants",
 )
 
 
@@ -436,6 +439,8 @@ def reset() -> None:
     _nebula_stock_by_type.clear()
     _warp_stock_by_type.clear()
     _defensive_stock_by_type.clear()
+    _warp_in_by_type.clear()
+    _warp_hold_by_type.clear()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -1836,6 +1841,120 @@ class OwnedOptTuple(_OwnedValue):
         if f is None:
             f = self._fast = _fid(self._key)
         _h.combat_set_floats(h, f, [] if value is None else list(value))
+
+
+class OwnedOptView(OwnedOptTuple):
+    """None, or an `n`-tuple of floats the row OWNS, read back as a FRESH
+    view object (native App layer Stage 4d Task 5; our design):
+    WarpEngineSubsystem._dewarp_drive, a `_DewarpDrive` (n=16). A write
+    takes None or an object `encode` turns into n numbers (anything else
+    raises TypeError at the setter, with or without a row, and changes
+    nothing); a read is None or `view(tuple)`, with or without a row (the
+    dict holds the normalised tuple when there is none). Since every read
+    is a fresh object, an edit of one changes nothing: a writer writes a
+    whole value."""
+
+    def __init__(self, n: int, encode, view, key=None) -> None:
+        super().__init__(n, key)
+        self._encode_value = encode
+        self._view = view
+
+    def _validate(self, value):
+        if value is None:
+            return None
+        try:
+            items = self._encode_value(value)
+        except (AttributeError, TypeError, ValueError) as e:
+            raise TypeError("%s cannot hold %r: %s"
+                            % (self._name, type(value).__name__, e)) from None
+        return super()._validate(tuple(items))
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        v = super().__get__(obj, owner)
+        return None if v is None else self._view(v)
+
+
+class OwnedOptFloat(OwnedOptTuple):
+    """None, a float, or ABSENT, the row OWNS (native App layer Stage 4d
+    Task 5; our design): WarpEngineSubsystem._transition_remaining, which
+    the native warp-state step writes. The row is a FloatList ([] None,
+    [value]) with a presence flag `<key>_set` beside it that any write of
+    the field sets (mirror.cc derive_after_floats, so a native write is a
+    write). Never written (or ``del``-ed), a read raises AttributeError as
+    a plain attribute's; ``del`` writes None, then clears the flag;
+    forget_rows hands back the float or None, or nothing for an absent one.
+    A write takes None or a number (not a string or bytes), stored as a
+    float; anything else raises TypeError at the setter. With no row, or
+    the mirror off, it is a plain __dict__ attribute (a ``del`` while off
+    reaches only the dict)."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(1, key)
+        self._set_fid = None
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._set_key = self._key + "_set"
+
+    def _validate(self, value):
+        if value is None:
+            return None
+        if isinstance(value, (str, bytes)) or not isinstance(value,
+                                                             (int, float)):
+            raise TypeError("%s needs None or a number, not %r"
+                            % (self._name, type(value).__name__))
+        return float(value)
+
+    def _present(self, h) -> bool:
+        """Row `h`'s presence flag (ValueError: a stale handle)."""
+        f = self._set_fid
+        if f is None:
+            f = self._set_fid = (_fid(self._set_key), _push_code("PUSH_INT"))
+        return bool(_h.combat_get_scalar(h, f[0], f[1]))
+
+    def _read(self, h):
+        """None or the float, or AttributeError while absent (ValueError:
+        stale)."""
+        if not self._present(h):
+            raise AttributeError(self._name)
+        v = super()._read(h)
+        return None if v is None else v[0]
+
+    _read_view = _read
+
+    def _write(self, h, value) -> None:
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        _h.combat_set_floats(h, f, [] if value is None else [value])
+
+    def _hand_back(self, obj, h) -> None:
+        try:
+            super()._hand_back(obj, h)
+        except AttributeError:
+            pass                    # absent: it stays absent
+
+    def __delete__(self, obj) -> None:
+        d = obj.__dict__
+        h = d.get("_nslot") if _enabled else None
+        if h is None:
+            try:
+                del d[self._name]
+            except KeyError:
+                raise AttributeError(self._name) from None
+            return
+        if _get_ident() != _MAIN_IDENT:
+            _queue_push(obj, _delete_owned_queued, self, self._name)
+            return
+        self._delete_row(obj, h)
+
+    def _delete_row(self, obj, h) -> None:
+        if not self._present(h):
+            raise AttributeError(self._name)
+        self._write(h, None)
+        _h.combat_set_i(h, self._set_fid[0], 0)
 
 
 class TurnGoalSetpoint(OwnedPoint):
@@ -4134,6 +4253,8 @@ def _flags(obj, h) -> dict:
             # The native defensive-cloak controller's getters (R5, per
             # type).
             "def_ship_stock": _defensive_roles(type(obj)),
+            # The native warp-state step's hold and guards (R5, per type).
+            "warp_hold_stock": _warp_hold_stock(type(obj)),
         }
     if k == _kind("Subsystem"):
         # has_shields is not here: the mirror derives it from _max_shields.
@@ -4148,7 +4269,9 @@ def _flags(obj, h) -> dict:
                 "is_warping_stock": _warp_stock(type(obj)),
                 # The roles the defensive-cloak controller may read the
                 # class in (R5, per type).
-                "def_sub_roles": _defensive_roles(type(obj))}
+                "def_sub_roles": _defensive_roles(type(obj)),
+                # The native warp-state step's bodies (R5, per type).
+                "warp_in_kind": _warp_in_kind(type(obj))}
     return {}
 
 
@@ -4240,6 +4363,61 @@ def _defensive_roles(cls) -> int:
         else:
             k = 1
         _defensive_stock_by_type[cls] = k
+    return k
+
+
+_warp_in_by_type: dict = {}
+
+
+def _warp_in_kind(cls) -> int:
+    """The native warp-state step's R5 flag for a subsystem class (native
+    App layer Stage 4d Task 5, ruling R5; our design), per type, against
+    what subsystems._STOCK_WARP_IN captured at import: 0 for a class that
+    is not a WarpEngineSubsystem (the step's isinstance check passes it
+    over); 1 for one keeping the stock step_dewarp_drive, tick_transition,
+    _hold_ship, _end_dewarp_drive, GetParentShip and _climb_to_ship (the
+    same objects) and class constants (the same type and value); 2 for any
+    other WarpEngineSubsystem, which the step REFUSES (counted, logged once
+    naming the class), never mis-steps."""
+    k = _warp_in_by_type.get(cls)
+    if k is None:
+        from engine.appc import subsystems
+        if not issubclass(cls, subsystems.WarpEngineSubsystem):
+            k = 0
+        else:
+            ok = all(getattr(cls, n, None) is f
+                     for n, f in subsystems._STOCK_WARP_IN)
+            for n, v in subsystems._STOCK_WARP_IN_CONSTANTS:
+                c = getattr(cls, n, None)
+                ok = ok and type(c) is type(v) and c == v
+            k = 1 if ok else 2
+        _warp_in_by_type[cls] = k
+    return k
+
+
+_warp_hold_by_type: dict = {}
+
+
+def _warp_hold_stock(cls) -> int:
+    """The native warp-state step's R5 flag for an Object class (Stage 4d
+    Task 5, ruling R5; our design), per type: 1 for a ShipClass keeping the
+    methods the slide's guards and hold stand in for (IsDead, IsDying,
+    GetContainingSet, SetTranslate, SetMatrixRotation, SetVelocity, as
+    ships._STOCK_WARP_HOLD captured them at import, and SetAngularVelocity,
+    PhysicsObjectClass's or RockClass's own: the same writes), else 0. A
+    slide whose parent's flag is 0 is REFUSED (counted, logged once)."""
+    k = _warp_hold_by_type.get(cls)
+    if k is None:
+        from engine.appc import ships
+        from engine.rocks import rock
+        k = 0
+        if issubclass(cls, ships.ShipClass):
+            sav = getattr(cls, "SetAngularVelocity", None)
+            k = int(all(getattr(cls, n, None) is f
+                        for n, f in ships._STOCK_WARP_HOLD)
+                    and (sav is ships._STOCK_SET_ANGULAR_VELOCITY
+                         or sav is rock._STOCK_ROCK_SET_ANGULAR_VELOCITY))
+        _warp_hold_by_type[cls] = k
     return k
 
 
@@ -4986,8 +5164,10 @@ def _arriving_flag(ship) -> int:
     if not isinstance(ship, ShipClass):
         return 0
     sub = ship.__dict__.get("_warp_engine_subsystem")
+    # The slide is owned by the sub's row (Stage 4d Task 5): read through
+    # its descriptor (the row, or the dict with none).
     return int(isinstance(sub, WarpEngineSubsystem)
-               and sub.__dict__.get("_dewarp_drive") is not None)
+               and getattr(sub, "_dewarp_drive", None) is not None)
 
 
 @_main_or_queue("push_arriving")

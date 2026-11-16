@@ -56,6 +56,13 @@ class RockClass(ShipClass):
         self._ai = None
 
 
+# R5 (native App layer Stage 4d Task 5; our design): RockClass's own
+# SetAngularVelocity, captured at import. It makes the same writes as
+# PhysicsObjectClass's, so the native warp-state step's hold stands in for
+# it too (native_combat._warp_hold_stock).
+_STOCK_ROCK_SET_ANGULAR_VELOCITY = RockClass.__dict__["SetAngularVelocity"]
+
+
 def is_rock(obj) -> bool:
     return isinstance(obj, RockClass)
 

@@ -118,12 +118,18 @@ def count_collected_skip() -> None:
     the motion stage's warp step, the articulation after-walk push."""
     _counts["collected_skips"] += 1
 _refusals = {k: 0 for k in _REFUSAL_KEYS.values()}
+#: The warp-state step's refusals (native App layer Stage 4d Task 5;
+#: warp_in_step.h WarpRefusal, by its name): a ship (or a warp engine
+#: stepped alone) refused, nothing of it written.
+_WARP_REFUSAL_KEYS = ("no_row", "dropped_ref", "bad_transform", "not_stock",
+                      "unrepresentable")
+_warp_refusals = dict.fromkeys(_WARP_REFUSAL_KEYS, 0)
 
 
 def reset() -> None:
     """The counts zeroed, kernel M's compute timer drained
     (native_combat.reset calls this)."""
-    for d in (_counts, _refusals):
+    for d in (_counts, _refusals, _warp_refusals):
         for k in d:
             d[k] = 0
     _tick_reset()
@@ -191,10 +197,14 @@ def counts() -> dict:
     ``motion_refusals`` ({"no_row" (a row-less ship or rock) |
     "dropped_ref" (an impulse engine, pod or pod Property with no row, or
     an unkeepable pod MaxCondition) | "unrepresentable" | "fall_back" |
-    "bad_transform" | "turn_goal": rows refused, held still}), every key
+    "bad_transform" | "turn_goal": rows refused, held still}) and
+    ``warp_refusals`` (the warp-state step's: {"no_row" | "dropped_ref" |
+    "bad_transform" | "not_stock" | "unrepresentable": ships or warp
+    engines refused, their slide and transition waiting}), every key
     present."""
     out = dict(_counts)
     out["motion_refusals"] = dict(_refusals)
+    out["warp_refusals"] = dict(_warp_refusals)
     return out
 
 
@@ -313,3 +323,49 @@ def drift_rocks(dt: float) -> None:
         if n and _prof._enabled:
             where = _prof.open_scope()
             _prof.record("motion.kernel@%s" % where, ms, n)
+
+
+# ── The warp-state step (native App layer Stage 4d Task 5) ───────────────────
+
+def warp_states_step(dt: float) -> None:
+    """``gl.warp_states``: the native warp-state step over the warp_active
+    roster (``combat_warp_states_step``; warp_in_step.h), its refusals
+    counted (``warp_refusals``) and logged once per reason (per class for
+    ``not_stock``). No Python body runs; nothing falls back (R4, R5)."""
+    refused = _h.combat_warp_states_step(float(dt))
+    if refused:
+        warp_refused(refused)
+
+
+def warp_sub_step(sub, dt: float, part: int) -> None:
+    """One warp engine's step_dewarp_drive (`part` 0) or tick_transition (1)
+    natively (``combat_warp_sub_step``), as the Python methods are called;
+    a row-less one is refused and counted ``no_row``."""
+    h = sub.__dict__.get("_nslot")
+    if h is None:
+        warp_refused(((-1, "no_row", -1),))
+        return
+    why, not_stock = _h.combat_warp_sub_step(h, float(dt), part)
+    if why != "none":
+        warp_refused(((h, why, not_stock),))
+
+
+def warp_refused(refused) -> None:
+    """Count the warp-state step's refusals ([(handle, reason, the
+    not-stock handle or -1)]) and say so once per reason (per class for a
+    class that is not stock)."""
+    for handle, why, not_stock in refused:
+        _warp_refusals[why] += 1
+        if why == "not_stock":
+            obj = native_combat._registry.get(not_stock)
+            name = type(obj).__name__ if obj is not None else "?"
+            native_combat._log_once(
+                ("warp-refusal", why, name),
+                "warp-state step: refused a ship (class %s does not keep "
+                "the stock warp-state surface): its slide and transition "
+                "wait" % name)
+        else:
+            native_combat._log_once(
+                ("warp-refusal", why),
+                "warp-state step: refused a ship (%s): its slide and "
+                "transition wait" % why)

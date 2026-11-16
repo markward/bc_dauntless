@@ -1863,27 +1863,58 @@ class ImpulseEngineSubsystem(PoweredSubsystem):
 
 
 class _DewarpDrive:
-    """One warp-in slide: exit point -> placement, held at `rotation`."""
+    """One warp-in slide: exit point -> placement, held at `rotation`, and
+    the game time it has run (`elapsed`). A VALUE (native App layer Stage
+    4d Task 5; our design): WarpEngineSubsystem._dewarp_drive's row holds
+    its 16 doubles (start, end, the rotation's nine entries row-major,
+    elapsed) and every read is a fresh, read-only _DewarpDrive of them
+    (fresh TGPoint3 / TGMatrix3 inside: editing one changes nothing). The
+    native warp-state step advances `elapsed` in the row."""
     __slots__ = ("start", "end", "rotation", "elapsed")
 
-    def __init__(self, start, end, rotation):
-        self.start = start
-        self.end = end
-        self.rotation = rotation
-        self.elapsed = 0.0
+    def __init__(self, start, end, rotation, elapsed=0.0):
+        object.__setattr__(self, "start", start)
+        object.__setattr__(self, "end", end)
+        object.__setattr__(self, "rotation", rotation)
+        object.__setattr__(self, "elapsed", elapsed)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("a _DewarpDrive is read-only: write the "
+                             "subsystem's _dewarp_drive whole")
+
+    @staticmethod
+    def encode(drive) -> tuple:
+        """Its 16 numbers, the row's layout (OwnedOptView's encode)."""
+        a, b = drive.start, drive.end
+        return ((a.x, a.y, a.z, b.x, b.y, b.z)
+                + tuple(drive.rotation.as_tuple()) + (drive.elapsed,))
+
+    @classmethod
+    def view(cls, t) -> "_DewarpDrive":
+        """A fresh read-only slide of the row's 16 floats."""
+        rot = TGMatrix3()
+        rot.set_from_tuple(t[6:15])
+        return cls(TGPoint3(t[0], t[1], t[2]), TGPoint3(t[3], t[4], t[5]),
+                   rot, t[15])
 
 
 class WarpEngineSubsystem(PoweredSubsystem):
     # Warp-state constants from sdk/.../App.py:6700-6707.
     # SDK consumers: WarpSequence.py, mission scripts checking warp transitions.
     # The collision step's twin of warp_state.is_ship_warping reads it.
-    _warp_state = NativeField(int)
-    # Whether a dewarp transition / a warp-in slide is pending, mirrored
-    # (`is not None`) by every write: warp_state.tick_warp_states' roster
-    # (`warp_active`) visits only a ship whose warp engine has one (native
-    # App layer Stage 4c Task 5; our design).
-    _transition_remaining = native_combat.PresenceField(key="transition_pending")
-    _dewarp_drive = native_combat.PresenceField(key="dewarp_driving")
+    # OWNED by the row with the transition, the slide and the placement
+    # (native App layer Stage 4d Task 5, spec 2026-11-16 section 2.5; our
+    # design): the native warp-state step (warp_in_step.h) writes them, no
+    # write-back. `_warp_state` an int; `_transition_remaining` None, a
+    # float or absent (OwnedOptFloat); `_dewarp_drive` None or a fresh
+    # read-only _DewarpDrive per read (OwnedOptView); `_placement` the
+    # PlacementObject (an Object ref; unset reads None). The warp_active
+    # roster admits a ship whose warp engine has a slide or a transition.
+    _warp_state = native_combat.OwnedScalar(int)
+    _transition_remaining = native_combat.OwnedOptFloat()
+    _dewarp_drive = native_combat.OwnedOptView(16, _DewarpDrive.encode,
+                                               _DewarpDrive.view)
+    _placement = native_combat.OwnedRef("Object")
 
     WES_NOT_WARPING       = 0
     WES_WARP_INITIATED    = 1
@@ -1935,6 +1966,8 @@ class WarpEngineSubsystem(PoweredSubsystem):
         self._placement = placement
 
     def GetPlacement(self):
+        # Unset reads None (the row's -1; with no row the attribute is
+        # absent until SetPlacement).
         return getattr(self, "_placement", None)
 
     def GetWarpExitLocation(self):
@@ -2071,40 +2104,20 @@ class WarpEngineSubsystem(PoweredSubsystem):
     def step_dewarp_drive(self, dt: float) -> None:
         """Advance the warp-in slide by `dt` seconds of game time; on landing
         snap exactly onto the placement and clear it. A dead / dying / setless
-        ship is released without being moved. Driven by
-        engine.appc.warp_state.tick_warp_states."""
-        drive = self._dewarp_drive
-        if drive is None:
-            return
-        ship = self.GetParentShip()
-        if (ship is None or ship.IsDead() or ship.IsDying()
-                or ship.GetContainingSet() is None):
-            self._end_dewarp_drive()
-            return
-        drive.elapsed += float(dt)
-        t = drive.elapsed / self.DEWARP_DRIVE_SECONDS
-        if drive.elapsed >= self.DEWARP_DRIVE_SECONDS - self._LAND_EPSILON:
-            self._hold_ship(ship, drive.end)
-            self._end_dewarp_drive()
-            return
-        k = t * t * (3.0 - 2.0 * t)
-        a, b = drive.start, drive.end
-        self._hold_ship(ship, TGPoint3(a.x + (b.x - a.x) * k,
-                                       a.y + (b.y - a.y) * k,
-                                       a.z + (b.z - a.z) * k))
+        ship is released without being moved. The body is native
+        (warp_in_step.h dewarp_drive_step; native App layer Stage 4d Task 5,
+        frozen Python copy tests/helpers/cloak_warp_oracle.py); the stage,
+        engine.appc.warp_state.tick_warp_states, runs it with the
+        transition for every candidate ship."""
+        from engine.appc import native_motion
+        native_motion.warp_sub_step(self, dt, 0)
 
     def tick_transition(self, dt: float) -> None:
         """Advance a pending dewarp transition; land on WES_NOT_WARPING when it
-        expires. Driven by engine.appc.warp_state.tick_warp_states."""
-        remaining = self._transition_remaining
-        if remaining is None:
-            return
-        remaining -= float(dt)
-        if remaining <= self._LAND_EPSILON:
-            self._warp_state = self.WES_NOT_WARPING
-            self._transition_remaining = None
-        else:
-            self._transition_remaining = remaining
+        expires. Native, as step_dewarp_drive (warp_in_step.h
+        transition_step)."""
+        from engine.appc import native_motion
+        native_motion.warp_sub_step(self, dt, 1)
 
     def IsWarping(self) -> bool:
         """True for every state other than WES_NOT_WARPING — the same test BC's
@@ -2116,6 +2129,20 @@ class WarpEngineSubsystem(PoweredSubsystem):
 # Stage 4d Task 2; our design): WarpEngineSubsystem's own IsWarping, captured
 # at import (as ai_driver's _STOCK_WALK); native_combat._warp_stock.
 _STOCK_IS_WARPING = WarpEngineSubsystem.__dict__["IsWarping"]
+
+# R5's stock identities for the native warp-state step (native App layer
+# Stage 4d Task 5; our design): the members its port stands in for, as
+# WarpEngineSubsystem resolves them at import (GetParentShip and
+# _climb_to_ship are ShipSubsystem's), and the class constants it reads,
+# by type and value; native_combat._warp_in_kind compares a class's
+# against them, so an override or a later patch is refused, never ignored.
+_STOCK_WARP_IN = tuple(
+    (name, getattr(WarpEngineSubsystem, name))
+    for name in ("step_dewarp_drive", "tick_transition", "_hold_ship",
+                 "_end_dewarp_drive", "GetParentShip", "_climb_to_ship"))
+_STOCK_WARP_IN_CONSTANTS = tuple(
+    (name, getattr(WarpEngineSubsystem, name))
+    for name in ("DEWARP_DRIVE_SECONDS", "_LAND_EPSILON", "WES_NOT_WARPING"))
 
 
 class ShieldSubsystem(PoweredSubsystem):

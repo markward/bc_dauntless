@@ -83,8 +83,11 @@ def test_is_arriving_is_false_for_non_ships_and_idle_ships():
     # isinstance(ShipClass) guard can catch that one).
     assert warp_state.is_arriving(Planet_Create(170.0, "")) is False
     assert warp_state.is_arriving(_ship_with_warp()) is False
+    from engine.appc.math import TGMatrix3, TGPoint3
+    from engine.appc.subsystems import _DewarpDrive
     sub = WarpEngineSubsystem("Warp Engines")
-    sub._dewarp_drive = object()              # "driving"
+    sub._dewarp_drive = _DewarpDrive(TGPoint3(), TGPoint3(),
+                                     TGMatrix3())  # "driving"
     assert sub.is_dewarp_driving() is True
 
     class _NotAShip:

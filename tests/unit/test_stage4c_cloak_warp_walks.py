@@ -1,13 +1,13 @@
 """Native App layer Stage 4c Task 5 (spec docs/superpowers/specs/
 2026-11-15-native-app-stage4c-rosters-design.md section 2.5, R1, R2, R5):
 the per-tick warp-state walk visits only CANDIDATE ships, in roster order;
-its per-ship bodies stay Python (Stage 4d Task 5 moves them).
+its per-ship bodies are native since Stage 4d Task 5.
 
 - tick_warp_states walks the `warp_active` roster: ships whose warp engine's
-  row says a slide (`_dewarp_drive`) or a transition (`_transition_remaining`)
-  is pending, tested when the walk reaches each one (the generator's rules).
+  row holds a slide (`_dewarp_drive`) or a transition (`_transition_remaining`),
+  both owned by the row since Stage 4d Task 5.
 
-Counters prove idle ships are never visited. The walk's comparison with
+The roster proves idle ships are never admitted. The walk's comparison with
 its frozen oracle is tests/unit/test_stage4d_warp_state_step.py since Stage
 4d Task 5 froze the bodies (the oracle no longer calls the engine's).
 
@@ -19,7 +19,7 @@ import App
 import pytest
 
 import _dauntless_host as _h
-from engine.appc import native_combat as nc, warp_state
+from engine.appc import warp_state
 from engine.appc.placement import PlacementObject
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
@@ -87,41 +87,45 @@ def _start_transition(s, t):
     sub.TransitionToState(W.WES_DEWARP_BEGINNING)
 
 
+def _admitted():
+    return [_label(o) for o, _h_ in _h.combat_roster_iter("warp_active")]
+
+
 def test_warp_rows_follow_every_writer():
-    """The two warp-engine facts the roster reads (`dewarp_driving`,
-    `transition_pending`) follow every writer of `_dewarp_drive` and
-    `_transition_remaining`, direct writes included; the audit agrees."""
+    """What the roster reads, the warp engine's OWNED slide and transition
+    (Stage 4d Task 5: `_dewarp_drive`, `_transition_remaining` in the row),
+    follows every writer, direct writes included."""
     keep = []
     s = _warp_ship(keep, "A", "s")
     sub = s.GetWarpEngineSubsystem()
-    assert (_sub_row(sub)["dewarp_driving"],
-            _sub_row(sub)["transition_pending"]) == (0, 0)
+    assert (_sub_row(sub)["_dewarp_drive"],
+            _sub_row(sub)["_transition_remaining"]) == ([], [])
     _start_transition(s, 0.05)
-    assert _sub_row(sub)["transition_pending"] == 1
+    assert _sub_row(sub)["_transition_remaining"] == [0.05]
     for _ in range(4):
         sub.tick_transition(DT)
     assert sub._transition_remaining is None
-    assert _sub_row(sub)["transition_pending"] == 0
+    assert _sub_row(sub)["_transition_remaining"] == []
     _start_transition(s, 1.0)
     sub.SetWarpState(W.WES_NOT_WARPING)
-    assert _sub_row(sub)["transition_pending"] == 0
+    assert _sub_row(sub)["_transition_remaining"] == []
     _start_drive(s, 50.0)
-    assert (_sub_row(sub)["dewarp_driving"],
-            _sub_row(sub)["transition_pending"]) == (1, 1)
+    assert len(_sub_row(sub)["_dewarp_drive"]) == 16
+    assert _sub_row(sub)["_transition_remaining"] == [1.0]  # its effect time
     sub._end_dewarp_drive()
-    assert _sub_row(sub)["dewarp_driving"] == 0
-    sub._dewarp_drive = object()            # a direct write
-    assert _sub_row(sub)["dewarp_driving"] == 1
+    assert _sub_row(sub)["_dewarp_drive"] == []
+    from engine.appc.math import TGMatrix3, TGPoint3
+    from engine.appc.subsystems import _DewarpDrive
+    sub._dewarp_drive = _DewarpDrive(TGPoint3(), TGPoint3(),
+                                     TGMatrix3())   # a direct write
+    assert len(_sub_row(sub)["_dewarp_drive"]) == 16
     sub._transition_remaining = None
-    assert _sub_row(sub)["transition_pending"] == 0
-    nc.audit_mirror()
-    assert [f for f in nc.audit_failures()
-            if f[1] in ("dewarp_driving", "transition_pending")] == []
+    assert _sub_row(sub)["_transition_remaining"] == []
 
 
-def test_warp_walk_visits_only_active_ships(monkeypatch):
-    """Idle ships are never visited: `_warp_subsystem` (the body's first
-    call) runs once per ACTIVE ship, in roster order."""
+def test_warp_walk_visits_only_active_ships():
+    """Idle ships are never admitted: the warp_active roster yields only
+    the ACTIVE ships, in roster order, until they land."""
     keep = []
     for i in range(5):
         _warp_ship(keep, "A", "idleA%d" % i)
@@ -132,15 +136,8 @@ def test_warp_walk_visits_only_active_ships(monkeypatch):
         _warp_ship(keep, "B", "idleB%d" % i)
     _start_drive(drive, 80.0)
     _start_transition(trans, 1.0)
-    seen = []
-    real = warp_state._warp_subsystem
-    monkeypatch.setattr(warp_state, "_warp_subsystem",
-                        lambda ship: seen.append(_label(ship)) or real(ship))
-    warp_state.tick_warp_states(DT)
-    assert seen == ["drive", "trans"]
-    # Both land; then nobody is visited at all.
+    assert _admitted() == ["drive", "trans"]
+    # Both land; then nobody is admitted at all.
     for _ in range(130):
         warp_state.tick_warp_states(DT)
-    seen.clear()
-    warp_state.tick_warp_states(DT)
-    assert seen == []
+    assert _admitted() == []

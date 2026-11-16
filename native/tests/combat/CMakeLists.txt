@@ -24,6 +24,7 @@ add_executable(combat_tests
     nebula_track_test.cc
     radiation_step_test.cc
     defensive_cloak_test.cc
+    warp_in_step_test.cc
     beam_feed_test.cc
     torpedo_feed_test.cc
     set_index_test.cc

@@ -62,6 +62,9 @@ OWNED_NAMES = frozenset({
     "_nebula_sensor_saved", "_nebula_sensor_base",
     # Stage 4d Task 4: a drifter's scripted spin and its frame (objects.py).
     "_angular_velocity", "_angular_space",
+    # Stage 4d Task 5: a warp engine's state, transition, slide and
+    # placement (subsystems.py WarpEngineSubsystem).
+    "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

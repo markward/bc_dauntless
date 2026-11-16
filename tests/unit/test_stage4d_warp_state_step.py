@@ -293,3 +293,365 @@ def test_the_differential_reaches_every_case():
         twice = twice or any(len(v) > 1 for v in scene.names.values())
     assert landed > 10 and released > 3 and expired > 10 and twice
     assert seen_ops == set(_OPS)
+
+
+# ── The port itself ──────────────────────────────────────────────────────────
+
+def _slide(x=100.0, name="slider"):
+    """One ship in set "A" sliding onto a placement at (x, 0, 0)."""
+    s = ShipClass()
+    s.SetName(name)
+    s.SetRadius(2.0)
+    s.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(s, name)
+    s.SetTranslateXYZ(-50.0, 20.0, 5.0)
+    p = PlacementObject()
+    p.SetTranslateXYZ(x, 0.0, 0.0)
+    sub = s.GetWarpEngineSubsystem()
+    sub.SetPlacement(p)
+    sub.SetWarpState(W.WES_WARPING)
+    sub.TransitionToState(W.WES_DEWARP_INITIATED)
+    return s, sub, p
+
+
+def _dump(obj):
+    return _h.combat_dump(obj.__dict__["_nslot"])
+
+
+def _refusals():
+    from engine.appc import native_motion
+    return native_motion.counts()["warp_refusals"]
+
+
+def test_no_python_body_runs_per_ship(monkeypatch):
+    """The stage and both methods run the native bodies: a Python body
+    patched in after the class's flag was decided (at its first row) is
+    never called, and the slide still advances."""
+    s, sub, p = _slide()
+    calls = []
+    for name in ("step_dewarp_drive", "tick_transition", "_hold_ship",
+                 "_end_dewarp_drive"):
+        monkeypatch.setattr(W, name,
+                            lambda self, *a, _n=name: calls.append(_n))
+    warp_state.tick_warp_states(DT)
+    assert calls == []
+    assert sub._dewarp_drive.elapsed == DT
+    assert sub._transition_remaining == 2.0 - DT
+    monkeypatch.undo()
+    sub.step_dewarp_drive(DT)
+    sub.tick_transition(DT)
+    assert sub._dewarp_drive.elapsed == DT + DT
+    assert sub._transition_remaining == 2.0 - DT - DT
+    assert hasattr(_h, "combat_warp_states_step")
+
+
+def test_the_warp_fields_are_owned_by_the_row():
+    """`_warp_state`, `_transition_remaining`, `_dewarp_drive` and
+    `_placement` live in the subsystem's row only (no __dict__ copy); the
+    4c presence facts are gone."""
+    from engine.appc import native_combat as nc
+    desc = W.__dict__["_warp_state"]  # owned-guard: the class's descriptor
+    assert isinstance(desc, nc.OwnedScalar)
+    for name in ("_transition_remaining", "_dewarp_drive", "_placement"):
+        assert isinstance(W.__dict__[name], nc.OwnedField), name
+    s, sub, p = _slide()
+    d = vars(sub)
+    for name in ("_warp_state", "_transition_remaining", "_dewarp_drive",
+                 "_placement"):
+        assert name not in d, name      # owned-guard: the test's subject
+    row = _dump(sub)
+    assert "dewarp_driving" not in row and "transition_pending" not in row
+    assert row["_warp_state"] == W.WES_DEWARP_INITIATED
+    assert row["_transition_remaining"] == [2.0]
+    assert len(row["_dewarp_drive"]) == 16
+    assert row["_dewarp_drive"][3:6] == [100.0, 0.0, 0.0]
+    assert row["_dewarp_drive"][15] == 0.0
+    assert row["_placement"] == p.__dict__["_nslot"]
+
+
+def test_the_slide_reads_as_a_fresh_read_only_view():
+    s, sub, p = _slide()
+    a, b = sub._dewarp_drive, sub._dewarp_drive
+    assert a is not b
+    assert (a.end.x, a.end.y, a.end.z) == (100.0, 0.0, 0.0)
+    assert a.rotation.as_tuple() == p.GetWorldRotation().as_tuple()
+    with pytest.raises(AttributeError):
+        a.elapsed = 1.0
+    with pytest.raises(TypeError):
+        sub._dewarp_drive = object()
+    a.end.x = 7.0                           # a fresh point: nothing changes
+    assert sub._dewarp_drive.end.x == 100.0
+
+
+def test_a_native_tick_is_what_python_reads():
+    s, sub, p = _slide()
+    warp_state.tick_warp_states(DT)
+    row = _dump(sub)
+    drive = sub._dewarp_drive
+    assert row["_dewarp_drive"][15] == drive.elapsed == DT
+    assert row["_transition_remaining"] == [sub._transition_remaining]
+    assert sub._transition_remaining == 2.0 - DT
+
+
+def test_a_slide_lands_on_its_120th_tick_at_60hz():
+    s, sub, p = _slide()
+    for _ in range(119):
+        warp_state.tick_warp_states(DT)
+    assert sub.is_dewarp_driving() is True
+    assert sub.GetWarpState() == W.WES_DEWARP_INITIATED
+    warp_state.tick_warp_states(DT)
+    assert sub.is_dewarp_driving() is False
+    assert sub.GetPlacement() is None
+    assert sub.GetWarpState() == W.WES_NOT_WARPING
+    loc = s.GetWorldLocation()
+    assert (loc.x, loc.y, loc.z) == (100.0, 0.0, 0.0)
+    assert _dump(s)["arriving"] == 0
+
+
+def test_the_hold_makes_the_spin_frame_present():
+    """Task 4's presence flag: the native hold writes `_angular_space`
+    through Mirror::set_i, so an absent frame becomes present (WORLD), as
+    Python's SetAngularVelocity made it."""
+    s, sub, p = _slide()
+    del s._angular_space
+    assert not hasattr(s, "_angular_space")
+    warp_state.tick_warp_states(DT)
+    assert s._angular_space == 1
+    assert _dump(s)["_angular_space_set"] == 1
+
+
+def test_transition_remaining_keeps_its_absent_state():
+    """`_transition_remaining` is None, a float or ABSENT, as the plain
+    attribute was: a `del` makes a read raise AttributeError until the
+    next write."""
+    sub = W("Warp")
+    assert sub._transition_remaining is None
+    del sub._transition_remaining
+    assert not hasattr(sub, "_transition_remaining")
+    sub._transition_remaining = 1.5
+    assert sub._transition_remaining == 1.5
+    sub._transition_remaining = None
+    assert sub._transition_remaining is None
+
+
+def test_the_roster_admits_on_the_owned_rows():
+    """warp_active admits a ship whose warp engine's row holds a slide or a
+    transition, and passes over an idle one."""
+    s, sub, p = _slide()
+    idle = ShipClass()
+    idle.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(idle, "idle")
+    trans = ShipClass()
+    trans.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(trans, "trans")
+    trans.GetWarpEngineSubsystem().TransitionToState(W.WES_DEWARP_ENDING)
+    got = [o for o, _ in _h.combat_roster_iter("warp_active")]
+    assert got == [s, trans]
+    sub._end_dewarp_drive()
+    sub.SetWarpState(W.WES_NOT_WARPING)
+    assert [o for o, _ in _h.combat_roster_iter("warp_active")] == [trans]
+
+
+def test_a_ship_listed_twice_is_stepped_twice():
+    """Review Focus 3: multiplicity kept, as iter_ships() kept it."""
+    s = ShipClass()
+    s.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(s, "one")
+    _set("A").AddObjectToSet(s, "two")
+    sub = s.GetWarpEngineSubsystem()
+    sub.SetWarpEffectTime(1.0)
+    sub.TransitionToState(W.WES_DEWARP_ENDING)
+    warp_state.tick_warp_states(0.25)
+    assert sub._transition_remaining == 0.5
+
+
+@pytest.mark.parametrize("how", ("dead", "dying", "lifetime", "removed",
+                                 "orphan"))
+def test_a_ship_lost_mid_slide_is_released_unmoved(how):
+    """Review Focus 2: killed, dying or out of every set (or with no parent)
+    mid-slide, the slide ends with the ship where it was; the transition
+    still runs."""
+    s, sub, p = _slide()
+    if how == "removed":
+        # Also in set "B", added last: removed from "B" it is still walked
+        # (set "A" lists it) but its GetContainingSet() is None.
+        _set("B").AddObjectToSet(s, "slider")
+    for _ in range(30):
+        warp_state.tick_warp_states(DT)
+    {"dead": lambda: s.SetDead(True), "dying": lambda: s.SetDying(True),
+     "lifetime": lambda: s.SetLifeTime(0.5),
+     "removed": lambda: _set("B").RemoveObjectFromSet("slider"),
+     "orphan": lambda: sub.SetParentShip(None)}[how]()
+    assert (s.GetContainingSet() is None) == (how == "removed")
+    before = s.GetWorldLocation()
+    rem = sub._transition_remaining
+    warp_state.tick_warp_states(DT)
+    after = s.GetWorldLocation()
+    assert (after.x, after.y, after.z) == (before.x, before.y, before.z)
+    assert sub.is_dewarp_driving() is False and sub.GetPlacement() is None
+    if how != "orphan":
+        assert _dump(s)["arriving"] == 0
+    assert sub._transition_remaining == rem - DT
+
+
+def test_a_shuttle_ends_a_slide_midway_as_today():
+    """shuttle_service's direct `_end_dewarp_drive` (Python, event-driven)
+    clears the slide and the placement and drops the ship's arriving."""
+    s, sub, p = _slide()
+    for _ in range(40):
+        warp_state.tick_warp_states(DT)
+    assert _dump(s)["arriving"] == 1
+    sub._end_dewarp_drive()
+    assert sub._dewarp_drive is None and sub.GetPlacement() is None
+    assert _dump(sub)["_placement"] == -1
+    assert _dump(s)["arriving"] == 0
+    loc = s.GetWorldLocation()
+    warp_state.tick_warp_states(DT)
+    after = s.GetWorldLocation()
+    assert (after.x, after.y, after.z) == (loc.x, loc.y, loc.z)
+
+
+def test_set_warp_state_zero_mid_transition_cancels_it():
+    s, sub, p = _slide()
+    warp_state.tick_warp_states(DT)
+    sub.SetWarpState(W.WES_NOT_WARPING)
+    assert sub._transition_remaining is None
+    warp_state.tick_warp_states(DT)
+    assert sub.GetWarpState() == W.WES_NOT_WARPING
+    assert sub.is_dewarp_driving() is True      # the slide runs on
+
+
+# ── Review Focus 4: R5, a type overriding a replaced method ─────────────────
+
+_SUB_METHODS = ("step_dewarp_drive", "tick_transition", "_hold_ship",
+                "_end_dewarp_drive", "GetParentShip", "_climb_to_ship")
+_SUB_CONSTANTS = ("DEWARP_DRIVE_SECONDS", "_LAND_EPSILON", "WES_NOT_WARPING")
+_SHIP_METHODS = ("IsDead", "IsDying", "GetContainingSet", "SetTranslate",
+                 "SetMatrixRotation", "SetVelocity", "SetAngularVelocity")
+
+
+_OTHER_VALUE = {"DEWARP_DRIVE_SECONDS": 3.0, "_LAND_EPSILON": 1e-6,
+                "WES_NOT_WARPING": 99}
+
+
+def _odd(base, name):
+    if name in _SUB_CONSTANTS:
+        body = {name: _OTHER_VALUE[name]}           # another value
+    else:
+        real = getattr(base, name)
+        body = {name: lambda self, *a, **k: real(self, *a, **k)}
+    return type("Odd_" + name.lstrip("_"), (base,), body)
+
+
+@pytest.mark.parametrize("name", _SUB_METHODS + _SUB_CONSTANTS)
+def test_a_warp_engine_class_overriding_a_replaced_member_is_refused(
+        name, capsys):
+    """R5: refused, counted and logged once naming the class; nothing of
+    the ship or its warp engine is written."""
+    cls = _odd(W, name)
+    s = ShipClass()
+    s.SetWarpEngineSubsystem(cls("Warp"))
+    _set("A").AddObjectToSet(s, "odd")
+    sub = s.GetWarpEngineSubsystem()
+    sub.SetPlacement(PlacementObject())
+    sub.SetWarpState(W.WES_WARPING)
+    sub.TransitionToState(W.WES_DEWARP_INITIATED)
+    before = (_dump(sub), s.GetWorldLocation().x)
+    n = _refusals()["not_stock"]
+    warp_state.tick_warp_states(DT)
+    warp_state.tick_warp_states(DT)
+    assert _refusals()["not_stock"] == n + 2
+    assert (_dump(sub), s.GetWorldLocation().x) == before
+    assert capsys.readouterr().err.count(cls.__name__) == 1
+
+
+@pytest.mark.parametrize("name", _SHIP_METHODS)
+def test_a_parent_class_overriding_a_replaced_method_is_refused(name):
+    """R5 for the parent ship the slide holds: refused while it slides."""
+    cls = _odd(ShipClass, name)
+    s = cls()
+    s.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(s, "odd")
+    sub = s.GetWarpEngineSubsystem()
+    sub.SetPlacement(PlacementObject())
+    sub.SetWarpState(W.WES_WARPING)
+    sub.TransitionToState(W.WES_DEWARP_INITIATED)
+    before = _dump(sub)
+    n = _refusals()["not_stock"]
+    warp_state.tick_warp_states(DT)
+    assert _refusals()["not_stock"] == n + 1
+    assert _dump(sub) == before
+
+
+def test_a_rock_keeps_its_own_stock_set_angular_velocity():
+    """RockClass's SetAngularVelocity is the engine's own (the same
+    writes): a sliding rock is stepped, not refused."""
+    from engine.rocks.rock import RockClass
+    s, sub, p = _slide()
+    s.__class__ = RockClass
+    from engine.appc import native_combat as nc
+    nc.reclassify(s)
+    n = _refusals()["not_stock"]
+    warp_state.tick_warp_states(DT)
+    assert _refusals()["not_stock"] == n
+    assert sub._dewarp_drive.elapsed == DT
+
+
+def test_a_ship_class_overriding_the_warp_engine_lookup_is_refused():
+    cls = _odd(ShipClass, "GetWarpEngineSubsystem")
+    s = cls()
+    s.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(s, "odd")
+    s.GetWarpEngineSubsystem().TransitionToState(W.WES_DEWARP_ENDING)
+    n = _refusals()["not_stock"]
+    warp_state.tick_warp_states(DT)
+    assert _refusals()["not_stock"] == n + 1
+    assert s.GetWarpEngineSubsystem()._transition_remaining == 2.0
+
+
+def test_a_patch_of_a_stock_method_itself_is_refused(monkeypatch):
+    """R5's identities are captured at import: a patch of the stock body
+    refuses every warp engine of the class."""
+    from engine.appc import native_combat as nc
+    real = W.tick_transition
+    monkeypatch.setattr(W, "tick_transition",
+                        lambda self, dt: real(self, dt))
+    nc._warp_in_by_type.clear()
+    s, sub, p = _slide()
+    n = _refusals()["not_stock"]
+    warp_state.tick_warp_states(DT)
+    assert _refusals()["not_stock"] == n + 1
+    assert sub._dewarp_drive.elapsed == 0.0
+
+
+# ── Review Focus 5: R4, row-less ships and the mirror switched off ──────────
+
+def test_a_row_less_ship_is_refused_and_counted():
+    from tests.helpers.rowless import forget_row
+    s, sub, p = _slide()
+    other, osub, _p2 = _slide(-100.0, "other")
+    forget_row(s)
+    n = _refusals()["no_row"]
+    warp_state.tick_warp_states(DT)
+    assert _refusals()["no_row"] == n + 1
+    assert osub._dewarp_drive.elapsed == DT
+
+
+def test_the_stage_with_the_mirror_switched_off_never_raises(monkeypatch):
+    from engine.appc import native_combat as nc
+    monkeypatch.setattr(nc, "_enabled", False)
+    s, sub, p = _slide()
+    warp_state.tick_warp_states(DT)
+    sub.tick_transition(DT)
+    sub.step_dewarp_drive(DT)
+
+
+def test_the_native_constants_are_the_pythons():
+    """warp_in_step.h's twins of the Python constants it stands in for."""
+    from engine.appc import objects
+    from engine.appc.objects import PhysicsObjectClass
+    assert _h.combat_warp_in_constants() == (
+        W.DEWARP_DRIVE_SECONDS, W._LAND_EPSILON, W.WES_NOT_WARPING,
+        PhysicsObjectClass.DIRECTION_WORLD_SPACE, objects.DYING_THRESHOLD)
+    assert (oracle.DEWARP_DRIVE_SECONDS, oracle._LAND_EPSILON,
+            oracle.WES_NOT_WARPING) == _h.combat_warp_in_constants()[:3]
