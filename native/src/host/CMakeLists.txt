@@ -6,50 +6,57 @@ set(HOST_BINDINGS_SOURCES
     host_bindings.cc
     aitree.cc
     method_getters.cc
+    getters_store.cc
+    getters_owned.cc
+    getters_rows.cc
+    getters_relpos.cc
+    getters_rosters.cc
     event_bus.cc
     frame_dump.cc
     combat_write_apply.cc
 )
 
-# The AI tree engine (aitree.cc) must be bit-identical to the Python driver
-# it replaces, so no multiply-add may be contracted (the clang pragma in the
-# source too). MSVC gets /fp:precise, its default: whether that forbids FMA
-# contraction depends on the toolset version, so on Windows this is an
-# assumption [platform, unverified]. On non-MSVC builds it is also optimised in
-# Debug (Mark runs Debug; the AI stage is a frame cost), as native/src/combat
-# does. MSVC Debug builds leave it unoptimised: MSVC rejects /O2 beside the
-# Debug /RTC1, and stripping that directory-wide (native/src/combat's fix)
-# would strip it from host_bindings.cc too.
-if(MSVC)
-    set_source_files_properties(aitree.cc PROPERTIES COMPILE_OPTIONS "/fp:precise")
-else()
-    set_source_files_properties(aitree.cc PROPERTIES
-        COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
-endif()
-
-# The C method getters (method_getters.cc, native App layer Stage 4a) run on
-# every SDK call of a converted App getter, so they are optimised in Debug
-# too (our design; same reason and same MSVC exception as aitree.cc above).
-# Stage 4b's getters replace Python float arithmetic and must round exactly
-# as it does, so no multiply-add may be contracted (this file only):
-# -ffp-contract=off. MSVC: /fp:precise, as aitree.cc above [platform,
-# unverified: whether it forbids contraction depends on the toolset].
-if(MSVC)
-    set_source_files_properties(method_getters.cc PROPERTIES COMPILE_OPTIONS "/fp:precise")
-else()
-    set_source_files_properties(method_getters.cc PROPERTIES
-        COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
-endif()
-
-# The event bus in C (event_bus.cc, native App layer Stage 4d) runs on every
-# event dispatch: optimised in Debug and built with method_getters.cc's
-# flags (our design, spec 4d R8; it does no float arithmetic today).
-if(MSVC)
-    set_source_files_properties(event_bus.cc PROPERTIES COMPILE_OPTIONS "/fp:precise")
-else()
-    set_source_files_properties(event_bus.cc PROPERTIES
-        COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
-endif()
+# The host sources that replace Python arithmetic bit for bit: no
+# multiply-add may be contracted (-ffp-contract=off; aitree.cc also has the
+# clang pragma in the source), so their float maths rounds as Python's does.
+#   aitree.cc            the AI tree engine (bit-identical to the Python
+#                        driver it replaces)
+#   method_getters.cc,   the C method getters (native App layer Stage 4a-4d;
+#   getters_*.cc         Stage 4b's replace Python float arithmetic), split
+#                        into these units in Stage 4d Task 6
+#   event_bus.cc         the event bus in C (Stage 4d; no float arithmetic
+#                        today, built alike: our design, spec 4d R8)
+# They run on every AI tick, getter call or event dispatch, so on non-MSVC
+# builds they are also optimised in Debug (Mark runs Debug; our design), as
+# native/src/combat does. MSVC gets /fp:precise, its default: whether that
+# forbids FMA contraction depends on the toolset version, so on Windows this
+# is an assumption [platform, unverified]. MSVC Debug builds leave them
+# unoptimised: MSVC rejects /O2 beside the Debug /RTC1, and stripping that
+# directory-wide (native/src/combat's fix) would strip it from
+# host_bindings.cc too.
+#
+# ONE list: a host source that must be exact goes here, never into a
+# per-file set_source_files_properties (which would replace these flags).
+# tests/tools/test_exact_fp_sources.py fails if a getters_*.cc,
+# method_getters.cc, event_bus.cc or aitree.cc is missing from it.
+set(DAUNTLESS_HOST_EXACT_FP_SOURCES
+    aitree.cc
+    method_getters.cc
+    getters_store.cc
+    getters_owned.cc
+    getters_rows.cc
+    getters_relpos.cc
+    getters_rosters.cc
+    event_bus.cc
+)
+foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
+    if(MSVC)
+        set_source_files_properties(${_exact_src} PROPERTIES COMPILE_OPTIONS "/fp:precise")
+    else()
+        set_source_files_properties(${_exact_src} PROPERTIES
+            COMPILE_OPTIONS "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>")
+    endif()
+endforeach()
 
 # Host logic with C++ tests (native/tests/host): the developer gate and the
 # bindings' testable bodies. Linked by both host targets and host_tests, so

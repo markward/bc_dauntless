@@ -1,0 +1,79 @@
+"""Every host source that must round floats exactly as Python does is built
+with the exact-float flags.
+
+The C getters (method_getters.cc and the getters_*.cc it was split into,
+Stage 4d Task 6), the AI tree engine (aitree.cc) and the event bus
+(event_bus.cc) replace Python arithmetic bit for bit, so no multiply-add may
+be contracted: `-ffp-contract=off` (MSVC `/fp:precise`). They are also
+optimised in Debug (`-O2`). native/src/host/CMakeLists.txt gives them those
+flags through ONE list, DAUNTLESS_HOST_EXACT_FP_SOURCES, and a foreach over
+it. A new getters_*.cc left off that list would still build and pass every
+test that does not happen to hit a contractible expression; this guard fails
+instead.
+
+Spec: docs/superpowers/specs/2026-11-16-native-app-stage4d-main-design.md
+section 2.6.
+"""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HOST = ROOT / "native" / "src" / "host"
+CMAKE = HOST / "CMakeLists.txt"
+
+LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
+
+# The host sources that must be on the list (our design, spec 4d R8): the
+# getters, wherever they are split, and the two other exact-arithmetic files.
+_MUST = re.compile(r"^(getters_.*|method_getters|event_bus|aitree)\.cc$")
+
+
+def _code(text):
+    """CMake source with `#` comments removed (no `#` inside the strings
+    this guard reads)."""
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def _listed(code):
+    m = re.search(r"\bset\s*\(\s*%s\b(.*?)\)" % LIST, code, re.S)
+    assert m, "native/src/host/CMakeLists.txt: no set(%s ...)" % LIST
+    return m.group(1).split()
+
+
+def _foreach_body(code):
+    m = re.search(
+        r"\bforeach\s*\(\s*(\w+)\s+IN\s+LISTS\s+%s\s*\)(.*?)\bendforeach\s*\(" % LIST,
+        code, re.S)
+    assert m, "native/src/host/CMakeLists.txt: no foreach(... IN LISTS %s)" % LIST
+    return m.group(1), m.group(2)
+
+
+def test_every_exact_source_is_on_the_list():
+    listed = set(_listed(_code(CMAKE.read_text(encoding="utf-8"))))
+    on_disk = sorted(p.name for p in HOST.glob("*.cc") if _MUST.match(p.name))
+    assert "method_getters.cc" in on_disk  # the pattern still finds the getters
+    missing = [name for name in on_disk if name not in listed]
+    assert missing == [], "add to %s: %s" % (LIST, missing)
+
+
+def test_every_listed_source_exists():
+    listed = _listed(_code(CMAKE.read_text(encoding="utf-8")))
+    assert [n for n in listed if not (HOST / n).is_file()] == []
+
+
+def test_the_list_gets_the_exact_flags():
+    var, body = _foreach_body(_code(CMAKE.read_text(encoding="utf-8")))
+    applied = re.findall(
+        r"set_source_files_properties\s*\(\s*\$\{%s\}\s+PROPERTIES\s+"
+        r"COMPILE_OPTIONS\s+\"([^\"]*)\"" % var, body)
+    assert "/fp:precise" in applied, applied
+    assert "-ffp-contract=off;$<$<CONFIG:Debug>:-O2>" in applied, applied
+
+
+def test_no_listed_source_has_flags_of_its_own():
+    # set_source_files_properties replaces the property: a per-file call
+    # after the foreach would silently drop the exact flags for that file.
+    code = _code(CMAKE.read_text(encoding="utf-8"))
+    listed = set(_listed(code))
+    own = re.findall(r"set_source_files_properties\s*\(\s*([^\s$][^\s)]*)", code)
+    assert [n for n in own if n in listed] == []
