@@ -36,10 +36,10 @@ This view's correctness rests on one fact: SetClass.AddObjectToSet /
 RemoveObjectFromSet / DeleteObjectFromSet (engine/appc/sets.py) are the ONLY
 writers of a set's `_objects`, and each calls the set index right beside the
 write (tests/unit/test_set_index.py guards it). Three call sites still bypass
-the view and scan `GetClassObjectList(App.CT_NEBULA)` directly instead of
-`nebulae_in` — host_loop.py (nebula rendering, twice) and
-engine.appc.nebula_runtime._nebulae_in_set — so they agree with it only
-because that invariant holds. A second write path into `_objects` would desync
+the view and read the set's members directly instead of `nebulae_in` —
+host_loop.py (nebula rendering, twice, `GetClassObjectList(App.CT_NEBULA)`)
+and the native nebula tracker (native/src/combat nebula_track.h, the set
+index's members) — so they agree with it only because that invariant holds. A second write path into `_objects` would desync
 **sensors**, which read this view via `concealment_at`, from the
 **renderer**, which still scans the set, with no exception on either side.
 

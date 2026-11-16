@@ -237,38 +237,55 @@ def _armed_set_with(ship_pos):
     return s
 
 
-class _PosShip(_Ship):
-    def GetWorldLocation(self):
-        return App.TGPoint3(0.0, 0.0, 0.0)
+def _ship_at_origin(pset, shields_on=True):
+    """A real ShipClass at the origin in `pset` (the nebula tracker walks the
+    set's own ships: native App layer Stage 4d Task 1), hull 1000 and six
+    500-point faces, generator on or off."""
+    ship = App.ShipClass_Create("P")
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(1000.0)
+    ship._hull = hull
+    sh = ShieldSubsystem("Shield Generator")
+    for f in range(ShieldSubsystem.NUM_SHIELDS):
+        sh.SetMaxShields(f, 500.0)
+        sh.SetCurrentShields(f, 500.0)
+    ship.SetShieldSubsystem(sh)
+    if shields_on:
+        sh.TurnOn()
+    else:
+        sh.TurnOff()
+    ship.SetTranslateXYZ(0.0, 0.0, 0.0)
+    pset.AddObjectToSet(ship, "P")
+    return ship
 
 
 def test_ship_inside_armed_local_nebula_gets_no_profile_events():
-    ship = _PosShip()
     seen = []
     mod = types.ModuleType("_rad_count2")
     mod.h = lambda o, e: (seen.append(e), o.CallNextHandler(e))
     sys.modules["_rad_count2"] = mod
-    ship.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE, "_rad_count2.h")
     s = _armed_set_with((0.0, 0.0, 0.0))
+    ship = _ship_at_origin(s)
+    ship.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE, "_rad_count2.h")
     tracker = NebulaTracker()
     d = RadiationDriver(lambda sh: Sample(radiation=1.0))
     tracker.env_listeners.append(d.on_local_event)
     for _ in range(61):
-        tracker.update(s, [ship], 1.0 / 60.0)
+        tracker.update(s, 1.0 / 60.0)
         d.update([ship], 1.0 / 60.0, shared=tracker.ships_in_armed_nebula())
     assert len(seen) == 16                    # the tracker's stream only
 
 
 def test_local_nebula_events_carry_the_profile_drain():
-    ship = _PosShip(shields_on=False)
     s = _armed_set_with((0.0, 0.0, 0.0))
+    ship = _ship_at_origin(s, shields_on=False)
     tracker = NebulaTracker()
     d = RadiationDriver(lambda sh: Sample(radiation=1.0))
     tracker.env_listeners.append(d.on_local_event)
-    tracker.update(s, [ship], 1.0 / 60.0)     # first sighting: BC's one-off hit
+    tracker.update(s, 1.0 / 60.0)             # first sighting: BC's one-off hit
     after_creation = ship.GetHull().GetCondition()
     for _ in range(61):
-        tracker.update(s, [ship], 1.0 / 60.0)
+        tracker.update(s, 1.0 / 60.0)
         d.update([ship], 1.0 / 60.0, shared=tracker.ships_in_armed_nebula())
     assert after_creation - ship.GetHull().GetCondition() == pytest.approx(150.0, abs=15.0)
 

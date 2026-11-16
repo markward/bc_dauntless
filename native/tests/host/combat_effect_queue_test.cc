@@ -122,7 +122,15 @@ TEST_F(EffectQueueTest, DamageKindsFollowTheWeaponKindsInOrder) {
         EXPECT_STREQ(dauntless::host::effect_kind_name(
                          static_cast<EffectKind>(stage_first + i)),
                      stage[i]);
-    const int first = stage_first + 7;
+    // The nebula tracker's four kinds follow them (Stage 4d Task 1).
+    const char* nebula[] = {"NEB_ENTER", "NEB_ENV", "NEB_EXIT",
+                            "NEB_RESTORE"};
+    const int nebula_first = stage_first + 7;
+    for (int i = 0; i < 4; ++i)
+        EXPECT_STREQ(dauntless::host::effect_kind_name(
+                         static_cast<EffectKind>(nebula_first + i)),
+                     nebula[i]);
+    const int first = nebula_first + 4;
     ASSERT_EQ(static_cast<int>(EffectKind::kCount), first + 7);
     for (int i = 0; i < 7; ++i)
         EXPECT_STREQ(dauntless::host::effect_kind_name(
@@ -143,6 +151,11 @@ TEST_F(EffectQueueTest, TheDamageKindsHaveFrozenOperandLayouts) {
     EXPECT_STREQ(effect_kind_operands(EffectKind::REPAIR_ADD), "R");
     EXPECT_STREQ(effect_kind_operands(EffectKind::ZERO_CROSS), "RRBH");
     EXPECT_STREQ(effect_kind_operands(EffectKind::SPLASH), "R");
+    // The nebula tracker's (Stage 4d Task 1).
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_ENTER), "RRBDD");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_ENV), "RR");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_EXIT), "RR");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_RESTORE), "R");
     EXPECT_STREQ(effect_kind_operands(EffectKind::HIT_PRESENT),
                  "RHBDDDBDDDDRDDDIIDBBBBDDDBDDDBDDBBD");
     EXPECT_STREQ(effect_kind_operands(EffectKind::WEAPON_HIT),

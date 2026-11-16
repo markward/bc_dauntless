@@ -81,6 +81,30 @@ And the tractor's two events (fire control native only, ruling R8; spec
                               lands after the tick's tractor force (decision
                               9).
 
+THE NEBULA KINDS (native App layer Stage 4d Task 1, spec
+2026-11-16-native-app-stage4d-main-design.md §2.1; R1-R3). The native
+nebula tracker's step (native/src/combat nebula_track.h, driven by
+nebula_runtime.NebulaTracker.update inside its own session()) decides a
+whole call, then its entries are delivered in emission order:
+  NEB_ENTER(nebula, ship, first, hull, shield)
+                              ET_ENTERED_NEBULA, the sensor scale, and on a
+                              first sighting the creation hit with the
+                              damage read at the decision
+  NEB_ENV(nebula, ship)       ET_ENVIRONMENT_DAMAGE, then the tracker's
+                              listeners (ship, passed)
+  NEB_EXIT(nebula, ship)      ET_EXITED_NEBULA, then the sensor restore
+  NEB_RESTORE(ship)           the sensor restore (a set with no nebula)
+Their subject is the ship (operand 1; NEB_RESTORE's operand 0). THEIR GONE
+RULE (R3; our design): a kernel entry whose handle names no live row at take
+is skipped, as every kernel entry; a ship DELETED, killed or moved to another
+set by an earlier delivery of the same call is NOT skipped. Today's loop
+decided and delivered from its ship-list snapshot and never re-checked a
+ship, so it served such a ship all the same; skipping it would differ
+(tests/unit/test_stage4d_nebula_tracker.py, the gone-rule case). Delivered on
+any flush like the stage kinds, never held for a boundary; the damage kinds
+a delivery produces (the creation hit's condition write) are held for the
+frame-end boundary as always (R2).
+
 THE DAMAGE KINDS (spec 2026-11-02-native-damage-design.md M2, M5, §4.3;
 controller rulings R7-R9, I1-I4). What a condition write and a hit REPORT,
 in today's synchronous order minus nesting -- per write (subsystems.
@@ -228,13 +252,16 @@ KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
               # The subsystem stage's kinds (STAGE_KINDS).
               "SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK",
               "CLOAK_DONE", "REPAIR_CANNOT", "REPAIR_DONE",
+              # The nebula tracker's kinds (NEBULA_KINDS).
+              "NEB_ENTER", "NEB_ENV", "NEB_EXIT", "NEB_RESTORE",
               # The damage kinds (THE DAMAGE KINDS above).
               "COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
               "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
 (FIRE_SOUND, LOOP_STOP, WEAPON_FIRED, WEAPON_FIRE_FAILED, TORPEDO_FIRED,
  AMMO_CONSUMED, TORPEDO_RELOAD, WATCH, SPAWN, TRACTOR_STARTED, TRACTOR_STOPPED,
  SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK, CLOAK_DONE, REPAIR_CANNOT,
- REPAIR_DONE, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
+ REPAIR_DONE, NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE, COND_WATCH,
+ SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS, SPLASH, HIT_PRESENT,
  WEAPON_HIT) = range(len(KIND_NAMES))
 #: The subsystem stage's kinds (native App layer Stage 3a): the SDK-visible
 #: events its walk reports. Delivered on ANY flush like the weapon kinds,
@@ -242,6 +269,10 @@ KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
 #: is skipped like a damage kind (the gone rule).
 STAGE_KINDS = frozenset((SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK,
                          CLOAK_DONE, REPAIR_CANNOT, REPAIR_DONE))
+#: The nebula tracker's kinds (native App layer Stage 4d Task 1; THE NEBULA
+#: KINDS in the module docstring): delivered on ANY flush like the stage
+#: kinds, never held for a boundary, and never skipped for a deleted ship.
+NEBULA_KINDS = frozenset((NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE))
 DAMAGE_KINDS = frozenset((COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS,
                           SPLASH, HIT_PRESENT, WEAPON_HIT))
 
@@ -307,6 +338,10 @@ OPERANDS = {
     CLOAK_DONE: "RB",           # cloak, 1 cloaked / 0 decloaked
     REPAIR_CANNOT: "RR",        # bay, member
     REPAIR_DONE: "RR",          # bay, item
+    NEB_ENTER: "RRBDD",         # nebula, ship, first sighting, hull, shield
+    NEB_ENV: "RR",              # nebula, ship
+    NEB_EXIT: "RR",             # nebula, ship
+    NEB_RESTORE: "R",           # ship
     COND_WATCH: "RIDD",
     SUBSYS_EVENT: "RI",
     REPAIR_ADD: "R",
@@ -783,6 +818,26 @@ def _repair_done(bay, item):
     bay._fire_repair_event("ET_REPAIR_COMPLETED", item)
 
 
+def _neb_enter(nebula, ship, first, hull, shield):
+    from engine.appc import nebula_runtime
+    nebula_runtime.deliver_enter(nebula, ship, first, hull, shield)
+
+
+def _neb_env(nebula, ship):
+    from engine.appc import nebula_runtime
+    nebula_runtime.deliver_env(nebula, ship)
+
+
+def _neb_exit(nebula, ship):
+    from engine.appc import nebula_runtime
+    nebula_runtime.deliver_exit(nebula, ship)
+
+
+def _neb_restore(ship):
+    from engine.appc import nebula_runtime
+    nebula_runtime.deliver_restore(ship)
+
+
 def _subsys_event(subsystem, which):
     subsystem._deliver_threshold_event(which)
 
@@ -854,5 +909,5 @@ _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,
             _torpedo_fired, _ammo_consumed, _torpedo_reload, _watch, _spawn,
             _tractor_started, _tractor_stopped, _shield_cross, _battery_cross,
             _breach, _decloak, _cloak_done, _repair_cannot, _repair_done,
-            _cond_watch, _subsys_event,
-            _repair_add, _zero_cross, _splash, _hit_present, _weapon_hit)
+            _neb_enter, _neb_env, _neb_exit, _neb_restore, _cond_watch,
+            _subsys_event, _repair_add, _zero_cross, _splash, _hit_present, _weapon_hit)

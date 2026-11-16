@@ -1,23 +1,35 @@
 """Per-sim-tick nebula membership tracking.
 
 Diffs which ships are inside which MetaNebula each tick and broadcasts
-ET_ENTERED_NEBULA / ET_EXITED_NEBULA. Environmental damage and sensor
-scaling are layered on in nebula_runtime (Task 3). No GL — pure gameplay.
+ET_ENTERED_NEBULA / ET_EXITED_NEBULA, raises ET_ENVIRONMENT_DAMAGE at 16 Hz
+on the ships inside an armed nebula, lands the creation hit and scales
+sensor range. No GL -- pure gameplay.
 
 Mirrors the SDK's Conditions/ConditionInNebula.py event contract: the
 source of each event is the nebula, the destination is the ship.
+
+THE NATIVE STEP (native App layer Stage 4d Task 1; spec docs/superpowers/
+specs/2026-11-16-native-app-stage4d-main-design.md section 2.1, rulings
+R1-R5). NebulaTracker.update's per-tick body is the C++ step
+(native/src/combat/src/nebula_track.cc, nebula_track.h): it reads the set's
+members from the set index and the mirror rows (the spheres, `_damage`, a
+ship's store position, the nebula_sensor_saved flag), keeps the tracker's
+state in the mirror, and queues what the tick reports as the effect queue's
+nebula kinds (effect_queue.py, THE NEBULA KINDS). Python delivers them, in
+emission order, at the end of the update's own effect_queue.session():
+deliver_enter / deliver_env / deliver_exit / deliver_restore below. The
+Python body it replaced is frozen in tests/helpers/nebula_radiation_oracle.py.
+
+One tracker: the native state is the process's (the mirror's), so a
+NebulaTracker starts it afresh and the newest one's listeners are served
+(host_loop builds one; our design).
 """
 import App
 
-
-def _nebulae_in_set(pSet):
-    """MetaNebula objects in pSet (empty list when none — cheap early-out)."""
-    out = []
-    for obj in pSet.GetClassObjectList(App.CT_NEBULA):
-        neb = App.MetaNebula_Cast(obj)
-        if neb is not None:
-            out.append(neb)
-    return out
+try:
+    import _dauntless_host as _h
+except ImportError:
+    _h = None
 
 
 def _fire(event_type, nebula, ship):
@@ -112,125 +124,166 @@ def _clamp01(v):
     return v
 
 
+#: What each refusal means (nebula_track.h THE REFUSALS), for its one line.
+_REFUSAL_TEXT = {
+    "rowless_ship": "a ship with no mirror row is not tracked (R4)",
+    "no_transform": "a ship whose transform slot is gone is not tracked",
+    "not_stock": "a MetaNebula class overrides a stock MetaNebula predicate "
+                 "(IsObjectInNebula or GetDamage): that nebula is refused "
+                 "(R5)",
+    "damage": "a MetaNebula row holds no (hull, shields) damage: that "
+              "nebula is refused",
+}
+_counts = {k: 0 for k in _REFUSAL_TEXT}
+
+#: The tracker whose listeners the delivery serves (One tracker, above).
+_active = None
+
+
+def counts() -> dict:
+    """The native step's refusals since the last reset_module(), every
+    reason present (nebula_track.h THE REFUSALS)."""
+    return dict(_counts)
+
+
+def reset_module() -> None:
+    """Test isolation (native_combat.reset() calls it): the refusal counts
+    zeroed and the served tracker forgotten (its listeners with it)."""
+    global _active
+    _active = None
+    for k in _counts:
+        _counts[k] = 0
+
+
+def _native():
+    from engine.appc import native_combat
+    if _h is None or not native_combat._enabled:
+        raise RuntimeError(
+            "nebula tracker: the native mirror is not live "
+            "(native_combat.configure() first); the nebula step is native "
+            "only")
+    return _h
+
+
+def _scale_sensor(ship, density):
+    """Scale ship's sensor range by clamp(density, 0, 1). Save base on first scale.
+
+    NOT BC behaviour: the clamp is our guess, and BC's campaign densities
+    (10.5, 6.5) clamp to 1.0, so this is a no-op there. BC's "sensor
+    scale" is unmeasured — see
+    docs/superpowers/deferred/2026-09-28-nebula-sensor-scale-unmeasured.md.
+
+    The saved base lives on the ship's row (ShipClass._nebula_sensor_saved /
+    _nebula_sensor_base), where the native step reads the flag.
+    """
+    sensor = ship.GetSensorSubsystem() if hasattr(ship, "GetSensorSubsystem") else None
+    if sensor is None:
+        return
+    if ship._nebula_sensor_saved:
+        return  # already scaled
+    base = sensor.GetBaseSensorRange()
+    ship._nebula_sensor_base = base
+    ship._nebula_sensor_saved = True
+    sensor.SetBaseSensorRange(base * _clamp01(density))
+
+
+def _restore_sensor(ship):
+    """Restore ship's sensor range to saved base.
+
+    NOTE: single-nebula assumption — a ship simultaneously inside two
+    distinct-density nebulae will have its sensor restored on the first
+    exit. No target set (Vesuvi4/Multi5/Multi6) overlaps distinct nebulae,
+    so this is deferred.
+    """
+    if not ship._nebula_sensor_saved:
+        return
+    sensor = ship.GetSensorSubsystem() if hasattr(ship, "GetSensorSubsystem") else None
+    if sensor is not None:
+        sensor.SetBaseSensorRange(ship._nebula_sensor_base)
+    ship._nebula_sensor_saved = False
+
+
+# ── Delivery: the nebula kinds (effect_queue.py THE NEBULA KINDS) ────────────
+
+def deliver_enter(nebula, ship, first, hull, shield):
+    """NEB_ENTER: the ship entered; `first`: present at the nebula's first
+    sighting, which lands the creation hit with the damage the step read."""
+    _fire(App.ET_ENTERED_NEBULA, nebula, ship)
+    _scale_sensor(ship, nebula.GetSensorDensity())
+    if first:
+        _apply_creation_hit(ship, hull, shield)
+
+
+def deliver_env(nebula, ship):
+    """NEB_ENV: the 16 Hz environment event, then the tracker's listeners
+    (radiation's on_local_event) with whether its handler chain passed."""
+    passed = _fire(App.ET_ENVIRONMENT_DAMAGE, nebula, ship)
+    tracker = _active
+    if tracker is not None:
+        for listener in tracker.env_listeners:
+            listener(ship, passed)
+
+
+def deliver_exit(nebula, ship):
+    """NEB_EXIT: the ship left a nebula it was inside last tick."""
+    _fire(App.ET_EXITED_NEBULA, nebula, ship)
+    _restore_sensor(ship)
+
+
+def deliver_restore(ship):
+    """NEB_RESTORE: a set with no nebula restores a scaled sensor range."""
+    _restore_sensor(ship)
+
+
 class NebulaTracker:
     def __init__(self):
-        # {id(nebula): set(id(ship))} — who is currently inside each nebula.
-        self._inside = {}
-        # {id(ship): base_range} — saved sensor ranges while scaled.
-        self._sensor_saved = {}
-        # {id(nebula): seconds banked toward the next ET_ENVIRONMENT_DAMAGE}.
-        self._env_accum = {}
-        # {id(nebula): bool} -- whether that nebula raises ET_ENVIRONMENT_DAMAGE
-        # (SetupDamage armed it). The radial profile's RadiationDriver rides
-        # this tracker's events for ships inside an armed local nebula instead
-        # of firing its own (one ET_ENVIRONMENT_DAMAGE stream per ship).
-        self._armed = {}
+        global _active
         # callable(ship, passed: bool) -- notified whenever this tracker fires
         # ET_ENVIRONMENT_DAMAGE, after the event's handler chain has run.
         self.env_listeners = []
+        _active = self
+        if _h is not None:
+            _h.combat_nebula_reset()
 
     def reset(self):
-        self._inside.clear()
-        self._sensor_saved.clear()
-        self._env_accum.clear()
-        self._armed.clear()
+        """Every nebula's membership, accumulator and armed flag forgotten,
+        and every ship's saved sensor range (left scaled)."""
+        if _h is not None:
+            _h.combat_nebula_reset()
 
     def ships_in_armed_nebula(self) -> set:
         """ids of ships currently inside a nebula that raises
         ET_ENVIRONMENT_DAMAGE -- the profile's radiation rides those events
         instead of firing its own (one stream per ship)."""
+        from engine.appc import native_combat
         out = set()
-        for key, ships in self._inside.items():
-            if self._armed.get(key):
-                out |= ships
+        for h in _native().combat_nebula_ships_in_armed():
+            obj = native_combat._registry.get(h)
+            if obj is not None and obj.__dict__.get("_nslot") == h:
+                out.add(id(obj))
         return out
 
-    def _scale_sensor(self, ship, density):
-        """Scale ship's sensor range by clamp(density, 0, 1). Save base on first scale.
+    def inside_any(self, ship) -> bool:
+        """Whether `ship` is inside any nebula the tracker tracks."""
+        h = ship.__dict__.get("_nslot") if ship is not None else None
+        return h is not None and _native().combat_nebula_inside_any(h)
 
-        NOT BC behaviour: the clamp is our guess, and BC's campaign densities
-        (10.5, 6.5) clamp to 1.0, so this is a no-op there. BC's "sensor
-        scale" is unmeasured — see
-        docs/superpowers/deferred/2026-09-28-nebula-sensor-scale-unmeasured.md.
-        """
-        sensor = ship.GetSensorSubsystem() if hasattr(ship, "GetSensorSubsystem") else None
-        if sensor is None:
-            return
-        sid = id(ship)
-        if sid in self._sensor_saved:
-            return  # already scaled
-        base = sensor.GetBaseSensorRange()
-        self._sensor_saved[sid] = base
-        sensor.SetBaseSensorRange(base * _clamp01(density))
+    def update(self, pSet, dt):
+        """One tick over `pSet`: the native step, then its entries delivered
+        at the end of this call's own effect-queue session (R2)."""
+        global _active
+        _active = self
+        h = _native()
+        from engine.appc import effect_queue
+        with effect_queue.session():
+            refused = h.combat_nebula_step(pSet, dt)
+            for why, n in refused.items():
+                if n:
+                    _counts[why] += n
+                    _log_once(why)
 
-    def _restore_sensor(self, ship):
-        """Restore ship's sensor range to saved base.
 
-        NOTE: single-nebula assumption — a ship simultaneously inside two
-        distinct-density nebulae will have its sensor restored on the first
-        exit. No target set (Vesuvi4/Multi5/Multi6) overlaps distinct nebulae,
-        so this is deferred.
-        """
-        sid = id(ship)
-        if sid not in self._sensor_saved:
-            return
-        sensor = ship.GetSensorSubsystem() if hasattr(ship, "GetSensorSubsystem") else None
-        if sensor is not None:
-            sensor.SetBaseSensorRange(self._sensor_saved[sid])
-        del self._sensor_saved[sid]
-
-    def update(self, pSet, ships, dt):
-        nebulae = _nebulae_in_set(pSet)
-        if not nebulae:
-            # No nebula in this set: nothing to track. Drop any stale state
-            # (e.g. after a set change) so re-entry fires a fresh ENTER.
-            if self._inside:
-                self._inside.clear()
-            # Restore sensor ranges for any ships passed in (no-nebula path).
-            if self._sensor_saved:
-                for ship in ships:
-                    self._restore_sensor(ship)
-            return
-
-        for nebula in nebulae:
-            key = id(nebula)
-            first_sighting = key not in self._inside
-            prev = self._inside.get(key, set())
-            now = set()
-            hull_dmg, shield_dmg = nebula.GetDamage()
-            density = nebula.GetSensorDensity()
-            # ET_ENVIRONMENT_DAMAGE at 16 Hz to every occupant, damage or not.
-            armed = hull_dmg > 0.0 or shield_dmg > 0.0
-            self._armed[key] = armed
-            accum = self._env_accum.get(key, 0.0) + dt
-            fire_env = armed and accum >= 1.0 / ENV_DAMAGE_EVENT_HZ
-            if fire_env:
-                accum -= 1.0 / ENV_DAMAGE_EVENT_HZ
-            self._env_accum[key] = accum
-            for ship in ships:
-                if nebula.IsObjectInNebula(ship):
-                    sid = id(ship)
-                    now.add(sid)
-                    if sid not in prev:
-                        _fire(App.ET_ENTERED_NEBULA, nebula, ship)
-                        self._scale_sensor(ship, density)
-                        if first_sighting:
-                            # Present when the nebula was created: the one hit.
-                            _apply_creation_hit(ship, hull_dmg, shield_dmg)
-                    if fire_env:
-                        passed = _fire(App.ET_ENVIRONMENT_DAMAGE, nebula, ship)
-                        for listener in self.env_listeners:
-                            listener(ship, passed)
-            # Exits: ships that were inside last tick but are not now, in
-            # the order they first appear in `ships` (our design, native App
-            # layer Stage 4d: a set of ids iterates in an address-dependent
-            # order). One no longer in `ships` exits silently.
-            exited_ids = prev - now
-            if exited_ids:
-                for ship in ships:
-                    sid = id(ship)
-                    if sid in exited_ids:
-                        exited_ids.discard(sid)
-                        _fire(App.ET_EXITED_NEBULA, nebula, ship)
-                        self._restore_sensor(ship)
-            self._inside[key] = now
+def _log_once(why) -> None:
+    from engine.appc import native_combat
+    native_combat._log_once(("nebula", why),
+                            "nebula tracker: " + _REFUSAL_TEXT[why])

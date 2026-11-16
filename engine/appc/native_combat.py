@@ -290,6 +290,9 @@ _REQUIRED_BINDINGS = (
     # The host's deletion pass and active set from the index (4c Task 6).
     "set_index_held_sets", "set_index_delete_me_pending",
     "set_index_flagged_identifiers",
+    # The native nebula tracker (Stage 4d Task 1).
+    "combat_nebula_step", "combat_nebula_ships_in_armed",
+    "combat_nebula_inside_any", "combat_nebula_reset",
 )
 
 
@@ -434,6 +437,7 @@ def reset() -> None:
     _class_hidden.clear()
     _repair_bay_by_type.clear()
     _power_kind_by_type.clear()
+    _nebula_stock_by_type.clear()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -465,6 +469,11 @@ def reset() -> None:
     # undelivered (tests/conftest.py resets between tests; nothing in the
     # engine calls reset()).
     _effect_queue.reset()
+    # The native nebula tracker's refusal counts and served tracker (its
+    # state is the mirror's, cleared with it).
+    _neb = sys.modules.get("engine.appc.nebula_runtime")
+    if _neb is not None:
+        _neb.reset_module()
     if available():
         _h.combat_push_reset_counts()
         _h.combat_k1_reset_counts()
@@ -2236,6 +2245,35 @@ class PresenceField(NativeField):
 
     def _encode(self, value):
         return 0 if value is None else 1
+
+
+class NebulaDamageField(NativeField):
+    """MetaNebula._damage, ``(hull, shields)`` (SetupDamage's two values):
+    pushed as two doubles in one ``combat_set_floats`` call, the native
+    nebula tracker's GetDamage (native App layer Stage 4d Task 1). A write
+    must be a pair whose items float(): anything else raises TypeError at
+    the setter (the Stage 3e rule). The value is stored as given."""
+
+    def __init__(self) -> None:
+        super().__init__(list, key="_damage")
+
+    def _encode(self, value):
+        hull, shields = value
+        return [float(hull), float(shields)]
+
+    def _validate(self, value):
+        try:
+            self._encode(value)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
+
+    def _push(self, obj, h, value) -> None:
+        _call(obj, _h.combat_set_floats, h, _fid(self._key),
+              self._encode(value))
+
+    def _matches(self, value, mirrored) -> bool:
+        return _hexes(self._encode(value)) == _hexes(mirrored)
 
 
 class NativeSlotMap(NativeRefList):
@@ -4010,6 +4048,9 @@ def _flags(obj, h) -> dict:
         return {
             "is_rock": int(isinstance(obj, RockClass)),
             "is_meta_nebula": int(isinstance(obj, MetaNebula)),
+            # The native nebula tracker visits a MetaNebula whose class
+            # keeps the stock predicates it stands in for (R5, per type).
+            "nebula_stock": _nebula_stock(type(obj)),
             # 0: the target reads dead in K1/K2/K3 (a Planet's IsDead is
             # TGObject's truthy stub in Python); the firing ship hands back.
             "is_damageable": int(isinstance(obj, DamageableObject)),
@@ -4031,6 +4072,26 @@ def _flags(obj, h) -> dict:
                 # The native repair piece runs this class's Update.
                 "is_repair_bay": _is_repair_bay(type(obj))}
     return {}
+
+
+_nebula_stock_by_type: dict = {}
+
+
+def _nebula_stock(cls) -> int:
+    """1 for a MetaNebula class whose IsObjectInNebula and GetDamage are
+    MetaNebula's own, else 0 (native App layer Stage 4d Task 1, ruling R5;
+    our design): the native nebula tracker (nebula_track.h) stands in for
+    the two and REFUSES a nebula of a class that overrides either (counted,
+    logged once), never mis-deciding it. Decided per type, as the class is
+    when its first row registers."""
+    k = _nebula_stock_by_type.get(cls)
+    if k is None:
+        from engine.appc.nebula import MetaNebula
+        k = int(issubclass(cls, MetaNebula)
+                and cls.IsObjectInNebula is MetaNebula.IsObjectInNebula
+                and cls.GetDamage is MetaNebula.GetDamage)
+        _nebula_stock_by_type[cls] = k
+    return k
 
 
 _repair_bay_by_type: dict = {}

@@ -11268,12 +11268,13 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                 _radiation_driver = RadiationDriver(_profile.sample_for_object)
                 _nebula_tracker.env_listeners.append(
                     _radiation_driver.on_local_event)
+            # Two stages per tick, the nebula's first (native App layer
+            # Stage 4d, R2): the nebula step delivers its events at the end
+            # of its own effect-queue session (engine/appc/nebula_runtime);
+            # the damage kinds a delivery produces are held for the
+            # frame-end boundary below.
             for _tick_i in range(_sim_ticks_this_frame):
-                _nebula_tracker.update(
-                    _neb_set,
-                    _neb_set.GetClassObjectList(App.CT_SHIP),
-                    TICK_DT,
-                )
+                _nebula_tracker.update(_neb_set, TICK_DT)
                 _radiation_driver.update(
                     _neb_set.GetClassObjectList(App.CT_SHIP), TICK_DT,
                     shared=_nebula_tracker.ships_in_armed_nebula())
@@ -11281,11 +11282,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             # Shared nebula-state locals used by ALL nebula drivers
             # (thunder, hull-discharge, wake).  Computed once here so
             # each per-toggle block can read them without duplication.
-            player_id = id(player) if player is not None else None
-            in_neb = player_id is not None and any(
-                player_id in ships
-                for ships in _nebula_tracker._inside.values()
-            )
+            in_neb = (player is not None
+                      and _nebula_tracker.inside_any(player))
             _gt = App.g_kUtopiaModule.GetGameTime()
 
             # The radial profile at the player: hull sparks follow its

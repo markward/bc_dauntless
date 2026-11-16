@@ -151,6 +151,15 @@ class ShipClass(DamageableObject):
     # raises TypeError at the setter (native_combat.OwnedScalar).
     _ai_next_walk_due = native_combat.OwnedScalar(
         float, key="ai_next_walk_due")
+    # The sensor range a nebula scaled (nebula_runtime: the tracker's former
+    # `_sensor_saved` dict), OWNED by the row (native App layer Stage 4d
+    # Task 1; our design): saved flag and the base range to restore. The
+    # native nebula step reads the flag to restore a ship in a set with no
+    # nebula; the tracker's reset clears it on every row.
+    _nebula_sensor_saved = native_combat.OwnedScalar(
+        bool, key="nebula_sensor_saved")
+    _nebula_sensor_base = native_combat.OwnedScalar(
+        float, key="nebula_sensor_base")
     _insystem_warp_transit = native_combat.PresenceField()
     # The AI slot, mirrored as the row's has_ai (native App layer Stage 3c
     # Task 10, spec 5.2; our design): every write of `_ai` pushes whether it
@@ -295,6 +304,8 @@ class ShipClass(DamageableObject):
         self._target_angular_velocity_fraction = None
         self._turn_goal = None
         self._turn_goal_owns_setpoint = False
+        self._nebula_sensor_saved = False
+        self._nebula_sensor_base = 0.0
         self._current_speed: float = 0.0
         self._current_angular_velocity: TGPoint3 = TGPoint3(0.0, 0.0, 0.0)
         # Active in-system warp: a warp_flight.WarpFlight while the ship is

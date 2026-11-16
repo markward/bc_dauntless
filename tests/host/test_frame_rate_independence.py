@@ -98,9 +98,9 @@ def _run_at(monkeypatch, frame_dt, frames):
 
     real_neb, real_rad = NebulaTracker.update, RadiationDriver.update
 
-    def neb(self, pset, ships, dt, *a, **k):
+    def neb(self, pset, dt, *a, **k):
         record("nebula", dt)
-        return real_neb(self, pset, ships, dt, *a, **k)
+        return real_neb(self, pset, dt, *a, **k)
 
     def rad(self, ships, dt, *a, **k):
         record("radiation", dt)

@@ -55,6 +55,7 @@
 #include "dauntless/combat/render_feed.h"
 #include "dauntless/combat/articulation_step.h"
 #include "dauntless/combat/subsystem_step.h"
+#include "dauntless/combat/nebula_track.h"
 #include "dauntless/combat/tractor_force.h"
 #include "dauntless/combat/collision_frames.h"
 #include "dauntless/combat/collision_geometry.h"
@@ -20081,6 +20082,82 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_subsys_skip_counts_reset",
               [] { cb::subsystems::reset_skip_counts(); },
               "Zero THE SKIPS' process-wide counts.");
+        // ── The nebula tracker (nebula_track.h; native App layer Stage 4d
+        // Task 1) ──────────────────────────────────────────────────────────
+        // One NebulaTracker.update over a set: its members read from the
+        // set index (the `_objects` order, multiplicity kept; the record's
+        // ShipClass flag and row handle), the whole step natively, then its
+        // entries appended to the effect queue in emission order as the
+        // NEB_* kinds (their delivery is Python's: nebula_runtime). No
+        // Python runs in between: the member keys are borrowed only until
+        // the snapshot is copied into handles.
+        m.def("combat_nebula_step",
+              [](py::handle pset, double dt) {
+                  namespace nb = cb::nebula;
+                  namespace hq = dauntless::host;
+                  auto& ix = si::host().ix;
+                  std::vector<nb::NebulaMember> members;
+                  for (const si::Key k : ix.members(si::key_of(pset))) {
+                      nb::NebulaMember mb;
+                      if (const auto r = ix.record(k)) {
+                          mb.handle = r->handle;
+                          mb.ship = r->is_ship;
+                      }
+                      members.push_back(mb);
+                  }
+                  nb::NebulaSession s = nb::step(cb::mirror(), members, dt);
+                  hq::EffectQueue& q = hq::effect_queue();
+                  for (const nb::NebulaEntry& e : s.entries) {
+                      switch (e.kind) {
+                          case nb::NebulaEffect::ENTER:
+                              q.append_native(hq::EffectKind::NEB_ENTER,
+                                              e.nebula, e.ship,
+                                              hq::EffectBool{e.first},
+                                              e.hull, e.shield);
+                              break;
+                          case nb::NebulaEffect::ENV:
+                              q.append_native(hq::EffectKind::NEB_ENV,
+                                              e.nebula, e.ship);
+                              break;
+                          case nb::NebulaEffect::EXIT:
+                              q.append_native(hq::EffectKind::NEB_EXIT,
+                                              e.nebula, e.ship);
+                              break;
+                          case nb::NebulaEffect::RESTORE:
+                              q.append_native(hq::EffectKind::NEB_RESTORE,
+                                              e.ship);
+                              break;
+                          case nb::NebulaEffect::kCount:
+                              throw std::logic_error(
+                                  "nebula step: unknown queue entry");
+                      }
+                  }
+                  py::dict refusals;
+                  for (size_t i = 0; i < s.refusals.size(); ++i)
+                      refusals[nb::nebula_refusal_name(
+                          static_cast<nb::NebulaRefusal>(i))] =
+                          s.refusals[i];
+                  return refusals;
+              },
+              py::arg("pset"), py::arg("dt"),
+              "One native nebula tracker step over set `pset` for a tick of "
+              "`dt` (nebula_track.h): its entries appended to the effect "
+              "queue as NEB_ENTER / NEB_ENV / NEB_EXIT / NEB_RESTORE; "
+              "returns this call's refusals {reason: count}.");
+        m.def("combat_nebula_ships_in_armed",
+              [] { return cb::nebula::ships_in_armed(cb::mirror()); },
+              "The Object handles of the ships inside a nebula whose last "
+              "visit armed it (ships_in_armed_nebula), each once.");
+        m.def("combat_nebula_inside_any",
+              [](std::int64_t ship) {
+                  return cb::nebula::inside_any(cb::mirror(), ship);
+              },
+              py::arg("ship"),
+              "Whether Object handle `ship` is inside any tracked nebula.");
+        m.def("combat_nebula_reset",
+              [] { cb::nebula::reset(cb::mirror()); },
+              "NebulaTracker.reset: the tracker's state gone, every row's "
+              "nebula_sensor_saved cleared.");
         // ── The tractor force (tractor_force.h) ──────────────────────────
         // One step over Object handles (host order, -1 for a ship with no
         // row; None: the native roster, roster::handles_of), writing the

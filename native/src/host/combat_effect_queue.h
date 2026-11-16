@@ -76,6 +76,20 @@ enum class EffectKind : int {
     CLOAK_DONE,          // RB (cloak, 1 cloaked / 0 decloaked)
     REPAIR_CANNOT,       // RR (bay, member)  ET_REPAIR_CANNOT_BE_COMPLETED
     REPAIR_DONE,         // RR (bay, item)    discard, ET_REPAIR_COMPLETED
+    // The nebula tracker's kinds (native App layer Stage 4d Task 1, spec
+    // 2026-11-16-native-app-stage4d-main-design.md 2.1; combat
+    // nebula_track.h THE ENTRIES): delivered on ANY flush like the stage
+    // kinds, never held for a boundary, with NO deletion skip (the nebula
+    // kinds' gone rule, effect_queue.py: today's loop served every ship of
+    // its snapshot):
+    NEB_ENTER,           // RRBDD (nebula, ship, first sighting, hull,
+                         //  shield) ET_ENTERED_NEBULA, sensor scale, and
+                         //  on a first sighting the creation hit
+    NEB_ENV,             // RR (nebula, ship)  ET_ENVIRONMENT_DAMAGE, then
+                         //  the tracker's listeners
+    NEB_EXIT,            // RR (nebula, ship)  ET_EXITED_NEBULA, sensor
+                         //  restore
+    NEB_RESTORE,         // R (ship)           sensor restore
     // The damage kinds (spec 2026-11-02-native-damage-design.md M2, §4.3):
     // what a condition write and a hit REPORT, in today's synchronous order
     // minus nesting. Unlike the weapon kinds they are queued in both switch

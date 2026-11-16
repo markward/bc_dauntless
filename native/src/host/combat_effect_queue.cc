@@ -26,6 +26,10 @@ const char* effect_kind_name(EffectKind k) {
     case EffectKind::CLOAK_DONE: return "CLOAK_DONE";
     case EffectKind::REPAIR_CANNOT: return "REPAIR_CANNOT";
     case EffectKind::REPAIR_DONE: return "REPAIR_DONE";
+    case EffectKind::NEB_ENTER: return "NEB_ENTER";
+    case EffectKind::NEB_ENV: return "NEB_ENV";
+    case EffectKind::NEB_EXIT: return "NEB_EXIT";
+    case EffectKind::NEB_RESTORE: return "NEB_RESTORE";
     case EffectKind::COND_WATCH: return "COND_WATCH";
     case EffectKind::SUBSYS_EVENT: return "SUBSYS_EVENT";
     case EffectKind::REPAIR_ADD: return "REPAIR_ADD";
@@ -47,6 +51,10 @@ const char* effect_kind_operands(EffectKind k) {
     case EffectKind::CLOAK_DONE: return "RB";
     case EffectKind::REPAIR_CANNOT: return "RR";
     case EffectKind::REPAIR_DONE: return "RR";
+    case EffectKind::NEB_ENTER: return "RRBDD";
+    case EffectKind::NEB_ENV: return "RR";
+    case EffectKind::NEB_EXIT: return "RR";
+    case EffectKind::NEB_RESTORE: return "R";
     case EffectKind::COND_WATCH: return "RIDD";
     case EffectKind::SUBSYS_EVENT: return "RI";
     case EffectKind::REPAIR_ADD: return "R";

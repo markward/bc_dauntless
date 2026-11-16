@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dauntless/combat/nebula_density.h"
+#include "dauntless/combat/nebula_state.h"
 #include "dauntless/combat/profile_eval.h"
 #include "dauntless/combat/sensor_state.h"
 #include "dauntless/combat/torpedo_table.h"
@@ -364,6 +365,16 @@ enum class Field : int32_t {
     // (warp_state.tick_warp_states) reads them through the ship's
     // _warp_engine_subsystem ref: a ship with neither is never visited.
     dewarp_driving, transition_pending,
+    // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
+    // native nebula tracker, nebula_track.h). Object: a MetaNebula's
+    // `_damage` (hull, shields), as two doubles (native_combat.
+    // NebulaDamageField; [] until written); nebula_stock, a class flag: 1 for
+    // a MetaNebula whose class keeps the stock IsObjectInNebula and GetDamage
+    // (R5, decided per type at registration), else 0; and a ship's sensor
+    // range a nebula scaled, OWNED by the row (nebula_runtime, ShipClass.
+    // _nebula_sensor_saved / _nebula_sensor_base: the tracker's former
+    // `_sensor_saved` dict): saved flag and the base range to restore.
+    _damage, nebula_stock, nebula_sensor_saved, nebula_sensor_base,
     kCount
 };
 
@@ -550,6 +561,9 @@ struct ObjectRow {
     std::vector<std::string> art_detached;
     // The articulation state (Stage 3c Task 12; ArtShipState above).
     ArtShipState art;
+    std::vector<double> _damage;  // Stage 4d Task 1 (Field comment)
+    int64_t nebula_stock = 0, nebula_sensor_saved = 0;
+    double nebula_sensor_base = 0.0;
 };
 
 struct SubsystemRow {
@@ -859,6 +873,13 @@ public:
     SensorState& sensor_state() { return sensor_; }
     const SensorState& sensor_state() const { return sensor_; }
 
+    // The native nebula tracker's state (nebula_state.h), cleared with the
+    // mirror; and every Object row's nebula_sensor_saved back to 0 (the
+    // tracker's reset).
+    NebulaTrackerState& nebula_tracker() { return nebula_; }
+    const NebulaTrackerState& nebula_tracker() const { return nebula_; }
+    void clear_nebula_sensor_saved();
+
     // The live Object handle for a Python object id, or -1.
     int64_t find_by_obj_id(int64_t obj_id) const;
     // Whether find_by_obj_id finds Object row `handle` by its obj_id: off
@@ -1031,7 +1052,10 @@ private:
     template <class Fn>
     decltype(auto) visit(int64_t h, Kind want, Fn&& fn) const;
 
-    void clear_owned_state() { sensor_.clear(); }
+    void clear_owned_state() {
+        sensor_.clear();
+        nebula_.clear();
+    }
 
     const TransformStore& store_;
     Table<ObjectRow> objects_;
@@ -1044,6 +1068,7 @@ private:
     TorpedoTable torpedoes_;
     Globals globals_;
     SensorState sensor_;
+    NebulaTrackerState nebula_;
     uint64_t epoch_ = 0;
     uint64_t part_gen_ = 1;
     // SubsystemRow::held_offset_stamp's source: never reused, clear()

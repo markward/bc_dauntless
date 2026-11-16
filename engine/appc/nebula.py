@@ -22,6 +22,9 @@ class MetaNebula(Nebula):
     _spheres = native_combat.NativeField(native_combat.SPHERES, key="spheres")
     _fbm = native_combat.NativeField(native_combat.VEC3)
     _seed = native_combat.NativeField(native_combat.VEC3)
+    # (hull, shields), SetupDamage's: the native nebula tracker's GetDamage
+    # (native App layer Stage 4d Task 1; nebula_runtime).
+    _damage = native_combat.NebulaDamageField()
 
     def __init__(self, r=0.0, g=0.0, b=0.0, visibility=0.0, sensor_density=0.0,
                  internal_tex="", external_tex=""):
@@ -32,7 +35,7 @@ class MetaNebula(Nebula):
         self._internal_tex = internal_tex
         self._external_tex = external_tex
         self._spheres = []          # list of (x, y, z, radius)
-        self._damage = (0.0, 0.0)   # (hull, shields) — stored, unused
+        self._damage = (0.0, 0.0)   # (hull, shields): SetupDamage
         self._fbm = DEFAULT_FBM_DIALS
         self._seed = None               # lazily derived from first sphere
 

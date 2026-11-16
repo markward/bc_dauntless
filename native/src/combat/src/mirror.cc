@@ -263,6 +263,10 @@ constexpr FieldInfo kInfo[] = {
     {"chains_ok", Kind::Property, FieldType::I},
     {"dewarp_driving", Kind::Subsystem, FieldType::I},
     {"transition_pending", Kind::Subsystem, FieldType::I},
+    {"_damage", Kind::Object, FieldType::FloatList},
+    {"nebula_stock", Kind::Object, FieldType::I},
+    {"nebula_sensor_saved", Kind::Object, FieldType::I},
+    {"nebula_sensor_base", Kind::Object, FieldType::F},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -450,6 +454,7 @@ double* fptr(ObjectRow& r, Field f) {
         case Field::_mass: return &r._mass;
         case Field::_current_speed: return &r._current_speed;
         case Field::ai_next_walk_due: return &r.ai_next_walk_due;
+        case Field::nebula_sensor_base: return &r.nebula_sensor_base;
         default: return nullptr;
     }
 }
@@ -490,6 +495,8 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::has_ai: return &r.has_ai;
         case Field::has_target: return &r.has_target;
         case Field::alert_level: return &r.alert_level;
+        case Field::nebula_stock: return &r.nebula_stock;
+        case Field::nebula_sensor_saved: return &r.nebula_sensor_saved;
         default: return nullptr;
     }
 }
@@ -537,6 +544,7 @@ std::vector<double>* flptr(ObjectRow& r, Field f) {
     if (f == Field::_speed_setpoint) return &r._speed_setpoint;
     if (f == Field::_acceleration) return &r._acceleration;
     if (f == Field::_turn_goal) return &r._turn_goal;
+    if (f == Field::_damage) return &r._damage;
     return f == Field::_motion_vel ? &r._motion_vel : nullptr;
 }
 std::vector<int64_t>* idptr(ObjectRow& r, Field f) {
@@ -965,6 +973,7 @@ void Mirror::unregister_row(int64_t h) {
             if (it != by_obj_id_.end() && it->second == h) by_obj_id_.erase(it);
             release(objects_, h);
             sensor_.drop_object(h);
+            nebula_.drop_object(h);
             break;
         }
         case Kind::Subsystem:
@@ -1000,6 +1009,12 @@ void Mirror::clear() {
     rigs_.clear();
     rig_bad_.clear();
     clear_owned_state();
+    ++epoch_;
+}
+
+void Mirror::clear_nebula_sensor_saved() {
+    for (size_t i = 0; i < objects_.rows.size(); ++i)
+        if (objects_.live[i]) objects_.rows[i].nebula_sensor_saved = 0;
     ++epoch_;
 }
 

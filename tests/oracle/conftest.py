@@ -83,8 +83,7 @@ class OracleScene:
             host_loop._advance_combat(self._ships, TICK_DELTA)
             collisions.tick_collisions(TICK_DELTA)
             if self._nebula_tracker is not None:
-                self._nebula_tracker.update(
-                    self.pset, self.pset.GetClassObjectList(self.App.CT_SHIP), TICK_DELTA)
+                self._nebula_tracker.update(self.pset, TICK_DELTA)
             self.t += TICK_DELTA
 
     def run(self, seconds: float) -> None:
