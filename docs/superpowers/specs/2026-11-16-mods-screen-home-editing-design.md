@@ -63,7 +63,15 @@ file so the gate asks again) is not something a player can be expected to do.
 - **Esc.** Does nothing while there are unsaved changes (Quit closes the
   whole game, so Esc must not discard edits by quitting; the gate already
   ignores Esc); like Play when there are none. (Revised with Mark
-  2026-11-16; the first draft had Esc act as Quit.)
+  2026-11-16; the first draft had Esc act as Quit.) Esc comes from the PAGE
+  (`mods/esc`), never the host's raw key: a focused text field reverts and
+  blurs (`text_capture.js`), an open picker closes, and only then does Esc
+  reach Python.
+- **Write failure.** Every ship in a failed batch stays "changed" until a
+  later write succeeds, since earlier ships in the batch may already be on
+  disk.
+- **Unsaveable ships.** A mod ship with no `Foundation.ShipDef` attribute
+  stays read-only (the writer has nothing to address).
 - **Quit.** Exits without writing.
 
 ## Decided by Mark

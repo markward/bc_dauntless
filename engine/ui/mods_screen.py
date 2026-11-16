@@ -40,7 +40,11 @@ def _build_panel(mode: str, error: str = ""):
     from engine.ui.mods_screen_panel import ModsScreenPanel
     if mode == "home":
         # Home edits every mod ship (spec 2026-11-16 mods-screen-home-editing).
-        incomplete, readonly = list(ship_catalog.ships("mod")), []
+        # A ship with no Foundation.ShipDef attribute has nothing for the
+        # writer to address, so it stays read-only.
+        every = list(ship_catalog.ships("mod"))
+        incomplete = [r for r in every if r.shipdef_attr]
+        readonly = [r for r in every if not r.shipdef_attr]
     else:
         incomplete = ship_catalog.incomplete_ships()
         ids = {r.ship_id for r in incomplete}

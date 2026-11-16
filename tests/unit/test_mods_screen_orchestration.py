@@ -9,6 +9,7 @@ from engine.ui import mods_screen
 class _Rec:
     def __init__(self, ship_id):
         self.ship_id = ship_id
+        self.shipdef_attr = ship_id
         self.errors = ()
         self.missing = ("era",)
 
@@ -153,3 +154,12 @@ def test_write_rows_reports_any_row_failure_as_a_gate_write_error(monkeypatch):
     with pytest.raises(gate_writer.GateWriteError) as info:
         mods_screen._write_rows([WriteRow("M", "ShA", "ShA", {})])
     assert "ShA" in str(info.value) and "name 'x' is not defined" in str(info.value)
+
+
+def test_build_panel_home_keeps_unsaveable_ships_read_only(monkeypatch):
+    # No Foundation.ShipDef attribute = the writer has nothing to address.
+    a, b = _Rec("DCMPA"), _Rec("DCMPB")
+    a.shipdef_attr, b.shipdef_attr = "DCMPA", None
+    captured = _capture_panel_args(monkeypatch, [], [a, b])
+    mods_screen._build_panel("home")
+    assert captured["editable"] == [a] and captured["readonly"] == [b]

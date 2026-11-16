@@ -75,6 +75,8 @@ class ModsScreenPanel(Panel):
         self._error = error
         self._blocked = list(blocked)
         self._last_pushed: Optional[str] = None
+        self._dirty = True                  # snapshot needs rebuilding
+        self._unsynced: set = set()         # files a FAILED write batch attempted
         self._opening = self._write_answers_all()
         self.visible = True
 
@@ -92,13 +94,19 @@ class ModsScreenPanel(Panel):
     def invalidate(self) -> None:
         super().invalidate()
         self._last_pushed = None
+        self._dirty = True
 
     def handle_key_esc(self) -> None:
-        # Quit closes the game, so Esc never discards unsaved edits.
-        if self._mode == "home" and not self._changed():
-            self._outcome = "play"
+        """The pre-boot loop's raw Esc arrives even while a text field or a
+        picker has focus, so it is ignored: home mode takes Esc from the
+        page (the "esc" action), which first backs out of a field or menu."""
 
     def render_payload(self) -> Optional[str]:
+        # The snapshot costs O(rows x class members); rebuild it only after
+        # an event or invalidate, never per frame.
+        if not self._dirty and self._last_pushed is not None:
+            return None
+        self._dirty = False
         script = "setModsScreen(" + json.dumps(self._snapshot()) + ");"
         if script == self._last_pushed:
             return None
@@ -106,6 +114,12 @@ class ModsScreenPanel(Panel):
         return script
 
     def dispatch_event(self, action: str) -> bool:
+        self._dirty = True
+        if action == "esc":
+            # Quit closes the game, so Esc never discards unsaved edits.
+            if self._mode == "home" and not self._changed():
+                self._outcome = "play"
+            return True
         if action in ("continue", "skip", "play", "quit"):
             getattr(self, "_on_" + action)()
             return True
@@ -253,7 +267,8 @@ class ModsScreenPanel(Panel):
 
     def _changed(self) -> list:
         now = self._write_answers_all()
-        return [r for r in self._rows if r.editable and now[r.file] != self._opening[r.file]]
+        return [r for r in self._rows if r.editable
+                and (now[r.file] != self._opening[r.file] or r.file in self._unsynced)]
 
     def _write(self, rows: list) -> bool:
         """Write `rows` (WriteRow); False with the error line set on failure."""
@@ -261,8 +276,12 @@ class ModsScreenPanel(Panel):
             try:
                 self._writer(rows)
             except GateWriteError as exc:
+                # Rows before the failing one may be on disk already: keep
+                # every attempted ship "changed" so a later Play rewrites it.
+                self._unsynced.update(w.ship_id for w in rows)
                 self._error = str(exc)
                 return False
+        self._unsynced.difference_update(w.ship_id for w in rows)
         return True
 
     def _ready(self) -> bool:

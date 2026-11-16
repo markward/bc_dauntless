@@ -198,11 +198,9 @@ def done(ship_id, **over):
     return rec(ship_id, values=values, missing=(), **over)
 
 
-def test_home_mode_header_and_esc_plays():
+def test_home_mode_header():
     p = home(done("DCMPDone"))
     assert payload(p)["mode"] == "home" and payload(p)["header"] == "Mod Ships"
-    p.handle_key_esc()
-    assert p.outcome == "play"
 
 
 def test_home_rows_are_editable_and_tickable():
@@ -289,13 +287,6 @@ def test_home_write_error_keeps_screen_open_and_edits():
     assert p.outcome == "play" and payload(p)["error"] == ""
 
 
-def test_home_esc_plays_without_changes_and_is_ignored_with_them():
-    p = home(done("DCMPA"), writer=lambda rows: pytest.fail("must not write"))
-    ev(p, "set", "DCMPA", "playable", "0")
-    p.handle_key_esc()
-    assert p.outcome is None and row(p, "DCMPA")["playable"] is False
-
-
 def test_home_intro_and_gate_payload_keys():
     assert payload(home(done("DCMPA")))["intro"] == (
         "Every ship your installed mods add. Click any detail to change it; your changes "
@@ -364,3 +355,64 @@ def test_stock_class_role_conflict_blocks_continue_and_clears():
     ev(p, "set", "LCvoyagerZZ", "role", "tactical")
     assert row(p, "LCvoyagerZZ")["conflict"] == ""
     assert payload(p)["can_continue"] is True
+
+
+# ── final-review fixes ──────────────────────────────────────────────────
+def test_home_raw_esc_is_ignored_so_typing_can_be_backed_out():
+    # The pre-boot loop sees every Esc, even one pressed in a text field.
+    # Home mode takes Esc only from the page ("esc" action), which first
+    # closes a menu or backs out of a field.
+    p = home(done("DCMPA"))
+    p.handle_key_esc()
+    assert p.outcome is None
+
+
+def test_home_page_esc_plays_without_changes_and_is_ignored_with_them():
+    p = home(done("DCMPA"))
+    ev(p, "esc")
+    assert p.outcome == "play"
+    p = home(done("DCMPA"), writer=lambda rows: pytest.fail("must not write"))
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "esc")
+    assert p.outcome is None
+
+
+def test_page_esc_does_nothing_in_gate_mode():
+    p = gate(rec("DCMPA"))
+    ev(p, "esc")
+    assert p.outcome is None
+
+
+def test_snapshot_is_rebuilt_only_after_an_event_or_invalidate(monkeypatch):
+    p = home(done("DCMPA"))
+    p.render_payload()
+    calls = []
+    real = p._snapshot
+    monkeypatch.setattr(p, "_snapshot", lambda: calls.append(1) or real())
+    for _ in range(5):
+        assert p.render_payload() is None
+    assert calls == []
+    ev(p, "set", "DCMPA", "playable", "0")
+    assert p.render_payload() is not None and len(calls) == 1
+    p.invalidate()
+    assert p.render_payload() is not None and len(calls) == 2
+
+
+def test_home_failed_write_then_revert_rewrites_the_attempted_ships():
+    # A failed batch may have written some ships already; reverting on screen
+    # must still rewrite them, or the disk keeps a value the screen no longer shows.
+    batches = []
+
+    def writer(rows):
+        batches.append(sorted(w.ship_id for w in rows))
+        if len(batches) == 1:
+            raise GateWriteError("DCMPB: Permission denied")
+    p = home(done("DCMPA"), done("DCMPB"), writer=writer)
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "set", "DCMPB", "playable", "0")
+    ev(p, "play")
+    ev(p, "set", "DCMPA", "playable", "1")
+    ev(p, "set", "DCMPB", "playable", "1")
+    assert payload(p)["changed"] == 2
+    ev(p, "play")
+    assert p.outcome == "play" and batches == [["DCMPA", "DCMPB"], ["DCMPA", "DCMPB"]]

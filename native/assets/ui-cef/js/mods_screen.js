@@ -214,6 +214,15 @@ function msVariantMenu(input, file) {
     msShowMenu(input, html);
 }
 
+// Esc: the host's raw Esc is ignored by the panel. A focused text field never
+// gets here (text_capture.js reverts it, blurs it and stops the key), so this
+// closes an open picker first and otherwise tells Python ("esc": Play when
+// nothing is unsaved).
+document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || !MS.p) { return; }
+    if (MS.open) { msCloseMenu(); } else { msSend('esc'); }
+});
+
 document.addEventListener('click', function (ev) {
     if (!ev.target.closest('#ms-menu') && !(ev.target.classList && ev.target.classList.contains('ms-text--variant'))) { msCloseMenu(); }
 });
@@ -221,7 +230,7 @@ document.addEventListener('click', function (ev) {
 function setModsScreen(payload) {
     var root = document.getElementById('mods-screen');
     if (!root) { return; }
-    if (!payload) { root.style.display = 'none'; msCloseMenu(); return; }
+    if (!payload) { root.style.display = 'none'; msCloseMenu(); MS.p = null; return; }
     var reopen = MS.open && MS.open.field === 'era' ? MS.open : null;
     MS.p = payload;
     msRender();
