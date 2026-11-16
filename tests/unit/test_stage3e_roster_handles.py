@@ -218,7 +218,9 @@ def _trace(name, ai, monkeypatch):
         walk["roster"] = [id(o) for o, _ in got]
         walk["at"] = 0
         # Watched before the roster runs (a ship already watched is not
-        # wrapped again).
+        # wrapped again). A ship that joins a set during this pass is
+        # watched from the next pass on, so a walk of it in this pass is not
+        # seen (the old tick_ai spy saw it, as an out-of-roster tick).
         ai_walk_spy.watch_roster_walks(monkeypatch, [o for o, _ in got],
                                        walk_spy)
         try:

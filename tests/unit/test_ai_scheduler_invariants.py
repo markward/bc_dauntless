@@ -435,53 +435,12 @@ def test_the_autouse_reset_clears_the_implements_and_dispatch_caches():
         "a stand-in AI handler survives into unrelated later tests")
 
 
-def test_the_autouse_reset_clears_the_native_kind_cache(monkeypatch):
-    """The native walk's per-type handler-kind cache (Stage 5a Task 6a, spec
-    R9) and _DISPATCH_BY_TYPE are both per type: after the reset, a fresh
-    walk of a foreign type (the only kind that reaches _resolve_dispatch)
-    consults _resolve_dispatch again. A foreign type's kind is "foreign"
-    before and after, so the kind cache's own clear is shown by its release
-    (the next test)."""
-    from tests import conftest
-    resolved = []
-    real = ai_driver._resolve_dispatch
-
-    def counting(node_type):
-        resolved.append(node_type)
-        return real(node_type)
-    monkeypatch.setattr(ai_driver, "_resolve_dispatch", counting)
-
-    class _Foreign:
-        _status = US_ACTIVE
-        _has_focus = False
-        _contained_ai = None
-
-        def GetShip(self):
-            return None
-
-        def SetActive(self, *a):
-            pass
-
-        def SetInactive(self, *a):
-            pass
-
-    def handler(ai, game_time):
-        return US_ACTIVE
-    node = _Foreign()
-    ai_driver._DISPATCH_BY_TYPE[_Foreign] = handler
-    ai_driver.tick_ai(node, 0.0)
-    assert resolved == []                   # the handler is installed
-    conftest._reset_leakable_engine_globals()
-    ai_driver.tick_ai(node, 0.0)
-    assert resolved == [_Foreign], (
-        "the reset left the walk's kind or handler for a foreign type cached")
-    ai_driver._DISPATCH_BY_TYPE.pop(_Foreign, None)
-
-
 def test_the_autouse_reset_releases_the_node_types_the_walk_saw():
-    """The kind cache's strong references (plan P5) are dropped by the reset:
-    a test's own node class, walked once, is collectable after it. (A foreign
-    type's kind is always "foreign", so only its release shows the clear.)"""
+    """The native walk's per-type handler-kind cache (Stage 5a Task 6a, spec
+    R9) holds a strong reference to every node type it has seen (plan P5):
+    the reset drops them, so a test's own node class, walked once, is
+    collectable after it. (A kind never changes for a type, so the clear is
+    observable only through this release.)"""
     import gc
     import weakref
     from tests import conftest

@@ -10,17 +10,22 @@ nearest Python frame of it is ``ai_driver.tick_all_ai``'s (the forwarder
 into the roster). A script's own ``GetAI`` call has a script frame there,
 and is not a walk.
 
-Two more roster calls are told apart:
+Three more roster calls are told apart:
 
 * the frozen oracle's roster (``_tick_all_ai_python``,
   tests/helpers/ai_walker_oracle.py, installed by ``oracle.install``) makes
   the same call from its own frame: also a walk, so a test can run either
   roster;
+* a call answering None is no walk: the oracle's roster asks every ship,
+  an AI-less one included (the native roster skips that ship from its row
+  with no call);
 * a tree that ends ``US_DONE`` with ``_done_event_fired`` still false gets a
   second ``GetAI`` from either roster right after its walk, the
-  still-installed check, after the roster set ``_done_event_fired``. That
-  call (the same ship, the same roster pass, the flag flipped from false to
-  true since the walk's call) is not a walk.
+  still-installed check, made after the roster set ``_done_event_fired`` on
+  the WALKED AI. That call (the same ship, the same roster pass, the walked
+  AI's flag flipped from false to true since its walk call, whatever GetAI
+  answers now: the walked AI, or a successor a script installed) is not a
+  walk. The walked AI is held weakly.
 """
 from __future__ import annotations
 
@@ -39,7 +44,8 @@ _ORACLE_ROSTER_CODE = _oracle._tick_all_ai_python.__code__
 #: token -> on_walk, for the length of a test (MonkeyPatch.setitem), so a
 #: wrapper left on a ship that outlives the test reports to nobody.
 _ACTIVE: dict = {}
-#: The last roster-frame GetAI call: (roster pass, id(ship), fired flag).
+#: The last walk reported: (roster pass, id(ship), a weak reference to the
+#: AI that walk got, that AI's `_done_event_fired` then), or None.
 _LAST = [None]
 
 
@@ -50,6 +56,19 @@ def _roster_pass(code):
         import _dauntless_host
         return ("native", _dauntless_host.aitree_roster_count())
     return ("oracle", _oracle.ENTRIES["roster"])
+
+
+def _fired(ai):
+    return bool(getattr(ai, "_done_event_fired", False))
+
+
+def _weak(ai):
+    """A weak reference to `ai`, or a dead one for a type without weakref
+    support (whose post-walk check is then reported as a walk)."""
+    try:
+        return weakref.ref(ai)
+    except TypeError:
+        return lambda: None
 
 
 def _wrapper_for(ship, prev):
@@ -63,13 +82,19 @@ def _wrapper_for(ship, prev):
         code = sys._getframe(1).f_code
         if code is not _ROSTER_CODE and code is not _ORACLE_ROSTER_CODE:
             return ai
-        fired = bool(getattr(ai, "_done_event_fired", False)) \
-            if ai is not None else False
+        if ai is None:
+            return ai               # no AI: neither roster walks anything
         key = (_roster_pass(code), id(s))
         last = _LAST[0]
-        _LAST[0] = (key, fired)
-        if last is not None and last[0] == key and not last[1] and fired:
-            return ai               # the still-installed check, not a walk
+        if last is not None and last[0] == key and not last[2]:
+            walked = last[1]()
+            if walked is not None and _fired(walked):
+                # The post-walk check: the roster set the WALKED AI's
+                # `_done_event_fired` since its walk call, then asked again
+                # (whatever GetAI answers now, a successor included).
+                _LAST[0] = (key, last[1], True)
+                return ai
+        _LAST[0] = (key, _weak(ai), _fired(ai))
         for token in list(tokens):
             on_walk = _ACTIVE.get(token)
             if on_walk is not None:
