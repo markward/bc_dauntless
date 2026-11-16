@@ -4,7 +4,8 @@
 Each case builds the script's tree on a ship in a small scene (the ship
 carries the subsystems the smoke tests give it: hull, impulse engine, sensors,
 shields, phasers, torpedoes, warp engine; a second ship and a waypoint are the
-targets) and runs ``tests.helpers.ai_walk_diff.run_walk_diff`` for 120 ticks:
+targets; ``tests.helpers.sdk_ai_world``) and runs
+``tests.helpers.ai_walk_diff.run_walk_diff`` for 120 ticks:
 the call log into Python and the state of every node must agree tick for tick
 between the Python walker and the native one. The step also advances the
 ships' motion, as the smokes that run several ticks do, so the scripts see a
@@ -20,15 +21,12 @@ mission; the golden fights run real trees), ``test_bindings_smoke`` /
 (run through ``GameLoop`` rather than a walker scene; their scripts Intercept,
 Stay, GoForward and TurnToOrientation are cases here).
 """
-import gc
-import itertools
-import sys
-
 import pytest
 
 import App
 
 from tests.helpers import ai_walk_diff as awd
+from tests.helpers import sdk_ai_world
 
 try:
     import _dauntless_host as _h
@@ -60,139 +58,9 @@ def _game_and_sets():
     yield
     # The last side's world is finalised here, while the conditions' shared
     # instances are still registered (and before the per-test reset).
-    _retire_previous_side()
+    sdk_ai_world.retire_previous_side()
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
-
-
-def _retire_previous_side():
-    """Drop everything the previous side's world left behind, in the order
-    that lets it finalise cleanly.
-
-    * its sets, event handlers and condition groups (the per-test reset clears
-      the same tables): handlers and groups would hear this side's events,
-      and posting them allocates ids;
-    * its garbage, collected on a THROWAWAY id counter: a condition's teardown
-      allocates ids and would otherwise run inside this side at a
-      collector-timing-dependent point and shift every id after it;
-    * only then the SDK condition scripts' shared "internal instances" (one
-      per ship name in a module global, which a new condition would reuse with
-      the old verdict). Clearing them BEFORE the collection would make the old
-      conditions' finalisers raise KeyError on removing their own entry."""
-    from engine.appc import projectiles
-    from engine.appc.objects import ObjectGroup
-    from engine.core import ids
-    App.g_kSetManager._sets.clear()
-    App.g_kEventManager.RemoveAllBroadcastHandlers()
-    ObjectGroup._live.clear()
-    ObjectGroup._by_name.clear()
-    projectiles._active.clear()
-    projectiles._groups.clear()
-    projectiles._scan_mark_dirty()
-    import _dauntless_host
-    # The native walk state holds the last walk's nodes, and the
-    # out-of-action slot the last ship (the oracle's globals went with its
-    # install's undo).
-    _dauntless_host.aitree_release_walk_state()
-    # The id registry holds every TGObject strongly (the condition scripts'
-    # event wrappers among them, and through them the conditions); the
-    # per-test reset clears it too.
-    ids._registry.clear()
-    ids._weak_registry.clear()
-    side_counter = ids._counter
-    ids._counter = itertools.count(10 ** 9)
-    try:
-        for _ in range(3):
-            gc.collect()
-    finally:
-        ids._counter = side_counter
-    # Conditions that outlive the collection (the harness's instance-level
-    # wrappers keep a few reachable) give their reference back NOW, while the
-    # shared entry exists, and are told their finaliser has nothing to do.
-    mod = sys.modules.get("Conditions.ConditionIncomingTorps")
-    if mod is not None:
-        class _Retired:
-            def RemoveReference(self, *args):
-                pass
-        for obj in gc.get_objects():
-            if type(obj) is mod.ConditionIncomingTorps and not isinstance(
-                    obj.pInternal, _Retired):
-                obj.pInternal.RemoveReference(obj, obj.pCodeCondition)
-                obj.pInternal = _Retired()
-    for name, mod in list(sys.modules.items()):
-        if name.startswith("Conditions.") and isinstance(
-                getattr(mod, "g_dInternalInstances", None), dict):
-            mod.g_dInternalInstances.clear()
-
-
-def _launch_torpedo(pSet, announce=False):
-    """One hostile torpedo 100 GU ahead of Ours, closing at 50 GU/s."""
-    from engine.appc import projectiles
-    from engine.appc.math import TGPoint3
-    torp = projectiles.Torpedo()
-    torp.SetTranslateXYZ(0, 100, 0)
-    torp._velocity = TGPoint3(0, -50, 0)
-    projectiles.register(torp)
-    pSet.AddObjectToSet(torp, "Torp")
-    if announce:
-        projectiles._post_set_transition(torp, entered=True)
-
-
-def _world(target_y=400.0, torpedo=False):
-    """The shared scene: set "S" with ``Ours`` (fully equipped), ``Target``
-    `target_y` GU ahead (+Y), a waypoint ``WP1`` and, if asked, one hostile
-    torpedo inbound on ``Ours``."""
-    from engine.appc.ships import ShipClass
-    from engine.appc.subsystems import (
-        HullSubsystem, ShieldSubsystem, PhaserSystem, TorpedoSystem,
-        TorpedoAmmoType, ImpulseEngineSubsystem, SensorSubsystem,
-        WarpEngineSubsystem)
-    pSet = App.SetClass_Create()
-    pSet.SetName("S")
-    App.g_kSetManager._sets["S"] = pSet
-    ours = ShipClass()
-    ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
-    ours._hull.SetCritical(1)
-    ies = ImpulseEngineSubsystem("IES")
-    ies.SetMaxSpeed(120.0)
-    ies.SetMaxAccel(50.0)
-    ies.SetMaxAngularVelocity(0.5)
-    ies.SetMaxAngularAccel(0.3)
-    ours._impulse_engine_subsystem = ies
-    sensors = SensorSubsystem("Sensors")
-    sensors.SetMaxCondition(100.0)
-    sensors.SetCondition(100.0)
-    ours.SetSensorSubsystem(sensors)
-    shields = ShieldSubsystem("Sh")
-    for face in range(ShieldSubsystem.NUM_SHIELDS):
-        shields.SetMaxShields(face, 100.0)
-    # A whole write: the row owns the faces (Stage 3a), a read is a tuple.
-    shields._current_shields = [80.0] * ShieldSubsystem.NUM_SHIELDS
-    ours.SetShieldSubsystem(shields)
-    ours._phaser = PhaserSystem("P")
-    ours._phaser._parent_ship = ours
-    ours._torpedo_system = TorpedoSystem("T")
-    ours._torpedo_system._parent_ship = ours
-    ours._torpedo_system._ammo_by_slot = {
-        0: TorpedoAmmoType("Photon", launch_speed=19.0)}
-    ours._warp_engine_subsystem = WarpEngineSubsystem("WES")
-    pSet.AddObjectToSet(ours, "Ours")
-    target = ShipClass()
-    target.SetTranslateXYZ(0, target_y, 0)
-    target._hull = HullSubsystem("H")
-    target._hull.SetMaxCondition(1000.0)
-    pSet.AddObjectToSet(target, "Target")
-    wp = App.Waypoint_Create("WP1", "S", None)
-    wp.SetTranslateXYZ(1500.0, 300.0, 0.0)
-    if torpedo:
-        from engine.appc import projectiles
-        projectiles._active.clear()
-        projectiles._groups.clear()
-        projectiles._scan_mark_dirty()
-        _launch_torpedo(pSet)
-    return ours, target
 
 
 def _plain(module, setup=None):
@@ -319,10 +187,10 @@ def _scene(build_tree, target_y=400.0, torpedo=False, actions=None,
 
     def scene(mp):
         from tests.helpers.motion_stage import step_motion
-        _retire_previous_side()
+        sdk_ai_world.retire_previous_side()
         from engine.appc.time_slice import g_kAIManager
         g_kAIManager.clear()
-        ours, target = _world(target_y, torpedo)
+        (ours,), target = sdk_ai_world.world(target_y, torpedo)
         ours.SetAI(build_tree(ours, target))
         ships = [ours, target]
 
@@ -385,7 +253,7 @@ def _torp_out(ours):
 
 def _torp_in(ours):
     """... and another one comes in."""
-    _launch_torpedo(ours.GetContainingSet(), announce=True)
+    sdk_ai_world.launch_torpedo(ours.GetContainingSet(), announce=True)
 
 
 def _set_flag(node_name, value):
