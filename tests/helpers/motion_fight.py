@@ -114,7 +114,9 @@ def _motion_row(ship):
     online, output = subsystems.impulse_fractions(ies)
     em = _effective_motion(ship)
     consumed = d.get("_warp_consumed")
-    space = d.get("_angular_space")
+    # Owned since Stage 4d Task 4: through the descriptor, None while absent
+    # (as the dict read was).
+    space = a.get("_angular_space")
     speed = a.get("_current_speed")
     return ["motion", ship.GetName(),
             None if speed is None else _f(speed),
@@ -122,7 +124,7 @@ def _motion_row(ship):
             _vec(a.get("_drift_velocity")),
             _setpoint(d.get("_speed_setpoint")),
             _vec(a.get("_target_angular_velocity_setpoint")),
-            _vec(d.get("_angular_velocity")),
+            _vec(a.get("_angular_velocity")),
             None if space is None else int(space),
             _flight(ship),
             None if consumed is None else bool(consumed),

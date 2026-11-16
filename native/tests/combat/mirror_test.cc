@@ -933,6 +933,26 @@ TEST(MirrorTest, FloatListElementInPlace) {
                  std::invalid_argument);
 }
 
+// PhysicsObjectClass._angular_space is row-owned (Stage 4d Task 4): any
+// int round-trips exactly, any set_i of it marks it present, and clearing
+// the presence flag (Python's `del`) leaves the value to its writer.
+TEST(Mirror, AngularSpacePresence) {
+    Fixture f;
+    int64_t o = f.m.register_row(Kind::Object);
+    const ObjectRow* r = f.m.object(o);
+    for (int64_t v : {int64_t{5}, int64_t{-3}, INT64_MAX, int64_t{1}}) {
+        f.m.set_i(o, Field::_angular_space_set, 0);
+        f.m.set_i(o, Field::_angular_space, v);
+        EXPECT_EQ(r->_angular_space, v);
+        EXPECT_EQ(r->_angular_space_set, 1);
+    }
+    f.m.set_i(o, Field::_angular_space_set, 0);
+    EXPECT_EQ(r->_angular_space_set, 0);
+    EXPECT_EQ(r->_angular_space, 1);
+    EXPECT_STREQ(field_name(Field::_angular_space_set), "_angular_space_set");
+    EXPECT_EQ(field_kind(Field::_angular_space_set), Kind::Object);
+}
+
 // Kernel M's inputs (native motion phase 2, Task 2): every field round-trips
 // through its typed setter into the row the kernel reads, with its default
 // before any push.
@@ -944,6 +964,7 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     // Defaults: _angular_space is DIRECTION_WORLD_SPACE (getattr's default),
     // the vectors are unset, the setpoint empty, the ref none.
     EXPECT_EQ(r->_angular_space, 1);
+    EXPECT_EQ(r->_angular_space_set, 0);  // absent (Stage 4d Task 4)
     EXPECT_EQ(r->_current_angular_velocity_state, 0);
     EXPECT_TRUE(r->_speed_setpoint.empty());
     EXPECT_EQ(f.m.get_ref(o, Field::_impulse_engine_subsystem), -1);
@@ -972,6 +993,7 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     EXPECT_TRUE(same_bits(r->_speed_setpoint, sp));
     EXPECT_TRUE(same_bits(f.m.get_floats(o, Field::_speed_setpoint), sp));
     EXPECT_EQ(r->_angular_space, 0);
+    EXPECT_EQ(r->_angular_space_set, 1);  // any set_i is a write
     EXPECT_EQ(r->_static, 1);
     EXPECT_EQ(r->_stationary, 1);
     EXPECT_EQ(r->_insystem_warp_transit, 1);
@@ -1015,6 +1037,7 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     f.m.clear();
     int64_t o2 = f.m.register_row(Kind::Object);
     EXPECT_EQ(f.m.object(o2)->_angular_space, 1);
+    EXPECT_EQ(f.m.object(o2)->_angular_space_set, 0);
     EXPECT_EQ(f.m.object(o2)->_static, 0);
     EXPECT_TRUE(f.m.object(o2)->_speed_setpoint.empty());
 }

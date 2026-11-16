@@ -204,6 +204,7 @@ constexpr FieldInfo kInfo[] = {
     {"_max_angular_velocity", Kind::Subsystem, FieldType::F},
     {"_max_angular_accel", Kind::Subsystem, FieldType::F},
     {"_velocity_state", Kind::Object, FieldType::I},
+    {"_angular_space_set", Kind::Object, FieldType::I},
     {"_charge_per_second", Kind::Subsystem, FieldType::FloatList},
     {"_charge_accum", Kind::Subsystem, FieldType::F},
     {"shield_watch_ok", Kind::Subsystem, FieldType::I},
@@ -505,6 +506,7 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::_stationary: return &r._stationary;
         case Field::_insystem_warp_transit: return &r._insystem_warp_transit;
         case Field::_velocity_state: return &r._velocity_state;
+        case Field::_angular_space_set: return &r._angular_space_set;
         case Field::_target_angular_velocity_fraction_state:
             return &r._target_angular_velocity_fraction_state;
         case Field::turn_goal_owns_setpoint:
@@ -1133,6 +1135,10 @@ void Mirror::set_i(int64_t h, Field f, int64_t v) {
         int64_t* p = iptr(row, f);
         if (!p) bad("field not on this row", f);
         *p = v;
+        // A write of the owned _angular_space, Python's or native, makes it
+        // present (Stage 4d Task 4; Field::_angular_space_set).
+        if constexpr (std::is_same_v<std::decay_t<decltype(row)>, ObjectRow>)
+            if (f == Field::_angular_space) row._angular_space_set = 1;
     });
     ++epoch_;
 }

@@ -1,10 +1,11 @@
 """Every input the native motion kernel (kernel M, native motion phase 2)
 reads, written through to the native combat mirror
 (engine/appc/native_combat.py). The fields kernel M writes are OWNED by the
-row since Stage 3c (Task 5): the row is the only copy, a Python read is the
-row's value, and a writer writes a whole value (a read point is a copy);
-the kernel's other inputs are pushed copies kept current by their
-descriptors.
+row since Stage 3c (Task 5), and so are `_angular_velocity` /
+`_angular_space` since Stage 4d Task 4 (the native warp-state step writes
+them): the row is the only copy, a Python read is the row's value, and a
+writer writes a whole value (a read point is a copy); the kernel's other
+inputs are pushed copies kept current by their descriptors.
 
 Each test writes through the real setter (or the engine's own in-place
 writer) and reads the row back with combat_dump. Floats compare by
@@ -93,7 +94,8 @@ def _ship_expect(ship):
         out[name + "_state"] = state
     out["_current_speed"] = float(ship._current_speed).hex()
     out["_speed_setpoint"] = _setpoint(d.get("_speed_setpoint"))
-    out["_angular_space"] = int(d.get("_angular_space", 1))
+    # Owned (Stage 4d Task 4): the exact int, the row's 1 while absent.
+    out["_angular_space"] = int(getattr(ship, "_angular_space", 1))
     out["_static"] = 1 if d["_static"] else 0
     out["_stationary"] = 1 if d["_stationary"] else 0
     out["_insystem_warp_transit"] = (
@@ -182,8 +184,9 @@ def test_each_motion_input_is_pushed_on_write():
 def test_point_or_none_states():
     """The owned points (Stage 3c) take a TGPoint3, or None where optional;
     anything else raises TypeError at the setter and changes nothing (no
-    state 2 from Python, no drop). `_angular_velocity`, a pushed input, still
-    mirrors a non-TGPoint3 as state 2."""
+    state 2 from Python, no drop). `_angular_velocity` too, owned since
+    Stage 4d Task 4 (before it a pushed input mirroring a non-TGPoint3 as
+    state 2)."""
     ship = App.ShipClass_Create("Points")
     assert "_drift_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     assert ship._drift_velocity is None
@@ -200,12 +203,11 @@ def test_point_or_none_states():
     assert _dump(ship)["_drift_velocity_state"] == 0
     assert "_nslot" in ship.__dict__
     for name in POINTS:
-        if name == "_angular_velocity":
+        setattr(ship, name, TGPoint3(0.5, 0.0, 0.0))
+        with pytest.raises(TypeError):
             setattr(ship, name, (0.0, 0.0, 0.0))
-            assert _dump(ship)[name + "_state"] == 2
-        else:
-            with pytest.raises(TypeError):
-                setattr(ship, name, (0.0, 0.0, 0.0))
+        assert _dump(ship)[name + "_state"] == 1
+        assert _hex(_dump(ship)[name]) == _hex((0.5, 0.0, 0.0))
         setattr(ship, name, TGPoint3(0.0, 0.0, 0.0))
         assert _dump(ship)[name + "_state"] == 1
     assert "_nslot" in ship.__dict__
@@ -221,7 +223,7 @@ def test_absent_optional_fields_read_like_plain_attributes():
     has no `del`."""
     from engine.appc.objects import PhysicsObjectClass
     ship = App.ShipClass_Create("Absent")
-    assert "_angular_space" not in ship.__dict__
+    assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert getattr(ship, "_angular_space", 7) == 7
     assert not hasattr(ship, "_angular_space")
     assert ship._drift_velocity is None
@@ -263,13 +265,17 @@ def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
     from engine.rocks.rock import RockClass, maybe_become_rock
     world = PhysicsObjectClass.DIRECTION_WORLD_SPACE
     ship = App.ShipClass_Create("Spaceless")
-    assert "_angular_space" not in ship.__dict__
+    assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert _dump(ship)["_angular_space"] == world
     ship.SetGenus(App.GENUS_ASTEROID)
     assert maybe_become_rock(ship)
     assert isinstance(ship, RockClass)
-    assert ship.__dict__["_angular_space"] == world
+    # Through the descriptor (owned since Stage 4d Task 4): present, WORLD,
+    # no dict copy.
+    assert "_angular_space" not in ship.__dict__  # owned-guard: the row owns it
+    assert ship._angular_space == world
     assert _dump(ship)["_angular_space"] == world
+    assert _dump(ship)["_angular_space_set"] == 1
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1),
                             PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     assert _dump(ship)["_angular_space"] == \

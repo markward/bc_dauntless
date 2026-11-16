@@ -298,21 +298,36 @@ TEST(MotionStep, DriftWritesOnlyPose) {
     EXPECT_TRUE(refused_one(w.step({a}), 0, MotionReason::FallBack));
 }
 
-TEST(MotionStep, UnrepresentableAngularSpace) {
-    // _angular_space is pushed as Python's own test, `value == 0` (0 model,
-    // 1 world), for an int or a bool; anything else (0.5, "0") is 2, and a
-    // spinning drifter with it is refused (Task 5, Review Focus 4; a
-    // refusal since Stage 3c).
-    World w;
-    const int64_t a = w.ship();
-    w.m.set_fv(a, Field::_angular_velocity, {0.0, 0.0, 0.5});
-    w.m.set_i(a, Field::_angular_space, 2);
-    const MotionResult r = w.step({a});
-    EXPECT_TRUE(refused_one(r, 0, MotionReason::Unrepresentable));
-    EXPECT_EQ(w.rot(0)[0], 1.0);         // nothing written
-    // Not spinning: the frame is never read, so the row is ours.
-    w.m.set_fv(a, Field::_angular_velocity, {0.0, 0.0, 0.0});
-    EXPECT_EQ(w.step({a}).stop, MotionStop::Done);
+TEST(MotionStep, AnyIntAngularSpace) {
+    // _angular_space is the exact int Python wrote (owned by the row since
+    // Stage 4d Task 4; before it, Python's `value == 0` was pushed as 0/1
+    // and anything else refused): 0 spins in MODEL space, every other int
+    // in WORLD space, Python's own `== MODEL_SPACE`, never refused.
+    auto spun = [](int64_t space) {
+        World w;
+        const int64_t a = w.ship();
+        w.m.set_fv(a, Field::_angular_velocity, {0.3, 0.0, 0.5});
+        w.m.set_i(a, Field::_angular_space, space);
+        EXPECT_EQ(w.step({a}).stop, MotionStop::Done);
+        return w.rot(0);
+    };
+    const auto world = spun(1);
+    for (int64_t v : {int64_t{2}, int64_t{-3}, INT64_MAX, INT64_MIN})
+        EXPECT_EQ(spun(v), world) << v;
+    // Identity rotation: the two frames agree on R, so set R off identity
+    // to tell them apart.
+    auto spun_rotated = [](int64_t space) {
+        World w;
+        const int64_t a = w.ship();
+        w.store.set_rotation(w.xf[0].first, w.xf[0].second,
+                             {0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0});
+        w.m.set_fv(a, Field::_angular_velocity, {0.3, 0.0, 0.5});
+        w.m.set_i(a, Field::_angular_space, space);
+        EXPECT_EQ(w.step({a}).stop, MotionStop::Done);
+        return w.rot(0);
+    };
+    EXPECT_NE(spun_rotated(0), spun_rotated(1));
+    EXPECT_EQ(spun_rotated(7), spun_rotated(1));
 }
 
 TEST(MotionStep, SignedZeroRotation) {

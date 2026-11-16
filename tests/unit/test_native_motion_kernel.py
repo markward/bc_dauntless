@@ -919,7 +919,7 @@ def test_setpointless_drift_with_angular_space_absent():
     _rotate(ship)
     ship._angular_velocity = TGPoint3(0.4, -0.2, 0.9)
     ship.SetVelocity(TGPoint3(0.1, 0.0, -0.3))
-    assert "_angular_space" not in ship.__dict__
+    assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert _h.combat_dump(_slot(ship))["_angular_space"] == 1
     before = _state(ship)
     _differential([ship], ticks=4, dt=0.5)

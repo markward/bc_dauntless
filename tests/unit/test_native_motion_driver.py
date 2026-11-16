@@ -531,15 +531,6 @@ def _odd_scene(write):
     return build
 
 
-def _space(value):
-    def write(ship):
-        ship._speed_setpoint = None
-        ship._target_angular_velocity_setpoint = None
-        _drifting(ship)
-        ship._angular_space = value
-    return write
-
-
 _ODD = {
     "frame_string_0": lambda s: setattr(
         s, "_speed_setpoint", (3.0, TGPoint3(0.2, 1.0, -0.1), "0")),
@@ -548,16 +539,14 @@ _ODD = {
     "speed_int_on_a_bare_ship": None,
     "speed_bool": lambda s: setattr(
         s, "_speed_setpoint", (True, TGPoint3(0.2, 1.0, -0.1), MODEL)),
-    "angular_space_half": _space(0.5),
-    "angular_space_string_0": _space("0"),
 }
 
 
 @pytest.mark.parametrize("case", sorted(_ODD))
 def test_odd_values_are_refused(case):
     """Review Focus 4: values the mirror cannot represent as Python would
-    read them (a speed that is not a float, a frame or angular space that is
-    not an int) are refused: the odd ship holds still, counted
+    read them (a speed that is not a float, a frame that is not an int) are
+    refused: the odd ship holds still, counted
     motion_refusals["unrepresentable"] each tick, and its neighbours fly as
     the oracle flies them."""
     write = _ODD[case]
@@ -584,24 +573,54 @@ def test_odd_values_are_refused(case):
                 assert native[t][i] == python[t][i], (t, i)
 
 
+@pytest.mark.parametrize("value", [0.5, "0", None, 2 ** 70])
+def test_an_odd_angular_space_raises_at_the_setter(value):
+    """`_angular_space` is an owned int since Stage 4d Task 4 (our design):
+    a value that is not an int (0.5, "0", None) or does not fit the int64
+    row raises TypeError at the assignment and changes nothing, so the ship
+    keeps the frame it had and is never refused (before it, such a value
+    was mirrored as 2 and kernel M refused the row: test_odd_values_are_
+    refused's old angular-space cases)."""
+    def build():
+        pSet = _set("S")
+        ships = [_ship("Before", pSet, (0.01, 0.0, 0.0)),
+                 _ship("Odd", pSet, (0.0, 0.01, 0.0))]
+        for s in ships:
+            _fly(s)
+        odd = ships[1]
+        odd._speed_setpoint = None
+        odd._target_angular_velocity_setpoint = None
+        _drifting(odd)
+        with pytest.raises(TypeError):
+            odd._angular_space = value
+        assert odd._angular_space == MODEL
+        return ships
+    counts = _both(build, ticks=3)
+    assert _refusals(counts) == {}, counts
+
+
 def test_odd_value_encodings():
-    """What the mirror holds: `_angular_space` is Python's own test's answer
-    (0 model, 1 world) for an int or a bool, of any size (a huge int no
-    longer drops the row), and 2 for anything else; a speed setpoint whose
-    speed is not a float or whose frame is not a number is unrepresentable
-    (six zeros). The audit agrees with each."""
+    """What the mirror holds: `_angular_space` is the exact int written
+    (owned since Stage 4d Task 4; a bool or an integral float as its int),
+    anything else raising TypeError at the setter with the row unchanged; a
+    speed setpoint whose speed is not a float or whose frame is not a
+    number is unrepresentable (six zeros). The audit agrees with each."""
     pSet = _set("S")
     ship = _ship("Enc", pSet, (0.0, 0.0, 0.0))
 
     def dump():
         return _h.combat_dump(ship.__dict__["_nslot"])
 
-    for value, held in ((0, 0), (1, 1), (False, 0), (True, 1), (5, 1),
-                        (-3, 1), (2 ** 70, 1), (0.0, 2), (0.5, 2), ("0", 2),
-                        (None, 2)):
+    for value, held in ((0, 0), (1, 1), (False, 0), (True, 1), (5, 5),
+                        (-3, -3), (2 ** 62, 2 ** 62), (0.0, 0), (7.0, 7)):
         ship._angular_space = value
         assert dump()["_angular_space"] == held, value
-        assert "_nslot" in ship.__dict__
+        assert ship._angular_space == held and \
+            type(ship._angular_space) is int, value
+    for value in (2 ** 70, 0.5, "0", None):
+        with pytest.raises(TypeError):
+            ship._angular_space = value
+        assert dump()["_angular_space"] == 7, value
     d = TGPoint3(0.0, 1.0, 0.0)
     for sp, ok in (((1.5, d, 0), True), ((1.5, d, 1.0), True),
                    ((1.5, d, True), True), ((float("nan"), d, 0), True),
@@ -876,7 +895,7 @@ def test_stage_rows_split_the_driver_cost():
 def test_a_refusal_says_so_once(capsys):
     """The first refusal of a reason logs once; later ones stay quiet and
     are counted."""
-    _odd_scene(_space(0.5))()
+    _odd_scene(_ODD["frame_string_0"])()
     nm.reset()
     nc._logged_once.discard(("motion-refusal", "unrepresentable"))
     capsys.readouterr()

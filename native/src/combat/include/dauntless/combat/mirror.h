@@ -205,7 +205,9 @@ enum class Field : int32_t {
     // point's setter never writes it), written by set_fv from 0, 3 or 4
     // doubles; _speed_setpoint as a FloatList
     // ([] None, [speed, dx, dy, dz, frame], or 6 zeros: unrepresentable);
-    // _angular_space (row default 1, DIRECTION_WORLD_SPACE); _static,
+    // _angular_space (row default 1, DIRECTION_WORLD_SPACE; owned since
+    // Stage 4d Task 4, the exact int Python wrote, kernel M reading 0 as
+    // MODEL and any other int as WORLD, Python's `== MODEL_SPACE`); _static,
     // _stationary; _insystem_warp_transit (1 while a flight is set);
     // and _impulse_engine_subsystem. Subsystem:
     // PoweredSubsystem._power_percentage_wanted and ImpulseEngineSubsystem's
@@ -227,6 +229,13 @@ enum class Field : int32_t {
     // a TGPoint3, so only a direct native write makes a 2. Kernel M's drift
     // reads `v.x` only on a 1.
     _velocity_state,
+    // Object: whether PhysicsObjectClass._angular_space is SET (1) or
+    // absent (0, the row value then 1: DIRECTION_WORLD_SPACE, its reader's
+    // getattr default). Owned by the row since Stage 4d Task 4 (our design;
+    // native_combat.AngularSpaceField): any set_i of _angular_space sets it
+    // (a native write is a write); only Python's `del` clears it, writing
+    // _angular_space back to 1 first. No kernel reads it.
+    _angular_space_set,
     // Shields native (phase 6 A1, Task 3; subsystem_step.h THE SHIELD
     // PIECE). Subsystem: ShieldSubsystem._charge_per_second (written IN
     // PLACE by SetShieldChargePerSecond, which pushes the whole list) and
@@ -566,6 +575,7 @@ struct ObjectRow {
     int64_t _impulse_engine_subsystem = -1;
     int64_t _warp_engine_subsystem = -1;
     int64_t _velocity_state = 0;
+    int64_t _angular_space_set = 0;  // Field comment above
     // The motion law's inputs (Field comment above).
     std::vector<double> _motion_vel;
     Vec3 _target_angular_velocity_fraction{0, 0, 0};

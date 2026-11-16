@@ -441,12 +441,11 @@ void drift_step(const ObjectRow& o, const Vec3& pos, const Mat3& R, double dt,
     if (rate == 0.0) refuse(MotionReason::FallBack);
     const Vec3 axis{w[0] / rate, w[1] / rate, w[2] / rate};
     const Mat3 D = make_rotation(rate * dt, axis);
-    // `getattr(obj, "_angular_space", WORLD) == MODEL_SPACE`: the row holds
-    // that test's answer for an int or a bool (0 model, 1 world); any other
-    // value (0.5, "0") is 2, which only Python could compare: refused
-    // (native_combat AngularSpaceField).
-    if (o._angular_space != 0 && o._angular_space != 1)
-        refuse(MotionReason::Unrepresentable);
+    // `getattr(obj, "_angular_space", WORLD) == MODEL_SPACE`: the row owns
+    // the exact int Python wrote (Stage 4d Task 4; its setter takes ints
+    // only, native_combat.AngularSpaceField), and holds 1 (WORLD, the
+    // getattr default) while it is absent, so the test is the row's `== 0`
+    // for every value.
     p.rot = o._angular_space == kModelSpaceI ? mult(R, D) : mult(D, R);
     p.rot_set = true;
 }

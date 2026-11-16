@@ -21,7 +21,10 @@ class RockClass(ShipClass):
         d = self.__dict__
         d.setdefault("_model_override", None)
         d.setdefault("_rock_family", "silicate")
-        d.setdefault("_angular_space", PhysicsObjectClass.DIRECTION_WORLD_SPACE)
+        # Through the descriptor: the row owns _angular_space (Stage 4d Task
+        # 4), so a dict setdefault would hide a copy the row never sees.
+        if not hasattr(self, "_angular_space"):
+            self._angular_space = PhysicsObjectClass.DIRECTION_WORLD_SPACE
         d.setdefault("_rock_generation", 0)
         self._ai = None
         # Spec §1: "Shield maxima are zeroed so shields_block is false" --

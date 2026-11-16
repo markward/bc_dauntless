@@ -659,8 +659,12 @@ class PhysicsObjectClass(ObjectClass):
     # scripted spin a drifter flies (rebound by SetAngularVelocity), the
     # frame it was set in (absent until then: the row's default is
     # DIRECTION_WORLD_SPACE, getattr's default in the drift step) and
-    # SetStatic's flag.
-    _angular_velocity = native_combat.NativeField(native_combat.POINT_OR_NONE)
+    # SetStatic's flag. The spin and its frame are OWNED by the row since
+    # native App layer Stage 4d Task 4 (our design: the native warp-state
+    # step writes them, no write-back): a read of the spin is a fresh
+    # TGPoint3 or None, a write a whole TGPoint3 or None (OwnedPoint); the
+    # frame is an owned int that keeps its absent state (AngularSpaceField).
+    _angular_velocity = native_combat.OwnedPoint(optional=True)
     _angular_space = native_combat.AngularSpaceField()
     _static = native_combat.NativeField(bool)
 

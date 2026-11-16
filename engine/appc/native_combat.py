@@ -131,11 +131,13 @@ RGBA = "rgba"
 OFFSET = "offset"
 #: NativeField type for MetaNebula ``_spheres``: a list of (x, y, z, r).
 SPHERES = "spheres"
-#: NativeField type for a TGPoint3-or-None the motion kernel reads (kernel M:
-#: ShipClass._current_angular_velocity, _drift_velocity,
-#: _target_angular_velocity_setpoint; PhysicsObjectClass._angular_velocity).
-#: None pushes [] (state 0), a TGPoint3 [x, y, z] (state 1), anything else
-#: [0.0] * 4 (state 2: unrepresentable, kernel M refuses the row: Stage 3c).
+#: NativeField type for a TGPoint3-or-None the motion kernel reads (kernel M).
+#: No engine field uses it since Stage 4d Task 4: ShipClass's
+#: _current_angular_velocity, _drift_velocity and
+#: _target_angular_velocity_setpoint (Stage 3c) and
+#: PhysicsObjectClass._angular_velocity (4d) are OwnedPoints. None pushes
+#: [] (state 0), a TGPoint3 [x, y, z] (state 1), anything else [0.0] * 4
+#: (state 2: unrepresentable, kernel M refuses the row: Stage 3c).
 #: Never drops the row. The row keeps ``<name>_state`` beside the vector.
 #: KNOWN, NOT GUARDED: a TGPoint3's components are float()ed, so a string
 #: written straight into one (``p.x = "1"``) mirrors as a number where
@@ -2030,12 +2032,12 @@ class NativeFloatList(NativeField):
 
 class NativeOptionalField(NativeField):
     """A mirrored attribute that may be ABSENT from the instance (its readers
-    use ``getattr(obj, name, default)``: ShipClass._drift_velocity,
-    PhysicsObjectClass._angular_space). Without a __get__ the class's
-    descriptor itself would answer such a read, so this one reads the
-    instance dict and raises AttributeError when the name is absent, as a
-    plain attribute would. `absent` is the value the row holds meanwhile
-    (the readers' default); ``del`` pushes it again."""
+    use ``getattr(obj, name, default)``; NativeClassDefault's fields).
+    Without a __get__ the class's descriptor itself would answer such a
+    read, so this one reads the instance dict and raises AttributeError
+    when the name is absent, as a plain attribute would. `absent` is the
+    value the row holds meanwhile (the readers' default); ``del`` pushes it
+    again."""
 
     def __init__(self, type_, absent) -> None:
         super().__init__(type_)
@@ -2227,27 +2229,98 @@ class TurnGoalField(NativeField):
 _NUMBERS = (int, float, bool)
 
 
-class AngularSpaceField(NativeOptionalField):
+class AngularSpaceField(OwnedScalar):
     """PhysicsObjectClass._angular_space, the frame a drifter's spin was set
-    in. Its one reader, the drift step (kernel M; frozen Python copy
+    in: an owned int (native App layer Stage 4d Task 4; our design), so a
+    native writer (the warp-state step) writes the row with no write-back.
+    Its one reader, the drift step (kernel M; frozen Python copy
     oracle_motion.drift_step), tests ``getattr(obj, "_angular_space",
-    DIRECTION_WORLD_SPACE) == DIRECTION_MODEL_SPACE``, so the row holds that
-    test's answer: 0 (model) or 1 (world) for an int or a bool, exact for
-    any size. Anything else (0.5, "0": an int() would read model where
-    Python's == reads world) is 2, unrepresentable: kernel M refuses a
-    spinning drifter's row (Stage 3c; native motion phase 2, Task 5, Review
-    Focus 4). Never drops the row; every value is representable, so a
-    write is never checked."""
+    DIRECTION_WORLD_SPACE) == DIRECTION_MODEL_SPACE``; the row holds the
+    exact int (OwnedScalar(int): an int, a bool or an integral float within
+    int64, stored as int(value); anything else raises TypeError at the
+    assignment), and kernel M reads 0 as MODEL, any other as WORLD.
 
-    _total = True
+    It keeps the ABSENT state the old NativeOptionalField had: never written
+    (or ``del``-ed), a read raises AttributeError as a plain attribute's,
+    and the row holds 1 (WORLD, the reader's default) with its presence
+    flag ``_angular_space_set`` 0. Any write sets the flag (mirror.cc
+    set_i, so a native write is a write too); ``del`` writes 1 back, then
+    clears it. forget_rows hands back the exact int, or nothing for an
+    absent one. With no row, or the mirror off, it is a plain __dict__
+    attribute (a ``del`` while off reaches only the dict)."""
 
     def __init__(self) -> None:
-        super().__init__(int, absent=1)
+        super().__init__(int)
+        self._absent = 1
+        self._set_fid = None
 
-    def _encode(self, value):
-        if type(value) is int or type(value) is bool:
-            return 0 if value == 0 else 1
-        return 2
+    def _present(self, h) -> bool:
+        """Row `h`'s presence flag (ValueError: a stale handle)."""
+        f = self._set_fid
+        if f is None:
+            f = self._set_fid = (_fid("_angular_space_set"),
+                                 _push_code("PUSH_INT"))
+        return bool(_h.combat_get_scalar(h, f[0], f[1]))
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        if _enabled:
+            h = d.get("_nslot")
+            if h is not None:
+                try:
+                    return self._read(h)
+                except ValueError:
+                    pass            # a stale handle: the dict copy, if any
+        try:
+            return d[self._name]
+        except KeyError:
+            return self._off_row(d)
+
+    def _read(self, h):
+        """The row's int, or AttributeError while absent (ValueError:
+        stale)."""
+        if not self._present(h):
+            raise AttributeError(self._name)
+        return super()._read(h)
+
+    def _hand_back(self, obj, h) -> None:
+        try:
+            super()._hand_back(obj, h)
+        except AttributeError:
+            pass                    # absent: it stays absent
+
+    def __delete__(self, obj) -> None:
+        d = obj.__dict__
+        h = d.get("_nslot") if _enabled else None
+        if h is None:
+            try:
+                del d[self._name]
+            except KeyError:
+                raise AttributeError(self._name) from None
+            return
+        if _get_ident() != _MAIN_IDENT:
+            _queue_push(obj, _delete_owned_queued, self, self._name)
+            return
+        self._delete_row(obj, h)
+
+    def _delete_row(self, obj, h) -> None:
+        if not self._present(h):
+            raise AttributeError(self._name)
+        _h.combat_set_i(h, _fid(self._key), self._absent)
+        _h.combat_set_i(h, self._set_fid[0], 0)
+
+
+def _delete_owned_queued(obj, field) -> None:
+    h = obj.__dict__.get("_nslot")
+    if _enabled and h is not None:
+        try:
+            field._delete_row(obj, h)
+        except AttributeError:
+            pass                    # absent at the drain: nothing to delete
+    else:
+        obj.__dict__.pop(field._name, None)
 
 
 class PresenceField(NativeField):
