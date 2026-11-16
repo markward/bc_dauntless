@@ -28,6 +28,13 @@
 // them). Inside they are the same dicts and lists the Python bodies
 // mutated, so ordering, snapshot, dedupe and prune semantics are unchanged
 // (our design; the differential proves it).
+//
+// Known differences from the Python bodies (our design, accepted): to keep
+// the locals of an escaping error alive as long as Python's traceback does,
+// the C walk links a synthetic frame (file events.py, line 0, function
+// _dispatch) into the traceback. (1) frame.clear() on it does not release
+// those locals, as it would on a real frame; (2) the traceback logged for
+// such an error lacks the _dispatch frame lines Python's would show.
 #pragma once
 
 #include <Python.h>

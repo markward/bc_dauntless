@@ -215,6 +215,11 @@ phases 0-5a took about three days).
    getters) is built on `ws/native-app-stage4a-getters`, not merged, not
    live-checked. 4b-4d are next** (spec
    `2026-11-15-native-app-stage4a-getters-design.md`).
+   **Event-bus stream (4d): built on `ws/native-app-stage4d-events`
+   (parallel, not merged, not live-checked, no perf capture): C++ owns the
+   handler tables, the chain/dispatch/registration loops are C, differential
+   green at 10,000 seeds** (spec `2026-11-15-native-app-stage4d-event-bus-design.md`
+   §6).
 5. **AI glue.** The tree walk is already native; what is left is the Python
    node objects and the forwarders. Re-measure after stage 4 before
    committing to it.

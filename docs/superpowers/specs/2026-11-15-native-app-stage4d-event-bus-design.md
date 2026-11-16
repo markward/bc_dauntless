@@ -28,3 +28,22 @@ The differential (§2.1) is the authority. Focused existing files per task (reco
 
 ## 5. Exit
 All five parts in C (tables C++-owned); the differential green over ≥ 10,000 seeded sequences plus the stock scenes; replaced bodies deleted; no golden or A/B expectation moved. Measurement after the post-4d full gate (Mark's ruling).
+
+## 6. Outcome (2026-11-16)
+Built on `ws/native-app-stage4d-events`; not merged, not live-checked.
+
+**Commits** (ledger): `7dc702f63` oracle + fuzz differential; `afa33106c` differential reaches populated dispatch and every branch; `7d24ea8e2` deep chains run in a child interpreter; `8b98903ed` instance chain in C; `4efbc3d11` `AddEvent`/dispatch in C; `b1344ca76` registration in C; `65c19408c` C++ owns the tables.
+
+**Deviations and rulings.**
+- The freed-owner sweep and drop moved from Task 4 to Task 3 (they belong to the dispatch walk).
+- Five module helpers left callerless were deleted from `events.py` (the oracle keeps them).
+- Tables live in C++ behind a per-object opaque `_event_tables` handle (class default None, GC-visible through `__dict__`); public calls: `RemoveAllBroadcastHandlers`, `RemoveBroadcastHandlersIf`, `AddOldestPythonFuncHandlerForInstance`, `Get*Handlers`. The oracle runs on its own private Python tables.
+- Four engine readers beyond the R1 list were converted (nebula_runtime, dash_helm, weapon_tactical_commands, input.py), plus about 100 test files; two `tests/host` files were converted but not run (no launches): they run in the post-4d full gate.
+- The gameloop harness clears only the func table (as before).
+- An escaping error links a synthetic traceback frame (`events.py`, line 0, `_dispatch`) so locals live as long as under Python. Two known differences (documented in `event_bus.h`): `frame.clear()` does not release them, and the logged traceback lacks the `_dispatch` frame lines.
+- ~1.6 KiB of C stack per `CallNextHandler` hop; `RecursionError` on main, 1 MiB and 16 MiB threads, a crash on 512 KiB threads; real SDK chains are under 20 hops.
+- `ProcessEvent` no longer accepts the event as a keyword; a foreign object on the dispatch stack raises `TypeError`.
+
+**Measurements.** None in-game (R7). The differential passed 10,000 seeds; mutation checks (C mutants) were all caught; the 20k-round leak probe was flat; A/B and golden expectations did not move. No perf number exists yet.
+
+**Follow-ups.** BC's `RemoveAllBroadcastHandlersForObject` is not implemented (zero SDK callers; `RemoveBroadcastHandlersIf` could back it; check the stub heatmap after the gate). Windows 1 MiB main-thread stack depth is unmeasured. The 3.12+ code paths are not compiled here. Minor review items deferred to the final wave (TypeError qualname text, `GetBroadcastMethodIndex` is test-only on a production class, a double clear in test_set_transition_events).
