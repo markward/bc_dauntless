@@ -3049,6 +3049,7 @@ class _PlayerControl:
             p = player.GetTranslate()
             player.SetTranslateXYZ(p.x + d.x * dt, p.y + d.y * dt, p.z + d.z * dt)
             player._publish_velocity(TGPoint3(d.x, d.y, d.z))
+            player._current_speed = self._current_speed    # (as below)
             _no_thrust(player)
             return
 
@@ -3123,6 +3124,12 @@ class _PlayerControl:
             player, forward, self._current_speed, target_speed, accel, dt,
             snap=not em.has_linear)
         player._publish_velocity(TGPoint3(vx, vy, vz))
+        # The ship's speed record is the law's vector speed, as kernel M
+        # keeps it for every ship it flies (our design): the SDK's
+        # SetVelocity trusts the vector against it (ShipClass.SetVelocity),
+        # so a hard stop or push lands whatever the frame order, and the
+        # SDK's GetImpulse / IsReverse read the hand-flown player live.
+        player._current_speed = self._current_speed
         if vx or vy or vz:
             p = player.GetTranslate()
             player.SetTranslateXYZ(p.x + vx * dt, p.y + vy * dt, p.z + vz * dt)

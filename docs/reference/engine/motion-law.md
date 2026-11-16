@@ -87,21 +87,36 @@ vector. Our design, three parts:
   writes `_velocity` only, as kernel M does natively. Those paths keep or
   drop the law's state on purpose.
 
-⚠️ The manually flown player is only half covered (open). Its helm
-(`_PlayerControl`) passes the law its OWN speed, not the ship's record.
+**The hand-flown player (our design, 2026-11-16 round 2).** The helm
+(`_PlayerControl`) flies the player with its OWN speed. After every step
+it flies (the law branch, and its engines-out drift), it writes that
+speed onto the ship's record, `player._current_speed`. Kernel M keeps the
+same record for every ship it flies. So for the player too the record
+equals `_motion_vel[3]`, and `SetVelocity`'s trust test reads a live
+value:
 
-- When the two match, the helm flies the written vector. That happens at
-  rest, where both are 0, so a script's push on a parked, hand-flown player
-  now eases off instead of being dropped.
-- Otherwise the law re-seeds along the nose at the helm's speed, and the
-  write has no lasting effect, as before.
+- A hard stop lands whatever the frame order, before or after the helm's
+  manual-to-AI hand-off (`_sync_ship_integrator_from_control`).
+- A script's push on a hand-flown player, parked or moving, is where the
+  helm's next step starts.
+- Behaviour change: the SDK's `GetImpulse` / `IsReverse` now read the
+  hand-flown player live, where they read a stale record before.
 
-The dock is covered: `SetPlayerAI` hands the ship to the AI first, and
-`_sync_ship_integrator_from_control` copies the helm's speed onto the ship
-before `SetupDockPositions` runs. Tests:
-`tests/unit/test_set_velocity_reseeds_law.py`, and
-`tests/host/test_e1m1_dock_at_speed.py` (a real E1M1 dock at full impulse
-flies the from-rest path).
+What is pinned, and where:
+
+- Both frame orders, on kernel M and on the frozen oracle: the hard stop
+  is applied after `SetAI`, both before and after the helm's next
+  `apply()`.
+- The push on a moving hand-flown player.
+- The record staying equal to the helm's speed.
+
+All in `tests/unit/test_set_velocity_reseeds_law.py`. Also
+`tests/host/test_e1m1_dock_at_speed.py`: a real E1M1 dock at full impulse,
+pressed between frames, flies the from-rest path.
+
+Not covered: the helm's own engines-out drift snapshot
+(`_PlayerControl._drift_velocity`) ignores a push on a hand-flown player
+with every pod out (open).
 
 Taking the helm from the AI (`_PlayerControl._sync_control_from_ship`)
 resumes the vector's own speed, `_motion_vel[3]`, so the vector stays

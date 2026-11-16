@@ -296,3 +296,82 @@ def test_a_drifters_speed_record_is_untouched(env):
     assert ship._current_speed == 0.0
     p = _vec(ship.GetTranslate())
     assert abs(p[0] - 3.0 * DT) < 1e-12 and abs(p[2] - 1.5 * DT) < 1e-12, p
+
+
+# ── The hand-flown player (review I1, M1) ───────────────────────────────────
+#
+# The helm (host_loop._PlayerControl) flies the player with its own speed.
+# It keeps the ship's speed record equal to the law's vector speed after
+# every step it flies (our design), so SetVelocity's trust test reads a live
+# value and a hard stop lands whatever the frame order.
+
+def _hand_flown(seconds=10.0):
+    from engine.host_loop import _NO_INPUT, _PlayerControl
+    ship = _ship("player", _set())
+    pc = _PlayerControl()
+    pc.impulse_level = 9
+    for _ in range(int(seconds * 60)):
+        pc.apply(ship, DT, _NO_INPUT)
+    assert pc._current_speed > 6.0
+    return ship, pc, _NO_INPUT
+
+
+def _dock_placement(ship):
+    """SetupDockPositions after the hard stop: placed facing +X, then
+    FollowWaypoints' forward setpoint."""
+    R = TGMatrix3()
+    R.MakeZRotation(-math.pi / 2.0)          # nose +Y -> +X
+    ship.SetTranslateXYZ(100.0, 0.0, 0.0)
+    ship.SetMatrixRotation(R)
+    ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+
+
+def _lateral_along(ship):
+    v = _vec(ship.GetVelocityTG())
+    Rw = ship.GetWorldRotation()
+    return _dot(v, _vec(Rw.GetCol(0))), _dot(v, _vec(Rw.GetCol(1)))
+
+
+def test_the_helm_keeps_the_ships_speed_record():
+    """Hand-flown, the ship's speed record is the helm's speed and the
+    law's vector speed (GetImpulse reads it live)."""
+    ship, pc, _ = _hand_flown()
+    assert ship._current_speed == pc._current_speed == ship._motion_vel[3]
+    assert ship.GetImpulse() > 0.9
+
+
+@ARMS
+@pytest.mark.parametrize("order", ["stop_then_hand_over",
+                                   "hand_over_then_stop"])
+def test_a_hard_stop_lands_whatever_the_frame_order(env, order):
+    """SetPlayerAI, then the SDK's hard stop and placement: whether the
+    helm's next apply() (the manual-to-AI hand-off) runs before or after
+    the stop, the next step starts from rest down the new nose."""
+    ship, pc, no_input = _hand_flown()
+    _arm(env)
+    ship.SetAI(object())
+    if order == "hand_over_then_stop":
+        pc.apply(ship, DT, no_input)
+    ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.0), WORLD)
+    _dock_placement(ship)
+    if order == "stop_then_hand_over":
+        pc.apply(ship, DT, no_input)
+    assert pc._ai_owned
+    _ticks(1)
+    lat, along = _lateral_along(ship)
+    assert abs(lat) < 1e-9, "slid sideways: lateral %r" % lat
+    assert 0.0 < along <= 1.5 * DT + 1e-12, along
+
+
+def test_a_push_on_a_moving_hand_flown_player_is_flown():
+    """A script's push on a hand-flown player at speed is where the helm's
+    next step starts (it used to be dropped unless the ship's stale speed
+    record happened to equal the helm's)."""
+    ship, pc, no_input = _hand_flown()
+    v0 = _vec(ship.GetVelocityTG())
+    ship.SetVelocity(TGPoint3(v0[0] + 2.0, v0[1], v0[2]))
+    pc.apply(ship, DT, no_input)
+    lat, _along = _lateral_along(ship)
+    assert 1.9 < lat < 2.0, lat
+
