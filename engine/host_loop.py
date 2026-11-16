@@ -2623,6 +2623,32 @@ class _PlayerControl:
             from engine.input_map import InputMap
             input_map = InputMap()
         self._input_map = input_map
+        self._reset_state()
+
+    def reset(self, player=None) -> None:
+        """Forget the ship this helm was flying (our design: the throttle,
+        speed and rates are our helm's state, one object for the whole run,
+        not BC's). Called on a mission swap (_run_frame_sim's swap block)
+        and when the player OBJECT changes (_on_player_change:
+        RecreatePlayer, SetPlayer to another ship), so the old ship's
+        throttle never flies the new one out of its start. Every
+        __init__ value is restored except the input map.
+
+        With `player`, the helm then takes it up as it finds it: owned by
+        its AI if it has one (so the next apply() runs no manual-to-AI
+        hand-off, which would write this helm's zero speed onto it), else
+        resumed from its own motion (_sync_control_from_ship), at throttle
+        0."""
+        self._reset_state()
+        if player is None:
+            return
+        ai = player.GetAI() if hasattr(player, "GetAI") else None
+        if ai is not None:
+            self._ai_owned = True
+        else:
+            self._sync_control_from_ship(player)
+
+    def _reset_state(self) -> None:
         self.impulse_level = 0  # signed: -2..9; 0 = stop
         self._current_speed = 0.0
         self._current_pitch_rate = 0.0
@@ -10933,6 +10959,11 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             # Same discontinuity: never blend the player in from a
             # pose that belonged to the previous scene.
             host_io.interp_handover_cancel()
+            # Nor fly the new mission's player at the old one's throttle
+            # (the helm is one object for the whole run; our design). The
+            # new session names its player at realize, so no player change
+            # fires for it below.
+            player_control.reset()
             _prev_interp_player = None
             _prev_drawn_player_pose = None
             # Nor re-base across a swap: the old sets are gone.
@@ -10967,12 +10998,16 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
     # (RecreatePlayer's destroy+recreate). Snap so the new player
     # doesn't lerp from the destroyed ship's pose, and re-seed the
     # director's ship-radius distances.
-    def _on_player_change(new_player, _d=director, _xb=_xform_buf):
+    def _on_player_change(new_player, _d=director, _xb=_xform_buf,
+                          _pc=player_control):
         _r = new_player.GetRadius()
         _d.chase.set_ship_radius(_r)
         _d.tracking.set_ship_radius(_r)
         _d.snap()
         _xb.reset_all()
+        # The helm belongs to the ship it flew: the new player keeps its
+        # own motion, never the old one's throttle (our design).
+        _pc.reset(new_player)
     # Sync the player BEFORE the sim reads it: the preload-done event
     # above may have just run RecreatePlayer, and the scene reconcile
     # that would otherwise catch it runs after the sim (Ruling 11).
