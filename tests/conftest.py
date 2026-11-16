@@ -1014,23 +1014,21 @@ def _reset_leakable_engine_globals():
     (engine/appc/float_range_watcher.py) and so collide. Collected here, the
     __del__ runs in the test that built the tree.
 
-    WHEN. Only when the reset unpinned a tree: the AI driver's per-root-tick
-    scratch held one (release_root_scratch returns True; the game loop
-    drops the scratch after every tick_all_ai, a test calling
-    ai_driver.tick_ai itself never does), or a registered ship had an AI.
-    A collection on every test would cost the suite minutes (5-7 ms each).
-    The scratch release is a no-op inside a walk (_focus_depth non-zero).
-    The native walk restores the depth in a finally (aitree.cc, `_focus_depth
-    -= 1`), so only a test writing it directly can leave it set: between
-    tests no walk runs, so the depth is put back to 0 first.
+    WHEN. Only when the reset unpinned a tree: the AI walk's state held one
+    (aitree_release_walk_state returns True; the native roster drops the
+    state when it returns, a test calling ai_driver.tick_ai itself never
+    does), or a registered ship had an AI. A collection on every test
+    would cost the suite minutes (5-7 ms each). The walk state is one C
+    record (native/src/host/aitree.cc, Stage 5a Task 6b) whose depth the
+    walk restores on every exit and Python cannot write, so between tests
+    the release never meets a walk in progress.
     """
-    from engine.appc import ai_driver as _ai_driver_scratch
+    import _dauntless_host
     from engine.core import ids as _ids_scan
     had_ai_ship = any(
         getattr(o, "__dict__", {}).get("_ai") is not None
         for o in list(_ids_scan._registry.values()))
-    _ai_driver_scratch._focus_depth = 0
-    dropped = _ai_driver_scratch.release_root_scratch()
+    dropped = _dauntless_host.aitree_release_walk_state()
     _reset_leakable_engine_globals_body()
     if dropped or had_ai_ship:
         gc.collect()

@@ -92,22 +92,23 @@ ID, never ``id()``) ``_status``, ``_has_focus``, ``_got_focus_called``,
 ship the installed AI, ``_ai_next_walk_due``; and the driver's
 reported-error set. Floats compare by ``float.hex``; node references by ID.
 
-Module-level walk state. Only what something OUTSIDE the walker can observe is
-compared: ``_focus_depth`` (every tick, so an escaping exception or a nested
-walk that fails to restore it shows). The native walk keeps the rest in the
-same module globals (aitree.h says why), so the root-end reconciliation
-(native since Task 5, or a patched Python one) is handed the same lists
-either way. ``_reached_this_tick`` / ``_all`` /
-``_all_ids`` / ``_pending_got_focus`` / the walk-min-due slot (native since
-Task 2: ``_note_due`` writes it, reset per side) / ``_ooa_cache`` are
-walker-internal: a grep of engine/, tools/, tests/ and the SDK finds no reader
-outside ai_driver's walker functions (tests/unit/test_out_of_action_slot.py
-reads ``_ooa_cache`` only after a walk, to pin what the native walk stores),
-and their effects are already compared through
-the root lists (``_focused_preprocessors`` / ``_active_nodes``), the
-GotFocus/LostFocus/SetActive call order, ``_ai_next_walk_due``, the
-``root.GetShip`` markers and which nodes ran. A native walker keeps per-walk
-state on its own stack, so comparing them would be a false constraint.
+The walk state. Only what something OUTSIDE the walker can observe is
+compared: the depth (every tick, so an escaping exception or a nested walk
+that fails to restore it shows): ``ai_driver._focus_depth`` on the Python
+side (the oracle's global, set fresh by ``oracle.install``),
+``aitree_focus_depth()`` on the native side, whose walk state is one C record
+since Stage 5a Task 6b (aitree.h). The rest (the reached / reached-all /
+reached-ids / pending lists, the out-of-action slot, and the walk-min-due
+slot, native since Task 2: ``_note_due`` writes it, reset per side) is
+walker-internal, and its effects are compared through the root lists
+(``_focused_preprocessors`` / ``_active_nodes``), the GotFocus / LostFocus /
+SetActive call order, ``_ai_next_walk_due``, the ``root.GetShip`` markers,
+which nodes ran, and its LIFETIME: the scenes' finaliser marks. Its release
+is the same on both sides (plan P3): each root walk's start rebinds it, and
+the roster's return drops it (natively inside ``aitree_tick_all``; on the
+Python side ``run_side`` calls the oracle's frozen ``release_root_scratch``
+after the oracle roster returns). :func:`release_walk_state` is that drop,
+for a scene, on the side running.
 
 Nodes created mid-tick (SetAI / AddAI / SetContainedAI / BuilderCreateN) are
 instrumented the moment they are attached, so their calls are logged in that
@@ -578,7 +579,7 @@ class _Recorder:
             row["nodes"] = nodes
             ships[repr(_norm(ship))] = row
         return {"ships": ships,
-                "focus_depth": ai_driver._focus_depth,
+                "focus_depth": _focus_depth(self.native),
                 "errors": sorted(ai_driver._reported_script_errors)}
 
 
@@ -725,9 +726,7 @@ def _fresh_state(mp, base_ai, base_obj):
     mp.setattr(ids, "_counter", itertools.count(base_obj))
     ai_driver.reset_script_error_log()
     mp.setattr(ai_driver, "_DISPATCH_BY_TYPE", {})
-    mp.setattr(ai_driver, "_ooa_cache", [None, False])
     ai_driver._walk_min_due_reset()
-    mp.setattr(ai_driver, "_focus_depth", 0)
     from tests.helpers import k1_fight
     k1_fight._seed_every_rng(0)
 
@@ -756,6 +755,28 @@ def mark(owner, *entry):
     collector, during the other side) is dropped, not misfiled."""
     if _ACTIVE and _ACTIVE[-1] is owner:
         owner.log.append(("mark",) + entry)
+
+
+def _focus_depth(native):
+    """A side's walk depth: the oracle's ``_focus_depth`` global on the
+    Python side, the native walk state's counter otherwise."""
+    if native:
+        import _dauntless_host
+        return _dauntless_host.aitree_focus_depth()
+    from engine.appc import ai_driver
+    return ai_driver._focus_depth
+
+
+def release_walk_state():
+    """Drop the running side's walk state as its roster's return does (plan
+    P3): ``aitree_release_walk_state()`` natively, the oracle's frozen
+    ``release_root_scratch()`` on the Python side. False, dropping nothing,
+    inside a walk; else whether it dropped something."""
+    if is_native():
+        import _dauntless_host
+        return _dauntless_host.aitree_release_walk_state()
+    from engine.appc import ai_driver
+    return ai_driver.release_root_scratch()
 
 
 def _native_roster_count():
@@ -820,9 +841,22 @@ def run_side(scene, ticks, native, bases=None):
         # aitree_tick_all otherwise); the native roster itself is counted
         # natively, so a stand-in for it shows as an entry that never started
         # one.
-        def counted_entry(game_time, _orig=ai_driver.tick_all_ai):
-            entries["native"] += 1
-            return _orig(game_time)
+        #
+        # The Python side then drops the oracle's walk state, where the game
+        # loop called release_root_scratch() and where the native roster
+        # drops its own (plan P3), whether the roster returned or raised.
+        if native:
+            def counted_entry(game_time, _orig=ai_driver.tick_all_ai):
+                entries["native"] += 1
+                return _orig(game_time)
+        else:
+            def counted_entry(game_time, _orig=ai_driver.tick_all_ai,
+                              _release=ai_driver.release_root_scratch):
+                entries["native"] += 1
+                try:
+                    return _orig(game_time)
+                finally:
+                    _release()
         mp.setattr(ai_driver, "tick_all_ai", counted_entry)
         rec = _Recorder(mp, None)
         rec.native = bool(native)
@@ -860,7 +894,12 @@ def run_side(scene, ticks, native, bases=None):
             entries["activation_skips"] = s3[3]
             top_obj = next(ids._counter)
             top_ai = ArtificialIntelligence._next_id
-            mp.undo()
+            mp.undo()          # the oracle's walk globals go with it
+            if native:
+                # Symmetric with that: the native walk state a scene's own
+                # direct root walk left does not outlive its side.
+                import _dauntless_host
+                _dauntless_host.aitree_release_walk_state()
             ArtificialIntelligence._next_id = top_ai
             ids._counter = itertools.count(top_obj + 1)
         return Record(out, entries)

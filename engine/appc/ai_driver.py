@@ -41,28 +41,11 @@ PS_SKIP_DORMANT = PreprocessingAI.PS_SKIP_DORMANT
 PS_DONE = PreprocessingAI.PS_DONE
 
 
-# Focus-loss lifecycle state. tick_ai is single-threaded (one ship at a time),
-# so module-level scratch is safe. _reached_this_tick collects the
-# PreprocessingAI and PlainAI nodes reached (== focused) during the current
-# root tick. _reached_this_tick_all collects EVERY node type reached (==
-# active in the tree, ai-architecture.md Sec.6 BaseAI SetActive/SetInactive)
-# -- the driver for Task 4's ConditionScript.SetActive forwarding.
-#
-# Unlike _reached_this_tick_all (identity-deduped below, see _dispatch_ai),
-# _reached_this_tick has no dedup. This is not an oversight: every container
-# that appends to it (_tick_priority_list, _tick_sequence, _tick_conditional,
-# _tick_preprocessing, _tick_random, _tick_builder) dispatches AT MOST ONE
-# child per root tick, so a PreprocessingAI/PlainAI leaf cannot be reached
-# twice in the same root tick and a duplicate can't be constructed.
-#
-# _pending_got_focus holds the nodes that ARRIVED on the active path this root
-# tick, whose GotFocus() has not been dispatched yet. See
-# _flush_pending_got_focus for why arrival is deferred to the end of the tick.
-_focus_depth = 0
-_reached_this_tick: list = []
-_reached_this_tick_all: list = []
-_reached_this_tick_all_ids: set = set()
-_pending_got_focus: list = []
+# The walk's scratch state (the depth, the one-slot out-of-action cache, the
+# reached / pending-GotFocus lists) is not here: since Stage 5a Task 6b it is
+# one C record in native/src/host/aitree.cc (`WalkState`), reset at each root
+# walk's start and dropped when the roster returns
+# (`_dauntless_host.aitree_focus_depth()` / `aitree_release_walk_state()`).
 
 
 # AI cost breakdown, opt-in via DAUNTLESS_AI_BREAKDOWN=1. Attributes SELF time
@@ -208,11 +191,6 @@ def ai_breakdown_report(ticks: int = 0) -> str:
 # is ORDER-SENSITIVE -- a class that is both a BuilderAI and a PreprocessingAI
 # must resolve to builder, as it did before) is what populates the cache, so
 # whatever it would have chosen is what gets stored.
-# [ship, is_out_of_action] for the CURRENT root tick only; see aitree.cc
-# dispatch_impl (`_dispatch_ai`'s body).
-_ooa_cache: list = [None, False]
-
-
 # Since Stage 5a Task 6a (spec R9) the native walk reads this only for a node
 # type that subclasses none of the seven stock node classes (a test type): a
 # stock type's handler is its kind, decided natively once per type
@@ -889,39 +867,6 @@ def roster_refusals() -> dict:
     row: their AI tree is not walked that tick (logged once). Only a test's
     forget_rows or an unregistered fake makes one. Stock play: 0."""
     return {"no_row": int(_aitree("aitree_roster_no_row")())}
-
-
-def release_root_scratch() -> bool:
-    """Reset the per-root-tick scratch the walk leaves behind, exactly as the
-    next root tick's start does (aitree.cc, `if is_root:`). Nothing reads it
-    between root ticks; left set, it pinned the last-ticked ship's AI tree
-    (and, through its targets, a whole ended Quick Battle) until the next
-    AI tick, past the battle's End and its GC freeze. Called by the game
-    loop after tick_all_ai, which stays a bare forward to native
-    (tests/unit/test_ai_no_python_walker.py), and by the test suite's
-    per-test reset. Returns True when it dropped something (the test reset
-    then collects the unpinned tree), False when the scratch was empty or
-    when called from inside a walk (`_focus_depth` non-zero: not a root's
-    end; nothing is dropped)."""
-    global _reached_this_tick, _reached_this_tick_all
-    global _reached_this_tick_all_ids, _pending_got_focus
-    if _focus_depth != 0:
-        return False            # called from inside a walk: not a root's end
-    dropped = _ooa_cache[0] is not None
-    _ooa_cache[0] = None
-    if _reached_this_tick:
-        _reached_this_tick = []
-        dropped = True
-    if _reached_this_tick_all:
-        _reached_this_tick_all = []
-        dropped = True
-    if _reached_this_tick_all_ids:
-        _reached_this_tick_all_ids = set()
-        dropped = True
-    if _pending_got_focus:
-        _pending_got_focus = []
-        dropped = True
-    return dropped
 
 
 def tick_ai(ai, game_time: float) -> int:

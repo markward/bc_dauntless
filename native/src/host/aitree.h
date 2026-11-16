@@ -34,7 +34,8 @@
 //
 // Python surface (raw METH_FASTCALL; a missing name is a stale binary):
 //   aitree_tick_all(game_time, globals)   the roster; `globals` is ai_driver's
-//                                         module dict, read at call time
+//                                         module dict, read at call time;
+//                                         returns with the walk state dropped
 //   aitree_note_due(when)                 `if when < slot: slot = when`
 //   aitree_walk_min_due()                 the slot's value
 //   aitree_walk_min_due_reset()           slot = float("inf")
@@ -58,6 +59,12 @@
 //   aitree_death_checks()                 native out-of-action computations
 //                                         (every one-slot cache miss,
 //                                         non-DamageableObject ones included)
+//   aitree_focus_depth()                  the walk state's depth (0 between
+//                                         walks)
+//   aitree_release_walk_state()           drop the walk state as the roster's
+//                                         return does; False inside a walk,
+//                                         else whether it dropped something
+//                                         (the test reset)
 //
 // S4, THE WALK (native App layer Stage 5a Task 6a; spec R1, R8, R9; our
 // design, the SDK references neither ai_driver nor these names). ai_driver's
@@ -86,15 +93,34 @@
 // its handler is called; a handler put there for a stock type is not looked
 // at.
 //
-// The walk state is ai_driver's MODULE GLOBALS, read and rebound exactly
-// where Python reads and rebinds them: `_focus_depth`, `_ooa_cache`,
-// `_reached_this_tick`, `_reached_this_tick_all`, `_reached_this_tick_all_ids`
-// and `_pending_got_focus`. Not a native copy, deliberately (ruled in Task
-// 4, kept in Task 5 for exactness): a Python handler (a foreign type's)
-// reads or appends to them by name; and a root walk nested in a focus or
-// activation hook rebinds them under the outer root, whose next root-end step
-// then reads the REBOUND lists (`_tick_ai_python` loads each one as it calls
-// the reconciler), which is Python's visible behaviour (Review Focus 4).
+// THE WALK STATE (native App layer Stage 5a Task 6b; spec §2 item 6, R10;
+// plan P3, P4; our design, the SDK sees none of it). The oracle's six walk
+// globals (`_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
+// `_reached_this_tick_all`, `_reached_this_tick_all_ids`,
+// `_pending_got_focus`) are ONE process-wide C record, `WalkState` in
+// aitree.cc: a depth counter (a C long), the out-of-action slot (ship,
+// verdict) and four owned exact Python collections. ai_driver no longer
+// defines the names, and no Python code can read or write the state.
+//  - Each field is read where Python reads its global; each root-end step
+//    loads its list when it starts.
+//  - A ROOT walk (depth 0) resets it field by field at its start, in
+//    Python's order: the slot's ship to None, then a fresh reached,
+//    reached-all, reached-ids and pending. Each new object is stored before
+//    the old one is released (STORE_GLOBAL's order), so a root walk's lists
+//    live until the NEXT root walk starts, where Python's globals let them
+//    go (the walk differential's lifetime scenes pin it).
+//  - R10: a root walk nested in another (a focus or activation hook calling
+//    tick_ai at the root end) replaces the record, and the outer root's
+//    remaining root-end steps read the inner walk's lists, exactly as
+//    Python's rebinding did. No save / restore.
+//  - P3: `aitree_tick_all` drops the state when the roster returns (its
+//    locals already released), normally or with an error pending: the
+//    slot's ship to None, each non-empty collection rebound empty, the depth
+//    untouched; the oracle's `release_root_scratch()` body, which the game
+//    loop called after `tick_all_ai`. `aitree_release_walk_state()` does the
+//    same for the test reset; inside a walk (depth != 0) both drop nothing.
+// The root's `_focused_preprocessors` / `_active_nodes` stay Python lists on
+// the root (below).
 //
 // S3, THE ROOT END. Each reconciler runs natively, with no lookup of its
 // module global (Stage 5a Task 6a), as do `_dispatch_lost_focus` and
@@ -192,8 +218,8 @@
 // engine.appc.objects.DamageableObject, taken once and held) is alive;
 // otherwise the C getters IsDying then IsDead (both evaluated, in that
 // order; IsDying reads objects.DYING_THRESHOLD at call time). The verdict is
-// stored in `_ooa_cache[1]` as True / False at the statement Python stores
-// `_dead`. `ship_death._out_of_action` keeps its Python body for its callers
+// stored in the walk state's slot (the oracle's `_ooa_cache[1]`) as True /
+// False at the statement Python stores `_dead`. `ship_death._out_of_action` keeps its Python body for its callers
 // outside the walk (spec R2); the oracle still calls it.
 //
 // THE NODE READS (native App layer Stage 5a Task 2; our design). Two node
@@ -285,8 +311,15 @@
 //    would count about four), so a cyclic tree raises RecursionError later
 //    natively (Py_EnterRecursiveCall keeps the C stack safe).
 //  - `_reached_this_tick_all_ids.update(id(n) for n in ...)` in the rollback:
-//    an exact set takes each id as the generator would yield it; any other
-//    receiver gets the ids as one list (its update() still runs once).
+//    the walk state's own exact set takes each id as the generator would
+//    yield it.
+//  - The walk state is not module globals (Stage 5a Task 6b): a Python
+//    handler (a foreign type's) or hook can no longer read, append to or
+//    rebind the reached / pending lists, the out-of-action slot or the
+//    depth by name; `aitree_focus_depth()` reads the depth.
+//  - The roster's return drops the walk state also when the roster raised;
+//    the game loop's `release_root_scratch()` call after `tick_all_ai` was
+//    skipped by an escaping exception.
 //  - The arity probe counts `sum(1 for ...)` as a C integer (the same int).
 //  - The death check (Stage 5a Task 1) is a type test plus the C getters,
 //    not `ship_death._out_of_action`'s method calls: a patched

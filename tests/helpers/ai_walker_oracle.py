@@ -20,8 +20,10 @@ module globals (``_DISPATCH_BY_TYPE``, ``_ooa_cache``, ``_reached_this_tick``,
 they lived there. :func:`install` rebinds each function onto
 ``ai_driver.__dict__`` (``types.FunctionType`` with ai_driver's globals), for
 the length of a test, through the caller's ``MonkeyPatch``. That is the whole
-trick: the walk state, the patch points and the callbacks are the very ones
-the native walk uses, so the two walkers run against the same module.
+trick: the patch points and the callbacks are the very ones the native walk
+uses, so the two walkers run against the same module. The walk state is not
+(Stage 5a Task 6b): the native walk keeps it in one C record, and
+:func:`install` gives the oracle its six module globals fresh.
 
 What :func:`install` also does, in the helper rather than the engine: it sets
 ``ai_driver._native_walker = False``. The dispatchers kept below
@@ -67,11 +69,25 @@ WALKER_NAMES = (
     "_tick_conditional",
     "_tick_preprocessing",
     "_tick_builder",
+    "release_root_scratch",
 )
 
 #: ai_driver's module globals the bodies below read that the engine itself no
 #: longer defines. Set by :func:`install` (and undone with the MonkeyPatch).
 _RESTORED_GLOBALS = {"_native_walker": False}
+
+
+def _fresh_walk_globals():
+    """The walk state the bodies below keep in ai_driver's module globals,
+    which the engine no longer defines (Stage 5a Task 6b: the native walk
+    keeps it in C). FRESH objects on every call (plan P4), so one install's
+    lists never leak into the next."""
+    return {"_focus_depth": 0,
+            "_ooa_cache": [None, False],
+            "_reached_this_tick": [],
+            "_reached_this_tick_all": [],
+            "_reached_this_tick_all_ids": set(),
+            "_pending_got_focus": []}
 
 #: How many times the oracle's entry points have run, in this process: the
 #: roster (``_tick_all_ai_python``), the walk (``_tick_ai_python``, once per
@@ -116,12 +132,15 @@ def install(mp):
 
     Every function in :data:`WALKER_NAMES` is rebound onto ai_driver (global
     scope = ai_driver's namespace), ``_native_walker`` is set False for the
-    dispatchers and ``ship_death`` (the module) is bound on ai_driver for
-    ``_dispatch_ai``. Undone by ``mp.undo()``. Returns the dict name -> installed
-    function."""
+    dispatchers, the walk state's six globals are set fresh
+    (:func:`_fresh_walk_globals`) and ``ship_death`` (the module) is bound on
+    ai_driver for ``_dispatch_ai``. Undone by ``mp.undo()``. Returns the dict
+    name -> installed function."""
     from engine.appc import ai_driver, ship_death
     installed = {}
     for key, value in _RESTORED_GLOBALS.items():
+        mp.setattr(ai_driver, key, value, raising=False)
+    for key, value in _fresh_walk_globals().items():
         mp.setattr(ai_driver, key, value, raising=False)
     # `_dispatch_ai` below calls `ship_death._out_of_action` through
     # ai_driver's global `ship_death`, which the engine no longer imports
@@ -1283,3 +1302,42 @@ def _tick_all_ai_python(game_time: float) -> None:
                     # Bare test doubles without the full ShipClass surface.
                     fire_ai_done(ship, ai)
 
+
+# -- the walk state's release, verbatim from ai_driver as of 8364801f5 ------
+#
+# Deleted from the engine in Stage 5a Task 6b: the native roster drops its C
+# walk state when it returns (aitree.cc, plan P3). The differential harness
+# calls this after the oracle roster returns, the point the game loop called
+# it (tests/helpers/ai_walk_diff.py, run_side).
+
+def release_root_scratch() -> bool:
+    """Reset the per-root-tick scratch the walk leaves behind, exactly as the
+    next root tick's start does (aitree.cc, `if is_root:`). Nothing reads it
+    between root ticks; left set, it pinned the last-ticked ship's AI tree
+    (and, through its targets, a whole ended Quick Battle) until the next
+    AI tick, past the battle's End and its GC freeze. Called by the game
+    loop after tick_all_ai, which stays a bare forward to native
+    (tests/unit/test_ai_no_python_walker.py), and by the test suite's
+    per-test reset. Returns True when it dropped something (the test reset
+    then collects the unpinned tree), False when the scratch was empty or
+    when called from inside a walk (`_focus_depth` non-zero: not a root's
+    end; nothing is dropped)."""
+    global _reached_this_tick, _reached_this_tick_all
+    global _reached_this_tick_all_ids, _pending_got_focus
+    if _focus_depth != 0:
+        return False            # called from inside a walk: not a root's end
+    dropped = _ooa_cache[0] is not None
+    _ooa_cache[0] = None
+    if _reached_this_tick:
+        _reached_this_tick = []
+        dropped = True
+    if _reached_this_tick_all:
+        _reached_this_tick_all = []
+        dropped = True
+    if _reached_this_tick_all_ids:
+        _reached_this_tick_all_ids = set()
+        dropped = True
+    if _pending_got_focus:
+        _pending_got_focus = []
+        dropped = True
+    return dropped

@@ -1214,6 +1214,17 @@ def test_roster_locals_are_released_where_python_releases_them():
     assert ("del root", "PA") in marks and ("del root", "PB") in marks
 
 
+def _release_at_clear(ship, owner):
+    """`ship`'s ClearAI also drops the side's walk state (marked with what
+    it dropped), so a cleared root is held by the roster alone."""
+    real_clear = ship.ClearAI
+
+    def clear_ai(*args):
+        real_clear(*args)
+        awd.mark(owner, "release", awd.release_walk_state())
+    ship.ClearAI = clear_ai
+
+
 def _root_lifetime_scene(mp):
     """A cleared or replaced root's release. The probe roots are a foreign
     type whose _DISPATCH_BY_TYPE handler ends them at once (Stage 5a Task
@@ -1221,17 +1232,20 @@ def _root_lifetime_scene(mp):
     root ends and is ClearAI'd. B: its root ends after installing a
     successor (the not-still-installed path); its GetAI marks itself, so the
     release of A's root is pinned from below too. C: a real tree after both.
-    A root walk keeps the root in the driver's per-root scratch
-    (`_reached_this_tick_all`) until the next root walk rebinds it, so A's
-    root is released at the start of B's root walk: the walk-state release,
-    which follows (and so masks) the roster's `ai` local release at B's
-    GetAI."""
+    A root walk keeps the root in the walk state (`_reached_this_tick_all`)
+    until the next root walk rebinds it, which would mask the roster's `ai`
+    local release, so A's ClearAI (the roster calls it at depth 0, between
+    root walks) also drops the walk state (`awd.release_walk_state`, the
+    side's own: Stage 5a Task 6b). A's root is then held only by the
+    roster's `ai` local, which lets it go at B's GetAI."""
     drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     made = {"n": 0}
     owner = awd.current()
+    _release_at_clear(a, owner)
 
     def handler(ai, game_time):
+        awd.mark(owner, "walk", ai._name)
         if ai._name.startswith("PB"):
             made["n"] += 1
             b.SetAI(_ProbeRoot(9_200_010 + made["n"], "PB%d" % made["n"],
@@ -1254,16 +1268,17 @@ def test_roster_releases_a_cleared_or_replaced_root_where_python_does():
     rec = awd.run_walk_diff(_root_lifetime_scene, 4)
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
-    # Python's `ai` lets A's cleared root go at B's GetAI, and the walk state
-    # (`_reached_this_tick_all`) at B's root walk's start: so after B's
-    # GetAI (so after A's ClearAI returned), before B's root's handler
-    # calls SetAI.
+    # A's ClearAI dropped the walk state (it held A's root), so Python's
+    # `ai` local alone lets the root go, at B's GetAI: after B's GetAI (so
+    # after A's ClearAI returned), before B's root is walked.
+    assert ("mark", "release", True) in tick0, tick0
     a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
                            None))
     b_get = tick0.index(("mark", "B.GetAI"))
+    b_walk = tick0.index(("mark", "walk", "PB0"))
     b_set = next(k for k, e in enumerate(tick0)
                  if e[:3] == ("call", "ship.SetAI", ("tuple", "ship", "B")))
-    assert a_clear < b_get < del_pa < b_set, tick0
+    assert a_clear < b_get < del_pa < b_walk < b_set, tick0
     marks = [e[1:] for e in rec.log() if e[0] == "mark"]
     assert ("del root", "PB0") in marks, marks
 
@@ -1274,15 +1289,16 @@ def _ai_less_lifetime_scene(mp):
     Stage 5a Task 6a, neither roster looks tick_ai up) ends and is
     ClearAI'd. B: no AI at all (the player's case), skipped by the native
     roster from its has_ai row flag with no GetAI call (Stage 3c Task 10).
-    C: a real tree whose GetAI marks itself. The roster's `ai` local lets
-    A's root go at B (Python rebinds it to B's GetAI(), None; the native skip
-    rebinds it too), but A's root walk left the root in the driver's
-    per-root scratch (`_reached_this_tick_all`), which holds it until the
-    next root walk, C's, rebinds it: so the release this scene sees is that
-    walk-state release, after C's GetAI and before C's tree runs."""
+    C: a real tree whose GetAI marks itself. A's root walk left the root
+    in the walk state (`_reached_this_tick_all`), which would hold it until
+    C's root walk, so A's ClearAI also drops the walk state (as in
+    `_root_lifetime_scene`). The roster's `ai` local alone then lets A's
+    root go at B (Python rebinds it to B's GetAI(), None; the native skip
+    rebinds it too): before C's GetAI."""
     drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     owner = awd.current()
+    _release_at_clear(a, owner)
 
     def handler(ai, game_time):
         return US_DONE
@@ -1298,14 +1314,16 @@ def _ai_less_lifetime_scene(mp):
     return _scene_of(mp, [a, b, c])
 
 
-def test_a_root_cleared_before_an_ai_less_ship_is_released_at_the_next_walk():
+def test_roster_releases_the_ai_local_at_an_ai_less_ship():
     rec = awd.run_walk_diff(_ai_less_lifetime_scene, 2)
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
     c_get = tick0.index(("mark", "C.GetAI"))
-    c_walk = next(k for k, e in enumerate(tick0) if awd.is_walk_of(e, "C"))
-    # The walk-state release at C's root walk's start (the scene docstring).
-    assert c_get < del_pa < c_walk, tick0
+    a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
+                           None))
+    # The roster's `ai` local, rebound at the AI-less B (the docstring).
+    assert ("mark", "release", True) in tick0, tick0
+    assert a_clear < del_pa < c_get, tick0
 
 
 # ── condition evaluation (S2) ────────────────────────────────────────────────
@@ -1923,7 +1941,8 @@ _OOA_Y_DIES = 20
 def _ooa_scene(mp):
     """The one-slot out-of-action cache: X's preprocessor walks Y's tree mid-walk (a
     nested, non-root tick_ai), which moves the slot to Y, so X's next node
-    re-decides; a hook writes `_ooa_cache[0] = None` as a test does. Y dies
+    re-decides; the hook also asks for the walk state's release, which both
+    walkers refuse inside a walk (False, nothing dropped). Y dies
     (SetDying) at tick _OOA_Y_DIES while X lives, so from then on the slot
     holds (Y, dead) when X's contained nodes are dispatched: a walk serving
     Y's verdict to them would leave XLeaf unrun. X dies at tick 40. Since
@@ -1942,7 +1961,7 @@ def _ooa_scene(mp):
         if n % 3 == 0:
             drv.tick_ai(y_root, (clock["i"] + 1) / 60.0)
         if n % 5 == 0:
-            drv._ooa_cache[0] = None
+            awd.mark(owner, "release", awd.release_walk_state())
 
     # The hook runs in the preprocessor, so X's contained nodes are still
     # dispatched after the slot has moved (and re-decide).
@@ -1980,6 +1999,9 @@ def test_the_out_of_action_slot():
     # ... and X's leaf still ran on every tick X lived, those included.
     assert sorted(t for k, t in marks if k == "xleaf") == list(range(40)), \
         marks
+    # Asked inside the walk, the release drops nothing, on both sides.
+    releases = [t for k, t in marks if k == "release"]
+    assert len(releases) >= 8 and set(releases) == {False}, marks
 
 
 class _StampLeaf(Leaf):

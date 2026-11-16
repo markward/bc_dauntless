@@ -89,15 +89,11 @@ def _retire_previous_side():
     projectiles._active.clear()
     projectiles._groups.clear()
     projectiles._scan_mark_dirty()
-    from engine.appc import ai_driver
-    # The walker's module-level scratch lists hold the last walk's nodes, and
-    # the out-of-action slot the last ship.
-    ai_driver._ooa_cache[:] = [None, False]
-    for attr in ("_reached_this_tick_all", "_reached_this_tick", "_all",
-                 "_all_ids", "_pending_got_focus"):
-        scratch = getattr(ai_driver, attr, None)
-        if isinstance(scratch, (list, set, dict)):
-            scratch.clear()
+    import _dauntless_host
+    # The native walk state holds the last walk's nodes, and the
+    # out-of-action slot the last ship (the oracle's globals went with its
+    # install's undo).
+    _dauntless_host.aitree_release_walk_state()
     # The id registry holds every TGObject strongly (the condition scripts'
     # event wrappers among them, and through them the conditions); the
     # per-test reset clears it too.

@@ -32,6 +32,11 @@ GONE = (
     "_flush_pending_got_focus", "_reconcile_active", "_condition_statuses",
     "_any_condition", "_stock", "_STOCK_WALK", "_STOCK_HANDLERS",
     "_aitree_condition_statuses", "_aitree_any_condition",
+    # The walk state is one C record (Stage 5a Task 6b), and its release is
+    # the roster's return / aitree_release_walk_state.
+    "_focus_depth", "_ooa_cache", "_reached_this_tick",
+    "_reached_this_tick_all", "_reached_this_tick_all_ids",
+    "_pending_got_focus", "release_root_scratch",
 )
 
 #: Names that stay (Python entry points into the native walk, with a Python
@@ -62,6 +67,8 @@ def test_the_deleted_bindings_are_gone():
     for name in ("aitree_condition_statuses", "aitree_any_condition"):
         assert not hasattr(_dauntless_host, name), name
     assert hasattr(_dauntless_host, "aitree_kind_cache_clear")
+    for name in ("aitree_focus_depth", "aitree_release_walk_state"):
+        assert hasattr(_dauntless_host, name), name
 
 
 def test_the_walker_names_only_forward_to_native():
@@ -89,7 +96,5 @@ def test_the_native_gate_names_survive():
                  "_timed_dispatch",
                  "_STOCK_SET_ACTIVE", "_STOCK_SET_INACTIVE",
                  "_STOCK_CONDITION_GETSTATUS",
-                 "_note_due", "_note_due_ret", "_focus_depth", "_ooa_cache",
-                 "_reached_this_tick", "_reached_this_tick_all",
-                 "_reached_this_tick_all_ids", "_pending_got_focus"):
+                 "_note_due", "_note_due_ret"):
         assert hasattr(ai_driver, name), name

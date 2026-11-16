@@ -35,10 +35,10 @@ def _fight(seconds: float) -> None:
 
 
 def _end(hl, QB) -> None:
-    from engine.appc import ai_driver
+    import _dauntless_host
     QB.EndSimulation()
     hl._process_object_deletions()
-    ai_driver.release_root_scratch()
+    _dauntless_host.aitree_release_walk_state()
     gc.collect()
 
 

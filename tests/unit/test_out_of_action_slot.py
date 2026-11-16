@@ -3,7 +3,10 @@
 A dying or dead ship issues no new orders: `_dispatch_ai` returns US_DONE
 for any node whose ship is out of action, without running it. The fact is
 per SHIP per root tick, so it is cached in a single slot keyed on ship
-identity (`ai_driver._ooa_cache`) and reset at each root tick.
+identity (the oracle's `ai_driver._ooa_cache`; since Stage 5a Task 6b a
+field of the native walk state, aitree.cc `WalkState`) and reset at each
+root tick. What the slot holds is pinned by its effect: a later node of the
+same root walk on the slot's ship is served from it (no new computation).
 
 Since native App layer Stage 5a Task 1 the walk decides the fact in C (our
 design; the SDK cannot see the call): a ship that is a `DamageableObject` is
@@ -167,9 +170,7 @@ def test_one_death_check_per_ship_per_root_tick():
     before = _h.aitree_death_checks()
     tick_ai(parent, 0.0)
     assert parent.ticks == 1 and child.ticks == 1, "the child never ran"
-    assert _h.aitree_death_checks() - before == 1
-    assert ai_driver._ooa_cache[0] is ship
-    assert ai_driver._ooa_cache[1] is False
+    assert _h.aitree_death_checks() - before == 1    # (ship, alive) served
 
 
 def test_a_grafted_subtree_of_another_ship_uses_its_own_verdict():
@@ -180,14 +181,16 @@ def test_a_grafted_subtree_of_another_ship_uses_its_own_verdict():
     dying.SetDying(1)
     parent = _Node(live)
     grafted = _Node(dying)
+    again = _Node(dying)
     parent._contained_ai = grafted
+    parent._then = [again]
 
     before = _h.aitree_death_checks()
     assert tick_ai(parent, 0.0) == US_ACTIVE
     assert parent.ticks == 1 and grafted.ticks == 0
+    # B's second node is served (B, dead) from the slot: no third decision.
+    assert again.ticks == 0
     assert _h.aitree_death_checks() - before == 2
-    assert ai_driver._ooa_cache[0] is dying
-    assert ai_driver._ooa_cache[1] is True
 
 
 def test_back_on_the_first_ship_after_a_grafted_dying_one():
@@ -201,15 +204,15 @@ def test_back_on_the_first_ship_after_a_grafted_dying_one():
     parent = _Node(a)
     grafted = _Node(b)
     second = _Node(a)
-    parent._then = [grafted, second]
+    third = _Node(a)
+    parent._then = [grafted, second, third]
 
     before = _h.aitree_death_checks()
     assert tick_ai(parent, 0.0) == US_ACTIVE
     assert grafted.ticks == 0
     assert parent.ticks == 1 and second.ticks == 1
+    assert third.ticks == 1                              # (A, alive) served
     assert _h.aitree_death_checks() - before == 3        # A, B, A again
-    assert ai_driver._ooa_cache[0] is a
-    assert ai_driver._ooa_cache[1] is False
 
 
 def test_a_non_damageable_ship_is_walked_as_alive():

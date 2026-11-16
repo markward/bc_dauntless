@@ -88,21 +88,12 @@ struct Names {
     PyObject* evalfn_cache;         // "_evalfn_cache"
     PyObject* evalfn_memoisable;    // "_evalfn_memoisable"
     // S4, the walk.
-    PyObject* focus_depth;           // "_focus_depth"
-    PyObject* ooa_cache;             // "_ooa_cache"
-    PyObject* reached;               // "_reached_this_tick"
-    PyObject* reached_all;           // "_reached_this_tick_all"
-    PyObject* reached_all_ids;       // "_reached_this_tick_all_ids"
-    PyObject* pending;               // "_pending_got_focus"
     PyObject* get_ship;              // "GetShip"
     PyObject* dispatch_by_type;      // "_DISPATCH_BY_TYPE"
     PyObject* unresolved;            // "_UNRESOLVED"
     PyObject* resolve_dispatch;      // "_resolve_dispatch"
     PyObject* timed_dispatch;        // "_timed_dispatch"
     PyObject* append;                // "append"
-    PyObject* add;                   // "add"
-    PyObject* clear;                 // "clear"
-    PyObject* update_m;              // "update"
     PyObject* remove;                // "remove"
     PyObject* has_focus;             // "_has_focus"
     PyObject* next_update_time;      // "_next_update_time"
@@ -225,21 +216,12 @@ const Names* names() {
         {&n->memo_key_types, "_MEMO_KEY_TYPES"},
         {&n->evalfn_cache, "_evalfn_cache"},
         {&n->evalfn_memoisable, "_evalfn_memoisable"},
-        {&n->focus_depth, "_focus_depth"},
-        {&n->ooa_cache, "_ooa_cache"},
-        {&n->reached, "_reached_this_tick"},
-        {&n->reached_all, "_reached_this_tick_all"},
-        {&n->reached_all_ids, "_reached_this_tick_all_ids"},
-        {&n->pending, "_pending_got_focus"},
         {&n->get_ship, "GetShip"},
         {&n->dispatch_by_type, "_DISPATCH_BY_TYPE"},
         {&n->unresolved, "_UNRESOLVED"},
         {&n->resolve_dispatch, "_resolve_dispatch"},
         {&n->timed_dispatch, "_timed_dispatch"},
         {&n->append, "append"},
-        {&n->add, "add"},
-        {&n->clear, "clear"},
-        {&n->update_m, "update"},
         {&n->remove, "remove"},
         {&n->has_focus, "_has_focus"},
         {&n->next_update_time, "_next_update_time"},
@@ -1295,12 +1277,13 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
 // (`_dispatch_priority_child`, `_queue_got_focus`, `_focus_instance_of`,
 // `_retain_subtree_focus`, `_note_due_ret`); each step names the statement it
 // stands for. The rules (aitree.h) in short:
-//  - the walk state is read when Python reads it (LOAD_GLOBAL):
-//    `_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
-//    `_reached_this_tick_all(_ids)` and `_pending_got_focus` stay ai_driver's
-//    module globals, rebound at a root walk as Python rebinds them, so a
-//    Python handler (a foreign type's) and the native root end (S3, below)
-//    see exactly the lists Python's walk would hand them;
+//  - the walk state (the oracle's `_focus_depth`, `_ooa_cache`,
+//    `_reached_this_tick`, `_reached_this_tick_all(_ids)` and
+//    `_pending_got_focus` module globals) is ONE process-wide record,
+//    `WalkState` below (Stage 5a Task 6b), read where Python reads the
+//    global and rebound at a root walk's start as Python rebinds them, so
+//    the native root end (S3, below) sees exactly the lists Python's walk
+//    would hand it (a nested root walk's included: spec R10);
 //  - the driver functions (`tick_ai`, `_dispatch_ai`, the `_tick_*`
 //    handlers, the helpers above, the reconcilers, the S2 names) run their
 //    native bodies directly, with no lookup of their module globals (Stage
@@ -1325,6 +1308,101 @@ enum Kind {
     kKinds
 };
 unsigned long long g_kind_runs[kKinds] = {};   // native runs per stock handler
+
+// The walk state (Stage 5a Task 6b; spec §2 item 6, R10; plan P3, P4; our
+// design, the SDK sees none of it). ONE "current" record for the process,
+// standing for the oracle's module globals one field each:
+//   depth            `_focus_depth` (a C counter: P4)
+//   ooa_ship / dead  `_ooa_cache[0]` / `_ooa_cache[1]`
+//   reached          `_reached_this_tick`
+//   reached_all      `_reached_this_tick_all`
+//   reached_all_ids  `_reached_this_tick_all_ids`
+//   pending          `_pending_got_focus`
+// The four collections are owned exact Python lists / a set, as the
+// globals were, so the live-iteration and identity rules (aitree.h) hold
+// unchanged. Each field is read where Python reads its global, and rebound
+// as STORE_GLOBAL does: the new object stored before the old one is
+// released, so a finaliser run by that release (a nested root walk
+// included) sees the new state. Created on first use with the globals'
+// initial values; never freed (the GIL held throughout).
+struct WalkState {
+    long depth = 0;
+    PyObject* ooa_ship = nullptr;
+    PyObject* ooa_dead = nullptr;
+    PyObject* reached = nullptr;
+    PyObject* reached_all = nullptr;
+    PyObject* reached_all_ids = nullptr;
+    PyObject* pending = nullptr;
+};
+WalkState g_ws;
+using WsField = PyObject* WalkState::*;
+
+// `[]`, or `set()` for the ids. Owned.
+PyObject* ws_fresh(WsField field) {
+    return field == &WalkState::reached_all_ids ? PySet_New(nullptr) : PyList_New(0);
+}
+
+// Store `value` (stolen) in `*slot`, then release the old one.
+void ws_store_raw(PyObject** slot, PyObject* value) {
+    PyObject* old = *slot;
+    *slot = value;
+    Py_XDECREF(old);
+}
+
+// The record's initial values (the module's `= []` / `= set()` / `[None,
+// False]`), on first use. 0 / -1.
+int ws_ready() {
+    if (g_ws.reached != nullptr) return 0;
+    Ref r(PyList_New(0)), a(PyList_New(0)), ids(PySet_New(nullptr)), p(PyList_New(0));
+    if (!r || !a || !ids || !p) return -1;
+    ws_store_raw(&g_ws.ooa_ship, Py_NewRef(Py_None));
+    ws_store_raw(&g_ws.ooa_dead, Py_NewRef(Py_False));
+    g_ws.reached_all = a.steal();
+    g_ws.reached_all_ids = ids.steal();
+    g_ws.pending = p.steal();
+    g_ws.reached = r.steal();  // last: the "ready" mark
+    return 0;
+}
+
+// LOAD_GLOBAL of a field. Owned.
+PyObject* ws_load(WsField field) {
+    if (ws_ready() < 0) return nullptr;
+    return Py_NewRef(g_ws.*field);
+}
+
+// STORE_GLOBAL of a field: `value` (stolen) stored, then the old one
+// released (its finalisers see the new state). Never fails.
+void ws_store(WsField field, PyObject* value) { ws_store_raw(&(g_ws.*field), value); }
+
+// `<field> = []` (`set()` for the ids). 0 / -1.
+int ws_rebind_fresh(WsField field) {
+    PyObject* v = ws_fresh(field);
+    if (v == nullptr) return -1;
+    ws_store(field, v);
+    return 0;
+}
+
+// The oracle's `release_root_scratch()` (tests/helpers/ai_walker_oracle.py,
+// frozen), the body that left ai_driver: inside a walk (`depth != 0`) it
+// drops nothing; else the out-of-action slot's ship goes, then each
+// non-empty collection is rebound empty, in that order. 1 when it dropped
+// something, 0 when not, -1 on error. `depth` is not touched (P3).
+int release_walk_state() {
+    if (g_ws.depth != 0) return 0;
+    if (ws_ready() < 0) return -1;
+    bool dropped = g_ws.ooa_ship != Py_None;
+    ws_store(&WalkState::ooa_ship, Py_NewRef(Py_None));
+    for (WsField field : {&WalkState::reached, &WalkState::reached_all,
+                          &WalkState::reached_all_ids, &WalkState::pending}) {
+        // `if <global>:`, read now (a finaliser above may have rebound it)
+        const int t = PyObject_IsTrue(g_ws.*field);
+        if (t < 0) return -1;
+        if (!t) continue;
+        if (ws_rebind_fresh(field) < 0) return -1;
+        dropped = true;
+    }
+    return dropped ? 1 : 0;
+}
 
 template <auto F>
 PyCFunction fast() {
@@ -1405,11 +1483,11 @@ int list_append(PyObject* lst, PyObject* item, const Names* n) {
     return r ? 0 : -1;
 }
 
-// `<global>.append(item)`.
-int global_append(const Ctx& c, PyObject* gname, PyObject* item) {
-    Ref l(load_global(c.g, gname));
+// `<walk-state list>.append(item)` (an exact list: no Python runs).
+int ws_append(WsField field, PyObject* item) {
+    Ref l(ws_load(field));
     if (!l) return -1;
-    return list_append(l.get(), item, c.n);
+    return PyList_Append(l.get(), item);
 }
 
 // `d.get(key)` / `d.get(key, dflt)` (dflt nullptr: the one-argument form).
@@ -1655,7 +1733,7 @@ PyObject* queue_got_focus_impl(const Ctx& c, PyObject* node) {
     {
         Ref it;
         {
-            Ref l(load_global(c.g, n->pending));
+            Ref l(ws_load(&WalkState::pending));
             if (!l) return nullptr;
             it = Ref(PyObject_GetIter(l.get()));
             if (!it) return nullptr;
@@ -1680,7 +1758,7 @@ PyObject* queue_got_focus_impl(const Ctx& c, PyObject* node) {
     }
     // _pending_got_focus.append((node, inst))
     {
-        Ref l(load_global(c.g, n->pending));
+        Ref l(ws_load(&WalkState::pending));
         if (!l) return nullptr;
         Ref t(PyTuple_Pack(2, node, f.inst.get()));
         if (!t) return nullptr;
@@ -1740,7 +1818,7 @@ PyObject* retain_subtree_focus_impl(const Ctx& c, PyObject* ai) {
             const int t = PyObject_IsTrue(v.get());
             if (t < 0) return nullptr;
             v = Ref();
-            if (t && global_append(c, n->reached, f.nn.get()) < 0) return nullptr;
+            if (t && ws_append(&WalkState::reached, f.nn.get()) < 0) return nullptr;
         }
         // child = n.__dict__.get("_contained_ai")
         {
@@ -1980,7 +2058,7 @@ PyObject* flush_pending_impl(const Ctx& c) {
     } f;
     // if not _pending_got_focus: return
     {
-        Ref l(load_global(c.g, n->pending));
+        Ref l(ws_load(&WalkState::pending));
         if (!l) return nullptr;
         const int t = PyObject_IsTrue(l.get());
         if (t < 0) return nullptr;
@@ -1992,7 +2070,7 @@ PyObject* flush_pending_impl(const Ctx& c) {
     }
     // pending = list(_pending_got_focus)
     {
-        Ref l(load_global(c.g, n->pending));
+        Ref l(ws_load(&WalkState::pending));
         if (!l) return nullptr;
         Ref v(PySequence_List(l.get()));
         if (!v) return nullptr;
@@ -2001,7 +2079,7 @@ PyObject* flush_pending_impl(const Ctx& c) {
     }
     // del _pending_got_focus[:]
     {
-        Ref l(load_global(c.g, n->pending));
+        Ref l(ws_load(&WalkState::pending));
         if (!l) return nullptr;
         if (PyObject_DelItem(l.get(), n->whole_slice) < 0) return nullptr;
     }
@@ -2201,12 +2279,14 @@ PyObject* reconcile_active_impl(const Ctx& c, PyObject* root_ai, Ref reached) {
     Py_RETURN_NONE;
 }
 
-// `<reconciler>(ai, <walk-state global>)` as a statement, at the root end:
-// the list loaded and handed to the reconciler's native body (no lookup of
-// the reconciler's module global: Stage 5a Task 6a, spec R8 class i).
-int reconcile_stmt(const Ctx& c, PyObject* lname, PyObject* ai,
+// `<reconciler>(ai, <walk-state list>)` as a statement, at the root end:
+// the list loaded as the statement starts (a nested root walk's, when one
+// rebound it: spec R10) and handed to the reconciler's native body (no
+// lookup of the reconciler's module global: Stage 5a Task 6a, spec R8
+// class i).
+int reconcile_stmt(const Ctx& c, WsField field, PyObject* ai,
                    PyObject* (*impl)(const Ctx&, PyObject*, Ref)) {
-    Ref reached(load_global(c.g, lname));
+    Ref reached(ws_load(field));
     if (!reached) return -1;
     Ref r(impl(c, ai, std::move(reached)));
     return r ? 0 : -1;
@@ -2254,7 +2334,7 @@ PyObject* plain_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // ai._has_focus = True
     if (PyObject_SetAttr(ai, n->has_focus, Py_True) < 0) return nullptr;
     // _reached_this_tick.append(ai)
-    if (global_append(c, n->reached, ai) < 0) return nullptr;
+    if (ws_append(&WalkState::reached, ai) < 0) return nullptr;
     // _queue_got_focus(ai)
     if (queue_got_focus_stmt(c, ai) < 0) return nullptr;
     // if game_time < ai._next_update_time:
@@ -2345,18 +2425,18 @@ PyObject* plain_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     return return_status(ai, n, f);
 }
 
-// `len(<global>)` as an int object.
-PyObject* len_global(const Ctx& c, PyObject* gname) {
-    Ref l(load_global(c.g, gname));
+// `len(<walk-state list>)` as an int object.
+PyObject* ws_len(WsField field) {
+    Ref l(ws_load(field));
     if (!l) return nullptr;
     const Py_ssize_t k = PyObject_Size(l.get());
     if (k < 0) return nullptr;
     return PyLong_FromSsize_t(k);
 }
 
-// `del <global>[start:]` (BUILD_SLICE, DELETE_SUBSCR). 0 / -1.
-int del_tail(const Ctx& c, PyObject* gname, PyObject* start) {
-    Ref l(load_global(c.g, gname));
+// `del <walk-state list>[start:]` (BUILD_SLICE, DELETE_SUBSCR). 0 / -1.
+int ws_del_tail(WsField field, PyObject* start) {
+    Ref l(ws_load(field));
     if (!l) return -1;
     Ref sl(PySlice_New(start, Py_None, nullptr));
     if (!sl) return -1;
@@ -2380,11 +2460,11 @@ PyObject* dispatch_priority_child_impl(const Ctx& c, PyObject* child, PyObject* 
     // focus_n = len(_reached_this_tick)
     // all_n = len(_reached_this_tick_all)
     // pending_n = len(_pending_got_focus)
-    f.focus_n = Ref(len_global(c, n->reached));
+    f.focus_n = Ref(ws_len(&WalkState::reached));
     if (!f.focus_n) return nullptr;
-    f.all_n = Ref(len_global(c, n->reached_all));
+    f.all_n = Ref(ws_len(&WalkState::reached_all));
     if (!f.all_n) return nullptr;
-    f.pending_n = Ref(len_global(c, n->pending));
+    f.pending_n = Ref(ws_len(&WalkState::pending));
     if (!f.pending_n) return nullptr;
     // had_focus = child._has_focus
     f.had_focus = Ref(PyObject_GetAttr(child, n->has_focus));
@@ -2399,36 +2479,27 @@ PyObject* dispatch_priority_child_impl(const Ctx& c, PyObject* child, PyObject* 
     if (ne < 0) return nullptr;
     if (ne) {
         // del _reached_this_tick[focus_n:] (and the other two)
-        if (del_tail(c, n->reached, f.focus_n.get()) < 0) return nullptr;
-        if (del_tail(c, n->reached_all, f.all_n.get()) < 0) return nullptr;
-        if (del_tail(c, n->pending, f.pending_n.get()) < 0) return nullptr;
+        if (ws_del_tail(&WalkState::reached, f.focus_n.get()) < 0) return nullptr;
+        if (ws_del_tail(&WalkState::reached_all, f.all_n.get()) < 0) return nullptr;
+        if (ws_del_tail(&WalkState::pending, f.pending_n.get()) < 0) return nullptr;
         // _reached_this_tick_all_ids.clear()
         {
-            Ref ids(load_global(c.g, n->reached_all_ids));
+            Ref ids(ws_load(&WalkState::reached_all_ids));  // an exact set
             if (!ids) return nullptr;
-            if (PySet_CheckExact(ids.get())) {
-                if (PySet_Clear(ids.get()) < 0) return nullptr;
-            } else {
-                Ref r(PyObject_CallMethodNoArgs(ids.get(), n->clear));
-                if (!r) return nullptr;
-            }
+            if (PySet_Clear(ids.get()) < 0) return nullptr;
         }
         // _reached_this_tick_all_ids.update(id(n) for n in _reached_this_tick_all)
         {
-            Ref ids(load_global(c.g, n->reached_all_ids));
+            Ref ids(ws_load(&WalkState::reached_all_ids));
             if (!ids) return nullptr;
             Ref it;
             {
-                Ref l(load_global(c.g, n->reached_all));
+                Ref l(ws_load(&WalkState::reached_all));
                 if (!l) return nullptr;
                 it = Ref(PyObject_GetIter(l.get()));
                 if (!it) return nullptr;
             }
-            // An exact set takes each id as the generator yields it; any
-            // other receiver gets the ids as a list (its update() runs once).
-            const bool exact = PySet_CheckExact(ids.get());
-            Ref batch(exact ? nullptr : PyList_New(0));
-            if (!exact && !batch) return nullptr;
+            // The state's exact set takes each id as the generator yields it.
             Ref node;  // the generator's frame: `.0` (it), `n`
             for (;;) {
                 Ref next(PyIter_Next(it.get()));
@@ -2439,16 +2510,10 @@ PyObject* dispatch_priority_child_impl(const Ctx& c, PyObject* child, PyObject* 
                 node = std::move(next);
                 Ref ident(PyLong_FromVoidPtr(node.get()));
                 if (!ident) return nullptr;
-                if (exact ? PySet_Add(ids.get(), ident.get()) < 0
-                          : PyList_Append(batch.get(), ident.get()) < 0)
-                    return nullptr;
+                if (PySet_Add(ids.get(), ident.get()) < 0) return nullptr;
             }
             it = Ref();
             node = Ref();
-            if (!exact) {
-                Ref r(PyObject_CallMethodOneArg(ids.get(), n->update_m, batch.get()));
-                if (!r) return nullptr;
-            }
         }
         // child._has_focus = had_focus
         if (PyObject_SetAttr(child, n->has_focus, f.had_focus.get()) < 0) return nullptr;
@@ -3576,7 +3641,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // ai._has_focus = True
     if (PyObject_SetAttr(ai, n->has_focus, Py_True) < 0) return nullptr;
     // _reached_this_tick.append(ai)
-    if (global_append(c, n->reached, ai) < 0) return nullptr;
+    if (ws_append(&WalkState::reached, ai) < 0) return nullptr;
     // _queue_got_focus(ai)
     if (queue_got_focus_stmt(c, ai) < 0) return nullptr;
     // cache = ai.__dict__.get("_preprocess_arity_cache")
@@ -4063,28 +4128,11 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     }
     // if ship is not None:
     if (f.ship.get() != Py_None) {
-        // if _ooa_cache[0] is ship:
-        bool same;
-        {
-            Ref oc(load_global(c.g, n->ooa_cache));
-            if (!oc) return nullptr;
-            Ref s0(subscript(oc.get(), 0, n->zero));
-            if (!s0) return nullptr;
-            same = s0.get() == f.ship.get();
-        }
-        if (same) {
-            // if _ooa_cache[1]: return US_DONE
-            int t;
-            {
-                Ref oc(load_global(c.g, n->ooa_cache));
-                if (!oc) return nullptr;
-                Ref s1(subscript(oc.get(), 1, n->one));
-                if (!s1) return nullptr;
-                oc = Ref();
-                t = PyObject_IsTrue(s1.get());
-                if (t < 0) return nullptr;
-            }
-            if (t) return return_done();
+        // if _ooa_cache[0] is ship:   (the walk state's slot)
+        if (ws_ready() < 0) return nullptr;
+        if (g_ws.ooa_ship == f.ship.get()) {
+            // if _ooa_cache[1]: return US_DONE   (always True / False)
+            if (g_ws.ooa_dead == Py_True) return return_done();
         } else {
             // _dead = ship_death._out_of_action(ship), decided in C
             // (death_check; Stage 5a Task 1)
@@ -4095,16 +4143,8 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             }
             // _ooa_cache[0] = ship
             // _ooa_cache[1] = _dead
-            {
-                Ref oc(load_global(c.g, n->ooa_cache));
-                if (!oc) return nullptr;
-                if (PyObject_SetItem(oc.get(), n->zero, f.ship.get()) < 0) return nullptr;
-            }
-            {
-                Ref oc(load_global(c.g, n->ooa_cache));
-                if (!oc) return nullptr;
-                if (PyObject_SetItem(oc.get(), n->one, f.dead.get()) < 0) return nullptr;
-            }
+            ws_store(&WalkState::ooa_ship, Py_NewRef(f.ship.get()));
+            ws_store(&WalkState::ooa_dead, Py_NewRef(f.dead.get()));
             // if _dead: return US_DONE
             const int t = PyObject_IsTrue(f.dead.get());
             if (t < 0) return nullptr;
@@ -4120,23 +4160,18 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     {
         int in;
         {
-            Ref ids(load_global(c.g, n->reached_all_ids));
+            Ref ids(ws_load(&WalkState::reached_all_ids));
             if (!ids) return nullptr;
             in = PySequence_Contains(ids.get(), f.node_id.get());
             if (in < 0) return nullptr;
         }
         if (!in) {
             {
-                Ref ids(load_global(c.g, n->reached_all_ids));
+                Ref ids(ws_load(&WalkState::reached_all_ids));  // an exact set
                 if (!ids) return nullptr;
-                if (PySet_CheckExact(ids.get())) {
-                    if (PySet_Add(ids.get(), f.node_id.get()) < 0) return nullptr;
-                } else {
-                    Ref r(PyObject_CallMethodOneArg(ids.get(), n->add, f.node_id.get()));
-                    if (!r) return nullptr;
-                }
+                if (PySet_Add(ids.get(), f.node_id.get()) < 0) return nullptr;
             }
-            if (global_append(c, n->reached_all, ai) < 0) return nullptr;
+            if (ws_append(&WalkState::reached_all, ai) < 0) return nullptr;
         }
     }
     // node_type = type(ai)
@@ -4219,21 +4254,13 @@ PyObject* dispatch_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     return r.steal();
 }
 
-// `_focus_depth += 1` / `-= 1` (LOAD_GLOBAL, the in-place operator,
-// STORE_GLOBAL). 0 / -1.
-int bump_depth(const Ctx& c, int delta) {
-    Ref d(load_global(c.g, c.n->focus_depth));
-    if (!d) return -1;
-    Ref v(delta > 0 ? PyNumber_InPlaceAdd(d.get(), c.n->one)
-                    : PyNumber_InPlaceSubtract(d.get(), c.n->one));
-    if (!v) return -1;
-    d = Ref();
-    return PyDict_SetItem(c.g, c.n->focus_depth, v.get());
-}
+// `_focus_depth += 1` / `-= 1`: the walk state's C counter (P4). Python's
+// int could not overflow; a C long nested this deep cannot exist (the
+// recursion limit stops the walk long before).
+void bump_depth(long delta) { g_ws.depth += delta; }
 
 // The oracle's `_tick_ai_python`: the native walk of one subtree. Owned status.
 PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
-    const Names* n = c.n;
     // Python would raise RecursionError on a cyclic tree; this keeps the C
     // stack from overflowing on one (one level per tick_ai, not Python's).
     if (Py_EnterRecursiveCall(" in the AI tree walk")) return nullptr;
@@ -4242,52 +4269,31 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     } leave;
     ++g_tick_runs;
     struct Frame {
-        Ref is_root, status;
-        void release() {
-            is_root = Ref();
-            status = Ref();
-        }
+        Ref status;
+        void release() { status = Ref(); }
         ~Frame() { release(); }
     } f;
     // is_root = _focus_depth == 0
-    {
-        Ref d(load_global(c.g, n->focus_depth));
-        if (!d) return nullptr;
-        Ref v(PyObject_RichCompare(d.get(), n->zero, Py_EQ));
-        if (!v) return nullptr;
-        f.is_root = std::move(v);
-    }
+    const bool is_root = g_ws.depth == 0;
     // if is_root:
     //     _ooa_cache[0] = None
     //     _reached_this_tick = []
     //     _reached_this_tick_all = []
     //     _reached_this_tick_all_ids = set()
     //     _pending_got_focus = []
-    {
-        const int root = PyObject_IsTrue(f.is_root.get());
-        if (root < 0) return nullptr;
-        if (root) {
-            {
-                Ref oc(load_global(c.g, n->ooa_cache));
-                if (!oc) return nullptr;
-                if (PyObject_SetItem(oc.get(), n->zero, Py_None) < 0) return nullptr;
-            }
-            const struct {
-                PyObject* name;
-                bool set;
-            } fresh[] = {{n->reached, false},
-                         {n->reached_all, false},
-                         {n->reached_all_ids, true},
-                         {n->pending, false}};
-            for (const auto& x : fresh) {
-                Ref v(x.set ? PySet_New(nullptr) : PyList_New(0));
-                if (!v) return nullptr;
-                if (PyDict_SetItem(c.g, x.name, v.get()) < 0) return nullptr;
-            }
+    // Field by field, each new object stored before the old one is released
+    // (STORE_GLOBAL's order): a finaliser the release runs, or a root walk
+    // it starts, sees the new state (P3; R10).
+    if (is_root) {
+        if (ws_ready() < 0) return nullptr;
+        ws_store(&WalkState::ooa_ship, Py_NewRef(Py_None));
+        for (WsField field : {&WalkState::reached, &WalkState::reached_all,
+                              &WalkState::reached_all_ids, &WalkState::pending}) {
+            if (ws_rebind_fresh(field) < 0) return nullptr;
         }
     }
     // _focus_depth += 1
-    if (bump_depth(c, +1) < 0) return nullptr;
+    bump_depth(+1);
     // try:
     //     status = _dispatch_ai(ai, game_time)
     // finally:
@@ -4302,32 +4308,19 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             value = Ref();
             PyErr_NoMemory();
         }
-        if (!value) {
-            // The finally body runs with the exception pending; one it
-            // raises itself has the pending one as its context.
-            PyObject *et, *ev, *etb;
-            PyErr_Fetch(&et, &ev, &etb);
-            if (bump_depth(c, -1) < 0) {
-                chain_exceptions(et, ev, etb);
-                return nullptr;
-            }
-            PyErr_Restore(et, ev, etb);
-            return nullptr;
-        }
+        bump_depth(-1);
+        if (!value) return nullptr;
         f.status = std::move(value);
     }
-    if (bump_depth(c, -1) < 0) return nullptr;
     // if is_root and ai is not None:
     //     _reconcile_focus(ai, _reached_this_tick)
     //     _flush_pending_got_focus()
     //     _reconcile_active(ai, _reached_this_tick_all)
     {
-        int go = PyObject_IsTrue(f.is_root.get());
-        if (go < 0) return nullptr;
-        if (go && ai != Py_None) {
-            if (reconcile_stmt(c, n->reached, ai, reconcile_focus_impl) < 0) return nullptr;
+        if (is_root && ai != Py_None) {
+            if (reconcile_stmt(c, &WalkState::reached, ai, reconcile_focus_impl) < 0) return nullptr;
             if (flush_stmt(c) < 0) return nullptr;
-            if (reconcile_stmt(c, n->reached_all, ai, reconcile_active_impl) < 0)
+            if (reconcile_stmt(c, &WalkState::reached_all, ai, reconcile_active_impl) < 0)
                 return nullptr;
         }
     }
@@ -4450,11 +4443,49 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick_all(game_time, globals: dict)");
         return nullptr;
     }
+    PyObject* r;
     try {
-        return tick_all_impl(args[0], args[1]);
+        r = tick_all_impl(args[0], args[1]);
     } catch (const std::bad_alloc&) {
-        return PyErr_NoMemory();
+        r = PyErr_NoMemory();
     }
+    // The roster has returned (its locals released): the walk state is
+    // dropped, as the game loop's `release_root_scratch()` after
+    // `tick_all_ai` did (P3), with an error pending too. Its own error, on
+    // the error path, has the roster's as its context.
+    if (r == nullptr) {
+        PyObject *et, *ev, *etb;
+        PyErr_Fetch(&et, &ev, &etb);
+        if (release_walk_state() < 0) {
+            chain_exceptions(et, ev, etb);
+            return nullptr;
+        }
+        PyErr_Restore(et, ev, etb);
+        return nullptr;
+    }
+    if (release_walk_state() < 0) {
+        Py_DECREF(r);
+        return nullptr;
+    }
+    return r;
+}
+
+PyObject* focus_depth_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_focus_depth()");
+        return nullptr;
+    }
+    return PyLong_FromLong(g_ws.depth);
+}
+
+PyObject* release_walk_state_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_release_walk_state()");
+        return nullptr;
+    }
+    const int r = release_walk_state();
+    if (r < 0) return nullptr;
+    return PyBool_FromLong(r);
 }
 
 // _note_due(when): `if when < _walk_min_due[0]: _walk_min_due[0] = when`.
@@ -4632,6 +4663,13 @@ PyMethodDef kDefs[] = {
      "aitree_death_checks() -> how many times the walk has computed a "
      "ship's out-of-action fact in C: every miss of the one-slot cache, "
      "non-DamageableObject decisions included; process lifetime."},
+    {"aitree_focus_depth", fast<focus_depth_py>(), METH_FASTCALL,
+     "aitree_focus_depth() -> the walk's nesting depth (0 between walks)."},
+    {"aitree_release_walk_state", fast<release_walk_state_py>(), METH_FASTCALL,
+     "aitree_release_walk_state() -> bool: drop the last root walk's state "
+     "(the out-of-action slot's ship, the reached and pending lists) as "
+     "aitree_tick_all does when it returns. False, dropping nothing, inside "
+     "a walk; else whether it dropped something (the test reset)."},
     {"aitree_reconcile_counts", fast<reconcile_counts>(), METH_FASTCALL,
      "aitree_reconcile_counts() -> (native runs of _reconcile_focus, "
      "_flush_pending_got_focus and _reconcile_active, then stock SetActive / "
