@@ -117,8 +117,11 @@ class MetaNebula(Nebula):
 # R5's stock identities (native App layer Stage 4d; our design): MetaNebula's
 # own IsObjectInNebula and GetDamage as defined, captured at import (as
 # ai_driver's _STOCK_WALK). native_combat._nebula_stock compares a class's
-# against THESE, so a later patch of MetaNebula's own method is not stock
-# either: the native nebula tracker refuses it rather than ignore the patch.
+# against THESE, so a patch of MetaNebula's own method is not stock either:
+# the native nebula tracker refuses it -- when the patch is made before the
+# class's first mirror row registers. The verdict is cached per type at that
+# registration (until native_combat.reset): a patch made after it is ignored
+# (our design).
 _STOCK_IS_OBJECT_IN_NEBULA = MetaNebula.__dict__["IsObjectInNebula"]
 _STOCK_GET_DAMAGE = MetaNebula.__dict__["GetDamage"]
 

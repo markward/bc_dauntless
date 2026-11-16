@@ -296,6 +296,16 @@ def render(attr_rows: "list", bool_rows: "list", meta: dict,
     L.append("")
 
     L += ["## Boolean-test call sites (truthiness risk)", ""]
+    # Emitted by the generator for the same reason as the notes above.
+    L += ["> **Access-only uses are not recorded (since native App layer Stage"
+          " 4d stubs, 2026-11-16):** a BC name our class stubs is an explicit"
+          " stub METHOD, so reading it without a call (`if obj.GetFoo:`,"
+          " `obj.GetFoo.Bar`) gets a bound method -- truthy -- and records"
+          " nothing; on the App singletons (`g_kUtopiaModule`,"
+          " `g_kSystemWrapper`) the same read used to give a `_NamedStub`."
+          " Only CALLED stubs and their results reach the tables. See the"
+          " stubs spec's Blind spots"
+          " (`docs/superpowers/specs/2026-11-15-native-app-stage4d-stubs-design.md`).", ""]
     L += ["| rank | file:line | total hits | coverage |", "|---|---|---|---|"]
     for i, b in enumerate(sorted(bool_rows, key=lambda b: (-b["total"], b["site"])), 1):
         L.append("| %d | %s | %d | %d/%d |" % (i, b["site"], b["total"], b["runs_seen"], M))

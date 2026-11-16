@@ -79,3 +79,13 @@ def test_merge_sums_coercion_sites(tmp_path):
     m = stub_heatmap.merge(runs)
     assert m["coercion"]["int\tf.py:1"] == {"total": 6, "runs_seen": 2}
     assert m["coercion"]["float\tg.py:9"] == {"total": 1, "runs_seen": 1}
+
+
+def test_render_states_that_access_only_stub_uses_go_unrecorded():
+    # Stage 4d stubs (final review M7): an explicit BC stub is a bound
+    # method on access, so `if obj.GetFoo:` is truthy and never reaches the
+    # truthiness table. The note is emitted by the generator: prose typed
+    # into the heatmap is deleted by the next regeneration.
+    text = stub_heatmap.render([], [], {"M": 1, "date_range": None})
+    head, table = text.split("## Boolean-test call sites (truthiness risk)")
+    assert "access-only" in table.split("|")[0].lower()

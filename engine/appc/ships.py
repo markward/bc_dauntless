@@ -2271,8 +2271,10 @@ def apply_pending_alert_levels() -> None:
 # R5's stock identity for the native radiation driver (native App layer
 # Stage 4d Task 2; our design): ShipClass's own GetWarpEngineSubsystem as
 # defined, captured at import (as ai_driver's _STOCK_WALK).
-# native_combat._warp_stock compares a class's against it, so an override or
-# a later patch of ShipClass's own method is refused, never ignored.
+# native_combat._warp_stock compares a class's against it, so an override, or
+# a patch of ShipClass's own method made before the class's first mirror row
+# registers, is refused. Cached per type at that registration (until
+# native_combat.reset): a patch made after it is ignored (our design).
 _STOCK_GET_WARP_ENGINE_SUBSYSTEM = ShipClass.__dict__["GetWarpEngineSubsystem"]
 
 # R5's stock identities for the native defensive-cloak controller (native App

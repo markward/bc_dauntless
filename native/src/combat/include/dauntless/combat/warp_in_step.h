@@ -46,7 +46,10 @@
 //      reads it (its own warp engine's slide, after the clear) -- only with
 //      a parent (push_arriving(None) writes nothing). A parent whose
 //      _warp_engine_subsystem the mirror cannot read (-2, a freed row) is
-//      DroppedRef, decided before anything is written;
+//      DroppedRef, decided before anything is written: such a slide never
+//      ends. Each tick that would land it is refused whole (R4: counted
+//      dropped_ref, no Python fallback), so elapsed stops short of landing
+//      and the ship stays held where the last step put it;
 //   4. tick_transition: no transition ([] or absent): nothing. Else
 //      `remaining -= dt`; remaining <= 1e-9 lands it (_warp_state 0,
 //      _transition_remaining None), else the new remaining is written.

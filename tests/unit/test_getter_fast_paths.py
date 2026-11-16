@@ -165,3 +165,17 @@ def test_a_dict_with_a_non_str_key_is_reported_generic():
 def test_an_unknown_id_is_a_key_error():
     with pytest.raises(KeyError):
         _h._test_getter_fast_path(_ship(), "NoSuch.Getter")
+
+
+@pytest.mark.parametrize("getter_id", [
+    "ObjectClass.GetRadius", "DamageableObject.IsDead",
+    "ShipSubsystem.GetConditionPercentage"])
+def test_a_receiver_the_getter_is_not_installed_on_is_a_type_error(getter_id):
+    # As the installed method descriptor would answer: the getter's C body
+    # is never handed an object of another class (Stage 4d Task 6 review).
+    with pytest.raises(TypeError, match="not installed"):
+        _h._test_getter_fast_path(object(), getter_id)
+    with pytest.raises(TypeError, match="not installed"):
+        _h._test_getter_fast_path(_subsystem() if getter_id.startswith(
+            "ObjectClass") or getter_id.startswith("Damageable") else _ship(),
+            getter_id)

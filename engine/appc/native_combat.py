@@ -4378,7 +4378,9 @@ def _warp_in_kind(cls) -> int:
     _hold_ship, _end_dewarp_drive, GetParentShip and _climb_to_ship (the
     same objects) and class constants (the same type and value); 2 for any
     other WarpEngineSubsystem, which the step REFUSES (counted, logged once
-    naming the class), never mis-steps."""
+    naming the class), never mis-steps. Decided when the class's first row
+    registers and cached until reset(): a patch made after that is not seen
+    (subsystems._STOCK_WARP_IN)."""
     k = _warp_in_by_type.get(cls)
     if k is None:
         from engine.appc import subsystems

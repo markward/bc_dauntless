@@ -574,6 +574,8 @@ _Implemented one? Type the date (`YYYY-MM-DD`) into its `markedResolvedOn` cell 
 
 ## Boolean-test call sites (truthiness risk)
 
+> **Access-only uses are not recorded (since native App layer Stage 4d stubs, 2026-11-16):** a BC name our class stubs is an explicit stub METHOD, so reading it without a call (`if obj.GetFoo:`, `obj.GetFoo.Bar`) gets a bound method -- truthy -- and records nothing; on the App singletons (`g_kUtopiaModule`, `g_kSystemWrapper`) the same read used to give a `_NamedStub`. Only CALLED stubs and their results reach the tables. See the stubs spec's Blind spots (`docs/superpowers/specs/2026-11-15-native-app-stage4d-stubs-design.md`).
+
 | rank | file:line | total hits | coverage |
 |---|---|---|---|
 | 1 | /Users/mward/Documents/Projects/bc_dauntless/engine/ui/tactical_orders_panel.py:109 | 116655 | 5/792 |

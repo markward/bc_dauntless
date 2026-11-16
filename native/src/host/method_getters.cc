@@ -650,6 +650,9 @@ PyObject* install_fixed_getter(PyObject*, PyObject* const* args, Py_ssize_t narg
 }
 
 // The names of the fast-path sites, in FastSite order (getters_internal.h).
+// "slot_dict" is the installed slot getters' site: the hook below calls only
+// kFixed getters and roster reads, so it never reports it; slot_getter_path
+// is that path's test surface.
 const char* const kFastSiteNames[] = {
     "slot_dict",   "xform_dict",    "store_read",     "owned_fast",
     "dict_field",  "ship_dict",     "bag_read",       "own_body",
@@ -657,14 +660,45 @@ const char* const kFastSiteNames[] = {
 };
 static_assert(sizeof(kFastSiteNames) / sizeof(kFastSiteNames[0]) == kFastSiteCount);
 
+// Whether `obj` may receive the fixed getter `fn`: some class in its MRO
+// holds a method descriptor installed with `fn` (install_fixed_getter) whose
+// type `obj` is an instance of -- the check that descriptor's own call makes.
+// Test-only (the hook below): a scan of the MRO's dicts.
+bool installed_on_receiver(PyObject* obj, PyCFunction fn) {
+    PyObject* mro = Py_TYPE(obj)->tp_mro;
+    if (mro == nullptr || !PyTuple_Check(mro)) return false;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(mro); ++i) {
+        PyObject* dict = reinterpret_cast<PyTypeObject*>(PyTuple_GET_ITEM(mro, i))->tp_dict;
+        if (dict == nullptr) continue;
+        Py_ssize_t pos = 0;
+        PyObject* value;
+        while (PyDict_Next(dict, &pos, nullptr, &value)) {
+            if (Py_TYPE(value) != &PyMethodDescr_Type) continue;
+            auto* d = reinterpret_cast<PyMethodDescrObject*>(value);
+            if (d->d_method != nullptr && d->d_method->ml_meth == fn &&
+                PyObject_TypeCheck(obj, d->d_common.d_type))
+                return true;
+        }
+    }
+    return false;
+}
+
 // The call `_test_getter_fast_path` makes for `id`: a fixed getter (kFixed,
-// called as its descriptor calls it, receiver check aside) or one of the
-// roster reads (method_getters.h). A new reference, or nullptr with an
-// error (KeyError for an unknown id).
+// called as its descriptor calls it, after the descriptor's receiver check:
+// a receiver it is not installed for is a TypeError, never handed to the C
+// body) or one of the roster reads (method_getters.h). A new reference, or
+// nullptr with an error (KeyError for an unknown id).
 PyObject* call_for_fast_path(PyObject* obj, const char* id, PyObject* id_obj,
                              PyObject* const* rest, Py_ssize_t nrest) {
     for (const Fixed& e : kFixed) {
         if (std::strcmp(e.id, id) != 0) continue;
+        if (!installed_on_receiver(obj, e.fn)) {
+            PyErr_Format(PyExc_TypeError,
+                         "_test_getter_fast_path: %s is not installed on a class of a "
+                         "'%.100s' receiver",
+                         id, Py_TYPE(obj)->tp_name);
+            return nullptr;
+        }
         if (e.flags == METH_NOARGS || e.flags == METH_O) {
             const Py_ssize_t want = e.flags == METH_O ? 1 : 0;
             if (nrest != want) {

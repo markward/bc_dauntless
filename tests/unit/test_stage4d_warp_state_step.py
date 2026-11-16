@@ -637,13 +637,23 @@ def test_a_row_less_ship_is_refused_and_counted():
     assert osub._dewarp_drive.elapsed == DT
 
 
-def test_the_stage_with_the_mirror_switched_off_never_raises(monkeypatch):
+def test_the_stage_with_the_mirror_switched_off_holds_the_ship(monkeypatch):
+    """With the mirror off (before configure, or switched off) the native
+    step reads no live row: it never raises, the slide does not advance and
+    the ship is held where it is (Task 5 review ruling, our design: warps
+    run after configure in play)."""
     from engine.appc import native_combat as nc
     monkeypatch.setattr(nc, "_enabled", False)
     s, sub, p = _slide()
+    where = s.GetWorldLocation()
     warp_state.tick_warp_states(DT)
     sub.tick_transition(DT)
     sub.step_dewarp_drive(DT)
+    assert sub._dewarp_drive.elapsed == 0.0
+    assert sub._transition_remaining == 2.0
+    assert sub.is_dewarp_driving()
+    now = s.GetWorldLocation()
+    assert (now.x, now.y, now.z) == (where.x, where.y, where.z)
 
 
 def test_the_native_constants_are_the_pythons():

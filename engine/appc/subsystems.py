@@ -1914,6 +1914,11 @@ class WarpEngineSubsystem(PoweredSubsystem):
     _transition_remaining = native_combat.OwnedOptFloat()
     _dewarp_drive = native_combat.OwnedOptView(16, _DewarpDrive.encode,
                                                _DewarpDrive.view)
+    # An OwnedRef keeps the PlacementObject a Python write gave it alive in
+    # `_placement_keep` (liveness only, never read). The native warp-state
+    # step's end clears the row (-1) but not that copy: the placement lives
+    # on until the next Python write of _placement or the subsystem's end
+    # (bounded; native_combat.OwnedRef).
     _placement = native_combat.OwnedRef("Object")
 
     WES_NOT_WARPING       = 0
@@ -2135,7 +2140,11 @@ _STOCK_IS_WARPING = WarpEngineSubsystem.__dict__["IsWarping"]
 # WarpEngineSubsystem resolves them at import (GetParentShip and
 # _climb_to_ship are ShipSubsystem's), and the class constants it reads,
 # by type and value; native_combat._warp_in_kind compares a class's
-# against them, so an override or a later patch is refused, never ignored.
+# against them, so an override, or a patch made before the class's first
+# mirror row registers, is refused. The verdict is cached per type at that
+# registration (until native_combat.reset): a patch made AFTER it is
+# ignored, the stock body keeps running natively (our design; the nebula,
+# radiation and cloak stages share the limit).
 _STOCK_WARP_IN = tuple(
     (name, getattr(WarpEngineSubsystem, name))
     for name in ("step_dewarp_drive", "tick_transition", "_hold_ship",
@@ -3325,8 +3334,10 @@ _c_getters.install(CloakingSubsystem)
 # R5's stock identities for the native defensive-cloak controller (native
 # App layer Stage 4d Task 3; our design), per role the step reads a class
 # in, as installed, captured at import; native_combat._defensive_roles
-# compares a class's against them (def_sub_roles), so an override or a
-# later patch of the stock method is refused, never ignored.
+# compares a class's against them (def_sub_roles), so an override, or a
+# patch of the stock method made before the class's first mirror row
+# registers, is refused. Cached per type at that registration (until
+# native_combat.reset): a patch made after it is ignored (our design).
 _STOCK_DEFENSIVE_CLOAK = tuple(
     (name, getattr(CloakingSubsystem, name))
     for name in ("IsDisabled", "IsDestroyed", "IsTryingToCloak",

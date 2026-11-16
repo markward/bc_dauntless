@@ -1768,10 +1768,18 @@ def DropCharacterToolTips():
 
 
 class _NullMenuClass(STTopLevelMenu):
-    """The NULL menu handle — falsy like a SWIG null pointer, but with the
-    full (inert) menu surface so SDK code that dereferences it without a
-    null-check (DetachMenuFrom*'s RemoveHandlerForInstance / GetSubmenuW
-    chains) no-ops instead of crashing. See CharacterClass.GetMenu."""
+    """The NULL menu handle — falsy like a SWIG null pointer, but with
+    STTopLevelMenu's (inert) surface so SDK code that dereferences it
+    without a null-check (DetachMenuFrom*'s RemoveHandlerForInstance /
+    GetSubmenuW chains) no-ops instead of crashing. See
+    CharacterClass.GetMenu.
+
+    Only STTopLevelMenu's: the class maps to no BC class of its own, so a
+    name only SortedRegionMenu has (SetPlacementName, ClearInfo, ...) raises
+    AttributeError on it, as BC would crash on a null there. E6M3.py:438's
+    SortedRegionMenu_Cast(...GetSubmenu(...)).SetPlacementName(...) would
+    raise if Helm's menu were this handle; in play it never is (stubs
+    final review M1)."""
 
     def __bool__(self) -> bool:
         return False

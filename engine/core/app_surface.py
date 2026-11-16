@@ -23,9 +23,19 @@ AttributeError (SDK-forced: that is BC's behaviour). Our classes match it:
   TGEventHandlerObject, BC's TGObject), is MASKED on the class by an
   `_Absent` descriptor raising AttributeError, as BC does (hasattr False). A
   real inherited method is never masked (our extensions stay).
-- An engine-only class (CLASS_MAP value ()) and a class defined outside the
-  engine (a test double, a script's subclass) add nothing and inherit their
-  base's stubs and masks.
+- An engine-only class (CLASS_MAP value ()) adds nothing and inherits its
+  base's stubs and masks. So does a class defined outside the engine (a test
+  double, a script's or mod's subclass) -- unless its NAME is a BC class's:
+  `bc_classes_of` then maps it to that class by name, and it gets that
+  class's surface AND masks (a mod class named `Waypoint` may lose a stub it
+  would otherwise have inherited; our design, by-name like the engine's own
+  classes).
+- A class with more than one base (a mod's `class X(App.ShipClass, Mixin)`
+  included) is checked at definition: if a stub or mask on one base would
+  shadow a REAL method of the same name later on its MRO (the mixin's), the
+  class definition raises TypeError naming both (`_shadowed`). Before Stage
+  4d the mixin's method won. No SDK class or shipped mod subclasses App
+  classes this way (stubs final review M2; our design).
 
 Introspection that asks "does this class really implement X?"
 (`ids.implements`, the handler cast in events.py, TGAction's Play wrapping)
@@ -191,9 +201,11 @@ def class_key(cls) -> str:
 
 def bc_classes_of(cls) -> tuple:
     """The BC classes `cls` stands for: its CLASS_MAP entry, else its own
-    name if BC has that class, else () for a class defined outside the
-    engine (a test double or a script's subclass inherits its base's
-    surface). An engine class with neither is a TypeError."""
+    name if BC has that class -- for a class defined outside the engine
+    too (a double or mod class named like a BC class gets that class's
+    surface and masks) -- else () for any other class defined outside the
+    engine (it inherits its base's surface). An engine class with neither
+    is a TypeError."""
     key = class_key(cls)
     got = CLASS_MAP.get(key)
     if got is not None:
