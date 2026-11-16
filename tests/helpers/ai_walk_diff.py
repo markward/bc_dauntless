@@ -103,13 +103,13 @@ reached-ids / pending lists, the out-of-action slot, and the walk-min-due
 slot, native since Task 2: ``_note_due`` writes it, reset per side) is
 walker-internal, and its effects are compared through the root lists
 (``_focused_preprocessors`` / ``_active_nodes``), the GotFocus / LostFocus /
-condition SetActive / SetInactive call order, ``_ai_next_walk_due``, the ``root.GetShip`` markers,
-which nodes ran, and its LIFETIME: the scenes' finaliser marks. Its release
-is the same on both sides (plan P3): each root walk's start rebinds it, and
-the roster's return drops it (natively inside ``aitree_tick_all``; on the
-Python side ``run_side`` calls the oracle's frozen ``release_root_scratch``
-after the oracle roster returns). :func:`release_walk_state` is that drop,
-for a scene, on the side running.
+condition SetActive / SetInactive call order, ``_ai_next_walk_due``, the
+``root.GetShip`` markers, which nodes ran, and its LIFETIME: the scenes'
+finaliser marks. Its release is the same on both sides (plan P3): each root
+walk's start rebinds it, and the roster's return drops it (natively inside
+``aitree_tick_all``; on the Python side ``run_side`` calls the oracle's
+frozen ``release_root_scratch`` after the oracle roster returns).
+:func:`release_walk_state` is that drop, for a scene, on the side running.
 
 Nodes created mid-tick (SetAI / AddAI / SetContainedAI / BuilderCreateN) are
 instrumented the moment they are attached, so their calls are logged in that
@@ -776,8 +776,9 @@ def _native_walk_counts():
 def _native_reconcile_counts():
     """(native runs of _reconcile_focus, _flush_pending_got_focus and
     _reconcile_active, then native SetActive / SetInactive edge tests on an
-    ArtificialIntelligence that found no edge) in this process (``aitree_reconcile_counts``). Read around a side to prove
-    which reconciliation ran."""
+    ArtificialIntelligence that found no edge) in this process
+    (``aitree_reconcile_counts``). Read around a side to prove which
+    reconciliation ran."""
     import _dauntless_host
     return tuple(_dauntless_host.aitree_reconcile_counts())
 

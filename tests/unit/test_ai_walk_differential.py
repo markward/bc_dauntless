@@ -2307,7 +2307,7 @@ def test_a_got_focus_latched_before_the_flush_is_skipped():
     assert rec.calls()["script.GotFocus"] >= 4
 
 
-def test_stock_no_edge_activation_calls_are_skipped_natively():
+def test_stock_node_activation_tests_with_no_edge_are_counted_natively():
     rec = awd.run_walk_diff(_handover_scene(), 90)
     calls = rec.calls()
     assert calls["cond.SetInactive"] >= 2 and calls["cond.SetActive"] >= 2
@@ -2605,9 +2605,10 @@ class _SelectLike(Pre):
 
 
 def _glue_escape_scene(mp):
-    """_sync_fire_script_target_subsystem and
-    _ensure_select_target_initialized each raise once: the exception escapes
-    the walk (and the roster) at the point Python's does."""
+    """_sync_fire_script_target_subsystem,
+    _ensure_select_target_initialized and a non-TGCondition's GetStatus each
+    raise once: the exception escapes the walk (and the roster) at the point
+    Python's does."""
     drv = _driver()
     counts = Counter()
     ships = []
@@ -2639,6 +2640,40 @@ def _glue_escape_scene(mp):
     _install(s1, _plist(s1, "SelRoot", (1, pre)))
     ships.append(s1)
 
+    class RaisingCond:
+        """Not a TGCondition (plan P2: both walkers call its GetStatus);
+        keeps a TGCondition for its status, ID and handlers. Its GetStatus
+        raises once: the read escapes the walk and the roster at Python's
+        point (6c review carry)."""
+
+        def __init__(self):
+            self._cond = _ai().TGCondition()
+            self._cond.SetStatus(1)
+
+        def GetObjID(self):
+            return self._cond.GetObjID()
+
+        def AddHandler(self, handler):
+            self._cond.AddHandler(handler)
+
+        def SetActive(self, *a):
+            self._cond.SetActive(*a)
+
+        def SetInactive(self, *a):
+            self._cond.SetInactive(*a)
+
+        def GetStatus(self):
+            counts["_cond"] += 1
+            if counts["_cond"] == 7:
+                raise _Boom("_cond")
+            return self._cond._status
+
+    s2 = _ship("Cond")
+    _install(s2, _plist(s2, "CondRoot",
+                        (1, _gated(s2, "CondGate", [RaisingCond()], None,
+                                   _leaf(s2, "CondLeaf")))))
+    ships.append(s2)
+
     s3 = _ship("After")
     _install(s3, _plist(s3, "AfterRoot", (1, _leaf(s3, "AfterLeaf"))))
     ships.append(s3)
@@ -2648,7 +2683,7 @@ def _glue_escape_scene(mp):
 def test_engine_glue_raising_escapes_the_walk():
     rec = awd.run_walk_diff(_glue_escape_scene, 40)
     escaped = sorted(e[2] for e in rec.log() if e[0] == "escaped")
-    assert escaped == ["_ensure_select", "_sync_fire"], escaped
+    assert escaped == ["_cond", "_ensure_select", "_sync_fire"], escaped
 
 
 # ── the real fights ──────────────────────────────────────────────────────────
