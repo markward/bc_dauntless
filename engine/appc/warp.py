@@ -1193,6 +1193,24 @@ class WarpSequence(TGSequence):
     def GetDestinationEpisode(self):  return self._dest_episode
 
 
+def ships_in_transit() -> set:
+    """id()s of the ships a PLAYING WarpSequence holds: from its Play() to
+    its Completed/Abort/Stop, the sequence owns its ship -- _WarpDepartAction
+    re-adds it to the warp set and the arrival places it in the destination,
+    by reference. A set deleted under such a ship (E8M2's DeleteSet while
+    Matan's Keldon departs) must not release it (objects.
+    forget_deleted_with_sets). Read from the sequences' own fields in the id
+    registry, where a playing action stays registered (actions.py): a ship
+    with no warp engine warps too, so its engine's GetWarpSequence() is not
+    the fact."""
+    from engine.core import ids
+    out = set()
+    for o in ids._registry.copy().values():
+        if isinstance(o, WarpSequence) and o.__dict__.get("_playing") is True:
+            out.add(id(o.__dict__.get("_ship")))
+    return out
+
+
 def WarpSequence_Cast(obj):
     """SWIG downcast. Returns the object if it IS a WarpSequence, else None.
 

@@ -238,6 +238,15 @@ def test_freed_condition_wrappers_do_not_pile_up(world):
     from engine.core import ids
     hl, _c, panel, QB = world
     _do(panel, "add:Warbird", "add:BirdOfPrey")
+    # Only this test's wrappers: one an earlier test left (an SDK mission
+    # module's global still holding its world: E2M0's character -> ... ->
+    # a ship whose hull watcher keeps a condition's wrapper after the
+    # condition was freed -- task-4 report) must not fail this one. Held in
+    # a list, so no id() of theirs is reused.
+    gc.collect()
+    earlier = [w for w in (r() for r in list(ids._weak_registry.values()))
+               if isinstance(w, TGPythonInstanceWrapper)]
+    earlier_ids = {id(w) for w in earlier}
 
     def battle():
         _go(hl, panel)
@@ -249,7 +258,8 @@ def test_freed_condition_wrappers_do_not_pile_up(world):
         del evt
         gc.collect()
         wrappers = [w for w in (r() for r in list(ids._weak_registry.values()))
-                    if isinstance(w, TGPythonInstanceWrapper)]
+                    if isinstance(w, TGPythonInstanceWrapper)
+                    and id(w) not in earlier_ids]
         counts = (len(wrappers), sum(1 for w in wrappers if w._owner_gone()))
         del wrappers
         return counts

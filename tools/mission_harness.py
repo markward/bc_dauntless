@@ -958,7 +958,8 @@ def run_mission(module_name: str) -> tuple[str, Exception | None]:
     App.g_kRealtimeTimerManager._time = 0.0
     App.g_kRealtimeTimerManager._timers.clear()
     App.g_kEventManager._broadcast_handlers.clear()
-    App.g_kSetManager._sets.clear()
+    # As the game's swap: every set and its objects (releases their ids).
+    App.g_kSetManager.DeleteAllSets()
     _waypoint_registry.clear()
     App._next_event_type_id = 200  # reset dynamic event IDs
 

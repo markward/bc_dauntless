@@ -668,7 +668,7 @@ def reset() -> None:
     """A mission swap: every set goes (the dev swap deletes them all), so
     every torpedo in flight goes with it, its id released. (A campaign
     change's DeleteSet releases the deleted sets' torpedoes with their other
-    objects: objects.forget_deleted_with_set.) Called from
+    objects: objects.forget_deleted_with_sets.) Called from
     engine.host_loop.reset_mission_state. One at a time: pop drops each
     torpedo's K3 row (native_combat.torpedo_row_drop), where clear() only
     marks the table dirty and its rows keep their torpedoes -- and so the

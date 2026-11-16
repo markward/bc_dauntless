@@ -34,6 +34,7 @@ from tests.helpers.mission_change_fixtures import (
 def _clean():
     yield
     _forget_world()
+    App.g_kSetManager._sets.clear()
 
 
 def _collect():
@@ -127,3 +128,140 @@ def test_the_dev_mission_swap_releases_every_sets_ships(monkeypatch):
     _collect()
     assert [r() for r in refs if r() is not None] == []
     assert App.ET_DELETE_OBJECT_PUBLIC not in posted
+
+
+# ── SDK DeleteSet mid-mission (E8M2.py:1613-1615: "we won't be returning") ──
+
+def _mid_mission():
+    """The player in a live set, and a second set the mission deletes."""
+    App.g_kSetManager._sets.clear()
+    here = SetClass_Create()
+    App.g_kSetManager.AddSet(here, "Here")
+    player = _ship(here, "player")
+    away = SetClass_Create()
+    App.g_kSetManager.AddSet(away, "Away")
+    return player, away
+
+
+def test_a_mid_mission_delete_set_drops_a_queued_effect_for_its_ship():
+    """No swap: the effect queue is not reset. A ship deleted with its set is
+    gone (THE GONE-OBJECT RULE, effect_queue._subject_gone), so what its last
+    tick queued -- here the death check of a zeroed critical hull -- is not
+    delivered at the next boundary."""
+    from engine.appc import effect_queue, ship_death, subsystem_cascade
+    from engine.appc.subsystems import HullSubsystem
+    _player, away = _mid_mission()
+    ship = _ship(away, "Doomed")
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(1000.0)
+    hull.SetCritical(1)
+    ship.SetHull(hull)
+    hull.SetCondition(0.0)
+    assert not ship.IsDying()
+    try:
+        App.g_kSetManager.DeleteSet("Away")
+        effect_queue.boundary()
+        assert not ship.IsDying()
+    finally:
+        effect_queue.reset()
+        subsystem_cascade.reset()
+        ship_death.reset()
+
+
+def test_a_released_ship_stays_listed_in_its_dead_set():
+    """Released (id gone, marked gone), but -- unlike DeleteObjectFromSet --
+    still listed in the dead set with that set as its containing set: a
+    deleted set keeps answering like its dict (test_set_index ruling) and
+    `_objects` has one writer, so the two stay consistent."""
+    _player, away = _mid_mission()
+    ship = _ship(away, "Gone")
+    App.g_kSetManager.DeleteSet("Away")
+    assert ids.get_object_by_id(ship.GetObjID()) is None
+    assert ship.__dict__.get("_deleted") is True
+    assert away.GetObject("Gone") is ship
+    assert ship.GetContainingSet() is away
+
+
+def test_a_ship_moved_to_another_set_is_not_released_with_the_old_one():
+    """Left in the old set's list under its old name but contained by
+    another set: not this set's to delete."""
+    _player, away = _mid_mission()
+    ship = _ship(away, "Mover")
+    other = SetClass_Create()
+    App.g_kSetManager.AddSet(other, "Other")
+    other.AddObjectToSet(ship, "Mover")
+    assert away.GetObject("Mover") is ship
+    App.g_kSetManager.DeleteSet("Away")
+    assert ids.get_object_by_id(ship.GetObjID()) is ship
+    assert ship in ship_lifecycle._live
+    assert ship.GetContainingSet() is other
+
+
+def _dest_module(name):
+    import sys
+    import types
+
+    def init():
+        s = SetClass_Create()
+        App.g_kSetManager.AddSet(s, name)
+        wp = App.Waypoint_Create("Player Start", name, None)
+        wp.SetTranslateXYZ(10.0, 20.0, 30.0)
+        wp.Update(0)
+    mod = types.ModuleType("FakeSys." + name)
+    mod.Initialize = init
+    sys.modules["FakeSys." + name] = mod
+    return "FakeSys." + name
+
+
+class _Leaf:
+    def Update(self):
+        return 0
+
+    def GotFocus(self):
+        pass
+
+    def LostFocus(self):
+        pass
+
+
+def test_a_ship_warping_out_when_its_set_is_deleted_arrives_intact(
+        monkeypatch):
+    """E8M2: Matan's Keldon is given WarpToOD1AI (E8M2.py:2892); if the
+    player reaches OD1 while it is still departing, its set is deleted under
+    it. Its playing WarpSequence owns it -- it is in transit, and arrives as
+    before, with its AI and its id. A ship of the same set that is not
+    warping is released."""
+    import sys
+    from engine.appc import warp
+    from engine.appc.ai import PlainAI_Create
+    player, away = _mid_mission()
+    monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: player)
+    keldon = _ship(away, "Keldon")
+    ai = PlainAI_Create(keldon, "Leaf")
+    ai._script_instance = _Leaf()
+    keldon.SetAI(ai)
+    bystander = _ship(away, "Bystander")
+    dest = _dest_module("OD1Like")
+    # The timed flythrough holds the warp open (as in the game).
+    warp.configure_warp_vfx(
+        enabled=lambda: True, start=lambda *a, **k: None, stop=lambda: None,
+        vantage_of=lambda key: None)
+    try:
+        warp.WarpSequence_Create(keldon, dest, 0.0, "Player Start").Play()
+        assert away.GetObject("Keldon") is keldon      # still aligning
+        App.g_kSetManager.DeleteSet("Away")
+        assert ids.get_object_by_id(bystander.GetObjID()) is None
+        assert ids.get_object_by_id(keldon.GetObjID()) is keldon
+        step = 1.0 / 60.0
+        for _ in range(int((warp._T_ALIGN_MAX + warp._T_BASE + 1.0) / step)):
+            App.g_kTimerManager.tick(step)
+        arrived = App.g_kSetManager.GetSet("OD1Like")
+        assert arrived.GetObject("Keldon") is keldon
+        assert keldon.GetContainingSet() is arrived
+        assert keldon.GetAI() is ai
+        assert ids.get_object_by_id(keldon.GetObjID()) is keldon
+        assert keldon in ship_lifecycle._live
+    finally:
+        warp.configure_warp_vfx(start=None, stop=None, enabled=None,
+                                vantage_of=None)
+        sys.modules.pop(dest, None)

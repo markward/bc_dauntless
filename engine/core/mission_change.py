@@ -211,11 +211,15 @@ def _clear_for_next_mission(game, old_mission, old_episode) -> None:
                 warp._teardown_hook(pSet)
             except Exception:
                 traceback.print_exc()
-        # DeleteSet releases every object in it -- ships, their AI, ids,
-        # torpedoes in flight -- as DeleteObjectFromSet would, without
-        # events (objects.forget_deleted_with_set). One in a kept set is
-        # untouched.
-        App.g_kSetManager.DeleteSet(name)
+    # Deleting a set releases every object in it -- ships, their AI, ids,
+    # torpedoes in flight -- as DeleteObjectFromSet would, without events
+    # (objects.forget_deleted_with_sets), in one batch. Nothing is spared as
+    # in transit: the change stops every warp but the player's (timers
+    # below), and the player's ship is in the kept "warp" set. One in a
+    # kept set is untouched.
+    App.g_kSetManager.delete_sets([name for name, _s in doomed],
+                                  spare_in_transit=False)
+    for _name, pSet in doomed:
         contact_index.forget_set(pSet)
     if player is not None and not player_kept:
         game.SetPlayer(None)

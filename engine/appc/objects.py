@@ -1632,10 +1632,16 @@ def forget_deleted_all(objs) -> None:
     """forget_deleted for each of `objs`, with ONE id-registry scan for what
     is attached to them (release_ids' scan, per object, copies the whole
     registry: a mission swap deleting a set of a hundred objects would copy
-    it a hundred times)."""
+    it a hundred times). Each is marked gone first (THE GONE-OBJECT RULE:
+    an effect-queue entry naming it is skipped at delivery,
+    effect_queue._subject_gone) -- broadcast_object_deleted marks it before
+    its notice too; a set deletion posts none."""
     from engine.appc.projectiles import Torpedo, forget as _forget_torpedo
     attached = []
     for obj in objs:
+        d = getattr(obj, "__dict__", None)
+        if d is not None:
+            d["_deleted"] = True
         if isinstance(obj, Torpedo):
             _forget_torpedo(obj)
         else:
@@ -1653,23 +1659,43 @@ def forget_deleted_all(objs) -> None:
     _release_attached_ids(attached)
 
 
-def forget_deleted_with_set(pSet) -> None:
-    """`pSet` was deleted, and every object in it with it (SetManager.
-    DeleteSet / DeleteAllSets: a mission swap's sets, a system's Terminate,
-    E8M2's "we won't be returning"). Each is released as DeleteObjectFromSet
-    releases it (forget_deleted) -- without its delete notice or set-exit
-    broadcasts: no event was ever posted for these, and a swap runs this
-    while the old mission's handlers are still registered (our design; what
-    BC posts here is unknown). An object whose containing set is another
-    set (moved out under a stale name) is not this set's to delete. The
-    set's own id goes too."""
+def forget_deleted_with_sets(sets, spare_in_transit) -> None:
+    """`sets` were deleted, and every object in them with them (SetManager.
+    DeleteSet / DeleteAllSets / delete_sets: a mission swap's sets, a
+    system's Terminate, E8M2's "we won't be returning"). Each is released as
+    DeleteObjectFromSet releases it (forget_deleted), without its delete
+    notice or set-exit broadcasts: no event was ever posted for these, and
+    a swap runs this while the old mission's handlers are still registered
+    (our design; what BC posts here is unknown). Unlike DeleteObjectFromSet
+    it stays listed in the dead set, with that set as its containing set: a
+    deleted set keeps answering like its dict (ruling: tests/unit/
+    test_set_index.py, test_a_set_deleted_by_a_mission_change_still_answers
+    _like_its_dict) and `_objects` has one writer, the three doors
+    (test_objects_dict_has_one_writer). Not released:
+      - an object whose containing set is another set (moved out under a
+        stale name): not these sets' to delete;
+      - with `spare_in_transit`, a ship a playing WarpSequence holds
+        (warp.ships_in_transit): its sequence owns it and carries it on to
+        its destination, AI and id intact, as before (ruling, Stage 4c
+        fixes Task 4). A swap passes False: it stops every warp but the
+        player's, whose ship is in the kept "warp" set.
+    Each set's own id goes too. One id-registry scan for all of them."""
+    transit = ()
+    if spare_in_transit:
+        from engine.appc import warp
+        transit = warp.ships_in_transit()
     objs = []
-    for obj in list(pSet._objects.values()):
-        if getattr(obj, "_containing_set", pSet) is pSet:
+    for pSet in sets:
+        for obj in list(pSet._objects.values()):
+            if getattr(obj, "_containing_set", pSet) is not pSet:
+                continue
+            if id(obj) in transit:
+                continue
             objs.append(obj)
     if objs:
         forget_deleted_all(objs)
-    _release_own_ids(pSet)
+    for pSet in sets:
+        _release_own_ids(pSet)
 
 
 def release_ids(obj) -> None:
