@@ -15,6 +15,8 @@ bottom of subsystems.py guarantees the normal load order).
 
 import math as _math
 
+import _dauntless_host as _host_mod
+
 from engine.core import ids
 from engine.appc import effect_queue, native_combat
 from engine.appc.native_combat import (
@@ -1440,19 +1442,6 @@ class WeaponSystem(PoweredSubsystem):
                 return 0
         return 1
 
-    def StartFiring(self, target=None, offset=None) -> None:
-        """Arms the tick (BC StartFiring reads no spread/skew state — §2.10).
-        The actual dispatch is the native K1 walk, pumped per frame by
-        host_loop._pump_held_weapons; SetForceUpdate(1) + one immediate
-        update makes a tap fire this frame (SDK FireWeapons does exactly
-        StartFiring + SetForceUpdate(1)).
-
-        One native call (`_dauntless_host.start_firing`): the gates, the
-        writes and the session, in the old Python body's order
-        (host_bindings.cc, namespace startfire; the body is frozen in
-        tests/helpers/start_firing_oracle.py)."""
-        _start_firing(self, target, offset)
-
     def StopFiring(self, *args) -> None:
         # K1 (the pump's system_stop) and K2 (an offline phaser system's
         # stop) log these writes, then each child's stop (stop_firing.h,
@@ -1493,10 +1482,46 @@ class WeaponSystem(PoweredSubsystem):
     def GetWeapon(self, i: int):                  return self.GetChildSubsystem(i)
 
     # ── BC tick engine (weapon-firing-mechanics.md §3.2/§3.3) ───────────────
-    # StartFiring (above) arms the tick and host_loop._pump_held_weapons
+    # StartFiring (the C descriptor installed below) arms the tick and
+    # host_loop._pump_held_weapons
     # walks every armed system once per frame: the native K1 kernel's walk
     # (k1_fire_control.cc), fire control's one copy (fire control native
     # only, M3). Its inter-shot threshold is FIRE_TIMER_THRESHOLD.
+
+# ── StartFiring, natively: one C body, four kinds (Stage 5b Task 3) ─────────
+#
+# Each class's StartFiring(target=None, offset=None) is a C method
+# descriptor (host_bindings.cc, namespace startfire; the Python bodies are
+# frozen in tests/helpers/start_firing_oracle.py), its kind fixed here:
+#   * base (WeaponSystem): arm the BC tick (BC StartFiring reads no
+#     spread/skew state, §2.10) -- the gates, the writes, then one
+#     immediate K1 update (dt 0); the per-frame dispatch is the native K1
+#     walk (host_loop._pump_held_weapons). SDK FireWeapons does exactly
+#     StartFiring + SetForceUpdate(1);
+#   * held (_HeldFireWeaponSystem): no target, nothing to fire at (SDK
+#     FireWeapons passes pShip.GetTarget(), legitimately None); else base;
+#   * torpedo (TorpedoSystem): a finite ammo type with no rounds left posts
+#     ET_CANT_FIRE (_post_cant_fire, captured here) and arms nothing; else
+#     base (dumbfire arms with target None);
+#   * tractor (TractorBeamSystem): the gates, then the native engage (the
+#     ENGAGE intent recorded before the engage-range check, so the pump
+#     re-acquires when the geometry allows).
+# The gates are answered from the mirror rows when they can answer all of
+# them, else called back by name (counted: native_combat.counts()
+# ["fire_fallbacks"]); StartFiring's own surface (IsOn, _add_target,
+# SetForceUpdate) is the engine's state. A Python override or patch of an
+# App method is not called (native App layer Stage 4b §2.5, Stage 5b B3;
+# the Appc contract, our design); a class or instance patch of StartFiring
+# itself is seen by every attribute caller, as in Python.
+#
+# Each is installed right after its class body: a class created later
+# (PhaserSystem, PhaserBank, ...) must find the real attribute, not the
+# app_surface stub (engine/core/app_surface.py) its parent had until then.
+# The host extension is required (engine.core.ids imports c_getters, which
+# imports it): a stale module fails this import, naming
+# install_start_firing.
+_host_mod.install_start_firing(WeaponSystem, "base")
+
 
 class TorpedoAmmoType:
     """A loaded torpedo ammo type — exposes the SDK GetAmmoName surface.
@@ -1623,22 +1648,6 @@ class TorpedoSystem(WeaponSystem):
         # pass it only in the tick of the stamp (the salvo's partners; see
         # TorpedoTube.CanFire).
         self._last_system_fire_time: float = -1000.0
-
-    def StartFiring(self, target=None, offset=None) -> None:
-        """Arm the BC tick (base StartFiring) behind the ammo reserve gate.
-
-        A finite ammo type (hardpoint-declared max) with no rounds left cannot
-        fire; unlimited/undeclared types never gate.  The per-launch ammo debit
-        is native fire control's launch (k1_fire_control.cc; one round per
-        torpedo actually launched).  Launches chain across tubes via firing_chain walk-out with
-        stagger delay, each firing straight out the tube's authored direction
-        (BC-faithful per §2.4.1), never aimed at a target."""
-        ammo = self.GetCurrentAmmoType()
-        finite = ammo is not None and not getattr(ammo, "_unlimited", True)
-        if finite and ammo.GetAvailable() <= 0:
-            self._post_cant_fire()
-            return
-        super().StartFiring(target, offset)
 
     def _post_cant_fire(self) -> None:
         """Announce a torpedo fire attempt that cannot produce a launch.
@@ -2048,6 +2057,10 @@ def _same_set(a, b) -> bool:
     return set_a is not None and set_a is frames.containing_set(b)
 
 
+# StartFiring: the torpedo kind (see WeaponSystem's install above).
+_host_mod.install_start_firing(TorpedoSystem, "torpedo")
+
+
 def _target_within_range_gu(ship, target, max_range_gu: float) -> bool:
     """True iff `target` is within `max_range_gu` game units of `ship`.
 
@@ -2099,19 +2112,9 @@ class _HeldFireWeaponSystem(WeaponSystem):
         """Fire-range gate hook. Default: no gate. PhaserSystem overrides."""
         return True
 
-    def StartFiring(self, target=None, offset=None) -> None:
-        """No-target bail (regression guard): SDK FireWeapons dispatches
-        pShip.GetTarget(), which is legitimately None (no target selected).
-        Energy weapons (phaser/pulse/tractor) have nothing to aim/fire at
-        with no target — latching _fire_held here left host_loop's per-frame
-        damage loop stopping each bank (target is None) while the AI/UI
-        re-called StartFiring every tick, producing a fire/stop flicker with
-        SFX spam (and, for pulse weapons, real forward bolts with no
-        target). Torpedo dumbfire is unaffected: it lives on the WeaponSystem
-        base, which legitimately arms with target=None."""
-        if target is None:
-            return
-        super().StartFiring(target=target, offset=offset)
+
+# StartFiring: the held kind (see WeaponSystem's install above).
+_host_mod.install_start_firing(_HeldFireWeaponSystem, "held")
 
 
 class PhaserSystem(_HeldFireWeaponSystem):
@@ -2274,20 +2277,6 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
         even if the beam momentarily isn't gripping."""
         return 1 if self._fire_held else 0
 
-    def StartFiring(self, target=None, offset=None) -> None:
-        """The gates, then the native engage (native_combat.k1_tractor_start:
-        the ENGAGE intent is recorded BEFORE the engage-range check, so the
-        pump re-acquires when the geometry allows)."""
-        if not self.IsOn() or target is None:
-            return
-        if _is_offline(self):
-            return
-        if _cloak_blocks_fire(self):
-            return
-        if _dewarp_blocks_fire(self):
-            return
-        native_combat.k1_tractor_start(self, target, offset)
-
     def IsFiring(self) -> int:
         """Instantaneous BEAM state only — deliberately NOT OR'd with
         `_fire_held` like the base: the engaged-but-not-gripping intent is
@@ -2330,6 +2319,10 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
         self._engage_state = None
         super().StopFiring(*args)
         self._sync_firing_event()
+
+
+# StartFiring: the tractor kind (see WeaponSystem's install above).
+_host_mod.install_start_firing(TractorBeamSystem, "tractor")
 
 
 class PhaserBank(_EnergyWeaponFireMixin, WeaponSystem):
@@ -3181,24 +3174,3 @@ class TorpedoTube(Weapon):
     def IsSkewFire(self) -> int:
         """Return 1 if skew-fire is enabled on this tube, else 0."""
         return 1 if self._skew_fire else 0
-
-
-# ── StartFiring, natively (phase 6 AI part 3, task 6) ───────────────────────
-#
-# What the native StartFiring does itself -- the IsOn read, _add_target and
-# SetForceUpdate -- is StartFiring's own surface, read and written as the
-# engine's state: a Python override or patch of one of these App methods is
-# not called (native App layer Stage 4b, spec 2026-11-15 §2.5; the Appc
-# contract, our design). Every gate is called back.
-#
-# The host extension is required (engine.core.ids imports c_getters, which
-# imports it).
-import _dauntless_host as _host_mod
-
-
-def _start_firing_stale(system, target, offset):
-    raise AttributeError(
-        "module '_dauntless_host' has no attribute 'start_firing'")
-
-
-_start_firing = getattr(_host_mod, "start_firing", _start_firing_stale)

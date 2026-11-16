@@ -12,10 +12,12 @@ body as it stood at 52e5211b2 (`_start_firing_py` in
 engine/appc/weapon_subsystems.py), before the engine kept no Python copy of
 ported methods. A VERBATIM copy, adapted only so its module-level names are
 read off ``engine.appc.weapon_subsystems`` at call time (``ws.<name>``): the
-tests patch gates there and the native body calls them back at the same
-place. It is the oracle of the key ``"WeaponSystem.StartFiring"``, whose
-live body (`_start_firing`, `_dauntless_host.start_firing`) has been C since
-phase 6 AI part 3: that key starts out PORTED. It runs on THIS module's
+tests patch gates there and the native body's fallback calls them back at
+the same place. It is the oracle of the key ``"WeaponSystem.StartFiring"``,
+whose live body has been C since phase 6 AI part 3 (`_dauntless_host.
+start_firing` then; since Stage 5b Task 3 the base kind of the C
+StartFiring descriptor, host_bindings.cc namespace startfire): that key
+starts out PORTED. It runs on THIS module's
 globals (its names are already qualified); the oracle never calls into
 native for it (controller ruling PF1).
 
@@ -354,6 +356,11 @@ PORTED = frozenset({
     "native_combat.k1_system", "native_combat.k1_tractor_start",
     "native_combat._k1_entry", "native_combat._k1_system_ships",
     "native_combat.run_k1", "native_combat._run_k1",
+    # Stage 5b Task 3: StartFiring is one C body with four kinds; each
+    # class's StartFiring is a C method descriptor (host_bindings.cc,
+    # namespace startfire) and the three Python preambles are deleted.
+    "TorpedoSystem.StartFiring", "_HeldFireWeaponSystem.StartFiring",
+    "TractorBeamSystem.StartFiring",
 })
 
 _BY_KEY = {e.key: e for e in ENTRIES}

@@ -273,6 +273,24 @@ bool weapon_system_offline(const Mirror& m, int64_t sys) {
     return is_offline_after_condition(m, s);
 }
 
+// weapon_subsystems._cloak_blocks_fire (weapon_subsystems.py:1012):
+//   ship = weapon_system.GetParentShip() ...; if ship is None: False
+//   getter = getattr(ship, "GetCloakingSubsystem", None)  (ShipClass's)
+//   cloak = getter(); cloak is not None and bool(cloak.IsTryingToCloak())
+// IsTryingToCloak (subsystems.py:3188): CLOAKING or CLOAKED.
+bool cloak_blocks_fire(const Mirror& m, int64_t ship) {
+    if (ship == -1) return false;
+    if (ship == kRefUnrepresentable) fall_back("ship is unnamed");
+    const ObjectRow* o = m.object(ship);
+    if (!o) fall_back("ship handle is stale, freed or not an Object");
+    if (!o->is_ship_class) return false;
+    const SubsystemRow* cloak =
+        sub_ref(m, o->_cloaking_subsystem, "_cloaking_subsystem");
+    if (cloak == nullptr) return false;
+    constexpr int64_t kCloaking = 1, kCloaked = 2;
+    return cloak->_cloak_state == kCloaking || cloak->_cloak_state == kCloaked;
+}
+
 CanFireResult can_fire(const Mirror& m, int64_t bank, double now) {
     const SubsystemRow& s = sub(m, bank);
     switch (s.weapon_kind) {

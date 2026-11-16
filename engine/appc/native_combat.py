@@ -301,6 +301,9 @@ _REQUIRED_BINDINGS = (
     # k1_system and k1_tractor_start forward to these.
     "combat_k1_session_system", "combat_k1_session_tractor",
     "combat_k1_session_run", "combat_k1_session_entry",
+    # StartFiring as one C body (Stage 5b Task 3): the descriptors'
+    # installer and the fire path's fallback counters (B13).
+    "install_start_firing", "fire_fallback_counts", "fire_fallback_reset",
 )
 
 
@@ -506,6 +509,7 @@ def reset() -> None:
         _h.combat_k4_reset_counts()
         _h.combat_step_reset_counts()
         _h.combat_sensor_reset_skip_counts()
+        _h.fire_fallback_reset()
         if _h.combat_k3_open():
             _h.combat_k3_abandon()
         _h.combat_k3_reset_counts()
@@ -619,7 +623,17 @@ def counts() -> dict:
     steered natively), "k3_native_attributions" and "k3_native_hits" (hits
     applied natively)}, and the driver's "k3_view_offset_skips" (scan sets
     whose view offset raised: omitted from the context, so a hit there with
-    an instance is the resolve_hit refusal)."""
+    an instance is the resolve_hit refusal).
+
+    The fire path (Stage 5b, spec B13): "fire_fallbacks" ({name: n}, zeros
+    included; _dauntless_host.fire_fallback_counts): every hand-back of a
+    native fire body to the Python it stands for -- StartFiring's prescan
+    (prescan_disabled, _pending, _system_row, _ship_row, _target_row,
+    _probe_walk, _audit, _sets, _kind, _gate_row: the rows could not answer
+    every gate, so the old body called them by name), the K1 session's
+    target-list read made in Python (session_target_list), TargetVisible's
+    and subsystems_hidden's (target_visible_python, hidden_*). In stock play
+    each should stay 0: one taken is a bug to fix, not a path to keep."""
     c = dict(_counts)
     c.update(_k2_steps)
     c["owned_refs"] = owned_ref_counts()
@@ -641,6 +655,7 @@ def counts() -> dict:
         c["k3_view_offset_skips"] = _k3_view_skips[0]
         c.update(_h.combat_step_counts())
         c["sensor_skipped_members"] = _h.combat_sensor_skip_counts()
+        c["fire_fallbacks"] = _h.fire_fallback_counts()
     return c
 
 

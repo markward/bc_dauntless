@@ -268,16 +268,25 @@ def _dewarping(w, mp):
     from engine.appc.subsystems import _DewarpDrive
     w.firer.GetWarpEngineSubsystem()._dewarp_drive = _DewarpDrive(
         TGPoint3(), TGPoint3(), TGMatrix3())
+    # The ship row's `arriving` flag, as the slide's real writer
+    # (WarpEngineSubsystem._begin_dewarp_drive) pushes it.
+    nc.push_arriving(w.firer)
 
 
 def _undetectable(w, mp):
-    mp.setattr(sensor_detection, "can_detect", lambda ship, target: False)
+    """The firing ship cannot detect the target: its sensors are destroyed
+    (state, not a patch of can_detect: B3)."""
+    w.firer.GetSensorSubsystem().SetDestroyed(1)
 
 
 def _can_detect_raises(w, mp):
-    def boom(ship, target):
-        raise RuntimeError("sensor fault")
-    mp.setattr(sensor_detection, "can_detect", boom)
+    """The target has no row, so the rows cannot answer can_detect: the
+    prescan falls back (counted prescan_target_row) and the gates are the
+    Python functions, can_detect's own Python rule included. Row-less via
+    forget_rows (3e Task 6). Formerly a patched can_detect that raised
+    (B3: engine internals are not patchable)."""
+    from tests.helpers import rowless
+    rowless.forget_row(w.target)
 
 
 def _out_of_range(w, mp):
@@ -509,9 +518,12 @@ def _owned(world, obj):
 #: nc.counts() keys left out of the effects. "fast_pushes" counts the
 #: scalar pushes a Python descriptor makes through combat_push_scalar: B5's
 #: C write replica (Task 3) writes the row without it, so the count moves
-#: while every effect stays equal. Every other counter is kept (the
-#: _run_k1 and _fire_update mutations bite through k1_logged / ai_native).
-_COUNTS_LEFT_OUT = ("fast_pushes",)
+#: while every effect stays equal. "fire_fallbacks" counts which path a
+#: native fire body took (B13): the oracle's Python bodies never count, so
+#: it says how, not what (tests read it from nc.counts() directly). Every
+#: other counter is kept (the _run_k1 and _fire_update mutations bite
+#: through k1_logged / ai_native).
+_COUNTS_LEFT_OUT = ("fast_pushes", "fire_fallbacks")
 
 
 def _nc_counts():

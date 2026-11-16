@@ -7872,6 +7872,632 @@ PyMethodDef subsystem_class_for_ct_register_def = {
 }  // namespace istype
 }  // namespace
 
+// ── The fire path's fallbacks, counted (Stage 5b, spec B13) ─────────────────
+// Every time a native fire body hands a call to the Python it stands for --
+// StartFiring's prescan (B2), the K1 session's target-list read (Task 2's
+// carry), TargetVisible's gate (Task 4) and subsystems_hidden's inputs
+// (Task 6) -- one named counter goes up. Python reads them all, zeros
+// included, as native_combat.counts()["fire_fallbacks"]
+// (_dauntless_host.fire_fallback_counts()); native_combat.reset() zeroes
+// them. A fallback taken in stock play is a bug to fix (B13). Our design.
+namespace {
+namespace firefb {
+
+enum class Key : int {
+    prescan_disabled, prescan_pending, prescan_system_row, prescan_ship_row,
+    prescan_target_row, prescan_probe_walk, prescan_audit, prescan_sets,
+    prescan_kind, prescan_gate_row, target_visible_python, hidden_target_row,
+    hidden_frame_row, hidden_view, hidden_belt_miss, hidden_source_stale,
+    session_target_list, kCount
+};
+
+constexpr const char* kNames[] = {
+    "prescan_disabled", "prescan_pending", "prescan_system_row",
+    "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
+    "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
+    "target_visible_python", "hidden_target_row", "hidden_frame_row",
+    "hidden_view", "hidden_belt_miss", "hidden_source_stale",
+    "session_target_list"};
+static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(Key::kCount));
+
+std::uint64_t* counts() {
+    static std::uint64_t c[static_cast<std::size_t>(Key::kCount)] = {};
+    return c;
+}
+
+inline void count(Key k) { ++counts()[static_cast<std::size_t>(k)]; }
+
+PyObject* counts_fn(PyObject*, PyObject*) {
+    PyObject* d = PyDict_New();
+    if (d == nullptr) return nullptr;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(Key::kCount); ++i) {
+        PyObject* n = PyLong_FromUnsignedLongLong(counts()[i]);
+        if (n == nullptr || PyDict_SetItemString(d, kNames[i], n) < 0) {
+            Py_XDECREF(n);
+            Py_DECREF(d);
+            return nullptr;
+        }
+        Py_DECREF(n);
+    }
+    return d;
+}
+
+PyObject* reset_fn(PyObject*, PyObject*) {
+    for (std::size_t i = 0; i < static_cast<std::size_t>(Key::kCount); ++i) counts()[i] = 0;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef counts_def = {
+    "fire_fallback_counts", &counts_fn, METH_NOARGS,
+    "fire_fallback_counts() -> {name: n}: every native fire body's hand-backs to "
+    "Python since the last reset, by name, zeros included (spec B13)."};
+PyMethodDef reset_def = {
+    "fire_fallback_reset", &reset_fn, METH_NOARGS,
+    "fire_fallback_reset(): zero fire_fallback_counts()."};
+
+}  // namespace firefb
+
+// ── WeaponSystem's owned fields, written as their descriptors write them ────
+// (Stage 5b, spec B5.) StartFiring's writes -- `_target_list` (through
+// _add_target), `_held_target`, `_held_offset`, `_fire_held`,
+// `_force_update` -- are owned by the system's row (native_combat's
+// OwnedRefList, OwnedRef, OwnedOffset and OwnedScalar(bool), Stage 3b). Each
+// write here is a C replica of that descriptor's main-thread store
+// (OwnedField._store -> _push_scalar / _write): the row first, then the
+// `__dict__` side entries the descriptor keeps (`<name>_keep`, liveness
+// only; `_target_list_unnamed`, the members the mirror cannot name). It is
+// made only when every condition the descriptor tests holds, read in place:
+//   * native_combat._enabled is exactly True, the holder's `__dict__` holds
+//     an exact int `_nslot`, and this is the main thread (`_MAIN_IDENT`);
+//   * the holder's class resolves the name to the stock descriptor itself
+//     (WeaponSystem's own, checked once to be the stock kind and settings)
+//     and sets attributes generically (no __setattr__ of its own);
+//   * the value has an exact shape: True; None or an object whose `_nslot`
+//     names an Object row (else the REF_UNREPRESENTABLE the descriptor
+//     pushes); None or an exact TGPoint3 of floats, or a value that is
+//     plainly not a TGPoint3 (unset).
+// Otherwise -- and when the mirror refuses the store (a stale handle; it
+// writes nothing) -- the write is `setattr`, so the descriptor itself runs
+// and does (or raises) exactly what it does. No App method is checked for
+// an override (the Appc contract). Our design.
+//
+// read_list replicates OwnedRefList.__get__ for `_target_list` (its _tidy
+// and _members) under the same conditions, -2 entries drawn from the side
+// list in order; a side list that does not match is left to the Python read
+// (which counts and logs it).
+namespace owned {
+
+namespace cb = dauntless::combat;
+using pyhelp::borrow;
+using pyhelp::own;
+using pyhelp::Ref;
+
+enum F : int { kTargetList, kHeldTarget, kHeldOffset, kFireHeld, kForceUpdate, kCount };
+
+constexpr const char* kName[kCount] = {"_target_list", "_held_target", "_held_offset",
+                                        "_fire_held", "_force_update"};
+constexpr const char* kDescr[kCount] = {"OwnedRefList", "OwnedRef", "OwnedOffset",
+                                         "OwnedScalar", "OwnedScalar"};
+constexpr cb::Field kField[kCount] = {cb::Field::_target_list, cb::Field::_held_target,
+                                      cb::Field::_held_offset, cb::Field::_fire_held,
+                                      cb::Field::_force_update};
+
+struct Host {
+    PyObject* nc_d;   // native_combat's globals (the module is held)
+    PyObject* ws_d;   // weapon_subsystems' (held)
+    PyObject* names[kCount];
+    PyObject *s_enabled, *s_main_ident, *s_nslot, *s_registry, *s_data;
+    PyObject *s_pending_removals, *s_TGPoint3, *s_x, *s_y, *s_z, *s_dict;
+    PyObject *s_WeaponSystem, *s__name, *s__key, *s__type, *s__target, *s__side, *s__keep;
+    PyObject *side, *keep, *held_keep, *object, *s_getattribute;
+    PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
+    // The stock descriptors, WeaponSystem's own (`ws_cls`'s), captured at
+    // first use and again when weapon_subsystems.WeaponSystem changes.
+    PyObject* ws_cls = nullptr;
+    PyObject* descr[kCount] = {};
+    bool stock = false;
+};
+
+PyObject* intern(const char* s) {
+    PyObject* o = PyUnicode_InternFromString(s);
+    if (o == nullptr) throw py::error_already_set();
+    return o;
+}
+
+Host& host() {
+    static Host* h = [] {
+        auto* p = new Host();
+        auto globals_of = [](const char* name) {
+            PyObject* m = PyImport_ImportModule(name);  // held
+            if (m == nullptr) throw py::error_already_set();
+            return PyModule_GetDict(m);
+        };
+        p->nc_d = globals_of("engine.appc.native_combat");
+        p->ws_d = globals_of("engine.appc.weapon_subsystems");
+        for (int i = 0; i < kCount; ++i) p->names[i] = intern(kName[i]);
+        p->s_enabled = intern("_enabled");
+        p->s_main_ident = intern("_MAIN_IDENT");
+        p->s_nslot = intern("_nslot");
+        p->s_registry = intern("_registry");
+        p->s_data = intern("data");
+        p->s_pending_removals = intern("_pending_removals");
+        p->s_TGPoint3 = intern("TGPoint3");
+        p->s_x = intern("x");
+        p->s_y = intern("y");
+        p->s_z = intern("z");
+        p->s_dict = intern("__dict__");
+        p->s_WeaponSystem = intern("WeaponSystem");
+        p->s__name = intern("_name");
+        p->s__key = intern("_key");
+        p->s__type = intern("_type");
+        p->s__target = intern("_target");
+        p->s__side = intern("_side");
+        p->s__keep = intern("_keep");
+        p->side = intern("_target_list_unnamed");
+        p->keep = intern("_target_list_keep");
+        p->held_keep = intern("_held_target_keep");
+        p->object = intern("Object");
+        p->s_getattribute = intern("__getattribute__");
+        p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
+        if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
+        return p;
+    }();
+    return *h;
+}
+
+// A module global as its body reads it (NameError when missing), held.
+Ref global(PyObject* d, PyObject* name) {
+    PyObject* v = PyDict_GetItemWithError(d, name);  // borrowed
+    if (v == nullptr) {
+        if (!PyErr_Occurred()) PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
+        throw py::error_already_set();
+    }
+    return borrow(v);
+}
+
+// `o.<name>` for an object of a plain type (object's __getattribute__, no
+// __getattr__ hook): true with `out`; false (no error) when the type is not
+// plain or the attribute is missing. Runs no Python code.
+bool plain_attr(PyObject* o, PyObject* name, Ref& out) {
+    if (Py_TYPE(o)->tp_getattro != PyObject_GenericGetAttr) return false;
+    PyObject* v = PyObject_GenericGetAttr(o, name);
+    if (v == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
+        PyErr_Clear();
+        return false;
+    }
+    out = Ref(v);
+    return true;
+}
+
+// `d.pop(key, None)` / `d[key] = value` on an exact dict.
+void dict_pop(PyObject* d, PyObject* key) {
+    PyObject* v = PyDict_GetItemWithError(d, key);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return;
+    }
+    if (PyDict_DelItem(d, key) < 0) throw py::error_already_set();
+}
+
+void dict_set(PyObject* d, PyObject* key, PyObject* value) {
+    if (PyDict_SetItem(d, key, value) < 0) throw py::error_already_set();
+}
+
+void setattr(PyObject* o, PyObject* name, PyObject* value) {
+    if (PyObject_SetAttr(o, name, value) < 0) throw py::error_already_set();
+}
+
+// The stock descriptors: WeaponSystem's own, each exactly of its
+// native_combat class with the stock name, key and settings.
+bool capture(Host& h) {
+    Ref cls = global(h.ws_d, h.s_WeaponSystem);
+    if (cls.p == h.ws_cls) return h.stock;
+    for (PyObject*& d : h.descr) Py_CLEAR(d);
+    Py_XDECREF(h.ws_cls);
+    h.ws_cls = Py_NewRef(cls.p);
+    h.stock = false;
+    if (!PyType_Check(cls.p)) return false;
+    PyObject* td = reinterpret_cast<PyTypeObject*>(cls.p)->tp_dict;
+    for (int i = 0; i < kCount; ++i) {
+        PyObject* d = PyDict_GetItemWithError(td, h.names[i]);  // borrowed
+        if (d == nullptr) {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            return false;
+        }
+        Ref want_name = own(PyUnicode_InternFromString(kDescr[i]));
+        Ref want = global(h.nc_d, want_name.p);
+        if (reinterpret_cast<PyObject*>(Py_TYPE(d)) != want.p) return false;
+        Ref name, key;
+        if (!plain_attr(d, h.s__name, name) || !plain_attr(d, h.s__key, key)) return false;
+        if (PyUnicode_Compare(name.p, h.names[i]) != 0 || PyUnicode_Compare(key.p, h.names[i]) != 0) {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            return false;
+        }
+        Ref v;
+        switch (i) {
+            case kFireHeld:
+            case kForceUpdate:
+                if (!plain_attr(d, h.s__type, v) || v.p != reinterpret_cast<PyObject*>(&PyBool_Type))
+                    return false;
+                break;
+            case kTargetList: {
+                Ref side, keep;
+                if (!plain_attr(d, h.s__side, side) || !plain_attr(d, h.s__keep, keep) ||
+                    !PyUnicode_CheckExact(side.p) || !PyUnicode_CheckExact(keep.p) ||
+                    PyUnicode_Compare(side.p, h.side) != 0 || PyUnicode_Compare(keep.p, h.keep) != 0)
+                    return false;
+            }
+                [[fallthrough]];
+            case kHeldTarget:
+                if (!plain_attr(d, h.s__target, v) || !PyUnicode_CheckExact(v.p) ||
+                    PyUnicode_Compare(v.p, h.object) != 0)
+                    return false;
+                if (i == kHeldTarget) {
+                    Ref keep;
+                    if (!plain_attr(d, h.s__keep, keep) || !PyUnicode_CheckExact(keep.p) ||
+                        PyUnicode_Compare(keep.p, h.held_keep) != 0)
+                        return false;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    for (int i = 0; i < kCount; ++i)
+        h.descr[i] = Py_NewRef(PyDict_GetItem(reinterpret_cast<PyTypeObject*>(cls.p)->tp_dict, h.names[i]));
+    h.stock = true;
+    return true;
+}
+
+// The holder: its row handle and its `__dict__` (held), when the
+// descriptor would store into the row on this thread.
+struct Holder {
+    std::int64_t row = -1;
+    Ref dict;
+};
+
+// `obj.__dict__` for a type whose `__dict__` is CPython's own: the
+// instance dict (built if it was not yet). Null when the type's is not.
+Ref instance_dict(PyObject* o) {
+    if (PyObject* d = k0_dict_of(o)) return borrow(d);
+    if (!typefacts::plain_dict(Py_TYPE(o))) return Ref();
+    Ref d = own(PyObject_GenericGetDict(o, nullptr));
+    if (!PyDict_CheckExact(d.p)) return Ref();
+    return d;
+}
+
+bool main_thread(Host& h) {
+    Ref ident = global(h.nc_d, h.s_main_ident);
+    if (!PyLong_CheckExact(ident.p)) return false;
+    const unsigned long v = PyLong_AsUnsignedLong(ident.p);
+    if (v == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
+        PyErr_Clear();
+        return false;
+    }
+    return v == PyThread_get_thread_ident();
+}
+
+// Whether `sys.<f> = value`'s descriptor stores into the row here (see the
+// header); `out` its holder.
+bool native_store(Host& h, PyObject* sys, int f, Holder& out) {
+    {
+        Ref en = global(h.nc_d, h.s_enabled);
+        if (en.p != Py_True) return false;
+    }
+    if (!capture(h)) return false;
+    PyTypeObject* t = Py_TYPE(sys);
+    if (t->tp_setattro != PyObject_GenericSetAttr) return false;
+    if (_PyType_Lookup(t, h.names[f]) != h.descr[f]) return false;
+    Ref d = instance_dict(sys);
+    if (d.p == nullptr) return false;
+    PyObject* slot = PyDict_GetItemWithError(d.p, h.s_nslot);  // borrowed
+    if (slot == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return false;   // no row: the descriptor writes the dict
+    }
+    if (!PyLong_CheckExact(slot)) return false;
+    int overflow = 0;
+    const long long row = PyLong_AsLongLongAndOverflow(slot, &overflow);
+    if (overflow != 0 || (row == -1 && PyErr_Occurred())) {
+        PyErr_Clear();
+        return false;
+    }
+    if (!main_thread(h)) return false;
+    out.row = row;
+    out.dict = std::move(d);
+    return true;
+}
+
+// native_combat._handle_of(value, "Object") into `out`: the value's Object
+// handle, else -2 (REF_UNREPRESENTABLE). False: not answered here (the
+// value's `__dict__` is not an exact dict) -- the descriptor decides.
+bool handle_of(Host& h, PyObject* value, std::int64_t* out) {
+    // `getattr(value, "__dict__", None)`, then `.get("_nslot")`.
+    Ref d;
+    if (PyObject* dd = k0_dict_of(value)) {
+        d = borrow(dd);
+    } else {
+        PyObject* r = nullptr;
+#if PY_VERSION_HEX >= 0x030D0000
+        const int found = PyObject_GetOptionalAttr(value, h.s_dict, &r);
+#else
+        const int found = _PyObject_LookupAttr(value, h.s_dict, &r);
+#endif
+        if (found < 0) throw py::error_already_set();
+        if (found == 0) {
+            *out = cb::kRefUnrepresentable;
+            return true;
+        }
+        d = Ref(r);
+    }
+    if (!PyDict_CheckExact(d.p)) return false;
+    PyObject* s = PyDict_GetItemWithError(d.p, h.s_nslot);
+    if (s == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        *out = cb::kRefUnrepresentable;
+        return true;
+    }
+    if (s == Py_None) {
+        *out = cb::kRefUnrepresentable;
+        return true;
+    }
+    if (!PyLong_CheckExact(s)) return false;
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
+    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
+        PyErr_Clear();
+        return false;
+    }
+    // C++20: >> on a negative is arithmetic, as Python's.
+    *out = (v >> 60) == static_cast<long long>(cb::Kind::Object) ? v : cb::kRefUnrepresentable;
+    return true;
+}
+
+// `sys.<f> = True`, f an OwnedScalar(bool): combat_push_scalar's set_i(1).
+void set_true(PyObject* sys, int f) {
+    Host& h = host();
+    Holder hd;
+    if (native_store(h, sys, f, hd)) {
+        try {
+            cb::mirror().set_i(hd.row, kField[f], 1);
+            return;
+        } catch (const std::exception&) {
+            // refused (a stale handle): nothing written; the descriptor raises
+        }
+    }
+    setattr(sys, h.names[f], Py_True);
+}
+
+// `sys._held_target = value` (OwnedRef._write).
+void set_held_target(PyObject* sys, PyObject* value) {
+    Host& h = host();
+    Holder hd;
+    std::int64_t t = -1;
+    if (native_store(h, sys, kHeldTarget, hd) && (value == Py_None || handle_of(h, value, &t))) {
+        bool stored = false;
+        try {
+            cb::mirror().set_ref(hd.row, cb::Field::_held_target, t);
+            stored = true;
+        } catch (const std::exception&) {
+        }
+        if (stored) {
+            if (t == cb::kRefUnrepresentable) dict_set(hd.dict.p, h.names[kHeldTarget], value);
+            else dict_pop(hd.dict.p, h.names[kHeldTarget]);
+            if (value == Py_None) dict_pop(hd.dict.p, h.held_keep);
+            else dict_set(hd.dict.p, h.held_keep, value);   // liveness only
+            return;
+        }
+    }
+    setattr(sys, h.names[kHeldTarget], value);
+}
+
+// NativeField._encode(OFFSET): a TGPoint3's three floats, anything else
+// unset. False: not decided here (a TGPoint3 subclass, components that are
+// not exact floats, a value that may answer isinstance its own way).
+bool offset_value(Host& h, PyObject* value, std::vector<double>& v) {
+    if (value == Py_None || PyTuple_CheckExact(value) || PyList_CheckExact(value) ||
+        PyFloat_CheckExact(value) || PyLong_CheckExact(value))
+        return true;   // unset
+    Ref cls = global(h.nc_d, h.s_TGPoint3);
+    if (reinterpret_cast<PyObject*>(Py_TYPE(value)) != cls.p) return false;
+    Ref x = own(PyObject_GetAttr(value, h.s_x));
+    Ref y = own(PyObject_GetAttr(value, h.s_y));
+    Ref z = own(PyObject_GetAttr(value, h.s_z));
+    if (!PyFloat_CheckExact(x.p) || !PyFloat_CheckExact(y.p) || !PyFloat_CheckExact(z.p)) return false;
+    v = {PyFloat_AS_DOUBLE(x.p), PyFloat_AS_DOUBLE(y.p), PyFloat_AS_DOUBLE(z.p)};
+    return true;
+}
+
+// `sys._held_offset = value` (OwnedOffset: _validate, then set_fv).
+void set_held_offset(PyObject* sys, PyObject* value) {
+    Host& h = host();
+    Holder hd;
+    std::vector<double> v;
+    if (native_store(h, sys, kHeldOffset, hd) && offset_value(h, value, v)) {
+        try {
+            cb::mirror().set_fv(hd.row, cb::Field::_held_offset, v);
+            return;
+        } catch (const std::exception&) {
+        }
+    }
+    setattr(sys, h.names[kHeldOffset], value);
+}
+
+// OwnedRefList.__get__ of `sys._target_list`, replicated: `ok` false when
+// not (the caller makes the Python read). The read's side effect (_tidy)
+// is made; `members` is the tuple's content as a list.
+struct ListRead {
+    bool ok = false;
+    Ref members;
+    Ref dict;
+};
+
+ListRead read_list(PyObject* sys) {
+    Host& h = host();
+    ListRead r;
+    {
+        Ref en = global(h.nc_d, h.s_enabled);
+        if (en.p != Py_True) return r;
+    }
+    if (!capture(h)) return r;
+    PyTypeObject* t = Py_TYPE(sys);
+    // object's __getattribute__ finds the data descriptor first (a
+    // __getattr__ hook is reached only past an AttributeError, which the
+    // getter with a row never raises).
+    if (_PyType_Lookup(t, h.s_getattribute) != h.object_getattribute) return r;
+    if (_PyType_Lookup(t, h.names[kTargetList]) != h.descr[kTargetList]) return r;
+    Ref d = instance_dict(sys);
+    if (d.p == nullptr) return r;
+    PyObject* slot = PyDict_GetItemWithError(d.p, h.s_nslot);
+    if (slot == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return r;
+    }
+    if (!PyLong_CheckExact(slot)) return r;
+    int overflow = 0;
+    const long long row = PyLong_AsLongLongAndOverflow(slot, &overflow);
+    if (overflow != 0 || (row == -1 && PyErr_Occurred())) {
+        PyErr_Clear();
+        return r;
+    }
+    std::vector<std::int64_t> ids;
+    try {
+        ids = cb::mirror().get_ids(row, cb::Field::_target_list);
+    } catch (...) {
+        return r;   // a stale handle: the Python read decides
+    }
+    // `_members`' inputs: the side list, and `_registry` with no removals
+    // pending (its get() would commit them).
+    std::size_t n_unnamed = 0;
+    for (std::int64_t id : ids)
+        if (id == cb::kRefUnrepresentable) ++n_unnamed;
+    PyObject* side = PyDict_GetItemWithError(d.p, h.side);   // borrowed
+    if (side == nullptr && PyErr_Occurred()) throw py::error_already_set();
+    Ref side_ref = side ? borrow(side) : Ref();
+    if (side != nullptr && !PyList_CheckExact(side) && !PyTuple_CheckExact(side)) return r;
+    const Py_ssize_t n_side = side ? PySequence_Fast_GET_SIZE(side) : 0;
+    const bool unnamed_ok = n_unnamed == static_cast<std::size_t>(n_side) || n_unnamed == 0;
+    if (!unnamed_ok) return r;   // the Python read counts and logs it
+    Ref reg = global(h.nc_d, h.s_registry);
+    Ref data, removals;
+    if (!plain_attr(reg.p, h.s_data, data) || !plain_attr(reg.p, h.s_pending_removals, removals))
+        return r;
+    if (!PyDict_CheckExact(data.p) || !PyList_CheckExact(removals.p) ||
+        PyList_GET_SIZE(removals.p) != 0)
+        return r;
+    // `if not ids or (side in d and -2 not in ids): _tidy(d, ids)`.
+    if (ids.empty() || (side != nullptr && n_unnamed == 0)) {
+        if (n_unnamed == 0) dict_pop(d.p, h.side);
+        if (ids.empty()) dict_pop(d.p, h.keep);
+    }
+    Ref members = own(PyList_New(0));
+    Py_ssize_t next = 0;
+    for (std::int64_t id : ids) {
+        if (id == cb::kRefUnrepresentable) {
+            // next(it, _NO_MEMBER): the side list's next (None included).
+            if (next < n_side) {
+                PyObject* x = PySequence_Fast_GET_ITEM(side_ref.p, next++);
+                if (PyList_Append(members.p, x) < 0) throw py::error_already_set();
+            }
+            continue;
+        }
+        // `_registry.get(t, _NO_MEMBER)`: a dead or missing one left out.
+        Ref key = own(PyLong_FromLongLong(id));
+        PyObject* wr = PyDict_GetItemWithError(data.p, key.p);   // borrowed
+        if (wr == nullptr) {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            continue;
+        }
+        Ref held = borrow(wr);
+        Ref o = own(PyObject_CallNoArgs(held.p));
+        if (o.p != Py_None && PyList_Append(members.p, o.p) < 0) throw py::error_already_set();
+    }
+    r.ok = true;
+    r.members = std::move(members);
+    r.dict = std::move(d);
+    return r;
+}
+
+// `sys._target_list = values` (OwnedRefList._write), values a list.
+void set_target_list(PyObject* sys, PyObject* values) {
+    Host& h = host();
+    Holder hd;
+    if (native_store(h, sys, kTargetList, hd)) {
+        const Py_ssize_t n = PyList_GET_SIZE(values);
+        std::vector<std::int64_t> ids(static_cast<std::size_t>(n));
+        bool answered = true;
+        for (Py_ssize_t i = 0; i < n && answered; ++i)
+            answered = handle_of(h, PyList_GET_ITEM(values, i), &ids[static_cast<std::size_t>(i)]);
+        bool stored = false;
+        if (answered) {
+            try {
+                cb::mirror().set_ids(hd.row, cb::Field::_target_list, ids);
+                stored = true;
+            } catch (const std::exception&) {
+            }
+        }
+        if (stored) {
+            Ref unnamed = own(PyList_New(0));
+            for (Py_ssize_t i = 0; i < n; ++i)
+                if (ids[static_cast<std::size_t>(i)] == cb::kRefUnrepresentable &&
+                    PyList_Append(unnamed.p, PyList_GET_ITEM(values, i)) < 0)
+                    throw py::error_already_set();
+            if (PyList_GET_SIZE(unnamed.p) != 0) dict_set(hd.dict.p, h.side, unnamed.p);
+            else dict_pop(hd.dict.p, h.side);
+            if (n != 0) {
+                Ref keep = own(PyList_AsTuple(values));   // liveness only
+                dict_set(hd.dict.p, h.keep, keep.p);
+            } else {
+                dict_pop(hd.dict.p, h.keep);
+            }
+            return;
+        }
+    }
+    setattr(sys, h.names[kTargetList], values);
+}
+
+// WeaponSystem._add_target(target): `if target is not None and target not
+// in self._target_list: self._target_list = list(self._target_list) +
+// [target]`. Membership compares handles (TGObject has no __eq__): a
+// named target is in the list when one of its members IS it; one the
+// mirror cannot name is looked for with Python's `in`. The second read of
+// the list is the first's again (its _tidy has nothing left to do).
+void add_target(PyObject* sys, PyObject* target) {
+    if (target == Py_None) return;
+    Host& h = host();
+    ListRead r = read_list(sys);
+    if (!r.ok) {
+        // The Python reads (each the descriptor's own) and write.
+        {
+            Ref tl = own(PyObject_GetAttr(sys, h.names[kTargetList]));
+            const int in = PySequence_Contains(tl.p, target);
+            if (in < 0) throw py::error_already_set();
+            if (in == 1) return;
+        }
+        Ref tl = own(PyObject_GetAttr(sys, h.names[kTargetList]));
+        Ref grown = own(PySequence_List(tl.p));
+        if (PyList_Append(grown.p, target) < 0) throw py::error_already_set();
+        setattr(sys, h.names[kTargetList], grown.p);
+        return;
+    }
+    std::int64_t t = cb::kRefUnrepresentable;
+    const bool named = handle_of(h, target, &t) && t >= 0;
+    if (named) {
+        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(r.members.p); ++i)
+            if (PyList_GET_ITEM(r.members.p, i) == target) return;
+    } else {
+        const int in = PySequence_Contains(r.members.p, target);
+        if (in < 0) throw py::error_already_set();
+        if (in == 1) return;
+    }
+    if (PyList_Append(r.members.p, target) < 0) throw py::error_already_set();
+    set_target_list(sys, r.members.p);
+}
+
+}  // namespace owned
+}  // namespace
+
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
 // native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1
 // with effect_queue.session / session_ended around the run, statement for
@@ -7977,10 +8603,7 @@ struct Host {
     PyObject *s_nslot, *s_sessions, *s_draining, *s_epoch, *s_deferring;
     PyObject *s_flush, *s_boundary, *s_add_note, *s_notes, *s_name;
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
-    PyObject *s_add_target, *s_fire_held, *s_held_target, *s_held_offset;
     PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App, *kw_boundary;
-    PyObject *s_OwnedRefList, *s_fast, *s_side, *s_keep, *s_getattribute;
-    PyObject* object_getattribute;   // object.__getattribute__ (static)
     PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
     PyObject *zero, *one, *sixty, *k1_index, *float_zero;
 };
@@ -8049,22 +8672,11 @@ Host& host() {
         p->s_target_list = intern("_target_list");
         p->s_dict = intern("__dict__");
         p->s_get = intern("get");
-        p->s_add_target = intern("_add_target");
-        p->s_fire_held = intern("_fire_held");
-        p->s_held_target = intern("_held_target");
-        p->s_held_offset = intern("_held_offset");
         p->s_TGPoint3 = intern("TGPoint3");
         p->s_x = intern("x");
         p->s_y = intern("y");
         p->s_z = intern("z");
         p->s__App = intern("_App");
-        p->s_OwnedRefList = intern("OwnedRefList");
-        p->s_fast = intern("_fast");
-        p->s_side = intern("_side");
-        p->s_keep = intern("_keep");
-        p->s_getattribute = intern("__getattribute__");
-        p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
-        if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
         p->kw_boundary = PyTuple_Pack(1, p->s_boundary);
         if (p->kw_boundary == nullptr) throw py::error_already_set();
         p->why_no_row = intern("no_row");
@@ -8355,113 +8967,20 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
     return c;
 }
 
-// `d.pop(key, None)` on an exact dict.
-void dict_pop(PyObject* d, PyObject* key) {
-    PyObject* v = PyDict_GetItemWithError(d, key);
-    if (v == nullptr) {
-        if (PyErr_Occurred()) throw py::error_already_set();
-        return;
-    }
-    if (PyDict_DelItem(d, key) < 0) throw py::error_already_set();
-}
-
-// `o.<name>` for an object of a plain type (object's __getattribute__, no
-// __getattr__ hook): true with `out`; false (no error) when the type is not
-// plain or the attribute is missing. Runs no Python code.
-bool plain_attr(PyObject* o, PyObject* name, Ref& out) {
-    if (Py_TYPE(o)->tp_getattro != PyObject_GenericGetAttr) return false;
-    PyObject* v = PyObject_GenericGetAttr(o, name);
-    if (v == nullptr) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
-        PyErr_Clear();
-        return false;
-    }
-    out = Ref(v);
-    return true;
-}
-
 // THE TARGET-LIST READ (review R-T2a). Python's k1_system and
 // k1_tractor_start evaluated _k1_system_ships(system) BEFORE _k1_entry,
 // every session, and its `system._target_list` read (OwnedRefList.__get__)
 // has a side effect: a list a kernel cleared is tidied (_tidy pops
 // `<name>_unnamed` when the row holds no -2 entry and `<name>_keep` when it
-// is empty). The read is replicated here, at that point, for the stock
-// shape: the class's `_target_list` is exactly an OwnedRefList (field id
-// cached), object's __getattribute__, `_enabled` True, the row readable,
-// no -2 entry (so no side-list mismatch to count) and a `_registry` with no
-// removals pending (WeakValueDictionary.get would commit them). Its
-// members are read from `_registry` as _members reads them. Null (nothing
-// done) when the shape is not that: the caller makes the Python read.
-Ref target_members_native(Host& h, PyObject* sys, std::int64_t row) {
-    PyTypeObject* t = Py_TYPE(sys);
-    if (_PyType_Lookup(t, h.s_getattribute) != h.object_getattribute) return Ref();
-    PyObject* descr = _PyType_Lookup(t, h.s_target_list);   // borrowed
-    if (descr == nullptr) return Ref();
-    {
-        Ref cls = global(h.nc_d, h.s_OwnedRefList);
-        if (reinterpret_cast<PyObject*>(Py_TYPE(descr)) != cls.p) return Ref();
-        Ref en = global(h.nc_d, h.s_enabled);
-        if (en.p != Py_True) return Ref();
-    }
-    Ref hold_descr = borrow(descr);
-    // The descriptor's own attributes, read as `self._fast` etc. read them
-    // (an instance's attributes may live in its inline values, no dict).
-    Ref fast, side, keep;
-    if (!plain_attr(descr, h.s_fast, fast) || !plain_attr(descr, h.s_side, side) ||
-        !plain_attr(descr, h.s_keep, keep))
-        return Ref();
-    if (!PyLong_CheckExact(fast.p) || !PyUnicode_CheckExact(side.p) ||
-        !PyUnicode_CheckExact(keep.p))
-        return Ref();
-    // `obj.__dict__`, as the getter reads it.
-    Ref d = own(PyObject_GetAttr(sys, h.s_dict));
-    if (!PyDict_CheckExact(d.p)) return Ref();
-    const long f = PyLong_AsLong(fast.p);
-    if (f == -1 && PyErr_Occurred()) {
-        PyErr_Clear();
-        return Ref();
-    }
-    if (f < 0 || f >= static_cast<long>(cb::Field::kCount)) return Ref();
-    std::vector<std::int64_t> ids;
-    try {
-        ids = cb::mirror().get_ids(row, static_cast<cb::Field>(f));
-    } catch (...) {
-        return Ref();   // a stale handle: the Python read decides
-    }
-    for (std::int64_t id : ids)
-        if (id == cb::kRefUnrepresentable) return Ref();
-    Ref reg = global(h.nc_d, h.s_registry);
-    Ref data, removals;
-    if (!plain_attr(reg.p, h.s_data, data) || !plain_attr(reg.p, h.s_pending_removals, removals))
-        return Ref();
-    if (!PyDict_CheckExact(data.p) || !PyList_CheckExact(removals.p) ||
-        PyList_GET_SIZE(removals.p) != 0)
-        return Ref();
-    Ref& hold_data = data;
-    // _members: `_registry.get(t, _NO_MEMBER)` per handle, a dead one left out.
-    Ref members = own(PyList_New(0));
-    for (std::int64_t id : ids) {
-        Ref key = own(PyLong_FromLongLong(id));
-        PyObject* wr = PyDict_GetItemWithError(hold_data.p, key.p);   // borrowed
-        if (wr == nullptr) {
-            if (PyErr_Occurred()) throw py::error_already_set();
-            continue;
-        }
-        Ref held_wr = borrow(wr);
-        Ref o = own(PyObject_CallNoArgs(held_wr.p));
-        if (o.p != Py_None && PyList_Append(members.p, o.p) < 0) throw py::error_already_set();
-    }
-    // `if not ids or (side in d and -2 not in ids): _tidy(d, ids)` with no
-    // -2 entry: the side list goes, and the keep of an empty list.
-    dict_pop(d.p, side.p);
-    if (ids.empty()) dict_pop(d.p, keep.p);
-    return members;
-}
-
-// The old point's read: its members (owned), the read's side effects made.
-Ref target_members(Host& h, PyObject* sys, std::int64_t row) {
-    Ref members = target_members_native(h, sys, row);
-    if (members.p != nullptr) return members;
+// is empty). The read is made here, at that point: owned::read_list, the
+// getter replicated for the stock descriptor (its -2 entries drawn from the
+// side list), else the Python read itself, counted (firefb
+// session_target_list, B13): its tidy, mismatch count, log and errors are
+// exact. Returns the members (owned), the read's side effects made.
+Ref target_members(Host& h, PyObject* sys) {
+    owned::ListRead r = owned::read_list(sys);
+    if (r.ok) return std::move(r.members);
+    firefb::count(firefb::Key::session_target_list);
     return own(PyObject_GetAttr(sys, h.s_target_list));   // the Python read
 }
 
@@ -8750,7 +9269,7 @@ void system(PyObject* sys, double dt) {
         return;
     }
     // _k1_entry(_k1_system_ships(system)): the target list read first.
-    Ref members = target_members(h, sys, row);
+    Ref members = target_members(h, sys);
     const Clocks c = entry(h, [&] { return system_ships(h, sys, members.p); });
     members = Ref();   // the argument list's lifetime: the entry's call
     kernel([&] { cb::k1_kernel().begin_system(row, dt, c.now, c.use_memo, c.drift); });
@@ -8761,11 +9280,12 @@ void system(PyObject* sys, double dt) {
 void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
-    own(PyObject_CallMethodOneArg(sys, h.s_add_target, target));
-    if (PyObject_SetAttr(sys, h.s_fire_held, Py_True) < 0 ||
-        PyObject_SetAttr(sys, h.s_held_target, target) < 0 ||
-        PyObject_SetAttr(sys, h.s_held_offset, offset) < 0)
-        throw py::error_already_set();
+    // The engage intent, written as the descriptors write it (owned, B5):
+    // _add_target, `_fire_held = True`, `_held_target`, `_held_offset`.
+    owned::add_target(sys, target);
+    owned::set_true(sys, owned::kFireHeld);
+    owned::set_held_target(sys, target);
+    owned::set_held_offset(sys, offset);
     fire_control_native(h);   // the mirror live (or a loud failure)
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
@@ -8773,7 +9293,7 @@ void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
         return;
     }
     // _k1_entry(_k1_system_ships(system)): the target list read first.
-    Ref members = target_members(h, sys, row);
+    Ref members = target_members(h, sys);
     const Clocks c = entry(h, [&] { return system_ships(h, sys, members.p); });
     members = Ref();   // the argument list's lifetime: the entry's call
     // th = REF_NONE if target is None else _handle_of(target, "Object")
@@ -8900,40 +9420,97 @@ PyMethodDef entry_def = {
 }  // namespace k1session
 }  // namespace
 
-// ── WeaponSystem.StartFiring, natively (engine/appc/weapon_subsystems.py) ───
-// start_firing(system, target, offset) is the old Python body (frozen in
-// tests/helpers/start_firing_oracle.py), in one call. Native: StartFiring's
-// own surface, read and written as the engine's state --
-//   * `IsOn()` as PoweredSubsystem.IsOn's `_is_on`,
-//   * `_add_target` (its containment check; the whole-list write),
-//   * `SetForceUpdate(1)` as its `_force_update = True`;
-// every field write (`_target_list`, `_held_target`, `_held_offset`,
-// `_fire_held`, `_force_update`) is a plain setattr, so the class's own
-// descriptor runs; and `native_combat.k1_system(system, 0.0)`, looked up on
-// the module.
+// ── StartFiring, natively: one body, four kinds (Stage 5b B1, B2, B5, B10) ──
+// install_start_firing(cls, kind) sets `cls.StartFiring` to a C method
+// descriptor, `StartFiring(self, target=None, offset=None)`, its kind fixed
+// at install (engine/appc/weapon_subsystems.py installs WeaponSystem "base",
+// _HeldFireWeaponSystem "held", TorpedoSystem "torpedo", TractorBeamSystem
+// "tractor"). Python callers reach it through the MRO as before -- an
+// unbound `WeaponSystem.StartFiring(phasers, t)` runs the base kind -- and
+// see a class or instance patch of StartFiring as Python does. All four run
+// ONE body, start_firing(sys, target, offset, kind) (the frozen Python
+// bodies: tests/helpers/start_firing_oracle.py), which pushes
+// nativectx::kEngine:
+//   * the held kind and the tractor's `target is None` bail;
+//   * THE PRESCAN (B2), before any gate (can_detect writes its latch and
+//     memo): native_combat._enabled exactly True; _pending_frees and
+//     _pending_pushes empty; the system's live Subsystem row of a weapon-
+//     system kind, its class reading attributes generically; its climbed
+//     ship's live, damageable, placed Object row; a non-None target's live,
+//     placed Object row; sensor_detection._walking_probes and
+//     native_combat._audit exactly False; for a phaser system both
+//     containing sets answerable; and the gates without side effects
+//     answered from the rows -- offline (weapon_system_offline), cloak
+//     (cloak_blocks_fire), dewarp (the ship row's `arriving`) and the
+//     torpedo kind's ammo (current_ammo_type) -- none throwing. Any of these
+//     failing counts its key (firefb, B13) and runs THE FALLBACK;
+//   * with rows: the ammo gate (a finite empty type calls the engine's
+//     TorpedoSystem._post_cant_fire, captured at install, and returns: B10),
+//     IsOn as `_is_on`, offline / cloak / dewarp, then the tractor engages
+//     (k1session::tractor_start) or, for a target, detect -- cb::can_detect,
+//     sensor_detection.can_detect's counters bumped in place, its ValueError
+//     answered by _py_can_detect, any error read as detectable (the gate's
+//     `except Exception`) -- and engage (a phaser system's
+//     PHASER_MAX_RANGE_GU; pulse and tractor True; torpedo none); then the
+//     writes (owned, B5) in the old order and k1session::system(sys, 0.0);
+//   * THE FALLBACK (P4): the deleted Python preambles as the Python calls
+//     they made (GetCurrentAmmoType, `getattr(ammo, "_unlimited", True)`,
+//     GetAvailable; the tractor's IsOn), then the old body: every gate called
+//     back at its module-global name in the reference's order, `self.
+//     _can_engage(self.GetParentShip(), target)` when the object has one;
+//     the same writes and sessions.
 // No App method is checked for a Python override or patch (native App layer
-// Stage 4b, spec 2026-11-15 §2.5; the Appc contract, our design): a patched
-// IsOn / _add_target / SetForceUpdate is not called here.
-// Every gate is called back as the Python function it is, at its module-
-// global name, in the reference's order with its arguments: _is_offline,
-// _cloak_blocks_fire, _dewarp_blocks_fire, _target_undetectable, then
-// `self._can_engage(self.GetParentShip(), target)` when the object has one.
-// No borrowed pointer is held across a Python call. References are raw
-// (Ref), not py::object: a Debug build's py::object checks the GIL on every
-// inc/dec.
+// Stage 4b §2.5, Stage 5b B3; the Appc contract, our design): with rows a
+// patched gate, IsDisabled, GetParentShip, _can_engage or _post_cant_fire
+// is not called. kind_of(type) (fire::update's dispatch) is isinstance
+// against the four installed classes, tractor first, memoised on the type's
+// version tag. References are raw (Ref), not py::object: a Debug build's
+// py::object checks the GIL on every inc/dec.
 namespace {
 namespace startfire {
 
+namespace cb = dauntless::combat;
+
+using pyhelp::borrow;
+using pyhelp::own;
+using pyhelp::Ref;
+using pyhelp::truth;
+
+enum class Kind : int { Base, Held, Torpedo, Tractor };
+constexpr int kKinds = 4;
+constexpr const char* kKindNames[kKinds] = {"base", "held", "torpedo", "tractor"};
+
+// Subsystem weapon_kind codes (mirror.h).
+constexpr std::int64_t kPhaserSystem = 1, kTorpedoSystem = 4;
+
+// What install_start_firing set: each kind's class and the qualified name
+// its errors name, TorpedoSystem._post_cant_fire as it was at install.
+struct Installed {
+    PyObject* cls[kKinds] = {};
+    std::string qual[kKinds];
+    PyObject* post_cant_fire = nullptr;
+    unsigned int gen = 1;
+};
+
+Installed& installed() {
+    static Installed* i = new Installed();
+    return *i;
+}
+
 struct Host {
-    // Interned names.
-    PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
+    PyObject* ws_d;     // weapon_subsystems' globals (the old body's)
+    PyObject* nc_d;     // native_combat's
+    PyObject* sd_d;     // sensor_detection's
+    PyObject* occ_d;    // sensor_occlusion's
+    PyObject *s_is_on, *s_IsOn, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
-    PyObject *s_target_list, *s_native_combat, *s_held_target;
-    PyObject *s_held_offset, *s_fire_held, *s_force_update, *s_k1_system;
-    PyObject* s_getattribute;
-    PyObject* float_zero;
-    PyObject* ws_d;                 // weapon_subsystems' globals (the reference body's)
+    PyObject *s_GetCurrentAmmoType, *s_unlimited, *s_GetAvailable;
+    PyObject *s_enabled, *s_pending_frees, *s_pending_pushes, *s_audit;
+    PyObject *s_walking_probes, *s_counts, *s_native_calls, *s_fallbacks;
+    PyObject *s_py_can_detect, *s_App, *s_g_kUtopiaModule, *s_GetGameTime, *s_now;
+    PyObject *s_getattribute, *s_nslot;
     PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
+    PyObject *zero, *one, *float_zero;
 };
 
 PyObject* need(PyObject* o) {
@@ -8945,37 +9522,49 @@ Host& host() {
     static Host* h = [] {
         auto* p = new Host();
         auto intern = [](const char* s) { return need(PyUnicode_InternFromString(s)); };
-        PyObject* ws = need(PyImport_ImportModule("engine.appc.weapon_subsystems"));  // held
-        p->ws_d = PyModule_GetDict(ws);  // borrowed; the module is held
-
+        auto globals_of = [](const char* name) {
+            PyObject* m = need(PyImport_ImportModule(name));  // held
+            return PyModule_GetDict(m);
+        };
+        p->ws_d = globals_of("engine.appc.weapon_subsystems");
+        p->nc_d = globals_of("engine.appc.native_combat");
+        p->sd_d = globals_of("engine.appc.sensor_detection");
+        p->occ_d = globals_of("engine.appc.sensor_occlusion");
         p->s_is_on = intern("_is_on");
+        p->s_IsOn = intern("IsOn");
         p->s_is_offline = intern("_is_offline");
         p->s_cloak_blocks = intern("_cloak_blocks_fire");
         p->s_dewarp_blocks = intern("_dewarp_blocks_fire");
         p->s_target_undetectable = intern("_target_undetectable");
         p->s_can_engage = intern("_can_engage");
         p->s_GetParentShip = intern("GetParentShip");
-        p->s_target_list = intern("_target_list");
-        p->s_native_combat = intern("native_combat");
-        p->s_held_target = intern("_held_target");
-        p->s_held_offset = intern("_held_offset");
-        p->s_fire_held = intern("_fire_held");
-        p->s_force_update = intern("_force_update");
-        p->s_k1_system = intern("k1_system");
+        p->s_GetCurrentAmmoType = intern("GetCurrentAmmoType");
+        p->s_unlimited = intern("_unlimited");
+        p->s_GetAvailable = intern("GetAvailable");
+        p->s_enabled = intern("_enabled");
+        p->s_pending_frees = intern("_pending_frees");
+        p->s_pending_pushes = intern("_pending_pushes");
+        p->s_audit = intern("_audit");
+        p->s_walking_probes = intern("_walking_probes");
+        p->s_counts = intern("_counts");
+        p->s_native_calls = intern("native_calls");
+        p->s_fallbacks = intern("fallbacks");
+        p->s_py_can_detect = intern("_py_can_detect");
+        p->s_App = intern("App");
+        p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
+        p->s_GetGameTime = intern("GetGameTime");
+        p->s_now = intern("_now");
         p->s_getattribute = intern("__getattribute__");
+        p->s_nslot = intern("_nslot");
         p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
         if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
+        p->zero = need(PyLong_FromLong(0));
+        p->one = need(PyLong_FromLong(1));
         p->float_zero = need(PyFloat_FromDouble(0.0));
         return p;
     }();
     return *h;
 }
-
-// The owned-reference helpers (pyhelp, shared).
-using pyhelp::borrow;
-using pyhelp::own;
-using pyhelp::Ref;
-using pyhelp::truth;
 
 // The generic read, decided per type and re-decided when its version tag
 // moves (Task 5's TypeMemo, for any name): `plain` -- its __getattribute__
@@ -9072,41 +9661,256 @@ K0_INLINE Ref global(PyObject* g, PyObject* name) {
     return borrow(v);
 }
 
-// `obj.<name> = value`: the class's own descriptor runs (NativeField.__set__
-// for the stock fields), so nothing here can drift from it.
-void set_field(PyObject* obj, PyObject* name, PyObject* value) {
-    if (PyObject_SetAttr(obj, name, value) < 0) throw py::error_already_set();
-}
-
-// self._add_target(target): `if target is not None and target not in
-// self._target_list: self._target_list = list(self._target_list) +
-// [target]` -- a whole write (the row owns the list since Stage 3b, and it
-// reads a tuple).
-void add_target(PyObject* sys, PyObject* target) {
-    auto& h = host();
-    if (target == Py_None) return;
-    {
-        Ref tl = attr(sys, h.s_target_list);
-        const int in = PySequence_Contains(tl.p, target);
-        if (in < 0) throw py::error_already_set();
-        if (in == 1) return;
-    }
-    Ref tl = attr(sys, h.s_target_list);
-    Ref grown = own(PySequence_List(tl.p));
-    if (PyList_Append(grown.p, target) < 0) throw py::error_already_set();
-    set_field(sys, h.s_target_list, grown.p);
-}
-
-// ── The body ────────────────────────────────────────────────────────────────
-
 // `if <gate>(*args): return` -- the reference body's global, called.
 K0_INLINE bool gate(PyObject* name, std::initializer_list<PyObject*> args) {
     Ref fn = global(host().ws_d, name);
     return truth(call(fn.p, args).p);
 }
 
-void start_firing(PyObject* sys, PyObject* target, PyObject* offset) {
-    auto& h = host();
+// TorpedoSystem._post_cant_fire as captured at install (B10), called.
+void post_cant_fire(PyObject* sys) {
+    PyObject* fn = installed().post_cant_fire;
+    if (fn == nullptr) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "StartFiring: TorpedoSystem was not installed (install_start_firing)");
+        throw py::error_already_set();
+    }
+    call(fn, {sys});
+}
+
+// ── kind_of ─────────────────────────────────────────────────────────────────
+
+struct KindSlot {
+    PyTypeObject* type = nullptr;
+    unsigned int tag = 0, gen = 0;
+    int kind = -1;
+};
+constexpr std::size_t kKindSlots = 64;
+
+// The kind fire::update runs for a system of type `t`: isinstance against
+// the installed classes, TractorBeamSystem, TorpedoSystem,
+// _HeldFireWeaponSystem, WeaponSystem in that order; nullopt for none.
+// Memoised on the type's version tag (and the install generation).
+std::optional<Kind> kind_of(PyTypeObject* t) {
+    static auto* table = new KindSlot[kKindSlots];
+    KindSlot& e = table[(reinterpret_cast<std::uintptr_t>(t) >> 4) % kKindSlots];
+    const unsigned int tag = typefacts::tag_for(t);
+    const Installed& in = installed();
+    if (e.type != t || e.tag != tag || tag == 0 || e.gen != in.gen) {
+        e.type = t;
+        e.tag = tag;
+        e.gen = in.gen;
+        e.kind = -1;
+        for (Kind k : {Kind::Tractor, Kind::Torpedo, Kind::Held, Kind::Base}) {
+            PyObject* c = in.cls[static_cast<int>(k)];
+            if (c != nullptr && PyType_IsSubtype(t, reinterpret_cast<PyTypeObject*>(c))) {
+                e.kind = static_cast<int>(k);
+                break;
+            }
+        }
+    }
+    if (e.kind < 0) return std::nullopt;
+    return static_cast<Kind>(e.kind);
+}
+
+// ── The prescan (B2) ────────────────────────────────────────────────────────
+
+using firefb::Key;
+
+// What the rows answered.
+struct Rows {
+    std::int64_t sys = -1, ship = -1, target = -1, weapon_kind = 0;
+    bool offline = false, cloak = false, dewarp = false, ammo_empty = false;
+};
+
+bool xform_ok(const cb::Mirror& m, const cb::ObjectRow& o) {
+    if (o.xform_index < 0 || o.xform_gen < 0 ||
+        o.xform_index > std::numeric_limits<std::uint32_t>::max() ||
+        o.xform_gen > std::numeric_limits<std::uint32_t>::max())
+        return false;
+    return m.store().valid(static_cast<std::uint32_t>(o.xform_index),
+                           static_cast<std::uint32_t>(o.xform_gen));
+}
+
+// `obj.__dict__["_nslot"]` naming a row of `kind`: its handle, else -1.
+std::int64_t row_of(Host& h, PyObject* obj, cb::Kind kind) {
+    PyObject* d = k0_dict_of(obj);
+    if (d == nullptr) return -1;
+    PyObject* s = PyDict_GetItemWithError(d, h.s_nslot);  // borrowed
+    if (s == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return -1;
+    }
+    if (!PyLong_CheckExact(s)) return -1;
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
+    if (overflow != 0 || v < 0) {
+        PyErr_Clear();
+        return -1;
+    }
+    return (v >> 60) == static_cast<long long>(kind) ? v : -1;
+}
+
+// The rows answer every gate of `kind` (nullopt, `r` filled), or the key
+// of the first thing they cannot answer. Reads only; runs no Python.
+std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, Rows& r) {
+    {
+        Ref en = global(h.nc_d, h.s_enabled);
+        if (en.p != Py_True) return Key::prescan_disabled;
+    }
+    {
+        Ref frees = global(h.nc_d, h.s_pending_frees);
+        Ref pushes = global(h.nc_d, h.s_pending_pushes);
+        if (truth(frees.p) || truth(pushes.p)) return Key::prescan_pending;
+    }
+    const cb::Mirror& m = cb::mirror();
+    r.sys = row_of(h, sys, cb::Kind::Subsystem);
+    const cb::SubsystemRow* s = r.sys < 0 ? nullptr : m.subsystem(r.sys);
+    if (s == nullptr) return Key::prescan_system_row;
+    r.weapon_kind = s->weapon_kind;
+    if (r.weapon_kind < kPhaserSystem || r.weapon_kind > kTorpedoSystem || !reads_of(Py_TYPE(sys)).plain)
+        return Key::prescan_kind;
+    try {
+        r.ship = cb::climb_to_ship_of(m, r.sys);
+    } catch (const std::invalid_argument&) {
+        return Key::prescan_ship_row;
+    }
+    const cb::ObjectRow* so = r.ship < 0 ? nullptr : m.object(r.ship);
+    if (so == nullptr || !so->is_damageable || !xform_ok(m, *so)) return Key::prescan_ship_row;
+    const cb::ObjectRow* to = nullptr;
+    if (target != Py_None) {
+        r.target = row_of(h, target, cb::Kind::Object);
+        to = r.target < 0 ? nullptr : m.object(r.target);
+        if (to == nullptr || !xform_ok(m, *to)) return Key::prescan_target_row;
+    }
+    {
+        Ref walking = global(h.sd_d, h.s_walking_probes);
+        if (walking.p != Py_False) return Key::prescan_probe_walk;
+        Ref audit = global(h.nc_d, h.s_audit);
+        if (audit.p != Py_False) return Key::prescan_audit;
+    }
+    // The range gate runs after can_detect (which writes its latch and
+    // memo): everything it reads must answer now. _same_set reads both
+    // containing sets.
+    if (to != nullptr && r.weapon_kind == kPhaserSystem) {
+        auto set_ok = [&](std::int64_t sh) { return sh == -1 || (sh >= 0 && m.set(sh) != nullptr); };
+        if (!set_ok(so->_containing_set) || !set_ok(to->_containing_set)) return Key::prescan_sets;
+    }
+    try {
+        r.offline = cb::weapon_system_offline(m, r.sys);
+        r.cloak = cb::cloak_blocks_fire(m, r.ship);
+        r.dewarp = so->arriving != 0;   // warp_state.is_arriving (pushed)
+        if (kind == Kind::Torpedo) {
+            // `finite and ammo.GetAvailable() <= 0`; finite: `ammo is not
+            // None and not getattr(ammo, "_unlimited", True)`.
+            const cb::AmmoRow* ammo = cb::current_ammo_type(m, *s);
+            r.ammo_empty = ammo != nullptr && !ammo->_unlimited && ammo->_available <= 0;
+        }
+    } catch (const std::invalid_argument&) {
+        return Key::prescan_gate_row;
+    }
+    return std::nullopt;
+}
+
+// ── The body ────────────────────────────────────────────────────────────────
+
+// `_nc._counts[key] += 1` (sensor_detection.can_detect's counters).
+void bump(Host& h, PyObject* key) {
+    Ref counts = global(h.nc_d, h.s_counts);
+    Ref cur = own(PyObject_GetItem(counts.p, key));
+    Ref next = own(PyNumber_InPlaceAdd(cur.p, h.one));
+    if (PyObject_SetItem(counts.p, key, next.p) < 0) throw py::error_already_set();
+}
+
+// sensor_occlusion._now(): float(App.g_kUtopiaModule.GetGameTime()); on any
+// error, the Python clock (which answers 0.0).
+double occ_now(Host& h) {
+    try {
+        Ref app = k1session::import_app(k1session::host());
+        Ref utopia = own(PyObject_GetAttr(app.p, h.s_g_kUtopiaModule));
+        Ref t = own(PyObject_CallMethodNoArgs(utopia.p, h.s_GetGameTime));
+        Ref f = own(PyNumber_Float(t.p));
+        return PyFloat_AS_DOUBLE(f.p);
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+    }
+    Ref fn = global(h.occ_d, h.s_now);
+    Ref v = call(fn.p, {});
+    return k1session::as_double(v.p);
+}
+
+// `not _target_undetectable(self, target)` with rows: can_detect(ship,
+// target) (sensor_detection.py:520) for a registered pair outside a probe
+// walk with no optional argument -- use_memo is step_memo.active(), the
+// clocks native_combat.now() and sensor_occlusion._now() -- and the gate's
+// `except Exception: return False`.
+bool detectable(Host& h, PyObject* sys, PyObject* target, const Rows& r) {
+    k1session::Host& kh = k1session::host();
+    const bool use_memo = k1session::memo_active(kh);
+    const double now = k1session::drift_now(kh);
+    const double occ = occ_now(h);
+    try {
+        const bool answer = cb::can_detect(cb::mirror(), r.ship, r.target, now, use_memo,
+                                           std::nullopt, true, std::nullopt, occ);
+        bump(h, h.s_native_calls);
+        return answer;
+    } catch (const std::invalid_argument&) {
+        // the binding's ValueError: the mirror cannot answer
+    } catch (const std::domain_error&) {
+    } catch (const std::length_error&) {
+    } catch (const std::range_error&) {
+    } catch (const std::exception&) {
+        return true;   // any other error: raised past can_detect, caught by the gate
+    }
+    bump(h, h.s_fallbacks);
+    try {
+        Ref ship = method(sys, h.s_GetParentShip, {});
+        Ref fn = global(h.sd_d, h.s_py_can_detect);
+        return truth(call(fn.p, {ship.p, target}).p);
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        return true;
+    }
+}
+
+// StartFiring's writes, in the old body's order (B5).
+void writes(PyObject* sys, PyObject* target, PyObject* offset) {
+    owned::add_target(sys, target);
+    owned::set_held_target(sys, target);
+    owned::set_held_offset(sys, offset);
+    owned::set_true(sys, owned::kFireHeld);
+    owned::set_true(sys, owned::kForceUpdate);   // SetForceUpdate(1): bool(1)
+}
+
+// The rows answered every gate.
+void native(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kind, const Rows& r) {
+    if (kind == Kind::Torpedo && r.ammo_empty) {
+        post_cant_fire(sys);
+        return;
+    }
+    // if not self.IsOn(): return -- PoweredSubsystem.IsOn's `_is_on`
+    if (!truth(attr(sys, h.s_is_on).p)) return;
+    if (r.offline || r.cloak || r.dewarp) return;
+    if (kind == Kind::Tractor) {
+        k1session::tractor_start(sys, target, offset);
+        return;
+    }
+    if (target != Py_None) {
+        if (!detectable(h, sys, target, r)) return;
+        // _can_engage: PhaserSystem's PHASER_MAX_RANGE_GU; _HeldFire's True
+        // (pulse, tractor); TorpedoSystem has none.
+        const cb::Mirror& m = cb::mirror();
+        if (r.weapon_kind == kPhaserSystem &&
+            !cb::_target_within_range_gu(m, r.ship, r.target, m.globals().PHASER_MAX_RANGE_GU))
+            return;
+    }
+    writes(sys, target, offset);
+    k1session::system(sys, 0.0);
+}
+
+// The old body (WeaponSystem.StartFiring's, frozen as start_firing_py),
+// its gates called back by name.
+void base_python(Host& h, PyObject* sys, PyObject* target, PyObject* offset) {
     // if not self.IsOn(): return -- PoweredSubsystem.IsOn's `_is_on`
     if (!truth(attr(sys, h.s_is_on).p)) return;
     if (gate(h.s_is_offline, {sys})) return;
@@ -9120,41 +9924,212 @@ void start_firing(PyObject* sys, PyObject* target, PyObject* offset) {
         Ref ship = method(sys, h.s_GetParentShip, {});
         if (!truth(call(engage.p, {ship.p, target}).p)) return;
     }
-    add_target(sys, target);
-    set_field(sys, h.s_held_target, target);
-    set_field(sys, h.s_held_offset, offset);
-    set_field(sys, h.s_fire_held, Py_True);
-    set_field(sys, h.s_force_update, Py_True);  // SetForceUpdate(1): bool(1)
-    Ref nc = global(h.ws_d, h.s_native_combat);
-    method(nc.p, h.s_k1_system, {sys, h.float_zero});
+    writes(sys, target, offset);
+    k1session::system(sys, 0.0);
 }
 
-PyObject* start_firing_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 3) {
-        PyErr_SetString(PyExc_TypeError, "start_firing(system, target, offset)");
-        return nullptr;
+// THE FALLBACK (P4): each kind's deleted preamble as the Python calls it
+// made, then the old body.
+void fallback(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kind) {
+    if (kind == Kind::Torpedo) {
+        // ammo = self.GetCurrentAmmoType()
+        // finite = ammo is not None and not getattr(ammo, "_unlimited", True)
+        // if finite and ammo.GetAvailable() <= 0: self._post_cant_fire(); return
+        Ref ammo = method(sys, h.s_GetCurrentAmmoType, {});
+        bool finite = false;
+        if (ammo.p != Py_None) {
+            PyObject* u = nullptr;
+            const int found = lookup_attr(ammo.p, h.s_unlimited, &u);
+            if (found < 0) throw py::error_already_set();
+            Ref unlimited = found == 1 ? Ref(u) : borrow(Py_True);
+            finite = !truth(unlimited.p);
+        }
+        if (finite) {
+            Ref available = method(ammo.p, h.s_GetAvailable, {});
+            const int le = PyObject_RichCompareBool(available.p, h.zero, Py_LE);
+            if (le < 0) throw py::error_already_set();
+            if (le == 1) {
+                post_cant_fire(sys);
+                return;
+            }
+        }
+    } else if (kind == Kind::Tractor) {
+        // if not self.IsOn() or target is None: return (None bailed before)
+        if (!truth(method(sys, h.s_IsOn, {}).p)) return;
+        if (gate(h.s_is_offline, {sys})) return;
+        if (gate(h.s_cloak_blocks, {sys})) return;
+        if (gate(h.s_dewarp_blocks, {sys})) return;
+        k1session::tractor_start(sys, target, offset);
+        return;
     }
-    try {
-        // The arguments are the caller's, held for the call.
-        start_firing(args[0], args[1], args[2]);
+    base_python(h, sys, target, offset);
+}
+
+void start_firing(PyObject* sys, PyObject* target, PyObject* offset, Kind kind) {
+    const nativectx::Scope scope(nativectx::kEngine);
+    // _HeldFireWeaponSystem's (and the tractor's) `target is None` bail.
+    if ((kind == Kind::Held || kind == Kind::Tractor) && target == Py_None) return;
+    Host& h = host();
+    Rows r;
+    if (const std::optional<Key> why = prescan(h, sys, target, kind, r)) {
+        firefb::count(*why);
+        fallback(h, sys, target, offset, kind);
+        return;
+    }
+    native(h, sys, target, offset, kind, r);
+}
+
+// ── The descriptor ──────────────────────────────────────────────────────────
+
+// `StartFiring(self, target=None, offset=None)`'s arguments, bound as
+// CPython binds a Python function's (keywords first, then the positional
+// count), its TypeErrors with the function's qualified name.
+bool bind(Kind kind, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames,
+          PyObject** target, PyObject** offset) {
+    const char* qual = installed().qual[static_cast<int>(kind)].c_str();
+    PyObject** slots[2] = {target, offset};
+    bool set[2] = {false, false};
+    for (Py_ssize_t i = 0; i < nargs && i < 2; ++i) {
+        *slots[i] = args[i];
+        set[i] = true;
+    }
+    const Py_ssize_t nkw = kwnames == nullptr ? 0 : PyTuple_GET_SIZE(kwnames);
+    for (Py_ssize_t i = 0; i < nkw; ++i) {
+        PyObject* k = PyTuple_GET_ITEM(kwnames, i);
+        int which = -1;
+        if (PyUnicode_CompareWithASCIIString(k, "target") == 0) which = 0;
+        else if (PyUnicode_CompareWithASCIIString(k, "offset") == 0) which = 1;
+        else if (PyUnicode_CompareWithASCIIString(k, "self") == 0) {
+            PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument 'self'", qual);
+            return false;
+        }
+        if (which < 0) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%S'", qual, k);
+            return false;
+        }
+        if (set[which]) {
+            PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument '%S'", qual, k);
+            return false;
+        }
+        *slots[which] = args[nargs + i];
+        set[which] = true;
+    }
+    if (nargs > 2) {
+        PyErr_Format(PyExc_TypeError,
+                     "%s() takes from 1 to 3 positional arguments but %zd were given", qual,
+                     nargs + 1);
+        return false;
+    }
+    return true;
+}
+
+template <Kind K>
+PyObject* descriptor_fn(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    PyObject* target = Py_None;
+    PyObject* offset = Py_None;
+    if (!bind(K, args, PyVectorcall_NARGS(nargs), kwnames, &target, &offset)) return nullptr;
+    // The arguments are the caller's, held for the call.
+    return k1session::boundary([&]() -> PyObject* {
+        start_firing(self, target, offset, K);
         Py_RETURN_NONE;
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return nullptr;
-    } catch (const std::bad_alloc&) {
-        return PyErr_NoMemory();
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_SystemError, e.what());
-        return nullptr;
-    }
+    });
 }
 
-PyMethodDef start_firing_def = {
-    "start_firing",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&start_firing_fn)),
-    METH_FASTCALL,
-    "start_firing(system, target, offset): WeaponSystem.StartFiring's body "
-    "(frozen in tests/helpers/start_firing_oracle.py) in one call; its gates called back."};
+#define DAUNTLESS_STARTFIRING_DOC(what)                                              \
+    "StartFiring($self, /, target=None, offset=None)\n--\n\n" what                     \
+    " (one C body: host_bindings.cc, namespace startfire; frozen in "                  \
+    "tests/helpers/start_firing_oracle.py)."
+
+PyMethodDef descriptor_defs[kKinds] = {
+    {"StartFiring",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Base>)),
+     METH_FASTCALL | METH_KEYWORDS,
+     DAUNTLESS_STARTFIRING_DOC("Arm the BC tick: the gates, the writes, one immediate K1 "
+                               "update (dt 0)")},
+    {"StartFiring",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Held>)),
+     METH_FASTCALL | METH_KEYWORDS,
+     DAUNTLESS_STARTFIRING_DOC("No target, nothing to fire at; else the base kind")},
+    {"StartFiring",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Torpedo>)),
+     METH_FASTCALL | METH_KEYWORDS,
+     DAUNTLESS_STARTFIRING_DOC("The ammo reserve gate (ET_CANT_FIRE on a finite empty type), "
+                               "then the base kind")},
+    {"StartFiring",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Tractor>)),
+     METH_FASTCALL | METH_KEYWORDS,
+     DAUNTLESS_STARTFIRING_DOC("The gates, then the native engage (the intent recorded "
+                               "before the range check)")},
+};
+
+#undef DAUNTLESS_STARTFIRING_DOC
+
+// install_start_firing(cls, kind).
+PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_Format(PyExc_TypeError, "install_start_firing() takes 2 arguments (%zd given)", nargs);
+        return nullptr;
+    }
+    PyObject* cls = args[0];
+    if (!PyType_Check(cls)) {
+        PyErr_SetString(PyExc_TypeError, "install_start_firing: cls must be a class");
+        return nullptr;
+    }
+    int k = -1;
+    for (int i = 0; i < kKinds; ++i)
+        if (PyUnicode_Check(args[1]) && PyUnicode_CompareWithASCIIString(args[1], kKindNames[i]) == 0)
+            k = i;
+    if (k < 0) {
+        PyErr_Format(PyExc_ValueError,
+                     "install_start_firing: kind must be base, held, torpedo or tractor, not %R",
+                     args[1]);
+        return nullptr;
+    }
+    return k1session::boundary([&]() -> PyObject* {
+        Installed& in = installed();
+        Ref qual = own(PyObject_GetAttrString(cls, "__qualname__"));
+        const char* q = PyUnicode_AsUTF8(qual.p);
+        if (q == nullptr) throw py::error_already_set();
+        PyObject* post = nullptr;
+        if (static_cast<Kind>(k) == Kind::Torpedo) {
+            post = PyDict_GetItemString(reinterpret_cast<PyTypeObject*>(cls)->tp_dict,
+                                        "_post_cant_fire");   // borrowed
+            if (post == nullptr) {
+                PyErr_SetString(PyExc_AttributeError,
+                                "install_start_firing: the torpedo class has no _post_cant_fire");
+                throw py::error_already_set();
+            }
+        }
+        Ref descr = own(PyDescr_NewMethod(reinterpret_cast<PyTypeObject*>(cls), &descriptor_defs[k]));
+        if (PyObject_SetAttrString(cls, "StartFiring", descr.p) < 0) throw py::error_already_set();
+        Py_XSETREF(in.cls[k], Py_NewRef(cls));
+        in.qual[k] = std::string(q) + ".StartFiring";
+        if (post != nullptr) Py_XSETREF(in.post_cant_fire, Py_NewRef(post));
+        ++in.gen;
+        Py_RETURN_NONE;
+    });
+}
+
+// _test_start_firing_kind_of(cls) -> "base" | "held" | "torpedo" | "tractor" | None.
+PyObject* test_kind_of_fn(PyObject*, PyObject* cls) {
+    if (!PyType_Check(cls)) {
+        PyErr_SetString(PyExc_TypeError, "_test_start_firing_kind_of: a class");
+        return nullptr;
+    }
+    const std::optional<Kind> k = kind_of(reinterpret_cast<PyTypeObject*>(cls));
+    if (!k) Py_RETURN_NONE;
+    return PyUnicode_InternFromString(kKindNames[static_cast<int>(*k)]);
+}
+
+PyMethodDef install_def = {
+    "install_start_firing",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&install_fn)), METH_FASTCALL,
+    "install_start_firing(cls, kind): set cls.StartFiring to the C method descriptor of "
+    "`kind` (base, held, torpedo, tractor); the torpedo kind captures cls._post_cant_fire."};
+PyMethodDef test_kind_of_def = {
+    "_test_start_firing_kind_of", &test_kind_of_fn, METH_O,
+    "_test_start_firing_kind_of(cls): the StartFiring kind fire::update runs for a "
+    "system of class `cls` (kind_of), or None. Tests only."};
 
 }  // namespace startfire
 }  // namespace
@@ -18049,13 +19024,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &istype::subsystem_class_for_ct_register_def, nullptr,
                      m.attr("__name__").ptr())));
-    m.add_object("start_firing",
-                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                     &startfire::start_firing_def, nullptr, m.attr("__name__").ptr())));
-    // The K1 session in C and the native context stack (Stage 5b B4, B11).
+    // The K1 session in C and the native context stack (Stage 5b B4, B11);
+    // StartFiring's descriptors and the fire path's fallback counters (B1,
+    // B13).
     for (PyMethodDef* def : {&k1session::system_def, &k1session::tractor_def,
                              &k1session::run_def, &k1session::entry_def,
-                             &nativectx::native_context_def})
+                             &nativectx::native_context_def, &startfire::install_def,
+                             &startfire::test_kind_of_def, &firefb::counts_def,
+                             &firefb::reset_def})
         m.add_object(def->ml_name,
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          def, nullptr, m.attr("__name__").ptr())));
