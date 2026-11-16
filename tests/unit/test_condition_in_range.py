@@ -14,16 +14,15 @@ from engine.appc.ships import ShipClass
 def _reset_app_state():
     """Clear ONLY the state these tests touch:
       - g_kSetManager._sets (re-populated per test)
-      - g_kEventManager._method_handlers (Task 1 dict; conditions
-        register here via AddBroadcastPythonMethodHandler)
-    We deliberately do NOT clear _broadcast_handlers because that dict
-    holds module-import-time registrations (e.g. KeyboardBinding._OnKeyboardEvent_Dispatch
+      - g_kEventManager's method broadcast handlers (conditions
+        register there via AddBroadcastPythonMethodHandler)
+    We deliberately do NOT clear the func broadcast handlers because that
+    table holds module-import-time registrations (e.g. KeyboardBinding._OnKeyboardEvent_Dispatch
     on event type 4096) that downstream weapon-hit / input-pipeline
-    tests rely on. Conditions never write to _broadcast_handlers; they
-    use _method_handlers."""
+    tests rely on. Conditions never register func handlers; they
+    register method handlers."""
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)
@@ -119,5 +118,5 @@ def test_group_changes_do_not_multiply_the_conditions_handlers():
                            "ConditionInRange", 100.0, "Anchor", enemies)
     for n in range(6):
         enemies.AddName("Ghost %d" % n)
-    handlers = App.g_kEventManager._method_handlers[App.ET_OBJECT_GROUP_CHANGED]
+    handlers = App.g_kEventManager.GetBroadcastMethodHandlers()[App.ET_OBJECT_GROUP_CHANGED]
     assert len(handlers) == 1

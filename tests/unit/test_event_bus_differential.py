@@ -76,7 +76,7 @@ def test_oracle_bodies_match_the_python_still_in_events():
 #: INSTALL_PLAN entries whose events.py body is now C ("Owner.attr" ->
 #: what method_getter_target reports for the descriptor, or None for a
 #: body deleted outright). Task 2: the instance chain; Task 3: AddEvent;
-#: Task 4: registration.
+#: Task 4: registration; Task 5: the tables.
 _IN_C = {
     "TGEventHandlerObject.ProcessEvent":
         "fixed:TGEventHandlerObject.ProcessEvent",
@@ -108,6 +108,19 @@ _IN_C = {
     "events._filter_dead": None,
     "events._handler_dead": None,
     "events._dedupe_of": None,
+    # Task 5: the tables are C++'s; the instance registrations are C over
+    # them, and the dedupe-index helpers are inlined (deleted from events).
+    "TGEventHandlerObject.AddPythonFuncHandlerForInstance":
+        "fixed:TGEventHandlerObject.AddPythonFuncHandlerForInstance",
+    "TGEventHandlerObject.RemoveHandlerForInstance":
+        "fixed:TGEventHandlerObject.RemoveHandlerForInstance",
+    "TGEventHandlerObject.RemoveAllInstanceHandlers":
+        "fixed:TGEventHandlerObject.RemoveAllInstanceHandlers",
+    "TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance":
+        "fixed:TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance",
+    "events._reindex": None,
+    "events._handler_key": None,
+    "events._filter_target": None,
 }
 
 
@@ -502,6 +515,12 @@ def test_rf5_recursion_depth_class(unresolvable):
     assert ref / 2 <= got <= ref * 2, (ref, got)
 
 
+@pytest.mark.skipif(
+    sys.version_info >= (3, 12),
+    reason="platform: from CPython 3.12 Py_EnterRecursiveCall counts C "
+           "recursion against its own limit, so the C bus's nested-post depth "
+           "no longer reads against the Python frame limit (rf5's ratio test "
+           "still bounds it)")
 def test_nested_add_event_depth_matches_the_oracle_at_the_default_limit():
     """AddEvent nested in AddEvent (a broadcast handler posting the next
     event) reaches the same depth as the oracle under the interpreter's own
@@ -560,6 +579,113 @@ _NON_UTF8_FILE = """
 def test_bus_frame_survives_a_non_utf8_events_file(path, shown):
     out = _in_subprocess(_NON_UTF8_FILE % path)
     assert out == ascii((shown, "_dispatch", 0)), out
+
+
+class _Signatures:
+    """Python defs with the C bus methods' signatures; each gets the C
+    method's qualified name below, so a TypeError from binding arguments
+    must read exactly as CPython's for them (Task 4 review probe)."""
+
+    def AddBroadcastPythonFuncHandler(self, event_type, dest,
+                                      qualified_name, *extra):
+        pass
+
+    def AddBroadcastPythonMethodHandler(self, event_type, wrapper,
+                                        method_name, target=None):
+        pass
+
+    def RemoveBroadcastHandler(self, event_type, dest_or_wrapper,
+                               qualified_name_or_method, target=None):
+        pass
+
+    def RemoveBroadcastHandlersIf(self, funcs=None, methods=None):
+        pass
+
+    def AddPythonFuncHandlerForInstance(self, event_type, qualified_name):
+        pass
+
+    def RemoveHandlerForInstance(self, event_type, qualified_name):
+        pass
+
+    def AddOldestPythonFuncHandlerForInstance(self, event_type,
+                                              qualified_name):
+        pass
+
+    def AddPythonMethodHandlerForInstance(self, event_type, method_name):
+        pass
+
+
+_SIGNATURE_OWNER = {
+    "AddBroadcastPythonFuncHandler": "TGEventManager",
+    "AddBroadcastPythonMethodHandler": "TGEventManager",
+    "RemoveBroadcastHandler": "TGEventManager",
+    "RemoveBroadcastHandlersIf": "TGEventManager",
+    "AddPythonFuncHandlerForInstance": "TGEventHandlerObject",
+    "RemoveHandlerForInstance": "TGEventHandlerObject",
+    "AddOldestPythonFuncHandlerForInstance": "TGEventHandlerObject",
+    "AddPythonMethodHandlerForInstance": "TGPythonInstanceWrapper",
+}
+for _name, _owner in _SIGNATURE_OWNER.items():
+    vars(_Signatures)[_name].__qualname__ = "%s.%s" % (_owner, _name)
+
+_BIND_CALLS = [
+    ("AddBroadcastPythonFuncHandler", (), {}),
+    ("AddBroadcastPythonFuncHandler", (1,), {}),
+    ("AddBroadcastPythonFuncHandler", (1, None), {}),
+    ("AddBroadcastPythonFuncHandler", (1,), {"dest": None, "bogus": 2}),
+    ("AddBroadcastPythonFuncHandler", (1, None, "x"), {"dest": None}),
+    ("AddBroadcastPythonFuncHandler", (1, None, "x"), {"self": None}),
+    ("AddBroadcastPythonFuncHandler", (1, None, "x"), {"extra": 3}),
+    ("AddBroadcastPythonFuncHandler", (1,),
+     {"qualified_name": "x", "dest": None}),
+    ("AddBroadcastPythonFuncHandler", (1, None, "x", None, 5), {}),
+    ("AddBroadcastPythonMethodHandler", (1, None, "m", None, 5), {}),
+    ("AddBroadcastPythonMethodHandler", (1, None), {}),
+    ("AddBroadcastPythonMethodHandler", (), {"wrapper": None}),
+    ("AddBroadcastPythonMethodHandler", (1, None, "m", None, 5),
+     {"target": 3}),
+    ("AddBroadcastPythonMethodHandler", (1,),
+     {"method_name": "m", "wrapper": None, "target": None}),
+    ("RemoveBroadcastHandler", (1, None, "m", None, 5, 6), {}),
+    ("RemoveBroadcastHandler", (1,), {}),
+    ("RemoveBroadcastHandler", (1,),
+     {"qualified_name_or_method": "x", "dest_or_wrapper": None}),
+    ("RemoveBroadcastHandlersIf", (None, None, None), {}),
+    ("RemoveBroadcastHandlersIf", (None,), {"funcs": None}),
+    ("RemoveBroadcastHandlersIf", (), {"methods": None, "bogus": 1}),
+    ("RemoveBroadcastHandlersIf", (), {"methods": None}),
+    ("AddPythonFuncHandlerForInstance", (1,), {}),
+    ("AddPythonFuncHandlerForInstance", (), {}),
+    ("AddPythonFuncHandlerForInstance", (1, "m.f", 3), {}),
+    ("AddPythonFuncHandlerForInstance", (1,), {"qualified_name": "m.f"}),
+    ("AddPythonFuncHandlerForInstance", (1, "m.f"), {"event_type": 2}),
+    ("RemoveHandlerForInstance", (), {"qualified_name": "m.f"}),
+    ("RemoveHandlerForInstance", (1, "m.f"), {"self": None}),
+    ("AddOldestPythonFuncHandlerForInstance", (1,), {}),
+    ("AddOldestPythonFuncHandlerForInstance", (1, "m.f"), {"name": "x"}),
+    ("AddPythonMethodHandlerForInstance", (1,), {}),
+    ("AddPythonMethodHandlerForInstance", (), {"method_name": "m",
+                                               "event_type": 1}),
+]
+
+
+@pytest.mark.parametrize("name, args, kwargs", _BIND_CALLS,
+                         ids=["%s-%d" % (c[0], i)
+                              for i, c in enumerate(_BIND_CALLS)])
+def test_c_argument_binding_reads_as_cpython(name, args, kwargs):
+    """The C methods bind their arguments as the Python defs did: the same
+    TypeError text (qualified name, counts with self, CPython's check
+    order) or, when the call binds, success (Task 4 review Minor 1)."""
+    from engine.appc import events
+    owner = getattr(events, _SIGNATURE_OWNER[name])
+    outcomes = []
+    for fn in (getattr(_Signatures(), name), getattr(owner(), name)):
+        try:
+            fn(*args, **kwargs)
+            outcomes.append("ok")
+        except TypeError as e:
+            outcomes.append(str(e))
+    assert outcomes[1] == outcomes[0]
 
 
 def test_getattr_suppresses_only_attribute_error():

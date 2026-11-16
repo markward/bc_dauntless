@@ -139,7 +139,7 @@ def fresh_world() -> None:
     from tests.helpers import headless_mission
     from tests.helpers.k1_fight import _seed_every_rng
     App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     debris_chunk.clear(None)
     headless_mission.clear_in_flight()
     native_combat.drain(boundary=True)

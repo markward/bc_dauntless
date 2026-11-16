@@ -39,6 +39,17 @@ what was there (deleting what was absent). The holder classes below
 (``class TGEventManager:`` ...) only carry the methods; they are never
 instantiated, and name lookups inside the bodies resolve to events' real
 classes.
+
+THE ORACLE'S OWN TABLES (Task 5): the real classes keep their handler tables
+in C++ now (native/src/host/event_bus.h), so the oracle cannot use them. The
+bodies read ``self._handlers`` / ``self._dispatch_stack`` (handler objects),
+``self._method_handlers`` (wrappers' own; the manager's broadcast list) and
+``self._broadcast_handlers`` as they always did: :func:`installed` puts a
+descriptor for each on the real classes that makes an object's private Python
+table (empty) on its first read and stores it in the object's ``__dict__``, so
+later reads see that dict entry directly. On exit the descriptors go and every
+private table made is removed again. :func:`active` tells the differential's
+table helpers which tables to read.
 """
 # ruff: noqa
 # flake8: noqa
@@ -49,6 +60,7 @@ import contextlib
 import inspect
 import textwrap
 import types
+import weakref
 
 _MISSING = object()
 
@@ -79,6 +91,16 @@ PORTED = frozenset({
     "events._filter_dead",
     "events._handler_dead",
     "events._dedupe_of",
+    # Task 5: the tables are C++'s (spec R1). The instance registrations
+    # are C over them; the dedupe-index helpers are inlined into the C
+    # registration and dispatch (deleted from events).
+    "TGEventHandlerObject.AddPythonFuncHandlerForInstance",
+    "TGEventHandlerObject.RemoveHandlerForInstance",
+    "TGEventHandlerObject.RemoveAllInstanceHandlers",
+    "TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance",
+    "events._reindex",
+    "events._handler_key",
+    "events._filter_target",
 })
 
 #: What :func:`installed` binds, in order: (owner, attribute, oracle source).
@@ -226,6 +248,43 @@ def _fallback_globals():
     }
 
 
+#: (owner class, attribute, factory) for each private table the oracle's
+#: bodies read (see the module doc).
+_PRIVATE_TABLES = (
+    ("TGEventHandlerObject", "_handlers", dict),
+    ("TGEventHandlerObject", "_dispatch_stack", list),
+    ("TGPythonInstanceWrapper", "_method_handlers", dict),
+    ("TGEventManager", "_broadcast_handlers", dict),
+    ("TGEventManager", "_method_handlers", dict),
+)
+
+#: How many installed() blocks are open (the oracle is the bus while > 0).
+_active = [0]
+
+
+def active():
+    """True while :func:`installed` runs the oracle (its private tables are
+    the tables)."""
+    return _active[0] > 0
+
+
+class _PrivateTable:
+    """A non-data descriptor: the first read of `name` on an object makes its
+    private table and stores it in the object's ``__dict__`` (which every
+    later read finds first). Every object given one is recorded."""
+
+    def __init__(self, name, factory, made):
+        self.name, self.factory, self.made = name, factory, made
+
+    def __get__(self, obj, cls=None):
+        if obj is None:
+            return self
+        value = self.factory()
+        vars(obj)[self.name] = value
+        self.made.append((weakref.ref(obj), self.name))
+        return value
+
+
 @contextlib.contextmanager
 def installed(mutations=None):
     """Run the bus as the oracle for the length of the block.
@@ -239,7 +298,14 @@ def installed(mutations=None):
     unknown = set(mutations) - {k for _o, _a, k in INSTALL_PLAN}
     assert not unknown, unknown
     saved = []
+    made = []
+    _active[0] += 1
     try:
+        for owner, attr, factory in _PRIVATE_TABLES:
+            target = _owner(events, owner)
+            assert attr not in vars(target), (owner, attr)
+            saved.append((target, attr, _MISSING))
+            setattr(target, attr, _PrivateTable(attr, factory, made))
         for name, value in _fallback_globals().items():
             if name not in g:
                 saved.append((events, name, _MISSING))
@@ -255,12 +321,17 @@ def installed(mutations=None):
             setattr(target, attr, built[key])
         yield
     finally:
+        _active[0] -= 1
         for target, attr, old in reversed(saved):
             if old is _MISSING:
                 if attr in vars(target):
                     delattr(target, attr)
             else:
                 setattr(target, attr, old)
+        for ref, attr in made:
+            obj = ref()
+            if obj is not None:
+                vars(obj).pop(attr, None)
 
 
 def _ast_of(obj):

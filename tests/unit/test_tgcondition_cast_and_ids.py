@@ -126,8 +126,7 @@ def test_condition_script_del_still_runs():
     from engine.appc.ships import ShipClass
 
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
     pSet = App.SetClass_Create()
     pSet.SetName("S")
@@ -147,8 +146,7 @@ def test_condition_script_del_still_runs():
 
     del cs, anchor, target, pSet
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
     gc.collect()
 
     assert instance_ref() is None

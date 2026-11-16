@@ -28,8 +28,7 @@ def record(pObject, pEvent):
 def clean():
     _seen.clear()
     yield
-    for entry in list(App.g_kEventManager._broadcast_handlers.get(_ET, [])):
-        App.g_kEventManager._broadcast_handlers[_ET].remove(entry)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(_ET, methods=False)
     _seen.clear()
 
 

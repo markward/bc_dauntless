@@ -58,7 +58,8 @@ def recorded_events():
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_WEAPON_FIRED, object(), __name__ + "._collect")
     yield seen
-    App.g_kEventManager._broadcast_handlers.pop(App.ET_WEAPON_FIRED, None)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(App.ET_WEAPON_FIRED,
+                                                   methods=False)
 
 
 # ── CanFire start/sustain asymmetry (the hysteresis) ────────────────────────

@@ -195,7 +195,7 @@ class _DamageableShip(_FakeShip):
         self._hull = _FakeHull(hull)
         self._shield = _FakeShields(shield)
         self._sensor = _FakeSensor(sensor)
-        self._handlers = {}        # event_type -> [qualified_name]
+        self._instance_handlers = {}   # event_type -> [qualified_name]
 
     def GetHull(self):
         return self._hull
@@ -207,7 +207,11 @@ class _DamageableShip(_FakeShip):
         return self._sensor
 
     def AddPythonFuncHandlerForInstance(self, event_type, qualified_name):
-        self._handlers.setdefault(event_type, []).append(qualified_name)
+        self._instance_handlers.setdefault(event_type, []).append(qualified_name)
+
+    def GetInstanceHandlers(self, event_type):
+        # The public listing nebula_runtime reads (events.instance_handlers).
+        return list(self._instance_handlers.get(event_type, []))
 
 
 # ── Environmental damage, as measured on the original exe ────────────────────

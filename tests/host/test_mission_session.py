@@ -25,7 +25,8 @@ def test_reset_sdk_globals_clears_state():
 
     App.g_kTimerManager._timers["x"] = object()
     App.g_kRealtimeTimerManager._timers["y"] = object()
-    App.g_kEventManager._broadcast_handlers["t"] = [object()]
+    # An int type: a non-int key would be recorded as an undefined type.
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(987654, object(), "m.f")
     App.g_kSetManager._sets["s"] = object()
     _waypoint_registry["w"] = object()
     App._next_event_type_id = 999
@@ -37,7 +38,7 @@ def test_reset_sdk_globals_clears_state():
     assert App.g_kRealtimeTimerManager._time == 0.0
     assert App.g_kRealtimeTimerManager._timers == {}
     # SDK-owned handlers are cleared; the engine re-registers one entry.
-    assert list(App.g_kEventManager._broadcast_handlers.keys()) == [ET_KEYBOARD_EVENT]
+    assert list(App.g_kEventManager.GetBroadcastHandlers()) == [ET_KEYBOARD_EVENT]
     assert App.g_kSetManager._sets == {}
     assert _waypoint_registry == {}
     assert App._next_event_type_id == 1200

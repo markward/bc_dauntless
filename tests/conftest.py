@@ -1381,9 +1381,7 @@ def _reset_leakable_engine_globals_body():
         for _name in [n for n in vars(ev)
                       if callable(vars(ev)[n]) and hasattr(type(ev), n)]:
             del vars(ev)[_name]
-        ev._broadcast_handlers.clear()
-        if hasattr(ev, "_method_handlers"):
-            ev._method_handlers.clear()
+        ev.RemoveAllBroadcastHandlers()
         from engine.appc.input import register_input_handlers
         register_input_handlers(ev)
     except Exception:

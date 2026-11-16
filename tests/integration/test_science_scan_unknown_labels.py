@@ -39,9 +39,7 @@ def world():
     _reset_target_menu_singleton()
     st_widgets._reset_module_state()
     App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     unknown_labels.reset()
     sensor_contacts.reset()
     game, ep, mission = Game(), Episode(), Mission()

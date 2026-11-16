@@ -15,12 +15,19 @@
 // attribute (the Appc contract, our design): a subclass's own ProcessEvent
 // wins and is called, as any Python override is.
 //
-// The tables are still the Python ones (C++ takes them over in Task 5, spec
-// R1): an object's `_handlers` {type: [qualified name, ...]} and its
-// `_dispatch_stack` list, the manager's `_broadcast_handlers` and
-// `_method_handlers` (each method list a `_HandlerList` carrying its dedupe
-// index), read and mutated through the generic C API exactly where the
-// Python bodies did, so the frame depth stays visible there.
+// The handler tables are C++'s (Task 5, spec R1; Mark 2026-11-15: the
+// engine reaching into Python dicts was a migration hangover): an object's
+// instance handlers {type: [qualified name, ...]} and its in-flight
+// dispatch frames, a wrapper's instance method handlers {type: [method
+// name, ...]}, and the manager's func and method broadcast handlers {type:
+// [(object, name, filter), ...]}, each method list carrying its dedupe
+// index. They hang off the object as an opaque `_event_tables` (the
+// classes' default None: nothing is allocated until a first registration),
+// are visible to the cyclic GC, and are reached from Python only through
+// the public calls at the end of this file (and the registrations above
+// them). Inside they are the same dicts and lists the Python bodies
+// mutated, so ordering, snapshot, dedupe and prune semantics are unchanged
+// (our design; the differential proves it).
 #pragma once
 
 #include <Python.h>
@@ -123,10 +130,10 @@ PyObject* add_func_handler(PyObject* self, PyObject* const* args, Py_ssize_t nar
 // method_name, target=None): an identical registration (same wrapper and
 // target by identity, same method) is kept ONCE (SDK-forced:
 // ConditionInRange.SetObjects re-registers on every run), in constant time:
-// the duplicate check reads the list's dedupe index (`_HandlerList._dedupe`
-// = [length, {(id(wrapper), method, id(target) or None): entry}, length at
+// the duplicate check reads the list's dedupe index (carried by the list:
+// [length, {(id(wrapper), method, id(target) or None): entry}, length at
 // last prune]), valid only while the list keeps that length (else rebuilt
-// by `_reindex`). A stale index hit (the indexed entry dead: its owner or
+// from the list, the first occurrence of each key kept). A stale index hit (the indexed entry dead: its owner or
 // filter freed, the id possibly reused) or a list doubled since its last
 // prune (and at least `_PRUNE_FLOOR` long) is pruned of dead entries in
 // place first (our design: amortised constant time). The event type is
@@ -145,6 +152,99 @@ PyObject* add_method_handler(PyObject* self, PyObject* const* args, Py_ssize_t n
 // it was in step.
 PyObject* remove_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                          PyObject* kwnames);
+
+// ── The tables' public calls (Task 5) ──────────────────────────────────────
+// Every engine site and test reaches the tables through these. Each is the
+// in-place mutation of the old Python table it replaced, statement for
+// statement; the listings return copies (new dicts and lists; the stored
+// entry tuples themselves, which are immutable).
+//
+// TGEventHandlerObject.AddPythonFuncHandlerForInstance(event_type,
+// qualified_name): `_validate_event_type` (Python), then the name appended
+// to the type's list (registration order; the chain runs it first).
+PyObject* add_instance_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames);
+
+// TGEventHandlerObject.RemoveHandlerForInstance(event_type,
+// qualified_name): the first `==` name of the type's list goes (list's own
+// `in` and `remove`); the type stays, its list possibly empty.
+PyObject* remove_instance_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                  PyObject* kwnames);
+
+// TGEventHandlerObject.RemoveAllInstanceHandlers(), METH_NOARGS: every
+// type's handlers go (the table cleared in place).
+PyObject* remove_all_instance_handlers(PyObject* self, PyObject*);
+
+// TGEventHandlerObject.AddOldestPythonFuncHandlerForInstance(event_type,
+// qualified_name): make the name the OLDEST handler of the type (index 0:
+// the LIFO chain runs it last), moving an earlier registration of it there
+// (warp_button.ensure_engine_step: the engine's warp step stays at the
+// bottom of the button's chain, under every mission handler). Not
+// validated, as the in-place insert it replaced was not.
+PyObject* add_oldest_instance_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                      PyObject* kwnames);
+
+// TGEventHandlerObject.GetInstanceHandlers(event_type), METH_O: a new list
+// of the type's handler names, oldest first ([] for none).
+PyObject* get_instance_handlers(PyObject* self, PyObject* event_type);
+
+// TGEventHandlerObject.GetAllInstanceHandlers(), METH_NOARGS: {type: [name,
+// ...]}, a new dict of new lists, in the table's order.
+PyObject* get_all_instance_handlers(PyObject* self, PyObject*);
+
+// TGEventHandlerObject.GetDispatchDepth(), METH_NOARGS: how many
+// ProcessEvent dispatches are in flight on this object (nested ones count).
+PyObject* get_dispatch_depth(PyObject* self, PyObject*);
+
+// TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance(event_type,
+// method_name): `_validate_event_type`, then the method name appended to
+// the wrapper's own table (ProcessEvent walks it live).
+PyObject* add_wrapper_method_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                     PyObject* kwnames);
+
+// TGPythonInstanceWrapper.GetAllInstanceMethodHandlers(), METH_NOARGS:
+// {type: [method name, ...]}, a copy.
+PyObject* get_all_wrapper_method_handlers(PyObject* self, PyObject*);
+
+// TGEventManager.GetBroadcastHandlers(), METH_NOARGS: the func broadcast
+// table copied, {type: [(dest, qualified_name, filter), ...]}; `filter` is
+// None, a weakref.ref to the filter object, or the object itself when it
+// cannot be weakly referenced.
+PyObject* get_broadcast_handlers(PyObject* self, PyObject*);
+
+// TGEventManager.GetBroadcastMethodHandlers(), METH_NOARGS: the method
+// broadcast table copied, {type: [(wrapper, method_name, filter), ...]}.
+PyObject* get_broadcast_method_handlers(PyObject* self, PyObject*);
+
+// TGEventManager.GetBroadcastMethodIndex(event_type), METH_O: the type's
+// dedupe index, `(length, {key: entry}, length at last prune)` (the dict
+// copied), or None when the type has no list or no index yet. For tests
+// and the differential: the index is valid only while the list's length is
+// `length` (AddBroadcastPythonMethodHandler above).
+PyObject* get_broadcast_method_index(PyObject* self, PyObject* event_type);
+
+// TGEventManager.RemoveAllBroadcastHandlers(*event_types, funcs=True,
+// methods=True): with no type, every broadcast handler goes (each table
+// cleared in place: the mission swap, reset_mission_state, the test
+// resets); with types, those types' lists go (`.pop(type, None)`, so a
+// type absent is fine). `funcs=False` / `methods=False` leaves that table
+// alone (the gameloop harness clears only the func table, as it always
+// did).
+PyObject* remove_all_broadcast_handlers(PyObject* self, PyObject* const* args,
+                                        Py_ssize_t nargs, PyObject* kwnames);
+
+// TGEventManager.RemoveBroadcastHandlersIf(funcs=None, methods=None): drop
+// every func handler for which `funcs(dest, qualified_name)` is true and
+// every method handler for which `methods(wrapper, method_name)` is true
+// (None: that table untouched). Per list of a snapshot of the table's
+// lists, `handlers[:] = [h for h in handlers if not test(h[0], h[1])]`:
+// in place, so a dispatch in progress keeps its snapshot; an error from
+// the test leaves that list as it was and propagates. A method list's
+// dedupe index is left as it is (out of step with the shorter list), and
+// the next registration rebuilds it, exactly as after the old outside
+// filter (mission_change._drop_event_handlers, ai_teardown).
+PyObject* remove_broadcast_handlers_if(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                       PyObject* kwnames);
 
 // event_bus_register(events_globals, wrapper_cls), METH_FASTCALL: hold
 // engine/appc/events.py's namespace (the globals the bodies read) and

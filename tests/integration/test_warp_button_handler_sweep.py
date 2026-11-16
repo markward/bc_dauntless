@@ -33,8 +33,8 @@ def test_pressing_warp_never_raises(name, monkeypatch, no_logged_failures):
         # module attribute for the press. (The bus's own resolver is C and
         # is not patched: spec R5.) Unresolvable names are skipped by the
         # chain, so they are left out of the expected order too.
-        chain = list(reversed(btn._handlers.get(App.ET_WARP_BUTTON_PRESSED,
-                                                [])))
+        chain = list(reversed(
+            btn.GetInstanceHandlers(App.ET_WARP_BUTTON_PRESSED)))
         ran, saved, resolvable = [], [], []
         for qualified in chain:
             mod_name, dot, fn_name = qualified.rpartition(".")

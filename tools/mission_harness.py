@@ -957,7 +957,9 @@ def run_mission(module_name: str) -> tuple[str, Exception | None]:
     App.g_kTimerManager._timers.clear()
     App.g_kRealtimeTimerManager._time = 0.0
     App.g_kRealtimeTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    # The func broadcast table only: the harness has never cleared the
+    # method broadcast handlers here (behaviour kept as it was).
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     App.g_kSetManager._sets.clear()
     _waypoint_registry.clear()
     App._next_event_type_id = 200  # reset dynamic event IDs

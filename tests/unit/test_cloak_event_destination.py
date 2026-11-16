@@ -20,8 +20,7 @@ from tests.helpers.subsystem_stage import tick_subsystem
 
 
 def _reset_handlers():
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 class _Sink:

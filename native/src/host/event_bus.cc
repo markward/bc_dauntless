@@ -29,9 +29,7 @@ PyObject* interned(PyObject*& slot, const char* s) {
         static PyObject* n = nullptr;        \
         return interned(n, text);            \
     }
-EB_NAME(n_handlers, "_handlers")
-EB_NAME(n_method_handlers, "_method_handlers")
-EB_NAME(n_dispatch_stack, "_dispatch_stack")
+EB_NAME(n_event_tables, "_event_tables")
 EB_NAME(n_get, "get")
 EB_NAME(n_get_event_type, "GetEventType")
 EB_NAME(n_get_py_wrapper, "GetPyWrapper")
@@ -44,7 +42,6 @@ EB_NAME(n_event, "event")
 // AddEvent (Task 3).
 EB_NAME(n_get_destination, "GetDestination")
 EB_NAME(n_process_event, "ProcessEvent")
-EB_NAME(n_broadcast_handlers, "_broadcast_handlers")
 EB_NAME(n_py_ref, "_py_ref")
 EB_NAME(n_py_wrapper, "_py_wrapper")
 EB_NAME(n_owner_gone, "_owner_gone")
@@ -58,17 +55,17 @@ EB_NAME(g_tg_event_handler_object, "TGEventHandlerObject")
 EB_NAME(g_freed_types, "_freed_types")
 EB_NAME(g_freed_carry, "_freed_carry")
 EB_NAME(g_sweep_small, "_SWEEP_SMALL")
-EB_NAME(g_handler_list, "_HandlerList")
-EB_NAME(g_reindex, "_reindex")
 EB_NAME(g_release_id, "_release_id")
 // Registration (Task 4).
-EB_NAME(n_setdefault, "setdefault")
-EB_NAME(n_dedupe, "_dedupe")
 EB_NAME(n_dunder_dict, "__dict__")
 EB_NAME(n_broadcast_types, "_broadcast_types")
 EB_NAME(n_add, "add")
 EB_NAME(g_validate_event_type, "_validate_event_type")
 EB_NAME(g_prune_floor, "_PRUNE_FLOOR")
+// The tables' public calls (Task 5).
+EB_NAME(n_remove, "remove")
+EB_NAME(n_funcs, "funcs")
+EB_NAME(n_methods, "methods")
 #undef EB_NAME
 
 // getattr's lookup: 1 found (*r owned), 0 an AttributeError (cleared), -1
@@ -167,54 +164,252 @@ Frame* new_frame(PyObject* chain, PyObject* event) {
     return f;
 }
 
+// ── The handler tables (Task 5, spec R1) ───────────────────────────────────
+// C++ owns them (Mark, 2026-11-15: the engine reaching into Python dicts was
+// a migration hangover, not a design). One EventTables per object that has
+// any, held as the object's `_event_tables` (the classes' default is None,
+// so an object that never registers allocates nothing), each table made on
+// its first write. Inside, they are Python containers that are never handed
+// out (the listing calls copy them): dicts keyed by the event type, lists in
+// registration order, and for the manager's method handlers a list type of
+// our own that carries the dedupe index. Our design: the event-type keys
+// are arbitrary objects with Python __hash__ / __eq__ (SDK stub keys), so a
+// dict's own lookup is the exact semantics, and the same containers the
+// Python bodies mutated keep every ordering, snapshot, dedupe and prune
+// rule, and every point where Python can run, as it was. Every container is
+// visible to the cyclic GC through the tables' traverse (a manager's table
+// can hold a wrapper whose owner holds the manager).
+struct Tables {
+    PyObject_HEAD
+    PyObject* handlers;         // {event_type: [qualified name, ...]}
+    PyObject* stack;            // [Frame, ...]: the dispatches in flight
+    PyObject* wrapper_methods;  // {event_type: [method name, ...]} (a wrapper's)
+    PyObject* funcs;            // {event_type: [(dest, name, filter), ...]}
+    PyObject* methods;          // {event_type: HandlerList}
+};
+
+int tables_traverse(PyObject* o, visitproc visit, void* arg) {
+    auto* t = reinterpret_cast<Tables*>(o);
+    Py_VISIT(t->handlers);
+    Py_VISIT(t->stack);
+    Py_VISIT(t->wrapper_methods);
+    Py_VISIT(t->funcs);
+    Py_VISIT(t->methods);
+    return 0;
+}
+
+int tables_clear(PyObject* o) {
+    auto* t = reinterpret_cast<Tables*>(o);
+    Py_CLEAR(t->handlers);
+    Py_CLEAR(t->stack);
+    Py_CLEAR(t->wrapper_methods);
+    Py_CLEAR(t->funcs);
+    Py_CLEAR(t->methods);
+    return 0;
+}
+
+void tables_dealloc(PyObject* o) {
+    PyObject_GC_UnTrack(o);
+    tables_clear(o);
+    Py_TYPE(o)->tp_free(o);
+}
+
+PyTypeObject* tables_type() {
+    static PyTypeObject t{PyVarObject_HEAD_INIT(nullptr, 0)};
+    static bool ready = false;
+    if (!ready) {
+        t.tp_name = "_dauntless_host.EventTables";
+        t.tp_basicsize = sizeof(Tables);
+        t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
+        t.tp_doc = "An object's event handler tables, owned by the bus (event_bus.h).";
+        t.tp_traverse = tables_traverse;
+        t.tp_clear = tables_clear;
+        t.tp_dealloc = tables_dealloc;
+        if (PyType_Ready(&t) < 0) return nullptr;
+        ready = true;
+    }
+    return &t;
+}
+
+// One event type's method-handler list: a list (so the list C API and the
+// list's own methods apply, and nothing can override them) carrying the
+// dedupe index the method registration reads instead of walking it (the
+// former events._HandlerList). `dedupe` is null (no index yet) or
+// [length, {key: entry}, length at last prune], valid only while the list
+// keeps that length: an outside filter (RemoveBroadcastHandlersIf) leaves
+// it out of step, and the next registration rebuilds it. It lives on the
+// list, so a list a registration still holds after a clear keeps its own.
+struct HandlerList {
+    PyListObject list;
+    PyObject* dedupe;
+};
+
+int handler_list_traverse(PyObject* o, visitproc visit, void* arg) {
+    Py_VISIT(reinterpret_cast<HandlerList*>(o)->dedupe);
+    return PyList_Type.tp_traverse(o, visit, arg);
+}
+
+int handler_list_clear(PyObject* o) {
+    Py_CLEAR(reinterpret_cast<HandlerList*>(o)->dedupe);
+    return PyList_Type.tp_clear(o);
+}
+
+void handler_list_dealloc(PyObject* o) {
+    PyObject_GC_UnTrack(o);
+    Py_CLEAR(reinterpret_cast<HandlerList*>(o)->dedupe);
+    PyList_Type.tp_dealloc(o);  // frees the items, then tp_free
+}
+
+PyTypeObject* handler_list_type() {
+    static PyTypeObject t{PyVarObject_HEAD_INIT(nullptr, 0)};
+    static bool ready = false;
+    if (!ready) {
+        t.tp_name = "_dauntless_host.EventHandlerList";
+        t.tp_basicsize = sizeof(HandlerList);
+        t.tp_base = &PyList_Type;
+        t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
+        t.tp_doc = "One event type's method-handler list with its dedupe index (event_bus.h).";
+        t.tp_traverse = handler_list_traverse;
+        t.tp_clear = handler_list_clear;
+        t.tp_dealloc = handler_list_dealloc;
+        if (PyType_Ready(&t) < 0) return nullptr;
+        ready = true;
+    }
+    return &t;
+}
+
+bool is_handler_list(PyObject* o) {
+    PyTypeObject* t = handler_list_type();
+    return t != nullptr && Py_IS_TYPE(o, t);
+}
+
+// A new, empty HandlerList (no index), or nullptr.
+PyObject* new_handler_list() {
+    PyTypeObject* t = handler_list_type();
+    return t != nullptr ? PyType_GenericAlloc(t, 0) : nullptr;
+}
+
+// `self._event_tables`: 1 with *out (a new reference), 0 when it has none
+// (the class default None, or no such attribute: an object whose __init__
+// never ran reads as having no handlers), -1 with an error.
+int find_tables(PyObject* self, Tables** out) {
+    *out = nullptr;
+    PyObject* t = nullptr;
+    const int has = lookup_attr(self, n_event_tables(), &t);
+    if (has <= 0) return has;
+    if (t == Py_None) {
+        Py_DECREF(t);
+        return 0;
+    }
+    PyTypeObject* tt = tables_type();
+    if (tt == nullptr || !Py_IS_TYPE(t, tt)) {
+        if (tt != nullptr)
+            PyErr_Format(PyExc_TypeError,
+                         "%.100s._event_tables is a %.100s, not the event bus's tables",
+                         Py_TYPE(self)->tp_name, Py_TYPE(t)->tp_name);
+        Py_DECREF(t);
+        return -1;
+    }
+    *out = reinterpret_cast<Tables*>(t);
+    return 1;
+}
+
+// `self`'s tables, made (and set as its `_event_tables`) when it has none.
+// A new reference, or nullptr.
+Tables* tables_for_write(PyObject* self) {
+    Tables* t = nullptr;
+    const int has = find_tables(self, &t);
+    if (has != 0) return has > 0 ? t : nullptr;
+    PyTypeObject* tt = tables_type();
+    if (tt == nullptr) return nullptr;
+    t = PyObject_GC_New(Tables, tt);
+    if (t == nullptr) return nullptr;
+    t->handlers = t->stack = t->wrapper_methods = t->funcs = t->methods = nullptr;
+    PyObject_GC_Track(t);
+    if (PyObject_SetAttr(self, n_event_tables(), reinterpret_cast<PyObject*>(t)) < 0) {
+        Py_DECREF(t);
+        return nullptr;
+    }
+    return t;
+}
+
+using Field = PyObject* Tables::*;
+
+// One table of `self`: 1 with *out a new reference (made empty when
+// `create`: a list for the dispatch stack, else a dict), 0 when it has
+// none yet, -1 with an error.
+int table_of(PyObject* self, Field f, bool create, PyObject** out) {
+    *out = nullptr;
+    Tables* t = nullptr;
+    if (create) {
+        t = tables_for_write(self);
+        if (t == nullptr) return -1;
+    } else {
+        const int has = find_tables(self, &t);
+        if (has <= 0) return has;
+    }
+    PyObject* v = t->*f;
+    if (v == nullptr) {
+        if (!create) {
+            Py_DECREF(t);
+            return 0;
+        }
+        v = f == &Tables::stack ? PyList_New(0) : PyDict_New();
+        if (v == nullptr) {
+            Py_DECREF(t);
+            return -1;
+        }
+        t->*f = v;
+    }
+    *out = Py_NewRef(v);
+    Py_DECREF(t);
+    return 1;
+}
+
 // ── Shared steps ───────────────────────────────────────────────────────────
 
 // `self.<table>.get(<key>, [])` (or `.get(<key>)` with `dflt_list` false: a
-// missing key answers None), in the body's order: the table read, its `get`
-// (not looked up on an exact dict: dict.get cannot be replaced there), THEN
-// the key -- `key` when given, else `event.GetEventType()` asked now -- then
-// the lookup. A new reference.
-PyObject* table_lookup(PyObject* self, PyObject* table_name, PyObject* event, PyObject* key_in,
+// missing key answers None): the key -- `key` when given, else
+// `event.GetEventType()` asked now -- then the table read and the lookup.
+// The table read runs no Python and the tables are only ever mutated in
+// place, so reading it after the key is the body's order (it bound the
+// dict's `get` first). A new reference.
+PyObject* table_lookup(PyObject* self, Field f, PyObject* event, PyObject* key_in,
                        bool dflt_list) {
-    PyObject* table = PyObject_GetAttr(self, table_name);
-    if (table == nullptr) return nullptr;
-    PyObject* get = nullptr;
-    if (!PyDict_CheckExact(table)) {
-        get = PyObject_GetAttr(table, n_get());
-        if (get == nullptr) {
-            Py_DECREF(table);
-            return nullptr;
-        }
-    }
     PyObject* key = key_in != nullptr ? Py_NewRef(key_in)
                                       : PyObject_CallMethodNoArgs(event, n_get_event_type());
+    if (key == nullptr) return nullptr;
+    PyObject* table = nullptr;
+    const int has = table_of(self, f, false, &table);
     PyObject* names = nullptr;
-    if (key != nullptr) {
-        if (get == nullptr) {
-            names = PyDict_GetItemWithError(table, key);
-            if (names != nullptr)
-                Py_INCREF(names);
-            else if (!PyErr_Occurred())
-                names = dflt_list ? PyList_New(0) : Py_NewRef(Py_None);
-        } else if (dflt_list) {
-            PyObject* dflt = PyList_New(0);
-            if (dflt != nullptr) {
-                names = PyObject_CallFunctionObjArgs(get, key, dflt, nullptr);
-                Py_DECREF(dflt);
-            }
-        } else {
-            names = PyObject_CallOneArg(get, key);
-        }
-        Py_DECREF(key);
+    if (has > 0) {
+        names = PyDict_GetItemWithError(table, key);
+        Py_XINCREF(names);
     }
-    Py_XDECREF(get);
-    Py_DECREF(table);
+    if (names == nullptr && has >= 0 && !PyErr_Occurred())
+        names = dflt_list ? PyList_New(0) : Py_NewRef(Py_None);
+    Py_XDECREF(table);
+    Py_DECREF(key);
     return names;
 }
 
 // `self.<table>.get(event.GetEventType(), [])`.
-PyObject* table_get(PyObject* self, PyObject* table_name, PyObject* event) {
-    return table_lookup(self, table_name, event, nullptr, true);
+PyObject* table_get(PyObject* self, Field f, PyObject* event) {
+    return table_lookup(self, f, event, nullptr, true);
+}
+
+// `self.<table>.setdefault(key, [])` (the table made when there is none
+// yet; the empty list built first, as the call's argument was). A new
+// reference to the key's list.
+PyObject* setdefault_list(PyObject* self, Field f, PyObject* key) {
+    PyObject* table = nullptr;
+    if (table_of(self, f, true, &table) < 0) return nullptr;
+    PyObject* fresh = PyList_New(0);
+    PyObject* lst = fresh != nullptr ? PyDict_SetDefault(table, key, fresh) : nullptr;
+    Py_XINCREF(lst);
+    Py_XDECREF(fresh);
+    Py_DECREF(table);
+    return lst;
 }
 
 // `list(reversed(names))`: a reversed copy of an exact list (no Python runs
@@ -392,21 +587,20 @@ int append(PyObject* lst, PyObject* item) {
     return 0;
 }
 
-// The `finally` of ProcessEvent: `self._dispatch_stack.pop()`, then
+// The `finally` of ProcessEvent: the frame popped off `stack` (this
+// object's dispatch stack, the one it was pushed on), then
 // `event._chain_passed = frame.passed`. A pending error (the walk's) is held
-// across it and restored; one raised here takes it as its context.
-PyObject* finish(PyObject* self, PyObject* event, Frame* f, bool failed) {
+// across it and restored; one raised here takes it as its context. Takes
+// the references to `f` and `stack`.
+PyObject* finish(PyObject* event, Frame* f, PyObject* stack, bool failed) {
     PyObject *et = nullptr, *ev = nullptr, *etb = nullptr;
     if (failed) PyErr_Fetch(&et, &ev, &etb);
     int rc = -1;
-    PyObject* stack = PyObject_GetAttr(self, n_dispatch_stack());
-    if (stack != nullptr) {
-        PyObject* popped = PyObject_CallMethodNoArgs(stack, n_pop());
-        Py_DECREF(stack);
-        if (popped != nullptr) {
-            Py_DECREF(popped);
-            rc = PyObject_SetAttr(event, n_chain_passed(), f->passed ? Py_True : Py_False);
-        }
+    PyObject* popped = PyObject_CallMethodNoArgs(stack, n_pop());
+    Py_DECREF(stack);
+    if (popped != nullptr) {
+        Py_DECREF(popped);
+        rc = PyObject_SetAttr(event, n_chain_passed(), f->passed ? Py_True : Py_False);
     }
     Py_DECREF(f);
     if (rc < 0) {
@@ -423,8 +617,7 @@ PyObject* finish(PyObject* self, PyObject* event, Frame* f, bool failed) {
 // ── AddEvent and its dispatch (Task 3) ─────────────────────────────────────
 // TGEventManager.AddEvent and the bodies it ran (_dispatch, the freed-owner
 // sweep, the dead-handler drop), statement for statement the frozen Python
-// (tests/helpers/event_bus_oracle.py). The tables are still the Python ones
-// (C++ takes them over in Task 5, spec R1).
+// (tests/helpers/event_bus_oracle.py), over the C++ tables (Task 5).
 
 // events' namespace and the stock wrapper methods, held from
 // event_bus_register (engine/appc/events.py, at import; our design).
@@ -735,10 +928,10 @@ bool unpack(PyObject* seq, int n, PyObject** out) {
     return ok;
 }
 
-// `list(x)`: an exact list copied, anything else through list() itself (a
-// list subclass such as _HandlerList: its __len__ and __iter__, as list()).
+// `list(x)`: an exact list or a HandlerList (no method of its own) copied,
+// anything else through list() itself.
 PyObject* copy_list(PyObject* x) {
-    if (PyList_CheckExact(x)) return PyList_GetSlice(x, 0, PY_SSIZE_T_MAX);
+    if (PyList_CheckExact(x) || is_handler_list(x)) return PyList_GetSlice(x, 0, PY_SSIZE_T_MAX);
     return PyObject_CallOneArg(reinterpret_cast<PyObject*>(&PyList_Type), x);
 }
 
@@ -931,14 +1124,16 @@ struct Depth {
     }
 };
 
+PyObject* reindex(PyObject* handlers);  // the registration section's
+
 // `self._drop_dead_method_handlers(event_type)`: `handlers =
 // self._method_handlers.get(event_type)`; when truthy, `handlers[:] = [h
 // for h in handlers if not _handler_dead(h)]` (the live list iterated), then
-// `_reindex(handlers)` when `type(handlers) is _HandlerList`.
+// `_reindex(handlers)` (a method list is always a HandlerList now).
 int drop_dead(PyObject* self, PyObject* event_type) {
     Depth frame;
     if (!frame.entered) return -1;
-    PyObject* handlers = table_lookup(self, n_method_handlers(), nullptr, event_type, false);
+    PyObject* handlers = table_lookup(self, &Tables::methods, nullptr, event_type, false);
     if (handlers == nullptr) {
         keep_locals_with_traceback("_drop_dead_method_handlers",
                                    {{"self", self}, {"event_type", event_type}});
@@ -962,20 +1157,11 @@ int drop_dead(PyObject* self, PyObject* event_type) {
         }
         Py_XDECREF(it);
         if (ok && assign_all(handlers, kept) == 0) {
-            PyObject* hl = load_global(g_handler_list());
-            if (hl != nullptr) {
-                const bool is_hl = reinterpret_cast<PyObject*>(Py_TYPE(handlers)) == hl;
-                Py_DECREF(hl);
-                if (!is_hl) {
-                    rc = 0;
-                } else if (PyObject* reindex = load_global(g_reindex())) {
-                    PyObject* r = PyObject_CallOneArg(reindex, handlers);
-                    Py_DECREF(reindex);
-                    if (r != nullptr) {
-                        Py_DECREF(r);
-                        rc = 0;
-                    }
-                }
+            if (!is_handler_list(handlers)) {
+                rc = 0;
+            } else if (PyObject* r = reindex(handlers)) {
+                Py_DECREF(r);
+                rc = 0;
             }
         }
         Py_XDECREF(kept);
@@ -1070,7 +1256,7 @@ int sweep_body(PyObject* self, SweepLocals& L) {
         }
         store(L.deaths, sum);
         // handlers = self._method_handlers.get(et); if not handlers: continue
-        PyObject* h = table_lookup(self, n_method_handlers(), nullptr, L.et, false);
+        PyObject* h = table_lookup(self, &Tables::methods, nullptr, L.et, false);
         if (h == nullptr) {
             rc = -1;
             break;
@@ -1199,7 +1385,7 @@ int filtered_out(PyObject* event, PyObject* target) {
 // event.GetEventType())`; when truthy, `funcs[:] = [h for h in funcs if not
 // _filter_dead(h[2])]`.
 int prune_funcs(PyObject* self, PyObject* event, DispatchLocals& L) {
-    PyObject* f = table_lookup(self, n_broadcast_handlers(), event, nullptr, false);
+    PyObject* f = table_lookup(self, &Tables::funcs, event, nullptr, false);
     if (f == nullptr) return -1;
     store(L.funcs, f);
     const int any = PyObject_IsTrue(L.funcs);
@@ -1268,7 +1454,7 @@ int dispatch_body(PyObject* self, PyObject* event, DispatchLocals& L) {
     // sibling (bridge_officers.OnSetPlayer: the QB helm-wiring regression)
     // and revisited the re-appended handler instead.
     bool func_pruned = false;
-    PyObject* names = table_get(self, n_broadcast_handlers(), event);
+    PyObject* names = table_get(self, &Tables::funcs, event);
     if (names == nullptr) return -1;
     PyObject* snap = copy_list(names);
     Py_DECREF(names);
@@ -1327,7 +1513,7 @@ int dispatch_body(PyObject* self, PyObject* event, DispatchLocals& L) {
 
     // Method broadcasts, over a snapshot taken now (after the func walk).
     bool pruned = false;
-    names = table_get(self, n_method_handlers(), event);
+    names = table_get(self, &Tables::methods, event);
     if (names == nullptr) return -1;
     snap = copy_list(names);
     Py_DECREF(names);
@@ -1439,12 +1625,12 @@ int release_event(PyObject* event) {
 // ── Registration (Task 4) ──────────────────────────────────────────────────
 // AddBroadcastPythonFuncHandler, AddBroadcastPythonMethodHandler and
 // RemoveBroadcastHandler, statement for statement the frozen Python
-// (tests/helpers/event_bus_oracle.py), over the Python tables (C++ takes
-// them over in Task 5, spec R1). The module helpers only they called
-// (_weak_filter, _filter_target, _filter_dead, _handler_dead, _dedupe_of,
-// _handler_key) are inlined (their bodies run no Python); _reindex,
-// _validate_event_type, _HandlerList and _PRUNE_FLOOR are read as globals at
-// use, as LOAD_GLOBAL did (spec R5).
+// (tests/helpers/event_bus_oracle.py), over the C++ tables (Task 5). The
+// module helpers only they called (_weak_filter, _filter_target,
+// _filter_dead, _handler_dead, _dedupe_of, _handler_key, and from Task 5
+// _reindex) are inlined (their bodies run no Python of their own);
+// _validate_event_type and _PRUNE_FLOOR are read as globals at use, as
+// LOAD_GLOBAL did (spec R5).
 
 // A method's Python signature bound from a METH_FASTCALL | METH_KEYWORDS
 // call (self excluded): `names` positional-or-keyword, the first `required`
@@ -1659,21 +1845,101 @@ PyObject* handler_key(PyObject* entry) {
     return key;
 }
 
-// `_dedupe_of(handlers)`: `dedupe = handlers._dedupe`; rebuilt by
-// `_reindex(handlers)` when None or `dedupe[0] != len(handlers)` (the index
-// is valid only while the list keeps the length it was built at: code
-// outside the bus filters these lists in place). A new reference.
-PyObject* call_reindex(PyObject* handlers) {
-    PyObject* reindex = load_global(g_reindex());
-    if (reindex == nullptr) return nullptr;
-    PyObject* r = PyObject_CallOneArg(reindex, handlers);
-    Py_DECREF(reindex);
-    return r;
+// _reindex's locals, released in its co_varnames order.
+struct ReindexLocals {
+    PyObject* keys = nullptr;
+    PyObject* h = nullptr;
+    PyObject* key = nullptr;
+    PyObject* dedupe = nullptr;
+    ~ReindexLocals() {
+        Py_XDECREF(keys);
+        Py_XDECREF(h);
+        Py_XDECREF(key);
+        Py_XDECREF(dedupe);
+    }
+};
+
+int reindex_body(PyObject* handlers, ReindexLocals& L) {
+    if (!is_handler_list(handlers)) {
+        PyErr_Format(PyExc_TypeError, "_reindex: a %.100s carries no dedupe index",
+                     Py_TYPE(handlers)->tp_name);
+        return -1;
+    }
+    PyObject* keys = PyDict_New();
+    if (keys == nullptr) return -1;
+    store(L.keys, keys);
+    // for h in handlers: the live list, through its own iterator.
+    PyObject* it = PyObject_GetIter(handlers);
+    if (it == nullptr) return -1;
+    int rc = 0;
+    for (;;) {
+        PyObject* h = PyIter_Next(it);
+        if (h == nullptr) {
+            if (PyErr_Occurred()) rc = -1;
+            break;
+        }
+        store(L.h, h);
+        PyObject* key = handler_key(L.h);
+        if (key == nullptr) {
+            rc = -1;
+            break;
+        }
+        store(L.key, key);
+        if (L.key == Py_None) continue;
+        // if key not in keys: keys[key] = h  (the first occurrence: the one
+        // that runs). Two hashes of the key, as the body made.
+        const int in = PyDict_Contains(L.keys, L.key);
+        if (in < 0 || (in == 0 && PyDict_SetItem(L.keys, L.key, L.h) < 0)) {
+            rc = -1;
+            break;
+        }
+    }
+    Py_DECREF(it);
+    if (rc < 0) return -1;
+    // dedupe = [len(handlers), keys, len(handlers)]
+    PyObject* a = len_of(handlers);
+    PyObject* b = a != nullptr ? len_of(handlers) : nullptr;
+    PyObject* dedupe = b != nullptr ? PyList_New(3) : nullptr;
+    if (dedupe == nullptr) {
+        Py_XDECREF(a);
+        Py_XDECREF(b);
+        return -1;
+    }
+    PyList_SET_ITEM(dedupe, 0, a);
+    PyList_SET_ITEM(dedupe, 1, Py_NewRef(L.keys));
+    PyList_SET_ITEM(dedupe, 2, b);
+    store(L.dedupe, dedupe);
+    // handlers._dedupe = dedupe (the slot's store: new in, then old out)
+    auto* hl = reinterpret_cast<HandlerList*>(handlers);
+    store(hl->dedupe, Py_NewRef(L.dedupe));
+    return 0;
 }
 
+// `_reindex(handlers)`: the list's dedupe index rebuilt from the live list
+// (a key's __hash__ / __eq__ may run Python, so through its own iterator):
+// each entry's `_handler_key`, the FIRST occurrence kept (the one that
+// runs), then `[length, keys, length]` set as its index and returned (a new
+// reference). An error leaving it keeps its locals with the traceback, as
+// its frame did.
+PyObject* reindex(PyObject* handlers) {
+    ReindexLocals L;
+    if (reindex_body(handlers, L) < 0) {
+        keep_locals_with_traceback("_reindex", {{"handlers", handlers}, {"keys", L.keys},
+                                                {"h", L.h}, {"key", L.key},
+                                                {"dedupe", L.dedupe}});
+        return nullptr;
+    }
+    return Py_NewRef(L.dedupe);
+}
+
+// `_dedupe_of(handlers)`: `dedupe = handlers._dedupe`; rebuilt by
+// `_reindex(handlers)` when None or `dedupe[0] != len(handlers)` (the index
+// is valid only while the list keeps the length it was built at:
+// RemoveBroadcastHandlersIf filters these lists in place). A new reference.
 PyObject* dedupe_of(PyObject* handlers) {
-    PyObject* dedupe = PyObject_GetAttr(handlers, n_dedupe());
-    if (dedupe == nullptr) return nullptr;
+    PyObject* dedupe = Py_NewRef(reinterpret_cast<HandlerList*>(handlers)->dedupe != nullptr
+                                     ? reinterpret_cast<HandlerList*>(handlers)->dedupe
+                                     : Py_None);
     if (dedupe != Py_None) {
         const int stale = first_vs_len(dedupe, handlers, 0, Py_NE);
         if (stale <= 0) {
@@ -1683,7 +1949,7 @@ PyObject* dedupe_of(PyObject* handlers) {
         }
     }
     Py_DECREF(dedupe);
-    return call_reindex(handlers);
+    return reindex(handlers);
 }
 
 // `handlers[:] = [h for h in handlers if not _handler_dead(h)]`.
@@ -1781,33 +2047,22 @@ int method_add_body(PyObject* self, PyObject* event_type, PyObject* wrapper,
     if (validate_event_type(event_type, "AddBroadcastPythonMethodHandler(%s)", method_name) < 0)
         return -1;
     // handlers = self._method_handlers.get(event_type)
-    PyObject* h = table_lookup(self, n_method_handlers(), nullptr, event_type, false);
+    PyObject* h = table_lookup(self, &Tables::methods, nullptr, event_type, false);
     if (h == nullptr) return -1;
     store(L.handlers, h);
-    // if type(handlers) is not _HandlerList: a fresh one, stored back.
-    PyObject* hl = load_global(g_handler_list());
-    if (hl == nullptr) return -1;
-    if (reinterpret_cast<PyObject*>(Py_TYPE(L.handlers)) != hl) {
-        // handlers = _HandlerList(handlers or ())
-        const int any = PyObject_IsTrue(L.handlers);
-        PyObject* fresh = nullptr;
-        if (any >= 0) {
-            PyObject* src = any ? Py_NewRef(L.handlers) : PyTuple_New(0);
-            if (src != nullptr) {
-                fresh = PyObject_CallOneArg(hl, src);
-                Py_DECREF(src);
-            }
-        }
-        Py_DECREF(hl);
+    // None (the type has no list yet): a fresh HandlerList, stored under
+    // the type. (A method list is always one: the body's `type(handlers) is
+    // not _HandlerList` conversion of an outside-made list has nothing left
+    // to convert.)
+    if (!is_handler_list(L.handlers)) {
+        PyObject* fresh = new_handler_list();
         if (fresh == nullptr) return -1;
         store(L.handlers, fresh);
-        PyObject* table = PyObject_GetAttr(self, n_method_handlers());
-        if (table == nullptr) return -1;
-        const int set = PyObject_SetItem(table, event_type, L.handlers);
+        PyObject* table = nullptr;
+        if (table_of(self, &Tables::methods, true, &table) < 0) return -1;
+        const int set = PyDict_SetItem(table, event_type, L.handlers);
         Py_DECREF(table);
         if (set < 0) return -1;
-    } else {
-        Py_DECREF(hl);
     }
     PyObject* d = dedupe_of(L.handlers);
     if (d == nullptr) return -1;
@@ -1837,7 +2092,7 @@ int method_add_body(PyObject* self, PyObject* event_type, PyObject* wrapper,
     if (prune) {
         // In place: a dispatch in progress iterates a snapshot.
         if (prune_dead(L.handlers) < 0) return -1;
-        PyObject* r = call_reindex(L.handlers);
+        PyObject* r = reindex(L.handlers);
         if (r == nullptr) return -1;
         store(L.dedupe, r);
     }
@@ -1971,7 +2226,7 @@ int remove_body(PyObject* self, PyObject* event_type, PyObject* dest_or_wrapper,
                 PyObject* name, PyObject* target, RemoveLocals& L) {
     // Func handlers: (dest, qualified_name), the object by identity (`==`
     // would match any _Stub: its __eq__ is type-based), the name by `==`.
-    PyObject* fh = table_lookup(self, n_broadcast_handlers(), nullptr, event_type, true);
+    PyObject* fh = table_lookup(self, &Tables::funcs, nullptr, event_type, true);
     if (fh == nullptr) return -1;
     store(L.func_handlers, fh);
     Py_ssize_t at = 0;
@@ -1982,7 +2237,7 @@ int remove_body(PyObject* self, PyObject* event_type, PyObject* dest_or_wrapper,
     if (found < 0) return -1;
     if (found) return set_index(L.func_handlers, at, nullptr);
     // Method handlers: (wrapper, method_name, filter).
-    PyObject* mh = table_lookup(self, n_method_handlers(), nullptr, event_type, true);
+    PyObject* mh = table_lookup(self, &Tables::methods, nullptr, event_type, true);
     if (mh == nullptr) return -1;
     store(L.method_handlers, mh);
     found = scan(L.method_handlers, L.i, L.w, L.m, L.t, &at, [&]() -> int {
@@ -2004,9 +2259,12 @@ int remove_body(PyObject* self, PyObject* event_type, PyObject* dest_or_wrapper,
     if (set_index(L.method_handlers, at, nullptr) < 0) return -1;
     // Keep the dedupe index in step (it is rebuilt instead when it was
     // already out of step with this list).
-    PyObject* dd = nullptr;
-    if (lookup_attr(L.method_handlers, n_dedupe(), &dd) < 0) return -1;
-    store(L.dedupe, dd != nullptr ? dd : Py_NewRef(Py_None));
+    // dedupe = getattr(method_handlers, "_dedupe", None): a HandlerList's
+    // index (None when it has none), None for the `[]` default.
+    PyObject* dd = is_handler_list(L.method_handlers)
+                       ? reinterpret_cast<HandlerList*>(L.method_handlers)->dedupe
+                       : nullptr;
+    store(L.dedupe, Py_NewRef(dd != nullptr ? dd : Py_None));
     if (L.dedupe == Py_None) return 0;
     const int in_step = first_vs_len(L.dedupe, L.method_handlers, 1, Py_EQ);
     if (in_step <= 0) return in_step;
@@ -2034,10 +2292,118 @@ int remove_body(PyObject* self, PyObject* event_type, PyObject* dest_or_wrapper,
     return rc;
 }
 
+// ── The tables' public calls (Task 5) ──────────────────────────────────────
+
+// A copy of one table: {event_type: a new list of its entries}, in the
+// table's order (empty lists included, as the dict held them). The pairs
+// are taken first (no Python runs while the live dict is walked), then the
+// copy built (a key's __hash__ may run Python). A new reference.
+PyObject* copy_table(PyObject* self, Field f) {
+    PyObject* out = PyDict_New();
+    if (out == nullptr) return nullptr;
+    PyObject* table = nullptr;
+    const int has = table_of(self, f, false, &table);
+    if (has <= 0) {
+        if (has == 0) return out;
+        Py_DECREF(out);
+        return nullptr;
+    }
+    PyObject* items = PyDict_Items(table);
+    Py_DECREF(table);
+    bool ok = items != nullptr;
+    for (Py_ssize_t i = 0; ok && i < PyList_GET_SIZE(items); ++i) {
+        PyObject* pair = PyList_GET_ITEM(items, i);
+        PyObject* copy = PyList_GetSlice(PyTuple_GET_ITEM(pair, 1), 0, PY_SSIZE_T_MAX);
+        ok = copy != nullptr && PyDict_SetItem(out, PyTuple_GET_ITEM(pair, 0), copy) == 0;
+        Py_XDECREF(copy);
+    }
+    Py_XDECREF(items);
+    if (ok) return out;
+    Py_DECREF(out);
+    return nullptr;
+}
+
+// `self.<table>.setdefault(event_type, []).append(name)` after
+// `_validate_event_type(event_type, <fmt> % name)`: the instance
+// registrations (AddPythonFuncHandlerForInstance, the wrapper's
+// AddPythonMethodHandlerForInstance), each bound with its Python signature.
+PyObject* register_instance(PyObject* self, const char* qual, const char* func,
+                            const char* second, const char* fmt, Field f,
+                            PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    PyObject* a[2];
+    if (!bind(qual, {"event_type", second}, 2, nullptr, args, nargs, kwnames, a)) return nullptr;
+    int rc = validate_event_type(a[0], fmt, a[1]);
+    if (rc == 0) {
+        PyObject* lst = setdefault_list(self, f, a[0]);
+        rc = lst != nullptr ? append(lst, a[1]) : -1;
+        Py_XDECREF(lst);
+    }
+    if (rc < 0) {
+        keep_locals_with_traceback(func, {{"self", self}, {"event_type", a[0]}, {second, a[1]}});
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// `if name in lst: lst.remove(name)` (list's own `in` and `remove`: each
+// compares with ==, the stored name on the left). 0, or -1 with an error.
+int remove_name(PyObject* lst, PyObject* name) {
+    const int in = PySequence_Contains(lst, name);
+    if (in <= 0) return in;
+    PyObject* r = PyObject_CallMethodOneArg(lst, n_remove(), name);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+// The filter step of RemoveBroadcastHandlersIf over one table:
+// `for handlers in list(table.values()): handlers[:] = [h for h in handlers
+// if not test(h[0], h[1])]` -- each list walked live (its own iterator),
+// then replaced in place; an error from `test` leaves that list as it was
+// and propagates. 0, or -1 with an error.
+int filter_table(PyObject* self, Field f, PyObject* test) {
+    PyObject* table = nullptr;
+    const int has = table_of(self, f, false, &table);
+    if (has <= 0) return has;
+    PyObject* lists = PyDict_Values(table);
+    Py_DECREF(table);
+    if (lists == nullptr) return -1;
+    int rc = 0;
+    for (Py_ssize_t i = 0; rc == 0 && i < PyList_GET_SIZE(lists); ++i) {
+        PyObject* lst = PyList_GET_ITEM(lists, i);
+        PyObject* kept = PyList_New(0);
+        PyObject* it = kept != nullptr ? PyObject_GetIter(lst) : nullptr;
+        bool ok = it != nullptr;
+        while (ok) {
+            PyObject* h = PyIter_Next(it);
+            if (h == nullptr) {
+                ok = !PyErr_Occurred();
+                break;
+            }
+            PyObject* owner = item(h, 0);
+            PyObject* name = owner != nullptr ? item(h, 1) : nullptr;
+            PyObject* r = name != nullptr
+                              ? PyObject_CallFunctionObjArgs(test, owner, name, nullptr)
+                              : nullptr;
+            Py_XDECREF(name);
+            Py_XDECREF(owner);
+            const int drop = r != nullptr ? PyObject_IsTrue(r) : -1;
+            Py_XDECREF(r);
+            if (drop < 0 || (drop == 0 && PyList_Append(kept, h) < 0)) ok = false;
+            Py_DECREF(h);
+        }
+        Py_XDECREF(it);
+        rc = ok && assign_all(lst, kept) == 0 ? 0 : -1;
+        Py_XDECREF(kept);
+    }
+    Py_DECREF(lists);
+    return rc;
+}
+
 }  // namespace
 
 PyObject* process_event(PyObject* self, PyObject* event) {
-    PyObject* names = table_get(self, n_handlers(), event);
+    PyObject* names = table_get(self, &Tables::handlers, event);
     if (names == nullptr) return nullptr;
     const int any = PyObject_IsTrue(names);
     if (any <= 0) {
@@ -2050,19 +2416,18 @@ PyObject* process_event(PyObject* self, PyObject* event) {
     if (chain == nullptr) return nullptr;
     Frame* f = new_frame(chain, event);
     if (f == nullptr) return nullptr;
-    PyObject* stack = PyObject_GetAttr(self, n_dispatch_stack());
-    if (stack == nullptr) {
+    PyObject* stack = nullptr;
+    if (table_of(self, &Tables::stack, true, &stack) < 0) {
         Py_DECREF(f);
         return nullptr;
     }
-    const int pushed = append(stack, reinterpret_cast<PyObject*>(f));
-    Py_DECREF(stack);
-    if (pushed < 0) {
+    if (PyList_Append(stack, reinterpret_cast<PyObject*>(f)) < 0) {
+        Py_DECREF(stack);
         Py_DECREF(f);
         return nullptr;
     }
     const int rc = invoke_next(self, f);
-    return finish(self, event, f, rc < 0);
+    return finish(event, f, stack, rc < 0);
 }
 
 PyObject* call_next_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
@@ -2097,32 +2462,16 @@ PyObject* call_next_handler(PyObject* self, PyObject* const* args, Py_ssize_t na
         return nullptr;
     }
     // if self._dispatch_stack: self._invoke_next_handler(self._dispatch_stack[-1])
-    PyObject* stack = PyObject_GetAttr(self, n_dispatch_stack());
-    if (stack == nullptr) return nullptr;
-    const int busy = PyObject_IsTrue(stack);
-    if (busy <= 0) {
-        Py_DECREF(stack);
-        if (busy < 0) return nullptr;
+    PyObject* stack = nullptr;
+    const int has = table_of(self, &Tables::stack, false, &stack);
+    if (has < 0) return nullptr;
+    if (has == 0 || PyList_GET_SIZE(stack) == 0) {
+        Py_XDECREF(stack);
         Py_RETURN_NONE;
     }
-    PyObject* stack2 = PyObject_GetAttr(self, n_dispatch_stack());
+    // Only process_event pushes here, and only frames.
+    PyObject* top = Py_NewRef(PyList_GET_ITEM(stack, PyList_GET_SIZE(stack) - 1));
     Py_DECREF(stack);
-    if (stack2 == nullptr) return nullptr;
-    PyObject* minus_one = PyLong_FromLong(-1);
-    PyObject* top = minus_one != nullptr ? PyObject_GetItem(stack2, minus_one) : nullptr;
-    Py_XDECREF(minus_one);
-    Py_DECREF(stack2);
-    if (top == nullptr) return nullptr;
-    PyTypeObject* t = frame_type();
-    if (t == nullptr || !Py_IS_TYPE(top, t)) {
-        if (t != nullptr)
-            PyErr_Format(PyExc_TypeError,
-                         "CallNextHandler: the top of _dispatch_stack is a %.100s, not an "
-                         "instance handler chain frame",
-                         Py_TYPE(top)->tp_name);
-        Py_DECREF(top);
-        return nullptr;
-    }
     const int rc = invoke_next(self, reinterpret_cast<Frame*>(top));
     Py_DECREF(top);
     if (rc < 0) return nullptr;
@@ -2130,7 +2479,7 @@ PyObject* call_next_handler(PyObject* self, PyObject* const* args, Py_ssize_t na
 }
 
 PyObject* wrapper_process_event(PyObject* self, PyObject* event) {
-    PyObject* names = table_get(self, n_method_handlers(), event);
+    PyObject* names = table_get(self, &Tables::wrapper_methods, event);
     if (names == nullptr) return nullptr;
     PyObject* py = PyObject_CallMethodNoArgs(self, n_get_py_wrapper());
     if (py == nullptr || py == Py_None) {
@@ -2222,22 +2571,7 @@ PyObject* add_func_handler(PyObject* self, PyObject* const* args, Py_ssize_t nar
         // self._broadcast_handlers.setdefault(event_type, []).append(
         //     (dest, qualified_name, _weak_filter(extra[0]) if extra else None))
         rc = -1;
-        PyObject* table = PyObject_GetAttr(self, n_broadcast_handlers());
-        PyObject* lst = nullptr;
-        if (table != nullptr) {
-            PyObject* fresh = PyList_New(0);
-            if (fresh != nullptr) {
-                if (PyDict_CheckExact(table)) {
-                    lst = PyDict_SetDefault(table, event_type, fresh);
-                    Py_XINCREF(lst);
-                } else {
-                    lst = PyObject_CallMethodObjArgs(table, n_setdefault(), event_type, fresh,
-                                                     nullptr);
-                }
-                Py_DECREF(fresh);
-            }
-            Py_DECREF(table);
-        }
+        PyObject* lst = setdefault_list(self, &Tables::funcs, event_type);
         if (lst != nullptr) {
             PyObject* filter = PyTuple_GET_SIZE(extra) > 0
                                    ? weak_filter(PyTuple_GET_ITEM(extra, 0))
@@ -2297,6 +2631,190 @@ PyObject* remove_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs
              {"t", L.t}, {"entry", L.entry}, {"dedupe", L.dedupe}, {"key", L.key}});
         return nullptr;
     }
+    Py_RETURN_NONE;
+}
+
+// ── The tables' public calls (Task 5) ──────────────────────────────────────
+
+PyObject* add_instance_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames) {
+    return register_instance(self, "TGEventHandlerObject.AddPythonFuncHandlerForInstance",
+                             "AddPythonFuncHandlerForInstance", "qualified_name",
+                             "AddPythonFuncHandlerForInstance(%s)", &Tables::handlers, args,
+                             nargs, kwnames);
+}
+
+PyObject* add_wrapper_method_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                     PyObject* kwnames) {
+    return register_instance(self,
+                             "TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance",
+                             "AddPythonMethodHandlerForInstance", "method_name",
+                             "AddPythonMethodHandlerForInstance(%s)",
+                             &Tables::wrapper_methods, args, nargs, kwnames);
+}
+
+PyObject* remove_instance_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                  PyObject* kwnames) {
+    PyObject* a[2];
+    if (!bind("TGEventHandlerObject.RemoveHandlerForInstance",
+              {"event_type", "qualified_name"}, 2, nullptr, args, nargs, kwnames, a))
+        return nullptr;
+    // handlers = self._handlers.get(event_type, [])
+    PyObject* handlers = table_lookup(self, &Tables::handlers, nullptr, a[0], true);
+    if (handlers == nullptr || remove_name(handlers, a[1]) < 0) {
+        keep_locals_with_traceback("RemoveHandlerForInstance",
+                                   {{"self", self}, {"event_type", a[0]},
+                                    {"qualified_name", a[1]}, {"handlers", handlers}});
+        Py_XDECREF(handlers);
+        return nullptr;
+    }
+    Py_DECREF(handlers);
+    Py_RETURN_NONE;
+}
+
+PyObject* remove_all_instance_handlers(PyObject* self, PyObject*) {
+    PyObject* table = nullptr;
+    const int has = table_of(self, &Tables::handlers, false, &table);
+    if (has < 0) return nullptr;
+    if (has > 0) {
+        PyDict_Clear(table);
+        Py_DECREF(table);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* add_oldest_instance_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                      PyObject* kwnames) {
+    PyObject* a[2];
+    if (!bind("TGEventHandlerObject.AddOldestPythonFuncHandlerForInstance",
+              {"event_type", "qualified_name"}, 2, nullptr, args, nargs, kwnames, a))
+        return nullptr;
+    // chain = self._handlers.setdefault(event_type, [])
+    // if name in chain: chain.remove(name)
+    // chain.insert(0, name)
+    PyObject* chain = setdefault_list(self, &Tables::handlers, a[0]);
+    const int rc = chain == nullptr || remove_name(chain, a[1]) < 0 ? -1
+                                                                   : PyList_Insert(chain, 0, a[1]);
+    if (rc < 0) {
+        keep_locals_with_traceback("AddOldestPythonFuncHandlerForInstance",
+                                   {{"self", self}, {"event_type", a[0]},
+                                    {"qualified_name", a[1]}, {"chain", chain}});
+        Py_XDECREF(chain);
+        return nullptr;
+    }
+    Py_DECREF(chain);
+    Py_RETURN_NONE;
+}
+
+PyObject* get_instance_handlers(PyObject* self, PyObject* event_type) {
+    PyObject* names = table_lookup(self, &Tables::handlers, nullptr, event_type, true);
+    if (names == nullptr) return nullptr;
+    PyObject* copy = PyList_GetSlice(names, 0, PY_SSIZE_T_MAX);
+    Py_DECREF(names);
+    return copy;
+}
+
+PyObject* get_all_instance_handlers(PyObject* self, PyObject*) {
+    return copy_table(self, &Tables::handlers);
+}
+
+PyObject* get_all_wrapper_method_handlers(PyObject* self, PyObject*) {
+    return copy_table(self, &Tables::wrapper_methods);
+}
+
+PyObject* get_dispatch_depth(PyObject* self, PyObject*) {
+    PyObject* stack = nullptr;
+    const int has = table_of(self, &Tables::stack, false, &stack);
+    if (has < 0) return nullptr;
+    const Py_ssize_t n = has > 0 ? PyList_GET_SIZE(stack) : 0;
+    Py_XDECREF(stack);
+    return PyLong_FromSsize_t(n);
+}
+
+PyObject* get_broadcast_handlers(PyObject* self, PyObject*) {
+    return copy_table(self, &Tables::funcs);
+}
+
+PyObject* get_broadcast_method_handlers(PyObject* self, PyObject*) {
+    return copy_table(self, &Tables::methods);
+}
+
+PyObject* get_broadcast_method_index(PyObject* self, PyObject* event_type) {
+    PyObject* h = table_lookup(self, &Tables::methods, nullptr, event_type, false);
+    if (h == nullptr) return nullptr;
+    PyObject* d = is_handler_list(h) ? reinterpret_cast<HandlerList*>(h)->dedupe : nullptr;
+    PyObject* out = nullptr;
+    if (d == nullptr) {
+        out = Py_NewRef(Py_None);
+    } else {
+        // [length, {key: entry}, length at last prune]: built by _reindex,
+        // an exact list holding an exact dict.
+        PyObject* index = PyDict_Copy(PyList_GET_ITEM(d, 1));
+        if (index != nullptr) {
+            out = PyTuple_Pack(3, PyList_GET_ITEM(d, 0), index, PyList_GET_ITEM(d, 2));
+            Py_DECREF(index);
+        }
+    }
+    Py_DECREF(h);
+    return out;
+}
+
+PyObject* remove_all_broadcast_handlers(PyObject* self, PyObject* const* args,
+                                        Py_ssize_t nargs, PyObject* kwnames) {
+    static const char* const kQual = "TGEventManager.RemoveAllBroadcastHandlers";
+    int which[2] = {1, 1};  // funcs, methods
+    const Py_ssize_t nkw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        PyObject* kw = PyTuple_GET_ITEM(kwnames, k);
+        const int j = PyUnicode_Check(kw) && PyUnicode_Compare(kw, n_funcs()) == 0     ? 0
+                      : PyUnicode_Check(kw) && PyUnicode_Compare(kw, n_methods()) == 0 ? 1
+                                                                                      : -1;
+        if (j < 0) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%S'", kQual,
+                         kw);
+            return nullptr;
+        }
+        which[j] = PyObject_IsTrue(args[nargs + k]);
+        if (which[j] < 0) return nullptr;
+    }
+    const Field fields[2] = {&Tables::funcs, &Tables::methods};
+    for (int j = 0; j < 2; ++j) {
+        if (!which[j] || nargs > 0) continue;
+        // table.clear()
+        PyObject* table = nullptr;
+        const int has = table_of(self, fields[j], false, &table);
+        if (has < 0) return nullptr;
+        if (has > 0) {
+            PyDict_Clear(table);
+            Py_DECREF(table);
+        }
+    }
+    for (Py_ssize_t i = 0; i < nargs; ++i) {
+        for (int j = 0; j < 2; ++j) {
+            if (!which[j]) continue;
+            // table.pop(event_type, None)
+            PyObject* table = nullptr;
+            const int has = table_of(self, fields[j], false, &table);
+            if (has < 0) return nullptr;
+            if (has == 0) continue;
+            PyObject* r = PyObject_CallMethodObjArgs(table, n_dict_pop(), args[i], Py_None,
+                                                     nullptr);
+            Py_DECREF(table);
+            if (r == nullptr) return nullptr;
+            Py_DECREF(r);
+        }
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* remove_broadcast_handlers_if(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                       PyObject* kwnames) {
+    PyObject* a[2];
+    if (!bind("TGEventManager.RemoveBroadcastHandlersIf", {"funcs", "methods"}, 0, nullptr, args,
+              nargs, kwnames, a))
+        return nullptr;
+    if (a[0] != Py_None && filter_table(self, &Tables::funcs, a[0]) < 0) return nullptr;
+    if (a[1] != Py_None && filter_table(self, &Tables::methods, a[1]) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 

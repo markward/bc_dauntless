@@ -32,15 +32,14 @@ def game_context():
 
 
 def _reset_app_state():
-    """Clear ONLY the state these tests touch. Do NOT clear
-    _broadcast_handlers — that dict holds module-import-time
+    """Clear ONLY the state these tests touch. Do NOT clear the func
+    broadcast handlers — that table holds module-import-time
     registrations (e.g. KeyboardBinding._OnKeyboardEvent_Dispatch on
     event type 4096) that downstream weapon-hit / input-pipeline tests
-    rely on. CallDamageAI's 53 builder blocks register handlers via
-    _method_handlers, never _broadcast_handlers."""
+    rely on. CallDamageAI's 53 builder blocks register method handlers,
+    never func handlers."""
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)

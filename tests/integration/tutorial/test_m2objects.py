@@ -25,13 +25,13 @@ def game_context():
     _set_current_game(game)
     App.g_kTimerManager._time = 0.0
     App.g_kTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     App.g_kSetManager._sets.clear()
     yield game, episode, mission
     _set_current_game(None)
     App.g_kTimerManager._time = 0.0
     App.g_kTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     App.g_kSetManager._sets.clear()
     for key in [k for k in sys.modules if k.startswith(_M2_PREFIXES)]:
         del sys.modules[key]

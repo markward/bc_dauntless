@@ -197,7 +197,7 @@ def test_old_mission_handlers_go_and_kept_world_handlers_stay():
     em.AddBroadcastPythonFuncHandler(App.ET_ENTERED_SET, mis, "_t.Old.H")
     em.AddBroadcastPythonFuncHandler(App.ET_ENTERED_SET, menu, "_t.Old.H")
     register_input_handlers(em)
-    n_input = sum(1 for lst in em._broadcast_handlers.values()
+    n_input = sum(1 for lst in em.GetBroadcastHandlers().values()
                   for _d, q, _t in lst
                   if q == "engine.appc.input._OnKeyboardEvent_Dispatch")
 
@@ -212,13 +212,13 @@ def test_old_mission_handlers_go_and_kept_world_handlers_stay():
 
     assert mission_change.change(mission="_t.New") is True
 
-    func_dests = [d for lst in em._broadcast_handlers.values() for d, _q, _t in lst]
+    func_dests = [d for lst in em.GetBroadcastHandlers().values() for d, _q, _t in lst]
     assert mis not in func_dests
     assert any(d is menu for d in func_dests)
-    assert sum(1 for lst in em._broadcast_handlers.values()
+    assert sum(1 for lst in em.GetBroadcastHandlers().values()
                for _d, q, _t in lst
                if q == "engine.appc.input._OnKeyboardEvent_Dispatch") == n_input
-    wrappers = [w for lst in em._method_handlers.values() for w, _m, _t in lst]
+    wrappers = [w for lst in em.GetBroadcastMethodHandlers().values() for w, _m, _t in lst]
     assert w_music in wrappers and w_cond not in wrappers
 
 

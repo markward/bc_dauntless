@@ -593,34 +593,33 @@ def _validate_event_type(event_type, where: str) -> bool:
 
 
 class TGEventHandlerObject(TGObject):
-    def __init__(self):
-        super().__init__()
-        # {event_type: [qualified_handler_name, ...]}  (registration order)
-        self._handlers: dict[int, list[str]] = {}
-        # In-flight dispatch frames (one per nested ProcessEvent on this
-        # object) so CallNextHandler can advance the handler chain. Eager init
-        # so TGObject.__getattr__ never vends a truthy _Stub for it.
-        self._dispatch_stack: list = []
-
-    def AddPythonFuncHandlerForInstance(self, event_type: int, qualified_name: str) -> None:
-        _validate_event_type(event_type, "AddPythonFuncHandlerForInstance(%s)" % qualified_name)
-        self._handlers.setdefault(event_type, []).append(qualified_name)
-
-    def RemoveHandlerForInstance(self, event_type: int, qualified_name: str) -> None:
-        handlers = self._handlers.get(event_type, [])
-        if qualified_name in handlers:
-            handlers.remove(qualified_name)
-
-    def RemoveAllInstanceHandlers(self) -> None:
-        self._handlers.clear()
-
-    # ProcessEvent and CallNextHandler are C method descriptors
-    # (native/src/host/event_bus.h; their docstrings are in
-    # engine/appc/c_getters.py's _event_bus()). The frozen Python bodies are
+    # The object's handler tables (its instance handlers and in-flight
+    # dispatch frames; a wrapper's own method handlers too) are C++'s
+    # (native/src/host/event_bus.h, Stage 4d Task 5): an opaque table object
+    # set here by the first registration, never read or written from
+    # Python. The class default None: an object that never registers
+    # allocates nothing. Reach the tables through the public calls
+    # (AddPythonFuncHandlerForInstance, RemoveHandlerForInstance,
+    # RemoveAllInstanceHandlers, AddOldestPythonFuncHandlerForInstance,
+    # GetInstanceHandlers, GetAllInstanceHandlers, GetDispatchDepth),
+    # ProcessEvent and CallNextHandler: all C method descriptors (their
+    # docstrings are in engine/appc/c_getters.py's _event_bus() /
+    # _event_tables()). The frozen Python bodies are
     # tests/helpers/event_bus_oracle.py's.
+    _event_tables = None
 
 
 _c_getters.install(TGEventHandlerObject)
+
+
+def instance_handlers(obj, event_type) -> list:
+    """The qualified names registered on `obj` for `event_type`, oldest
+    first, through its public listing (GetInstanceHandlers, looked up on the
+    CLASS: a TGObject vends a stub for any missing name); [] for an object
+    that has none (not a TGEventHandlerObject, None, a _TopWindow). A test
+    double may define its own GetInstanceHandlers."""
+    get = getattr(type(obj), "GetInstanceHandlers", None)
+    return get(obj, event_type) if get is not None else []
 
 
 def TGEventHandlerObject_Cast(obj):
@@ -665,10 +664,8 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
         _hold_weakly(self)
         self._py_wrapper = None
         self._py_ref = None             # weakref to an owner (SetPyWrapper)
-        # Dict initialized eagerly because TGObject.__getattr__ returns a
-        # _Stub (not None) for missing attrs, so the lazy `getattr(..., None)`
-        # idiom would silently mis-route registrations into a throwaway Stub.
-        self._method_handlers: dict[int, list[str]] = {}
+        # Its own method handlers (AddPythonMethodHandlerForInstance) are in
+        # the C++ tables, as the base class's are.
         # Event types this wrapper has broadcast handlers for: where its
         # entries are to be pruned once a weakly held owner is freed.
         self._broadcast_types: set[int] = set()
@@ -711,13 +708,7 @@ class TGPythonInstanceWrapper(TGEventHandlerObject):
         ref = self._py_ref
         return ref is not None and ref() is None
 
-    def AddPythonMethodHandlerForInstance(self, event_type: int, method_name: str) -> None:
-        """Register a self-targeted method handler. Used by SDK conditions
-        that listen for events sent directly to the wrapper (e.g. timer
-        events) rather than broadcast across the bus."""
-        _validate_event_type(event_type, "AddPythonMethodHandlerForInstance(%s)" % method_name)
-        self._method_handlers.setdefault(event_type, []).append(method_name)
-
+    # AddPythonMethodHandlerForInstance, GetAllInstanceMethodHandlers,
     # ProcessEvent and CallNextHandler are C method descriptors
     # (native/src/host/event_bus.h), as on TGEventHandlerObject.
 
@@ -763,86 +754,29 @@ def _owner_freed_callback(wrapper):
     return freed
 
 
-_WeakRef = weakref.ref
-
-
-def _filter_target(stored):
-    return stored() if type(stored) is _WeakRef else stored
-
-
-# A handler list is pruned of dead entries on registration only once it
-# reaches this size and twice its size after the last prune (amortised
+# A method-handler list is pruned of dead entries on registration only once
+# it reaches this size and twice its size after the last prune (amortised
 # constant time per registration). Read at each registration by the C
 # AddBroadcastPythonMethodHandler (native/src/host/event_bus.h; spec 4d R5).
 _PRUNE_FLOOR = 32
 
 
-class _HandlerList(list):
-    """One event type's method-handler list, carrying the dedupe index that
-    AddBroadcastPythonMethodHandler reads instead of walking the list.
-
-    `_dedupe` is [length, {key: entry}, length at last prune] or None. It is
-    valid only while the list still has that length: code outside the event
-    manager filters these lists in place (mission_change's
-    _drop_event_handlers), and any such change rebuilds it on the next
-    registration. It lives on the list, not the manager, so clearing
-    `_method_handlers` frees the index with the entries."""
-    __slots__ = ("_dedupe",)
-
-    def __init__(self, *args):
-        super().__init__(*args)
-        self._dedupe = None
-
-
-def _reindex(handlers: "_HandlerList") -> list:
-    keys = {}
-    for h in handlers:
-        key = _handler_key(h)
-        if key is not None and key not in keys:
-            keys[key] = h           # the first occurrence: the one that runs
-    dedupe = [len(handlers), keys, len(handlers)]
-    handlers._dedupe = dedupe
-    return dedupe
-
-
-def _handler_key(entry):
-    """The dedupe-index key of a stored (wrapper, method, filter) entry:
-    (id(wrapper), method, id(filter target) or None). None for an entry
-    whose filter is already freed: it can never match a registration."""
-    target = _filter_target(entry[2])
-    if target is None:
-        if entry[2] is not None:
-            return None
-        return (id(entry[0]), entry[1], None)
-    return (id(entry[0]), entry[1], id(target))
-
-
 class TGEventManager(TGObject):
-    def __init__(self):
-        super().__init__()
-        # {event_type: [(dest_obj, qualified_name, target), ...]}
-        self._broadcast_handlers: dict[
-            int, list[tuple["TGEventHandlerObject", str, object]]] = {}
-        # {event_type: [(wrapper, method_name, filter), ...]}; `filter` is
-        # None, a weakref to the destination object, or the object itself
-        # when it cannot be weakly referenced (the C registration,
-        # native/src/host/event_bus.h). Eager init —
-        # see TGPythonInstanceWrapper note about TGObject.__getattr__ stubs.
-        self._method_handlers: dict[
-            int, list[tuple["TGPythonInstanceWrapper", str, object]]
-        ] = {}
-
-    # AddBroadcastPythonFuncHandler, AddBroadcastPythonMethodHandler and
-    # RemoveBroadcastHandler (also RemoveBroadcastHandlerForInstance) are C
-    # method descriptors (native/src/host/event_bus.h; their docstrings are
-    # in engine/appc/c_getters.py's _event_bus()). They keep reading and
-    # mutating the tables above, and the dedupe index on each
-    # _HandlerList, exactly as their Python bodies did; the frozen bodies
-    # are tests/helpers/event_bus_oracle.py's.
-
-    # AddEvent is a C method descriptor (native/src/host/event_bus.h): the
-    # dispatch, the freed-owner sweep and the dead-handler drop it ran are
-    # C; their frozen Python bodies are tests/helpers/event_bus_oracle.py's.
+    # The broadcast tables ({event_type: [(dest, qualified_name, filter),
+    # ...]} for func handlers, {event_type: [(wrapper, method_name, filter),
+    # ...]} for method handlers, each method list with its dedupe index) are
+    # C++'s (native/src/host/event_bus.h, Stage 4d Task 5): an opaque table
+    # object set here by the first registration, the class default None.
+    # Reach them through the public calls: AddBroadcastPythonFuncHandler,
+    # AddBroadcastPythonMethodHandler, RemoveBroadcastHandler (also
+    # RemoveBroadcastHandlerForInstance), RemoveAllBroadcastHandlers,
+    # RemoveBroadcastHandlersIf, GetBroadcastHandlers,
+    # GetBroadcastMethodHandlers, GetBroadcastMethodIndex, and AddEvent (the
+    # dispatch, the freed-owner sweep and the dead-handler drop): all C
+    # method descriptors (their docstrings are in engine/appc/c_getters.py's
+    # _event_bus() / _event_tables()). The frozen Python bodies are
+    # tests/helpers/event_bus_oracle.py's.
+    _event_tables = None
 
     @staticmethod
     def _log_broadcast_failure(handler_desc: str, event: TGEvent) -> None:

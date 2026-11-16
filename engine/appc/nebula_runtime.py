@@ -31,10 +31,9 @@ def _fire(event_type, nebula, ship):
 
 def _ignores_env_damage(ship):
     """Check if ship has registered IgnoreEvent for ET_ENVIRONMENT_DAMAGE."""
-    handlers = getattr(ship, "_handlers", None)
-    if not handlers:
-        return False
-    return "MissionLib.IgnoreEvent" in handlers.get(App.ET_ENVIRONMENT_DAMAGE, [])
+    from engine.appc.events import instance_handlers
+    return "MissionLib.IgnoreEvent" in instance_handlers(
+        ship, App.ET_ENVIRONMENT_DAMAGE)
 
 
 # ── Environmental damage, as the original exe applies it ─────────────────────

@@ -40,10 +40,15 @@ filter's id reused) happens exactly where the sequence asks for it.
 TABLE ACCESS: the handler tables are read ONLY by :func:`tables_view`, cleared
 only by :func:`reset_tables`, saved/restored by :func:`_save_tables` /
 :func:`_restore_tables`, and mutated from outside the bus only by the
-``outside_*`` functions (the shapes engine code uses today: mission_change /
+``outside_*`` functions (the shapes engine code uses: mission_change /
 ai_teardown filters, warp_button's engine-step insert). Mark's ruling
-(2026-11-15, spec R1): the tables move into C++ in a later task, which
-redirects these few functions to public calls without touching the fuzzer.
+(2026-11-15, spec R1): the tables are C++'s (Task 5). Each of these functions
+works in BOTH modes: under the oracle (``event_bus_oracle.active()``) it reads
+and mutates the oracle's own private Python tables exactly as engine code
+mutated the old ones in place; live, it goes through the public calls
+(GetBroadcastHandlers, RemoveBroadcastHandlersIf,
+AddOldestPythonFuncHandlerForInstance ...), so the fuzz proves each call
+against the in-place shape it replaced.
 
 Every run leaves nothing behind: tables, ``_freed_*``, the sweep/prune
 constants, the undefined-event-type records, stub telemetry, gc state, the
@@ -236,6 +241,53 @@ class _EqSpy(str):
     __hash__ = str.__hash__
 
 
+class _EqBoom(str):
+    """A name whose == (the bus asks it: a subclass's reflected __eq__ wins)
+    raises (mode "raise") or, once, removes another registration while the
+    scan is under way (mode "mutate": a remove walks the LIVE list). Task 4
+    review probe."""
+    mode = None
+
+    def __eq__(self, other):
+        mode = _EqBoom.mode
+        if mode == "raise":
+            raise ValueError("eq")
+        if mode == "mutate":
+            _EqBoom.mode = None
+            _mgr().RemoveBroadcastHandler(1001, _W.W[0], "m0")
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+class _HashBoom(str):
+    """A method name whose __hash__ raises on its `fail_at`-th call (counted
+    from `n`), so a registration fails part way: before the index lookup,
+    after the append and before the index write, and so on. Task 4 review
+    probe."""
+    n = 0
+    fail_at = 0
+
+    def __hash__(self):
+        _HashBoom.n += 1
+        if _HashBoom.n == _HashBoom.fail_at:
+            raise KeyError("hash")
+        return str.__hash__(self)
+
+    __eq__ = str.__eq__
+
+
+class _Flip:
+    """Truthy on its first truth test, falsy on every later one."""
+
+    def __init__(self):
+        self.n = 0
+
+    def __bool__(self):
+        self.n += 1
+        return self.n == 1
+
+
 def _handle(x, tok):
     """How the harness remembers a registration argument without keeping
     it alive (a strong record would make every freed filter immortal),
@@ -325,19 +377,36 @@ def _wrapper_subclasses():
     return cls
 
 
+def _flip_wrapper_class():
+    """A wrapper whose _owner_gone answers a _Flip: the bus's dead test of a
+    found dedupe entry must use the SECOND truth test of that answer, as
+    the bytecode's `not _handler_dead(found)` did (Task 3 review Minor 6)."""
+    cls = _classes.get("flip")
+    if cls is None:
+        events = _events()
+
+        class _FlipWrapper(events.TGPythonInstanceWrapper):
+            def _owner_gone(self):
+                return _Flip()
+
+        cls = _classes["flip"] = _FlipWrapper
+    return cls
+
+
 # -- the only code that touches the handler tables ---------------------------
 
 def _filter_view(stored, tok):
     if stored is None:
         return None
-    if type(stored) is _events()._WeakRef:
+    if type(stored) is weakref.ref:
         target = stored()
         return ("w", "dead" if target is None else tok(target))
     return ("s", tok(stored))
 
 
-def _dedupe_view(handlers, tok, tok_id):
-    d = getattr(handlers, "_dedupe", None)
+def _dedupe_view(d, tok, tok_id):
+    """A method list's dedupe index, `[length, {key: entry}, length at last
+    prune]` (or None), as plain values in the index's own order."""
     if d is None:
         return None
     keys = []
@@ -349,50 +418,75 @@ def _dedupe_view(handlers, tok, tok_id):
     return (d[0], keys, d[2])
 
 
+def _raw_tables(objects):
+    """(func table, method table, {type: dedupe index}, [(obj, instance
+    table, dispatch depth, wrapper method table or None)]): the oracle's
+    private tables as they are, or copies through the live public calls."""
+    events = _events()
+    mgr = _mgr()
+    wrapper_cls = events.TGPythonInstanceWrapper
+    if _oracle.active():
+        func, method = mgr._broadcast_handlers, mgr._method_handlers
+        index = {t: getattr(lst, "_dedupe", None) for t, lst in method.items()}
+        inst = [(o, o._handlers, len(o._dispatch_stack),
+                 o._method_handlers if isinstance(o, wrapper_cls) else None)
+                for o in objects]
+        return func, method, index, inst
+    method = mgr.GetBroadcastMethodHandlers()
+    index = {t: mgr.GetBroadcastMethodIndex(t) for t in method}
+    inst = [(o, o.GetAllInstanceHandlers(), o.GetDispatchDepth(),
+             o.GetAllInstanceMethodHandlers() if isinstance(o, wrapper_cls)
+             else None)
+            for o in objects]
+    return mgr.GetBroadcastHandlers(), method, index, inst
+
+
 def tables_view(tok, tok_id, objects):
     """Every handler table as plain values: the manager's func and method
     broadcast tables (with the dedupe index) and, per object of `objects`,
     its instance handlers, wrapper method handlers, broadcast types and
     dispatch depth. THE one reader of the tables (see the module doc)."""
-    events = _events()
-    mgr = _mgr()
+    func_t, method_t, index, inst_t = _raw_tables(objects)
     func = [(tok(t), [(tok(d), tok(n), _filter_view(f, tok)) for d, n, f in lst])
-            for t, lst in mgr._broadcast_handlers.items()]
+            for t, lst in func_t.items()]
     method = []
-    for t, lst in mgr._method_handlers.items():
+    for t, lst in method_t.items():
         method.append((tok(t), {
-            "kind": "HL" if type(lst) is events._HandlerList else type(lst).__name__,
             "entries": [(tok(w), tok(m), _filter_view(f, tok)) for w, m, f in lst],
-            "dedupe": _dedupe_view(lst, tok, tok_id),
+            "dedupe": _dedupe_view(index[t], tok, tok_id),
         }))
     inst = []
-    for o in objects:
-        d = vars(o)
+    for o, handlers, depth, methods in inst_t:
         row = {
             "handlers": [(tok(t), [tok(n) for n in names])
-                         for t, names in d["_handlers"].items()],
-            "frames": len(d["_dispatch_stack"]),
+                         for t, names in handlers.items()],
+            "frames": depth,
         }
-        if "_method_handlers" in d:
+        if methods is not None:
             row["methods"] = [(tok(t), [tok(n) for n in names])
-                              for t, names in d["_method_handlers"].items()]
-            row["btypes"] = sorted(str(tok(t)) for t in d["_broadcast_types"])
+                              for t, names in methods.items()]
+            row["btypes"] = sorted(str(tok(t))
+                                   for t in vars(o)["_broadcast_types"])
         inst.append((tok(o), row))
     return {"func": func, "method": method, "inst": inst}
 
 
 def table_objects():
-    """The manager's table objects, for an identity check that a run put
-    back what it found."""
-    mgr = _mgr()
-    return (mgr._broadcast_handlers, mgr._method_handlers)
+    """The live manager's table object (its opaque C++ handle, or None), for
+    an identity check that a run put back what it found."""
+    return (vars(_mgr()).get("_event_tables"),)
 
 
 def reset_tables():
-    """Clear the manager's handler tables (fresh, empty)."""
+    """Empty the manager's handler tables: the oracle's private ones made
+    fresh; live, the manager's C++ handle dropped (the class default None:
+    no tables), so a saved handle can be put back whole."""
     mgr = _mgr()
-    mgr._broadcast_handlers = {}
-    mgr._method_handlers = {}
+    if _oracle.active():
+        mgr._broadcast_handlers = {}
+        mgr._method_handlers = {}
+    else:
+        vars(mgr).pop("_event_tables", None)
 
 
 def _save_tables():
@@ -401,13 +495,22 @@ def _save_tables():
 
 def _restore_tables(saved):
     mgr = _mgr()
-    mgr._broadcast_handlers, mgr._method_handlers = saved
+    (handle,) = saved
+    if handle is None:
+        vars(mgr).pop("_event_tables", None)
+    else:
+        vars(mgr)["_event_tables"] = handle
 
 
 def outside_drop(obj):
     """mission_change._drop_event_handlers / ai_teardown's shape: drop every
-    broadcast entry naming `obj`, filtering each list in place."""
+    broadcast entry naming `obj`, filtering each list in place (live:
+    RemoveBroadcastHandlersIf, which does exactly that)."""
     mgr = _mgr()
+    if not _oracle.active():
+        mgr.RemoveBroadcastHandlersIf(funcs=lambda d, _n: d is obj,
+                                      methods=lambda w, _m: w is obj)
+        return
     for handlers in mgr._broadcast_handlers.values():
         handlers[:] = [h for h in handlers if h[0] is not obj]
     for handlers in list(mgr._method_handlers.values()):
@@ -416,8 +519,12 @@ def outside_drop(obj):
 
 def outside_insert_first(obj, et, name):
     """warp_button.ensure_engine_step's shape: make `name` the OLDEST
-    instance handler of `et` on `obj`."""
-    chain = vars(obj)["_handlers"].setdefault(et, [])
+    instance handler of `et` on `obj` (live:
+    AddOldestPythonFuncHandlerForInstance)."""
+    if not _oracle.active():
+        obj.AddOldestPythonFuncHandlerForInstance(et, name)
+        return
+    chain = obj._handlers.setdefault(et, [])
     if name in chain:
         chain.remove(name)
     chain.insert(0, name)
@@ -839,6 +946,19 @@ class World:
         from engine.core.ids import get_object_by_id
         self.trace.append(("released",
                            get_object_by_id(vars(ev)["_obj_id"]) is None))
+
+    def attempt(self, label, fn):
+        """Call `fn` (a registration or removal made by a named case),
+        record its result and the tables after it."""
+        try:
+            value = fn()
+        except Exception as e:
+            self.trace.append(("result", label, "raise") + _exc(e))
+        else:
+            self.trace.append(("result", label, "ok", value))
+        self.trace.append(("tables", label,
+                           tables_view(self.tok, self.tok_id,
+                                       self.handler_objects())))
 
     def outside_drop_any(self):
         named = [_resolve(h[1]) for k, h in self.registered
@@ -1903,6 +2023,103 @@ def case_spy_reads(w):
     w.post(w.event(T, w.O[0], spy=True))
     w.passes(w.event(T, w.O[0], spy=True))
     w.process(w.W[0], w.event(T, w.W[0], spy=True))
+
+
+@_case
+def case_remove_eq_raises_or_mutates(w):
+    """A name's == raising mid-scan propagates (nothing removed); one that
+    removes another entry mid-scan shifts the live list under the walk, and
+    the dedupe index follows both removals (Task 4 review probe)."""
+    mgr = _mgr()
+    for i in range(4):
+        mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m%d" % i,
+                                            w.X[0] if i % 2 else None)
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0), w.X[0])
+    try:
+        _EqBoom.mode = "raise"
+        w.attempt("remove:eq-raises", lambda: mgr.RemoveBroadcastHandler(
+            T, w.W[0], _EqBoom("m1"), w.X[0]))
+        _EqBoom.mode = "mutate"
+        w.attempt("remove:eq-mutates", lambda: mgr.RemoveBroadcastHandler(
+            T, w.W[0], _EqBoom("m3"), w.X[0]))
+    finally:
+        _EqBoom.mode = None
+    w.attempt("add:after", lambda: mgr.AddBroadcastPythonMethodHandler(
+        T, w.W[0], "m1", w.X[0]))
+    w.post(w.event(T, w.X[0]))
+
+
+@_case
+def case_hash_raises_mid_add(w):
+    """A method name whose hash raises at the 1st, 2nd and 3rd hash of a
+    registration (the index lookup; the index write after the append; a
+    rebuild), then a re-add over whatever index that left (Task 4 review
+    probe)."""
+    mgr = _mgr()
+    for i in range(3):
+        mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m%d" % i,
+                                            w.X[0] if i % 2 else None)
+    try:
+        for fail_at in (1, 2, 3):
+            _HashBoom.n = 0
+            _HashBoom.fail_at = fail_at
+            name = _HashBoom("h%d" % fail_at)
+            w.attempt("add:hash-%d" % fail_at,
+                      lambda: mgr.AddBroadcastPythonMethodHandler(
+                          T, w.W[0], name, w.X[1]))
+    finally:
+        _HashBoom.fail_at = 0
+    w.attempt("add:again", lambda: mgr.AddBroadcastPythonMethodHandler(
+        T, w.W[0], "m0"))
+    w.post(w.event(T, w.X[1]))
+
+
+@_case
+def case_owner_gone_truthy_then_falsy(w):
+    """A found dedupe entry whose wrapper's _owner_gone answer is truthy
+    once, then falsy: its second truth test decides (Task 3 review Minor
+    6), so the second registration is kept once, not appended."""
+    mgr = _mgr()
+    fw = w.stamp(_flip_wrapper_class()(), "WF")
+    fw.SetPyWrapper(w.P[3])
+    w.attempt("add:first", lambda: mgr.AddBroadcastPythonMethodHandler(
+        1002, fw, "m0"))
+    w.attempt("add:again", lambda: mgr.AddBroadcastPythonMethodHandler(
+        1002, fw, "m0"))
+    w.post(w.event(1002, None))
+
+
+@_case
+def case_index_fooled_by_equal_length(w):
+    """The index is trusted while the list keeps its recorded length: a
+    failed registration (appended, index never written) then an outside
+    drop of one entry brings the length back, so the stale index is
+    trusted, misses the unindexed entry and lets a DUPLICATE in. A rebuild
+    keeps the FIRST occurrence of a key (the one that runs), which the
+    remove of that first entry then drops from the index."""
+    events = _events()
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m1")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m2")
+    try:
+        _HashBoom.n = 0
+        _HashBoom.fail_at = 2           # after the append, at the index write
+        w.attempt("add:half", lambda: mgr.AddBroadcastPythonMethodHandler(
+            T, w.W[0], _HashBoom("h"), w.X[1]))
+    finally:
+        _HashBoom.fail_at = 0
+    outside_drop(w.W[1])                # the length is back to the index's
+    w.attempt("add:duplicate", lambda: mgr.AddBroadcastPythonMethodHandler(
+        T, w.W[0], "h", w.X[1]))
+    w.attempt("remove:m1", lambda: mgr.RemoveBroadcastHandler(
+        T, w.W[0], "m1"))
+    events._PRUNE_FLOOR = 1             # the next add prunes and rebuilds
+    w.attempt("add:rebuild", lambda: mgr.AddBroadcastPythonMethodHandler(
+        T, w.W[0], "m3"))
+    w.attempt("remove:h", lambda: mgr.RemoveBroadcastHandler(
+        T, w.W[0], "h", w.X[1]))
+    w.post(w.event(T, w.X[1]))
 
 
 # -- recursion depth -------------------------------------------------------

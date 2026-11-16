@@ -28,12 +28,12 @@ def game_context():
     _set_current_game(game)
     App.g_kTimerManager._time = 0.0
     App.g_kTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     yield game, episode, mission
     _set_current_game(None)
     App.g_kTimerManager._time = 0.0
     App.g_kTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     for key in [k for k in sys.modules if k.startswith(_M3_PREFIXES)]:
         del sys.modules[key]
 
@@ -48,7 +48,7 @@ def test_broadcast_handlers_registered(game_context):
     _, _, mission = game_context
     import Custom.Tutorial.Episode.M3Gameflow.M3Gameflow as M3
     M3.SetupEventHandlers(mission)
-    handlers = App.g_kEventManager._broadcast_handlers
+    handlers = App.g_kEventManager.GetBroadcastHandlers()
     assert App.ET_ENTERED_SET in handlers
     assert App.ET_OBJECT_EXPLODING in handlers
 

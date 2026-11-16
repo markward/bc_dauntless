@@ -105,7 +105,8 @@ def CommunicateToReport(pMenu, pEvent):
     menu, matching BC where officers without a report say exactly that.
     """
     import App
-    if pMenu._handlers.get(App.ET_REPORT):
+    from engine.appc.events import instance_handlers
+    if instance_handlers(pMenu, App.ET_REPORT):
         evt = App.TGIntEvent_Create()
         evt.SetEventType(App.ET_REPORT)
         evt.SetInt(0)

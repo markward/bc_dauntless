@@ -40,8 +40,8 @@ def captured():
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_PLAYER_TORPEDO_TYPE_CHANGED, object(), __name__ + "._collect")
     yield seen
-    App.g_kEventManager._broadcast_handlers.pop(
-        App.ET_PLAYER_TORPEDO_TYPE_CHANGED, None)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(
+        App.ET_PLAYER_TORPEDO_TYPE_CHANGED, methods=False)
 
 
 def _two_type_ship():

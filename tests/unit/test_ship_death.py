@@ -562,7 +562,7 @@ def test_exploding_reaches_broadcast_func_handler_with_destination():
         assert fired["dest_name"] == "Debris3"
     finally:
         App.g_kEventManager.RemoveAllInstanceHandlers()
-        App.g_kEventManager._broadcast_handlers.clear()
+        App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
         del mod._on_exploding
 
 

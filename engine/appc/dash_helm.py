@@ -89,7 +89,8 @@ def _ensure_handler(menu) -> None:
     ET_ALL_STOP handler later is re-overtaken on the next sync. The chain is
     only READ here, to skip the churn when we are already newest."""
     import App
-    chain = menu.__dict__.get("_handlers", {}).get(App.ET_ALL_STOP, [])
+    from engine.appc.events import instance_handlers
+    chain = instance_handlers(menu, App.ET_ALL_STOP)
     if chain and chain[-1] == _HANDLER:
         return
     menu.RemoveHandlerForInstance(App.ET_ALL_STOP, _HANDLER)
@@ -119,7 +120,8 @@ def _ensure_heading_entry(menu):
     entry = App.STButton_CreateW(WARP_ON_HEADING_LABEL, evt)
     menu.InsertChildAfter(entry, App.SortedRegionMenu_GetWarpButton())
     menu.__dict__["_heading_entry"] = entry
-    if _HEADING_HANDLER not in menu.__dict__.get("_handlers", {}).get(et, []):
+    from engine.appc.events import instance_handlers
+    if _HEADING_HANDLER not in instance_handlers(menu, et):
         menu.AddPythonFuncHandlerForInstance(et, _HEADING_HANDLER)
     return entry
 

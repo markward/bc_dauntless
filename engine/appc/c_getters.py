@@ -436,6 +436,85 @@ def _event_bus() -> tuple:
                remove),
         mgr + ("RemoveBroadcastHandlerForInstance",
                "TGEventManager.RemoveBroadcastHandler", remove),
+    ) + _event_tables()
+
+
+def _event_tables() -> tuple:
+    """The handler tables' public calls (Stage 4d Task 5, spec R1): the
+    tables are C++'s (native/src/host/event_bus.h), and every engine site and
+    test reaches them only through these. Each is the in-place mutation of
+    the old Python table it replaced; the listings return copies."""
+    obj = ("engine.appc.events", "TGEventHandlerObject")
+    wrapper = ("engine.appc.events", "TGPythonInstanceWrapper")
+    mgr = ("engine.appc.events", "TGEventManager")
+    return (
+        obj + ("AddPythonFuncHandlerForInstance",
+               "TGEventHandlerObject.AddPythonFuncHandlerForInstance",
+               "Register `qualified_name` ('module.function') as this "
+               "object's newest\nhandler of `event_type`: ProcessEvent's "
+               "LIFO chain runs it first\n(native/src/host/event_bus.h)."),
+        obj + ("RemoveHandlerForInstance",
+               "TGEventHandlerObject.RemoveHandlerForInstance",
+               "Remove the first handler of `event_type` named == "
+               "`qualified_name`\n(none: nothing happens)."),
+        obj + ("RemoveAllInstanceHandlers",
+               "TGEventHandlerObject.RemoveAllInstanceHandlers",
+               "Remove every instance handler of this object."),
+        obj + ("AddOldestPythonFuncHandlerForInstance",
+               "TGEventHandlerObject.AddOldestPythonFuncHandlerForInstance",
+               "Make `qualified_name` the OLDEST handler of `event_type` "
+               "(the LIFO\nchain runs it last), moving an earlier "
+               "registration of it there.\nThe engine's warp step sits at "
+               "the bottom of the Warp button's chain\nthis way "
+               "(engine/appc/warp_button.py)."),
+        obj + ("GetInstanceHandlers",
+               "TGEventHandlerObject.GetInstanceHandlers",
+               "A new list of this object's handler names for `event_type`, "
+               "oldest\nfirst ([] for none)."),
+        obj + ("GetAllInstanceHandlers",
+               "TGEventHandlerObject.GetAllInstanceHandlers",
+               "A copy of this object's instance handlers: {event_type: "
+               "[qualified\nname, ...]}, in registration order."),
+        obj + ("GetDispatchDepth", "TGEventHandlerObject.GetDispatchDepth",
+               "How many ProcessEvent dispatches are in flight on this "
+               "object."),
+        wrapper + ("AddPythonMethodHandlerForInstance",
+                   "TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance",
+                   "Register a self-targeted method handler. Used by SDK "
+                   "conditions\nthat listen for events sent directly to the "
+                   "wrapper (e.g. timer\nevents) rather than broadcast across "
+                   "the bus."),
+        wrapper + ("GetAllInstanceMethodHandlers",
+                   "TGPythonInstanceWrapper.GetAllInstanceMethodHandlers",
+                   "A copy of the wrapper's own method handlers: {event_type: "
+                   "[method\nname, ...]}."),
+        mgr + ("GetBroadcastHandlers", "TGEventManager.GetBroadcastHandlers",
+               "A copy of the func broadcast handlers: {event_type: [(dest, "
+               "qualified_name,\nfilter), ...]}, oldest first. `filter` is "
+               "None, a weakref.ref to the\nfilter object, or the object "
+               "itself when it cannot be weakly referenced."),
+        mgr + ("GetBroadcastMethodHandlers",
+               "TGEventManager.GetBroadcastMethodHandlers",
+               "A copy of the method broadcast handlers: {event_type: "
+               "[(wrapper,\nmethod_name, filter), ...]}, oldest first."),
+        mgr + ("GetBroadcastMethodIndex",
+               "TGEventManager.GetBroadcastMethodIndex",
+               "The dedupe index of `event_type`'s method handlers, "
+               "`(length, {key:\nentry}, length at last prune)` (a copy), or "
+               "None. Tests and the\ndifferential only."),
+        mgr + ("RemoveAllBroadcastHandlers",
+               "TGEventManager.RemoveAllBroadcastHandlers",
+               "RemoveAllBroadcastHandlers(*event_types, funcs=True, "
+               "methods=True)\n\nWith no type, remove every broadcast "
+               "handler; with types, those\ntypes' handlers. funcs=False / "
+               "methods=False leaves that table alone."),
+        mgr + ("RemoveBroadcastHandlersIf",
+               "TGEventManager.RemoveBroadcastHandlersIf",
+               "RemoveBroadcastHandlersIf(funcs=None, methods=None)\n\n"
+               "Remove every func handler for which funcs(dest, "
+               "qualified_name) is\ntrue and every method handler for which "
+               "methods(wrapper, method_name)\nis true, in place (a dispatch "
+               "in progress keeps its snapshot)."),
     )
 
 

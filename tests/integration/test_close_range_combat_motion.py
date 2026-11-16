@@ -37,8 +37,7 @@ def game_context():
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
     # Reset timers so each test starts from game_time=0.
     App.g_kTimerManager._time = 0.0
     App.g_kRealtimeTimerManager._time = 0.0

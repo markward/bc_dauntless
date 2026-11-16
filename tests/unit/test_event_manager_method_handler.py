@@ -208,7 +208,7 @@ def test_discarded_owner_stops_receiving_and_its_handler_is_dropped():
         del owner
         _post(mgr)
         assert calls == [42]
-        assert mgr._method_handlers[42] == []
+        assert mgr.GetBroadcastMethodHandlers()[42] == []
     finally:
         gc.enable()
 
@@ -226,10 +226,10 @@ def test_dead_owners_never_pile_up_as_new_handlers_register():
         for _ in range(500):
             _Owner(mgr, calls)         # each discarded at once
         keeper = _Owner(mgr, calls)
-        assert len(mgr._method_handlers[42]) <= events._PRUNE_FLOOR
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) <= events._PRUNE_FLOOR
         _post(mgr)
         assert calls == [42]
-        assert len(mgr._method_handlers[42]) == 1
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) == 1
         del keeper
     finally:
         gc.enable()
@@ -317,14 +317,14 @@ def test_handler_whose_target_was_freed_is_dropped():
                 42, listener.pEventHandler, "Hit", d)
         del d, dead                     # all five freed at once
         mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", live)
-        assert len(mgr._method_handlers[42]) == 6, "premise: no add pruned"
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) == 6, "premise: no add pruned"
         evt = TGEvent_Create()
         evt.SetEventType(42)
         evt.SetDestination(live)
         mgr.AddEvent(evt)
         assert listener.calls == 1
-        assert len(mgr._method_handlers[42]) == 1
-        assert events._filter_target(mgr._method_handlers[42][0][2]) is live
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) == 1
+        assert mgr.GetBroadcastMethodHandlers()[42][0][2]() is live  # weak
     finally:
         gc.enable()
 
@@ -343,7 +343,7 @@ def test_target_filter_does_not_keep_the_target_alive():
         assert ref() is None
         _post(mgr)                      # an untargeted event never matched it
         assert listener.calls == 0
-        assert mgr._method_handlers[42] == []
+        assert mgr.GetBroadcastMethodHandlers()[42] == []
     finally:
         gc.enable()
 
@@ -355,9 +355,9 @@ def test_remove_matches_a_live_target():
     mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", a)
     mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", b)
     mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", a)
-    assert len(mgr._method_handlers[42]) == 2
+    assert len(mgr.GetBroadcastMethodHandlers()[42]) == 2
     mgr.RemoveBroadcastHandler(42, listener.pEventHandler, "Hit", a)
-    assert len(mgr._method_handlers[42]) == 1
+    assert len(mgr.GetBroadcastMethodHandlers()[42]) == 1
     for dest in (a, b):
         evt = TGEvent_Create()
         evt.SetEventType(42)
