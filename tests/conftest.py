@@ -1743,6 +1743,15 @@ def _reset_leakable_engine_globals_body():
         _ai_driver._DISPATCH_BY_TYPE.clear()
     except Exception:
         pass
+    # The AI walk's TEST-ONLY phase-key hook (Stage 5a Task 5,
+    # aitree_set_phase_key_fn): k1_fight._deterministic_loop sets it and its
+    # MonkeyPatch clears it; a test that set it by hand must not hand it on.
+    try:
+        import _dauntless_host as _h_phase
+        if hasattr(_h_phase, "aitree_set_phase_key_fn"):
+            _h_phase.aitree_set_phase_key_fn(None)
+    except ImportError:
+        pass
     # Pending timers on the game-time and wall-clock timer managers. A test that
     # loads a mission and plays a TGSequence (e.g. E1M2's ScanComplete dialogue,
     # which schedules deferred EnableScanMenu / clear-flag actions) leaves live

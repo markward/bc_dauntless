@@ -787,7 +787,11 @@ def _deterministic_loop(mp):
 
     * ai_optimized._phase_key keys the avoidance preprocessor's first-reschedule
       phase on ship.GetObjID(), a process-wide counter (a second load's ships
-      get other ids, so other phases): keyed on the ship's name instead."""
+      get other ids, so other phases): keyed on the ship's name instead. The
+      Python patch is what the oracle arm (and any Python caller) sees; the
+      native walk computes the factor in C and sees only its TEST-ONLY hook
+      (aitree_set_phase_key_fn, Stage 5a Task 5), so both are set, and the
+      MonkeyPatch's undo clears the hook (_PhaseKeyHook)."""
     import zlib
     from engine.appc import ai_optimized
 
@@ -797,6 +801,25 @@ def _deterministic_loop(mp):
         return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
 
     mp.setattr(ai_optimized, "_phase_key", phase_key)
+    mp.setattr(PHASE_KEY_HOOK, "fn", phase_key)
+
+
+class _PhaseKeyHook:
+    """The native walk's phase-key test hook as an attribute, so a
+    MonkeyPatch sets it and its undo puts the previous value (None) back."""
+
+    @property
+    def fn(self):
+        import _dauntless_host as h
+        return h.aitree_phase_key_fn()
+
+    @fn.setter
+    def fn(self, value):
+        import _dauntless_host as h
+        h.aitree_set_phase_key_fn(value)
+
+
+PHASE_KEY_HOOK = _PhaseKeyHook()
 
 
 def _loop_setup(mp, env, owns_boundary=True):

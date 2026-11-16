@@ -1623,6 +1623,38 @@ int note_due_attr_stmt(const Ctx& c, PyObject* obj) {
     return r ? 0 : -1;
 }
 
+// `body()` run with `exc` as the exception being handled, as inside an
+// `except` block (PUSH_EXC_INFO ... POP_EXCEPT): `exc` is written into the
+// thread's topmost exc_info item and the item's previous value is put back
+// exactly afterwards (the report returns with the same item on top: every
+// frame and generator pops what it pushes). Not PyErr_Get/
+// SetHandledException: inside a generator whose own item is empty the
+// getter reads through to the outer item and the setter would then write
+// that into the generator's item, which it would carry past the outer
+// `except` (Task 4 review). `body` returns an owned result or nullptr.
+// Platform: `_PyErr_StackItem` is `{exc_value, previous_item}` and
+// `PyThreadState::exc_info` points at the topmost one on 3.11-3.14
+// (cpython/pystate.h, checked against the 3.11 and 3.14 headers); any
+// other build uses the public pair, exact except inside such a generator.
+template <class F>
+PyObject* while_handling(PyObject* exc, F&& body) {
+#if PY_VERSION_HEX >= 0x030B0000 && PY_VERSION_HEX < 0x030F0000
+    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
+    PyObject* prev = item->exc_value;  // owned by the item; taken over here
+    item->exc_value = Py_NewRef(exc);
+    PyObject* r = body();
+    Py_XSETREF(item->exc_value, prev);
+    return r;
+#else
+    PyObject* prev = PyErr_GetHandledException();
+    PyErr_SetHandledException(exc);
+    PyObject* r = body();
+    PyErr_SetHandledException(prev);
+    Py_XDECREF(prev);
+    return r;
+#endif
+}
+
 // The end of a script step (native App layer Stage 5a Task 4; our design):
 // `result` is what calling the SDK script entry point returned (owned, or
 // nullptr with the error set). This is `_run_script_step`'s `except
@@ -1643,27 +1675,13 @@ PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
     PyErr_NormalizeException(&t, &v, &tb);
     Ref type(t), exc(v), trace(tb != nullptr ? tb : Py_NewRef(Py_None));
     if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return nullptr;
-    // The thread's topmost exc_info item, saved and restored as is (an
-    // `except` block's PUSH_EXC_INFO / POP_EXCEPT). Not PyErr_Get/
-    // SetHandledException: inside a generator whose own item is empty the
-    // getter reads through to the outer item and the setter would then
-    // write that into the generator's item, which it would carry past the
-    // outer `except` (Task 4 review). [platform: CPython's exc_info stack]
-    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
-    PyObject* prev = item->exc_value;  // owned by the item; taken over here
-    item->exc_value = Py_NewRef(exc.get());
-    Ref r;
-    {
+    Ref r(while_handling(exc.get(), [&]() -> PyObject* {
         Ref fn(load_global(c.g, c.n->report_script_error));
-        if (fn) {
-            PyObject* exc_type = reinterpret_cast<PyObject*>(Py_TYPE(exc.get()));
-            PyObject* args[] = {ai, exc_type, exc.get(), trace.get()};
-            r = Ref(PyObject_Vectorcall(fn.get(), args, 4, nullptr));
-        }
-    }
-    // The report ran Python, but returns with the same item on top (every
-    // frame and generator pops what it pushes).
-    Py_XSETREF(item->exc_value, prev);
+        if (!fn) return nullptr;
+        PyObject* exc_type = reinterpret_cast<PyObject*>(Py_TYPE(exc.get()));
+        PyObject* args[] = {ai, exc_type, exc.get(), trace.get()};
+        return PyObject_Vectorcall(fn.get(), args, 4, nullptr);
+    }));
     if (!r) return nullptr;
     Py_RETURN_NONE;
 }
@@ -3505,15 +3523,48 @@ PyObject* phase_key(const Names* n, PyObject* node) {
     return PySequence_GetItem(box.get(), 0);
 }
 
+// The TEST-ONLY phase-key seam (`aitree_set_phase_key_fn`; precedent
+// `ai_memo_force_off`): when set, `phase_factor` calls it with the node,
+// where `_phase_factor` calls `_phase_key(node)`, and hashes its answer. A
+// patch of `ai_optimized._phase_key` itself is NOT seen by the walk (spec
+// R1); tests/helpers/k1_fight.py's `_deterministic_loop` sets both. None by
+// default; the conftest per-test reset clears it. Held for good while set.
+PyObject* g_phase_key_fn = nullptr;
+
 // `_phase_factor(node)`: the key through ai_optimized.py's avalanche, then
 // `((h % 16) + 1) / 16.0`. Owned float.
 PyObject* phase_factor(const Names* n, PyObject* node) {
-    Ref key(phase_key(n, node));
+    Ref key;
+    if (g_phase_key_fn != nullptr) {
+        Ref fn(Py_NewRef(g_phase_key_fn));
+        key = Ref(PyObject_CallOneArg(fn.get(), node));
+    } else {
+        key = Ref(phase_key(n, node));
+    }
     if (!key) return nullptr;
-    // (key * 2654435761) & 0xFFFFFFFF depends only on key mod 2**32.
-    const unsigned long long k = PyLong_AsUnsignedLongLongMask(key.get());
-    if (k == static_cast<unsigned long long>(-1) && PyErr_Occurred()) return nullptr;
-    uint32_t h = static_cast<uint32_t>((k & 0xFFFFFFFFull) * 2654435761ull);
+    // h = (key * 2654435761) & 0xFFFFFFFF: for an int, only key mod 2**32
+    // matters; anything else (a hook's answer) takes Python's operators.
+    unsigned long long k;
+    if (PyLong_Check(key.get())) {
+        k = PyLong_AsUnsignedLongLongMask(key.get());
+        if (k == static_cast<unsigned long long>(-1) && PyErr_Occurred()) return nullptr;
+        k = ((k & 0xFFFFFFFFull) * 2654435761ull) & 0xFFFFFFFFull;
+    } else {
+        Ref mul(PyLong_FromUnsignedLong(2654435761ul));
+        Ref mask(PyLong_FromUnsignedLong(0xFFFFFFFFul));
+        if (!mul || !mask) return nullptr;
+        Ref prod(PyNumber_Multiply(key.get(), mul.get()));
+        if (!prod) return nullptr;
+        Ref masked(PyNumber_And(prod.get(), mask.get()));
+        if (!masked) return nullptr;
+        if (!PyLong_Check(masked.get())) {
+            PyErr_SetString(PyExc_TypeError, "aitree: phase key hash is not an int");
+            return nullptr;
+        }
+        k = PyLong_AsUnsignedLongLongMask(masked.get());
+        if (k == static_cast<unsigned long long>(-1) && PyErr_Occurred()) return nullptr;
+    }
+    uint32_t h = static_cast<uint32_t>(k);
     h ^= h >> 15;
     h = static_cast<uint32_t>(static_cast<uint64_t>(h) * 2246822519ull);
     h ^= h >> 13;
@@ -3546,11 +3597,9 @@ PyObject* phased_update_body(const Names* n, PyObject* inst, PyObject* base, PyO
 // The step under `with frame_profiler.scope("ai.avoid"):` while
 // `frame_profiler._enabled` (read at call time) is true; with the profiler
 // off, no scope at all (our design: the off path's generator did nothing).
-// `base_borrowed` is the type's `_dauntless_avoid_base` (held here, as the
+// `base` is the type's `_dauntless_avoid_base`, held by the caller (as the
 // enclosing scope's cell held it).
-PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base_borrowed, PyObject* arg) {
-    Ref hold(Py_NewRef(base_borrowed));
-    PyObject* base = hold.get();
+PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base, PyObject* arg) {
     PyObject* fp = held_module(&g_frame_profiler, "engine.core.frame_profiler");
     if (fp == nullptr) return nullptr;
     int on;
@@ -3592,17 +3641,12 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base_borrowed,
     PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
     PyErr_Fetch(&t, &v, &tb);
     PyErr_NormalizeException(&t, &v, &tb);
-    if (tb != nullptr) PyException_SetTraceback(v, tb);
     Ref type(t), exc(v), trace(tb != nullptr ? tb : Py_NewRef(Py_None));
-    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
-    PyObject* prev = item->exc_value;
-    item->exc_value = Py_NewRef(exc.get());
-    Ref r;
-    {
+    if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return nullptr;
+    Ref r(while_handling(exc.get(), [&]() -> PyObject* {
         PyObject* args[] = {type.get(), exc.get(), trace.get()};
-        r = Ref(PyObject_Vectorcall(exit.get(), args, 3, nullptr));
-    }
-    Py_XSETREF(item->exc_value, prev);
+        return PyObject_Vectorcall(exit.get(), args, 3, nullptr);
+    }));
     if (!r) return nullptr;
     const int swallow = PyObject_IsTrue(r.get());
     if (swallow < 0) return nullptr;
@@ -3614,11 +3658,9 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base_borrowed,
 // `PhasedAvoidObstacles.GetNextUpdateTime(inst)` with no frame of ours:
 // `_dauntless_avoid_next` (the SDK's, captured at class build; None reads
 // 0.0), then the first-call-only phase latch in the instance's __dict__.
-// `next_fn` is borrowed. Owned.
+// `next_fn` (None or a callable) is held by the caller. Owned.
 PyObject* phased_next(const Names* n, PyObject* inst, PyObject* next_fn) {
-    Ref hold(next_fn != nullptr ? Py_NewRef(next_fn) : Py_NewRef(Py_None));
-    Ref delay(hold.get() != Py_None ? PyObject_CallOneArg(hold.get(), inst)
-                                    : Py_NewRef(n->fzero));
+    Ref delay(next_fn != Py_None ? PyObject_CallOneArg(next_fn, inst) : Py_NewRef(n->fzero));
     if (!delay) return nullptr;
     Ref state(PyObject_GetAttr(inst, n->dict));
     if (!state) return nullptr;
@@ -3640,13 +3682,20 @@ PyObject* phased_next(const Names* n, PyObject* inst, PyObject* next_fn) {
 enum class PreKind { kNone, kManagePower, kPhased };
 
 // The instance's kind by its type's flags (raw type lookups: nothing runs).
-PreKind pre_kind(const Names* n, PyObject* inst) {
+// For kPhased, `base` and `next` hold the type's `_dauntless_avoid_base` and
+// `_dauntless_avoid_next` (None when the latter is absent), owned, taken at
+// the decision so a later Python call cannot free them under the walk.
+PreKind pre_kind(const Names* n, PyObject* inst, Ref* base, Ref* next) {
     PyTypeObject* tp = Py_TYPE(inst);
     PyObject* wk = _PyType_Lookup(tp, n->walk_kind);  // borrowed
     if (wk != nullptr && PyUnicode_Check(wk) && PyUnicode_Compare(wk, n->manage_power) == 0)
         return PreKind::kManagePower;
-    if (_PyType_Lookup(tp, n->avoid_base) != nullptr) return PreKind::kPhased;
-    return PreKind::kNone;
+    PyObject* b = _PyType_Lookup(tp, n->avoid_base);  // borrowed
+    if (b == nullptr) return PreKind::kNone;
+    PyObject* nx = _PyType_Lookup(tp, n->avoid_next);  // borrowed
+    *base = Ref(Py_NewRef(b));
+    *next = Ref(Py_NewRef(nx != nullptr ? nx : Py_None));
+    return PreKind::kPhased;
 }
 
 // Is `method` the str "Update"? (getattr's name: a str equal to it.)
@@ -3814,8 +3863,10 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         // Stage 5a Task 5: our two preprocessor kinds (see pre_kind). The
         // method must be "Update"; ManagePower also needs both methods
         // un-shadowed, phased avoidance each one for its own half.
-        PreKind kind = is_update_method(n, f.method.get()) ? pre_kind(n, f.inst.get())
-                                                           : PreKind::kNone;
+        Ref avoid_base, avoid_next;
+        PreKind kind = is_update_method(n, f.method.get())
+                           ? pre_kind(n, f.inst.get(), &avoid_base, &avoid_next)
+                           : PreKind::kNone;
         bool fast_update = false;
         if (kind == PreKind::kManagePower) {
             for (PyObject* name : {n->update, n->get_next_update_time}) {
@@ -3853,16 +3904,12 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
                 if (!arg) {
                     raw = nullptr;
                 } else if (fast_update) {
-                    raw = phased_update(n, f.inst.get(),
-                                        _PyType_Lookup(Py_TYPE(f.inst.get()), n->avoid_base),
-                                        arg.get());
+                    raw = phased_update(n, f.inst.get(), avoid_base.get(), arg.get());
                 } else {
                     raw = PyObject_CallOneArg(f.bound.get(), arg.get());
                 }
             } else if (fast_update) {
-                raw = phased_update(n, f.inst.get(),
-                                    _PyType_Lookup(Py_TYPE(f.inst.get()), n->avoid_base),
-                                    nullptr);
+                raw = phased_update(n, f.inst.get(), avoid_base.get(), nullptr);
             } else {
                 raw = PyObject_CallNoArgs(f.bound.get());
             }
@@ -3919,8 +3966,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         if (kind == PreKind::kManagePower) {
             f.nxt = Ref(Py_NewRef(n->fthree));
         } else if (fast_next) {
-            Ref v(phased_next(n, f.inst.get(),
-                              _PyType_Lookup(Py_TYPE(f.inst.get()), n->avoid_next)));
+            Ref v(phased_next(n, f.inst.get(), avoid_next.get()));
             if (!v) return nullptr;
             f.nxt = std::move(v);
         } else {
@@ -4414,6 +4460,23 @@ PyObject* reconcile_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
                          g_activation_skips);
 }
 
+PyObject* set_phase_key_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1 || (args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "aitree_set_phase_key_fn(fn_or_None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_phase_key_fn, args[0] == Py_None ? nullptr : Py_NewRef(args[0]));
+    Py_RETURN_NONE;
+}
+
+PyObject* phase_key_fn(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_phase_key_fn()");
+        return nullptr;
+    }
+    return Py_NewRef(g_phase_key_fn != nullptr ? g_phase_key_fn : Py_None);
+}
+
 PyObject* death_checks(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_death_checks()");
@@ -4698,6 +4761,13 @@ PyMethodDef kDefs[] = {
     {"aitree_walk_counts", fast<walk_counts>(), METH_FASTCALL,
      "aitree_walk_counts() -> (native walks started, then native runs of each "
      "stock handler in ai_driver._STOCK_HANDLERS order)."},
+    {"aitree_set_phase_key_fn", fast<set_phase_key_fn>(), METH_FASTCALL,
+     "aitree_set_phase_key_fn(fn_or_None): TEST-ONLY. With a callable, the "
+     "walk's avoidance phase factor keys on fn(node), where "
+     "ai_optimized._phase_factor calls _phase_key(node); None (the default) "
+     "keys natively. A patch of _phase_key itself is not seen by the walk."},
+    {"aitree_phase_key_fn", fast<phase_key_fn>(), METH_FASTCALL,
+     "aitree_phase_key_fn() -> the phase-key test hook, or None."},
     {"aitree_death_checks", fast<death_checks>(), METH_FASTCALL,
      "aitree_death_checks() -> how many times the walk has computed a "
      "ship's out-of-action fact in C: every miss of the one-slot cache, "

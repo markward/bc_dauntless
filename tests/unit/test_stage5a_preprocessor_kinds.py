@@ -564,3 +564,102 @@ def test_both_kinds_walk_identically(profile, shadow):
     assert calls["sdk.AvoidObstacles.Update"] > 0
     assert calls["script.Update"] == 3 * 240
     assert calls["script.GetNextUpdateTime"] == 3 * 240
+
+
+# ── the phase-key test hook (k1_fight._deterministic_loop) ──────────────────
+
+def _name_key(node):
+    """k1_fight's stand-in: the ship's name, not its process-wide ObjID."""
+    import zlib
+    ai = node.__dict__.get("pCodeAI")
+    ship = ai.GetShip() if ai is not None else None
+    return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
+
+
+def _named_phased(name, obj_id):
+    ship = ShipClass()
+    ship.SetName(name)
+    node = _node(AvoidObstacles(), ship=ship)
+    wrapped = node._preprocessing_instance
+    assert wrapped.__dict__["pCodeAI"].GetShip() is ship
+    ship.GetObjID = lambda obj_id=obj_id: obj_id      # the ObjID key, pinned
+    return node, wrapped
+
+
+def _python_first_interval(name, obj_id):
+    """What the Python wrapper (the oracle's call) gives a fresh twin."""
+    _node2, twin = _named_phased(name, obj_id)
+    return twin.GetNextUpdateTime()
+
+
+def test_the_phase_key_hook_keys_the_native_walk_like_the_patched_python(monkeypatch):
+    import _dauntless_host as h
+    ships = (("Friend-1", 101), ("Enemy-2", 7340))
+    by_id = {n: 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(i))))
+             for n, i in ships}
+    monkeypatch.setattr(ai_optimized, "_phase_key", _name_key)
+    h.aitree_set_phase_key_fn(_name_key)
+    try:
+        for name, obj_id in ships:
+            node, _wrapped = _named_phased(name, obj_id)
+            tick_ai(node, 0.0)
+            want = _python_first_interval(name, obj_id)
+            assert node._next_update_time.hex() == want.hex(), name
+    finally:
+        h.aitree_set_phase_key_fn(None)
+    # The name key really is another key than the ObjID one for these ships.
+    assert any(by_id[n] != _python_first_interval(n, i) for n, i in ships)
+
+
+def test_without_the_hook_a_patched_phase_key_is_not_seen(monkeypatch):
+    """Spec R1: the walk honours no patch of ``_phase_key``; only the hook."""
+    calls = []
+
+    def patched(node):
+        calls.append(node)
+        return 0
+    monkeypatch.setattr(ai_optimized, "_phase_key", patched)
+    node, _wrapped = _named_phased("Friend-1", 101)
+    tick_ai(node, 0.0)
+    assert calls == []
+    monkeypatch.undo()
+    want = 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(101))))
+    assert node._next_update_time.hex() == want.hex()
+
+
+def test_the_hook_is_cleared_by_the_per_test_reset():
+    import _dauntless_host as h
+    import tests.conftest as conftest
+    h.aitree_set_phase_key_fn(_name_key)
+    assert h.aitree_phase_key_fn() is _name_key
+    conftest._reset_leakable_engine_globals_body()
+    assert h.aitree_phase_key_fn() is None
+
+
+def test_k1_fights_deterministic_loop_sets_the_hook_and_its_undo_clears_it():
+    import _dauntless_host as h
+    from tests.helpers import k1_fight
+    with pytest.MonkeyPatch.context() as mp:
+        k1_fight._deterministic_loop(mp)
+        fn = h.aitree_phase_key_fn()
+        assert fn is not None and fn is ai_optimized._phase_key
+    assert h.aitree_phase_key_fn() is None
+
+
+def test_the_hook_rejects_a_non_callable():
+    import _dauntless_host as h
+    with pytest.raises(TypeError):
+        h.aitree_set_phase_key_fn(5)
+    assert h.aitree_phase_key_fn() is None
+
+
+# ── B14: only the AvoidObstacles family carries a walk flag ─────────────────
+
+def test_fire_script_and_select_target_wrappers_carry_no_walk_flag():
+    import AI.Preprocessors
+    for cls in (ai_optimized._non_lethal_class(AI.Preprocessors.FireScript),
+                ai_optimized._native_select_class(AI.Preprocessors.SelectTarget),
+                ai_optimized._non_lethal_class(AI.Preprocessors.AvoidObstacles)):
+        for flag in ("_dauntless_avoid_base", "_dauntless_avoid_next",
+                     "_dauntless_walk_kind"):
+            assert not hasattr(cls, flag), (cls.__name__, flag)

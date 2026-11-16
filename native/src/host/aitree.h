@@ -306,7 +306,13 @@
 //    `_phase_factor`, `_phase_key`, `ManagePower.Update` /
 //    `GetNextUpdateTime`) are not entered, so a patch of any of them, of
 //    `frame_profiler.scope` while the profiler is off, or of
-//    `_PHASE_BUCKETS`, is not seen by the walk, nor is a subclass of the
+//    `_PHASE_BUCKETS`, `_PHASE_ATTR` or `_phase_key`, is not seen by the
+//    walk (spec R1). The test seam is `aitree_set_phase_key_fn(fn_or_None)`
+//    (TEST-ONLY, as `ai_memo_force_off`): when set, the walk calls fn(node)
+//    where `_phase_factor` calls `_phase_key(node)`;
+//    tests/helpers/k1_fight.py's `_deterministic_loop` sets it beside its
+//    Python patch and its MonkeyPatch undo clears it, as does the conftest
+//    per-test reset. Nor is a subclass of the
 //    flagged classes that overrides Update / GetNextUpdateTime at class
 //    level (it inherits the flag; none exists). A patch of the SDK class's
 //    `Update`, and an instance attribute shadowing either method, are seen.
