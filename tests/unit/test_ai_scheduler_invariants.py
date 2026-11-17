@@ -28,7 +28,8 @@ from engine.appc import ai_driver
 from tests.helpers import ai_walk_spy
 from tests.helpers import ai_walker_oracle as oracle
 from tests.helpers.ai_rows import roster_sets
-from engine.appc.ai import (PlainAI, PreprocessingAI, PriorityListAI)
+from engine.appc.ai import (ArtificialIntelligence, PlainAI, PreprocessingAI,
+                            PriorityListAI)
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE, US_DORMANT
 from engine.core import ids as core_ids
 
@@ -299,7 +300,7 @@ def test_the_aitree_cc_gate_scan_bites():
              "    return compare_owned(t, t, Py_LT);\n}\n")
     assert _unrecorded_due_gates(multi) == ["gate2"]
     names = {name for name, _r, _c in _cc_functions(text)}
-    assert {"eval_impl", "eval_conditional_call", "reconcile_stmt"} <= names, (
+    assert {"eval_impl", "eval_conditional_call", "write_memo"} <= names, (
         "multi-line signatures are not scanned")
 
 
@@ -352,20 +353,14 @@ def test_a_node_type_matching_no_handler_is_resolved_only_once(monkeypatch):
 
     monkeypatch.setattr(ai_driver, "_resolve_dispatch", counting)
 
-    class _Foreign:
-        """Not an ArtificialIntelligence subclass at all -- matches no arm."""
-        _status = US_ACTIVE
-        _has_focus = False
-        _contained_ai = None
+    class _Foreign(ArtificialIntelligence):
+        """An ArtificialIntelligence subclass of no stock kind (NotStock;
+        Stage 5c P7: every node the walk reaches has a row) -- matches no
+        arm, so `_resolve_dispatch` answers None for it."""
 
-        def GetShip(self):
-            return None
-
-        def SetActive(self, *a):
-            pass
-
-        def SetInactive(self, *a):
-            pass
+        def __init__(self):
+            super().__init__()
+            self._contained_ai = None
 
     node = _Foreign()
     for _ in range(10):

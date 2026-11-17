@@ -1765,6 +1765,11 @@ def _reset_leakable_engine_globals_body():
         import _dauntless_host as _h_phase
         if hasattr(_h_phase, "aitree_set_phase_key_fn"):
             _h_phase.aitree_set_phase_key_fn(None)
+        # The walk's TEST-ONLY observer (Stage 5c plan P6,
+        # aitree_set_walk_observer): the walk differential's native side sets
+        # it and clears it; a test that set it by hand must not hand it on.
+        if hasattr(_h_phase, "aitree_set_walk_observer"):
+            _h_phase.aitree_set_walk_observer(None)
     except ImportError:
         pass
     # Pending timers on the game-time and wall-clock timer managers. A test that

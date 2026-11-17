@@ -12,9 +12,10 @@ of this.
   native: the walk truth-tests ``_is_active_in_tree``, stores it and calls
   ``_on_activated`` / ``_on_deactivated`` only on an edge; the node's
   ``SetActive`` / ``SetInactive`` are never called.
-* P2 (a type test, not an override check): any other object, a test double
-  in a condition list or a foreign node type, still has its own
-  ``GetStatus`` / ``SetActive`` / ``SetInactive`` called.
+* P2 (a type test, not an override check): any other object in a
+  condition list, a test double, still has its own ``GetStatus`` called.
+  A node with no AiNode row is no longer dispatched at all: since Stage 5c
+  Task 5 (plan P7, spec R3) the walk raises TypeError naming its type.
 """
 import pytest
 
@@ -248,16 +249,14 @@ def test_an_overriding_set_active_on_an_ai_node_is_not_called():
 
 
 class _Foreign:
-    """A node type outside ArtificialIntelligence (a test type, P2)."""
+    """A node double outside ArtificialIntelligence (5a's duck-typed foreign
+    node): it has no AiNode row."""
     _status = US_ACTIVE
     _has_focus = False
     _contained_ai = None
 
     def __init__(self):
         self.calls = []
-
-    def GetShip(self):
-        return None
 
     def SetActive(self, *a):
         self.calls.append("SetActive")
@@ -266,22 +265,25 @@ class _Foreign:
         self.calls.append("SetInactive")
 
 
-def test_a_foreign_non_ai_node_has_its_set_active_called(monkeypatch):
-    """Review Focus 5 / P2: a reached node that is not an
-    ArtificialIntelligence has its own SetActive called at every
-    reconciliation (no native edge), and its SetInactive when it leaves."""
+def test_a_rowless_reached_node_raises_type_error(monkeypatch):
+    """Stage 5c P7 / spec R3 (pre-flight PF1; replaces 5a's
+    test_a_foreign_non_ai_node_has_its_set_active_called): the type-test arm
+    that called a non-AI node's own SetActive / SetInactive is gone. An
+    object with no AiNode row reached by the walk raises TypeError naming
+    its type, and none of its methods is called."""
     assert not isinstance(_Foreign(), ArtificialIntelligence)
     monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Foreign,
                         lambda ai, t: US_ACTIVE)
     node = _Foreign()
-    for t in range(3):
-        ai_driver.tick_ai(node, float(t))
-    assert node.calls == ["SetActive"] * 3
-    other = _Foreign()
-    other._active_nodes = [node]
-    ai_driver.tick_ai(other, 3.0)
-    assert node.calls == ["SetActive"] * 3 + ["SetInactive"]
-    assert other.calls == ["SetActive"]
+    with pytest.raises(TypeError, match="_Foreign"):
+        ai_driver.tick_ai(node, 0.0)
+    assert node.calls == []
+    # In a root's previous active list (read by the root end) too.
+    root = _leaf(name="root")
+    root._active_nodes = [node]
+    with pytest.raises(TypeError, match="_Foreign"):
+        ai_driver.tick_ai(root, 1.0)
+    assert node.calls == []
 
 
 def test_a_subclass_shadowing_is_active_in_tree_raises_at_construction():

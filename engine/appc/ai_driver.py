@@ -715,7 +715,8 @@ def _aitree(name):
 
 # _note_due(when): record a node's next-update time during the walk in
 # progress, into the walk's min-due slot (`if when < slot: slot = when`; the
-# slot holds the very object given, so an int due time stays an int). NATIVE
+# slot is a C double since native App layer Stage 5c Task 5, plan P12, so it
+# stores `float(when)` and reads back a float). NATIVE
 # since phase 6 AI part 4 task 2, so the native roster reads the slot directly.
 # The native walk runs that body itself, with no lookup of this name (Stage 5a
 # Task 6a, spec R8 class i): this name is the Python entry point into the

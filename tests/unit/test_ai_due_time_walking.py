@@ -20,6 +20,7 @@ here is the shape of that regression.
 import pytest
 
 from engine.appc import ai_driver
+from engine.appc.ai import ArtificialIntelligence
 from tests.helpers import ai_walker_oracle as oracle
 from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
@@ -37,29 +38,17 @@ class _Ship(ShipClass):
         self._ai = ai
 
 
-class _Node:
-    """AI node with an explicit cadence, counting the ticks it is WALKED."""
-    _status = US_ACTIVE
-    _has_focus = False
+class _Node(ArtificialIntelligence):
+    """AI node with an explicit cadence, counting the ticks it is WALKED: a
+    NotStock ArtificialIntelligence (Stage 5c P7: every node the walk
+    reaches has a row), dispatched through _DISPATCH_BY_TYPE."""
 
     def __init__(self, interval):
+        super().__init__()
         self._interval = interval
-        self._next_update_time = 0.0
         self._contained_ai = None
         self.walks = 0
         self.runs = 0
-
-    def GetShip(self):
-        return self._ship
-
-    def IsInterruptable(self):
-        return True
-
-    def SetActive(self, *a):
-        pass
-
-    def SetInactive(self, *a):
-        pass
 
 
 def _handler(ai, game_time):

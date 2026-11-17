@@ -362,9 +362,16 @@ def test_a_foreign_contained_object_has_its_method_called(
     node._contained_ai = foreign
     pre = _Blocker()
     node.SetPreprocessingMethod(pre, "Update")
-    ai_driver.tick_ai(node, 0.0)
+    if bypassed:
+        # Stage 5c Task 5 (plan P7, spec R3): the bypass then walks the
+        # contained object, which has no AiNode row: TypeError naming it
+        # (the IsInterruptable arm itself goes in Task 6).
+        with pytest.raises(TypeError, match="_Foreign"):
+            ai_driver.tick_ai(node, 0.0)
+    else:
+        ai_driver.tick_ai(node, 0.0)
     assert foreign.asked == 1
-    assert (foreign.ticks, pre.updates) == ((1, 0) if bypassed else (0, 1))
+    assert (foreign.ticks, pre.updates) == ((0, 0) if bypassed else (0, 1))
 
 
 # ── the walk reads `_script_instance` ───────────────────────────────────────

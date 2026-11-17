@@ -3,18 +3,21 @@
 A dying or dead ship issues no new orders: `_dispatch_ai` returns US_DONE
 for any node whose ship is out of action, without running it. The fact is
 per SHIP per root tick, so it is cached in a single slot keyed on ship
-identity (the oracle's `ai_driver._ooa_cache`; since Stage 5a Task 6b a
-field of the native walk state, aitree.cc `WalkState`) and reset at each
-root tick. What the slot holds is pinned by its effect: a later node of the
+identity (the oracle's `ai_driver._ooa_cache`; since Stage 5c Task 5 a
+field of the walk core's state, native/src/combat/src/ai_walk.cc, keyed on
+the ship's row handle) and reset at each root tick. What the slot holds is pinned by its effect: a later node of the
 same root walk on the slot's ship is served from it (no new computation).
 
 Since native App layer Stage 5a Task 1 the walk decides the fact in C (our
-design; the SDK cannot see the call): a ship that is a `DamageableObject` is
-out of action when `IsDying()` or `IsDead()` (the C getters, both read, in
-that order); anything else (a Waypoint, a Planet's placement, a test fake)
-is walked as alive, because IsDying / IsDead are DamageableObject surface
-only (SDK App.py). `ship_death._out_of_action` keeps its Python body for its
-other callers (spec R2) and is never called by the walk.
+design; the SDK cannot see the call), and since Stage 5c Task 5 from rows
+only (spec R12): the node's `_ship` row names the ship's Object row; a ship
+that is a `DamageableObject` (the row's is_damageable) is out of action
+when it is dying (`_dying`, or `_life_time` below the core's constexpr
+twin of `objects.DYING_THRESHOLD`) or dead (`_dead`); anything else (a
+Waypoint, a Planet's placement, an object with no Object row at all: plan
+P8) is walked as alive, because IsDying / IsDead are DamageableObject
+surface only (SDK App.py). `ship_death._out_of_action` keeps its Python body
+for its other callers (spec R2) and is never called by the walk.
 
 What is pinned here is the scoping (a ship that dies between root ticks is
 seen on the next one, two ships in the same tick do not share an answer, a
@@ -26,6 +29,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import ai_driver, objects, ship_death
+from engine.appc.ai import ArtificialIntelligence
 from engine.appc.ai_driver import tick_ai, US_DONE, US_ACTIVE
 
 
@@ -36,33 +40,15 @@ def _ship(name="S"):
     return ship
 
 
-class _Node:
-    """Minimal AI node: reports which ship it belongs to and counts ticks."""
-    _status = US_ACTIVE
-    _has_focus = False
+class _Node(ArtificialIntelligence):
+    """Minimal AI node: a NotStock ArtificialIntelligence (Stage 5c P7: every
+    node the walk reaches has a row), dispatched through _DISPATCH_BY_TYPE;
+    its `_ship` row names its ship; it counts its ticks."""
 
     def __init__(self, ship):
-        self._ship = ship
+        super().__init__(ship)
         self.ticks = 0
         self._contained_ai = None
-        self._next_update_time = 0.0
-
-    def GetShip(self):
-        return self._ship
-
-    def IsInterruptable(self):
-        return True
-
-    # Root reconciliation calls these on every node it reached; a bare double
-    # without them fails in _reconcile_active, not in the gate under test.
-    def SetActive(self, *a):
-        self._active = True
-
-    def SetInactive(self, *a):
-        self._active = False
-
-    def GetContainedAI(self):
-        return self._contained_ai
 
 
 def _handler(ai, game_time):
@@ -103,14 +89,18 @@ def test_a_dead_ship_is_out_of_action():
     assert node.ticks == 0
 
 
-def test_a_life_time_below_the_threshold_is_dying(monkeypatch):
-    """IsDying reads objects.DYING_THRESHOLD at call time, so the walk does
-    too: no copy of the threshold is taken anywhere."""
+def test_life_time_against_the_native_threshold():
+    """Plan P8 / spec R12: the walk reads `_life_time` from the ship's row
+    against the core's constexpr twin of objects.DYING_THRESHOLD (1e6,
+    pinned equal by tests/unit/test_ai_walk_core.py); no test rebinds it
+    for a walk. A finite life time below it is dying; one above is alive."""
+    assert objects.DYING_THRESHOLD == 1.0e6
     ship = _ship("Short")
     ship.SetLifeTime(5.0)
     node = _Node(ship)
     assert tick_ai(node, 0.0) == US_DONE
-    monkeypatch.setattr(objects, "DYING_THRESHOLD", 1.0)
+    assert node.ticks == 0
+    ship.SetLifeTime(2.0e6)
     assert tick_ai(node, 0.0) == US_ACTIVE
     assert node.ticks == 1
 
@@ -217,10 +207,10 @@ def test_back_on_the_first_ship_after_a_grafted_dying_one():
 
 def test_a_non_damageable_ship_is_walked_as_alive():
     """IsDying / IsDead are DamageableObject surface. A Waypoint has
-    neither, so it reads alive under any check (a regression guard only);
-    `_NotDamageable` is the case that exercises the type test: it defines
-    IsDying / IsDead returning True and is still alive, because the walk
-    tests the type, not the methods."""
+    neither (its Object row's is_damageable is 0), so it reads alive under
+    any check; `_NotDamageable` defines IsDying / IsDead returning True and
+    has no Object row at all (`_ship` row -2): alive, because the walk reads
+    rows, never the methods (plan P8)."""
     from engine.appc.placement import Waypoint
 
     class _NotDamageable:

@@ -19,6 +19,7 @@ import _dauntless_host
 
 import App
 from engine.appc import ai_driver
+from engine.appc.ai import ArtificialIntelligence
 from engine.appc.ships import ShipClass
 from tests import conftest
 
@@ -50,14 +51,10 @@ def _probe_handler(ai, game_time):
     return ai_driver.US_ACTIVE
 
 
-class _Node:
-    """A foreign node type (dispatched through _DISPATCH_BY_TYPE)."""
-
-    def SetActive(self, *a):
-        pass
-
-    def SetInactive(self, *a):
-        pass
+class _Node(ArtificialIntelligence):
+    """A foreign node type (dispatched through _DISPATCH_BY_TYPE): an
+    ArtificialIntelligence of no stock kind (Stage 5c P7: every node the walk
+    reaches has a row)."""
 
 
 def test_release_walk_state_reports_what_it_dropped(monkeypatch):
@@ -92,6 +89,10 @@ def test_the_reset_collects_a_tree_of_a_ship_with_an_ai(collects):
 
 class _FinalisedNode(_Node, _Finalised):
     """A cyclic foreign node with a finaliser."""
+
+    def __init__(self, log):
+        _Node.__init__(self)
+        _Finalised.__init__(self, log)
 
 
 def test_the_reset_collects_a_tree_the_scratch_held(collects, monkeypatch):

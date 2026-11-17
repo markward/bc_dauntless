@@ -19,8 +19,8 @@ import _dauntless_host as _h
 
 from engine.appc import ai_driver
 from engine.appc.ai import (
-    BuilderAI, ConditionalAI, PlainAI, PreprocessingAI, PriorityListAI,
-    RandomAI, SequenceAI)
+    ArtificialIntelligence, BuilderAI, ConditionalAI, PlainAI,
+    PreprocessingAI, PriorityListAI, RandomAI, SequenceAI)
 from tests.helpers import ai_walk_spy
 from tests.helpers.ai_rows import roster_sets
 
@@ -113,20 +113,14 @@ def test_a_handler_for_a_stock_type_in_dispatch_by_type_is_ignored(
     assert _delta(before)[_KIND_INDEX["_tick_plain"]] == 1
 
 
-class _Foreign:
-    """A node type outside the stock classes (a test type)."""
-    _status = US_ACTIVE
-    _has_focus = False
-    _contained_ai = None
+class _Foreign(ArtificialIntelligence):
+    """A node type outside the stock classes (a test type): an
+    ArtificialIntelligence subclass of no stock kind (NotStock; Stage 5c
+    P7: every node the walk reaches has a row)."""
 
-    def GetShip(self):
-        return None
-
-    def SetActive(self, *a):
-        pass
-
-    def SetInactive(self, *a):
-        pass
+    def __init__(self):
+        super().__init__()
+        self._contained_ai = None
 
 
 def test_a_foreign_type_still_dispatches_through_dispatch_by_type(
@@ -237,25 +231,18 @@ def roster(request, monkeypatch):
     return request.param
 
 
-class _Probe:
-    """A foreign root whose `_DISPATCH_BY_TYPE` handler (below) counts its
-    walks; with `successor`, its first walk installs that root on its ship
-    and ends US_DONE (the not-still-installed path of the roster's post-walk
-    check)."""
-    _has_focus = False
-    _contained_ai = None
+class _Probe(ArtificialIntelligence):
+    """A foreign root (a NotStock ArtificialIntelligence; Stage 5c P7) whose
+    `_DISPATCH_BY_TYPE` handler (below) counts its walks; with `successor`,
+    its first walk installs that root on its ship and ends US_DONE (the
+    not-still-installed path of the roster's post-walk check)."""
 
     def __init__(self, ship, successor=None):
-        self._status = US_ACTIVE
+        super().__init__()
+        self._contained_ai = None
         self._ship_ref = ship
         self._successor = successor
         self.walks = 0
-
-    def SetActive(self, *a):
-        pass
-
-    def SetInactive(self, *a):
-        pass
 
 
 def _probe_handler(ai, game_time):

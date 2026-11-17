@@ -10,6 +10,7 @@ log, not on the scene's intent), and that it fails when the sides differ.
 import gc
 import sys
 import types
+import weakref
 from collections import Counter
 
 import pytest
@@ -1115,34 +1116,24 @@ class _Stamp(float):
         awd.mark(self.owner, "del stamp", self.tag)
 
 
-class _ProbeRoot:
-    """A cycle-free foreign root: the driver's writes of node lists and the
-    harness's instrumenting wrappers are dropped, so only the roster's local,
-    the ship and the driver's per-root scratch hold it."""
+class _ProbeRoot(_ai().ArtificialIntelligence):
+    """A cycle-free foreign root: an ArtificialIntelligence of no stock kind
+    (NotStock, dispatched through `_DISPATCH_BY_TYPE`; Stage 5c P7: every
+    node the walk reaches has a row). The driver's writes of `_active_nodes`
+    and the harness's instrumenting wrappers are dropped, so only the
+    roster's local, the ship and the driver's per-root scratch hold it."""
 
     def __init__(self, ident, name, script):
+        super().__init__()
         object.__setattr__(self, "_id", ident)
         object.__setattr__(self, "_name", name)
         object.__setattr__(self, "_script", script)
         object.__setattr__(self, "_owner", awd.current())
-        object.__setattr__(self, "_status", US_ACTIVE)
 
     def __setattr__(self, k, v):
         if k == "_active_nodes" or callable(v):
             return
         object.__setattr__(self, k, v)
-
-    def GetID(self):
-        return self._id
-
-    def GetName(self):
-        return self._name
-
-    def SetActive(self, *a):
-        pass
-
-    def SetInactive(self, *a):
-        pass
 
     def __del__(self):
         awd.mark(self._owner, "del root", self._name)
@@ -1151,27 +1142,22 @@ class _ProbeRoot:
 def _lifetime_scene(mp):
     """A: its root ends (US_DONE) and the roster ClearAIs it. B: its root's
     second walk replaces it with SetAI. C: a plain follower. Every tick each
-    of A and B gets a fresh probe stamp in the past (so it is walked, and the
-    stamp is then held only by the roster's `due`), and every probe walk
-    returns a fresh probe status (held only by `status`)."""
+    of A and B gets a stamp in the past (so it is walked). A foreign
+    handler's status is an exact int (Stage 5c plan P19: the walk's status is
+    the core's int64), so no probe status rides on it; the probe roots
+    record their own release."""
     drv = _driver()
-    owner = awd.current()
     clock = {"i": 0}
-
-    def status(value, tag):
-        st = _Status(value)
-        st.owner, st.tag = owner, tag
-        return st
 
     a, b, c = _ship("A"), _ship("B"), _ship("C")
 
     def a_script(root, n):
-        return status(US_DONE, "A%d" % clock["i"])
+        return US_DONE
 
     def b_script(root, n):
         if n == 2:
             b.SetAI(_ProbeRoot(9_100_003, "PB2", b_script))
-        return status(US_ACTIVE, "B%d" % clock["i"])
+        return US_ACTIVE
 
     calls = {}
 
@@ -1198,17 +1184,20 @@ def _lifetime_scene(mp):
 
 def test_roster_locals_are_released_where_python_releases_them():
     rec = awd.run_walk_diff(_lifetime_scene, 6)
-    marks = [e[1:] for e in rec.log() if e[0] == "mark"]
+    marks = [e[1:] for e in rec.log() if e[0] == "mark" and e[1] != "root.walk"]
     kinds = {m[0] for m in marks}
-    assert kinds == {"del status", "del root"}, marks
-    # B's tick-0 status lives until the NEXT walked ship's status (C's) is
-    # stored, so it is released after C's walk, not at the end of B's
-    # iteration.
-    tick0 = rec.ticks[0][0]
-    names = [(e[0], e[1], e[2] if len(e) > 2 else None) for e in tick0]
-    del_b0 = names.index(("mark", "del status", "B0"))
-    c_walk = next(k for k, e in enumerate(tick0) if awd.is_walk_of(e, "C"))
-    assert c_walk < del_b0, tick0
+    assert kinds == {"del root"}, marks
+    # B's root PB is replaced (SetAI) inside its second walk, on tick 1. The
+    # roster's `ai` local holds it until C's GetAI rebinds it, and the walk
+    # state's reached-all list (natively: the core's list, PB pinned by the
+    # foreign op, Stage 5c P3) until the next ROOT walk's start, C's: so it
+    # is released after B's SetAI and before C's walk mark.
+    tick1 = rec.ticks[1][0]
+    b_set = next(k for k, e in enumerate(tick1)
+                 if e[:3] == ("call", "ship.SetAI", ("tuple", "ship", "B")))
+    del_pb = tick1.index(("mark", "del root", "PB"))
+    c_walk = next(k for k, e in enumerate(tick1) if awd.is_walk_of(e, "C"))
+    assert b_set < del_pb < c_walk, tick1
     assert ("del root", "PA") in marks and ("del root", "PB") in marks
 
 
@@ -1322,6 +1311,84 @@ def test_roster_releases_the_ai_local_at_an_ai_less_ship():
     # The roster's `ai` local, rebound at the AI-less B (the docstring).
     assert ("mark", "release", True) in tick0, tick0
     assert a_clear < del_pa < c_get, tick0
+
+
+# ── a finaliser run mid-walk (Stage 5c Task 5; spec R6, Review Focus 2) ─────
+
+def _finaliser_drop_scene(mp):
+    """A due PlainAI step's script removes a branch from its ship's root
+    PriorityList while the list is being walked. The branch, `Gated`, is a
+    ConditionalAI holding the scene's only reference to a TGCondition whose
+    `__del__` marks the log. Both refuse the harness's instance wrappers
+    (which would make each a reference cycle), so they die by refcount
+    alone: when the priority list's loop lets the OLD child list go
+    (RemoveAI rebinds it), right after the step. A second branch, `Other`,
+    was on the path until this tick, so the root end deactivates it: its
+    condition's SetInactive (logged) comes after the finaliser."""
+    ai = _ai()
+    owner = awd.current()
+    ship = _ship("F")
+
+    def refuse_wrappers(self, k, v):
+        if callable(v) and not k.startswith("_"):
+            return                     # an instance wrapper: refused
+        object.__setattr__(self, k, v)
+
+    class DroppedCond(ai.TGCondition):
+        __setattr__ = refuse_wrappers
+
+        def __del__(self):
+            awd.mark(owner, "cond del")
+
+    class Gated(ai.ConditionalAI):
+        __setattr__ = refuse_wrappers
+
+    cond = DroppedCond()
+    cond.SetStatus(1)
+    gated = Gated(ship, "Gated")
+    gated.AddCondition(cond)
+    gated.SetEvaluationFunction(
+        lambda a: US_ACTIVE if a else US_DORMANT)
+    del cond
+    gone = weakref.ref(gated)
+    holder = {}
+
+    def remove(n):
+        if n == 1:
+            holder["root"].RemoveAI(gone())
+
+    other_cond = _cond(1)
+    other = _conditional(ship, "Other", other_cond,
+                         _leaf(ship, "OtherLeaf", interval=0.0))
+    holder["root"] = _plist(
+        ship, "Root", (0, other),
+        (1, _leaf(ship, "Remover", interval=0.0, on_update=remove)),
+        (2, gated))
+    del gated
+    _install(ship, holder["root"])
+
+    def step(i):
+        if i == 5:
+            other_cond.SetStatus(0)    # the Remover takes the path
+        _driver().tick_all_ai((i + 1) / 60.0)
+    return awd.synthetic_scene(mp, [ship], step)
+
+
+def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
+    """run_walk_diff compares the call logs entry by entry, so the mark's
+    index is the same on both sides; here it is pinned between the removing
+    script's return and the root end's first condition SetInactive."""
+    rec = awd.run_walk_diff(_finaliser_drop_scene, 8)
+    t = next(k for k, (log, _snap) in enumerate(rec.ticks)
+             if ("mark", "cond del") in log)
+    assert t == 5, t
+    log = rec.ticks[t][0]
+    at = log.index(("mark", "cond del"))
+    script_ret = max(k for k, e in enumerate(log[:at])
+                     if e[:2] == ("ret", "script.Update"))
+    first_off = next(k for k, e in enumerate(log)
+                     if e[:2] == ("call", "cond.SetInactive"))
+    assert script_ret < at < first_off, log
 
 
 # ── condition evaluation (S2) ────────────────────────────────────────────────

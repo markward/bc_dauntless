@@ -25,7 +25,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import ai_driver
-from engine.appc.ai import PlainAI
+from engine.appc.ai import ArtificialIntelligence, PlainAI
 from engine.appc.ai_driver import tick_ai, tick_all_ai
 from tests.helpers.ai_rows import roster_sets
 
@@ -36,25 +36,22 @@ def _discard(self, value):
     pass
 
 
-class _Probe:
-    """A foreign node: its handler records the finaliser log at each
-    dispatch and runs `then`; its `__del__` appends its name to the log. The
-    root-end reconcilers store `_focused_preprocessors` / `_active_nodes` on
-    the root: here they are discarded, so the root does not hold itself."""
+class _Probe(ArtificialIntelligence):
+    """A foreign node (an ArtificialIntelligence of no stock kind, NotStock;
+    Stage 5c P7): its handler records the finaliser log at each dispatch and
+    runs `then`; its `__del__` appends its name to the log. The root-end
+    reconcilers store `_focused_preprocessors` / `_active_nodes` on the root
+    (until Stage 5c Task 8 by setattr, plan P21): here they are discarded,
+    so the root does not hold itself."""
     _focused_preprocessors = property(lambda self: [], _discard)
     _active_nodes = property(lambda self: [], _discard)
 
     def __init__(self, name, log, then=None):
+        super().__init__()
         self.name = name
         self.log = log
         self.then = then
         self.seen = []
-
-    def SetActive(self, *a):
-        pass
-
-    def SetInactive(self, *a):
-        pass
 
     def __del__(self):
         self.log.append(self.name)

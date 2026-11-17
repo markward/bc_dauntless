@@ -37,7 +37,9 @@
 //                                         module dict, read at call time;
 //                                         returns with the walk state dropped
 //   aitree_note_due(when)                 `if when < slot: slot = when`
-//   aitree_walk_min_due()                 the slot's value
+//                                         (the slot is the walk core's C
+//                                         double: float(when); Stage 5c P12)
+//   aitree_walk_min_due()                 the slot's value (a float)
 //   aitree_walk_min_due_reset()           slot = float("inf")
 //   aitree_roster_count()                 how many rosters have started
 //   aitree_set_phase_key_fn(fn_or_None)   the test-only phase-key hook (below)
@@ -56,14 +58,22 @@
 //                                         each stock handler kind)
 //   aitree_kind_cache_clear()             drop the per-type handler-kind
 //                                         cache (the test reset)
-//   aitree_reconcile_counts()             (native runs of the three
-//                                         reconcilers, then native SetActive
-//                                         / SetInactive edge tests on an
-//                                         ArtificialIntelligence that found
+//   aitree_reconcile_counts()             (native runs of the focus
+//                                         reconcile, the flush statement and
+//                                         the activation reconcile, then
+//                                         activation edge tests that found
 //                                         no edge)
-//   aitree_death_checks()                 native out-of-action computations
-//                                         (every one-slot cache miss,
-//                                         non-DamageableObject ones included)
+//   aitree_death_checks()                 the core's out-of-action
+//                                         computations (every one-slot cache
+//                                         miss, non-DamageableObject and
+//                                         row-less ships included)
+//   aitree_bridge_counts() -> dict        the walk core's walks, its
+//                                         bridge-free walks and each bridge
+//                                         op's count (Stage 5c; tests)
+//   aitree_set_walk_observer(fn_or_None)  the TEST-ONLY walk observer
+//                                         (Stage 5c P6; below)
+//   aitree_constants() -> dict            the core's US_* / PS_* /
+//                                         DYING_THRESHOLD twins (tests)
 //   aitree_focus_depth()                  the walk state's depth (0 between
 //                                         walks)
 //   aitree_release_walk_state()           drop the walk state as the roster's
@@ -89,8 +99,9 @@
 // registration and by the mirror's resync, so a node built before
 // configure() has them too. THE ROW TABLE maps a row's handle back to its
 // object: per kind, a vector indexed by row index of (handle, weak
-// reference), filled at registration and read only by bridge code (later
-// tasks); a stale or unknown handle is a ValueError, a live row whose
+// reference), filled at registration and read only by bridge code (the
+// ops, the pins and the handle check of THE BRIDGE below, since Task 5); a
+// stale or unknown handle is a ValueError, a live row whose
 // object is gone a RuntimeError (a row waits for the drain after its object
 // dies). An entry whose object died stays in the table (a dead weak
 // reference) until its index is bound again or the table is cleared, so the
@@ -136,10 +147,11 @@
 // (presence, id()), TGCondition `_status` (with an exact-int flag) and
 // ShipClass `_ai` (ai_root with has_ai) -- are MIRRORED into the rows: the
 // __dict__ stays the truth and every write pushes (the descriptors; an
-// in-place list edit in ai.py calls push_field). The walk does NOT read
-// them from the rows yet: it reads them through Python as before (the
-// walk core, Tasks 5-8, follows the links by handle). A write the walk
-// makes (RandomAI `_current_child`) is PyObject_SetAttr, so it pushes.
+// in-place list edit in ai.py calls push_field). Since Task 5 the walk
+// core reads `_ship` (ain_ship) from the row, as it reads the row's kind;
+// the per-kind handlers still read the rest through Python (Tasks 6-8 move
+// them into the core, by handle). A write the walk makes (RandomAI
+// `_current_child`) is PyObject_SetAttr, so it pushes.
 //
 // THE NATIVE MEMOS AND THE SELECTTARGET LATCH (Stage 5c Task 4; spec R8,
 // R14; plan P14; pre-flight PF3, PF10; our design). The EvalFunc memo
@@ -194,79 +206,114 @@
 // `fire_ai_done`, `_report_script_error`, `_resolve_dispatch`,
 // `_timed_dispatch`) is still called by its module-global name at the call.
 //
-// Dispatch is by type (R9). A node's handler kind is the first of BuilderAI,
+// THE WALK CORE AND THE BRIDGE (native App layer Stage 5c Task 5; spec R4,
+// R5, R6, R12; plan P1-P3, P6-P8, P12, P19, P21; our design, the SDK sees
+// none of it). `tick_ai`'s body, `_dispatch_ai`, the root end's reconcilers
+// and the walk state run in the Python-free core,
+// native/src/combat/src/ai_walk.{h,cc} (its header carries the rules), which
+// holds AI rows by HANDLE, never a row pointer across a Python call. Every
+// arm that needs Python is one op of `HostBridge` in aitree.cc, with the GIL
+// held: the per-kind handlers (`run_kind`, transitional until Task 7), a
+// NotStock node's `_DISPATCH_BY_TYPE` handler (`foreign`), the breakdown's
+// `_timed_dispatch` (`timed`), LostFocus (`lost_focus`), the GotFocus flush
+// (`flush_got_focus`), `_on_activated` / `_on_deactivated`
+// (`activation_hook`), the root's `_focused_preprocessors` /
+// `_active_nodes` read and write (`root_list`, P21: transitional until Task
+// 8), the pending list's truncation, the TEST-ONLY observer and the pin
+// release. A node reached by the walk is fetched by its handle through THE
+// ROW TABLE; an object reached with no AiNode row (a duck-typed double, a
+// node after forget_rows) raises TypeError naming its type (spec R3, P7).
+//
+// Dispatch is by the row's kind (`ain_kind`, kind_of's answer for its type,
+// pushed at registration and by the resync; P5): BuilderAI,
 // PreprocessingAI, ConditionalAI, PriorityListAI, SequenceAI, RandomAI,
-// PlainAI (engine.appc.ai, imported once and held) its type subclasses
-// (`issubclass`, `_resolve_dispatch`'s order), decided once per type and
-// cached, the cache holding a strong reference to each type
-// (`aitree_kind_cache_clear()`, called by the test suite's per-test reset).
-// Only a type that subclasses none of them (a test type: no engine or compat
-// class subclasses an AI node outside ai.py) is dispatched through
-// `_DISPATCH_BY_TYPE` / `_resolve_dispatch`, as Python's `_dispatch_ai`, and
-// its handler is called; a handler put there for a stock type is not looked
-// at.
+// PlainAI in `_resolve_dispatch`'s order (`issubclass`), decided once per
+// type and cached by kind_of, the cache holding a strong reference to each
+// type (`aitree_kind_cache_clear()`, called by the test suite's per-test
+// reset). Only a node of no stock kind (NotStock: a test type subclassing
+// ArtificialIntelligence) is dispatched through `_DISPATCH_BY_TYPE` /
+// `_resolve_dispatch`, as Python's `_dispatch_ai` does (the `foreign` op),
+// and its handler's result must be an exact int within int64 (P19:
+// TypeError naming the handler otherwise); a handler put there for a stock
+// type is not looked at.
 //
-// THE WALK STATE (native App layer Stage 5a Task 6b; spec §2 item 6, R10;
-// our design, the SDK sees none of it). The oracle's six walk globals (`_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
+// THE WALK OBSERVER (P6; TEST-ONLY, as `aitree_set_phase_key_fn`):
+// `aitree_set_walk_observer(fn)` makes the core call fn(node) at each node
+// dispatch, where `_dispatch_ai` calls `ai.GetShip()` (the walk calls no
+// GetShip: the ship is the node's `_ship` row). The walk differential's
+// native side logs its walk mark from it; the conftest per-test reset
+// clears it.
+//
+// THE WALK STATE (Stage 5a Task 6b; since Stage 5c Task 5 the core's, plan
+// P1, P2; our design, the SDK sees none of it). The oracle's walk globals
+// (`_focus_depth`, `_ooa_cache`, `_reached_this_tick`,
 // `_reached_this_tick_all`, `_reached_this_tick_all_ids`,
-// `_pending_got_focus`) are ONE process-wide C record, `WalkState` in
-// aitree.cc: a depth counter (a C long), the out-of-action slot (ship,
-// verdict) and four owned exact Python collections. ai_driver no longer
-// defines the names, and no Python code can read or write the state.
-//  - Each field is read where Python reads its global; each root-end step
-//    loads its list when it starts.
-//  - A ROOT walk (depth 0) resets it field by field at its start, in
-//    Python's order: the slot's ship to None, then a fresh reached,
-//    reached-all, reached-ids and pending. Each new object is stored before
-//    the old one is released (STORE_GLOBAL's order), so a root walk's lists
-//    live until the NEXT root walk starts, where Python's globals let them
-//    go (the walk differential's lifetime scenes pin it).
-//  - R10: a root walk nested in another (a focus or activation hook calling
-//    tick_ai at the root end) replaces the record, and the outer root's
-//    remaining root-end steps read the inner walk's lists, exactly as
-//    Python's rebinding did. No save / restore.
-//  - Roster end: `aitree_tick_all` drops the state when the roster returns (its
-//    locals already released), normally or with an error pending: the
-//    slot's ship to None, each non-empty collection rebound empty, the depth
-//    untouched; the oracle's `release_root_scratch()` body, which the game
-//    loop called after `tick_all_ai`. `aitree_release_walk_state()` does the
-//    same for the test reset; inside a walk (depth != 0) both drop nothing.
-// The root's `_focused_preprocessors` / `_active_nodes` stay Python lists on
-// the root (below).
+// `_pending_got_focus`) are the core's process-wide state: a depth counter,
+// the out-of-action slot (a ship handle and its verdict) and the reached
+// and reached-all lists as handle vectors (the reached-all dedup reads the
+// vector itself). Pending GotFocus stays here, an exact Python list of
+// (node, inst) tuples appended only by `_queue_got_focus`'s body; the core
+// reads its length in C and truncates it through the bridge. No Python
+// code can read or write any of it.
+//  - A ROOT walk (depth 0) resets it at its start, in Python's order: the
+//    slot, then reached, reached-all, pending. A list is emptied in place
+//    (no allocation) and its pinned items released after (STORE_GLOBAL's
+//    order), so a root walk's lists live until the NEXT root walk starts,
+//    where Python's globals let them go (the walk differential's lifetime
+//    scenes pin it).
+//  - P1 (5a's R10): a root walk nested in another (a focus or activation
+//    hook calling tick_ai at the root end) replaces the state; the outer
+//    root's LATER root-end statements read the inner walk's lists, while a
+//    reconciler already running keeps the list it was handed (Python binds
+//    the argument as the statement starts): that list is retired, not
+//    emptied, and released when the reconciler returns. No save / restore.
+//  - Roster end: `aitree_tick_all` drops the state when the roster returns
+//    (its locals already released), normally or with an error pending; the
+//    oracle's `release_root_scratch()`. `aitree_release_walk_state()` does
+//    the same for the test reset; inside a walk (depth != 0) both drop
+//    nothing.
 //
-// S3, THE ROOT END. Each reconciler runs natively, with no lookup of its
-// module global (Stage 5a Task 6a), as do `_dispatch_lost_focus` and
-// `_focus_instance_of` inside them; every LostFocus / GotFocus is called as
-// a script step (below). The order is
+// THE PINS (spec R6, plan P3; our design). What the core holds that a
+// Python frame or the walk globals would hold -- a root-end loop's loaded
+// list and loop variable, the reached and reached-all lists, a retired list
+// -- is pinned at the entry of every bridge op (one owned reference per
+// held entry, taken through THE ROW TABLE; a dead weak reference is R4's
+// RuntimeError), right after a handler pushes focus, and when a walk nested
+// in an op returns to its handler. A pinned item is released at the
+// statement where Python released it (the next root walk's start, a
+// rollback's `del l[n:]`, a loop's end, a reconciler's return, the walk
+// state's release), last item first where Python released a list. A walk
+// that made no bridge op pinned nothing and releases nothing. A finaliser
+// (SDK conditions tear down in `__del__`) therefore runs where Python runs
+// it (the differential's `_finaliser_drop_scene`).
+//
+// S3, THE ROOT END (since Stage 5c Task 5, in the core). The order is
 // Python's: LostFocus in the root's previous `_focused_preprocessors` order,
-// GotFocus in arrival (`_pending_got_focus`) order, SetInactive in the
-// previous `_active_nodes` order, SetActive in reached order. The two
-// `{id(n) for n in reached}` sets are only ever tested for membership while
-// the PREVIOUS list is iterated, so their iteration order cannot leak; they
-// are kept natively as the addresses the ids are. Each list is iterated live
-// (a hook mutating it in place is seen; one rebinding the root's attribute is
-// not), and the root's `_focused_preprocessors` / `_active_nodes` are stored
-// as `list(reached)`: Python lists on the root, which
-// `ships._deactivate_ai_tree` resets and the AI inspector reads.
+// GotFocus in arrival (`_pending_got_focus`) order (the flush op only when
+// the pending list is non-empty), SetInactive in the previous
+// `_active_nodes` order, SetActive in reached order. The `{id(n) for n in
+// reached}` sets are membership tests by handle. The root's lists are read
+// as handles and written as Python lists (`list(reached)`) through the
+// `root_list` op (P21) until Task 8; `ships._deactivate_ai_tree` resets
+// them and the AI inspector reads them. Every LostFocus / GotFocus is
+// called as a script step (below).
 //
-// THE ACTIVATION EDGE (native App layer Stage 5a Task 6c; spec §2 item 6,
-// R1; our design, the SDK cannot see it). `node.SetActive()` /
-// `node.SetInactive()` on an ArtificialIntelligence (PyObject_TypeCheck, the
-// class taken once and held) is not called: the walk runs the stock body,
-// `if [not] self._is_active_in_tree: return`, the store of True / False,
-// then `self._on_activated()` / `self._on_deactivated()`, on an edge only.
-// The flag is owned by the node's row since Stage 5c Task 2 (THE OWNED NODE
-// SCALARS above: read and stored by handle, a bool; a subclass that shadows
-// it raises at construction, pre-flight PF2), the hook goes through
-// Python's own method lookup (a subclass's hook is called; ConditionalAI's
-// is the condition SetActive / Activate calls). Any other node (a test
-// double) has its SetActive() / SetInactive() called (spec R1).
+// THE ACTIVATION EDGE (Stage 5a Task 6c; since Stage 5c Task 5 in the core,
+// from the row; spec §2 item 6, R1; our design). `node.SetActive()` /
+// `node.SetInactive()` is not called: the core runs the stock body, `if
+// [not] self._is_active_in_tree: return`, the store of True / False in the
+// node's row (owned since Stage 5c Task 2), then the `activation_hook` op,
+// `self._on_activated()` / `self._on_deactivated()` through Python's own
+// method lookup (a subclass's hook is called; ConditionalAI's is the
+// condition SetActive / Activate calls), on an edge only. Every node has a
+// row (P7): 5a's arm calling a test double's own SetActive is gone.
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
 // handler to the Python `_timed_dispatch`: a foreign type's handler, or for
 // a stock kind the ai_driver global `_tick_<kind>` (its forwarder) read by
 // name at that dispatch, which `_timed_dispatch` calls (and so the native
-// body) under a timer. The results are the same; the timings carry one
+// body) under a timer. `_AI_BREAKDOWN` is read once per host entry into the
+// walk (each host tick_impl: R15), not at each dispatch. The results are the same; the timings carry one
 // Python frame per node that the walk does not have with the breakdown off.
 // A diagnostic only.
 //
@@ -317,17 +364,16 @@
 // The arity probe is unchanged (functools.wraps keeps the SDK signature on
 // our Update); its cache is the row's since Stage 5c Task 4 (below).
 //
-// THE DEATH CHECK (native App layer Stage 5a Task 1; our design, the SDK
-// cannot see the call). `_dispatch_ai`'s `ship_death._out_of_action(ship)`
-// is decided in C, with no Python call and no module-global lookup: a ship
-// that is not a DamageableObject (PyObject_TypeCheck against
-// engine.appc.objects.DamageableObject, taken once and held) is alive;
-// otherwise the C getters IsDying then IsDead (both evaluated, in that
-// order; IsDying reads objects.DYING_THRESHOLD at call time). The verdict is
-// stored in the walk state's slot (the oracle's `_ooa_cache[1]`) as True /
-// False at the statement Python stores `_dead`. `ship_death._out_of_action`
-// keeps its Python body for its callers outside the walk (spec R2); the
-// oracle still calls it.
+// THE DEATH CHECK (Stage 5a Task 1; since Stage 5c Task 5 the core's, from
+// rows only, spec R12, plan P8; our design, the SDK cannot see the call).
+// `_dispatch_ai`'s `ship_death._out_of_action(ship)` is decided from the
+// ship's Object row, named by the node's `_ship` row: not `is_damageable`
+// (not a DamageableObject) is alive; else `_dying`, or `_life_time` below
+// the core's constexpr twin of objects.DYING_THRESHOLD, or `_dead`. A `_ship`
+// with no Object row (-2) is alive, empties the slot and is counted. The
+// verdict is stored in the slot (the oracle's `_ooa_cache`), keyed on the
+// ship's handle. `ship_death._out_of_action` keeps its Python body for its
+// callers outside the walk (spec R2); the oracle still calls it.
 //
 // THE NODE READS (native App layer Stage 5a Task 2; our design). Two node
 // methods the walk called are read instead. `contained.IsInterruptable()`
@@ -365,6 +411,9 @@
 // order); the iterator drops at loop exhaustion and the locals in
 // co_varnames order at return (_PyFrame_Clear). A finaliser (SDK conditions
 // tear down in __del__) therefore runs at the same point under both rosters.
+// In the walk core (Stage 5c) the same rule holds by pinning (THE PINS
+// above): a core frame holds handles, pinned at the first bridge op after
+// it took them and released where Python released the local.
 //
 // `_aitree_run` and `_GLOBALS` are not patch points either: the forwarders
 // are Python entry points into the walk, which never calls them.
@@ -394,7 +443,7 @@
 //    running function captured at its creation.
 //  - The GetStatus and activation gates (Stage 5a Task 6c; spec R1): the
 //    walk never calls GetStatus on a TGCondition, nor SetActive /
-//    SetInactive on an ArtificialIntelligence, so an override, an instance
+//    SetInactive on any node, so an override, an instance
 //    attribute, a class patch or a reassigned `__code__` of any of them is
 //    not seen by the walk (the Appc contract; no engine TGCondition
 //    subclass overrides GetStatus and no AI node class overrides SetActive
@@ -403,6 +452,33 @@
 //    or profiler (sys.settrace / setprofile, cProfile) does not see it, and
 //    it cannot raise RecursionError at the recursion limit. The oracle
 //    still calls all three.
+//  - The walk core (Stage 5c Task 5; plan P2, P3, P6, P7, P12, P19, P21):
+//    * an object with no AiNode row reached by the walk (a duck-typed
+//      double, a node after forget_rows; as a node or in a root list)
+//      raises TypeError naming its type (spec R3), where 5a dispatched it
+//      through `_DISPATCH_BY_TYPE` and called its SetActive / SetInactive;
+//      a row-less root raises before the root reset;
+//    * the walk calls no GetShip (the ship is the `_ship` row; P6), and a
+//      `_ship` that is no Object reads alive with no IsDying / IsDead read;
+//    * a NotStock handler's result (and `_timed_dispatch`'s) must be an
+//      exact int within int64 (P19), and the walk returns a fresh int, not
+//      the handler's own object;
+//    * the game time must convert to a float at each host entry (P12; an
+//      int is exact below 2**53), and the min-due slot is a double, so an
+//      int due time reads back as a float;
+//    * the root's `_focused_preprocessors` / `_active_nodes` are read once,
+//      as handles, at the reconciler's statement (P21): an in-place edit of
+//      that list by a LostFocus / SetInactive hook during the loop is not
+//      seen (Python's iterator would see it); a rebinding is not seen by
+//      either;
+//    * the ship is not pinned (an Object row has no handle -> object table
+//      here): a ship whose last reference a script drops mid-walk is freed
+//      there, where Python's `ship` local and slot kept it to the walk's
+//      end (an Object's finaliser is a row free deferred to the drain);
+//    * a walk that made no bridge op pinned nothing: a node held only by
+//      the walk state after such a walk is not kept alive until the next
+//      root walk (Python's lists would keep it). Until Task 8 every root
+//      walk makes ops (`root_list`, P21).
 //  - The owned node scalars (Stage 5c Task 2) are read and written by
 //    handle with no attribute lookup. A subclass property or class
 //    attribute of one of those names is refused at construction
@@ -452,9 +528,10 @@
 //    and the recursion limit counts one level per native tick_ai (Python
 //    would count about four), so a cyclic tree raises RecursionError later
 //    natively (Py_EnterRecursiveCall keeps the C stack safe).
-//  - `_reached_this_tick_all_ids.update(id(n) for n in ...)` in the rollback:
-//    the walk state's own exact set takes each id as the generator would
-//    yield it.
+//  - `_reached_this_tick_all_ids` (the rollback's `.clear()` / `.update()`
+//    included) is the core's dedup over the reached-all handle vector
+//    (Stage 5c Task 5): no id set exists, so no id is ever reused across a
+//    freed object (a handle carries a generation).
 //  - The walk state is not module globals (Stage 5a Task 6b): a Python
 //    handler (a foreign type's) or hook can no longer read, append to or
 //    rebind the reached / pending lists, the out-of-action slot or the
@@ -463,13 +540,16 @@
 //    the game loop's `release_root_scratch()` call after `tick_all_ai` was
 //    skipped by an escaping exception.
 //  - The arity probe counts `sum(1 for ...)` as a C integer (the same int).
-//  - The death check (Stage 5a Task 1) is a type test plus the C getters,
-//    not `ship_death._out_of_action`'s method calls: a patched
-//    `_out_of_action`, an IsDying / IsDead override or instance attribute on
-//    a DamageableObject, and a non-DamageableObject that defines IsDying /
-//    IsDead are not seen (the Appc contract; IsDying / IsDead are
-//    DamageableObject surface only, so every engine class answers the same
-//    as Python's MRO-guarded body). The oracle still calls `_out_of_action`.
+//  - The death check (Stage 5a Task 1; rows since Stage 5c Task 5, R12) is
+//    the ship's Object row, not `ship_death._out_of_action`'s method calls:
+//    a patched `_out_of_action`, an IsDying / IsDead override or instance
+//    attribute on a DamageableObject, a non-DamageableObject that defines
+//    IsDying / IsDead, and a rebinding of objects.DYING_THRESHOLD are not
+//    seen (the Appc contract; IsDying / IsDead are DamageableObject surface
+//    only, so every engine class answers the same as Python's MRO-guarded
+//    body; the threshold is the core's constexpr twin, pinned equal by
+//    tests/unit/test_ai_walk_core.py). The oracle still calls
+//    `_out_of_action`.
 //  - The node reads (Stage 5a Task 2): the walk does not call
 //    IsInterruptable on an ArtificialIntelligence, or GetScriptInstance on a
 //    node whose `_script_instance` is set, so an override or instance

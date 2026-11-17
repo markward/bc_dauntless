@@ -64,10 +64,14 @@ reaches:
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
 ``ai_driver._ensure_select_target_initialized``,
 ``ai_driver._sync_fire_script_target_subsystem``, ``ai_driver.fire_ai_done``
-and ``random.choice``. ``ClearAI`` / ``SetAI`` are wrapped on each ship, and
-``GetShip`` on each ship's current root, logged as ``"root.GetShip"`` with
-`who` = the ship: both walkers call it first at every dispatch of the root,
-so it is the "this ship's tree was walked" marker (:func:`walked_ticks`).
+and ``random.choice``. ``ClearAI`` / ``SetAI`` are wrapped on each ship. The "this ship's tree was
+walked" marker (:func:`walked_ticks`) is ``("mark", "root.walk", <ship>)``
+(Stage 5c plan P6): the oracle calls ``ai.GetShip()`` at every dispatch, so
+``GetShip`` on each ship's current root is wrapped to log it (and call
+through, unlogged); the native walk calls no GetShip (it reads the node's
+``_ship`` row), so the native side installs the TEST-ONLY walk observer
+(``aitree_set_walk_observer``), which the walk calls where ``_dispatch_ai``
+calls ``GetShip``, and logs the same mark for a node carrying that wrapper.
 ``ship_death._out_of_action`` is not wrapped: the native walk decides it in C
 (Stage 5a Task 1) and the oracle still calls it, unlogged; the two are
 compared by the effect (which nodes ran, the node states).
@@ -104,7 +108,7 @@ slot, native since Task 2: ``_note_due`` writes it, reset per side) is
 walker-internal, and its effects are compared through the root lists
 (``_focused_preprocessors`` / ``_active_nodes``), the GotFocus / LostFocus /
 condition SetActive / SetInactive call order, ``_ai_next_walk_due``, the
-``root.GetShip`` markers, which nodes ran, and its LIFETIME: the scenes'
+``root.walk`` marks, which nodes ran, and its LIFETIME: the scenes'
 finaliser marks. Its release is the same on both sides (5a spec §2 item 6):
 each root walk's start rebinds it, and the roster's return drops it (natively inside
 ``aitree_tick_all``; on the Python side ``run_side`` calls the oracle's
@@ -281,10 +285,12 @@ class _Recorder:
             self._wrap_root(ship, root)
 
     def _wrap_root(self, ship, root):
-        """The walk marker (Stage 5a Task 1): wrap ``GetShip`` on
-        `ship`'s current root as ``"root.GetShip"``, `who` = the ship. Both
-        walkers call it first at every dispatch of that node, so every root
-        walk of the ship's tree logs it once. The ship is held weakly, so
+        """The walk marker (Stage 5a Task 1; Stage 5c plan P6): wrap
+        ``GetShip`` on `ship`'s current root to log ``("mark", "root.walk",
+        <ship>)`` and call through. The oracle calls it first at every
+        dispatch of that node, so every root walk of the ship's tree logs it
+        once; natively the walk observer (:meth:`_observe`) logs the same
+        mark for a node carrying this wrapper. The ship is held weakly, so
         the wrapper adds no reference to it (a lifetime scene watches when
         objects are released)."""
         own = getattr(root, "__dict__", None)
@@ -294,13 +300,25 @@ class _Recorder:
         if fn is None or not callable(fn):
             return
         ship_ref = weakref.ref(ship)
-        record = self._record_normed
+        log = self.log
 
         @functools.wraps(fn)
         def wrapped(*args, **kwargs):
-            return record("root.GetShip", _norm(ship_ref()), fn, args, kwargs)
+            log.append(("mark", "root.walk", _norm(ship_ref())))
+            return fn(*args, **kwargs)
         wrapped._diff_wrapped = True
+        wrapped._diff_ship = ship_ref
         root.GetShip = wrapped
+
+    def _observe(self, node):
+        """The native side's walk observer (``aitree_set_walk_observer``,
+        Stage 5c plan P6): called where ``_dispatch_ai`` calls
+        ``ai.GetShip()``; logs the walk mark for a node whose GetShip
+        carries :meth:`_wrap_root`'s wrapper, exactly where the oracle's
+        call of that wrapper logs it."""
+        wrapped = getattr(node, "__dict__", {}).get("GetShip")
+        if getattr(wrapped, "_diff_wrapped", False):
+            self.log.append(("mark", "root.walk", _norm(wrapped._diff_ship())))
 
     def _wrap_attr(self, obj, attr, name, who, after=None, gate=None):
         """Wrap ``obj.attr`` at instance level if the object really has it
@@ -500,7 +518,7 @@ class _Recorder:
         # native walk decides the fact in C and never calls it (the oracle
         # still does, unlogged, through the ship_death oracle.install binds),
         # so it is compared by its effect: which nodes ran (their calls and
-        # states), and `root.GetShip`, the walk marker (_wrap_root).
+        # states), and `root.walk`, the walk marker (_wrap_root).
         glue(ai_driver, "_ensure_select_target_initialized",
              "_ensure_select_target_initialized", lambda a: None, gated=True)
         glue(ai_driver, "_sync_fire_script_target_subsystem",
@@ -649,16 +667,17 @@ class Record:
 
 def is_walk_of(entry, ship_name):
     """Whether log `entry` is the walk marker of ship `ship_name`: the
-    ``("call", "root.GetShip", ("obj", <type>, ship_name), ...)`` entry each
-    root walk of its tree logs (:meth:`_Recorder._wrap_root`)."""
+    ``("mark", "root.walk", ("obj", <type>, ship_name))`` entry each root
+    walk of its tree logs (:meth:`_Recorder._wrap_root`, natively
+    :meth:`_Recorder._observe`; Stage 5c plan P6)."""
     who = entry[2] if len(entry) > 2 else None
-    return (entry[:2] == ("call", "root.GetShip") and isinstance(who, tuple)
+    return (entry[:2] == ("mark", "root.walk") and isinstance(who, tuple)
             and len(who) == 3 and who[0] == "obj" and who[2] == ship_name)
 
 
 def walked_ticks(rec, ship_name):
     """Ticks in which ship `ship_name`'s tree was walked: its log has the
-    ship's ``root.GetShip`` marker (:func:`is_walk_of`)."""
+    ship's ``root.walk`` mark (:func:`is_walk_of`)."""
     return [t for t, (log, _blob) in enumerate(rec.packed)
             if any(is_walk_of(e, ship_name) for e in log)]
 
@@ -860,6 +879,9 @@ def run_side(scene, ticks, native, bases=None):
         rec.native = bool(native)
         out = []
         _ACTIVE.append(rec)
+        if native:
+            import _dauntless_host
+            _dauntless_host.aitree_set_walk_observer(rec._observe)
         try:
             built = scene(mp)
             rec.scene = built
@@ -874,6 +896,9 @@ def run_side(scene, ticks, native, bases=None):
                 out.append((rec.log[start:], _pack(rec.snapshot())))
         finally:
             _ACTIVE.remove(rec)
+            if native:
+                import _dauntless_host
+                _dauntless_host.aitree_set_walk_observer(None)
             py_after = oracle.ENTRIES
             entries["python"] = py_after["roster"] - py_before["roster"]
             entries["python_s4"] = py_after["walk"] - py_before["walk"]

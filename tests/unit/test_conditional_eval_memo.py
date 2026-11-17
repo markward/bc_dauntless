@@ -23,7 +23,7 @@ from engine.appc import ai_driver
 from tests.helpers import ai_walker_oracle as oracle
 from engine.appc.ai_driver import (_memoisable_evalfunc,
                                    US_ACTIVE, US_DORMANT, US_DONE)
-from engine.appc.ai import ConditionalAI, TGCondition
+from engine.appc.ai import ArtificialIntelligence, ConditionalAI, TGCondition
 
 
 def _eval_conditional(*args):
@@ -644,18 +644,13 @@ def test_tick_conditional_reads_and_evaluates_through_s2(walker, monkeypatch):
     6a)."""
     from engine.appc.ai_driver import _tick_conditional
 
-    class _Child:
-        _has_focus = False
-        _contained_ai = None
+    class _Child(ArtificialIntelligence):
+        """A NotStock node (Stage 5c P7: every node the walk reaches has a
+        row): `_status` / `_has_focus` are the base's, set in __init__."""
 
         def __init__(self):
-            self._status = US_ACTIVE
-
-        def SetActive(self):
-            pass
-
-        def SetInactive(self):
-            pass
+            super().__init__()
+            self._contained_ai = None
 
     ticked = []
     monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Child,
