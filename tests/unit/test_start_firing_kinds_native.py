@@ -586,14 +586,14 @@ def test_the_stock_descriptor_check_follows_the_class(monkeypatch):
             assert _writes(ph)[0] is True
             return nc.counts()["fast_pushes"] - before
 
-        stock = ws.WeaponSystem.__dict__["_fire_held"]
+        stock = ws.WeaponSystem.__dict__["_fire_held"]  # owned-guard: the class's descriptor, not an instance field
         with monkeypatch.context() as mp:
             mp.setattr(ws.WeaponSystem, "_fire_held", _Forwarding(stock))
             with monkeypatch.context() as other:
                 other.setattr(ws, "WeaponSystem", type("Other", (), {}))
                 assert pushes_of_one_start_firing() > 0
             assert pushes_of_one_start_firing() > 0     # setattr: pushed
-        assert ws.WeaponSystem.__dict__["_fire_held"] is stock
+        assert ws.WeaponSystem.__dict__["_fire_held"] is stock  # owned-guard: the class's descriptor, not an instance field
         assert pushes_of_one_start_firing() == 0        # the replica again
     finally:
         w.close()

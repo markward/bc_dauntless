@@ -210,7 +210,7 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
             nc.k1_pump(w.ships, 0.2)
         cleared = (_h.combat_get_ids(
             ph.__dict__["_nslot"],
-            ws.WeaponSystem.__dict__["_target_list"]._id()) == (),
+            ws.WeaponSystem.__dict__["_target_list"]._id()) == (),  # owned-guard: the class's descriptor, not an instance field
             "_target_list_keep" in ph.__dict__)
         ph.StartFiring(None)
         return kept, cleared, "_target_list_keep" in ph.__dict__

@@ -27,6 +27,9 @@ import App
 
 from tests.helpers import ai_walk_diff as awd
 from tests.helpers import sdk_ai_world
+# The 33 cases live in the helper since Stage 5c Task 9 (the exit pin,
+# tests/unit/test_ai_walk_nothing_due_no_python.py, walks them too).
+from tests.helpers.sdk_ai_world import CASES, compound as _compound
 
 try:
     import _dauntless_host as _h
@@ -62,120 +65,6 @@ def _game_and_sets():
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
 
-
-def _plain(module, setup=None):
-    from engine.appc.ai import PlainAI_Create
-
-    def build(ours, target):
-        plain = PlainAI_Create(ours, "Test" + module)
-        plain.SetScriptModule(module)
-        if setup is not None:
-            setup(plain.GetScriptInstance())
-        return plain
-    return build
-
-
-def _compound(module, *args):
-    def build(ours, target):
-        import importlib
-        mod = importlib.import_module(module)
-        return mod.CreateAI(ours, *args)
-    return build
-
-
-def _group(name):
-    from engine.appc.objects import ObjectGroup
-    g = ObjectGroup()
-    g.AddName(name)
-    return g
-
-
-def _vec(x, y, z):
-    v = App.TGPoint3()
-    v.SetXYZ(x, y, z)
-    return v
-
-
-def _trigger_event(inst):
-    from engine.appc.events import TGEvent
-    evt = TGEvent()
-    evt.SetEventType(App.ET_MISSION_START)
-    inst.SetEvent(evt)
-
-
-def _run_script(inst):
-    inst.SetScriptModule("MissionLib")
-    inst.SetFunction("GetPlayer")
-
-
-def _maneuver(inst):
-    inst.SetLoopFraction(0.25)
-    inst.SetTurnAxis(App.TGPoint3_GetModelLeft())
-    inst.SetSpeeds(0.0, 0.0)
-
-
-def _intercept(inst):
-    inst.SetTargetObjectName("Target")
-    inst.SetMaximumSpeed(120.0)
-
-
-#: name -> tree builder; one per AI module with a smoke file (the guard
-#: below parses the smoke files and requires each module here or in
-#: EXCLUDED_MODULES).
-CASES = {
-    "plain/GoForward": _plain("GoForward", lambda i: i.SetImpulse(50.0)),
-    "plain/Stay": _plain("Stay"),
-    "plain/Intercept": _plain("Intercept", _intercept),
-    "plain/TurnToOrientation": _plain(
-        "TurnToOrientation", lambda i: i.SetObjectName("Target")),
-    "plain/CircleObject": _plain(
-        "CircleObject", lambda i: (i.SetFollowObjectName("Target"),
-                                   i.SetNearFacingVector(_vec(1, 0, 0)))),
-    "plain/Defensive": _plain("Defensive", lambda i: i.SetEnemyName("Target")),
-    "plain/EvadeTorps": _plain("EvadeTorps"),
-    "plain/EvilShuttleDocking": _plain(
-        "EvilShuttleDocking", lambda i: i.SetObjectToDockWith("Target")),
-    "plain/Flee": _plain(
-        "Flee", lambda i: i.SetFleeFromGroup(_group("Target"))),
-    "plain/FollowObject": _plain(
-        "FollowObject", lambda i: i.SetFollowObjectName("Target")),
-    "plain/FollowThroughWarp": _plain(
-        "FollowThroughWarp", lambda i: i.SetFollowObjectName("Target")),
-    "plain/FollowWaypoints": _plain(
-        "FollowWaypoints", lambda i: i.SetTargetWaypointName("WP1")),
-    "plain/IntelligentCircleObject": _plain(
-        "IntelligentCircleObject",
-        lambda i: i.SetFollowObjectName("Target")),
-    "plain/ManeuverLoop": _plain("ManeuverLoop", _maneuver),
-    "plain/MoveToObjectSide": _plain(
-        "MoveToObjectSide", lambda i: (i.SetObjectSide(_vec(1, 0, 0)),
-                                       i.SetObjectName("Target"))),
-    "plain/Ram": _plain("Ram", lambda i: i.SetTargetObjectName("Target")),
-    "plain/RunAction": _plain(
-        "RunAction", lambda i: i.SetAction(App.TGAction_CreateNull())),
-    "plain/RunScript": _plain("RunScript", _run_script),
-    "plain/SelfDestruct": _plain("SelfDestruct"),
-    "plain/StarbaseAttack": _plain(
-        "StarbaseAttack", lambda i: i.SetTargets(_group("Target"))),
-    "plain/StationaryAttack": _plain(
-        "StationaryAttack", lambda i: i.SetTargetObjectName("Target")),
-    "plain/TorpedoRun": _plain(
-        "TorpedoRun", lambda i: i.SetTargetObjectName("Target")),
-    "plain/TriggerEvent": _plain("TriggerEvent", _trigger_event),
-    "plain/Warp": _plain("Warp"),
-    "compound/FedAttack": _compound("AI.Compound.FedAttack", "Target"),
-    "compound/NonFedAttack": _compound("AI.Compound.NonFedAttack", "Target"),
-    "compound/CallDamageAI": _compound("AI.Compound.CallDamageAI"),
-    "compound/FollowThroughWarp": _compound(
-        "AI.Compound.FollowThroughWarp", "Target"),
-    "parts/EvadeTorps": _compound("AI.Compound.Parts.EvadeTorps"),
-    "parts/ICOMove": _compound("AI.Compound.Parts.ICOMove", "Target", {}),
-    "parts/NoSensorsEvasive": _compound("AI.Compound.Parts.NoSensorsEvasive"),
-    "parts/SweepPhasers": _compound(
-        "AI.Compound.Parts.SweepPhasers", "Target", 0.75, {}),
-    "parts/WarpBeforeDeath": _compound(
-        "AI.Compound.Parts.WarpBeforeDeath", {}),
-}
 
 def _scene(build_tree, target_y=400.0, torpedo=False, actions=None,
            timed=False):

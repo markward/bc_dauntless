@@ -1599,4 +1599,63 @@ TEST_F(AiWalk, ARowlessConditionRaisesThroughTheBridge) {
     EXPECT_EQ(depth(), 0);
 }
 
+// ── Task 9: the exit pin's core half (spec exit criterion; our design) ────
+
+TEST_F(AiWalk, ASettledForestOfEveryKindWalksTickAfterTickWithNoOp) {
+    // The roster's steady state with nothing due: N ships, each with a tree
+    // that reaches every stock kind (PriorityList > Conditional, a memo hit
+    // > Sequence > Builder > Random > Preprocessing > Plain), each root
+    // walked once a tick and the walk state released at the tick's end (the
+    // roster's). After the warm-up (the edges, the first steps, the draw,
+    // the builder's activation), every walk of every tick enters no op --
+    // `unpin` included (Task 7 review o1) -- and the walks scale with the
+    // ships: 7 per ship (each tick_ai, the nested ones too).
+    auto forest = [&](int n) {
+        std::vector<int64_t> roots;
+        for (int i = 0; i < n; ++i) {
+            const int64_t s = ship();
+            const int64_t leaf = idle();
+            const int64_t p = pre(leaf);
+            const int64_t rd = rnd({p});
+            const int64_t bld = pre(rd, NodeKind::Builder);
+            const int64_t sq = seq({bld});
+            const int64_t g = gated(sq, {condition(1)});
+            memo(g, {1}, kUsActive);
+            const int64_t root = plist({g});
+            for (int64_t h : {leaf, p, rd, bld, sq, g, root}) m.set_ref(h, Field::ain_ship, s);
+            roots.push_back(root);
+        }
+        return roots;
+    };
+    auto tick_all = [&](const std::vector<int64_t>& roots, double gt) {
+        for (int64_t r : roots) EXPECT_EQ(walk(r, gt), kUsActive);
+        EXPECT_GE(release_walk_state(b), 0);
+    };
+    std::map<int, uint64_t> walks_per_tick;
+    for (int n : {4, 8}) {
+        const std::vector<int64_t> roots = forest(n);
+        const size_t warm = b.log.size();
+        tick_all(roots, 0.0);
+        ASSERT_EQ(b.count(Op::ActivateBuilder, warm), static_cast<size_t>(n));
+        ASSERT_EQ(b.count(Op::RandomDraw, warm), static_cast<size_t>(n));
+        tick_all(roots, 0.1);
+        for (double gt : {0.25, 0.5, 0.75}) {
+            const size_t start = b.log.size();
+            const size_t pins = b.pin_calls.size();
+            const Counts c0 = counts();
+            tick_all(roots, gt);
+            EXPECT_EQ(b.ops(start), std::vector<Op>{}) << "n " << n << " at " << gt;
+            for (size_t i = 0; i < static_cast<size_t>(Op::kCount); ++i)
+                EXPECT_EQ(counts().ops[i], c0.ops[i]) << op_name(static_cast<Op>(i));
+            const uint64_t walks = counts().walks - c0.walks;
+            EXPECT_EQ(counts().bridge_free_walks - c0.bridge_free_walks, walks);
+            EXPECT_EQ(b.pin_calls.size(), pins) << "a walk with no op pinned something";
+            walks_per_tick[n] = walks;
+        }
+        for (int64_t r : roots) EXPECT_EQ(active(r).size(), 7u);
+    }
+    EXPECT_EQ(walks_per_tick[4], 4u * 7u);
+    EXPECT_EQ(walks_per_tick[8], 2u * walks_per_tick[4]);
+}
+
 }  // namespace

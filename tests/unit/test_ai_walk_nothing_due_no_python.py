@@ -1,0 +1,373 @@
+"""Stage 5c's exit pin, without a launch (native App layer Stage 5c Task 9,
+spec 2026-11-16-native-app-stage5c-node-table-design.md; plan Task 9).
+
+Stage 5c moved the AI walk into the Python-free core
+(native/src/combat/src/ai_walk.cc) and its node state into C++ rows. Its
+exit criterion: a walk in which nothing is due and no focus or activation
+edge happens makes NO CPython call. This file pins that on the stock SDK AI
+scripts, with no mission launch (our design):
+
+* THE SCENE. Every case of ``sdk_ai_world.CASES`` in turn, in sorted order
+  (the 33 SDK AI scripts with a smoke test): ``sdk_ai_world.world(n_ships=n)``
+  with that case's tree built on every ship (one tree per ship), walked by
+  the native roster
+  (``ai_driver.tick_all_ai`` -> ``aitree_tick_all``) with
+  ``AI_MAX_SLEEP_TICKS`` 0, so every ship holding a tree is walked every
+  tick: :data:`WARM` warm-up ticks, then :data:`MEASURED` measured ones. The
+  scene is static (no motion step, no AI time-slice manager): the pin is the
+  walk's, not the scripts'.
+* THE TEST-ONLY WALK OBSERVER IS NOT INSTALLED (Task 5 review l4): with it
+  every dispatch is an op, so the walk differential never sees a bridge-free
+  walk. This scene is the one that does.
+* A TICK QUALIFIES when every ship holds its tree (a tree that finished is
+  not a walk) and
+  (A) before it, every node in each root's ``_active_nodes`` (its row's
+  ``ain_active``) that has a due gate -- a PlainAI or a PreprocessingAI, the
+  only kinds whose step reads ``_next_update_time``; a container's stays
+  0.0 for good and no statement reads it (ai_walk.cc) -- has
+  ``_next_update_time > game_time``; and
+  (B) after it, the full-tree row snapshot is unchanged: every AiNode and
+  Condition row of every tree (each owned and mirrored node field, the memo
+  and arity rows, the root lists ``ain_focused`` / ``ain_active``), read
+  through ``combat_dump``, and each ship's ``ai_root``.
+  A qualifying tick therefore had nothing due and no edge (an edge writes a
+  row: ``ain_has_focus``, ``ain_is_active_in_tree``, a root list).
+* On a qualifying tick: one root walk per ship (the focus reconcile's
+  count); ``aitree_bridge_counts()`` moved only by the walks -- every
+  tick_ai of the core, the nested ones included, so one per node each root
+  reached (its ``ain_active``) -- every one bridge-free, with no op of any kind (``unpin`` included: Task 7
+  review o1), no held ship and ``python_calls`` 0 -- the C-side count of
+  every call ``aitree.cc`` (and the roster's registry lookup) makes into a
+  Python callable, in an op or not (plan PF10); and ``sys.setprofile`` sees
+  no Python frame between ``aitree_tick_all``'s ``c_call`` and its
+  ``c_return``.
+
+A tree is left out (:data:`EXCLUDED`, each with its reason) only when, after
+the warm-up, it holds a ConditionalAI whose ``_evalfn_memoisable`` verdict is
+False (its EvalFunc is called on every poll: SDK-forced Python) or a
+NotStock node (its handler is Python by definition). The test checks both
+directions: an excluded tree meets its reason, a kept tree meets neither.
+None does today, so :data:`EXCLUDED` is empty. Five cases give no qualifying
+tick (their tree finishes, or a leaf is due every tick): they are walked,
+and asserted nothing about.
+"""
+import collections
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+import App
+import _dauntless_host as _h
+
+from tests.helpers import sdk_ai_world
+
+WARM = 240
+MEASURED = 240
+
+#: The row's ain_kind (ai_walk.h NodeKind).
+_NOT_STOCK, _PLAIN, _CONDITIONAL, _PREPROCESSING = 0, 1, 5, 6
+#: The kinds whose step is gated on `_next_update_time` (ai_walk.cc).
+_GATED = (_PLAIN, _PREPROCESSING)
+
+#: case -> why its tree is left out of the scene (see the module doc).
+EXCLUDED = {}
+
+#: The counts a bridge-free walk moves.
+_WALK_KEYS = ("walks", "bridge_free_walks")
+
+Qualifying = collections.namedtuple(
+    "Qualifying",
+    "script tick ships_walked root_walks nodes_walked delta events")
+Event = collections.namedtuple("Event", "kind name")
+
+
+@pytest.fixture(autouse=True)
+def _game_and_sets():
+    from engine.core.game import Game, Episode, Mission, _set_current_game
+    mission = Mission()
+    mission.SetScript("tests.unit.test_ai_walk_nothing_due_no_python")
+    episode = Episode()
+    episode.SetCurrentMission(mission)
+    game = Game()
+    game.SetCurrentEpisode(episode)
+    _set_current_game(game)
+    sdk_ai_world.retire_previous_side()
+    yield
+    sdk_ai_world.retire_previous_side()
+    _set_current_game(None)
+    App.g_kSetManager._sets.clear()
+
+
+def _root_of(ship):
+    """The ship's row's ai_root: -1 none, else the root's AiNode handle."""
+    return _h.combat_dump(ship.__dict__["_nslot"])["ai_root"]
+
+
+def _tree_rows(root):
+    """{handle: combat_dump row} for every AiNode and Condition row reached
+    from `root` through the rows' references (contained, current child,
+    children, conditions, the root lists)."""
+    rows = {}
+    stack = [root]
+    while stack:
+        h = stack.pop()
+        if h < 0 or h in rows:
+            continue
+        row = _h.combat_dump(h)
+        rows[h] = row
+        if "ain_kind" not in row:
+            continue                    # a Condition row
+        stack.append(row["ain_contained"])
+        stack.append(row["ain_current_child"])
+        stack.extend(row["ain_ais"])
+        stack.extend(row["ain_conditions"])
+        stack.extend(row["ain_focused"])
+        stack.extend(row["ain_active"])
+    return rows
+
+
+def _snapshot(roots):
+    return [(root, _tree_rows(root) if root >= 0 else None)
+            for root in roots]
+
+
+def _nothing_due(snapshot, game_time):
+    """(A): every gated node in each root's ain_active is not due."""
+    for root, rows in snapshot:
+        for h in rows[root]["ain_active"]:
+            row = rows[h]
+            if (row["ain_kind"] in _GATED
+                    and not row["ain_next_update_time"] > game_time):
+                return False
+    return True
+
+
+def _exclusion_reasons(roots):
+    """Why this scene's trees would be left out, after the warm-up: a
+    NotStock node, or a ConditionalAI whose memoisable verdict is False."""
+    reasons = set()
+    for root in roots:
+        if root < 0:
+            continue
+        for h, row in _tree_rows(root).items():
+            kind = row.get("ain_kind")
+            if kind == _NOT_STOCK:
+                reasons.add("NotStock node")
+            elif kind == _CONDITIONAL:
+                node = _h.aitree_object_of(h)
+                verdict = node.__dict__.get("_evalfn_memoisable")
+                if verdict is not None and not verdict[1]:
+                    reasons.add("ConditionalAI EvalFunc not memoisable")
+    return reasons
+
+
+def _scene(case, n):
+    """Walk case `case`'s tree on `n` ships. Returns ([Qualifying], the
+    exclusion reasons after the warm-up, python_calls over the measured
+    ticks)."""
+    from engine.appc import ai_driver, native_combat
+    from engine.appc.time_slice import g_kAIManager
+    sdk_ai_world.retire_previous_side()
+    # The last scene's rows, freed by its collection, are let go here (no
+    # combat tick runs in this file to drain them).
+    native_combat.drain()
+    g_kAIManager.clear()
+    ships, target = sdk_ai_world.world(n_ships=n)
+    for ship in ships:
+        ship.SetAI(sdk_ai_world.CASES[case](ship, target))
+    for i in range(WARM):
+        ai_driver.tick_all_ai((i + 1) / 60.0)
+    reasons = _exclusion_reasons([_root_of(s) for s in ships])
+
+    # The roster's entry as ai_driver calls it; the profiler records every
+    # event between its c_call and its c_return (the markers included).
+    entry = ai_driver._aitree_tick_all
+    events = []
+    inside = [False]
+
+    def prof(frame, event, arg):
+        if event in ("c_call", "c_return", "c_exception") and arg is entry:
+            inside[0] = event == "c_call"
+            events.append(Event(event, "aitree_tick_all"))
+            return
+        if inside[0]:
+            events.append(Event(event, frame.f_code.co_qualname))
+
+    qualifying = []
+    calls0 = _h.aitree_bridge_counts()["python_calls"]
+    for i in range(WARM, WARM + MEASURED):
+        game_time = (i + 1) / 60.0
+        roots = [_root_of(s) for s in ships]
+        walked = sum(1 for r in roots if r >= 0)
+        before = _snapshot(roots) if walked == n else None
+        qualifies = before is not None and _nothing_due(before, game_time)
+        del events[:]
+        r0 = _h.aitree_reconcile_counts()[0]
+        c0 = _h.aitree_bridge_counts()
+        sys.setprofile(prof)
+        try:
+            ai_driver.tick_all_ai(game_time)
+        finally:
+            sys.setprofile(None)
+        c1 = _h.aitree_bridge_counts()
+        r1 = _h.aitree_reconcile_counts()[0]
+        if not qualifies:
+            continue
+        after = _snapshot([_root_of(s) for s in ships])
+        if after != before:
+            continue
+        delta = {k: c1[k] - c0[k] for k in c1}
+        nodes = sum(len(rows[root]["ain_active"]) for root, rows in before)
+        qualifying.append(Qualifying(case, i, walked, r1 - r0, nodes, delta,
+                                     list(events)))
+    calls = _h.aitree_bridge_counts()["python_calls"] - calls0
+    return qualifying, reasons, calls
+
+
+#: n -> (every kept case's qualifying ticks, python_calls over every measured
+#: tick of every kept case).
+_RUNS = {}
+
+
+def run_scene(n):
+    """Every kept case's qualifying ticks on `n` ships, each with the
+    profiler's events inside ``aitree_tick_all``, and the run's
+    python_calls (cached per `n`: a run is plain data)."""
+    if n not in _RUNS:
+        from engine.appc import ai_driver
+        mp = pytest.MonkeyPatch()
+        try:
+            mp.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", 0)
+            out, total = [], 0
+            for case in sorted(sdk_ai_world.CASES):
+                qualifying, reasons, calls = _scene(case, n)
+                if case in EXCLUDED:
+                    assert reasons, (case, "excluded, but meets no reason")
+                    continue
+                assert not reasons, (case, reasons, "add it to EXCLUDED")
+                out += qualifying
+                total += calls
+        finally:
+            mp.undo()
+        _RUNS[n] = (out, total)
+    return _RUNS[n][0]
+
+
+def profile_qualifying_ticks(n):
+    """The profiler's events inside ``aitree_tick_all`` on every qualifying
+    tick, the entry and exit markers left out once each tick is shown to
+    have both (not vacuous: the profiler saw the roster)."""
+    events = []
+    for q in run_scene(n):
+        assert q.events[0] == Event("c_call", "aitree_tick_all"), q
+        assert q.events[-1] == Event("c_return", "aitree_tick_all"), q
+        events += q.events[1:-1]
+    return events
+
+
+def free_walks_per_qualifying_tick(n):
+    """case -> the bridge-free walks of each of its qualifying ticks (one
+    value per case: the scene is static)."""
+    per_case = collections.defaultdict(set)
+    for q in run_scene(n):
+        per_case[q.script].add(q.delta["bridge_free_walks"])
+    for case, values in per_case.items():
+        assert len(values) == 1, (case, values)
+    return {case: values.pop() for case, values in per_case.items()}
+
+
+@pytest.mark.parametrize("n", [8, 16])
+def test_a_nothing_due_tick_makes_no_bridge_or_python_call(n):
+    qualifying = run_scene(n)
+    scripts = {q.script for q in qualifying}
+    assert len(qualifying) >= 20 and len(scripts) >= 5, (
+        collections.Counter(q.script for q in qualifying))
+    # The compound trees settle too (FedAttack's tree holds every stock
+    # kind: priority lists, conditionals over memoised EvalFuncs, sequences,
+    # a RandomAI, preprocessors, a builder): their nothing-due walks make no
+    # CPython call either.
+    assert {"compound/FedAttack", "compound/NonFedAttack",
+            "parts/SweepPhasers", "parts/ICOMove"} <= scripts, scripts
+    for q in qualifying:
+        # One root walk per ship (the focus reconcile runs once per root
+        # walk). `walks` counts every tick_ai of the core, the nested ones
+        # included (ai_walk.h Counts), so a settled walk makes one per node
+        # it reached: the root's ain_active, deduplicated.
+        assert q.root_walks == q.ships_walked == n, q
+        assert q.delta["walks"] == q.delta["bridge_free_walks"] == (
+            q.nodes_walked), q
+        assert q.delta["python_calls"] == 0, q
+        assert q.delta["unpin"] == 0, q        # Task 7 review o1
+        assert all(v == 0 for k, v in q.delta.items()
+                   if k not in _WALK_KEYS), q
+    # The count is live: the measured ticks that did not qualify (a due
+    # step, an edge) called Python, and it counted them.
+    assert _RUNS[n][1] > 0
+
+
+@pytest.mark.parametrize("n", [8, 16])
+def test_a_nothing_due_tick_enters_no_python_frame(n):
+    events = profile_qualifying_ticks(n)
+    # Nothing between aitree_tick_all's c_call and its c_return.
+    assert [e for e in events if e.kind == "call"] == []
+
+
+def test_bridge_free_walks_scale_with_ships():
+    eight = free_walks_per_qualifying_tick(8)
+    assert len(eight) >= 5
+    assert free_walks_per_qualifying_tick(16) == {
+        case: 2 * walks for case, walks in eight.items()}
+
+
+# -- the count sees every call: a source guard (our design) -------------------
+
+_ROOT = Path(__file__).resolve().parents[2]
+_AITREE_CC = _ROOT / "native" / "src" / "host" / "aitree.cc"
+_HOST_BINDINGS_CC = _ROOT / "native" / "src" / "host" / "host_bindings.cc"
+#: The CPython C API's call entries (abstract.h / ceval.h / methodobject.h).
+_CALL = re.compile(
+    r"(py_call\()?\b(_?PyObject_(?:Call|Vectorcall)\w*|PyVectorcall_Call"
+    r"|PyEval_Call\w*|PyCFunction_Call\w*)\s*\(")
+
+
+def _code(text):
+    """`text` with its comments and string literals blanked."""
+    return re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', '""', text,
+                  flags=re.S)
+
+
+def _uncounted_calls(text):
+    """The call sites in `text` not wrapped in py_call() (THE PYTHON CALL
+    COUNT, aitree.cc), and how many sites there are."""
+    sites = _CALL.findall(_code(text))
+    return [name for wrapped, name in sites if not wrapped], len(sites)
+
+
+def test_every_call_into_python_in_the_host_walk_is_counted():
+    """Every call aitree.cc makes into a Python callable is counted, so the
+    pin's ``python_calls == 0`` covers every one (plan PF10): each
+    PyObject_Call* / PyObject_Vectorcall* site is wrapped in py_call()."""
+    bare, total = _uncounted_calls(_AITREE_CC.read_text(encoding="utf-8"))
+    assert total >= 40, total               # the scan found the call sites
+    assert bare == [], bare
+    # The roster's registry lookup (host_bindings.cc `registered`) counts
+    # its call too, before making it.
+    hb = _code(_HOST_BINDINGS_CC.read_text(encoding="utf-8"))
+    body = hb[hb.index("PyObject* registered(std::int64_t handle)"):]
+    body = body[:body.index("\n}\n")]
+    assert body.index("aitree::note_python_call();") < body.index(
+        "PyObject_CallMethodOneArg(")
+
+
+def test_the_call_site_scan_bites():
+    assert _uncounted_calls("Ref r(PyObject_CallNoArgs(f));") == (
+        ["PyObject_CallNoArgs"], 1)
+    assert _uncounted_calls("Ref r(py_call(PyObject_Vectorcall(f, a, 2, 0)));"
+                            ) == ([], 1)
+    assert _uncounted_calls("x = PyObject_VectorcallMethod(n, a, 1, 0);")[0]
+    assert _uncounted_calls("// PyObject_CallNoArgs(f) in a comment") == (
+        [], 0)
+    assert _uncounted_calls('PyErr_SetString(e, "PyObject_Call(x)");') == (
+        [], 0)

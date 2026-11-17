@@ -219,9 +219,10 @@ def test_every_due_time_gate_in_the_driver_records_its_due_time():
 
 _AITREE_CC = (pathlib.Path(__file__).resolve().parents[2]
               / "native" / "src" / "host" / "aitree.cc")
-# The host's note-due helpers (the core's `_note_due_ret` twin lives in
-# native/src/combat/src/ai_walk.cc since Stage 5c Task 7: its gates compare
-# C doubles, which this Py_LT/LE/GT/GE scan does not look at).
+# The host's note-due helpers. The core's gates (native/src/combat/src/
+# ai_walk.cc since Stage 5c Tasks 6-7) compare C doubles, which this
+# Py_LT/LE/GT/GE scan does not look at: _unrecorded_core_gates below scans
+# them.
 _NOTE_DUE_CALLS = ("note_due_attr_stmt(", "note_due_value(")
 _COMPARE_OPS = ("Py_LT", "Py_LE", "Py_GT", "Py_GE")
 
@@ -297,10 +298,14 @@ _CORE_GATE = re.compile(
 
 
 def _unrecorded_core_gates(text):
-    """Walk-core functions that gate the game time on a row's due time and
-    neither call `note_due(` nor carry `// due-gate-exempt: <reason>`."""
+    """Walk-core functions that gate the game time on a row's due time more
+    often than they call `note_due(` (each gate records its own due time:
+    a second gate added beside a recorded one is caught too; Stage 5c Task
+    9, the T8 review's parked follow-up) and carry no `// due-gate-exempt:
+    <reason>`. Limitation: a gate on a local copy of the due time (`const
+    double due = r->ain_next_update_time; ... gt < due`) is not seen."""
     return [name for name, raw, code in _cc_functions(text)
-            if _CORE_GATE.search(code) and "note_due(" not in code
+            if len(_CORE_GATE.findall(code)) > code.count("note_due(")
             and "// due-gate-exempt:" not in raw]
 
 
@@ -321,6 +326,16 @@ def test_every_due_time_gate_in_the_walk_core_records_its_due_time():
         "note_due(c->ain_next_update_time);", "")
     assert {"plain", "preprocessing_body", "priority_list_body"} <= set(
         _unrecorded_core_gates(stripped))
+    # ... and per gate: a second gate in a function whose first is recorded.
+    two = ("int gate(Mirror& m, double gt) {\n"
+           "    if (gt < r->ain_next_update_time) {\n"
+           "        note_due(r->ain_next_update_time);\n    }\n"
+           "    if (c->ain_next_update_time <= gt) return 1;\n}\n")
+    assert _unrecorded_core_gates(two) == ["gate"]
+    assert not _unrecorded_core_gates(two.replace(
+        "return 1;", "{ note_due(c->ain_next_update_time); return 1; }"))
+    assert not _unrecorded_core_gates(
+        two.replace("{\n    if", "{\n    // due-gate-exempt: why\n    if", 1))
 
 
 def test_the_aitree_cc_gate_scan_bites():

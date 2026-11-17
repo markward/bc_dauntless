@@ -6803,6 +6803,9 @@ PyObject* registered(std::int64_t handle) {
     if (!mod) return nullptr;
     py::object reg = py::reinterpret_steal<py::object>(PyObject_GetAttr(mod.ptr(), s_reg));
     if (!reg) return nullptr;
+    // A call into Python the AI roster makes too (aitree.h
+    // note_python_call; the exit pin's count, Stage 5c Task 9).
+    dauntless::host::aitree::note_python_call();
     PyObject* o = PyObject_CallMethodOneArg(reg.ptr(), s_get, key.ptr());
     if (o == Py_None) {
         Py_DECREF(o);

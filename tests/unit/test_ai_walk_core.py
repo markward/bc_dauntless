@@ -215,7 +215,10 @@ PS_NORMAL = PreprocessingAI.PS_NORMAL
 #: settled walk makes no op at all, `unpin` included (Task 6 review o1);
 #: `unpin` is THE PINS' permanent release op (P3), counted exactly where a
 #: due step's walk makes one.
-_COUNTERS = ("walks", "bridge_free_walks")
+#: The counts that are not ops: the walks, and every call into Python the
+#: host walk made (Task 9's `python_calls`; a due step makes some, a settled
+#: walk none -- asserted where it matters).
+_COUNTERS = ("walks", "bridge_free_walks", "python_calls")
 
 
 class _Every:
@@ -260,6 +263,7 @@ def test_a_settled_leaf_tree_walk_is_bridge_free():
     assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
     assert d["walks"] == d["bridge_free_walks"] == 2
     assert d["unpin"] == 0
+    assert d["python_calls"] == 0
 
 
 def test_a_due_plain_step_is_one_bridge_op():                         # P11
@@ -273,6 +277,7 @@ def test_a_due_plain_step_is_one_bridge_op():                         # P11
     # keeps its walk state until the next root walk).
     assert {k: v for k, v in d.items() if k not in _COUNTERS and v} \
         == {"plain_step": 1, "unpin": 2}
+    assert d["python_calls"] > 0           # the step's script calls
 
 
 def test_a_due_preprocessing_step_is_one_bridge_op():                 # P11
@@ -286,6 +291,7 @@ def test_a_due_preprocessing_step_is_one_bridge_op():                 # P11
     # lists, and the visit's exit (its locals record, THE VISIT LOCALS).
     assert {k: v for k, v in d.items() if k not in _COUNTERS and v} \
         == {"preprocess_step": 1, "unpin": 3}
+    assert d["python_calls"] > 0           # the preprocessor's calls
     assert pre._preprocessing_instance.runs == 2
 
 
@@ -685,6 +691,7 @@ def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):
     assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
     assert d["walks"] == d["bridge_free_walks"] == 2
     assert d.get("held_ships", -1) == 0
+    assert d["python_calls"] == 0
     n = [sys.getrefcount(s) for s in ships]
     ai_driver.tick_all_ai(2 / 60)
     assert [sys.getrefcount(s) for s in ships] == n

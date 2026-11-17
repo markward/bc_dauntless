@@ -69,8 +69,11 @@
 //                                         row-less ships included)
 //   aitree_bridge_counts() -> dict        the walk core's walks, its
 //                                         bridge-free walks, each bridge
-//                                         op's count and the roster's
-//                                         `held_ships` (Stage 5c; tests)
+//                                         op's count, the roster's
+//                                         `held_ships` and `python_calls`,
+//                                         every call into Python the host
+//                                         walk made (Stage 5c; tests; THE
+//                                         PYTHON CALL COUNT, aitree.cc)
 //   aitree_set_walk_observer(fn_or_None)  the TEST-ONLY walk observer
 //                                         (Stage 5c P6; below)
 //   aitree_constants() -> dict            the core's US_* / PS_* /
@@ -825,5 +828,12 @@ std::span<PyMethodDef> method_defs();
 // native roster, before it reads the set order. GIL held; -1: a Python
 // error is set.
 int sets_manager_sync();
+
+// THE PYTHON CALL COUNT (aitree.cc; native App layer Stage 5c Task 9, plan
+// PF10; our design, a test count): one call into Python the AI roster
+// makes outside aitree.cc: host_bindings.cc's registry lookup of a ship
+// that left every set (the other rosters' lookups share that function and
+// are counted too). aitree_bridge_counts()["python_calls"].
+void note_python_call();
 
 }  // namespace dauntless::host::aitree

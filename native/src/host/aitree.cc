@@ -65,6 +65,25 @@ private:
     PyObject* p_ = nullptr;
 };
 
+// THE PYTHON CALL COUNT (native App layer Stage 5c Task 9, plan PF10; our
+// design, a test count: no answer depends on it). Every call this file makes
+// into a Python callable -- each PyObject_Call* / PyObject_Vectorcall* site,
+// inside a bridge op or not: `_require_live`, manager_sync's Python
+// fallback, the roster's prologue, the ops' bodies -- is wrapped in
+// py_call(), which counts it; the roster's registry lookup in
+// host_bindings.cc counts through note_python_call() (aitree.h). A tick
+// that enters no Python therefore reads 0 here
+// (aitree_bridge_counts()["python_calls"]; process lifetime). The exit pin's
+// source guard (tests/unit/test_ai_walk_nothing_due_no_python.py) fails on
+// a call site here that is not wrapped.
+unsigned long long g_python_calls = 0;
+
+// `result` of a call into Python, counted (THE PYTHON CALL COUNT).
+inline PyObject* py_call(PyObject* result) {
+    ++g_python_calls;
+    return result;
+}
+
 // Interned names and constants, created on first use (the GIL held), never
 // released. Names and constants only: every CALLEE is looked up per call.
 struct Names {
@@ -839,8 +858,7 @@ int count_no_row(unsigned long long n, const char* what) {
         "refusals no_row): its AI tree is not walked",
         what));
     if (!msg) return -1;
-    Ref r(PyObject_CallFunctionObjArgs(fn.get(), key.get(), msg.get(),
-                                       nullptr));
+    Ref r(py_call(PyObject_CallFunctionObjArgs(fn.get(), key.get(), msg.get(), nullptr)));
     return r ? 0 : -1;
 }
 
@@ -947,7 +965,7 @@ int manager_sync() {
     }
     Ref fn(PyObject_GetAttr(sets_mod, s_sync));
     if (!fn) return -1;
-    Ref r(PyObject_CallNoArgs(fn.get()));
+    Ref r(py_call(PyObject_CallNoArgs(fn.get())));
     return r ? 0 : -1;
 }
 
@@ -1000,7 +1018,7 @@ PyObject* own_dict_get(PyObject* obj, PyObject* key, const Names* n) {
         if (PyErr_Occurred()) return nullptr;
         Py_RETURN_NONE;
     }
-    return PyObject_CallMethodOneArg(d.get(), n->get, key);
+    return py_call(PyObject_CallMethodOneArg(d.get(), n->get, key));
 }
 
 // `obj.__dict__[key] = value` (STORE_SUBSCR: the value is already built).
@@ -1187,7 +1205,8 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
         Ref result;
         {
             Ref callargs(PyTuple_CheckExact(args) ? Py_NewRef(args) : PySequence_Tuple(args));
-            if (callargs) result = Ref(PyObject_Call(eval_fn, callargs.get(), nullptr));
+            if (callargs)
+                result = Ref(py_call(PyObject_Call(eval_fn, callargs.get(), nullptr)));
         }  // CALL_FUNCTION_EX drops its argument tuple before the store
         if (result) {
             f.status = std::move(result);
@@ -1238,7 +1257,7 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
         {
             Ref fn(load_global(g, n->memoisable));
             if (!fn) return nullptr;
-            Ref ok(PyObject_CallOneArg(fn.get(), eval_fn));
+            Ref ok(py_call(PyObject_CallOneArg(fn.get(), eval_fn)));
             if (!ok) return nullptr;
             fresh = Ref(PyTuple_Pack(2, eval_fn, ok.get()));
             if (!fresh) return nullptr;
@@ -1724,12 +1743,12 @@ int note_due_value(PyObject* when) {
 
 PyObject* call2(PyObject* fn, PyObject* a, PyObject* b) {
     PyObject* args[2] = {a, b};
-    return PyObject_Vectorcall(fn, args, 2, nullptr);
+    return py_call(PyObject_Vectorcall(fn, args, 2, nullptr));
 }
 
 PyObject* call3(PyObject* fn, PyObject* a, PyObject* b, PyObject* d) {
     PyObject* args[3] = {a, b, d};
-    return PyObject_Vectorcall(fn, args, 3, nullptr);
+    return py_call(PyObject_Vectorcall(fn, args, 3, nullptr));
 }
 
 // `a + b` (BINARY_OP +): two exact floats add as doubles (float_add);
@@ -1763,8 +1782,8 @@ PyObject* dict_get(PyObject* d, PyObject* key, PyObject* dflt, const Names* n) {
         if (PyErr_Occurred()) return nullptr;
         return Py_NewRef(dflt != nullptr ? dflt : Py_None);
     }
-    if (dflt == nullptr) return PyObject_CallMethodOneArg(d, n->get, key);
-    return PyObject_CallMethodObjArgs(d, n->get, key, dflt, nullptr);
+    if (dflt == nullptr) return py_call(PyObject_CallMethodOneArg(d, n->get, key));
+    return py_call(PyObject_CallMethodObjArgs(d, n->get, key, dflt, nullptr));
 }
 
 // `obj.__dict__.get(key[, dflt])`.
@@ -1886,7 +1905,7 @@ PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
         if (!fn) return nullptr;
         PyObject* exc_type = reinterpret_cast<PyObject*>(Py_TYPE(exc.get()));
         PyObject* args[] = {ai, exc_type, exc.get(), trace.get()};
-        return PyObject_Vectorcall(fn.get(), args, 4, nullptr);
+        return py_call(PyObject_Vectorcall(fn.get(), args, 4, nullptr));
     }));
     if (!r) return nullptr;
     Py_RETURN_NONE;
@@ -1895,7 +1914,7 @@ PyObject* script_step_result(const Ctx& c, PyObject* ai, PyObject* result) {
 // `_run_script_step(ai, call)`'s statement, made natively: `call()` under
 // the script-step policy (script_step_result). Owned.
 PyObject* run_script_step(const Ctx& c, PyObject* ai, PyObject* call) {
-    return script_step_result(c, ai, PyObject_CallNoArgs(call));
+    return script_step_result(c, ai, py_call(PyObject_CallNoArgs(call)));
 }
 
 // `_focus_instance_of(node)`'s body. Owned.
@@ -2241,7 +2260,7 @@ PyObject* plain_step_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         Ref v(PyObject_GetAttr(ai, n->script_instance));
         if (!v) return nullptr;
         if (v.get() == Py_None) {
-            v = Ref(PyObject_CallMethodNoArgs(ai, n->get_script_instance));
+            v = Ref(py_call(PyObject_CallMethodNoArgs(ai, n->get_script_instance)));
             if (!v) return nullptr;
         }
         f.inst = std::move(v);
@@ -2284,8 +2303,9 @@ PyObject* plain_step_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     }
     // next_update = next_update_fn() if callable(next_update_fn) else None
     {
-        Ref v(PyCallable_Check(f.next_update_fn.get()) ? PyObject_CallNoArgs(f.next_update_fn.get())
-                                                       : Py_NewRef(Py_None));
+        Ref v(PyCallable_Check(f.next_update_fn.get())
+                  ? py_call(PyObject_CallNoArgs(f.next_update_fn.get()))
+                  : Py_NewRef(Py_None));
         if (!v) return nullptr;
         f.next_update = std::move(v);
     }
@@ -2333,7 +2353,7 @@ int arity_try(const Ctx& c, PreFrame& f) {
     {
         Ref insp(load_global(c.g, n->inspect));
         if (!insp) return -1;
-        Ref sig(PyObject_CallMethodOneArg(insp.get(), n->signature, f.bound.get()));
+        Ref sig(py_call(PyObject_CallMethodOneArg(insp.get(), n->signature, f.bound.get())));
         if (!sig) return -1;
         insp = Ref();
         f.sig = std::move(sig);
@@ -2342,7 +2362,7 @@ int arity_try(const Ctx& c, PreFrame& f) {
     {
         Ref params(PyObject_GetAttr(f.sig.get(), n->parameters));
         if (!params) return -1;
-        Ref vals(PyObject_CallMethodNoArgs(params.get(), n->values));
+        Ref vals(py_call(PyObject_CallMethodNoArgs(params.get(), n->values)));
         if (!vals) return -1;
         params = Ref();
         it = Ref(PyObject_GetIter(vals.get()));
@@ -2488,7 +2508,7 @@ PyObject* phase_key(const Names* n, PyObject* node) {
         if (!get_ship) return nullptr;
         if (PyCallable_Check(get_ship.get())) {
             // try: ship = get_ship() / except Exception: ship = None
-            Ref ship(PyObject_CallNoArgs(get_ship.get()));
+            Ref ship(py_call(PyObject_CallNoArgs(get_ship.get())));
             if (!ship) {
                 if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
                 PyErr_Clear();
@@ -2496,7 +2516,7 @@ PyObject* phase_key(const Names* n, PyObject* node) {
             }
             if (ship.get() != Py_None) {
                 // try: obj_id = ship.GetObjID() / except Exception: obj_id = None
-                Ref obj_id(PyObject_CallMethodNoArgs(ship.get(), n->get_obj_id));
+                Ref obj_id(py_call(PyObject_CallMethodNoArgs(ship.get(), n->get_obj_id)));
                 if (!obj_id) {
                     if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
                     PyErr_Clear();
@@ -2538,7 +2558,7 @@ PyObject* phase_factor(const Names* n, PyObject* node) {
     Ref key;
     if (g_phase_key_fn != nullptr) {
         Ref fn(Py_NewRef(g_phase_key_fn));
-        key = Ref(PyObject_CallOneArg(fn.get(), node));
+        key = Ref(py_call(PyObject_CallOneArg(fn.get(), node)));
     } else {
         key = Ref(phase_key(n, node));
     }
@@ -2581,7 +2601,7 @@ PyObject* phased_update_body(const Names* n, PyObject* inst, PyObject* base, PyO
     Ref upd(PyObject_GetAttr(base, n->update));
     if (!upd) return nullptr;
     PyObject* args[] = {inst, arg};
-    Ref result(PyObject_Vectorcall(upd.get(), args, arg != nullptr ? 2 : 1, nullptr));
+    Ref result(py_call(PyObject_Vectorcall(upd.get(), args, arg != nullptr ? 2 : 1, nullptr)));
     if (!result) return nullptr;
     upd = Ref();
     // if result == App.PreprocessingAI.PS_DONE: return App.PreprocessingAI.PS_NORMAL
@@ -2617,7 +2637,7 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base, PyObject
     {
         Ref scope(PyObject_GetAttr(fp, n->scope));
         if (!scope) return nullptr;
-        cm = Ref(PyObject_CallOneArg(scope.get(), n->ai_avoid));
+        cm = Ref(py_call(PyObject_CallOneArg(scope.get(), n->ai_avoid)));
         if (!cm) return nullptr;
     }
     Ref enter(PyObject_GetAttr(cm.get(), n->enter));
@@ -2625,14 +2645,14 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base, PyObject
     Ref exit(PyObject_GetAttr(cm.get(), n->exit));
     if (!exit) return nullptr;
     {
-        Ref r(PyObject_CallNoArgs(enter.get()));
+        Ref r(py_call(PyObject_CallNoArgs(enter.get())));
         if (!r) return nullptr;
     }
     enter = Ref();
     Ref result(phased_update_body(n, inst, base, arg));
     if (result) {
         PyObject* args[] = {Py_None, Py_None, Py_None};
-        Ref r(PyObject_Vectorcall(exit.get(), args, 3, nullptr));
+        Ref r(py_call(PyObject_Vectorcall(exit.get(), args, 3, nullptr)));
         if (!r) return nullptr;
         return result.steal();
     }
@@ -2646,7 +2666,7 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base, PyObject
     if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return nullptr;
     Ref r(while_handling(exc.get(), [&]() -> PyObject* {
         PyObject* args[] = {type.get(), exc.get(), trace.get()};
-        return PyObject_Vectorcall(exit.get(), args, 3, nullptr);
+        return py_call(PyObject_Vectorcall(exit.get(), args, 3, nullptr));
     }));
     if (!r) return nullptr;
     const int swallow = PyObject_IsTrue(r.get());
@@ -2661,7 +2681,8 @@ PyObject* phased_update(const Names* n, PyObject* inst, PyObject* base, PyObject
 // 0.0), then the first-call-only phase latch in the instance's __dict__.
 // `next_fn` (None or a callable) is held by the caller. Owned.
 PyObject* phased_next(const Names* n, PyObject* inst, PyObject* next_fn) {
-    Ref delay(next_fn != Py_None ? PyObject_CallOneArg(next_fn, inst) : Py_NewRef(n->fzero));
+    Ref delay(next_fn != Py_None ? py_call(PyObject_CallOneArg(next_fn, inst))
+                                 : Py_NewRef(n->fzero));
     if (!delay) return nullptr;
     Ref state(PyObject_GetAttr(inst, n->dict));
     if (!state) return nullptr;
@@ -2768,7 +2789,7 @@ PyObject* select_target_impl(const Ctx& c, PyObject* ai, PyObject* inst) {
     if (go) {
         Ref fn(load_global(c.g, n->ensure_select));
         if (!fn) return nullptr;
-        Ref r(PyObject_CallOneArg(fn.get(), inst));
+        Ref r(py_call(PyObject_CallOneArg(fn.get(), inst)));
         if (!r) return nullptr;
     }
     Py_RETURN_NONE;
@@ -2956,12 +2977,12 @@ int preprocess_step_impl(const Ctx& c, PyObject* ai, PyObject* gt, PreFrame& f,
             } else if (fast_update) {
                 raw = phased_update(n, f.inst.get(), avoid_base.get(), arg.get());
             } else {
-                raw = PyObject_CallOneArg(f.bound.get(), arg.get());
+                raw = py_call(PyObject_CallOneArg(f.bound.get(), arg.get()));
             }
         } else if (fast_update) {
             raw = phased_update(n, f.inst.get(), avoid_base.get(), nullptr);
         } else {
-            raw = PyObject_CallNoArgs(f.bound.get());
+            raw = py_call(PyObject_CallNoArgs(f.bound.get()));
         }
         Ref v(script_step_result(c, ai, raw));
         if (!v) return -1;
@@ -2998,7 +3019,7 @@ int preprocess_step_impl(const Ctx& c, PyObject* ai, PyObject* gt, PreFrame& f,
         if (go) {
             Ref fn(load_global(c.g, n->sync_fire));
             if (!fn) return -1;
-            Ref r(PyObject_CallOneArg(fn.get(), f.inst.get()));
+            Ref r(py_call(PyObject_CallOneArg(fn.get(), f.inst.get())));
             if (!r) return -1;
         }
     }
@@ -3026,7 +3047,7 @@ int preprocess_step_impl(const Ctx& c, PyObject* ai, PyObject* gt, PreFrame& f,
             f.next_update_fn = std::move(v);
         }
         Ref v(PyCallable_Check(f.next_update_fn.get())
-                  ? PyObject_CallNoArgs(f.next_update_fn.get())
+                  ? py_call(PyObject_CallNoArgs(f.next_update_fn.get()))
                   : Py_NewRef(Py_None));
         if (!v) return -1;
         f.nxt = std::move(v);
@@ -3200,7 +3221,7 @@ int require_live() {
     if (n == nullptr) return -1;
     const int live = mirror_live(n);
     if (live != 0) return live > 0 ? 0 : -1;
-    Ref r(PyObject_CallMethod(combat_module(), "_require_live", nullptr));
+    Ref r(py_call(PyObject_CallMethod(combat_module(), "_require_live", nullptr)));
     return r ? 0 : -1;
 }
 
@@ -3295,7 +3316,7 @@ int HostBridge::foreign(std::int64_t node, double, std::int64_t* status) {
             {
                 Ref fn(load_global(c_.g, n->resolve_dispatch));
                 if (!fn) return -1;
-                v = Ref(PyObject_CallOneArg(fn.get(), f.node_type.get()));
+                v = Ref(py_call(PyObject_CallOneArg(fn.get(), f.node_type.get())));
                 if (!v) return -1;
             }
             f.handler = Ref(Py_NewRef(v.get()));
@@ -3378,8 +3399,8 @@ int HostBridge::activation_hook(std::int64_t node, bool activated) {
     // self._on_activated() / self._on_deactivated()   (Python's own method
     // lookup: a subclass's hook is called; ConditionalAI's is the
     // conditions' SetActive / Activate)
-    Ref r(PyObject_CallMethodNoArgs(ai.get(), activated ? c_.n->on_activated
-                                                       : c_.n->on_deactivated));
+    Ref r(py_call(PyObject_CallMethodNoArgs(ai.get(), activated ? c_.n->on_activated
+                                                               : c_.n->on_deactivated)));
     return r ? 0 : -1;
 }
 
@@ -3425,7 +3446,7 @@ int HostBridge::observe_root(std::int64_t node) {
     Ref ai(live_object(node));
     if (!ai) return -1;
     Ref fn(Py_NewRef(g_walk_observer));  // the call may clear the hook
-    Ref r(PyObject_CallOneArg(fn.get(), ai.get()));
+    Ref r(py_call(PyObject_CallOneArg(fn.get(), ai.get())));
     return r ? 0 : -1;
 }
 
@@ -3504,7 +3525,7 @@ int HostBridge::activate_builder(std::int64_t node) {
     // _activate_builder(ai)   (the ai_driver global, by name)
     Ref fn(load_global(c_.g, c_.n->activate_builder));
     if (!fn) return -1;
-    Ref r(PyObject_CallOneArg(fn.get(), ai.get()));
+    Ref r(py_call(PyObject_CallOneArg(fn.get(), ai.get())));
     return r ? 0 : -1;
 }
 
@@ -3727,14 +3748,14 @@ int HostBridge::random_draw(std::int64_t node, std::int64_t* child) {
         if (!choice) return -1;
         Ref u(PyObject_GetAttr(ai.get(), n->untried));
         if (!u) return -1;
-        c = Ref(PyObject_CallOneArg(choice.get(), u.get()));
+        c = Ref(py_call(PyObject_CallOneArg(choice.get(), u.get())));
         if (!c) return -1;
     }
     // ai._untried.remove(child)
     {
         Ref u(PyObject_GetAttr(ai.get(), n->untried));
         if (!u) return -1;
-        Ref r(PyObject_CallMethodOneArg(u.get(), n->remove, c.get()));
+        Ref r(py_call(PyObject_CallMethodOneArg(u.get(), n->remove, c.get())));
         if (!r) return -1;
     }
     // child._status = US_ACTIVE
@@ -3841,7 +3862,7 @@ int HostBridge::get_ai(std::int64_t, std::int64_t* root) {
         Py_XDECREF(probe);
         Ref value;
         if (has) {
-            value = Ref(PyObject_CallMethodNoArgs(f.ship.get(), c_.n->get_ai));
+            value = Ref(py_call(PyObject_CallMethodNoArgs(f.ship.get(), c_.n->get_ai)));
             if (!value) return -1;
         } else {
             value = Ref(Py_NewRef(Py_None));
@@ -3885,7 +3906,7 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
     if (PyCallable_Check(f.get_ai.get())) {
         bool still_installed;
         {
-            Ref now(PyObject_CallNoArgs(f.get_ai.get()));
+            Ref now(py_call(PyObject_CallNoArgs(f.get_ai.get())));
             if (!now) return -1;
             still_installed = now.get() == f.ai.get();
         }  // IS_OP drops the call's result before the jump
@@ -3899,13 +3920,13 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
         f.clear = std::move(value);
     }
     if (PyCallable_Check(f.clear.get())) {
-        Ref r(PyObject_CallNoArgs(f.clear.get()));
+        Ref r(py_call(PyObject_CallNoArgs(f.clear.get())));
         return r ? 0 : -1;
     }
     Ref fn(load_global(c_.g, n->fire_ai_done));
     if (!fn) return -1;
     PyObject* a[2] = {f.ship.get(), f.ai.get()};
-    Ref r(PyObject_Vectorcall(fn.get(), a, 2, nullptr));
+    Ref r(py_call(PyObject_Vectorcall(fn.get(), a, 2, nullptr)));
     return r ? 0 : -1;
 }
 
@@ -4581,8 +4602,10 @@ PyObject* owned_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 }
 
 // aitree_bridge_counts() -> dict: the core's walks, the walks during
-// which no bridge op ran, and how many times each op ran (Stage 5c Task 5;
-// process lifetime; tests).
+// which no bridge op ran, and how many times each op ran (Stage 5c Task 5),
+// the roster's held ships (Task 8) and every call into Python this file
+// made, `python_calls` (Task 9; THE PYTHON CALL COUNT). Process lifetime;
+// tests.
 PyObject* bridge_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_bridge_counts()");
@@ -4600,6 +4623,8 @@ PyObject* bridge_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
         if (!put(aw::op_name(static_cast<aw::Op>(i)), k.ops[i])) return nullptr;
     // The roster's ship-slot fills (THE ROSTER'S HELD SLOTS, Task 8).
     if (!put("held_ships", g_held_ships)) return nullptr;
+    // Every call into Python this file made (THE PYTHON CALL COUNT, Task 9).
+    if (!put("python_calls", g_python_calls)) return nullptr;
     return d.steal();
 }
 
@@ -4638,8 +4663,9 @@ PyObject* constants(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 
 PyMethodDef kDefs[] = {
     {"aitree_bridge_counts", fast<bridge_counts>(), METH_FASTCALL,
-     "aitree_bridge_counts() -> {walks, bridge_free_walks, <op>: count}: the "
-     "AI walk core's bridge ops (Stage 5c)."},
+     "aitree_bridge_counts() -> {walks, bridge_free_walks, <op>: count, "
+     "held_ships, python_calls}: the AI walk core's bridge ops and the calls "
+     "into Python the walk's host made (Stage 5c)."},
     {"aitree_set_walk_observer", fast<set_walk_observer>(), METH_FASTCALL,
      "aitree_set_walk_observer(fn_or_None): TEST-ONLY. With a callable, the "
      "walk calls fn(node) at each node dispatch, where _dispatch_ai calls "
@@ -4734,5 +4760,7 @@ PyMethodDef kDefs[] = {
 std::span<PyMethodDef> method_defs() { return kDefs; }
 
 int sets_manager_sync() { return manager_sync(); }
+
+void note_python_call() { ++g_python_calls; }
 
 }  // namespace dauntless::host::aitree
