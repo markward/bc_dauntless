@@ -938,3 +938,15 @@ def test_collisions_native_line_prints_with_the_report():
                         "asks 3 (blocker 3)")
     finally:
         nco.reset_counts()
+
+
+def test_gc_refreeze_line_prints_with_the_report(monkeypatch):
+    from engine.core import frame_profiler, gc_freeze
+    monkeypatch.setattr(gc_freeze, "counts", lambda: {
+        "passes": 5, "refrozen": 3,
+        "skips": {"gen1": 1, "cap": 0, "no_growth": 1, "unfrozen": 0}})
+    (line,) = frame_profiler._gc_refreeze_lines()
+    assert line == ("  gc refreeze: passes 5, refrozen 3, skipped 2 "
+                    "(gen1 1, no_growth 1)")
+    assert "_gc_refreeze_lines()" in __import__("inspect").getsource(
+        frame_profiler.report_lines)

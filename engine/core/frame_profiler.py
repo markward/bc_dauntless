@@ -690,6 +690,7 @@ def report_lines() -> list[str]:
     lines.extend(_ai_native_lines())
     lines.extend(_collisions_native_lines())
     lines.extend(_render_feed_native_lines())
+    lines.extend(_gc_refreeze_lines())
     return lines
 
 
@@ -779,6 +780,25 @@ def _render_feed_native_lines() -> list[str]:
                 part += " (%d changes)" % c["path_changes"]
             parts.append(part)
         return ["  render feed native: " + ", ".join(parts)] if parts else []
+    except Exception:
+        return []
+
+
+def _gc_refreeze_lines() -> list[str]:
+    """`  gc refreeze: passes N, refrozen M, skipped K (reason k)`: the
+    automatic full GC passes gc_freeze saw since the last thaw, the
+    refreezes they led to, and the ones skipped, by reason
+    (engine.core.gc_freeze.counts)."""
+    try:
+        from engine.core import gc_freeze
+        c = gc_freeze.counts()
+        skips = c["skips"]
+        line = ("  gc refreeze: passes %d, refrozen %d, skipped %d"
+                % (c["passes"], c["refrozen"], sum(skips.values())))
+        counted = ["%s %d" % kv for kv in skips.items() if kv[1]]
+        if counted:
+            line += " (%s)" % ", ".join(counted)
+        return [line]
     except Exception:
         return []
 

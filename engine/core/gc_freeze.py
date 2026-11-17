@@ -46,14 +46,19 @@ promoted into gen 2 since the pass swept it) and fewer than ``REFREEZE_CAP``
 refreezes ran since the load, runs ``gc.collect(1); gc.freeze()`` (a young
 sweep, no full pass) under the same ``gc.freeze`` profiler scope. This
 module's own collects never count as a pass. Later passes then walk only new
-churn. ``thaw()`` clears the flag, the growth and the cap count.
+churn. ``thaw()`` clears the flag, the growth and the cap count. ``counts()``
+(passes, refreezes, skips by reason, since the last thaw) feeds the frame
+profiler's ``gc refreeze:`` line.
 
 Mid-mission, an object alive at the last freeze (load or refreeze) that turns
 into CYCLIC garbage stays alive until the next teardown thaws it (refcount
 frees still happen; objects made after the last freeze collect normally).
 With refreezes that also holds what was born after the load freeze and was
 still alive at a refreeze: ships that die later (a ship is always a cycle,
-ShipClass <-> its subsystems; load-time ships already were held), inert SDK
+ShipClass <-> its subsystems; load-time ships already were held), a ship
+swept in the frame of a refreeze (the refreeze runs after the SetDeleteMe
+sweep and before ``sim.reconcile``, so ``session.ship_instances`` and
+``slot_bindings`` still hold it: it is frozen already dead), inert SDK
 ``ConditionSystemDisabled.SubsystemInfo`` self-cycles, and what a released AI
 tree leaves as a cycle. A replaced AI tree itself is released by refcount at
 ``SetAI``/``ClearAI`` (ai_teardown), so a refreeze does not pin it. What is
@@ -89,6 +94,11 @@ _frozen = False   # this module froze the heap and has not thawed it
 _full_pass = False   # an automatic gen-2 pass finished since last service()
 _growth = False      # an AI tree was built since the last freeze
 _refreezes = 0       # refreezes since the last load freeze
+# Report counters since the last thaw (frame profiler's `gc refreeze:`).
+_SKIP_REASONS = ("gen1", "cap", "no_growth", "unfrozen")
+_passes = 0          # automatic full passes service() consumed
+_refrozen = 0        # refreezes run
+_skips = dict.fromkeys(_SKIP_REASONS, 0)
 
 
 def _on_gc(phase, info) -> None:
@@ -122,11 +132,15 @@ def thaw() -> None:
     unfreezes a heap this module froze before it was disarmed, so the
     per-test reset's ``disarm(); thaw()`` never leaves the process frozen."""
     global _due, _ready, _frozen, _full_pass, _growth, _refreezes
+    global _passes, _refrozen
     _due = False
     _ready = False
     _full_pass = False
     _growth = False
     _refreezes = 0
+    _passes = 0
+    _refrozen = 0
+    _skips.update(dict.fromkeys(_SKIP_REASONS, 0))
     if _armed or _frozen:
         gc.unfreeze()
         _frozen = False
@@ -172,21 +186,42 @@ def service() -> bool:
     return True
 
 
+def counts() -> dict:
+    """Since the last thaw: automatic full passes consumed, refreezes run,
+    and passes that did not refreeze, by reason: ``gen1`` (a young pass
+    promoted into gen 2 since), ``cap`` (REFREEZE_CAP spent),
+    ``no_growth`` (no AI tree built since the last freeze), ``unfrozen``
+    (no load freeze in force)."""
+    return {"passes": _passes, "refrozen": _refrozen, "skips": dict(_skips)}
+
+
 def _refreeze_if_due() -> bool:
     """The just-swept heap of an automatic full pass is refrozen with a
     young sweep only, when a load freeze is in force, an AI tree was built
-    since the last freeze, nothing was promoted into gen 2 since the pass
-    and the per-load cap is not spent. The pass is consumed either way."""
-    global _full_pass, _growth, _refreezes
+    since the last freeze, the per-load cap is not spent and nothing was
+    promoted into gen 2 since the pass. The pass is consumed either way."""
+    global _full_pass, _growth, _refreezes, _passes, _refrozen
     if not _full_pass:
         return False
     _full_pass = False
-    if not (_frozen and _growth and _refreezes < REFREEZE_CAP
-            and gc.get_count()[2] == 0):
+    _passes += 1
+    if not _frozen:
+        reason = "unfrozen"
+    elif not _growth:
+        reason = "no_growth"
+    elif _refreezes >= REFREEZE_CAP:
+        reason = "cap"
+    elif gc.get_count()[2] != 0:
+        reason = "gen1"
+    else:
+        reason = None
+    if reason is not None:
+        _skips[reason] += 1
         return False
     with frame_profiler.scope("gc.freeze"):
         gc.collect(1)
         gc.freeze()
     _growth = False
     _refreezes += 1
+    _refrozen += 1
     return True

@@ -14279,6 +14279,9 @@ def run(mission_name: Optional[str] = None,
             controller.session.teardown(r)
     finally:
         gc_freeze.thaw()
+        # Its gc.callbacks hook must not outlive run(); a later run() arms
+        # again.
+        gc_freeze.disarm()
         from engine.core import mission_change as _mission_change
         _mission_change.configure(on_changed=None)
         # The warp hooks close over this controller too; left installed they

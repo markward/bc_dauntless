@@ -312,6 +312,8 @@ def test_run_arms_only_outside_pytest():
     # run()'s outer finally opens by unhooking mission_change.
     tail = src[src.index("_mission_change.configure(on_changed=None)") - 300:]
     assert "gc_freeze.thaw()" in tail
+    # ... and disarms, so the gc.callbacks hook does not outlive run().
+    assert tail.index("gc_freeze.thaw()") < tail.index("gc_freeze.disarm()")
     assert gc_freeze.armed() is False
 
 
@@ -410,6 +412,17 @@ def test_no_refreeze_after_thaw(armed, no_auto_gc):
     assert gc_freeze._full_pass is False
     assert gc_freeze._growth is False
     assert gc_freeze._refreezes == 0
+    assert gc_freeze.service() is False
+    assert gc.get_freeze_count() == 0
+
+
+def test_no_refreeze_without_a_load_freeze_in_force(armed, no_auto_gc):
+    """A dev swap whose load fails thaws and never requests: the heap is
+    armed but not frozen. A pass after an AI build must not freeze the
+    torn-down mission's leftovers."""
+    gc_freeze.thaw()                          # the swap's thaw, no request
+    gc_freeze.note_growth()
+    _automatic_full_pass()
     assert gc_freeze.service() is False
     assert gc.get_freeze_count() == 0
 
@@ -533,3 +546,34 @@ def test_the_callback_only_flags_a_full_pass(armed, no_auto_gc,
     assert gc_freeze._full_pass is True
     assert 2 not in gen2_starts
     assert gc.get_freeze_count() == base
+
+
+def test_refreeze_counters(armed, no_auto_gc):
+    """A Release capture must show whether refreezes fire: passes seen,
+    refreezes run and skips by reason, per load (thaw resets them)."""
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    gc_freeze.service()                       # not frozen yet: unfrozen
+    _freeze_now()
+    _automatic_full_pass()
+    gc_freeze.service()                       # no-growth
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    gc.collect(1)
+    gc_freeze.service()                       # gen1
+    for _ in range(gc_freeze.REFREEZE_CAP):
+        gc_freeze.note_growth()
+        _automatic_full_pass()
+        assert gc_freeze.service() is True
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    gc_freeze.service()                       # cap
+    gc_freeze.service()                       # no pass: counts nothing
+    assert gc_freeze.counts() == {
+        "passes": 4 + gc_freeze.REFREEZE_CAP,
+        "refrozen": gc_freeze.REFREEZE_CAP,
+        "skips": {"gen1": 1, "cap": 1, "no_growth": 1, "unfrozen": 1}}
+    gc_freeze.thaw()
+    assert gc_freeze.counts() == {
+        "passes": 0, "refrozen": 0,
+        "skips": {"gen1": 0, "cap": 0, "no_growth": 0, "unfrozen": 0}}
