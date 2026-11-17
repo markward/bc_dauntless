@@ -4325,14 +4325,72 @@ def _officer_zoom_factor(officer):
 _tooltip_dispatch_state = {"last": -1e9}
 
 
-# SDK modules the engine itself imports lazily in combat. The SDK loader
-# parses, transforms and compiles a script on its first import in a process
-# (engine/sdk_code_cache.py is in-memory), and only five SDK missions import
-# Effects themselves, so elsewhere the first death cascade blast or hull-hit
-# smoke paid it mid-combat: 15.8 ms of a dying Sovereign's death frame in
-# Debug (perf-register P-4). Effects' module body is `import App` and three
-# constants, so importing it early has no side effects.
-_PREWARM_SDK_MODULES = ("Effects",)
+# SDK modules imported at boot so their first import (lift + AST transforms
+# + compile, once per process, engine/sdk_code_cache.py is in-memory) does
+# not land mid-combat.
+#   Effects: only five SDK missions import it themselves, so the first death
+#   cascade blast or hull-hit smoke paid 15.8 ms of a dying Sovereign's
+#   death frame in Debug (perf-register P-4). Its body is `import App` and
+#   three constants.
+#   The stock combat AI scripts (SIG-243): BuilderAI activation imports the
+#   compounds' parts, PlainAI scripts and Conditions on first use, which
+#   showed as 118 ms and 59 ms spikes mid-battle. Listed in dependency order
+#   (Preprocessors, BaseAI, PlainAI, Conditions, Parts, Compounds).
+# EXCLUDED, by rule: any module whose import allocates an event type
+# (UtopiaModule_GetNextEventType), directly or through a module-level
+# import: AI.PlainAI.Warp, Conditions.ConditionPulseReady, and the scripts
+# importing Warp at module level (AI.PlainAI.FollowThroughWarp,
+# AI.Compound.FollowThroughWarp, AI.Compound.Parts.WarpBeforeDeath).
+# reset_sdk_globals resets App._next_event_type_id to 1200 at mission start,
+# so a number taken at boot would be handed out again to the next allocator.
+# tests/unit/test_ai_script_prewarm.py pins the rule. Campaign-only compounds
+# and mod scripts still import lazily.
+_PREWARM_SDK_MODULES = (
+    "Effects",
+    "AI.Preprocessors",
+    "AI.PlainAI.BaseAI",
+    "AI.PlainAI.CircleObject",
+    "AI.PlainAI.EvadeTorps",
+    "AI.PlainAI.Flee",
+    "AI.PlainAI.FollowObject",
+    "AI.PlainAI.Intercept",
+    "AI.PlainAI.IntelligentCircleObject",
+    "AI.PlainAI.ManeuverLoop",
+    "AI.PlainAI.PhaserSweep",
+    "AI.PlainAI.StarbaseAttack",
+    "AI.PlainAI.StationaryAttack",
+    "AI.PlainAI.Stay",
+    "AI.PlainAI.TorpedoRun",
+    "AI.PlainAI.TurnToOrientation",
+    "Conditions.ConditionAnyInSameSet",
+    "Conditions.ConditionCriticalSystemBelow",
+    "Conditions.ConditionExists",
+    "Conditions.ConditionFacingToward",
+    "Conditions.ConditionFlagSet",
+    "Conditions.ConditionInPhaserFiringArc",
+    "Conditions.ConditionInRange",
+    "Conditions.ConditionInSet",
+    "Conditions.ConditionIncomingTorps",
+    "Conditions.ConditionPowerBelow",
+    "Conditions.ConditionSingleShieldBelow",
+    "Conditions.ConditionSystemBelow",
+    "Conditions.ConditionSystemDisabled",
+    "Conditions.ConditionTimer",
+    "Conditions.ConditionTorpsReady",
+    "Conditions.ConditionUsingWeapon",
+    "Conditions.ConditionWarpingToMission",
+    "Conditions.ConditionWarpingToSet",
+    "AI.Compound.Parts.EvadeTorps",
+    "AI.Compound.Parts.ICOMove",
+    "AI.Compound.Parts.NoSensorsEvasive",
+    "AI.Compound.Parts.SweepPhasers",
+    "AI.Compound.FedAttack",
+    "AI.Compound.NonFedAttack",
+    "AI.Compound.CloakAttack",
+    "AI.Compound.CloakAttackWrapper",
+    "AI.Compound.BasicAttack",
+    "AI.Compound.StarbaseAttack",
+)
 
 
 def _prewarm_sdk_modules() -> None:
