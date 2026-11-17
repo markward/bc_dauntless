@@ -48,6 +48,16 @@ def clean_ai_modules():
         if pm is not None and hasattr(pm, leaf):
             parents[(parent, leaf)] = getattr(pm, leaf)
     counter = App._next_event_type_id
+    # Building trees from the re-imported modules makes ai_optimized cache a
+    # non-lethal subclass per NEW SDK class and publish it as a module global
+    # (FireScript_NonLethal, for pickle). Restore both, or the global keeps
+    # naming a subclass of the evicted module's class while the restored
+    # module's class maps to the old one (gate 2026-11-17: class identity and
+    # pickle failures in later tests).
+    from engine.appc import ai_optimized
+    nl_cache = dict(ai_optimized._NON_LETHAL_CLASSES)
+    nl_globals = {k: v for k, v in vars(ai_optimized).items()
+                  if k.endswith("_NonLethal")}
     for name in saved:
         del sys.modules[name]
     try:
@@ -59,6 +69,13 @@ def clean_ai_modules():
         for (parent, leaf), obj in parents.items():
             setattr(sys.modules[parent], leaf, obj)
         App._next_event_type_id = counter
+        ai_optimized._NON_LETHAL_CLASSES.clear()
+        ai_optimized._NON_LETHAL_CLASSES.update(nl_cache)
+        for k in [k for k in vars(ai_optimized) if k.endswith("_NonLethal")]:
+            if k not in nl_globals:
+                delattr(ai_optimized, k)
+        for k, v in nl_globals.items():
+            setattr(ai_optimized, k, v)
 
 
 def test_prewarm_does_not_allocate_event_types(clean_ai_modules):
