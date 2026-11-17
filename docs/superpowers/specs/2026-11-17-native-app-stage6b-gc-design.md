@@ -87,9 +87,9 @@ spike runs (C-624 protocol, 3,000 frames, base vs tip); live check.
 - **Golden A/B 11 of 11 identical** (SIG-247). **Release, 128 ships**
   (SIG-248): dips ≥ 25 ms 5 / 7 → 4 / 2, worst 42.1 / 42.6 → 38.3 / 33.1 ms,
   summed 167 / 219 → 117 / 59 ms; the late GC-shaped dips are gone (1 of
-  26.9 ms left in four runs' worth); every run refroze after each of its 4
+  26.9 ms left across the two tip spike runs); every run refroze after each of its 4
   automatic passes. Steady state unchanged.
-- **Left:** the engagement cluster (frame ≈ 261: 33-38 ms; frames 416-541:
-  ≈ 25 ms), all `gl.ai`, by SIG-243 AI tree construction. Next lever: the
+- **Left:** the engagement cluster (frame ≈ 261: 33-38 ms; frames 416 / 518 / 687:
+  ≈ 26 ms), all `gl.ai`, by SIG-243 AI tree construction. Next lever: the
   5 tracked objects per mirror row (≈ 35% of a tree's objects, r-6b §11), or
   a C++ batched row init.

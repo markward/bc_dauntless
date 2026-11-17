@@ -190,7 +190,10 @@ def test_a_refreeze_does_not_pin_a_replaced_fedattack_tree(
     ship.SetAI(_stay(ship))
     _dauntless_host.aitree_release_walk_state()
     alive = _alive(tracked)
-    assert alive <= CYCLIC_LEFTOVERS, sorted(alive - CYCLIC_LEFTOVERS)
+    # Fix 1 releases the event-creator children too: nothing is left for
+    # the cycle collector (the SubsystemInfo self-cycles are not tracked
+    # among this tree's objects).
+    assert alive == set(), sorted(alive)
 
     gc.collect()                              # frozen: nothing more goes
     assert _alive(tracked) == alive

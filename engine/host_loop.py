@@ -11797,11 +11797,6 @@ def run(mission_name: Optional[str] = None,
 
     boot_quickbattle = mission_name is None
 
-    # Collect + freeze the heap after each mission load (engine/core/
-    # gc_freeze.py). Never under pytest: the suite must not run frozen.
-    if "pytest" not in sys.modules:
-        gc_freeze.arm()
-
     # Build identity first: whatever happens after this, the log says which
     # build produced it. A bug report against an unidentifiable zip is one
     # nobody can act on, and main moves fast enough that "last week's build"
@@ -11989,6 +11984,13 @@ def run(mission_name: Optional[str] = None,
     # rather than every frame. Both are only used inside the loop below.
     from engine.appc import collisions
     from engine.appc import camera_shake
+
+    # Collect + freeze the heap after each mission load (engine/core/
+    # gc_freeze.py). Never under pytest: the suite must not run frozen.
+    # Armed here, right before the try whose finally disarms, so no early
+    # return above leaves the gc.callbacks hook installed.
+    if "pytest" not in sys.modules:
+        gc_freeze.arm()
 
     try:
         # Controller owns the renderer, the nif-handle cache, and the
