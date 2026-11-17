@@ -100,7 +100,8 @@ CASES = (
 def test_prewarm_covers_stock_combat_compounds(clean_ai_modules):
     from engine import host_loop
     from engine.appc import ai_driver
-    from engine.core.game import Game, Episode, Mission, _set_current_game
+    from engine.core.game import (
+        Game, Episode, Mission, Game_GetCurrentGame, _set_current_game)
     from engine.appc.subsystems import CloakingSubsystem
     from tests.helpers import sdk_ai_world
 
@@ -113,6 +114,8 @@ def test_prewarm_covers_stock_combat_compounds(clean_ai_modules):
     episode.SetCurrentMission(mission)
     game = Game()
     game.SetCurrentEpisode(episode)
+    prev_game = Game_GetCurrentGame()
+    prev_sets = dict(App.g_kSetManager._sets)
     _set_current_game(game)
     sdk_ai_world.retire_previous_side()
     try:
@@ -129,7 +132,8 @@ def test_prewarm_covers_stock_combat_compounds(clean_ai_modules):
             sdk_ai_world.retire_previous_side()
     finally:
         sdk_ai_world.retire_previous_side()
-        _set_current_game(None)
+        _set_current_game(prev_game)
         App.g_kSetManager._sets.clear()
+        App.g_kSetManager._sets.update(prev_sets)
     late = _sdk_loaded() - warmed
     assert late <= EXCLUDED, sorted(late - EXCLUDED)
