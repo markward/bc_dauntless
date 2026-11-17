@@ -150,6 +150,19 @@ DRIVERS = {
 # fight, but only when a session ends with held effects, so whether the exit
 # scene's window always shows it is for the launched run to establish (then it
 # may be flipped to every-tick).
+#
+# The launched run (Stage 5 launch batch, 2026-11-17) showed five plain
+# growers: ConditionalAI._on_deactivated and effect_queue.flush (listed), and
+# the activation side of the same edges, ConditionalAI._on_activated,
+# ConditionScript.SetActive and TGCondition.SetActive (10 condition
+# activations in the 8-ship window, 20 in the 16-ship one: per edge, not
+# every tick), ruled in below with _EDGE (5c spec §4: the activation edges
+# stay Python after 5c). It did not show ArtificialIntelligence._on_activated
+# / _on_deactivated, the SetInactive pair or _memoisable_evalfunc (and its
+# genexpr): per-event entries the non-launch fire scene saw, kept (they are
+# not held by the staleness check). effect_queue.flush stays not-every-tick:
+# it grew by 16 lines (7456 -> 7472) against a floor of 8, a margin too thin
+# to hold it every window.
 _EDGE = ("an AI node's activation edge. The edges are SDK-forced (BaseAI's "
          "activate / deactivate contract: ConditionalAI turns its "
          "conditions on and off, a ConditionScript calls the SDK "
@@ -176,8 +189,11 @@ REMAINING = {
         False, _EDGE),
     ("engine/appc/ai.py", "ArtificialIntelligence._on_deactivated"): (
         False, _EDGE),
+    ("engine/appc/ai.py", "ConditionalAI._on_activated"): (False, _EDGE),
     ("engine/appc/ai.py", "ConditionalAI._on_deactivated"): (False, _EDGE),
+    ("engine/appc/ai.py", "ConditionScript.SetActive"): (False, _EDGE),
     ("engine/appc/ai.py", "ConditionScript.SetInactive"): (False, _EDGE),
+    ("engine/appc/ai.py", "TGCondition.SetActive"): (False, _EDGE),
     ("engine/appc/ai.py", "TGCondition.SetInactive"): (False, _EDGE),
     ("engine/appc/ai_driver.py", "_memoisable_evalfunc"): (
         False, "once per (node, EvalFunc), on a node's first visit: whether "
