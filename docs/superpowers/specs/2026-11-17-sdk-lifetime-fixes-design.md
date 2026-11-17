@@ -83,8 +83,20 @@ warm-up workarounds for those leftovers (`test_k1_gameloop_ai_trees`,
 Every moved scene is shown to Mark with its reason before any re-record.
 
 **Out of scope (follow-ups):** `RemoveAIByPriority` / `RemoveAI*` /
-`SetContainedAI` also tear nothing down; the one `ConditionInRange` that
-survives a full collect in every probe arm.
+`SetContainedAI` also tear nothing down (the fleet override's
+`RemoveAIByPriority(1)` still leaks an IncomingTorps entry); a
+`ConditionEventCreator` keeps its child conditions (the
+`ConditionCriticalSystemBelow` → `ConditionSystemBelow` pair waits for the
+cyclic GC); a release scans every broadcast handler and AI process
+(measured 0.6-1.2 ms per `SetAI` at 8-32 ships, ≈ 2.5 ms extrapolated at
+128): index handlers by owner if a mission swaps many ships' AI at once.
+
+**Built (2026-11-17):** `503793220`, review fixes `a678a9b08`. A replaced
+stock FedAttack tree: 270 live objects → 2 with cyclic GC off (the named
+`ConditionSystemBelow` pair), 0 after a collect; the IncomingTorps entry is
+released at once. Assumption (no guard): the old tree is not reachable from
+the new one unless the caller ran `ClearAI(0, old)` first, as the SDK's only
+graft does.
 
 ## 3. Verification
 
