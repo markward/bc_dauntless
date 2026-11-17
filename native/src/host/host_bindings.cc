@@ -12462,6 +12462,10 @@ py::object choose_by_rating(const Ctx& c, PyObject* ours, PyObject* ship_target)
                 py::object draw = attr(wrapper.ptr(), h.s_GetRandomNumber);
                 py::object n = own(PyLong_FromSsize_t(PyList_GET_SIZE(need.ptr())));
                 py::object index = own(PyObject_CallOneArg(draw.ptr(), n.ptr()));
+                // Counted whatever stream answered: inside a presentation
+                // scope GetRandomNumber returns early (App.py, the
+                // presentation generator), which the old frame count did
+                // not see; fire::update never runs in one.
                 ++rng_draws();
                 // lTargetSubsystems.append( lNeedUpdates[iIndex] )
                 py::object pick = own(PyObject_GetItem(need.ptr(), index.ptr()));
@@ -13516,8 +13520,14 @@ PyMethodDef kDefs[] = {
 //      docstring describes). An exception propagates unchanged, unmapped.
 // The counters are written into ai_native._counts["fire"] in place while
 // every entry they touch is an exact int (in exact dicts); otherwise
-// ai_native.note is called, as the Python did. Every name the Python read
-// at call time (ai_native's and ai_optimized's) is read at call time here.
+// ai_native.note is called, as the Python did. Engine internals are not
+// patchable (B3, our design): ai_native.preprocessor_is_stock and note, and
+// ai_optimized._fire_surface_globals and _FIRE_METHODS, are taken once, when
+// the first callable is made (both modules are imported by then: it is
+// made by ai_optimized._non_lethal_class, called lazily). Read in place at
+// call time: ai_native._force_python (the test-only flag),
+// ai_native._counts (reset_stats replaces its entries), ai_optimized's App
+// and base.Update [SDK-forced: a mod's patch of the SDK class is seen].
 // The object binds like a function (tp_descr_get, Py_TPFLAGS_METHOD_
 // DESCRIPTOR) and has a __dict__, so functools.update_wrapper stores the SDK
 // Update's metadata and __wrapped__: inspect.signature(inst.Update) is
@@ -13537,11 +13547,24 @@ struct FireUpdate {
 
 struct Names {
     PyObject *Update, *self, *dEndTime, *FireScript, *qualname, *App, *PreprocessingAI;
-    PyObject *PS_DONE, *PS_NORMAL, *FIRE_METHODS, *force_python, *counts, *fire, *native;
-    PyObject *python, *reasons, *not_stock, *no_mirror, *note, *preprocessor_is_stock;
-    PyObject *fire_surface_globals, *one;
+    PyObject *PS_DONE, *PS_NORMAL, *force_python, *counts, *fire, *native;
+    PyObject *python, *reasons, *not_stock, *no_mirror, *one;
     PyObject *ao, *an;      // the modules ai_optimized, ai_native
     PyObject* miss;         // surfacememo's miss sentinel
+    // Taken once (B3): ai_native.preprocessor_is_stock, ai_native.note,
+    // ai_optimized._fire_surface_globals and ai_optimized._FIRE_METHODS.
+    PyObject *is_stock_fn, *note_fn, *surface_fn, *fire_methods;
+
+    // Every member, released (a partly built Names included: unset ones
+    // are null).
+    void release() {
+        for (PyObject** p : {&Update, &self, &dEndTime, &FireScript, &qualname, &App,
+                             &PreprocessingAI, &PS_DONE, &PS_NORMAL, &force_python, &counts,
+                             &fire, &native, &python, &reasons, &not_stock, &no_mirror, &one,
+                             &ao, &an, &miss, &is_stock_fn, &note_fn, &surface_fn,
+                             &fire_methods})
+            Py_CLEAR(*p);
+    }
 };
 
 Names* g_names = nullptr;
@@ -13552,9 +13575,13 @@ PyObject* intern(const char* s) {
     return o;
 }
 
-Names& names() {
-    if (g_names != nullptr) return *g_names;
-    auto* n = new Names();
+PyObject* attr_of(PyObject* module, const char* name) {
+    PyObject* o = PyObject_GetAttrString(module, name);
+    if (o == nullptr) throw py::error_already_set();
+    return o;
+}
+
+void build(Names* n) {
     n->Update = intern("Update");
     n->self = intern("self");
     n->dEndTime = intern("dEndTime");
@@ -13564,7 +13591,6 @@ Names& names() {
     n->PreprocessingAI = intern("PreprocessingAI");
     n->PS_DONE = intern("PS_DONE");
     n->PS_NORMAL = intern("PS_NORMAL");
-    n->FIRE_METHODS = intern("_FIRE_METHODS");
     n->force_python = intern("_force_python");
     n->counts = intern("_counts");
     n->fire = intern("fire");
@@ -13573,9 +13599,6 @@ Names& names() {
     n->reasons = intern("reasons");
     n->not_stock = intern("not_stock");
     n->no_mirror = intern("no_mirror");
-    n->note = intern("note");
-    n->preprocessor_is_stock = intern("preprocessor_is_stock");
-    n->fire_surface_globals = intern("_fire_surface_globals");
     n->one = PyLong_FromLong(1);
     if (n->one == nullptr) throw py::error_already_set();
     n->ao = PyImport_ImportModule("engine.appc.ai_optimized");
@@ -13584,6 +13607,22 @@ Names& names() {
     if (n->an == nullptr) throw py::error_already_set();
     n->miss = PyObject_CallNoArgs(reinterpret_cast<PyObject*>(&PyBaseObject_Type));
     if (n->miss == nullptr) throw py::error_already_set();
+    n->is_stock_fn = attr_of(n->an, "preprocessor_is_stock");
+    n->note_fn = attr_of(n->an, "note");
+    n->surface_fn = attr_of(n->ao, "_fire_surface_globals");
+    n->fire_methods = attr_of(n->ao, "_FIRE_METHODS");
+}
+
+Names& names() {
+    if (g_names != nullptr) return *g_names;
+    auto* n = new Names();  // value-initialised: every member null
+    try {
+        build(n);
+    } catch (...) {
+        n->release();       // the error stays set (release runs no Python
+        delete n;           // that could clear it: strs, ints, modules)
+        throw;
+    }
     g_names = n;
     return *n;
 }
@@ -13653,10 +13692,9 @@ void note(const Names& n, PyObject* path, PyObject* reason) {
     }
     if (PyErr_Occurred()) throw py::error_already_set();
     if (!exact) {
-        py::object fn = mod_attr(n.an, n.note);
         PyObject* res = reason != nullptr
-                            ? PyObject_CallFunctionObjArgs(fn.ptr(), n.fire, path, reason, nullptr)
-                            : PyObject_CallFunctionObjArgs(fn.ptr(), n.fire, path, nullptr);
+                            ? PyObject_CallFunctionObjArgs(n.note_fn, n.fire, path, reason, nullptr)
+                            : PyObject_CallFunctionObjArgs(n.note_fn, n.fire, path, nullptr);
         if (res == nullptr) throw py::error_already_set();
         Py_DECREF(res);
         return;
@@ -13770,16 +13808,14 @@ py::object run(FireUpdate* fu, PyObject* const* args, Py_ssize_t nargs, PyObject
             force = mod_attr(n.an, n.force_python);
         }
         if (!truth(force.ptr())) {
-            py::object methods = ao_global(n, n.FIRE_METHODS);
-            PyObject* check_args[3] = {inst, n.FireScript, methods.ptr()};
+            PyObject* check_args[3] = {inst, n.FireScript, n.fire_methods};
             py::object known = py::reinterpret_steal<py::object>(
                 stockmemo::check(nullptr, check_args, 3));
             if (!known) throw py::error_already_set();
             if (known.ptr() == Py_None) {
-                py::object fn = mod_attr(n.an, n.preprocessor_is_stock);
-                PyObject* call_args[3] = {inst, n.FireScript, methods.ptr()};
+                PyObject* call_args[3] = {inst, n.FireScript, n.fire_methods};
                 known = py::reinterpret_steal<py::object>(
-                    PyObject_Vectorcall(fn.ptr(), call_args, 3, nullptr));
+                    PyObject_Vectorcall(n.is_stock_fn, call_args, 3, nullptr));
                 if (!known) throw py::error_already_set();
             }
             stock = truth(known.ptr());
@@ -13792,8 +13828,7 @@ py::object run(FireUpdate* fu, PyObject* const* args, Py_ssize_t nargs, PyObject
             if (hit.ptr() != n.miss) {
                 sdk_globals = std::move(hit);
             } else {
-                py::object fn = ao_global(n, n.fire_surface_globals);
-                PyObject* res = PyObject_CallOneArg(fn.ptr(), fu->base);
+                PyObject* res = PyObject_CallOneArg(n.surface_fn, fu->base);
                 if (res == nullptr) throw py::error_already_set();
                 sdk_globals = py::reinterpret_steal<py::object>(res);
             }

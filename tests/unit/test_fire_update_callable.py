@@ -297,15 +297,21 @@ def test_force_python_and_mod_override_run_the_sdk_update(variant):
 _DECISIONS = ("preprocessor_is_stock", "_fire_surface_globals")
 
 
-def _decision_counter(seen):
+def _decision_counter(seen, contexts=None):
+    """Counts the Python decisions entered into `seen`; with `contexts`, a
+    set, also the native context each one (and the stock rule's
+    ``_verdict_pp``) was entered under."""
     names = {ai_native.preprocessor_is_stock.__code__: _DECISIONS[0],
-             ai_optimized._fire_surface_globals.__code__: _DECISIONS[1]}
+             ai_optimized._fire_surface_globals.__code__: _DECISIONS[1],
+             ai_native._verdict_pp.__code__: "_verdict_pp"}
 
     def prof(frame, event, arg):
         if event == "call":
             name = names.get(frame.f_code)
             if name is not None:
                 seen[name] = seen.get(name, 0) + 1
+                if contexts is not None:
+                    contexts.add((name, _h.native_context()))
     return prof
 
 
@@ -367,9 +373,11 @@ def test_memo_hit_miss_and_counters_match(one_fire):
     assert seen == {}, seen
     cls = type(scene.inst)
     cls._t5_probe = 1                                 # moves the tag
+    contexts = set()
     try:
-        scene.update(1, prof=_decision_counter(seen))
+        scene.update(1, prof=_decision_counter(seen, contexts))
         assert seen.get("preprocessor_is_stock") == 1, seen
+        assert {c for _n, c in contexts} == {"engine"}, contexts
         seen.clear()
         scene.update(3, prof=_decision_counter(seen))
         assert seen == {}, seen
@@ -386,17 +394,46 @@ def test_update_with_memos_forced_off_matches(one_fire):
     the oracle."""
     scene = one_fire()
     seen = {}
+    contexts = set()
     _h.ai_memo_force_off(True)
     try:
-        scene.update(5, prof=_decision_counter(seen))
+        scene.update(5, prof=_decision_counter(seen, contexts))
         assert seen == {"preprocessor_is_stock": 5,
                         "_fire_surface_globals": 5}, seen
+        # The class verdict decided afresh (a new class version would do
+        # the same): the stock rule, asked by the C Update, reads "engine"
+        # (B11), as every decision does.
+        ai_native._pp_cache.pop(type(scene.inst), None)
+        scene.update(1, prof=_decision_counter(seen, contexts))
+        assert seen["_verdict_pp"] == 1, seen
+        assert contexts == {("preprocessor_is_stock", "engine"),
+                            ("_fire_surface_globals", "engine"),
+                            ("_verdict_pp", "engine")}, contexts
         for seed in range(3):
             _both(fire_diff.fire_scene(seed),
                   fire_diff.fire_scene_steps(_STEPS), seed)
     finally:
         _h.ai_memo_force_off(False)
     assert ai_native.stats()["fire"]["native"] >= 5
+
+
+def test_engine_internals_are_taken_once(one_fire, monkeypatch):
+    """B3: the stock rule, the surface decision, the note and the method
+    list are the functions the C Update took when it was made; a later
+    patch of the module attribute does not steer it (memos off, so every
+    call asks them)."""
+    scene = one_fire()
+    for mod, name in ((ai_native, "preprocessor_is_stock"),
+                      (ai_optimized, "_fire_surface_globals"),
+                      (ai_native, "note")):
+        monkeypatch.setattr(mod, name, lambda *a, **k: None)
+    monkeypatch.setattr(ai_optimized, "_FIRE_METHODS", ())
+    _h.ai_memo_force_off(True)
+    try:
+        scene.update(3)
+    finally:
+        _h.ai_memo_force_off(False)
+    assert ai_native.stats()["fire"]["native"] == 3
 
 
 def test_counts_that_are_not_exact_ints_go_through_note(one_fire,
