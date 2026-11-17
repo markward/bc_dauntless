@@ -473,6 +473,59 @@ def test_each_fallback_is_counted_and_answers_like_python(why, sets,
         dict.fromkeys(set(_HIDDEN_KEYS) - {why}, 0)
 
 
+def test_a_belt_that_raises_is_swallowed_like_python(sets, monkeypatch):
+    """A belt whose scale height is 0 (both far_tier dials at 0: h == 0)
+    raises ZeroDivisionError in density.evaluate. field_strength_at's
+    `except` swallows it through far_tier._swallow and answers 0.0; the
+    native fold raises the same error into the same _swallow (Task 6 review,
+    j2)."""
+    from engine import dev_mode
+    from engine.rocks import far_dials
+    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    monkeypatch.setitem(far_dials._dials, "scale_height_frac", 0.0)
+    monkeypatch.setitem(far_dials._dials, "scale_height_min_gu", 0.0)
+    v5 = sets.set("Vesuvi5", mapped=True)
+    sets.view("Vesuvi5")
+    target = sets.ship(v5, "Target", (0.0, 0.0, _V5_Z + 10.0))
+    key = ("far_tier field_strength_at", "ZeroDivisionError")
+    dev_mode.reset_swallowed()
+    want = fire_glue_oracle.subsystems_hidden_py(target)
+    assert dev_mode.swallowed_counts().get(key) == 1
+    assert _h.combat_field_dump()["belt_parsed"][0]["scale_height_min_gu"] == 0.0
+    assert _h.combat_field_strength_native(target) == 0.0
+    assert dev_mode.swallowed_counts().get(key) == 2
+    assert _h.combat_subsystems_hidden(target) is want
+    assert dev_mode.swallowed_counts().get(key) == 3
+    assert _fallbacks() == dict.fromkeys(_HIDDEN_KEYS, 0)
+
+
+def test_tiles_replaced_by_the_belt_fill_are_stale(sets, monkeypatch):
+    """field_strength_at re-reads far_tier._tiles AFTER its first belt fill.
+    The real _fill_belt never touches the tiles; a fill that did (here a
+    stand-in that pushes a tile field after the real fill: no state reaches
+    this path) must not leave native folding the tiles it checked before
+    the call. It is the stale-source fallback, answered by the Python,
+    which sees the new tiles (Task 6 review, j8)."""
+    v5 = sets.set("Vesuvi5", mapped=True)
+    sets.view("Vesuvi5")
+    target = sets.ship(v5, "Target", (0.0, 0.0, 0.0))
+    _push_tiles([])
+    real_fill = far_tier._fill_belt
+
+    def fill_and_push_tiles(system):
+        real_fill(system)
+        _push_tiles([_sphere((0.0, 0.0, 0.0), 100.0)])
+
+    monkeypatch.setattr(far_tier, "_fill_belt", fill_and_push_tiles)
+    before = _fallbacks()
+    assert _h.combat_field_strength_native(target) is None
+    far_tier._belt_cache.clear()
+    _push_tiles([])
+    assert _h.combat_subsystems_hidden(target) is True
+    after = _fallbacks()
+    assert after["hidden_source_stale"] == before["hidden_source_stale"] + 1
+
+
 @pytest.mark.parametrize("change", ["assigned", "appended", "replaced",
                                     "unset"])
 def test_tiles_changed_without_a_push_are_stale(change, sets, monkeypatch):

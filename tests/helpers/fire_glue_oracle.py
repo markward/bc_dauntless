@@ -23,7 +23,10 @@ VERBATIM as of 06288ad94 (code identical at 3380656e5):
     (``_belt_cache.clear(); _belt_cache[system] = ...``) became
     ``_fill_belt(system)`` in Task 6, the live body and this one together
     (EVOLUTION RULE): the same cache writes, plus the push of the filled
-    belt to the native subsystems_hidden;
+    belt to the native subsystems_hidden. ``_fill_belt`` itself is NOT
+    frozen: the frozen ``field_strength_at`` calls the LIVE
+    ``far_tier._fill_belt`` (a global of the live module, read at call
+    time), so a change to the fill reaches both sides;
   * engine/rocks/density.py: ``table_a`` (:61) / ``evaluate`` (:82);
   * engine/appc/ai_sensor_gate.py: ``_gated_fire_script_target_visible``
     (:208). The SDK stub it replaces is NOT copied: when the gate is not

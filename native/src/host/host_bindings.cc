@@ -14028,25 +14028,23 @@ using pyhelp::own;
 using pyhelp::Ref;
 using pyhelp::truth;
 
-PyObject* need(PyObject* o) {
-    if (o == nullptr) throw py::error_already_set();
-    return o;
-}
+using k1session::call;
+using k1session::global;
+using startfire::need;
 
 struct Host {
     PyObject *nc_d, *sd_d, *sm_d, *ft_d, *game_d, *dm_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
     PyObject* UNSET;
-    PyObject *s_enabled, *s_audit, *s_profiles, *s_counts, *s_native_calls, *s_fallbacks;
+    PyObject *s_enabled, *s_audit, *s_profiles, *s_native_calls, *s_fallbacks;
     PyObject *s_py_is_hidden_by_cloak, *s_py_concealment_at, *s_concealment_at;
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
     PyObject *s_field_strength_at, *s_swallow, *s_log_swallowed, *s_current_game;
     PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
     PyObject *s_background_model, *s_player, *s_containing_set, *s_mapped, *s_objects;
-    PyObject *s_nslot, *s_shape, *s_sphere, *s_centre_gu, *s_normal, *s_table;
+    PyObject *s_shape, *s_sphere, *s_centre_gu, *s_normal, *s_table;
     PyObject *s_outer_fade_gu, *s_scale_height_frac, *s_scale_height_min_gu;
     PyObject *s_sphere_radius_gu, *s_sphere_edge_frac, *s_ctx_field, *s_ctx_conceal;
-    PyObject* one;
 };
 
 Host& host() {
@@ -14077,7 +14075,6 @@ Host& host() {
         p->s_enabled = intern("_enabled");
         p->s_audit = intern("_audit");
         p->s_profiles = intern("_profiles");
-        p->s_counts = intern("_counts");
         p->s_native_calls = intern("native_calls");
         p->s_fallbacks = intern("fallbacks");
         p->s_py_is_hidden_by_cloak = intern("_py_is_hidden_by_cloak");
@@ -14100,7 +14097,6 @@ Host& host() {
         p->s_containing_set = intern("_containing_set");
         p->s_mapped = intern("_system_map_applied");   // region_hooks._FLAG_ATTR
         p->s_objects = intern("_objects");
-        p->s_nslot = intern("_nslot");
         p->s_shape = intern("shape");
         p->s_sphere = intern("sphere");
         p->s_centre_gu = intern("centre_gu");
@@ -14113,7 +14109,6 @@ Host& host() {
         p->s_sphere_edge_frac = intern("sphere_edge_frac");
         p->s_ctx_field = intern("field_strength_at");
         p->s_ctx_conceal = intern("sensor_media.medium_unknown concealment_at");
-        p->one = need(PyLong_FromLong(1));
         return p;
     }();
     return *h;
@@ -14125,23 +14120,6 @@ PyObject* glob(PyObject* d, PyObject* name) {
     PyObject* v = PyDict_GetItemWithError(d, name);
     if (v == nullptr && PyErr_Occurred()) throw py::error_already_set();
     return v;
-}
-
-// A module global as a body reads it (NameError when missing).
-Ref global(PyObject* d, PyObject* name) {
-    PyObject* v = glob(d, name);
-    if (v == nullptr) {
-        PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
-        throw py::error_already_set();
-    }
-    return borrow(v);
-}
-
-Ref call(PyObject* fn, std::initializer_list<PyObject*> args) {
-    PyObject* a[4];
-    std::size_t n = 0;
-    for (PyObject* x : args) a[n++] = x;
-    return own(PyObject_Vectorcall(fn, a, n, nullptr));
 }
 
 // o's instance dict if it is an exact dict, read in place (built when the
@@ -14165,19 +14143,10 @@ PyObject* item(PyObject* d, PyObject* name) {
     return v;
 }
 
-// `obj.__dict__["_nslot"]` naming a row of `kind`: its handle, else -1.
+// `obj.__dict__["_nslot"]` naming a row of `kind`: its handle, else -1
+// (startfire's reader).
 std::int64_t row_of(PyObject* obj, cb::Kind kind) {
-    Ref d = dict_of(obj);
-    if (d.p == nullptr) return -1;
-    PyObject* s = item(d.p, host().s_nslot);
-    if (s == nullptr || !PyLong_CheckExact(s)) return -1;
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
-    if (overflow != 0 || v < 0) {
-        PyErr_Clear();
-        return -1;
-    }
-    return (v >> 60) == static_cast<long long>(kind) ? v : -1;
+    return startfire::row_of(startfire::host(), obj, kind);
 }
 
 // ── far_tier's pushed inputs ────────────────────────────────────────────────
@@ -14283,24 +14252,24 @@ struct Sources {
     }
 
     // Store `seq` (an exact list or tuple; anything else stores ok = false).
+    // `ok` is true only once every member parsed: a parse that throws
+    // leaves it false, never a partial `parsed` marked usable.
     void store(PyObject* seq) {
         reset();
+        ok = false;
         obj = Py_NewRef(seq);
-        if (!PyTuple_CheckExact(seq) && !PyList_CheckExact(seq)) {
-            ok = false;
-            return;
-        }
+        if (!PyTuple_CheckExact(seq) && !PyList_CheckExact(seq)) return;
         const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
         for (Py_ssize_t i = 0; i < n; ++i) members.push_back(Py_NewRef(PySequence_Fast_ITEMS(seq)[i]));
         for (PyObject* m : members) {
             cb::FieldSource s;
             if (!parse_source(m, &s)) {
-                ok = false;
                 parsed.clear();
                 return;
             }
             parsed.push_back(std::move(s));
         }
+        ok = true;
     }
 
     // `live` is the pushed object, its members unchanged.
@@ -14612,6 +14581,15 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
                 *out = 0.0;
                 return std::nullopt;
             }
+            // The Python reads `_tiles` again after this block, and the fill
+            // ran Python: the tiles checked above must still be the live,
+            // pushed ones (`tiles` is a view of the pushed parse). far_tier's
+            // _fill_belt pushes only the belt, so this holds in stock play
+            // (Task 6 review, j8).
+            if (glob(h.ft_d, h.s_tiles) != live || (live == h.UNSET) != st.tiles_unset ||
+                (live != h.UNSET && (!st.tiles.matches(live) || !st.tiles.ok)))
+                return Key::hidden_source_stale;
+            if (live != h.UNSET) tiles = st.tiles.parsed;
         }
         // loc = player.GetWorldLocation(); p = (loc.x, loc.y, loc.z)
         const auto& pose = cb::combat_pose(cb::mirror(), t.row);
@@ -14627,11 +14605,20 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
             if (row == nullptr || row->profile == cb::kRefUnrepresentable) return Key::hidden_frame_row;
             // -1: an unmapped set, or a system without a profile, never the
             // view's (its map has one): another frame.
-            if (row->profile == -1 || row->profile != frame->profile) {
+            if (row->profile == -1) {
                 *out = 0.0;
                 return std::nullopt;
             }
+            // A handle naming no Profile row says nothing about the frame:
+            // checked before the compare, so it is never read as another
+            // frame. (Not reachable through the mirror today: freeing a
+            // Profile row sets the sets naming it to -1, and combat_set_frame
+            // refuses a dead handle. Task 6 review, j1.)
             if (m.profile(row->profile) == nullptr) return Key::hidden_frame_row;
+            if (row->profile != frame->profile) {
+                *out = 0.0;
+                return std::nullopt;
+            }
             const double set_anchor[3] = {row->anchor[0], row->anchor[1], row->anchor[2]};
             double q[3];
             cb::field_view_point(p, frame->anchor, set_anchor, q);
@@ -14668,12 +14655,8 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
 
 // ── subsystems_hidden ───────────────────────────────────────────────────────
 
-void bump(Host& h, PyObject* key) {
-    Ref counts = global(h.nc_d, h.s_counts);
-    Ref cur = own(PyObject_GetItem(counts.p, key));
-    Ref next = own(PyNumber_InPlaceAdd(cur.p, h.one));
-    if (PyObject_SetItem(counts.p, key, next.p) < 0) throw py::error_already_set();
-}
+// `_nc._counts[key] += 1` (startfire's).
+void bump(PyObject* key) { startfire::bump(startfire::host(), key); }
 
 // A kernel call's ValueError (pybind's translation of these): the Python's
 // `except ValueError` fallback.
@@ -14718,10 +14701,10 @@ bool concealed(Host& h, PyObject* obj, const Target& t, double threshold) {
                 k1session::rethrow_as_python();   // the binding's other errors
             }
             if (c) {
-                bump(h, h.s_native_calls);
+                bump(h.s_native_calls);
                 return *c >= threshold;
             }
-            bump(h, h.s_fallbacks);
+            bump(h.s_fallbacks);
             Ref fn = global(h.sd_d, h.s_py_concealment_at);
             return at_least(call(fn.p, {obj}).p, threshold);
         }
@@ -14751,9 +14734,9 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
         k1session::rethrow_as_python();
     }
     if (cloaked) {
-        bump(h, h.s_native_calls);
+        bump(h.s_native_calls);
     } else {
-        bump(h, h.s_fallbacks);
+        bump(h.s_fallbacks);
         Ref fn = global(h.sd_d, h.s_py_is_hidden_by_cloak);
         cloaked = truth(call(fn.p, {obj}).p);
     }
