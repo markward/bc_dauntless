@@ -319,8 +319,10 @@ class ShipClass(DamageableObject):
         self._insystem_warp_transit = None
 
     def SetAI(self, ai, *_extra) -> None:
-        # SDK QuickBattle.StartSimulation2 calls SetAI(ai, 0, 0); the trailing
-        # flags (bDeleteOld / bActivate) are engine-internal and ignored here.
+        # SDK QuickBattle.StartSimulation2 calls SetAI(ai, 0, 0). BC's two
+        # flags spare no old tree (decompile, unreviewed: the first only lets
+        # it run until the new one is built, the second calls an empty
+        # function), so ours are ignored and the old tree is deleted at once.
         # A change of orders aborts any in-flight in-system warp — the transit
         # belongs to the AI that requested it (SDK Intercept owns the warp and
         # cancels via StopInSystemWarp on LostFocus) — and announces the old
@@ -333,14 +335,15 @@ class ShipClass(DamageableObject):
         # engine/appc/dash.py runs its drop-out (ruling R10).
         self._end_in_system_warp("aborted")
         if old is not None and old is not ai:
-            self._deactivate_ai_tree(old)
-            from engine.appc.ai_driver import fire_ai_done
-            fire_ai_done(self, old)
+            self._retire_ai_tree(old, release=True)
 
-    def ClearAI(self, *_extra) -> None:
-        # SDK callers: pPlayer.ClearAI() (MissionLib.SetPlayerAI(ctrl, None))
-        # and pShip.ClearAI(0, pOldAI) (HelmMenuHandlers fleet override); the
-        # flags (bDelete / pOldAI) are engine-internal and ignored here.
+    def ClearAI(self, *args) -> None:
+        # ClearAI(bDelete=1, pAI=None). SDK callers: pPlayer.ClearAI()
+        # (MissionLib.SetPlayerAI(ctrl, None)) and pShip.ClearAI(0, pOldAI)
+        # (HelmMenuHandlers fleet override). bDelete=0 "tells the game not to
+        # delete the old AI" (HelmMenuHandlers.py:2323-2325, SDK-forced): the
+        # override grafts it into a new tree, so it is only detached. pAI is
+        # ignored: the installed tree is the one cleared.
         # Must be overridden here: the ObjectClass.ClearAI stub is a no-op and
         # would leave the installed AI driving the ship forever. Announces the
         # ended tree via ET_AI_DONE, like SetAI above.
@@ -348,9 +351,20 @@ class ShipClass(DamageableObject):
         self._ai = None
         self._end_in_system_warp("aborted")     # see SetAI
         if old is not None:
-            self._deactivate_ai_tree(old)
-            from engine.appc.ai_driver import fire_ai_done
-            fire_ai_done(self, old)
+            self._retire_ai_tree(old, release=bool(args[0]) if args else True)
+
+    def _retire_ai_tree(self, old, release: bool) -> None:
+        """`old` stopped being this ship's AI: deactivate it (its LostFocus
+        scripts still attached), announce ET_AI_DONE, then, if `release`,
+        delete it as BC does (ai_teardown.release_tree), so its SDK condition
+        scripts' __del__ teardown runs now rather than at a cyclic-GC pass
+        (or never, for ConditionIncomingTorps' module-global Internal)."""
+        self._deactivate_ai_tree(old)
+        from engine.appc.ai_driver import fire_ai_done
+        fire_ai_done(self, old)
+        if release:
+            from engine.appc import ai_teardown
+            ai_teardown.release_tree(old)
 
     @staticmethod
     def _deactivate_ai_tree(ai) -> None:

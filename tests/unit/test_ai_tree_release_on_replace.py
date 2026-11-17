@@ -1,0 +1,397 @@
+"""A replaced or cleared ship AI tree is released at once, as BC deletes it.
+
+BC's ``SetAI`` deletes the old tree and ``ClearAI(bDelete=1)`` deletes the
+cleared one (decompile, unreviewed): the C++ ConditionScript owns its Python
+instance and drops it in its destructor, so each SDK condition's ``__del__``
+(ConditionInRange's proximity check, ConditionTimer's timer,
+ConditionIncomingTorps' shared Internal) runs at that moment. Ours used to
+only deactivate the old tree, which left it as cyclic garbage (instance <->
+pCodeCondition / pCodeAI) until a gen-2 pass, and left every
+ConditionIncomingTorps condition rooted for the whole session by the SDK's
+module global ``g_dInternalInstances`` (spec 2026-11-17 §2).
+
+SDK-forced exception: ``ClearAI(0, pOldAI)`` "tells the game not to delete
+the old AI" (Bridge/HelmMenuHandlers.py:2323-2325, the fleet override
+grafts it into a new tree), so that call releases nothing.
+
+Our design: the tree builder is ``tests/helpers/sdk_ai_world.py``, which
+boots no mission.
+"""
+import gc
+import sys
+import weakref
+
+import pytest
+
+import App
+from tests.helpers import sdk_ai_world
+
+TORPS_KEY = ("Ours", "Target")
+
+
+@pytest.fixture(autouse=True)
+def _game_and_sets():
+    from engine.appc import native_combat
+    from engine.appc.time_slice import g_kAIManager
+    from engine.core.game import Game, Episode, Mission, _set_current_game
+    mission = Mission()
+    episode = Episode()
+    episode.SetCurrentMission(mission)
+    game = Game()
+    game.SetCurrentEpisode(episode)
+    _set_current_game(game)
+    sdk_ai_world.retire_previous_side()
+    native_combat.drain()
+    g_kAIManager.clear()
+    yield
+    sdk_ai_world.retire_previous_side()
+    _set_current_game(None)
+    App.g_kSetManager._sets.clear()
+
+
+@pytest.fixture
+def unraisable():
+    """Every exception an SDK ``__del__`` raised (they are swallowed by
+    CPython and reported to sys.unraisablehook)."""
+    seen = []
+    old = sys.unraisablehook
+    sys.unraisablehook = lambda u: seen.append(
+        "%s: %s (%r)" % (type(u.exc_value).__name__, u.exc_value, u.object))
+    try:
+        yield seen
+    finally:
+        sys.unraisablehook = old
+
+
+def _torps_entries():
+    mod = sys.modules.get("Conditions.ConditionIncomingTorps")
+    if mod is None:
+        return {}
+    return {k: v[0] for k, v in mod.g_dInternalInstances.items()}
+
+
+def _fedattack(ship, target, ticks=30, t0=0.0):
+    from engine.appc import ai_driver
+    tree = sdk_ai_world.CASES["compound/FedAttack"](ship, target)
+    ship.SetAI(tree)
+    for i in range(ticks):
+        ai_driver.tick_all_ai(t0 + (i + 1) / 60.0)
+    return tree
+
+
+def _stay(ship):
+    from engine.appc import ai
+    fresh = ai.PlainAI_Create(ship, "Fresh")
+    fresh.SetScriptModule("Stay")
+    return fresh
+
+
+def _snapshot():
+    return {id(o) for o in gc.get_objects()}
+
+
+def _tracked(before):
+    """Weak references to every AI node and condition made since the
+    `before` snapshot, and to their script / preprocessing / condition
+    instances, labelled (label, weakref). Conditions a condition script
+    makes for itself (ConditionCriticalSystemBelow's ConditionSystemBelow
+    children) are in it too: no tree walk reaches them."""
+    from engine.appc import ai
+    out = []
+    seen = set()
+
+    def add(label, obj):
+        if obj is None or id(obj) in seen:
+            return
+        seen.add(id(obj))
+        out.append((label, weakref.ref(obj)))
+
+    for o in gc.get_objects():
+        if id(o) in before:
+            continue
+        if isinstance(o, ai.ArtificialIntelligence):
+            d = o.__dict__
+            add("node %s %s" % (type(o).__name__, o.GetName()), o)
+            add("script of %s" % o.GetName(), d.get("_script_instance"))
+            add("preprocessor of %s" % o.GetName(),
+                d.get("_preprocessing_instance"))
+        elif isinstance(o, ai.ConditionScript):
+            add("condition %s" % o.GetClassName(), o)
+            add("instance %s" % o.GetClassName(), o._instance)
+    return out
+
+
+def _alive(tracked):
+    return sorted(label for label, ref in tracked if ref() is not None)
+
+
+def _release_walk_state():
+    import _dauntless_host
+    _dauntless_host.aitree_release_walk_state()
+
+
+# What survives a replaced FedAttack tree with the cyclic GC off, after the
+# release (measured, every arm): one ConditionSystemBelow, the child
+# ConditionCriticalSystemBelow makes for the ship's one critical subsystem
+# (SDK Conditions/ConditionCriticalSystemBelow.py:76). It is in no tree: its
+# parent's script instance and ConditionEventCreator hold it, and nothing
+# releases a ConditionEventCreator's conditions when it goes, so the child
+# and its instance (a cycle) wait for the cyclic GC. BC deletes a condition
+# when its last handler goes (out of scope here: a follow-up).
+SURVIVORS = ["condition ConditionSystemBelow",
+             "instance ConditionSystemBelow"]
+
+
+@pytest.mark.parametrize("how", ["SetAI", "SetAI(None)", "ClearAI()",
+                                 "ClearAI(1)"])
+def test_a_replaced_fedattack_tree_dies_by_refcount(how, unraisable):
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    before = _snapshot()
+    tree = _fedattack(ship, target)
+    assert _torps_entries() == {TORPS_KEY: 2}
+    tracked = _tracked(before)
+    assert len(tracked) > 200
+    gc.collect()
+    gc.disable()
+    try:
+        del tree
+        if how == "SetAI":
+            ship.SetAI(_stay(ship))
+        elif how == "SetAI(None)":
+            ship.SetAI(None)
+        elif how == "ClearAI()":
+            ship.ClearAI()
+        else:
+            ship.ClearAI(1)
+        # The SDK module global's entry goes with the last condition on it.
+        assert _torps_entries() == {}
+        _release_walk_state()
+        assert _alive(tracked) == SURVIVORS
+    finally:
+        gc.enable()
+    assert unraisable == []
+
+
+def test_clear_ai_0_keeps_the_old_tree_whole_and_reinstallable(unraisable):
+    """HelmMenuHandlers.OverrideAIInternal: ``ClearAI(0, pOldAI)`` keeps the
+    old tree (SDK-forced); it can be installed again and runs."""
+    from engine.appc import ai_driver
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    before = _snapshot()
+    tree = _fedattack(ship, target)
+    tracked = _tracked(before)
+    gc.collect()
+    gc.disable()
+    try:
+        ship.ClearAI(0, tree)
+        _release_walk_state()
+        assert ship.GetAI() is None
+        assert [l for l, r in tracked if r() is None] == []
+        assert _torps_entries() == {TORPS_KEY: 2}
+        for node in tree.GetAllAIsInTree():
+            for cond in node.__dict__.get("_conditions", ()):
+                assert cond._instance is not None, cond.GetClassName()
+    finally:
+        gc.enable()
+    ship.SetAI(tree)
+    for i in range(30):
+        ai_driver.tick_all_ai(1.0 + (i + 1) / 60.0)
+    assert ship.GetAI() is tree
+    assert any(n.HasFocus() for n in tree.GetAllAIsInTree())
+    assert _torps_entries() == {TORPS_KEY: 2}
+    assert unraisable == []
+
+
+def test_set_ai_to_the_current_tree_releases_nothing():
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    before = _snapshot()
+    tree = _fedattack(ship, target)
+    tracked = _tracked(before)
+    ship.SetAI(tree)
+    assert ship.GetAI() is tree
+    assert [l for l, r in tracked if r() is None] == []
+    assert _torps_entries() == {TORPS_KEY: 2}
+    for node in tree.GetAllAIsInTree():
+        for cond in node.__dict__.get("_conditions", ()):
+            assert cond._instance is not None, cond.GetClassName()
+
+
+class _Leaf:
+    def __init__(self, node):
+        self.node = node
+        self.lost = []
+
+    def Update(self):
+        return 0
+
+    def GotFocus(self):
+        pass
+
+    def LostFocus(self):
+        # The script is still the node's own when LostFocus runs.
+        self.lost.append(self.node.__dict__.get("_script_instance") is self)
+
+
+@pytest.mark.parametrize("how", ["SetAI", "ClearAI()"])
+def test_lost_focus_runs_with_scripts_attached_and_ai_done_posts(how):
+    from engine.appc.ai import PlainAI_Create
+    from engine.appc.ai_driver import tick_ai
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    plain = PlainAI_Create(ship, "Leaf")
+    leaf = _Leaf(plain)
+    plain._script_instance = leaf
+    ship.SetAI(plain)
+    tick_ai(plain, 0.0)                       # gains focus
+    done = []
+
+    class _Rec:
+        def Done(self, evt):
+            done.append(evt.GetInt())
+    w = App.TGPythonInstanceWrapper()
+    rec = _Rec()
+    w.SetPyWrapper(rec)
+    App.g_kEventManager.AddBroadcastPythonMethodHandler(
+        App.ET_AI_DONE, w, "Done", ship)
+
+    if how == "SetAI":
+        ship.SetAI(_stay(ship))
+    else:
+        ship.ClearAI()
+
+    assert leaf.lost == [True]
+    assert done == [plain.GetID()]
+    # ... and then the tree is released.
+    assert plain.__dict__["_script_instance"] is None
+
+
+def test_the_memo_keeps_are_released_on_replace_and_on_death():
+    """The native memo keeps (_preprocess_arity_cache_keep,
+    _evalfn_cache_keep) hold a preprocessing instance / EvalFunc whose
+    pCodeAI holds the node: left in place they keep the tree in a loop."""
+    from engine.appc import ship_death
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    keeps = ("_preprocess_arity_cache_keep", "_evalfn_cache_keep")
+
+    def kept(root):
+        return [(n.GetName(), k) for n in root.GetAllAIsInTree()
+                for k in keeps if k in n.__dict__]
+
+    old = _fedattack(ship, target)
+    assert kept(old) != []
+    ship.SetAI(_stay(ship))
+    assert kept(old) == []
+
+    ship_death.reset()
+    dying = _fedattack(ship, target, t0=1.0)
+    assert kept(dying) != []
+    ship_death._mark_dead(ship)
+    assert kept(dying) == []
+
+
+def test_a_condition_shared_by_two_ships_trees_lives_until_both_go():
+    """E2M0:2142-2150 hands one condition to two trees. BC deletes a
+    condition when its last handler goes (TGConditionHandler::
+    RemoveCondition): replacing one tree keeps it, replacing both frees it."""
+    from engine.appc.ai import ConditionalAI_Create, ConditionScript_Create
+    ships, target = sdk_ai_world.world(n_ships=2)
+    a, b = ships
+    cond = ConditionScript_Create("Conditions.ConditionTimer",
+                                  "ConditionTimer", 15.0)
+    timer_id = cond._instance.pTimer.GetObjID()
+    node_a = ConditionalAI_Create(a, "A")
+    node_a.AddCondition(cond)
+    a.SetAI(node_a)
+    node_b = ConditionalAI_Create(b, "B")
+    node_b.AddCondition(cond)
+    b.SetAI(node_b)
+    gc.collect()
+    gc.disable()
+    try:
+        a.SetAI(_stay(a))
+        assert cond._instance is not None
+        assert cond._live_handlers() == [node_b]
+        assert timer_id in App.g_kTimerManager._timers
+        b.ClearAI()
+        assert cond._instance is None
+        assert timer_id not in App.g_kTimerManager._timers
+    finally:
+        gc.enable()
+
+
+def test_a_reused_ship_name_gets_a_fresh_incoming_torps_internal(unraisable):
+    """With the old tree leaked, a later ship of the same name reused its
+    Internal, whose ids were the dead ship's (never refreshed:
+    ConditionIncomingTorps.py:246-253)."""
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    _fedattack(ship, target)
+    ship.SetAI(_stay(ship))
+    pSet = App.g_kSetManager.GetSet("S")
+    pSet.DeleteObjectFromSet("Ours")
+    again = sdk_ai_world._equipped_ship(0.0, 0.0)
+    pSet.AddObjectToSet(again, "Ours")
+    _fedattack(again, target, t0=1.0)
+    mod = sys.modules["Conditions.ConditionIncomingTorps"]
+    count, internal = mod.g_dInternalInstances[TORPS_KEY]
+    assert count == 2
+    assert internal.iTargetID == again.GetObjID()
+    assert unraisable == []
+
+
+def test_a_death_after_a_swap_releases_each_tree_once(unraisable):
+    from engine.appc import ship_death
+    ship_death.reset()
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    _fedattack(ship, target)
+    _fedattack(ship, target, t0=1.0)          # SetAI over the first
+    assert _torps_entries() == {TORPS_KEY: 2}
+    ship_death._mark_dead(ship)
+    assert _torps_entries() == {}
+    assert unraisable == []
+
+
+def test_the_fleet_override_idiom_then_death_releases_the_graft_once(
+        unraisable):
+    """OverrideAIInternal: graft the old tree at priority 2, ClearAI(0, old),
+    SetAI(override). The old tree is now the override's child and goes with
+    it."""
+    from engine.appc import ai, ai_driver, ship_death
+    ship_death.reset()
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    old = _fedattack(ship, target)
+    override = ai.PriorityListAI_Create(ship, "Override")
+    override.AddAI(_stay(ship), 1)
+    override.AddAI(old, 2)
+    ship.ClearAI(0, old)
+    ship.SetAI(override)
+    for i in range(10):
+        ai_driver.tick_all_ai(1.0 + (i + 1) / 60.0)
+    assert _torps_entries() == {TORPS_KEY: 2}
+    ship_death._mark_dead(ship)
+    assert _torps_entries() == {}
+    assert unraisable == []
+
+
+def test_a_finished_root_is_released_by_the_walks_clear_ai(unraisable):
+    """The walk calls ship.ClearAI() on a root that reports US_DONE
+    (aitree.cc root_done): the tree is released mid-walk without error."""
+    from engine.appc.ai import ArtificialIntelligence, PlainAI_Create
+    from engine.appc import ai_driver
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    plain = PlainAI_Create(ship, "OneShot")
+    inst = plain.GetScriptInstance()
+    inst.Update = lambda: ArtificialIntelligence.US_DONE
+    ship.SetAI(plain)
+    ai_driver.tick_all_ai(0.0)
+    ai_driver.tick_all_ai(1.0 / 60.0)
+    assert ship.GetAI() is None
+    assert plain.__dict__["_script_instance"] is None
+    assert unraisable == []
