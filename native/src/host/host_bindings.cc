@@ -7910,23 +7910,52 @@ std::uint64_t* counts() {
 
 inline void count(Key k) { ++counts()[static_cast<std::size_t>(k)]; }
 
-PyObject* counts_fn(PyObject*, PyObject*) {
+// The other side of the ledger: the calls a native fire body answered
+// itself, for the gates whose native answer has no other counter (Task 8
+// review: the stock pin asserts each one ran natively). Not in
+// native_combat.counts(): the effect differential compares that, and its
+// oracle side answers these in Python. Zeroed with the fallbacks. Our design.
+enum class Native : int { target_visible_native, hidden_native, kCount };
+
+constexpr const char* kNativeNames[] = {"target_visible_native", "hidden_native"};
+static_assert(sizeof(kNativeNames) / sizeof(kNativeNames[0]) ==
+              static_cast<std::size_t>(Native::kCount));
+
+std::uint64_t* native_counts() {
+    static std::uint64_t c[static_cast<std::size_t>(Native::kCount)] = {};
+    return c;
+}
+
+inline void count(Native k) { ++native_counts()[static_cast<std::size_t>(k)]; }
+
+PyObject* dict_of_counts(const std::uint64_t* c, const char* const* names, std::size_t n) {
     PyObject* d = PyDict_New();
     if (d == nullptr) return nullptr;
-    for (std::size_t i = 0; i < static_cast<std::size_t>(Key::kCount); ++i) {
-        PyObject* n = PyLong_FromUnsignedLongLong(counts()[i]);
-        if (n == nullptr || PyDict_SetItemString(d, kNames[i], n) < 0) {
-            Py_XDECREF(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        PyObject* v = PyLong_FromUnsignedLongLong(c[i]);
+        if (v == nullptr || PyDict_SetItemString(d, names[i], v) < 0) {
+            Py_XDECREF(v);
             Py_DECREF(d);
             return nullptr;
         }
-        Py_DECREF(n);
+        Py_DECREF(v);
     }
     return d;
 }
 
+PyObject* counts_fn(PyObject*, PyObject*) {
+    return dict_of_counts(counts(), kNames, static_cast<std::size_t>(Key::kCount));
+}
+
+PyObject* native_counts_fn(PyObject*, PyObject*) {
+    return dict_of_counts(native_counts(), kNativeNames,
+                          static_cast<std::size_t>(Native::kCount));
+}
+
 PyObject* reset_fn(PyObject*, PyObject*) {
     for (std::size_t i = 0; i < static_cast<std::size_t>(Key::kCount); ++i) counts()[i] = 0;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(Native::kCount); ++i)
+        native_counts()[i] = 0;
     Py_RETURN_NONE;
 }
 
@@ -7934,9 +7963,14 @@ PyMethodDef counts_def = {
     "fire_fallback_counts", &counts_fn, METH_NOARGS,
     "fire_fallback_counts() -> {name: n}: every native fire body's hand-backs to "
     "Python since the last reset, by name, zeros included (spec B13)."};
+PyMethodDef native_counts_def = {
+    "fire_native_counts", &native_counts_fn, METH_NOARGS,
+    "fire_native_counts() -> {target_visible_native, hidden_native: n}: TargetVisible "
+    "gates and subsystems_hidden calls a native fire body answered itself, since the "
+    "last fire_fallback_reset."};
 PyMethodDef reset_def = {
     "fire_fallback_reset", &reset_fn, METH_NOARGS,
-    "fire_fallback_reset(): zero fire_fallback_counts()."};
+    "fire_fallback_reset(): zero fire_fallback_counts() and fire_native_counts()."};
 
 }  // namespace firefb
 
@@ -13023,9 +13057,12 @@ void gate_body(PyObject* self, PyObject* target) {
                                                           : call0(code_ai.ptr(), h.s_GetShip);
     }
     bool visible = true;
-    if (!is_none(ship.ptr())) {
+    if (is_none(ship.ptr())) {
+        firefb::count(firefb::Native::target_visible_native);
+    } else {
         if (const std::optional<bool> answer = gate_can_detect(ship.ptr(), target)) {
             visible = *answer;
+            firefb::count(firefb::Native::target_visible_native);
         } else {
             firefb::count(firefb::Key::target_visible_python);
             pyhelp::Ref fn = startfire::global(h.gate_d, h.s_can_detect);
@@ -14742,6 +14779,8 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
         Ref fn = global(h.sm_d, h.s_subsystems_hidden);
         return truth(call(fn.p, {obj}).p);
     }
+    // Answered here (an input below may still be a counted fallback).
+    if (!probe) firefb::count(firefb::Native::hidden_native);
     // sensor_detection.is_hidden_by_cloak(obj)
     std::optional<bool> cloaked;
     try {
@@ -21180,7 +21219,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                              &k1session::run_def, &k1session::entry_def,
                              &nativectx::native_context_def, &startfire::install_def,
                              &startfire::test_kind_of_def, &firefb::counts_def,
-                             &firefb::reset_def, &fireupd::make_def, &fireupd::rng_draws_def})
+                             &firefb::reset_def, &firefb::native_counts_def, &fireupd::make_def, &fireupd::rng_draws_def})
         m.add_object(def->ml_name,
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          def, nullptr, m.attr("__name__").ptr())));

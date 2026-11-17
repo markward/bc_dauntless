@@ -244,6 +244,28 @@ def test_a_replaced_profile_row_is_re_pushed_to_every_set_of_the_system():
         _hex((r.distance_gu, r.sensors, r.radiation)) for r in prof.rows]
 
 
+def test_a_profile_row_freed_under_the_system_is_replaced_for_every_set():
+    """push_set_frame's other replace: the system's Profile row was freed
+    under it (its sets then read -1), so the set's combat_set_frame refuses
+    the dead handle; the row registered in its place is pushed to every set
+    of the system, not only the one being pushed (Task 8 review, minor 4)."""
+    from engine.systems import region_hooks
+    nc.configure({})
+    first, second, third = _set("Vesuvi4"), _set("Vesuvi4"), _set("Vesuvi4")
+    for s in (first, second, third):
+        region_hooks.mark_mapped(s)
+    old = _dump(first)["profile"]
+    nc.unregister_handle(old)                   # freed, still in _profiles
+    nc.drain()
+    assert [_dump(s)["profile"] for s in (first, second, third)] == \
+        [-1, -1, -1]
+
+    nc.push_set_frame(second)                   # ValueError -> the replace
+    new = _dump(second)["profile"]
+    assert new >= 0 and new != old
+    assert [_dump(s)["profile"] for s in (first, third)] == [new, new]
+
+
 def test_set_frame_rejects_a_bad_profile_handle():
     nc.configure({})
     pSet = _set()

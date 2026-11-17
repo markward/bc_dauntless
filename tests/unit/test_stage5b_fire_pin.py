@@ -34,10 +34,12 @@ that was itself entered under the same label ("engine" called from a
 delivery under "engine") is not told apart from that Python; its fallbacks
 are still counted (B13, asserted 0 here).
 
-Judged wherever entered: the Python 5b deleted or replaced with C
-(:data:`_NOW_C`, :data:`_GONE`; nothing else may call them), and the
-FireScript's Python closure ``_non_lethal_class.<locals>.Update`` when its
-``self`` is a FireScript (other SDK preprocessors keep that closure).
+Judged wherever entered (:data:`_ANYWHERE`): the Python 5b deleted or
+replaced with C (:data:`_NOW_C`, :data:`_GONE`; nothing else may call
+them); the SDK's own ``FireScript.TargetVisible`` stub (the gate replaces
+it, so entering it means a stub misread as a call); and the FireScript's
+Python closure ``_non_lethal_class.<locals>.Update`` when its ``self`` is a
+FireScript (other SDK preprocessors keep that closure).
 
 Out of scope: ``native_combat.k1_pump`` (the per-tick K1 walk over firing
 systems, host_loop's ``sim.combat``), not 5b's chain; it is not ticked here.
@@ -46,7 +48,9 @@ systems, host_loop's ``sim.combat``), not 5b's chain; it is not ticked here.
   :data:`FIVE_B_NAMES` is entered from the fire path, every B13 fallback
   counter reads 0 (``nc.counts()["fire_fallbacks"]``), the Python a native
   body enters directly under "engine" is only :data:`ALLOWED`, and the scene
-  really fired (K1 records, native FireScript Updates).
+  really fired: every FireScript Update native, each weapon kind (beam,
+  pulse, torpedo, tractor) through a K1 session, the TargetVisible gate and
+  subsystems_hidden answered natively (``fire_native_counts``).
 * :func:`test_census_of_engine_frames_by_native_context` -- the same scene
   at N and 2N; every engine frame entered with no SDK frame above it,
   labelled by its native context at entry, printed sorted by growth: Task 9's
@@ -99,6 +103,8 @@ _NC = "engine.appc.native_combat"
 _EQ = "engine.appc.effect_queue"
 _AD = "engine.appc.ai_driver"
 _CLOSURE = ("engine.appc.ai_optimized", "_non_lethal_class.<locals>.Update")
+#: The SDK's FireScript.TargetVisible stub (AI/Preprocessors.py:344).
+_SDK_TV = ("AI.Preprocessors", "FireScript.TargetVisible")
 
 #: 5b's Python, by (f_globals["__name__"], co_qualname): never entered from
 #: the fire path. The plan's list, plus Task 7's sync and its helper (the
@@ -147,6 +153,9 @@ FIVE_B_NAMES = frozenset({
     ("engine.core.ids", "get_object_by_id"),
     (_AD, "_sync_fire_script_target_subsystem"),
     (_AD, "_subsystem_belongs_to"),
+    ("engine.appc.ai_optimized", "_fire_update"),
+    (_NC, "_k1_system_ships"),
+    _SDK_TV,
 })
 
 #: Python defs 5b replaced with C: the attribute is now a C object (the
@@ -158,8 +167,17 @@ _NOW_C = frozenset({
     (_WS, "TractorBeamSystem.StartFiring"),
     (_AD, "_sync_fire_script_target_subsystem"),
 })
-#: Python defs 5b deleted outright (Task 7: the C sync does its work).
-_GONE = frozenset({(_AD, "_subsystem_belongs_to")})
+#: Python defs 5b deleted outright: the C sync does _subsystem_belongs_to's
+#: work (Task 7), the C Update _fire_update's (Task 5), the C K1 session
+#: builds the ship list _k1_system_ships built (Task 2).
+_GONE = frozenset({
+    (_AD, "_subsystem_belongs_to"),
+    ("engine.appc.ai_optimized", "_fire_update"),
+    (_NC, "_k1_system_ships"),
+})
+#: Judged wherever entered (see the module docstring); _CLOSURE too, when
+#: its self is a FireScript.
+_ANYWHERE = _NOW_C | _GONE | {_SDK_TV}
 
 _IS_STOCK = ("engine.appc.ai_native", "preprocessor_is_stock")
 
@@ -187,6 +205,18 @@ ALLOWED = {
         "flush(boundary=False), B5): spawns, events and sounds are Python "
         "deliveries by design",
 }
+if not _MEMOS_LIVE:
+    # PF8: without the memos (any Python but 3.11, or DAUNTLESS_AI_MEMOS=0)
+    # the C Update asks the stock rule and the module surface on every call
+    # by design (Task 5, Review Focus 2), and fire::update's TargetVisible
+    # asks whether a stock stub is the SDK's (tv_decide, under "engine").
+    _NO_MEMO = ("without the memos (3.12+, DAUNTLESS_AI_MEMOS=0) every call "
+                "asks it by design (PF8; Task 5 Review Focus 2)")
+    ALLOWED.update({
+        _IS_STOCK: _NO_MEMO,
+        ("engine.appc.ai_native", "is_stock_sdk_function"): _NO_MEMO,
+        ("engine.appc.ai_optimized", "_fire_surface_globals"): _NO_MEMO,
+    })
 
 #: The fire path's fallback counters (B13; nc.counts()["fire_fallbacks"]):
 #: the start-firing prescan's, the K1 session's target-list read, the
@@ -224,8 +254,13 @@ def _kind(filename):
 
 @pytest.fixture(autouse=True)
 def _game_and_sets(monkeypatch):
+    from engine.appc import ai_sensor_gate
     from engine.core.game import Game, Episode, Mission, _set_current_game
     monkeypatch.setattr(ai_native, "_force_python", False)
+    # The AI sensor gate, as production installs it (host_loop.
+    # _bootstrap_firing_pipeline): FireScript.TargetVisible is our gate,
+    # which fire::update runs natively. The per-test reset uninstalls it.
+    ai_sensor_gate.install_ai_sensor_gate()
     mission = Mission()
     mission.SetScript("tests.unit.test_stage5b_fire_pin")
     episode = Episode()
@@ -234,19 +269,28 @@ def _game_and_sets(monkeypatch):
     game.SetCurrentEpisode(episode)
     _set_current_game(game)
     App.g_kSetManager._sets.clear()
-    yield
-    App.g_kSetManager._sets.clear()
-    App.g_kEventManager.RemoveAllBroadcastHandlers()
-    _set_current_game(None)
+    try:
+        yield
+    finally:
+        ai_sensor_gate.uninstall_ai_sensor_gate()
+        App.g_kSetManager._sets.clear()
+        App.g_kEventManager.RemoveAllBroadcastHandlers()
+        _set_current_game(None)
 
 
 class _Fight:
-    """The scene: `n` Galaxy/Vorcha pairs in set "Pin5b", every Galaxy
-    running a stock FedAttack on its own Vorcha."""
+    """The scene: `n` Galaxy/Vorcha pairs in set "Pin5b". Every Galaxy runs
+    a stock FedAttack on its own Vorcha (phasers: the held beam kind;
+    photon torpedoes) under a tractor FireScript (TBS_HOLD on the same
+    Vorcha, SDK-built as TowAway.py builds one: a PreprocessingAI holding
+    the attack tree); every Vorcha runs a stock NonFedAttack on its Galaxy
+    (disruptor cannons: the pulse kind; torpedoes)."""
 
     def __init__(self, mp, n):
         import loadspacehelper
         import AI.Compound.FedAttack as fed
+        import AI.Compound.NonFedAttack as nonfed
+        import AI.Preprocessors as pp
         from engine.appc.math import TGMatrix3
         from engine.appc.time_slice import g_kAIManager
         g_kAIManager.clear()
@@ -271,8 +315,16 @@ class _Fight:
             vorcha.SetMatrixRotation(m)
             self.galaxies.append(galaxy)
             self.vorchas.append(vorcha)
-        for i, galaxy in enumerate(self.galaxies):
-            galaxy.SetAI(fed.CreateAI(galaxy, "Target%d" % i))
+        for i, (galaxy, vorcha) in enumerate(zip(self.galaxies,
+                                                 self.vorchas)):
+            tractor = pp.FireScript("Target%d" % i)
+            tractor.AddTractorBeam(galaxy, App.TractorBeamSystem.TBS_HOLD)
+            node = App.PreprocessingAI_Create(galaxy, "TractorHold")
+            node.SetInterruptable(1)
+            node.SetPreprocessingMethod(tractor, "Update")
+            node.SetContainedAI(fed.CreateAI(galaxy, "Target%d" % i))
+            galaxy.SetAI(node)
+            vorcha.SetAI(nonfed.CreateAI(vorcha, "Galaxy%d" % i))
         self.ships = self.galaxies + self.vorchas
         self.tick_no = 0
 
@@ -330,8 +382,8 @@ def _retire():
 
 def _traced(n_ships, profile):
     """Build the scene, warm it, then run TRACED_TICKS under `profile`.
-    Returns ``(nc.counts(), ai_native.stats())`` as the run left them; the
-    scene is retired after."""
+    Returns ``(nc.counts(), ai_native.stats(), fire_native_counts())`` as
+    the run left them; the scene is retired after."""
     with pytest.MonkeyPatch.context() as mp:
         fight = _Fight(mp, n_ships)
         try:
@@ -341,7 +393,7 @@ def _traced(n_ships, profile):
                 fight.tick(TRACED_TICKS)
             finally:
                 sys.setprofile(None)
-            return nc.counts(), ai_native.stats()
+            return (nc.counts(), ai_native.stats(), _h.fire_native_counts())
         finally:
             del fight
             _retire()
@@ -365,9 +417,16 @@ def test_every_name_is_spelled_as_the_code_spells_it():
     imports; a name still Python resolves to a function with that very
     co_qualname (so a method is keyed by the class that defines it); a name
     5b made C resolves to no Python code; a name 5b deleted is absent."""
+    from engine.appc import ai_sensor_gate
+    import AI.Preprocessors as pp
     for module_name, qualname in sorted(FIVE_B_NAMES):
         obj = _resolve(module_name, qualname)
         key = (module_name, qualname)
+        if key == _SDK_TV:
+            # The gate (installed here) stands where the SDK stub was; the
+            # stub is what it replaced.
+            obj = ai_sensor_gate._replaced.get(
+                (pp.FireScript, "TargetVisible"), obj)
         if key in _GONE:
             assert obj is None, ("5b deleted this def", key)
             continue
@@ -406,7 +465,7 @@ class _FirePathProbe:
         ctx = self._native_context()
         self._ctx_of[frame] = ctx
         key = (frame.f_globals.get("__name__"), frame.f_code.co_qualname)
-        if key in _NOW_C or key in _GONE or (
+        if key in _ANYWHERE or (
                 key == _CLOSURE and isinstance(frame.f_locals.get("self"),
                                                self._fire_script)):
             self.anywhere[key] += 1
@@ -417,7 +476,7 @@ class _FirePathProbe:
 @pytest.mark.parametrize("n_ships", [4, 8])
 def test_a_stock_fight_enters_none_of_5bs_python(n_ships):
     probe = _FirePathProbe()
-    counts, stats = _traced(n_ships, probe)
+    counts, stats, natives = _traced(n_ships, probe)
     entered = {key for _ctx, key in probe.direct} | set(probe.anywhere)
 
     assert not (entered & ASSERTED), sorted(entered & ASSERTED)
@@ -429,10 +488,24 @@ def test_a_stock_fight_enters_none_of_5bs_python(n_ships):
         counts["fire_fallbacks"]
     ours = {key for ctx, key in probe.direct if ctx == "engine"}
     assert ours <= set(ALLOWED), sorted(ours - set(ALLOWED))
-    # The scene fired: K1 sessions ran, and the FireScripts' Updates ran the
-    # native body.
-    assert counts["k1_records"] > 0
+    # Not vacuous. Every FireScript Update ran the C body, none the SDK's;
+    # every native can_detect answered from rows (no Python fallback).
     assert stats["fire"]["native"] > 0, stats["fire"]
+    assert stats["fire"]["python"] == 0, stats["fire"]
+    assert counts["native_calls"] > 0 and counts["fallbacks"] == 0, (
+        counts["native_calls"], counts["fallbacks"])
+    # Each weapon kind's native start-firing ran a K1 session that fired
+    # (a kind whose prescan always fell back would also fail B13 above):
+    # the held phaser beam, the pulse cannons, the torpedo tubes, the
+    # tractor.
+    logged = counts["k1_logged"]
+    assert counts["k1_records"] > 0
+    for kind in ("beam_edge", "pulse_launch", "tube_launch",
+                 "tractor_start"):
+        assert logged[kind] > 0, (kind, logged)
+    # The TargetVisible gate and subsystems_hidden were answered natively.
+    assert natives["target_visible_native"] > 0, natives
+    assert natives["hidden_native"] > 0, natives
 
 
 def _sdk_between(frame, kinds):

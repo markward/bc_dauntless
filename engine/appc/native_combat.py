@@ -307,6 +307,7 @@ _REQUIRED_BINDINGS = (
     # StartFiring as one C body (Stage 5b Task 3): the descriptors'
     # installer and the fire path's fallback counters (B13).
     "install_start_firing", "fire_fallback_counts", "fire_fallback_reset",
+    "fire_native_counts",
     # FireScript's Update as a C callable (Stage 5b Task 5) and its native
     # subsystem-choice RNG draw count (B12).
     "make_fire_update", "combat_ai_fire_rng_draws",
@@ -5631,16 +5632,25 @@ def _profile_handle(system: str, prof) -> int:
     if ent is not None:
         del _profiles[system]
         unregister_handle(ent[1])
+    return _new_profile_row(system, prof, replaced=ent is not None)
+
+
+def _new_profile_row(system: str, prof, replaced: bool) -> int:
+    """Register `system`'s Profile row for `prof` (REF_UNREPRESENTABLE when
+    its rows cannot be represented). `replaced`: an older row of the system
+    is gone (a new map object, or a row freed under it), so every set
+    pushed naming the system is pushed again. Each re-push resolves its own
+    frame again (a set renamed since names its new system) and finds the
+    row registered here: no replace, no loop."""
     try:
         rows, full = _profile_rows(prof)
     except (TypeError, ValueError, OverflowError):
-        return REF_UNREPRESENTABLE
-    ph = _h.combat_register(_kind("Profile"))
-    _h.combat_set_profile_rows(ph, rows, full)
-    _profiles[system] = (prof, ph)
-    if ent is not None:
-        # Each re-push resolves its own frame again (a set renamed since
-        # names its new system) and finds this row: no replace, no loop.
+        ph = REF_UNREPRESENTABLE
+    else:
+        ph = _h.combat_register(_kind("Profile"))
+        _h.combat_set_profile_rows(ph, rows, full)
+        _profiles[system] = (prof, ph)
+    if replaced:
         for other in list(_profile_sets.get(system, ())):
             push_set_frame(other)
     return ph
@@ -5669,8 +5679,10 @@ def push_set_frame(pSet) -> None:
     except ValueError:
         if not (ph >= 0 and _live(h)):
             raise           # the set's own handle is stale (Stage 3e)
-        _profiles.pop(system, None)   # the profile row is the stale one
-        ph = _profile_handle(system, prof)
+        # The profile row is the stale one (freed under it): a replace,
+        # every other set of the system pushed again too.
+        _profiles.pop(system, None)
+        ph = _new_profile_row(system, prof, replaced=True)
         _h.combat_set_frame(h, ph, anchor, star)
     sets = _profile_sets.get(system)
     if sets is None:
