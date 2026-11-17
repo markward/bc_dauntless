@@ -1212,10 +1212,11 @@ def test_a_patched_engine_surface_keeps_the_native_update(patch,
 
 def _fire_slot_outcome(scene, monkeypatch, native):
     """One Update in the fire slot of the scene's first weapon, target known
-    visible: which of TargetVisible / StartFiring / StopFiringAtTarget ran,
+    visible: which of TargetVisible ran / StartFiring armed /
+    StopFiringAtTarget ran,
     in that order. TargetVisible by its write (bTargetVisible, a truthy 2
-    before, becomes the 1 it writes), StartFiring by its effect (a K1
-    session ran: the native Update makes no Python call for either, Stage
+    before, becomes the 1 it writes), StartFiring by its effect (it armed a
+    K1 session: the native Update makes no Python call for either, Stage
     5b B1 / B7), StopFiringAtTarget by its recorded stand-in call."""
     inst = scene.inst
     inst.bTargetVisible = 2

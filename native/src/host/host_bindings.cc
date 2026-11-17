@@ -12049,8 +12049,10 @@ void unpack(PyObject* v, Py_ssize_t n, py::object* out) {
     throw py::error_already_set();
 }
 
-// ai_native.count("fire", key): the native body of a choice ran.
+// ai_native.count("fire", key): the native body of a choice ran. Our
+// accounting, not the SDK body's call (B11): "engine".
 void count_choice(PyObject* key) {
+    const nativectx::Scope scope(nativectx::kEngine);
     auto& h = host();
     py::object fn = attr(avoid::host().ai_native, h.s_count);
     call_fn(fn.ptr(), {h.s_kind, key});
@@ -12903,6 +12905,8 @@ TvKind tv_decide(PyTypeObject* t) {
         if (link != nullptr) return TvKind::Call;
         if (PyErr_Occurred()) throw py::error_already_set();
     }
+    // Our decision, not the SDK body's call (B11): "engine".
+    const nativectx::Scope scope(nativectx::kEngine);
     py::object is_stock = py::reinterpret_borrow<py::object>(
         startfire::global(h.ai_native_d, h.s_is_stock_sdk_function).p);
     return truth(call_fn(is_stock.ptr(), {fn, h.s_tv_qualname}).ptr()) ? TvKind::Stub
@@ -13180,7 +13184,10 @@ py::object update(PyObject* self, PyObject* globals) {
 //    TargetVisible, is reimplemented only for THE gate (the function host
 //    init found, by identity: fire::target_visible) and the SDK's own stub
 //    (no `_dauntless_wraps` link); every other wrapper, one from the gate's
-//    file included, is called back, so counting it stock stays safe.
+//    file included, is called back, so counting it stock stays safe;
+//  - the C stub and gate omit the SDK's trailing `return self.bTargetVisible`
+//    read: one getter call fewer, seen only by a still-stock FireScript
+//    subclass with a bTargetVisible data descriptor.
 namespace {
 namespace stockmemo {
 

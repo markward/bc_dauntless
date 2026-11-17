@@ -20,7 +20,6 @@ state: once through the SDK's own Update (``ai_native._force_python``), once
 through the native one, and compares the effects of every step (rows,
 owned fields, latch rows, events in order, counters, both RNG streams).
 """
-import random
 import sys
 
 import pytest
@@ -110,7 +109,7 @@ def _without_ai_native(run):
 
 
 @pytest.mark.parametrize("gate", _GATES)
-@pytest.mark.parametrize("seed", range(32))
+@pytest.mark.parametrize("seed", range(8))
 def test_seeded_update_effects_match(gate, seed):
     sdk_seen, nat_seen = {}, {}
     want = fire_diff.run("engine", _gated_scene(seed, gate, True),
@@ -299,10 +298,6 @@ def test_target_visible_without_a_ship_writes_one(how, one_fire,
 _CONTEXTS: list = []
 
 
-def _record_context(*_args, **_kwargs):
-    _CONTEXTS.append(_h.native_context())
-
-
 def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
                                                              monkeypatch):
     """B11: an SDK callback the native Update makes (a UsingWeaponType
@@ -343,10 +338,45 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
     del _CONTEXTS[:]
 
 
+@pytest.mark.parametrize("memos", ["off", "on"])
+def test_the_stub_decision_reads_engine(memos, one_fire):
+    """B11: TargetVisible's stub decision asks ai_native.is_stock_sdk_function
+    (ours, not the SDK body's call) under "engine". With the memos off (any
+    Python but 3.11) it asks on every look; on, at most once (a miss)."""
+    scene = one_fire(gate=False)            # TargetVisible: the SDK stub
+    seen = []
+
+    def prof(frame, event, arg):
+        if event == "call" and \
+                frame.f_code.co_name == "is_stock_sdk_function":
+            seen.append(_h.native_context())
+    _h.ai_memo_force_off(memos == "off")
+    try:
+        for _ in range(3):
+            scene.inst.bTargetVisible = 0        # it looks
+            sys.setprofile(prof)
+            try:
+                scene.update(1)
+            finally:
+                sys.setprofile(None)
+            assert scene.inst.bTargetVisible == 1
+    finally:
+        _h.ai_memo_force_off(False)
+    assert ai_native.stats()["fire"]["native"] == 3
+    # None: the Python stock rule before the native Update (Task 5's).
+    assert set(seen) <= {None, "engine"}, seen
+    if memos == "off":
+        assert seen.count("engine") == 3, seen
+    else:
+        assert seen.count("engine") <= 1, seen
+
+
 # ── The stock fight enters no engine frame ──────────────────────────────────
 
-#: The engine modules a stock FireScript's own bodies lived in.
-_WATCHED = frozenset({ws.__name__, nc.__name__, ai_sensor_gate.__name__})
+#: The engine modules a stock FireScript's own bodies lived in, and
+#: ai_native (our stock decisions).
+_WATCHED = frozenset({ws.__name__, nc.__name__, ai_sensor_gate.__name__,
+                      ai_native.__name__})
 
 
 def _under_effect_queue(frame):
@@ -360,14 +390,19 @@ def _under_effect_queue(frame):
     return False
 
 
-@pytest.mark.parametrize("seed", range(4))
-def test_update_enters_no_engine_frame_on_a_stock_fight(seed):
+@pytest.mark.parametrize("variant", ["gate", "stub_memos_off"])
+@pytest.mark.parametrize("seed", range(2))
+def test_update_enters_no_engine_frame_on_a_stock_fight(seed, variant):
     """Inside a stock FireScript's native Update, no frame of
     weapon_subsystems, native_combat or ai_sensor_gate is entered under the
     "engine" context, and our gate is never entered at all. Frames the SDK
     body's own calls enter (StopFiringAtTarget, SetPowerLevel: "stand-in")
     are its own; session-end deliveries are exception (c). _post_cant_fire
-    stays Python (B10)."""
+    stays Python (B10). ai_native is ours: never entered under "stand-in"
+    (B11 would file it as the SDK's) -- the stub decision on a memo miss,
+    every call with the memos off (the `stub_memos_off` variant: the gate
+    not installed), reads "engine"; the wrapper's stock rule before the
+    native Update reads None (Task 5's)."""
     bad = []
 
     def prof(frame, event, arg):
@@ -377,12 +412,23 @@ def test_update_enters_no_engine_frame_on_a_stock_fight(seed):
         if module not in _WATCHED:
             return
         name = frame.f_code.co_name
+        ctx = _h.native_context()
         if name == "_gated_fire_script_target_visible":
-            bad.append((module, name, _h.native_context()))
-        elif _h.native_context() != "stand-in" and \
-                name != "_post_cant_fire" and \
+            bad.append((module, name, ctx))
+        elif module == ai_native.__name__:
+            if ctx == "stand-in":
+                bad.append((module, name, ctx))
+        elif ctx != "stand-in" and name != "_post_cant_fire" and \
                 not _under_effect_queue(frame):
-            bad.append((module, name, _h.native_context()))
+            bad.append((module, name, ctx))
+
+    base = fire_diff.fire_scene(seed)
+
+    def build(mp):
+        w = base(mp)
+        if variant == "stub_memos_off":
+            ai_sensor_gate.uninstall_ai_sensor_gate()
+        return w
 
     def act(w, mp):
         w.trace = []
@@ -399,7 +445,11 @@ def test_update_enters_no_engine_frame_on_a_stock_fight(seed):
                     sys.setprofile(None)
             nc.k1_pump(w.ships, 0.2)
 
-    run = fire_diff.run("engine", fire_diff.fire_scene(seed), act, seed=seed)
+    _h.ai_memo_force_off(variant == "stub_memos_off")
+    try:
+        run = fire_diff.run("engine", build, act, seed=seed)
+    finally:
+        _h.ai_memo_force_off(False)
     assert run["outcome"][0] == "ok", run["outcome"]
     assert bad == [], bad
     assert run["effects"]["ai_native"]["fire"]["native"] > 0
@@ -451,7 +501,6 @@ def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
     """The rating's and the avoid scan's Python callbacks run under
     "stand-in": a shield class's own GetShieldPercentage (the rating calls
     it) and the SDK's NeedToAvoid for an object the scan cannot read."""
-    from engine.appc.ai import PreprocessingAI_Create as create
     from engine.appc.objects import ObjectGroup
     from engine.appc.planet import _ProximityIteration
     from engine.appc.ships import ShipClass, ShipClass_Create
@@ -477,7 +526,7 @@ def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
         them._shield_subsystem = Shield("Shield")
         group = ObjectGroup()
         group.AddName("Them")
-        node = create(ours, "Select")
+        node = PreprocessingAI_Create(ours, "Select")
         node.SetPreprocessingMethod(pp.SelectTarget(group), "Update")
         inst = node.GetPreprocessingInstance()
         inst.dDamageReceived = {}

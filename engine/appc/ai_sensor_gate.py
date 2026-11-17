@@ -24,9 +24,10 @@ TargetVisible gate in C (host_bindings.cc ``fire::target_visible``, native App
 layer Stage 5b B7): with rows for both ships its can_detect is the native one
 and the patch is NOT seen (B3: engine internals are not patchable); only its
 counted fallback (``target_visible_python``) calls this module's name. Steer
-that gate by state (sensors, range, cloak), never by this patch. Patching the *flag* is unaffected and still belongs on
-sensor_detection — ``can_detect`` reads ``ENHANCED_SENSOR_CONTEST`` at call
-time, from its own module, and this module deliberately does not import it (see
+that gate by state (sensors, range, cloak), never by this patch. Patching the
+*flag* is unaffected and still belongs on sensor_detection — ``can_detect``
+reads ``ENHANCED_SENSOR_CONTEST`` at call time, from its own module, and this
+module deliberately does not import it (see
 tests/unit/test_ai_sensor_gate.py::
 test_fire_script_cloak_gate_is_absolute_with_the_contest_off, which patches the
 flag on sensor_detection precisely to assert the toggle was not cloned here).
