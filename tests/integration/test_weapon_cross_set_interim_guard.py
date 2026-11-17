@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import App
 from engine.appc.math import TGPoint3
-from engine.appc.weapon_subsystems import PhaserSystem
 from engine.host_loop import _advance_combat
 from tests.helpers.beams import prime_lit_banks
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
@@ -104,27 +103,31 @@ def test_tractor_can_engage_the_same_target_in_the_same_set(galaxy_red,
 
 # ── damage tick: a bank LEFT firing across sets ──────────────────────────────
 
-def _fire_one_primed_tick(ship, target):
-    """StartFiring + prime a flush-ready pulse, then one combat tick. The
-    range gate is bypassed at StartFiring AND at the held-weapon pump so the
-    damage tick itself is what is under test: a bank left firing by a path
-    that never re-checked range (the scenario Ruling 5 closes)."""
+def _fire_one_primed_tick(ship, target, then_move_to=None):
+    """StartFiring in range + prime a flush-ready pulse, then (optionally) move
+    the target into another set, then one combat tick. The bank is genuinely
+    LEFT firing: the scenario is built by steering STATE (the target's set),
+    not by patching an engine internal (5b B3: a Python patch of
+    PhaserSystem._can_engage is not seen by the C StartFiring body, whose
+    range gate reads rows). Ruling 5: the damage tick must not re-trust it."""
     sys_ = ship.GetPhaserSystem()
     _charge(sys_)
-    with patch.object(PhaserSystem, "_can_engage", lambda self, s, t: True), \
-         patch("engine.audio.tg_sound.TGSoundManager.instance"):
+    with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         sys_.StartFiring(target)
         assert prime_lit_banks(sys_) >= 1
+        if then_move_to is not None:
+            target._containing_set = then_move_to
         _advance_combat([ship, target], dt=0.1, ship_instances=None)
     return sys_
 
 
 def test_bank_left_firing_at_a_target_in_another_set_deals_no_damage(galaxy_red):
     ship = galaxy_red
-    target = _placed_target(ship, App.SetClass_Create())
+    target = _placed_target(ship, ship.GetContainingSet())
     before = target.GetShields().GetCurrentShields(0)
     hull_before = target.GetHull().GetCondition()
-    sys_ = _fire_one_primed_tick(ship, target)
+    sys_ = _fire_one_primed_tick(ship, target,
+                                 then_move_to=App.SetClass_Create())
     assert target.GetShields().GetCurrentShields(0) == before
     assert target.GetHull().GetCondition() == hull_before
     assert not any(sys_.GetWeapon(i).IsFiring()
