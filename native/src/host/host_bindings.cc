@@ -7162,8 +7162,8 @@ namespace {
 namespace nativectx {
 
 constexpr const char* kEngine = "engine";
-// Pushed by fire::update, rating and the avoid scan (Stage 5b Task 4).
-[[maybe_unused]] constexpr const char* kStandIn = "stand-in";
+// Pushed by fire::update, the rating and the avoid scan (Stage 5b Task 4).
+constexpr const char* kStandIn = "stand-in";
 
 inline std::vector<const char*>& stack() {
     thread_local std::vector<const char*> s;
@@ -7992,8 +7992,10 @@ struct Host {
     PyObject *side, *keep, *held_keep, *object, *s_getattribute;
     PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
     // The stock descriptors, WeaponSystem's own (`ws_cls`'s), captured at
-    // first use and again when weapon_subsystems.WeaponSystem changes.
+    // first use and again when weapon_subsystems.WeaponSystem is another
+    // class or its version tag moved (`ws_tag`; 0, no tag: every call).
     PyObject* ws_cls = nullptr;
+    unsigned int ws_tag = 0;
     PyObject* descr[kCount] = {};
     bool stock = false;
 };
@@ -8089,22 +8091,33 @@ void setattr(PyObject* o, PyObject* name, PyObject* value) {
 }
 
 // The stock descriptors: WeaponSystem's own, each exactly of its
-// native_combat class with the stock name, key and settings.
+// native_combat class with the stock name, key and settings. The answer is
+// kept while weapon_subsystems.WeaponSystem is the same class with the same
+// version tag (a class setattr anywhere in its MRO moves the tag), so
+// neither answer sticks past a change of the class: a patch put back is
+// stock again.
 bool capture(Host& h) {
     Ref cls = global(h.ws_d, h.s_WeaponSystem);
-    if (cls.p == h.ws_cls) return h.stock;
+    const unsigned int tag =
+        PyType_Check(cls.p) ? typefacts::tag_for(reinterpret_cast<PyTypeObject*>(cls.p)) : 0u;
+    if (cls.p == h.ws_cls && tag != 0 && tag == h.ws_tag) return h.stock;
     for (PyObject*& d : h.descr) Py_CLEAR(d);
     Py_XDECREF(h.ws_cls);
     h.ws_cls = Py_NewRef(cls.p);
+    h.ws_tag = tag;
     h.stock = false;
     if (!PyType_Check(cls.p)) return false;
     PyObject* td = reinterpret_cast<PyTypeObject*>(cls.p)->tp_dict;
+    // Held as found: the reads below may run Python (a descriptor's own
+    // attribute lookup), which could drop the class's references.
+    Ref found[kCount];
     for (int i = 0; i < kCount; ++i) {
         PyObject* d = PyDict_GetItemWithError(td, h.names[i]);  // borrowed
         if (d == nullptr) {
             if (PyErr_Occurred()) throw py::error_already_set();
             return false;
         }
+        found[i] = borrow(d);
         Ref want_name = own(PyUnicode_InternFromString(kDescr[i]));
         Ref want = global(h.nc_d, want_name.p);
         if (reinterpret_cast<PyObject*>(Py_TYPE(d)) != want.p) return false;
@@ -8144,8 +8157,7 @@ bool capture(Host& h) {
                 break;
         }
     }
-    for (int i = 0; i < kCount; ++i)
-        h.descr[i] = Py_NewRef(PyDict_GetItem(reinterpret_cast<PyTypeObject*>(cls.p)->tp_dict, h.names[i]));
+    for (int i = 0; i < kCount; ++i) h.descr[i] = found[i].release();
     h.stock = true;
     return true;
 }
@@ -9431,7 +9443,8 @@ PyMethodDef entry_def = {
 // ONE body, start_firing(sys, target, offset, kind) (the frozen Python
 // bodies: tests/helpers/start_firing_oracle.py), which pushes
 // nativectx::kEngine:
-//   * the held kind and the tractor's `target is None` bail;
+//   * the held kind's `target is None` bail; the tractor's `not self.IsOn()
+//     or target is None` bail, in that order (IsOn as `_is_on`);
 //   * THE PRESCAN (B2), before any gate (can_detect writes its latch and
 //     memo): native_combat._enabled exactly True; no push queued
 //     (_pending_pushes empty; a pending row free is no reason, R-T3a); the
@@ -9456,14 +9469,15 @@ PyMethodDef entry_def = {
 //     writes (owned, B5) in the old order and k1session::system(sys, 0.0);
 //   * THE FALLBACK (P4): the deleted Python preambles as the Python calls
 //     they made (GetCurrentAmmoType, `getattr(ammo, "_unlimited", True)`,
-//     GetAvailable; the tractor's IsOn), then the old body: every gate called
+//     GetAvailable), then the old body: every gate called
 //     back at its module-global name in the reference's order, `self.
 //     _can_engage(self.GetParentShip(), target)` when the object has one;
 //     the same writes and sessions.
 // No App method is checked for a Python override or patch (native App layer
 // Stage 4b §2.5, Stage 5b B3; the Appc contract, our design): with rows a
 // patched gate, IsDisabled, GetParentShip, _can_engage or _post_cant_fire
-// is not called. kind_of(type) (fire::update's dispatch) is isinstance
+// is not called; nor is a patched IsOn (the tractor's bail reads `_is_on`,
+// as the base body does). kind_of(type) (fire::update's dispatch) is isinstance
 // against the four installed classes, tractor first, memoised on the type's
 // version tag. References are raw (Ref), not py::object: a Debug build's
 // py::object checks the GIL on every inc/dec.
@@ -9503,7 +9517,7 @@ struct Host {
     PyObject* nc_d;     // native_combat's
     PyObject* sd_d;     // sensor_detection's
     PyObject* occ_d;    // sensor_occlusion's
-    PyObject *s_is_on, *s_IsOn, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
+    PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_GetCurrentAmmoType, *s_unlimited, *s_GetAvailable;
     PyObject *s_enabled, *s_pending_pushes, *s_audit;
@@ -9532,7 +9546,6 @@ Host& host() {
         p->sd_d = globals_of("engine.appc.sensor_detection");
         p->occ_d = globals_of("engine.appc.sensor_occlusion");
         p->s_is_on = intern("_is_on");
-        p->s_IsOn = intern("IsOn");
         p->s_is_offline = intern("_is_offline");
         p->s_cloak_blocks = intern("_cloak_blocks_fire");
         p->s_dewarp_blocks = intern("_dewarp_blocks_fire");
@@ -9848,26 +9861,52 @@ double occ_now(Host& h) {
     return k1session::as_double(v.p);
 }
 
-// `not _target_undetectable(self, target)` with rows: can_detect(ship,
-// target) (sensor_detection.py:520) for a registered pair outside a probe
-// walk with no optional argument -- use_memo is step_memo.active(), the
-// clocks native_combat.now() and sensor_occlusion._now() -- and the gate's
-// `except Exception: return False`.
-bool detectable(Host& h, PyObject* sys, PyObject* target, const Rows& r) {
+// What can_detect(observer, target) (sensor_detection.py:520) reads besides
+// the pair, with no optional argument: use_memo is step_memo.active(), the
+// clocks native_combat.now() and sensor_occlusion._now(). Read before the
+// kernel runs, as the Python builds its argument tuple first.
+struct DetectClocks {
+    bool use_memo;
+    double now, occ;
+};
+
+DetectClocks detect_clocks(Host& h) {
     k1session::Host& kh = k1session::host();
     const bool use_memo = k1session::memo_active(kh);
     const double now = k1session::drift_now(kh);
-    const double occ = occ_now(h);
+    return {use_memo, now, occ_now(h)};
+}
+
+// The kernel's can_detect for a registered pair (rows `ship`, `target`):
+// the answer, or nullopt where the binding raises ValueError (the mirror
+// cannot answer: can_detect then counts a fallback and asks _py_can_detect).
+// Any other C++ error propagates. Bumps no counter (the callers bump where
+// the Python does). Shared by start-firing's detect gate and fire::
+// target_visible (Stage 5b B2, B7).
+std::optional<bool> can_detect_rows(const DetectClocks& c, std::int64_t ship,
+                                    std::int64_t target) {
     try {
-        const bool answer = cb::can_detect(cb::mirror(), r.ship, r.target, now, use_memo,
-                                           std::nullopt, true, std::nullopt, occ);
-        bump(h, h.s_native_calls);
-        return answer;
+        return cb::can_detect(cb::mirror(), ship, target, c.now, c.use_memo, std::nullopt, true,
+                              std::nullopt, c.occ);
     } catch (const std::invalid_argument&) {
         // the binding's ValueError: the mirror cannot answer
     } catch (const std::domain_error&) {
     } catch (const std::length_error&) {
     } catch (const std::range_error&) {
+    }
+    return std::nullopt;
+}
+
+// `not _target_undetectable(self, target)` with rows: can_detect(ship,
+// target) for a registered pair outside a probe walk (can_detect_rows), its
+// counters bumped in place, and the gate's `except Exception: return False`.
+bool detectable(Host& h, PyObject* sys, PyObject* target, const Rows& r) {
+    const DetectClocks c = detect_clocks(h);
+    try {
+        if (const std::optional<bool> answer = can_detect_rows(c, r.ship, r.target)) {
+            bump(h, h.s_native_calls);
+            return *answer;
+        }
     } catch (const std::exception&) {
         return true;   // any other error: raised past can_detect, caught by the gate
     }
@@ -9897,8 +9936,9 @@ void native(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kin
         post_cant_fire(sys);
         return;
     }
-    // if not self.IsOn(): return -- PoweredSubsystem.IsOn's `_is_on`
-    if (!truth(attr(sys, h.s_is_on).p)) return;
+    // if not self.IsOn(): return -- PoweredSubsystem.IsOn's `_is_on` (the
+    // tractor's was read first, by start_firing)
+    if (kind != Kind::Tractor && !truth(attr(sys, h.s_is_on).p)) return;
     if (r.offline || r.cloak || r.dewarp) return;
     if (kind == Kind::Tractor) {
         k1session::tractor_start(sys, target, offset);
@@ -9963,8 +10003,7 @@ void fallback(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind k
             }
         }
     } else if (kind == Kind::Tractor) {
-        // if not self.IsOn() or target is None: return (None bailed before)
-        if (!truth(method(sys, h.s_IsOn, {}).p)) return;
+        // (`not self.IsOn() or target is None` was read by start_firing)
         if (gate(h.s_is_offline, {sys})) return;
         if (gate(h.s_cloak_blocks, {sys})) return;
         if (gate(h.s_dewarp_blocks, {sys})) return;
@@ -9976,9 +10015,15 @@ void fallback(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind k
 
 void start_firing(PyObject* sys, PyObject* target, PyObject* offset, Kind kind) {
     const nativectx::Scope scope(nativectx::kEngine);
-    // _HeldFireWeaponSystem's (and the tractor's) `target is None` bail.
-    if ((kind == Kind::Held || kind == Kind::Tractor) && target == Py_None) return;
     Host& h = host();
+    if (kind == Kind::Tractor) {
+        // TractorBeamSystem's `if not self.IsOn() or target is None: return`,
+        // in that order: IsOn as PoweredSubsystem.IsOn reads it (`_is_on`,
+        // as the base body reads it), then the None bail.
+        if (!truth(attr(sys, h.s_is_on).p) || target == Py_None) return;
+    } else if (kind == Kind::Held && target == Py_None) {
+        return;   // _HeldFireWeaponSystem's `target is None` bail
+    }
     Rows r;
     if (const std::optional<Key> why = prescan(h, sys, target, kind, r)) {
         firefb::count(*why);
@@ -10099,21 +10144,24 @@ PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         Ref qual = own(PyObject_GetAttrString(cls, "__qualname__"));
         const char* q = PyUnicode_AsUTF8(qual.p);
         if (q == nullptr) throw py::error_already_set();
-        PyObject* post = nullptr;
+        Ref post;   // held across the setattr below (which may run Python)
         if (static_cast<Kind>(k) == Kind::Torpedo) {
-            post = PyDict_GetItemString(reinterpret_cast<PyTypeObject*>(cls)->tp_dict,
-                                        "_post_cant_fire");   // borrowed
-            if (post == nullptr) {
-                PyErr_SetString(PyExc_AttributeError,
-                                "install_start_firing: the torpedo class has no _post_cant_fire");
+            Ref name = own(PyUnicode_InternFromString("_post_cant_fire"));
+            PyObject* p =
+                PyDict_GetItemWithError(reinterpret_cast<PyTypeObject*>(cls)->tp_dict, name.p);
+            if (p == nullptr) {
+                if (!PyErr_Occurred())
+                    PyErr_SetString(PyExc_AttributeError,
+                                    "install_start_firing: the torpedo class has no _post_cant_fire");
                 throw py::error_already_set();
             }
+            post = borrow(p);
         }
         Ref descr = own(PyDescr_NewMethod(reinterpret_cast<PyTypeObject*>(cls), &descriptor_defs[k]));
         if (PyObject_SetAttrString(cls, "StartFiring", descr.p) < 0) throw py::error_already_set();
         Py_XSETREF(in.cls[k], Py_NewRef(cls));
         in.qual[k] = std::string(q) + ".StartFiring";
-        if (post != nullptr) Py_XSETREF(in.post_cant_fire, Py_NewRef(post));
+        if (post.p != nullptr) Py_XSETREF(in.post_cant_fire, post.release());
         ++in.gen;
         Py_RETURN_NONE;
     });
@@ -10865,12 +10913,21 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 // statement, as the SDK loader compiled them (WeaponTooDangerous' __import__
 // is the loader's `_sdk_importlib.import_module` lambda):
 //   * every call the SDK makes is made here, in its order, through the same
-//     attribute lookup -- side effects (StartFiring, StopFiringAtTarget,
-//     FireDumb, SetPowerLevel, SetMode, SetAmmoType via ChooseTorpType,
-//     CallExternalFunction("UsingWeaponType")), the FireScript methods left
-//     Python (TargetVisible -- the sensor gate replaces it -- and
-//     StopFiring), the App casts and lookups, the RNG, the fuzzy logic, the
-//     torpedo scripts, and every read below that is not mirrored;
+//     attribute lookup -- side effects (StopFiringAtTarget, FireDumb,
+//     SetPowerLevel, SetMode, SetAmmoType via ChooseTorpType,
+//     CallExternalFunction("UsingWeaponType")), StopFiring, the App casts
+//     and lookups, the RNG, the fuzzy logic, the torpedo scripts, and every
+//     read below that is not mirrored -- except two (native App layer Stage
+//     5b, Task 4):
+//       - StartFiring runs the one start-firing body (startfire::
+//         start_firing) of the kind the system's type is (kind_of; B1): a
+//         StartFiring patched on a weapon-system class or instance is not
+//         called (programme §3.2). A type of no kind is called by attribute;
+//       - TargetVisible is decided per FireScript type (target_visible; B7):
+//         our sensor gate runs here (can_detect native for a registered
+//         pair, else the gate's own can_detect, counted
+//         target_visible_python), the SDK's stub writes 1, any other
+//         method (and an instance's own attribute) is called;
 //   * ChooseTargetSubsystem (with GetTargetableSubsystems,
 //     RateSubsystemForTargeting, PickTargetSubsystemFromList and
 //     ai_optimized's GetChildTargets) and ChooseTorpType (:533-640,
@@ -10907,6 +10964,9 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 // (py::object): a callback may remove the target from its set, empty
 // lWeapons or swap the AI, and nothing borrowed is held across one; the next
 // line reads what the SDK's next line reads.
+// The native context (B11): update pushes "stand-in" (its callbacks are the
+// SDK body's own calls); start-firing and the gate push "engine", a Python
+// can_detect the gate calls included (PF7).
 namespace {
 namespace fire {
 
@@ -10959,6 +11019,15 @@ struct Host {
     PyObject *int_zero, *float_zero, *int_one, *float_four, *float_one_and_half, *float_quarter;
     PyObject *point_cls, *matrix_cls;  // engine.appc.math's, as the mirrored bodies build
     PyTypeObject* ship_cls;            // engine.appc.ships.ShipClass (held)
+    // TargetVisible (B7): our sensor gate as host init found it, the
+    // modules whose globals the decision and the gate read at call time,
+    // and P6's class.
+    PyObject* tv_gate;      // ai_sensor_gate._gated_fire_script_target_visible (held)
+    PyObject* gate_d;       // ai_sensor_gate's globals (the gate's can_detect)
+    PyObject* ai_native_d;  // ai_native's globals (is_stock_sdk_function)
+    PyTypeObject* ai_cls;   // engine.appc.ai.ArtificialIntelligence (held)
+    PyObject *s_is_stock_sdk_function, *s_tv_qualname, *s_dauntless_wraps, *s__ship;
+    PyObject* s_can_detect;
 };
 
 Host& host() {
@@ -11144,6 +11213,29 @@ Host& host() {
             throw std::logic_error("fire: engine.appc.ships.ShipClass is not a class");
         }
         p->ship_cls = reinterpret_cast<PyTypeObject*>(ship_cls);  // held for good
+        auto globals_of = [](const char* name) {
+            PyObject* m = PyImport_ImportModule(name);  // held for good
+            if (m == nullptr) throw py::error_already_set();
+            return PyModule_GetDict(m);
+        };
+        p->gate_d = globals_of("engine.appc.ai_sensor_gate");
+        p->ai_native_d = globals_of("engine.appc.ai_native");
+        // Borrowed from the module dicts (no error set when missing).
+        p->tv_gate = PyDict_GetItemString(p->gate_d, "_gated_fire_script_target_visible");
+        if (p->tv_gate == nullptr)
+            throw std::logic_error("fire: ai_sensor_gate has no _gated_fire_script_target_visible");
+        Py_INCREF(p->tv_gate);   // held for good
+        PyObject* ai_cls = PyDict_GetItemString(globals_of("engine.appc.ai"),
+                                                "ArtificialIntelligence");
+        if (ai_cls == nullptr || !PyType_Check(ai_cls))
+            throw std::logic_error("fire: engine.appc.ai.ArtificialIntelligence is not a class");
+        Py_INCREF(ai_cls);       // held for good
+        p->ai_cls = reinterpret_cast<PyTypeObject*>(ai_cls);
+        p->s_is_stock_sdk_function = intern("is_stock_sdk_function");
+        p->s_tv_qualname = intern("FireScript.TargetVisible");
+        p->s_dauntless_wraps = intern("_dauntless_wraps");
+        p->s__ship = intern("_ship");
+        p->s_can_detect = intern("can_detect");
         return p;
     }();
     return *h;
@@ -12764,8 +12856,178 @@ void fire_system_at_target(const Ctx& c, PyObject* system, PyObject* target, PyO
         py::object zero = pyint(0);
         call_fn(set_m.ptr(), {zero.ptr(), zero.ptr(), zero.ptr()});
     }
+    // pWeaponSystem.StartFiring(pTarget, vSubsystemOffset): the one
+    // start-firing body (B1), of the kind the system's type is (kind_of).
+    // A type of no kind (not a WeaponSystem) is called by attribute.
+    if (const std::optional<startfire::Kind> kind = startfire::kind_of(Py_TYPE(system))) {
+        try {
+            startfire::start_firing(system, target, offset.ptr(), *kind);
+        } catch (...) {
+            // what the descriptor's boundary would have raised
+            k1session::rethrow_as_python();
+        }
+        return;
+    }
     py::object start = attr(system, h.s_StartFiring);
     call_fn(start.ptr(), {target, offset.ptr()});
+}
+
+// ── TargetVisible (B7) ───────────────────────────────────────────────────
+// `self.TargetVisible(pTarget)`, by what the instance's type resolves it to:
+//   Gate -- our sensor gate (ai_sensor_gate._gated_fire_script_target_
+//           visible, as host init found it): run here;
+//   Stub -- the SDK's own FireScript.TargetVisible (ai_native.
+//           is_stock_sdk_function, asked only on a miss) with no
+//           `_dauntless_wraps` link: `self.bTargetVisible = 1`;
+//   Call -- anything else (a wrapper, a mod's method), and any instance
+//           whose own dict holds the name or whose attribute lookup is not
+//           the generic one: the method is called.
+// A wrapper ai_native unwraps (one of ours from the gate's file with a
+// `_dauntless_wraps` link that is not the gate itself) is called, never
+// taken for the stub: is_stock_sdk_function alone would say stub for it.
+// Decided per type and remembered on its version tag while the memos are on
+// (aimemo; off, every call asks). Facts about the class, not an override
+// check (our design).
+enum class TvKind { Gate, Stub, Call };
+
+TvKind tv_decide(PyTypeObject* t) {
+    auto& h = host();
+    PyObject* fn = _PyType_Lookup(t, h.s_TargetVisible);  // borrowed
+    if (fn == nullptr) return TvKind::Call;
+    if (fn == h.tv_gate) return TvKind::Gate;
+    if (!PyFunction_Check(fn)) return TvKind::Call;
+    py::object held = py::reinterpret_borrow<py::object>(fn);
+    // fn.__dict__ (borrowed; none made yet: no link)
+    if (PyObject* fd = reinterpret_cast<PyFunctionObject*>(fn)->func_dict) {
+        PyObject* link = PyDict_GetItemWithError(fd, h.s_dauntless_wraps);
+        if (link != nullptr) return TvKind::Call;
+        if (PyErr_Occurred()) throw py::error_already_set();
+    }
+    py::object is_stock = py::reinterpret_borrow<py::object>(
+        startfire::global(h.ai_native_d, h.s_is_stock_sdk_function).p);
+    return truth(call_fn(is_stock.ptr(), {fn, h.s_tv_qualname}).ptr()) ? TvKind::Stub
+                                                                         : TvKind::Call;
+}
+
+struct TvSlot {
+    PyTypeObject* type = nullptr;
+    unsigned int tag = 0;
+    TvKind kind = TvKind::Call;
+};
+constexpr std::size_t kTvSlots = 64;
+
+TvKind tv_kind(PyObject* self) {
+    auto& h = host();
+    PyTypeObject* t = Py_TYPE(self);
+    if (!startfire::reads_of(t).plain) return TvKind::Call;
+    {
+        // an instance attribute: the SDK's lookup finds it first
+        pyhelp::Ref d = owned::instance_dict(self);
+        if (d.p == nullptr) return TvKind::Call;
+        const int has = PyDict_Contains(d.p, h.s_TargetVisible);
+        if (has < 0) throw py::error_already_set();
+        if (has == 1) return TvKind::Call;
+    }
+    static auto* table = new TvSlot[kTvSlots];
+    TvSlot& e = table[(reinterpret_cast<std::uintptr_t>(t) >> 4) % kTvSlots];
+    const unsigned int tag = typefacts::tag_for(t);
+    const bool memo = tag != 0 && aimemo::on();
+    if (memo && e.type == t && e.tag == tag) return e.kind;
+    const TvKind kind = tv_decide(t);
+    // Remembered under the tag read before deciding, unless the type moved
+    // while Python ran.
+    if (memo && typefacts::tag_for(t) == tag) {
+        e.type = t;
+        e.tag = tag;
+        e.kind = kind;
+    }
+    return kind;
+}
+
+// The gate's `can_detect(ship, pTarget)` (sensor_detection.py:520's
+// dispatch): native for a registered pair outside a probe walk and the
+// audit (a ValueError: counted, _py_can_detect; native: counted), else
+// nullopt -- the caller calls the gate's own can_detect.
+std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
+    startfire::Host& sh = startfire::host();
+    {
+        pyhelp::Ref walking = startfire::global(sh.sd_d, sh.s_walking_probes);
+        if (walking.p != Py_False) return std::nullopt;
+        pyhelp::Ref enabled = startfire::global(sh.nc_d, sh.s_enabled);
+        if (enabled.p != Py_True) return std::nullopt;
+    }
+    const std::int64_t a = startfire::row_of(sh, ship, cb::Kind::Object);
+    if (a < 0) return std::nullopt;
+    const std::int64_t b = startfire::row_of(sh, target, cb::Kind::Object);
+    if (b < 0) return std::nullopt;
+    {
+        pyhelp::Ref audit = startfire::global(sh.nc_d, sh.s_audit);
+        if (audit.p != Py_False) return std::nullopt;
+    }
+    const startfire::DetectClocks clocks = startfire::detect_clocks(sh);
+    if (const std::optional<bool> answer = startfire::can_detect_rows(clocks, a, b)) {
+        startfire::bump(sh, sh.s_native_calls);
+        return answer;
+    }
+    startfire::bump(sh, sh.s_fallbacks);
+    pyhelp::Ref fn = startfire::global(sh.sd_d, sh.s_py_can_detect);
+    return truth(startfire::call(fn.p, {ship, target}).p);
+}
+
+// Our gate, statement for statement (ai_sensor_gate.py:208):
+//   code_ai = getattr(self, "pCodeAI", None)
+//   ship = code_ai.GetShip() if code_ai is not None else None
+//   self.bTargetVisible = 1 if (ship is None or can_detect(ship, pTarget)) else 0
+// GetShip is the `_ship` slot getter for an ArtificialIntelligence (P6), a
+// call for any other object. When can_detect is not native for the pair
+// (no rows, the mirror off, a probe walk, the audit), the gate's own
+// can_detect is called (counted target_visible_python, B13): every read
+// before it was the gate's, so nothing runs twice.
+void gate_body(PyObject* self, PyObject* target) {
+    auto& h = host();
+    PyObject* raw = nullptr;
+    const int found = startfire::lookup_attr(self, h.s_pCodeAI, &raw);
+    if (found < 0) throw py::error_already_set();
+    py::object code_ai = found == 1 ? py::reinterpret_steal<py::object>(raw) : py::none();
+    py::object ship = py::none();
+    if (!is_none(code_ai.ptr())) {
+        ship = PyObject_TypeCheck(code_ai.ptr(), h.ai_cls) ? attr(code_ai.ptr(), h.s__ship)
+                                                          : call0(code_ai.ptr(), h.s_GetShip);
+    }
+    bool visible = true;
+    if (!is_none(ship.ptr())) {
+        if (const std::optional<bool> answer = gate_can_detect(ship.ptr(), target)) {
+            visible = *answer;
+        } else {
+            firefb::count(firefb::Key::target_visible_python);
+            pyhelp::Ref fn = startfire::global(h.gate_d, h.s_can_detect);
+            visible = truth(call_fn(fn.p, {ship.ptr(), target}).ptr());
+        }
+    }
+    set_attr(self, h.s_bTargetVisible, visible ? h.int_one : h.int_zero);
+}
+
+// `self.TargetVisible(pTarget)` (its return value is not read).
+void target_visible(const Ctx& c, PyObject* target) {
+    auto& h = host();
+    switch (tv_kind(c.self)) {
+        case TvKind::Call:
+            call1(c.self, h.s_TargetVisible, target);
+            return;
+        case TvKind::Stub:
+            // self.bTargetVisible = 1; return self.bTargetVisible
+            set_attr(c.self, h.s_bTargetVisible, h.int_one);
+            return;
+        case TvKind::Gate:
+            break;
+    }
+    // Our body (B11), the Python can_detect it may call included (PF7).
+    const nativectx::Scope scope(nativectx::kEngine);
+    try {
+        gate_body(c.self, target);
+    } catch (...) {
+        k1session::rethrow_as_python();
+    }
 }
 
 // The cycle: ((self.iLastUpdate + 3) % (len(self.lWeapons) + 2)) - 2
@@ -12798,6 +13060,8 @@ py::object next_update(const Ctx& c) {
 // FireScript.Update; `globals` the gated SDK function's __globals__ (the
 // dict its code loads App and the builtins from).
 py::object update(PyObject* self, PyObject* globals) {
+    // The SDK body's stand-in (B11): its callbacks read "stand-in".
+    const nativectx::Scope scope(nativectx::kStandIn);
     auto& h = host();
     Ctx c{self, py::reinterpret_borrow<py::object>(globals), {}};
     c.app = global(c, h.s_App);
@@ -12831,7 +13095,7 @@ py::object update(PyObject* self, PyObject* globals) {
     if (!look) look = eq(attr(self, h.s_iLastUpdate).ptr(), pyint(-2).ptr());
     if (!look) look = !target_in_range(c, target.ptr());
     if (look) {
-        call1(self, h.s_TargetVisible, target.ptr());
+        target_visible(c, target.ptr());
         if (!truth(attr(self, h.s_bTargetVisible).ptr())) {
             call0(self, h.s_StopFiring);
             set_attr(self, h.s_iLastUpdate, pyint(-2).ptr());
@@ -12912,8 +13176,11 @@ py::object update(PyObject* self, PyObject* globals) {
 //    __contains__, the __import__ lambda): a new transform touching these
 //    bodies diverges silently;
 //  - a wrapper from engine/appc/ai_sensor_gate.py counts as stock
-//    (ai_native._unwrap): safe only because every gate-wrapped name the
-//    native code touches (TargetVisible) is called back, never reimplemented.
+//    (ai_native._unwrap). The one gate-wrapped name the native code touches,
+//    TargetVisible, is reimplemented only for THE gate (the function host
+//    init found, by identity: fire::target_visible) and the SDK's own stub
+//    (no `_dauntless_wraps` link); every other wrapper, one from the gate's
+//    file included, is called back, so counting it stock stays safe.
 namespace {
 namespace stockmemo {
 
@@ -19563,6 +19830,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── SelectTarget's candidate rating (the `rating` namespace above) ────
     m.def("combat_ai_target_rating",
           [](py::handle inst, py::handle target, py::handle app) -> py::object {
+              // The SDK body's stand-in (B11).
+              const nativectx::Scope scope(nativectx::kStandIn);
               try {
                   return rating::rate(inst.ptr(), target.ptr(), app.ptr());
               } catch (py::error_already_set& e) {
@@ -19643,6 +19912,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("combat_ai_avoid_scan",
           [](py::handle inst, py::handle ship, py::handle psr_obj,
              py::handle near_iter) -> py::object {
+              // The SDK loop's stand-in (B11).
+              const nativectx::Scope scope(nativectx::kStandIn);
               using avoid::own;
               using avoid::truth;
               auto& h = avoid::host();

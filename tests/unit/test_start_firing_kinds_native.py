@@ -302,8 +302,8 @@ def test_stock_scenes_count_no_fallback(kind):
 
 @pytest.mark.parametrize("seed", range(4))
 def test_the_seeded_fire_scene_counts_no_fallback(seed):
-    """FireScript.Update over 40 steps reaches the descriptors by attribute
-    (fire::update): every counter stays 0."""
+    """FireScript.Update over 40 steps reaches start-firing (fire::update
+    calls the body of the system's kind, Task 4): every counter stays 0."""
     counts = []
     steps = fire_diff.fire_scene_steps(40)
 
@@ -313,6 +313,53 @@ def test_the_seeded_fire_scene_counts_no_fallback(seed):
     fire_diff.run("engine", fire_diff.fire_scene(seed), act, seed=seed)
     assert set(counts[0]) == _FALLBACK_KEYS
     assert not any(counts[0].values()), counts[0]
+
+
+# ── The tractor's IsOn: `_is_on`, before its None bail (T3 review f1) ──────
+
+class _IsOnRaises(ws.TractorBeamSystem):
+    """A tractor whose `_is_on` read raises."""
+
+    @property
+    def _is_on(self):
+        raise LookupError("fire_diff: the _is_on read")
+
+
+def test_the_tractor_reads_is_on_before_its_none_bail():
+    """TractorBeamSystem's `if not self.IsOn() or target is None: return`
+    reads IsOn first: StartFiring(None) on a tractor whose `_is_on` read
+    raises raises it, as the Python body does."""
+    def raising(w, mp):
+        _system(w, "tractor").__class__ = _IsOnRaises
+
+    run = _pair(_build("tractor", raising),
+                lambda s: _act("tractor", call=lambda sys_, t:
+                               sys_.StartFiring(None), seen=s))
+    assert run["outcome"] == ("raise", "LookupError",
+                              "fire_diff: the _is_on read"), run["outcome"]
+
+
+def test_a_patched_is_on_is_not_seen_by_the_tractor_fallback():
+    """The tractor's IsOn is read as `_is_on` (PoweredSubsystem.IsOn's
+    field, as the base body reads it) on the fallback too: a class patch of
+    IsOn does not stop a row-less target's engage (B3, own surface)."""
+    hits = []
+
+    def patched(w, mp):
+        _rowless_target(w, mp)
+        mp.setattr(ws.TractorBeamSystem, "IsOn",
+                   lambda self: hits.append(self) or 0, raising=False)
+
+    seen = _Seen()
+    out = {}
+
+    def act(w, mp):
+        _act("tractor", seen=seen)(w, mp)
+        out["writes"] = _writes(_system(w, "tractor"))
+    fire_diff.run("engine", _build("tractor", patched), act)
+    assert seen.counts["prescan_target_row"] == 1, seen.counts
+    assert hits == []
+    assert out["writes"][0] is True, out          # _fire_held: it engaged
 
 
 # ── The torpedo kind's ammo gate (B10) ──────────────────────────────────────
@@ -483,6 +530,13 @@ _ODD_TARGETS = {"placement": _placement, "damageable": _damageable,
                 "removed_from_set": _removed_from_set,
                 "other_set": _other_set}
 
+#: The fallback each odd target takes, for every kind: None, the rows
+#: answer (a PlacementObject and a DamageableObject have Object rows; a
+#: target out of every set, or in another, has a live row and answerable
+#: sets).
+_ODD_TARGET_FALLBACK = {"placement": None, "damageable": None,
+                        "removed_from_set": None, "other_set": None}
+
 
 @pytest.mark.parametrize("kind", sorted(_KINDS))
 @pytest.mark.parametrize("target", sorted(_ODD_TARGETS))
@@ -490,11 +544,60 @@ def test_non_ship_and_setless_targets_match(kind, target):
     seen = _Seen()
     _pair(_build(kind, _ODD_TARGETS[target]),
           lambda s: _act(kind, seen=s), seen)
-    # The rows answer, or the prescan fell back once, counted.
-    assert sum(seen.counts.values()) in (0, 1), seen.counts
+    want = dict.fromkeys(_FALLBACK_KEYS, 0)
+    if _ODD_TARGET_FALLBACK[target] is not None:
+        want[_ODD_TARGET_FALLBACK[target]] = 1
+    assert seen.counts == want, seen.counts
+    if _ODD_TARGET_FALLBACK[target] is None:
+        assert _gates_called(seen) == [], seen.frames
 
 
 # ── B5: the owned writes as the descriptors make them ──────────────────────
+
+class _Forwarding:
+    """A data descriptor that is not the stock one, forwarding to it."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __get__(self, obj, cls=None):
+        return self.inner.__get__(obj, cls)
+
+    def __set__(self, obj, value):
+        self.inner.__set__(obj, value)
+
+
+def test_the_stock_descriptor_check_follows_the_class(monkeypatch):
+    """The C write replica's "are these WeaponSystem's stock descriptors"
+    answer is re-read when the class's version tag moves (T3 review f2): a
+    non-stock descriptor patched in sends the writes through setattr (the
+    descriptor's own store, counted fast_pushes), and once it is put back
+    the replica writes again -- no answer sticks, whichever came first:
+    the module global is pointed at another class for one call, so the
+    real class is captured afresh while patched."""
+    w = fire_diff.World(monkeypatch)
+    try:
+        ph = w.firer.GetPhaserSystem()
+
+        def pushes_of_one_start_firing():
+            ph.StopFiring()
+            before = nc.counts()["fast_pushes"]
+            ph.StartFiring(w.target)
+            assert _writes(ph)[0] is True
+            return nc.counts()["fast_pushes"] - before
+
+        stock = ws.WeaponSystem.__dict__["_fire_held"]
+        with monkeypatch.context() as mp:
+            mp.setattr(ws.WeaponSystem, "_fire_held", _Forwarding(stock))
+            with monkeypatch.context() as other:
+                other.setattr(ws, "WeaponSystem", type("Other", (), {}))
+                assert pushes_of_one_start_firing() > 0
+            assert pushes_of_one_start_firing() > 0     # setattr: pushed
+        assert ws.WeaponSystem.__dict__["_fire_held"] is stock
+        assert pushes_of_one_start_firing() == 0        # the replica again
+    finally:
+        w.close()
+
 
 def _rowless_extra(w, mp):
     """A second target with no row: listed in `_target_list` as -2, kept in

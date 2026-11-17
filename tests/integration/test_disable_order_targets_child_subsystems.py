@@ -9,7 +9,6 @@ as an AttributeError out of tick_ai after ~0.8 s."""
 import pytest
 
 import App
-from engine.appc import ai_sensor_gate
 from engine.appc.ai import PreprocessingAI_Create, PlainAI_Create
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
@@ -24,9 +23,11 @@ def _reset_app_state():
 
 
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch):
+def _isolate():
+    # The AI sensor gate is not installed here: FireScript.TargetVisible is
+    # the SDK's stub (visible). Engine internals are not patched (Stage 5b
+    # B3): a former ai_sensor_gate.can_detect patch steered nothing.
     _reset_app_state()
-    monkeypatch.setattr(ai_sensor_gate, "can_detect", lambda *a, **k: True)
     yield
     _reset_app_state()
 

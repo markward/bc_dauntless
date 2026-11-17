@@ -18,6 +18,7 @@ SetForceUpdate) is the engine's state since Stage 4b (spec 2026-11-15
 §2.5): a patch of one of those App methods is never called. A class or
 instance patch of StartFiring itself is seen by every attribute caller."""
 import ast
+import pathlib
 import sys
 import types
 
@@ -506,7 +507,7 @@ def test_a_stale_binary_surfaces_as_attributeerror(monkeypatch):
     assert nc.missing_bindings() == ["install_start_firing"]
     monkeypatch.undo()
 
-    tree = ast.parse(open(ws.__file__, encoding="utf-8").read())
+    tree = ast.parse(pathlib.Path(ws.__file__).read_text(encoding="utf-8"))
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Attribute)
              and n.func.attr == "install_start_firing"]
