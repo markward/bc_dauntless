@@ -37,7 +37,12 @@ def tear_down(ship) -> None:
             inst = d.get(key)
             if inst is not None:
                 owners.append(inst)
-                d[key] = None
+                if key == "_script_instance":
+                    d[key] = None           # plain: no row field
+                else:
+                    # Mirrored into the node's row (Stage 5c Task 3): the
+                    # attribute, so the row drops it too.
+                    setattr(node, key, None)
         for cond in list(d.get("_conditions", ())):
             cd = getattr(cond, "__dict__", None)
             inst = cd.get("_instance") if cd is not None else None

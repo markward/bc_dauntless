@@ -1812,7 +1812,9 @@ def test_ps_status_mapping_in_both_arms():
     # Only exact ints 0-4 are ever stored (P17): 7, -1, 1.0, True and "x"
     # were stored as the PS_* they equal, else PS_INVALID ...
     assert seen - {awd._ABSENT} == {("int", k) for k in range(5)}, seen
-    # ... and each was counted, on both sides (at least once per side).
+    # ... and coercions were counted: at least ten over the two runs (the
+    # counter is shared by both sides, so this does not show that each side
+    # counted its own).
     coerced = native_combat.ai_row_counts()["last_status_coerced"] - before
     assert coerced >= 2 * 5, coerced
     assert _count(rec, "ship.ClearAI") == 0

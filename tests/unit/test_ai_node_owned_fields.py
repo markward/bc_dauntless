@@ -8,8 +8,11 @@ The eight scalars the walk writes are OWNED by the node's AiNode row: while
 the row lives it is the only copy (nothing in ``__dict__``), a row write is
 what Python reads, ``forget_rows`` hands the values back, a pickle carries
 them, and the C getter ``HasFocus`` reads the row. ``_last_preprocess_status``
-stores only an exact int 0-4 as given; any other value is stored as the
-first ``PS_*`` it ``==``, else ``PS_INVALID``, and counted (P17). A subclass
+stores only an exact int 0-4 as given; any other value is mapped in R9's
+order, the walk's live arm's (1 if ``== PS_SKIP_ACTIVE``, elif 2 if
+``== PS_SKIP_DORMANT``, elif 0 if ``not (!= PS_NORMAL)``, elif 3 if
+``== PS_DONE``, else ``PS_INVALID``), and counted; a comparison that raises
+raises at the write (P17, as ruled after Task 2's review). A subclass
 that shadows an owned field raises at construction (PF2). The walk
 differential's snapshot reads the fields through their descriptors, so a
 row change is seen there (risk 1).
@@ -65,6 +68,75 @@ def test_last_preprocess_status_coerces(value, stored):          # P17, RF 5
         == int(coerced)
 
 
+class _EqualsEverything:
+    def __eq__(self, other):
+        return True
+
+    def __ne__(self, other):
+        return False
+
+    __hash__ = object.__hash__
+
+
+class _EqualsNothing:
+    """Neither == nor != holds: `not (v != PS_NORMAL)` is what stores 0."""
+    def __eq__(self, other):
+        return False
+
+    def __ne__(self, other):
+        return False
+
+    __hash__ = object.__hash__
+
+
+class _OnlyDone:
+    def __eq__(self, other):
+        return other == 3
+
+    def __ne__(self, other):
+        return True
+
+    __hash__ = object.__hash__
+
+
+@pytest.mark.parametrize("value,stored", [
+    (_EqualsEverything(), 1), (_EqualsNothing(), 0), (_OnlyDone(), 3)])
+def test_coercion_follows_the_live_arms_order(value, stored):     # R9, h1
+    """R9 literally: 1 if == PS_SKIP_ACTIVE, elif 2 if == PS_SKIP_DORMANT,
+    elif 0 if not (!= PS_NORMAL), elif 3 if == PS_DONE, else 4."""
+    pre = PreprocessingAI()
+    pre._last_preprocess_status = value
+    assert pre._last_preprocess_status == stored
+
+
+class _RaisingEq:
+    def __eq__(self, other):
+        raise ZeroDivisionError("bad ==")
+
+    __hash__ = object.__hash__
+
+
+class _RaisingNe:
+    def __eq__(self, other):
+        return False
+
+    def __ne__(self, other):
+        raise ZeroDivisionError("bad !=")
+
+    __hash__ = object.__hash__
+
+
+@pytest.mark.parametrize("value", [_RaisingEq(), _RaisingNe()])
+def test_a_raising_comparison_raises_and_stores_nothing(value):   # R9, h1
+    pre = PreprocessingAI()
+    pre._last_preprocess_status = 2
+    before = native_combat.ai_row_counts()["last_status_coerced"]
+    with pytest.raises(ZeroDivisionError, match="bad"):
+        pre._last_preprocess_status = value
+    assert pre._last_preprocess_status == 2
+    assert native_combat.ai_row_counts()["last_status_coerced"] == before
+
+
 def test_the_ps_constants_are_the_nodes():
     assert native_combat.PreprocessStatusField._PS == (
         PreprocessingAI.PS_NORMAL, PreprocessingAI.PS_SKIP_ACTIVE,
@@ -91,13 +163,25 @@ def test_a_node_built_before_configure_moves_its_values_into_the_row():
     assert _h.combat_dump(s.__dict__["_nslot"])["ain_current_index"] == 2
 
 
-def test_pickle_carries_owned_values():
-    s = SequenceAI()
-    s._current_index = 1
-    s._loops_remaining = -1
-    s2 = pickle.loads(pickle.dumps(s))
-    assert (s2._current_index, s2._loops_remaining) == (1, -1)
-    assert "_current_index" not in s2.__dict__
+# A value other than the constructor's for each owned field (h5).
+_PICKLED = {"_status": 2, "_has_focus": True, "_got_focus_called": True,
+            "_next_update_time": 12.5, "_is_active_in_tree": True,
+            "_last_preprocess_status": 3, "_current_index": 1,
+            "_loops_remaining": -1}
+
+
+@pytest.mark.parametrize("cls,attr,initial", OWNED)
+def test_pickle_carries_owned_values(cls, attr, initial):
+    n = cls()
+    value = _PICKLED[attr]
+    assert value != initial
+    setattr(n, attr, value)
+    n2 = pickle.loads(pickle.dumps(n))
+    got = getattr(n2, attr)
+    assert got == value and type(got) is type(value)
+    assert attr not in n2.__dict__
+    assert _h.combat_dump(n2.__dict__["_nslot"])[
+        getattr(cls, attr)._key] == value
 
 
 def test_has_focus_getter_reads_the_row():
@@ -145,6 +229,22 @@ def test_the_harness_snapshot_sees_a_row_change(monkeypatch):    # risk 1
     snap0 = rec.snapshot()
     _h.combat_set_i(plain.__dict__["_nslot"], fid("ain_status"), 2)
     assert rec.snapshot() != snap0
+
+
+def test_the_snapshot_reads_a_mirrored_field_from_the_dict(monkeypatch):  # h2
+    """A mirrored field's truth is the __dict__ (Task 3): a key missing
+    there is `_ABSENT`, never the class's descriptor object (which a
+    getattr would return)."""
+    from engine.appc.ai import RandomAI
+    s = _ship("Snap")
+    rand = RandomAI(s, "Rand")
+    s.SetAI(rand)
+    del rand.__dict__["_current_child"]
+    rec = awd.recorder_for(awd.synthetic_scene(monkeypatch, [s]), native=True)
+    (row,) = rec.snapshot()["ships"].values()
+    (state,) = row["nodes"].values()
+    assert state["_current_child"] == awd._ABSENT
+    assert state["_status"] != awd._ABSENT
 
 
 # ── the walk reads and writes them by handle (brief: aitree.cc) ─────────────
@@ -235,3 +335,36 @@ def test_a_coerced_preprocessor_result_is_counted_by_the_walk():
     ai_driver.tick_ai(pre, 0.0)
     assert pre._last_preprocess_status == 4
     assert native_combat.ai_row_counts()["last_status_coerced"] - before == 1
+
+
+def test_the_walk_writes_the_row_only_where_the_descriptor_would(
+        monkeypatch):                                                  # h4
+    """The walk's row write takes the descriptor's own main-thread test
+    (`native_combat._get_ident() == _MAIN_IDENT`): where the descriptor
+    would queue its push, the walk hands the write to it."""
+    import threading
+    from engine.appc import ai_driver
+    root, pre, seq, leaf = _stock_tree()
+    ai_driver.tick_ai(root, 0.0)
+    monkeypatch.setattr(native_combat, "_MAIN_IDENT",
+                        threading.get_ident() + 1)
+    before = _owned_counts()
+    ai_driver.tick_ai(root, 1.0)
+    after = _owned_counts()
+    monkeypatch.undo()
+    delta = {k: after[k] - before[k] for k in after}
+    assert delta["row_writes"] == 0 and delta["generic_writes"] > 0, delta
+    native_combat.drain()
+    assert leaf._next_update_time == 1.5 and pre._next_update_time == 1.25
+
+
+def test_the_snapshot_reads_exactly_the_owned_fields_by_attribute():   # h2
+    from engine.appc.ai import (BuilderAI, ConditionalAI, PriorityListAI,
+                                RandomAI)
+    owned = set()
+    for cls in (PlainAI, PriorityListAI, SequenceAI, RandomAI, ConditionalAI,
+                PreprocessingAI, BuilderAI):
+        owned |= {name for name, _f in native_combat._owned_fields_of(cls)}
+    rec = awd._Recorder
+    assert rec._OWNED_NODE_FIELDS == owned & set(rec._NODE_FIELDS)
+    assert rec._OWNED_NODE_FIELDS <= set(rec._NODE_FIELDS)

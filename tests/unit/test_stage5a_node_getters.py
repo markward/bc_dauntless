@@ -36,14 +36,19 @@ _PAIRS = [("IsInterruptable", "_interruptable"), ("HasFocus", "_has_focus"),
 _US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 # Owned by the node's mirror row since native App layer Stage 5c Task 2 (the
 # row is the only copy: written and read as an attribute, never through
-# __dict__; plan P9). `_interruptable` and `_paused` stay plain attributes.
+# __dict__; plan P9). Mirrored into it since Stage 5c Task 3
+# (`_interruptable`: the __dict__ stays the truth, but every write goes
+# through the descriptor, which pushes its truth). `_paused` stays a plain
+# attribute.
 _OWNED = {"_has_focus"}
+_MIRRORED = {"_interruptable"}
 
 
 def _write(node, attr, value):
     """`value` stored as the getter's body will read it: the attribute for
-    an owned field (into the row), the instance dict otherwise."""
-    if attr in _OWNED:
+    an owned or mirrored field (into the row), the instance dict
+    otherwise."""
+    if attr in _OWNED or attr in _MIRRORED:
         setattr(node, attr, value)
     else:
         node.__dict__[attr] = value
@@ -136,6 +141,14 @@ def test_a_missing_attribute_raises_like_the_body(method, attr):
         py = _assert_same(node, method)
         assert py[:3] == ("raise", AttributeError, attr), py
         return
+    if attr in _MIRRORED:
+        # A mirrored field cannot go missing: its descriptor has no
+        # __delete__, so `del` is refused and the value (and the row) stay.
+        node = _node()
+        with pytest.raises(AttributeError):
+            delattr(node, attr)
+        assert _assert_same(node, method) == ("value", int, 1)
+        return
     node = _node()
     del node.__dict__[attr]
     py = _assert_same(node, method)
@@ -152,12 +165,14 @@ class _BadBool:
 @pytest.mark.parametrize("method,attr", _PAIRS)
 def test_a_raising_truth_test_propagates(method, attr):
     node = _node()
-    if attr in _OWNED:
-        # The owned field's write takes the truth (its row holds 0 / 1), so
-        # the error is raised there and nothing is stored.
+    if attr in _OWNED or attr in _MIRRORED:
+        # The owned or mirrored field's write takes the truth (its row holds
+        # 0 / 1), so the error is raised there and nothing is stored: the
+        # getter reads the value the node was built with.
+        before = getattr(node, method)()
         with pytest.raises(ZeroDivisionError, match="bad truth"):
             _write(node, attr, _BadBool())
-        assert _assert_same(node, method) == ("value", int, 0)
+        assert _assert_same(node, method) == ("value", int, before)
         return
     _write(node, attr, _BadBool())
     py = _assert_same(node, method)
@@ -167,8 +182,8 @@ def test_a_raising_truth_test_propagates(method, attr):
 @pytest.mark.parametrize("method,attr", _PAIRS)
 def test_a_class_attribute_and_a_property_are_read_as_python_reads_them(
         method, attr):
-    if attr in _OWNED:
-        # A subclass may not shadow an owned field: it raises at
+    if attr in _OWNED or attr in _MIRRORED:
+        # A subclass may not shadow an owned or mirrored field: it raises at
         # construction (native_combat.register; pre-flight PF2), so the
         # getter is never asked to read one.
         for shadow in (property(lambda self: "yes", lambda self, v: None), 0):
@@ -285,19 +300,29 @@ def test_an_instance_override_of_is_interruptable_is_not_seen():
     assert (child.updates, pre.updates) == (0, 1)
 
 
-def test_a_raising_interruptable_truth_test_escapes_the_walk():
+def test_a_raising_interruptable_truth_test_raises_at_the_write():
+    """`_interruptable` is mirrored as its truth (Stage 5c Task 3): a value
+    whose truth test raises raises at the assignment and is not stored, so
+    the walk reads the value the node had."""
     node, pre, child, child_ai = _preprocessed(1)
-    child_ai._interruptable = _BadBool()
     with pytest.raises(ZeroDivisionError, match="bad truth"):
-        ai_driver.tick_ai(node, 0.0)
-    assert (child.updates, pre.updates) == (0, 0)
+        child_ai._interruptable = _BadBool()
+    assert child_ai.__dict__["_interruptable"] is True
+    ai_driver.tick_ai(node, 0.0)
+    assert (child.updates, pre.updates) == (0, 1)
 
 
-def test_a_missing_interruptable_escapes_the_walk():
-    node, pre, child, child_ai = _preprocessed(1)
-    del child_ai.__dict__["_interruptable"]
-    with pytest.raises(AttributeError, match="_interruptable"):
-        ai_driver.tick_ai(node, 0.0)
+def test_deleting_interruptable_is_refused():
+    """`_interruptable` is mirrored (Stage 5c Task 3): its descriptor has no
+    __delete__, so it can never go missing, and the row keeps its value."""
+    node, pre, child, child_ai = _preprocessed(0)
+    with pytest.raises(AttributeError):
+        del child_ai._interruptable
+    assert child_ai.__dict__["_interruptable"] is False
+    row = _h.combat_dump(child_ai.__dict__["_nslot"])
+    assert row["ain_interruptable"] == 0
+    ai_driver.tick_ai(node, 0.0)
+    assert (child.updates, pre.updates) == (1, 0)
 
 
 class _Foreign:

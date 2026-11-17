@@ -106,6 +106,12 @@ class TGCondition:
     flips the value, every handler's ConditionChanged is invoked.  The
     SDK uses int status (typically 0/1) but the comparison is value-based.
     """
+    # Mirrored into the condition's row with an exact-int flag (native App
+    # layer Stage 5c Task 3, plan P14; our design): the __dict__ stays the
+    # truth and every write pushes. A subclass may not redefine it as its
+    # own attribute (native_combat.register raises at construction).
+    _status = native_combat.ConditionStatusField()
+
     def __init__(self):
         # The condition's mirror row first (Stage 5c, spec R3): it lives
         # exactly as long as this object.
@@ -482,6 +488,17 @@ class ArtificialIntelligence:
     _is_active_in_tree = native_combat.OwnedScalar(
         bool, key="ain_is_active_in_tree")
 
+    # ── Mirrored links and flags (native App layer Stage 5c Task 3) ─────────
+    # Fields only Python writes but the walk reads are MIRRORED into the
+    # node's row (spec §1 rows 3-4, R2; our design): the __dict__ stays the
+    # truth, reads stay plain dict reads, and every write pushes. An
+    # in-place edit of a list field calls native_combat.push_field after it
+    # (AddAI, RemoveAI, RemoveAIByIndex, AddCondition below). A subclass may
+    # not redefine one as its own attribute (register raises at
+    # construction), and `del` of one is refused (no __delete__).
+    _ship = native_combat.NativeRefField("Object", key="ain_ship")
+    _interruptable = native_combat.TruthField(key="ain_interruptable")
+
     def __init__(self, pShip=None, name: str = ""):
         # The node's mirror row first (Stage 5c, spec R3): it lives exactly
         # as long as this object.
@@ -854,6 +871,11 @@ def PlainAI_Create(pShip=None, name: str = "") -> PlainAI:
 # ── PriorityListAI ───────────────────────────────────────────────────────────
 
 class PriorityListAI(ArtificialIntelligence):
+    # Mirrored (Stage 5c Task 3, spec R7): handles, priorities, shape and
+    # list identity. AddAI edits in place and pushes; RemoveAI and
+    # RemoveAIByPriority rebind (a new list, pushed by the descriptor).
+    _ais = native_combat.AiChildList(priority=True)
+
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
         # Sorted list of (priority, ai) tuples — lowest priority first.
@@ -864,6 +886,7 @@ class PriorityListAI(ArtificialIntelligence):
     def AddAI(self, ai, priority: int = 0) -> None:
         self._ais.append((int(priority), ai))
         self._ais.sort(key=lambda pair: pair[0])
+        native_combat.push_field(self, "_ais")
 
     def RemoveAI(self, ai) -> None:
         self._ais = [(p, a) for p, a in self._ais if a is not ai]
@@ -889,6 +912,10 @@ class SequenceAI(ArtificialIntelligence):
     _current_index = native_combat.OwnedScalar(int, key="ain_current_index")
     _loops_remaining = native_combat.OwnedScalar(
         int, key="ain_loops_remaining")
+    # Mirrored (Stage 5c Task 3): every child-list mutator edits in place
+    # and pushes; `_skip_dormant` as int(value).
+    _ais = native_combat.AiChildList()
+    _skip_dormant = native_combat.NativeField(int, key="ain_skip_dormant")
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
@@ -906,14 +933,17 @@ class SequenceAI(ArtificialIntelligence):
 
     def AddAI(self, ai) -> None:
         self._ais.append(ai)
+        native_combat.push_field(self, "_ais")
 
     def RemoveAI(self, ai) -> None:
         if ai in self._ais:
             self._ais.remove(ai)
+            native_combat.push_field(self, "_ais")
 
     def RemoveAIByIndex(self, index: int) -> None:
         if 0 <= int(index) < len(self._ais):
             self._ais.pop(int(index))
+            native_combat.push_field(self, "_ais")
 
     def GetAI(self, index: int):
         if 0 <= int(index) < len(self._ais):
@@ -961,6 +991,12 @@ class RandomAI(ArtificialIntelligence):
     sdk/.../QuickBattle/QuickBattleAI.py:51-58). Dispatch lives in
     ai_driver._tick_random."""
 
+    # Mirrored (Stage 5c Task 3): AddAI edits in place and pushes; the pick
+    # as an AiNode reference.
+    _ais = native_combat.AiChildList()
+    _current_child = native_combat.NativeRefField(
+        "AiNode", key="ain_current_child")
+
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
         self._ais: list = []
@@ -975,6 +1011,7 @@ class RandomAI(ArtificialIntelligence):
     def AddAI(self, ai) -> None:
         """SDK Appc.RandomAI_AddAI — append a child AI."""
         self._ais.append(ai)
+        native_combat.push_field(self, "_ais")
         self._untried.append(ai)
 
     def GetAIs(self) -> list:
@@ -1004,6 +1041,12 @@ class PreprocessingAI(ArtificialIntelligence):
     # spec R9, plan P17): native_combat.PreprocessStatusField.
     _last_preprocess_status = native_combat.PreprocessStatusField(
         key="ain_last_preprocess_status")
+    # Mirrored (Stage 5c Task 3): the contained node as an AiNode reference,
+    # the preprocessor's presence / id() / class DamageEvent flag, and the
+    # method's truth and interned id.
+    _contained_ai = native_combat.NativeRefField("AiNode", key="ain_contained")
+    _preprocessing_instance = native_combat.ScriptInstanceField()
+    _preprocessing_method = native_combat.MethodNameField()
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
@@ -1142,6 +1185,14 @@ def PreprocessingAI_Cast(obj):
 # ── ConditionalAI ────────────────────────────────────────────────────────────
 
 class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
+    # Mirrored (Stage 5c Task 3): the contained node, the EvalFunc's
+    # presence and id(), and the conditions as Condition handles (AddCondition
+    # edits in place and pushes).
+    _contained_ai = native_combat.NativeRefField("AiNode", key="ain_contained")
+    _evaluation_function = native_combat.CallableAddressField()
+    _conditions = native_combat.NativeRefList(
+        "Condition", key="ain_conditions")
+
     def __init__(self, pShip=None, name: str = ""):
         ArtificialIntelligence.__init__(self, pShip, name)
         self._contained_ai = None
@@ -1162,6 +1213,7 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
 
     def AddCondition(self, cond: TGCondition) -> None:
         self._conditions.append(cond)
+        native_combat.push_field(self, "_conditions")
         cond.AddHandler(self)
         # Binding a condition to an AI is what wires its external-function
         # callbacks. Ten shipped Condition scripts have a
@@ -1306,6 +1358,12 @@ class BuilderAI(PreprocessingAI):
 
     Phase 1 captures the dependency graph; activation is Phase 2 work.
     """
+    # Mirrored as their truth (Stage 5c Task 3): the walk reads both on
+    # every visit; only ai_driver._activate_builder writes them.
+    _activated = native_combat.TruthField(key="ain_activated")
+    _activation_failed = native_combat.TruthField(
+        key="ain_activation_failed")
+
     def __init__(self, pShip=None, name: str = "", module_name: str = ""):
         super().__init__(pShip, name)
         self._module_name = module_name

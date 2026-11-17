@@ -164,10 +164,12 @@ class ShipClass(DamageableObject):
     # The AI slot, mirrored as the row's has_ai (native App layer Stage 3c
     # Task 10, spec 5.2; our design): every write of `_ai` pushes whether it
     # holds an AI, so the native AI roster skips a ship without one (the
-    # player, stations, derelicts) with no Python GetAI. Reads stay plain
+    # player, stations, derelicts) with no Python GetAI. Since Stage 5c Task
+    # 3 (spec R11, plan P10) the same write also pushes the root's AiNode
+    # handle as ai_root (-1 None, -2 an AI with no row). Reads stay plain
     # __dict__ reads. A write straight into __dict__ would bypass it: write
     # the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks do).
-    _ai = native_combat.PresenceField(key="has_ai")
+    _ai = native_combat.AiRootField()
     # What the articulation state rule reads (articulation_step.cc; native
     # App layer Stage 3c Task 11, spec 6.2; our design): the NPC rule's "has
     # a target" as the row's has_target (`_target`'s truthiness, GetTarget()

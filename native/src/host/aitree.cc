@@ -427,12 +427,14 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // built and holds only exact-str keys; its type resolves __getattribute__
 // to object's and the name to EXACTLY the descriptor its owner class
 // declares (per type version); `_nslot` is an exact int within int64; and,
-// for a write, this is the main thread and the value is one the row holds
-// as given (an exact float for the due time, True / False for a bool, an
-// exact int within int64 for an int, an exact int 0-4 for
-// `_last_preprocess_status`). Anything else -- a stale handle, a row-less
+// for a write, this is the thread the descriptor calls main and the value
+// is one the row holds as given (an exact float for the due time, True /
+// False for a bool, an exact int within int64 for an int, an exact int 0-4
+// for `_last_preprocess_status`, which PreprocessStatusField's R9 order
+// also stores as given). Anything else -- a stale handle, a row-less
 // node (a duck-typed test double; a node after forget_rows), the mirror
-// off, a value the row cannot hold exactly -- is PyObject_GetAttr /
+// off, a value the row cannot hold exactly, a thread on which the descriptor
+// would queue its push (on_descriptor_main_thread) -- is PyObject_GetAttr /
 // PyObject_SetAttr, so the descriptor answers, validates, coerces (P17) or
 // raises its own error. A subclass that shadows one of these names raises
 // at construction (pre-flight PF2), so the type test only guards what that
@@ -449,6 +451,36 @@ PyObject* combat_module() {
     static PyObject* mod = nullptr;
     if (mod == nullptr) mod = PyImport_ImportModule("engine.appc.native_combat");
     return mod;
+}
+
+// The descriptor's own main-thread test (native_combat.OwnedField's write:
+// `_get_ident() != _MAIN_IDENT` queues): `threading.get_ident` is
+// `PyThread_get_thread_ident()`, compared with the module's `_MAIN_IDENT`
+// read at each call, as the descriptor reads it (Stage 5c Task 2 review h4;
+// our design: the same test, not an equivalent one). 1 on it, 0 off it, -1
+// with an error. No Python runs once the module is imported.
+int on_descriptor_main_thread() {
+    static PyObject* name = nullptr;
+    if (name == nullptr) {
+        name = PyUnicode_InternFromString("_MAIN_IDENT");
+        if (name == nullptr) return -1;
+    }
+    PyObject* mod = combat_module();
+    if (mod == nullptr) return -1;
+    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
+    if (v == nullptr) {
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_SystemError,
+                            "aitree: engine.appc.native_combat has no _MAIN_IDENT");
+        return -1;
+    }
+    if (!PyLong_CheckExact(v)) return 0;    // the descriptor's != then queues
+    const unsigned long ident = PyLong_AsUnsignedLong(v);
+    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
+        PyErr_Clear();                      // out of range: never this thread
+        return 0;
+    }
+    return PyThread_get_thread_ident() == ident ? 1 : 0;
 }
 
 // `native_combat._enabled` is exactly True: 1; any other value, or none:
@@ -604,7 +636,9 @@ int owned_set(PyObject* node, PyObject* name, PyObject* value) {
     long long h = 0;
     const int fast = owned_fast(*s, n, node, &h);
     if (fast < 0) return -1;
-    if (fast && _PyOS_IsMainThread()) {
+    const int main = fast ? on_descriptor_main_thread() : 0;
+    if (main < 0) return -1;
+    if (main) {
         bool held = false;
         double f = 0.0;
         std::int64_t i = 0;

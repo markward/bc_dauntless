@@ -109,18 +109,37 @@
 // `_current_index` / `_loops_remaining` are owned by the node's row
 // (native_combat.OwnedScalar; `_last_preprocess_status` is a
 // PreprocessStatusField, which stores only an int 0-4: any other value is
-// the first PS_* it `==`, else PS_INVALID, counted). Every walk read and
+// mapped by R9's order, the live arm's -- 1 if `== PS_SKIP_ACTIVE`, elif 2
+// if `== PS_SKIP_DORMANT`, elif 0 if `not (!= PS_NORMAL)`, elif 3 if
+// `== PS_DONE`, else PS_INVALID -- counted; a comparison that raises raises
+// at the write). Every walk read and
 // write of them goes by the node's handle (`__dict__["_nslot"]`, then the
 // row; aitree.cc owned_get / owned_set), where that is provably the
 // descriptor's answer with no Python run (the mirror live, a str-keyed
 // built dict, the owner class's own descriptor on the type, an exact-int
-// `_nslot`; for a write the main thread and a value the row holds as
+// `_nslot`; for a write the descriptor's own main-thread test,
+// `get_ident() == native_combat._MAIN_IDENT`, and a value the row holds as
 // given); anything else (a row-less test double, a stale handle, the
 // mirror off, a value the row cannot hold exactly) is the descriptor
 // through PyObject_GetAttr / SetAttr, which validates, coerces or raises
 // its own error. `ArtificialIntelligence.HasFocus` reads `_has_focus` as
 // IsDead reads `_dead` (getters_rows.cc owned_truth). The oracle's and
 // the harness's reads of these are attribute reads (R16, risk 1).
+//
+// THE MIRRORED NODE FIELDS (Stage 5c Task 3; spec §1 rows 3-4, R2, R7, R11;
+// plan P10, P14; our design). The fields only Python writes but the walk
+// reads -- `_ship`, `_interruptable`, `_contained_ai`, `_current_child`,
+// `_ais` (handles, PriorityList priorities, shape, list identity),
+// `_skip_dormant`, `_conditions`, BuilderAI `_activated` /
+// `_activation_failed`, the preprocessing instance (presence, id(), class
+// DamageEvent flag) and method (truth, interned id), the EvalFunc
+// (presence, id()), TGCondition `_status` (with an exact-int flag) and
+// ShipClass `_ai` (ai_root with has_ai) -- are MIRRORED into the rows: the
+// __dict__ stays the truth and every write pushes (the descriptors; an
+// in-place list edit in ai.py calls push_field). The walk does NOT read
+// them from the rows yet: it reads them through Python as before (the
+// walk core, Tasks 5-8, follows the links by handle). A write the walk
+// makes (RandomAI `_current_child`) is PyObject_SetAttr, so it pushes.
 //
 // S4, THE WALK (native App layer Stage 5a Task 6a; spec R1, R8, R9; our
 // design, the SDK references neither ai_driver nor these names). ai_driver's
@@ -355,7 +374,21 @@
 //    one never reaches the row, so neither walker sees it; and the row holds
 //    only its type, so a custom truth object or an int subclass stored there
 //    is not kept (its truth or int value is, read at the write by the
-//    descriptor on both walkers alike; P9, P17).
+//    descriptor on both walkers alike; P9, P17). A preprocessor result whose
+//    comparison with a PS_* raises now raises at the
+//    `_last_preprocess_status` store (R9 as ruled after Task 2), before the
+//    FireScript sync and `GetNextUpdateTime`, where before 5c it raised at
+//    the mapping after them; both walkers store through the descriptor, so
+//    they agree.
+//  - The mirrored node fields (Stage 5c Task 3) are pushed by their
+//    descriptors: a `__dict__` write of one never reaches the row (no
+//    engine code makes one; the audit catches one), `del` of one is
+//    refused, and a value whose truth or encoding raises (`_interruptable`,
+//    `_activated`, `_preprocessing_method`, `_skip_dormant`) raises at the
+//    assignment, where before it raised at the walk's read. A subclass
+//    property or class attribute of one of those names is refused at
+//    construction. The walk still reads them through Python (Tasks 5-8
+//    switch it to the rows).
 //  - The walk's builtins (`id`, `len`, `isinstance`, `type`, `range`,
 //    `float`, `sum`, `getattr`, `callable`, TypeError/ValueError in the arity
 //    probe's except) likewise, and so is the `(TypeError, ValueError)` tuple.

@@ -1225,6 +1225,73 @@ TEST(Mirror, AiNodeOwnsTheSchedulingScalars) {
     EXPECT_THROW(f.m.set_i(n, Field::ain_next_update_time, 1), std::invalid_argument);
 }
 
+// Stage 5c Task 3: the node's mirrored links and flags. Each reference
+// field takes only a handle of its own target kind (or -1 / -2), each list
+// field only handles of its entry kind (or -2); a reference to a since-freed
+// row reads -1; a Condition row carries the status and its exact flag; an
+// Object row carries the AI root.
+TEST(Mirror, AiNodeMirrorsItsLinksAndFlags) {
+    Fixture f;
+    const int64_t n = f.m.register_row(Kind::AiNode);
+    const int64_t child = f.m.register_row(Kind::AiNode);
+    const int64_t c = f.m.register_row(Kind::Condition);
+    const int64_t o = f.m.register_row(Kind::Object, -1, -1, 4);
+    // The defaults an instance whose __init__ never ran reads.
+    EXPECT_EQ(f.m.get_ref(n, Field::ain_ship), -1);
+    EXPECT_EQ(f.m.get_ref(n, Field::ain_contained), -1);
+    EXPECT_EQ(f.m.get_i(n, Field::ain_pre_method_id), -1);
+    EXPECT_EQ(f.m.get_ref(o, Field::ai_root), -1);
+    // References: target kinds.
+    f.m.set_ref(n, Field::ain_ship, o);
+    f.m.set_ref(n, Field::ain_contained, child);
+    f.m.set_ref(n, Field::ain_current_child, kRefUnrepresentable);
+    EXPECT_EQ(f.m.get_ref(n, Field::ain_ship), o);
+    EXPECT_EQ(f.m.ai_node(n)->ain_contained, child);
+    EXPECT_EQ(f.m.get_ref(n, Field::ain_current_child), kRefUnrepresentable);
+    EXPECT_THROW(f.m.set_ref(n, Field::ain_ship, child), std::invalid_argument);
+    EXPECT_THROW(f.m.set_ref(n, Field::ain_contained, o), std::invalid_argument);
+    f.m.set_ref(o, Field::ai_root, n);
+    EXPECT_EQ(f.m.object(o)->ai_root, n);
+    EXPECT_THROW(f.m.set_ref(o, Field::ai_root, c), std::invalid_argument);
+    // Lists: entry kinds; priorities are plain ints.
+    f.m.set_ids(n, Field::ain_ais, {child, kRefUnrepresentable});
+    f.m.set_ids(n, Field::ain_ais_priority, {3, 0});
+    f.m.set_ids(n, Field::ain_conditions, {c});
+    EXPECT_EQ(f.m.get_ids(n, Field::ain_ais),
+              (std::vector<int64_t>{child, kRefUnrepresentable}));
+    EXPECT_EQ(f.m.get_ids(n, Field::ain_ais_priority),
+              (std::vector<int64_t>{3, 0}));
+    EXPECT_EQ(f.m.ai_node(n)->ain_conditions, (std::vector<int64_t>{c}));
+    EXPECT_THROW(f.m.set_ids(n, Field::ain_ais, {o}), std::invalid_argument);
+    EXPECT_THROW(f.m.set_ids(n, Field::ain_ais, {-1}), std::invalid_argument);
+    EXPECT_THROW(f.m.set_ids(n, Field::ain_conditions, {child}),
+                 std::invalid_argument);
+    // Scalars: each has its own slot.
+    const Field ints[] = {Field::ain_interruptable, Field::ain_skip_dormant,
+                          Field::ain_activated, Field::ain_activation_failed,
+                          Field::ain_ais_shape_ok, Field::ain_ais_list_id,
+                          Field::ain_pre_inst_set, Field::ain_pre_inst_addr,
+                          Field::ain_pre_inst_damage_event,
+                          Field::ain_pre_method_truth, Field::ain_pre_method_id,
+                          Field::ain_eval_fn_set, Field::ain_eval_fn_addr};
+    int64_t v = 11;
+    for (Field fld : ints) {
+        f.m.set_i(n, fld, v++);
+        EXPECT_THROW(f.m.set_i(c, fld, v), std::invalid_argument);
+    }
+    v = 11;
+    for (Field fld : ints) EXPECT_EQ(f.m.get_i(n, fld), v++);
+    // The condition's status, not on a node.
+    f.m.set_i(c, Field::cond_status, -3);
+    f.m.set_i(c, Field::cond_status_exact, 1);
+    EXPECT_EQ(f.m.condition(c)->cond_status, -3);
+    EXPECT_EQ(f.m.get_i(c, Field::cond_status_exact), 1);
+    EXPECT_THROW(f.m.set_i(n, Field::cond_status, 1), std::invalid_argument);
+    // A reference to a freed row reads -1.
+    f.m.unregister_row(child);
+    EXPECT_EQ(f.m.get_ref(n, Field::ain_contained), -1);
+}
+
 // A handle's kind is 3 bits (bit 63 is the sign; plan P4): Condition, 7, is
 // the last kind that fits, and its handles are still positive.
 TEST(Mirror, ConditionIsTheLastKindThatFits) {

@@ -292,6 +292,28 @@ constexpr FieldInfo kInfo[] = {
     {"ain_last_preprocess_status", Kind::AiNode, FieldType::I},
     {"ain_current_index", Kind::AiNode, FieldType::I},
     {"ain_loops_remaining", Kind::AiNode, FieldType::I},
+    {"ain_interruptable", Kind::AiNode, FieldType::I},
+    {"ain_skip_dormant", Kind::AiNode, FieldType::I},
+    {"ain_activated", Kind::AiNode, FieldType::I},
+    {"ain_activation_failed", Kind::AiNode, FieldType::I},
+    {"ain_ship", Kind::AiNode, FieldType::Ref},
+    {"ain_contained", Kind::AiNode, FieldType::Ref},
+    {"ain_current_child", Kind::AiNode, FieldType::Ref},
+    {"ain_ais", Kind::AiNode, FieldType::Ids},
+    {"ain_ais_priority", Kind::AiNode, FieldType::Ids},
+    {"ain_ais_shape_ok", Kind::AiNode, FieldType::I},
+    {"ain_ais_list_id", Kind::AiNode, FieldType::I},
+    {"ain_conditions", Kind::AiNode, FieldType::Ids},
+    {"ain_pre_inst_set", Kind::AiNode, FieldType::I},
+    {"ain_pre_inst_addr", Kind::AiNode, FieldType::I},
+    {"ain_pre_inst_damage_event", Kind::AiNode, FieldType::I},
+    {"ain_pre_method_truth", Kind::AiNode, FieldType::I},
+    {"ain_pre_method_id", Kind::AiNode, FieldType::I},
+    {"ain_eval_fn_set", Kind::AiNode, FieldType::I},
+    {"ain_eval_fn_addr", Kind::AiNode, FieldType::I},
+    {"cond_status", Kind::Condition, FieldType::I},
+    {"cond_status_exact", Kind::Condition, FieldType::I},
+    {"ai_root", Kind::Object, FieldType::Ref},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -407,7 +429,11 @@ Kind ref_target_kind(Field f) {
         case Field::_parent_ship:
         case Field::_held_target:
         case Field::_placement:
+        case Field::ain_ship:
         case Field::_target: return Kind::Object;
+        case Field::ain_contained:
+        case Field::ain_current_child:
+        case Field::ai_root: return Kind::AiNode;
         case Field::_property: return Kind::Property;
         case Field::profile: return Kind::Profile;
         default: return Kind::kCount;
@@ -561,6 +587,7 @@ int64_t* rptr(ObjectRow& r, Field f) {
             return &r._warp_engine_subsystem;
         case Field::_power_subsystem: return &r._power_subsystem;
         case Field::_repair_subsystem: return &r._repair_subsystem;
+        case Field::ai_root: return &r.ai_root;
         default: return nullptr;
     }
 }
@@ -829,12 +856,51 @@ int64_t* iptr(AiNodeRow& r, Field f) {
         case Field::ain_last_preprocess_status: return &r.ain_last_preprocess_status;
         case Field::ain_current_index: return &r.ain_current_index;
         case Field::ain_loops_remaining: return &r.ain_loops_remaining;
+        case Field::ain_interruptable: return &r.ain_interruptable;
+        case Field::ain_skip_dormant: return &r.ain_skip_dormant;
+        case Field::ain_activated: return &r.ain_activated;
+        case Field::ain_activation_failed: return &r.ain_activation_failed;
+        case Field::ain_ais_shape_ok: return &r.ain_ais_shape_ok;
+        case Field::ain_ais_list_id: return &r.ain_ais_list_id;
+        case Field::ain_pre_inst_set: return &r.ain_pre_inst_set;
+        case Field::ain_pre_inst_addr: return &r.ain_pre_inst_addr;
+        case Field::ain_pre_inst_damage_event: return &r.ain_pre_inst_damage_event;
+        case Field::ain_pre_method_truth: return &r.ain_pre_method_truth;
+        case Field::ain_pre_method_id: return &r.ain_pre_method_id;
+        case Field::ain_eval_fn_set: return &r.ain_eval_fn_set;
+        case Field::ain_eval_fn_addr: return &r.ain_eval_fn_addr;
         default: return nullptr;
     }
 }
 
 double* fptr(AiNodeRow& r, Field f) {
     return f == Field::ain_next_update_time ? &r.ain_next_update_time : nullptr;
+}
+
+int64_t* rptr(AiNodeRow& r, Field f) {
+    switch (f) {
+        case Field::ain_ship: return &r.ain_ship;
+        case Field::ain_contained: return &r.ain_contained;
+        case Field::ain_current_child: return &r.ain_current_child;
+        default: return nullptr;
+    }
+}
+
+std::vector<int64_t>* idptr(AiNodeRow& r, Field f) {
+    switch (f) {
+        case Field::ain_ais: return &r.ain_ais;
+        case Field::ain_ais_priority: return &r.ain_ais_priority;
+        case Field::ain_conditions: return &r.ain_conditions;
+        default: return nullptr;
+    }
+}
+
+int64_t* iptr(ConditionRow& r, Field f) {
+    switch (f) {
+        case Field::cond_status: return &r.cond_status;
+        case Field::cond_status_exact: return &r.cond_status_exact;
+        default: return nullptr;
+    }
 }
 
 int64_t* iptr(SetRow& r, Field f) {
@@ -1237,6 +1303,10 @@ void Mirror::set_ids(int64_t h, Field f, const std::vector<int64_t>& ids) {
             if (v[i] != kRefUnrepresentable && v[i] != -1 &&
                 (v[i] < 0 || static_cast<Kind>((v[i] >> 60) & 7) != Kind::Ammo))
                 bad("list entry is not an Ammo handle", f);
+    } else if (f == Field::ain_ais) {
+        entries_are(Kind::AiNode);
+    } else if (f == Field::ain_conditions) {
+        entries_are(Kind::Condition);
     } else if (f == Field::_cannot_complete_notified) {
         entries_are(Kind::Subsystem);
         std::sort(v.begin(), v.end());

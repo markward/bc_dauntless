@@ -533,6 +533,14 @@ class _Recorder:
         "_untried", "_last_script_error", "_activated", "_activation_failed",
         "_activation_error", "_contained_ai", "_ais", "_focused_preprocessors",
         "_active_nodes", "_done_event_fired")
+    # The fields a node's mirror row OWNS (Stage 5c Task 2): read through
+    # the attribute. Every other field is read from the __dict__, which is
+    # its truth (a mirrored one too, Task 3), so a missing key reads
+    # `_ABSENT` rather than a class attribute or descriptor.
+    _OWNED_NODE_FIELDS = frozenset((
+        "_status", "_has_focus", "_got_focus_called", "_next_update_time",
+        "_last_preprocess_status", "_is_active_in_tree", "_current_index",
+        "_loops_remaining"))
 
     def snapshot(self):
         from engine.appc import ai_driver
@@ -550,12 +558,15 @@ class _Recorder:
             if ai is not None:
                 for node in self.nodes(ai):
                     d = node.__dict__
-                    # Through the attribute, not the dict: since Stage 5c
-                    # the walk's scheduling scalars live in the node's mirror
-                    # row (owned descriptors), so a dict read would see
-                    # `_ABSENT` on both sides and agree vacuously (spec risk
-                    # 1; tests/unit/test_ai_node_owned_fields.py pins it).
-                    state = {f: _norm(getattr(node, f, _ABSENT))
+                    # An owned field through the attribute, not the dict:
+                    # since Stage 5c the walk's scheduling scalars live in
+                    # the node's mirror row (owned descriptors), so a dict
+                    # read would see `_ABSENT` on both sides and agree
+                    # vacuously (spec risk 1;
+                    # tests/unit/test_ai_node_owned_fields.py pins it).
+                    owned = self._OWNED_NODE_FIELDS
+                    state = {f: _norm(getattr(node, f, _ABSENT) if f in owned
+                                      else d.get(f, _ABSENT))
                              for f in self._NODE_FIELDS}
                     cache = d.get("_evalfn_cache")
                     state["_evalfn_cache"] = _ABSENT if cache is None else (

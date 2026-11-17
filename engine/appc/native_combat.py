@@ -1152,12 +1152,17 @@ class PreprocessStatusField(OwnedScalar):
     the int64 row cannot always hold, so the write maps it: an exact int
     (`int`, not `bool`) that is one of PS_NORMAL..PS_INVALID (0-4) is stored
     as given; any other value (an int outside 0-4 such as 7 or 2**70, a
-    bool, a float, a string, None) is stored as the first PS_* constant it
-    `==`, else PS_INVALID, counted (`ai_row_counts()["last_status_coerced"]`)
-    and logged once. An `==` that raises counts as unequal. The walk's
-    decision is unchanged: every value outside 0-4 took the "not NORMAL ->
-    DONE" arm already, and both walkers write through this descriptor, so
-    they store the same int. The write never raises."""
+    bool, a float, a string, None) is mapped by R9 LITERALLY, the walk's
+    live arm's order (aitree.cc map_ps, the oracle's three tests): 1 if it
+    `== PS_SKIP_ACTIVE`, elif 2 if `== PS_SKIP_DORMANT`, elif 0 if
+    `not (value != PS_NORMAL)`, elif 3 if `== PS_DONE`, else PS_INVALID;
+    counted (`ai_row_counts()["last_status_coerced"]`) and logged once. A
+    comparison (or its truth test) that raises raises here, as the live
+    arm's comparison raised, and nothing is stored or counted. The walk's
+    decision is unchanged, and both walkers write through this descriptor,
+    so they store the same int. (For an exact int 0-4 the order gives the
+    value itself, which is why it, and aitree.cc owned_set's row write, store
+    it as given.)"""
 
     #: PreprocessingAI.PS_NORMAL..PS_INVALID, in order (engine/appc/ai.py;
     #: pinned by tests/unit/test_ai_node_owned_fields.py).
@@ -1175,15 +1180,17 @@ class PreprocessStatusField(OwnedScalar):
         self._store(obj, value)
 
     def _coerce(self, value) -> int:
-        stored = self._PS[-1]
-        for ps in self._PS:
-            try:
-                equal = value == ps
-                if equal:
-                    stored = ps
-                    break
-            except Exception:       # noqa: BLE001 - an `==` that raises is unequal
-                continue
+        normal, skip_active, skip_dormant, done, invalid = self._PS
+        if value == skip_active:
+            stored = skip_active
+        elif value == skip_dormant:
+            stored = skip_dormant
+        elif not (value != normal):
+            stored = normal
+        elif value == done:
+            stored = done
+        else:
+            stored = invalid
         _ai_row_counts["last_status_coerced"] += 1
         _log_once(("last_status_coerced", self._name),
                   lambda: "%s: a value the row cannot hold as given (%s) "
@@ -2053,8 +2060,8 @@ class NativeRefField(NativeField):
 
     _total = True
 
-    def __init__(self, target: str, lazy: bool = False) -> None:
-        super().__init__(None)
+    def __init__(self, target: str, lazy: bool = False, key=None) -> None:
+        super().__init__(None, key)
         self._target = target
         self._lazy = lazy
 
@@ -2105,8 +2112,8 @@ class NativeRefList(NativeField):
     (every member then encodes): anything else raises TypeError at the
     setter (Stage 3e; before it the write dropped the row)."""
 
-    def __init__(self, target: str) -> None:
-        super().__init__(list)
+    def __init__(self, target: str, key=None) -> None:
+        super().__init__(list, key)
         self._target = target
 
     def _encode(self, value):
@@ -2490,8 +2497,7 @@ def _delete_owned_queued(obj, field) -> None:
 
 class PresenceField(NativeField):
     """An attribute the kernel reads only as ``is not None``
-    (ShipClass._insystem_warp_transit, the in-system warp flight;
-    ShipClass._ai as the row's ``has_ai``, which the AI roster reads):
+    (ShipClass._insystem_warp_transit, the in-system warp flight):
     pushes ``0 if value is None else 1``, for every value."""
 
     _total = True
@@ -2501,6 +2507,214 @@ class PresenceField(NativeField):
 
     def _encode(self, value):
         return 0 if value is None else 1
+
+
+# ── The AI node table's mirrored fields (native App layer Stage 5c Task 3) ──
+# Spec docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design
+# .md §1 rows 3-4, R2, R7, R11; plan P10, P14 (our design). A node field
+# only Python writes but the walk reads is MIRRORED: the instance __dict__
+# stays the truth (reads are plain dict reads: no __get__) and every write
+# pushes into the node's AiNode row. An in-place edit of a list field calls
+# push_field after it (engine/appc/ai.py's AddAI / RemoveAI /
+# RemoveAIByIndex / AddCondition). The fields' meanings are mirror.h's
+# Field comment.
+
+#: `_preprocessing_method` name -> ain_pre_method_id (our design).
+#: Append-only for the process: an id is never reused or dropped (reset()
+#: and forget_rows() leave the table), so an id a row recorded stays equal
+#: to any later push of the same name. Only an exact str is interned; the
+#: table grows by one per distinct method name (a handful in the SDK).
+_method_ids: dict = {}
+
+
+def _method_id(value) -> int:
+    """`value`'s id in the method-name table, or -1 for a value that is
+    not an exact str."""
+    if type(value) is not str:
+        return -1
+    i = _method_ids.get(value)
+    if i is None:
+        i = _method_ids[value] = len(_method_ids)
+    return i
+
+
+def _node_handle(value, target: str):
+    """`value`'s row handle if it holds a row of kind `target`, else None."""
+    t = _slot_of(value)
+    if t is None or (t >> _KIND_SHIFT) != _kind(target):
+        return None
+    return t
+
+
+class _MirroredMulti(NativeField):
+    """A mirrored attribute the row holds as several fields (Stage 5c Task 3;
+    our design). ``_slots`` is ((row key, how), ...), how "i"
+    (combat_set_i), "ref" (combat_set_ref) or "ids" (combat_set_ids);
+    ``_values(value)`` encodes one value per slot. The encoding runs BEFORE
+    the instance dict is written, so a value whose encoding raises (a truth
+    test that raises) raises at the assignment and changes nothing; every
+    other value is stored as given. ``audit`` compares every slot."""
+
+    _total = True
+    _slots: tuple = ()
+
+    def __init__(self) -> None:
+        super().__init__(None, key=self._slots[0][0])
+
+    def _values(self, value) -> tuple:
+        raise NotImplementedError
+
+    def __set__(self, obj, value) -> None:
+        vals = self._values(value)
+        obj.__dict__[self._name] = value
+        if _enabled:
+            h = obj.__dict__.get("_nslot")
+            if h is not None:
+                if _get_ident() != _MAIN_IDENT:
+                    _queue_push(obj, _repush_native, self, self._name)
+                else:
+                    self._push_values(obj, h, vals)
+
+    def _push(self, obj, h, value) -> None:
+        self._push_values(obj, h, self._values(value))
+
+    def _push_values(self, obj, h, vals) -> None:
+        for (key, how), v in zip(self._slots, vals):
+            if how == "ids":
+                fn = _h.combat_set_ids
+            elif how == "ref":
+                fn = _h.combat_set_ref
+            else:
+                fn = _h.combat_set_i
+            _call(obj, fn, h, _fid(key), v)
+
+    def _matches(self, value, mirrored) -> bool:
+        raise TypeError("%s spans several row fields: audit() compares "
+                        "them" % type(self).__name__)
+
+    def audit(self, value, row) -> bool:
+        try:
+            vals = self._values(value)
+        except Exception:   # noqa: BLE001 - a value that cannot encode
+            return False
+        return all(row[key] == v for (key, _how), v in zip(self._slots, vals))
+
+
+class AiChildList(_MirroredMulti):
+    """A container node's `_ais` (PriorityListAI, SequenceAI, RandomAI;
+    Stage 5c Task 3, spec R7): the entries' handles (ain_ais), a
+    PriorityList's priorities (ain_ais_priority), whether the walk may
+    follow the handles alone (ain_ais_shape_ok) and the list object's
+    `id()` (ain_ais_list_id: an in-place edit keeps it, a rebinding
+    changes it).
+
+    Shape (our design): ok only for an exact list whose every entry is
+    well formed. A PriorityList's entry is an exact tuple of two: an exact
+    int within int64, then a node holding an AiNode row (its priority and
+    handle are pushed; a malformed entry pushes priority 0 and handle -2).
+    A Sequence's or a Random's entry is a node holding an AiNode row (else
+    -2). Any other value (a tuple, a list subclass, an iterator) pushes no
+    entries and is never iterated here. Every value is stored."""
+
+    _slots = (("ain_ais", "ids"), ("ain_ais_priority", "ids"),
+              ("ain_ais_shape_ok", "i"), ("ain_ais_list_id", "i"))
+
+    def __init__(self, priority: bool = False) -> None:
+        super().__init__()
+        self._priority = priority
+
+    def _values(self, value) -> tuple:
+        if type(value) is not list:
+            return ([], [], 0, id(value))
+        handles, prios, ok = [], [], 1
+        for e in value:
+            if self._priority:
+                if (type(e) is tuple and len(e) == 2 and type(e[0]) is int
+                        and -_INT64_LIMIT <= e[0] < _INT64_LIMIT):
+                    t = _node_handle(e[1], "AiNode")
+                    prio = e[0]
+                else:
+                    t, prio = None, 0
+                prios.append(prio)
+            else:
+                t = _node_handle(e, "AiNode")
+            if t is None:
+                t, ok = REF_UNREPRESENTABLE, 0
+            handles.append(t)
+        return (handles, prios, ok, id(value))
+
+
+class ScriptInstanceField(_MirroredMulti):
+    """PreprocessingAI `_preprocessing_instance` (Stage 5c Task 3): whether
+    it is set (not None), its `id()` (0 for None) and whether its TYPE
+    defines a callable DamageEvent (`callable(getattr(type(inst),
+    "DamageEvent", None))`, decided at the write; spec R14: an
+    instance-level DamageEvent is not seen)."""
+
+    _slots = (("ain_pre_inst_set", "i"), ("ain_pre_inst_addr", "i"),
+              ("ain_pre_inst_damage_event", "i"))
+
+    def _values(self, value) -> tuple:
+        if value is None:
+            return (0, 0, 0)
+        damage = callable(getattr(type(value), "DamageEvent", None))
+        return (1, id(value), 1 if damage else 0)
+
+
+class MethodNameField(_MirroredMulti):
+    """PreprocessingAI `_preprocessing_method` (Stage 5c Task 3): its truth
+    and its id in the append-only method-name table (`_method_id`; -1 for a
+    value that is not an exact str). A truth test that raises raises at the
+    assignment."""
+
+    _slots = (("ain_pre_method_truth", "i"), ("ain_pre_method_id", "i"))
+
+    def _values(self, value) -> tuple:
+        return (1 if value else 0, _method_id(value))
+
+
+class CallableAddressField(_MirroredMulti):
+    """ConditionalAI `_evaluation_function` (Stage 5c Task 3): whether it is
+    set (not None) and its `id()` (0 for None)."""
+
+    _slots = (("ain_eval_fn_set", "i"), ("ain_eval_fn_addr", "i"))
+
+    def _values(self, value) -> tuple:
+        return (0, 0) if value is None else (1, id(value))
+
+
+class ConditionStatusField(_MirroredMulti):
+    """TGCondition `_status` (Stage 5c Task 3, plan P14): the value and an
+    exact flag, 1 when it is exactly an `int` within int64 (the row then
+    holds it), else 0 with status 0 (a bool, a float, a bigger int: a reader
+    must ask Python). Every value is stored as given."""
+
+    _slots = (("cond_status", "i"), ("cond_status_exact", "i"))
+
+    def _values(self, value) -> tuple:
+        if type(value) is int and -_INT64_LIMIT <= value < _INT64_LIMIT:
+            return (value, 1)
+        return (0, 0)
+
+
+class AiRootField(NativeRefField):
+    """ShipClass `_ai` (Stage 5c Task 3, spec R11, plan P10): one write
+    pushes the root's AiNode handle (`ai_root`: -1 None, -2 an AI with no
+    AiNode row) and `has_ai` (``0 if value is None else 1``), which the AI
+    roster and the defensive-cloak step read (Stage 3c Task 10, Stage 4d
+    Task 3). Every value is representable."""
+
+    def __init__(self) -> None:
+        super().__init__("AiNode", key="ai_root")
+
+    def _push(self, obj, h, value) -> None:
+        _h.combat_set_ref(h, _fid("ai_root"), self._ref(value))
+        _call(obj, _h.combat_set_i, h, _fid("has_ai"),
+              0 if value is None else 1)
+
+    def audit(self, value, row) -> bool:
+        return (row["ai_root"] == self._ref(value)
+                and row["has_ai"] == (0 if value is None else 1))
 
 
 class NebulaDamageField(NativeField):

@@ -467,6 +467,54 @@ enum class Field : int32_t {
     ain_status, ain_has_focus, ain_got_focus_called, ain_next_update_time,
     ain_is_active_in_tree, ain_last_preprocess_status, ain_current_index,
     ain_loops_remaining,
+    // Native App layer Stage 5c Task 3 (spec §1 rows 3-4, R2, R7, R11; plan
+    // P10, P14; our design): the node fields only Python writes but the walk
+    // reads, MIRRORED: the instance __dict__ stays the truth and every write
+    // pushes here (the descriptors in engine/appc/ai.py and ships.py; an
+    // in-place list edit calls native_combat.push_field). Until the walk
+    // core (Task 5) nothing native reads them.
+    // AiNode scalars: ain_interruptable (`_interruptable`'s truth),
+    // ain_skip_dormant (`int(_skip_dormant)`), ain_activated /
+    // ain_activation_failed (BuilderAI's flags' truth).
+    // AiNode refs: ain_ship (`_ship`, an Object), ain_contained
+    // (`_contained_ai`) and ain_current_child (RandomAI `_current_child`),
+    // both AiNodes; -1 None, -2 an object with no row of that kind.
+    // The child list `_ais` (R7): ain_ais, one handle per entry in list order
+    // (-2 an entry that is not a row-holding node or, for a PriorityList, not
+    // an exact (int, node) 2-tuple); ain_ais_priority, a PriorityList's
+    // priorities in the same order (0 for a malformed entry; empty for a
+    // Sequence / Random); ain_ais_shape_ok, 1 when the value is an exact list
+    // and every entry is well formed (a PriorityList: an exact tuple of two,
+    // an exact int within int64, then a row-holding node; a Sequence /
+    // Random: a row-holding node), else 0, and the walk may then not follow
+    // the handles alone; ain_ais_list_id, `id()` of the list object (an
+    // in-place edit keeps it, a rebinding changes it).
+    // ain_conditions: ConditionalAI `_conditions`, Condition handles (-2 a
+    // non-condition).
+    // The preprocessor (`_preprocessing_instance`): ain_pre_inst_set (not
+    // None), ain_pre_inst_addr (`id()`, 0 for None) and
+    // ain_pre_inst_damage_event (`callable(getattr(type(inst), "DamageEvent",
+    // None))`, decided at the write: an instance-level DamageEvent is not
+    // seen, spec R14). `_preprocessing_method`: ain_pre_method_truth (its
+    // truth) and ain_pre_method_id (an exact str's id in native_combat's
+    // append-only intern table; -1 any other value).
+    // The EvalFunc (`_evaluation_function`): ain_eval_fn_set (not None) and
+    // ain_eval_fn_addr (`id()`, 0 for None).
+    ain_interruptable, ain_skip_dormant, ain_activated, ain_activation_failed,
+    ain_ship, ain_contained, ain_current_child, ain_ais, ain_ais_priority,
+    ain_ais_shape_ok, ain_ais_list_id, ain_conditions, ain_pre_inst_set,
+    ain_pre_inst_addr, ain_pre_inst_damage_event, ain_pre_method_truth,
+    ain_pre_method_id, ain_eval_fn_set, ain_eval_fn_addr,
+    // Condition (plan P14): TGCondition `_status` as cond_status, and
+    // cond_status_exact, 1 when the value is exactly an `int` within int64
+    // (cond_status is then that value), else 0 (cond_status 0): a reader
+    // must then ask Python.
+    cond_status, cond_status_exact,
+    // Object (spec R11, plan P10): ShipClass `_ai` as the root node's
+    // AiNode handle (-1 None, -2 an AI with no AiNode row), pushed in the
+    // same write as has_ai (native_combat.AiRootField). The roster still
+    // reads has_ai (Task 8 moves it to ai_root).
+    ai_root,
     kCount
 };
 
@@ -613,6 +661,7 @@ struct ObjectRow {
     double _current_speed = 0.0;
     double ai_next_walk_due = std::numeric_limits<double>::quiet_NaN();
     int64_t has_ai = 0;
+    int64_t ai_root = -1;  // Stage 5c Task 3 (Field comment above)
     Vec3 _current_angular_velocity{0, 0, 0}, _drift_velocity{0, 0, 0},
         _target_angular_velocity_setpoint{0, 0, 0}, _angular_velocity{0, 0, 0};
     int64_t _current_angular_velocity_state = 0, _drift_velocity_state = 0,
@@ -834,10 +883,24 @@ struct AiNodeRow {
     double ain_next_update_time = 0.0;
     int64_t ain_is_active_in_tree = 0, ain_last_preprocess_status = 0;
     int64_t ain_current_index = 0, ain_loops_remaining = 1;
+    // The mirrored fields (Task 3; the Field comment above). Every
+    // constructor writes them through its descriptors, so the defaults are
+    // read only by an instance whose __init__ never ran.
+    int64_t ain_interruptable = 0, ain_skip_dormant = 0, ain_activated = 0,
+            ain_activation_failed = 0;
+    int64_t ain_ship = -1, ain_contained = -1, ain_current_child = -1;
+    std::vector<int64_t> ain_ais, ain_ais_priority, ain_conditions;
+    int64_t ain_ais_shape_ok = 0, ain_ais_list_id = 0;
+    int64_t ain_pre_inst_set = 0, ain_pre_inst_addr = 0,
+            ain_pre_inst_damage_event = 0;
+    int64_t ain_pre_method_truth = 0, ain_pre_method_id = -1;
+    int64_t ain_eval_fn_set = 0, ain_eval_fn_addr = 0;
 };
 
-// A TGCondition's row. No field yet: later tasks add its status.
-struct ConditionRow {};
+// A TGCondition's row (the Field comment above).
+struct ConditionRow {
+    int64_t cond_status = 0, cond_status_exact = 0;
+};
 
 struct SetRow {
     // Object handles in contact_index order. An entry Python cannot name
