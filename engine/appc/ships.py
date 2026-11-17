@@ -323,10 +323,12 @@ class ShipClass(DamageableObject):
         # flags spare no old tree (decompile, unreviewed: the first only lets
         # it run until the new one is built, the second calls an empty
         # function), so ours are ignored and the old tree is deleted at once.
-        # Assumed: the old tree is not reachable from the new one unless the
-        # caller ran ClearAI(0, old) first, as the SDK's only graft does
-        # (HelmMenuHandlers OverrideAIInternal); a graft without it would
-        # release a live subtree (ai_teardown.release_tree). No guard.
+        # Except what the new tree reaches: a graft without ClearAI(0, old)
+        # first (DauntlessWings.WrapTree(pShip, pShip.GetAI()), a mod's
+        # AddAI of the installed tree) keeps that part whole and running,
+        # and only the rest is released (ai_teardown.release_tree's
+        # `spare`; our design). The SDK's own graft (HelmMenuHandlers
+        # OverrideAIInternal) detaches with ClearAI(0) and never gets here.
         # A change of orders aborts any in-flight in-system warp — the transit
         # belongs to the AI that requested it (SDK Intercept owns the warp and
         # cancels via StopInSystemWarp on LostFocus) — and announces the old
@@ -339,7 +341,7 @@ class ShipClass(DamageableObject):
         # engine/appc/dash.py runs its drop-out (ruling R10).
         self._end_in_system_warp("aborted")
         if old is not None and old is not ai:
-            self._retire_ai_tree(old, release=True)
+            self._retire_ai_tree(old, release=True, spare=ai)
 
     def ClearAI(self, *args) -> None:
         # ClearAI(bDelete=1, pAI=None). SDK callers: pPlayer.ClearAI()
@@ -357,18 +359,19 @@ class ShipClass(DamageableObject):
         if old is not None:
             self._retire_ai_tree(old, release=bool(args[0]) if args else True)
 
-    def _retire_ai_tree(self, old, release: bool) -> None:
+    def _retire_ai_tree(self, old, release: bool, spare=None) -> None:
         """`old` stopped being this ship's AI: deactivate it (its LostFocus
         scripts still attached), announce ET_AI_DONE, then, if `release`,
         delete it as BC does (ai_teardown.release_tree), so its SDK condition
         scripts' __del__ teardown runs now rather than at a cyclic-GC pass
-        (or never, for ConditionIncomingTorps' module-global Internal)."""
+        (or never, for ConditionIncomingTorps' module-global Internal).
+        Whatever `spare` (the new tree) reaches is not released."""
         self._deactivate_ai_tree(old)
         from engine.appc.ai_driver import fire_ai_done
         fire_ai_done(self, old)
         if release:
             from engine.appc import ai_teardown
-            ai_teardown.release_tree(old)
+            ai_teardown.release_tree(old, spare=spare)
 
     @staticmethod
     def _deactivate_ai_tree(ai) -> None:

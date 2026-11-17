@@ -40,31 +40,58 @@ def tear_down(ship) -> None:
 _MEMOS = ("_preprocess_arity_cache", "_evalfn_cache")
 
 
-def release_tree(root) -> None:
+def _nodes_of(root) -> list:
+    try:
+        return list(root.GetAllAIsInTree())
+    except Exception:
+        return [root]
+
+
+def _reachable(root) -> set:
+    """ids of every node under `root` and of their script / preprocessing
+    instances: what a tree still in use reaches, so release_tree spares it.
+    (Its conditions need no entry: a ConditionalAI here is a live handler
+    of each, which already spares them.)"""
+    out = set()
+    for node in _nodes_of(root):
+        out.add(id(node))
+        d = getattr(node, "__dict__", None)
+        if d is None:
+            continue
+        for key in ("_script_instance", "_preprocessing_instance"):
+            inst = d.get(key)
+            if inst is not None:
+                out.add(id(inst))
+    return out
+
+
+def release_tree(root, spare=None) -> None:
     """Release the AI tree under `root`, as BC deletes it: every node drops
     its script and preprocessing instance and its two native memos, every
     ConditionalAI stops handling its conditions, and each condition no
-    handler outside the tree still watches drops its script instance. Then
-    their wrappers, broadcast handlers and processes are silenced.
+    handler outside the released nodes still watches drops its script
+    instance. Then their wrappers, broadcast handlers and processes are
+    silenced.
+
+    `spare` (SetAI passes the new tree): whatever it reaches is left whole
+    -- its nodes, their conditions and every script, preprocessing and
+    condition instance -- and the rest of `root`'s tree is released. That is
+    a graft without ClearAI(0, old) first (DauntlessWings.WrapTree(pShip,
+    pShip.GetAI()), a mod's `new.AddAI(ship.GetAI(), 2)`): the old tree runs
+    on inside the new one (our design; the SDK's own graft,
+    HelmMenuHandlers OverrideAIInternal, detaches with ClearAI(0) and never
+    reaches here). With nothing shared the release is the whole tree.
 
     The instances die (and run the SDK's __del__) as the list holding them
     is freed at return. Called on a ship's death or deletion (tear_down) and
     when SetAI / ClearAI replace or clear a tree (ShipClass). Releasing a
-    released tree does nothing.
-
-    Assumption (no check, by design): no node of the released tree is still
-    in use elsewhere. For SetAI that means the old tree is not reachable from
-    the new one unless the caller detached it with ClearAI(0, old) first --
-    which the SDK's only graft does (Bridge/HelmMenuHandlers.py
-    OverrideAIInternal: AddAI(pOldAI, 2), ClearAI(0, pOldAI), SetAI). A
-    graft WITHOUT that ClearAI(0) (say a mod's `new.AddAI(ship.GetAI(), 2);
-    ship.SetAI(new)`) releases a subtree that is still live: its nodes keep
-    running as no-op data-bag scripts and the ship silently stops acting on
-    it. BC deletes the old tree there too (decompile, unreviewed)."""
-    try:
-        nodes = list(root.GetAllAIsInTree())
-    except Exception:
-        nodes = [root]
+    released tree does nothing."""
+    nodes = _nodes_of(root)
+    if spare is not None:
+        keep = _reachable(spare)
+        nodes = [n for n in nodes if id(n) not in keep]
+    else:
+        keep = ()
     in_tree = {id(n) for n in nodes}
     owners = []
     for node in nodes:
@@ -73,7 +100,7 @@ def release_tree(root) -> None:
             continue
         for key in ("_script_instance", "_preprocessing_instance"):
             inst = d.get(key)
-            if inst is not None:
+            if inst is not None and id(inst) not in keep:
                 owners.append(inst)
                 if key == "_script_instance":
                     d[key] = None           # plain: no row field
@@ -97,9 +124,10 @@ def release_tree(root) -> None:
             inst = cd.get("_instance") if cd is not None else None
             if inst is None:
                 continue
-            # A condition something outside this tree also watches (a
-            # mission's ConditionEventCreator, a TGConditionAction, another
-            # ship's tree) is not this tree's to delete.
+            # A condition something outside the released nodes also watches
+            # (a mission's ConditionEventCreator, a TGConditionAction,
+            # another ship's tree, a ConditionalAI `spare` reaches) is not
+            # this release's to delete.
             live = getattr(cond, "_live_handlers", None)
             if live is not None and any(id(h) not in in_tree for h in live()):
                 continue

@@ -466,3 +466,150 @@ def test_a_script_replacing_its_own_ships_ai_mid_walk(unraisable):
     finally:
         gc.enable()
     assert unraisable == []
+
+
+# ── a graft into the new tree is never released ──────────────────────────────
+#
+# SetAI(new) where `new` reaches part or all of the old tree without a
+# ClearAI(0, old) first (DauntlessWings.WrapTree(pShip, pShip.GetAI()), a
+# mod's graft): what `new` reaches stays whole and runs; only the rest of the
+# old tree is released (our design).
+
+def _reachable_objects(root):
+    """Every node under `root`, each condition its ConditionalAIs hold, and
+    the script / preprocessing / condition instances, labelled."""
+    out = []
+    for node in root.GetAllAIsInTree():
+        d = node.__dict__
+        out.append(("node " + node.GetName(), weakref.ref(node)))
+        for key in ("_script_instance", "_preprocessing_instance"):
+            if d.get(key) is not None:
+                out.append((key + " of " + node.GetName(),
+                            weakref.ref(d[key])))
+        for cond in d.get("_conditions", ()):
+            out.append(("condition " + cond.GetClassName(),
+                        weakref.ref(cond)))
+            if cond._instance is not None:
+                out.append(("instance " + cond.GetClassName(),
+                            weakref.ref(cond._instance)))
+    return out
+
+
+def test_set_ai_to_a_wrapper_around_the_old_tree_keeps_it_running(
+        unraisable):
+    from engine.appc import ai, ai_driver
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    tree = _fedattack(ship, target)
+    kept = _reachable_objects(tree)
+    wrapper = ai.PriorityListAI_Create(ship, "Wrap")
+    wrapper.AddAI(tree, 10)
+    gc.collect()
+    gc.disable()
+    try:
+        ship.SetAI(wrapper)
+        del tree
+        _release_walk_state()
+        assert [l for l, r in kept if r() is None] == []
+        assert _torps_entries() == {TORPS_KEY: 2}
+    finally:
+        gc.enable()
+    for i in range(30):
+        ai_driver.tick_all_ai(1.0 + (i + 1) / 60.0)
+    # The walk goes through the wrapper into the old tree, which has focus.
+    inner = [n for n in wrapper.GetAllAIsInTree() if n is not wrapper]
+    assert any(n.HasFocus() for n in inner)
+    assert _torps_entries() == {TORPS_KEY: 2}
+    assert unraisable == []
+
+
+def _torps_conditions(root):
+    return [c for n in root.GetAllAIsInTree()
+            for c in n.__dict__.get("_conditions", ())
+            if c.GetClassName() == "ConditionIncomingTorps"]
+
+
+def test_a_partial_graft_keeps_that_subtree_and_releases_the_rest(
+        unraisable):
+    from engine.appc import ai, ai_driver
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    tree = _fedattack(ship, target)
+    # The smallest node holding an IncomingTorps condition: reused in new.
+    holders = [n for n in tree.GetAllAIsInTree()
+               if n is not tree and _torps_conditions(n)]
+    sub = min(holders, key=lambda n: len(n.GetAllAIsInTree()))
+    n_kept_torps = len(_torps_conditions(sub))
+    assert 0 < n_kept_torps < len(_torps_conditions(tree))
+    kept = _reachable_objects(sub)
+    kept_ids = {id(r()) for _l, r in kept}
+    dropped = [(l, r) for l, r in _reachable_objects(tree)
+               if id(r()) not in kept_ids]
+    assert dropped
+    new = ai.PriorityListAI_Create(ship, "Partial")
+    new.AddAI(sub, 1)
+    after = ai.PlainAI_Create(ship, "After")
+    counter = _Counter()
+    after._script_instance = counter
+    new.AddAI(after, 2)
+    gc.collect()
+    gc.disable()
+    try:
+        ship.SetAI(new)
+        del tree, holders
+        _release_walk_state()
+        assert [l for l, r in kept if r() is None] == []
+        assert _torps_entries() == {TORPS_KEY: n_kept_torps}
+        # The rest goes by refcount.
+        assert [l for l, r in dropped if r() is not None] == []
+    finally:
+        gc.enable()
+    for i in range(30):
+        ai_driver.tick_all_ai(1.0 + (i + 1) / 60.0)
+    # The new tree runs, and the kept subtree is still whole in it: its
+    # scripts are the SDK's (not a released node's no-op data-bag) and its
+    # conditions keep their instances.
+    from engine.appc.ai import _AIScriptInstance
+    assert counter.updates > 0
+    for node in sub.GetAllAIsInTree():
+        inst = node.__dict__.get("_script_instance")
+        assert not isinstance(inst, _AIScriptInstance), node.GetName()
+    assert all(c._instance is not None for c in _torps_conditions(sub))
+    assert _torps_entries() == {TORPS_KEY: n_kept_torps}
+    assert unraisable == []
+
+
+class _SharedPreprocessor:
+    """A preprocessing instance two nodes share (one SDK object handed to
+    two PreprocessingAIs), with an event wrapper as the SDK's have."""
+
+    def __init__(self):
+        self.pEventHandler = App.TGPythonInstanceWrapper()
+        self.pEventHandler.SetPyWrapper(self)
+
+    def Update(self, dEndTime):
+        return 0
+
+
+def test_an_instance_a_kept_node_shares_with_a_released_one_is_spared():
+    """Old tree [A, B], both PreprocessingAIs over one instance; the new tree
+    reuses only B. Releasing A must not silence B's instance."""
+    from engine.appc import ai
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    shared = _SharedPreprocessor()
+    old = ai.PriorityListAI_Create(ship, "Old")
+    pre_a = ai.PreprocessingAI_Create(ship, "A")
+    pre_a.SetPreprocessingMethod(shared, "Update")
+    pre_a.SetContainedAI(_stay(ship))
+    pre_b = ai.PreprocessingAI_Create(ship, "B")
+    pre_b.SetPreprocessingMethod(shared, "Update")
+    pre_b.SetContainedAI(_stay(ship))
+    old.AddAI(pre_a, 1)
+    old.AddAI(pre_b, 2)
+    ship.SetAI(old)
+    new = ai.PriorityListAI_Create(ship, "New")
+    new.AddAI(pre_b, 1)
+    ship.SetAI(new)
+    assert pre_b.GetPreprocessingInstance() is shared
+    assert shared.pEventHandler.GetPyWrapper() is shared

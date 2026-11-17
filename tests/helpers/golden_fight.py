@@ -718,16 +718,21 @@ SCENES = {s.name: s for s in (
 )}
 
 # Event types the SDK takes from App's dynamic counter (App.py
-# Game_GetNextEventType, from 1200 up; every static ET_* constant is below
-# 1200 or at 0x800000 and up). The engine restarts the counter on every
-# mission load, while SDK modules keep what they took for the process: at
-# import (AI/PlainAI/Warp.py:22-23, Conditions/ConditionPulseReady.py:17,
-# ...) or on first use (LoadBridge.py:221-223,
-# Conditions/ConditionPowerBelow.py:18-20). So the NUMBER a scene sees
-# depends on what ran before it in the process (measured: the GameLoop
-# fight's power-fraction event was 1214 after another scene, 1215 as the
-# process's first). The rows name them by first sight in the scene instead
-# ("dyn#0", ...), as objects are: which events share a type is kept.
+# Game_GetNextEventType, from 1200 up). The engine no longer restarts the
+# counter on a mission load (since 27a9738dd), but the per-test conftest
+# reset does, while SDK modules -- and engine caches such as dash_helm and
+# weapon_tactical_commands -- keep what they took for the process: at import
+# (AI/PlainAI/Warp.py:22-23, Conditions/ConditionPulseReady.py:17, ...) or on
+# first use (LoadBridge.py:221-223, Conditions/ConditionPowerBelow.py:18-20).
+# So the NUMBER a scene sees depends on what ran before it in the process
+# (measured: the GameLoop fight's power-fraction event was 1214 after
+# another scene, 1215 as the process's first). The rows name them by first
+# sight in the scene instead ("dyn#0", ...), as objects are: which events
+# share a type is kept. The range also holds a few FIXED ints (BC's
+# ET_KEYBOARD_EVENT 0x1000; the engine's 0x1400 and 0x5E01-0x5E03), which
+# get dyn#N labels too; harmless, as labels go by first sight. BC's other
+# static ET_* values are below 1200, at 0x20003-0x60007 (21 constants, above
+# this range) or at 0x800000 and up.
 _DYNAMIC_EVENT_TYPES = range(1200, 0x10000)
 
 
