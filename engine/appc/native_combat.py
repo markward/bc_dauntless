@@ -144,6 +144,9 @@ INDEX = "index"
 # system name -> (the map's Profile object, its Profile row handle). One row
 # per system map, registered lazily at the first frame push that needs it.
 _profiles: dict = {}
+# system name -> the sets whose row was last pushed naming that system's
+# Profile row (weakly held): the ones re-pushed when the row is replaced.
+_profile_sets: dict = {}
 
 _KIND_SHIFT = 60
 _INT64_LIMIT = 1 << 63
@@ -446,6 +449,7 @@ def reset() -> None:
         _k1_no_fire_py[k] = 0
     _failures.clear()
     _profiles.clear()
+    _profile_sets.clear()
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
     # The part-map generation is NOT reset: it is monotonic for the process,
@@ -5616,7 +5620,11 @@ def _profile_rows(prof) -> tuple:
 
 def _profile_handle(system: str, prof) -> int:
     """The Profile row for a system map, registered at first use. A new map
-    object for the system (resolve.reset_cache) replaces the row."""
+    object for the system (resolve.reset_cache) replaces the row, and every
+    other set pushed naming the old row is pushed again at once: no set of a
+    mapped system is left naming a dead row (-1 after the drain), which the
+    native subsystems_hidden would read as "another frame" (0.0) where
+    Python finds the field (Stage 5b Task 7 review, k1; our design)."""
     ent = _profiles.get(system)
     if ent is not None and ent[0] is prof:
         return ent[1]
@@ -5630,6 +5638,11 @@ def _profile_handle(system: str, prof) -> int:
     ph = _h.combat_register(_kind("Profile"))
     _h.combat_set_profile_rows(ph, rows, full)
     _profiles[system] = (prof, ph)
+    if ent is not None:
+        # Each re-push resolves its own frame again (a set renamed since
+        # names its new system) and finds this row: no replace, no loop.
+        for other in list(_profile_sets.get(system, ())):
+            push_set_frame(other)
     return ph
 
 
@@ -5659,6 +5672,10 @@ def push_set_frame(pSet) -> None:
         _profiles.pop(system, None)   # the profile row is the stale one
         ph = _profile_handle(system, prof)
         _h.combat_set_frame(h, ph, anchor, star)
+    sets = _profile_sets.get(system)
+    if sets is None:
+        sets = _profile_sets[system] = weakref.WeakSet()
+    sets.add(pSet)
 
 
 _SENSOR_DIALS = ("sensorless_range_gu", "cloak_bubble_cap_gu",

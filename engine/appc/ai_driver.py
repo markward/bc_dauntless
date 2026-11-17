@@ -420,22 +420,36 @@ _STOCK_CONDITION_GETSTATUS = _capture_stock_get_status()
 # the reference the effect differential (tests/unit/test_fire_sync_native.py)
 # holds it to. It prints nothing: a per-transition dev log here buried every
 # other diagnostic (test_ai_driver_subsystem_target_sync.py); the AI
-# Inspector reports target_subsystem per ship on demand. A host module
-# without it is a stale build: AttributeError on use (as _aitree below).
+# Inspector reports target_subsystem per ship on demand. Bound through
+# _aitree, the module's one stale-binding helper (defined here, above its
+# first use). The module's `from engine.appc import sensor_media` (top of
+# file) is read only by that frozen oracle sync, which runs with this
+# module's globals; nothing live here uses it (noted here, not on the
+# import line, which Stage 5a's edits surround).
+#
+# The host module's natives (the sync; the AI tree engine's native half,
+# native/src/host/aitree.{h,cc}). A host module without one of its names is
+# a STALE binary, and the contract for that (CLAUDE.md, Build layout) is an
+# AttributeError naming it -- raised on use, so importing this module never
+# fails on it.
 try:
-    import _dauntless_host as _h
+    import _dauntless_host as _host
 except ImportError:  # pragma: no cover - the engine needs the host module
-    _h = None
+    _host = None
 
 
-def _stale_sync(inst):
-    raise AttributeError(
-        "module '_dauntless_host' has no attribute "
-        "'fire_sync_target_subsystem'")
+def _aitree(name):
+    fn = getattr(_host, name, None)
+    if fn is not None:
+        return fn
+
+    def stale(*_a, **_k):
+        raise AttributeError(
+            "module '_dauntless_host' has no attribute %r" % name)
+    return stale
 
 
-_sync_fire_script_target_subsystem = getattr(
-    _h, "fire_sync_target_subsystem", _stale_sync)
+_sync_fire_script_target_subsystem = _aitree("fire_sync_target_subsystem")
 
 
 def _ensure_select_target_initialized(inst) -> None:
@@ -674,27 +688,6 @@ AI_MAX_SLEEP_TICKS = max(0, _env_int("DAUNTLESS_AI_MAX_SLEEP", 4))
 # tests/unit/test_ai_scheduler_invariants.py so the copy cannot silently drift
 # if the tick rate ever changes.
 _TICK_SECONDS = 1.0 / 60.0
-
-# The AI tree engine's native half (native/src/host/aitree.{h,cc}). A host
-# module without one of its names is a STALE binary, and the contract for that
-# (CLAUDE.md, Build layout) is an AttributeError naming it -- raised on use, so
-# importing this module never fails on it.
-try:
-    import _dauntless_host as _host
-except ImportError:  # pragma: no cover - the engine needs the host module
-    _host = None
-
-
-def _aitree(name):
-    fn = getattr(_host, name, None)
-    if fn is not None:
-        return fn
-
-    def stale(*_a, **_k):
-        raise AttributeError(
-            "module '_dauntless_host' has no attribute %r" % name)
-    return stale
-
 
 # _note_due(when): record a node's next-update time during the walk in
 # progress, into the walk's min-due slot (`if when < slot: slot = when`; the

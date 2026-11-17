@@ -468,6 +468,61 @@ def test_session_enters_no_python_frame_when_idle(monkeypatch):
         w.close()
 
 
+class _Polled:
+    """A polled-row stand-in whose `_nslot` names no handle: _part_poll pops
+    it (its row was freed)."""
+
+
+@pytest.mark.parametrize("materialised", [False, True])
+def test_the_part_poll_check_reads_the_weak_dict_in_place(monkeypatch,
+                                                          materialised):
+    """The session's "is anything polled" check reads `_part_polled`'s
+    `data` and `_pending_removals` in place, whether or not CPython has
+    materialised the dictionary's instance dict (3.11 keeps a fresh
+    instance's attributes inline): it never runs
+    WeakValueDictionary.__len__ (Task 8's pin found it doing so every
+    session). Empty: resolve_stale_part_slots is not called; one entry: it
+    is, and its poll pops the dead entry."""
+    import weakref
+    w = fire_diff.World(monkeypatch)
+    # A fresh, empty dictionary for this test (the session reads the global
+    # at each call): materialising the module's own would leave every later
+    # test in the process reading the dict path.
+    monkeypatch.setattr(nc, "_part_polled", weakref.WeakValueDictionary())
+    try:
+        if materialised:
+            vars(nc._part_polled)
+        ph = w.firer.GetPhaserSystem()
+        _h.combat_k1_session_system(ph, 0.0)            # any first work
+        assert len(nc._part_polled.data) == 0
+        entered = []
+
+        def prof(frame, event, arg):
+            if event == "call":
+                entered.append(frame.f_code.co_qualname)
+        old = sys.getprofile()
+
+        def session():
+            del entered[:]
+            sys.setprofile(prof)
+            try:
+                _h.combat_k1_session_system(ph, 0.0)
+            finally:
+                sys.setprofile(old)
+            return list(entered)
+        assert session() == []
+        held = _Polled()
+        nc._part_polled[987654321] = held
+        calls = session()
+        # The check itself ran no Python: __len__ only inside the Python
+        # resolve_stale_part_slots (its own `if _part_polled:`).
+        before = calls[:calls.index("resolve_stale_part_slots")]
+        assert "WeakValueDictionary.__len__" not in before, calls
+        assert len(nc._part_polled) == 0
+    finally:
+        w.close()
+
+
 _CONTEXTS: list = []
 
 

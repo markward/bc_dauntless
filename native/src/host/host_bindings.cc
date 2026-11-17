@@ -8860,17 +8860,17 @@ bool launches_stale(Host& h) {
 }
 
 // A WeakValueDictionary holds an entry: len(data) - len(_pending_removals)
-// when both are exact, else bool(it).
+// when both are exact, else bool(it). The two attributes are read through
+// the generic getattr (owned::plain_attr), not the materialised instance
+// dict: 3.11 keeps a fresh instance's attributes inline, with no dict until
+// something asks for `__dict__`, and reading only the dict sent every
+// session to WeakValueDictionary.__len__ in Python (Stage 5b pin, Task 8).
 bool weak_nonempty(Host& h, PyObject* wvd) {
-    PyObject* d = k0_dict_of(wvd);
-    if (d != nullptr) {
-        PyObject* data = PyDict_GetItemWithError(d, h.s_data);
-        PyObject* removals = data != nullptr ? PyDict_GetItemWithError(d, h.s_pending_removals) : nullptr;
-        if (PyErr_Occurred()) throw py::error_already_set();
-        if (data != nullptr && removals != nullptr && PyDict_CheckExact(data) &&
-            PyList_CheckExact(removals))
-            return PyDict_GET_SIZE(data) - PyList_GET_SIZE(removals) > 0;
-    }
+    Ref data, removals;
+    if (owned::plain_attr(wvd, h.s_data, data) &&
+        owned::plain_attr(wvd, h.s_pending_removals, removals) &&
+        PyDict_CheckExact(data.p) && PyList_CheckExact(removals.p))
+        return PyDict_GET_SIZE(data.p) - PyList_GET_SIZE(removals.p) > 0;
     return truth(wvd);
 }
 
@@ -14150,7 +14150,11 @@ PyObject* item(PyObject* d, PyObject* name) {
 }
 
 // `obj.__dict__["_nslot"]` naming a row of `kind`: its handle, else -1
-// (startfire's reader).
+// (startfire's reader). It reads only an exact instance dict, in place
+// (k0_dict_of): an object whose dict is not an exact one reads -1 here, which
+// every caller takes as "no row" and answers with its counted fallback
+// (hidden_target_row, hidden_frame_row; B13), never a guess (Task 7
+// review, k4).
 std::int64_t row_of(PyObject* obj, cb::Kind kind) {
     return startfire::row_of(startfire::host(), obj, kind);
 }
@@ -14610,7 +14614,13 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
             const cb::SetRow* row = m.set(t.pset_row);
             if (row == nullptr || row->profile == cb::kRefUnrepresentable) return Key::hidden_frame_row;
             // -1: an unmapped set, or a system without a profile, never the
-            // view's (its map has one): another frame.
+            // view's (its map has one): another frame. INVARIANT (our
+            // design): every set of a mapped system names that system's
+            // CURRENT Profile row. A replaced row (a new map object,
+            // resolve.reset_cache) is pushed again to every set that named
+            // the old one (native_combat._profile_handle), so a set of the
+            // view's system never reads -1 or a stale row here (Task 7
+            // review, k1).
             if (row->profile == -1) {
                 *out = 0.0;
                 return std::nullopt;
@@ -15045,11 +15055,7 @@ bool is_a(PyObject* o, PyObject* cls) {
 // attribute (AttributeError); any other error raises.
 bool lookup(PyObject* o, PyObject* name, Ref& out) {
     PyObject* r = nullptr;
-#if PY_VERSION_HEX >= 0x030D0000
-    const int found = PyObject_GetOptionalAttr(o, name, &r);
-#else
-    const int found = _PyObject_LookupAttr(o, name, &r);
-#endif
+    const int found = k1session::lookup_attr(o, name, &r);   // the shared one
     if (found < 0) throw py::error_already_set();
     out = Ref(r);
     return found == 1;
