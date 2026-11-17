@@ -109,6 +109,18 @@ def test_random_add_ai_pushes():
     assert read(r, "ain_ais_shape_ok") == 1
 
 
+def test_random_get_ais_is_a_copy():                    # Task 3 review i5
+    """As PriorityListAI's: an edit of the returned list cannot reach the
+    node's mirrored `_ais` behind its push."""
+    r = RandomAI()
+    a, b = PlainAI(), PlainAI()
+    r.AddAI(a)
+    got = r.GetAIs()
+    assert got == [a] and got is not r._ais
+    got.append(b)
+    assert r._ais == [a] and ids(r, "ain_ais") == [slot(a)]
+
+
 def test_a_malformed_priority_entry_clears_shape_ok():
     p = PriorityListAI()
     a = PlainAI()
@@ -335,6 +347,25 @@ def test_set_ai_and_clear_ai_push_ai_root_and_has_ai():
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-2, 1)
     ship.ClearAI()
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-1, 0)
+
+
+def test_both_ai_root_writes_go_through_the_mirror_write_hook(monkeypatch):
+    """Task 3 review i2: AiRootField's two writes (ai_root, has_ai) are both
+    mirror writes through `_call`, the one hook every field's write takes."""
+    ship = _ship()
+    a = PlainAI(ship)
+    seen = []
+    real = native_combat._call
+
+    def call(obj, fn, *args):
+        seen.append((obj, fn, args[1]))
+        return real(obj, fn, *args)
+    monkeypatch.setattr(native_combat, "_call", call)
+    ship.SetAI(a)
+    fid = native_combat._fid
+    assert [(o, f) for o, f, _k in seen] == [
+        (ship, _h.combat_set_ref), (ship, _h.combat_set_i)]
+    assert [k for _o, _f, k in seen] == [fid("ai_root"), fid("has_ai")]
 
 
 # ── before configure, and the walk's own writes ──────────────────────────────

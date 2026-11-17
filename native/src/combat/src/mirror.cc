@@ -314,6 +314,15 @@ constexpr FieldInfo kInfo[] = {
     {"cond_status", Kind::Condition, FieldType::I},
     {"cond_status_exact", Kind::Condition, FieldType::I},
     {"ai_root", Kind::Object, FieldType::Ref},
+    {"ain_memo_set", Kind::AiNode, FieldType::I},
+    {"ain_memo_fn_addr", Kind::AiNode, FieldType::I},
+    {"ain_memo_key", Kind::AiNode, FieldType::Ids},
+    {"ain_memo_status", Kind::AiNode, FieldType::I},
+    {"ain_arity_set", Kind::AiNode, FieldType::I},
+    {"ain_arity_inst_addr", Kind::AiNode, FieldType::I},
+    {"ain_arity_method_id", Kind::AiNode, FieldType::I},
+    {"ain_arity", Kind::AiNode, FieldType::I},
+    {"ain_select_latched", Kind::AiNode, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -869,6 +878,14 @@ int64_t* iptr(AiNodeRow& r, Field f) {
         case Field::ain_pre_method_id: return &r.ain_pre_method_id;
         case Field::ain_eval_fn_set: return &r.ain_eval_fn_set;
         case Field::ain_eval_fn_addr: return &r.ain_eval_fn_addr;
+        case Field::ain_memo_set: return &r.ain_memo_set;
+        case Field::ain_memo_fn_addr: return &r.ain_memo_fn_addr;
+        case Field::ain_memo_status: return &r.ain_memo_status;
+        case Field::ain_arity_set: return &r.ain_arity_set;
+        case Field::ain_arity_inst_addr: return &r.ain_arity_inst_addr;
+        case Field::ain_arity_method_id: return &r.ain_arity_method_id;
+        case Field::ain_arity: return &r.ain_arity;
+        case Field::ain_select_latched: return &r.ain_select_latched;
         default: return nullptr;
     }
 }
@@ -891,6 +908,7 @@ std::vector<int64_t>* idptr(AiNodeRow& r, Field f) {
         case Field::ain_ais: return &r.ain_ais;
         case Field::ain_ais_priority: return &r.ain_ais_priority;
         case Field::ain_conditions: return &r.ain_conditions;
+        case Field::ain_memo_key: return &r.ain_memo_key;
         default: return nullptr;
     }
 }

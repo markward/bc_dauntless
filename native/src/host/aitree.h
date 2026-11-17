@@ -22,8 +22,8 @@
 // (Task 4). Task 3 (S2): the CONDITION
 // EVALUATION,
 // ai_driver's `_refresh_conditional_status_python`,
-// `_eval_conditional_python` (the memo in `ai.__dict__["_evalfn_cache"]`
-// included) and `_tick_conditional`'s two status reads; ai_driver's public
+// `_eval_conditional_python` (the memo, in the node's row since Stage 5c
+// Task 4, included) and `_tick_conditional`'s two status reads; ai_driver's public
 // names are forwarders into them. Task 4 (S4): the WALK,
 // `_tick_ai_python`, `_dispatch_ai`, every stock `_tick_*` handler and the
 // helpers they call by global name (`_dispatch_priority_child` and its
@@ -140,6 +140,42 @@
 // them from the rows yet: it reads them through Python as before (the
 // walk core, Tasks 5-8, follows the links by handle). A write the walk
 // makes (RandomAI `_current_child`) is PyObject_SetAttr, so it pushes.
+//
+// THE NATIVE MEMOS AND THE SELECTTARGET LATCH (Stage 5c Task 4; spec R8,
+// R14; plan P14; pre-flight PF3, PF10; our design). The EvalFunc memo
+// (ConditionalAI `_evalfn_cache`) and the preprocessor arity cache
+// (PreprocessingAI `_preprocess_arity_cache`) are OWNED by the node's row:
+// the memo as (EvalFunc address, int64 status vector, int64 status), the
+// cache as (instance address, interned method id, arity). The object part
+// is held strongly in the instance's `<name>_keep` slot, so a recorded
+// address cannot be reused while its entry lives. The attributes are views
+// (native_combat.EvalMemoField / ArityCacheField): a read is a fresh
+// `(fn, key tuple, status)` / `(inst, method str, arity)` or AttributeError,
+// a write takes the whole tuple, and a key or status that is not an exact
+// int within int64 stores NO entry (dropping the previous one, as the dict
+// write replaced it), so a bool, float, NaN or str status is never
+// memoised: a lost saving, never a wrong answer. The walk TESTS both in C
+// when `memo_row` admits the node (owned_fast's conditions for the view,
+// the descriptor's main thread, a live row): `cache[0] is fn and cache[1]
+// == key` is the address and the int64s (args that are an exact list or
+// tuple of exact ints are compared in place, with no key tuple built; any
+// other key item is compared as tuple equality compares it, `int == item`),
+// and `cache[0] is not inst or cache[1] != method` is the address and, for
+// an exact str method, ain_pre_method_id (the mirrored
+// `_preprocessing_method`'s id) against the recorded id. It WRITES them
+// into the row in C by the descriptors' rule (write_memo; the arity write
+// only while the method is still the node's `_preprocessing_method`
+// object), else through the attribute. A memo hit runs no Python. The
+// oracle reads and writes through the views (R16), so both walkers keep the
+// same entries. The SelectTarget gate reads the instance's class flag
+// (ain_pre_inst_damage_event, native_combat._damage_event_flag) for the
+// instance it records (ain_pre_inst_addr): 0, nothing is read; 1 (a
+// class-level plain function), 5a's gate until the sentinel
+// `_dauntless_codeaiset_done` reads true, which sets ain_select_latched,
+// and then nothing is read until a `_preprocessing_instance` write clears
+// it; 2 (attributes from a `__getattr__` / non-object `__getattribute__`,
+// as the engine's `_AIScriptInstance`; or a descriptor DamageEvent), or no
+// row: 5a's gate, as Python's, every visit (Task 3 review i1).
 //
 // S4, THE WALK (native App layer Stage 5a Task 6a; spec R1, R8, R9; our
 // design, the SDK references neither ai_driver nor these names). ai_driver's
@@ -278,8 +314,8 @@
 //    the avalanche hash, `((h % 16) + 1) / 16.0`.
 //  - ManagePower (`_dauntless_walk_kind == "manage_power"`), with neither
 //    method shadowed: PS_NORMAL and an interval of 3.0, no Python call.
-// The arity probe and `_preprocess_arity_cache` are unchanged (functools.wraps
-// keeps the SDK signature on our Update).
+// The arity probe is unchanged (functools.wraps keeps the SDK signature on
+// our Update); its cache is the row's since Stage 5c Task 4 (below).
 //
 // THE DEATH CHECK (native App layer Stage 5a Task 1; our design, the SDK
 // cannot see the call). `_dispatch_ai`'s `ship_death._out_of_action(ship)`
@@ -307,9 +343,9 @@
 // The oracle still calls both methods.
 //
 // S2 resolves at call time, through `globals`: `_memoisable_evalfunc`
-// (called on a verdict miss, exactly as Python; the verdict itself is Python's memo in
-// `ai.__dict__["_evalfn_memoisable"]`, so no native memo needs
-// invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
+// (called on a verdict miss, exactly as Python; the verdict itself is
+// Python's, in `ai.__dict__["_evalfn_memoisable"]`, stored with its
+// function, so the row memo needs no invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
 // 6c; spec R1; our design): for a TGCondition (PyObject_TypeCheck,
 // the class taken once and held) the walk runs its body,
 // `return self._status` (Python's own attribute lookup of `_status`), and
@@ -389,6 +425,20 @@
 //    property or class attribute of one of those names is refused at
 //    construction. The walk still reads them through Python (Tasks 5-8
 //    switch it to the rows).
+//  - The native memos (Stage 5c Task 4; spec R8, plan P14): a memo key or
+//    status that is not an exact int within int64 stores no entry (before,
+//    bool / float / str / None keys were memoised, a NaN hitting only as
+//    the same object), and an arity entry's method is the interned exact
+//    str, so a str-subclass method name compares as the exact str does.
+//    Both walkers write through the same rule, so they agree; the
+//    EvalFunc / probe runs again where it would have hit.
+//  - The SelectTarget latch (Stage 5c Task 4; spec R14): the gate's
+//    DamageEvent test is decided from the instance's CLASS when the
+//    instance is bound, so an instance-level DamageEvent (in its own
+//    __dict__) is not seen, and once latched (the sentinel read true) the
+//    walk reads nothing for the gate: the sentinel is trusted to be only
+//    ever set (ai_driver.py sets it; the SDK never assigns DamageEvent or
+//    `pCodeAI = None`). The oracle still evaluates the gate every visit.
 //  - The walk's builtins (`id`, `len`, `isinstance`, `type`, `range`,
 //    `float`, `sum`, `getattr`, `callable`, TypeError/ValueError in the arity
 //    probe's except) likewise, and so is the `(TypeError, ValueError)` tuple.

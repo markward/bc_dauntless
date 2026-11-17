@@ -2525,6 +2525,9 @@ class PresenceField(NativeField):
 #: to any later push of the same name. Only an exact str is interned; the
 #: table grows by one per distinct method name (a handful in the SDK).
 _method_ids: dict = {}
+#: The same table by id (Stage 5c Task 4: the arity cache's view reads the
+#: name back). Appended with `_method_ids`, never otherwise changed.
+_method_names: list = []
 
 
 def _method_id(value) -> int:
@@ -2535,6 +2538,7 @@ def _method_id(value) -> int:
     i = _method_ids.get(value)
     if i is None:
         i = _method_ids[value] = len(_method_ids)
+        _method_names.append(value)
     return i
 
 
@@ -2644,21 +2648,84 @@ class AiChildList(_MirroredMulti):
         return (handles, prios, ok, id(value))
 
 
+_NO_CLASS_ATTR = object()
+_OBJECT_GETATTRIBUTE = object.__dict__["__getattribute__"]
+
+
+def _class_attr(cls, name):
+    """`name` as the first class in `cls`'s MRO defines it (no descriptor
+    is invoked, no Python runs), or _NO_CLASS_ATTR."""
+    for klass in cls.__mro__:
+        d = klass.__dict__
+        if name in d:
+            return d[name]
+    return _NO_CLASS_ATTR
+
+
+#: ain_pre_inst_damage_event's three values (Stage 5c Task 4, spec R14).
+DAMAGE_EVENT_NONE = 0       # nothing callable: the walk reads nothing
+DAMAGE_EVENT_CLASS = 1      # a class-level callable: gate, then latch
+DAMAGE_EVENT_ASK = 2        # decided by Python on every visit
+
+
+def _damage_event_flag(value) -> int:
+    """What the SelectTarget gate's first test, `callable(getattr(inst,
+    "DamageEvent", None))`, is for `value`, decided from its CLASS at the
+    write (Stage 5c Tasks 3-4, spec R14; Task 3 review i1; our design):
+
+    - DAMAGE_EVENT_ASK when the class answers attributes through code: a
+      `__getattr__` anywhere in its MRO, or a `__getattribute__` that is
+      not object's (the engine's `_AIScriptInstance` answers every public
+      name, DamageEvent and pCodeAI included, through its catch-all
+      `__getattr__`), or when its DamageEvent is a descriptor other than a
+      plain function (a staticmethod, a property: what the read returns is
+      the descriptor's to say). The walk then evaluates the gate as Python
+      does, every visit.
+    - DAMAGE_EVENT_CLASS when the class defines DamageEvent as a plain
+      function, or as a callable that is not a descriptor.
+    - DAMAGE_EVENT_NONE when it defines no DamageEvent, or a non-callable
+      one that is not a descriptor.
+
+    Accepted divergence (R14): an instance-level DamageEvent (in the
+    instance's own __dict__) is not seen."""
+    cls = type(value)
+    if (_class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE
+            or _class_attr(cls, "__getattr__") is not _NO_CLASS_ATTR):
+        return DAMAGE_EVENT_ASK
+    attr = _class_attr(cls, "DamageEvent")
+    if attr is _NO_CLASS_ATTR:
+        return DAMAGE_EVENT_NONE
+    if type(attr) is _FUNCTION_TYPE:
+        return DAMAGE_EVENT_CLASS
+    if _class_attr(type(attr), "__get__") is not _NO_CLASS_ATTR:
+        return DAMAGE_EVENT_ASK
+    return DAMAGE_EVENT_CLASS if callable(attr) else DAMAGE_EVENT_NONE
+
+
+_FUNCTION_TYPE = type(_damage_event_flag)
+
+
 class ScriptInstanceField(_MirroredMulti):
     """PreprocessingAI `_preprocessing_instance` (Stage 5c Task 3): whether
-    it is set (not None), its `id()` (0 for None) and whether its TYPE
-    defines a callable DamageEvent (`callable(getattr(type(inst),
-    "DamageEvent", None))`, decided at the write; spec R14: an
-    instance-level DamageEvent is not seen)."""
+    it is set (not None), its `id()` (0 for None) and what the SelectTarget
+    gate's DamageEvent test is for its CLASS (`_damage_event_flag`, decided
+    at the write; spec R14: an instance-level DamageEvent is not seen).
+    Every write also clears the walk's SelectTarget latch
+    (ain_select_latched; Stage 5c Task 4, pre-flight PF10): a new instance
+    is gated afresh. The latch is the walk's own, so the audit does not
+    compare it."""
 
     _slots = (("ain_pre_inst_set", "i"), ("ain_pre_inst_addr", "i"),
               ("ain_pre_inst_damage_event", "i"))
 
     def _values(self, value) -> tuple:
         if value is None:
-            return (0, 0, 0)
-        damage = callable(getattr(type(value), "DamageEvent", None))
-        return (1, id(value), 1 if damage else 0)
+            return (0, 0, DAMAGE_EVENT_NONE)
+        return (1, id(value), _damage_event_flag(value))
+
+    def _push_values(self, obj, h, vals) -> None:
+        super()._push_values(obj, h, vals)
+        _call(obj, _h.combat_set_i, h, _fid("ain_select_latched"), 0)
 
 
 class MethodNameField(_MirroredMulti):
@@ -2697,6 +2764,184 @@ class ConditionStatusField(_MirroredMulti):
         return (0, 0)
 
 
+# ── The AI node table's native memos (native App layer Stage 5c Task 4) ────
+# Spec R8 (our design). The EvalFunc memo and the preprocessor arity cache
+# live in the node's AiNode row, which is their only copy (OWNED): the walk
+# tests and writes them in C. The object an entry names (the EvalFunc, the
+# preprocessing instance) is held strongly in the instance's
+# `<name>_keep` slot, so the address the row records cannot be reused while
+# the entry lives; a native hit is then address-equal plus key-equal, which
+# is exactly the oracle's `cache[0] is fn and cache[1] == key` (and
+# `cache[0] is not inst or cache[1] != method`). The attribute is a view:
+# a read returns a fresh tuple or raises AttributeError (no entry); a write
+# takes the whole tuple, and one whose parts the row cannot hold stores NO
+# entry (the previous one is dropped too, as the dict write replaced it;
+# plan P14). Both walkers read and write through the view (R16), so they
+# keep the same entries.
+
+
+def _exact_int64(v) -> bool:
+    return type(v) is int and -_INT64_LIMIT <= v < _INT64_LIMIT
+
+
+def _store_memo_queued(obj, arg) -> None:
+    field, value = arg
+    field._store(obj, value)
+
+
+class _OwnedMemo(_OwnedAggregate):
+    """What EvalMemoField and ArityCacheField share. A subclass names its
+    row slots (`_set_key`, then `_slots`: ((key, how), ...), how "i" or
+    "ids") and `_entry(value)`: (held object, slot values) or None for no
+    entry; `_view(held, row values)` builds the read. With no row (or the
+    mirror off) the value sits in __dict__ as written (an entry) or is
+    absent (no entry)."""
+
+    _total = True
+    _set_key = ""
+    _slots: tuple = ()
+
+    def __init__(self) -> None:
+        super().__init__(None, key=self._set_key)
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._keep = name + "_keep"
+
+    def _validate(self, value):
+        if type(value) is not tuple or len(value) != 3:
+            raise TypeError("%s takes a 3-tuple, not %r"
+                            % (self._name, type(value).__name__))
+        return value
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        if _enabled:
+            h = d.get("_nslot")
+            if h is not None:
+                try:
+                    return self._row_value(d, h)
+                except ValueError:
+                    pass            # a stale handle: the dict copy, if any
+        try:
+            return d[self._name]
+        except KeyError:
+            return self._off_row(d)
+
+    def _store(self, obj, value) -> None:
+        d = obj.__dict__
+        h = d.get("_nslot") if _enabled else None
+        if h is None:
+            if self._entry(value) is None:
+                d.pop(self._name, None)
+            else:
+                d[self._name] = value
+        elif _get_ident() != _MAIN_IDENT:
+            _queue_push(obj, _store_memo_queued, (self, value), self._name)
+        else:
+            self._write(obj, h, value)
+
+    def _write(self, obj, h, value) -> None:
+        entry = self._entry(value)
+        d = obj.__dict__
+        set_fid = _fid(self._set_key)
+        if entry is None:
+            _h.combat_set_i(h, set_fid, 0)
+            d.pop(self._keep, None)
+            return
+        held, vals = entry
+        for (key, how), v in zip(self._slots, vals):
+            if how == "ids":
+                _h.combat_set_ids(h, _fid(key), v)
+            else:
+                _h.combat_set_i(h, _fid(key), v)
+        _h.combat_set_i(h, set_fid, 1)
+        d[self._keep] = held        # the address's liveness
+
+    def _row_value(self, d, h):
+        """The view from row `h` (ValueError: stale), or AttributeError."""
+        if _h.combat_get_scalar(h, _fid(self._set_key),
+                                _push_code("PUSH_INT")) == 0:
+            raise AttributeError(self._name)
+        vals = []
+        for key, how in self._slots:
+            if how == "ids":
+                vals.append(_h.combat_get_ids(h, _fid(key)))
+            else:
+                vals.append(_h.combat_get_scalar(h, _fid(key),
+                                                 _push_code("PUSH_INT")))
+        return self._view(d[self._keep], vals)
+
+    def _read(self, h):
+        raise TypeError("%s reads through _row_value" % self._name)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            try:
+                d[self._name] = self._row_value(d, h)
+            except AttributeError:
+                pass                # no entry: nothing to hand back
+        d.pop(self._keep, None)
+
+    def _release(self, obj, h) -> None:
+        obj.__dict__.pop(self._name, None)
+
+
+class EvalMemoField(_OwnedMemo):
+    """ConditionalAI `_evalfn_cache`, `(eval_fn, key, status)` (Stage 5c
+    Task 4, spec R8, plan P14): ain_memo_fn_addr `id(eval_fn)` (eval_fn
+    held in `_evalfn_cache_keep`), ain_memo_key the key's ints,
+    ain_memo_status the status. An entry is stored only when the key is
+    an exact tuple of exact ints within int64 and the status an exact int
+    within int64; a bool, a float, a str, None or a bigger int stores no
+    entry (both walkers then call the EvalFunc again next time: a lost
+    saving, never a wrong answer). The read returns
+    `(eval_fn, key tuple, status)`."""
+
+    _set_key = "ain_memo_set"
+    _slots = (("ain_memo_fn_addr", "i"), ("ain_memo_key", "ids"),
+              ("ain_memo_status", "i"))
+
+    def _entry(self, value):
+        fn, key, status = value
+        if (type(key) is not tuple or not _exact_int64(status)
+                or not all(_exact_int64(a) for a in key)):
+            return None
+        return fn, (id(fn), list(key), status)
+
+    def _view(self, held, vals):
+        return (held, tuple(vals[1]), vals[2])
+
+
+class ArityCacheField(_OwnedMemo):
+    """PreprocessingAI `_preprocess_arity_cache`, `(inst, method, arity)`
+    (Stage 5c Task 4, spec R8): ain_arity_inst_addr `id(inst)` (inst held
+    in `_preprocess_arity_cache_keep`), ain_arity_method_id the method
+    name's id in the append-only table `_preprocessing_method` uses
+    (`_method_id`), ain_arity the arity. A str method is interned as an
+    exact str (`str.__str__`, which runs no override); an entry is stored
+    only for a str method and an exact int arity within int64 (the probe
+    only ever writes those: `getattr(inst, method)` refuses a non-str
+    first). The read returns `(inst, method, arity)` with the interned
+    exact str, which compares equal to the name it was written for."""
+
+    _set_key = "ain_arity_set"
+    _slots = (("ain_arity_inst_addr", "i"), ("ain_arity_method_id", "i"),
+              ("ain_arity", "i"))
+
+    def _entry(self, value):
+        inst, method, arity = value
+        if not isinstance(method, str) or not _exact_int64(arity):
+            return None
+        return inst, (id(inst), _method_id(str.__str__(method)), arity)
+
+    def _view(self, held, vals):
+        return (held, _method_names[vals[1]], vals[2])
+
+
 class AiRootField(NativeRefField):
     """ShipClass `_ai` (Stage 5c Task 3, spec R11, plan P10): one write
     pushes the root's AiNode handle (`ai_root`: -1 None, -2 an AI with no
@@ -2708,7 +2953,7 @@ class AiRootField(NativeRefField):
         super().__init__("AiNode", key="ai_root")
 
     def _push(self, obj, h, value) -> None:
-        _h.combat_set_ref(h, _fid("ai_root"), self._ref(value))
+        _call(obj, _h.combat_set_ref, h, _fid("ai_root"), self._ref(value))
         _call(obj, _h.combat_set_i, h, _fid("has_ai"),
               0 if value is None else 1)
 

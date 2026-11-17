@@ -1655,15 +1655,28 @@ class ScriptedPre(Pre):
         return None
 
 
+class SelectShapedPre(ScriptedPre):
+    """A ScriptedPre that is SelectTarget-shaped by its CLASS: a callable
+    DamageEvent (and the bound pCodeAI every Pre has). Stage 5c Task 4
+    (spec R14): the walk decides the SelectTarget gate's first test from
+    the instance's class when the instance is bound, so an instance-level
+    DamageEvent assigned after the bind is not seen (the accepted
+    divergence, pinned in tests/unit/test_ai_node_memos.py)."""
+
+    def DamageEvent(self, pEvent):
+        return None
+
+
 def _sleaf(ship, name, results=(US_ACTIVE,), owner=None, **kw):
     node = _ai().PlainAI_Create(ship, name)
     node._script_instance = ScriptedLeaf(node, results, owner, **kw)
     return node
 
 
-def _spre(ship, name, results, contained=None, owner=None, **kw):
+def _spre(ship, name, results, contained=None, owner=None, cls=None, **kw):
     node = _ai().PreprocessingAI_Create(ship, name)
-    node._preprocessing_instance = ScriptedPre(node, results, owner, **kw)
+    node._preprocessing_instance = (cls or ScriptedPre)(node, results, owner,
+                                                        **kw)
     node._preprocessing_method = "PreUpdate"
     if contained is not None:
         node.SetContainedAI(contained)
@@ -2102,12 +2115,11 @@ def _sink_scene(patched=None, breakdown=False):
         _install(s2, builder)
 
         s3 = _ship("K")
+        # SelectTarget-shaped by its class (a callable DamageEvent, a bound
+        # pCodeAI), so _ensure_select_target_initialized is called.
         skip = _spre(s3, "Skip", [0, 1, 1, 0], _plist(s3, "SkipInner", (
             1, _sleaf(s3, "SkipLeaf", owner=owner, interval=0.03))),
-            owner=owner, interval=0.04)
-        # SelectTarget-shaped (a callable DamageEvent, a bound pCodeAI), so
-        # _ensure_select_target_initialized is called; sentinel unset.
-        skip._preprocessing_instance.DamageEvent = lambda pEvent: None
+            owner=owner, interval=0.04, cls=SelectShapedPre)
         _install(s3, _plist(s3, "KRoot", (1, skip)))
 
         s4 = _ship("N")

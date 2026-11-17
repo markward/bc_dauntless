@@ -711,7 +711,7 @@ def _eval_conditional_python(ai, eval_fn, args):
     itself -- _refresh_conditional_status has the full version.
     """
     key = tuple(args)
-    cache = ai.__dict__.get("_evalfn_cache")
+    cache = getattr(ai, "_evalfn_cache", None)
     if cache is not None and cache[0] is eval_fn and cache[1] == key:
         return cache[2]
     raised = False
@@ -746,7 +746,7 @@ def _eval_conditional_python(ai, eval_fn, args):
     # test_a_raising_evalfunc_is_retried_rather_than_pinned_dormant.
     if verdict[1] and not raised and all(
             type(a) in _MEMO_KEY_TYPES for a in args):
-        ai.__dict__["_evalfn_cache"] = (eval_fn, key, status)
+        ai._evalfn_cache = (eval_fn, key, status)
     return status
 
 
@@ -1007,7 +1007,7 @@ def _tick_preprocessing(ai: PreprocessingAI, game_time: float) -> int:
     # is 0-arg (synthetic test fixtures and simpler preprocessors).
     # Use __dict__.get to bypass TGObject.__getattr__ returning a _Stub
     # for missing attrs.
-    cache = ai.__dict__.get("_preprocess_arity_cache")
+    cache = getattr(ai, "_preprocess_arity_cache", None)
     if cache is None or cache[0] is not inst or cache[1] != method:
         bound = getattr(inst, method)
         try:

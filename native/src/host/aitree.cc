@@ -85,6 +85,7 @@ struct Names {
     PyObject* memoisable;           // "_memoisable_evalfunc"
     PyObject* memo_key_types;       // "_MEMO_KEY_TYPES"
     PyObject* evalfn_cache;         // "_evalfn_cache"
+    PyObject* evalfn_cache_keep;    // "_evalfn_cache_keep"
     PyObject* evalfn_memoisable;    // "_evalfn_memoisable"
     // S4, the walk.
     PyObject* get_ship;              // "GetShip"
@@ -117,6 +118,7 @@ struct Names {
     PyObject* pcodeai;               // "pCodeAI"
     PyObject* ensure_select;         // "_ensure_select_target_initialized"
     PyObject* arity_cache;           // "_preprocess_arity_cache"
+    PyObject* arity_cache_keep;      // "_preprocess_arity_cache_keep"
     PyObject* inspect;               // "inspect"
     PyObject* signature;             // "signature"
     PyObject* parameters;            // "parameters"
@@ -213,6 +215,7 @@ const Names* names() {
         {&n->memoisable, "_memoisable_evalfunc"},
         {&n->memo_key_types, "_MEMO_KEY_TYPES"},
         {&n->evalfn_cache, "_evalfn_cache"},
+        {&n->evalfn_cache_keep, "_evalfn_cache_keep"},
         {&n->evalfn_memoisable, "_evalfn_memoisable"},
         {&n->get_ship, "GetShip"},
         {&n->dispatch_by_type, "_DISPATCH_BY_TYPE"},
@@ -244,6 +247,7 @@ const Names* names() {
         {&n->pcodeai, "pCodeAI"},
         {&n->ensure_select, "_ensure_select_target_initialized"},
         {&n->arity_cache, "_preprocess_arity_cache"},
+        {&n->arity_cache_keep, "_preprocess_arity_cache_keep"},
         {&n->inspect, "inspect"},
         {&n->signature, "signature"},
         {&n->parameters, "parameters"},
@@ -667,6 +671,129 @@ int owned_set(PyObject* node, PyObject* name, PyObject* value) {
     }
     ++g_owned_counts[3];
     return PyObject_SetAttr(node, name, value);
+}
+
+// The native memos (Stage 5c Task 4, spec R8, R14; our design). The
+// EvalFunc memo and the arity cache are OWNED by the node's row: the
+// attributes `_evalfn_cache` / `_preprocess_arity_cache` are views
+// (native_combat.EvalMemoField / ArityCacheField). The walk TESTS them in
+// C from the row (a hit runs no Python and builds no tuple) and WRITES
+// them through the attribute, the descriptor deciding what the row can
+// hold (a write follows an EvalFunc call or a signature probe, so Python
+// is running there anyway; one rule, kept in one place). The same row
+// check gates the SelectTarget latch. `memo_row` answers whether the row
+// arm applies to `node`: owned_fast's conditions for the attribute (a live
+// mirror, a plain instance dict, object's __getattribute__, the type's
+// attribute IS the descriptor), the descriptor's main thread, and a live
+// AiNode row. 1 with *h, 0 the attribute decides, -1 with an error.
+OwnedSlot g_memo_slots[] = {
+    {"ConditionalAI", &Names::evalfn_cache, dauntless::combat::Field::ain_memo_set,
+     kOwnedInt},
+    {"PreprocessingAI", &Names::arity_cache, dauntless::combat::Field::ain_arity_set,
+     kOwnedInt},
+};
+enum MemoSlot { kEvalMemo = 0, kArityCache = 1 };
+
+int memo_row(MemoSlot which, const Names* n, PyObject* node, long long* h) {
+    const int fast = owned_fast(g_memo_slots[which], n, node, h);
+    if (fast <= 0) return fast;
+    const int main = on_descriptor_main_thread();
+    if (main <= 0) return main;
+    return dauntless::combat::mirror().ai_node(*h) != nullptr ? 1 : 0;
+}
+
+// The row's AiNode fields for a handle memo_row admitted (nullptr: the row
+// went stale since, e.g. a forget_rows inside Python the walk just ran).
+const dauntless::combat::AiNodeRow* memo_node(long long h) {
+    return dauntless::combat::mirror().ai_node(h);
+}
+
+// An object's address as the row records `id()`.
+std::int64_t addr_of(PyObject* o) {
+    return static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(o));
+}
+
+// An exact int within int64: true with *v.
+bool exact_int64(PyObject* o, long long* v) {
+    if (!PyLong_CheckExact(o)) return false;
+    int overflow = 0;
+    *v = PyLong_AsLongLongAndOverflow(o, &overflow);
+    return overflow == 0;
+}
+
+// The keep slot `key` of a node memo_row admitted: `held` stored, or
+// (nullptr) deleted, in the instance dict, as _OwnedMemo._write does it
+// last. Replacing or deleting the old entry releases its object here, where
+// the descriptor's dict write releases it. 0 / -1.
+int set_keep(PyObject* node, PyObject* key, PyObject* held) {
+    PyObject* d = k1_built_dict(node);
+    if (d == nullptr) {
+        PyErr_SetString(PyExc_SystemError, "aitree: a memo node lost its instance dict");
+        return -1;
+    }
+    if (held != nullptr) return PyDict_SetItem(d, key, held);
+    if (PyDict_DelItem(d, key) < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_KeyError)) return -1;
+        PyErr_Clear();
+    }
+    return 0;
+}
+
+// `ai._evalfn_cache = (eval_fn, key, status)` (Stage 5c Task 4): straight
+// into the row, by EvalMemoField._write's rule, when memo_row admits the
+// node (an entry only for a key of exact ints within int64 and such a
+// status; anything else clears the entry, plan P14); else through the
+// attribute. `keyv` is the key when `key` is nullptr (the row arm copied
+// it out of the args), else `key` is the key tuple. No Python runs on the
+// row path but the old keep's release. 0 / -1.
+int write_memo(const Names* n, PyObject* ai, PyObject* eval_fn,
+               const std::vector<std::int64_t>& keyv, PyObject* key, PyObject* status) {
+    namespace cb = dauntless::combat;
+    long long h = 0;
+    const int row = memo_row(kEvalMemo, n, ai, &h);
+    if (row < 0) return -1;
+    if (row) {
+        std::vector<std::int64_t> ints;
+        long long st = 0;
+        bool held = exact_int64(status, &st);
+        if (key == nullptr) {
+            ints = keyv;
+        } else {
+            const Py_ssize_t len = PyTuple_GET_SIZE(key);
+            ints.reserve(static_cast<size_t>(len));
+            for (Py_ssize_t i = 0; i < len && held; ++i) {
+                long long v = 0;
+                held = exact_int64(PyTuple_GET_ITEM(key, i), &v);
+                ints.push_back(v);
+            }
+        }
+        try {
+            if (held) {
+                cb::mirror().set_i(h, cb::Field::ain_memo_fn_addr, addr_of(eval_fn));
+                cb::mirror().set_ids(h, cb::Field::ain_memo_key, ints);
+                cb::mirror().set_i(h, cb::Field::ain_memo_status, st);
+            }
+            cb::mirror().set_i(h, cb::Field::ain_memo_set, held ? 1 : 0);
+        } catch (const std::exception& e) {
+            PyErr_Format(PyExc_ValueError, "aitree: the memo's row: %s", e.what());
+            return -1;
+        }
+        return set_keep(ai, n->evalfn_cache_keep, held ? eval_fn : nullptr);
+    }
+    Ref t;
+    if (key == nullptr) {
+        t = Ref(PyTuple_New(static_cast<Py_ssize_t>(keyv.size())));
+        if (!t) return -1;
+        for (size_t i = 0; i < keyv.size(); ++i) {
+            PyObject* v = PyLong_FromLongLong(keyv[i]);
+            if (v == nullptr) return -1;
+            PyTuple_SET_ITEM(t.get(), static_cast<Py_ssize_t>(i), v);
+        }
+        key = t.get();
+    }
+    Ref entry(PyTuple_Pack(3, eval_fn, key, status));
+    if (!entry) return -1;
+    return PyObject_SetAttr(ai, n->evalfn_cache, entry.get());
 }
 
 // `getattr(node, name, dflt)` for an owned node scalar (owned_get; an
@@ -1314,31 +1441,99 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
         ~Frame() { release(); }
     } f;
     bool raised = false;
-    // key = tuple(args)
-    f.key = Ref(PySequence_Tuple(args));
-    if (!f.key) return nullptr;
-    // cache = ai.__dict__.get("_evalfn_cache")
-    f.cache = Ref(own_dict_get(ai, n->evalfn_cache, n));
-    if (!f.cache) return nullptr;
-    // if cache is not None and cache[0] is eval_fn and cache[1] == key:
-    //     return cache[2]
-    if (f.cache.get() != Py_None) {
-        bool same_fn;
-        {
-            Ref c0(subscript(f.cache.get(), 0, n->zero));
-            if (!c0) return nullptr;
-            same_fn = c0.get() == eval_fn;
+    // The memo's row arm (Stage 5c Task 4, spec R8): the view's entry is
+    // the row's, so `cache[0] is eval_fn` is the recorded address against
+    // eval_fn's (the keep holds the function: the address is not reused
+    // while the entry lives) and `cache[1] == key` compares the recorded
+    // int64 statuses with the key, element by element as tuple equality
+    // does. Args that are an exact list or tuple of exact ints within
+    // int64 are copied out here, before anything runs, and no key tuple is
+    // built unless an entry is written: `tuple(args)` of those runs no
+    // Python, so when it is taken cannot be seen. Our design.
+    long long h = 0;
+    const int row = memo_row(kEvalMemo, n, ai, &h);
+    if (row < 0) return nullptr;
+    std::vector<std::int64_t> keyv;
+    bool key_ints = false;
+    if (row && (PyList_CheckExact(args) || PyTuple_CheckExact(args))) {
+        const Py_ssize_t len = PySequence_Fast_GET_SIZE(args);
+        PyObject** items = PySequence_Fast_ITEMS(args);
+        key_ints = true;
+        keyv.reserve(static_cast<size_t>(len));
+        for (Py_ssize_t i = 0; i < len && key_ints; ++i) {
+            if (!PyLong_CheckExact(items[i])) {
+                key_ints = false;
+                break;
+            }
+            int overflow = 0;
+            const long long v = PyLong_AsLongLongAndOverflow(items[i], &overflow);
+            if (overflow != 0) key_ints = false;
+            else keyv.push_back(v);
         }
-        if (same_fn) {
-            Ref c1(subscript(f.cache.get(), 1, n->one));
-            if (!c1) return nullptr;
-            const int eq = compare_owned(std::move(c1), Ref(Py_NewRef(f.key.get())), Py_EQ);
-            if (eq < 0) return nullptr;
+    }
+    // key = tuple(args)
+    if (!key_ints) {
+        f.key = Ref(PySequence_Tuple(args));
+        if (!f.key) return nullptr;
+    }
+    if (row) {
+        // if cache is not None and cache[0] is eval_fn and cache[1] == key:
+        //     return cache[2]
+        const dauntless::combat::AiNodeRow* r = memo_node(h);
+        if (r != nullptr && r->ain_memo_set && r->ain_memo_fn_addr == addr_of(eval_fn)) {
+            // Copied: comparing a non-int key item may run Python.
+            const std::vector<std::int64_t> stored = r->ain_memo_key;
+            const std::int64_t status = r->ain_memo_status;
+            int eq = 1;
+            if (key_ints) {
+                eq = stored == keyv ? 1 : 0;
+            } else {
+                const Py_ssize_t klen = PyTuple_GET_SIZE(f.key.get());
+                const Py_ssize_t slen = static_cast<Py_ssize_t>(stored.size());
+                for (Py_ssize_t i = 0; i < klen && i < slen && eq; ++i) {
+                    PyObject* item = PyTuple_GET_ITEM(f.key.get(), i);
+                    if (PyLong_CheckExact(item)) {
+                        int overflow = 0;
+                        const long long v = PyLong_AsLongLongAndOverflow(item, &overflow);
+                        eq = overflow == 0 && v == stored[static_cast<size_t>(i)];
+                    } else {
+                        Ref sv(PyLong_FromLongLong(stored[static_cast<size_t>(i)]));
+                        if (!sv) return nullptr;
+                        eq = PyObject_RichCompareBool(sv.get(), item, Py_EQ);
+                        if (eq < 0) return nullptr;
+                    }
+                }
+                if (eq) eq = klen == slen;
+            }
             if (eq) {
-                Ref hit(subscript(f.cache.get(), 2, n->two));
-                if (!hit) return nullptr;
                 f.release();
-                return hit.steal();
+                return PyLong_FromLongLong(status);
+            }
+        }
+    } else {
+        // cache = getattr(ai, "_evalfn_cache", None)
+        f.cache = Ref(getattr_or(ai, n->evalfn_cache, Py_None));
+        if (!f.cache) return nullptr;
+        // if cache is not None and cache[0] is eval_fn and cache[1] == key:
+        //     return cache[2]
+        if (f.cache.get() != Py_None) {
+            bool same_fn;
+            {
+                Ref c0(subscript(f.cache.get(), 0, n->zero));
+                if (!c0) return nullptr;
+                same_fn = c0.get() == eval_fn;
+            }
+            if (same_fn) {
+                Ref c1(subscript(f.cache.get(), 1, n->one));
+                if (!c1) return nullptr;
+                const int eq = compare_owned(std::move(c1), Ref(Py_NewRef(f.key.get())), Py_EQ);
+                if (eq < 0) return nullptr;
+                if (eq) {
+                    Ref hit(subscript(f.cache.get(), 2, n->two));
+                    if (!hit) return nullptr;
+                    f.release();
+                    return hit.steal();
+                }
             }
         }
     }
@@ -1410,7 +1605,9 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
     }
     // if verdict[1] and not raised and all(type(a) in _MEMO_KEY_TYPES
     //                                      for a in args):
-    //     ai.__dict__["_evalfn_cache"] = (eval_fn, key, status)
+    //     ai._evalfn_cache = (eval_fn, key, status)
+    // (write_memo: into the row by the descriptor's rule, or through the
+    // attribute.)
     int memoise;
     {
         Ref v1(subscript(f.verdict.get(), 1, n->one));
@@ -1421,11 +1618,9 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
     if (memoise && !raised) {
         memoise = all_key_types(args, g, n);
         if (memoise < 0) return nullptr;
-        if (memoise) {
-            Ref entry(PyTuple_Pack(3, eval_fn, f.key.get(), f.status.get()));
-            if (!entry) return nullptr;
-            if (own_dict_set(ai, n->evalfn_cache, entry.get(), n) < 0) return nullptr;
-        }
+        if (memoise &&
+            write_memo(n, ai, eval_fn, keyv, f.key.get(), f.status.get()) < 0)
+            return nullptr;
     }
     // return status
     Ref ret(Py_NewRef(f.status.get()));
@@ -3793,7 +3988,28 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     }
     // if callable(getattr(inst, "DamageEvent", None)) and getattr(inst, "pCodeAI", None) is not None:
     //     _ensure_select_target_initialized(inst)
-    {
+    // Stage 5c Task 4 (spec R14; our design): the row's class flag for this
+    // very instance (ain_pre_inst_addr is `inst`'s address) decides first.
+    // DAMAGE_EVENT_NONE: the test is false, nothing is read.
+    // DAMAGE_EVENT_CLASS: once the sentinel read true the latch is set, and
+    // while it is set nothing is read (the sentinel is only ever set, and
+    // the first test is the class's own function); any write of
+    // `_preprocessing_instance` clears it. DAMAGE_EVENT_ASK (attributes
+    // from a __getattr__ / __getattribute__, or a descriptor DamageEvent),
+    // or no row: the gate runs as Python's, every visit.
+    long long h = 0;
+    int pre_row = memo_row(kArityCache, n, ai, &h);
+    if (pre_row < 0) return nullptr;
+    std::int64_t damage_flag = -1;  // -1: the row does not decide
+    if (pre_row) {
+        const dauntless::combat::AiNodeRow* r = memo_node(h);
+        if (r != nullptr && r->ain_pre_inst_set && r->ain_pre_inst_addr == addr_of(f.inst.get())) {
+            damage_flag = r->ain_pre_inst_damage_event;
+            if (damage_flag == 1 && r->ain_select_latched) damage_flag = 0;
+            if (damage_flag != 0 && damage_flag != 1) damage_flag = -1;
+        }
+    }
+    if (damage_flag != 0) {
         int go;
         {
             Ref de(getattr_or(f.inst.get(), n->damage_event, Py_None));
@@ -3814,6 +4030,22 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             const int t = PyObject_IsTrue(done.get());
             if (t < 0) return nullptr;
             go = !t;
+            if (t && damage_flag == 1) {
+                // Latch: the row is looked up again (the reads above may
+                // have run Python) and still names this instance.
+                const int again = memo_row(kArityCache, n, ai, &h);
+                if (again < 0) return nullptr;
+                const dauntless::combat::AiNodeRow* r = again ? memo_node(h) : nullptr;
+                if (r != nullptr && r->ain_pre_inst_addr == addr_of(f.inst.get()) &&
+                    r->ain_pre_inst_damage_event == 1) {
+                    try {
+                        dauntless::combat::mirror().set_i(
+                            h, dauntless::combat::Field::ain_select_latched, 1);
+                    } catch (const std::exception&) {
+                        // A stale handle: not latched; the gate runs again.
+                    }
+                }
+            }
         }
         if (go) {
             Ref fn(load_global(c.g, n->ensure_select));
@@ -3828,21 +4060,46 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     if (ws_append(&WalkState::reached, ai) < 0) return nullptr;
     // _queue_got_focus(ai)
     if (queue_got_focus_stmt(c, ai) < 0) return nullptr;
-    // cache = ai.__dict__.get("_preprocess_arity_cache")
-    f.cache = Ref(obj_dict_get(ai, n->arity_cache, nullptr, n));
-    if (!f.cache) return nullptr;
+    // cache = getattr(ai, "_preprocess_arity_cache", None)
     // if cache is None or cache[0] is not inst or cache[1] != method:
-    int miss = f.cache.get() == Py_None;
-    if (!miss) {
-        Ref c0(subscript(f.cache.get(), 0, n->zero));
-        if (!c0) return nullptr;
-        miss = c0.get() != f.inst.get();
+    // The row arm (Stage 5c Task 4, spec R8; our design): the view's entry
+    // is the row's, so `cache[0] is not inst` is the recorded address
+    // against inst's (the keep holds the instance) and, for an exact str
+    // method, `cache[1] != method` is the recorded name id against the
+    // mirrored `_preprocessing_method`'s (ain_pre_method_id, the same
+    // append-only table; the local `method` is that attribute, read above
+    // with no Python between). A hit reads the arity from the row. Any
+    // other method, or no row: the attribute and Python's comparisons.
+    int miss = -1;
+    pre_row = PyUnicode_CheckExact(f.method.get()) ? memo_row(kArityCache, n, ai, &h) : 0;
+    if (pre_row < 0) return nullptr;
+    if (pre_row) {
+        const dauntless::combat::AiNodeRow* r = memo_node(h);
+        if (r != nullptr) {
+            miss = !(r->ain_arity_set && r->ain_arity_inst_addr == addr_of(f.inst.get()) &&
+                     r->ain_pre_method_id >= 0 && r->ain_arity_method_id == r->ain_pre_method_id);
+            if (!miss) {
+                Ref v(PyLong_FromLongLong(r->ain_arity));
+                if (!v) return nullptr;
+                f.arity = std::move(v);
+            }
+        }
     }
-    if (!miss) {
-        Ref c1(subscript(f.cache.get(), 1, n->one));
-        if (!c1) return nullptr;
-        miss = compare_owned(std::move(c1), Ref(Py_NewRef(f.method.get())), Py_NE);
-        if (miss < 0) return nullptr;
+    if (miss < 0) {
+        f.cache = Ref(getattr_or(ai, n->arity_cache, Py_None));
+        if (!f.cache) return nullptr;
+        miss = f.cache.get() == Py_None;
+        if (!miss) {
+            Ref c0(subscript(f.cache.get(), 0, n->zero));
+            if (!c0) return nullptr;
+            miss = c0.get() != f.inst.get();
+        }
+        if (!miss) {
+            Ref c1(subscript(f.cache.get(), 1, n->one));
+            if (!c1) return nullptr;
+            miss = compare_owned(std::move(c1), Ref(Py_NewRef(f.method.get())), Py_NE);
+            if (miss < 0) return nullptr;
+        }
     }
     if (miss) {
         // bound = getattr(inst, method)
@@ -3856,20 +4113,56 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             f.arity = Ref(Py_NewRef(n->zero));
         }
         // ai._preprocess_arity_cache = (inst, method, arity)
-        {
-            Ref t(PyTuple_Pack(3, f.inst.get(), f.method.get(), f.arity.get()));
-            if (!t) return nullptr;
-            if (PyObject_SetAttr(ai, n->arity_cache, t.get()) < 0) return nullptr;
-        }
         // cache = ai._preprocess_arity_cache
-        {
-            Ref v(PyObject_GetAttr(ai, n->arity_cache));
-            if (!v) return nullptr;
-            f.cache = std::move(v);
+        // Stage 5c Task 4 (spec R8; our design): straight into the row, by
+        // ArityCacheField._write's rule, when memo_row admits the node, the
+        // method is an exact str that is still the node's
+        // `_preprocessing_method` object (so the mirrored ain_pre_method_id
+        // is its id; the probe above ran Python) and the arity an exact int
+        // within int64; the read back is then the arity just written.
+        // Otherwise both statements go through the attribute.
+        int wrote = 0;
+        long long ar = 0;
+        if (PyUnicode_CheckExact(f.method.get()) && exact_int64(f.arity.get(), &ar)) {
+            const int row = memo_row(kArityCache, n, ai, &h);
+            if (row < 0) return nullptr;
+            const dauntless::combat::AiNodeRow* r = row ? memo_node(h) : nullptr;
+            PyObject* d = r != nullptr ? k1_built_dict(ai) : nullptr;
+            PyObject* m = d != nullptr ? PyDict_GetItemWithError(d, n->preprocessing_method)
+                                       : nullptr;  // str keys: no Python runs
+            if (m == nullptr && PyErr_Occurred()) return nullptr;
+            if (m != nullptr && m == f.method.get() && r->ain_pre_method_id >= 0) {
+                namespace cb = dauntless::combat;
+                const std::int64_t method_id = r->ain_pre_method_id;
+                try {
+                    cb::mirror().set_i(h, cb::Field::ain_arity_inst_addr, addr_of(f.inst.get()));
+                    cb::mirror().set_i(h, cb::Field::ain_arity_method_id, method_id);
+                    cb::mirror().set_i(h, cb::Field::ain_arity, ar);
+                    cb::mirror().set_i(h, cb::Field::ain_arity_set, 1);
+                } catch (const std::exception& e) {
+                    PyErr_Format(PyExc_ValueError, "aitree: the arity cache's row: %s",
+                                 e.what());
+                    return nullptr;
+                }
+                if (set_keep(ai, n->arity_cache_keep, f.inst.get()) < 0) return nullptr;
+                wrote = 1;
+            }
+        }
+        if (!wrote) {
+            {
+                Ref t(PyTuple_Pack(3, f.inst.get(), f.method.get(), f.arity.get()));
+                if (!t) return nullptr;
+                if (PyObject_SetAttr(ai, n->arity_cache, t.get()) < 0) return nullptr;
+            }
+            {
+                Ref v(PyObject_GetAttr(ai, n->arity_cache));
+                if (!v) return nullptr;
+                f.cache = std::move(v);
+            }
         }
     }
-    // arity = cache[2]
-    {
+    // arity = cache[2] (a row hit read it above)
+    if (f.cache) {
         Ref v(subscript(f.cache.get(), 2, n->two));
         if (!v) return nullptr;
         f.arity = std::move(v);

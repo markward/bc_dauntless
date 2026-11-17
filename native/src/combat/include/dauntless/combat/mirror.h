@@ -493,9 +493,12 @@ enum class Field : int32_t {
     // non-condition).
     // The preprocessor (`_preprocessing_instance`): ain_pre_inst_set (not
     // None), ain_pre_inst_addr (`id()`, 0 for None) and
-    // ain_pre_inst_damage_event (`callable(getattr(type(inst), "DamageEvent",
-    // None))`, decided at the write: an instance-level DamageEvent is not
-    // seen, spec R14). `_preprocessing_method`: ain_pre_method_truth (its
+    // ain_pre_inst_damage_event (the SelectTarget gate's DamageEvent test,
+    // decided from the instance's class at the write: 0 nothing callable,
+    // 1 a class-level plain function or callable, 2 ask Python -- a
+    // `__getattr__` / non-object `__getattribute__` or a descriptor
+    // DamageEvent; native_combat._damage_event_flag, Task 4. An
+    // instance-level DamageEvent is not seen, spec R14). `_preprocessing_method`: ain_pre_method_truth (its
     // truth) and ain_pre_method_id (an exact str's id in native_combat's
     // append-only intern table; -1 any other value).
     // The EvalFunc (`_evaluation_function`): ain_eval_fn_set (not None) and
@@ -515,6 +518,25 @@ enum class Field : int32_t {
     // same write as has_ai (native_combat.AiRootField). The roster still
     // reads has_ai (Task 8 moves it to ai_root).
     ai_root,
+    // AiNode, Stage 5c Task 4 (spec R8, R14; our design): native only, the
+    // row the only copy. The EvalFunc memo (ConditionalAI `_evalfn_cache`,
+    // native_combat.EvalMemoField): ain_memo_set (0: no entry),
+    // ain_memo_fn_addr (the EvalFunc's `id()`; the function itself is held
+    // in the instance's `_evalfn_cache_keep`, so the address is not reused
+    // while the entry lives), ain_memo_key (the condition statuses, every
+    // one an exact int within int64: any other key stores no entry, plan
+    // P14) and ain_memo_status (the pre-fold answer, an int64). The arity
+    // cache (PreprocessingAI `_preprocess_arity_cache`,
+    // native_combat.ArityCacheField): ain_arity_set, ain_arity_inst_addr
+    // (the instance's `id()`, held in `_preprocess_arity_cache_keep`),
+    // ain_arity_method_id (the method name's id in the append-only table
+    // ain_pre_method_id uses) and ain_arity. ain_select_latched: the walk
+    // set it once the SelectTarget init sentinel read true for the current
+    // `_preprocessing_instance` (any write of which clears it); while set
+    // the walk reads nothing for that gate (spec R14).
+    ain_memo_set, ain_memo_fn_addr, ain_memo_key, ain_memo_status,
+    ain_arity_set, ain_arity_inst_addr, ain_arity_method_id, ain_arity,
+    ain_select_latched,
     kCount
 };
 
@@ -895,6 +917,12 @@ struct AiNodeRow {
             ain_pre_inst_damage_event = 0;
     int64_t ain_pre_method_truth = 0, ain_pre_method_id = -1;
     int64_t ain_eval_fn_set = 0, ain_eval_fn_addr = 0;
+    // The native memos and the latch (Task 4; the Field comment above).
+    int64_t ain_memo_set = 0, ain_memo_fn_addr = 0, ain_memo_status = 0;
+    std::vector<int64_t> ain_memo_key;
+    int64_t ain_arity_set = 0, ain_arity_inst_addr = 0,
+            ain_arity_method_id = -1, ain_arity = 0;
+    int64_t ain_select_latched = 0;
 };
 
 // A TGCondition's row (the Field comment above).

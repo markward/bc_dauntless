@@ -1292,6 +1292,38 @@ TEST(Mirror, AiNodeMirrorsItsLinksAndFlags) {
     EXPECT_EQ(f.m.get_ref(n, Field::ain_contained), -1);
 }
 
+// Stage 5c Task 4 (spec R8, R14): the EvalFunc memo, the arity cache and
+// the SelectTarget latch are plain AiNode slots; the memo key is a list of
+// any int64s (statuses, not handles).
+TEST(Mirror, AiNodeHoldsItsMemosAndTheLatch) {
+    Fixture f;
+    const int64_t n = f.m.register_row(Kind::AiNode);
+    const int64_t c = f.m.register_row(Kind::Condition);
+    const AiNodeRow* r = f.m.ai_node(n);
+    EXPECT_EQ(r->ain_memo_set, 0);
+    EXPECT_EQ(r->ain_arity_set, 0);
+    EXPECT_EQ(r->ain_select_latched, 0);
+    EXPECT_TRUE(r->ain_memo_key.empty());
+    f.m.set_ids(n, Field::ain_memo_key, {-1, -2, 7, INT64_MIN});
+    EXPECT_EQ(f.m.get_ids(n, Field::ain_memo_key),
+              (std::vector<int64_t>{-1, -2, 7, INT64_MIN}));
+    EXPECT_THROW(f.m.set_ids(c, Field::ain_memo_key, {1}), std::invalid_argument);
+    const Field ints[] = {Field::ain_memo_set,       Field::ain_memo_fn_addr,
+                          Field::ain_memo_status,    Field::ain_arity_set,
+                          Field::ain_arity_inst_addr, Field::ain_arity_method_id,
+                          Field::ain_arity,          Field::ain_select_latched};
+    int64_t v = 21;
+    for (Field fld : ints) {
+        f.m.set_i(n, fld, v++);
+        EXPECT_THROW(f.m.set_i(c, fld, v), std::invalid_argument);
+    }
+    v = 21;
+    for (Field fld : ints) EXPECT_EQ(f.m.get_i(n, fld), v++);
+    r = f.m.ai_node(n);
+    EXPECT_EQ(r->ain_memo_fn_addr, 22);
+    EXPECT_EQ(r->ain_select_latched, 28);
+}
+
 // A handle's kind is 3 bits (bit 63 is the sign; plan P4): Condition, 7, is
 // the last kind that fits, and its handles are still positive.
 TEST(Mirror, ConditionIsTheLastKindThatFits) {

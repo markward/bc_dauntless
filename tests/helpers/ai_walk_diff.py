@@ -568,7 +568,10 @@ class _Recorder:
                     state = {f: _norm(getattr(node, f, _ABSENT) if f in owned
                                       else d.get(f, _ABSENT))
                              for f in self._NODE_FIELDS}
-                    cache = d.get("_evalfn_cache")
+                    # The memo is a view of the node's row (Stage 5c Task
+                    # 4, spec R8): read through the attribute, as the
+                    # owned fields are (a dict read sees nothing).
+                    cache = getattr(node, "_evalfn_cache", None)
                     state["_evalfn_cache"] = _ABSENT if cache is None else (
                         cache[0] is d.get("_evaluation_function"),
                         _norm(cache[1]), _norm(cache[2]))

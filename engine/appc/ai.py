@@ -1015,8 +1015,10 @@ class RandomAI(ArtificialIntelligence):
         self._untried.append(ai)
 
     def GetAIs(self) -> list:
-        """Return the child AI list (used by the AI inspector)."""
-        return self._ais
+        """Return a copy of the child AI list (used by the AI inspector), as
+        PriorityListAI's does: an edit of it cannot reach the mirrored
+        `_ais` behind its push (Stage 5c Task 3 review i5)."""
+        return list(self._ais)
 
 
 def RandomAI_Create(pShip, name: str = "") -> RandomAI:
@@ -1047,6 +1049,10 @@ class PreprocessingAI(ArtificialIntelligence):
     _contained_ai = native_combat.NativeRefField("AiNode", key="ain_contained")
     _preprocessing_instance = native_combat.ScriptInstanceField()
     _preprocessing_method = native_combat.MethodNameField()
+    # The arity probe's cache, `(inst, method, arity)`, OWNED by the row
+    # (Stage 5c Task 4, spec R8): a view; the instance is kept alive in
+    # `_preprocess_arity_cache_keep`.
+    _preprocess_arity_cache = native_combat.ArityCacheField()
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
@@ -1192,6 +1198,11 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
     _evaluation_function = native_combat.CallableAddressField()
     _conditions = native_combat.NativeRefList(
         "Condition", key="ain_conditions")
+    # The EvalFunc memo, `(eval_fn, key, status)`, OWNED by the row (Stage
+    # 5c Task 4, spec R8, plan P14): a view; a key that is not all exact
+    # ints stores no entry; the function is kept alive in
+    # `_evalfn_cache_keep`.
+    _evalfn_cache = native_combat.EvalMemoField()
 
     def __init__(self, pShip=None, name: str = ""):
         ArtificialIntelligence.__init__(self, pShip, name)

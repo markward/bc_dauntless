@@ -17,6 +17,8 @@ must decline.
 """
 import pytest
 
+import _dauntless_host as _h
+
 from engine.appc import ai_driver
 from tests.helpers import ai_walker_oracle as oracle
 from engine.appc.ai_driver import (_memoisable_evalfunc,
@@ -42,6 +44,12 @@ def walker(request, monkeypatch):
     if request.param == "python":
         oracle.install(monkeypatch)
     return request.param
+
+
+def _memo_set(ai):
+    """The node row's ain_memo_set (Stage 5c Task 4: the memo lives in the
+    row; `_evalfn_cache` is its view)."""
+    return _h.combat_dump(ai.__dict__["_nslot"])["ain_memo_set"]
 
 
 def _native_counts():
@@ -370,7 +378,9 @@ def test_a_stub_condition_status_is_never_written_into_the_memo_key():
     ai = _conditional([_StubCond()], EvalFunc)
     _refresh_conditional_status(ai)
     _refresh_conditional_status(ai)
-    assert "_evalfn_cache" not in ai.__dict__, (
+    with pytest.raises(AttributeError):
+        ai._evalfn_cache
+    assert _memo_set(ai) == 0, (
         "a _Stub was written into the memo key; every later key will compare "
         "equal to it and the node's status is frozen")
 
@@ -456,7 +466,9 @@ def test_an_evalfunc_raising_a_base_exception_propagates():
     with pytest.raises(Stop):
         _refresh_conditional_status(ai)
     assert ai._status == US_ACTIVE
-    assert "_evalfn_cache" not in ai.__dict__
+    with pytest.raises(AttributeError):
+        ai._evalfn_cache
+    assert _memo_set(ai) == 0
     assert "_evalfn_memoisable" not in ai.__dict__
 
 
@@ -557,7 +569,7 @@ def test_the_memo_key_includes_the_function_args_and_answer():
 
     ai = _conditional([_Cond(1), _Cond(0)], EvalFunc)
     _refresh_conditional_status(ai)
-    fn, key, status = ai.__dict__["_evalfn_cache"]
+    fn, key, status = ai._evalfn_cache
     assert fn is EvalFunc and key == (1, 0) and type(key) is tuple
     assert status == US_ACTIVE and type(status) is int
     assert ai.__dict__["_evalfn_memoisable"] == (EvalFunc, True)
@@ -565,21 +577,52 @@ def test_the_memo_key_includes_the_function_args_and_answer():
 
 def test_a_cached_answer_for_other_args_is_not_reused():
     """A cache entry for the same function but different statuses is a miss
-    (the key compares `==`, element-wise)."""
+    (the key compares `==`, element-wise). The entry is reached through
+    EvalFunc calls (Stage 5c Task 4: the memo is the row's; pre-flight
+    PF3)."""
     calls = []
 
     def EvalFunc(a, calls=calls, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT):
         calls.append(a)
         return ACTIVE if a else DORMANT
 
-    c = _Cond(1)
+    c = _Cond(0)
     ai = _conditional([c], EvalFunc)
-    ai.__dict__["_evalfn_cache"] = (EvalFunc, (0,), US_DORMANT)
     _refresh_conditional_status(ai)
-    assert calls == [1] and ai._status == US_ACTIVE
-    ai.__dict__["_evalfn_cache"] = (EvalFunc, (1.0,), 77)   # 1 == 1.0: a hit
+    assert calls == [0] and ai._status == US_DORMANT
+    assert ai._evalfn_cache == (EvalFunc, (0,), US_DORMANT)
+    c.status = 1
     _refresh_conditional_status(ai)
-    assert calls == [1] and ai._status == 77
+    assert calls == [0, 1] and ai._status == US_ACTIVE
+    assert ai._evalfn_cache == (EvalFunc, (1,), US_ACTIVE)
+    c.status = 1.0                       # 1 == 1.0: a hit on the int key
+    _refresh_conditional_status(ai)
+    assert calls == [0, 1] and ai._status == US_ACTIVE
+
+
+def test_a_non_int_key_stores_no_entry():
+    """A key the row cannot hold (a float here; any status that is not an
+    exact int within int64) stores no entry, and drops the one before it,
+    as the dict write replaced it (plan P14): the next call runs the
+    EvalFunc again. A lost saving, never a wrong answer."""
+    calls = []
+
+    def EvalFunc(a, calls=calls, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT):
+        calls.append(a)
+        return ACTIVE if a else DORMANT
+
+    c = _Cond(0)
+    ai = _conditional([c], EvalFunc)
+    _refresh_conditional_status(ai)
+    assert _memo_set(ai) == 1
+    c.status = 1.5
+    _refresh_conditional_status(ai)
+    assert calls == [0, 1.5] and ai._status == US_ACTIVE
+    with pytest.raises(AttributeError):
+        ai._evalfn_cache
+    assert _memo_set(ai) == 0
+    _refresh_conditional_status(ai)
+    assert calls == [0, 1.5, 1.5]
 
 
 def test_eval_conditional_returns_the_pre_fold_answer():
@@ -638,11 +681,12 @@ def test_tick_conditional_reads_and_evaluates_through_s2(walker, monkeypatch):
     assert (after[0] > before[0]) == (walker == "native")
 
 
-def test_a_nan_status_hits_the_memo_only_as_the_same_object():
-    """A NaN condition status enters the key (float is a memo key type). The
-    key compare is a tuple `==`, whose identity shortcut makes the SAME NaN
-    object equal and a fresh NaN unequal: the same answer from both walkers
-    (an EvalFunc re-run only for the fresh one)."""
+def test_a_nan_status_never_enters_the_memo():
+    """A NaN condition status is a float: since Stage 5c Task 4 the memo key
+    is the row's int64 statuses, so no entry is stored (plan P14) and every
+    refresh runs the EvalFunc, the same NaN object or a fresh one. (Before,
+    the key was a tuple whose identity shortcut made the same NaN object a
+    hit and a fresh one a miss.) The same answer from both walkers."""
     nan = float("nan")
     cond = _Cond(nan)
     calls = []
@@ -652,9 +696,10 @@ def test_a_nan_status_hits_the_memo_only_as_the_same_object():
         return ACTIVE
     ai = _conditional([cond], EvalFunc)
     _refresh_conditional_status(ai)
-    _refresh_conditional_status(ai)              # the same NaN object: a hit
-    assert len(calls) == 1
+    _refresh_conditional_status(ai)              # the same NaN object
+    assert len(calls) == 2
     cond.status = float("nan")                   # equal-looking, not the same
     _refresh_conditional_status(ai)
-    assert len(calls) == 2
+    assert len(calls) == 3
+    assert _memo_set(ai) == 0
     assert ai._status == US_ACTIVE
