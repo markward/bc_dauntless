@@ -354,8 +354,8 @@ phases 0-5a took about three days).
    **6a (2026-11-17, `ws/native-app-stage6a-ai-dips`):** the profile (SIG-242,
    SIG-243) showed most frame dips at 128 ships in `gl.ai`, from three causes:
    first-time SDK AI-script imports (built: boot prewarm), AI row
-   registration (built: `available()` memo and per-class caches; exit checks
-   owed: golden A/B, Release re-capture, live), and gen-2
+   registration (built: `available()` memo and per-class caches; A/B 11/11
+   identical, worst Release dip 120 → 47 ms: SIG-244/245; live check owed), and gen-2
    GC over the post-load heap. The GC fix needs replaced AI trees to stop
    being cyclic garbage first (spec
    `2026-11-17-native-app-stage6a-ai-dips-design.md` §6); a later slice.

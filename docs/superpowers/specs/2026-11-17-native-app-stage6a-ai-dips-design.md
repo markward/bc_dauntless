@@ -1,6 +1,6 @@
 # Native App layer Stage 6a — the AI-tick dips at 128 ships
 
-**Status:** built 2026-11-17 (3.1, 3.2; 3.3 dropped, §6); exit checks owed: golden A/B, Release re-capture, Mark's live check. Programme item 6 ("the long tail, only when a
+**Status:** built 2026-11-17 (3.1, 3.2; 3.3 dropped, §6); golden A/B 11 of 11 identical (SIG-244), Release re-capture: worst dip 120.3 → 47.2 ms, no dip ≥ 50 ms (SIG-245); Mark's live check owed. Programme item 6 ("the long tail, only when a
 profile shows it"), first slice. Branch `ws/native-app-stage6a-ai-dips` off
 `release/0.4` `625411ced`. Mark approved the three fixes below (2026-11-17,
 "Yes, all three").
