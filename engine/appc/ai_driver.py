@@ -35,6 +35,7 @@ from engine.appc.ai import (
     ConditionalAI, PreprocessingAI, BuilderAI, RandomAI,
 )
 from engine.appc import sensor_media
+from engine.core import gc_freeze
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DONE = ArtificialIntelligence.US_DONE
@@ -548,6 +549,8 @@ def _activate_builder(ai: BuilderAI) -> None:
             raise RuntimeError(f"BuilderAI root block {last!r} returned None")
         ai._contained_ai = last_result
         ai._activated = True
+        # A built tree is the heap growth a GC refreeze is for.
+        gc_freeze.note_growth()
     except Exception as e:
         ai._activation_failed = True
         ai._activation_error = (type(e).__name__, str(e))

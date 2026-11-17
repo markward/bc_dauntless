@@ -31,14 +31,39 @@ then has a full sweep + reconcile between its request and the freeze:
   boot freeze one frame later still.
 A new ``request()`` restarts the wait.
 
-Mid-mission, a load-time object that turns into CYCLIC garbage stays alive
-until the next teardown thaws it (refcount frees still happen; objects made
-after the freeze collect normally), so the growth is bounded by the load-time
-heap. Its ``weakref.finalize`` callbacks (native-mirror frees) fire then.
-What relies on mid-mission cyclic collection: the transform-slot and
-native-row finalizers (objects.py, native_combat.py) and the hum finalizer
-(hum_allocator.py, now also covered by dirty marks). Before this change those
-frees waited for a gen-2 pass (30-80 s); now they wait for the next teardown.
+Refreeze after an automatic full pass (our design on a platform mechanism;
+spec 2026-11-17-native-app-stage6b-gc-design.md §3). After the load freeze,
+the AI trees ships build at engagement stay live, so each automatic gen-2
+pass walks more and collects nothing (128 ships: 71k -> 337k objects, 4 -> 26
+ms, levelling off near 362k). While armed, a ``gc.callbacks`` hook (installed
+by ``arm()``, removed by ``disarm()``) only FLAGS a finished gen-2 pass; it
+never collects or freezes inside the collector (collector internals;
+3.14.0-.4's incremental GC). The next ``service()`` consumes the flag and,
+when a load freeze is in force, no load request is pending or ready, an AI
+tree was built since the last freeze (``note_growth()``, from
+``ai_driver._activate_builder``), ``gc.get_count()[2] == 0`` (nothing
+promoted into gen 2 since the pass swept it) and fewer than ``REFREEZE_CAP``
+refreezes ran since the load, runs ``gc.collect(1); gc.freeze()`` (a young
+sweep, no full pass) under the same ``gc.freeze`` profiler scope. This
+module's own collects never count as a pass. Later passes then walk only new
+churn. ``thaw()`` clears the flag, the growth and the cap count.
+
+Mid-mission, an object alive at the last freeze (load or refreeze) that turns
+into CYCLIC garbage stays alive until the next teardown thaws it (refcount
+frees still happen; objects made after the last freeze collect normally).
+With refreezes that also holds what was born after the load freeze and was
+still alive at a refreeze: ships that die later (a ship is always a cycle,
+ShipClass <-> its subsystems; load-time ships already were held), inert SDK
+``ConditionSystemDisabled.SubsystemInfo`` self-cycles, and what a released AI
+tree leaves as a cycle. A replaced AI tree itself is released by refcount at
+``SetAI``/``ClearAI`` (ai_teardown), so a refreeze does not pin it. What is
+held is bounded: the load-time heap plus what was alive at each of at most
+``REFREEZE_CAP`` refreezes. Held objects' ``weakref.finalize`` callbacks
+(native-mirror frees) fire at the thaw. What relies on mid-mission cyclic
+collection: the transform-slot and native-row finalizers (objects.py,
+native_combat.py) and the hum finalizer (hum_allocator.py, now also covered
+by dirty marks). Before the load freeze those frees waited for a gen-2 pass
+(30-80 s); for held objects they now wait for the next teardown.
 
 Armed only by ``engine.host_loop.run()`` outside pytest: the suite never runs
 frozen (docs/reference/architecture/test-suite-memory.md).
@@ -49,20 +74,43 @@ import gc
 
 from engine.core import frame_profiler
 
+# Refreezes allowed per load freeze. The 128-ship census saw 4 automatic
+# full passes during the engagement build wave (frames 761-1601), after
+# which the unfrozen heap levelled off; 8 is twice that. The cap bounds what
+# refreezes can hold until teardown (each pins the cyclic garbage-to-be
+# alive at that moment) in a fight that kills many late ships. Past it,
+# passes walk the unfrozen growth again, as before refreezing existed.
+REFREEZE_CAP = 8
+
 _armed = False
 _due = False      # a load requested a freeze
 _ready = False    # ... and one service() has passed since that request
 _frozen = False   # this module froze the heap and has not thawed it
+_full_pass = False   # an automatic gen-2 pass finished since last service()
+_growth = False      # an AI tree was built since the last freeze
+_refreezes = 0       # refreezes since the last load freeze
+
+
+def _on_gc(phase, info) -> None:
+    """gc.callbacks hook: flag an automatic full pass. Only a flag: the
+    refreeze runs in service(), outside the collector."""
+    global _full_pass
+    if phase == "stop" and info.get("generation") == 2:
+        _full_pass = True
 
 
 def arm() -> None:
     global _armed
     _armed = True
+    if _on_gc not in gc.callbacks:
+        gc.callbacks.append(_on_gc)
 
 
 def disarm() -> None:
     global _armed
     _armed = False
+    while _on_gc in gc.callbacks:
+        gc.callbacks.remove(_on_gc)
 
 
 def armed() -> bool:
@@ -73,9 +121,12 @@ def thaw() -> None:
     """Unfreeze before a teardown; always cancels a pending request. Also
     unfreezes a heap this module froze before it was disarmed, so the
     per-test reset's ``disarm(); thaw()`` never leaves the process frozen."""
-    global _due, _ready, _frozen
+    global _due, _ready, _frozen, _full_pass, _growth, _refreezes
     _due = False
     _ready = False
+    _full_pass = False
+    _growth = False
+    _refreezes = 0
     if _armed or _frozen:
         gc.unfreeze()
         _frozen = False
@@ -89,12 +140,23 @@ def request() -> None:
     _ready = False
 
 
+def note_growth() -> None:
+    """An AI tree was built (ai_driver._activate_builder): the heap grew
+    in a way the next automatic full pass may refreeze."""
+    global _growth
+    _growth = True
+
+
 def service() -> bool:
-    """Once per frame, after the SetDeleteMe sweep: collect and freeze if
-    armed and a request has waited one service(). True when it froze."""
-    global _due, _ready, _frozen
-    if not (_armed and _due):
+    """Once per frame, after the SetDeleteMe sweep. If armed: collect and
+    freeze once a load request has waited one service(); otherwise refreeze
+    right after an automatic full pass (see the module docstring). True
+    when it froze."""
+    global _due, _ready, _frozen, _full_pass, _growth, _refreezes
+    if not _armed:
         return False
+    if not _due:
+        return _refreeze_if_due()
     if not _ready:
         _ready = True
         return False
@@ -104,4 +166,27 @@ def service() -> bool:
     _due = False
     _ready = False
     _frozen = True
+    _full_pass = False
+    _growth = False
+    _refreezes = 0
+    return True
+
+
+def _refreeze_if_due() -> bool:
+    """The just-swept heap of an automatic full pass is refrozen with a
+    young sweep only, when a load freeze is in force, an AI tree was built
+    since the last freeze, nothing was promoted into gen 2 since the pass
+    and the per-load cap is not spent. The pass is consumed either way."""
+    global _full_pass, _growth, _refreezes
+    if not _full_pass:
+        return False
+    _full_pass = False
+    if not (_frozen and _growth and _refreezes < REFREEZE_CAP
+            and gc.get_count()[2] == 0):
+        return False
+    with frame_profiler.scope("gc.freeze"):
+        gc.collect(1)
+        gc.freeze()
+    _growth = False
+    _refreezes += 1
     return True

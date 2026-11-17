@@ -313,3 +313,223 @@ def test_run_arms_only_outside_pytest():
     tail = src[src.index("_mission_change.configure(on_changed=None)") - 300:]
     assert "gc_freeze.thaw()" in tail
     assert gc_freeze.armed() is False
+
+
+# ── Refreeze after an automatic full pass (spec 2026-11-17 stage6b §3) ─────
+#
+# A gen-2 pass the collector runs on its own walks every object made since
+# the last freeze. The engagement-time AI trees stay live, so each pass
+# collects nothing and walks more than the last (4 -> 26 ms measured). The
+# next service() after such a pass refreezes that just-swept heap with only
+# a young-generation sweep. A test's own gc.collect() stands in for the
+# automatic pass: the callback cannot tell them apart, by design.
+
+@pytest.fixture
+def no_auto_gc():
+    """No automatic pass may land mid-test: only the test's own collects
+    run (they still reach gc.callbacks). Restores the state found."""
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was:
+            gc.enable()
+
+
+@pytest.fixture
+def gen2_starts():
+    """Generations of every collection that STARTS while it is installed."""
+    seen: list = []
+
+    def spy(phase, info):
+        if phase == "start":
+            seen.append(info["generation"])
+
+    gc.callbacks.append(spy)
+    try:
+        yield seen
+    finally:
+        gc.callbacks.remove(spy)
+
+
+def _automatic_full_pass():
+    gc.collect()
+    assert gc.get_count()[2] == 0
+
+
+def test_refreeze_after_an_automatic_full_pass_with_growth(
+        armed, no_auto_gc, gen2_starts):
+    _freeze_now()
+    base = gc.get_freeze_count()
+    keep = [[i] for i in range(5000)]         # engagement-time growth
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    del gen2_starts[:]
+    assert gc_freeze.service() is True
+    assert 2 not in gen2_starts, "the refreeze ran a full pass itself"
+    assert gc.get_freeze_count() >= base + len(keep)
+    assert gc_freeze.service() is False       # the pass was consumed
+
+
+def test_no_refreeze_without_growth(armed, no_auto_gc):
+    _freeze_now()
+    base = gc.get_freeze_count()
+    _automatic_full_pass()
+    assert gc_freeze.service() is False
+    assert gc.get_freeze_count() == base
+
+
+def test_no_refreeze_without_a_full_pass(armed, no_auto_gc):
+    _freeze_now()
+    gc_freeze.note_growth()
+    assert gc_freeze.service() is False
+    gc.collect(1)                             # a young pass only
+    assert gc_freeze.service() is False
+
+
+def test_a_young_pass_after_the_full_pass_blocks_the_refreeze(
+        armed, no_auto_gc):
+    """Objects promoted into gen 2 since the full pass are unswept: wait
+    for the next full pass."""
+    _freeze_now()
+    base = gc.get_freeze_count()
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    gc.collect(1)
+    assert gc.get_count()[2] > 0
+    assert gc_freeze.service() is False
+    assert gc.get_freeze_count() == base
+
+
+def test_no_refreeze_after_thaw(armed, no_auto_gc):
+    _freeze_now()
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    gc_freeze.thaw()
+    assert gc_freeze._full_pass is False
+    assert gc_freeze._growth is False
+    assert gc_freeze._refreezes == 0
+    assert gc_freeze.service() is False
+    assert gc.get_freeze_count() == 0
+
+
+def test_no_refreeze_while_a_load_request_is_pending(armed, no_auto_gc):
+    _freeze_now()
+    base = gc.get_freeze_count()
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    gc_freeze.request()
+    assert gc_freeze.service() is False       # ready: the load path wins
+    assert gc.get_freeze_count() == base
+    assert gc_freeze.service() is True        # the load freeze itself
+
+
+def test_the_load_freeze_own_collect_is_not_a_pass(armed, no_auto_gc):
+    gc_freeze.request()
+    assert gc_freeze.service() is False
+    gc_freeze.note_growth()                   # a build before the freeze
+    assert gc_freeze.service() is True        # load freeze: collect()
+    assert gc_freeze._full_pass is False
+    assert gc_freeze._growth is False
+    gc_freeze.note_growth()
+    assert gc_freeze.service() is False
+
+
+def test_refreezes_are_capped_per_load(armed, no_auto_gc):
+    _freeze_now()
+    for _ in range(gc_freeze.REFREEZE_CAP):
+        gc_freeze.note_growth()
+        _automatic_full_pass()
+        assert gc_freeze.service() is True
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    assert gc_freeze.service() is False
+    _freeze_now()                             # the next load resets the cap
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    assert gc_freeze.service() is True
+
+
+def test_a_cycle_made_after_a_refreeze_still_collects(armed, no_auto_gc):
+    _freeze_now()
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    assert gc_freeze.service() is True
+    fired = []
+
+    class _Late:
+        pass
+
+    late = _Late()
+    late.self_ref = late                      # a reference cycle
+    weakref.finalize(late, fired.append, True)
+    del late
+    gc.collect()
+    assert fired == [True]
+
+
+def test_a_cycle_alive_at_a_refreeze_waits_for_thaw(armed, no_auto_gc):
+    """The documented, bounded deferral: the same as a load-time object."""
+    _freeze_now()
+    fired = []
+
+    class _Born:
+        pass
+
+    born = _Born()
+    born.self_ref = born
+    weakref.finalize(born, fired.append, True)
+    gc_freeze.note_growth()
+    _automatic_full_pass()
+    assert gc_freeze.service() is True
+    del born
+    gc.collect()
+    assert fired == []
+    gc_freeze.thaw()
+    gc.collect()
+    assert fired == [True]
+
+
+def test_arm_and_disarm_own_the_gc_callback():
+    before = list(gc.callbacks)
+    gc_freeze.arm()
+    try:
+        gc_freeze.arm()                       # idempotent
+        assert len(gc.callbacks) == len(before) + 1
+        _freeze_now()
+        gc_freeze.thaw()                      # a teardown keeps the hook
+        assert len(gc.callbacks) == len(before) + 1
+        gc_freeze.disarm()
+        assert gc.callbacks == before
+        gc_freeze.disarm()                    # idempotent
+        assert gc.callbacks == before
+        gc_freeze.arm()
+        gc_freeze.disarm()                    # the per-test reset's order
+        gc_freeze.thaw()
+        assert gc.callbacks == before
+        assert gc.get_freeze_count() == 0
+    finally:
+        gc_freeze.thaw()
+        gc_freeze.disarm()
+        gc.unfreeze()
+    assert gc.callbacks == before
+
+
+def test_the_callback_only_flags_a_full_pass(armed, no_auto_gc,
+                                            gen2_starts):
+    """Never freeze or collect inside the collector (3.14.0-3.14.4's
+    incremental GC; collector internals): the hook only sets a flag."""
+    _freeze_now()
+    base = gc.get_freeze_count()
+    gc_freeze.note_growth()
+    del gen2_starts[:]
+    info = {"generation": 2, "collected": 0, "uncollectable": 0}
+    gc_freeze._on_gc("start", info)
+    assert gc_freeze._full_pass is False
+    gc_freeze._on_gc("stop", dict(info, generation=1))
+    assert gc_freeze._full_pass is False
+    gc_freeze._on_gc("stop", info)
+    assert gc_freeze._full_pass is True
+    assert 2 not in gen2_starts
+    assert gc.get_freeze_count() == base

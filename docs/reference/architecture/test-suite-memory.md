@@ -155,11 +155,27 @@ in `tests/conftest.py` disarms and thaws before and after every test, so a
 test that arms and fails early cannot leave the run frozen. The suite's RSS
 budget above is unaffected.
 
-In the game, a load-time object that turns into cyclic garbage mid-mission
-is not collected while frozen: it is reclaimed (and its `weakref.finalize`
-native-mirror free queued) at the next teardown's thaw. Refcount frees still
-happen and objects made after the freeze collect normally, so the growth is
-bounded by the load-time heap.
+While armed it also **refreezes** right after an automatic full (gen-2)
+pass (Stage 6b, 2026-11-17): a `gc.callbacks` hook that `arm()` installs
+and `disarm()` removes only flags the pass, and the next `service()` runs
+`gc.collect(1); gc.freeze()` when a load freeze is in force, no load request
+is pending, an AI tree was built since the last freeze, `gc.get_count()[2]
+== 0`, and fewer than `REFREEZE_CAP` (8) refreezes ran since the load. The
+per-test reset's `disarm(); thaw()` therefore also leaves `gc.callbacks` as
+it found it; a test that arms must end the same way (see
+`tests/unit/test_gc_freeze.py`'s `armed` fixture).
+`tests/helpers/event_bus_diff.py` freezes on its own only when
+`gc.get_freeze_count() == 0`, which an unarmed suite keeps true.
+
+In the game, an object alive at the last freeze (the load's or a refreeze)
+that turns into cyclic garbage mid-mission is not collected while frozen: it
+is reclaimed (and its `weakref.finalize` native-mirror free queued) at the
+next teardown's thaw. With refreezes that includes ships born after the load
+that die later, as load-time ships already were. Refcount frees still happen
+(a replaced AI tree is released by refcount, so a refreeze does not pin it)
+and objects made after the last freeze collect normally, so the growth is
+bounded by the load-time heap plus what was alive at each of at most
+`REFREEZE_CAP` refreezes.
 
 ## History: the original >100 GB OOM (2026-06)
 
