@@ -13,11 +13,21 @@ on the ships of ``tests.helpers.sdk_ai_world``, walked by the native roster
 followed by every ship's motion step (kernel M).
 
 ``sys.setprofile`` sees every Python frame. A frame whose caller is
-``tick_all_ai``'s own code was entered DIRECTLY by the native walk (the walk
-is C, so the nearest Python frame of its calls is the roster's forwarder).
-Of those, the engine's (module ``engine.*`` or ``App``) must be in
-:data:`ALLOWED`; the SDK's (scripts, EvalFuncs, conditions) are the tree's
-own work and are the walk's to call (SDK-forced).
+``tick_all_ai``'s own code was entered DIRECTLY by native code under the
+walk (the walk is C, so the nearest Python frame of its calls is the
+roster's forwarder). Of those, the engine's (module ``engine.*`` or ``App``)
+must be in :data:`ALLOWED`; the SDK's (scripts, EvalFuncs, conditions) are
+the tree's own work and are the walk's to call (SDK-forced).
+
+Since Stage 5b a stock FireScript's Update is a C callable
+(``fire::update``) and the target-subsystem sync is C, so the walk enters
+no Python frame for either. ``fire::update`` stands in for the SDK's
+FireScript body: the App / engine calls it makes on the SDK's behalf (the
+weapon-system casts, ``CallExternalFunction``, ``ShouldBeAimed``,
+``TGPoint3``, ...) are entered under the native context "stand-in"
+(``_dauntless_host.native_context()``, 5b spec B11) and are attributed to
+the SDK, as the Stage 4 exit test's ``_origin`` does; a frame entered under
+"engine" (our bodies below it) or outside every native body stays judged.
 """
 import collections
 import sys
@@ -25,6 +35,7 @@ import sys
 import pytest
 
 import App
+import _dauntless_host
 
 from tests.helpers import sdk_ai_world
 
@@ -35,15 +46,14 @@ SETTLED = 120
 #: Target distance: inside weapon range, so the FireScripts fire.
 TARGET_Y = 30.0
 
-#: Engine Python the native walk may call DIRECTLY after 5a, keyed
+#: Engine Python the native walk may call DIRECTLY after 5a and 5b, keyed
 #: (f_globals["__name__"], co_qualname), each with its reason: our glue still
 #: called by name behind its C gate, SDK-forced edge hooks on engine classes,
-#: and 5b's chain.
+#: and what the C FireScript Update resolves once.
 # ALLOWED is the named SUPERSET (every callee the walk may enter once); the
 # real pin is PER_SHIP below, the exact per-ship counts.
 ALLOWED = {
     ("engine.appc.ai_driver", "_ensure_select_target_initialized"): "gated: first visit",
-    ("engine.appc.ai_driver", "_sync_fire_script_target_subsystem"): "gated: FireScript; body 5b",
     ("engine.appc.ai_driver", "_report_script_error"): "a script raised",
     ("engine.appc.ai_driver", "_activate_builder"): "once per BuilderAI",
     ("engine.appc.ai_driver", "_memoisable_evalfunc"): "once per (node, EvalFunc)",
@@ -54,42 +64,59 @@ ALLOWED = {
     ("engine.appc.ai", "ArtificialIntelligence._on_deactivated"): "edge",
     ("engine.appc.ai", "ConditionalAI._on_activated"): "edge",
     ("engine.appc.ai", "ConditionalAI._on_deactivated"): "edge",
-    ("engine.appc.ai_optimized", "_non_lethal_class.<locals>.Update"): "FireScript, 5b",
     # Not in the plan's list: the native death check (Task 1) reads the
     # ship's `_dying` / `_life_time` / `_dead` row fields, and the C getters
     # resolve each field's id ONCE per process through the descriptor's own
     # `native_combat._fid` (getters_owned.cc resolve_field; our design). A
     # test that runs first in its process sees those three calls on tick 0.
     ("engine.appc.native_combat", "_fid"): "once per process per row field",
+    # The C FireScript Update (5b Task 5, host_bindings.cc fireupd): the
+    # stock rule and the module surface are memoised on type version tags
+    # (3.11, the stockmemo / surfacememo), so each is asked once per process
+    # and FireScript class; the first callable resolves the module surface.
+    ("engine.appc.ai_native", "preprocessor_is_stock"): "memo fill, once",
+    ("engine.appc.ai_native", "is_stock_sdk_function"): "memo fill, once",
+    ("engine.appc.ai_optimized", "_fire_surface_globals"): "memo fill, once",
 }
-LATE_ALLOWED = {("engine.appc.ai_optimized", "_non_lethal_class.<locals>.Update"),
-                ("engine.appc.ai_driver", "_sync_fire_script_target_subsystem")}
 
 _SELECT = ("engine.appc.ai_driver", "_ensure_select_target_initialized")
-_SYNC = ("engine.appc.ai_driver", "_sync_fire_script_target_subsystem")
-_FIRE_UPDATE = ("engine.appc.ai_optimized",
-                "_non_lethal_class.<locals>.Update")
 _BUILDER = ("engine.appc.ai_driver", "_activate_builder")
 _MEMO = ("engine.appc.ai_driver", "_memoisable_evalfunc")
 _FID = ("engine.appc.native_combat", "_fid")
 _ACTIVATED = ("engine.appc.ai", "ArtificialIntelligence._on_activated")
 _COND_ACTIVATED = ("engine.appc.ai", "ConditionalAI._on_activated")
+_MEMO_FILLS = frozenset({
+    ("engine.appc.ai_native", "preprocessor_is_stock"),
+    ("engine.appc.ai_native", "is_stock_sdk_function"),
+    ("engine.appc.ai_optimized", "_fire_surface_globals"),
+})
+#: Whether the stock-rule memos are live (CPython 3.11 and their self-test
+#: passed). Without them the C Update asks the stock rule and the surface on
+#: every call by design (5b Task 5, Review Focus 2; the 5b pin's PF8), so
+#: there the memo fills are left out of what this test counts, with that
+#: reason.
+_MEMOS_LIVE = bool(_dauntless_host.ai_memo_status()["enabled"])
+#: Asked at most once per process (the memo fills; see ALLOWED), so not in
+#: the exact per-ship counts: a test that runs first in its process sees
+#: them on its first FireScript step.
+_ONCE = frozenset({_FID}) | _MEMO_FILLS
+#: The SDK's FireScript steps in this scene, per ship: the one in range
+#: steps every 0.2 s (12 ticks), over the whole run and from SETTLED.
+FIRE_STEPS = 20
+FIRE_STEPS_LATE = 10
 
 #: One ship's direct engine callees over the whole run (measured on this
-#: scene, 2026-11-16): the first walk's activation edges, one builder, one
-#: SelectTarget init, one memo check per EvalFunc reached, and the FireScript
-#: in range stepping every 0.2 s with its sync.
+#: scene, 2026-11-16; 5b's chain left it 2026-11-17): the first walk's
+#: activation edges, one builder, one SelectTarget init, one memo check per
+#: EvalFunc reached. The FireScript's Update and its sync are C (Stage 5b)
+#: and enter no engine Python.
 PER_SHIP = {
     _SELECT: 1,
     _BUILDER: 1,
     _MEMO: 9,
     _ACTIVATED: 10,
     _COND_ACTIVATED: 2,
-    _FIRE_UPDATE: 20,
-    _SYNC: 20,
 }
-#: ... and over ticks SETTLED.. : 5b's chain only.
-PER_SHIP_LATE = {_FIRE_UPDATE: 10, _SYNC: 10}
 
 
 @pytest.fixture(autouse=True)
@@ -115,20 +142,28 @@ def _is_engine(module_name):
 
 def _walk(n_ships):
     """Build the scene and walk it for TICKS ticks under the profiler.
-    Returns (ships, calls): calls = [(tick, key, first argument)] for every
-    direct engine callee of the native walk, in order."""
-    from engine.appc import ai_driver
+    Returns (ships, calls, stand_in, fire_steps): calls = [(tick, key,
+    first argument)] for every direct engine callee of the native walk
+    judged as ours, in order; stand_in = {key: calls} for the direct engine
+    callees entered under the native context "stand-in" (the SDK body's own
+    calls, 5b B11); fire_steps = (all, from SETTLED), the FireScript Updates
+    the C body ran natively (``ai_native.stats()["fire"]["native"]``).
+    """
+    from engine.appc import ai_driver, ai_native
     from engine.appc.time_slice import g_kAIManager
     from tests.helpers.motion_stage import step_motion
     import AI.Compound.FedAttack as fed
     g_kAIManager.clear()
+    ai_native.reset_stats()
     ships, target = sdk_ai_world.world(target_y=TARGET_Y, n_ships=n_ships)
     for ship in ships:
         ship.SetAI(fed.CreateAI(ship, "Target"))
     # The roster's forwarder as defined at import (a patch that calls the
     # original still runs this code).
     roster = ai_driver.__dict__["tick_all_ai"].__code__
+    native_context = _dauntless_host.native_context
     calls = []
+    stand_in = collections.Counter()
     tick = [0]
 
     def profile(frame, event, arg):
@@ -141,21 +176,29 @@ def _walk(n_ships):
         if not _is_engine(name):
             return
         code = frame.f_code
+        if native_context() == "stand-in":
+            stand_in[(name, code.co_qualname)] += 1
+            return
         first = (frame.f_locals.get(code.co_varnames[0])
                  if code.co_argcount else None)
         calls.append((tick[0], (name, code.co_qualname), first))
 
     everyone = ships + [target]
+    settled = 0
     sys.setprofile(profile)
     try:
         for i in range(TICKS):
             tick[0] = i
+            if i == SETTLED:
+                settled = ai_native.stats()["fire"]["native"]
             ai_driver.tick_all_ai((i + 1) / 60.0)
             for ship in everyone:
                 step_motion(ship, 1.0 / 60.0)
     finally:
         sys.setprofile(None)
-    return ships, calls
+    fire = ai_native.stats()["fire"]
+    assert fire["python"] == 0, fire
+    return ships, calls, stand_in, (fire["native"], fire["native"] - settled)
 
 
 def _tree(root):
@@ -177,15 +220,6 @@ def _tree(root):
     return nodes, instances
 
 
-def _firescript_shaped(inst):
-    """The C gate's shape (aitree.cc: `hasattr(inst, "lWeapons")` and
-    `"idTargetedSubsystem" in inst.__dict__`), on an SDK FireScript."""
-    import AI.Preprocessors
-    return (isinstance(inst, AI.Preprocessors.FireScript)
-            and hasattr(inst, "lWeapons")
-            and "idTargetedSubsystem" in vars(inst))
-
-
 def _ids(objs):
     return sorted(id(o) for o in objs)
 
@@ -194,7 +228,7 @@ def _ids(objs):
 def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     from engine.appc.ai import BuilderAI
     import AI.Preprocessors
-    ships, calls = _walk(n_ships)
+    ships, calls, stand_in, fire_steps = _walk(n_ships)
     direct = collections.Counter(key for _t, key, _a in calls)
     args = collections.defaultdict(list)
     for _t, key, first in calls:
@@ -210,8 +244,6 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     selects = [i for i in instances
                if isinstance(i, AI.Preprocessors.SelectTarget)]
     builders = [n for n in nodes if isinstance(n, BuilderAI)]
-    fire_scripts = [i for i in instances
-                    if isinstance(i, AI.Preprocessors.FireScript)]
     # The scene determines these exactly: one stock FedAttack per ship.
     assert len(selects) == n_ships and len(builders) == n_ships
 
@@ -227,18 +259,25 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     memo_fns = [id(fn) for fn in args[_MEMO]]
     assert len(memo_fns) == len(set(memo_fns))
     # Each row field id is resolved at most once (once per process: 0 calls
-    # when an earlier test resolved them, so no exact count here).
+    # when an earlier test resolved them, so no exact count here); each memo
+    # fill of the C FireScript Update likewise.
     fids = args[_FID]
     assert len(fids) == len(set(fids)) <= 3
+    if _MEMOS_LIVE:
+        for key in _MEMO_FILLS:
+            assert direct[key] <= 1, (key, direct[key])
 
-    # 5b's chain: every FireScript step is followed by its target-subsystem
-    # sync, both only for FireScript instances of the tree; one FireScript
-    # per ship fires in this scene.
-    sync_args = args[_SYNC]
-    assert all(_firescript_shaped(a) for a in sync_args)
-    assert _ids(set(sync_args)) == _ids(set(args[_FIRE_UPDATE]))
-    assert set(_ids(set(sync_args))) <= set(_ids(fire_scripts))
-    assert len(set(map(id, sync_args))) == n_ships
+    # 5b's chain is C: the FireScript in range steps every 0.2 s through the
+    # C Update (counted native; none ran the SDK's Python), with no engine
+    # Python frame of its own or of its sync. What it enters is the SDK
+    # body's own App / engine calls, under "stand-in": seen (the attribution
+    # is not vacuous) and none of it our AI glue, which "stand-in" must
+    # never hide.
+    assert fire_steps == (FIRE_STEPS * n_ships, FIRE_STEPS_LATE * n_ships)
+    assert stand_in, "the C FireScript Update entered no SDK-side call"
+    glue = {"engine.appc.ai_driver", "engine.appc.ai_native",
+            "engine.appc.ai_optimized"}
+    assert not {key for key in stand_in if key[0] in glue}, stand_in
 
     # Exact, per ship: the scene is deterministic and every ship sees the
     # same one (the same distance to the Target), so N and 2N ships make
@@ -247,12 +286,14 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     expected = collections.Counter(
         {key: count * n_ships for key, count in PER_SHIP.items()})
     observed = collections.Counter(direct)
-    del observed[_FID]
+    for key in _ONCE:
+        del observed[key]
     assert observed == expected
 
-    # The trees are settled: only 5b's chain remains, at every FireScript
-    # step.
+    # The trees are settled: the walk enters no engine Python at all, though
+    # every FireScript still steps (asserted above).
     late = collections.Counter(key for t, key, _a in calls if t >= SETTLED)
-    assert set(late) <= LATE_ALLOWED, late
-    assert late == collections.Counter(
-        {key: count * n_ships for key, count in PER_SHIP_LATE.items()})
+    if not _MEMOS_LIVE:
+        for key in _MEMO_FILLS:
+            del late[key]
+    assert late == collections.Counter(), late

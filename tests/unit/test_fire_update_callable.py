@@ -14,7 +14,8 @@ native-app-stage5b-fire-design.md B6, B12; plan Task 5): FireScript's
 * B12: the A/B helper counts native subsystem-choice RNG draws by
   ``_dauntless_host.combat_ai_fire_rng_draws()``, kept at the draw.
 
-The B14 walk-flag test is Task 9's (controller ruling PF9).
+* B14: ``FireScript_NonLethal`` carries none of 5a's walk flags (written
+  at Stage 5 integration, Task 9, against 5a's real names; PF9).
 """
 import inspect
 import sys
@@ -50,6 +51,35 @@ def _scene_inst():
     """A bare FireScript_NonLethal instance (no world): for the binding
     facts only."""
     return ai_optimized._wrap_non_lethal(pp.FireScript("Vorcha"))
+
+
+# ── B14: the walk calls the C Update, not one of 5a's flagged kinds ─────────
+
+#: 5a's walk flags (engine/appc/ai_optimized.py; read by native/src/host/
+#: aitree.cc's preprocessor kinds): phased avoidance on the type's
+#: `_dauntless_avoid_base` (with `_dauntless_avoid_next`), ManagePower on
+#: `_dauntless_walk_kind`. A FireScript carrying one would be stepped as that
+#: kind -- the SDK base's Update, or no call at all -- and never reach the C
+#: Update.
+_5A_WALK_FLAGS = ("_dauntless_walk_kind", "_dauntless_avoid_base",
+                  "_dauntless_avoid_next")
+
+
+def test_fire_script_carries_no_5a_walk_flag():
+    cls = _cls()
+    inst = _scene_inst()
+    for flag in _5A_WALK_FLAGS:
+        assert not hasattr(cls, flag), flag
+        assert flag not in vars(inst), flag
+        assert flag not in vars(cls.Update), flag
+    # The flags exist where 5a puts them (the names are real, not guessed).
+    assert ai_optimized.ManagePower.__dict__["_dauntless_walk_kind"] == \
+        "manage_power"
+    phased = ai_optimized._phased_avoidance_class(pp.AvoidObstacles)
+    assert phased.__dict__["_dauntless_avoid_base"] is pp.AvoidObstacles
+    assert "_dauntless_avoid_next" in phased.__dict__
+    # So the walk steps a FireScript through its Update: the C callable.
+    assert type(type(inst).Update).__name__ == "FireUpdate"
 
 
 # ── B6: what the walk and the stock rule see ────────────────────────────────

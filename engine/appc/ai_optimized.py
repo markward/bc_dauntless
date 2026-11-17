@@ -673,8 +673,10 @@ def _replace_manage_power(instance):
 # instance's attributes are read and written where the SDK reads and writes
 # them. Only the mirrored engine reads (positions, rotations, velocities,
 # subsystem positions, tube directions) and the vector arithmetic on them are
-# native. TargetVisible (the sensor gate's) and StopFiring are called back as
-# methods. Task 5 made ChooseTargetSubsystem (with GetTargetableSubsystems,
+# native. Since Stage 5b the start-firing it reaches is the one C body (its
+# gates from rows) and the sensor gate's TargetVisible is decided natively
+# (a foreign TargetVisible is called); StopFiring is called back as a
+# method. Task 5 made ChooseTargetSubsystem (with GetTargetableSubsystems,
 # RateSubsystemForTargeting, PickTargetSubsystemFromList and our
 # GetChildTargets) and ChooseTorpType native the same way: their control flow
 # and sums, a subsystem's GetObjID; the RNG draws, the fuzzy logic and the
@@ -1017,7 +1019,8 @@ def _wrap_select_target(instance):
 # of object each one yields.
 OPTIMIZED_PREPROCESSORS: dict = {
     "ManagePower": _replace_manage_power,     # real replacement (SDK body is a stub)
-    # PS_DONE de-fanged; the Update native for a stock instance (_fire_update).
+    # PS_DONE de-fanged; the Update a C callable, native for a stock instance
+    # (host_bindings.cc fireupd, Stage 5b).
     "FireScript": _wrap_non_lethal,
     # SDK scan, PS_DONE de-fanged, plus the phase offset and evading cadence.
     # This entry has always done TWO jobs and only one of them was the problem:

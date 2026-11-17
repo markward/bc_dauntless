@@ -196,10 +196,9 @@ ASSERTED = FIVE_B_NAMES if _MEMOS_LIVE else FIVE_B_NAMES - {_IS_STOCK}
 #: "engine" is C since 5b. (Under "stand-in" the direct calls are the SDK
 #: body's own -- App casts, getters with Python bodies, SetPowerLevel:
 #: SDK-forced, B11 -- and only FIVE_B_NAMES is judged there.)
+#: (fire::update's choice counter, ``ai_native.count``, is written in place
+#: since Stage 5 Task 9: no longer entered.)
 ALLOWED = {
-    ("engine.appc.ai_native", "count"):
-        "fire::update's choice counter (Task 4's count_choice, pushed under "
-        "\"engine\"): our bookkeeping, not the fire decision (T4/T5 rulings)",
     (_EQ, "flush"):
         "the K1 session's end delivers its held effects (session_ended's "
         "flush(boundary=False), B5): spawns, events and sounds are Python "
@@ -350,10 +349,9 @@ def _retire():
     the Python resolve (seen while writing this test)."""
     import gc
     from engine import host_loop
-    from engine.appc import ai_driver
     from engine.core import ids
     host_loop.reset_mission_state(None)
-    ai_driver.release_root_scratch()    # the walk's last ship (_ooa_cache)
+    _h.aitree_release_walk_state()    # the walk's last ship, held in C
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
     ids._registry.clear()

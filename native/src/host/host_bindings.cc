@@ -11059,6 +11059,7 @@ struct Host {
     PyObject *s_GetAmmoTypeNumber, *s_SetAmmoType, *s_Length, *s_GetPowerCost;
     PyObject *s_GetGuidanceLifetime, *s_GetMaxAngularAccel, *s_FuzzyLogic_BreakIntoSets;
     PyObject *s_pScript, *s_count, *s_subsystem_choice, *s_torp_choice, *s_torp_rated, *s_kind;
+    PyObject *s_counts_global, *s_counts_entry;  // ai_native's "_counts" and a kind's "counts"
     PyObject *int_zero, *float_zero, *int_one, *float_four, *float_one_and_half, *float_quarter;
     PyObject *point_cls, *matrix_cls;  // engine.appc.math's, as the mirrored bodies build
     PyTypeObject* ship_cls;            // engine.appc.ships.ShipClass (held)
@@ -11230,6 +11231,8 @@ Host& host() {
         p->s_torp_choice = intern("torp_choice");
         p->s_torp_rated = intern("torp_rated");
         p->s_kind = intern("fire");
+        p->s_counts_global = intern("_counts");
+        p->s_counts_entry = intern("counts");
         auto keep = [](PyObject* o) {
             if (o == nullptr) throw py::error_already_set();
             return o;  // held for good
@@ -12093,12 +12096,44 @@ void unpack(PyObject* v, Py_ssize_t n, py::object* out) {
 }
 
 // ai_native.count("fire", key): the native body of a choice ran. Our
-// accounting, not the SDK body's call (B11): "engine".
+// accounting, not the SDK body's call (B11): "engine". Written in place,
+// as count's body writes it (`r = _counts[kind]["counts"]; r[key] =
+// r.get(key, 0) + n`), while ai_native._counts (read at call time:
+// reset_stats replaces its entries), its "fire" entry and that entry's
+// "counts" are exact dicts and the key's value is absent or an exact int:
+// no Python frame (Stage 5 Task 9, the settled walk enters no engine
+// Python; the C Update's own note is in place the same way). Otherwise the
+// Python count, as before. Our design.
 void count_choice(PyObject* key) {
     const nativectx::Scope scope(nativectx::kEngine);
     auto& h = host();
-    py::object fn = attr(avoid::host().ai_native, h.s_count);
-    call_fn(fn.ptr(), {h.s_kind, key});
+    PyObject* counts = PyDict_GetItemWithError(h.ai_native_d, h.s_counts_global);
+    PyObject* r = nullptr;
+    PyObject* v = nullptr;
+    bool exact = counts != nullptr && PyDict_CheckExact(counts);
+    if (exact) {
+        PyObject* c = PyDict_GetItemWithError(counts, h.s_kind);
+        exact = c != nullptr && PyDict_CheckExact(c);
+        if (exact) {
+            r = PyDict_GetItemWithError(c, h.s_counts_entry);
+            exact = r != nullptr && PyDict_CheckExact(r);
+        }
+    }
+    if (exact) {
+        v = PyDict_GetItemWithError(r, key);
+        exact = v == nullptr ? !PyErr_Occurred() : PyLong_CheckExact(v) != 0;
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+    if (!exact) {
+        py::object fn = attr(avoid::host().ai_native, h.s_count);
+        call_fn(fn.ptr(), {h.s_kind, key});
+        return;
+    }
+    // Every object written below is an exact int or dict: no Python runs.
+    py::object r_hold = py::reinterpret_borrow<py::object>(r);
+    py::object up = py::reinterpret_steal<py::object>(
+        v == nullptr ? Py_NewRef(h.int_one) : PyNumber_Add(v, h.int_one));
+    if (!up || PyDict_SetItem(r, key, up.ptr()) < 0) throw py::error_already_set();
 }
 
 // o.GetObjID(): TGObject.GetObjID's `self._obj_id` (None, a failed cast,

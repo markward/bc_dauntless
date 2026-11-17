@@ -1345,6 +1345,48 @@ def test_native_choices_are_counted():
     assert counts.get("torp_rated", 0) > 0, counts
 
 
+def test_native_choice_counts_are_written_in_place():
+    """The choice counters are written into ``ai_native._counts["fire"]
+    ["counts"]`` in place, with no Python frame (as the C Update's own
+    note), while every entry is exact (dicts, an int or absent); otherwise
+    ``ai_native.count`` is called, as before. Stage 5 Task 9: the settled
+    walk enters no engine Python (tests/unit/test_stage5a_glue_pin.py)."""
+    class Count(int):
+        pass
+    opt = dict(_SCENES["torp_choice"])
+    opt["kw"] = dict(opt["kw"], ChooseSubsystemTargets=1)
+    scene = _Scene("A", opt)
+    count = ai_native.count.__code__
+    entered = []
+
+    def prof(frame, event, arg):
+        if event == "call" and frame.f_code is count:
+            entered.append(frame.f_locals["key"])
+
+    def steps(n, first):
+        for step in range(first, first + n):
+            scene.perturb(random.Random(step))
+            sys.setprofile(prof)
+            try:
+                scene.inst.Update(0.0)
+            finally:
+                sys.setprofile(None)
+    steps(12, 0)
+    counts = ai_native._counts["fire"]["counts"]
+    assert entered == []
+    assert counts.get("subsystem_choice", 0) > 0, counts
+    assert counts.get("torp_choice", 0) > 0, counts
+    assert all(type(v) is int for v in counts.values()), counts
+    before = counts["torp_choice"]
+    counts["torp_choice"] = Count(before)
+    steps(12, 12)
+    # The first choice after the subclass goes through count (its `+ n`
+    # leaves an exact int), the later ones are in place again.
+    assert entered == ["torp_choice"]
+    assert type(counts["torp_choice"]) is int
+    assert counts["torp_choice"] > before + 1
+
+
 def test_the_unbound_pscript_error_chains_like_the_sdk(monkeypatch):
     """ChooseTorpType's bare except, when the FIRST rated type's script
     fails to import: `pScript.GetMaxAngularAccel()` names a local never
