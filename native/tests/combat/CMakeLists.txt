@@ -33,6 +33,7 @@ add_executable(combat_tests
     ai_fire_test.cc
     render_feed_test.cc
     ai_walk_test.cc
+    field_strength_test.cc
 )
 target_link_libraries(combat_tests
     PRIVATE

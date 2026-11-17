@@ -358,103 +358,55 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # other object in a condition list (a test double) has its GetStatus called.
 
 
-def _subsystem_belongs_to(subsystem, target) -> bool:
-    """True if `subsystem` sits on `target`'s ship. In production, attached
-    subsystems know their owning ship (directly via GetParentShip, or by
-    climbing the parent-subsystem chain for children like torpedo tubes). A
-    membership fallback covers top-level subsystems assigned without a
-    parent-ship back-link."""
-    owner = subsystem.GetParentShip()
-    if owner is None:
-        climb = getattr(subsystem, "_climb_to_ship", None)
-        if callable(climb):
-            owner = climb()
-    if owner is target:
-        return True
-    try:
-        return subsystem in target.GetSubsystems()
-    except Exception:
-        return False
+# The FireScript target-subsystem sync: mirror a FireScript preprocessor's
+# chosen target subsystem (inst.idTargetedSubsystem) onto its firing ship so
+# the aim sites that read ship.GetTargetSubsystem() (host_loop phaser tick,
+# weapon_subsystems torpedo launch) honour the AI's choice; a stale or dead
+# id, or a cloaked or medium-hidden target (sensor_media.subsystems_hidden),
+# clears it to hull-centre aim, and it writes only on a change. No-op for
+# any preprocessor that is not a FireScript (the lWeapons +
+# idTargetedSubsystem markers). Only the AI driver calls it, for AI-driven
+# FireScript nodes, so the player is unaffected. Spec docs/superpowers/
+# specs/2026-07-07-npc-subsystem-targeting-design.md.
+#
+# It is C (native App layer Stage 5b, Task 7; spec 2026-11-16-native-app-
+# stage5b-fire-design.md B8): host_bindings.cc, namespace firesync, which
+# documents what it reads in place. The name stays: the native walk loads
+# this global and calls it (5a R8 ii), and tests patch it. The Python body
+# and _subsystem_belongs_to are frozen in tests/helpers/fire_glue_oracle.py,
+# the reference the effect differential (tests/unit/test_fire_sync_native.py)
+# holds it to. It prints nothing: a per-transition dev log here buried every
+# other diagnostic (test_ai_driver_subsystem_target_sync.py); the AI
+# Inspector reports target_subsystem per ship on demand. Bound through
+# _aitree, the module's one stale-binding helper (defined here, above its
+# first use). The module's `from engine.appc import sensor_media` (top of
+# file) is read only by that frozen oracle sync, which runs with this
+# module's globals; nothing live here uses it (noted here, not on the
+# import line, which Stage 5a's edits surround).
+#
+# The host module's natives (the sync; the AI tree engine's native half,
+# native/src/host/aitree.{h,cc}). A host module without one of its names is
+# a STALE binary, and the contract for that (CLAUDE.md, Build layout) is an
+# AttributeError naming it -- raised on use, so importing this module never
+# fails on it.
+try:
+    import _dauntless_host as _host
+except ImportError:  # pragma: no cover - the engine needs the host module
+    _host = None
 
 
-def _sync_fire_script_target_subsystem(inst) -> None:
-    """Mirror a FireScript preprocessor's chosen target subsystem onto its
-    firing ship so the aim sites (host_loop phaser tick, weapon_subsystems
-    torpedo launch) that read ship.GetTargetSubsystem() honor the AI's choice.
+def _aitree(name):
+    fn = getattr(_host, name, None)
+    if fn is not None:
+        return fn
 
-    No-op for any preprocessor that is not a FireScript (gated on the
-    lWeapons + idTargetedSubsystem markers). Only the AI driver calls this,
-    and only for AI-driven FireScript nodes, so the player is unaffected.
-    See docs/superpowers/specs/2026-07-07-npc-subsystem-targeting-design.md.
-    """
-    # Gate: FireScript instances only. lWeapons is the FireScript marker;
-    # idTargetedSubsystem is set in FireScript.__init__ so it lives in
-    # __dict__ (the instance's own attribute only).
-    if not hasattr(inst, "lWeapons"):
-        return
-    if "idTargetedSubsystem" not in getattr(inst, "__dict__", {}):
-        return
+    def stale(*_a, **_k):
+        raise AttributeError(
+            "module '_dauntless_host' has no attribute %r" % name)
+    return stale
 
-    code_ai = getattr(inst, "pCodeAI", None)
-    if code_ai is None:
-        return
-    ship = code_ai.GetShip()
-    if ship is None or not hasattr(ship, "SetTargetSubsystem"):
-        return
 
-    import App
-
-    chosen = None
-    sub_id = inst.idTargetedSubsystem
-    if sub_id is not None:
-        resolved = App.ShipSubsystem_Cast(App.TGObject_GetTGObjectPtr(sub_id))
-        # Accept only a live subsystem that belongs to the ship's current
-        # target; a stale id (old/other target) or dead id clears back to
-        # centre-of-hull aim.
-        if resolved is not None:
-            target = ship.GetTarget()
-            if target is not None and _subsystem_belongs_to(resolved, target):
-                chosen = resolved
-
-    # A cloaked target, or one inside an identity-hiding medium (an asteroid
-    # field or moderate nebula — sensor_media.medium_unknown), is a fuzzy
-    # sensor return, not a detailed scan: force hull-centre aim, mirroring
-    # the player-side suppression in target_list_view (Contact.
-    # subsystems_targetable). We do NOT reach for subsystems_targetable
-    # itself here — that record is per-observer and is only ever pushed for
-    # the player by perception.perceived_by, so calling contact_for from an
-    # AI ship would hand back the PLAYER's answer, not this AI's. Cloak and
-    # medium are both absolute state on the target (sensor_media.
-    # subsystems_hidden is a plain IsCloaked() / field-strength / concealment
-    # read, no observer involved), which is exactly why the same predicate is
-    # correct for both sides — and it is what subsystems_targetable is itself
-    # derived from.
-    #
-    # No ENHANCED_SENSOR_CONTEST gate needed: with that flag off, cloak is
-    # absolute and can_detect() returns False for a cloaked target, so no AI
-    # ever HAS a cloaked ship.GetTarget() to reach this branch at all. A
-    # medium-hidden (uncloaked) target has no such gate and is not affected
-    # by that flag either way.
-    #
-    # Re-fetch the target rather than reuse the `target` local above: that
-    # local only exists when sub_id resolved to a live subsystem, so it can
-    # be unbound here (e.g. idTargetedSubsystem is None) while the ship still
-    # has a cloaked GetTarget().
-    current_target = ship.GetTarget()
-    if current_target is not None and sensor_media.subsystems_hidden(current_target):
-        chosen = None
-
-    # Only write on change — avoids churn and drives the dev log (below) on
-    # transitions rather than every fire tick.
-    if ship.GetTargetSubsystem() is not chosen:
-        ship.SetTargetSubsystem(chosen)
-        # NO dev log here. This used to print "[ai] <ship> -> targeting <sub>"
-        # under --developer on every change, on the theory that a change-only
-        # log is quiet. It is not: against a player ship every NPC re-picks a
-        # subsystem constantly, and the line buried every other diagnostic in
-        # the terminal. If you need this back, count transitions or sample it
-        # rather than printing every one -- the AI Inspector already reports
-        # target_subsystem per ship, which is the same information on demand.
+_sync_fire_script_target_subsystem = _aitree("fire_sync_target_subsystem")
 
 
 def _ensure_select_target_initialized(inst) -> None:
@@ -693,27 +645,6 @@ AI_MAX_SLEEP_TICKS = max(0, _env_int("DAUNTLESS_AI_MAX_SLEEP", 4))
 # tests/unit/test_ai_scheduler_invariants.py so the copy cannot silently drift
 # if the tick rate ever changes.
 _TICK_SECONDS = 1.0 / 60.0
-
-# The AI tree engine's native half (native/src/host/aitree.{h,cc}). A host
-# module without one of its names is a STALE binary, and the contract for that
-# (CLAUDE.md, Build layout) is an AttributeError naming it -- raised on use, so
-# importing this module never fails on it.
-try:
-    import _dauntless_host as _host
-except ImportError:  # pragma: no cover - the engine needs the host module
-    _host = None
-
-
-def _aitree(name):
-    fn = getattr(_host, name, None)
-    if fn is not None:
-        return fn
-
-    def stale(*_a, **_k):
-        raise AttributeError(
-            "module '_dauntless_host' has no attribute %r" % name)
-    return stale
-
 
 # _note_due(when): record a node's next-update time during the walk in
 # progress, into the walk's min-due slot (`if when < slot: slot = when`; the

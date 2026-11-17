@@ -192,3 +192,27 @@ TEST(FireGates, WeaponSystemOfflineAggregatesChildren) {
     w.m.set_i(w.ship, Field::_dying, 1);
     EXPECT_TRUE(weapon_system_offline(w.m, w.system));
 }
+
+// weapon_subsystems._cloak_blocks_fire: the ship's cloaking subsystem
+// IsTryingToCloak -- CLOAKING (1) or CLOAKED (2) blocks; DECLOAKED (0) and
+// DECLOAKING (3) do not; no ship, no cloak or a ship that is not a ShipClass
+// reads False; an unnamed or stale cloak ref falls back.
+TEST(FireGates, CloakBlocksFireOnlyWhileCloakingOrCloaked) {
+    World w;
+    EXPECT_FALSE(cloak_blocks_fire(w.m, -1));          // no parent ship
+    EXPECT_FALSE(cloak_blocks_fire(w.m, w.ship));      // no cloak (-1)
+    const int64_t cloak = w.m.register_row(Kind::Subsystem);
+    w.m.set_ref(w.ship, Field::_cloaking_subsystem, cloak);
+    const bool want[] = {false, true, true, false};
+    for (int64_t state = 0; state < 4; ++state) {
+        w.m.set_i(cloak, Field::_cloak_state, state);
+        EXPECT_EQ(cloak_blocks_fire(w.m, w.ship), want[state]) << state;
+    }
+    w.m.set_i(cloak, Field::_cloak_state, 2);
+    w.m.set_i(w.ship, Field::is_ship_class, 0);        // GetCloakingSubsystem: ShipClass's
+    EXPECT_FALSE(cloak_blocks_fire(w.m, w.ship));
+    w.m.set_i(w.ship, Field::is_ship_class, 1);
+    w.m.set_ref(w.ship, Field::_cloaking_subsystem, kRefUnrepresentable);
+    EXPECT_THROW(cloak_blocks_fire(w.m, w.ship), std::invalid_argument);
+    EXPECT_THROW(cloak_blocks_fire(w.m, w.ship + 1000), std::invalid_argument);
+}

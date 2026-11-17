@@ -467,7 +467,8 @@ def _decide_avoid_surface(cls) -> bool:
 
 
 #: The host's bindings, looked up on the first native call (the host module
-#: is not importable when this module is): [avoid scan, target rating, fire].
+#: is not importable when this module is): [avoid scan, target rating].
+#: FireScript's Update is the host's own callable (_non_lethal_class).
 _BINDINGS = [None]
 
 
@@ -475,8 +476,7 @@ def _bindings():
     b = _BINDINGS[0]
     if b is None:
         import _dauntless_host as h
-        b = _BINDINGS[0] = (h.combat_ai_avoid_scan, h.combat_ai_target_rating,
-                            h.combat_ai_fire_update)
+        b = _BINDINGS[0] = (h.combat_ai_avoid_scan, h.combat_ai_target_rating)
     return b
 
 
@@ -678,8 +678,10 @@ def _replace_manage_power(instance):
 # RateSubsystemForTargeting, PickTargetSubsystemFromList and our
 # GetChildTargets) and ChooseTorpType native the same way: their control flow
 # and sums, a subsystem's GetObjID; the RNG draws, the fuzzy logic and the
-# torpedo scripts stay the SDK's Python calls, in its order. The PS_DONE ->
-# PS_NORMAL mapping (_non_lethal_class) stays around it.
+# torpedo scripts stay the SDK's Python calls, in its order. The stock
+# decision before it and the PS_DONE -> PS_NORMAL mapping after it are the
+# host's FireScript Update (_non_lethal_class; host_bindings.cc, namespace
+# fireupd), so a stock Update enters no Python frame of ours.
 
 def GetChildTargets(self, pSubsystem):
     """Targetable, still-alive descendants of a non-targetable subsystem.
@@ -793,29 +795,6 @@ def _decide_fire_globals(base):
     return _decide_fire_surface(fn.__globals__)
 
 
-def _fire_update(self, base, args, kwargs):
-    """FireScript.Update, native for a stock instance; otherwise the SDK's,
-    resolved at call time so a patch is seen. A call shape other than the
-    SDK's (self, dEndTime) runs the SDK's too, which raises its own
-    TypeError."""
-    if len(args) == 1 and not kwargs:
-        end_time = args[0]
-    elif not args and len(kwargs) == 1 and "dEndTime" in kwargs:
-        end_time = kwargs["dEndTime"]
-    else:
-        ai_native.note("fire", "python", "no_mirror")
-        return base.Update(self, *args, **kwargs)
-    sdk_globals = None
-    if ai_native.preprocessor_is_stock(self, "FireScript", _FIRE_METHODS):
-        sdk_globals = _fire_surface_globals(base)
-    if sdk_globals is None:
-        ai_native.note("fire", "python", "not_stock")
-        return base.Update(self, *args, **kwargs)
-    ai_native.note("fire", "native")
-    fire = (_BINDINGS[0] or _bindings())[2]
-    return fire(self, end_time, sdk_globals)
-
-
 _NON_LETHAL_CLASSES: dict = {}
 
 
@@ -833,19 +812,12 @@ def _non_lethal_class(base: type) -> type:
     if cached is not None:
         return cached
 
-    # FireScript's Update is native for a stock instance (_fire_update); every
-    # other class runs the SDK's.
-    run_update = _fire_update if base.__name__ == "FireScript" else None
-
     # functools.wraps, so the driver's inspect.signature() arity probe
     # (ai_driver._tick_preprocessing) still sees the SDK's (self, dEndTime) and
     # passes the end time through.
     @functools.wraps(base.Update)
     def Update(self, *args, **kwargs):
-        if run_update is not None:
-            result = run_update(self, base, args, kwargs)
-        else:
-            result = base.Update(self, *args, **kwargs)
+        result = base.Update(self, *args, **kwargs)
         if result == App.PreprocessingAI.PS_DONE:
             # *** THE DIVERGENCE. *** The shipped engine never ran this Python
             # body — it ran a native class whose no-target/no-ship return value
@@ -863,7 +835,19 @@ def _non_lethal_class(base: type) -> type:
             return App.PreprocessingAI.PS_NORMAL
         return result
 
-    if run_update is not None:
+    if base.__name__ == "FireScript":
+        # FireScript's Update is native for a stock instance: the host's C
+        # callable (host_bindings.cc, namespace fireupd; Stage 5b B6) is the
+        # closure above with the stock decision in front of it -- the shape
+        # check, ai_native.preprocessor_is_stock (memoised in C, the rule
+        # still Python's) and the module surface, then the native body
+        # (combat_ai_fire_update's) or the SDK's -- and the same PS_DONE ->
+        # PS_NORMAL mapping. Bound like a function, with the same wraps
+        # metadata, so the arity probes see (self, dEndTime). Marked: the
+        # stock rule checks the SDK base's Update instead.
+        import _dauntless_host as h
+        Update = h.make_fire_update(base)
+        functools.update_wrapper(Update, base.Update)
         Update._dauntless_native_entry = True
 
     members = {

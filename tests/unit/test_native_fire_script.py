@@ -17,9 +17,15 @@ method, receiver, arguments, in order (sys.setprofile, filtered to the calls
 both paths must make: side effects, callbacks, the RNG, scripts and the reads
 the native code keeps in Python) -- the instance's whole __dict__, the RNG
 streams and a world digest. The side effects are recording stand-ins on the
-weapon objects, so a step changes nothing but what the Update itself writes.
-Plus Review Focus 4 (a callback that removes the target mid-Update) and 5 (a
-FireScript method patched after a native call)."""
+weapon objects, so a step changes nothing but what the Update itself writes --
+except StartFiring and TargetVisible, which the native Update runs itself
+(native App layer Stage 5b, B1 / B7: one C start-firing body, the sensor gate
+or the SDK stub in C). Both sides run the real StartFiring, and the digest
+holds each step's EFFECTS (tests/helpers/fire_diff.py: the ships' and weapon
+systems' rows and owned fields, the fire events in delivery order, the
+mirror's counters moved), so what those calls did is compared, not that they
+were made. Plus Review Focus 4 (a callback that removes the target
+mid-Update) and 5 (a FireScript method patched after a native call)."""
 import math
 import random
 import re
@@ -34,12 +40,15 @@ import AI.Preprocessors as pp
 from engine.appc import ai_native
 from engine.appc import ai_optimized
 from engine.appc import ai_sensor_gate
+from engine.appc import native_combat as nc
 from engine.appc.ai import PreprocessingAI_Create
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import DamageableObject, PhysicsObjectClass
+from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShipSubsystem
+from tests.helpers import fire_diff
 
 try:
     import _dauntless_host as _h
@@ -87,7 +96,7 @@ def _stand_in(name):
 
 
 _STAND_INS = {n: _stand_in(n) for n in (
-    "StartFiring", "StopFiringAtTarget", "SetPowerLevel", "SetMode",
+    "StopFiringAtTarget", "SetPowerLevel", "SetMode",
     "SetAmmoType", "FireDumb", "GetMode", "IsFiring", "CallExternalFunction",
     "GetAllAIsInTree", "GetClassObjectList", "GetTargetID", "GetDamage",
     "GetLaunchSpeed", "GetTorpedoScript", "GetShip")}
@@ -105,11 +114,13 @@ def _put(obj, name, ret=None, effect=None):
 #: keeps in Python. The reads it mirrors (GetWorldLocation, GetWorldRotation,
 #: GetVelocityTG, GetAccelerationTG, GetPredictedPosition, GetPositionTG,
 #: GetDirection) and TGPoint3 / TGMatrix3 methods are not here: only the SDK
-#: path calls them.
+#: path calls them. StartFiring is not here either: it is the C descriptor
+#: on the SDK side and the same C body called directly on the native side
+#: (Stage 5b B1), so neither makes a Python call; its effects are compared.
 _RECORDED = frozenset({
-    "StartFiring", "StopFiringAtTarget", "FireDumb", "SetPowerLevel",
+    "StopFiringAtTarget", "FireDumb", "SetPowerLevel",
     "SetMode", "SetAmmoType", "CallExternalFunction",
-    "TargetVisible", "StopFiring", "ChooseTargetSubsystem", "ChooseTorpType",
+    "StopFiring", "ChooseTargetSubsystem", "ChooseTorpType",
     "GetRandomNumber", "import_module", "GetDamage", "GetTargetID",
     "GetShip", "GetContainingSet", "ObjectClass_GetObject", "GetAllAIsInTree",
     "TGProfilingInfo_StartTiming", "TGProfilingInfo_StopTiming",
@@ -138,6 +149,9 @@ _NOW_NATIVE = frozenset({
     "ChooseTargetSubsystem", "ChooseTorpType", "GetTargetableSubsystems",
     "RateSubsystemForTargeting", "PickTargetSubsystemFromList",
     "GetChildTargets",
+    # TargetVisible (Stage 5b B7): the SDK stub's write and our gate run in
+    # C; the SDK side's call is seen, its bTargetVisible compared.
+    "TargetVisible",
     # IsTypeOf (phase 6 AI part 3, Task 4): a stock subsystem's is answered
     # by the native body, so the Python function is not called.
     "IsTypeOf",
@@ -177,6 +191,10 @@ def _canon(v, depth=0):
                 ship.GetName() if ship is not None else None, v.GetName())
     if isinstance(v, _Holder):
         return ("holder", _canon(v.receiver, depth + 1))
+    if isinstance(v, Torpedo):
+        # A launched torpedo (the real StartFiring launches): its name ends
+        # in a process-wide counter ("Torpedo 17"), by its stem only.
+        return ("obj", type(v).__name__, re.sub(r"\d+$", "#", v.GetName()))
     name = getattr(v, "GetName", None)
     if callable(name):
         try:
@@ -382,7 +400,6 @@ class _Scene:
         self.tractor_mode = [0]
         self.tractor_firing = [0]
         for system in self.inst.lWeapons:
-            _put(system, "StartFiring", effect=self._start_firing)
             _put(system, "StopFiringAtTarget")
             _put(system, "SetPowerLevel")
             _put(system, "SetMode")
@@ -416,7 +433,9 @@ class _Scene:
             _put(ammo, "GetLaunchSpeed",
                  ret=lambda: real_speed() if self.launch[0] is None
                  else self.launch[0])
-        self.started = 0
+        self.killed = False
+        if opt.get("kill_on_start"):
+            _KILL_ON_FIRE[id(self.ours)] = self
         # ChooseTargetSubsystem's and ChooseTorpType's scenes (Task 5).
         self.picks = []
         if "targetable" in opt:
@@ -443,12 +462,6 @@ class _Scene:
                          _NO_SUCH_SCRIPT if self.bad_slot[0] == slot
                          else real())
         self.accel_mode = None
-
-    # A side effect with an effect of its own (Review Focus 4).
-    def _start_firing(self, target, offset):
-        self.started += 1
-        if self.opt.get("kill_on_start") and self.started == 1:
-            self.pSet.RemoveObjectFromSet("Target")
 
     def _using_weapon_type(self, name, weapons):
         self.using.append(len(weapons))
@@ -566,7 +579,76 @@ class _Scene:
         for ship in (self.ours, self.target):
             rows.append((ship.GetName(),
                          self.pSet.GetObject(ship.GetName()) is not None))
-        return (rows, self.started, list(self.using))
+        return (rows, list(self.using))
+
+    def objects(self):
+        """{label: object}: both ships, our weapon systems and their banks,
+        tubes and projectors (what StartFiring writes)."""
+        view = _View(self)
+        out = {}
+        for ship in (self.ours, self.target):
+            out[ship.GetName()] = ship
+        for system in self.weapons0:
+            for sub in [system] + _all_children(system):
+                out[repr(fire_diff.label(view, sub))] = sub
+        return out
+
+
+class _View:
+    """What fire_diff.label reads of a world: its ships, by name."""
+
+    def __init__(self, scene):
+        self.ships = [scene.ours, scene.target]
+
+
+def _all_children(sub):
+    out = []
+    for i in range(sub.GetNumChildSubsystems()):
+        child = sub.GetChildSubsystem(i)
+        out.append(child)
+        out.extend(_all_children(child))
+    return out
+
+
+#: id(our ship) -> the scene whose target the first fire event removes
+#: (Review Focus 4: a target destroyed by the volley, mid-FireSystemAtTarget,
+#: since StartFiring delivers its session's events before it returns).
+_KILL_ON_FIRE: dict = {}
+_KILL_HANDLER = __name__ + "._kill_on_fire"
+
+
+def _kill_on_fire(_dest, event):
+    source = event.GetSource()
+    climb = getattr(source, "_climb_to_ship", None)
+    ship = climb() if callable(climb) else source
+    scene = _KILL_ON_FIRE.get(id(ship))
+    if scene is not None and not scene.killed:
+        scene.killed = True
+        scene.pSet.RemoveObjectFromSet("Target")
+
+
+def _count_delta(before, after):
+    """`after - before` for nc.counts()-shaped dicts, zeros left out."""
+    out = {}
+    for key, value in after.items():
+        old = before.get(key)
+        if isinstance(value, dict):
+            d = _count_delta(old or {}, value)
+            if d:
+                out[key] = d
+        elif value != (old or 0):
+            out[key] = value - (old or 0)
+    return out
+
+
+def _effects(scene, log, counts_before):
+    """One step's effects (fire_diff): rows and owned fields of the scene's
+    ships and weapon systems, the fire events delivered, the counters the
+    step moved."""
+    view = _View(scene)
+    return {"state": fire_diff.state(view, scene.objects(), dicts=False),
+            "events": list(log.events),
+            "nc": _count_delta(counts_before, fire_diff._nc_counts())}
 
 
 def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
@@ -585,13 +667,17 @@ def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
         else:
             monkeypatch.setattr(ai_native, "_force_python", True)
         rec = _Recorder()
-        sys.setprofile(rec)
-        try:
-            result = _outcome(lambda: scene.inst.Update(0.0))
-        finally:
-            sys.setprofile(None)
+        counts = fire_diff._nc_counts()
+        with fire_diff.EventLog(_View(scene)) as log:
+            sys.setprofile(rec)
+            try:
+                result = _outcome(lambda: scene.inst.Update(0.0))
+            finally:
+                sys.setprofile(None)
         out.append((result, rec.calls, _state(scene.inst),
-                    _rng_state(), scene.digest(), rec.c_calls))
+                    _rng_state(), (scene.digest(),
+                                   _effects(scene, log, counts)),
+                    rec.c_calls))
     monkeypatch.setattr(ai_native, "_force_python", False)
     return out
 
@@ -618,6 +704,9 @@ def _first_diff(a, b):
                 keys = [k for k in set(x) | set(y) if x.get(k) != y.get(k)]
                 return "state %r: sdk %r / native %r" % (
                     keys, [x.get(k) for k in keys], [y.get(k) for k in keys])
+            if label == "digest":
+                return "digest (native vs sdk)%s" % fire_diff.first_difference(
+                    y, x)
             return "%s: sdk %r / native %r" % (label, x, y)
     return None
 
@@ -797,6 +886,11 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         names = [c[0] for c in a[1]]
         seen_calls.update(names)
         seen_calls.update(a[5])
+        # StartFiring armed a system: a K1 session ran (its effect; no
+        # Python call is made for it on either side).
+        armed = bool(a[4][1]["nc"].get("k1_records"))
+        if armed:
+            seen_calls.add("<armed>")
         if a[0][0] == "raise":
             raised.add(a[0][1])
         if "PhysicsObjectClass_Cast" in names and sdk.accel_mode:
@@ -831,9 +925,11 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
             if n == "PulseWeapon_Cast" and args and args[0] and \
                     args[0][0] == "sub" and args[0][1] == "ShipSubsystem":
                 facts.add("pulse cast failed")
-            # An aimed phaser system: no directions, so straight to firing.
+            # An aimed phaser system: no directions, so straight to firing
+            # (StartFiring makes no recorded call: nothing follows, and the
+            # system armed).
             if n == "PulseWeaponSystem_Cast" and args and args[0] and \
-                    args[0][1] == "PhaserSystem" and nxt == "StartFiring":
+                    args[0][1] == "PhaserSystem" and nxt is None and armed:
                 facts.add("aimed, no directions")
             if n == "PhysicsObjectClass_Cast":
                 facts.add("physics target" if args[0][0] == "obj" and
@@ -854,18 +950,18 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
     assert stats["reasons"] == {"not_stock": _STEPS}, stats
     # The scene reached what it is about.
     want = {
-        "mixed": {"StartFiring", "SetPowerLevel", "SetMode",
+        "mixed": {"<armed>", "SetPowerLevel", "SetMode",
                   "StopFiringAtTarget"},
-        "tractor": {"SetMode", "IsFiring", "StartFiring"},
+        "tractor": {"SetMode", "IsFiring", "<armed>"},
         "pulse_visibility": {"GetOrientationForward", "StopFiring",
-                             "StartFiring"},
+                             "<armed>"},
         "dumb_fire": {"FireDumb", "CalculateRoughDirection"},
         "disable_only": {"GetTargetID", "import_module", "StopFiring"},
         "no_subsystem": {"StopFiring", "ChooseTargetSubsystem"},
-        "choose": {"GetRandomNumber", "ChooseTorpType", "StartFiring"},
-        "using_weapon_type": {"CallExternalFunction", "StartFiring"},
-        "odd_values": {"StartFiring"},
-        "placement_target": {"StartFiring"},
+        "choose": {"GetRandomNumber", "ChooseTorpType", "<armed>"},
+        "using_weapon_type": {"CallExternalFunction", "<armed>"},
+        "odd_values": {"<armed>"},
+        "placement_target": {"<armed>"},
         "dumb_fire_subsystem": {"FireDumb"},
         "using_empty": {"CallExternalFunction"},
         "stale_handle": {"CallExternalFunction"},
@@ -879,7 +975,7 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
                               "StartGetSubsystemMatch"},
         "ignored": {"StartGetSubsystemMatch", "GetSubsystems",
                     "RateSubsystemForTargeting"},
-        "player_subsystem": {"GetTargetSubsystem", "StartFiring"},
+        "player_subsystem": {"GetTargetSubsystem", "<armed>"},
         "torp_choice": {"ChooseTorpType", "SetAmmoType",
                         "FuzzyLogic_BreakIntoSets", "GetMaxAngularAccel"},
         "torp_bad_script": {"ChooseTorpType", "import_module"},
@@ -914,11 +1010,22 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
 
 
 def test_a_target_destroyed_by_the_volley_mid_update(monkeypatch):
-    """Review Focus 4. The first StartFiring removes the target from its set
-    (in the middle of FireSystemAtTarget); a UsingWeaponType handler removes
-    it before the Update reads anything else. Both paths make the same calls
-    with the target they hold, and the next Update returns as the SDK's
-    does."""
+    """Review Focus 4. The first StartFiring's first fire event (delivered
+    before StartFiring returns, in the middle of FireSystemAtTarget) removes
+    the target from its set; a UsingWeaponType handler removes it before the
+    Update reads anything else. Both paths make the same calls with the
+    target they hold, and the next Update returns as the SDK's does."""
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_WEAPON_FIRED, None, _KILL_HANDLER)
+    try:
+        _volley_kills_the_target(monkeypatch)
+    finally:
+        App.g_kEventManager.RemoveBroadcastHandler(
+            App.ET_WEAPON_FIRED, None, _KILL_HANDLER)
+        _KILL_ON_FIRE.clear()
+
+
+def _volley_kills_the_target(monkeypatch):
     for mode in ("kill_on_start", "kill_in_handler"):
         opt = dict(ours="Galaxy", target="Galaxy", range=1e20,
                    weapons=("GetTorpedoSystem", "GetPhaserSystem"))
@@ -934,10 +1041,12 @@ def test_a_target_destroyed_by_the_volley_mid_update(monkeypatch):
             a, b = _step_both(sdk, nat, 7000 + step, monkeypatch)
             diff = _first_diff(a, b)
             assert diff is None, "%s step %d: %s" % (mode, step, diff)
-            removed = removed or not a[4][0][1][1]
+            removed = removed or not a[4][0][0][1][1]
             # A removed target stays removed (perturb moves it, never re-adds).
         assert removed, mode
         assert nat.pSet.GetObject("Target") is None
+        if mode == "kill_on_start":
+            assert sdk.killed and nat.killed, mode
     assert ai_native.stats()["fire"]["native"] > 0
 
 
@@ -986,12 +1095,16 @@ def test_an_instance_attribute_shadowing_a_method_runs_the_sdk_update():
 
 def test_the_wrapper_keeps_the_sdk_signature_and_the_native_entry_mark():
     """The driver's arity probe still sees (self, dEndTime); the override is
-    marked so the stock gate checks the SDK base's Update instead."""
+    marked so the stock gate checks the SDK base's Update instead. It is the
+    host's C callable (Stage 5b B6, host_bindings.cc namespace fireupd)."""
     import inspect
     scene = _Scene("A", dict(ours="Galaxy", target="Galaxy", range=1e20,
                              weapons=("GetPhaserSystem",)))
     upd = type(scene.inst).Update
+    assert type(upd).__name__ == "FireUpdate"
     assert list(inspect.signature(upd).parameters) == ["self", "dEndTime"]
+    assert list(inspect.signature(scene.inst.Update).parameters) == \
+        ["dEndTime"]
     assert getattr(upd, "_dauntless_native_entry", False) is True
     # AvoidObstacles' wrapper is not marked: only FireScript is native here.
     avoid = ai_optimized._non_lethal_class(pp.AvoidObstacles)
@@ -1103,9 +1216,14 @@ def test_a_patched_engine_surface_keeps_the_native_update(patch,
 
 def _fire_slot_outcome(scene, monkeypatch, native):
     """One Update in the fire slot of the scene's first weapon, target known
-    visible: which of StartFiring / StopFiringAtTarget / TargetVisible ran."""
+    visible: which of TargetVisible ran / StartFiring armed /
+    StopFiringAtTarget ran,
+    in that order. TargetVisible by its write (bTargetVisible, a truthy 2
+    before, becomes the 1 it writes), StartFiring by its effect (it armed a
+    K1 session: the native Update makes no Python call for either, Stage
+    5b B1 / B7), StopFiringAtTarget by its recorded stand-in call."""
     inst = scene.inst
-    inst.bTargetVisible = 1
+    inst.bTargetVisible = 2
     inst.iLastUpdate = 0
     inst.idTargetedSubsystem = None
     if native:
@@ -1113,6 +1231,7 @@ def _fire_slot_outcome(scene, monkeypatch, native):
     else:
         monkeypatch.setattr(ai_native, "_force_python", True)
     rec = _Recorder()
+    records = nc.counts()["k1_records"]
     sys.setprofile(rec)
     try:
         inst.Update(0.0)
@@ -1120,8 +1239,14 @@ def _fire_slot_outcome(scene, monkeypatch, native):
         sys.setprofile(None)
     monkeypatch.setattr(ai_native, "_force_python", False)
     names = [c[0] for c in rec.calls]
-    return [n for n in names
-            if n in ("StartFiring", "StopFiringAtTarget", "TargetVisible")]
+    out = []
+    if inst.bTargetVisible == 1:
+        out.append("TargetVisible")
+    if nc.counts()["k1_records"] > records:
+        out.append("StartFiring")
+    if "StopFiringAtTarget" in names:
+        out.append("StopFiringAtTarget")
+    return out
 
 
 def test_the_fire_threshold_is_exact_at_its_last_bit(monkeypatch):

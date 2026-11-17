@@ -144,6 +144,9 @@ INDEX = "index"
 # system name -> (the map's Profile object, its Profile row handle). One row
 # per system map, registered lazily at the first frame push that needs it.
 _profiles: dict = {}
+# system name -> the sets whose row was last pushed naming that system's
+# Profile row (weakly held): the ones re-pushed when the row is replaced.
+_profile_sets: dict = {}
 
 _KIND_SHIFT = 60
 _INT64_LIMIT = 1 << 63
@@ -301,6 +304,26 @@ _REQUIRED_BINDINGS = (
     # type, and the handle -> object table (spec R4).
     "aitree_kind_of", "aitree_bind_row", "aitree_object_of",
     "aitree_rows_clear",
+    # The K1 session in C (Stage 5b Task 2): run_k1, _run_k1, _k1_entry,
+    # k1_system and k1_tractor_start forward to these.
+    "combat_k1_session_system", "combat_k1_session_tractor",
+    "combat_k1_session_run", "combat_k1_session_entry",
+    # StartFiring as one C body (Stage 5b Task 3): the descriptors'
+    # installer and the fire path's fallback counters (B13).
+    "install_start_firing", "fire_fallback_counts", "fire_fallback_reset",
+    "fire_native_counts",
+    # FireScript's Update as a C callable (Stage 5b Task 5) and its native
+    # subsystem-choice RNG draw count (B12).
+    "make_fire_update", "combat_ai_fire_rng_draws",
+    # Native subsystems_hidden (Stage 5b Task 6, B9): far_tier's pushes,
+    # the C entry and its test twin, the belt-fill count.
+    "combat_field_push_tiles", "combat_field_push_belt",
+    "combat_field_clear", "combat_subsystems_hidden",
+    "combat_subsystems_hidden_native", "combat_field_counts",
+    "combat_field_reset_counts",
+    # The FireScript target-subsystem sync in C (Stage 5b Task 7, B8):
+    # ai_driver._sync_fire_script_target_subsystem is this binding.
+    "fire_sync_target_subsystem",
 )
 
 
@@ -431,6 +454,7 @@ def reset() -> None:
         _k1_no_fire_py[k] = 0
     _failures.clear()
     _profiles.clear()
+    _profile_sets.clear()
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
     _ai_row_counts["last_status_coerced"] = 0
@@ -508,6 +532,8 @@ def reset() -> None:
         _h.combat_k4_reset_counts()
         _h.combat_step_reset_counts()
         _h.combat_sensor_reset_skip_counts()
+        _h.fire_fallback_reset()
+        _h.combat_field_reset_counts()
         if _h.combat_k3_open():
             _h.combat_k3_abandon()
         _h.combat_k3_reset_counts()
@@ -621,7 +647,17 @@ def counts() -> dict:
     steered natively), "k3_native_attributions" and "k3_native_hits" (hits
     applied natively)}, and the driver's "k3_view_offset_skips" (scan sets
     whose view offset raised: omitted from the context, so a hit there with
-    an instance is the resolve_hit refusal)."""
+    an instance is the resolve_hit refusal).
+
+    The fire path (Stage 5b, spec B13): "fire_fallbacks" ({name: n}, zeros
+    included; _dauntless_host.fire_fallback_counts): every hand-back of a
+    native fire body to the Python it stands for -- StartFiring's prescan
+    (prescan_disabled, _pending, _system_row, _ship_row, _target_row,
+    _probe_walk, _audit, _sets, _kind, _gate_row: the rows could not answer
+    every gate, so the old body called them by name), the K1 session's
+    target-list read made in Python (session_target_list), TargetVisible's
+    and subsystems_hidden's (target_visible_python, hidden_*). In stock play
+    each should stay 0: one taken is a bug to fix, not a path to keep."""
     c = dict(_counts)
     c.update(_k2_steps)
     c["owned_refs"] = owned_ref_counts()
@@ -643,6 +679,7 @@ def counts() -> dict:
         c["k3_view_offset_skips"] = _k3_view_skips[0]
         c.update(_h.combat_step_counts())
         c["sensor_skipped_members"] = _h.combat_sensor_skip_counts()
+        c["fire_fallbacks"] = _h.fire_fallback_counts()
     return c
 
 
@@ -6154,20 +6191,38 @@ def _profile_rows(prof) -> tuple:
 
 def _profile_handle(system: str, prof) -> int:
     """The Profile row for a system map, registered at first use. A new map
-    object for the system (resolve.reset_cache) replaces the row."""
+    object for the system (resolve.reset_cache) replaces the row, and every
+    other set pushed naming the old row is pushed again at once: no set of a
+    mapped system is left naming a dead row (-1 after the drain), which the
+    native subsystems_hidden would read as "another frame" (0.0) where
+    Python finds the field (Stage 5b Task 7 review, k1; our design)."""
     ent = _profiles.get(system)
     if ent is not None and ent[0] is prof:
         return ent[1]
     if ent is not None:
         del _profiles[system]
         unregister_handle(ent[1])
+    return _new_profile_row(system, prof, replaced=ent is not None)
+
+
+def _new_profile_row(system: str, prof, replaced: bool) -> int:
+    """Register `system`'s Profile row for `prof` (REF_UNREPRESENTABLE when
+    its rows cannot be represented). `replaced`: an older row of the system
+    is gone (a new map object, or a row freed under it), so every set
+    pushed naming the system is pushed again. Each re-push resolves its own
+    frame again (a set renamed since names its new system) and finds the
+    row registered here: no replace, no loop."""
     try:
         rows, full = _profile_rows(prof)
     except (TypeError, ValueError, OverflowError):
-        return REF_UNREPRESENTABLE
-    ph = _h.combat_register(_kind("Profile"))
-    _h.combat_set_profile_rows(ph, rows, full)
-    _profiles[system] = (prof, ph)
+        ph = REF_UNREPRESENTABLE
+    else:
+        ph = _h.combat_register(_kind("Profile"))
+        _h.combat_set_profile_rows(ph, rows, full)
+        _profiles[system] = (prof, ph)
+    if replaced:
+        for other in list(_profile_sets.get(system, ())):
+            push_set_frame(other)
     return ph
 
 
@@ -6194,13 +6249,22 @@ def push_set_frame(pSet) -> None:
     except ValueError:
         if not (ph >= 0 and _live(h)):
             raise           # the set's own handle is stale (Stage 3e)
-        _profiles.pop(system, None)   # the profile row is the stale one
-        ph = _profile_handle(system, prof)
+        # The profile row is the stale one (freed under it): a replace,
+        # every other set of the system pushed again too.
+        _profiles.pop(system, None)
+        ph = _new_profile_row(system, prof, replaced=True)
         _h.combat_set_frame(h, ph, anchor, star)
+    sets = _profile_sets.get(system)
+    if sets is None:
+        sets = _profile_sets[system] = weakref.WeakSet()
+    sets.add(pSet)
 
 
 _SENSOR_DIALS = ("sensorless_range_gu", "cloak_bubble_cap_gu",
-                 "overboost_threshold", "min_blocker_radius_gu")
+                 "overboost_threshold", "min_blocker_radius_gu",
+                 # sensor_media's identity thresholds (Stage 5b B9: the
+                 # native subsystems_hidden reads them).
+                 "field_unknown_threshold", "nebula_unknown_threshold")
 _CONSTANTS = ("CONCEAL_K", "LOCK_BREAK_T", "HYSTERESIS",
               "PROFILE_CONCEALMENT_CAP", "CLOAK_RANGE_FACTOR",
               "CLOAK_DETECTION_BASE_GU")
@@ -6287,6 +6351,38 @@ def _globals() -> dict:
     g["RED_ALERT"] = int(ShipClass.RED_ALERT)
     g["YELLOW_ALERT"] = int(ShipClass.YELLOW_ALERT)
     return g
+
+
+# ── far_tier's field inputs (Stage 5b Task 6, spec B9 / plan P1) ───────────
+#
+# The native subsystems_hidden (host_bindings.cc `fieldstr`) reads far_tier's
+# tile sources and its one-system belt cache from copies far_tier pushes at
+# every writer (_push_sources, reset, _fill_belt). Each push keeps the very
+# list object; the native side compares it with far_tier's live attribute at
+# the call, so an assignment that skipped a writer is seen as stale and
+# answered by the Python (counted). Not mirror state: pushed whether or not
+# the mirror is live. The callers swallow a failure (far_tier). Our design.
+
+def push_field_tiles(tiles) -> None:
+    """far_tier._tiles changed: the list, or None for its _UNSET."""
+    if _h is not None:
+        _h.combat_field_push_tiles(tiles)
+
+
+def push_field_belt(system: str, sources) -> None:
+    """far_tier._belt_cache[system] was filled with `sources`. The system's
+    Profile handle (its set rows' `profile`) goes with it, REF_NONE while
+    no set of the system has resolved one."""
+    if _h is not None:
+        ent = _profiles.get(system)
+        _h.combat_field_push_belt(system, REF_NONE if ent is None else ent[1],
+                                  sources)
+
+
+def clear_field() -> None:
+    """far_tier.reset: no tiles (_UNSET) and no belt."""
+    if _h is not None:
+        _h.combat_field_clear()
 
 
 @_main_or_queue("push_globals")
@@ -7841,7 +7937,10 @@ def _compute_taken(k) -> None:
 
 
 def _k1_compute_enter() -> None:
-    """A K1 session starts: bank what the enclosing one computed so far."""
+    """A K1 session starts: bank what the enclosing one computed so far.
+    The C session (host_bindings.cc, k1session; Stage 5b Task 2) does this
+    in place and calls it (and _k1_compute_exit) only when `_k1_compute`
+    is not an exact list."""
     if _k1_compute:
         ms, n = _h.combat_compute_take(1)
         top = _k1_compute[-1]
@@ -7961,7 +8060,7 @@ def run_k1(dt, system=None) -> int:
     k1_tractor_start or THE SDK ROUTES) whole: its writes are made in the
     row only (Stage 3b: the row owns every field it writes) and its queue
     entries appended, their operands resolved through the session's applier
-    context (_applier_context; the previous context -- an outer session's
+    context ((pins, _registry); the previous context -- an outer session's
     -- is restored at the end). `system`, a system session's, is pinned.
     Returns the session's result (combat_k1_result: a Fire session's). The
     kernel's no-fire whys counted for the first time are logged, one line
@@ -7970,40 +8069,27 @@ def run_k1(dt, system=None) -> int:
     THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1, ruling F3):
     begun while nothing defers (StartFiring from gl.ai, from a delivered
     event's handler), the session opens its own deferral
-    (effect_queue.session) and delivers everything it produced at its end,
-    in emission order; inside the tick's scope (or an enclosing session)
-    that one delivers.
+    (effect_queue.session's, replicated in C) and delivers everything it
+    produced at its end, in emission order; inside the tick's scope (or an
+    enclosing session) that one delivers.
 
     On any exception the session is abandoned (the kernel undoes what it
-    wrote) and the exception re-raised."""
-    _k1_compute_enter()
-    try:
-        with _effect_queue.session():
-            return _run_k1(system)
-    finally:
-        _k1_compute_exit()
+    wrote) and the exception re-raised.
+
+    The body is C since Stage 5b Task 2 (host_bindings.cc, namespace
+    k1session; spec 2026-11-16-native-app-stage5b-fire-design.md B4): the
+    compute timers (_k1_compute), the deferral and the run in one call, the
+    module state read in place, Python called only when there is work. Its
+    frozen Python is tests/helpers/start_firing_oracle.py."""
+    return _h.combat_k1_session_run(dt, system)
 
 
 def _run_k1(system) -> int:
-    """run_k1's one call, inside the session's deferral."""
-    walk = _K1Walk()
-    if system is not None:
-        walk.pin(system)
-    prev = _UNSET
-    try:
-        prev = _h.combat_set_applier(_applier_context(walk))
-        rec = _h.combat_k1_next()
-        walk.result = _h.combat_k1_result()
-        _h.combat_k1_end()
-    except BaseException:
-        _h.combat_k1_abandon()
-        raise
-    finally:
-        if prev is not _UNSET:
-            _h.combat_set_applier(prev)
-    if rec[1]:
-        _k1_log_kernel_no_fires(rec[1])
-    return walk.result
+    """run_k1's body (C since Stage 5b Task 2): the session run whole for
+    `system`, opening its own compute row and deferral as run_k1 does.
+    Nothing in the engine calls it any more; kept as the name the frozen
+    oracle (tests/helpers/start_firing_oracle.py) installs over."""
+    return _h.combat_k1_session_run(0.0, system)
 
 
 def _k1_entry(ships) -> tuple:
@@ -8013,12 +8099,10 @@ def _k1_entry(ships) -> tuple:
     boundary: hits, deaths and damage may have bumped the generation; a
     resolution that raised is retried, M8.4). Returns the clocks. The
     mirror is made live first (fire_control_native: a call before
-    configure(), or a loud failure)."""
-    fire_control_native()
-    drain()
-    _refresh_stale_launches()
-    resolve_stale_part_slots(ships)
-    return _k1_clocks()
+    configure(), or a loud failure). C since Stage 5b Task 2: each step is
+    called only when it has work (drain, _refresh_stale_launches,
+    resolve_stale_part_slots), the clocks are _k1_clocks' replicas."""
+    return _h.combat_k1_session_entry(ships)
 
 
 def k1_pump(ships, dt) -> None:
@@ -8036,46 +8120,26 @@ def k1_pump(ships, dt) -> None:
 def k1_system(system, dt) -> None:
     """WeaponSystem.StartFiring's immediate update (dt 0) as one native
     session. A system with no Subsystem row does not fire (k1_no_fire
-    no_row, logged once)."""
-    fire_control_native()       # live before reading the row (a resync)
-    h = system.__dict__.get("_nslot")
-    if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
-        _k1_no_fire("no_row", "a weapon system with no mirror row")
-        return
-    # StartFiring runs inside gl.ai, an effect's handler, ...: the walk reads
-    # the parent ship's slots and, aiming at a posed target's offset, the
-    # target's.
-    t, use_memo, drift = _k1_entry(_k1_system_ships(system))
-    _h.combat_k1_begin_system(h, dt, t, use_memo, drift)
-    run_k1(dt, system=system)
+    no_row, logged once). The session walk reads the parent ship's part
+    slots and, aiming at a posed target's offset, the target's: those ships
+    are resolved at the entry when the slots are stale. C since Stage 5b
+    Task 2 (run_k1's docstring)."""
+    return _h.combat_k1_session_system(system, dt)
 
 
 def k1_tractor_start(system, target, offset) -> None:
     """TractorBeamSystem.StartFiring after its gates (fire control native
     only, M4; k1_fire_control.h, THE TRACTOR WALK): the engage intent is
-    recorded here, in Python, before the engage-range check -- so the pump
-    re-acquires when the geometry allows -- and the engage itself is a
-    native system session: the range check, the engage at `offset`, the
-    firing edge's event (an effect-queue entry, ruling R8). Every write the
-    kernel writes lands in the rows (a projector's `_firing`). A system
-    with no
-    mirror row engages nothing (k1_no_fire tractor_row, logged once)."""
-    system._add_target(target)
-    system._fire_held = True
-    system._held_target = target
-    system._held_offset = offset
-    fire_control_native()       # the mirror live (or a loud failure)
-    h = system.__dict__.get("_nslot")
-    if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
-        _k1_no_fire("tractor_row", "a tractor system with no mirror row "
-                    "engages nothing")
-        return
-    t, use_memo, drift = _k1_entry(_k1_system_ships(system))
-    th = REF_NONE if target is None else _handle_of(target, "Object")
-    _h.combat_k1_begin_tractor(
-        h, th, (offset.x, offset.y, offset.z)
-        if isinstance(offset, TGPoint3) else None, t, use_memo, drift)
-    run_k1(0.0, system=system)
+    recorded first (`_add_target`, `_fire_held`, `_held_target`,
+    `_held_offset`, each by its own descriptor), before the engage-range
+    check -- so the pump re-acquires when the geometry allows -- and the
+    engage itself is a native system session: the range check, the engage
+    at `offset`, the firing edge's event (an effect-queue entry, ruling
+    R8). Every write the kernel writes lands in the rows (a projector's
+    `_firing`). A system with no mirror row engages nothing (k1_no_fire
+    tractor_row, logged once). C since Stage 5b Task 2 (run_k1's
+    docstring)."""
+    return _h.combat_k1_session_tractor(system, target, offset)
 
 
 # ── THE SDK ROUTES (k1_fire_control.h; fire control native only, M8.1,
@@ -8219,17 +8283,6 @@ def tractor_force_step(ships, dt) -> None:
     if skipped:
         _log_once("tractor_force_skipped", "a tractor the mirror cannot "
                   "name moved nothing")
-
-
-def _k1_system_ships(system) -> list:
-    """The ships a system session's walk may read part slots of: the
-    parent ship and every entry of the system's target list."""
-    ship = system.GetParentShip()
-    ships = [] if ship is None else [ship]
-    for t in system._target_list:
-        if t is not None and hasattr(t, "__dict__"):
-            ships.append(t)
-    return ships
 
 
 # ── K0: the native charging kernel's driver (native weapon state) ─────────

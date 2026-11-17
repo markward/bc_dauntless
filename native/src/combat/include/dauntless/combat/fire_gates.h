@@ -41,6 +41,14 @@ bool ship_dead(const Mirror& m, int64_t ship);
 // `_is_offline`, sensor_detect.h).
 bool weapon_system_offline(const Mirror& m, int64_t sys);
 
+// weapon_subsystems._cloak_blocks_fire on the firing ship `ship` (the
+// weapon system's GetParentShip, -1 for None): the ship's cloaking
+// subsystem IsTryingToCloak -- its `_cloak_state` CLOAKING (1) or CLOAKED
+// (2). No ship, no cloak, or a ship that is not a ShipClass row (only
+// ShipClass has GetCloakingSubsystem) is False. A stale ship or an unnamed
+// or stale cloak ref throws (see FALLBACK).
+bool cloak_blocks_fire(const Mirror& m, int64_t ship);
+
 // sub.IsDisabled() / sub.IsDestroyed() as the subsystem's class answers:
 // WeaponSystem's aggregate over its children for a weapon system or energy
 // bank (weapon_kind 1-7), ShipSubsystem's condition rule for anything else.

@@ -29,10 +29,10 @@ import App
 from engine import host_loop
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
-from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGMatrix3
 from engine.core import step_memo
 from tests.helpers.attr_view import AttrView
+from tests.helpers import game_clock
 
 DT = 1.0 / 60.0
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
@@ -78,8 +78,8 @@ class World:
             assert nc._enabled
         self.native = native
         self.mp = mp
-        self.clock = [100.0]
-        mp.setattr(ws, "_game_time", lambda: self.clock[0])
+        # The game clock itself (plan P2): the K1 session reads it in C.
+        self.clock = game_clock.pin(mp, 100.0)
         self.set = App.SetClass_Create()
         self.tag = tag
         App.g_kSetManager.AddSet(self.set, tag)

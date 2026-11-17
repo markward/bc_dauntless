@@ -149,7 +149,17 @@ def test_the_damage_chain_writes_no_python_object():
 
 
 def test_kernel_records_carry_no_writes(monkeypatch):
-    """K0, K1 and K2 return (DONE, newly counted reasons): no write log."""
+    """K0, K1 and K2 return (DONE, newly counted reasons): no write log.
+
+    K0 and K2 are seen through their Python bindings' records. K1 is not:
+    since native App layer Stage 5b (Task 2) every K1 session -- the pump's,
+    StartFiring's, the SDK routes' -- runs in C through the one shared step
+    (host_bindings.cc k1_step(), whose K1Step holds only the kind and the
+    newly counted no-fire bits), so production never calls
+    combat_k1_next. K1 is observed where production now records it: the
+    kernel's session count (counts()["k1_records"]) moves with the fight,
+    its record kinds are DONE alone, and the Python binding stays unused."""
+    from engine.appc import native_combat as nc
     from tests.helpers import bc_assets, k1_fight
     bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
     shapes = {}
@@ -166,9 +176,11 @@ def test_kernel_records_carry_no_writes(monkeypatch):
     for name in ("combat_k0_next", "combat_k1_next", "combat_k2_next"):
         spy(name)
     scene = k1_fight._Scene(monkeypatch, k1_fight.ON, ships="2")
+    records = nc.counts()["k1_records"]
     scene.run(1, ("fire",) * 4, ticks=30)
-    assert shapes == {"combat_k0_next": {2}, "combat_k1_next": {2},
-                      "combat_k2_next": {2}}, shapes
+    assert shapes == {"combat_k0_next": {2}, "combat_k2_next": {2}}, shapes
+    assert nc.counts()["k1_records"] > records
+    assert dict(_h.combat_k1_kinds()) == {"DONE": 0}
 
 
 # ── reset() ──────────────────────────────────────────────────────────────────

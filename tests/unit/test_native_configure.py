@@ -222,13 +222,14 @@ def test_fire_control_before_configure_takes_the_native_path(monkeypatch):
         logged = nc.counts()["k1_logged"]
         assert logged["sdk_can_fire"] == 1, logged
         nc.reset()
-        sessions = []
-        k1_system = nc.k1_system
-        monkeypatch.setattr(nc, "k1_system",
-                            lambda s, dt: (sessions.append(s),
-                                           k1_system(s, dt)))
+        # StartFiring is one C body (Stage 5b Task 3): its session is seen
+        # by the kernel's count, not through a patch of
+        # native_combat.k1_system (B3). With the mirror off the prescan
+        # falls back (counted), and the old body's session goes live.
+        assert not nc._enabled
         g.GetPhaserSystem().StartFiring(v)
-        assert sessions == [g.GetPhaserSystem()]
+        assert nc.counts()["k1_records"] == 1
+        assert nc.counts()["fire_fallbacks"]["prescan_disabled"] == 1
         assert nc._enabled and nc.fire_control_native()
     finally:
         w.close()

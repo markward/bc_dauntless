@@ -398,6 +398,10 @@ constexpr GlobalInfo kGlobals[] = {
     {"art_dev_override", true, nullptr, &Globals::art_dev_override},
     {"RED_ALERT", true, nullptr, &Globals::RED_ALERT},
     {"YELLOW_ALERT", true, nullptr, &Globals::YELLOW_ALERT},
+    {"field_unknown_threshold", false, &Globals::field_unknown_threshold,
+     nullptr},
+    {"nebula_unknown_threshold", false, &Globals::nebula_unknown_threshold,
+     nullptr},
 };
 static_assert(sizeof(kGlobals) / sizeof(kGlobals[0]) ==
               static_cast<size_t>(Global::kCount));

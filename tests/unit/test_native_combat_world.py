@@ -214,6 +214,58 @@ def test_frame_follows_mark_mapped_and_rename():
     assert row["anchor"] == ZERO and row["star"] == ZERO
 
 
+def test_a_replaced_profile_row_is_re_pushed_to_every_set_of_the_system():
+    """A new map object for a system (resolve.reset_cache) replaces its
+    Profile row at the next set push. Every other set of that system names
+    the NEW row at once, and after the drain frees the old one: none is left
+    naming a dead row, or -1 (which the native subsystems_hidden reads as
+    "another frame", 0.0, where Python finds the field). Stage 5b Task 7
+    review, k1."""
+    from engine.systems import region_hooks, resolve
+    nc.configure({})
+    first, second, third = _set("Vesuvi4"), _set("Vesuvi4"), _set("Vesuvi4")
+    for s in (first, second, third):
+        region_hooks.mark_mapped(s)
+    old = _dump(first)["profile"]
+    assert old >= 0
+    assert {_dump(s)["profile"] for s in (second, third)} == {old}
+
+    resolve.reset_cache()
+    nc.push_set_frame(second)                   # the replace
+    new = _dump(second)["profile"]
+    assert new >= 0 and new != old
+    assert [_dump(s)["profile"] for s in (first, third)] == [new, new]
+    nc.drain()
+    assert [_dump(s)["profile"] for s in (first, second, third)] == \
+        [new, new, new]
+    prof, _anchor, _star = _python_frame(first)
+    prow = _h.combat_dump(new)
+    assert [_hex(r) for r in prow["rows"]] == [
+        _hex((r.distance_gu, r.sensors, r.radiation)) for r in prof.rows]
+
+
+def test_a_profile_row_freed_under_the_system_is_replaced_for_every_set():
+    """push_set_frame's other replace: the system's Profile row was freed
+    under it (its sets then read -1), so the set's combat_set_frame refuses
+    the dead handle; the row registered in its place is pushed to every set
+    of the system, not only the one being pushed (Task 8 review, minor 4)."""
+    from engine.systems import region_hooks
+    nc.configure({})
+    first, second, third = _set("Vesuvi4"), _set("Vesuvi4"), _set("Vesuvi4")
+    for s in (first, second, third):
+        region_hooks.mark_mapped(s)
+    old = _dump(first)["profile"]
+    nc.unregister_handle(old)                   # freed, still in _profiles
+    nc.drain()
+    assert [_dump(s)["profile"] for s in (first, second, third)] == \
+        [-1, -1, -1]
+
+    nc.push_set_frame(second)                   # ValueError -> the replace
+    new = _dump(second)["profile"]
+    assert new >= 0 and new != old
+    assert [_dump(s)["profile"] for s in (first, third)] == [new, new]
+
+
 def test_set_frame_rejects_a_bad_profile_handle():
     nc.configure({})
     pSet = _set()

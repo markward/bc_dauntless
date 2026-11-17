@@ -293,15 +293,16 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
             ai_sensor_gate.install_ai_sensor_gate()
         rng_draws = [0, 0]             # [SDK ChooseTargetSubsystem, native]
         if count_subsystem_rng:
-            # Count by replacing only the wrapper's random.Random (same
-            # state, same stream): no SDK or engine method is patched, so the
-            # stock gate sees an unchanged surface on both sides. A draw
-            # counts when GetRandomNumber was called by the SDK's
-            # ChooseTargetSubsystem or, natively, straight from the binding
-            # under FireScript's engine Update (_fire_update: no Python frame
-            # in between, so the native ChooseTargetSubsystem drew it).
+            # The SDK's draws: counted by replacing only the wrapper's
+            # random.Random (same state, same stream): no SDK or engine
+            # method is patched, so the stock gate sees an unchanged surface
+            # on both sides. A draw counts when GetRandomNumber was called by
+            # the SDK's ChooseTargetSubsystem. The native ones: the host's
+            # own count at the draw (combat_ai_fire_rng_draws, Stage 5b B12;
+            # the native ChooseTargetSubsystem has no Python frame to find).
             import random as _random
             import sys as _sys
+            import _dauntless_host as _host
 
             class CountingRandom(_random.Random):
                 def randrange(self, *a, **kw):
@@ -309,13 +310,12 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
                     caller = f.f_back.f_code.co_name if f.f_back else None
                     if caller == "ChooseTargetSubsystem":
                         rng_draws[0] += 1
-                    elif caller == "_fire_update":
-                        rng_draws[1] += 1
                     return super().randrange(*a, **kw)
             old = App.g_kSystemWrapper._rng
             counting = CountingRandom()
             counting.setstate(old.getstate())
             mp.setattr(App.g_kSystemWrapper, "_rng", counting)
+            native_draws_before = _host.combat_ai_fire_rng_draws()
         packed = []
         while scene.tick < ticks:
             scene.tick += 1
@@ -334,6 +334,8 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
         nc.audit_mirror()
         assert list(nc.audit_failures()) == []
         if count_subsystem_rng:
+            rng_draws[1] = (_host.combat_ai_fire_rng_draws()
+                            - native_draws_before)
             assert sum(rng_draws) > 0, "the subsystem-rating RNG branch never ran"
             from engine.appc import ai_native
             # Each side drew from its own ChooseTargetSubsystem only.

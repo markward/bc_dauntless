@@ -1,0 +1,567 @@
+"""Native App layer Stage 5b, Task 2: the K1 session in C (spec docs/
+superpowers/specs/2026-11-16-native-app-stage5b-fire-design.md B4, B11, B12;
+plan Task 2).
+
+native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1,
+with effect_queue.session / session_ended around the run, are one C body
+(host_bindings.cc, namespace k1session); the Python names are one-statement
+forwarders. The frozen Python bodies (tests/helpers/start_firing_oracle.py)
+are the reference: each scene runs once on the live engine and once with the
+oracles installed (tests/helpers/fire_diff.py) and the two must leave the
+same effects -- rows, ``__dict__``s, events in order, counters, both RNG
+streams -- and the same effect-queue state (``_sessions``, ``_depth``,
+``_draining``, how far ``_epoch`` moved) and K1 depth.
+
+The engine side must also never enter the Python the C stands in for
+(``_k1_compute_enter`` / ``_exit``, ``_k1_clocks``, ``effect_queue.session``
+/ ``session_ended``), while the oracle side does: so a scene proves both
+that a session ran and that it ran in C.
+"""
+import ast
+import inspect
+import io
+import sys
+import textwrap
+
+import pytest
+
+_h = pytest.importorskip("_dauntless_host")
+
+import App
+from engine.appc import effect_queue
+from engine.appc import native_combat as nc
+from engine.appc import weapon_subsystems as ws
+from engine.appc.math import TGPoint3
+from engine.core import frame_profiler as fp
+from tests.helpers import fire_diff, game_clock
+
+#: The bindings this task adds (native_combat._REQUIRED_BINDINGS).
+_BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
+             "combat_k1_session_run", "combat_k1_session_entry")
+
+
+def _replaced_codes() -> dict:
+    """{code: name} of the Python the C session stands in for."""
+    return {
+        nc._k1_compute_enter.__code__: "_k1_compute_enter",
+        nc._k1_compute_exit.__code__: "_k1_compute_exit",
+        nc._k1_clocks.__code__: "_k1_clocks",
+        effect_queue.session.__wrapped__.__code__: "effect_queue.session",
+        effect_queue.session_ended.__code__: "effect_queue.session_ended",
+    }
+
+
+def _watched(act, seen):
+    """`act`, recording which replaced bodies it entered into `seen`, and
+    returning ``(its result, the queue and K1 state after it)``."""
+    def wrapped(w, mp):
+        codes = _replaced_codes()
+
+        def prof(frame, event, arg):
+            if event == "call":
+                name = codes.get(frame.f_code)
+                if name is not None:
+                    seen.add(name)
+        epoch = effect_queue._epoch
+        old = sys.getprofile()
+        sys.setprofile(prof)
+        try:
+            out = act(w, mp)
+        finally:
+            sys.setprofile(old)
+        return (out, effect_queue._sessions, effect_queue._depth,
+                effect_queue._draining, effect_queue._epoch - epoch,
+                _h.combat_k1_depth())
+    return wrapped
+
+
+def _pair(build, act, *, session=True, seed=0):
+    """Run the scene on both sides; assert equal; return the engine run."""
+    on_engine, on_oracle = set(), set()
+    want = fire_diff.run("engine", build, _watched(act, on_engine),
+                         seed=seed)
+    got = fire_diff.run("oracle", build, _watched(act, on_oracle), seed=seed)
+    assert got == want, fire_diff.first_difference(got, want)
+    assert on_engine == set(), on_engine
+    if session:
+        assert {"_k1_compute_enter", "_k1_compute_exit", "_k1_clocks"} \
+            <= on_oracle, on_oracle
+    return want
+
+
+def _world(kinds=("Galaxy", "Vorcha"), tractor_on=False):
+    def build(mp):
+        w = fire_diff.World(mp, kinds=kinds)
+        if tractor_on:
+            w.firer.GetTractorBeamSystem().TurnOn()     # off by default
+        return w
+    return build
+
+
+def _result(run):
+    """The act's own result and the state after it (labelled)."""
+    outcome = run["outcome"]
+    assert outcome[0] == "ok", outcome
+    return outcome[1]
+
+
+class _Owner:
+    """A weakly referenceable owner for a queued push."""
+
+
+# ── The forwarders ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["k1_system", "k1_tractor_start",
+                                  "_k1_entry", "run_k1", "_run_k1"])
+def test_the_python_names_are_one_statement_forwarders(name):
+    tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(nc, name))))
+    body = tree.body[0].body
+    if isinstance(body[0], ast.Expr) and isinstance(body[0].value,
+                                                    ast.Constant):
+        body = body[1:]                                 # the docstring
+    assert len(body) == 1, ast.dump(tree)
+    call = body[0].value if isinstance(body[0], (ast.Return, ast.Expr)) \
+        else None
+    assert isinstance(call, ast.Call)
+    assert ast.unparse(call.func).startswith("_h.combat_k1_session_")
+
+
+def test_the_bindings_are_required_and_the_ship_list_helper_is_gone():
+    for name in _BINDINGS:
+        assert name in nc._REQUIRED_BINDINGS, name
+        assert hasattr(_h, name), name
+    assert not hasattr(nc, "_k1_system_ships")
+
+
+# ── The differential scenes (spec §2 Task 2) ────────────────────────────────
+
+def test_idle_system_session_matches():
+    def act(w, mp):
+        ph = w.firer.GetPhaserSystem()
+        nc.k1_system(ph, 0.0)
+        nc.k1_system(ph, 0.0)
+        return nc.counts()["k1_records"]
+    run = _pair(_world(), act)
+    assert _result(run)[0] == ("int", 2)
+
+
+def test_pending_push_and_free_are_drained_first():
+    def act(w, mp):
+        seen = []
+        owner = _Owner()
+
+        def push(obj, arg):
+            seen.append((arg, _h.combat_k1_depth(), effect_queue._sessions,
+                         len(nc._k1_compute)))
+        nc._queue_push(owner, push, "queued", "test")
+        nc.defer_free()                         # a free naming nothing
+        w.firer.GetPhaserSystem().StartFiring(w.target)
+        return seen, len(nc._pending_frees), len(nc._pending_pushes)
+    run = _pair(_world(), act)
+    # Drained at the entry, before the session opened anything.
+    assert _result(run)[0] == ([(("str", "queued"), ("int", 0), ("int", 0),
+                                 ("int", 0))], ("int", 0), ("int", 0))
+
+
+def test_stale_cannon_module_is_repushed():
+    def act(w, mp):
+        import types
+        pulse = w.firer.GetPulseWeaponSystem()
+        (script, real), = ws._pulse_modules.items()
+        mp.setitem(ws._pulse_modules, script, types.ModuleType(script))
+        pulse.StartFiring(w.target)
+        fresh = ws._pulse_modules.get(script) is sys.modules.get(script)
+        nc.mark_pulse_stale()
+        stale = nc._pulse_stale
+        pulse.StartFiring(w.target)
+        return fresh, stale, nc._pulse_stale
+    run = _pair(_world(kinds=("Vorcha", "Galaxy")), act)
+    assert _result(run)[0] == (("bool", True), ("bool", True),
+                               ("bool", False))
+
+
+def test_stale_part_slots_are_resolved():
+    def act(w, mp):
+        ph = w.firer.GetPhaserSystem()
+        ph.StartFiring(w.target)
+        nc.bump_part_gen()
+        before = nc._part_swept == nc._part_gen
+        nc.k1_system(ph, 0.0)
+        return before, nc._part_swept == nc._part_gen, len(nc._part_pending)
+    run = _pair(_world(), act)
+    assert _result(run)[0] == (("bool", False), ("bool", True), ("int", 0))
+
+
+def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
+    """Review R-T2a: Python's k1_system read `system._target_list` (its
+    _k1_system_ships) before the entry, every session; that read tidies a
+    list a kernel cleared (OwnedRefList._tidy pops `_target_list_keep` /
+    `_unnamed`). StartFiring(None) reaches the session with no other read
+    of the list (add_target is skipped for None; the torpedoes' preamble
+    passes None on, the held kinds' bail), so only that read tidies: the C
+    session makes the same tidy at the same point."""
+    def act(w, mp):
+        ph = w.firer.GetTorpedoSystem()
+        ph.StartFiring(w.target)
+        kept = "_target_list_keep" in ph.__dict__
+        w.target.SetDead(1)
+        for _ in range(5):                  # the kernel's StopFiring clear
+            w.clock[0] += 0.2
+            nc.k1_pump(w.ships, 0.2)
+        cleared = (_h.combat_get_ids(
+            ph.__dict__["_nslot"],
+            ws.WeaponSystem.__dict__["_target_list"]._id()) == (),
+            "_target_list_keep" in ph.__dict__)
+        ph.StartFiring(None)
+        return kept, cleared, "_target_list_keep" in ph.__dict__
+    run = _pair(_world(), act)
+    assert _result(run)[0] == (("bool", True),
+                               (("bool", True), ("bool", True)),
+                               ("bool", False))
+
+
+# A delivered ET_WEAPON_FIRED starts a nested K1 session (the torpedoes'
+# StartFiring) inside the outer session's end-of-session delivery.
+_NESTED: list = []
+
+
+def _nested_handler(_dest, event):
+    if not _NESTED or _NESTED[-1]["done"]:
+        return
+    rec = _NESTED[-1]
+    rec["done"] = True
+    w = rec["world"]
+    rec["inside"] = (_h.combat_k1_depth(), effect_queue._sessions,
+                     effect_queue._draining, effect_queue._depth)
+    w.firer.GetTorpedoSystem().StartFiring(w.target)
+    rec["after"] = (_h.combat_k1_depth(), effect_queue._sessions,
+                    effect_queue._draining, len(nc._k1_compute))
+
+
+def test_nested_session_from_a_delivery_matches():
+    name = __name__ + "._nested_handler"
+
+    def act(w, mp):
+        rec = {"done": False, "world": w}
+        _NESTED.append(rec)
+        App.g_kEventManager.AddBroadcastPythonFuncHandler(
+            App.ET_WEAPON_FIRED, None, name)
+        try:
+            w.firer.GetPhaserSystem().StartFiring(w.target)
+        finally:
+            App.g_kEventManager.RemoveBroadcastHandler(
+                App.ET_WEAPON_FIRED, None, name)
+            _NESTED.remove(rec)
+        return rec["done"], rec.get("inside"), rec.get("after")
+    run = _pair(_world(), act)
+    done, inside, after = _result(run)[0]
+    assert done == ("bool", True)
+    # Delivered at the outer session's end: no K1 session open, draining.
+    assert inside == (("int", 0), ("int", 0), ("bool", True), ("int", 0))
+    # The nested session is gone; the outer one's compute row is still
+    # open (its end is delivering).
+    assert after[0] == ("int", 0) and after[3] == ("int", 1)
+    events = [e[0] for e in run["events"]]
+    assert "ET_TORPEDO_FIRED" in events, events
+
+
+def _failing_delivery(mp):
+    """A FIRE_SOUND entry, posted now, whose delivery raises."""
+    def play(self):
+        raise KeyError("delivery " + self.GetName())
+    mp.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    bank = ws.PhaserBank("Bad bank")
+    effect_queue.post(effect_queue.FIRE_SOUND, bank)
+    return bank
+
+
+class _RaisingStderr(io.StringIO):
+    """sys.stderr whose first write runs `hook` (a K1 no-fire's log line
+    is the session body's own Python, inside the session)."""
+
+    def __init__(self, hook):
+        super().__init__()
+        self.hook = hook
+
+    def write(self, s):
+        hook, self.hook = self.hook, None
+        if hook is not None:
+            hook()
+        return super().write(s)
+
+
+class _Ghost:
+    """A ship-like object with no mirror row: the pump's unslotted_ship."""
+
+
+def _raised(fn):
+    try:
+        fn()
+    except Exception as e:                      # noqa: BLE001 -- compared
+        return ("raised", type(e).__name__, str(e),
+                list(getattr(e, "__notes__", ())))
+    return ("returned",)
+
+
+@pytest.mark.parametrize("where", ["body", "kernel"])
+def test_exception_mid_session_matches(where):
+    """Review Focus 3: the body raising mid-session (its no-fire log line,
+    or the kernel's compute) propagates unchanged, the session is gone
+    (combat_k1_depth() 0), the session's end still delivers, and the
+    delivery's own error rides on the body's as the same note."""
+    def act(w, mp):
+        bank = _failing_delivery(mp)
+        if where == "body":
+            def boom():
+                raise ValueError("log line")
+            mp.setattr(sys, "stderr", _RaisingStderr(boom))
+            out = _raised(lambda: nc.k1_pump([_Ghost()], 0.2))
+        else:
+            _h.combat_gil_probe_arm(True, 0, 0.0, 1)    # throw in K1
+            try:
+                out = _raised(
+                    lambda: w.firer.GetPhaserSystem().StartFiring(w.target))
+            finally:
+                _h.combat_gil_probe_arm(False, 0, 0.0, -1)
+        del bank
+        return out
+    run = _pair(_world(), act)
+    out = _result(run)[0]
+    assert out[0] == ("str", "raised")
+    assert out[1] == ("str", "ValueError" if where == "body"
+                      else "RuntimeError")
+    notes = out[3]
+    assert len(notes) == 1 and "KeyError" in notes[0][1], notes
+    assert "the delivery at the session's end raised" in notes[0][1]
+    assert _result(run)[5] == ("int", 0)            # combat_k1_depth()
+
+
+def test_reset_mid_session_matches():
+    """A native_combat.reset() run by the session body (its no-fire log
+    line): the queue's session is closed already, so the session's end
+    delivers nothing, and the compute stack is empty."""
+    def act(w, mp):
+        _failing_delivery(mp)
+        mp.setattr(sys, "stderr", _RaisingStderr(nc.reset))
+        out = _raised(lambda: nc.k1_pump([_Ghost()], 0.2))
+        return out, list(nc._k1_compute), nc._enabled
+    run = _pair(_world(), act)
+    out, stack, enabled = _result(run)[0]
+    assert out == (("str", "returned"),)
+    assert stack == [] and enabled == ("bool", False)
+    # reset() closed the session: nothing it would deliver was delivered.
+    assert run["effects"]["effect_queue"]["failed"] == 0
+
+
+def test_profiler_on_records_the_same_rows():
+    def act(w, mp):
+        fp.set_enabled(True, native=False)
+        try:
+            fp.begin_frame()
+            fp.mark("sim")
+            with fp.scope("gl.ai"):
+                w.firer.GetPhaserSystem().StartFiring(w.target)
+            with fp.scope("cb.held_weapons"):
+                nc.k1_pump(w.ships, 0.2)
+            fp.end_frame()
+            calls, parents = fp.calls(), fp.parents()
+            return sorted((n, calls.get(n), parents.get(n))
+                          for n in fp._last_raw if ".compute" in n)
+        finally:
+            fp.set_enabled(False, native=False)
+            fp.reset()
+    run = _pair(_world(), act)
+    rows = [r[0][1] for r in _result(run)[0]]
+    assert "k1.compute" in rows and "k1.compute@gl.ai" in rows, rows
+
+
+def test_no_row_system_is_a_logged_no_fire():
+    def act(w, mp):
+        err = io.StringIO()
+        mp.setattr(sys, "stderr", err)
+        loose = ws.PhaserSystem("Loose")
+        mp.delitem(loose.__dict__, "_nslot")
+        nc.k1_system(loose, 0.0)
+        nc.k1_system(loose, 0.0)
+        return err.getvalue(), nc.counts()["k1_no_fire"]["no_row"]
+    run = _pair(_world(), act, session=False)
+    text, count = _result(run)[0]
+    assert count == ("int", 2)
+    assert text[1].count("no_fire no_row") == 1, text
+
+
+def test_first_call_before_configure_goes_live():
+    def act(w, mp):
+        nc._enabled = False
+        nc.k1_system(w.firer.GetPhaserSystem(), 0.0)
+        return nc._enabled
+    run = _pair(_world(), act)
+    assert _result(run)[0] == ("bool", True)
+
+
+def test_tractor_start_writes_intent_before_the_session():
+    def act(w, mp):
+        tractor = w.firer.GetTractorBeamSystem()
+        seen = []
+        owner = _Owner()
+
+        def push(obj, arg):
+            seen.append((tractor._fire_held, tractor._held_target,
+                         tractor._held_offset, _h.combat_k1_depth()))
+        nc._queue_push(owner, push, None, "test")
+        nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
+        nc.k1_tractor_start(tractor, w.target, None)
+        # A row-less tractor: its intent's first write (_add_target reads
+        # the owned _target_list) raises, before any session.
+        loose = ws.TractorBeamSystem("Loose")
+        mp.delitem(loose.__dict__, "_nslot")
+        raised = _raised(
+            lambda: nc.k1_tractor_start(loose, w.target, (1, 2, 3)))
+        return seen, list(tractor._target_list), tractor._held_offset, raised
+    run = _pair(_world(tractor_on=True), act)
+    seen, targets, offset, raised = _result(run)[0]
+    assert seen == [(("bool", True), "Vorcha", ("pt", 1.0, 2.0, 3.0),
+                     ("int", 0))]
+    assert targets == ["Vorcha"] and offset == ("NoneType", None)
+    assert raised[:3] == (("str", "raised"), ("str", "AttributeError"),
+                          ("str", "_target_list")), raised
+
+
+def test_a_failing_clock_falls_back_to_the_python_clock():
+    """Each clock read that raises is answered by the Python clock (which
+    logs a swallow and answers 0.0), on both sides alike."""
+    def act(w, mp):
+        mp.setattr(App, "g_kUtopiaModule", None)
+        mp.setattr(App.g_kTimerManager, "GetGameTime", lambda: "not a time",
+                   raising=False)
+        w.firer.GetPhaserSystem().StartFiring(w.target)
+        return nc.now()
+    run = _pair(_world(), act)
+    assert _result(run)[0] == ("float", (0.0).hex())
+
+
+# ── The engine side alone ───────────────────────────────────────────────────
+
+def test_session_enters_no_python_frame_when_idle(monkeypatch):
+    """A stock system session with nothing to drain, refresh or resolve
+    enters no frame of native_combat or effect_queue."""
+    w = fire_diff.World(monkeypatch)
+    try:
+        ph = w.firer.GetPhaserSystem()
+        _h.combat_k1_session_system(ph, 0.0)            # any first work
+        records = nc.counts()["k1_records"]
+        entered = []
+        watched = {nc.__name__, effect_queue.__name__}
+
+        def prof(frame, event, arg):
+            if event == "call" and frame.f_globals.get("__name__") in watched:
+                entered.append(frame.f_code.co_name)
+        old = sys.getprofile()
+        sys.setprofile(prof)
+        try:
+            _h.combat_k1_session_system(ph, 0.0)
+        finally:
+            sys.setprofile(old)
+        assert entered == []
+        assert nc.counts()["k1_records"] == records + 1   # it ran
+    finally:
+        w.close()
+
+
+class _Polled:
+    """A polled-row stand-in whose `_nslot` names no handle: _part_poll pops
+    it (its row was freed)."""
+
+
+@pytest.mark.parametrize("materialised", [False, True])
+def test_the_part_poll_check_reads_the_weak_dict_in_place(monkeypatch,
+                                                          materialised):
+    """The session's "is anything polled" check reads `_part_polled`'s
+    `data` and `_pending_removals` in place, whether or not CPython has
+    materialised the dictionary's instance dict (3.11 keeps a fresh
+    instance's attributes inline): it never runs
+    WeakValueDictionary.__len__ (Task 8's pin found it doing so every
+    session). Empty: resolve_stale_part_slots is not called; one entry: it
+    is, and its poll pops the dead entry."""
+    import weakref
+    w = fire_diff.World(monkeypatch)
+    # A fresh, empty dictionary for this test (the session reads the global
+    # at each call): materialising the module's own would leave every later
+    # test in the process reading the dict path.
+    monkeypatch.setattr(nc, "_part_polled", weakref.WeakValueDictionary())
+    try:
+        if materialised:
+            vars(nc._part_polled)
+        ph = w.firer.GetPhaserSystem()
+        _h.combat_k1_session_system(ph, 0.0)            # any first work
+        assert len(nc._part_polled.data) == 0
+        entered = []
+
+        def prof(frame, event, arg):
+            if event == "call":
+                entered.append(frame.f_code.co_qualname)
+        old = sys.getprofile()
+
+        def session():
+            del entered[:]
+            sys.setprofile(prof)
+            try:
+                _h.combat_k1_session_system(ph, 0.0)
+            finally:
+                sys.setprofile(old)
+            return list(entered)
+        assert session() == []
+        held = _Polled()
+        nc._part_polled[987654321] = held
+        calls = session()
+        # The check itself ran no Python: __len__ only inside the Python
+        # resolve_stale_part_slots (its own `if _part_polled:`).
+        before = calls[:calls.index("resolve_stale_part_slots")]
+        assert "WeakValueDictionary.__len__" not in before, calls
+        assert len(nc._part_polled) == 0
+    finally:
+        w.close()
+
+
+_CONTEXTS: list = []
+
+
+def _context_handler(_dest, event):
+    _CONTEXTS.append(_h.native_context())
+
+
+def test_native_context_is_engine_inside_and_none_outside(monkeypatch):
+    assert _h.native_context() is None
+    w = fire_diff.World(monkeypatch)
+    name = __name__ + "._context_handler"
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_WEAPON_FIRED, None, name)
+    try:
+        del _CONTEXTS[:]
+        w.firer.GetPhaserSystem().StartFiring(w.target)
+        assert _CONTEXTS and set(_CONTEXTS) == {"engine"}, _CONTEXTS
+        assert _h.native_context() is None
+        _h.combat_gil_probe_arm(True, 0, 0.0, 1)
+        try:
+            with pytest.raises(RuntimeError):
+                _h.combat_k1_session_system(w.firer.GetPhaserSystem(), 0.0)
+        finally:
+            _h.combat_gil_probe_arm(False, 0, 0.0, -1)
+        assert _h.native_context() is None             # popped on a throw
+    finally:
+        App.g_kEventManager.RemoveBroadcastHandler(
+            App.ET_WEAPON_FIRED, None, name)
+        del _CONTEXTS[:]
+        w.close()
+
+
+def test_the_session_reads_the_game_clock_not_a_patch(monkeypatch):
+    """P2 / B3: the C session's weapons clock is the Utopia game time; a
+    patch of weapon_subsystems._game_time is not seen."""
+    clock = game_clock.pin(monkeypatch, 100.0)
+    assert clock[0] == 100.0
+    clock[0] += 0.5
+    assert App.g_kUtopiaModule.GetGameTime() == 100.5
+    monkeypatch.setattr(ws, "_game_time", lambda: 7.0)
+    t, use_memo, drift = _h.combat_k1_session_entry([])
+    assert (t, use_memo, drift) == (100.5, False, nc.now())

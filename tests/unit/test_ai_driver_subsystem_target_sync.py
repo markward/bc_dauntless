@@ -8,10 +8,13 @@ import pytest
 
 import App
 from engine import dev_mode
+from engine.appc import native_combat as nc
 from engine.appc.ai import PreprocessingAI, PreprocessingAI_Create
 from engine.appc.ai_driver import tick_ai, _sync_fire_script_target_subsystem
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import CloakingSubsystem, PowerSubsystem, ShieldSubsystem
+
+_h = pytest.importorskip("_dauntless_host")
 
 
 class _FireScriptLike:
@@ -159,20 +162,28 @@ def test_driver_calls_sync_after_update():
     assert ours.GetTargetSubsystem() is shield
 
 
-def test_sync_only_writes_on_change(monkeypatch):
+def test_sync_only_writes_on_change():
+    """Counted on the firing ship's Object row (the sync is C, Stage 5b
+    Task 7: it writes `_target_subsystem` as its descriptor stores it, never
+    through a patchable SetTargetSubsystem). Between the calls the row is
+    told something other than `__dict__`: only a write would put the
+    shield back into it."""
     ours, target, shield = _ship_with_target_and_subsystem()
     inst = _FireScriptLike(shield.GetObjID())
     _wire(inst, ours)
     inst.idTargetedSubsystem = shield.GetObjID()
-    calls = {"n": 0}
-    real_set = ours.SetTargetSubsystem
-    def counting_set(s):
-        calls["n"] += 1
-        real_set(s)
-    monkeypatch.setattr(ours, "SetTargetSubsystem", counting_set)
+    h = ours.__dict__["_nslot"]
+
+    def row():
+        return _h.combat_dump(h)["_target_subsystem"]
+
+    assert row() == nc.REF_NONE
     _sync_fire_script_target_subsystem(inst)   # first: writes
+    assert row() == shield.__dict__["_nslot"]
+    _h.combat_set_ref(h, nc._fid("_target_subsystem"), nc.REF_NONE)
     _sync_fire_script_target_subsystem(inst)   # second: no change
-    assert calls["n"] == 1
+    assert row() == nc.REF_NONE
+    assert ours.GetTargetSubsystem() is shield
 
 
 @pytest.fixture(autouse=True)

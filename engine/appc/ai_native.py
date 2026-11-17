@@ -137,9 +137,12 @@ def _unwrap(fn):
     OUR wrappers (`_is_ours`). None for a foreign link, a non-function, or a
     cycle.
 
-    A wrapper from the gate file therefore counts as stock. That is safe only
-    because every gate-wrapped name the native code touches (``TargetVisible``)
-    is called back, never reimplemented."""
+    A wrapper from the gate file therefore counts as stock. That is safe
+    because the native FireScript Update (host_bindings.cc
+    ``fire::target_visible``, Stage 5b B7) reimplements ``TargetVisible`` only
+    for THE gate (by identity) and the SDK's own stub (no
+    ``_dauntless_wraps`` link); any other wrapper, one from the gate file
+    included, is called."""
     for _ in range(_MAX_UNWRAP):
         if not isinstance(fn, types.FunctionType):
             return None

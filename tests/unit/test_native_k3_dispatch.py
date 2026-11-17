@@ -58,7 +58,6 @@ from engine.appc import projectiles  # noqa: E402
 from engine.appc import sensor_detection  # noqa: E402
 from engine.appc import subsystems  # noqa: E402
 from engine.appc import torpedo_scan  # noqa: E402
-from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
@@ -68,6 +67,7 @@ from engine.systems import frames  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
 from tests.helpers import oracle_k3  # noqa: E402
 from tests.helpers.k1_fight import install_oracles  # noqa: E402
+from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
 
 DT = 1.0 / 60.0
@@ -128,8 +128,8 @@ class World:
             install_oracles(mp)
         self.native = native
         isolate_fight_audio(mp)
-        self.clock = [100.0]
-        mp.setattr(ws, "_game_time", lambda: self.clock[0])
+        # The game clock itself (plan P2, B3): the K1 session reads it in C.
+        self.clock = game_clock.pin(mp, 100.0)
         self.set = App.SetClass_Create()
         self.tag = tag
         App.g_kSetManager.AddSet(self.set, tag)

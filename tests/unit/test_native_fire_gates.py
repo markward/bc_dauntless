@@ -12,8 +12,9 @@ False (native never writes it; Task 4 logs the write). Floats are compared by
 .hex(). K1M section 1.4 / 3 (F3-F6) is the specification.
 
 `now` is `weapon_subsystems._game_time()` (App.g_kUtopiaModule.GetGameTime()),
-the clock Python's tube CanFire reads twice; the tests pin it with a
-monkeypatch so both arms read the same value.
+the clock Python's tube CanFire reads twice; the tests pin the game clock
+itself (tests/helpers/game_clock.py, plan P2: the K1 session reads it in C)
+so both arms read the same value.
 """
 import importlib
 import math
@@ -36,6 +37,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
+from tests.helpers import game_clock  # noqa: E402
 
 SEED = 20261031
 CASES = 1000
@@ -77,8 +79,8 @@ def world(monkeypatch):
     nc.configure({})
     assert nc._enabled
     w = World()
-    w.clock = [0.0]
-    monkeypatch.setattr(ws, "_game_time", lambda: w.clock[0])
+    # The game clock itself (plan P2): the K1 session reads it in C.
+    w.clock = game_clock.pin(monkeypatch, 0.0)
     w.set = App.SetClass_Create()
     App.g_kSetManager.AddSet(w.set, "native_gates")
     w.galaxy = _ship("Galaxy1", "galaxy")

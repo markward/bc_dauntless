@@ -43,6 +43,7 @@ from engine import host_loop  # noqa: E402
 from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_k0  # noqa: E402
+from tests.helpers import game_clock  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
@@ -225,8 +226,8 @@ class World:
         nc.configure({})
         assert nc._enabled
         self.native = True
-        self.clock = [100.0]
-        mp.setattr(ws, "_game_time", lambda: self.clock[0])
+        # The game clock itself (plan P2): the K1 session reads it in C.
+        self.clock = game_clock.pin(mp, 100.0)
         self.set = App.SetClass_Create()
         self.tag = tag
         App.g_kSetManager.AddSet(self.set, tag)
