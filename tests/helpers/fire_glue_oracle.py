@@ -499,7 +499,14 @@ KEYS = tuple(e.key for e in ENTRIES)
 #: Task 5: FireScript's Update is the host's C callable (host_bindings.cc,
 #: namespace fireupd); ``_fire_update`` is deleted, and the closure other
 #: wrapper classes keep lost its dead ``run_update`` branch.
-PORTED = frozenset({FIRE_UPDATE_KEY, UPDATE_KEY})
+#: Task 7: ai_driver's ``_sync_fire_script_target_subsystem`` is the host's
+#: ``fire_sync_target_subsystem`` (namespace firesync); its def and
+#: ``_subsystem_belongs_to`` are deleted. Their bodies here still bind onto
+#: ai_driver for an oracle run (the frozen sync reads ``sensor_media`` and
+#: ``_subsystem_belongs_to`` from ai_driver's globals).
+SYNC_KEY = "ai_driver._sync_fire_script_target_subsystem"
+BELONGS_KEY = "ai_driver._subsystem_belongs_to"
+PORTED = frozenset({FIRE_UPDATE_KEY, UPDATE_KEY, SYNC_KEY, BELONGS_KEY})
 
 _BY_KEY = {e.key: e for e in ENTRIES}
 

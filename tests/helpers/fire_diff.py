@@ -692,6 +692,13 @@ def _disc(rng, kind):
         scale_height_min_gu=rng.uniform(5.0, 60.0), shape="disc", **common)
 
 
+class _NoRenderer:
+    """far_tier's renderer calls (far_set_sources), answered with nothing."""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
 class _Fire:
     """One FireScript node on `ship` aiming at `target_name`."""
 
@@ -733,9 +740,14 @@ def fire_scene(seed):
         w.on_close.append(ai_sensor_gate.uninstall_ai_sensor_gate)
         mp.setattr(App.g_kSetManager, "_rendered_set_name", w.tag)
         field = rng.choice((None, "sphere", "disc"))
-        mp.setattr(far_tier, "_tiles",
-                   [] if field is None else [_disc(rng, field)])
-        mp.setattr(far_tier, "_belt_cache", {})
+        # Through far_tier's own writer (_push_sources), so the native
+        # subsystems_hidden holds what the Python reads and takes no
+        # hidden_source_stale fallback (B13). reset() first: an empty belt
+        # cache, nothing pushed; and again at close.
+        far_tier.reset()
+        w.on_close.append(far_tier.reset)
+        far_tier._push_sources(_NoRenderer(), None,
+                               [] if field is None else [_disc(rng, field)])
         if rng.random() < 0.4:
             # A concealing nebula the target moves through (_perturb).
             add_nebula(w, (rng.uniform(-60, 60), rng.uniform(150, 300),

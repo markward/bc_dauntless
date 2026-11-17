@@ -8224,10 +8224,11 @@ bool native_store(Host& h, PyObject* sys, int f, Holder& out) {
     return true;
 }
 
-// native_combat._handle_of(value, "Object") into `out`: the value's Object
-// handle, else -2 (REF_UNREPRESENTABLE). False: not answered here (the
-// value's `__dict__` is not an exact dict) -- the descriptor decides.
-bool handle_of(Host& h, PyObject* value, std::int64_t* out) {
+// native_combat._handle_of(value, <kind>) into `out` (NativeRefField._ref
+// for a non-None value: the same rule): the value's handle when it names a
+// row of `kind`, else -2 (REF_UNREPRESENTABLE). False: not answered here
+// (the value's `__dict__` is not an exact dict) -- the descriptor decides.
+bool handle_of_kind(Host& h, PyObject* value, cb::Kind kind, std::int64_t* out) {
     // `getattr(value, "__dict__", None)`, then `.get("_nslot")`.
     Ref d;
     if (PyObject* dd = k0_dict_of(value)) {
@@ -8265,8 +8266,13 @@ bool handle_of(Host& h, PyObject* value, std::int64_t* out) {
         return false;
     }
     // C++20: >> on a negative is arithmetic, as Python's.
-    *out = (v >> 60) == static_cast<long long>(cb::Kind::Object) ? v : cb::kRefUnrepresentable;
+    *out = (v >> 60) == static_cast<long long>(kind) ? v : cb::kRefUnrepresentable;
     return true;
+}
+
+// ... of kind Object (StartFiring's targets).
+bool handle_of(Host& h, PyObject* value, std::int64_t* out) {
+    return handle_of_kind(h, value, cb::Kind::Object, out);
 }
 
 // `sys.<f> = True`, f an OwnedScalar(bool): combat_push_scalar's set_i(1).
@@ -14922,6 +14928,419 @@ PyMethodDef field_native_def = {
 }  // namespace fieldstr
 }  // namespace
 
+// ── The FireScript target-subsystem sync, in C (Stage 5b Task 7, spec B8) ───
+// ai_driver._sync_fire_script_target_subsystem IS fire_sync_target_subsystem
+// (the module binds the name to it: the walk loads that global, 5a R8 ii).
+// The body is the frozen Python one (tests/helpers/fire_glue_oracle.py),
+// statement for statement, with its reads made in place:
+//   * the FireScript gate (`lWeapons`, `idTargetedSubsystem` in __dict__),
+//     kept for direct callers;
+//   * pCodeAI -> ship: `_ship` (the slot getter's read) for an
+//     engine.appc.ai.ArtificialIntelligence; any other object has GetShip()
+//     called (plan P6: a type test, not an override check);
+//   * App.TGObject_GetTGObjectPtr(id): engine.core.ids' get_object_by_id
+//     on `_registry` / `_weak_registry` read in place, a dead weak entry
+//     popped (B4);
+//   * App.ShipSubsystem_Cast: isinstance(obj, ShipSubsystem) (App.py:600);
+//   * for a ShipClass ship (P6): GetTarget as its slot getter reads it
+//     (`_target`), GetTargetSubsystem as `_target_subsystem`, and
+//     SetTargetSubsystem as NativeRefField's main-thread store (B5:
+//     __dict__, then the row; else `setattr`, so the descriptor runs);
+//     any other ship has its methods called;
+//   * _subsystem_belongs_to: ShipSubsystem.GetParentShip / _climb_to_ship's
+//     `_parent_ship` / `_parent_subsystem` climb (a node that is not a
+//     ShipSubsystem has its GetParentSubsystem called), then, for a
+//     ShipClass target, GetSubsystems' 12 slots read and compared as `in`
+//     does (any other target has GetSubsystems() called), inside the
+//     body's `try` (an Exception -> False);
+//   * sensor_media.subsystems_hidden: the native one (Task 6, B9, its
+//     fallbacks counted);
+//   * the write only on change (`is not`).
+// No App method is checked for an override (the Appc contract); the engine
+// internals it replaces (_climb_to_ship, get_object_by_id, the descriptor's
+// store) are not patchable (B3). It pushes the engine context (B11). Our
+// design.
+namespace {
+namespace firesync {
+
+namespace cb = dauntless::combat;
+using pyhelp::borrow;
+using pyhelp::own;
+using pyhelp::Ref;
+using pyhelp::truth;
+
+struct Host {
+    PyObject* ids_d;            // engine.core.ids' globals (the module is held)
+    PyObject *AI, *ShipClass, *ShipSubsystem, *NativeRefField;   // held
+    PyObject *s_lWeapons, *s_dict, *s_idTargetedSubsystem, *s_pCodeAI, *s_GetShip, *s_ship;
+    PyObject *s_SetTargetSubsystem, *s_GetTargetSubsystem, *s_GetTarget, *s_target;
+    PyObject *s_target_subsystem, *s_registry, *s_weak_registry, *s_get, *s_pop;
+    PyObject *s_parent_ship, *s_parent_subsystem, *s_GetParentSubsystem, *s_climb_to_ship;
+    PyObject *s_GetSubsystems, *s__name, *s__key, *s__target, *s__lazy, *s_Subsystem;
+    PyObject* slots[12];
+    // ShipClass's `_target_subsystem` descriptor, checked to be the stock
+    // NativeRefField (exact type, name, key, target kind, not lazy) once per
+    // ShipClass version tag (a class setattr anywhere in its MRO moves it).
+    unsigned int ship_tag = 0;
+    PyObject* descr = nullptr;   // held; nullptr: not stock
+};
+
+PyObject* intern(const char* s) { return startfire::need(PyUnicode_InternFromString(s)); }
+
+Host& host() {
+    static Host* h = [] {
+        auto* p = new Host();
+        auto cls = [](const char* mod, const char* name) {
+            Ref m = own(PyImport_ImportModule(mod));
+            return startfire::need(PyObject_GetAttrString(m.p, name));  // held
+        };
+        PyObject* ids = startfire::need(PyImport_ImportModule("engine.core.ids"));  // held
+        p->ids_d = PyModule_GetDict(ids);
+        p->AI = cls("engine.appc.ai", "ArtificialIntelligence");
+        p->ShipClass = cls("engine.appc.ships", "ShipClass");
+        p->ShipSubsystem = cls("engine.appc.subsystems", "ShipSubsystem");
+        p->NativeRefField = cls("engine.appc.native_combat", "NativeRefField");
+        p->s_lWeapons = intern("lWeapons");
+        p->s_dict = intern("__dict__");
+        p->s_idTargetedSubsystem = intern("idTargetedSubsystem");
+        p->s_pCodeAI = intern("pCodeAI");
+        p->s_GetShip = intern("GetShip");
+        p->s_ship = intern("_ship");
+        p->s_SetTargetSubsystem = intern("SetTargetSubsystem");
+        p->s_GetTargetSubsystem = intern("GetTargetSubsystem");
+        p->s_GetTarget = intern("GetTarget");
+        p->s_target = intern("_target");
+        p->s_target_subsystem = intern("_target_subsystem");
+        p->s_registry = intern("_registry");
+        p->s_weak_registry = intern("_weak_registry");
+        p->s_get = intern("get");
+        p->s_pop = intern("pop");
+        p->s_parent_ship = intern("_parent_ship");
+        p->s_parent_subsystem = intern("_parent_subsystem");
+        p->s_GetParentSubsystem = intern("GetParentSubsystem");
+        p->s_climb_to_ship = intern("_climb_to_ship");
+        p->s_GetSubsystems = intern("GetSubsystems");
+        p->s__name = intern("_name");
+        p->s__key = intern("_key");
+        p->s__target = intern("_target");
+        p->s__lazy = intern("_lazy");
+        p->s_Subsystem = intern("Subsystem");
+        // ShipClass.GetSubsystems' slots, in its order (ships.py:1449-1462).
+        const char* slots[12] = {
+            "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
+            "_torpedo_system", "_phaser_system", "_pulse_weapon_system",
+            "_tractor_beam_system", "_shield_subsystem", "_power_subsystem",
+            "_repair_subsystem", "_cloaking_subsystem", "_hull"};
+        for (int i = 0; i < 12; ++i) p->slots[i] = intern(slots[i]);
+        return p;
+    }();
+    return *h;
+}
+
+bool is_a(PyObject* o, PyObject* cls) {
+    return PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(cls)) != 0;
+}
+
+// `getattr(o, name, <missing>)`: true with `out`, false when o has no such
+// attribute (AttributeError); any other error raises.
+bool lookup(PyObject* o, PyObject* name, Ref& out) {
+    PyObject* r = nullptr;
+#if PY_VERSION_HEX >= 0x030D0000
+    const int found = PyObject_GetOptionalAttr(o, name, &r);
+#else
+    const int found = _PyObject_LookupAttr(o, name, &r);
+#endif
+    if (found < 0) throw py::error_already_set();
+    out = Ref(r);
+    return found == 1;
+}
+
+Ref attr(PyObject* o, PyObject* name) { return own(PyObject_GetAttr(o, name)); }
+
+Ref call0(PyObject* o, PyObject* name) { return own(PyObject_CallMethodNoArgs(o, name)); }
+
+// `mapping.get(key)` (None when absent): an exact dict read in place, any
+// other mapping's own `get`.
+Ref get(PyObject* mapping, PyObject* key) {
+    if (PyDict_CheckExact(mapping)) {
+        PyObject* v = PyDict_GetItemWithError(mapping, key);
+        if (v == nullptr) {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            return borrow(Py_None);
+        }
+        return borrow(v);
+    }
+    return own(PyObject_CallMethodOneArg(mapping, host().s_get, key));
+}
+
+// engine.core.ids.get_object_by_id(obj_id), the module state read in place.
+Ref object_by_id(PyObject* obj_id) {
+    Host& h = host();
+    {
+        Ref reg = k1session::global(h.ids_d, h.s_registry);
+        Ref obj = get(reg.p, obj_id);
+        if (obj.p != Py_None) return obj;
+    }
+    Ref weak = k1session::global(h.ids_d, h.s_weak_registry);
+    Ref ref = get(weak.p, obj_id);
+    if (ref.p == Py_None) return ref;
+    // ref(): a plain weakref read here, anything else called.
+    Ref obj;
+    if (PyWeakref_CheckRefExact(ref.p)) {
+#if PY_VERSION_HEX >= 0x030D0000
+        PyObject* o = nullptr;
+        if (PyWeakref_GetRef(ref.p, &o) < 0) throw py::error_already_set();
+        obj = o != nullptr ? Ref(o) : borrow(Py_None);
+#else
+        obj = borrow(PyWeakref_GET_OBJECT(ref.p));
+#endif
+    } else {
+        obj = own(PyObject_CallNoArgs(ref.p));
+    }
+    if (obj.p == Py_None) {
+        // _weak_registry.pop(obj_id, None)
+        if (PyDict_CheckExact(weak.p)) {
+            owned::dict_pop(weak.p, obj_id);
+        } else {
+            own(PyObject_CallMethodObjArgs(weak.p, h.s_pop, obj_id, Py_None, nullptr));
+        }
+    }
+    return obj;
+}
+
+// `node.GetParentSubsystem()`: ShipSubsystem's body for one (the Appc
+// contract), else the method called.
+Ref parent_subsystem(PyObject* node) {
+    Host& h = host();
+    if (is_a(node, h.ShipSubsystem)) return attr(node, h.s_parent_subsystem);
+    return call0(node, h.s_GetParentSubsystem);
+}
+
+// ShipSubsystem._climb_to_ship(sub), sub a ShipSubsystem.
+Ref climb_to_ship(PyObject* sub) {
+    Host& h = host();
+    {
+        Ref owner = attr(sub, h.s_parent_ship);
+        if (owner.p != Py_None) return owner;
+    }
+    // `seen` holds ids; here the nodes themselves (held, so no id is reused
+    // while the walk runs).
+    std::vector<Ref> seen;
+    Ref node = parent_subsystem(sub);
+    while (node.p != Py_None) {
+        bool visited = false;
+        for (const Ref& s : seen) visited = visited || s.p == node.p;
+        if (visited) break;
+        seen.push_back(borrow(node.p));
+        Ref owner;
+        if (!lookup(node.p, h.s_parent_ship, owner)) owner = borrow(Py_None);
+        if (owner.p != Py_None) return owner;
+        Ref has;
+        if (lookup(node.p, h.s_GetParentSubsystem, has)) {
+            node = parent_subsystem(node.p);
+        } else {
+            node = borrow(Py_None);
+        }
+    }
+    return borrow(Py_None);
+}
+
+// `subsystem in target.GetSubsystems()` inside `try: ... except Exception:
+// return False`.
+bool in_subsystems(PyObject* subsystem, PyObject* target) {
+    Host& h = host();
+    try {
+        if (is_a(target, h.ShipClass)) {
+            // GetSubsystems' list: every slot read, then the Nones left out.
+            Ref values[12];
+            for (int i = 0; i < 12; ++i) values[i] = attr(target, h.slots[i]);
+            for (const Ref& v : values) {
+                if (v.p == Py_None) continue;
+                const int eq = PyObject_RichCompareBool(v.p, subsystem, Py_EQ);
+                if (eq < 0) throw py::error_already_set();
+                if (eq == 1) return true;
+            }
+            return false;
+        }
+        Ref subs = call0(target, h.s_GetSubsystems);
+        const int in = PySequence_Contains(subs.p, subsystem);
+        if (in < 0) throw py::error_already_set();
+        return in == 1;
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        return false;
+    }
+}
+
+// _subsystem_belongs_to(subsystem, target), subsystem a ShipSubsystem.
+bool belongs_to(PyObject* subsystem, PyObject* target) {
+    Host& h = host();
+    // owner = subsystem.GetParentShip(): `_parent_ship`, else the climb.
+    Ref owner = climb_to_ship(subsystem);
+    if (owner.p == Py_None) {
+        // climb = getattr(subsystem, "_climb_to_ship", None); owner = climb()
+        Ref climb;
+        if (lookup(subsystem, h.s_climb_to_ship, climb) && PyCallable_Check(climb.p))
+            owner = climb_to_ship(subsystem);
+    }
+    if (owner.p == target) return true;
+    return in_subsystems(subsystem, target);
+}
+
+// The stock `_target_subsystem` descriptor of `t` (a ShipClass), or null.
+PyObject* stock_descr(Host& h, PyTypeObject* t) {
+    PyTypeObject* ship_cls = reinterpret_cast<PyTypeObject*>(h.ShipClass);
+    const unsigned int tag = typefacts::tag_for(ship_cls);
+    if (tag == 0 || tag != h.ship_tag) {
+        Py_CLEAR(h.descr);
+        h.ship_tag = tag;
+        PyObject* d = PyDict_GetItemWithError(ship_cls->tp_dict, h.s_target_subsystem);
+        if (d == nullptr && PyErr_Occurred()) throw py::error_already_set();
+        if (d != nullptr && reinterpret_cast<PyObject*>(Py_TYPE(d)) == h.NativeRefField) {
+            Ref keep = borrow(d);
+            Ref name, key, target, lazy;
+            if (owned::plain_attr(d, h.s__name, name) && owned::plain_attr(d, h.s__key, key) &&
+                owned::plain_attr(d, h.s__target, target) &&
+                owned::plain_attr(d, h.s__lazy, lazy) && PyUnicode_CheckExact(name.p) &&
+                PyUnicode_CheckExact(key.p) && PyUnicode_CheckExact(target.p) &&
+                PyUnicode_Compare(name.p, h.s_target_subsystem) == 0 &&
+                PyUnicode_Compare(key.p, h.s_target_subsystem) == 0 &&
+                PyUnicode_Compare(target.p, h.s_Subsystem) == 0 && lazy.p == Py_False)
+                h.descr = keep.release();
+        }
+    }
+    if (h.descr == nullptr || _PyType_Lookup(t, h.s_target_subsystem) != h.descr) return nullptr;
+    return h.descr;
+}
+
+// `ship._target_subsystem = value` for a ShipClass (SetTargetSubsystem's
+// body): NativeRefField.__set__'s main-thread store replicated where every
+// condition it tests holds and the value's handle is decided here;
+// otherwise `setattr`, so the descriptor itself runs (its queued push off
+// the main thread, its ValueError for a stale handle).
+void set_target_subsystem(PyObject* ship, PyObject* value) {
+    Host& h = host();
+    owned::Host& oh = owned::host();
+    PyTypeObject* t = Py_TYPE(ship);
+    bool native = t->tp_setattro == PyObject_GenericSetAttr && stock_descr(h, t) != nullptr;
+    Ref d;
+    if (native) {
+        d = owned::instance_dict(ship);
+        native = d.p != nullptr;
+    }
+    std::int64_t row = -1;
+    std::int64_t ref = -1;   // REF_NONE, the handle `_ref(None)` pushes
+    if (native) {
+        // `if _enabled:`; `h = obj.__dict__.get("_nslot")`; `if h is not None:`
+        Ref en = owned::global(oh.nc_d, oh.s_enabled);
+        PyObject* slot = PyDict_GetItemWithError(d.p, oh.s_nslot);
+        if (slot == nullptr && PyErr_Occurred()) throw py::error_already_set();
+        if (en.p == Py_False || (en.p == Py_True && (slot == nullptr || slot == Py_None))) {
+            owned::dict_set(d.p, h.s_target_subsystem, value);   // no push
+            return;
+        }
+        native = en.p == Py_True && PyLong_CheckExact(slot) && owned::main_thread(oh) &&
+                 (value == Py_None || owned::handle_of_kind(oh, value, cb::Kind::Subsystem, &ref));
+        if (native) {
+            int overflow = 0;
+            row = PyLong_AsLongLongAndOverflow(slot, &overflow);
+            if (overflow != 0 || (row == -1 && PyErr_Occurred())) {
+                PyErr_Clear();
+                native = false;
+            }
+        }
+    }
+    if (native) {
+        owned::dict_set(d.p, h.s_target_subsystem, value);
+        try {
+            cb::mirror().set_ref(row, cb::Field::_target_subsystem, ref);
+            return;
+        } catch (const std::exception&) {
+            // refused (a stale handle): the descriptor raises it below
+        }
+    }
+    owned::setattr(ship, h.s_target_subsystem, value);
+}
+
+// ship.GetTarget()
+Ref get_target(Host& h, PyObject* ship, bool ship_class) {
+    return ship_class ? attr(ship, h.s_target) : call0(ship, h.s_GetTarget);
+}
+
+void sync(PyObject* inst) {
+    Host& h = host();
+    // if not hasattr(inst, "lWeapons"): return
+    {
+        Ref marker;
+        if (!lookup(inst, h.s_lWeapons, marker)) return;
+    }
+    // if "idTargetedSubsystem" not in getattr(inst, "__dict__", {}): return
+    {
+        Ref d;
+        if (!lookup(inst, h.s_dict, d)) return;
+        const int in = PySequence_Contains(d.p, h.s_idTargetedSubsystem);
+        if (in < 0) throw py::error_already_set();
+        if (in == 0) return;
+    }
+    Ref code_ai;
+    if (!lookup(inst, h.s_pCodeAI, code_ai) || code_ai.p == Py_None) return;
+    Ref ship = is_a(code_ai.p, h.AI) ? attr(code_ai.p, h.s_ship) : call0(code_ai.p, h.s_GetShip);
+    if (ship.p == Py_None) return;
+    {
+        Ref setter;
+        if (!lookup(ship.p, h.s_SetTargetSubsystem, setter)) return;
+    }
+    const bool ship_class = is_a(ship.p, h.ShipClass);
+
+    Ref chosen = borrow(Py_None);
+    Ref sub_id = attr(inst, h.s_idTargetedSubsystem);
+    if (sub_id.p != Py_None) {
+        Ref obj = object_by_id(sub_id.p);
+        const int sub = PyObject_IsInstance(obj.p, h.ShipSubsystem);
+        if (sub < 0) throw py::error_already_set();
+        if (sub == 1) {
+            Ref target = get_target(h, ship.p, ship_class);
+            if (target.p != Py_None && belongs_to(obj.p, target.p)) chosen = std::move(obj);
+        }
+    }
+    {
+        Ref current = get_target(h, ship.p, ship_class);
+        if (current.p != Py_None && *fieldstr::subsystems_hidden(current.p, false))
+            chosen = borrow(Py_None);
+    }
+    if (ship_class) {
+        Ref now = attr(ship.p, h.s_target_subsystem);
+        if (now.p != chosen.p) set_target_subsystem(ship.p, chosen.p);
+        return;
+    }
+    Ref now = call0(ship.p, h.s_GetTargetSubsystem);
+    if (now.p != chosen.p)
+        own(PyObject_CallMethodOneArg(ship.p, h.s_SetTargetSubsystem, chosen.p));
+}
+
+PyObject* sync_fn(PyObject*, PyObject* inst) {
+    try {
+        nativectx::Scope scope(nativectx::kEngine);
+        sync(inst);
+        Py_RETURN_NONE;
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    } catch (...) {
+        py::detail::try_translate_exceptions();
+        return nullptr;
+    }
+}
+
+PyMethodDef sync_def = {
+    "fire_sync_target_subsystem", &sync_fn, METH_O,
+    "fire_sync_target_subsystem(inst) -> None: a FireScript's chosen target subsystem "
+    "mirrored onto its firing ship (ai_driver._sync_fire_script_target_subsystem, "
+    "native; Stage 5b spec B8)."};
+
+}  // namespace firesync
+}  // namespace
+
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
@@ -20769,6 +21188,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.add_object(def->ml_name,
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          def, nullptr, m.attr("__name__").ptr())));
+    // The FireScript target-subsystem sync in C (Stage 5b Task 7, spec B8).
+    m.add_object(firesync::sync_def.ml_name,
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &firesync::sync_def, nullptr, m.attr("__name__").ptr())));
     m.add_object("prox_near",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &proxnear::prox_near_def, nullptr, m.attr("__name__").ptr())));

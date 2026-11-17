@@ -313,6 +313,9 @@ _REQUIRED_BINDINGS = (
     "combat_field_clear", "combat_subsystems_hidden",
     "combat_subsystems_hidden_native", "combat_field_counts",
     "combat_field_reset_counts",
+    # The FireScript target-subsystem sync in C (Stage 5b Task 7, B8):
+    # ai_driver._sync_fire_script_target_subsystem is this binding.
+    "fire_sync_target_subsystem",
 )
 
 
