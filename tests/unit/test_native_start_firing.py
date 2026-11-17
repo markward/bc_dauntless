@@ -551,3 +551,40 @@ def test_a_stale_binary_surfaces_as_attributeerror(monkeypatch):
     assert [a.asname for a in imports] == ["_host_mod"]
     with pytest.raises(AttributeError, match="install_start_firing"):
         types.ModuleType("_dauntless_host").install_start_firing
+
+
+# ── The entry counters (the K1 fights' `starts` / `k1_systems`) ─────────────
+
+def _counted(system_of, target_of):
+    """`act`: StartFiring by attribute; fire_native_counts()'s start_firing
+    and system_session moves across it."""
+    def act(w, mp):
+        before = _h.fire_native_counts()
+        system_of(w).StartFiring(target_of(w), None)
+        after = _h.fire_native_counts()
+        return [after[k] - before[k]
+                for k in ("start_firing", "system_session")]
+    return act
+
+
+@pytest.mark.parametrize("scenario,session", [("nothing", 1), ("off", 0),
+                                              ("undetectable", 0)])
+def test_entries_and_system_sessions_are_counted(scenario, session):
+    """Every entry to the one start-firing body counts once in
+    fire_native_counts()["start_firing"], gated out or not; each K1 system
+    session it (or anything) starts counts in ["system_session"]. The K1
+    fights read these: StartFiring is a C descriptor and fire::update calls
+    the body directly, so a patch of StartFiring or nc.k1_system sees
+    neither (spec B1)."""
+    got = fire_diff.run("engine", _scene(scenario),
+                        _counted(_PHASERS, _VORCHA))
+    assert got["outcome"] == ("ok", [("int", 1), ("int", session)]), \
+        got["outcome"]
+
+
+def test_entry_counters_reset_with_the_fallbacks():
+    """fire_fallback_reset (native_combat.reset) zeroes them."""
+    fire_diff.run("engine", _scene("nothing"), _counted(_PHASERS, _VORCHA))
+    nc.reset()
+    counts = _h.fire_native_counts()
+    assert counts["start_firing"] == 0 and counts["system_session"] == 0

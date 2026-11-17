@@ -164,6 +164,20 @@ class _Scene:
     load (and the oracles installed in the ORACLE arm); the op stream, the
     per-tick record and the full event log."""
 
+    def _fire_count(self, key):
+        """fire_native_counts()[key] since _loop_setup took its baseline."""
+        return _h.fire_native_counts()[key] - self._fire_counts0[key]
+
+    @property
+    def starts(self):
+        """Entries to the start-firing body (every kind) since _loop_setup."""
+        return self._fire_count("start_firing")
+
+    @property
+    def k1_systems(self):
+        """K1 system sessions begun since _loop_setup."""
+        return self._fire_count("system_session")
+
     def __init__(self, mp, env, ships="8"):
         mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models, as live: a leaked headless flag from
@@ -845,20 +859,11 @@ def _loop_setup(mp, env, owns_boundary=True):
     half_turn.MakeZRotation(math.pi)
     turned[0].SetMatrixRotation(
         turned[0].GetWorldRotation().MultMatrix(half_turn))
-    scene.starts = 0
-    start_firing = ws.WeaponSystem.StartFiring
-
-    def counting_start(system, *args, _orig=start_firing, **kw):
-        scene.starts += 1
-        return _orig(system, *args, **kw)
-    mp.setattr(ws.WeaponSystem, "StartFiring", counting_start)
-    scene.k1_systems = 0
-    k1_system = nc.k1_system
-
-    def counting_k1_system(system, dt, _orig=k1_system):
-        scene.k1_systems += 1
-        return _orig(system, dt)
-    mp.setattr(nc, "k1_system", counting_k1_system)
+    # scene.starts / scene.k1_systems count from here, natively (Stage 5b):
+    # StartFiring is a C descriptor and fire::update calls the start-firing
+    # body directly (spec B1), so a patch of StartFiring or nc.k1_system
+    # would see none of them.
+    scene._fire_counts0 = _h.fire_native_counts()
     _seed_every_rng(SEED)       # the AI draws on all of them
     return scene, loop
 

@@ -8032,9 +8032,17 @@ inline void count(Key k) { ++counts()[static_cast<std::size_t>(k)]; }
 // stock pin, spec §2 Task 8, asserts each one ran natively). Not in
 // native_combat.counts(): the effect differential compares that, and its
 // oracle side answers these in Python. Zeroed with the fallbacks. Our design.
-enum class Native : int { target_visible_native, hidden_native, kCount };
+// start_firing: entries to the one start-firing body (startfire::
+// start_firing, every kind, gated out or not); system_session: K1 system
+// sessions begun (k1session::system). The K1 fights count StartFiring and
+// its sessions with these: the descriptor and fire::update's direct call
+// see no patch of StartFiring or nc.k1_system (B1).
+enum class Native : int {
+    target_visible_native, hidden_native, start_firing, system_session, kCount
+};
 
-constexpr const char* kNativeNames[] = {"target_visible_native", "hidden_native"};
+constexpr const char* kNativeNames[] = {"target_visible_native", "hidden_native",
+                                        "start_firing", "system_session"};
 static_assert(sizeof(kNativeNames) / sizeof(kNativeNames[0]) ==
               static_cast<std::size_t>(Native::kCount));
 
@@ -8082,9 +8090,10 @@ PyMethodDef counts_def = {
     "Python since the last reset, by name, zeros included (spec B13)."};
 PyMethodDef native_counts_def = {
     "fire_native_counts", &native_counts_fn, METH_NOARGS,
-    "fire_native_counts() -> {target_visible_native, hidden_native: n}: TargetVisible "
-    "gates and subsystems_hidden calls a native fire body answered itself, since the "
-    "last fire_fallback_reset."};
+    "fire_native_counts() -> {target_visible_native, hidden_native, start_firing, "
+    "system_session: n}: TargetVisible gates and subsystems_hidden calls a native fire "
+    "body answered itself, entries to the start-firing body and K1 system sessions "
+    "begun, since the last fire_fallback_reset."};
 PyMethodDef reset_def = {
     "fire_fallback_reset", &reset_fn, METH_NOARGS,
     "fire_fallback_reset(): zero fire_fallback_counts() and fire_native_counts()."};
@@ -9394,6 +9403,7 @@ Ref run_session(PyObject* sys) {
 void system(PyObject* sys, double dt) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
+    firefb::count(firefb::Native::system_session);
     fire_control_native(h);   // live before reading the row (a resync)
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
@@ -10107,6 +10117,7 @@ void fallback(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind k
 void start_firing(PyObject* sys, PyObject* target, PyObject* offset, Kind kind) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
+    firefb::count(firefb::Native::start_firing);
     if (kind == Kind::Tractor) {
         // TractorBeamSystem's `if not self.IsOn() or target is None: return`,
         // in that order: IsOn as PoweredSubsystem.IsOn reads it (`_is_on`,
