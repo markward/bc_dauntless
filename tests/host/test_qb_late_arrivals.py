@@ -522,8 +522,9 @@ def test_details_failure_still_records_the_arrived_ship(qb, monkeypatch):
 
 
 def test_reset_drops_the_event_type_and_the_next_schedule_allocates_afresh(qb):
-    """App._next_event_type_id restarts at 1200 on every mission swap, so a
-    cached type could collide with an SDK one: reset() forgets it, and the
+    """App._next_event_type_id restarted at 1200 on every mission swap until
+    2026-11-17 (it now counts up for the whole process), so a cached type could
+    collide with an SDK one: reset() still forgets it, and the
     next battle allocates a new one (and registers it on the XO) at schedule
     time -- and that battle's arrival still fires."""
     hl, controller, QB = qb

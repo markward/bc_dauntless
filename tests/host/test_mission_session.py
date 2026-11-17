@@ -11,8 +11,9 @@ def test_reset_sdk_globals_clears_state():
     reset_sdk_globals() clears all broadcast handlers and then immediately
     re-registers the engine's own keyboard-dispatch handler, so after reset
     exactly one broadcast entry exists (ET_KEYBOARD_EVENT → keyboard binding).
-    _next_event_type_id resets to 1200, just above the stable ET_INPUT_*
-    block (1001–1053) defined in App.py.
+    _next_event_type_id is NOT reset: the counter counts up for the whole
+    process, so a number an SDK module took at import is never issued again
+    (SDK lifetime fixes, 2026-11-17).
     """
     sys.path.insert(0, str(PROJECT_ROOT))
     from tools import mission_harness

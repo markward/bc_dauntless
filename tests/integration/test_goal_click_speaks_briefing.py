@@ -36,10 +36,11 @@ def test_clicking_a_goal_has_the_xo_say_its_briefing_line(monkeypatch):
 
 
 def test_the_goal_event_type_is_forgotten_with_the_mission(monkeypatch):
-    """The event-type counter restarts at 1200 on every mission swap
-    (host_loop.reset_sdk_globals), so a type cached across the swap can be
-    handed to the next mission for its own event, and a goal click would then
-    reach that mission's handler. Here the next mission is given exactly the
+    """The event-type counter restarted at 1200 on every mission swap until
+    2026-11-17 (it now counts up for the whole process), so a type cached
+    across the swap could be handed to the next mission for its own event, and
+    a goal click would then reach that mission's handler; mission_goals still
+    forgets its type with the mission. Here the next mission is given exactly the
     number the goal buttons were using; the buttons must have moved on, and a
     click must still speak."""
     import App
