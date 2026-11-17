@@ -12,10 +12,11 @@ of this.
   native: the walk truth-tests ``_is_active_in_tree``, stores it and calls
   ``_on_activated`` / ``_on_deactivated`` only on an edge; the node's
   ``SetActive`` / ``SetInactive`` are never called.
-* P2 (a type test, not an override check): any other object in a
-  condition list, a test double, still has its own ``GetStatus`` called.
-  A node with no AiNode row is no longer dispatched at all: since Stage 5c
-  Task 5 (plan P7, spec R3) the walk raises TypeError naming its type.
+* A node with no AiNode row is no longer dispatched at all: since Stage 5c
+  Task 5 (plan P7, spec R3) the walk raises TypeError naming its type; and
+  since Task 7 a condition with no Condition row raises the same way (5a's
+  P2 type-test arm, which called a test double's own ``GetStatus``, is
+  gone).
 """
 import pytest
 
@@ -123,41 +124,32 @@ def test_a_class_patch_of_get_status_is_not_called_by_the_walk(monkeypatch):
     assert leaf._script_instance.runs == 1
 
 
-def test_a_condition_that_is_not_a_tgcondition_has_get_status_called():
-    """Review Focus 5 / P2: a condition that is not a TGCondition (a test
-    double) has its own GetStatus called, every read, in order."""
-    order = []
+class _Duck:
+    """A condition double with no Condition row (not a TGCondition)."""
 
-    class _Cond:
-        def __init__(self, tag, status):
-            self.tag, self.status = tag, status
+    def GetStatus(self):
+        raise _Boom("a row-less condition's GetStatus must not be called")
 
-        def GetStatus(self):
-            order.append(self.tag)
-            return self.status
+    def AddHandler(self, _owner):
+        pass
 
-        def AddHandler(self, _owner):
-            pass
 
-        def SetActive(self):
-            pass
-
-        def SetInactive(self):
-            pass
-
-    stock = TGCondition()
-    stock.SetStatus(1)
-    a, b = _Cond("a", 1), _Cond("b", 0)
-    seen = []
-
-    def EvalFunc(x, y, z, seen=seen, ACTIVE=US_ACTIVE):
-        seen.append((x, y, z))
-        return ACTIVE
-    ai = _gated([a, stock, b], EvalFunc, _leaf())
-    before = _reads()
-    ai_driver._refresh_conditional_status(ai)
-    assert order == ["a", "b"] and seen == [(1, 1, 0)]
-    assert _reads() - before == 1                    # only the TGCondition
+def test_a_rowless_condition_raises_type_error():
+    """Stage 5c Task 7 (plan P7, spec R3; pre-flight PF1, replacing 5a's P2
+    type-test arm): a condition with no Condition row, reached by the
+    walk's status read, raises TypeError naming its type, on both S2 paths
+    (with and without an EvalFunc); its GetStatus is never called, and the
+    node's status is not written."""
+    ai = ConditionalAI_Create(None, "duck")
+    ai._conditions = [_Duck()]
+    ai._status = 42
+    with pytest.raises(TypeError, match="_Duck"):
+        ai_driver._refresh_conditional_status(ai)
+    assert ai._status == 42
+    ai.SetEvaluationFunction(_pure)
+    with pytest.raises(TypeError, match="_Duck"):
+        ai_driver._refresh_conditional_status(ai)
+    assert ai._status == 42
 
 
 # ── SetActive / SetInactive ──────────────────────────────────────────────────

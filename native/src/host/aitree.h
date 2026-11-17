@@ -213,8 +213,7 @@
 // native/src/combat/src/ai_walk.{h,cc} (its header carries the rules), which
 // holds AI rows by HANDLE, never a row pointer across a Python call. Every
 // arm that needs Python is one op of `HostBridge` in aitree.cc, with the GIL
-// held: the container handlers (`run_kind`, transitional until Task 7), a
-// NotStock node's `_DISPATCH_BY_TYPE` handler (`foreign`), the breakdown's
+// held: a NotStock node's `_DISPATCH_BY_TYPE` handler (`foreign`), the breakdown's
 // `_timed_dispatch` (`timed`), LostFocus (`lost_focus`), the GotFocus flush
 // (`flush_got_focus`), `_on_activated` / `_on_deactivated`
 // (`activation_hook`), the root's `_focused_preprocessors` /
@@ -242,7 +241,33 @@
 // or `None._status`'s AttributeError). A PreprocessingAI visit's Python
 // locals live in a visit record (THE VISIT LOCALS below). ai_driver's
 // `_tick_plain` / `_tick_preprocessing` / `_tick_builder` forwarders reach
-// the core's bodies through aitree_run (`aw::run_leaf`).
+// the core's bodies through aitree_run (`aw::run_node`).
+//
+// THE CONTAINERS (Stage 5c Task 7; spec R7, R8; plan P7, P14; our design).
+// PriorityListAI, SequenceAI, RandomAI and ConditionalAI run in the core
+// (ai_walk.h THE CONTAINERS, THE CONDITION EVALUATION, R7), and with them
+// `_dispatch_priority_child`'s rollback and the condition evaluation: the
+// child lists, the condition statuses a Condition row holds as an exact
+// int, and the EvalFunc memo's hit are read from rows. The transitional
+// `run_kind` op and the old per-kind handlers are gone. The Python arms,
+// one op each: `eval_conditional` (an EvalFunc on a memo miss: eval_impl's
+// miss body, after Python's `==` hit test for a key with a non-exact
+// status; an answer the int64 row cannot hold is written through the
+// descriptor, which raises), `condition_status` (`c._status` read through
+// Python for a status that is not an exact int, kept by index as the
+// EvalFunc's argument, or tested `!= 0` for `any`), `random_draw` (the
+// untried refill, `random.choice` through ai_driver's `random` -- the
+// shared stream, one call per draw in the walk's order --, the remove, the
+// re-arm, `_current_child`) and `child_entry` (R7: a loop's step after its
+// list was rebound, or over a malformed list, read from the pinned old
+// list object with Python's unpacking and errors; the Sequence's
+// subscript when the row cannot answer). THE PINS keep a loop's child
+// list (by its `id()`) as a Python iterator keeps it. ai_driver's
+// container forwarders, `_refresh_conditional_status` and
+// `_eval_conditional` reach the core through aitree_run,
+// aitree_refresh_conditional and aitree_eval_conditional (the last tests
+// the memo on the row for a key of exact ints, else runs eval_impl
+// whole).
 //
 // THE VISIT LOCALS (Stage 5c Task 6; our design). `_tick_preprocessing`'s
 // frame keeps `inst` and `method` as read at its start, and every local
@@ -344,8 +369,10 @@
 // handler to the Python `_timed_dispatch`: a foreign type's handler, or for
 // a stock kind the ai_driver global `_tick_<kind>` (its forwarder) read by
 // name at that dispatch, which `_timed_dispatch` calls (and so the native
-// body) under a timer. `_AI_BREAKDOWN` is read once per host entry into the
-// walk (each host tick_impl: R15), not at each dispatch. The results are the same; the timings carry one
+// body) under a timer. `_AI_BREAKDOWN` is read once per roster run, in its
+// prologue, and handed to every root walk of that run (R15; Stage 5c Task
+// 7); any other host entry (aitree_tick, aitree_run, a condition entry)
+// reads it once. Not at each dispatch. The results are the same; the timings carry one
 // Python frame per node that the walk does not have with the breakdown off.
 // A diagnostic only.
 //
@@ -424,11 +451,12 @@
 // (called on a verdict miss, exactly as Python; the verdict itself is
 // Python's, in `ai.__dict__["_evalfn_memoisable"]`, stored with its
 // function, so the row memo needs no invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
-// 6c; spec R1; our design): for a TGCondition (PyObject_TypeCheck,
-// the class taken once and held) the walk runs its body,
-// `return self._status` (Python's own attribute lookup of `_status`), and
-// never looks the method up; any other object in a condition list (a test
-// double) has its GetStatus() called, through Python's own method lookup.
+// 6c; spec R1; our design): the walk runs TGCondition's body, `return
+// self._status`, and never looks the method up: since Stage 5c Task 7 it
+// reads the Condition row (`cond_status` when `cond_status_exact`, else
+// the `condition_status` op's `c._status`); an object in a condition list
+// with no Condition row (a test double, None) raises (plan P7: 5a's arm
+// calling a double's own GetStatus() is gone).
 //
 // Bit-exact with the Python roster: the same Python callbacks in the same
 // order, every callee resolved at call time through the lookup Python does,
@@ -479,7 +507,9 @@
 //    attribute, a class patch or a reassigned `__code__` of any of them is
 //    not seen by the walk (the Appc contract; no engine TGCondition
 //    subclass overrides GetStatus and no AI node class overrides SetActive
-//    / SetInactive). Python callers outside the walk still call the
+//    / SetInactive). Since Stage 5c Task 7 a condition with no Condition
+//    row raises TypeError naming its type (P7), where 5a called its own
+//    GetStatus. Python callers outside the walk still call the
 //    methods. The walk's own run of their bodies pushes no frame: a tracer
 //    or profiler (sys.settrace / setprofile, cProfile) does not see it, and
 //    it cannot raise RecursionError at the recursion limit. The oracle
@@ -535,9 +565,40 @@
 //    `_activated`, `_preprocessing_method`, `_skip_dormant`) raises at the
 //    assignment, where before it raised at the walk's read. A subclass
 //    property or class attribute of one of those names is refused at
-//    construction. The leaf kinds read them from the rows since Task 6;
-//    the containers still read them through Python (Tasks 7-8 switch
-//    them).
+//    construction. The leaf kinds read them from the rows since Task 6,
+//    the containers since Task 7.
+//  - The containers in the core (Stage 5c Task 7; spec R7, R8; plan P7,
+//    P14; our design):
+//    * a child list that is not an exact list (a tuple, a list subclass:
+//      native_combat.AiChildList pushes no entries for one) raises our
+//      TypeError when a container reaches it, where Python would walk any
+//      sequence (the engine's mutators only ever store a list); a child or
+//      `_current_child` with no AiNode row raises R3's TypeError at the
+//      read (a malformed priority entry: Python's unpacking error first);
+//    * a Sequence's `ai._ais[idx]` on a malformed list or out of the
+//      row's range is Python's subscript (`child_entry`); a negative index
+//      reads from the end, as Python's;
+//    * the frame's `eval_fn` local is not held across the contained AI's
+//      tick: a script rebinding the EvalFunc mid-walk releases the old
+//      function at the rebinding, not at the frame's return (a function's
+//      own release runs no finaliser), and `args` holds no Python object
+//      but the statuses the bridge read for non-exact conditions, released
+//      when the EvalFunc returns rather than at the frame's return (the
+//      `c*` status probes that pinned it are gone, PF1);
+//    * the memo's hit is tested on the row against the node's mirrored
+//      `_evaluation_function` and the condition rows, never through the
+//      `_evalfn_cache` attribute, so a node class with a `__getattribute__`
+//      of its own is not asked (no engine class has one);
+//    * a condition's status is read with no Python unless it is not an
+//      exact int (P14); the comprehension holds no condition reference of
+//      its own (a status read runs no script, so nothing can be released
+//      under it);
+//    * `_refresh_conditional_status` called from Python on a node that is
+//      no ConditionalAI reads its (empty) condition row and returns, where
+//      Python raised AttributeError on `_evaluation_function`; and
+//      `_refresh_conditional_status` / `_eval_conditional` on an object
+//      with no AiNode row raise R3's TypeError (P7), where Python ran on
+//      any object.
 //  - The native memos (Stage 5c Task 4; spec R8, plan P14): a memo key or
 //    status that is not an exact int within int64 stores no entry (before,
 //    bool / float / str / None keys were memoised, a NaN hitting only as

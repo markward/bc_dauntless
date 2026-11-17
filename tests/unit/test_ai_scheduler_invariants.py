@@ -274,12 +274,10 @@ def test_every_due_time_gate_in_aitree_cc_records_its_due_time():
     function in native/src/host/aitree.cc that compares against
     `next_update_time` must also call one of the note-due helpers, or carry
     `// due-gate-exempt: <reason>`. (The leaf kinds' gates moved into the
-    walk core in Stage 5c Task 6: the next test scans those.)"""
+    walk core in Stage 5c Task 6 and the priority list's in Task 7, so
+    aitree.cc holds none today: the next test scans the core; this one
+    keeps any new aitree.cc gate honest.)"""
     text = _AITREE_CC.read_text(encoding="utf-8")
-    gated = [name for name, _raw, code in _cc_functions(text)
-             if "next_update_time" in code
-             and any(op in code for op in _COMPARE_OPS)]
-    assert {"priority_list_impl"} <= set(gated), gated
     assert not _unrecorded_due_gates(text), (
         "these aitree.cc functions gate on _next_update_time without a "
         "note-due call, so their nodes can oversleep: %r"
@@ -304,25 +302,26 @@ def _unrecorded_core_gates(text):
 
 
 def test_every_due_time_gate_in_the_walk_core_records_its_due_time():
-    """Stage 5c Task 6: `_tick_plain`'s and `_tick_preprocessing`'s gates
-    run in native/src/combat/src/ai_walk.cc. Each function there that
-    compares the game time with a row's `ain_next_update_time` must call
-    `note_due(` (its not-due arm), or carry `// due-gate-exempt: <reason>`."""
+    """Stage 5c Tasks 6-7: `_tick_plain`'s and `_tick_preprocessing`'s
+    gates, and `_tick_priority_list`'s dormant-child probe gate
+    (`_note_due_ret(child._next_update_time) and game_time >= ...`), run in
+    native/src/combat/src/ai_walk.cc. Each function there that compares the
+    game time with a row's `ain_next_update_time` must call `note_due(`, or
+    carry `// due-gate-exempt: <reason>`."""
     text = _AI_WALK_CC.read_text(encoding="utf-8")
     gated = [name for name, _raw, code in _cc_functions(text)
              if _CORE_GATE.search(code)]
-    assert {"plain", "preprocessing_body"} <= set(gated), gated
+    assert {"plain", "preprocessing_body", "priority_list_body"} <= set(gated), gated
     assert not _unrecorded_core_gates(text), _unrecorded_core_gates(text)
-    # The scan bites: the not-due arms' calls removed, both are offenders.
-    stripped = text.replace("note_due(r->ain_next_update_time);", "")
-    assert {"plain", "preprocessing_body"} <= set(
+    # The scan bites: the notes removed, each gate is an offender.
+    stripped = text.replace("note_due(r->ain_next_update_time);", "").replace(
+        "note_due(c->ain_next_update_time);", "")
+    assert {"plain", "preprocessing_body", "priority_list_body"} <= set(
         _unrecorded_core_gates(stripped))
 
 
 def test_the_aitree_cc_gate_scan_bites():
     text = _AITREE_CC.read_text(encoding="utf-8")
-    stripped = text.replace("note_due_ret_test(c, f.child.get())", "1")
-    assert _unrecorded_due_gates(stripped), "removing a note-due call went unseen"
     fake = ("int gate(PyObject* ai) {\n%s\n"
             "    auto t = PyObject_GetAttr(ai, n->next_update_time);\n"
             "    return compare_owned(t, t, Py_GE);\n}\n")
@@ -335,7 +334,7 @@ def test_the_aitree_cc_gate_scan_bites():
              "    return compare_owned(t, t, Py_LT);\n}\n")
     assert _unrecorded_due_gates(multi) == ["gate2"]
     names = {name for name, _r, _c in _cc_functions(text)}
-    assert {"eval_impl", "eval_conditional_call", "write_memo"} <= names, (
+    assert {"eval_impl", "eval_entry", "write_memo"} <= names, (
         "multi-line signatures are not scanned")
 
 

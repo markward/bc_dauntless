@@ -1391,6 +1391,83 @@ def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
     assert script_ret < at < first_off, log
 
 
+# ── a script edits the tree mid-loop (Stage 5c Task 7; spec R7, Review
+#    Focus 1) ────────────────────────────────────────────────────────────────
+
+PS_SKIP_DORMANT = 2
+#: The scene's node IDs by name, written by each side's build (the two
+#: sides allocate the same IDs: the logs name nodes by them).
+_MID_IDS = {}
+
+
+def _mid_loop_edit_scene(mp):
+    """A due, dormant preprocessor at the head of its ship's root
+    PriorityList is probed (it is reached only when due) and its script
+    edits the root's child list from inside the loop, then answers
+    PS_SKIP_DORMANT, so the probe is rejected and the loop goes on. Ship M:
+    the script AddAIs a new leaf at priority 3, which appends and sorts the
+    list IN PLACE: the loop's next item is the new leaf. Ship R: the script
+    RemoveAIs `Other` (priority 2), which REBINDS the list: the loop goes
+    on over the old list, so `Other` is still walked this tick, and not the
+    next. The probes run at ticks 0 and 5 (interval 0.075 s); each edits
+    the list at its second run (tick 5)."""
+    holder = {}
+
+    def add(n):
+        if n == 2:
+            new = _leaf(holder["m"], "NewLeaf")
+            _MID_IDS["NewLeaf"] = new.GetID()
+            holder["mroot"].AddAI(new, 3)
+
+    def remove(n):
+        if n == 2:
+            holder["rroot"].RemoveAI(holder.pop("other"))
+
+    m = _ship("M")
+    holder["m"] = m
+    holder["mroot"] = _plist(
+        m, "MRoot",
+        (1, _pre(m, "MProbe", interval=0.075, result=PS_SKIP_DORMANT,
+                 on_update=add)),
+        (5, _leaf(m, "MFallback")))
+    _install(m, holder["mroot"])
+    r = _ship("R")
+    other = _leaf(r, "Other")
+    _MID_IDS["Other"] = other.GetID()
+    holder["other"] = other
+    holder["rroot"] = _plist(
+        r, "RRoot",
+        (1, _pre(r, "RProbe", interval=0.075, result=PS_SKIP_DORMANT,
+                 on_update=remove)),
+        (2, other),
+        (5, _leaf(r, "RFallback")))
+    _install(r, holder["rroot"])
+    del other
+    return _scene_of(mp, [m, r])
+
+
+def test_a_script_editing_the_list_mid_loop_is_seen_as_python_sees_it():
+    """Review Focus 1 (spec R7): the walk iterates a child list as Python's
+    list iterator does. run_walk_diff compares every tick's call log and
+    node states; here the scene's claims are pinned on the log."""
+    _MID_IDS.clear()
+    rec = awd.run_walk_diff(_mid_loop_edit_scene, 8)
+
+    def updated(tick):
+        return {e[2] for e in rec.ticks[tick][0]
+                if e[:2] == ("call", "script.Update")}
+
+    probes = [k for k, (log, _snap) in enumerate(rec.ticks)
+              if any(e[:2] == ("call", "script.PreUpdate") for e in log)]
+    assert probes == [0, 5], probes
+    new = ("int", _MID_IDS["NewLeaf"])
+    other = ("int", _MID_IDS["Other"])
+    assert new in updated(5)                 # reached in the same loop
+    assert other in updated(4)               # on the path before the edit
+    assert other in updated(5)               # the old list, after RemoveAI
+    assert other not in updated(6)
+
+
 # ── condition evaluation (S2) ────────────────────────────────────────────────
 #
 # The native side evaluates conditions natively from Task 3 on: the priority
@@ -1575,15 +1652,16 @@ def test_conditional_status_written_directly_by_a_test():
 
 
 def _s2_lifetime_scene(mp):
-    """When the condition evaluation lets go of what it read: a condition
-    whose GetStatus and an EvalFunc return _Status objects (an int subclass,
-    so never a memo key, and `int(status)` makes a new int). The refresh
-    holds its `args` until it returns, _eval_conditional drops the EvalFunc's
-    own result at `status = int(status)`, and _tick_conditional holds its
-    args across the contained AI's tick. The condition is not a TGCondition
-    (5a plan ruling P2: both walkers call its GetStatus; a TGCondition's is never
-    called natively since Stage 5a Task 6c); it keeps a TGCondition for its
-    status, ID and handlers."""
+    """When the condition evaluation lets go of what it read: an EvalFunc
+    returning _Status objects (an int subclass, so never a memo key, and
+    `int(status)` makes a new int) is released at `status = int(status)`,
+    inside _eval_conditional, before the gated leaf's Update. The
+    conditions are TGConditions driven by SetStatus (Stage 5c Task 7, plan
+    P7, pre-flight PF1): the walk reads their rows, and since the
+    `GetStatus` probes a non-TGCondition double carried could no longer be
+    walked (it has no row: TypeError), the status objects' own release
+    points (the `c*` probes, which pinned the `args` lists' lifetime) are
+    gone from this scene."""
     ai = _ai()
     owner = awd.current()
     made = {"n": 0}
@@ -1593,33 +1671,16 @@ def _s2_lifetime_scene(mp):
         s.owner, s.tag = owner, tag
         return s
 
-    class Marked:
-        def __init__(self):
-            self._cond = ai.TGCondition()
-
-        def GetObjID(self):
-            return self._cond.GetObjID()
-
-        def AddHandler(self, handler):
-            self._cond.AddHandler(handler)
-
-        def SetStatus(self, v):
-            self._cond.SetStatus(v)
-
-        def SetActive(self, *a):
-            self._cond.SetActive(*a)
-
-        def SetInactive(self, *a):
-            self._cond.SetInactive(*a)
-
-        def GetStatus(self):
-            made["n"] += 1
-            return status(self._cond._status, "c%d" % made["n"])
+    class Marked(ai.TGCondition):
+        """A stock condition: its status is written by SetStatus and read
+        from its row (no GetStatus override, which the walk never calls)."""
 
     ship = _ship()
     m1, m2 = Marked(), Marked()
     m1.SetStatus(1)
     m2.SetStatus(1)
+    lone = Marked()
+    lone.SetStatus(1)
 
     def Eval(a, b):
         made["n"] += 1
@@ -1629,7 +1690,7 @@ def _s2_lifetime_scene(mp):
     root = _plist(ship, "Root",
                   (1, _gated(ship, "Marked", [m1, m2], Eval,
                              _leaf(ship, "MarkedLeaf"))),
-                  (2, _gated(ship, "NoEval", [Marked()], None,
+                  (2, _gated(ship, "NoEval", [lone], None,
                              _leaf(ship, "NoEvalLeaf"))))
     _install(ship, root)
     return _s2_scene_of(mp, [ship], {3: lambda: m2.SetStatus(0)})
@@ -1638,14 +1699,15 @@ def _s2_lifetime_scene(mp):
 def test_conditional_locals_are_released_where_python_releases_them():
     rec = awd.run_walk_diff(_s2_lifetime_scene, 6)
     marks = [e for e in rec.log() if e[0] == "mark"]
-    assert len(marks) > 20, marks
+    assert len(marks) >= 6, marks
     tick0 = rec.ticks[0][0]
     names = [e[:2] for e in tick0]
-    # The leaf's Update runs inside _tick_conditional, whose args (c3, c4)
-    # outlive it; the refresh's args (c1, c2) die before the dispatch.
+    # The priority list's refresh evaluates first (e1), then the gate's own
+    # tick (e2); each EvalFunc result dies at `int(status)`, before the
+    # gated leaf's Update runs inside _tick_conditional.
     upd = names.index(("call", "script.Update"))
-    assert tick0.index(("mark", "del status", "c1")) < upd, tick0
-    assert tick0.index(("mark", "del status", "c4")) > upd, tick0
+    assert tick0.index(("mark", "del status", "e1")) < upd, tick0
+    assert tick0.index(("mark", "del status", "e2")) < upd, tick0
 
 
 def test_harness_catches_a_native_side_that_runs_the_python_s2():
@@ -2698,10 +2760,11 @@ class _SelectLike(Pre):
 
 
 def _glue_escape_scene(mp):
-    """_sync_fire_script_target_subsystem,
-    _ensure_select_target_initialized and a non-TGCondition's GetStatus each
-    raise once: the exception escapes the walk (and the roster) at the point
-    Python's does."""
+    """_sync_fire_script_target_subsystem and
+    _ensure_select_target_initialized each raise once: the exception escapes
+    the walk (and the roster) at the point Python's does. (A condition's
+    status read was a third leg until Stage 5c Task 7: a condition is a
+    TGCondition read from its row, which cannot raise; pre-flight PF1.)"""
     drv = _driver()
     counts = Counter()
     ships = []
@@ -2733,33 +2796,15 @@ def _glue_escape_scene(mp):
     _install(s1, _plist(s1, "SelRoot", (1, pre)))
     ships.append(s1)
 
-    class RaisingCond:
-        """Not a TGCondition (5a plan ruling P2: both walkers call its GetStatus);
-        keeps a TGCondition for its status, ID and handlers. Its GetStatus
-        raises once: the read escapes the walk and the roster at Python's
-        point (6c review carry)."""
+    class RaisingCond(_ai().TGCondition):
+        """Was a non-TGCondition double whose GetStatus raised once; since
+        Stage 5c Task 7 (plan P7, pre-flight PF1) every condition the walk
+        reads is a TGCondition read from its row, which cannot raise, so
+        this one only gates its ship's leaf."""
 
         def __init__(self):
-            self._cond = _ai().TGCondition()
-            self._cond.SetStatus(1)
-
-        def GetObjID(self):
-            return self._cond.GetObjID()
-
-        def AddHandler(self, handler):
-            self._cond.AddHandler(handler)
-
-        def SetActive(self, *a):
-            self._cond.SetActive(*a)
-
-        def SetInactive(self, *a):
-            self._cond.SetInactive(*a)
-
-        def GetStatus(self):
-            counts["_cond"] += 1
-            if counts["_cond"] == 7:
-                raise _Boom("_cond")
-            return self._cond._status
+            super().__init__()
+            self.SetStatus(1)
 
     s2 = _ship("Cond")
     _install(s2, _plist(s2, "CondRoot",
@@ -2776,7 +2821,7 @@ def _glue_escape_scene(mp):
 def test_engine_glue_raising_escapes_the_walk():
     rec = awd.run_walk_diff(_glue_escape_scene, 40)
     escaped = sorted(e[2] for e in rec.log() if e[0] == "escaped")
-    assert escaped == ["_cond", "_ensure_select", "_sync_fire"], escaped
+    assert escaped == ["_ensure_select", "_sync_fire"], escaped
 
 
 # ── the real fights ──────────────────────────────────────────────────────────

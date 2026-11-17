@@ -57,20 +57,25 @@ def _native_counts():
     return tuple(_dauntless_host.aitree_conditional_counts())
 
 
-class _Cond:
-    """Stands in for a ConditionScript: a status somebody else updates."""
+class _Cond(TGCondition):
+    """Stands in for a ConditionScript: a status somebody else updates. A
+    TGCondition (Stage 5c Task 7, plan P7, pre-flight PF1: the walk reads a
+    condition's row and raises on one with none), driven through `_status`
+    directly, so no handler runs: the memo is precisely about what happens
+    between the pushes a real ConditionScript makes. `.status` is a view of
+    `_status` (a property here, never a class-level `_status`, which would
+    hide the mirrored field)."""
     def __init__(self, status=0):
-        self.status = status
+        super().__init__()
+        self._status = status
 
-    def GetStatus(self):
-        return self.status
+    @property
+    def status(self):
+        return self._status
 
-    def AddHandler(self, _owner):
-        # ConditionalAI.AddCondition subscribes; a real ConditionScript pushes
-        # status changes through this. These tests drive .status directly, so
-        # the subscription is a no-op -- but it has to EXIST, because the memo
-        # is precisely about what happens between those pushes.
-        pass
+    @status.setter
+    def status(self, value):
+        self._status = value
 
 
 def _conditional(conds, fn):
@@ -242,10 +247,8 @@ def test_the_contained_done_fold_is_not_cached():
     """The fold reads _contained_ai._status, which is NOT part of the key, so
     caching it would let a finished child stay invisible forever. This is the
     subtle half: the memo stores the EvalFunc's own answer, pre-fold."""
-    class _Child:
-        _status = US_ACTIVE
-
-    child = _Child()
+    child = ArtificialIntelligence()     # a node (Stage 5c P7: it has a row)
+    child._status = US_ACTIVE
     c = _Cond(1)
     # MUST be memoisable, or this test is vacuous: a declined EvalFunc is
     # recomputed every call, so a fold wrongly moved INSIDE the memo would
@@ -364,12 +367,12 @@ def test_a_stub_condition_status_is_never_written_into_the_memo_key():
     """
     from engine.core.ids import _Stub
 
-    class _StubCond:
-        def GetStatus(self):
-            return _Stub("GetStatus", "ConditionScript")
-
-        def AddHandler(self, _owner):
-            pass
+    class _StubCond(TGCondition):
+        """A condition whose status fell through to a stub (Stage 5c Task 7:
+        a TGCondition, so its `_status` is what the walk reads)."""
+        def __init__(self):
+            super().__init__()
+            self._status = _Stub("GetStatus", "ConditionScript")
 
     def EvalFunc(a, ACTIVE=US_ACTIVE):
         return ACTIVE
@@ -520,24 +523,15 @@ def test_without_an_evalfunc_any_non_zero_condition_is_active(statuses,
 
 
 def test_without_an_evalfunc_any_stops_at_the_first_non_zero():
-    """`any(c.GetStatus() != 0 ...)` short-circuits: conditions after the
-    first non-zero one are not read."""
-    order = []
-
-    class Probe(_Cond):
-        def __init__(self, tag, status):
-            super().__init__(status)
-            self.tag = tag
-
-        def GetStatus(self):
-            order.append(self.tag)
-            return self.status
-
+    """`any(c.GetStatus() != 0 ...)` over statuses 0, 1, 1: ACTIVE. (Stage
+    5c Task 7, pre-flight PF1: the order probe was a GetStatus override,
+    which a TGCondition no longer runs, so only the result is pinned; the
+    short-circuit is gtest AiWalk.NoEvalFuncIsAnyNonZeroCondition's.)"""
     ai = ConditionalAI()
-    for tag, v in (("a", 0), ("b", 1), ("c", 1)):
-        ai.AddCondition(Probe(tag, v))
+    for v in (0, 1, 1):
+        ai.AddCondition(_Cond(v))
+    ai._status = 99
     _refresh_conditional_status(ai)
-    assert order == ["a", "b"]
     assert ai._status == US_ACTIVE
 
 
@@ -551,12 +545,11 @@ def test_without_conditions_or_evalfunc_the_status_is_left_alone():
 def test_the_done_fold_needs_an_active_evaluation():
     """The fold only turns ACTIVE into DONE: a DORMANT answer stays DORMANT
     even with a finished contained AI."""
-    class _Child:
-        _status = US_DONE
-
+    child = ArtificialIntelligence()     # a node (Stage 5c P7: it has a row)
+    child._status = US_DONE
     ai = _conditional([_Cond(0)], lambda a, ACTIVE=US_ACTIVE,
                       DORMANT=US_DORMANT: ACTIVE if a else DORMANT)
-    ai._contained_ai = _Child()
+    ai._contained_ai = child
     _refresh_conditional_status(ai)
     assert ai._status == US_DORMANT
 

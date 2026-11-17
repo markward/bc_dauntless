@@ -303,7 +303,10 @@ def test_the_walk_reads_and_writes_the_owned_fields_by_handle():
         ai_driver.tick_ai(root, t * 1.0)
     after = _owned_counts()
     delta = {k: after[k] - before[k] for k in after}
-    assert delta["row_reads"] > 20 and delta["row_writes"] > 10, delta
+    # Since Stage 5c Tasks 6-7 the walk core reads and writes the rows
+    # itself, uncounted here; these counts are the bridge's own (the due
+    # steps' writes and reads), which must still go by handle.
+    assert delta["row_reads"] > 0 and delta["row_writes"] > 0, delta
     assert delta["generic_reads"] == 0 and delta["generic_writes"] == 0, delta
     # What the walk wrote is in the rows, and only there.
     assert leaf._script_instance.updates == 4

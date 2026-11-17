@@ -1,15 +1,17 @@
-// The AI walk's core (native App layer Stage 5c Tasks 5-6; ai_walk.h) on
+// The AI walk's core (native App layer Stage 5c Tasks 5-7; ai_walk.h) on
 // hand-built mirror rows, with a FakeBridge recording every op in order.
 // Task 6: the leaf kinds (Plain, Preprocessing, Builder) run in the core;
-// the fake's leaf ops stand for aitree.cc's P11 bodies (a due step writes
-// the row as the host's does). The fake's run_kind stands for the
-// transitional container handlers (gone in Task 7): `kBody` (RandomAI, still
-// served by run_kind) is the stand-in kind for a node given a body (tick a
-// child, push focus, build a node); by default it answers kUsActive. The
-// fake pins at every op's entry, as the host's bridge does (P3), captures
-// every live PreprocessingAI visit's locals there (THE VISIT LOCALS), and
-// pins right after a body pushes focus (the host's walk-state wrappers pin
-// there too). The Python side, against the frozen oracle, is
+// Task 7: the containers (PriorityList, Sequence, Random, Conditional) too.
+// The fake's ops stand for aitree.cc's bodies (a due step writes the row as
+// the host's does). `kBody` (a NotStock node, served by the `foreign` op) is
+// the stand-in kind for a node given a body (tick a child, build a node); by
+// default it answers kUsActive. The fake pins at every op's entry, as the
+// host's bridge does (P3), captures every live PreprocessingAI visit's
+// locals there (THE VISIT LOCALS), and pins when a nested walk returns to a
+// body (the host pins there too). Child lists (R7): the fake keeps every
+// list object by its id (`lists`), so a test can edit one in place or
+// rebind a node to another, and `child_entry` reads the list it is given.
+// The Python side, against the frozen oracle, is
 // tests/unit/test_ai_walk_differential.py.
 #if defined(__clang__)
 #pragma clang fp contract(off)
@@ -36,31 +38,35 @@ using dauntless::TransformStore;
 
 namespace {
 
-// A kind the core still hands to run_kind (until Task 7): the stand-in for
-// a node whose body a test writes.
-constexpr NodeKind kBody = NodeKind::Random;
+// The stand-in for a node whose body a test writes: a NotStock node, run by
+// the `foreign` op (Task 7: every stock kind is the core's).
+constexpr NodeKind kBody = NodeKind::NotStock;
 
 struct Rec {
     Op op;
     int64_t h = -1;
     // RootList: which*2+store; hook: activated; PreprocessStep: the arity;
-    // Unpin: the visit records released; BadRef: the Field.
+    // Unpin: the visit records released (0 / 1); BadRef: the Field;
+    // ChildEntry: the list id; ConditionStatus: the argument index.
     int64_t arg = 0;
     std::vector<int64_t> hs{};       // Unpin / RootList store: the handles
+    std::vector<int64_t> lists{};    // Unpin: the list ids released
+    int64_t index = 0;               // ChildEntry: the index
 };
 
 struct FakeBridge : Bridge {
     Mirror& m;
     std::vector<Rec> log;
-    std::vector<int64_t> pinned;     // a multiset: what is pinned now
-    std::vector<int64_t> pin_calls;  // every handle ever pinned, in order
-    std::vector<int64_t> visits;     // captured visit records (their nodes)
-    std::vector<int64_t> captures;   // every visit ever captured, in order
+    std::vector<int64_t> pinned;       // a multiset: the nodes pinned now
+    std::vector<int64_t> pinned_lists; // a multiset: the list ids pinned now
+    std::vector<int64_t> pin_calls;    // every handle ever pinned, in order
+    std::vector<int64_t> visits;       // captured visit records (their nodes)
+    std::vector<int64_t> captures;     // every visit ever captured, in order
     std::map<int64_t, std::vector<int64_t>> focused, active;
     size_t pending = 0;
-    std::vector<int64_t> queued;     // the nodes behind `pending`
+    std::vector<int64_t> queued;       // the nodes behind `pending`
     bool bd = false, obs = false;
-    // A node's body, run by run_kind (default: answers kUsActive).
+    // A node's body, run by foreign (default: answers kUsActive).
     std::map<int64_t, std::function<int(int64_t*)>> body;
     std::function<int()> on_flush;
     std::function<int(int64_t, bool)> on_hook;
@@ -75,15 +81,31 @@ struct FakeBridge : Bridge {
     std::map<int64_t, int> select_calls;
     int64_t probed_arity = 1;
     bool builder_fails = false;
+    // Task 7. The child list objects by id (R7): what child_entry reads.
+    std::map<int64_t, std::vector<int64_t>> lists;
+    // An EvalFunc's answer per ConditionalAI (default kUsActive), and a hook
+    // run inside the op (a script editing the tree mid-walk).
+    std::map<int64_t, int64_t> eval_answer;
+    std::map<int64_t, std::function<int()>> on_eval;
+    // A non-exact condition's Python value (condition_status), by handle.
+    std::map<int64_t, int64_t> cond_value;
+    std::map<size_t, int64_t> eval_args;  // condition_status's kept arguments
+    std::vector<std::vector<int64_t>> evaluated;  // eval_conditional's args
+    // random_draw's pick per RandomAI (default: the first child).
+    std::map<int64_t, int64_t> draw;
 
     explicit FakeBridge(Mirror& mm) : m(mm) {}
 
     void pin_step() {
-        std::vector<int64_t> v;
+        std::vector<PinRef> v;
         unpinned(&v);
-        for (int64_t h : v) {
-            pinned.push_back(h);
-            pin_calls.push_back(h);
+        for (const PinRef& p : v) {
+            if (p.list != 0) {
+                pinned_lists.push_back(p.list);
+                continue;
+            }
+            pinned.push_back(p.h);
+            pin_calls.push_back(p.h);
         }
         mark_pinned();
         std::vector<int64_t> vis;
@@ -98,18 +120,12 @@ struct FakeBridge : Bridge {
         auto it = interval.find(node);
         return gt + (it != interval.end() ? it->second : 1.0);
     }
-    int run_kind(int64_t node, NodeKind, double, int64_t* status) override {
-        pin_step();
-        log.push_back({Op::RunKind, node});
-        auto it = body.find(node);
-        if (it != body.end()) return it->second(status);
-        *status = kUsActive;
-        return 0;
-    }
     int foreign(int64_t node, double, int64_t* status) override {
         pin_step();
         log.push_back({Op::Foreign, node});
-        *status = 7;
+        auto it = body.find(node);
+        if (it != body.end()) return it->second(status);
+        *status = kUsActive;
         return 0;
     }
     int timed(int64_t node, NodeKind, double, int64_t* status) override {
@@ -149,13 +165,13 @@ struct FakeBridge : Bridge {
     int root_list(int64_t root, RootList which, bool store,
                   std::vector<int64_t>* handles) override {
         pin_step();
-        auto& lists = which == RootList::Focused ? focused : active;
+        auto& ls = which == RootList::Focused ? focused : active;
         Rec r{Op::RootList, root, static_cast<int64_t>(which) * 2 + (store ? 1 : 0)};
         if (store) {
-            lists[root] = *handles;
+            ls[root] = *handles;
             r.hs = *handles;
         } else {
-            *handles = lists[root];
+            *handles = ls[root];
         }
         log.push_back(r);
         return 0;
@@ -165,15 +181,22 @@ struct FakeBridge : Bridge {
         log.push_back({Op::ObserveRoot, node});
         return 0;
     }
-    int unpin(std::span<const int64_t> hs, size_t nvisits) override {
-        Rec r{Op::Unpin, -1, static_cast<int64_t>(nvisits)};
-        EXPECT_LE(nvisits, visits.size()) << "released a visit that was not captured";
-        for (size_t i = 0; i < nvisits && !visits.empty(); ++i) visits.pop_back();
-        for (int64_t h : hs) {
-            r.hs.push_back(h);
-            auto it = std::find(pinned.begin(), pinned.end(), h);
-            EXPECT_NE(it, pinned.end()) << "unpinned a handle that was not pinned: " << h;
-            if (it != pinned.end()) pinned.erase(it);
+    int unpin(std::span<const PinRef> items, int64_t visit) override {
+        Rec r{Op::Unpin, -1, visit != -1 ? 1 : 0};
+        if (visit != -1) {
+            EXPECT_FALSE(visits.empty()) << "released a visit that was not captured";
+            if (!visits.empty()) {
+                EXPECT_EQ(visits.back(), visit) << "released another visit's record";
+                visits.pop_back();
+            }
+        }
+        for (const PinRef& p : items) {
+            auto& from = p.list != 0 ? pinned_lists : pinned;
+            const int64_t key = p.list != 0 ? p.list : p.h;
+            (p.list != 0 ? r.lists : r.hs).push_back(key);
+            auto it = std::find(from.begin(), from.end(), key);
+            EXPECT_NE(it, from.end()) << "unpinned an item that was not pinned: " << key;
+            if (it != from.end()) from.erase(it);
         }
         log.push_back(r);
         return 0;
@@ -236,7 +259,7 @@ struct FakeBridge : Bridge {
         m.set_i(node, builder_fails ? Field::ain_activation_failed : Field::ain_activated, 1);
         return 0;
     }
-    int retain_subtree_focus(int64_t node) override {
+    int retain_subtree_focus(int64_t node, std::vector<int64_t>*) override {
         pin_step();
         log.push_back({Op::RetainSubtreeFocus, node});
         return 0;
@@ -245,6 +268,69 @@ struct FakeBridge : Bridge {
         pin_step();
         log.push_back({Op::BadRef, node, static_cast<int64_t>(field)});
         return -1;
+    }
+    // ── Task 7: the containers' ops ──
+    int eval_conditional(int64_t node, std::span<const int64_t> statuses,
+                         std::span<const uint8_t> exact, int64_t* pre_fold) override {
+        pin_step();
+        log.push_back({Op::EvalConditional, node});
+        std::vector<int64_t> args;
+        bool all_exact = true;
+        for (size_t i = 0; i < statuses.size(); ++i) {
+            all_exact = all_exact && exact[i] != 0;
+            args.push_back(exact[i] != 0 ? statuses[i] : eval_args[i]);
+        }
+        evaluated.push_back(args);
+        auto hook = on_eval.find(node);
+        if (hook != on_eval.end() && hook->second() < 0) return -1;
+        auto it = eval_answer.find(node);
+        *pre_fold = it != eval_answer.end() ? it->second : kUsActive;
+        // The miss body's memo write (memoisable, exact key).
+        if (all_exact) {
+            m.set_i(node, Field::ain_memo_fn_addr, m.get_i(node, Field::ain_eval_fn_addr));
+            m.set_ids(node, Field::ain_memo_key,
+                      std::vector<int64_t>(statuses.begin(), statuses.end()));
+            m.set_i(node, Field::ain_memo_status, *pre_fold);
+            m.set_i(node, Field::ain_memo_set, 1);
+        }
+        return 0;
+    }
+    int condition_status(int64_t cond, int64_t index, int64_t* status) override {
+        pin_step();
+        log.push_back({Op::ConditionStatus, cond, index});
+        const int64_t v = cond_value[cond];
+        if (index >= 0) {
+            eval_args[static_cast<size_t>(index)] = v;
+            *status = 0;
+        } else {
+            *status = v != 0 ? 1 : 0;
+        }
+        return 0;
+    }
+    int random_draw(int64_t node, int64_t* child) override {
+        pin_step();
+        log.push_back({Op::RandomDraw, node});
+        auto it = draw.find(node);
+        *child = it != draw.end() ? it->second : m.ai_node(node)->ain_ais.front();
+        m.set_i(*child, Field::ain_status, kUsActive);
+        m.set_ref(node, Field::ain_current_child, *child);
+        return 0;
+    }
+    int child_entry(int64_t node, int64_t list_id, int64_t index, int64_t* child,
+                    bool* end) override {
+        pin_step();
+        Rec r{Op::ChildEntry, node, list_id};
+        r.index = index;
+        log.push_back(r);
+        const std::vector<int64_t>& l = lists[list_id];
+        if (index < 0 || static_cast<size_t>(index) >= l.size()) {
+            if (end == nullptr) return -1;  // the subscript's IndexError
+            *end = true;
+            return 0;
+        }
+        if (end != nullptr) *end = false;
+        *child = l[static_cast<size_t>(index)];
+        return 0;
     }
     bool breakdown() const override { return bd; }
     bool observing() const override { return obs; }
@@ -281,12 +367,14 @@ struct AiWalk : ::testing::Test {
     TransformStore store;
     Mirror m{store};
     FakeBridge b{m};
+    int64_t next_list_id = 0x5000;
 
     void SetUp() override {
         // The walk state is process-wide: start from none.
         ASSERT_GE(release_walk_state(b), 0);
         b.log.clear();
         b.pinned.clear();
+        b.pinned_lists.clear();
         b.pin_calls.clear();
         b.visits.clear();
         b.captures.clear();
@@ -294,10 +382,12 @@ struct AiWalk : ::testing::Test {
     void TearDown() override {
         b.body.clear();
         b.step.clear();
+        b.on_eval.clear();
         b.on_flush = nullptr;
         b.on_hook = nullptr;
         EXPECT_GE(release_walk_state(b), 0);
         EXPECT_TRUE(b.pinned.empty()) << "pins left after the walk state was released";
+        EXPECT_TRUE(b.pinned_lists.empty()) << "list pins left after every frame returned";
         EXPECT_TRUE(b.visits.empty()) << "visit locals left after every frame returned";
     }
 
@@ -311,14 +401,19 @@ struct AiWalk : ::testing::Test {
     int64_t node(NodeKind kind = kBody, int64_t on_ship = -1) {
         const int64_t h = m.register_row(Kind::AiNode);
         m.set_i(h, Field::ain_kind, static_cast<int64_t>(kind));
+        if (kind != NodeKind::NotStock)
+            m.set_i(h, Field::ain_isa, int64_t{1} << (static_cast<int64_t>(kind) - 1));
+        m.set_i(h, Field::ain_interruptable, 1);
         if (on_ship != -1) m.set_ref(h, Field::ain_ship, on_ship);
         return h;
     }
     // A PlainAI leaf (Task 6: walked by the core).
-    int64_t plain(int64_t on_ship = -1) {
-        const int64_t h = node(NodeKind::Plain, on_ship);
-        m.set_i(h, Field::ain_isa, 1 << 0);
-        m.set_i(h, Field::ain_interruptable, 1);
+    int64_t plain(int64_t on_ship = -1) { return node(NodeKind::Plain, on_ship); }
+    // A settled PlainAI leaf: its GotFocus latch set and not due before `due`.
+    int64_t idle(double due = 100.0) {
+        const int64_t h = plain();
+        m.set_i(h, Field::ain_got_focus_called, 1);
+        m.set_f(h, Field::ain_next_update_time, due);
         return h;
     }
     // A PreprocessingAI with a preprocessor bound (an instance at a made-up
@@ -328,7 +423,6 @@ struct AiWalk : ::testing::Test {
         const int64_t h = node(kind);
         m.set_i(h, Field::ain_isa,
                 (1 << 5) | (kind == NodeKind::Builder ? (1 << 6) : 0));
-        m.set_i(h, Field::ain_interruptable, 1);
         m.set_i(h, Field::ain_pre_inst_set, 1);
         m.set_i(h, Field::ain_pre_inst_addr, 0x1000 + (h & 0xffff));
         m.set_i(h, Field::ain_pre_method_truth, 1);
@@ -343,18 +437,84 @@ struct AiWalk : ::testing::Test {
         m.set_i(h, Field::ain_pre_inst_addr, 0);
         return h;
     }
+    // `node`'s `_ais` bound to a new list object holding `children` (a
+    // PriorityList's priorities 0, 1, ...). Returns the list's id.
+    int64_t bind_list(int64_t n, std::vector<int64_t> children) {
+        const int64_t id = next_list_id++;
+        b.lists[id] = children;
+        std::vector<int64_t> prios;
+        for (size_t i = 0; i < children.size(); ++i) prios.push_back(static_cast<int64_t>(i));
+        m.set_ids(n, Field::ain_ais, children);
+        m.set_ids(n, Field::ain_ais_priority,
+                  m.get_i(n, Field::ain_kind) == static_cast<int64_t>(NodeKind::PriorityList)
+                      ? prios
+                      : std::vector<int64_t>{});
+        m.set_i(n, Field::ain_ais_shape_ok, 1);
+        m.set_i(n, Field::ain_ais_list_id, id);
+        return id;
+    }
+    // An in-place append to `node`'s current list (AddAI's push).
+    void append(int64_t n, int64_t child) {
+        const int64_t id = m.get_i(n, Field::ain_ais_list_id);
+        b.lists[id].push_back(child);
+        std::vector<int64_t> v = b.lists[id];
+        m.set_ids(n, Field::ain_ais, v);
+        std::vector<int64_t> prios;
+        for (size_t i = 0; i < v.size(); ++i) prios.push_back(static_cast<int64_t>(i));
+        m.set_ids(n, Field::ain_ais_priority, prios);
+    }
+    int64_t plist(std::vector<int64_t> children) {
+        const int64_t h = node(NodeKind::PriorityList);
+        bind_list(h, children);
+        return h;
+    }
+    // A SequenceAI over `children`, looping `loops` times (-1: forever).
+    int64_t seq(std::vector<int64_t> children, int64_t loops = -1, bool skip_dormant = false) {
+        const int64_t h = node(NodeKind::Sequence);
+        bind_list(h, children);
+        m.set_i(h, Field::ain_loops_remaining, loops);
+        m.set_i(h, Field::ain_skip_dormant, skip_dormant ? 1 : 0);
+        return h;
+    }
+    int64_t rnd(std::vector<int64_t> children) {
+        const int64_t h = node(NodeKind::Random);
+        bind_list(h, children);
+        return h;
+    }
+    // A TGCondition row, its status an exact int (P14).
+    int64_t condition(int64_t status) {
+        const int64_t h = m.register_row(Kind::Condition);
+        m.set_i(h, Field::cond_status, status);
+        m.set_i(h, Field::cond_status_exact, 1);
+        return h;
+    }
+    // A ConditionalAI over `contained` gated by `conds`, its EvalFunc at
+    // `fn` (0: none).
+    int64_t gated(int64_t contained, std::vector<int64_t> conds, int64_t fn = 0x77) {
+        const int64_t h = node(NodeKind::Conditional);
+        m.set_ids(h, Field::ain_conditions, conds);
+        if (fn != 0) {
+            m.set_i(h, Field::ain_eval_fn_set, 1);
+            m.set_i(h, Field::ain_eval_fn_addr, fn);
+        }
+        if (contained != -1) m.set_ref(h, Field::ain_contained, contained);
+        return h;
+    }
+    // A memo entry on `gated` node `h`: its EvalFunc, the key, the answer.
+    void memo(int64_t h, std::vector<int64_t> key, int64_t status) {
+        m.set_i(h, Field::ain_memo_fn_addr, m.get_i(h, Field::ain_eval_fn_addr));
+        m.set_ids(h, Field::ain_memo_key, key);
+        m.set_i(h, Field::ain_memo_status, status);
+        m.set_i(h, Field::ain_memo_set, 1);
+    }
     int64_t walk(int64_t n, double gt = 0.0) {
         int64_t status = -99;
         EXPECT_EQ(tick(m, b, n, gt, &status), 0) << error();
         return status;
     }
     // `child` ticked from `parent`'s body (a nested, non-root walk).
-    void ticks(int64_t parent, std::vector<int64_t> children, bool focus = false) {
-        b.body[parent] = [this, parent, children, focus](int64_t* status) {
-            if (focus) {
-                reached_push(parent);
-                b.pin_step();
-            }
+    void ticks(int64_t parent, std::vector<int64_t> children) {
+        b.body[parent] = [this, children](int64_t* status) {
             for (int64_t c : children) {
                 int64_t s = 0;
                 if (tick(m, b, c, 0.0, &s) < 0) return -1;
@@ -364,13 +524,14 @@ struct AiWalk : ::testing::Test {
             return 0;
         };
     }
-    // A leaf that takes focus (`_reached_this_tick.append(ai)`).
-    void focus_leaf(int64_t leaf) { ticks(leaf, {}, /*focus=*/true); }
     bool ran(int64_t n) const {
         for (const Rec& r : b.log)
-            if (r.op == Op::RunKind && r.h == n) return true;
+            if ((r.op == Op::Foreign || r.op == Op::PlainStep || r.op == Op::PreprocessStep) &&
+                r.h == n)
+                return true;
         return false;
     }
+    int64_t status(int64_t n) const { return m.get_i(n, Field::ain_status); }
 };
 
 std::vector<int64_t> sorted(std::vector<int64_t> v) {
@@ -426,7 +587,7 @@ TEST_F(AiWalk, AnUnrepresentableShipReadsAliveAndIsCounted) {
 
 TEST_F(AiWalk, OneDeathCheckPerShipPerRoot) {
     const int64_t s = ship();
-    const int64_t parent = node(NodeKind::PriorityList, s);
+    const int64_t parent = node(kBody, s);
     const int64_t child = node(kBody, s);
     ticks(parent, {child});
     const uint64_t before = counts().death_checks;
@@ -439,16 +600,20 @@ TEST_F(AiWalk, OneDeathCheckPerShipPerRoot) {
 }
 
 TEST_F(AiWalk, ReachedAllIsDeduplicatedByHandle) {
-    const int64_t parent = node(NodeKind::Sequence);
+    const int64_t parent = node(kBody);
     const int64_t child = node(kBody);
     ticks(parent, {child, child});
     walk(parent);
-    EXPECT_EQ(b.count(Op::RunKind), 3u);  // the child ran twice
+    EXPECT_EQ(b.count(Op::Foreign), 3u);  // the child ran twice
     EXPECT_EQ(b.active[parent], (std::vector<int64_t>{parent, child}));
 }
 
 TEST_F(AiWalk, NotStockGoesToForeign) {
     const int64_t n = node(NodeKind::NotStock);
+    b.body[n] = [](int64_t* status) {
+        *status = 7;
+        return 0;
+    };
     EXPECT_EQ(walk(n), 7);
     const std::vector<Op> ops = b.ops(0, Op::RootList);
     ASSERT_EQ(ops, (std::vector<Op>{Op::Foreign, Op::ActivationHook}));
@@ -461,12 +626,12 @@ TEST_F(AiWalk, TheBreakdownSendsAStockKindToTimed) {
     b.bd = true;
     walk(n);
     EXPECT_EQ(b.count(Op::Timed), 1u);
-    EXPECT_EQ(b.count(Op::RunKind), 0u);
+    EXPECT_EQ(b.count(Op::PlainStep), 0u);
     b.bd = false;
 }
 
 TEST_F(AiWalk, TheObserverIsCalledAtEachDispatchWhileSet) {
-    const int64_t parent = node(NodeKind::PriorityList);
+    const int64_t parent = node(kBody);
     const int64_t child = node(kBody);
     ticks(parent, {child});
     walk(parent);
@@ -482,37 +647,32 @@ TEST_F(AiWalk, TheObserverIsCalledAtEachDispatchWhileSet) {
 }
 
 TEST_F(AiWalk, RootEndWithNoChangeMakesNoBridgeCall) {
-    const int64_t root = node(NodeKind::PriorityList);
-    const int64_t leaf = node(kBody);
+    const int64_t root = node(kBody);
+    const int64_t leaf = idle();
     ticks(root, {leaf});
-    focus_leaf(leaf);
     walk(root);
     const size_t start = b.log.size();
     walk(root);
     // The root end: everything after the walk's last dispatch op.
     size_t end_from = start;
     for (size_t i = start; i < b.log.size(); ++i)
-        if (b.log[i].op == Op::RunKind) end_from = i + 1;
+        if (b.log[i].op == Op::Foreign) end_from = i + 1;
     for (Op op : {Op::LostFocus, Op::FlushGotFocus, Op::ActivationHook, Op::Unpin})
         EXPECT_EQ(b.count(op, end_from), 0u) << "op " << op_name(op);
     EXPECT_EQ(b.ops(end_from, Op::RootList), std::vector<Op>{});
 }
 
 TEST_F(AiWalk, LostFocusThenFlushThenActivationInPythonsOrder) {
-    const int64_t root = node(NodeKind::PriorityList);
-    const int64_t a = node(kBody);
-    const int64_t c = node(kBody);
-    focus_leaf(a);
-    focus_leaf(c);
+    const int64_t root = node(kBody);
+    // Two leaves that take focus and are not due; `c` arrives fresh, so
+    // its GotFocus is queued (an arrival) when the next walk takes it.
+    const int64_t a = idle();
+    const int64_t c = plain();
+    m.set_f(c, Field::ain_next_update_time, 100.0);
     ticks(root, {a});
     walk(root);
-    // The next walk takes the other branch; an arrival is queued.
+    // The next walk takes the other branch.
     ticks(root, {c});
-    const auto c_body = b.body[c];
-    b.body[c] = [this, c_body](int64_t* status) {
-        b.pending = 1;
-        return c_body(status);
-    };
     const size_t start = b.log.size();
     walk(root);
     std::vector<Rec> edges;
@@ -542,7 +702,7 @@ TEST_F(AiWalk, NoBridgeCallNoPins) {
     // walked from its parent's body) takes no pin.
     const int64_t s = ship();
     m.set_i(s, Field::_dying, 1);
-    const int64_t parent = node(NodeKind::PriorityList);
+    const int64_t parent = node(kBody);
     const int64_t child = node(kBody, s);
     size_t pins_before = 0, pins_after = 0;
     uint64_t free_before = 0, free_after = 0;
@@ -563,10 +723,9 @@ TEST_F(AiWalk, NoBridgeCallNoPins) {
 }
 
 TEST_F(AiWalk, FirstBridgeCallPinsEverythingHeldOnce) {
-    const int64_t root = node(NodeKind::PriorityList);
-    const int64_t leaf = node(kBody);
+    const int64_t root = node(kBody);
+    const int64_t leaf = idle();
     ticks(root, {leaf});
-    focus_leaf(leaf);
     walk(root);
     // Held: reached-all {root, leaf}, reached {leaf}: each entry pinned once
     // however many ops ran after it was taken.
@@ -575,10 +734,9 @@ TEST_F(AiWalk, FirstBridgeCallPinsEverythingHeldOnce) {
 }
 
 TEST_F(AiWalk, PinsReleaseAtTheNextRootStart) {
-    const int64_t root = node(NodeKind::PriorityList);
-    const int64_t leaf = node(kBody);
+    const int64_t root = node(kBody);
+    const int64_t leaf = idle();
     ticks(root, {leaf});
-    focus_leaf(leaf);
     walk(root);
     EXPECT_EQ(sorted(b.pinned), sorted({root, leaf, leaf}));
     const size_t start = b.log.size();
@@ -591,11 +749,11 @@ TEST_F(AiWalk, PinsReleaseAtTheNextRootStart) {
     EXPECT_EQ(b.log[start].hs, std::vector<int64_t>{leaf});
     EXPECT_EQ(b.log[start + 1].op, Op::Unpin);
     EXPECT_EQ(b.log[start + 1].hs, (std::vector<int64_t>{leaf, root}));
-    EXPECT_EQ(b.log[start + 2].op, Op::RunKind);
+    EXPECT_EQ(b.log[start + 2].op, Op::Foreign);
 }
 
 TEST_F(AiWalk, NodeCreatedInsideABridgeCallIsWalked) {
-    const int64_t root = node(NodeKind::PriorityList);
+    const int64_t root = node(kBody);
     int64_t made = -1;
     b.body[root] = [&](int64_t* status) {
         // Grow the AiNode table well past its capacity, then walk the new
@@ -662,46 +820,42 @@ TEST_F(AiWalk, NestedRootFromAnActivationHookKeepsTheOuterLocal) {
     EXPECT_EQ(b.pinned, std::vector<int64_t>{inner});
 }
 
-TEST_F(AiWalk, ReachedTruncateCutsPendingThroughTheBridge) {
-    b.pending = 3;
-    ASSERT_EQ(reached_truncate(b, 0, 0, 3), 0);
-    EXPECT_EQ(b.count(Op::PendingTruncate), 0u);
-    ASSERT_EQ(reached_truncate(b, 0, 0, 1), 0);
-    ASSERT_EQ(b.count(Op::PendingTruncate), 1u);
-    EXPECT_EQ(b.log.back().arg, 1);
-    EXPECT_EQ(b.pending, 1u);
-}
-
-TEST_F(AiWalk, ReachedTruncateReleasesTheCutPinsLastFirst) {
-    const int64_t root = node(NodeKind::PriorityList);
+TEST_F(AiWalk, ARejectedChildsCutPinsAreReleasedLastFirst) {
+    // A priority-list child whose body walks two leaves (they take focus)
+    // and then reports dormant: the rollback's `del l[n:]` releases the cut
+    // pins as a list does, last first: the reached list's, then
+    // reached-all's (the body's own entry included).
     const int64_t x = node(kBody);
-    const int64_t y = node(kBody);
-    b.body[root] = [&](int64_t* status) {
-        const size_t f = reached_len(), a = reached_all_len();
+    const int64_t y = idle();
+    const int64_t z = idle();
+    const int64_t root = plist({x});
+    b.body[x] = [&](int64_t* status) {
         int64_t st = 0;
-        for (int64_t c : {x, y}) {
+        for (int64_t c : {y, z}) {
             if (tick(m, b, c, 0.0, &st) < 0) return -1;
             b.pin_step();
         }
-        const size_t before = b.log.size();
-        if (reached_truncate(b, f, a, b.pending_len()) < 0) return -1;
-        EXPECT_EQ(b.log.size(), before + 1);
-        EXPECT_EQ(b.log.back().op, Op::Unpin);
-        EXPECT_EQ(b.log.back().hs, (std::vector<int64_t>{y, x}));
-        EXPECT_EQ(reached_all_len(), a);
-        *status = kUsActive;
+        m.set_i(x, Field::ain_status, kUsDormant);
+        *status = kUsDormant;
         return 0;
     };
     walk(root);
+    std::vector<std::vector<int64_t>> cuts;
+    for (const Rec& r : b.log)
+        if (r.op == Op::Unpin && !r.hs.empty()) cuts.push_back(r.hs);
+    ASSERT_GE(cuts.size(), 2u);
+    EXPECT_EQ(cuts[0], (std::vector<int64_t>{z, y}));
+    EXPECT_EQ(cuts[1], (std::vector<int64_t>{z, y, x}));
     EXPECT_EQ(b.active[root], std::vector<int64_t>{root});
+    EXPECT_EQ(b.focused[root], std::vector<int64_t>{});
 }
 
 TEST_F(AiWalk, ANoneNodeIsDoneAndResetsAtTheRoot) {
     const int64_t root = node(kBody);
     walk(root);
-    EXPECT_EQ(reached_all_len(), 1u);
     EXPECT_EQ(walk(-1), kUsDone);
-    EXPECT_EQ(reached_all_len(), 0u);  // a root walk of None still resets
+    // A root walk of None still reset the walk state: nothing left to drop.
+    EXPECT_EQ(release_walk_state(b), 0);
 }
 
 TEST_F(AiWalk, ReleaseWalkStateRefusesInsideAWalkAndReportsDrops) {
@@ -755,7 +909,7 @@ TEST_F(AiWalk, AnOpErrorUnwindsAndRestoresTheDepth) {
 TEST_F(AiWalk, AnExceptionThroughTheWalkRestoresTheDepth) {
     // An allocation failure inside an op unwinds the core: the depth comes
     // back (Python's `finally`), and the frames the walk pushed go.
-    const int64_t root = node(NodeKind::PriorityList);
+    const int64_t root = node(kBody);
     b.body[root] = [](int64_t*) -> int { throw std::bad_alloc(); };
     int64_t st = 0;
     EXPECT_THROW(tick(m, b, root, 0.0, &st), std::bad_alloc);
@@ -1068,6 +1222,288 @@ TEST_F(AiWalk, AContainedCycleFailsAtTheDepthLimit) {
     int64_t st = 0;
     EXPECT_EQ(tick(m, b, root, 0.0, &st), -1);
     EXPECT_STREQ(error(), kDepthError);
+    EXPECT_EQ(depth(), 0);
+}
+
+
+// ── Task 7: the containers in the core (R7, R8, P7, P14) ──────────────────
+
+TEST_F(AiWalk, NothingDueContainerTreeMakesNoBridgeCall) {
+    // PriorityList > Conditional (a memo hit) > Sequence > Plain, the leaf
+    // not due: after the first walk (its activation edges), a walk makes
+    // no op but P21's RootList (and the root start's release of the pins
+    // those took).
+    const int64_t leaf = idle();
+    const int64_t s = seq({leaf});
+    const int64_t c1 = condition(1);
+    const int64_t g = gated(s, {c1});
+    memo(g, {1}, kUsActive);
+    const int64_t root = plist({g});
+    EXPECT_EQ(walk(root, 0.0), kUsActive);
+    ASSERT_EQ(b.count(Op::EvalConditional), 0u);
+    const size_t start = b.log.size();
+    const Counts c0 = counts();
+    EXPECT_EQ(walk(root, 0.5), kUsActive);
+    EXPECT_EQ(b.walk_ops(start), std::vector<Op>{});
+    for (size_t i = 0; i < static_cast<size_t>(Op::kCount); ++i) {
+        const Op op = static_cast<Op>(i);
+        if (op == Op::RootList || op == Op::Unpin) continue;
+        EXPECT_EQ(counts().ops[i], c0.ops[i]) << op_name(op);
+    }
+    EXPECT_EQ(b.focused[root], std::vector<int64_t>{leaf});
+    EXPECT_EQ(b.active[root], (std::vector<int64_t>{root, g, s, leaf}));
+    EXPECT_GT(counts().kind_runs[static_cast<size_t>(NodeKind::Conditional)], 0u);
+}
+
+TEST_F(AiWalk, DormantPreprocessingChildIsProbedOnlyWhenDue) {
+    const int64_t p = pre();
+    m.set_i(p, Field::ain_status, kUsDormant);
+    m.set_f(p, Field::ain_next_update_time, 5.0);
+    const int64_t root = plist({p});
+    min_due_reset();
+    walk(root, 1.0);
+    EXPECT_EQ(b.count(Op::PreprocessStep), 0u);
+    EXPECT_EQ(min_due(), 5.0);  // `_note_due_ret(child._next_update_time)`
+    EXPECT_EQ(status(root), kUsActive);
+    walk(root, 5.0);
+    EXPECT_EQ(b.count(Op::PreprocessStep), 1u);
+    // A dormant child of any other kind is never probed.
+    const int64_t q = plain();
+    m.set_i(q, Field::ain_status, kUsDormant);
+    const int64_t r2 = plist({q});
+    walk(r2, 9.0);
+    EXPECT_EQ(b.count(Op::PlainStep), 0u);
+}
+
+TEST_F(AiWalk, RejectedProbeRollsBackFocusAndPending) {
+    // A due dormant preprocessor probed and still dormant: its focus, its
+    // reached-all entry and the GotFocus it queued are rolled back, its
+    // latches restored, and the walk goes on to the next child.
+    const int64_t p = pre();
+    m.set_i(p, Field::ain_status, kUsDormant);
+    b.ps[p] = kPsSkipDormant;
+    const int64_t other = idle();
+    const int64_t root = plist({p, other});
+    EXPECT_EQ(walk(root, 0.0), kUsActive);
+    ASSERT_EQ(b.count(Op::QueueGotFocus), 1u);
+    ASSERT_EQ(b.count(Op::PendingTruncate), 1u);
+    for (const Rec& r : b.log)
+        if (r.op == Op::PendingTruncate) EXPECT_EQ(r.arg, 0);  // the pre-probe length
+    EXPECT_EQ(b.pending, 0u);
+    EXPECT_EQ(m.get_i(p, Field::ain_has_focus), 0);
+    EXPECT_EQ(m.get_i(p, Field::ain_got_focus_called), 0);
+    EXPECT_EQ(status(p), kUsDormant);
+    EXPECT_EQ(b.focused[root], std::vector<int64_t>{other});
+    EXPECT_EQ(b.active[root], (std::vector<int64_t>{root, other}));
+}
+
+TEST_F(AiWalk, SequenceWrapsAndRearmsOnAForeverLoop) {
+    const int64_t x = idle();
+    const int64_t y = plain();
+    m.set_i(y, Field::ain_got_focus_called, 1);
+    b.plain_status[y] = kUsDone;
+    m.set_i(x, Field::ain_status, kUsDone);
+    const int64_t s = seq({x, y}, /*loops=*/-1);
+    m.set_i(s, Field::ain_current_index, 1);
+    EXPECT_EQ(walk(s, 0.0), kUsActive);
+    EXPECT_EQ(m.get_i(s, Field::ain_current_index), 0);
+    EXPECT_EQ(status(x), kUsActive);
+    EXPECT_EQ(status(y), kUsActive);
+    EXPECT_EQ(m.get_i(s, Field::ain_loops_remaining), -1);
+    // A finite loop on its last pass finishes instead.
+    const int64_t z = plain();
+    m.set_i(z, Field::ain_got_focus_called, 1);
+    b.plain_status[z] = kUsDone;
+    const int64_t once = seq({z}, /*loops=*/1);
+    EXPECT_EQ(walk(once, 0.0), kUsDone);
+    EXPECT_EQ(m.get_i(once, Field::ain_loops_remaining), 0);
+    EXPECT_EQ(m.get_i(once, Field::ain_current_index), 1);
+    EXPECT_EQ(status(z), kUsDone);
+}
+
+TEST_F(AiWalk, SequenceHoldsOnADormantChildUnlessSkipDormant) {
+    const int64_t d = idle();
+    m.set_i(d, Field::ain_status, kUsDormant);
+    const int64_t e = idle();
+    const int64_t s = seq({d, e}, -1, /*skip_dormant=*/false);
+    EXPECT_EQ(walk(s, 0.0), kUsActive);
+    EXPECT_EQ(m.get_i(s, Field::ain_current_index), 0);
+    EXPECT_EQ(m.get_i(e, Field::ain_has_focus), 0);  // never reached
+    m.set_i(s, Field::ain_skip_dormant, 1);
+    EXPECT_EQ(walk(s, 1.0), kUsActive);
+    EXPECT_EQ(m.get_i(s, Field::ain_current_index), 1);
+    EXPECT_EQ(m.get_i(e, Field::ain_has_focus), 1);
+}
+
+TEST_F(AiWalk, RandomDrawsOnlyWhenTheChildFinished) {
+    const int64_t a = idle();
+    const int64_t c = idle();
+    const int64_t r = rnd({a, c});
+    m.set_ref(r, Field::ain_current_child, a);
+    EXPECT_EQ(walk(r, 0.0), kUsActive);
+    EXPECT_EQ(b.count(Op::RandomDraw), 0u);
+    EXPECT_EQ(m.get_i(a, Field::ain_has_focus), 1);
+    m.set_i(a, Field::ain_status, kUsDone);
+    b.draw[r] = c;
+    walk(r, 1.0);
+    EXPECT_EQ(b.count(Op::RandomDraw), 1u);
+    EXPECT_EQ(m.ai_node(r)->ain_current_child, c);
+    EXPECT_EQ(m.get_i(c, Field::ain_has_focus), 1);
+    // No current child draws too.
+    m.set_ref(r, Field::ain_current_child, -1);
+    walk(r, 2.0);
+    EXPECT_EQ(b.count(Op::RandomDraw), 2u);
+}
+
+TEST_F(AiWalk, InPlaceAppendInsideALoopIsSeen) {
+    // A conditional child whose EvalFunc (an op) appends a child to the
+    // root's own list in place, then answers dormant: the loop goes on and
+    // reaches the new child, read from the row (same list id).
+    const int64_t g = gated(-1, {condition(1)});
+    b.eval_answer[g] = kUsDormant;
+    const int64_t root = plist({g});
+    const int64_t added = idle();
+    b.on_eval[g] = [&]() {
+        append(root, added);
+        return 0;
+    };
+    walk(root, 0.0);
+    EXPECT_EQ(b.count(Op::ChildEntry), 0u);
+    EXPECT_EQ(m.get_i(added, Field::ain_has_focus), 1);
+    EXPECT_EQ(b.focused[root], std::vector<int64_t>{added});
+}
+
+TEST_F(AiWalk, RebindingInsideALoopContinuesOverTheOldList) {
+    // Review Focus 1: the EvalFunc REBINDS the root's list (RemoveAI): the
+    // rest of the loop goes through ChildEntry with the OLD list's id, so
+    // the removed child is still reached and the new list's is not.
+    const int64_t g = gated(-1, {condition(1)});
+    b.eval_answer[g] = kUsDormant;
+    const int64_t removed = idle();
+    const int64_t fresh = idle();
+    const int64_t root = plist({g, removed});
+    const int64_t old_id = m.get_i(root, Field::ain_ais_list_id);
+    b.on_eval[g] = [&]() {
+        bind_list(root, {g, fresh});
+        return 0;
+    };
+    walk(root, 0.0);
+    std::vector<int64_t> ids, idx;
+    for (const Rec& r : b.log)
+        if (r.op == Op::ChildEntry) {
+            ids.push_back(r.arg);
+            idx.push_back(r.index);
+        }
+    EXPECT_EQ(ids, std::vector<int64_t>{old_id});
+    EXPECT_EQ(idx, std::vector<int64_t>{1});
+    EXPECT_EQ(m.get_i(removed, Field::ain_has_focus), 1);
+    EXPECT_EQ(m.get_i(fresh, Field::ain_has_focus), 0);
+    // The old list was pinned at the op and released when the loop let it go.
+    std::vector<int64_t> released;
+    for (const Rec& r : b.log)
+        if (r.op == Op::Unpin)
+            for (int64_t l : r.lists) released.push_back(l);
+    EXPECT_EQ(released, std::vector<int64_t>{old_id});
+}
+
+TEST_F(AiWalk, AMalformedListStepsThroughChildEntryFromItsStart) {
+    const int64_t a = idle();
+    const int64_t root = plist({a});
+    m.set_i(root, Field::ain_ais_shape_ok, 0);
+    walk(root, 0.0);
+    std::vector<int64_t> idx;
+    for (const Rec& r : b.log)
+        if (r.op == Op::ChildEntry) idx.push_back(r.index);
+    EXPECT_EQ(idx, std::vector<int64_t>{0});  // `a` is active: one child per tick
+    EXPECT_EQ(m.get_i(a, Field::ain_has_focus), 1);
+}
+
+TEST_F(AiWalk, MemoHitNoCall) {
+    const int64_t g = gated(idle(), {condition(1), condition(0)});
+    memo(g, {1, 0}, kUsActive);
+    EXPECT_EQ(walk(g, 0.0), kUsActive);
+    EXPECT_EQ(b.count(Op::EvalConditional), 0u);
+    // Another EvalFunc (the memo names the old one) is a miss.
+    m.set_i(g, Field::ain_eval_fn_addr, 0x99);
+    walk(g, 1.0);
+    EXPECT_EQ(b.count(Op::EvalConditional), 1u);
+}
+
+TEST_F(AiWalk, MemoMissCallsEvalConditional) {
+    const int64_t c = condition(1);
+    const int64_t g = gated(idle(), {c});
+    memo(g, {0}, kUsDormant);
+    b.eval_answer[g] = kUsActive;
+    EXPECT_EQ(walk(g, 0.0), kUsActive);
+    ASSERT_EQ(b.count(Op::EvalConditional), 1u);
+    EXPECT_EQ(b.evaluated.back(), std::vector<int64_t>{1});
+    // The miss body wrote the entry: the same statuses hit.
+    walk(g, 1.0);
+    EXPECT_EQ(b.count(Op::EvalConditional), 1u);
+}
+
+TEST_F(AiWalk, ContainedDoneFoldIsOutsideTheMemo) {
+    const int64_t leaf = plain();
+    m.set_i(leaf, Field::ain_got_focus_called, 1);
+    b.plain_status[leaf] = kUsDone;
+    const int64_t g = gated(leaf, {condition(1)});
+    memo(g, {1}, kUsActive);
+    EXPECT_EQ(walk(g, 0.0), kUsDone);
+    EXPECT_EQ(status(g), kUsDone);
+    EXPECT_EQ(m.get_i(g, Field::ain_memo_status), kUsActive);
+    EXPECT_EQ(b.count(Op::EvalConditional), 0u);
+}
+
+TEST_F(AiWalk, NoEvalFuncIsAnyNonZeroCondition) {
+    // `any(c.GetStatus() != 0 ...)`, stopping at the first non-zero; no
+    // conditions at all leaves the status alone (_tick_conditional: dormant).
+    const int64_t leaf = idle();
+    const int64_t g = gated(leaf, {condition(0), condition(3), condition(0)}, /*fn=*/0);
+    EXPECT_EQ(walk(g, 0.0), kUsActive);
+    EXPECT_EQ(m.get_i(leaf, Field::ain_has_focus), 1);
+    const int64_t none = gated(idle(), {condition(0)}, 0);
+    EXPECT_EQ(walk(none, 0.0), kUsDormant);
+    const int64_t empty = gated(idle(), {}, 0);
+    EXPECT_EQ(walk(empty, 0.0), kUsDormant);
+}
+
+TEST_F(AiWalk, ANonExactConditionStatusIsReadThroughTheBridge) {
+    // P14: a condition whose row holds no exact int is read by the op: kept
+    // as the EvalFunc's argument at its index (the memo is not consulted:
+    // its hit test is Python's ==), or tested `!= 0` for `any`.
+    const int64_t c = condition(0);
+    m.set_i(c, Field::cond_status_exact, 0);
+    b.cond_value[c] = 5;
+    const int64_t exact = condition(1);
+    const int64_t g = gated(idle(), {exact, c});
+    memo(g, {1, 0}, kUsDormant);
+    EXPECT_EQ(walk(g, 0.0), kUsActive);
+    ASSERT_EQ(b.count(Op::ConditionStatus), 1u);
+    for (const Rec& r : b.log)
+        if (r.op == Op::ConditionStatus) {
+            EXPECT_EQ(r.h, c);
+            EXPECT_EQ(r.arg, 1);
+        }
+    EXPECT_EQ(b.evaluated.back(), (std::vector<int64_t>{1, 5}));
+    const int64_t any = gated(idle(), {c}, 0);
+    EXPECT_EQ(walk(any, 0.0), kUsActive);
+    EXPECT_EQ(b.count(Op::ConditionStatus), 2u);
+    for (const Rec& r : b.log)
+        if (r.op == Op::ConditionStatus && r.h == c && r.arg == -1) return;
+    ADD_FAILURE() << "any's read was not asked with index -1";
+}
+
+TEST_F(AiWalk, ARowlessConditionRaisesThroughTheBridge) {
+    // P7: a condition the row cannot name (-2) raises where it is read.
+    const int64_t g = gated(idle(), {kRefUnrepresentable}, 0);
+    int64_t st = 0;
+    EXPECT_EQ(tick(m, b, g, 0.0, &st), -1);
+    ASSERT_EQ(b.count(Op::BadRef), 1u);
+    for (const Rec& r : b.log)
+        if (r.op == Op::BadRef) {
+            EXPECT_EQ(r.h, g);
+            EXPECT_EQ(r.arg, static_cast<int64_t>(Field::ain_conditions));
+        }
     EXPECT_EQ(depth(), 0);
 }
 

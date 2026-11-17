@@ -45,9 +45,9 @@ reaches:
   instance. A condition's ``GetStatus`` is never wrapped: since Stage 5a
   Task 6c the native walk reads a TGCondition's ``_status`` and never calls
   its ``GetStatus`` (the oracle still calls it), so the reads are compared
-  through the EvalFunc arguments and the node states (a test double that is
-  not a TGCondition has its GetStatus called by both sides, and may log
-  itself with :func:`mark`);
+  through the EvalFunc arguments and the node states. Since Stage 5c Task 7
+  every condition a scene walks is a TGCondition (one with no Condition row
+  raises natively, plan P7);
 * every node: ``ForceUpdate`` / ``Reset``. ``IsInterruptable`` is not
   wrapped: since Stage 5a Task 2 the native walk reads ``_interruptable``
   instead of calling it (the oracle still calls the method, now the C getter

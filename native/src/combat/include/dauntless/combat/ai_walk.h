@@ -1,8 +1,10 @@
 // The AI walk's core (native App layer Stage 5c, spec
 // docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design.md
 // R5, R6, R12, R15; plan docs/superpowers/plans/2026-11-16-native-app-stage5c-
-// node-table.md P1-P3, P6-P8, P11, P12, P19, P21). Task 5: the skeleton;
-// Task 6: the leaf kinds (PlainAI, PreprocessingAI, BuilderAI).
+// node-table.md P1-P3, P6-P8, P11, P12, P14, P19, P21). Task 5: the
+// skeleton; Task 6: the leaf kinds (PlainAI, PreprocessingAI, BuilderAI);
+// Task 7: the containers (PriorityListAI, SequenceAI, RandomAI,
+// ConditionalAI) and the condition evaluation (R7, R8).
 //
 // This library has NO Python include path (native/src/combat/CMakeLists.txt):
 // a Python call here does not compile. The core holds AI rows by HANDLE only
@@ -31,9 +33,7 @@
 //    `foreign` (its `_DISPATCH_BY_TYPE` handler, P7/P19; with the breakdown
 //    on the bridge hands that handler to `_timed_dispatch`, after the
 //    oracle's handler resolution), a stock kind to `timed` while the
-//    breakdown is on (R15), a leaf kind (Plain, Preprocessing, Builder) to
-//    its body here (Task 6), else `run_kind` (the containers' transitional
-//    op, gone in Task 7). Our design.
+//    breakdown is on (R15), else to its body here (Tasks 6-7). Our design.
 //  - THE LEAF KINDS (Task 6, plan P11; our design): `_tick_plain`,
 //    `_tick_preprocessing` and `_tick_builder` statement by statement on
 //    the rows. Each arm that calls Python is ONE op, and only that arm:
@@ -56,6 +56,44 @@
 //    `_contained_ai` / `_ais` are its mirrored descriptors and every `_ais`
 //    is well formed (`ain_ais_shape_ok`); otherwise the whole statement is
 //    the `retain_subtree_focus` op, before the core pushed anything.
+//  - THE CONTAINERS (Task 7; our design): `_tick_priority_list` (its
+//    ConditionalAI refresh, the dormant-PreprocessingAI probe gated on its
+//    due time, with `_note_due_ret`, `_dispatch_priority_child` with its
+//    rollback of focus, reached-all and pending GotFocus, and the all-done
+//    tail), `_tick_sequence` (with `_wrap_or_finish`), `_tick_random` and
+//    `_tick_conditional`, statement by statement on the rows. A Python arm
+//    is one op: the RandomAI draw (`random_draw`: `random.choice` stays a
+//    Python call, the shared stream, one per draw in the walk's order), an
+//    EvalFunc call (`eval_conditional`, a memo miss), a condition status
+//    the row does not hold as an exact int (`condition_status`, P14), and a
+//    child-list read the row cannot make (`child_entry`, R7 below).
+//  - THE CONDITION EVALUATION (Task 7, R8, P14; our design): a status is
+//    the Condition row's `cond_status` when `cond_status_exact`, else the
+//    op's read (kept by the bridge as the EvalFunc's argument at its index,
+//    or tested `!= 0` for `any`). The memo's hit (`cache[0] is eval_fn and
+//    cache[1] == key`) is tested on the row when every status was exact:
+//    the entry's function address against `ain_eval_fn_addr` and the key
+//    element for element (memo_hit_row); otherwise the op tests it with
+//    Python's `==`. The contained-DONE fold stays outside the memo. A
+//    condition list member with no row (or None) raises through bad_ref
+//    (P7: 5a's `GetStatus` type-test arm is gone). SDK-forced: the EvalFunc
+//    and the RNG stream are Python's.
+//  - R7, LIVE CHILD LISTS (Task 7; SDK-forced fidelity, scripts edit trees
+//    mid-walk; the design is ours): a `for` over `ai._ais` (the priority
+//    list's loop, its all-done generator, `_wrap_or_finish`'s re-arm)
+//    records `ain_ais_list_id` at its start and holds the list (the
+//    iterator's reference: pinned by the bridge at the next op, released
+//    where Python's iterator lets it go). Each step reads `ain_ais[i]` from
+//    the row while the row is still on that list and well formed, so an
+//    in-place AddAI (append + sort) is seen at the next index. Once an op
+//    rebinds the list (RemoveAI), or while the list is malformed
+//    (`ain_ais_shape_ok` 0), the step is `child_entry` on the recorded list
+//    id: the bridge reads the pinned old list object, unpacking as Python
+//    does and raising its errors. The Sequence's `ai._ais[idx]`, `len` and
+//    every truth test are fresh row reads. A child list that is not an
+//    exact list at all (a tuple, a list subclass: AiChildList pushes no
+//    entries for one) raises our TypeError through bad_ref (an accepted
+//    divergence: the engine only ever stores a list).
 //  - THE VISIT LOCALS (Task 6; our design): a PreprocessingAI visit's
 //    Python locals -- `inst` and `method`, which a later statement uses
 //    (the arity test, the step) after an op may have rebound the node's
@@ -69,7 +107,8 @@
 //    is released at the visit's return, through `unpin(handles, 1)`: its
 //    locals up to `contained` in co_varnames order, then the frame's held
 //    handles (`contained`), then the rest. A visit that saw no op captures
-//    nothing.
+//    nothing. A record's release names its node (`unpin`'s `visit`): the
+//    bridge checks it is the top record (Task 6 review n4).
 //  - THE DEPTH LIMIT (our design): a walk deeper than kMaxWalkDepth (a
 //    cyclic tree) fails with kDepthError, which the host raises as
 //    RecursionError. Core-to-core recursion has no Python frame, so
@@ -100,9 +139,10 @@
 //    arrival is an edge): the core reads `pending_len()` and truncates
 //    through `pending_truncate`.
 //  - THE PINS (R6, P3; our design): what the core holds that Python's
-//    frames would hold -- each frame's node and the root end's loaded lists
-//    and loop variable, the reached and reached-all vectors (retired ones
-//    included) -- is pinned by the bridge (an owned reference, through the
+//    frames would hold -- each frame's node, a container's loop variable and
+//    its loop's child list (R7), the root end's loaded lists and loop
+//    variable, the reached and reached-all vectors (retired ones included)
+//    -- is pinned by the bridge (an owned reference, through the
 //    host's handle -> object table) at the entry of every bridge op, each
 //    entry exactly once (`unpinned` / `mark_pinned`). A pinned item is
 //    released, through `unpin`, at the statement where Python released it:
@@ -146,7 +186,7 @@ enum class NodeKind : int64_t {
 };
 enum class RootList : int { Focused = 0, Active = 1 };
 enum class Op : int {
-    RunKind, Foreign, Timed, LostFocus, FlushGotFocus, PendingTruncate,
+    Foreign, Timed, LostFocus, FlushGotFocus, PendingTruncate,
     ActivationHook, RootList, ObserveRoot, Unpin,
     /* Task 6 */ QueueGotFocus, PlainStep, PreprocessStep,
     SelectTargetInit, ArityProbe, ActivateBuilder,
@@ -164,14 +204,20 @@ inline constexpr char kDepthError[] =
 // The ops' names in snake case, by Op (aitree_bridge_counts' keys).
 const char* op_name(Op op);
 
+// One item the core holds that the bridge pins (THE PINS): the object of
+// AiNode row `h` (`list` 0), or the child-list object whose `id()` is
+// `list`, which node `h`'s `_ais` held when a loop over it began (R7: a
+// loop's iterator holds its list).
+struct PinRef {
+    int64_t h;
+    int64_t list = 0;
+};
+
 // Each op: 0, or -1 with a Python error pending (the core unwinds at that
 // statement). Every op starts with the P3 pin step (the bridge's job).
 class Bridge {
 public:
     virtual ~Bridge() = default;
-    // A stock kind's handler, the transitional op (gone in Task 7): the
-    // per-kind handler in aitree.cc, *status its exact-int result.
-    virtual int run_kind(int64_t node, NodeKind kind, double gt, int64_t* status) = 0;
     // NotStock: `_DISPATCH_BY_TYPE` / `_resolve_dispatch`, a None handler's
     // `ai._status`, else the handler (through `_timed_dispatch` with the
     // breakdown on); *status the result, an exact int within int64, else
@@ -191,10 +237,12 @@ public:
     virtual int root_list(int64_t root, RootList which, bool store,
                           std::vector<int64_t>* handles) = 0;
     virtual int observe_root(int64_t node) = 0;      // TEST-ONLY observer (P6)
-    // P3: the handles, in span order. `visits` (0 or 1): first release the
-    // top visit record (THE VISIT LOCALS) -- its locals before `contained`
-    // in co_varnames order, then the handles, then its remaining locals.
-    virtual int unpin(std::span<const int64_t> handles, size_t visits) = 0;
+    // P3: release one pin of each item, in span order. `visit` (a node, or
+    // -1): first release that node's visit record, the top one (THE VISIT
+    // LOCALS) -- its locals before `contained` in co_varnames order, then
+    // the items, then its remaining locals; a top record of another node is
+    // SystemError (-1). Else 0.
+    virtual int unpin(std::span<const PinRef> items, int64_t visit) = 0;
     virtual bool breakdown() const = 0;              // `_AI_BREAKDOWN is not None` (R15)
     virtual bool observing() const = 0;              // the observer is set (P6)
 
@@ -210,8 +258,8 @@ public:
     // script-step policy (our 5a kinds included), `result is None`,
     // `ai._last_preprocess_status = result` (P17), the FireScript sync, the
     // reschedule, `_note_due`; then the mapping's tests on the RAW result in
-    // the oracle's order: *result is kPsSkipActive, kPsSkipDormant, the
-    // stored status (3 or 4) when `result != PS_NORMAL`, else kPsNormal.
+    // the oracle's order: *result is kPsSkipActive, kPsSkipDormant, kPsDone
+    // when `result != PS_NORMAL`, else kPsNormal.
     virtual int preprocess_step(int64_t node, double gt, int64_t arity, int64_t* result) = 0;
     // The SelectTarget gate (R14) asked of Python: the DamageEvent / pCodeAI
     // / sentinel reads, ain_select_latched set when the sentinel reads true
@@ -222,12 +270,49 @@ public:
     virtual int arity_probe(int64_t node, int64_t* arity) = 0;
     virtual int activate_builder(int64_t node) = 0;  // `_activate_builder(ai)`
     // `_retain_subtree_focus(ai)` whole, for a subtree the rows cannot
-    // follow (THE LEAF KINDS above).
-    virtual int retain_subtree_focus(int64_t node) = 0;
+    // follow (THE LEAF KINDS above): each `_reached_this_tick.append(n)` is
+    // `n`'s handle appended to *found, which the core pushes, in order,
+    // when the op returns (also when it fails: the appends before the
+    // error stand, as Python's).
+    virtual int retain_subtree_focus(int64_t node, std::vector<int64_t>* found) = 0;
     // `node`'s reference `field` cannot be followed: read it through Python
-    // and raise there (R3's TypeError naming a row-less object's type, or
-    // the AttributeError of `None._status`). Always -1.
+    // and raise there (R3's TypeError naming a row-less object's type --
+    // `ain_contained`, `ain_current_child`, a member of `ain_conditions` --
+    // the AttributeError of `None._status`, or, for `ain_ais`, our
+    // TypeError for a child list that is not an exact list). Always -1.
     virtual int bad_ref(int64_t node, Field field) = 0;
+
+    // ── Task 7: the containers' Python arms (R7, R8, P14). ──
+    // `_eval_conditional(ai, ai._evaluation_function, args)` on a memo the
+    // core could not prove a hit (R8): args are `statuses[i]` where
+    // `exact[i]`, else the value `condition_status` kept at index i; a key
+    // that is not all exact ints first gets Python's hit test (`cache[1] ==
+    // key`). The miss body: the call, its fallbacks, `int(status)`, the
+    // verdict and the memo write. *pre_fold the answer; one the int64 row
+    // cannot hold is written through `ai._status` (the descriptor raises
+    // TypeError, as Python's next statement would).
+    virtual int eval_conditional(int64_t node, std::span<const int64_t> statuses,
+                                 std::span<const uint8_t> exact, int64_t* pre_fold) = 0;
+    // P14: Condition `cond` holds no exact int (cond_status_exact == 0):
+    // `c._status` read through Python. `index` >= 0: kept as the EvalFunc's
+    // argument `index` (*status 0); -1: `any`'s test, *status the truth of
+    // `status != 0` (Python's comparison).
+    virtual int condition_status(int64_t cond, int64_t index, int64_t* status) = 0;
+    // `_tick_random`'s draw: `if not ai._untried: ai._untried =
+    // list(ai._ais)`, `child = random.choice(ai._untried)` (the shared
+    // stream: one call per draw, in the walk's order), `ai._untried.remove(
+    // child)`, `child._status = US_ACTIVE`, `ai._current_child = child`;
+    // *child its handle (R3's TypeError for a row-less one).
+    virtual int random_draw(int64_t node, int64_t* child) = 0;
+    // R7: item `index` of `node`'s child list whose `id()` is `list_id` --
+    // the list a loop's pin holds (after a rebinding, or for a malformed
+    // list), else the node's current `_ais` -- read as Python reads it: a
+    // PriorityList's entry unpacked as `_prio, child` (its errors), the
+    // child's handle (R3's TypeError for a row-less one). `end` non-null:
+    // an iteration step, *end true past the end; nullptr: the subscript
+    // `ai._ais[index]` (IndexError past the end, a negative index from it).
+    virtual int child_entry(int64_t node, int64_t list_id, int64_t index, int64_t* child,
+                            bool* end) = 0;
 };
 
 struct Counts {
@@ -240,16 +325,28 @@ struct Counts {
     uint64_t no_edge_tests = 0;
     std::array<uint64_t, size_t(Op::kCount)> ops{};
     std::array<uint64_t, 8> kind_runs{};  // by NodeKind (Plain..Builder)
+    // The condition evaluation (aitree_conditional_counts): its entries
+    // (a refresh, `_tick_conditional`'s status reads, its eval, its `any`)
+    // and the condition statuses read.
+    uint64_t s2_runs = 0, status_reads = 0;
 };
 
 // tick_ai's body: the walk of one subtree (node -1: `ai is None`).
 int tick(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status);
 
-// A leaf kind's handler (`_tick_plain` / `_tick_preprocessing` /
-// `_tick_builder`) run on `node` as a call, outside a dispatch (ai_driver's
-// forwarders through aitree_run: the breakdown's `_timed_dispatch`, tests).
-// Any other kind: -1 with error() set.
-int run_leaf(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int64_t* status);
+// A stock kind's handler (`_tick_plain` ... `_tick_builder`) run on `node`
+// as a call, outside a dispatch (ai_driver's forwarders through aitree_run:
+// the breakdown's `_timed_dispatch`, tests). NotStock: -1 with error() set.
+int run_node(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int64_t* status);
+
+// `_refresh_conditional_status(ai)`'s body on `node` (aitree_refresh_
+// conditional, the Python entry; the walk calls it itself).
+int refresh_conditional(Mirror& m, Bridge& b, int64_t node);
+
+// R8's hit test on the row: an entry for the EvalFunc at `fn_addr` whose
+// key is `key`, element for element; *status its answer. No Python.
+bool memo_hit(const Mirror& m, int64_t node, int64_t fn_addr, std::span<const int64_t> key,
+              int64_t* status);
 
 // The walk's min-due slot (P12: a C double): `if when < slot: slot = when`.
 void note_due(double when);
@@ -262,23 +359,14 @@ long depth();
 // something, 0 not (or inside a walk: depth != 0), -1 an op failed.
 int release_walk_state(Bridge& b);
 
-// The walk-state API for the transitional handlers (deleted with them in
-// Task 7). reached_push: `_reached_this_tick.append(node)`.
-void reached_push(int64_t node);
-size_t reached_len();
-size_t reached_all_len();
-// The rollback's statements in its order: del reached[focus_n:],
-// reached_all[all_n:] (their pinned items released) and, through
-// b.pending_truncate, pending[pending_n:] (only when pending_len() >
-// pending_n); the reached-all dedup set follows the vector.
-int reached_truncate(Bridge& b, size_t focus_n, size_t all_n, size_t pending_n);
-// A transitional handler's run of `kind` (aitree_walk_counts).
-void note_kind_run(NodeKind kind);
+// A host entry's own S2 run (aitree_eval_conditional; aitree_conditional_
+// counts).
+void note_s2_run();
 
-// P3: every held handle not pinned yet, appended to *out (frames first,
+// P3: every held item not pinned yet, appended to *out (frames first,
 // then the reached lists, then retired lists); then mark_pinned() marks
 // exactly those pinned. Nothing else may run between the two.
-void unpinned(std::vector<int64_t>* out);
+void unpinned(std::vector<PinRef>* out);
 void mark_pinned();
 // THE VISIT LOCALS: every live PreprocessingAI visit not captured yet, its
 // node, outermost first; then mark_captured() marks exactly those
