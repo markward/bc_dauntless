@@ -25,10 +25,10 @@ _log = logging.getLogger(__name__)
 
 _HANDLER = __name__ + ".on_timer"
 
-# Event type, allocated lazily at schedule time and forgotten by reset():
-# App._next_event_type_id restarts at 1200 on every mission swap
-# (host_loop.reset_sdk_globals), so a type cached across a swap could collide
-# with one the next mission's SDK scripts allocate.
+# Event type, allocated lazily at schedule time and forgotten by reset().
+# App._next_event_type_id counts up for the whole process and a mission start
+# never resets it (only tests/conftest.py does, per test), so forgetting the
+# cached type is no longer needed for safety; kept as a harmless leftover.
 _ET = None
 _rng = random.Random()
 _qb = None             # the QuickBattle module that scheduled the pending keys

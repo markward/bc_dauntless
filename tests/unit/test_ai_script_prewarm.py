@@ -6,9 +6,10 @@ each module on its first import in a process (SIG-243: 118 ms and 59 ms
 spikes mid-battle). `host_loop._PREWARM_SDK_MODULES` imports them at boot.
 
 The exclusion rule: a module whose import allocates an event type (directly
-or through a module-level import) is NOT prewarmed, because
-`reset_sdk_globals` resets `App._next_event_type_id` to 1200 at mission
-start, which would hand the same number to the next allocator.
+or through a module-level import) is NOT prewarmed. This is no longer needed
+for safety: the event-type counter counts up for the whole process and a
+mission start never resets it (tests/conftest.py's per-test reset is
+test-only). The exclusion stays until a separate follow-up lifts it.
 
 These tests evict the AI.* / Conditions.* modules from sys.modules and
 restore them, and the event-type counter, afterwards (the process is shared).

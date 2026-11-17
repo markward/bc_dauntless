@@ -4341,8 +4341,9 @@ _tooltip_dispatch_state = {"last": -1e9}
 # import: AI.PlainAI.Warp, Conditions.ConditionPulseReady, and the scripts
 # importing Warp at module level (AI.PlainAI.FollowThroughWarp,
 # AI.Compound.FollowThroughWarp, AI.Compound.Parts.WarpBeforeDeath).
-# reset_sdk_globals resets App._next_event_type_id to 1200 at mission start,
-# so a number taken at boot would be handed out again to the next allocator.
+# Since the event-type counter is never reset at mission start, this
+# exclusion is no longer needed for safety (a number taken at boot is never
+# issued again); it is kept until a separate follow-up lifts it.
 # tests/unit/test_ai_script_prewarm.py pins the rule. The exclusion covers the
 # STOCK files only, so a name a mod overrides (or Dauntless claims) is not
 # prewarmed: the loader's own resolution must land on the stock file. It then
@@ -7785,10 +7786,11 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import warp_in_flash as _warp_in_flash
     _warp_in_flash.reset()
     # Quick Battle late arrivals: pending orders and the cached event
-    # type (the event-type counter restarts at 1200 on a swap).
+    # type (forgetting the type is no longer needed: the counter is never
+    # reset at mission start).
     from engine.quickbattle import late_arrivals as _qb_late
     _qb_late.reset()
-    # The Objectives buttons' click event type, cached for the same reason.
+    # The Objectives buttons' click event type (cached; same note as above).
     from engine.appc import mission_goals as _mission_goals
     _mission_goals.reset()
     # Group changes and condition events queued for the next tick boundary

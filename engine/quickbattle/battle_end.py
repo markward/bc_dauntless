@@ -139,8 +139,9 @@ _markers: list = []          # ship names we put a marker on
 _objectives_shown = False    # we made the Objectives submenu visible
 _outcome = None              # (won, reason) handed to the sequence wrappers
 _dbs: dict = {}              # TGL filename -> loaded database
-# Event type, allocated lazily and forgotten by reset(): App's event-type
-# counter restarts on every mission swap (see late_arrivals._event_type).
+# Event type, allocated lazily and forgotten by reset(). App's event-type
+# counter is never reset by a mission start, so the forgetting is no longer
+# needed for safety; kept as a harmless leftover.
 _ET = None
 _xo_registered = None        # (XO, event type) our handler is registered for
 
