@@ -1154,3 +1154,59 @@ TEST(Mirror, ArticulationInputs) {
     EXPECT_EQ(f.m.leaf_name(0), nullptr);
     EXPECT_EQ(f.m.globals().player_handle, -1);
 }
+
+// Native App layer Stage 5c Task 1 (spec R1, plan P4/P5; our design): AI
+// nodes and conditions get rows of their own kinds. An AiNode row records
+// its handler kind and stock-class bits (ain_kind / ain_isa); a Condition
+// row has no field yet.
+TEST(Mirror, AiNodeAndConditionRowsRegisterFreeAndClear) {
+    Fixture f;
+    const int64_t n = f.m.register_row(Kind::AiNode);
+    const int64_t c = f.m.register_row(Kind::Condition);
+    EXPECT_EQ(Mirror::kind_of(n), Kind::AiNode);
+    EXPECT_EQ(Mirror::kind_of(c), Kind::Condition);
+    EXPECT_TRUE(f.m.valid(n));
+    EXPECT_TRUE(f.m.valid(c));
+    f.m.set_i(n, Field::ain_kind, 7);
+    f.m.set_i(n, Field::ain_isa, (1 << 5) | (1 << 6));
+    EXPECT_EQ(f.m.get_i(n, Field::ain_kind), 7);
+    EXPECT_EQ(f.m.get_i(n, Field::ain_isa), (1 << 5) | (1 << 6));
+    ASSERT_NE(f.m.ai_node(n), nullptr);
+    EXPECT_EQ(f.m.ai_node(n)->ain_kind, 7);
+    EXPECT_NE(f.m.condition(c), nullptr);
+    // Each typed reader answers its own kind only.
+    EXPECT_EQ(f.m.ai_node(c), nullptr);
+    EXPECT_EQ(f.m.condition(n), nullptr);
+    // An AiNode field is rejected on a Condition row, and on an Object row.
+    const int64_t o = f.m.register_row(Kind::Object, -1, -1, 3);
+    EXPECT_THROW(f.m.set_i(c, Field::ain_kind, 1), std::invalid_argument);
+    EXPECT_THROW(f.m.set_i(o, Field::ain_kind, 1), std::invalid_argument);
+    // Unregistered: the handle is stale at once.
+    f.m.unregister_row(n);
+    EXPECT_FALSE(f.m.valid(n));
+    EXPECT_EQ(f.m.ai_node(n), nullptr);
+    EXPECT_THROW(f.m.get_i(n, Field::ain_kind), std::invalid_argument);
+    EXPECT_THROW(f.m.unregister_row(n), std::invalid_argument);
+    const int64_t n2 = f.m.register_row(Kind::AiNode);   // reuses the index
+    EXPECT_EQ(n2 & 0xFFFFFFFF, n & 0xFFFFFFFF);
+    EXPECT_NE(n2, n);
+    EXPECT_EQ(f.m.get_i(n2, Field::ain_kind), 0);       // a fresh row
+    // clear() frees both tables.
+    f.m.clear();
+    EXPECT_FALSE(f.m.valid(n2));
+    EXPECT_FALSE(f.m.valid(c));
+    EXPECT_EQ(f.m.ai_node(n2), nullptr);
+    EXPECT_EQ(f.m.condition(c), nullptr);
+}
+
+// A handle's kind is 3 bits (bit 63 is the sign; plan P4): Condition, 7, is
+// the last kind that fits, and its handles are still positive.
+TEST(Mirror, ConditionIsTheLastKindThatFits) {
+    Fixture f;
+    static_assert(static_cast<int>(Kind::Condition) == 7);
+    static_assert(static_cast<int>(Kind::kCount) == 8);
+    const int64_t c = f.m.register_row(Kind::Condition);
+    EXPECT_GT(c, 0);
+    EXPECT_EQ(c >> 60, 7);
+    EXPECT_EQ(Mirror::kind_of(c), Kind::Condition);
+}

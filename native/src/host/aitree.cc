@@ -3994,6 +3994,71 @@ void kind_cache_clear() {
     for (auto& entry : old) Py_DECREF(entry.first);
 }
 
+// ── THE ROW TABLE (native App layer Stage 5c Task 1, spec R4; our design) ──
+// From an AiNode or Condition row's handle back to its Python object, for
+// the bridge code only (later tasks): per kind, a vector indexed by the
+// row's index of (handle, weak reference), filled by `aitree_bind_row` at
+// registration (native_combat.register). Weak, not the row's py_id: a row
+// whose object died waits for the drain (spec R3), and the mirror cannot
+// tell. A live row whose referent is gone is a bug (RuntimeError); a stale
+// handle, or a live row this table was never told of, is a ValueError. An
+// entry is overwritten when its index is bound again;
+// `aitree_rows_clear()` (native_combat.forget_rows) drops them all.
+struct RowEntry {
+    std::int64_t handle = -1;
+    PyObject* ref = nullptr;  // owned weak reference, or nullptr
+};
+std::vector<RowEntry>* g_rows[2] = {nullptr, nullptr};  // AiNode, Condition
+
+// The table of `h`'s kind, or nullptr when `h` is not a live AiNode or
+// Condition row.
+std::vector<RowEntry>* row_table_of(std::int64_t h) {
+    namespace cb = dauntless::combat;
+    int which;
+    if (cb::mirror().ai_node(h) != nullptr) which = 0;
+    else if (cb::mirror().condition(h) != nullptr) which = 1;
+    else return nullptr;
+    if (g_rows[which] == nullptr) g_rows[which] = new std::vector<RowEntry>();
+    return g_rows[which];
+}
+
+constexpr std::int64_t kRowIndexMask = 0xFFFFFFFFLL;
+
+// Every entry dropped (each table emptied first: a release may run Python).
+void rows_clear() {
+    for (auto*& table : g_rows) {
+        if (table == nullptr || table->empty()) continue;
+        std::vector<RowEntry> old;
+        old.swap(*table);
+        for (RowEntry& e : old) Py_XDECREF(e.ref);
+    }
+}
+
+// P13 (plan, pre-flight PF7; spec R3; our design): an entry into the walk
+// makes the mirror live first, as a weapon kernel's does
+// (native_combat._require_live), so the walk never reads a row that was
+// never pushed. `native_combat.__dict__["_enabled"]` is read with no Python
+// run; `_require_live()` is called only when it is not exactly True (the
+// getters_owned `enabled_exact` precedent). 0, or -1 with an error.
+int require_live() {
+    static PyObject* mod = nullptr;   // held for good
+    static PyObject* enabled = nullptr;
+    if (mod == nullptr) {
+        PyObject* m = PyImport_ImportModule("engine.appc.native_combat");
+        if (m == nullptr) return -1;
+        mod = m;
+    }
+    if (enabled == nullptr) {
+        enabled = PyUnicode_InternFromString("_enabled");
+        if (enabled == nullptr) return -1;
+    }
+    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), enabled);
+    if (v == Py_True) return 0;
+    if (v == nullptr && PyErr_Occurred()) return -1;
+    Ref r(PyObject_CallMethod(mod, "_require_live", nullptr));
+    return r ? 0 : -1;
+}
+
 // The ai_driver global naming kind `kind`'s forwarder (`_tick_plain`, ...).
 PyObject* tick_name_of(const Names* n, int kind) {
     switch (kind) {
@@ -4249,6 +4314,7 @@ PyObject* tick(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick(ai, game_time, globals: dict)");
         return nullptr;
     }
+    if (require_live() < 0) return nullptr;  // P13
     try {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4318,6 +4384,7 @@ PyObject* refresh_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs
         PyErr_SetString(PyExc_TypeError, "aitree_refresh_conditional(ai, globals: dict)");
         return nullptr;
     }
+    if (require_live() < 0) return nullptr;  // P13
     return guarded([&] { return refresh_impl(args[0], args[1]); });
 }
 
@@ -4327,6 +4394,7 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                         "aitree_eval_conditional(ai, eval_fn, args, globals: dict)");
         return nullptr;
     }
+    if (require_live() < 0) return nullptr;  // P13
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4357,6 +4425,8 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick_all(game_time, globals: dict)");
         return nullptr;
     }
+    // P13: before the roster, which has touched no walk state yet.
+    if (require_live() < 0) return nullptr;
     PyObject* r;
     try {
         r = tick_all_impl(args[0], args[1]);
@@ -4514,6 +4584,7 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                      e->name, e->arity, nargs - 2);
         return nullptr;
     }
+    if (require_live() < 0) return nullptr;  // P13
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4522,6 +4593,89 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         if (e->kind != 0) return run_handler(e->kind, c, a[0], a[1]);
         return dispatch_lost_focus_impl(c, a[0]);
     });
+}
+
+// aitree_kind_of(type) -> int: kind_of (the walk's handler kind of a node
+// type, kNotStock 0 for none), for native_combat._flags (Stage 5c P5).
+PyObject* kind_of_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1 || !PyType_Check(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "aitree_kind_of(type)");
+        return nullptr;
+    }
+    const int kind = kind_of(args[0]);
+    if (kind < 0) return nullptr;
+    return PyLong_FromLong(kind);
+}
+
+// aitree_bind_row(handle, obj): THE ROW TABLE's entry for live AiNode or
+// Condition row `handle` is a weak reference to `obj` (Stage 5c, spec R4).
+PyObject* bind_row(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "aitree_bind_row(handle, obj)");
+        return nullptr;
+    }
+    const long long h = PyLong_AsLongLong(args[0]);
+    if (h == -1 && PyErr_Occurred()) return nullptr;
+    return guarded([&]() -> PyObject* {
+        std::vector<RowEntry>* table = row_table_of(h);
+        if (table == nullptr) {
+            PyErr_Format(PyExc_ValueError,
+                         "aitree: %lld is not a live AiNode or Condition row", h);
+            return nullptr;
+        }
+        PyObject* ref = PyWeakref_NewRef(args[1], nullptr);
+        if (ref == nullptr) return nullptr;
+        const auto index = static_cast<std::size_t>(h & kRowIndexMask);
+        if (table->size() <= index) table->resize(index + 1);
+        RowEntry& e = (*table)[index];
+        PyObject* old = e.ref;
+        e.handle = h;
+        e.ref = ref;
+        Py_XDECREF(old);  // stored first: a release may run Python
+        Py_RETURN_NONE;
+    });
+}
+
+// aitree_object_of(handle) -> object: the live object of AiNode or
+// Condition row `handle` (spec R4). ValueError for a stale or unknown
+// handle (a row of another kind, or one this table was never told of);
+// RuntimeError for a live row whose object is gone.
+PyObject* object_of(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "aitree_object_of(handle)");
+        return nullptr;
+    }
+    const long long h = PyLong_AsLongLong(args[0]);
+    if (h == -1 && PyErr_Occurred()) return nullptr;
+    return guarded([&]() -> PyObject* {
+        std::vector<RowEntry>* table = row_table_of(h);
+        const auto index = static_cast<std::size_t>(h & kRowIndexMask);
+        if (table == nullptr || table->size() <= index ||
+            (*table)[index].handle != h || (*table)[index].ref == nullptr) {
+            PyErr_Format(PyExc_ValueError,
+                         "aitree: stale or unknown AI row handle %lld", h);
+            return nullptr;
+        }
+        // Platform: CPython 3.11 has no PyWeakref_GetRef (3.13+).
+        PyObject* o = PyWeakref_GetObject((*table)[index].ref);  // borrowed
+        if (o == nullptr) return nullptr;
+        if (o == Py_None) {
+            PyErr_Format(PyExc_RuntimeError,
+                         "aitree: row %lld is live but its object is gone", h);
+            return nullptr;
+        }
+        return Py_NewRef(o);
+    });
+}
+
+// aitree_rows_clear(): THE ROW TABLE emptied (native_combat.forget_rows).
+PyObject* rows_clear_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_rows_clear()");
+        return nullptr;
+    }
+    rows_clear();
+    Py_RETURN_NONE;
 }
 
 PyMethodDef kDefs[] = {
@@ -4566,6 +4720,18 @@ PyMethodDef kDefs[] = {
      "aitree_kind_cache_clear(): drop the walk's per-type handler-kind cache "
      "(it holds a strong reference to each node type it has seen; the test "
      "suite's per-test reset calls this)."},
+    {"aitree_kind_of", fast<kind_of_py>(), METH_FASTCALL,
+     "aitree_kind_of(type) -> the walk's handler kind of a node type (0 "
+     "NotStock, 1 Plain ... 7 Builder)"},
+    {"aitree_bind_row", fast<bind_row>(), METH_FASTCALL,
+     "aitree_bind_row(handle, obj): map live AiNode / Condition row handle "
+     "to obj, weakly (native_combat.register)"},
+    {"aitree_object_of", fast<object_of>(), METH_FASTCALL,
+     "aitree_object_of(handle) -> the live object of an AiNode / Condition "
+     "row; ValueError stale or unknown, RuntimeError object gone"},
+    {"aitree_rows_clear", fast<rows_clear_py>(), METH_FASTCALL,
+     "aitree_rows_clear(): drop every handle -> object entry "
+     "(native_combat.forget_rows)"},
     {"aitree_set_phase_key_fn", fast<set_phase_key_fn>(), METH_FASTCALL,
      "aitree_set_phase_key_fn(fn_or_None): TEST-ONLY. With a callable, the "
      "walk's avoidance phase factor keys on fn(node), where "

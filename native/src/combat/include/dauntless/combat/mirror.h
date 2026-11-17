@@ -20,7 +20,8 @@
 
 // The native combat mirror: one row per Python object the sensor-detection
 // kernel reads (ObjectClass, Subsystem, SubsystemProperty, Set, radial
-// Profile). Python keeps the rows in sync by setter calls; the kernel reads
+// Profile; since Stage 5c also every AI node and TGCondition, the AI walk's
+// rows). Python keeps the rows in sync by setter calls; the kernel reads
 // them with no Python crossing. Every field is named after the Python
 // attribute it mirrors (field_name()).
 //
@@ -34,8 +35,18 @@
 
 namespace dauntless::combat {
 
+// A handle's kind is 3 bits (`(h >> 60) & 7`; bit 63 is the sign), not 4
+// (native App layer Stage 5c plan P4; our design): AiNode = 6 and
+// Condition = 7 fill the space. A ninth kind needs a wider kind field (and
+// fewer generation bits): change make_handle, kind_of, find and every
+// `& 7` in mirror.cc together.
 enum class Kind : int32_t {
-    Object = 0, Subsystem, Property, Set, Profile, Ammo, kCount
+    Object = 0, Subsystem, Property, Set, Profile, Ammo,
+    // Stage 5c (spec R1): one row per ArtificialIntelligence node and per
+    // TGCondition (engine/appc/ai.py), registered as the first statement of
+    // its constructor (native_combat.register).
+    AiNode, Condition,
+    kCount
 };
 
 enum class FieldType : int32_t {
@@ -433,6 +444,17 @@ enum class Field : int32_t {
     // stand in for; else 0.
     _transition_remaining, _transition_remaining_set, _dewarp_drive,
     _placement, warp_in_kind, warp_hold_stock,
+    // Native App layer Stage 5c Task 1 (spec R1, plan P5; our design).
+    // AiNode: class facts computed at registration (native_combat._flags),
+    // read-only to Python after it: ain_kind, the node's handler kind as
+    // aitree.cc's kind_of answers its type (0 NotStock, 1 Plain, 2
+    // PriorityList, 3 Sequence, 4 Random, 5 Conditional, 6 Preprocessing,
+    // 7 Builder); ain_isa, bit k-1 set when the type subclasses the stock
+    // class of kind k (a BuilderAI has bits 5 and 6). A `__class__`
+    // reassignment after registration is not seen (accepted, as kind_of's
+    // once-per-type rule). AI mirror keys are prefixed `ain_` (node) and
+    // `cond_` (condition): one field name maps to one kind.
+    ain_kind, ain_isa,
     kCount
 };
 
@@ -789,6 +811,15 @@ struct AmmoRow {
     double ammo_launch_speed = 0.0;
 };
 
+// Native App layer Stage 5c (spec R1): an ArtificialIntelligence node's row
+// (Field comment above). Later tasks add the scheduling state.
+struct AiNodeRow {
+    int64_t ain_kind = 0, ain_isa = 0;
+};
+
+// A TGCondition's row. No field yet: later tasks add its status.
+struct ConditionRow {};
+
 struct SetRow {
     // Object handles in contact_index order. An entry Python cannot name
     // (a dropped row) is kRefUnrepresentable, keeping its place.
@@ -1097,6 +1128,8 @@ public:
     const SetRow* set(int64_t h) const;
     const ProfileRowSet* profile(int64_t h) const;
     const AmmoRow* ammo(int64_t h) const;
+    const AiNodeRow* ai_node(int64_t h) const;
+    const ConditionRow* condition(int64_t h) const;
 
     // The K3 torpedo table (torpedo_table.h). Its writes do not bump the
     // epoch: no K1/K2 answer reads a torpedo row.
@@ -1161,6 +1194,8 @@ private:
     Table<SetRow> sets_;
     Table<ProfileRowSet> profiles_;
     Table<AmmoRow> ammo_;
+    Table<AiNodeRow> ai_nodes_;
+    Table<ConditionRow> conditions_;
     std::unordered_map<int64_t, int64_t> by_obj_id_;
     TorpedoTable torpedoes_;
     Globals globals_;

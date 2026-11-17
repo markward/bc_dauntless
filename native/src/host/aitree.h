@@ -70,6 +70,31 @@
 //                                         return does; False inside a walk,
 //                                         else whether it dropped something
 //                                         (the test reset)
+//   aitree_kind_of(type) -> int           the handler kind of a node type
+//                                         (below; native_combat._flags)
+//   aitree_bind_row(handle, obj)          THE ROW TABLE's entry (below)
+//   aitree_object_of(handle) -> object    its live object (below)
+//   aitree_rows_clear()                   every entry dropped (forget_rows)
+//
+// THE ROWS (native App layer Stage 5c Task 1; spec R1, R3, R4; plan P4,
+// P5, P13; our design). Every ArtificialIntelligence node and TGCondition
+// has a combat mirror row of kind AiNode / Condition (mirror.h), registered
+// as the first statement of its constructor (native_combat.register; off
+// the main thread that raises RuntimeError naming the class). An AiNode
+// row records its handler kind (`ain_kind`, kind_of's answer for its type)
+// and the stock classes the type subclasses (`ain_isa`), pushed at
+// registration and by the mirror's resync, so a node built before
+// configure() has them too. THE ROW TABLE maps a row's handle back to its
+// object: per kind, a vector indexed by row index of (handle, weak
+// reference), filled at registration and read only by bridge code (later
+// tasks); a stale or unknown handle is a ValueError, a live row whose
+// object is gone a RuntimeError (a row waits for the drain after its object
+// dies). P13: each entry into the walk (`aitree_tick_all`, `aitree_tick`,
+// `aitree_run`, `aitree_refresh_conditional`, `aitree_eval_conditional`)
+// first makes the mirror live (native_combat._require_live, called only
+// when `native_combat._enabled` is not exactly True), so the walk never
+// reads a row that was never pushed. Nothing reads the rows yet: the walk
+// itself is unchanged.
 //
 // S4, THE WALK (native App layer Stage 5a Task 6a; spec R1, R8, R9; our
 // design, the SDK references neither ai_driver nor these names). ai_driver's

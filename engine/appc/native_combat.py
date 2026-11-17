@@ -297,6 +297,10 @@ _REQUIRED_BINDINGS = (
     # The part-slot sweep's candidates and the tick's ship list as objects
     # (Stage 4d Task 8).
     "combat_part_stale_ships", "combat_roster_object_list",
+    # The AI node table's rows (Stage 5c Task 1): the handler kind of a
+    # type, and the handle -> object table (spec R4).
+    "aitree_kind_of", "aitree_bind_row", "aitree_object_of",
+    "aitree_rows_clear",
 )
 
 
@@ -446,6 +450,7 @@ def reset() -> None:
     _defensive_stock_by_type.clear()
     _warp_in_by_type.clear()
     _warp_hold_by_type.clear()
+    _ain_isa_by_type.clear()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -3735,7 +3740,12 @@ def _hidden_fields(cls) -> tuple:
 
 def register(obj, kind: str, finalize: bool = True) -> None:
     """Give `obj` a mirror row of `kind` ("Object", "Subsystem", "Property",
-    "Set"; Profile rows are owned by this module, one per system map).
+    "Set", "Ammo", "AiNode", "Condition"; Profile rows are owned by this
+    module, one per system map). An "AiNode" / "Condition" row (Stage 5c,
+    spec R1/R3: every ArtificialIntelligence and TGCondition, as the first
+    statement of its constructor) is also entered in the AI walk's handle
+    -> object table (aitree_bind_row, spec R4); it takes none of the
+    Object-only steps (the posed-part registration, K2's seen classes).
     Always registers when the bindings are built; pushes only when enabled.
     `finalize=False` when the caller's own finalizer unregisters the row
     (ObjectClass frees its transform slot and its row in one finalizer).
@@ -3783,11 +3793,14 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     # ObjectClass registers in __init__; a re-registration after
     # forget_rows).
     _h.set_index_set_handle(obj, h)
-    if kind == "Object":
-        _part_registered(obj, h)
-    if cls not in _k2_seen_set:
-        _k2_seen_set.add(cls)
-        _k2_seen.append(cls)
+    if kind == "AiNode" or kind == "Condition":
+        _h.aitree_bind_row(h, obj)
+    else:
+        if kind == "Object":
+            _part_registered(obj, h)
+        if cls not in _k2_seen_set:
+            _k2_seen_set.add(cls)
+            _k2_seen.append(cls)
     if finalize:
         fin = weakref.finalize(obj, unregister_handle, h)
         fin.atexit = False
@@ -3844,6 +3857,15 @@ def forget_rows() -> None:
     _k2_iids_sent[:] = [_K2_UNSENT, -1]
     _k3_iids_sent[:] = [_K2_UNSENT, -1]
     _beam_iids_sent[:] = [_K2_UNSENT, -1]
+    # The AI walk's handle -> object table (Stage 5c, spec R4): no AI row is
+    # left for it to name.
+    _h.aitree_rows_clear()
+    # The hand-backs above filled the field cache for every class still
+    # alive, a test's own node classes included (every AI node has a row
+    # since Stage 5c), and it keys each class strongly: drop it, as reset()
+    # does, so a test's class is collectable after the per-test reset (our
+    # design; tests/unit/test_ai_scheduler_invariants.py pins the release).
+    _class_fields.clear()
 
 
 # ── Deferred frees and off-main pushes (spec 2026-11-03-kernels-off-the-lock
@@ -4277,7 +4299,35 @@ def _flags(obj, h) -> dict:
                 "def_sub_roles": _defensive_roles(type(obj)),
                 # The native warp-state step's bodies (R5, per type).
                 "warp_in_kind": _warp_in_kind(type(obj))}
+    if k == _kind("AiNode"):
+        # The walk's handler kind and the stock classes the type subclasses
+        # (Stage 5c P5; our design), per type as the class is when its row
+        # registers: a `__class__` reassignment later is not seen.
+        cls = type(obj)
+        return {"ain_kind": _h.aitree_kind_of(cls),
+                "ain_isa": _ain_isa(cls)}
     return {}
+
+
+_ain_isa_by_type: dict = {}
+# The stock node classes by handler kind (aitree.cc's Kind order, 1-7).
+_AIN_STOCK = ("PlainAI", "PriorityListAI", "SequenceAI", "RandomAI",
+              "ConditionalAI", "PreprocessingAI", "BuilderAI")
+
+
+def _ain_isa(cls) -> int:
+    """Bit k-1 set when `cls` subclasses the stock engine.appc.ai node
+    class of handler kind k (Stage 5c P5; our design): a BuilderAI has the
+    PreprocessingAI bit too. Decided once per type."""
+    isa = _ain_isa_by_type.get(cls)
+    if isa is None:
+        from engine.appc import ai
+        isa = 0
+        for bit, name in enumerate(_AIN_STOCK):
+            if issubclass(cls, getattr(ai, name)):
+                isa |= 1 << bit
+        _ain_isa_by_type[cls] = isa
+    return isa
 
 
 _nebula_stock_by_type: dict = {}

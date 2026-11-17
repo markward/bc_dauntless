@@ -37,12 +37,47 @@ Class hierarchy (mirrors SDK):
 import weakref
 
 from engine.appc import c_getters as _c_getters
+from engine.appc import native_combat
 from engine.appc.objects import ObjectClass
 from engine.appc import proximity_table
 from engine.appc.actions import TGAction
 from engine.appc.events import TGEvent
 from engine.core.ids import unregister as _release_id
 import engine.dev_mode as dev_mode
+
+
+# ── Mirror rows: pickling (native App layer Stage 5c, spec R13) ───────────────
+
+def _row_state(obj) -> dict:
+    """What a pickle of a row-holding node or condition carries: its
+    __dict__ without the row handle (`_nslot`, a live handle would be
+    copied) or the liveness keeps (`*_keep`), plus every value the row
+    OWNS, read through its descriptor (our design; spec R13). The engine
+    never pickles these (saves are JSON), but SDK script instances'
+    __getstate__ copy a __dict__ holding `pCodeAI`."""
+    state = {k: v for k, v in obj.__dict__.items()
+             if k != "_nslot" and not k.endswith("_keep")}
+    for name, _field in native_combat._owned_fields_of(type(obj)):
+        try:
+            state[name] = getattr(obj, name)
+        except AttributeError:
+            pass                    # never set: nothing to carry
+    return state
+
+
+def _rebuild_row(cls, kind: str):
+    """Unpickling: an instance with no __init__ run, given a fresh row of
+    `kind` before its state is written back (``_set_row_state``)."""
+    obj = cls.__new__(cls)
+    native_combat.register(obj, kind)
+    return obj
+
+
+def _set_row_state(obj, state: dict) -> None:
+    """The pickled state, written through setattr: an owned or mirrored
+    field reaches the new row through its descriptor."""
+    for name, value in state.items():
+        setattr(obj, name, value)
 
 
 # ── Condition system ──────────────────────────────────────────────────────────
@@ -72,6 +107,9 @@ class TGCondition:
     SDK uses int status (typically 0/1) but the comparison is value-based.
     """
     def __init__(self):
+        # The condition's mirror row first (Stage 5c, spec R3): it lives
+        # exactly as long as this object.
+        native_combat.register(self, "Condition")
         from engine.core import ids
         self._obj_id: int = ids.allocate_id()
         # Weak, not strong: E2M0.py:156 needs conditions findable by id, but
@@ -90,6 +128,12 @@ class TGCondition:
         # their ship) kept every Quick Battle ship alive for good.
         self._handlers: list = []
         self._active: bool = False
+
+    def __reduce_ex__(self, protocol):
+        return (_rebuild_row, (type(self), "Condition"), _row_state(self))
+
+    def __setstate__(self, state) -> None:
+        _set_row_state(self, state)
 
     def GetObjID(self) -> int:
         return self._obj_id
@@ -421,6 +465,9 @@ class ArtificialIntelligence:
     # parent's AddAI, 0 for a root — we hold parent links directly), and
     # LogAITree, a debug dump with zero SDK call sites.
     def __init__(self, pShip=None, name: str = ""):
+        # The node's mirror row first (Stage 5c, spec R3): it lives exactly
+        # as long as this object.
+        native_combat.register(self, "AiNode")
         self._ship = pShip
         self._name = name
         self._interruptable = True
@@ -458,6 +505,12 @@ class ArtificialIntelligence:
         # eagerly initialised so a reader always finds it.
         self._last_script_error: "tuple | None" = None
         type(self)._allocate_id(self)
+
+    def __reduce_ex__(self, protocol):
+        return (_rebuild_row, (type(self), "AiNode"), _row_state(self))
+
+    def __setstate__(self, state) -> None:
+        _set_row_state(self, state)
 
     @classmethod
     def _allocate_id(cls, ai) -> None:

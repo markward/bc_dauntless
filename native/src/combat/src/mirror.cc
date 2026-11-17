@@ -282,6 +282,8 @@ constexpr FieldInfo kInfo[] = {
     {"_placement", Kind::Subsystem, FieldType::Ref},
     {"warp_in_kind", Kind::Subsystem, FieldType::I},
     {"warp_hold_stock", Kind::Object, FieldType::I},
+    {"ain_kind", Kind::AiNode, FieldType::I},
+    {"ain_isa", Kind::AiNode, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -808,6 +810,14 @@ double* fptr(AmmoRow& r, Field f) {
     return f == Field::ammo_launch_speed ? &r.ammo_launch_speed : nullptr;
 }
 
+int64_t* iptr(AiNodeRow& r, Field f) {
+    switch (f) {
+        case Field::ain_kind: return &r.ain_kind;
+        case Field::ain_isa: return &r.ain_isa;
+        default: return nullptr;
+    }
+}
+
 int64_t* iptr(SetRow& r, Field f) {
     return f == Field::mapped ? &r.mapped : nullptr;
 }
@@ -936,6 +946,8 @@ decltype(auto) Mirror::visit(int64_t h, Kind want, Fn&& fn) {
         case Kind::Property: return fn(checked(properties_, h, want));
         case Kind::Set: return fn(checked(sets_, h, want));
         case Kind::Ammo: return fn(checked(ammo_, h, want));
+        case Kind::AiNode: return fn(checked(ai_nodes_, h, want));
+        case Kind::Condition: return fn(checked(conditions_, h, want));
         default: return fn(checked(profiles_, h, want));
     }
 }
@@ -951,6 +963,8 @@ bool Mirror::ref_live(int64_t h, Kind want) const {
         case Kind::Property: return find(properties_, h, want) != nullptr;
         case Kind::Set: return find(sets_, h, want) != nullptr;
         case Kind::Ammo: return find(ammo_, h, want) != nullptr;
+        case Kind::AiNode: return find(ai_nodes_, h, want) != nullptr;
+        case Kind::Condition: return find(conditions_, h, want) != nullptr;
         default: return find(profiles_, h, want) != nullptr;
     }
 }
@@ -996,6 +1010,8 @@ int64_t Mirror::register_row(Kind kind, int64_t xform_index, int64_t xform_gen,
         case Kind::Set: h = alloc(sets_, kind); break;
         case Kind::Profile: h = alloc(profiles_, kind); break;
         case Kind::Ammo: h = alloc(ammo_, kind); break;
+        case Kind::AiNode: h = alloc(ai_nodes_, kind); break;
+        case Kind::Condition: h = alloc(conditions_, kind); break;
         default: throw std::invalid_argument("combat mirror: bad kind");
     }
     ++epoch_;
@@ -1027,6 +1043,14 @@ void Mirror::unregister_row(int64_t h) {
             sensor_.drop_set(h);
             break;
         case Kind::Ammo: checked(ammo_, h, kind); release(ammo_, h); break;
+        case Kind::AiNode:
+            checked(ai_nodes_, h, kind);
+            release(ai_nodes_, h);
+            break;
+        case Kind::Condition:
+            checked(conditions_, h, kind);
+            release(conditions_, h);
+            break;
         default: checked(profiles_, h, kind); release(profiles_, h); break;
     }
     ++epoch_;
@@ -1039,6 +1063,8 @@ void Mirror::clear() {
     clear_table(sets_);
     clear_table(profiles_);
     clear_table(ammo_);
+    clear_table(ai_nodes_);
+    clear_table(conditions_);
     by_obj_id_.clear();
     torpedoes_.clear();
     globals_ = Globals{};
@@ -1666,6 +1692,8 @@ const PropertyRow* Mirror::property(int64_t h) const { return find(properties_, 
 const SetRow* Mirror::set(int64_t h) const { return find(sets_, h, Kind::Set); }
 const ProfileRowSet* Mirror::profile(int64_t h) const { return find(profiles_, h, Kind::Profile); }
 const AmmoRow* Mirror::ammo(int64_t h) const { return find(ammo_, h, Kind::Ammo); }
+const AiNodeRow* Mirror::ai_node(int64_t h) const { return find(ai_nodes_, h, Kind::AiNode); }
+const ConditionRow* Mirror::condition(int64_t h) const { return find(conditions_, h, Kind::Condition); }
 
 namespace {
 

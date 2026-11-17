@@ -18271,7 +18271,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_kinds", [] {
             // Row kind name -> the int combat_register takes.
             static constexpr const char* kNames[] = {
-                "Object", "Subsystem", "Property", "Set", "Profile", "Ammo"};
+                "Object", "Subsystem", "Property", "Set", "Profile", "Ammo",
+                "AiNode", "Condition"};
             static_assert(std::size(kNames) ==
                           static_cast<size_t>(cb::Kind::kCount));
             py::dict d;
@@ -18332,6 +18333,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 const cb::SubsystemRow& row = *mi.subsystem(h);
                 d["part_slot"] = row.part_slot;
                 d["part_gen"] = row.part_gen;
+            } else if (kind == cb::Kind::AiNode ||
+                       kind == cb::Kind::Condition) {
+                // Stage 5c (spec R1): every AiNode / Condition field is a
+                // Field, dumped by its key (`ain_*`, `cond_*`) by the loop
+                // below. Row state no Field carries (Tasks 4 and 8) is added
+                // here.
             }
             for (int i = 0; i < static_cast<int>(cb::Field::kCount); ++i) {
                 auto f = static_cast<cb::Field>(i);
