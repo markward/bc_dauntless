@@ -145,13 +145,26 @@ DRIVERS = {
 # the walk's direct engine callees per ship on a stock attack tree (a
 # settled walk enters none). They grow with the fleet because each AI ship
 # has its own edges and sessions. Ruled from the non-launch 5b fire scene (N vs 2N
-# ships); the launched run (Task 10) confirms or removes them. None is
-# every-tick, so the staleness check does not apply.
-_EDGE = ("an AI node's activation edge: the native walk calls the node's "
-         "hook on our App class's Python body (BaseAI vtable edges; "
-         "ConditionalAI turns its conditions on and off, a ConditionScript "
-         "calls the SDK instance's Deactivate). Per edge, not per tick; "
-         "follow-up: the edge hooks native (not 5a / 5b work)")
+# ships); the launched run (Task 10) confirms or removes them. One is
+# every-tick in a fight (effect_queue.flush: a session ends somewhere at the
+# fire cadence), so the staleness check holds it; the rest are per event.
+_EDGE = ("an AI node's activation edge. The edges are SDK-forced (BaseAI's "
+         "activate / deactivate contract: ConditionalAI turns its "
+         "conditions on and off, a ConditionScript calls the SDK "
+         "instance's Deactivate); the Python body the native walk calls for "
+         "each is our design (our App class's hook). Per edge, not per "
+         "tick; follow-up: the edge hooks native (not 5a / 5b work)")
+# An AI torpedo system that runs dry: its fire attempt posts ET_CANT_FIRE.
+# Keys as a non-launch probe of _post_cant_fire saw them (the post, its
+# TGEvent build, the destination ship's ProcessEvent, the id registry's weak
+# hold and its release when the event dies).
+_CANT_FIRE = ("5b spec B10: _post_cant_fire stays Python, in position -- on "
+              "a finite empty ammo type the native start-firing calls the "
+              "engine's TorpedoSystem._post_cant_fire captured at install "
+              "(TGEvent is Python: event production, exception (c)'s "
+              "family). Per event (an empty tube's fire attempt), not a "
+              "walk over ships; not seen in the non-launch scene (no empty "
+              "tube), ruled here so the launched run needs no new round")
 REMAINING = {
     ("engine/appc/ai.py", "ArtificialIntelligence._on_activated"): (
         False, _EDGE),
@@ -166,11 +179,29 @@ REMAINING = {
     ("engine/appc/ai_driver.py", "_memoisable_evalfunc.<locals>.<genexpr>"): (
         False, "the same check's scan of the EvalFunc's names"),
     ("engine/appc/effect_queue.py", "flush"): (
-        False, "a K1 session's end delivers its held effects "
-               "(session_ended's flush(boundary=False), 5b spec B5): one "
-               "call per firing ship's session, not a walk over ships; its "
-               "own loop re-posts the held damage kinds, its deliveries are "
-               "_drain's (exception (c))"),
+        True, "a K1 session's end delivers its held effects "
+              "(session_ended's flush(boundary=False), 5b spec B5): one "
+              "call per firing session, at the fire cadence (about 5 Hz a "
+              "ship), so every tick in a fight -- not a walk over ships; "
+              "its own loop re-posts the held damage kinds, its deliveries "
+              "are _drain's (exception (c))"),
+    ("engine/appc/weapon_subsystems.py", "TorpedoSystem._post_cant_fire"): (
+        False, _CANT_FIRE),
+    ("engine/appc/effect_queue.py", "check_acting_directly"): (
+        False, _CANT_FIRE),
+    ("engine/appc/effect_queue.py", "deferring"): (False, _CANT_FIRE),
+    ("engine/appc/events.py", "TGEvent_Create"): (False, _CANT_FIRE),
+    ("engine/appc/events.py", "TGEvent.__init__"): (False, _CANT_FIRE),
+    ("engine/appc/events.py", "TGEvent.SetEventType"): (False, _CANT_FIRE),
+    ("engine/appc/events.py", "TGEvent.SetSource"): (False, _CANT_FIRE),
+    ("engine/appc/events.py", "TGEvent.SetDestination"): (False, _CANT_FIRE),
+    ("engine/appc/subsystems.py", "ShipSubsystem.GetParentShip"): (
+        False, _CANT_FIRE),
+    ("engine/appc/ships.py", "ShipClass.ProcessEvent"): (False, _CANT_FIRE),
+    ("engine/core/ids.py", "TGObject.__init__"): (False, _CANT_FIRE),
+    ("engine/core/ids.py", "hold_weakly"): (False, _CANT_FIRE),
+    ("engine/core/ids.py", "_weak_entry"): (False, _CANT_FIRE),
+    ("engine/core/ids.py", "unregister"): (False, _CANT_FIRE),
 }
 
 # The four passes Stage 4d made native, and the AI walk's entry: each must run
@@ -385,10 +416,10 @@ def test_no_unlisted_python_pass_over_ships(runs):
 
 def test_every_remaining_pass_is_still_there(runs):
     """REMAINING cannot go stale: an every-tick entry that no longer grows
-    has been fixed; delete it. Vacuous while REMAINING holds no every-tick
-    entry (its Stage 5 entries are per event), kept for the next ruled
-    one; its shape is checked so a malformed entry cannot slip past the
-    loop."""
+    has been fixed; delete it. Holds effect_queue.flush (a session ends
+    every tick in this fight: each AI ship fires at about 5 Hz, the window
+    is 72 ticks); the per-event entries are not checked. Its shape is
+    checked so a malformed entry cannot slip past the loop."""
     for key, value in REMAINING.items():
         assert (isinstance(key, tuple) and len(key) == 2
                 and all(isinstance(k, str) for k in key)), key
