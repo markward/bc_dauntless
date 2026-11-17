@@ -4428,9 +4428,9 @@ def reset_sdk_globals() -> None:
 
     After clearing the broadcast handlers the engine's own keyboard-dispatch
     handler is immediately re-registered so that the input pipeline stays
-    functional across mission swaps.  _next_event_type_id is reset to 1200
-    — just above the stable ET_INPUT_* block (1001–1053) — so dynamic
-    event-type allocations restart from a predictable value.
+    functional across mission swaps.  _next_event_type_id is NOT reset: SDK
+    modules stay imported across a swap, so a number one took at import must
+    never be issued again (the allocator skips Dauntless's fixed ints).
     """
     import App
     from engine.appc.placement import _waypoint_registry
@@ -4509,7 +4509,6 @@ def reset_sdk_globals() -> None:
     except Exception as _e:
         dev_mode.log_swallowed("reset_render_origin on swap", _e)
     _waypoint_registry.clear()
-    App._next_event_type_id = 1200
     App._reset_target_menu_singleton()
     # Reset the TacticalControlWindow singleton so a TCW built for the prior
     # mission doesn't carry its menu list into the next mission's

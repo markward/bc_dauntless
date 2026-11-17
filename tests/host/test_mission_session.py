@@ -42,7 +42,8 @@ def test_reset_sdk_globals_clears_state():
     assert list(App.g_kEventManager.GetBroadcastHandlers()) == [ET_KEYBOARD_EVENT]
     assert App.g_kSetManager._sets == {}
     assert _waypoint_registry == {}
-    assert App._next_event_type_id == 1200
+    # Never reset: SDK modules keep the numbers they took at import.
+    assert App._next_event_type_id == 999
 
 
 def test_mission_session_teardown_drops_instances():

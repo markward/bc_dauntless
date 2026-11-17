@@ -1078,9 +1078,18 @@ ET_POWER_FRACTION_CHANGED = 1075
 
 _next_event_type_id = 1200
 
+# Dauntless's own fixed event ints inside the allocator's range (our design):
+# ET_KEYBOARD_EVENT, the Tactical weapon-command fallback, and the action
+# sequence plumbing (engine/appc/{events,weapon_tactical_commands,actions}.py).
+# The counter is never reset (modules stay imported, so a number an SDK module
+# took at import must never be issued again), so it can climb to these.
+_RESERVED_EVENT_TYPES = frozenset((0x1000, 0x1400, 0x5E01, 0x5E02, 0x5E03))
+
 
 def Game_GetNextEventType() -> int:
     global _next_event_type_id
+    while _next_event_type_id in _RESERVED_EVENT_TYPES:
+        _next_event_type_id += 1
     result = _next_event_type_id
     _next_event_type_id += 1
     return result
