@@ -3,7 +3,7 @@ step.
 
 Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 §2 item 5. Two preprocessor kinds are decided in the native walk
-(aitree.cc ``preprocessing_impl``) from a class flag, for an instance that
+(aitree.cc ``preprocess_step_impl``) from a class flag, for an instance that
 has no ``Update`` / ``GetNextUpdateTime`` of its own:
 
 * phased avoidance (``ai_optimized._phased_avoidance_class``, flagged

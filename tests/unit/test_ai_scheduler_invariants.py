@@ -21,6 +21,7 @@ diverge.
 """
 import ast
 import pathlib
+import re
 
 import pytest
 
@@ -272,16 +273,50 @@ def test_every_due_time_gate_in_aitree_cc_records_its_due_time():
     a gate added there is invisible to a scan of the frozen oracle: every
     function in native/src/host/aitree.cc that compares against
     `next_update_time` must also call one of the note-due helpers, or carry
-    `// due-gate-exempt: <reason>`."""
+    `// due-gate-exempt: <reason>`. (The leaf kinds' gates moved into the
+    walk core in Stage 5c Task 6: the next test scans those.)"""
     text = _AITREE_CC.read_text(encoding="utf-8")
     gated = [name for name, _raw, code in _cc_functions(text)
              if "next_update_time" in code
              and any(op in code for op in _COMPARE_OPS)]
-    assert {"plain_impl", "preprocessing_impl"} <= set(gated), gated
+    assert {"priority_list_impl"} <= set(gated), gated
     assert not _unrecorded_due_gates(text), (
         "these aitree.cc functions gate on _next_update_time without a "
         "note-due call, so their nodes can oversleep: %r"
         % (_unrecorded_due_gates(text),))
+
+
+_AI_WALK_CC = (pathlib.Path(__file__).resolve().parents[2]
+               / "native" / "src" / "combat" / "src" / "ai_walk.cc")
+#: A gate in the walk core: the game time (`gt`) compared with a row's
+#: `ain_next_update_time` by a C operator.
+_CORE_GATE = re.compile(
+    r"\bgt\s*(<=?|>=?)\s*[\w.>-]*ain_next_update_time"
+    r"|ain_next_update_time\s*(<=?|>=?)\s*gt\b")
+
+
+def _unrecorded_core_gates(text):
+    """Walk-core functions that gate the game time on a row's due time and
+    neither call `note_due(` nor carry `// due-gate-exempt: <reason>`."""
+    return [name for name, raw, code in _cc_functions(text)
+            if _CORE_GATE.search(code) and "note_due(" not in code
+            and "// due-gate-exempt:" not in raw]
+
+
+def test_every_due_time_gate_in_the_walk_core_records_its_due_time():
+    """Stage 5c Task 6: `_tick_plain`'s and `_tick_preprocessing`'s gates
+    run in native/src/combat/src/ai_walk.cc. Each function there that
+    compares the game time with a row's `ain_next_update_time` must call
+    `note_due(` (its not-due arm), or carry `// due-gate-exempt: <reason>`."""
+    text = _AI_WALK_CC.read_text(encoding="utf-8")
+    gated = [name for name, _raw, code in _cc_functions(text)
+             if _CORE_GATE.search(code)]
+    assert {"plain", "preprocessing_body"} <= set(gated), gated
+    assert not _unrecorded_core_gates(text), _unrecorded_core_gates(text)
+    # The scan bites: the not-due arms' calls removed, both are offenders.
+    stripped = text.replace("note_due(r->ain_next_update_time);", "")
+    assert {"plain", "preprocessing_body"} <= set(
+        _unrecorded_core_gates(stripped))
 
 
 def test_the_aitree_cc_gate_scan_bites():

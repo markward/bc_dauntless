@@ -219,7 +219,7 @@ _HOOKS = ("Update", "GetNextUpdateTime", "GotFocus", "LostFocus", "Reset")
 
 def glue_gate(name, args):
     """Would the native walk call the glue function `name` with `args`?
-    Mirrors the C gate (aitree.cc preprocessing_impl): the callee's own
+    Mirrors the C gate (aitree.cc select_target_impl / preprocess_step_impl): the callee's own
     early-out statements. Any other name: always."""
     if name == "_ensure_select_target_initialized":
         return not getattr(args[0], "_dauntless_codeaiset_done", False)

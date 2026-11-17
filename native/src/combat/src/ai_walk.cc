@@ -1,10 +1,12 @@
-// The AI walk's core (native App layer Stage 5c Task 5) -- see ai_walk.h.
+// The AI walk's core (native App layer Stage 5c Tasks 5-6) -- see ai_walk.h.
 //
 // THE REFERENCE is the frozen oracle, tests/helpers/ai_walker_oracle.py:
 // `_tick_ai_python`, `_dispatch_ai`, `_reconcile_focus`,
-// `_flush_pending_got_focus`, `_reconcile_active`, `release_root_scratch`
-// and `_dispatch_priority_child`'s rollback; each step names the statement
-// it stands for. No Python include path: every Python arm is a Bridge op.
+// `_flush_pending_got_focus`, `_reconcile_active`, `release_root_scratch`,
+// `_dispatch_priority_child`'s rollback, and (Task 6) `_tick_plain`,
+// `_tick_preprocessing`, `_tick_builder`, `_retain_subtree_focus` and
+// `_queue_got_focus`'s latch test; each step names the statement it stands
+// for. No Python include path: every Python arm is a Bridge op.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
@@ -39,6 +41,13 @@ struct HList {
     bool retired = false;
 };
 
+// A live PreprocessingAI visit (THE VISIT LOCALS, ai_walk.h): its node, and
+// whether the bridge holds its `inst` / `method` record.
+struct Visit {
+    int64_t node;
+    bool captured;
+};
+
 struct State {
     long depth = 0;                    // `_focus_depth`
     int64_t ooa_ship = -1;             // `_ooa_cache[0]` (-1: None)
@@ -48,6 +57,8 @@ struct State {
     std::vector<HList*> retired;       // replaced while a reconciler held them
     std::vector<HList*> pool;          // emptied lists for reuse (never freed)
     std::vector<Held> frames;          // every running frame's held handles
+    std::vector<Visit> visits;         // live PreprocessingAI visits, outermost first
+    size_t captured = 0;               // how many of them (a prefix) are captured
     double min_due = std::numeric_limits<double>::infinity();
     Counts counts;
     uint64_t total_ops = 0;
@@ -78,10 +89,11 @@ bool contains(const std::vector<int64_t>& v, int64_t h) {
     return std::find(v.begin(), v.end(), h) != v.end();
 }
 
-int unpin(Bridge& b, const std::vector<int64_t>& hs) {
-    if (hs.empty()) return 0;
+// One `unpin` op releasing the top `visits` visit records, then `hs`.
+int unpin(Bridge& b, const std::vector<int64_t>& hs, size_t visits = 0) {
+    if (hs.empty() && visits == 0) return 0;
     note_op(Op::Unpin);
-    return b.unpin(hs);
+    return b.unpin(hs, visits);
 }
 
 // The pinned items of l.v[from:], last first (a list dealloc's and `del
@@ -175,6 +187,12 @@ bool out_of_action(const Mirror& m, int64_t ship) {
     return o->_dying != 0 || o->_life_time < kDyingThreshold || o->_dead != 0;
 }
 
+bool is_leaf(NodeKind k) {
+    return k == NodeKind::Plain || k == NodeKind::Preprocessing || k == NodeKind::Builder;
+}
+
+int leaf(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int64_t* status);
+
 // `_dispatch_ai`'s body.
 int dispatch(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
     State& s = st();
@@ -231,7 +249,9 @@ int dispatch(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
         note_op(Op::Timed);
         return b.timed(node, kind, gt, status);
     }
-    // return handler(ai, game_time)
+    // return handler(ai, game_time): a leaf kind here (Task 6), a container
+    // through the transitional op (Task 7)
+    if (is_leaf(kind)) return leaf(m, b, node, kind, gt, status);
     note_op(Op::RunKind);
     return b.run_kind(node, kind, gt, status);
 }
@@ -267,9 +287,10 @@ int reconcile_focus(Bridge& b, int64_t root) {
         note_op(Op::RootList);
         r = b.root_list(root, RootList::Focused, /*store=*/true, &reached->v);
     }
-    // return: the locals go (node, then reached)
-    const int r1 = release_frames(b, base, /*last_first=*/false);
+    // return: the locals go in co_varnames order (root_ai, reached,
+    // reached_ids, node): `reached`, then the loop variable
     const int r2 = unuse(b, reached);
+    const int r1 = release_frames(b, base, /*last_first=*/false);
     return (r < 0 || r1 < 0 || r2 < 0) ? -1 : 0;
 }
 
@@ -329,8 +350,9 @@ int reconcile_active(Mirror& m, Bridge& b, int64_t root) {
         note_op(Op::RootList);
         r = b.root_list(root, RootList::Active, /*store=*/true, &reached->v);
     }
-    const int r1 = release_frames(b, base, /*last_first=*/false);
+    // return: `reached`, then the loop variable (co_varnames order)
     const int r2 = unuse(b, reached);
+    const int r1 = release_frames(b, base, /*last_first=*/false);
     return (r < 0 || r1 < 0 || r2 < 0) ? -1 : 0;
 }
 
@@ -349,6 +371,347 @@ int root_reset(Bridge& b) {
     return 0;
 }
 
+// ── THE LEAF KINDS (Task 6, plan P11; our design) ───────────────────────────
+
+constexpr const char* kStale = "aitree: the AI walk reached a stale AiNode handle";
+
+// ain_isa bits (mirror.h: bit k-1 for stock kind k) of the classes whose
+// `_contained_ai` / `_ais` are mirrored descriptors: ConditionalAI and
+// PreprocessingAI (BuilderAI subclasses it); PriorityListAI, SequenceAI,
+// RandomAI.
+constexpr int64_t kIsaContained = (int64_t{1} << 4) | (int64_t{1} << 5);
+constexpr int64_t kIsaAis = (int64_t{1} << 1) | (int64_t{1} << 2) | (int64_t{1} << 3);
+
+int set_row(Mirror& m, int64_t h, Field f, int64_t v) {
+    try {
+        m.set_i(h, f, v);
+    } catch (const std::exception&) {
+        return fail("aitree: the AI walk could not write an AiNode row");
+    }
+    return 0;
+}
+
+// `ai._status`, read for a `return ai._status`.
+int status_of(const Mirror& m, int64_t node, int64_t* status) {
+    const AiNodeRow* r = m.ai_node(node);
+    if (r == nullptr) return fail(kStale);
+    *status = r->ain_status;
+    return 0;
+}
+
+int bad_ref(Bridge& b, int64_t node, Field field) {
+    note_op(Op::BadRef);
+    b.bad_ref(node, field);
+    return -1;
+}
+
+// `tick_ai(node.<field>, game_time)` as a statement, `ref` the reference
+// just read (never -1: the caller tested `is not None`). The call's
+// argument is held by this frame while the callee runs (the callee's frame
+// holds none, Task 5) and released when it returns, before the next
+// statement (and before the frame's locals on an error: CPython clears the
+// value stack first). -2: `bad_ref`.
+int tick_ref(Mirror& m, Bridge& b, int64_t node, Field field, int64_t ref, double gt) {
+    if (ref == kRefUnrepresentable) return bad_ref(b, node, field);
+    State& s = st();
+    const size_t at = s.frames.size();
+    hold(ref);
+    int64_t ignored = 0;
+    const int r = tick(m, b, ref, gt, &ignored);
+    const int r2 = release_frames(b, at, /*last_first=*/false);
+    return (r < 0 || r2 < 0) ? -1 : 0;
+}
+
+// `_queue_got_focus(node)`: its first statement, `if node._got_focus_called:
+// return`, on the row; the rest is the op.
+int queue_got_focus(const Mirror& m, Bridge& b, int64_t node) {
+    const AiNodeRow* r = m.ai_node(node);
+    if (r == nullptr) return fail(kStale);
+    if (r->ain_got_focus_called != 0) return 0;
+    note_op(Op::QueueGotFocus);
+    return b.queue_got_focus(node);
+}
+
+// `_tick_plain`.
+int plain(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
+    note_kind_run(NodeKind::Plain);
+    // if ai._status != US_ACTIVE: return ai._status
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        if (r->ain_status != kUsActive) {
+            *status = r->ain_status;
+            return 0;
+        }
+    }
+    // ai._has_focus = True
+    if (set_row(m, node, Field::ain_has_focus, 1) < 0) return -1;
+    // _reached_this_tick.append(ai)
+    reached_push(node);
+    // _queue_got_focus(ai)
+    if (queue_got_focus(m, b, node) < 0) return -1;
+    // if game_time < ai._next_update_time:
+    //     _note_due(ai._next_update_time); return ai._status
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        if (gt < r->ain_next_update_time) {
+            note_due(r->ain_next_update_time);
+            *status = r->ain_status;
+            return 0;
+        }
+    }
+    // inst = ai.GetScriptInstance() ... _note_due(ai._next_update_time)
+    note_op(Op::PlainStep);
+    if (b.plain_step(node, gt) < 0) return -1;
+    // return ai._status
+    return status_of(m, node, status);
+}
+
+// `_retain_subtree_focus(ai)`: the stack walk on the rows, its pushes held
+// back until the walk is done; a node the rows cannot follow (a -2, a
+// NotStock node whose `_contained_ai` / `_ais` are plain attributes, a
+// malformed `_ais`) hands the whole statement to the bridge.
+int retain_subtree_focus(const Mirror& m, Bridge& b, int64_t ai) {
+    const AiNodeRow* r = m.ai_node(ai);
+    if (r == nullptr) return fail(kStale);
+    // node = ai._contained_ai; if node is None: return
+    const int64_t first = r->ain_contained;
+    if (first == -1) return 0;
+    std::vector<int64_t> stack{first}, found;
+    bool rows_follow = true;
+    // while stack: n = stack.pop()
+    while (rows_follow && !stack.empty()) {
+        const int64_t n = stack.back();
+        stack.pop_back();
+        if (n == kRefUnrepresentable) {
+            rows_follow = false;
+            break;
+        }
+        const AiNodeRow* x = m.ai_node(n);
+        if (x == nullptr) return fail(kStale);
+        if (static_cast<NodeKind>(x->ain_kind & 7) == NodeKind::NotStock) {
+            rows_follow = false;
+            break;
+        }
+        // if n._has_focus: _reached_this_tick.append(n)
+        if (x->ain_has_focus != 0) found.push_back(n);
+        // child = n.__dict__.get("_contained_ai"); if child is not None: push
+        if ((x->ain_isa & kIsaContained) != 0 && x->ain_contained != -1)
+            stack.push_back(x->ain_contained);
+        // for c in (n.__dict__.get("_ais") or ()): push c[1] / c
+        if ((x->ain_isa & kIsaAis) != 0) {
+            if (x->ain_ais_shape_ok == 0) {
+                rows_follow = false;
+                break;
+            }
+            for (int64_t c : x->ain_ais) stack.push_back(c);
+        }
+    }
+    if (!rows_follow) {
+        note_op(Op::RetainSubtreeFocus);
+        return b.retain_subtree_focus(ai);
+    }
+    for (int64_t n : found) reached_push(n);
+    return 0;
+}
+
+// `_tick_preprocessing`'s body.
+int preprocessing_body(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
+    int64_t inst_addr = 0, method_id = -1;
+    // inst = ai._preprocessing_instance; method = ai._preprocessing_method
+    // if inst is None or not method:
+    //     if ai._contained_ai is not None: tick_ai(ai._contained_ai, game_time)
+    //     return ai._status
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        if (r->ain_pre_inst_set == 0 || r->ain_pre_method_truth == 0) {
+            const int64_t c = r->ain_contained;
+            if (c != -1 && tick_ref(m, b, node, Field::ain_contained, c, gt) < 0) return -1;
+            return status_of(m, node, status);
+        }
+        inst_addr = r->ain_pre_inst_addr;
+        method_id = r->ain_pre_method_id;
+        // if callable(getattr(inst, "DamageEvent", None)) and getattr(inst,
+        //         "pCodeAI", None) is not None:
+        //     _ensure_select_target_initialized(inst)
+        // The row's class flag decides (R14): 0 nothing to read; 1 asked
+        // until latched; anything else asked every visit.
+        int64_t flag = r->ain_pre_inst_damage_event;
+        if (flag == 1 && r->ain_select_latched != 0) flag = 0;
+        if (flag != 0) {
+            note_op(Op::SelectTargetInit);
+            if (b.select_target_init(node) < 0) return -1;
+        }
+    }
+    // ai._has_focus = True
+    if (set_row(m, node, Field::ain_has_focus, 1) < 0) return -1;
+    // _reached_this_tick.append(ai)
+    reached_push(node);
+    // _queue_got_focus(ai)
+    if (queue_got_focus(m, b, node) < 0) return -1;
+    // cache = getattr(ai, "_preprocess_arity_cache", None)
+    // if cache is None or cache[0] is not inst or cache[1] != method: <probe>
+    // arity = cache[2]
+    // A hit is proven on the row (R8): an entry for this very instance and,
+    // the visit's method being an exact str (id >= 0), its interned id.
+    // Anything else is the bridge's statement.
+    int64_t arity = 0;
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        if (r->ain_arity_set != 0 && r->ain_arity_inst_addr == inst_addr && method_id >= 0 &&
+            r->ain_arity_method_id == method_id) {
+            arity = r->ain_arity;
+        } else {
+            note_op(Op::ArityProbe);
+            if (b.arity_probe(node, &arity) < 0) return -1;
+        }
+    }
+    // contained = ai._contained_ai   (a local: held to the frame's end)
+    int64_t contained;
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        contained = r->ain_contained;
+    }
+    if (contained >= 0) hold(contained);
+    // if (contained is not None and contained._status == US_ACTIVE
+    //         and not contained.IsInterruptable()):
+    //     ai._status = US_ACTIVE; tick_ai(contained, game_time); return ai._status
+    // IsInterruptable is `1 if self._interruptable else 0`, read from the
+    // contained node's row (P7: an object with no row raises).
+    if (contained != -1) {
+        if (contained == kRefUnrepresentable) return bad_ref(b, node, Field::ain_contained);
+        const AiNodeRow* c = m.ai_node(contained);
+        if (c == nullptr) return fail(kStale);
+        if (c->ain_status == kUsActive && c->ain_interruptable == 0) {
+            if (set_row(m, node, Field::ain_status, kUsActive) < 0) return -1;
+            int64_t ignored = 0;
+            if (tick(m, b, contained, gt, &ignored) < 0) return -1;
+            return status_of(m, node, status);
+        }
+    }
+    // if game_time >= ai._next_update_time: <the step>  (one op, P11)
+    // else: _note_due(ai._next_update_time); last = ai._last_preprocess_status
+    int64_t decided;
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        if (gt >= r->ain_next_update_time) {
+            note_op(Op::PreprocessStep);
+            if (b.preprocess_step(node, gt, arity, &decided) < 0) return -1;
+        } else {
+            note_due(r->ain_next_update_time);
+            decided = r->ain_last_preprocess_status;
+        }
+    }
+    // if <v> == PS_SKIP_ACTIVE:
+    //     ai._status = US_ACTIVE; _retain_subtree_focus(ai); return ai._status
+    if (decided == kPsSkipActive) {
+        if (set_row(m, node, Field::ain_status, kUsActive) < 0) return -1;
+        if (retain_subtree_focus(m, b, node) < 0) return -1;
+        return status_of(m, node, status);
+    }
+    // if <v> == PS_SKIP_DORMANT: ai._status = US_DORMANT; return ai._status
+    if (decided == kPsSkipDormant) {
+        if (set_row(m, node, Field::ain_status, kUsDormant) < 0) return -1;
+        return status_of(m, node, status);
+    }
+    // if <v> != PS_NORMAL: ai._status = US_DONE; return ai._status
+    if (decided != kPsNormal) {
+        if (set_row(m, node, Field::ain_status, kUsDone) < 0) return -1;
+        return status_of(m, node, status);
+    }
+    // ai._status = US_ACTIVE
+    if (set_row(m, node, Field::ain_status, kUsActive) < 0) return -1;
+    // if ai._contained_ai is not None:
+    //     tick_ai(ai._contained_ai, game_time)
+    //     if ai._contained_ai._status == US_DONE: ai._status = US_DONE
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        const int64_t c = r->ain_contained;
+        if (c != -1) {
+            if (tick_ref(m, b, node, Field::ain_contained, c, gt) < 0) return -1;
+            const AiNodeRow* again = m.ai_node(node);
+            if (again == nullptr) return fail(kStale);
+            const int64_t now = again->ain_contained;
+            if (now < 0) return bad_ref(b, node, Field::ain_contained);
+            const AiNodeRow* cr = m.ai_node(now);
+            if (cr == nullptr) return fail(kStale);
+            if (cr->ain_status == kUsDone && set_row(m, node, Field::ain_status, kUsDone) < 0)
+                return -1;
+        }
+    }
+    // return ai._status
+    return status_of(m, node, status);
+}
+
+// `_tick_preprocessing`: the visit pushed for its locals (THE VISIT LOCALS),
+// the body, then the frame's exit in co_varnames order: `inst` and
+// `method` (the visit record), then `contained` (the held handles).
+int preprocessing(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
+    note_kind_run(NodeKind::Preprocessing);
+    State& s = st();
+    const size_t base = s.frames.size();
+    s.visits.push_back({node, false});
+    int64_t result = 0;
+    const int r = preprocessing_body(m, b, node, gt, &result);
+    // the frame's exit
+    const Visit v = s.visits.back();
+    s.visits.pop_back();
+    if (v.captured) --s.captured;
+    std::vector<int64_t> drop;
+    for (size_t i = base; i < s.frames.size(); ++i)
+        if (s.frames[i].pinned) drop.push_back(s.frames[i].h);
+    s.frames.resize(base);
+    const int r2 = unpin(b, drop, v.captured ? 1 : 0);
+    if (r < 0 || r2 < 0) return -1;
+    *status = result;
+    return 0;
+}
+
+// `_tick_builder`.
+int builder(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
+    note_kind_run(NodeKind::Builder);
+    // if ai._activation_failed: return US_DONE
+    // if not ai._activated:
+    //     _activate_builder(ai)
+    //     if ai._activation_failed: return US_DONE
+    {
+        const AiNodeRow* r = m.ai_node(node);
+        if (r == nullptr) return fail(kStale);
+        if (r->ain_activation_failed != 0) {
+            *status = kUsDone;
+            return 0;
+        }
+        if (r->ain_activated == 0) {
+            note_op(Op::ActivateBuilder);
+            if (b.activate_builder(node) < 0) return -1;
+            const AiNodeRow* again = m.ai_node(node);
+            if (again == nullptr) return fail(kStale);
+            if (again->ain_activation_failed != 0) {
+                *status = kUsDone;
+                return 0;
+            }
+        }
+    }
+    // return _tick_preprocessing(ai, game_time)
+    return preprocessing(m, b, node, gt, status);
+}
+
+int leaf(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int64_t* status) {
+    switch (kind) {
+        case NodeKind::Plain: return plain(m, b, node, gt, status);
+        case NodeKind::Preprocessing: return preprocessing(m, b, node, gt, status);
+        case NodeKind::Builder: return builder(m, b, node, gt, status);
+        default: break;
+    }
+    return fail("aitree: run_leaf was given a kind that is not a leaf");
+}
+
 const char* const kOpNames[] = {
     "run_kind", "foreign", "timed", "lost_focus", "flush_got_focus", "pending_truncate",
     "activation_hook", "root_list", "observe_root", "unpin",
@@ -356,6 +719,7 @@ const char* const kOpNames[] = {
     "select_target_init", "arity_probe", "activate_builder",
     "eval_conditional", "condition_status", "random_draw", "child_entry",
     "store_root_keep", "get_ai", "root_done",
+    "retain_subtree_focus", "bad_ref",
 };
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<size_t>(Op::kCount));
 
@@ -370,6 +734,17 @@ namespace {
 
 // `_focus_depth += 1` ... `finally: _focus_depth -= 1`, an exception (a
 // std::bad_alloc, or one a bridge lets through) included.
+// The frames and visits past (frames0, visits0) dropped, unreleased (an
+// exception unwinding the walk).
+void unwind_to(size_t frames0, size_t visits0) {
+    State& s = st();
+    if (s.frames.size() > frames0) s.frames.resize(frames0);
+    while (s.visits.size() > visits0) {
+        if (s.visits.back().captured) --s.captured;
+        s.visits.pop_back();
+    }
+}
+
 struct DepthScope {
     long& depth;
     explicit DepthScope(long& d) : depth(d) { ++depth; }
@@ -385,13 +760,30 @@ int tick_body(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status);
 int tick(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
     State& s = st();
     const size_t frames0 = s.frames.size();
+    const size_t visits0 = s.visits.size();
     try {
         return tick_body(m, b, node, gt, status);
     } catch (...) {
-        // An exception unwinding the walk (out of memory): the frames this
-        // walk pushed go, their pins left held (our design: the process is
-        // out of memory; nothing is released into a half-unwound walk).
-        if (s.frames.size() > frames0) s.frames.resize(frames0);
+        // An exception unwinding the walk (out of memory): the frames and
+        // visits this walk pushed go, their pins and visit records left held
+        // (our design: the process is out of memory; nothing is released
+        // into a half-unwound walk). The bridge drops its records past
+        // captured_visits() without releasing them.
+        unwind_to(frames0, visits0);
+        throw;
+    }
+}
+
+int run_leaf(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int64_t* status) {
+    State& s = st();
+    const size_t frames0 = s.frames.size();
+    const size_t visits0 = s.visits.size();
+    try {
+        if (!is_leaf(kind)) return fail("aitree: run_leaf was given a kind that is not a leaf");
+        if (m.ai_node(node) == nullptr) return fail(kStale);
+        return leaf(m, b, node, kind, gt, status);
+    } catch (...) {
+        unwind_to(frames0, visits0);  // as tick's
         throw;
     }
 }
@@ -400,6 +792,9 @@ namespace {
 
 int tick_body(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
     State& s = st();
+    // A walk deeper than the limit (a cyclic tree): Python's RecursionError,
+    // raised by the host (THE DEPTH LIMIT).
+    if (s.depth >= kMaxWalkDepth) return fail(kDepthError);
     ++s.counts.walks;
     const uint64_t ops0 = s.total_ops;
     // is_root = _focus_depth == 0; if is_root: <reset>
@@ -518,6 +913,19 @@ void mark_pinned() {
     for (HList* l : {s.reached, s.all}) l->pinned = l->v.size();
     for (HList* l : s.retired) l->pinned = l->v.size();
 }
+
+void uncaptured_visits(std::vector<int64_t>* out) {
+    State& s = st();
+    for (size_t i = s.captured; i < s.visits.size(); ++i) out->push_back(s.visits[i].node);
+}
+
+void mark_captured() {
+    State& s = st();
+    for (Visit& v : s.visits) v.captured = true;
+    s.captured = s.visits.size();
+}
+
+size_t captured_visits() { return st().captured; }
 
 const Counts& counts() { return st().counts; }
 

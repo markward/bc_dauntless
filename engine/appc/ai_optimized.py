@@ -597,7 +597,7 @@ def _phased_avoidance_class(base: type) -> type:
     # up at call time, so a patch of the SDK class is seen) under the
     # `ai.avoid` scope and maps PS_DONE itself, and for one with no
     # GetNextUpdateTime of its own it calls `_dauntless_avoid_next` and
-    # applies the phase factor in C (aitree.cc preprocessing_impl). Neither
+    # applies the phase factor in C (aitree.cc preprocess_step_impl). Neither
     # Update nor GetNextUpdateTime above is entered there; both stay the
     # bodies Python callers (and the frozen oracle) run.
     cls = type("Phased" + base.__name__, (non_lethal,),

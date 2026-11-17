@@ -1,7 +1,8 @@
 // The AI walk's core (native App layer Stage 5c, spec
 // docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design.md
 // R5, R6, R12, R15; plan docs/superpowers/plans/2026-11-16-native-app-stage5c-
-// node-table.md P1-P3, P6-P8, P12, P19, P21). Task 5: the skeleton.
+// node-table.md P1-P3, P6-P8, P11, P12, P19, P21). Task 5: the skeleton;
+// Task 6: the leaf kinds (PlainAI, PreprocessingAI, BuilderAI).
 //
 // This library has NO Python include path (native/src/combat/CMakeLists.txt):
 // a Python call here does not compile. The core holds AI rows by HANDLE only
@@ -30,8 +31,49 @@
 //    `foreign` (its `_DISPATCH_BY_TYPE` handler, P7/P19; with the breakdown
 //    on the bridge hands that handler to `_timed_dispatch`, after the
 //    oracle's handler resolution), a stock kind to `timed` while the
-//    breakdown is on (R15), else `run_kind` (Task 5's transitional op,
-//    gone in Task 7). Our design.
+//    breakdown is on (R15), a leaf kind (Plain, Preprocessing, Builder) to
+//    its body here (Task 6), else `run_kind` (the containers' transitional
+//    op, gone in Task 7). Our design.
+//  - THE LEAF KINDS (Task 6, plan P11; our design): `_tick_plain`,
+//    `_tick_preprocessing` and `_tick_builder` statement by statement on
+//    the rows. Each arm that calls Python is ONE op, and only that arm:
+//    a due PlainAI step (`plain_step`), a due PreprocessingAI step
+//    (`preprocess_step`: the script step, our 5a preprocessor kinds, the
+//    FireScript sync gate and call, the reschedule, and the PS_* tests on
+//    the raw result), the GotFocus queue while `_got_focus_called` is clear
+//    (`queue_got_focus`), the SelectTarget gate while the row's DamageEvent
+//    flag asks (`select_target_init`, R14), the arity probe when the row
+//    cannot prove a hit (`arity_probe`, R8), and the builder's activation
+//    (`activate_builder`). The status gate, `_has_focus`, the reached push,
+//    the not-due arms with their `_note_due`, the arity hit, the
+//    `_interruptable` bypass (from the contained node's row), the PS_*
+//    mapping, `_retain_subtree_focus` and the contained-done fold run here.
+//    A contained reference the row cannot follow (-2, an object with no
+//    AiNode row; or -1 where Python reads `None._status`) goes to `bad_ref`,
+//    which raises Python's error there (R3's TypeError naming the type, P7:
+//    5a's IsInterruptable type-test arm is gone). `_retain_subtree_focus`
+//    follows the rows while every node it meets is a stock kind whose
+//    `_contained_ai` / `_ais` are its mirrored descriptors and every `_ais`
+//    is well formed (`ain_ais_shape_ok`); otherwise the whole statement is
+//    the `retain_subtree_focus` op, before the core pushed anything.
+//  - THE VISIT LOCALS (Task 6; our design): a PreprocessingAI visit's
+//    Python locals -- `inst` and `method`, which a later statement uses
+//    (the arity test, the step) after an op may have rebound the node's
+//    fields (test_ai_node_memos.py's mid-visit rebinding), and the locals
+//    its ops assign (the step's `nxt`, ...), which Python's frame keeps
+//    until it returns -- live in a bridge-side record. The core keeps a
+//    stack of live visits; the bridge captures a record for each one at
+//    the first op entered while it is live (its `inst` / `method` read from
+//    the node's `__dict__`: no Python ran between the visit's start and
+//    that op), and the leaf ops work on the top record. A captured record
+//    is released at the visit's return, through `unpin(handles, 1)`: its
+//    locals up to `contained` in co_varnames order, then the frame's held
+//    handles (`contained`), then the rest. A visit that saw no op captures
+//    nothing.
+//  - THE DEPTH LIMIT (our design): a walk deeper than kMaxWalkDepth (a
+//    cyclic tree) fails with kDepthError, which the host raises as
+//    RecursionError. Core-to-core recursion has no Python frame, so
+//    Py_EnterRecursiveCall cannot see it.
 //  - THE WALK OBSERVER (P6; TEST-ONLY, our design): while
 //    `Bridge::observing()` is true, the core calls `observe_root(node)` where
 //    `_dispatch_ai` calls `ai.GetShip()`: at every dispatch of a node (the
@@ -69,7 +111,11 @@
 //    bridge pinned nothing and releases nothing. The ship (an Object row)
 //    is not pinned: the host has no handle -> object table for Object rows,
 //    and a ship's own finaliser is a row free deferred to the drain (an
-//    accepted divergence, aitree.h).
+//    accepted divergence, aitree.h). Python's `_ooa_cache[0]` kept the ship
+//    until the NEXT root walk's start (or release_root_scratch); natively a
+//    node's `_ship` keeps it while the walk state holds the node, so the
+//    window is a ship whose root was not pushed (out of action: dispatch
+//    returns before the reached-all push), freed when its tree goes.
 //  - Errors: an op returns -1 with a Python error pending; the core unwinds
 //    at that statement (frames release their pins on the way out). The
 //    core's own errors (a stale node handle) also return -1, with `error()`
@@ -105,8 +151,15 @@ enum class Op : int {
     /* Task 6 */ QueueGotFocus, PlainStep, PreprocessStep,
     SelectTargetInit, ArityProbe, ActivateBuilder,
     /* Task 7 */ EvalConditional, ConditionStatus, RandomDraw, ChildEntry,
-    /* Task 8 */ StoreRootKeep, GetAI, RootDone, kCount
+    /* Task 8 */ StoreRootKeep, GetAI, RootDone,
+    /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef, kCount
 };
+
+// The deepest walk the core recurses into (our design; Python's default
+// recursion limit), and its error.
+inline constexpr long kMaxWalkDepth = 1000;
+inline constexpr char kDepthError[] =
+    "maximum recursion depth exceeded in the AI tree walk";
 
 // The ops' names in snake case, by Op (aitree_bridge_counts' keys).
 const char* op_name(Op op);
@@ -138,9 +191,43 @@ public:
     virtual int root_list(int64_t root, RootList which, bool store,
                           std::vector<int64_t>* handles) = 0;
     virtual int observe_root(int64_t node) = 0;      // TEST-ONLY observer (P6)
-    virtual int unpin(std::span<const int64_t> handles) = 0;  // P3, released in span order
+    // P3: the handles, in span order. `visits` (0 or 1): first release the
+    // top visit record (THE VISIT LOCALS) -- its locals before `contained`
+    // in co_varnames order, then the handles, then its remaining locals.
+    virtual int unpin(std::span<const int64_t> handles, size_t visits) = 0;
     virtual bool breakdown() const = 0;              // `_AI_BREAKDOWN is not None` (R15)
     virtual bool observing() const = 0;              // the observer is set (P6)
+
+    // ── Task 6: the leaf kinds' Python arms (P11). The visit's `inst` /
+    // `method` are the top visit record (THE VISIT LOCALS). ──
+    // `_queue_got_focus(node)` after its latch test (the core read
+    // `ain_got_focus_called == 0`): the focus instance, the dedup, the append.
+    virtual int queue_got_focus(int64_t node) = 0;
+    // A due PlainAI step: `inst = ai.GetScriptInstance()` to `_note_due`
+    // (it writes ain_status / ain_next_update_time through the descriptors).
+    virtual int plain_step(int64_t node, double gt) = 0;
+    // A due PreprocessingAI step, `arity` the visit's: the call under the
+    // script-step policy (our 5a kinds included), `result is None`,
+    // `ai._last_preprocess_status = result` (P17), the FireScript sync, the
+    // reschedule, `_note_due`; then the mapping's tests on the RAW result in
+    // the oracle's order: *result is kPsSkipActive, kPsSkipDormant, the
+    // stored status (3 or 4) when `result != PS_NORMAL`, else kPsNormal.
+    virtual int preprocess_step(int64_t node, double gt, int64_t arity, int64_t* result) = 0;
+    // The SelectTarget gate (R14) asked of Python: the DamageEvent / pCodeAI
+    // / sentinel reads, ain_select_latched set when the sentinel reads true
+    // on a flag-1 instance, `_ensure_select_target_initialized(inst)`.
+    virtual int select_target_init(int64_t node) = 0;
+    // The arity statement when the row proves no hit (R8): the cache test,
+    // the probe on a miss and its write; *arity the visit's arity.
+    virtual int arity_probe(int64_t node, int64_t* arity) = 0;
+    virtual int activate_builder(int64_t node) = 0;  // `_activate_builder(ai)`
+    // `_retain_subtree_focus(ai)` whole, for a subtree the rows cannot
+    // follow (THE LEAF KINDS above).
+    virtual int retain_subtree_focus(int64_t node) = 0;
+    // `node`'s reference `field` cannot be followed: read it through Python
+    // and raise there (R3's TypeError naming a row-less object's type, or
+    // the AttributeError of `None._status`). Always -1.
+    virtual int bad_ref(int64_t node, Field field) = 0;
 };
 
 struct Counts {
@@ -157,6 +244,12 @@ struct Counts {
 
 // tick_ai's body: the walk of one subtree (node -1: `ai is None`).
 int tick(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status);
+
+// A leaf kind's handler (`_tick_plain` / `_tick_preprocessing` /
+// `_tick_builder`) run on `node` as a call, outside a dispatch (ai_driver's
+// forwarders through aitree_run: the breakdown's `_timed_dispatch`, tests).
+// Any other kind: -1 with error() set.
+int run_leaf(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int64_t* status);
 
 // The walk's min-due slot (P12: a C double): `if when < slot: slot = when`.
 void note_due(double when);
@@ -187,6 +280,12 @@ void note_kind_run(NodeKind kind);
 // exactly those pinned. Nothing else may run between the two.
 void unpinned(std::vector<int64_t>* out);
 void mark_pinned();
+// THE VISIT LOCALS: every live PreprocessingAI visit not captured yet, its
+// node, outermost first; then mark_captured() marks exactly those
+// captured. captured_visits(): how many records the bridge holds.
+void uncaptured_visits(std::vector<int64_t>* out);
+void mark_captured();
+size_t captured_visits();
 
 const Counts& counts();
 // The core's own error (a -1 with no Python error pending), or "".

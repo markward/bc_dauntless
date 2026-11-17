@@ -9,12 +9,14 @@ Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 ``NODE_GETTERS``); no override check (the Appc contract). ``IsActive`` stays
 Python.
 
-The walk (native/src/host/aitree.cc): a PreprocessingAI's non-interruptable
-bypass truth-tests ``contained._interruptable`` once instead of calling
-``IsInterruptable()`` when the contained object is an ArtificialIntelligence
-(any other object, a test double, still has its ``IsInterruptable()`` called:
-a type test, 5a plan ruling P2); a PlainAI step reads ``ai._script_instance`` and
-calls ``GetScriptInstance()`` only when that is None.
+The walk: a PreprocessingAI's non-interruptable bypass reads the contained
+node's ``_interruptable`` from its row (mirrored, Stage 5c Task 3; the walk
+core native/src/combat/src/ai_walk.cc since Task 6) instead of calling
+``IsInterruptable()``; a contained object with no AiNode row raises
+TypeError naming its type (Stage 5c plan P7, which retired 5a's type-test
+arm, 5a plan ruling P2); a PlainAI step (aitree.cc's plain_step op) reads
+``ai._script_instance`` and calls ``GetScriptInstance()`` only when that is
+None.
 """
 import operator
 
@@ -26,7 +28,8 @@ import App
 from engine.appc import ai_driver
 from engine.appc import c_getters
 from engine.appc.ai import (
-    ArtificialIntelligence, PlainAI, PlainAI_Create, PreprocessingAI_Create)
+    ArtificialIntelligence, PlainAI, PlainAI_Create, PreprocessingAI,
+    PreprocessingAI_Create)
 from tests.helpers import oracle_app_getters as oracle
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
@@ -327,51 +330,38 @@ def test_deleting_interruptable_is_refused():
 
 class _Foreign:
     """A contained object that is not an ArtificialIntelligence (a test
-    double): it has no `_interruptable`; its own IsInterruptable is called
-    (5a plan ruling P2). It has the `_has_focus` every node has, which the
-    walk reads as an attribute since Stage 5c (spec R16)."""
+    double, the 5a duck type): it has no AiNode row. Its IsInterruptable
+    counts the asks."""
     def __init__(self, interruptable):
         self._status = _US_ACTIVE
         self._has_focus = False
         self.asked = 0
-        self.ticks = 0
         self._interruptable_answer = interruptable
 
     def IsInterruptable(self):
         self.asked += 1
         return self._interruptable_answer
 
-    def SetActive(self):
-        pass
 
-    def SetInactive(self):
-        pass
-
-
-def _foreign_handler(ai, game_time):
-    ai.ticks += 1
-    return ai._status
-
-
-@pytest.mark.parametrize("answer,bypassed", [(0, True), (1, False)])
-def test_a_foreign_contained_object_has_its_method_called(
-        monkeypatch, answer, bypassed):
-    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Foreign, _foreign_handler)
-    node = PreprocessingAI_Create(None, "wrap")
-    foreign = _Foreign(answer)
-    node._contained_ai = foreign
-    pre = _Blocker()
-    node.SetPreprocessingMethod(pre, "Update")
-    if bypassed:
-        # Stage 5c Task 5 (plan P7, spec R3): the bypass then walks the
-        # contained object, which has no AiNode row: TypeError naming it
-        # (the IsInterruptable arm itself goes in Task 6).
-        with pytest.raises(TypeError, match="_Foreign"):
-            ai_driver.tick_ai(node, 0.0)
-    else:
-        ai_driver.tick_ai(node, 0.0)
-    assert foreign.asked == 1
-    assert (foreign.ticks, pre.updates) == ((0, 0) if bypassed else (0, 1))
+@pytest.mark.parametrize("bound", [False, True], ids=["bare", "bypass"])
+def test_a_rowless_contained_object_raises_type_error(bound):
+    """Stage 5c Task 6 (plan P7, spec R3; replaces 5a's foreign-contained
+    test, PF1): the walk reads the contained node's status and
+    interruptable flag from its row, so a contained object with no row
+    raises TypeError naming its type where the walk reaches it -- the bare
+    node's walk of it, or the bypass test -- and its IsInterruptable is
+    never asked."""
+    pre = PreprocessingAI()
+    if bound:
+        blocker = _Blocker()
+        pre.SetPreprocessingMethod(blocker, "Update")
+    foreign = _Foreign(1)
+    pre._contained_ai = foreign
+    with pytest.raises(TypeError, match="_Foreign"):
+        ai_driver.tick_ai(pre, 0.0)
+    assert foreign.asked == 0
+    if bound:
+        assert blocker.updates == 0
 
 
 # ── the walk reads `_script_instance` ───────────────────────────────────────

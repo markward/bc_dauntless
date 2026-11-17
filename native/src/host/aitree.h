@@ -213,7 +213,7 @@
 // native/src/combat/src/ai_walk.{h,cc} (its header carries the rules), which
 // holds AI rows by HANDLE, never a row pointer across a Python call. Every
 // arm that needs Python is one op of `HostBridge` in aitree.cc, with the GIL
-// held: the per-kind handlers (`run_kind`, transitional until Task 7), a
+// held: the container handlers (`run_kind`, transitional until Task 7), a
 // NotStock node's `_DISPATCH_BY_TYPE` handler (`foreign`), the breakdown's
 // `_timed_dispatch` (`timed`), LostFocus (`lost_focus`), the GotFocus flush
 // (`flush_got_focus`), `_on_activated` / `_on_deactivated`
@@ -223,6 +223,38 @@
 // release. A node reached by the walk is fetched by its handle through THE
 // ROW TABLE; an object reached with no AiNode row (a duck-typed double, a
 // node after forget_rows) raises TypeError naming its type (spec R3, P7).
+//
+// THE LEAF KINDS (Stage 5c Task 6; plan P7, P11; our design). PlainAI,
+// PreprocessingAI and BuilderAI run in the core (ai_walk.h THE LEAF KINDS):
+// the status gate, `_has_focus`, the reached push, the GotFocus latch test,
+// the not-due arms and their `_note_due`, the SelectTarget latch, the arity
+// hit, the `_interruptable` bypass, the PS_* mapping, `_retain_subtree_focus`
+// and the contained-done fold read and write rows. The Python arms are one
+// op each, their bodies here: `plain_step_impl` (a due PlainAI step),
+// `preprocess_step_impl` (a due PreprocessingAI step: the call under the
+// script-step policy with our 5a preprocessor kinds and the phase-key seam,
+// the `_last_preprocess_status` store, the FireScript sync gate and call by
+// name, the reschedule, `_note_due`, then the PS_* tests on the raw result,
+// ps_decision), `select_target_impl`, `arity_impl`, `queue_got_focus_impl`
+// (after its latch test), `_activate_builder` by name,
+// `retain_subtree_focus_impl` (a subtree the rows cannot follow) and
+// `bad_ref` (a contained reference the row cannot follow: R3's TypeError,
+// or `None._status`'s AttributeError). A PreprocessingAI visit's Python
+// locals live in a visit record (THE VISIT LOCALS below). ai_driver's
+// `_tick_plain` / `_tick_preprocessing` / `_tick_builder` forwarders reach
+// the core's bodies through aitree_run (`aw::run_leaf`).
+//
+// THE VISIT LOCALS (Stage 5c Task 6; our design). `_tick_preprocessing`'s
+// frame keeps `inst` and `method` as read at its start, and every local
+// its statements assign (`cache`, `sig`, `arity`, `result`,
+// `next_update_fn`, `nxt`, `interval`, the cell `bound`), until it
+// returns; a later statement uses `inst` / `method` even if an earlier op
+// rebound the node's fields. The host keeps one record per live visit
+// that the bridge has seen: captured at the first op entered while the
+// visit is live (its `inst` / `method` read from the node's __dict__, as
+// no Python ran since the visit started), written by the leaf ops, and
+// released at the visit's return through `unpin`, in co_varnames order
+// around the core's `contained`. A visit in which no op ran has no record.
 //
 // Dispatch is by the row's kind (`ain_kind`, kind_of's answer for its type,
 // pushed at registration and by the resync; P5): BuilderAI,
@@ -379,10 +411,10 @@
 // methods the walk called are read instead. `contained.IsInterruptable()`
 // in `_tick_preprocessing`'s bypass: IsInterruptable is now the C getter
 // `1 if self._interruptable else 0` (c_getters._node_getters, as HasFocus and
-// IsPaused), so for an ArtificialIntelligence (PyObject_TypeCheck, the class
-// taken once and held) the walk truth-tests `contained._interruptable`
-// (generic attribute lookup) once; any other contained object, a test
-// double, has its IsInterruptable() called (a type test).
+// IsPaused), so the walk reads the contained node's mirrored
+// `ain_interruptable` row (Stage 5c Task 6); a contained object with no
+// AiNode row raises TypeError naming its type (plan P7: 5a's type-test arm,
+// which called a test double's IsInterruptable(), is gone).
 // `ai.GetScriptInstance()` in `_tick_plain`: the walk reads
 // `ai._script_instance` (generic attribute lookup) and calls the method
 // only when that is None (it builds the lazy `_AIScriptInstance`, Python).
@@ -472,9 +504,13 @@
 //      seen (Python's iterator would see it); a rebinding is not seen by
 //      either;
 //    * the ship is not pinned (an Object row has no handle -> object table
-//      here): a ship whose last reference a script drops mid-walk is freed
-//      there, where Python's `ship` local and slot kept it to the walk's
-//      end (an Object's finaliser is a row free deferred to the drain);
+//      here): Python's `_ooa_cache[0]` kept the walk's last ship until the
+//      NEXT root walk's start (or release_root_scratch). Natively a node's
+//      `_ship` keeps it while the walk state holds the node, so the window
+//      is a ship whose root was not pushed (out of action: the dispatch
+//      returns before the reached-all push), which is freed when its tree
+//      goes rather than at the next root start (an Object's finaliser is a
+//      row free deferred to the drain);
 //    * a walk that made no bridge op pinned nothing: a node held only by
 //      the walk state after such a walk is not kept alive until the next
 //      root walk (Python's lists would keep it). Until Task 8 every root
@@ -499,8 +535,9 @@
 //    `_activated`, `_preprocessing_method`, `_skip_dormant`) raises at the
 //    assignment, where before it raised at the walk's read. A subclass
 //    property or class attribute of one of those names is refused at
-//    construction. The walk still reads them through Python (Tasks 5-8
-//    switch it to the rows).
+//    construction. The leaf kinds read them from the rows since Task 6;
+//    the containers still read them through Python (Tasks 7-8 switch
+//    them).
 //  - The native memos (Stage 5c Task 4; spec R8, plan P14): a memo key or
 //    status that is not an exact int within int64 stores no entry (before,
 //    bool / float / str / None keys were memoised, a NaN hitting only as
@@ -525,9 +562,38 @@
 //  - A driver function or handler run natively pushes no Python frame:
 //    tracers and profilers do not see it, `sys._getframe()` in a script
 //    called from it shows no driver frames, a printed traceback lacks them,
-//    and the recursion limit counts one level per native tick_ai (Python
-//    would count about four), so a cyclic tree raises RecursionError later
-//    natively (Py_EnterRecursiveCall keeps the C stack safe).
+//    and the recursion limit counts one level per host entry into the
+//    walk (Python would count about four per tick_ai), so a cyclic tree
+//    raises RecursionError later natively (Py_EnterRecursiveCall keeps the
+//    C stack safe there). Since Stage 5c Task 6 a PreprocessingAI's
+//    contained walk recurses inside the core with no host entry: the core
+//    stops at kMaxWalkDepth (1000) levels, whatever sys.getrecursionlimit()
+//    says, and the host raises RecursionError ("maximum recursion depth
+//    exceeded in the AI tree walk").
+//  - The leaf kinds in the core (Stage 5c Task 6; plan P7, P11):
+//    * a contained object with no AiNode row raises TypeError naming its
+//      type, at the bare node's walk of it or at the bypass test, where 5a
+//      called its IsInterruptable() or dispatched it;
+//    * `_retain_subtree_focus` follows the rows for stock kinds, reading
+//      `_contained_ai` only on ConditionalAI / PreprocessingAI and `_ais`
+//      only on PriorityListAI / SequenceAI / RandomAI (the classes whose
+//      descriptors mirror them): a plain attribute of either name on
+//      another stock class (a PlainAI subclass setting `_contained_ai`) is
+//      not seen; a NotStock node, a -2 or a malformed `_ais` hands the
+//      whole statement to the bridge, which runs it as Python;
+//    * after a due PlainAI step the walk reads `ai._status` once the step's
+//      locals are released (Python loads it first): only a finaliser of one
+//      of those locals writing `_status` could tell;
+//    * a PreprocessingAI's `arity >= 1` compares a C integer (an arity is
+//      always an exact int within int64: a probe's count or a stored
+//      entry, ArityCacheField);
+//    * the not-due arm maps the stored `_last_preprocess_status` int on
+//      the row, as Python does (the descriptor stores ints, P17);
+//    * a leaf forwarder (`_tick_plain`, ...) called by name on a node of
+//      another kind runs that kind's body on the node's row (a PlainAI's
+//      row reads as a bare PreprocessingAI), where Python would read the
+//      missing attributes and raise; the walk itself only ever calls a
+//      node's own kind.
 //  - `_reached_this_tick_all_ids` (the rollback's `.clear()` / `.update()`
 //    included) is the core's dedup over the reached-all handle vector
 //    (Stage 5c Task 5): no id set exists, so no id is ever reused across a

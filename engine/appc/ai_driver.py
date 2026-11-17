@@ -47,9 +47,11 @@ PS_DONE = PreprocessingAI.PS_DONE
 
 # The walk's scratch state (the depth, the one-slot out-of-action cache, the
 # reached / pending-GotFocus lists) is not here: since Stage 5a Task 6b it is
-# one C record in native/src/host/aitree.cc (`WalkState`), reset at each root
-# walk's start and dropped when the roster returns
-# (`_dauntless_host.aitree_focus_depth()` / `aitree_release_walk_state()`).
+# native, and since Stage 5c Task 5 the walk core's (handle vectors in
+# native/src/combat/src/ai_walk.cc; pending GotFocus stays a host list in
+# aitree.cc), reset at each root walk's start and dropped when the roster
+# returns (`_dauntless_host.aitree_focus_depth()` /
+# `aitree_release_walk_state()`).
 
 
 # AI cost breakdown, opt-in via DAUNTLESS_AI_BREAKDOWN=1. Attributes SELF time
@@ -204,7 +206,7 @@ _DISPATCH_BY_TYPE: dict = {}
 
 # "Nothing stored for this type yet" -- distinct from the stored None that
 # _resolve_dispatch returns for a type matching no handler. See aitree.cc
-# dispatch_impl.
+# HostBridge::foreign (a NotStock node's dispatch, Stage 5c Task 5).
 _UNRESOLVED = object()
 
 

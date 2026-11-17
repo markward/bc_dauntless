@@ -1,7 +1,11 @@
-"""The AI walk's core, skeleton (native App layer Stage 5c Task 5; spec
+"""The AI walk's core: the skeleton (native App layer Stage 5c Task 5) and
+the leaf kinds (Task 6). Spec
 docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design.md
-R3, R5, R6, R12, R15; plan rulings P1-P3, P6-P8, P12, P19, P21; pre-flight
-PF1, PF4).
+R3, R5, R6, R12, R15; plan rulings P1-P3, P6-P8, P11, P12, P19, P21;
+pre-flight PF1, PF4. Task 6: PlainAI, PreprocessingAI and BuilderAI walk in
+the core, so a settled tree with nothing due makes no bridge op but P21's
+root-list ones (and the root start's release of what those pinned), and a
+due step is one op (P11).
 
 The walk's dispatch and root end run in a Python-free core
 (native/src/combat/src/ai_walk.cc) that holds AI rows by handle; every arm
@@ -184,3 +188,99 @@ def test_the_min_due_slot_is_a_double():                              # P12
     assert ai_driver._walk_min_due_get() == 3.0
     assert type(ai_driver._walk_min_due_get()) is float
     ai_driver._walk_min_due_reset()
+
+
+# ── Task 6: the leaf kinds in the core (plan P7, P11, P21) ──────────────────
+
+PS_NORMAL = PreprocessingAI.PS_NORMAL
+#: Every op a settled walk may still make before Task 8: P21's root-list op,
+#: and the root start's release of the walk-state pins those took the walk
+#: before (THE PINS, ai_walk.h).
+_TRANSITIONAL = ("walks", "bridge_free_walks", "root_list", "unpin")
+
+
+class _Every:
+    """A script / preprocessor running every `interval` game seconds."""
+
+    def __init__(self, interval, result=None):
+        self.interval = interval
+        self.result = result
+        self.runs = 0
+
+    def Update(self, *_dt):
+        self.runs += 1
+        return self.result
+
+    def GetNextUpdateTime(self):
+        return self.interval
+
+
+def _pre_over_plain(interval=0.05):
+    leaf = PlainAI(None, "leaf")
+    leaf._script_instance = _Every(interval, US_ACTIVE)
+    pre = PreprocessingAI(None, "pre")
+    pre.SetContainedAI(leaf)
+    pre.SetPreprocessingMethod(_Every(interval, PS_NORMAL), "Update")
+    return pre, leaf
+
+
+def _delta(d0):
+    d1 = _h.aitree_bridge_counts()
+    return {k: d1[k] - d0[k] for k in d1}
+
+
+def test_a_settled_leaf_tree_walk_is_bridge_free():
+    pre, leaf = _pre_over_plain()
+    for t in range(3):                     # settle: the due arms ran at 0.0
+        tick_ai(pre, t * 0.01)
+    assert leaf._script_instance.runs == 1
+    assert pre._preprocessing_instance.runs == 1
+    d0 = _h.aitree_bridge_counts()
+    tick_ai(pre, 0.035)                    # nothing due at 0.035
+    d = _delta(d0)
+    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} == {}
+    assert d["walks"] == 2 and d["root_list"] == 4
+    assert d["unpin"] <= 2                 # the root start's two lists only
+
+
+def test_a_due_plain_step_is_one_bridge_op():                         # P11
+    leaf = _leaf()
+    tick_ai(leaf, 0.0)                     # the GotFocus flush sets the latch
+    d0 = _h.aitree_bridge_counts()
+    tick_ai(leaf, 1.0)
+    d = _delta(d0)
+    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} \
+        == {"plain_step": 1}
+
+
+def test_a_due_preprocessing_step_is_one_bridge_op():                 # P11
+    pre = PreprocessingAI(None, "pre")
+    pre.SetPreprocessingMethod(_Every(0.0, PS_NORMAL), "Update")
+    tick_ai(pre, 0.0)                      # the arity probe and the latch
+    d0 = _h.aitree_bridge_counts()
+    tick_ai(pre, 1.0)
+    d = _delta(d0)
+    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} \
+        == {"preprocess_step": 1}
+    assert pre._preprocessing_instance.runs == 2
+
+
+def test_a_not_due_skip_active_keeps_the_childs_focus_without_python():
+    pre, leaf = _pre_over_plain(interval=1.0)
+    pre._preprocessing_instance.result = PreprocessingAI.PS_SKIP_ACTIVE
+    tick_ai(pre, 0.0)
+    assert leaf._script_instance.runs == 0
+    d0 = _h.aitree_bridge_counts()
+    tick_ai(pre, 0.5)
+    d = _delta(d0)
+    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} == {}
+    assert pre._focused_preprocessors == [pre]
+
+
+def test_a_contained_cycle_raises_recursion_error():
+    pre = PreprocessingAI(None, "loop")
+    pre._contained_ai = pre
+    with pytest.raises(RecursionError):
+        tick_ai(pre, 0.0)
+    assert _h.aitree_focus_depth() == 0
+    pre._contained_ai = None
