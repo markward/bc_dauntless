@@ -864,6 +864,11 @@ enum class Global : int32_t {
     // alert levels state_for compares the player's against (ShipClass.
     // RED_ALERT, YELLOW_ALERT), pushed like every constant.
     player_handle, art_dev_override, RED_ALERT, YELLOW_ALERT,
+    // sensor_media's two identity thresholds (sensor_dials, pushed on change;
+    // native App layer Stage 5b, spec B9): subsystems_hidden's
+    // `field_strength_at(obj) >= field_unknown_threshold` and
+    // `concealment >= nebula_unknown_threshold`.
+    field_unknown_threshold, nebula_unknown_threshold,
     kCount
 };
 
@@ -904,6 +909,7 @@ struct Globals {
     double SHIELD_CHARGE_PERIOD_S = 0.0;
     double POWER_INTERVAL = 0.0;
     double MIN_RESERVE_TO_HOLD_CLOAK = 0.0;
+    double field_unknown_threshold = 0.0, nebula_unknown_threshold = 0.0;
 };
 
 // THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec

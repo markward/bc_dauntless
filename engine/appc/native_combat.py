@@ -307,6 +307,12 @@ _REQUIRED_BINDINGS = (
     # FireScript's Update as a C callable (Stage 5b Task 5) and its native
     # subsystem-choice RNG draw count (B12).
     "make_fire_update", "combat_ai_fire_rng_draws",
+    # Native subsystems_hidden (Stage 5b Task 6, B9): far_tier's pushes,
+    # the C entry and its test twin, the belt-fill count.
+    "combat_field_push_tiles", "combat_field_push_belt",
+    "combat_field_clear", "combat_subsystems_hidden",
+    "combat_subsystems_hidden_native", "combat_field_counts",
+    "combat_field_reset_counts",
 )
 
 
@@ -513,6 +519,7 @@ def reset() -> None:
         _h.combat_step_reset_counts()
         _h.combat_sensor_reset_skip_counts()
         _h.fire_fallback_reset()
+        _h.combat_field_reset_counts()
         if _h.combat_k3_open():
             _h.combat_k3_abandon()
         _h.combat_k3_reset_counts()
@@ -5652,7 +5659,10 @@ def push_set_frame(pSet) -> None:
 
 
 _SENSOR_DIALS = ("sensorless_range_gu", "cloak_bubble_cap_gu",
-                 "overboost_threshold", "min_blocker_radius_gu")
+                 "overboost_threshold", "min_blocker_radius_gu",
+                 # sensor_media's identity thresholds (Stage 5b B9: the
+                 # native subsystems_hidden reads them).
+                 "field_unknown_threshold", "nebula_unknown_threshold")
 _CONSTANTS = ("CONCEAL_K", "LOCK_BREAK_T", "HYSTERESIS",
               "PROFILE_CONCEALMENT_CAP", "CLOAK_RANGE_FACTOR",
               "CLOAK_DETECTION_BASE_GU")
@@ -5739,6 +5749,38 @@ def _globals() -> dict:
     g["RED_ALERT"] = int(ShipClass.RED_ALERT)
     g["YELLOW_ALERT"] = int(ShipClass.YELLOW_ALERT)
     return g
+
+
+# ── far_tier's field inputs (Stage 5b Task 6, spec B9 / plan P1) ───────────
+#
+# The native subsystems_hidden (host_bindings.cc `fieldstr`) reads far_tier's
+# tile sources and its one-system belt cache from copies far_tier pushes at
+# every writer (_push_sources, reset, _fill_belt). Each push keeps the very
+# list object; the native side compares it with far_tier's live attribute at
+# the call, so an assignment that skipped a writer is seen as stale and
+# answered by the Python (counted). Not mirror state: pushed whether or not
+# the mirror is live. The callers swallow a failure (far_tier). Our design.
+
+def push_field_tiles(tiles) -> None:
+    """far_tier._tiles changed: the list, or None for its _UNSET."""
+    if _h is not None:
+        _h.combat_field_push_tiles(tiles)
+
+
+def push_field_belt(system: str, sources) -> None:
+    """far_tier._belt_cache[system] was filled with `sources`. The system's
+    Profile handle (its set rows' `profile`) goes with it, REF_NONE while
+    no set of the system has resolved one."""
+    if _h is not None:
+        ent = _profiles.get(system)
+        _h.combat_field_push_belt(system, REF_NONE if ent is None else ent[1],
+                                  sources)
+
+
+def clear_field() -> None:
+    """far_tier.reset: no tiles (_UNSET) and no belt."""
+    if _h is not None:
+        _h.combat_field_clear()
 
 
 @_main_or_queue("push_globals")

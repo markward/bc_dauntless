@@ -19,7 +19,11 @@ VERBATIM as of 06288ad94 (code identical at 3380656e5):
     ``_sync_fire_script_target_subsystem`` (:423);
   * engine/appc/sensor_media.py: ``medium_unknown`` / ``subsystems_hidden``;
   * engine/rocks/far_tier.py: ``source_strength`` (:404) /
-    ``field_strength_at`` (:434);
+    ``field_strength_at`` (:434); its two belt-cache fills
+    (``_belt_cache.clear(); _belt_cache[system] = ...``) became
+    ``_fill_belt(system)`` in Task 6, the live body and this one together
+    (EVOLUTION RULE): the same cache writes, plus the push of the filled
+    belt to the native subsystems_hidden;
   * engine/rocks/density.py: ``table_a`` (:61) / ``evaluate`` (:82);
   * engine/appc/ai_sensor_gate.py: ``_gated_fire_script_target_visible``
     (:208). The SDK stub it replaces is NOT copied: when the gate is not
@@ -321,8 +325,7 @@ def field_strength_at(player) -> float:
             if not system:
                 return 0.0
             if system not in _belt_cache:
-                _belt_cache.clear()
-                _belt_cache[system] = density.sources_for_system(system)
+                _fill_belt(system)
             if not _belt_cache[system]:
                 return 0.0
         pset = frames.containing_set(player)
@@ -340,8 +343,7 @@ def field_strength_at(player) -> float:
             best = max(best, source_strength(s, p, anchor))
         if system:
             if system not in _belt_cache:
-                _belt_cache.clear()
-                _belt_cache[system] = density.sources_for_system(system)
+                _fill_belt(system)
             for s in _belt_cache[system]:
                 best = max(best, source_strength(s, p, anchor))
         return best

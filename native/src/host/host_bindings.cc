@@ -37,6 +37,7 @@
 #include "dauntless/combat/beam_trace.h"
 #include "dauntless/combat/damage.h"
 #include "dauntless/combat/fire_gates.h"
+#include "dauntless/combat/field_strength.h"
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/k1_fire_control.h"
 #include "dauntless/combat/k2_beams.h"
@@ -188,6 +189,7 @@
 #include "ui_cef/cef_lifecycle.h"
 #endif
 
+#include <cerrno>
 #include <cmath>
 #include <limits>
 #include <cstdint>
@@ -198,6 +200,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <stdexcept>
 #include <string>
@@ -13972,6 +13975,970 @@ PyMethodDef rng_draws_def = {
 }  // namespace fireupd
 }  // namespace
 
+// ── subsystems_hidden native (Stage 5b, spec B9; plan Task 6, P1) ───────────
+// combat_subsystems_hidden(obj) answers sensor_media.subsystems_hidden(obj)
+// (the frozen copy is tests/helpers/fire_glue_oracle.py) for the AI's
+// target-subsystem sync, in its order:
+//   1. sensor_detection.is_hidden_by_cloak: the kernel's (sensor_detect.h),
+//      its counters bumped where the Python bumps them;
+//   2. far_tier.field_strength_at: the double port (combat field_strength.h)
+//      over far_tier's tiles and belt as far_tier last PUSHED them (every
+//      writer pushes: _push_sources, reset, _fill_belt), the viewed set and
+//      the target's set read in place (P1), each set's frame from its
+//      mirror row (`profile` identity is the frame key, `anchor` its anchor);
+//   3. `>= field_unknown_threshold` (a pushed Global);
+//   4. sensor_detection.concealment_at: the kernel's; any exception is
+//      medium_unknown's `except Exception` (log_swallowed, 0.0);
+//   5. `>= nebula_unknown_threshold`.
+// Only the viewed set's tiles exist (sensor_media.py:11-13): a target in an
+// unviewed set reads 0 -- reproduced, not fixed (spec B9).
+//
+// FALLBACKS (B13), each counted in firefb by name:
+//   hidden_target_row   the target is not a live, positioned Object row in a
+//                       set the mirror names, or native combat is off or
+//                       audited: the whole sensor_media.subsystems_hidden;
+//   hidden_view         frames.viewing_set()'s inputs are not of an exact
+//                       shape (the set manager, its rendered name, the
+//                       current game's player, a set's background model);
+//   hidden_frame_row    a set row the frame needs is unnamed or stale, or a
+//                       set flagged mapped has no profile (its frame could
+//                       be a system's the row cannot name);
+//   hidden_belt_miss    the view's system's belt is not the pushed one;
+//   hidden_source_stale far_tier's live tiles (or belt) are not the pushed
+//                       object, or a pushed source held a value with no exact
+//                       double (not an exact int within 2**53 or float);
+// the last four answer the field step with far_tier.field_strength_at.
+// A belt-cache MISS Python would fill is filled by far_tier._fill_belt (one
+// Python call, which pushes) at the point Python fills: counted
+// hidden_belt_fill (combat_field_counts), a cache fill, not a fallback (PF12).
+// Where the Python raises inside field_strength_at (FieldRaises), the
+// exception is built as CPython builds it and handed to far_tier._swallow,
+// then 0.0, as its `except` does.
+// The module state, the classes and far_tier's _UNSET are read once (engine
+// internals, B3); module globals and instance dicts are read in place at
+// each call. No App method is checked for an override (the Appc contract).
+// Our design.
+namespace {
+namespace fieldstr {
+
+namespace cb = dauntless::combat;
+using firefb::Key;
+using pyhelp::borrow;
+using pyhelp::own;
+using pyhelp::Ref;
+using pyhelp::truth;
+
+PyObject* need(PyObject* o) {
+    if (o == nullptr) throw py::error_already_set();
+    return o;
+}
+
+struct Host {
+    PyObject *nc_d, *sd_d, *sm_d, *ft_d, *game_d, *dm_d;
+    PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
+    PyObject* UNSET;
+    PyObject *s_enabled, *s_audit, *s_profiles, *s_counts, *s_native_calls, *s_fallbacks;
+    PyObject *s_py_is_hidden_by_cloak, *s_py_concealment_at, *s_concealment_at;
+    PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
+    PyObject *s_field_strength_at, *s_swallow, *s_log_swallowed, *s_current_game;
+    PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
+    PyObject *s_background_model, *s_player, *s_containing_set, *s_mapped, *s_objects;
+    PyObject *s_nslot, *s_shape, *s_sphere, *s_centre_gu, *s_normal, *s_table;
+    PyObject *s_outer_fade_gu, *s_scale_height_frac, *s_scale_height_min_gu;
+    PyObject *s_sphere_radius_gu, *s_sphere_edge_frac, *s_ctx_field, *s_ctx_conceal;
+    PyObject* one;
+};
+
+Host& host() {
+    static Host* h = [] {
+        auto* p = new Host();
+        auto intern = [](const char* s) { return need(PyUnicode_InternFromString(s)); };
+        auto module = [](const char* name) { return need(PyImport_ImportModule(name)); };  // held
+        auto globals_of = [&](const char* name) { return PyModule_GetDict(module(name)); };
+        auto cls = [&](const char* mod, const char* name) {
+            Ref m = own(PyImport_ImportModule(mod));
+            return need(PyObject_GetAttrString(m.p, name));  // held
+        };
+        p->nc_d = globals_of("engine.appc.native_combat");
+        p->sd_d = globals_of("engine.appc.sensor_detection");
+        p->sm_d = globals_of("engine.appc.sensor_media");
+        p->ft_d = globals_of("engine.rocks.far_tier");
+        p->game_d = globals_of("engine.core.game");
+        p->dm_d = globals_of("engine.dev_mode");
+        p->SetManager = cls("engine.appc.sets", "SetManager");
+        p->SetDict = cls("engine.appc.sets", "_SetDict");
+        p->SetClass = cls("engine.appc.sets", "SetClass");
+        p->BridgeSet = cls("engine.appc.bridge_set", "BridgeSet");
+        p->Game = cls("engine.core.game", "Game");
+        p->ObjectClass = cls("engine.appc.objects", "ObjectClass");
+        p->DiscSource = cls("engine.rocks.density", "DiscSource");
+        p->UNSET = need(PyDict_GetItemString(p->ft_d, "_UNSET"));
+        Py_INCREF(p->UNSET);
+        p->s_enabled = intern("_enabled");
+        p->s_audit = intern("_audit");
+        p->s_profiles = intern("_profiles");
+        p->s_counts = intern("_counts");
+        p->s_native_calls = intern("native_calls");
+        p->s_fallbacks = intern("fallbacks");
+        p->s_py_is_hidden_by_cloak = intern("_py_is_hidden_by_cloak");
+        p->s_py_concealment_at = intern("_py_concealment_at");
+        p->s_concealment_at = intern("concealment_at");
+        p->s_subsystems_hidden = intern("subsystems_hidden");
+        p->s_tiles = intern("_tiles");
+        p->s_belt_cache = intern("_belt_cache");
+        p->s_fill_belt = intern("_fill_belt");
+        p->s_field_strength_at = intern("field_strength_at");
+        p->s_swallow = intern("_swallow");
+        p->s_log_swallowed = intern("log_swallowed");
+        p->s_current_game = intern("_current_game");
+        p->s_g_kSetManager = intern("g_kSetManager");
+        p->s_rendered_set_name = intern("_rendered_set_name");
+        p->s_set_dict = intern("_set_dict");
+        p->s_bridge = intern("bridge");
+        p->s_background_model = intern("_background_model");
+        p->s_player = intern("_player");
+        p->s_containing_set = intern("_containing_set");
+        p->s_mapped = intern("_system_map_applied");   // region_hooks._FLAG_ATTR
+        p->s_objects = intern("_objects");
+        p->s_nslot = intern("_nslot");
+        p->s_shape = intern("shape");
+        p->s_sphere = intern("sphere");
+        p->s_centre_gu = intern("centre_gu");
+        p->s_normal = intern("normal");
+        p->s_table = intern("table");
+        p->s_outer_fade_gu = intern("outer_fade_gu");
+        p->s_scale_height_frac = intern("scale_height_frac");
+        p->s_scale_height_min_gu = intern("scale_height_min_gu");
+        p->s_sphere_radius_gu = intern("sphere_radius_gu");
+        p->s_sphere_edge_frac = intern("sphere_edge_frac");
+        p->s_ctx_field = intern("field_strength_at");
+        p->s_ctx_conceal = intern("sensor_media.medium_unknown concealment_at");
+        p->one = need(PyLong_FromLong(1));
+        return p;
+    }();
+    return *h;
+}
+
+// A module global, borrowed (nullptr: missing; never raises past a lookup
+// error).
+PyObject* glob(PyObject* d, PyObject* name) {
+    PyObject* v = PyDict_GetItemWithError(d, name);
+    if (v == nullptr && PyErr_Occurred()) throw py::error_already_set();
+    return v;
+}
+
+// A module global as a body reads it (NameError when missing).
+Ref global(PyObject* d, PyObject* name) {
+    PyObject* v = glob(d, name);
+    if (v == nullptr) {
+        PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
+        throw py::error_already_set();
+    }
+    return borrow(v);
+}
+
+Ref call(PyObject* fn, std::initializer_list<PyObject*> args) {
+    PyObject* a[4];
+    std::size_t n = 0;
+    for (PyObject* x : args) a[n++] = x;
+    return own(PyObject_Vectorcall(fn, a, n, nullptr));
+}
+
+// o's instance dict if it is an exact dict, read in place (built when the
+// object has none yet: reading `__dict__` builds it in Python too).
+Ref dict_of(PyObject* o) {
+    if (PyObject* d = k0_dict_of(o)) return borrow(d);
+    PyObject* d = PyObject_GenericGetDict(o, nullptr);
+    if (d == nullptr) {
+        PyErr_Clear();
+        return Ref();
+    }
+    Ref r(d);
+    if (!PyDict_CheckExact(d)) return Ref();
+    return r;
+}
+
+// d[name], borrowed, or nullptr.
+PyObject* item(PyObject* d, PyObject* name) {
+    PyObject* v = PyDict_GetItemWithError(d, name);
+    if (v == nullptr && PyErr_Occurred()) throw py::error_already_set();
+    return v;
+}
+
+// `obj.__dict__["_nslot"]` naming a row of `kind`: its handle, else -1.
+std::int64_t row_of(PyObject* obj, cb::Kind kind) {
+    Ref d = dict_of(obj);
+    if (d.p == nullptr) return -1;
+    PyObject* s = item(d.p, host().s_nslot);
+    if (s == nullptr || !PyLong_CheckExact(s)) return -1;
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
+    if (overflow != 0 || v < 0) {
+        PyErr_Clear();
+        return -1;
+    }
+    return (v >> 60) == static_cast<long long>(kind) ? v : -1;
+}
+
+// ── far_tier's pushed inputs ────────────────────────────────────────────────
+
+// A Python number as far_tier's arithmetic reads it: an exact float, or an
+// exact int within +-2**53 (so its int arithmetic and the double arithmetic
+// round alike).
+bool number(PyObject* v, double* out) {
+    if (PyFloat_CheckExact(v)) {
+        *out = PyFloat_AS_DOUBLE(v);
+        return true;
+    }
+    if (PyLong_CheckExact(v)) {
+        int overflow = 0;
+        const long long i = PyLong_AsLongLongAndOverflow(v, &overflow);
+        if (overflow != 0 || (i == -1 && PyErr_Occurred())) {
+            PyErr_Clear();
+            return false;
+        }
+        constexpr long long kExact = 1LL << 53;
+        if (i > kExact || i < -kExact) return false;
+        *out = static_cast<double>(i);
+        return true;
+    }
+    return false;
+}
+
+// An exact tuple or list of exactly `n` numbers.
+bool numbers(PyObject* seq, std::size_t n, double* out) {
+    if (!PyTuple_CheckExact(seq) && !PyList_CheckExact(seq)) return false;
+    if (static_cast<std::size_t>(PySequence_Fast_GET_SIZE(seq)) != n) return false;
+    PyObject** items = PySequence_Fast_ITEMS(seq);
+    for (std::size_t i = 0; i < n; ++i)
+        if (!number(items[i], &out[i])) return false;
+    return true;
+}
+
+// One density.DiscSource as source_strength reads it, or false.
+bool parse_source(PyObject* src, cb::FieldSource* out) {
+    Host& h = host();
+    if (Py_TYPE(src) != reinterpret_cast<PyTypeObject*>(h.DiscSource)) return false;
+    Ref d = dict_of(src);
+    if (d.p == nullptr) return false;
+    auto field = [&](PyObject* name) { return item(d.p, name); };
+    PyObject* shape = field(h.s_shape);
+    if (shape == nullptr || !PyUnicode_CheckExact(shape)) return false;
+    double c[3];
+    PyObject* centre = field(h.s_centre_gu);
+    if (centre == nullptr || !numbers(centre, 3, c)) return false;
+    out->cx = c[0];
+    out->cy = c[1];
+    out->cz = c[2];
+    const int sphere = PyUnicode_Compare(shape, h.s_sphere);
+    if (sphere == -1 && PyErr_Occurred()) throw py::error_already_set();
+    out->sphere = sphere == 0;
+    if (out->sphere) {
+        PyObject* r = field(h.s_sphere_radius_gu);
+        PyObject* e = field(h.s_sphere_edge_frac);
+        return r != nullptr && e != nullptr && number(r, &out->radius) &&
+               number(e, &out->edge_frac);
+    }
+    double n[3];
+    PyObject* normal = field(h.s_normal);
+    if (normal == nullptr || !numbers(normal, 3, n)) return false;
+    out->nx = n[0];
+    out->ny = n[1];
+    out->nz = n[2];
+    for (auto [name, dst] : {std::pair{h.s_outer_fade_gu, &out->outer_fade_gu},
+                             std::pair{h.s_scale_height_frac, &out->scale_height_frac},
+                             std::pair{h.s_scale_height_min_gu, &out->scale_height_min_gu}}) {
+        PyObject* v = field(name);
+        if (v == nullptr || !number(v, dst)) return false;
+    }
+    PyObject* table = field(h.s_table);
+    if (table == nullptr || (!PyTuple_CheckExact(table) && !PyList_CheckExact(table)))
+        return false;
+    const Py_ssize_t rows = PySequence_Fast_GET_SIZE(table);
+    out->table.clear();
+    out->table.reserve(static_cast<std::size_t>(rows));
+    for (Py_ssize_t i = 0; i < rows; ++i) {
+        double row[2];
+        if (!numbers(PySequence_Fast_ITEMS(table)[i], 2, row)) return false;
+        out->table.push_back({row[0], row[1]});
+    }
+    return true;
+}
+
+// A pushed list of sources: the list object and its members (held, so an
+// identity compare can never meet a reused address), and what they parsed to
+// (`ok` false: a member with no exact native value).
+struct Sources {
+    PyObject* obj = nullptr;
+    std::vector<PyObject*> members;
+    bool ok = true;
+    std::vector<cb::FieldSource> parsed;
+
+    void reset() {
+        Py_CLEAR(obj);
+        for (PyObject* o : members) Py_DECREF(o);
+        members.clear();
+        parsed.clear();
+        ok = true;
+    }
+
+    // Store `seq` (an exact list or tuple; anything else stores ok = false).
+    void store(PyObject* seq) {
+        reset();
+        obj = Py_NewRef(seq);
+        if (!PyTuple_CheckExact(seq) && !PyList_CheckExact(seq)) {
+            ok = false;
+            return;
+        }
+        const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+        for (Py_ssize_t i = 0; i < n; ++i) members.push_back(Py_NewRef(PySequence_Fast_ITEMS(seq)[i]));
+        for (PyObject* m : members) {
+            cb::FieldSource s;
+            if (!parse_source(m, &s)) {
+                ok = false;
+                parsed.clear();
+                return;
+            }
+            parsed.push_back(std::move(s));
+        }
+    }
+
+    // `live` is the pushed object, its members unchanged.
+    bool matches(PyObject* live) const {
+        if (live != obj || obj == nullptr) return false;
+        if (!PyTuple_CheckExact(live) && !PyList_CheckExact(live)) return false;
+        const Py_ssize_t n = PySequence_Fast_GET_SIZE(live);
+        if (static_cast<std::size_t>(n) != members.size()) return false;
+        for (Py_ssize_t i = 0; i < n; ++i)
+            if (PySequence_Fast_ITEMS(live)[i] != members[static_cast<std::size_t>(i)])
+                return false;
+        return true;
+    }
+};
+
+struct State {
+    bool tiles_unset = true;   // far_tier._tiles is _UNSET (None pushed)
+    Sources tiles;
+    PyObject* belt_system = nullptr;   // str, held; nullptr: no belt pushed
+    std::int64_t belt_profile = -1;
+    Sources belt;
+    std::uint64_t belt_fills = 0;
+
+    void clear() {
+        tiles_unset = true;
+        tiles.reset();
+        Py_CLEAR(belt_system);
+        belt_profile = -1;
+        belt.reset();
+    }
+};
+
+State& state() {
+    static State* s = new State();
+    return *s;
+}
+
+// ── The view (P1: read in place) ────────────────────────────────────────────
+
+bool is_type(PyObject* o, PyObject* cls) {
+    return Py_TYPE(o) == reinterpret_cast<PyTypeObject*>(cls);
+}
+
+bool is_sub(PyObject* o, PyObject* cls) {
+    return PyType_IsSubtype(Py_TYPE(o), reinterpret_cast<PyTypeObject*>(cls)) != 0;
+}
+
+// frames.is_space_scene(s) for a set the manager holds; nullopt: not
+// answered here.
+std::optional<bool> is_space_scene(Host& h, PyObject* s, PyObject* sets) {
+    if (!is_sub(s, h.SetClass)) return false;
+    if (is_sub(s, h.BridgeSet)) return false;
+    if (!is_type(s, h.SetClass)) return std::nullopt;
+    // App.g_kSetManager._sets.get("bridge") is pSet
+    if (item(sets, h.s_bridge) == s) return false;
+    // GetBackgroundModelNIF() is None: bm = getattr(self, "_background_model",
+    // None); bm[0] if bm else None.
+    Ref d = dict_of(s);
+    if (d.p == nullptr) return std::nullopt;
+    PyObject* bm = item(d.p, h.s_background_model);
+    if (bm == nullptr || bm == Py_None) return true;
+    if (!PyTuple_CheckExact(bm)) return std::nullopt;
+    if (PyTuple_GET_SIZE(bm) == 0) return true;
+    return PyTuple_GET_ITEM(bm, 0) == Py_None;
+}
+
+// frames.viewing_set(): a borrowed set (None for none), held alive by the
+// manager, the game or the player that names it; nullptr: an input is not of
+// an exact shape, or reading App.g_kSetManager raised (hidden_view: the
+// Python then raises inside field_strength_at's `try`, as it would).
+PyObject* viewing_set_in_place(Host& h);
+
+PyObject* viewing_set(Host& h) {
+    try {
+        return viewing_set_in_place(h);
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        return nullptr;
+    }
+}
+
+PyObject* viewing_set_in_place(Host& h) {
+    Ref app = k1session::import_app(k1session::host());
+    Ref mgr = own(PyObject_GetAttr(app.p, h.s_g_kSetManager));
+    if (!is_type(mgr.p, h.SetManager)) return nullptr;
+    Ref md = dict_of(mgr.p);
+    if (md.p == nullptr) return nullptr;
+    PyObject* name = item(md.p, h.s_rendered_set_name);
+    PyObject* sets = item(md.p, h.s_set_dict);    // the _sets property's dict
+    if (name == nullptr || sets == nullptr || !is_type(sets, h.SetDict)) return nullptr;
+    // get_explicit_rendered_set(): None for no name, else _sets.get(name)
+    if (name != Py_None) {
+        if (!PyUnicode_CheckExact(name)) return nullptr;
+        if (PyObject* s = item(sets, name)) {
+            const std::optional<bool> space = is_space_scene(h, s, sets);
+            if (!space) return nullptr;
+            if (*space) return s;
+        }
+    }
+    // ship_iter.active_set(): App.Game_GetCurrentPlayer(), its set
+    PyObject* g = item(h.game_d, h.s_current_game);
+    if (g == nullptr) return nullptr;
+    if (g == Py_None) return Py_None;
+    if (!is_type(g, h.Game)) return nullptr;
+    Ref gd = dict_of(g);
+    if (gd.p == nullptr) return nullptr;
+    PyObject* player = item(gd.p, h.s_player);
+    if (player == nullptr) return nullptr;
+    if (player == Py_None) return Py_None;
+    // player.GetContainingSet(): ObjectClass's getter reads the
+    // `_containing_set` slot, the instance dict's value.
+    if (!is_sub(player, h.ObjectClass)) return nullptr;
+    Ref pd = dict_of(player);
+    if (pd.p == nullptr) return nullptr;
+    PyObject* s = item(pd.p, h.s_containing_set);
+    if (s == nullptr) return nullptr;
+    if (s == Py_None) return Py_None;
+    // `pSet is not None and hasattr(pSet, "_objects")`
+    if (!is_sub(s, h.SetClass)) return nullptr;
+    Ref sd = dict_of(s);
+    if (sd.p == nullptr || item(sd.p, h.s_objects) == nullptr) return nullptr;
+    return s;
+}
+
+// ── Frames from the set rows ────────────────────────────────────────────────
+
+struct Frame {
+    bool system = false;        // frame_for's system is not None
+    std::int64_t profile = -1;  // its key (the Profile handle)
+    double anchor[3] = {0.0, 0.0, 0.0};
+};
+
+// frame_for(view) from the view's row; nullopt: hidden_frame_row.
+std::optional<Frame> view_frame(Host& h, PyObject* view, std::int64_t vh) {
+    Frame f;
+    if (view == Py_None) return f;
+    const cb::Mirror& m = cb::mirror();
+    const cb::SetRow* row = m.set(vh);
+    if (row == nullptr || row->profile == cb::kRefUnrepresentable) return std::nullopt;
+    if (row->profile == -1) {
+        // Unmapped, or mapped with no profile: only the region hook's flag
+        // tells (region_hooks.is_mapped); the second's frame may be a
+        // system's, which the row cannot name.
+        Ref d = dict_of(view);
+        if (d.p == nullptr) return std::nullopt;
+        PyObject* flag = item(d.p, h.s_mapped);
+        if (flag != nullptr && flag != Py_False) return std::nullopt;
+        return f;
+    }
+    if (m.profile(row->profile) == nullptr) return std::nullopt;
+    f.system = true;
+    f.profile = row->profile;
+    for (int i = 0; i < 3; ++i) f.anchor[i] = row->anchor[i];
+    return f;
+}
+
+// ── The belt ────────────────────────────────────────────────────────────────
+
+// Python raised (FieldRaises) or the fill raised: answered 0.0 after
+// far_tier._swallow("field_strength_at", exc), as its `except` does.
+struct Swallowed {};
+
+void swallow(Host& h, PyObject* exc) {
+    Ref fn = global(h.ft_d, h.s_swallow);
+    call(fn.p, {h.s_ctx_field, exc});
+}
+
+void swallow_raise(Host& h, const cb::FieldRaises& e) {
+    if (e.kind == cb::FieldRaises::Kind::Overflow) {
+        errno = ERANGE;   // CPython's float_pow: PyErr_SetFromErrno(OverflowError)
+        PyErr_SetFromErrno(PyExc_OverflowError);
+    } else {
+        PyErr_SetString(PyExc_ZeroDivisionError, "float division by zero");
+    }
+    py::error_already_set err;
+    swallow(h, err.value().ptr());
+}
+
+// The system name whose frame key is `profile`: the pushed belt's, else
+// native_combat._profiles' (system -> (Profile, handle)); nullptr: none.
+PyObject* system_named(Host& h, std::int64_t profile) {
+    State& st = state();
+    if (st.belt_system != nullptr && st.belt_profile == profile) return st.belt_system;
+    PyObject* profiles = glob(h.nc_d, h.s_profiles);
+    if (profiles == nullptr || !PyDict_CheckExact(profiles)) return nullptr;
+    Py_ssize_t pos = 0;
+    PyObject *k, *v;
+    while (PyDict_Next(profiles, &pos, &k, &v)) {
+        if (!PyUnicode_CheckExact(k) || !PyTuple_CheckExact(v) || PyTuple_GET_SIZE(v) != 2)
+            continue;
+        PyObject* ph = PyTuple_GET_ITEM(v, 1);
+        if (!PyLong_CheckExact(ph)) continue;
+        int overflow = 0;
+        const long long x = PyLong_AsLongLongAndOverflow(ph, &overflow);
+        if (overflow == 0 && x == profile) return k;
+        PyErr_Clear();
+    }
+    return nullptr;
+}
+
+// `if system not in _belt_cache: <fill>` then `_belt_cache[system]`, for the
+// view's system (frame key `profile`): the pushed belt's sources, or the
+// fallback key. Throws Swallowed where the fill raised.
+std::variant<const std::vector<cb::FieldSource>*, Key> belt_for(Host& h, std::int64_t profile) {
+    State& st = state();
+    PyObject* name = system_named(h, profile);
+    if (name == nullptr) return Key::hidden_belt_miss;
+    Ref keep = borrow(name);
+    PyObject* cache = glob(h.ft_d, h.s_belt_cache);
+    if (cache == nullptr || !PyDict_CheckExact(cache)) return Key::hidden_belt_miss;
+    PyObject* belt = item(cache, name);
+    if (belt == nullptr) {
+        // far_tier fills here (one system): _fill_belt clears, fills, pushes.
+        ++st.belt_fills;
+        try {
+            Ref fill = global(h.ft_d, h.s_fill_belt);
+            call(fill.p, {name});
+        } catch (py::error_already_set& e) {
+            if (!e.matches(PyExc_Exception)) throw;
+            swallow(h, e.value().ptr());
+            throw Swallowed{};
+        }
+        cache = glob(h.ft_d, h.s_belt_cache);
+        if (cache == nullptr || !PyDict_CheckExact(cache)) return Key::hidden_belt_miss;
+        belt = item(cache, name);
+        if (belt == nullptr) return Key::hidden_belt_miss;
+    }
+    if (st.belt_system == nullptr) return Key::hidden_belt_miss;
+    const int same = PyUnicode_Compare(name, st.belt_system);
+    if (same == -1 && PyErr_Occurred()) throw py::error_already_set();
+    if (same != 0 || !st.belt.matches(belt)) return Key::hidden_belt_miss;
+    if (!st.belt.ok) return Key::hidden_source_stale;
+    return &st.belt.parsed;
+}
+
+// ── The target ──────────────────────────────────────────────────────────────
+
+// What the target is, read once: its Object row and its containing set.
+struct Target {
+    std::int64_t row = -1;
+    PyObject* pset = Py_None;   // borrowed: the target's `_containing_set`
+    std::int64_t pset_row = -1;
+};
+
+// The target answers natively (else hidden_target_row): native combat on
+// and not audited (is_hidden_by_cloak / concealment_at take the kernel), a
+// live, positioned Object row, a containing set the mirror names.
+bool target_ok(Host& h, PyObject* obj, Target* t) {
+    if (glob(h.nc_d, h.s_enabled) != Py_True || glob(h.nc_d, h.s_audit) != Py_False) return false;
+    if (!is_sub(obj, h.ObjectClass)) return false;
+    t->row = row_of(obj, cb::Kind::Object);
+    const cb::Mirror& m = cb::mirror();
+    const cb::ObjectRow* o = t->row < 0 ? nullptr : m.object(t->row);
+    if (o == nullptr || !startfire::xform_ok(m, *o)) return false;
+    Ref d = dict_of(obj);
+    if (d.p == nullptr) return false;
+    PyObject* s = item(d.p, h.s_containing_set);
+    if (s == nullptr) return false;
+    t->pset = s;
+    if (s == Py_None) return o->_containing_set == -1;
+    t->pset_row = row_of(s, cb::Kind::Set);
+    return t->pset_row >= 0 && m.set(t->pset_row) != nullptr && o->_containing_set == t->pset_row;
+}
+
+// ── field_strength_at ───────────────────────────────────────────────────────
+
+cb::SumRule sum_rule() {
+#if PY_VERSION_HEX >= 0x030C0000
+    return cb::SumRule::Py312;
+#else
+    return cb::SumRule::Py311;
+#endif
+}
+
+// far_tier.field_strength_at(obj) for a target_ok target, statement for
+// statement: the answer in *out, or the fallback key (nothing answered).
+std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
+    State& st = state();
+    PyObject* view = viewing_set(h);
+    if (view == nullptr) return Key::hidden_view;
+    Ref keep_view = borrow(view);
+    // `_tiles if _tiles is not _UNSET else []`
+    PyObject* live = glob(h.ft_d, h.s_tiles);
+    if (live == nullptr) return Key::hidden_source_stale;
+    std::span<const cb::FieldSource> tiles;
+    if (live == h.UNSET) {
+        if (!st.tiles_unset) return Key::hidden_source_stale;
+    } else {
+        if (st.tiles_unset || !st.tiles.matches(live) || !st.tiles.ok)
+            return Key::hidden_source_stale;
+        tiles = st.tiles.parsed;
+    }
+    std::int64_t vh = -1;
+    if (view != Py_None) {
+        vh = row_of(view, cb::Kind::Set);
+        if (vh < 0 || cb::mirror().set(vh) == nullptr) return Key::hidden_frame_row;
+    }
+    const std::optional<Frame> frame = view_frame(h, view, vh);
+    if (!frame) return Key::hidden_frame_row;
+    try {
+        if (tiles.empty()) {
+            if (!frame->system) {
+                *out = 0.0;
+                return std::nullopt;
+            }
+            auto belt = belt_for(h, frame->profile);
+            if (const Key* why = std::get_if<Key>(&belt)) return *why;
+            if (std::get<0>(belt)->empty()) {
+                *out = 0.0;
+                return std::nullopt;
+            }
+        }
+        // loc = player.GetWorldLocation(); p = (loc.x, loc.y, loc.z)
+        const auto& pose = cb::combat_pose(cb::mirror(), t.row);
+        double p[3] = {pose.pos[0], pose.pos[1], pose.pos[2]};
+        if (t.pset != Py_None && t.pset != view) {
+            // off = frames.offset_between(view, pset); None -> 0.0
+            if (!frame->system) {
+                *out = 0.0;
+                return std::nullopt;
+            }
+            const cb::Mirror& m = cb::mirror();
+            const cb::SetRow* row = m.set(t.pset_row);
+            if (row == nullptr || row->profile == cb::kRefUnrepresentable) return Key::hidden_frame_row;
+            // -1: an unmapped set, or a system without a profile, never the
+            // view's (its map has one): another frame.
+            if (row->profile == -1 || row->profile != frame->profile) {
+                *out = 0.0;
+                return std::nullopt;
+            }
+            if (m.profile(row->profile) == nullptr) return Key::hidden_frame_row;
+            const double set_anchor[3] = {row->anchor[0], row->anchor[1], row->anchor[2]};
+            double q[3];
+            cb::field_view_point(p, frame->anchor, set_anchor, q);
+            for (int i = 0; i < 3; ++i) p[i] = q[i];
+        }
+        const double zero[3] = {0.0, 0.0, 0.0};
+        const double* anchor = frame->system ? frame->anchor : zero;
+        double best = 0.0;
+        try {
+            best = cb::fold_strength(best, tiles, p, anchor, sum_rule());
+        } catch (const cb::FieldRaises& e) {
+            swallow_raise(h, e);
+            *out = 0.0;
+            return std::nullopt;
+        }
+        if (frame->system) {
+            auto belt = belt_for(h, frame->profile);
+            if (const Key* why = std::get_if<Key>(&belt)) return *why;
+            try {
+                best = cb::fold_strength(best, *std::get<0>(belt), p, anchor, sum_rule());
+            } catch (const cb::FieldRaises& e) {
+                swallow_raise(h, e);
+                *out = 0.0;
+                return std::nullopt;
+            }
+        }
+        *out = best;
+        return std::nullopt;
+    } catch (const Swallowed&) {
+        *out = 0.0;
+        return std::nullopt;
+    }
+}
+
+// ── subsystems_hidden ───────────────────────────────────────────────────────
+
+void bump(Host& h, PyObject* key) {
+    Ref counts = global(h.nc_d, h.s_counts);
+    Ref cur = own(PyObject_GetItem(counts.p, key));
+    Ref next = own(PyNumber_InPlaceAdd(cur.p, h.one));
+    if (PyObject_SetItem(counts.p, key, next.p) < 0) throw py::error_already_set();
+}
+
+// A kernel call's ValueError (pybind's translation of these): the Python's
+// `except ValueError` fallback.
+template <class F>
+std::optional<decltype(std::declval<F>()())> kernel_or_value_error(F&& f) {
+    try {
+        return f();
+    } catch (const std::invalid_argument&) {
+    } catch (const std::domain_error&) {
+    } catch (const std::length_error&) {
+    } catch (const std::range_error&) {
+    }
+    return std::nullopt;
+}
+
+// `x >= threshold` for a value the Python returned.
+bool at_least(PyObject* x, double threshold) {
+    Ref t = own(PyFloat_FromDouble(threshold));
+    const int r = PyObject_RichCompareBool(x, t.p, Py_GE);
+    if (r < 0) throw py::error_already_set();
+    return r == 1;
+}
+
+// medium_unknown's concealment step: sensor_detection.concealment_at(obj)
+// inside `except Exception: log_swallowed(...); 0.0`; then `>= threshold`.
+bool concealed(Host& h, PyObject* obj, const Target& t, double threshold) {
+    auto swallowed = [&](py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        Ref fn = global(h.dm_d, h.s_log_swallowed);
+        call(fn.p, {h.s_ctx_conceal, e.value().ptr()});
+        return 0.0 >= threshold;
+    };
+    try {
+        if (glob(h.nc_d, h.s_enabled) == Py_True && glob(h.nc_d, h.s_audit) == Py_False &&
+            cb::mirror().object(t.row) != nullptr) {
+            // concealment_at: _nc._h.combat_concealment_at(a, _nc.now())
+            const double now = k1session::drift_now(k1session::host());
+            std::optional<double> c;
+            try {
+                c = kernel_or_value_error([&] { return cb::concealment_at(cb::mirror(), t.row, now); });
+            } catch (...) {
+                k1session::rethrow_as_python();   // the binding's other errors
+            }
+            if (c) {
+                bump(h, h.s_native_calls);
+                return *c >= threshold;
+            }
+            bump(h, h.s_fallbacks);
+            Ref fn = global(h.sd_d, h.s_py_concealment_at);
+            return at_least(call(fn.p, {obj}).p, threshold);
+        }
+        Ref fn = global(h.sd_d, h.s_concealment_at);
+        return at_least(call(fn.p, {obj}).p, threshold);
+    } catch (py::error_already_set& e) {
+        return swallowed(e);
+    }
+}
+
+// sensor_media.subsystems_hidden(obj). `probe`: nullopt where a fallback
+// would be taken, and none is taken or counted (the test binding).
+std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
+    Host& h = host();
+    Target t;
+    if (!target_ok(h, obj, &t)) {
+        if (probe) return std::nullopt;
+        firefb::count(Key::hidden_target_row);
+        Ref fn = global(h.sm_d, h.s_subsystems_hidden);
+        return truth(call(fn.p, {obj}).p);
+    }
+    // sensor_detection.is_hidden_by_cloak(obj)
+    std::optional<bool> cloaked;
+    try {
+        cloaked = kernel_or_value_error([&] { return cb::is_hidden_by_cloak(cb::mirror(), t.row); });
+    } catch (...) {
+        k1session::rethrow_as_python();
+    }
+    if (cloaked) {
+        bump(h, h.s_native_calls);
+    } else {
+        bump(h, h.s_fallbacks);
+        Ref fn = global(h.sd_d, h.s_py_is_hidden_by_cloak);
+        cloaked = truth(call(fn.p, {obj}).p);
+    }
+    if (*cloaked) return true;
+    // medium_unknown: field_strength_at(obj) >= field_unknown_threshold
+    const cb::Globals& g = cb::mirror().globals();
+    double fs = 0.0;
+    if (const std::optional<Key> why = field_strength(h, t, &fs)) {
+        if (probe) return std::nullopt;
+        firefb::count(*why);
+        Ref fn = global(h.ft_d, h.s_field_strength_at);
+        if (at_least(call(fn.p, {obj}).p, g.field_unknown_threshold)) return true;
+    } else if (fs >= g.field_unknown_threshold) {
+        return true;
+    }
+    return concealed(h, obj, t, g.nebula_unknown_threshold);
+}
+
+// ── Bindings ────────────────────────────────────────────────────────────────
+
+template <class F>
+PyObject* boundary(F&& f) {
+    try {
+        return f();
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    } catch (...) {
+        py::detail::try_translate_exceptions();
+        return nullptr;
+    }
+}
+
+PyObject* push_tiles_fn(PyObject*, PyObject* tiles) {
+    return boundary([&]() -> PyObject* {
+        State& st = state();
+        if (tiles == Py_None) {
+            st.tiles_unset = true;
+            st.tiles.reset();
+        } else {
+            st.tiles_unset = false;
+            st.tiles.store(tiles);
+        }
+        Py_RETURN_NONE;
+    });
+}
+
+PyObject* push_belt_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3) {
+        PyErr_Format(PyExc_TypeError, "combat_field_push_belt() takes 3 arguments (%zd given)", nargs);
+        return nullptr;
+    }
+    return boundary([&]() -> PyObject* {
+        if (!PyUnicode_CheckExact(args[0])) {
+            PyErr_SetString(PyExc_TypeError, "combat_field_push_belt: system must be a str");
+            return nullptr;
+        }
+        const long long ph = PyLong_AsLongLong(args[1]);
+        if (ph == -1 && PyErr_Occurred()) return nullptr;
+        State& st = state();
+        Py_XSETREF(st.belt_system, Py_NewRef(args[0]));
+        st.belt_profile = ph;
+        st.belt.store(args[2]);
+        Py_RETURN_NONE;
+    });
+}
+
+PyObject* clear_fn(PyObject*, PyObject*) {
+    state().clear();
+    Py_RETURN_NONE;
+}
+
+PyObject* counts_fn(PyObject*, PyObject*) {
+    return Py_BuildValue("{s:K}", "hidden_belt_fill",
+                         static_cast<unsigned long long>(state().belt_fills));
+}
+
+PyObject* reset_counts_fn(PyObject*, PyObject*) {
+    state().belt_fills = 0;
+    Py_RETURN_NONE;
+}
+
+PyObject* sources_dump(const Sources& s) {
+    PyObject* out = PyList_New(0);
+    if (out == nullptr) return nullptr;
+    for (const cb::FieldSource& f : s.parsed) {
+        PyObject* table = PyList_New(0);
+        for (const auto& r : f.table) {
+            PyObject* row = Py_BuildValue("(dd)", r[0], r[1]);
+            PyList_Append(table, row);
+            Py_DECREF(row);
+        }
+        PyObject* d = Py_BuildValue(
+            "{s:O,s:(ddd),s:d,s:d,s:(ddd),s:d,s:d,s:d,s:N}", "sphere",
+            f.sphere ? Py_True : Py_False, "centre", f.cx, f.cy, f.cz, "radius", f.radius,
+            "edge_frac", f.edge_frac, "normal", f.nx, f.ny, f.nz, "outer_fade_gu",
+            f.outer_fade_gu, "scale_height_frac", f.scale_height_frac, "scale_height_min_gu",
+            f.scale_height_min_gu, "table", table);
+        if (d == nullptr || PyList_Append(out, d) < 0) {
+            Py_XDECREF(d);
+            Py_DECREF(out);
+            return nullptr;
+        }
+        Py_DECREF(d);
+    }
+    return out;
+}
+
+PyObject* dump_fn(PyObject*, PyObject*) {
+    const State& st = state();
+    PyObject* tiles = st.tiles_unset ? Py_None : st.tiles.obj;
+    PyObject* belt = st.belt.obj != nullptr ? st.belt.obj : Py_None;
+    PyObject* system = st.belt_system != nullptr ? st.belt_system : Py_None;
+    return Py_BuildValue("{s:O,s:O,s:N,s:O,s:L,s:O,s:O,s:N}", "tiles", tiles, "tiles_ok",
+                         st.tiles.ok ? Py_True : Py_False, "tiles_parsed", sources_dump(st.tiles),
+                         "belt_system", system, "belt_profile",
+                         static_cast<long long>(st.belt_profile), "belt", belt, "belt_ok",
+                         st.belt.ok ? Py_True : Py_False, "belt_parsed", sources_dump(st.belt));
+}
+
+PyObject* hidden_fn(PyObject*, PyObject* obj) {
+    return boundary([&]() -> PyObject* {
+        nativectx::Scope scope(nativectx::kEngine);
+        return PyBool_FromLong(*subsystems_hidden(obj, false));
+    });
+}
+
+PyObject* hidden_native_fn(PyObject*, PyObject* obj) {
+    return boundary([&]() -> PyObject* {
+        nativectx::Scope scope(nativectx::kEngine);
+        const std::optional<bool> r = subsystems_hidden(obj, true);
+        if (!r) Py_RETURN_NONE;
+        return PyBool_FromLong(*r);
+    });
+}
+
+PyObject* field_native_fn(PyObject*, PyObject* obj) {
+    return boundary([&]() -> PyObject* {
+        Host& h = host();
+        Target t;
+        if (!target_ok(h, obj, &t)) Py_RETURN_NONE;
+        double fs = 0.0;
+        if (field_strength(h, t, &fs)) Py_RETURN_NONE;
+        return PyFloat_FromDouble(fs);
+    });
+}
+
+PyMethodDef push_tiles_def = {
+    "combat_field_push_tiles", &push_tiles_fn, METH_O,
+    "combat_field_push_tiles(tiles): far_tier._tiles changed (a list of DiscSources, kept "
+    "by identity; None for _UNSET)."};
+PyMethodDef push_belt_def = {
+    "combat_field_push_belt",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&push_belt_fn)), METH_FASTCALL,
+    "combat_field_push_belt(system, profile_handle, sources): far_tier._belt_cache[system] "
+    "was filled with `sources` (kept by identity); profile_handle is native_combat."
+    "_profiles[system][1], or REF_NONE."};
+PyMethodDef clear_def = {"combat_field_clear", &clear_fn, METH_NOARGS,
+                         "combat_field_clear(): far_tier.reset: no tiles (_UNSET), no belt."};
+PyMethodDef counts_def = {
+    "combat_field_counts", &counts_fn, METH_NOARGS,
+    "combat_field_counts() -> {\"hidden_belt_fill\": n}: belt-cache fills the native "
+    "subsystems_hidden made (one far_tier._fill_belt call each; not a fallback, PF12)."};
+PyMethodDef reset_counts_def = {"combat_field_reset_counts", &reset_counts_fn, METH_NOARGS,
+                                "combat_field_reset_counts(): zero combat_field_counts()."};
+PyMethodDef dump_def = {
+    "combat_field_dump", &dump_fn, METH_NOARGS,
+    "combat_field_dump() -> dict: the pushed tiles and belt (the objects themselves, "
+    "whether they parsed, and what to). For tests."};
+PyMethodDef hidden_def = {
+    "combat_subsystems_hidden", &hidden_fn, METH_O,
+    "combat_subsystems_hidden(obj) -> bool: sensor_media.subsystems_hidden(obj), native, "
+    "with its counted fallbacks (spec B9, B13)."};
+PyMethodDef hidden_native_def = {
+    "combat_subsystems_hidden_native", &hidden_native_fn, METH_O,
+    "combat_subsystems_hidden_native(obj) -> bool | None: as combat_subsystems_hidden, "
+    "None where a fallback would be taken (none is taken or counted). For tests."};
+PyMethodDef field_native_def = {
+    "combat_field_strength_native", &field_native_fn, METH_O,
+    "combat_field_strength_native(obj) -> float | None: far_tier.field_strength_at(obj) "
+    "natively, None where subsystems_hidden would fall back. For tests."};
+
+}  // namespace fieldstr
+}  // namespace
+
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
@@ -19806,6 +20773,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                              &nativectx::native_context_def, &startfire::install_def,
                              &startfire::test_kind_of_def, &firefb::counts_def,
                              &firefb::reset_def, &fireupd::make_def, &fireupd::rng_draws_def})
+        m.add_object(def->ml_name,
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         def, nullptr, m.attr("__name__").ptr())));
+    // Native subsystems_hidden and far_tier's field pushes (Stage 5b Task
+    // 6, spec B9).
+    for (PyMethodDef* def : {&fieldstr::push_tiles_def, &fieldstr::push_belt_def,
+                             &fieldstr::clear_def, &fieldstr::counts_def,
+                             &fieldstr::reset_counts_def, &fieldstr::dump_def,
+                             &fieldstr::hidden_def, &fieldstr::hidden_native_def,
+                             &fieldstr::field_native_def})
         m.add_object(def->ml_name,
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          def, nullptr, m.attr("__name__").ptr())));
