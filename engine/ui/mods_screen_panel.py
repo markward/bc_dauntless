@@ -3,7 +3,8 @@
 Every decision is here; the CEF page (js/mods_screen.js) renders the payload
 and reports clicks and committed text. Two modes:
   gate -- incomplete mod ships are editable rows; Continue writes them.
-  home -- every mod ship read-only; Play boots (the future mod manager's home).
+  home -- every mod ship editable; Play boots, writing only the ships changed
+          since the screen opened ("Save and Play"; spec 2026-11-16).
 """
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ _INTROS = {
     "gate": ("These ships come from mods that don't say which era, role or species "
              "they belong to. Fill in the missing details once. Your answers are "
              "saved into each mod's own folder, so you won't be asked again."),
-    "home": "Every ship your installed mods add, and the details Dauntless uses for it.",
+    "home": ("Every ship your installed mods add. Click any detail to change it; your "
+             "changes are saved into each mod's folder when you press Save and Play."),
 }
 
 
@@ -58,7 +60,9 @@ class ModsScreenPanel(Panel):
         suggest = suggest or catalog.suggestions
         self._rows = []
         for r in editable:
-            answers = dict(suggest(r))
+            # Home rows are complete ships: a suggestion (e.g. variant_of from
+            # sub_menu) would make merely opening the screen count as a change.
+            answers = {} if mode == "home" else dict(suggest(r))
             answers.update(r.values)
             if r.variant_of:
                 answers["variant_of"] = r.variant_of
@@ -71,6 +75,13 @@ class ModsScreenPanel(Panel):
         self._error = error
         self._blocked = list(blocked)
         self._last_pushed: Optional[str] = None
+        self._dirty = True                  # snapshot needs rebuilding
+        self._unsynced: set = set()         # files a FAILED write batch attempted
+        self._opening = self._write_answers_all()
+        # Mods shown expanded. Collapsed by default; a lone mod starts open,
+        # and _snapshot opens (for good) any mod with a row needing details.
+        mods = {r.record.mod for r in self._rows}
+        self._open: set = set(mods) if len(mods) == 1 else set()
         self.visible = True
 
     # ── Panel contract ──────────────────────────────────────────────────
@@ -87,12 +98,19 @@ class ModsScreenPanel(Panel):
     def invalidate(self) -> None:
         super().invalidate()
         self._last_pushed = None
+        self._dirty = True
 
     def handle_key_esc(self) -> None:
-        if self._mode == "home":
-            self._outcome = "play"
+        """The pre-boot loop's raw Esc arrives even while a text field or a
+        picker has focus, so it is ignored: home mode takes Esc from the
+        page (the "esc" action), which first backs out of a field or menu."""
 
     def render_payload(self) -> Optional[str]:
+        # The snapshot costs O(rows x class members); rebuild it only after
+        # an event or invalidate, never per frame.
+        if not self._dirty and self._last_pushed is not None:
+            return None
+        self._dirty = False
         script = "setModsScreen(" + json.dumps(self._snapshot()) + ");"
         if script == self._last_pushed:
             return None
@@ -100,6 +118,12 @@ class ModsScreenPanel(Panel):
         return script
 
     def dispatch_event(self, action: str) -> bool:
+        self._dirty = True
+        if action == "esc":
+            # Quit closes the game, so Esc never discards unsaved edits.
+            if self._mode == "home" and not self._changed():
+                self._outcome = "play"
+            return True
         if action in ("continue", "skip", "play", "quit"):
             getattr(self, "_on_" + action)()
             return True
@@ -118,6 +142,9 @@ class ModsScreenPanel(Panel):
             on = not all(r.ticked for r in mine)
             for r in mine:
                 r.ticked = on
+            return True
+        if action.startswith("toggle-mod:"):
+            self._open ^= {action[11:]}
             return True
         if action.startswith("star:"):
             r = self._find(action[5:])
@@ -229,6 +256,41 @@ class ModsScreenPanel(Panel):
                 flags[m.file] = i == idx
         return flags
 
+    def _write_answers(self, r: _Row, flags: dict) -> dict:
+        answers = {k: r.answers.get(k) for k in MANDATORY}
+        # The zz file UPDATEs the author's dict, so undoing an author
+        # value takes an explicit write: class_default always 1 or 0,
+        # and a cleared variant_of written as None.
+        if r.answers.get("variant_of"):
+            answers["variant_of"] = r.answers["variant_of"]
+            answers["class_default"] = flags.get(r.file, False)
+        elif r.record.variant_of:
+            answers["variant_of"] = None
+        return answers
+
+    def _write_answers_all(self) -> dict:
+        flags = self._default_flags()
+        return {r.file: self._write_answers(r, flags) for r in self._rows if r.editable}
+
+    def _changed(self) -> list:
+        now = self._write_answers_all()
+        return [r for r in self._rows if r.editable
+                and (now[r.file] != self._opening[r.file] or r.file in self._unsynced)]
+
+    def _write(self, rows: list) -> bool:
+        """Write `rows` (WriteRow); False with the error line set on failure."""
+        if self._writer is not None:
+            try:
+                self._writer(rows)
+            except GateWriteError as exc:
+                # Rows before the failing one may be on disk already: keep
+                # every attempted ship "changed" so a later Play rewrites it.
+                self._unsynced.update(w.ship_id for w in rows)
+                self._error = str(exc)
+                return False
+        self._unsynced.difference_update(w.ship_id for w in rows)
+        return True
+
     def _ready(self) -> bool:
         return all(not self._row_missing(r) and not self._conflict(r)
                    for r in self._rows if r.editable)
@@ -240,35 +302,26 @@ class ModsScreenPanel(Panel):
         self._error = ""
         if not self._ready():
             return
-        flags = self._default_flags()
-        rows = []
-        for r in self._rows:
-            if not r.editable:
-                continue
-            answers = {k: r.answers.get(k) for k in MANDATORY}
-            # The zz file UPDATEs the author's dict, so undoing an author
-            # value takes an explicit write: class_default always 1 or 0,
-            # and a cleared variant_of written as None.
-            if r.answers.get("variant_of"):
-                answers["variant_of"] = r.answers["variant_of"]
-                answers["class_default"] = flags.get(r.file, False)
-            elif r.record.variant_of:
-                answers["variant_of"] = None
-            rows.append(WriteRow(r.record.mod, r.file, r.record.shipdef_attr, answers))
-        if self._writer is not None:
-            try:
-                self._writer(rows)
-            except GateWriteError as exc:
-                self._error = str(exc)
-                return
-        self._outcome = "continue"
+        answers = self._write_answers_all()
+        rows = [WriteRow(r.record.mod, r.file, r.record.shipdef_attr, answers[r.file])
+                for r in self._rows if r.editable]
+        if self._write(rows):
+            self._outcome = "continue"
 
     def _on_skip(self) -> None:
         if self._mode == "gate":
             self._outcome = "skip"
 
     def _on_play(self) -> None:
-        if self._mode == "home":
+        if self._mode != "home":
+            return
+        self._error = ""
+        if not self._ready():
+            return
+        answers = self._write_answers_all()
+        rows = [WriteRow(r.record.mod, r.file, r.record.shipdef_attr, answers[r.file])
+                for r in self._changed()]
+        if not rows or self._write(rows):
             self._outcome = "play"
 
     def _on_quit(self) -> None:
@@ -306,18 +359,29 @@ class ModsScreenPanel(Panel):
             m["ships"] += 1
             m["keys"].add(key or "#" + r.file.lower())
         incomplete = [x for x in rows if x["editable"] and (x["missing"] or x["conflict"])]
-        status = ("All ships complete" if not incomplete else
-                  "%d %s details" % (len(incomplete), "ship needs" if len(incomplete) == 1 else "ships need"))
+        # Sticky: fixing the last field must not snap the mod shut.
+        self._open.update(x["mod"] for x in incomplete)
+        changed = len(self._changed())
+        if incomplete:
+            status = "%d %s details" % (len(incomplete),
+                                        "ship needs" if len(incomplete) == 1 else "ships need")
+        elif self._mode == "home" and changed:
+            status = "%d %s changed" % (changed, "ship" if changed == 1 else "ships")
+        else:
+            status = "All ships complete"
         return {
             "mode": self._mode, "header": _HEADERS[self._mode], "intro": _INTROS[self._mode],
             "rows": rows,
-            "mods": [{"name": m["name"], "ships": m["ships"], "classes": len(m["keys"])}
+            "mods": [{"name": m["name"], "ships": m["ships"], "classes": len(m["keys"]),
+                      "open": m["name"] in self._open}
                      for m in by_mod.values()],
             "species": self._species, "stock_classes": sorted(self._stock),
             "eras": [{"id": e.id, "tag": e.tag, "name": e.name} for e in ERAS],
             "roles": [{"id": r.id, "label": r.label} for r in ROLES],
             "ticked": len(self._ticked()), "status": status,
             "status_ok": not incomplete, "can_continue": self._ready(),
+            "changed": changed, "can_play": self._ready(),
+            "play_label": "Save and Play" if changed else "Play",
             "error": self._error,
             "blocked": [{"name": n, "reason": r} for n, r in self._blocked],
         }

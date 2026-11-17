@@ -186,13 +186,112 @@ def test_continue_clears_a_stale_error_before_writing():
     assert p.outcome == "continue" and payload(p)["error"] == ""
 
 
-def test_home_mode_is_read_only_with_play():
-    ro = rec("DCMPDone", values={"title": "Done", "era": ("DS9", "DS9"), "role": "tactical",
-                                 "species": "Federation", "playable": True}, missing=())
-    p = ModsScreenPanel("home", [], [ro], species=SPECIES, stock_classes=STOCK)
+def home(*records, writer=None):
+    return ModsScreenPanel("home", list(records), [], species=SPECIES, stock_classes=STOCK,
+                           writer=writer)
+
+
+def done(ship_id, **over):
+    """A complete mod ship, as home mode receives every mod ship."""
+    values = {"title": ship_id[4:] or ship_id, "era": ("DS9", "DS9"), "role": "tactical",
+              "species": "Federation", "playable": True}
+    return rec(ship_id, values=values, missing=(), **over)
+
+
+def test_home_mode_header():
+    p = home(done("DCMPDone"))
     assert payload(p)["mode"] == "home" and payload(p)["header"] == "Mod Ships"
-    p.handle_key_esc()
+
+
+def test_home_rows_are_editable_and_tickable():
+    p = home(done("DCMPA"))
+    assert row(p, "DCMPA")["editable"] is True
+    ev(p, "tick", "DCMPA")
+    assert payload(p)["ticked"] == 1
+
+
+def test_home_play_without_edits_writes_nothing():
+    # sub_menu would make the gate's suggestions fill variant_of: home mode
+    # must not, or opening the screen would count as a change.
+    p = home(done("DCMPA", sub_menu="Defiant Class"), done("DCMPB"),
+             writer=lambda rows: pytest.fail("must not write"))
+    assert payload(p)["changed"] == 0 and payload(p)["play_label"] == "Play"
+    assert row(p, "DCMPA")["variant_of"] is None
+    ev(p, "play")
     assert p.outcome == "play"
+
+
+def test_home_playable_edit_saves_only_that_ship():
+    written = []
+    p = home(done("DCMPA"), done("DCMPB"), writer=lambda rows: written.extend(rows))
+    ev(p, "set", "DCMPA", "playable", "0")
+    pl = payload(p)
+    assert (pl["changed"], pl["play_label"], pl["status"]) == (1, "Save and Play", "1 ship changed")
+    ev(p, "play")
+    assert p.outcome == "play"
+    (w,) = written
+    assert w.ship_id == "DCMPA" and w.answers["playable"] is False
+    assert set(w.answers) >= {"title", "species", "era", "role", "playable"}
+
+
+def test_home_edit_and_revert_is_not_a_change():
+    p = home(done("DCMPA"))
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "set", "DCMPA", "playable", "1")
+    assert payload(p)["changed"] == 0
+
+
+def test_home_tick_mod_playable_writes_only_that_mod():
+    written = []
+    p = home(done("DCMPA"), done("DCMPB"), done("XA", mod="Other"),
+             writer=lambda rows: written.extend(rows))
+    ev(p, "tick-mod", "DCMPv2")
+    ev(p, "set", "DCMPA", "playable", "0")
+    assert payload(p)["status"] == "2 ships changed"
+    ev(p, "play")
+    assert sorted(w.ship_id for w in written) == ["DCMPA", "DCMPB"]
+
+
+def test_home_star_move_writes_both_members():
+    written = []
+    a = done("DCMPA", variant_of="Defiant", class_default=True)
+    b = done("DCMPB", variant_of="Defiant")
+    p = home(a, b, writer=lambda rows: written.extend(rows))
+    ev(p, "star", "DCMPB")
+    ev(p, "play")
+    assert {w.ship_id: w.answers["class_default"] for w in written} == {
+        "DCMPA": False, "DCMPB": True}
+
+
+def test_home_invalid_row_disables_play():
+    p = home(done("DCMPA"), writer=lambda rows: pytest.fail("must not write"))
+    ev(p, "set", "DCMPA", "title", "")
+    assert payload(p)["can_play"] is False
+    ev(p, "play")
+    assert p.outcome is None
+
+
+def test_home_write_error_keeps_screen_open_and_edits():
+    calls = []
+
+    def flaky(rows):
+        calls.append(rows)
+        if len(calls) == 1:
+            raise GateWriteError("/mods/x/zz_Dauntless_DCMPA.py: Permission denied")
+    p = home(done("DCMPA"), writer=flaky)
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "play")
+    assert p.outcome is None and "Permission denied" in payload(p)["error"]
+    assert row(p, "DCMPA")["playable"] is False
+    ev(p, "play")
+    assert p.outcome == "play" and payload(p)["error"] == ""
+
+
+def test_home_intro_and_gate_payload_keys():
+    assert payload(home(done("DCMPA")))["intro"] == (
+        "Every ship your installed mods add. Click any detail to change it; your changes "
+        "are saved into each mod's folder when you press Save and Play.")
+    assert payload(gate(rec("DCMPA")))["play_label"] == "Play"
 
 
 def test_esc_does_nothing_in_gate_mode():
@@ -256,3 +355,99 @@ def test_stock_class_role_conflict_blocks_continue_and_clears():
     ev(p, "set", "LCvoyagerZZ", "role", "tactical")
     assert row(p, "LCvoyagerZZ")["conflict"] == ""
     assert payload(p)["can_continue"] is True
+
+
+# ── final-review fixes ──────────────────────────────────────────────────
+def test_home_raw_esc_is_ignored_so_typing_can_be_backed_out():
+    # The pre-boot loop sees every Esc, even one pressed in a text field.
+    # Home mode takes Esc only from the page ("esc" action), which first
+    # closes a menu or backs out of a field.
+    p = home(done("DCMPA"))
+    p.handle_key_esc()
+    assert p.outcome is None
+
+
+def test_home_page_esc_plays_without_changes_and_is_ignored_with_them():
+    p = home(done("DCMPA"))
+    ev(p, "esc")
+    assert p.outcome == "play"
+    p = home(done("DCMPA"), writer=lambda rows: pytest.fail("must not write"))
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "esc")
+    assert p.outcome is None
+
+
+def test_page_esc_does_nothing_in_gate_mode():
+    p = gate(rec("DCMPA"))
+    ev(p, "esc")
+    assert p.outcome is None
+
+
+def test_snapshot_is_rebuilt_only_after_an_event_or_invalidate(monkeypatch):
+    p = home(done("DCMPA"))
+    p.render_payload()
+    calls = []
+    real = p._snapshot
+    monkeypatch.setattr(p, "_snapshot", lambda: calls.append(1) or real())
+    for _ in range(5):
+        assert p.render_payload() is None
+    assert calls == []
+    ev(p, "set", "DCMPA", "playable", "0")
+    assert p.render_payload() is not None and len(calls) == 1
+    p.invalidate()
+    assert p.render_payload() is not None and len(calls) == 2
+
+
+def test_home_failed_write_then_revert_rewrites_the_attempted_ships():
+    # A failed batch may have written some ships already; reverting on screen
+    # must still rewrite them, or the disk keeps a value the screen no longer shows.
+    batches = []
+
+    def writer(rows):
+        batches.append(sorted(w.ship_id for w in rows))
+        if len(batches) == 1:
+            raise GateWriteError("DCMPB: Permission denied")
+    p = home(done("DCMPA"), done("DCMPB"), writer=writer)
+    ev(p, "set", "DCMPA", "playable", "0")
+    ev(p, "set", "DCMPB", "playable", "0")
+    ev(p, "play")
+    ev(p, "set", "DCMPA", "playable", "1")
+    ev(p, "set", "DCMPB", "playable", "1")
+    assert payload(p)["changed"] == 2
+    ev(p, "play")
+    assert p.outcome == "play" and batches == [["DCMPA", "DCMPB"], ["DCMPA", "DCMPB"]]
+
+
+# ── collapsed mods (spec 2026-11-16 §Collapsed mods) ────────────────────
+def mod_open(p, name):
+    return next(m for m in payload(p)["mods"] if m["name"] == name)["open"]
+
+
+def test_mods_start_collapsed_and_the_heading_toggles_them():
+    p = home(done("DCMPA", mod="PackA"), done("DCMPB", mod="PackB"))
+    assert (mod_open(p, "PackA"), mod_open(p, "PackB")) == (False, False)
+    ev(p, "toggle-mod", "PackA")
+    assert (mod_open(p, "PackA"), mod_open(p, "PackB")) == (True, False)
+    ev(p, "toggle-mod", "PackA")
+    assert mod_open(p, "PackA") is False
+
+
+def test_a_lone_mod_starts_open():
+    assert mod_open(home(done("DCMPA", mod="PackA")), "PackA") is True
+
+
+def test_a_mod_needing_details_opens_and_stays_open_once_fixed():
+    # The gate's suggestions fill everything but era.
+    p = gate(rec("DCMPA", mod="PackA"), readonly=[done("DCMPB", mod="PackB")])
+    assert row(p, "DCMPA")["missing"] == ["era"]
+    assert (mod_open(p, "PackA"), mod_open(p, "PackB")) == (True, False)
+    ev(p, "set", "DCMPA", "era", "all")
+    assert row(p, "DCMPA")["missing"] == [] and mod_open(p, "PackA") is True
+
+
+def test_ticking_a_collapsed_mod_ticks_its_hidden_ships():
+    p = home(done("DCMPA", mod="PackA"), done("DCMPB", mod="PackA"),
+             done("DCMPC", mod="PackB"))
+    assert mod_open(p, "PackA") is False
+    ev(p, "tick-mod", "PackA")
+    assert payload(p)["ticked"] == 2

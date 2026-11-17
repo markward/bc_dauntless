@@ -38,9 +38,17 @@ def _write_rows(rows) -> None:
 
 def _build_panel(mode: str, error: str = ""):
     from engine.ui.mods_screen_panel import ModsScreenPanel
-    incomplete = ship_catalog.incomplete_ships() if mode == "gate" else []
-    ids = {r.ship_id for r in incomplete}
-    readonly = [r for r in ship_catalog.ships("mod") if r.ship_id not in ids]
+    if mode == "home":
+        # Home edits every mod ship (spec 2026-11-16 mods-screen-home-editing).
+        # A ship with no Foundation.ShipDef attribute has nothing for the
+        # writer to address, so it stays read-only.
+        every = list(ship_catalog.ships("mod"))
+        incomplete = [r for r in every if r.shipdef_attr]
+        readonly = [r for r in every if not r.shipdef_attr]
+    else:
+        incomplete = ship_catalog.incomplete_ships()
+        ids = {r.ship_id for r in incomplete}
+        readonly = [r for r in ship_catalog.ships("mod") if r.ship_id not in ids]
     stock = {r.values["title"]: r.values for r in ship_catalog.ships("stock") if r.values.get("title")}
     return ModsScreenPanel(mode, incomplete, readonly,
                            species=[s.name for s in ship_catalog.species()],

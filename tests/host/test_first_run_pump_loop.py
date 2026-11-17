@@ -65,6 +65,8 @@ class _FakeCefState:
         self.event_handler = None
         self.mouse_moves = []
         self.mouse_clicks = []
+        self.wheels = []
+        self.scroll_queue = []
         self.cursor = (0, 0)
         self.fb_size = (1280, 720)
 
@@ -85,6 +87,12 @@ class _FakeCefState:
 
     def cef_send_mouse_click(self, x, y, button, is_down):
         self.mouse_clicks.append((x, y, button, is_down))
+
+    def cef_send_mouse_wheel(self, x, y, delta_y):
+        self.wheels.append((x, y, delta_y))
+
+    def consume_scroll_y(self):
+        return self.scroll_queue.pop(0) if self.scroll_queue else 0.0
 
     def cursor_pos(self):
         return self.cursor
@@ -111,6 +119,8 @@ def fake_cef(monkeypatch):
     fake_module.cef_set_event_handler = state.cef_set_event_handler
     fake_module.cef_send_mouse_move = state.cef_send_mouse_move
     fake_module.cef_send_mouse_click = state.cef_send_mouse_click
+    fake_module.cef_send_mouse_wheel = state.cef_send_mouse_wheel
+    fake_module.consume_scroll_y = state.consume_scroll_y
     fake_module.cursor_pos = state.cursor_pos
     fake_module.framebuffer_size = state.framebuffer_size
     fake_module.keys = types.SimpleNamespace(MOUSE_BUTTON_LEFT=0)
@@ -272,3 +282,17 @@ def test_a_left_click_release_edge_is_forwarded_to_cef(
         "a left-button release edge during the screen must be forwarded "
         "to CEF as a mouse-up (cef_send_mouse_click(..., is_down=False))"
     )
+
+
+def test_the_mouse_wheel_scrolls_the_page(fake_cef, fake_renderer, no_mouse_edges):
+    """A long Mods screen list must scroll: the wheel delta the window
+    accumulated is forwarded to CEF at the cursor, scaled like the game
+    loop's (_route_scroll_wheel), and a frame with no wheel sends nothing."""
+    fake_renderer["max_frames"] = 3
+    fake_cef.cursor = (100, 200)
+    fake_cef.scroll_queue = [-2.0]
+
+    host_loop._run_first_run_screen(_unresolved_resolution())
+
+    assert fake_cef.wheels == [
+        (100, 200, int(round(-2.0 * host_loop._WHEEL_PX_PER_NOTCH)))]

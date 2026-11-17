@@ -10450,8 +10450,8 @@ def _run_preboot_panel(panel, view_w=1280, view_h=720):
     -run loop learned the hard way applies (tests/host/test_first_run_pump_loop.py
     pins it, and the comments below carry the reasons): the scene pass is
     off, the page-load handler re-invalidates the panel so its first payload
-    lands, and mouse moves/edges are forwarded because run()'s own
-    forwarding only exists inside the game loop. Added here: every key and
+    lands, and mouse moves/edges and the wheel are forwarded because run()'s
+    own forwarding only exists inside the game loop. Added here: every key and
     typed character is drained from the window each frame and forwarded to
     CEF in one batch (cef_send_text_events -- native pairs them into real
     KEYDOWN+CHAR/KEYUP), and Escape is also offered to the panel
@@ -10487,6 +10487,8 @@ def _run_preboot_panel(panel, view_w=1280, view_h=720):
 
     _cef_send_mouse_move = getattr(_h, "cef_send_mouse_move", None) if _h else None
     _cef_send_mouse_click = getattr(_h, "cef_send_mouse_click", None) if _h else None
+    _consume_scroll = getattr(_h, "consume_scroll_y", None) if _h else None
+    _cef_send_wheel = getattr(_h, "cef_send_mouse_wheel", None) if _h else None
     _drain_text = getattr(_h, "drain_text_events", None) if _h else None
     _send_text_events = getattr(_h, "cef_send_text_events", None) if _h else None
     _esc_key = getattr(getattr(_h, "keys", None), "KEY_ESCAPE", 256) if _h else 256
@@ -10517,6 +10519,13 @@ def _run_preboot_panel(panel, view_w=1280, view_h=720):
                         _cef_send_mouse_click(_mx, _my, 0, True)
                     if host_io.mouse_button_released(_h.keys.MOUSE_BUTTON_LEFT):
                         _cef_send_mouse_click(_mx, _my, 0, False)
+                # The wheel too, or a long list (the Mods screen) can't
+                # scroll: run()'s wheel routing also lives in the game loop.
+                if _consume_scroll is not None and _cef_send_wheel is not None:
+                    _wheel = _consume_scroll()
+                    if _wheel:
+                        _cef_send_wheel(int(_mx), int(_my),
+                                        int(round(_wheel * _WHEEL_PX_PER_NOTCH)))
             if _drain_text is not None and _send_text_events is not None:
                 events = _drain_text()
                 if events:
