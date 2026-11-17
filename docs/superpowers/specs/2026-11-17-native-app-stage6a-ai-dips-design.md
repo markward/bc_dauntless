@@ -87,10 +87,12 @@ is not touched (the call site does not move).
 ### 3.2 Cheaper AI node construction (cause 2; our design, exact)
 
 In `engine/appc/native_combat.py`:
-1. **Memoise `available()` on the identity of `_h`**: keep `[h, verdict]`;
-   re-evaluate when `_h` is a different object (tests swap `nc._h` for a new
-   wrapper or `None`; none mutates the same object). Holding `h` keeps its
-   id from being recycled, as `_self_check_key` already does. Also helps
+1. **Memoise `available()`'s True verdict** while `_h` is the same object
+   with the same `__dict__` at the same length; a False is never stored and
+   always re-probes. (Built 2026-11-17. The first design, identity only, was
+   wrong: `test_native_fast_push.py` and `test_native_k3_dispatch.py` delete
+   bindings from the real module in place, and a stored False could be
+   reused after delete A / restore A / delete B: review I-1.) Also helps
    `sensor_occlusion.begin_tick` (once a tick) and the torpedo visual push
    (the "per torpedo spawn" follow-up).
 2. **Cache `_owned_fields_of(cls)` per class**, like `_fields_of`.
@@ -170,6 +172,7 @@ decision.
 ## 6. Outcome
 
 - **3.1 built** (`631dc5ffc`, `a5279f928`): 43 stock modules prewarmed (≈ 290 ms at boot, behind the notice); five excluded as event-type allocators or importers of one at module level (`AI.PlainAI.Warp`, `Conditions.ConditionPulseReady`, `AI.PlainAI.FollowThroughWarp`, `AI.Compound.FollowThroughWarp`, `AI.Compound.Parts.WarpBeforeDeath`). They still import lazily, so a fight that reaches them pays a small one-time import.
+- **3.2 built** (`ca5bbd6a0` pin on the base code, `428cedbba`, review fix `d9c4f4165`): the 2,748 host calls of one stock `FedAttack` build are unchanged; `available()` ≈ 5 → 0.09 µs; one FedAttack build and activation ≈ 5.6 → 4.8 ms (Debug, noisy machine). Item 4 not done: `aitree_kind_of` is already cached per type in C++.
 - **3.3 not built: replaced AI trees are cyclic garbage.** A probe (one ship, stock `FedAttack`, 30 ticks, `gc.disable()`, then `SetAI` or `ClearAI`) found 230 of the tree's 231 objects alive under reference counting alone. 222-224 of them died after one `gc.collect()`. The cycles:
   - `ConditionScript._instance` → the SDK condition instance → `pCodeCondition` → the same `ConditionScript` (all 67 conditions);
   - `PlainAI._script_instance` → the SDK script → `pCodeAI` → the node;
