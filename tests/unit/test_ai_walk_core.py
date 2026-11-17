@@ -36,8 +36,8 @@ import _dauntless_host as _h
 
 from engine.appc import ai_driver, native_combat, objects
 from engine.appc.ai import (ArtificialIntelligence, ConditionalAI, PlainAI,
-                            PreprocessingAI, PriorityListAI, SequenceAI,
-                            TGCondition)
+                            PreprocessingAI, PriorityListAI, RandomAI,
+                            SequenceAI, TGCondition)
 from engine.appc.ai_driver import tick_ai
 
 US_ACTIVE = ai_driver.US_ACTIVE
@@ -910,3 +910,124 @@ def test_a_core_failure_drops_the_kept_condition_statuses(monkeypatch):
         ai_driver._refresh_conditional_status(ai)
     assert _DelFloat.log == ["del status"]
     assert ai._evaluation_function.args == []
+
+
+def _engine_frames(fn):
+    """The engine Python frames `fn()` enters (sys.setprofile 'call'
+    events whose code lives under engine/)."""
+    import os
+    import sys
+    seen = []
+    engine_dir = os.path.dirname(os.path.dirname(ai_driver.__file__))
+
+    def prof(frame, event, _arg):
+        if event == "call":
+            f = frame.f_code.co_filename
+            if f.startswith(engine_dir + os.sep):
+                seen.append((os.path.basename(f), frame.f_code.co_name))
+
+    sys.setprofile(prof)
+    try:
+        fn()
+    finally:
+        sys.setprofile(None)
+    return seen
+
+
+def test_a_random_draw_enters_no_engine_python_frame():
+    """Final review M1: the draw's `ai._current_child = child` writes the
+    instance dict and the AiNode row in C, as the NativeRefField's
+    main-thread store does (dict first, then the row), so a draw runs no
+    descriptor `__set__` / `_push` frame. One child, already active and
+    settled, finished: the second tick's re-draw is the only arm with work
+    (no activation edge, no step, no GotFocus), so the only engine frame is
+    the `tick_ai` forwarder the test calls."""
+    r = RandomAI(None, "random")
+    a = _leaf()
+    r.AddAI(a)
+    tick_ai(r, 0.0)                        # the first draw; a activates
+    assert r._current_child is a
+    a._next_update_time = 100.0            # not due at the re-draw
+    a._status = US_DONE                    # finished: re-drawn next tick
+    r._untried = []                        # the refill path too
+    frames = _engine_frames(lambda: tick_ai(r, 1.0))
+    assert (r._current_child, a._status) == (a, US_ACTIVE)   # re-drawn
+    assert r.__dict__["_current_child"] is a
+    assert _row(r)["ain_current_child"] == a.__dict__["_nslot"]
+    assert frames == [("ai_driver.py", "tick_ai")], frames
+
+
+class _NestedFailingWalk:
+    """A script whose first Update walks a second tree, inside the outer
+    walk's `plain_step` op, that the core cuts short (a cycle under a fresh
+    root: RecursionError), catches it (keeping no traceback) and drops the
+    fresh root's last reference of its own."""
+
+    def __init__(self):
+        self.caught = None
+        self.dropped = None
+
+    def Update(self):
+        if self.dropped is not None:
+            return US_ACTIVE
+        inner = PreprocessingAI(None, "inner")
+        cyc = PreprocessingAI(None, "cycle")
+        cyc._contained_ai = cyc            # kept alive by its own cycle
+        inner.SetContainedAI(cyc)
+        self.dropped = weakref.ref(inner)
+        try:
+            tick_ai(inner, 0.0)
+        except RecursionError as e:
+            self.caught = type(e)
+        cyc._contained_ai = None
+        del inner, cyc
+        return US_ACTIVE
+
+    def GetNextUpdateTime(self):
+        return 0.0
+
+
+def test_a_failed_walk_nested_in_an_op_leaves_its_pushes_pinned():
+    """Final review M3: a walk nested inside an op that the core cuts short
+    returns to Python-running code like a successful one, so what it left
+    in the walk state (the fresh root it reached, which Python's reached
+    list would hold) is pinned on the error path too. The script then drops
+    its own last reference; the root stays alive for the outer root end
+    (unpinned, it was freed and the root end met a dead entry: R4's
+    RuntimeError), whose keep holds it until the next tick leaves it."""
+    leaf = PlainAI(None, "outer")
+    leaf._script_instance = script = _NestedFailingWalk()
+    tick_ai(leaf, 0.0)
+    assert script.caught is RecursionError
+    assert script.dropped() is not None    # held by the walk, as Python's list
+    tick_ai(leaf, 1.0)                     # not reached: the keep lets go
+    _h.aitree_release_walk_state()
+    gc.collect()
+    assert script.dropped() is None
+
+
+class _PlainCarrier(PlainAI):
+    """A stock-kind (Plain) node whose class declares no `_contained_ai`."""
+
+
+def test_retain_does_not_follow_a_plain_contained_attribute():
+    """Final review M4, a recorded divergence (ai_walk.h THE LEAF KINDS):
+    on the rows `_retain_subtree_focus` follows `_contained_ai` only where
+    the node's class declares the mirrored descriptor. A plain instance
+    attribute of that name on a PlainAI subclass is not followed (the
+    oracle's `n.__dict__.get` would re-record `deep` too); only test types
+    carry one."""
+    carrier = _PlainCarrier(None, "carrier")
+    carrier._script_instance = _Every(100.0, US_ACTIVE)
+    deep = _leaf()
+    carrier.__dict__["_contained_ai"] = deep
+    carrier._has_focus = True
+    deep._has_focus = True
+    pre = PreprocessingAI(None, "pre")
+    pre.SetContainedAI(carrier)
+    pre.SetPreprocessingMethod(_Every(0.0, PreprocessingAI.PS_SKIP_ACTIVE),
+                               "Update")
+    d0 = _h.aitree_bridge_counts()
+    tick_ai(pre, 0.0)
+    assert _delta(d0)["retain_subtree_focus"] == 0     # on the rows
+    assert pre._focused_preprocessors == [pre, carrier]

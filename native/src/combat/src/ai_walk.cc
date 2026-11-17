@@ -539,8 +539,11 @@ int plain(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
 
 // `_retain_subtree_focus(ai)`: the stack walk on the rows, its pushes held
 // back until the walk is done; a node the rows cannot follow (a -2, a
-// NotStock node whose `_contained_ai` / `_ais` are plain attributes, a
-// malformed `_ais`) hands the whole statement to the bridge.
+// NotStock node, a malformed `_ais`) hands the whole statement to the
+// bridge. A stock-kind node's `_contained_ai` / `_ais` are followed only
+// where its class declares the mirrored descriptor (`ain_isa`); a plain
+// instance attribute of either name on another stock-kind class is not
+// (ai_walk.h, THE LEAF KINDS: a divergence only test types reach).
 int retain_subtree_focus(const Mirror& m, Bridge& b, int64_t ai) {
     const AiNodeRow* r = m.ai_node(ai);
     if (r == nullptr) return fail(kStale);

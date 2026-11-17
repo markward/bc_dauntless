@@ -673,6 +673,101 @@ int owned_set(PyObject* node, PyObject* name, PyObject* value) {
     return PyObject_SetAttr(node, name, value);
 }
 
+// The RandomAI draw's `ai._current_child = child` (Stage 5c final review
+// M1; our design). `_current_child` is a native_combat.NativeRefField
+// (`_total`: its writes are never validated, and it keeps nothing alive
+// beyond the dict value). Its main-thread __set__ is done here in C, in
+// its order: the instance dict first (the old value is released at that
+// store, as Python's `obj.__dict__[name] = value` releases it), then the
+// row, `combat_set_ref(h, ain_current_child, _ref(value))`, with `_enabled`,
+// the holder's `_nslot` and the referent's slot read AFTER the store, as
+// the descriptor reads them. `_ref`: None is -1; a referent whose
+// `__dict__["_nslot"]` is an AiNode handle is that handle; any other
+// referent (none, or of another kind) is -2. The C arm applies only where
+// that is provably what the descriptor does with no Python run:
+// owned_fast's conditions for the holder (a live mirror, a plain instance
+// dict, object's __getattribute__, the type's `_current_child` IS RandomAI's
+// descriptor), the descriptor's main thread, and a referent that is None or
+// has a built str-keyed dict reached through object's __getattribute__ and
+// the built-in `__dict__` getset with an exact-int `_nslot` (or none).
+// Anything else -- before the store -- is PyObject_SetAttr (the descriptor).
+// After the store, a holder or referent no longer in that shape (a
+// finaliser run by the release), or a push the mirror refuses (a stale
+// handle), is PyObject_SetAttr again: the descriptor re-stores the value
+// it already holds (no release) and pushes or raises its own error, which
+// is the rest of its __set__.
+OwnedSlot g_current_child_slot = {"RandomAI", &Names::current_child,
+                                  dauntless::combat::Field::ain_current_child, kOwnedInt};
+
+// `_ref(value)` for the AiNode target with no Python run: 1 with *t, 0 the
+// descriptor decides.
+int current_child_ref(PyObject* value, std::int64_t* t) {
+    namespace mg = method_getters::detail;
+    if (value == Py_None) {
+        *t = -1;
+        return 1;
+    }
+    static PyObject* dict_name = nullptr;
+    if (dict_name == nullptr) {
+        dict_name = PyUnicode_InternFromString("__dict__");
+        if (dict_name == nullptr) return -1;
+    }
+    PyTypeObject* tp = Py_TYPE(value);
+    if (_PyType_Lookup(tp, mg::getattribute_name()) != mg::object_getattribute()) return 0;
+    PyObject* dd = _PyType_Lookup(tp, dict_name);   // getattr(value, "__dict__")
+    if (dd == nullptr || !Py_IS_TYPE(dd, &PyGetSetDescr_Type)) return 0;
+    PyObject* d = k1_built_dict(value);
+    if (d == nullptr || !mg::str_keys_only(d)) return 0;
+    PyObject* v = PyDict_GetItemWithError(d, names()->nslot);   // str keys: no Python
+    if (v == nullptr) {
+        if (PyErr_Occurred()) return -1;
+        *t = dauntless::combat::kRefUnrepresentable;   // `_slot_of` is None
+        return 1;
+    }
+    if (!PyLong_CheckExact(v)) return 0;
+    int overflow = 0;
+    const long long x = PyLong_AsLongLongAndOverflow(v, &overflow);
+    if (x == -1 && PyErr_Occurred()) return -1;
+    if (overflow != 0) return 0;
+    // `(t >> _KIND_SHIFT) != _kind("AiNode")`: an arithmetic shift, as
+    // Python's on an int.
+    *t = (x >> 60) == static_cast<long long>(dauntless::combat::Kind::AiNode)
+             ? x
+             : dauntless::combat::kRefUnrepresentable;
+    return 1;
+}
+
+int current_child_set(PyObject* ai, PyObject* value) {
+    const Names* n = names();
+    if (n == nullptr) return -1;
+    long long h = 0;
+    std::int64_t t = 0;
+    int fast = owned_fast(g_current_child_slot, n, ai, &h);
+    if (fast > 0) fast = on_descriptor_main_thread();
+    if (fast > 0) fast = current_child_ref(value, &t);
+    if (fast < 0) return -1;
+    if (fast == 0) return PyObject_SetAttr(ai, n->current_child, value);
+    // obj.__dict__[self._name] = value   (owned_fast saw a built dict)
+    {
+        Ref d(Py_NewRef(k1_built_dict(ai)));
+        if (PyDict_SetItem(d.get(), n->current_child, value) < 0) return -1;
+    }
+    // if _enabled: h = obj.__dict__.get("_nslot"); ... self._push(obj, h, value)
+    fast = owned_fast(g_current_child_slot, n, ai, &h);
+    if (fast > 0) fast = current_child_ref(value, &t);
+    if (fast < 0) return -1;
+    if (fast > 0) {
+        try {
+            dauntless::combat::mirror().set_ref(h, dauntless::combat::Field::ain_current_child,
+                                                t);
+            return 0;
+        } catch (const std::exception&) {
+            // A stale handle: the descriptor raises its own error.
+        }
+    }
+    return PyObject_SetAttr(ai, n->current_child, value);
+}
+
 // The native memos (Stage 5c Task 4, spec R8, R14; our design). The
 // EvalFunc memo and the arity cache are OWNED by the node's row: the
 // attributes `_evalfn_cache` / `_preprocess_arity_cache` are views
@@ -1328,6 +1423,23 @@ enum Kind {
     kKinds
 };
 
+// `ain_kind` holds a Kind (kind_of) and the core reads it as an
+// aw::NodeKind: the two enums are one numbering (Stage 5c final review M5).
+#define AITREE_SAME_KIND(k, nk) \
+    static_assert(static_cast<std::int64_t>(k) == static_cast<std::int64_t>(aw::NodeKind::nk), \
+                  "aitree Kind and ai_walk::NodeKind disagree on " #nk)
+AITREE_SAME_KIND(kNotStock, NotStock);
+AITREE_SAME_KIND(kPlain, Plain);
+AITREE_SAME_KIND(kPriorityList, PriorityList);
+AITREE_SAME_KIND(kSequence, Sequence);
+AITREE_SAME_KIND(kRandom, Random);
+AITREE_SAME_KIND(kConditional, Conditional);
+AITREE_SAME_KIND(kPreprocessing, Preprocessing);
+AITREE_SAME_KIND(kBuilder, Builder);
+#undef AITREE_SAME_KIND
+static_assert(kKinds == static_cast<int>(aw::NodeKind::Builder) + 1,
+              "aitree Kind has a kind ai_walk::NodeKind lacks");
+
 // ── THE BRIDGE (native App layer Stage 5c Task 5; spec R4, R5, R6; plan P2,
 // P3, P6, P7, P19, P21; our design) ──────────────────────────────────────────
 
@@ -1462,6 +1574,24 @@ int pin_held() {
     }
     aw::mark_pinned();
     return capture_visits();
+}
+
+// The pin step with any pending error set aside (an error unwinding the
+// core; Stage 5c final review M2, M3): its dict reads test PyErr_Occurred
+// (an absent key would read as a failure) and the roster's registry fetch
+// may call Python, so neither may run with an exception set. The pending
+// error is restored after; a failing step's own error is raised with the
+// pending one as its context, as Python chains an error raised while
+// another propagates. 0 / -1.
+int pin_held_keeping_error() {
+    PyObject *et, *ev, *etb;
+    PyErr_Fetch(&et, &ev, &etb);
+    const int p = pin_held();
+    if (et != nullptr) {
+        if (p < 0) chain_exceptions(et, ev, etb);
+        else PyErr_Restore(et, ev, etb);
+    }
+    return p;
 }
 
 // Release one pin of each item, in order, with any pending error kept
@@ -3453,12 +3583,14 @@ int HostBridge::observe_root(std::int64_t node) {
 
 // The pin step first (Task 7 review o4; every op's contract): what the core
 // still holds unpinned -- a loop's list, the retain finds, a frame's later
-// locals -- is pinned before a release below can run a finaliser. The items
+// locals -- is pinned before a release below can run a finaliser. A frame
+// released while an error unwinds the core takes that step with the error
+// set aside (final review M2: its dict reads test PyErr_Occurred). The items
 // are released even when the pin step failed (its error kept, theirs
 // chained), so no pin leaks.
 int HostBridge::unpin(std::span<const aw::PinRef> items, std::int64_t visit) {
     OpScope op;
-    const int p = pin_held();
+    const int p = pin_held_keeping_error();
     const int r = release_frame(visit, items);
     return (p < 0 || r < 0) ? -1 : 0;
 }
@@ -3765,8 +3897,8 @@ int HostBridge::random_draw(std::int64_t node, std::int64_t* child) {
         if (!active) return -1;
         if (owned_set(c.get(), n->status, active.get()) < 0) return -1;
     }
-    // ai._current_child = child
-    if (PyObject_SetAttr(ai.get(), n->current_child, c.get()) < 0) return -1;
+    // ai._current_child = child   (the descriptor's store in C, M1)
+    if (current_child_set(ai.get(), c.get()) < 0) return -1;
     // The local `child` the walk goes on with (R3: a row-less one raises).
     return handle_of(c.get(), child);
 }
@@ -3937,10 +4069,10 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
 // host entries (one level per entry, not Python's) and the core's own
 // depth limit through core-to-core recursion (kDepthError, raised here as
 // RecursionError). A walk nested inside a bridge op returns to
-// Python-running code: what it left in the walk state is pinned (P3). A
-// walk the core cut short drops the statuses `condition_status` kept for
-// an evaluation it never reached (Task 7 review o6). 0, or -1 with an
-// error.
+// Python-running code: what it left in the walk state is pinned (P3), on
+// the error path too (final review M3). A walk the core cut short drops
+// the statuses `condition_status` kept for an evaluation it never reached
+// (Task 7 review o6). 0, or -1 with an error.
 template <typename F>
 int enter_core(HostBridge& b, double g, std::int64_t* status, F&& body) {
     if (Py_EnterRecursiveCall(" in the AI tree walk")) return -1;
@@ -3954,16 +4086,21 @@ int enter_core(HostBridge& b, double g, std::int64_t* status, F&& body) {
     }
     Py_LeaveRecursiveCall();
     if (r < 0) {
-        PyObject *et, *ev, *etb;
-        PyErr_Fetch(&et, &ev, &etb);
-        clear_eval_args();
-        PyErr_Restore(et, ev, etb);
         if (!PyErr_Occurred()) {
             const char* e = aw::error();
             PyErr_SetString(std::strcmp(e, aw::kDepthError) == 0 ? PyExc_RecursionError
                                                                   : PyExc_RuntimeError,
                             e);
         }
+        // A walk nested in an op that the core cut short returns to
+        // Python-running code as a successful one does (final review M3):
+        // what it left in the walk state is pinned before anything below
+        // (the kept statuses' release) can run a finaliser.
+        if (g_op_depth > 0) (void)pin_held_keeping_error();
+        PyObject *et, *ev, *etb;
+        PyErr_Fetch(&et, &ev, &etb);
+        clear_eval_args();
+        PyErr_Restore(et, ev, etb);
         return -1;
     }
     if (g_op_depth > 0 && pin_held() < 0) return -1;

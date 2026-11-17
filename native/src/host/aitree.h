@@ -354,10 +354,14 @@
 // THE PINS (spec R6, plan P3; our design). What the core holds that a
 // Python frame or the walk globals would hold -- a root-end loop's loaded
 // list and loop variable, the reached and reached-all lists, a retired list
-// -- is pinned at the entry of every bridge op (one owned reference per
-// held entry, taken through THE ROW TABLE; a dead weak reference is R4's
-// RuntimeError), right after a handler pushes focus, and when a walk nested
-// in an op returns to its handler. A pinned item is released at the
+// -- is pinned at each bridge op's pin step, the first thing every op does
+// before it can run Python (one owned reference per held entry, taken
+// through THE ROW TABLE; a dead weak reference is R4's RuntimeError), and
+// when a walk nested in an op returns to its handler, normally or with an
+// error (Stage 5c final review M3). A frame's release while an error
+// unwinds the core takes the step with that error set aside (M2). Nothing
+// else pins: a handler's focus push is pinned by the next op's step or the
+// nested return. A pinned item is released at the
 // statement where Python released it (the next root walk's start, a
 // rollback's `del l[n:]`, a loop's end, a reconciler's return, the walk
 // state's release), last item first where Python released a list. A walk
@@ -617,6 +621,12 @@
 //      the walk state after such a walk is not kept alive until the next
 //      root walk (Python's lists would keep it). Since Task 8 a settled
 //      walk makes no op (the root lists are rows), so this is live.
+//    * `_retain_subtree_focus` on the rows follows a stock-kind node's
+//      `_contained_ai` / `_ais` only where its class declares the mirrored
+//      descriptor; the oracle's `n.__dict__.get(...)` also follows a plain
+//      instance attribute of either name on another stock-kind class (a
+//      PlainAI subclass carrying `_contained_ai`). Only test types do that
+//      (final review M4; ai_walk.h THE LEAF KINDS).
 //  - The root lists (Stage 5c Task 8, spec R10, P20): a member with no
 //    AiNode row is refused at the write (TypeError), where Python stored
 //    anything and its root end raised at the read; the keep leaves the

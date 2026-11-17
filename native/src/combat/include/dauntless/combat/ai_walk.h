@@ -54,10 +54,22 @@
 //    AiNode row; or -1 where Python reads `None._status`) goes to `bad_ref`,
 //    which raises Python's error there (R3's TypeError naming the type, P7:
 //    5a's IsInterruptable type-test arm is gone). `_retain_subtree_focus`
-//    follows the rows while every node it meets is a stock kind whose
-//    `_contained_ai` / `_ais` are its mirrored descriptors and every `_ais`
-//    is well formed (`ain_ais_shape_ok`); otherwise the whole statement is
-//    the `retain_subtree_focus` op, before the core pushed anything.
+//    follows the rows while every node it meets is a stock kind (not
+//    NotStock) and every `_ais` it follows is well formed
+//    (`ain_ais_shape_ok`); a -2, a NotStock node or a malformed `_ais`
+//    hands the whole statement to the `retain_subtree_focus` op, before
+//    the core pushed anything. On the rows a node's `_contained_ai` is
+//    followed only when its class declares that mirrored descriptor
+//    (`ain_isa`: ConditionalAI, PreprocessingAI) and its `_ais` only when
+//    its class declares that one (PriorityListAI, SequenceAI, RandomAI).
+//    A DIVERGENCE (Stage 5c final review M4; our design): the oracle's
+//    `n.__dict__.get(...)` also follows a plain instance attribute of
+//    either name on a stock-kind node whose class does not declare it (a
+//    PlainAI subclass carrying a `_contained_ai`); the core does not. No
+//    row can record such an attribute, and probing each node's dict would
+//    add a lookup per node to every retain, the hottest skip path (an
+//    evading ship's AvoidObstacles). Only test types reach it: no engine
+//    or SDK code writes either name on such a class.
 //  - THE CONTAINERS (Task 7; our design): `_tick_priority_list` (its
 //    ConditionalAI refresh, the dormant-PreprocessingAI probe gated on its
 //    due time, with `_note_due_ret`, `_dispatch_priority_child` with its
