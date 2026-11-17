@@ -323,6 +323,10 @@ class ShipClass(DamageableObject):
         # flags spare no old tree (decompile, unreviewed: the first only lets
         # it run until the new one is built, the second calls an empty
         # function), so ours are ignored and the old tree is deleted at once.
+        # Assumed: the old tree is not reachable from the new one unless the
+        # caller ran ClearAI(0, old) first, as the SDK's only graft does
+        # (HelmMenuHandlers OverrideAIInternal); a graft without it would
+        # release a live subtree (ai_teardown.release_tree). No guard.
         # A change of orders aborts any in-flight in-system warp — the transit
         # belongs to the AI that requested it (SDK Intercept owns the warp and
         # cancels via StopInSystemWarp on LostFocus) — and announces the old

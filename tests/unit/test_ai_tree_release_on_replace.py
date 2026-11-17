@@ -395,3 +395,74 @@ def test_a_finished_root_is_released_by_the_walks_clear_ai(unraisable):
     assert ship.GetAI() is None
     assert plain.__dict__["_script_instance"] is None
     assert unraisable == []
+
+
+class _Counter:
+    def __init__(self):
+        self.updates = 0
+
+    def Update(self):
+        self.updates += 1
+        return 0
+
+    def GotFocus(self):
+        pass
+
+    def LostFocus(self):
+        pass
+
+
+def test_a_script_replacing_its_own_ships_ai_mid_walk(unraisable):
+    """The SDK's RunScript pattern (E3M2 BasicWarbirdAI -> TerrikFleeDialog,
+    E4M4 HybridAI -> HybridWarpOut, E3M4 FerengiAI -> FerengiDialog): a leaf's
+    Update, inside the walk, sets its own ship's AI. The tree the walk is
+    standing in is released there and then; the walk must finish cleanly,
+    the old tree must die by refcount, and the new tree runs next tick."""
+    from engine.appc import ai, ai_driver
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    nxt = ai.PlainAI_Create(ship, "Next")       # made before the snapshot:
+    counter = _Counter()                        # it is meant to live
+    nxt._script_instance = counter
+    before = _snapshot()
+    tree = _fedattack(ship, target)
+    leaves = [n for n in tree.GetAllAIsInTree()
+              if isinstance(n, ai.PlainAI) and n.HasFocus()]
+    assert leaves
+    leaf = leaves[0]
+    inst = leaf.__dict__["_script_instance"]
+    stock_update = type(inst).Update
+    inst_ref = weakref.ref(inst)
+    swapped = []
+
+    def Update():
+        # No strong reference to the instance: the patch must not keep the
+        # old tree alive itself.
+        if not swapped:
+            swapped.append(1)
+            ship.SetAI(nxt)
+        return stock_update(inst_ref())
+    inst.Update = Update
+    leaf._next_update_time = 0.0
+    tracked = _tracked(before)
+    del leaf, leaves, inst
+    gc.collect()
+    gc.disable()
+    try:
+        del tree
+        ai_driver.tick_all_ai(1.0)
+        assert swapped == [1], "the patched leaf never ran"
+        assert ship.GetAI() is nxt
+        assert _torps_entries() == {}
+        _release_walk_state()
+        assert _alive(tracked) == SURVIVORS
+        # The new tree runs once the ship's walk is due again: a tree may
+        # sleep up to 4 ticks (docs/reference/engine/
+        # perf-cadences-and-latency.md), measured here as the 4th.
+        for i in range(4):
+            ai_driver.tick_all_ai(1.0 + (i + 1) / 60.0)
+        assert counter.updates >= 1
+        assert nxt.HasFocus()
+    finally:
+        gc.enable()
+    assert unraisable == []

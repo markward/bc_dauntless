@@ -50,7 +50,17 @@ def release_tree(root) -> None:
     The instances die (and run the SDK's __del__) as the list holding them
     is freed at return. Called on a ship's death or deletion (tear_down) and
     when SetAI / ClearAI replace or clear a tree (ShipClass). Releasing a
-    released tree does nothing."""
+    released tree does nothing.
+
+    Assumption (no check, by design): no node of the released tree is still
+    in use elsewhere. For SetAI that means the old tree is not reachable from
+    the new one unless the caller detached it with ClearAI(0, old) first --
+    which the SDK's only graft does (Bridge/HelmMenuHandlers.py
+    OverrideAIInternal: AddAI(pOldAI, 2), ClearAI(0, pOldAI), SetAI). A
+    graft WITHOUT that ClearAI(0) (say a mod's `new.AddAI(ship.GetAI(), 2);
+    ship.SetAI(new)`) releases a subtree that is still live: its nodes keep
+    running as no-op data-bag scripts and the ship silently stops acting on
+    it. BC deletes the old tree there too (decompile, unreviewed)."""
     try:
         nodes = list(root.GetAllAIsInTree())
     except Exception:
