@@ -135,7 +135,7 @@ Binding styles to copy:
 - `validate_bindings()` checks them at real-host boot only, never at import. `tests/unit/test_host_io_binding_manifest.py` derives ground truth from `_h.NAME` references in host_io.py, so any `_h.NAME` added to host_io.py must be added to a manifest.
 - The transform and torpedo_scan bindings are NOT called through host_io. They go through `engine/appc/transform_store.py` (`NativeTransformStore(_h)`) and `engine/appc/torpedo_scan.py` (`NativeTorpedoScan(_h)`), each of which does its own `import _dauntless_host`. `torpedo_scan_*` is not in the host_io manifest. A new mirror module should follow the torpedo_scan.py shape.
 - Two-backend selection in `engine/appc/torpedo_scan.py`:
-  - `get_scan()` (bottom of the file) is resolved at USE and re-resolved if the store singleton changed. It picks `NativeTorpedoScan(store._h)` when the store is a `NativeTransformStore`, otherwise `PythonTorpedoScan(store)`.
+  - `get_scan()` (bottom of the file) is resolved at USE and re-resolved if the store singleton changed. It is always `NativeTorpedoScan(store._h)`: `get_store()` raises without the native module (the Python store was deleted in Stage 7a). `PythonTorpedoScan` survives only as the conformance test's second backend.
   - The Python backend is a bit-exact twin. A mirror's Python twin is therefore the existing pure-Python combat step, selected by `DAUNTLESS_NATIVE_COMBAT=0` or by the module being absent.
 - Headless pytest gets the `.so` from `tests/conftest.py:60-65`:
   ```python

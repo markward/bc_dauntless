@@ -340,7 +340,7 @@ def _measure(delay, ticks=900):
         }
     finally:
         ai_optimized.AVOID_EVADING_UPDATE_DELAY_S = saved
-    
+
 
 def test_a_converging_crowd_never_overlaps_with_the_cadence_live():
     """The real claim: sustained mutual evasion still keeps ships apart."""

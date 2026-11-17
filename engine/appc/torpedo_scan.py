@@ -169,11 +169,9 @@ def get_scan():
     global _SCAN, _SCAN_STORE
     store = get_store()
     if _SCAN is None or _SCAN_STORE is not store:
-        from engine.appc.transform_store import NativeTransformStore
-        if isinstance(store, NativeTransformStore):
-            _SCAN = NativeTorpedoScan(store._h)
-        else:
-            _SCAN = PythonTorpedoScan(store)
+        # get_store() raises without the native module (no Python store
+        # since Stage 7a), so the table is always the native one.
+        _SCAN = NativeTorpedoScan(store._h)
         _SCAN.clear()
         _SCAN_STORE = store
         from engine.appc import projectiles
