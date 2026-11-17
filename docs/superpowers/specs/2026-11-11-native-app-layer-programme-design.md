@@ -293,7 +293,13 @@ phases 0-5a took about three days).
    `ai_driver._sync_fire_script_target_subsystem`,
    `_ensure_select_target_initialized`, `ship_death._out_of_action`,
    `GetSubsystems`, `ai_optimized._fire_update` and the like. Engine
-   Python, not SDK nodes: item 5.
+   Python, not SDK nodes: item 5. **Removed by Stage 5** (5a + 5b, on
+   `ws/native-app-stage5-ai-glue`, 2026-11-17): `tick_all_ai` left
+   `DRIVERS` (still pinned flat as a native entry); a frame a native SDK
+   stand-in enters is attributed to the SDK (5b spec B11); what the walk
+   still enters by name is per event (activation edges, a node's first
+   visit, a K1 session's end) and is ruled into `REMAINING`, from a
+   non-launch scene; the launched exit run is owed.
    (c) **SDK-visible event deliveries**, per EVENT into SDK Python
    handlers, not removable while the handlers are Python: in an armed
    nebula every contained ship gets `ET_ENVIRONMENT_DAMAGE` at 16 Hz
@@ -309,9 +315,14 @@ phases 0-5a took about three days).
    (Release), Mark's live test at the tip; then item 5, and item 7.
 5. **AI glue.** The tree walk is already native; what is left is the Python
    node objects and the forwarders. Stage 5 = 5a / 5b / 5c. **5a** (the
-   walk's own glue native, seams deleted) is built, not merged, not live-checked;
-   **5b** (FireScript to K1) is in progress in parallel; **5c** (the AI node
-   table) is next.
+   walk's own glue native, seams deleted) is built; **5b** (FireScript to
+   K1: its `Update` a C callable, one C start-firing body with its gates
+   from rows, TargetVisible, the K1 session, `subsystems_hidden` and the
+   target-subsystem sync in C; spec `2026-11-16-native-app-stage5b-fire-
+   design.md` §7) is built; both are merged on `ws/native-app-stage5-ai-glue`
+   with exception (b) gone from the Stage 4 exit test. Not merged to the
+   release line, not live-checked; the launch batch is owed. **5c** (the AI
+   node table) is in progress.
 6. **Long tail.** Sensors and contacts, warp, cameras and the rest move only
    when a profile shows them.
 7. **"No mirrors"** (a future project, named by Mark 2026-11-16: "we need to

@@ -9490,7 +9490,8 @@ PyMethodDef entry_def = {
 //     or target is None` bail, in that order (IsOn as `_is_on`);
 //   * THE PRESCAN (B2), before any gate (can_detect writes its latch and
 //     memo): native_combat._enabled exactly True; no push queued
-//     (_pending_pushes empty; a pending row free is no reason, R-T3a); the
+//     (_pending_pushes empty; a pending row free is no reason: B2 as
+//     amended, 5b spec §7); the
 //     system's live Subsystem row of a weapon-
 //     system kind, its class reading attributes generically; its climbed
 //     ship's live, damageable, placed Object row; a non-None target's live,
@@ -9510,7 +9511,7 @@ PyMethodDef entry_def = {
 //     `except Exception`) -- and engage (a phaser system's
 //     PHASER_MAX_RANGE_GU; pulse and tractor True; torpedo none); then the
 //     writes (owned, B5) in the old order and k1session::system(sys, 0.0);
-//   * THE FALLBACK (P4): the deleted Python preambles as the Python calls
+//   * THE FALLBACK (B2): the deleted Python preambles as the Python calls
 //     they made (GetCurrentAmmoType, `getattr(ammo, "_unlimited", True)`,
 //     GetAvailable), then the old body: every gate called
 //     back at its module-global name in the reference's order, `self.
@@ -10947,7 +10948,10 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 }  // namespace
 
 // ── FireScript's Update (engine/appc/ai_optimized.py) ───────────────────────
-// combat_ai_fire_update is the SDK's FireScript.Update (AI/Preprocessors.py:
+// Reached from FireScript's Update, a C callable since Stage 5b (namespace
+// fireupd, below: the stock decision, then update(); no Python frame of
+// ours on a stock step); combat_ai_fire_update stays the binding for direct
+// callers. It is the SDK's FireScript.Update (AI/Preprocessors.py:
 // 281-342) and every FireScript method it reaches -- GetTarget, TargetInRange,
 // FireSystemAtTarget, ConfigureWeaponSystem, WeaponTooDangerous, CheckGoodShot,
 // GetWeaponInfo, PredictTargetLocation (:344-787) -- for a stock instance (the
@@ -11009,7 +11013,8 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
 // line reads what the SDK's next line reads.
 // The native context (B11): update pushes "stand-in" (its callbacks are the
 // SDK body's own calls); start-firing and the gate push "engine", a Python
-// can_detect the gate calls included (PF7).
+// can_detect the gate calls included, and so does the choice counter
+// (count_choice: ai_native._counts written in place, else ai_native.count).
 namespace {
 namespace fire {
 

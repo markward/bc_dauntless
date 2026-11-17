@@ -1,11 +1,12 @@
 """The Stage 4 exit check (native App layer programme item 4; spec
 2026-11-16-native-app-stage4d-main §2.7, §6): no per-tick or per-frame
 Python pass over ships remains on the sim path outside the allowed DRIVERS
-below. Three of those drivers still carry per-ship Python in steady state,
+below. Two of those drivers still carry per-ship Python in steady state,
 and the exit holds with them as NAMED exceptions (final review I1, ruled
 2026-11-16; each reason in DRIVERS says which): (a) the SDK timer walk,
-(b) the AI tree's engine glue per AI ship, (c) SDK-visible event
-deliveries.
+(c) SDK-visible event deliveries. The third, (b) the AI tree's engine glue
+per AI ship, left with Stage 5 (5a: the walk's glue native; 5b: the fire
+path native); the AI walk's entry stays pinned flat in NATIVE_ENTRIES.
 
 METHOD. A Python pass over ships is Python work whose size grows with the
 number of ships. So the same scene runs twice, through the host's own frame
@@ -23,14 +24,24 @@ took another branch more often is not: `_has_loop`).
 Each such line is attributed to the nearest DRIVER on its Python stack (the
 first match walking f_back):
 - an SDK frame (BC's scripts: the SDK drives it, not the engine's sim loop);
-- one of the DRIVERS below, each allowed with its reason (the three named
+- one of the DRIVERS below, each allowed with its reason (the two named
   exceptions, per SDK process, a 1 Hz cadence);
+- with neither on the stack, a frame entered while a native body that
+  stands in for an SDK body is running (``_dauntless_host.native_context()``
+  reads "stand-in": the C FireScript Update, the target rating, the avoid
+  scan; 5b spec B11) is that SDK body's own call (an App cast, a getter
+  with a Python body, SetPowerLevel, ...): SDK-forced, attributed "sdk".
+  Our bodies under them (start-firing, TargetVisible, the K1 session, the
+  target-subsystem sync) push "engine", so our Python they call still
+  counts;
 - otherwise "plain": engine Python on the sim path with no allowed driver.
 
 Every plain grower must be listed in REMAINING, a pass ruled to stay (the
-three this check found at the exit were made native by Task 8, so it is
-empty). A new per-ship Python pass fails here, naming itself; a REMAINING
-entry that no longer grows fails too, so the list cannot go stale.
+three this check found at the Stage 4 exit were made native by Task 8; what
+it holds since Stage 5 is the AI walk's per-event engine Python, each with
+its reason). A new per-ship Python pass fails here, naming itself; an
+every-tick REMAINING entry that no longer grows fails too, so the list
+cannot go stale.
 
 Also pinned: the four passes Stage 4d made native (defensive cloak, warp
 state, nebula tracker, radiation driver) and the AI walk's entry run every
@@ -117,26 +128,50 @@ DRIVERS = {
     ("engine/appc/sensor_contacts.py", "_sweep"): (
         True, "the player's 1 Hz sensor sweep over its own set "
               "(perf-cadences-and-latency.md): not per tick or frame"),
-    ("engine/appc/ai_driver.py", "tick_all_ai"): (
-        False, "NAMED EXCEPTION (b), the AI tree's engine glue per AI "
-               "ship: the AI walk is native (aitree.cc) and its own body "
-               "stays flat, but under it run, per AI ship, the SDK tree's "
-               "Python nodes, preprocessors and conditions (SDK-driven) "
-               "AND engine driver glue (owned-field reads, ids.implements, "
-               "ai_driver._sync_fire_script_target_subsystem, "
-               "ai_optimized._fire_update, the K1 chain, ...): Stage 5b, "
-               "programme item 5 "
-               "(CLAUDE.md Native AI tree engine row)"),
 }
 
 # Per-ship Python passes still on the sim path, each ruled with a reason. Key:
 # (module file, co_qualname) -> (runs every tick in the scene, what it is).
-# Empty since Stage 4d Task 8, which made native the three the Stage 4 exit
-# found (Task 7 report): the tick's ship list (_all_ships_for_tick's
-# comprehension), K1's pump handles (k1_pump's slot(ship) loop) and the
-# part-slot sweep's scan of the list while THE PENDING SET held a ship in no
-# list (resolve_stale_part_slots).
-REMAINING = {}
+# Stage 4d Task 8 made native the three the Stage 4 exit found (Task 7
+# report): the tick's ship list (_all_ships_for_tick's comprehension), K1's
+# pump handles (k1_pump's slot(ship) loop) and the part-slot sweep's scan of
+# the list while THE PENDING SET held a ship in no list
+# (resolve_stale_part_slots), which left it empty.
+#
+# Stage 5 (5b Task 9): with exception (b) gone, the engine Python the native
+# AI walk still enters by name has no driver above it. Each entry below is
+# per EVENT (a node's activation edge, a node's first visit, a K1 session's
+# end), not a walk over ships; tests/unit/test_stage5a_glue_pin.py pins
+# the walk's direct engine callees per ship on a stock attack tree (a
+# settled walk enters none). They grow with the fleet because each AI ship
+# has its own edges and sessions. Ruled from the non-launch 5b fire scene (N vs 2N
+# ships); the launched run (Task 10) confirms or removes them. None is
+# every-tick, so the staleness check does not apply.
+_EDGE = ("an AI node's activation edge: the native walk calls the node's "
+         "hook on our App class's Python body (BaseAI vtable edges; "
+         "ConditionalAI turns its conditions on and off, a ConditionScript "
+         "calls the SDK instance's Deactivate). Per edge, not per tick; "
+         "follow-up: the edge hooks native (not 5a / 5b work)")
+REMAINING = {
+    ("engine/appc/ai.py", "ArtificialIntelligence._on_activated"): (
+        False, _EDGE),
+    ("engine/appc/ai.py", "ArtificialIntelligence._on_deactivated"): (
+        False, _EDGE),
+    ("engine/appc/ai.py", "ConditionalAI._on_deactivated"): (False, _EDGE),
+    ("engine/appc/ai.py", "ConditionScript.SetInactive"): (False, _EDGE),
+    ("engine/appc/ai.py", "TGCondition.SetInactive"): (False, _EDGE),
+    ("engine/appc/ai_driver.py", "_memoisable_evalfunc"): (
+        False, "once per (node, EvalFunc), on a node's first visit: whether "
+               "the EvalFunc's answer may be memoised (5a glue pin)"),
+    ("engine/appc/ai_driver.py", "_memoisable_evalfunc.<locals>.<genexpr>"): (
+        False, "the same check's scan of the EvalFunc's names"),
+    ("engine/appc/effect_queue.py", "flush"): (
+        False, "a K1 session's end delivers its held effects "
+               "(session_ended's flush(boundary=False), 5b spec B5): one "
+               "call per firing ship's session, not a walk over ships; its "
+               "own loop re-posts the held damage kinds, its deliveries are "
+               "_drain's (exception (c))"),
+}
 
 # The four passes Stage 4d made native, and the AI walk's entry: each must run
 # in the window with a Python body that does not grow with the fleet.
@@ -210,6 +245,10 @@ class _Probe:
             if d is not None:
                 return d
             f = f.f_back
+        # No SDK frame and no driver above: entered under a native SDK
+        # stand-in, it is the SDK body's own call (B11).
+        if _h.native_context() == "stand-in":
+            return "sdk"
         return "plain"
 
     def trace(self, frame, event, _arg):
@@ -346,9 +385,10 @@ def test_no_unlisted_python_pass_over_ships(runs):
 
 def test_every_remaining_pass_is_still_there(runs):
     """REMAINING cannot go stale: an every-tick entry that no longer grows
-    has been fixed; delete it. Vacuous while REMAINING is empty (since
-    Stage 4d Task 8), kept for the next ruled entry; its shape is checked
-    so a malformed entry cannot slip past the loop."""
+    has been fixed; delete it. Vacuous while REMAINING holds no every-tick
+    entry (its Stage 5 entries are per event), kept for the next ruled
+    one; its shape is checked so a malformed entry cannot slip past the
+    loop."""
     for key, value in REMAINING.items():
         assert (isinstance(key, tuple) and len(key) == 2
                 and all(isinstance(k, str) for k in key)), key
@@ -364,6 +404,9 @@ def test_every_remaining_pass_is_still_there(runs):
 
 
 def test_driver_bodies_that_hand_the_walk_to_cpp_stay_flat(runs):
+    """Vacuous since Stage 5, when the AI walk's entry (tick_all_ai, the one
+    driver that handed its walk to C++) left DRIVERS; its body is pinned
+    flat with NATIVE_ENTRIES. Kept for the next such driver."""
     small, large = runs
     for key, (may_grow, _why) in DRIVERS.items():
         if may_grow:
