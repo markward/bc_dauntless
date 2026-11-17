@@ -1,6 +1,6 @@
 # SDK lifetime fixes — event-type numbers and replaced AI trees
 
-**Status:** design, 2026-11-17. Branch `ws/stage6-sdk-lifetime-fixes` off
+**Status:** built 2026-11-17; A/B move accepted by Mark (Enemy-3 now evades torpedoes after a same-name rebuild); launch-tier 206/206; merge gate green; **live-verified by Mark 2026-11-17 in E6M1** (Release, `perf-s6-fix` at `b028b8f47`): the Galors' `ResetGalor2AI` swap (both on the new tree, disable-before-destroy on), San Francisco fleet orders Defend Target then Protect Me (`ClearAI(0)` graft kept its own tree at priority 2 under both), Galor deaths torn down. A Quick Battle restart was not live-checked. Branch `ws/stage6-sdk-lifetime-fixes` off
 `ws/native-app-stage6a-ai-dips` `2e3610454`. Found during Stage 6a (spec
 `2026-11-17-native-app-stage6a-ai-dips-design.md` §5-6). Mark approved both
 fixes 2026-11-17, including re-recording golden / A/B expectations for fix 2
