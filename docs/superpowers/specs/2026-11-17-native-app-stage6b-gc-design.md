@@ -71,3 +71,25 @@ a bound for fights that kill many late ships.
 Focused non-launch tests per task; golden A/B against `a68e24530` (fix 1 may
 move scenes: shown to Mark before acceptance); Release re-capture of the
 spike runs (C-624 protocol, 3,000 frames, base vs tip); live check.
+
+## 5. Outcome (2026-11-17)
+
+- **Fix 1 built** (`2e275189d`, review fixes `e5ffedad5`): a replaced
+  FedAttack / NonFedAttack tree leaves only the two inert SDK
+  `ConditionSystemDisabled.SubsystemInfo` self-cycles and no finalizer
+  (before: 22 objects incl. the `ConditionSystemBelow` pair, 1 finalizer);
+  `RemoveWatchers` runs at release. List-held creators
+  (`ChainFollowThroughWarp`) and nested creators are covered; a condition with
+  no handler list is kept by both rules (left to the cyclic GC, as before).
+- **Fix 2 built** (`0a9a379c1`, review fixes `3a3c03218`): refreeze after an
+  automatic gen-2 pass, `REFREEZE_CAP = 8` per load; counts in the profiler
+  report (`gc refreeze: passes N, refrozen M, skipped …`).
+- **Golden A/B 11 of 11 identical** (SIG-247). **Release, 128 ships**
+  (SIG-248): dips ≥ 25 ms 5 / 7 → 4 / 2, worst 42.1 / 42.6 → 38.3 / 33.1 ms,
+  summed 167 / 219 → 117 / 59 ms; the late GC-shaped dips are gone (1 of
+  26.9 ms left in four runs' worth); every run refroze after each of its 4
+  automatic passes. Steady state unchanged.
+- **Left:** the engagement cluster (frame ≈ 261: 33-38 ms; frames 416-541:
+  ≈ 25 ms), all `gl.ai`, by SIG-243 AI tree construction. Next lever: the
+  5 tracked objects per mirror row (≈ 35% of a tree's objects, r-6b §11), or
+  a C++ batched row init.
