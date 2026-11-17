@@ -3,10 +3,11 @@ Stage 6a Task 2; spec
 docs/superpowers/specs/2026-11-17-native-app-stage6a-ai-dips-design.md
 §3.2).
 
-Stage 6a makes AI row registration cheaper (``available()`` memoised per
-``_h`` object while its attributes stay as they were, ``_owned_fields_of`` cached per class, AiNode and
-Condition rows tested first in ``_flags`` / ``_push_extras``) and must not
-change a single host call. This pins them: one stock ``AI.Compound.FedAttack``
+Stage 6a makes AI row registration cheaper (``available()``'s True reused
+per ``_h`` object while its attributes stay as they were,
+``_owned_fields_of`` cached per class, AiNode and Condition rows tested
+first in ``_flags`` / ``_push_extras``) and must not change a single host
+call. This pins them: one stock ``AI.Compound.FedAttack``
 tree built through ``sdk_ai_world`` and its BuilderAI activation run, with
 ``native_combat._h`` wrapped in a recorder that logs every CALL (an attribute
 read such as ``hasattr`` is not a call and is not logged). The fixture was
@@ -126,7 +127,11 @@ def _build_fed_attack(monkeypatch):
         gc.enable()
     assert builder._activated and not builder._activation_failed
     seq = _normalise(rec.calls)
+    # The log holds every node, and available() stored the recorder: drop
+    # both, so retire_previous_side can collect the tree (review M-1).
+    rec.calls.clear()
     monkeypatch.setattr(nc, "_h", rec._real)
+    nc._forget_available()
     return builder, seq
 
 
@@ -146,6 +151,19 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
+
+
+def test_the_pin_lets_go_of_its_tree(monkeypatch):
+    """Review M-1: the recorder's log holds every node, and available()'s
+    stored verdict held the recorder: after the pin's teardown the tree is
+    garbage, as retire_previous_side expects."""
+    import weakref
+    builder, _seq = _build_fed_attack(monkeypatch)
+    ref = weakref.ref(builder)
+    del builder
+    sdk_ai_world.retire_previous_side()
+    gc.collect()
+    assert ref() is None
 
 
 # ── what the cheaper registration may cache (spec §3.2 items 1-2) ────────────
@@ -206,6 +224,54 @@ def test_available_sees_a_binding_deleted_from_the_same_host(monkeypatch):
     delattr(host, gone)
     assert nc.available() is False
     setattr(host, gone, kept)
+    assert nc.available() is True
+
+
+class _CountingHost:
+    """A host whose bindings live in its own __dict__ (deletable in place, as
+    monkeypatch.delattr does on the real module), each required-binding read
+    counted."""
+
+    def __init__(self):
+        for name in nc._REQUIRED_BINDINGS:
+            setattr(self, name, lambda *args: None)
+
+    def __getattribute__(self, name):
+        if name in nc._REQUIRED_BINDINGS:
+            d = object.__getattribute__(self, "__dict__")
+            d["_reads"] = d.get("_reads", 0) + 1
+        return object.__getattribute__(self, name)
+
+
+def test_a_false_verdict_is_never_reused(monkeypatch):
+    """Review I-1: tests/unit/test_native_k3_dispatch.py deletes one binding
+    after another from the same module, restoring each in between, with the
+    same dict length each time: every False must be probed afresh."""
+    host = _CountingHost()
+    monkeypatch.setattr(nc, "_h", host)
+    a, b = nc._REQUIRED_BINDINGS[0], nc._REQUIRED_BINDINGS[1]
+    assert nc.available() is True
+    kept_a = host.__dict__.pop(a)
+    assert nc.available() is False
+    host.__dict__[a] = kept_a           # restored, not asked
+    kept_b = host.__dict__.pop(b)
+    host.__dict__["_reads"] = 0
+    assert nc.available() is False
+    assert host.__dict__["_reads"] > 0  # probed, not the last verdict
+    host.__dict__[b] = kept_b
+    assert nc.available() is True
+
+
+def test_a_false_verdict_never_hides_a_complete_host(monkeypatch):
+    """Same object, same dict length, every binding present again: True."""
+    host = _CountingHost()
+    host.extra = 1
+    monkeypatch.setattr(nc, "_h", host)
+    a = nc._REQUIRED_BINDINGS[3]
+    kept = host.__dict__.pop(a)
+    assert nc.available() is False
+    host.__dict__[a] = kept             # restored, not asked
+    del host.extra
     assert nc.available() is True
 
 

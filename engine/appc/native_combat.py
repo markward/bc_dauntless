@@ -337,34 +337,48 @@ def missing_bindings() -> list:
     return [name for name in _REQUIRED_BINDINGS if not hasattr(_h, name)]
 
 
-# available()'s last verdict (Stage 6a Task 2; our design): [the _h object
-# judged, its __dict__, that dict's length then, the verdict]. The answer is a
+# available()'s last TRUE verdict (Stage 6a Task 2; our design): [the _h
+# object judged, its __dict__, that dict's length then]. The answer is a
 # function of _h's attributes alone, which an imported extension module never
-# changes. A test may swap nc._h for a NEW object (a wrapper, None): judged
-# afresh. One may also delete a binding from the module itself, in place
-# (tests/unit/test_native_fast_push.py's stale .so): the dict's length moves,
-# so it is judged afresh too. An object with no __dict__ is never memoised.
-# Holding the object keeps its id from being recycled (as _self_check_key).
-_available_verdict: list = [None, None, -1, False]
+# changes, so a True is reused while the SAME object has the SAME __dict__ of
+# the SAME length; anything else re-probes all _REQUIRED_BINDINGS:
+# - a test swapping nc._h for a new object (a wrapper, None);
+# - a test deleting a binding from the real module IN PLACE
+#   (tests/unit/test_native_fast_push.py, tests/unit/test_native_k3_dispatch.py
+#   via monkeypatch.delattr): the dict shrinks.
+# A False is never stored: deleting binding B after A was deleted and restored
+# leaves the length a stored False had, so it would be reused unprobed (review
+# I-1), and False is never the hot path (native is unusable, configure raises).
+# Residual (a stale True, in no code or test): the same object losing a
+# required binding AND gaining another attribute between two calls, or a
+# deletion on the module behind a delegating wrapper installed as nc._h. An
+# object with no plain __dict__ is never memoised. Holding the object keeps
+# its id from being recycled (as _self_check_key does).
+_available_true: list = [None, None, -1]
 
 
 def available() -> bool:
     """The bindings are built and current (missing_bindings is empty).
-    Decided once per `_h` object while its attributes stay as they were."""
+    A True is reused while `_h` and its attributes stay as they were."""
     h = _h
     if h is None:
         return False
-    memo = _available_verdict
+    memo = _available_true
     d = getattr(h, "__dict__", None)
     if memo[0] is h and memo[1] is d and d is not None \
             and len(d) == memo[2]:
-        return memo[3]
+        return True
     verdict = all(hasattr(h, n) for n in _REQUIRED_BINDINGS)
-    if type(d) is dict:
-        memo[:] = [h, d, len(d), verdict]
+    if verdict and type(d) is dict:
+        memo[:] = [h, d, len(d)]
     else:
-        memo[:] = [None, None, -1, False]
+        memo[:] = [None, None, -1]
     return verdict
+
+
+def _forget_available() -> None:
+    """Drop available()'s stored verdict and the object it holds."""
+    _available_true[:] = [None, None, -1]
 
 
 def configure(environ: Mapping[str, str] = os.environ) -> None:
