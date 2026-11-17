@@ -4414,7 +4414,11 @@ def _prewarm_sdk_modules() -> None:
 
 
 def _setup_sdk() -> None:
-    """Install SDK finder + AST transforms so SDK script imports work."""
+    """Install SDK finder + AST transforms so SDK script imports work.
+
+    setup_sdk() also makes the native combat mirror live (Stage 7a), so the
+    boot runs Foundation plugins, the prewarm and the first mission load
+    configured; GameLoop's later configure() is a no-op."""
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
     from tools import mission_harness

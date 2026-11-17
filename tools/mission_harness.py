@@ -912,6 +912,18 @@ def setup_sdk() -> None:
         except Exception:
             pass
 
+    # The native combat mirror goes live here, before any caller loads a
+    # mission (Stage 7a, our design): the host boot (host_loop._setup_sdk,
+    # ahead of Foundation plugins, the prewarm and the boot mission), both
+    # harnesses and the bake tools then build every object with its row
+    # pushed. Needs App imported whole first (platform: the self-check
+    # imports engine.appc.nebula, which imports App); needs no game, set or
+    # ship. Idempotent: GameLoop.__init__ calls it again. Before the
+    # baseline, so purge_run_modules() never drops what it imported.
+    import App  # noqa: F401
+    from engine.appc import native_combat
+    native_combat.configure()
+
     _BASELINE_MODULES = set(sys.modules.keys())
 
     # NO LaunchObject emission hook here: setup_sdk() is shared with the live

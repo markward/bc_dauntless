@@ -191,6 +191,9 @@ class _Scene:
         # Hit sounds draw on the SDK RNG: decided by the fight, never by
         # wall-clock speed or the fight before (tests/helpers/fight_audio).
         isolate_fight_audio(mp)
+        # Live before the load, as production (setup_sdk, Stage 7a): every
+        # object the load builds has its row pushed as it is made.
+        nc.configure(env)
         headless_mission.load("engine.dev_missions.combat_stress")
         host_loop._reset_sensor_state()
         self.player = App.Game_GetCurrentPlayer()
@@ -202,7 +205,6 @@ class _Scene:
         for ship in self.ships:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
-        nc.configure(env)
         assert nc._enabled
         assert nc.fire_control_native()
         self.native = env is ON

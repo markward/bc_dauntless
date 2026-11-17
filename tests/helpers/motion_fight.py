@@ -192,6 +192,9 @@ def _build(mp, env, ships):
     _seed_every_rng(0)
     headless_mission.clear_in_flight()
     isolate_fight_audio(mp)
+    # Live before the load, as production (setup_sdk, Stage 7a); the env
+    # above is set first, as production reads it at boot.
+    nc.configure()
     headless_mission.load("engine.dev_missions.combat_stress")
     host_loop._reset_sensor_state()
     step_memo.forget()

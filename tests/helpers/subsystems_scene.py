@@ -99,8 +99,9 @@ class _World:
         App.g_kTimerManager._time = 0.0
         random.seed(0)
         headless_mission.clear_in_flight()
-        headless_mission.load("engine.dev_missions.combat_stress")
+        # Live before the load, as production (setup_sdk, Stage 7a).
         nc.configure({})
+        headless_mission.load("engine.dev_missions.combat_stress")
         self.tick = 0
         self.in_stage = False
         self.handled = {"in_stage": 0, "outside": 0}
