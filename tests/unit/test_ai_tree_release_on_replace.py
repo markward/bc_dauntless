@@ -131,15 +131,13 @@ def _release_walk_state():
 
 
 # What survives a replaced FedAttack tree with the cyclic GC off, after the
-# release (measured, every arm): one ConditionSystemBelow, the child
-# ConditionCriticalSystemBelow makes for the ship's one critical subsystem
-# (SDK Conditions/ConditionCriticalSystemBelow.py:76). It is in no tree: its
-# parent's script instance and ConditionEventCreator hold it, and nothing
-# releases a ConditionEventCreator's conditions when it goes, so the child
-# and its instance (a cycle) wait for the cyclic GC. BC deletes a condition
-# when its last handler goes (out of scope here: a follow-up).
-SURVIVORS = ["condition ConditionSystemBelow",
-             "instance ConditionSystemBelow"]
+# release (measured, every arm): nothing tracked here. The ConditionSystemBelow
+# child ConditionCriticalSystemBelow makes for the ship's one critical
+# subsystem (SDK Conditions/ConditionCriticalSystemBelow.py:76), which no tree
+# node handles, goes with its parent's ConditionEventCreator (our design;
+# tests/unit/test_ai_event_creator_children_release.py, which also names the
+# inert SDK SubsystemInfo self-cycles this census does not track).
+SURVIVORS = []
 
 
 @pytest.mark.parametrize("how", ["SetAI", "SetAI(None)", "ClearAI()",

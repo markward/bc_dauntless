@@ -70,7 +70,9 @@ def release_tree(root, spare=None) -> None:
     its script and preprocessing instance and its two native memos, every
     ConditionalAI stops handling its conditions, and each condition no
     handler outside the released nodes still watches drops its script
-    instance. Then their wrappers, broadcast handlers and processes are
+    instance, and so does each condition a released instance watches only
+    through its own ConditionEventCreator (_release_event_creator_children,
+    our design). Then their wrappers, broadcast handlers and processes are
     silenced.
 
     `spare` (SetAI passes the new tree): whatever it reaches is left whole
@@ -133,7 +135,68 @@ def release_tree(root, spare=None) -> None:
                 continue
             owners.append(inst)
             cd["_instance"] = None
+    _release_event_creator_children(owners, in_tree)
     silence(owners)
+
+
+def _event_creators_of(inst) -> list:
+    """The ConditionEventCreators `inst` holds in an attribute, directly
+    (ConditionCriticalSystemBelow.pConditionEventCreator,
+    ConditionShipDisabled.pConditionHandler) or in a list or tuple
+    (ChainFollowThroughWarp's ChooseFollowTarget.lConditionEventCreators)."""
+    from engine.appc.ai import ConditionEventCreator
+    d = getattr(inst, "__dict__", None)
+    if not d:
+        return []
+    out = []
+    for v in list(d.values()):
+        if isinstance(v, ConditionEventCreator):
+            out.append(v)
+        elif isinstance(v, (list, tuple)):
+            out.extend(c for c in v if isinstance(c, ConditionEventCreator))
+    return out
+
+
+def _release_event_creator_children(owners, in_tree) -> None:
+    """Release the conditions a released instance made for itself and
+    watches only through its own ConditionEventCreator: SDK
+    ConditionCriticalSystemBelow's ConditionSystemBelow children,
+    ConditionShipDisabled's ConditionSystemDisabled ones,
+    ChooseFollowTarget's. No tree node handles them, so the node walk above
+    never reaches them; left alone each is a cycle (instance <->
+    pCodeCondition) whose SDK __del__ (ConditionSystemBelow.RemoveWatchers)
+    waits for a gen-2 pass. Appended to `owners`, recursively (a child's own
+    creators too).
+
+    Our design; BC's handling of these children is unknown (no evidence
+    either way). The rule is release_tree's: a child any live handler other
+    than a released instance's creator or a released node still watches (a
+    mission's ConditionEventCreator, another ship's tree) is kept. Only
+    released owners are scanned, so what the graft guard (`spare`) keeps
+    keeps its children too. A creator held somewhere besides its released
+    owner is not detected."""
+    creators = {}
+    scanned = 0
+    while scanned < len(owners):
+        for inst in owners[scanned:]:
+            for c in _event_creators_of(inst):
+                creators[id(c)] = c
+        scanned = len(owners)
+        # Each child is decided against every released creator known so
+        # far; what that releases is scanned on the next pass.
+        for creator in list(creators.values()):
+            for cond in list(getattr(creator, "_conditions", ())):
+                cd = getattr(cond, "__dict__", None)
+                inst = cd.get("_instance") if cd is not None else None
+                if inst is None:
+                    continue
+                live = getattr(cond, "_live_handlers", None)
+                if live is None or any(
+                        id(h) not in creators and id(h) not in in_tree
+                        for h in live()):
+                    continue
+                owners.append(inst)
+                cd["_instance"] = None
 
 
 def silence(owners) -> None:
