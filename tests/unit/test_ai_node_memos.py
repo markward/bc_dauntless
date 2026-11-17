@@ -412,6 +412,51 @@ def test_arity_misses_on_a_new_instance_or_method(walker, monkeypatch):
     assert pre._preprocess_arity_cache[1:] == ("Other", 0)
 
 
+class _RebindProbe:
+    """SelectTarget-shaped by class, with a 1-arg Update and a 0-arg
+    Other; records each call."""
+
+    def __init__(self):
+        self.seen = []
+
+    def DamageEvent(self, evt):
+        return None
+
+    def Update(self, dt=None):
+        self.seen.append(("Update", dt))
+        return 0
+
+    def Other(self):
+        self.seen.append(("Other",))
+        return 0
+
+
+def test_a_method_rebound_mid_visit_misses_the_arity_cache(walker,
+                                                           monkeypatch):
+    """The visit's `method` is read before the SelectTarget gate, and the
+    gate runs Python (the init) that may rebind `_preprocessing_method`.
+    The arity test compares the cache with the LOCAL method, as the oracle
+    does, never with the mirrored one: here the cache holds "Other" (arity
+    0), the visit's method is "Update", and the init rebinds the node back
+    to "Other" mid-visit. Both walkers miss, probe Update and call it with
+    its deadline (fix round 1 of Task 4, review Important)."""
+    pre = PreprocessingAI()
+    inst = _RebindProbe()
+    pre.SetPreprocessingMethod(inst, "Other")
+    armed = []
+
+    def ensure(i):
+        if armed:
+            pre._preprocessing_method = "Other"
+    monkeypatch.setattr(ai_driver, "_ensure_select_target_initialized",
+                        ensure)
+    ai_driver.tick_ai(pre, 0.0)
+    pre._preprocessing_method = "Update"
+    armed.append(True)
+    ai_driver.tick_ai(pre, 1.0)
+    assert inst.seen == [("Other",), ("Update", 2.0)]
+
+
 def test_the_arity_cache_keeps_its_instance_alive(walker):
     pre = _bare_pre()
     ai_driver.tick_ai(pre, 0.0)
@@ -603,3 +648,37 @@ def test_a_script_instance_asks_python_every_visit_in_both_walkers(
     assert len(py_calls) == 5
     assert len(calls) == len(py_calls) and statuses == py_statuses
     assert read(pre, "ain_select_latched") == 0
+
+
+def test_a_stock_select_target_gets_the_class_flag_and_latches(monkeypatch):
+    """The SDK's SelectTarget, built and bound as the SDK builds it
+    (`SetPreprocessingMethod(SelectTarget(group), "Update")`, which swaps in
+    the engine's optimized subclass): its class defines DamageEvent as a
+    plain function and answers attributes the plain way, so its flag is 1
+    (not 2, ask Python), and the walk latches once its init has run."""
+    import AI.Preprocessors as pp
+    from engine.appc.objects import ObjectGroup
+    from engine.appc.ships import ShipClass_Create
+    calls = _spy_ensure(monkeypatch)
+    pSet = App.SetClass_Create()
+    pSet.SetName("S")
+    App.g_kSetManager._sets["S"] = pSet
+    ours = ShipClass_Create("Ours")
+    ours.SetName("Ours")
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(1000.0)
+    ours.SetHull(hull)
+    pSet.AddObjectToSet(ours, "Ours")
+    group = ObjectGroup()
+    group.AddName("Foe")
+    node = PreprocessingAI_Create(ours, "Select")
+    node.SetPreprocessingMethod(pp.SelectTarget(group), "Update")
+    bound = node.GetPreprocessingInstance()
+    assert isinstance(bound, pp.SelectTarget)
+    assert read(node, "ain_pre_inst_damage_event") == 1
+    assert read(node, "ain_pre_inst_addr") == id(bound)
+    for t in range(4):
+        ai_driver.tick_ai(node, float(t))
+    assert bound._dauntless_codeaiset_done is True
+    assert len(calls) == 1
+    assert read(node, "ain_select_latched") == 1

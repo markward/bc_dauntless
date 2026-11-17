@@ -439,6 +439,10 @@
 //    walk reads nothing for the gate: the sentinel is trusted to be only
 //    ever set (ai_driver.py sets it; the SDK never assigns DamageEvent or
 //    `pCodeAI = None`). The oracle still evaluates the gate every visit.
+//    So a class-level property (or other descriptor) for `pCodeAI` or
+//    `_dauntless_codeaiset_done` on a flag-1 class is not read once
+//    latched, and any side effect of its getter is skipped (test doubles
+//    only: SDK preprocessors keep both as plain instance attributes).
 //  - The walk's builtins (`id`, `len`, `isinstance`, `type`, `range`,
 //    `float`, `sum`, `getattr`, `callable`, TypeError/ValueError in the arity
 //    probe's except) likewise, and so is the `(TypeError, ValueError)` tuple.

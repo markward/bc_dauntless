@@ -678,9 +678,12 @@ int owned_set(PyObject* node, PyObject* name, PyObject* value) {
 // attributes `_evalfn_cache` / `_preprocess_arity_cache` are views
 // (native_combat.EvalMemoField / ArityCacheField). The walk TESTS them in
 // C from the row (a hit runs no Python and builds no tuple) and WRITES
-// them through the attribute, the descriptor deciding what the row can
-// hold (a write follows an EvalFunc call or a signature probe, so Python
-// is running there anyway; one rule, kept in one place). The same row
+// them into the row in C (write_memo, the arity miss) by the descriptors'
+// rule, which is therefore kept TWICE: native_combat._OwnedMemo's
+// subclasses and here. test_ai_node_memos.py's
+// test_both_walkers_keep_the_same_entries (the oracle writes through the
+// descriptors) keeps them in step; anything the row arm does not admit
+// goes through the attribute. The same row
 // check gates the SelectTarget latch. `memo_row` answers whether the row
 // arm applies to `node`: owned_fast's conditions for the attribute (a live
 // mirror, a plain instance dict, object's __getattribute__, the type's
@@ -737,6 +740,18 @@ int set_keep(PyObject* node, PyObject* key, PyObject* held) {
         PyErr_Clear();
     }
     return 0;
+}
+
+// Is the node's `_preprocessing_method` (its instance dict, which a
+// MethodNameField keeps as the truth and mirrors into ain_pre_method_id)
+// still the very object `method`? 1 / 0, -1 with an error. Only for a node
+// memo_row admitted (a plain str-keyed dict: no Python runs).
+int method_is_current(const Names* n, PyObject* ai, PyObject* method) {
+    PyObject* d = k1_built_dict(ai);
+    if (d == nullptr) return 0;
+    PyObject* m = PyDict_GetItemWithError(d, n->preprocessing_method);
+    if (m == nullptr) return PyErr_Occurred() ? -1 : 0;
+    return m == method ? 1 : 0;
 }
 
 // `ai._evalfn_cache = (eval_fn, key, status)` (Stage 5c Task 4): straight
@@ -4065,14 +4080,23 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // The row arm (Stage 5c Task 4, spec R8; our design): the view's entry
     // is the row's, so `cache[0] is not inst` is the recorded address
     // against inst's (the keep holds the instance) and, for an exact str
-    // method, `cache[1] != method` is the recorded name id against the
-    // mirrored `_preprocessing_method`'s (ain_pre_method_id, the same
-    // append-only table; the local `method` is that attribute, read above
-    // with no Python between). A hit reads the arity from the row. Any
-    // other method, or no row: the attribute and Python's comparisons.
+    // method, `cache[1] != method` is the recorded name id against
+    // ain_pre_method_id, the mirrored `_preprocessing_method`'s id in the
+    // same append-only table. That id is the LOCAL `method`'s only while
+    // the node's `_preprocessing_method` is still that very object: the
+    // local was read before the SelectTarget gate, whose reads and init
+    // run Python that may rebind it (Task 4 fix round 1), so the row arm
+    // is taken only then (method_is_current). A hit reads the arity from
+    // the row. Any other method, or no row: the attribute and Python's
+    // comparisons.
     int miss = -1;
     pre_row = PyUnicode_CheckExact(f.method.get()) ? memo_row(kArityCache, n, ai, &h) : 0;
     if (pre_row < 0) return nullptr;
+    if (pre_row) {
+        const int current = method_is_current(n, ai, f.method.get());
+        if (current < 0) return nullptr;
+        pre_row = current;
+    }
     if (pre_row) {
         const dauntless::combat::AiNodeRow* r = memo_node(h);
         if (r != nullptr) {
@@ -4127,11 +4151,9 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             const int row = memo_row(kArityCache, n, ai, &h);
             if (row < 0) return nullptr;
             const dauntless::combat::AiNodeRow* r = row ? memo_node(h) : nullptr;
-            PyObject* d = r != nullptr ? k1_built_dict(ai) : nullptr;
-            PyObject* m = d != nullptr ? PyDict_GetItemWithError(d, n->preprocessing_method)
-                                       : nullptr;  // str keys: no Python runs
-            if (m == nullptr && PyErr_Occurred()) return nullptr;
-            if (m != nullptr && m == f.method.get() && r->ain_pre_method_id >= 0) {
+            const int current = r != nullptr ? method_is_current(n, ai, f.method.get()) : 0;
+            if (current < 0) return nullptr;
+            if (current && r->ain_pre_method_id >= 0) {
                 namespace cb = dauntless::combat;
                 const std::int64_t method_id = r->ain_pre_method_id;
                 try {
@@ -4148,7 +4170,9 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
                 wrote = 1;
             }
         }
-        if (!wrote) {
+        if (wrote) {
+            f.cache = Ref();    // the arity is f.arity; no stale entry is read
+        } else {
             {
                 Ref t(PyTuple_Pack(3, f.inst.get(), f.method.get(), f.arity.get()));
                 if (!t) return nullptr;
