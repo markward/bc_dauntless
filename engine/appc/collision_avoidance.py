@@ -737,56 +737,6 @@ def tick_collision_avoidance(dt: float = 1.0 / 60.0) -> None:
         del _ship_state[dead]
 
 
-def course_override_for(node):
-    """Engine-side ``AvoidObstacles.TestCourseOverride`` for a preprocessor node.
-
-    Returns ``(direction, speed)`` exactly as the SDK method does — ``direction``
-    is a TGPoint3 while overriding and None otherwise, which is what the SDK's
-    ``Update`` tests for truthiness before steering.
-
-    Overriding this method leaves the rest of the SDK node running verbatim:
-    the ``PS_SKIP_ACTIVE`` return, the ``TurnTowardDirection`` / ``SetImpulse``
-    calls, the ``fUpdateDelay`` the SDK ``Update`` writes, and the pickle hooks.
-    The only thing replaced here is the world SCAN, which is the only part that
-    was slow. (``ai_optimized`` also raises ``fMinimumUpdateDelay`` to BC's own
-    commented 0.25 and adds a one-off phase offset in ``GetNextUpdateTime``;
-    both are documented there.)
-
-    ⚠️ The scan reads MODULE CONSTANTS, not the node's ``fPredictionTime`` /
-    ``fMinimumRadius`` / ``fPersonalSpace`` / ``lDontAvoidTypes``. Only the ship
-    and ``vOverrideDirection`` come off the node. See
-    ``ai_optimized._engine_avoidance_class`` for why that is inert for shipped
-    content and what it would cost a mod.
-
-    ``vOverrideDirection`` carries the previous committed heading, which
-    ``_avoid_objects`` uses for hysteresis — the SDK stores it on the node for
-    exactly the same reason our per-ship state dict did.
-    """
-    # (None, None), matching the SDK's own no-ship / no-set returns
-    # (Preprocessors.py:1713 `return (None, None)`). Update unpacks the pair
-    # into vOverrideDirection / fOverrideSpeed and only ever tests the
-    # direction, so the speed slot is free -- which is precisely why it should
-    # not differ from the surface this replaces.
-    ai = getattr(node, "pCodeAI", None)
-    if ai is None:
-        return None, None
-    ship = ai.GetShip() if hasattr(ai, "GetShip") else None
-    if ship is None:
-        return None, None
-    # __dict__, not getattr: only the node's own override counts (written
-    # when TGObject's catch-all, removed in Stage 4d, vended a truthy _Stub
-    # that made "no previous override" read as a heading).
-    prev = node.__dict__.get("vOverrideDirection") or None
-    _SCAN_COUNT[0] += 1
-    r = _test_course_override(ship, previous_heading=prev)
-    if r[0] is not None:
-        _SCAN_COUNT[1] += 1
-    return r
-
-
-_SCAN_COUNT = [0, 0]
-
-
 # ── Per-tick obstacle snapshot ──────────────────────────────────────────────
 # Everything _test_course_override needs to know about an OBSTACLE is
 # independent of who is looking at it: world position, velocity, radius, the

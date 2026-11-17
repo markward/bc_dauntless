@@ -46,8 +46,7 @@ def _isolate_dynamic_classes():
     ai_optimized mint (as test_avoid_obstacles_sdk_cadence.py does): the
     generated class is published into the module's globals by name."""
     caches = (ai_optimized._NON_LETHAL_CLASSES,
-              ai_optimized._PHASED_AVOIDANCE_CLASSES,
-              ai_optimized._ENGINE_AVOIDANCE_CLASSES)
+              ai_optimized._PHASED_AVOIDANCE_CLASSES)
     before_caches = [dict(c) for c in caches]
     before_globals = dict(vars(ai_optimized))
     yield

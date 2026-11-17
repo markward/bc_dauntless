@@ -26,8 +26,8 @@ std::uint32_t live_ = 0;
 - Storage is double, because a Python float is a C double.
 
 Python side:
-- `engine/appc/transform_store.py`: two backends, one contract. `PythonTransformStore` (flat list, `_STRIDE = 12`) and `NativeTransformStore(_h)`, which is `__slots__ = ("_h",)` and forwards to `_h.transform_*`.
-- `get_store()` at transform_store.py:313-329 picks Native when `_dauntless_host` imports and `hasattr(_h, "transform_alloc")`, resolved at USE.
+- `engine/appc/transform_store.py`: one backend (the pure-Python `PythonTransformStore` was deleted in Stage 7a, 2026-11-17): `NativeTransformStore(_h)`, which is `__slots__ = ("_h",)` and forwards to `_h.transform_*`.
+- `get_store()` at transform_store.py:313-329 binds Native when `_dauntless_host` imports and `hasattr(_h, "transform_alloc")`, resolved at USE, and raises RuntimeError otherwise (Stage 7a).
 - `_reset_store_for_tests()` at :332 only drops the Python wrapper. The C++ singleton and its slots survive.
 
 Registration:

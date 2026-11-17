@@ -27,24 +27,29 @@ from engine.appc.objects import PhysicsObjectClass
 from engine.appc import collision_avoidance as ca
 
 
+# [scans, scans that returned an override], counted at the shipped scan's
+# entry (ai_optimized._native_test_course_override, the default binding's
+# TestCourseOverride for a stock node).
+_SCAN_COUNT = [0, 0]
+
+
 @pytest.fixture(autouse=True)
-def _engine_avoidance_enabled(monkeypatch):
-    """These tests are ABOUT the engine-side avoidance scan, which is opt-in.
-
-    It is off by default since it was found to return PS_SKIP_ACTIVE far more
-    often than the SDK's scan, which suppresses the whole attack subtree and
-    strips its focus -- dropping shields and stopping weapons fire (see
-    tests/integration/test_avoidance_does_not_suppress_combat.py). Registering
-    it here keeps this file testing the thing it was written to test, and keeps
-    that coverage alive for whoever picks the optimisation back up.
-
-    Registered directly rather than via DAUNTLESS_ENGINE_AVOIDANCE because the
-    env var is read at import time.
-    """
+def _count_scans(monkeypatch):
+    """Count the shipped scan, as the removed engine scan's own counter did.
+    The default binding is the registry's (_wrap_avoid_obstacles); only the
+    count is added."""
     from engine.appc import ai_optimized
-    monkeypatch.setitem(ai_optimized.OPTIMIZED_PREPROCESSORS,
-                        "AvoidObstacles", ai_optimized._replace_avoid_obstacles)
+    real = ai_optimized._native_test_course_override
 
+    def counting(self):
+        r = real(self)
+        _SCAN_COUNT[0] += 1
+        if r[0] is not None:
+            _SCAN_COUNT[1] += 1
+        return r
+
+    _SCAN_COUNT[:] = [0, 0]
+    monkeypatch.setattr(ai_optimized, "_native_test_course_override", counting)
 
 
 def _load_galaxy(ship):
@@ -176,14 +181,14 @@ def test_the_cadence_costs_a_head_on_dodge_no_worst_case_separation(
     against SDK-exact 0.0, over a phase sweep.
 
     This replaced an absolute single-run check ("closest > sum of radii") that
-    ran the opt-in ENGINE scan on whatever phase the suite's object-id counter
+    ran the (since removed) opt-in ENGINE scan on whatever phase the suite's object-id counter
     happened to give it. Measured 2026-10-08 over 32 pinned bases, with the
     charger at its scripted 5 GU/s (an earlier sweep moved it at 10 GU/s --
     see test_the_charger_closes_at_its_scripted_speed -- and reported grazes
     that do not exist):
 
-    * engine scan (opt-in, off by default): 0/32 overlap at either setting;
-      min 62.72 GU with the cadence, 45.42 at 0.0.
+    * (the opt-in engine scan, removed 2026-11-17, measured 0/32 overlap
+      at either setting.)
     * shipped SDK scan: 0/32 overlap with the cadence (min 57.36 stream
       rewound, 42.03 stream running); 4/32 at 0.0 (min 37.66 / 36.95). The
       cadence does not cost the dodge -- here it widens it. See
@@ -194,9 +199,6 @@ def test_the_cadence_costs_a_head_on_dodge_no_worst_case_separation(
     GU), so the guard is on the WORST case across the sweep.
     """
     from engine.appc import ai_optimized
-    # The shipped binding, not the module's opt-in engine scan.
-    monkeypatch.setitem(ai_optimized.OPTIMIZED_PREPROCESSORS, "AvoidObstacles",
-                        ai_optimized._wrap_avoid_obstacles)
     cadenced = [_head_on_closest(0.25, b, monkeypatch, pinned_id_counter)
                 for b in HEAD_ON_SWEEP_BASES]
     exact = [_head_on_closest(0.0, b, monkeypatch, pinned_id_counter)
@@ -280,10 +282,10 @@ def _run_crowd_scan_profile(ships, ticks=300):
     for _ in range(ticks):
         ca.invalidate_obstacle_snapshot()
         t += dt
-        before = ca._SCAN_COUNT[0]
+        before = _SCAN_COUNT[0]
         tick_all_ai(game_time=t)
         tick_all_ship_motion(dt)
-        per_tick.append(ca._SCAN_COUNT[0] - before)
+        per_tick.append(_SCAN_COUNT[0] - before)
     return per_tick
 
 
@@ -324,23 +326,21 @@ def _measure(delay, ticks=900):
     from engine.appc import ai_optimized
     saved = ai_optimized.AVOID_EVADING_UPDATE_DELAY_S
     ai_optimized.AVOID_EVADING_UPDATE_DELAY_S = delay
-    ai_optimized._ENGINE_AVOIDANCE_CLASSES.clear()
     App.g_kSetManager._sets.clear()
     ca.reset_avoidance_state()
     try:
         pSet, ships = _crowd()
-        before = list(ca._SCAN_COUNT)
+        before = list(_SCAN_COUNT)
         closest = _run_crowd(ships, ticks=ticks)
         return {
             "closest": closest,
-            "scans": ca._SCAN_COUNT[0] - before[0],
-            "overriding": ca._SCAN_COUNT[1] - before[1],
+            "scans": _SCAN_COUNT[0] - before[0],
+            "overriding": _SCAN_COUNT[1] - before[1],
             "sum_r": 40.0,
         }
     finally:
         ai_optimized.AVOID_EVADING_UPDATE_DELAY_S = saved
-        ai_optimized._ENGINE_AVOIDANCE_CLASSES.clear()
-
+    
 
 def test_a_converging_crowd_never_overlaps_with_the_cadence_live():
     """The real claim: sustained mutual evasion still keeps ships apart."""

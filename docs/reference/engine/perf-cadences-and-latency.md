@@ -120,7 +120,7 @@ Closest approach against a combined radius of 40 GU, charger at its scripted
 
 | scan | `0.25` (shipped) | `0.0` (SDK-exact) |
 |---|---|---|
-| engine scan (opt-in) | 0/32 overlap, min 62.72 | 0/32, min 45.42 |
+| engine scan (opt-in; removed 2026-11-17, see below) | 0/32 overlap, min 62.72 | 0/32, min 45.42 |
 | shipped SDK scan, flee-direction stream rewound | 0/32, min 57.36 | 4/32 overlap, min 37.66 |
 | shipped SDK scan, stream running (as in a game) | 0/32, min 42.03 | 4/32 overlap, min 36.95 |
 
@@ -156,9 +156,15 @@ cadenced closest ≥ worst SDK-exact closest over the sweep).
 ### ⚠️ Until 2026-08-28 this described a configuration nobody ran
 
 The cadence, and the `_phase_factor` herd-breaker beside it, were applied only
-in `_replace_avoid_obstacles` — i.e. to the *engine* scan, which is opt-in
-behind `DAUNTLESS_ENGINE_AVOIDANCE=1` and **off by default**. The default SDK
-path got neither.
+to the opt-in *engine* avoidance scan (`DAUNTLESS_ENGINE_AVOIDANCE=1`, off by
+default). The default SDK path got neither.
+
+**The engine scan was removed 2026-11-17 (Stage 7a).** Phase 6's native stock
+`AvoidObstacles` scan delivered the goal it was kept for (a cheaper scan than
+the SDK's Python loop), and it had been off by default since it suppressed the
+attack subtree through `PS_SKIP_ACTIVE`. The env var, `_replace_avoid_obstacles`
+and `_engine_avoidance_class` no longer exist; the cadence and phase offset
+live on the default wrapper. The figures above for it are history.
 
 That went unnoticed because avoidance was **wholly inert**:
 `ProximityManager.GetNextObject` was a hardcoded `return None`, so BC's

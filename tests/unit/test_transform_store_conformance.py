@@ -1,7 +1,7 @@
-"""One contract, run against every TransformStore backend.
+"""The TransformStore contract, pinned on the native store.
 
-Two backends that are never live at the same time are only safe if something
-proves they agree. This is that something.
+Stage 7a deleted the pure-Python backend (spec 2026-11-17 §2.6): the native
+store is the only one, and get_store() raises without the host module.
 
 The native store is a process-wide singleton (there is exactly one
 dauntless::transform_store() per process), so every test using it must free
@@ -14,7 +14,7 @@ import sys
 import pytest
 
 from engine.appc.transform_store import (
-    NativeTransformStore, PythonTransformStore, StaleHandleError)
+    NativeTransformStore, StaleHandleError)
 
 try:
     import _dauntless_host as _h
@@ -23,21 +23,16 @@ except ImportError:
 
 _HAS_NATIVE = _h is not None and hasattr(_h, "transform_alloc")
 
-STORE_FACTORIES = [
-    pytest.param(PythonTransformStore, id="python"),
-    pytest.param(
-        lambda: NativeTransformStore(_h), id="native",
-        marks=pytest.mark.skipif(
-            not _HAS_NATIVE,
-            reason="native _dauntless_host transform bindings not built")),
-]
+pytestmark = pytest.mark.skipif(
+    not _HAS_NATIVE,
+    reason="native _dauntless_host transform bindings not built")
 
 IDENTITY = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
 
-@pytest.fixture(params=STORE_FACTORIES)
-def store(request):
-    return request.param()
+@pytest.fixture
+def store():
+    return NativeTransformStore(_h)
 
 
 def test_new_slot_is_identity_at_origin(store):
@@ -55,10 +50,8 @@ def test_position_round_trips(store):
 
 
 def test_rotation_round_trips(store):
-    # The native backend stores C++ `double`, matching Python's `float`
-    # exactly (bit-for-bit), so both backends must agree here without any
-    # tolerance — that agreement is the whole point of running one
-    # conformance suite against two implementations.
+    # The native store holds C++ `double`, matching Python's `float`
+    # exactly (bit-for-bit), so no tolerance is needed.
     i, g = store.alloc()
     src = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
     store.set_rotation(i, g, src)
@@ -206,35 +199,22 @@ def test_get_positions_empty_is_empty(store):
     assert store.get_positions([]) == []
 
 
-def test_get_store_selects_python_backend_without_the_extension(monkeypatch):
-    """get_store()'s Python-backend branch is otherwise never exercised: the
-    fixture above instantiates PythonTransformStore directly, bypassing
-    get_store()'s own selection logic.
-
-    Force native-detection to fail (as if _dauntless_host were absent) and
-    prove the selection, and that the selected store round-trips. Stage 4b
-    deleted ObjectClass's own Python-store path: its transform getters are C
-    descriptors reading the native store, so an ObjectClass no longer runs
-    end to end on this backend (spec 2026-11-15-native-app-stage4b-store-
-    getters-design.md §2.3; PythonTransformStore stays as the conformance
-    reference this file checks). Both monkeypatches are undone on teardown,
-    so later tests see the original singleton.
-    """
+def test_get_store_raises_without_the_extension(monkeypatch):
+    """No native module, no store: get_store() fails loudly rather than
+    falling back to a second implementation (Stage 7a §2.6; production
+    cannot reach this: native_combat.configure() raises first)."""
     import engine.appc.transform_store as ts
 
     monkeypatch.setattr(ts, "_STORE", None)
     monkeypatch.setitem(sys.modules, "_dauntless_host", None)
 
-    store = ts.get_store()
-    assert isinstance(store, ts.PythonTransformStore)
-    i, g = store.alloc()
-    store.set_position(i, g, 1.5, -2.5, 3.25)
-    assert store.get_position(i, g) == (1.5, -2.5, 3.25)
-    store.free(i, g)
+    with pytest.raises(RuntimeError, match="_dauntless_host"):
+        ts.get_store()
+    assert ts._STORE is None
 
 
 def test_negative_index_raises_stale_handle_error(store):
-    """A negative index must surface as StaleHandleError on BOTH backends.
+    """A negative index must surface as StaleHandleError.
 
     The native backend's bound functions take std::uint32_t, so a negative
     Python int fails the pybind11 argument conversion with a TypeError

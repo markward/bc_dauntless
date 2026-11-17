@@ -173,17 +173,7 @@ def ai_breakdown_report(ticks: int = 0) -> str:
     if not _AI_BREAKDOWN:
         return ""
     rows = sorted(_AI_BREAKDOWN.items(), key=lambda kv: -kv[1][0])
-    # Reaching into collision_avoidance's private _SCAN_COUNT, knowingly: it is
-    # a raw [scans, overrides] counter pair with no public accessor, and the
-    # avoidance scan is the single biggest non-AI consumer of the AI tick, so a
-    # breakdown that omitted it would mis-attribute its cost. Deferred to call
-    # time (not module scope) so the report cannot add an import edge to the
-    # engine's startup path. If collision_avoidance ever grows a public counter,
-    # switch to it -- this is the only reader.
-    from engine.appc.collision_avoidance import _SCAN_COUNT
-    out = ["  avoidance scans/tick %.1f  (of which overriding %.1f)"
-           % (_SCAN_COUNT[0] / max(ticks, 1), _SCAN_COUNT[1] / max(ticks, 1)),
-           "  ai node self-time         ms/tick    visits/tick"]
+    out = ["  ai node self-time         ms/tick    visits/tick"]
     for name, (secs, calls) in rows:
         out.append("    %-24s %7.3f %10.1f"
                    % (name[:24], secs * 1000.0 / max(ticks, 1), calls / max(ticks, 1)))

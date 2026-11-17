@@ -261,56 +261,6 @@ def _phase_factor(node) -> float:
     return float((h % _PHASE_BUCKETS) + 1) / _PHASE_BUCKETS
 
 
-_ENGINE_AVOIDANCE_CLASSES: dict = {}
-
-
-def _engine_avoidance_class(base: type) -> type:
-    """Subclass of the non-lethal wrapper whose ``TestCourseOverride`` is ours.
-
-    A subclass of the NON-LETHAL class, not of the SDK class directly, so the
-    PS_DONE de-fanging still applies -- AvoidObstacles.Update returns PS_DONE
-    when it has no ship, and US_DONE is unrecoverable in our driver.
-
-    TWO methods are ours and no more: ``TestCourseOverride`` (the world scan --
-    the only slow part) and ``GetNextUpdateTime``, which adds the one-off
-    first-schedule phase offset described above and is otherwise the SDK value.
-    Everything else about the node stays SDK code operating on SDK state: the
-    PS_SKIP_ACTIVE return, TurnTowardDirection / SetImpulse, the ``fUpdateDelay``
-    the SDK ``Update`` writes, and the pickle hooks. The alias shares the
-    original's ``__dict__``, so every parameter the SDK ctor set stays live.
-
-    ⚠️ WHAT IS *NOT* PRESERVED -- the engine scan reads MODULE CONSTANTS, not
-    this node's fields. ``course_override_for`` passes only the node (for its
-    ship and its ``vOverrideDirection``); the scan then uses
-    ``collision_avoidance``'s ``AVOID_PREDICTION_TIME_S``,
-    ``AVOID_MINIMUM_RADIUS_GU``, ``AVOID_PERSONAL_SPACE_MULT`` and the
-    module-level ``_dont_avoid_types()`` in place of this instance's
-    ``fPredictionTime``, ``fMinimumRadius``, ``fPersonalSpace`` and
-    ``lDontAvoidTypes``. The fields are still there and still read by the SDK
-    ``Update``; they simply no longer steer the scan.
-
-    That is INERT for shipped content -- no stock SDK script customises any of
-    the four, and ``tests/unit/test_avoid_obstacles_engine_node.py`` pins each
-    against the real ``AI.Preprocessors.AvoidObstacles`` defaults -- but it is a
-    real divergence, and a mod that varied any of them per-doctrine would be
-    silently ignored. Closing it means threading the four off the node in
-    ``course_override_for``; see docs/reference/engine/avoidance-duplication.md.
-    """
-    cached = _ENGINE_AVOIDANCE_CLASSES.get(base)
-    if cached is not None:
-        return cached
-
-    def TestCourseOverride(self):
-        from engine.appc.collision_avoidance import course_override_for
-        return course_override_for(self)
-
-    cls = type("Engine" + base.__name__, (_phased_avoidance_class(base),),
-               {"TestCourseOverride": TestCourseOverride})
-    _ENGINE_AVOIDANCE_CLASSES[base] = cls
-    globals()[cls.__name__] = cls
-    return cls
-
-
 # ── AvoidObstacles: the obstacle scan, native for a stock instance ─────────
 #
 # Phase 6 AI part 2, Task 2. NeedToAvoid was 19% of AI time at 128 ships
@@ -547,12 +497,8 @@ def _phased_avoidance_class(base: type) -> type:
     the native obstacle scan for a stock instance (``TestCourseOverride``,
     marked ``_dauntless_native_entry``; see _native_test_course_override).
 
-    Split out of _engine_avoidance_class so the SDK scan gets it too. The
-    offset and the evading cadence below were only ever applied to the ENGINE
-    scan, which is opt-in — so on the path that actually runs, every ship
-    re-scanned in lock-step and an evading ship re-scanned every tick. That went
-    unnoticed only because the scan was inert (ProximityManager.GetNextObject
-    was a hardcoded `return None`), so no ship ever reached the evading branch.
+    The offset and the evading cadence below were once applied only to the
+    removed opt-in engine scan; they belong to this default path.
     """
     cached = _PHASED_AVOIDANCE_CLASSES.get(base)
     if cached is not None:
@@ -630,23 +576,6 @@ def _wrap_avoid_obstacles(instance):
     """The DEFAULT AvoidObstacles binding: SDK scan, PS_DONE de-fanged, plus
     the phase offset and evading cadence."""
     cls = _phased_avoidance_class(type(instance))
-    alias = cls.__new__(cls)
-    alias.__dict__ = instance.__dict__
-    return _apply_evading_cadence(alias)
-
-
-def _replace_avoid_obstacles(instance):
-    """Swap the SDK's AvoidObstacles scan for the engine-side one.
-
-    Shares the original's ``__dict__`` (as _wrap_non_lethal does), so every
-    parameter the SDK ctor set -- fPredictionTime, fMinimumRadius,
-    fPersonalSpace, the manoeuvre angles, lDontAvoidTypes -- and every field
-    Update mutates stay visible and live.
-
-    "Visible and live" is not "consulted by the scan": see
-    _engine_avoidance_class for which of them the engine scan ignores.
-    """
-    cls = _engine_avoidance_class(type(instance))
     alias = cls.__new__(cls)
     alias.__dict__ = instance.__dict__
     return _apply_evading_cadence(alias)
@@ -1024,7 +953,7 @@ OPTIMIZED_PREPROCESSORS: dict = {
     "FireScript": _wrap_non_lethal,
     # SDK scan, PS_DONE de-fanged, plus the phase offset and evading cadence.
     # This entry has always done TWO jobs and only one of them was the problem:
-    # the engine scan (removed below, opt-in) and protection against
+    # the engine scan (since removed) and protection against
     # AvoidObstacles' lethal PS_DONE path, which a shipless node hits. Dropping
     # the whole entry would have taken the protection with it --
     # test_preprocess_done_is_lethal caught exactly that.
@@ -1033,45 +962,10 @@ OPTIMIZED_PREPROCESSORS: dict = {
     "SelectTarget": _wrap_select_target,
 }
 
-# ── AvoidObstacles: OFF by default, and why ────────────────────────────────
-#
-# The engine-side scan is opt-in via DAUNTLESS_ENGINE_AVOIDANCE=1. Default is
-# the SDK's own AvoidObstacles.
-#
-# It shipped enabled and caused a live gameplay regression: 3 Keldons vs the
-# player in QuickBattle flew around, fired an opening volley, then stopped
-# engaging, with shields visibly dropping and raising. The chain:
-#
-#   our scan calls "evading" far more often than the SDK's -- 47.7% of pairs
-#   pass the convergence gate while 1.48% are genuinely converging
-#     -> Update returns PS_SKIP_ACTIVE
-#     -> _tick_preprocessing honours that by returning WITHOUT ticking the
-#        contained AI, so the whole attack subtree goes unreached
-#     -> _reconcile_focus dispatches LostFocus across it
-#     -> AlertLevel.LostFocus restores the pre-combat alert level (SHIELDS DOWN)
-#        and FireScript.LostFocus calls StopFiring() (FIRING STOPS)
-#
-# Measured, 100 ships, combat_stress, median tick:
-#
-#   engine scan, as shipped        2.78 ms   <- attack subtree suppressed
-#   engine scan, not suppressing   4.13 ms
-#   SDK AvoidObstacles             2.91 ms
-#
-# So essentially the whole measured win was the suppression, not a cheaper
-# scan: stop it switching combat off and the engine scan is ~40% SLOWER than
-# the SDK's. Reverting costs ~5% of a median tick, and that 5% is the price of
-# ships actually fighting -- payable under any correct fix.
-#
-# The code is kept, not deleted, because the *idea* is sound and the follow-up
-# is well-defined: make the scan genuinely cheaper, and measure it against a
-# NON-SUPPRESSING baseline (the 4.13 ms row) rather than against the shipped
-# number, which measures the bug.
-#
-# tests/integration/test_avoidance_does_not_suppress_combat.py holds the line.
-if os.environ.get("DAUNTLESS_ENGINE_AVOIDANCE") == "1":
-    # Swaps the non-lethal wrapper above for the engine scan, which is itself
-    # non-lethal (_engine_avoidance_class maps PS_DONE -> PS_NORMAL too).
-    OPTIMIZED_PREPROCESSORS["AvoidObstacles"] = _replace_avoid_obstacles
+# The opt-in engine avoidance scan (DAUNTLESS_ENGINE_AVOIDANCE=1) was removed
+# 2026-11-17 (Stage 7a): Phase 6's native stock AvoidObstacles scan (above)
+# delivered its goal, and the engine scan had been off by default since it
+# suppressed the attack subtree. See perf-cadences-and-latency.md.
 
 
 def optimized_version_of(instance):

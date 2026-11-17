@@ -194,11 +194,9 @@ def test_the_registry_holds_the_binarys_four_classes():
     (pinned below). Its entry is for speed only (phase 6 AI part 2, Task 3:
     GetTargetRating native for a stock instance); its Update is the SDK's.
 
-    AvoidObstacles' entry is the plain non-lethal wrapper by default. The
-    engine-side SCAN that used to occupy this slot is opt-in
-    (DAUNTLESS_ENGINE_AVOIDANCE=1) after it was found to suppress the attack
-    subtree via PS_SKIP_ACTIVE; the PS_DONE protection is orthogonal to that
-    and must survive the swap either way."""
+    AvoidObstacles' entry is the non-lethal wrapper (SDK scan, native for a
+    stock node). The engine-side scan that once could occupy this slot was
+    removed 2026-11-17; the PS_DONE protection is what the entry is for."""
     assert set(ai_optimized.OPTIMIZED_PREPROCESSORS) == {
         "ManagePower", "FireScript", "AvoidObstacles", "SelectTarget",
     }
