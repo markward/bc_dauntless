@@ -16,6 +16,9 @@
 .ms-table td { padding: 3px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); vertical-align: middle; }
 .ms-modrow td { background: rgb(14, 15, 20); padding-top: 10px; }
 .ms-mod { font-size: 18px; color: #fff; margin-right: 10px; }
+.ms-modhead { cursor: pointer; }
+.ms-modhead:hover .ms-mod { color: rgb(255, 210, 90); }
+.ms-twisty { display: inline-block; width: 18px; color: rgba(216, 132, 80, 0.9); font-size: 14px; }
 .ms-count { font-size: 12px; color: #8a93a3; letter-spacing: 0.08em; text-transform: uppercase; }
 .ms-tr--ticked td { background: rgba(255, 210, 90, 0.07); }
 .ms-td-icon { width: 46px; } .ms-icon { width: 44px; height: 30px; object-fit: contain; }

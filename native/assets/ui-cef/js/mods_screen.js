@@ -114,9 +114,12 @@ function msRender() {
         html += '<tr class="ms-modrow"><td class="ms-td-check">' + (editable.length
             ? '<button class="ms-check' + (all ? ' ms-check--on' : '') + '" onclick="' +
               msAttr("msSend('tick-mod:" + msJs(m.name) + "')") + '">' + (all ? '✓' : '') + '</button>' : '') +
-            '</td><td colspan="8"><span class="ms-mod">' + msEsc(m.name) + '</span><span class="ms-count">' +
+            '</td><td colspan="8" class="ms-modhead" onclick="' +
+            msAttr("msCloseMenu();msSend('toggle-mod:" + msJs(m.name) + "')") + '">' +
+            '<span class="ms-twisty">' + (m.open ? '▾' : '▸') + '</span>' +
+            '<span class="ms-mod">' + msEsc(m.name) + '</span><span class="ms-count">' +
             m.ships + ' ships · ' + m.classes + (m.classes === 1 ? ' class' : ' classes') + '</span></td></tr>';
-        mine.forEach(function (r) { html += msRow(r); });
+        if (m.open) { mine.forEach(function (r) { html += msRow(r); }); }
     });
     document.getElementById('ms-table').innerHTML = html + '</tbody></table>';
     var foot = '<button class="cp-done-button" onclick="msSend(\'quit\')">Quit</button>' +

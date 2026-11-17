@@ -74,6 +74,27 @@ file so the gate asks again) is not something a player can be expected to do.
   stays read-only (the writer has nothing to address).
 - **Quit.** Exits without writing.
 
+## Collapsed mods (added 2026-11-17)
+
+A big install made the list too long to work with. Each mod's heading row
+gets a ▸/▾ toggle; the list (both modes) is easy to scan.
+
+- **Starts collapsed**, except: a mod with a row that needs details or has a
+  conflict opens on its own and stays open (so the gate shows what it asks
+  for, and fixing the last field doesn't snap the mod shut under the
+  cursor); a lone mod starts open (collapsing the only group helps nobody).
+- **Clicking the heading** (`mods/toggle-mod:<name>`) opens or closes it;
+  the page closes any open picker first.
+- **Ticking** the mod's box still ticks every ship in it, hidden or not; the
+  ticked count includes them.
+- Python owns which mods are open (payload `mods[].open`); the page only
+  leaves a closed mod's rows out.
+- Approaches: by class (variant groups under the default) was sketched and
+  set aside: it needs regrouping, a head-row rule for stock or out-of-mod
+  defaults, and rows that move between groups while edited. By mod reuses
+  the heading rows that exist. Class collapsing inside an open mod can come
+  later if big packs need it. (Mark chose by mod.)
+
 ## Decided by Mark
 
 - Approach A; the footer and Save-and-Play behaviour as sketched above.

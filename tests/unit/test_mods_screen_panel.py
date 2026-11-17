@@ -416,3 +416,38 @@ def test_home_failed_write_then_revert_rewrites_the_attempted_ships():
     assert payload(p)["changed"] == 2
     ev(p, "play")
     assert p.outcome == "play" and batches == [["DCMPA", "DCMPB"], ["DCMPA", "DCMPB"]]
+
+
+# ── collapsed mods (spec 2026-11-16 §Collapsed mods) ────────────────────
+def mod_open(p, name):
+    return next(m for m in payload(p)["mods"] if m["name"] == name)["open"]
+
+
+def test_mods_start_collapsed_and_the_heading_toggles_them():
+    p = home(done("DCMPA", mod="PackA"), done("DCMPB", mod="PackB"))
+    assert (mod_open(p, "PackA"), mod_open(p, "PackB")) == (False, False)
+    ev(p, "toggle-mod", "PackA")
+    assert (mod_open(p, "PackA"), mod_open(p, "PackB")) == (True, False)
+    ev(p, "toggle-mod", "PackA")
+    assert mod_open(p, "PackA") is False
+
+
+def test_a_lone_mod_starts_open():
+    assert mod_open(home(done("DCMPA", mod="PackA")), "PackA") is True
+
+
+def test_a_mod_needing_details_opens_and_stays_open_once_fixed():
+    # The gate's suggestions fill everything but era.
+    p = gate(rec("DCMPA", mod="PackA"), readonly=[done("DCMPB", mod="PackB")])
+    assert row(p, "DCMPA")["missing"] == ["era"]
+    assert (mod_open(p, "PackA"), mod_open(p, "PackB")) == (True, False)
+    ev(p, "set", "DCMPA", "era", "all")
+    assert row(p, "DCMPA")["missing"] == [] and mod_open(p, "PackA") is True
+
+
+def test_ticking_a_collapsed_mod_ticks_its_hidden_ships():
+    p = home(done("DCMPA", mod="PackA"), done("DCMPB", mod="PackA"),
+             done("DCMPC", mod="PackB"))
+    assert mod_open(p, "PackA") is False
+    ev(p, "tick-mod", "PackA")
+    assert payload(p)["ticked"] == 2

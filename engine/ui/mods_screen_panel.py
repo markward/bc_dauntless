@@ -78,6 +78,10 @@ class ModsScreenPanel(Panel):
         self._dirty = True                  # snapshot needs rebuilding
         self._unsynced: set = set()         # files a FAILED write batch attempted
         self._opening = self._write_answers_all()
+        # Mods shown expanded. Collapsed by default; a lone mod starts open,
+        # and _snapshot opens (for good) any mod with a row needing details.
+        mods = {r.record.mod for r in self._rows}
+        self._open: set = set(mods) if len(mods) == 1 else set()
         self.visible = True
 
     # ── Panel contract ──────────────────────────────────────────────────
@@ -138,6 +142,9 @@ class ModsScreenPanel(Panel):
             on = not all(r.ticked for r in mine)
             for r in mine:
                 r.ticked = on
+            return True
+        if action.startswith("toggle-mod:"):
+            self._open ^= {action[11:]}
             return True
         if action.startswith("star:"):
             r = self._find(action[5:])
@@ -352,6 +359,8 @@ class ModsScreenPanel(Panel):
             m["ships"] += 1
             m["keys"].add(key or "#" + r.file.lower())
         incomplete = [x for x in rows if x["editable"] and (x["missing"] or x["conflict"])]
+        # Sticky: fixing the last field must not snap the mod shut.
+        self._open.update(x["mod"] for x in incomplete)
         changed = len(self._changed())
         if incomplete:
             status = "%d %s details" % (len(incomplete),
@@ -363,7 +372,8 @@ class ModsScreenPanel(Panel):
         return {
             "mode": self._mode, "header": _HEADERS[self._mode], "intro": _INTROS[self._mode],
             "rows": rows,
-            "mods": [{"name": m["name"], "ships": m["ships"], "classes": len(m["keys"])}
+            "mods": [{"name": m["name"], "ships": m["ships"], "classes": len(m["keys"]),
+                      "open": m["name"] in self._open}
                      for m in by_mod.values()],
             "species": self._species, "stock_classes": sorted(self._stock),
             "eras": [{"id": e.id, "tag": e.tag, "name": e.name} for e in ERAS],
