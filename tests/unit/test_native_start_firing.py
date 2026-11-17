@@ -186,6 +186,38 @@ def test_native_body_runs_its_own_surface(monkeypatch):
         w.close()
 
 
+class _InterruptingCounts(dict):
+    """native_combat._counts whose "native_calls" read raises
+    KeyboardInterrupt once armed: a Ctrl-C landing in the detect gate's
+    counter bump (the one Python-reachable step of the native gate)."""
+    armed = False
+
+    def __getitem__(self, key):
+        if self.armed and key == "native_calls":
+            raise KeyboardInterrupt("in the detect gate's counter bump")
+        return dict.__getitem__(self, key)
+
+
+def test_detect_gate_lets_a_base_exception_through(monkeypatch):
+    """The detect gate is `not _target_undetectable(self, target)`, whose
+    `except Exception: return False` reads only an Exception as
+    "detectable": a KeyboardInterrupt (a BaseException) raised in the native
+    gate leaves StartFiring, as it leaves the Python body (spec B2), and
+    nothing is written."""
+    w = _World(monkeypatch)
+    try:
+        ph = w.galaxy.GetPhaserSystem()
+        counts = _InterruptingCounts(nc._counts)
+        monkeypatch.setattr(nc, "_counts", counts)
+        counts.armed = True
+        with pytest.raises(KeyboardInterrupt):
+            ph.StartFiring(w.vorcha)
+        counts.armed = False
+        assert AttrView(ph)["_held_target"] is None
+    finally:
+        w.close()
+
+
 class _AnswersRadiation(ws.PhaserSystem):
     """A __getattr__ that is not TGObject's: a missing `_radiation_out` is
     its answer, not an AttributeError."""

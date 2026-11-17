@@ -154,6 +154,24 @@ TEST(FieldStrength, SphereEdges) {
     EXPECT_EQ(sphere_at(-4.0, 0.2, 0.0, 0.0, 0.0), 0.0);
 }
 
+TEST(FieldStrength, SphereSumFollowsTheInterpretersRule) {
+    // The squares are (1e16, 1, 1). CPython 3.11's sum adds left to right:
+    // 1e16 + 1 rounds back to 1e16 twice, so d = 1e8 and the ramp reads
+    // exactly 0.5. 3.12's sum (Neumaier) carries the two lost 1s and adds
+    // them at the end: 1e16 + 2, d one ulp past 1e8. Both values are
+    // CPython 3.11 arithmetic (float.hex()): 3.11's sum, and the 3.12 one
+    // computed as (2e8 - (1e16 + 2.0) ** 0.5) / 2e8 (math.fsum gives the
+    // same 1e16 + 2). Which interpreter selects the rule is the binding's
+    // (fieldstr::sum_rule), owed a run under 3.12 (5b spec §7.4).
+    const cb::FieldSource s = sphere(2e8, 1.0);   // inner = 0: the ramp
+    const double p[3] = {1e8, 1.0, 1.0};
+    const double zero[3] = {0.0, 0.0, 0.0};
+    EXPECT_EQ(cb::source_strength(s, p, zero, cb::SumRule::Py311), 0x1.0000000000000p-1);
+    EXPECT_EQ(cb::source_strength(s, p, zero, cb::SumRule::Py312), 0x1.fffffffffffffp-2);
+    // The default is 3.11's.
+    EXPECT_EQ(cb::source_strength(s, p, zero), 0x1.0000000000000p-1);
+}
+
 TEST(FieldStrength, DiscThroughSourceStrength) {
     // A belt reads density.evaluate at anchor + point, clamped to 0..1.
     const double p[3] = {4.0, -3.0, 1.5};

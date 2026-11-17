@@ -7199,8 +7199,9 @@ PyMethodDef native_context_def = {
 
 }  // namespace nativectx
 
-// ── Raw-reference helpers shared by the native bodies below (avoid, the K1
-// session, startfire; Stage 5b) ─────────────────────────────────────────────
+// ── Raw-reference helpers shared by the native bodies below (avoid, owned,
+// the K1 session, startfire, fire, fireupd, fieldstr, firesync; Stage 5b):
+// one copy of each, so a CPython API change is made once ─────────────────────
 // References are raw (Ref), not py::object: a Debug build's py::object
 // checks the GIL on every inc/dec. Our design.
 namespace pyhelp {
@@ -7242,6 +7243,55 @@ K0_INLINE bool truth(PyObject* o) {
     const int t = PyObject_IsTrue(o);
     if (t < 0) throw py::error_already_set();
     return t == 1;
+}
+
+// An interned str, held for good.
+inline PyObject* intern(const char* s) {
+    PyObject* o = PyUnicode_InternFromString(s);
+    if (o == nullptr) throw py::error_already_set();
+    return o;
+}
+
+// A module global as its body reads it (NameError when missing: no builtin
+// shadows the names the native bodies read), held.
+K0_INLINE Ref global(PyObject* d, PyObject* name) {
+    PyObject* v = PyDict_GetItemWithError(d, name);  // borrowed
+    if (v == nullptr) {
+        if (!PyErr_Occurred()) PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
+        throw py::error_already_set();
+    }
+    return borrow(v);
+}
+
+// fn(*args). The list's own storage is the argument array (no copy, so no
+// bound to overrun); without PY_VECTORCALL_ARGUMENTS_OFFSET the callee never
+// writes it.
+K0_INLINE Ref call(PyObject* fn, std::initializer_list<PyObject*> args) {
+    return own(PyObject_Vectorcall(fn, args.begin(), args.size(), nullptr));
+}
+
+// getattr's lookup: 1 found (*r owned), 0 an AttributeError (cleared), -1
+// any other error. The one place the 3.13 spelling lives.
+K0_INLINE int lookup_attr(PyObject* o, PyObject* name, PyObject** r) {
+#if PY_VERSION_HEX >= 0x030D0000
+    return PyObject_GetOptionalAttr(o, name, r);
+#else
+    return _PyObject_LookupAttr(o, name, r);
+#endif
+}
+
+// A binding's boundary: a Python error restored, a C++ one translated.
+template <class F>
+PyObject* boundary(F&& f) {
+    try {
+        return f();
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    } catch (...) {
+        py::detail::try_translate_exceptions();
+        return nullptr;
+    }
 }
 
 }  // namespace pyhelp
@@ -7911,8 +7961,8 @@ std::uint64_t* counts() {
 inline void count(Key k) { ++counts()[static_cast<std::size_t>(k)]; }
 
 // The other side of the ledger: the calls a native fire body answered
-// itself, for the gates whose native answer has no other counter (Task 8
-// review: the stock pin asserts each one ran natively). Not in
+// itself, for the gates whose native answer has no other counter (the
+// stock pin, spec §2 Task 8, asserts each one ran natively). Not in
 // native_combat.counts(): the effect differential compares that, and its
 // oracle side answers these in Python. Zeroed with the fallbacks. Our design.
 enum class Native : int { target_visible_native, hidden_native, kCount };
@@ -8006,6 +8056,9 @@ namespace owned {
 
 namespace cb = dauntless::combat;
 using pyhelp::borrow;
+using pyhelp::global;
+using pyhelp::intern;
+using pyhelp::lookup_attr;
 using pyhelp::own;
 using pyhelp::Ref;
 
@@ -8036,12 +8089,6 @@ struct Host {
     PyObject* descr[kCount] = {};
     bool stock = false;
 };
-
-PyObject* intern(const char* s) {
-    PyObject* o = PyUnicode_InternFromString(s);
-    if (o == nullptr) throw py::error_already_set();
-    return o;
-}
 
 Host& host() {
     static Host* h = [] {
@@ -8082,16 +8129,6 @@ Host& host() {
         return p;
     }();
     return *h;
-}
-
-// A module global as its body reads it (NameError when missing), held.
-Ref global(PyObject* d, PyObject* name) {
-    PyObject* v = PyDict_GetItemWithError(d, name);  // borrowed
-    if (v == nullptr) {
-        if (!PyErr_Occurred()) PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
-        throw py::error_already_set();
-    }
-    return borrow(v);
 }
 
 // `o.<name>` for an object of a plain type (object's __getattribute__, no
@@ -8269,11 +8306,7 @@ bool handle_of_kind(Host& h, PyObject* value, cb::Kind kind, std::int64_t* out) 
         d = borrow(dd);
     } else {
         PyObject* r = nullptr;
-#if PY_VERSION_HEX >= 0x030D0000
-        const int found = PyObject_GetOptionalAttr(value, h.s_dict, &r);
-#else
-        const int found = _PyObject_LookupAttr(value, h.s_dict, &r);
-#endif
+        const int found = lookup_attr(value, h.s_dict, &r);
         if (found < 0) throw py::error_already_set();
         if (found == 0) {
             *out = cb::kRefUnrepresentable;
@@ -8573,7 +8606,7 @@ void add_target(PyObject* sys, PyObject* target) {
 //   * the clocks are replicas of _k1_clocks (the Utopia game time,
 //     step_memo.active(), native_combat.now()); a read that raises is
 //     answered by the Python clock (which logs, or swallows);
-//   * _k1_compute_enter / _exit (plan P3): the take on enter only with an
+//   * _k1_compute_enter / _exit (spec B12): the take on enter only with an
 //     open session, open_scope() unless frame_profiler is exactly off, the
 //     row recorded (native_combat._compute_record) only when it has calls
 //     and the profiler is not exactly off;
@@ -8598,6 +8631,10 @@ namespace cb = dauntless::combat;
 
 // The owned-reference helpers (pyhelp, shared).
 using pyhelp::borrow;
+using pyhelp::boundary;
+using pyhelp::call;
+using pyhelp::global;
+using pyhelp::lookup_attr;
 using pyhelp::own;
 using pyhelp::Ref;
 using pyhelp::truth;
@@ -8750,24 +8787,6 @@ Host& host() {
     return *h;
 }
 
-// A module global as its body reads it (NameError when missing: no builtin
-// shadows these names), held.
-Ref global(PyObject* d, PyObject* name) {
-    PyObject* v = PyDict_GetItemWithError(d, name);  // borrowed
-    if (v == nullptr) {
-        if (!PyErr_Occurred()) PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
-        throw py::error_already_set();
-    }
-    return borrow(v);
-}
-
-Ref call(PyObject* fn, std::initializer_list<PyObject*> args) {
-    PyObject* a[4];
-    std::size_t n = 0;
-    for (PyObject* x : args) a[n++] = x;
-    return own(PyObject_Vectorcall(fn, a, n, nullptr));
-}
-
 // `name(*args)`, the module function `name` of globals `d`.
 Ref call_global(PyObject* d, PyObject* name, std::initializer_list<PyObject*> args) {
     Ref fn = global(d, name);
@@ -8777,15 +8796,6 @@ Ref call_global(PyObject* d, PyObject* name, std::initializer_list<PyObject*> ar
 // `d[name] = value` (a STORE_GLOBAL).
 void store_global(PyObject* d, PyObject* name, PyObject* value) {
     if (PyDict_SetItem(d, name, value) < 0) throw py::error_already_set();
-}
-
-// getattr(o, name): 1 found (*r owned), 0 AttributeError (cleared), -1 error.
-int lookup_attr(PyObject* o, PyObject* name, PyObject** r) {
-#if PY_VERSION_HEX >= 0x030D0000
-    return PyObject_GetOptionalAttr(o, name, r);
-#else
-    return _PyObject_LookupAttr(o, name, r);
-#endif
 }
 
 double as_double(PyObject* o) {
@@ -9022,7 +9032,7 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
     return c;
 }
 
-// THE TARGET-LIST READ (review R-T2a). Python's k1_system and
+// THE TARGET-LIST READ (spec §7.2, "§2 Task 2 premise corrected"). Python's k1_system and
 // k1_tractor_start evaluated _k1_system_ships(system) BEFORE _k1_entry,
 // every session, and its `system._target_list` read (OwnedRefList.__get__)
 // has a side effect: a list a kernel cleared is tidied (_tidy pops
@@ -9060,7 +9070,7 @@ Ref system_ships(Host& h, PyObject* sys, PyObject* members) {
     return ships;
 }
 
-// ── The compute timers (_k1_compute_enter / _exit; plan P3) ───────────────
+// ── The compute timers (_k1_compute_enter / _exit; spec B12) ──────────────
 
 // combat_compute_take(1).
 ComputeTaken take_k1() { return compute_take(1); }
@@ -9390,20 +9400,6 @@ PyObject* entry(PyObject* ships) {
 
 // ── The bindings ──────────────────────────────────────────────────────────
 
-// A binding's boundary: a Python error restored, a C++ one translated.
-template <class F>
-PyObject* boundary(F&& f) {
-    try {
-        return f();
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return nullptr;
-    } catch (...) {
-        py::detail::try_translate_exceptions();
-        return nullptr;
-    }
-}
-
 bool arity(const char* name, Py_ssize_t nargs, Py_ssize_t want) {
     if (nargs == want) return true;
     PyErr_Format(PyExc_TypeError, "%s() takes %zd arguments (%zd given)", name, want, nargs);
@@ -9531,6 +9527,9 @@ namespace startfire {
 namespace cb = dauntless::combat;
 
 using pyhelp::borrow;
+using pyhelp::call;
+using pyhelp::global;
+using pyhelp::lookup_attr;
 using pyhelp::own;
 using pyhelp::Ref;
 using pyhelp::truth;
@@ -9666,16 +9665,6 @@ K0_INLINE Ref attr(PyObject* o, PyObject* name) {
     return own(PyObject_GetAttr(o, name));
 }
 
-// getattr's lookup: 1 found (*r owned), 0 an AttributeError (cleared), -1
-// any other error.
-K0_INLINE int lookup_attr(PyObject* o, PyObject* name, PyObject** r) {
-#if PY_VERSION_HEX >= 0x030D0000
-    return PyObject_GetOptionalAttr(o, name, r);
-#else
-    return _PyObject_LookupAttr(o, name, r);
-#endif
-}
-
 // hasattr(o, name). A plain type's own plain function is found (its __get__
 // cannot fail).
 K0_INLINE bool has(PyObject* o, PyObject* name) {
@@ -9691,31 +9680,17 @@ K0_INLINE bool has(PyObject* o, PyObject* name) {
     return found == 1;
 }
 
-K0_INLINE Ref call(PyObject* fn, std::initializer_list<PyObject*> args) {
-    PyObject* a[4];
-    std::size_t n = 0;
-    for (PyObject* x : args) a[n++] = x;
-    return own(PyObject_Vectorcall(fn, a, n, nullptr));
-}
-
-// o.<name>(*args).
+// o.<name>(*args): `o` and up to kMethodArgs arguments copied into a fixed
+// array, the bound checked first (a longer list is a programming error,
+// refused in every build, never a write past the array).
+constexpr std::size_t kMethodArgs = 4;
 K0_INLINE Ref method(PyObject* o, PyObject* name, std::initializer_list<PyObject*> args) {
-    PyObject* a[5];
+    if (args.size() > kMethodArgs) throw std::logic_error("startfire::method: too many arguments");
+    PyObject* a[kMethodArgs + 1];
     std::size_t n = 0;
     a[n++] = o;
     for (PyObject* x : args) a[n++] = x;
     return own(PyObject_VectorcallMethod(name, a, n, nullptr));
-}
-
-// The global `name` of a function's globals `g`, as its body reads it
-// (NameError when missing: no builtin shadows these names).
-K0_INLINE Ref global(PyObject* g, PyObject* name) {
-    PyObject* v = PyDict_GetItemWithError(g, name);  // borrowed
-    if (v == nullptr) {
-        if (!PyErr_Occurred()) PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
-        throw py::error_already_set();
-    }
-    return borrow(v);
 }
 
 // `if <gate>(*args): return` -- the reference body's global, called.
@@ -9823,8 +9798,8 @@ std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, 
         // sensors, nebulae and rocks), so any queued push counts as one
         // they may read. Pending row FREES do not: a freed row is a
         // collected object's, never one held alive here, and the Python
-        // gates' own native can_detect never drained them either (R-T3a,
-        // amends B2; stock play queues no push: every write is the main
+        // gates' own native can_detect never drained them either (spec
+        // §7.2, "B2 amended"; stock play queues no push: every write is the main
         // thread's).
         Ref pushes = global(h.nc_d, h.s_pending_pushes);
         if (truth(pushes.p)) return Key::prescan_pending;
@@ -9943,7 +9918,9 @@ std::optional<bool> can_detect_rows(const DetectClocks& c, std::int64_t ship,
 
 // `not _target_undetectable(self, target)` with rows: can_detect(ship,
 // target) for a registered pair outside a probe walk (can_detect_rows), its
-// counters bumped in place, and the gate's `except Exception: return False`.
+// counters bumped in place, and the gate's `except Exception: return False`:
+// only an Exception reads "detectable"; a BaseException that is not one
+// (KeyboardInterrupt, SystemExit, from the bump's Python) propagates.
 bool detectable(Host& h, PyObject* sys, PyObject* target, const Rows& r) {
     const DetectClocks c = detect_clocks(h);
     try {
@@ -9951,8 +9928,11 @@ bool detectable(Host& h, PyObject* sys, PyObject* target, const Rows& r) {
             bump(h, h.s_native_calls);
             return *answer;
         }
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        return true;   // raised past can_detect, caught by the gate
     } catch (const std::exception&) {
-        return true;   // any other error: raised past can_detect, caught by the gate
+        return true;   // a C++ error: an Exception (RuntimeError) at the boundary
     }
     bump(h, h.s_fallbacks);
     try {
@@ -10021,7 +10001,7 @@ void base_python(Host& h, PyObject* sys, PyObject* target, PyObject* offset) {
     k1session::system(sys, 0.0);
 }
 
-// THE FALLBACK (P4): each kind's deleted preamble as the Python calls it
+// THE FALLBACK (spec B2): each kind's deleted preamble as the Python calls it
 // made, then the old body.
 void fallback(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kind) {
     if (kind == Kind::Torpedo) {
@@ -10127,7 +10107,7 @@ PyObject* descriptor_fn(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     PyObject* offset = Py_None;
     if (!bind(K, args, PyVectorcall_NARGS(nargs), kwnames, &target, &offset)) return nullptr;
     // The arguments are the caller's, held for the call.
-    return k1session::boundary([&]() -> PyObject* {
+    return pyhelp::boundary([&]() -> PyObject* {
         start_firing(self, target, offset, K);
         Py_RETURN_NONE;
     });
@@ -10183,7 +10163,7 @@ PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                      args[1]);
         return nullptr;
     }
-    return k1session::boundary([&]() -> PyObject* {
+    return pyhelp::boundary([&]() -> PyObject* {
         Installed& in = installed();
         Ref qual = own(PyObject_GetAttrString(cls, "__qualname__"));
         const char* q = PyUnicode_AsUTF8(qual.p);
@@ -11063,14 +11043,17 @@ struct Host {
     PyObject *s_GetNumAmmoTypes, *s_GetNumAvailableTorpsToType, *s_GetAmmoType;
     PyObject *s_GetAmmoTypeNumber, *s_SetAmmoType, *s_Length, *s_GetPowerCost;
     PyObject *s_GetGuidanceLifetime, *s_GetMaxAngularAccel, *s_FuzzyLogic_BreakIntoSets;
-    PyObject *s_pScript, *s_count, *s_subsystem_choice, *s_torp_choice, *s_torp_rated, *s_kind;
+    PyObject *s_pScript, *s_subsystem_choice, *s_torp_choice, *s_torp_rated, *s_kind;
     PyObject *s_counts_global, *s_counts_entry;  // ai_native's "_counts" and a kind's "counts"
+    // ai_native.count, taken once at host init (B3, as fireupd takes note):
+    // the choice counter's Python path, for a non-exact _counts.
+    PyObject* count_fn;
     PyObject *int_zero, *float_zero, *int_one, *float_four, *float_one_and_half, *float_quarter;
     PyObject *point_cls, *matrix_cls;  // engine.appc.math's, as the mirrored bodies build
     PyTypeObject* ship_cls;            // engine.appc.ships.ShipClass (held)
     // TargetVisible (B7): our sensor gate as host init found it, the
     // modules whose globals the decision and the gate read at call time,
-    // and P6's class.
+    // and the AI class GetShip's type test reads.
     PyObject* tv_gate;      // ai_sensor_gate._gated_fire_script_target_visible (held)
     PyObject* gate_d;       // ai_sensor_gate's globals (the gate's can_detect)
     PyObject* ai_native_d;  // ai_native's globals (is_stock_sdk_function)
@@ -11231,7 +11214,6 @@ Host& host() {
         p->s_GetMaxAngularAccel = intern("GetMaxAngularAccel");
         p->s_FuzzyLogic_BreakIntoSets = intern("FuzzyLogic_BreakIntoSets");
         p->s_pScript = intern("pScript");
-        p->s_count = intern("count");
         p->s_subsystem_choice = intern("subsystem_choice");
         p->s_torp_choice = intern("torp_choice");
         p->s_torp_rated = intern("torp_rated");
@@ -11271,6 +11253,9 @@ Host& host() {
         };
         p->gate_d = globals_of("engine.appc.ai_sensor_gate");
         p->ai_native_d = globals_of("engine.appc.ai_native");
+        p->count_fn = PyDict_GetItemString(p->ai_native_d, "count");
+        if (p->count_fn == nullptr) throw std::logic_error("fire: ai_native has no count");
+        Py_INCREF(p->count_fn);  // held for good
         // Borrowed from the module dicts (no error set when missing).
         p->tv_gate = PyDict_GetItemString(p->gate_d, "_gated_fire_script_target_visible");
         if (p->tv_gate == nullptr)
@@ -12108,7 +12093,8 @@ void unpack(PyObject* v, Py_ssize_t n, py::object* out) {
 // "counts" are exact dicts and the key's value is absent or an exact int:
 // no Python frame (Stage 5 Task 9, the settled walk enters no engine
 // Python; the C Update's own note is in place the same way). Otherwise the
-// Python count, as before. Our design.
+// Python count, taken once at host init (B3: engine internals are not
+// patchable). Our design.
 void count_choice(PyObject* key) {
     const nativectx::Scope scope(nativectx::kEngine);
     auto& h = host();
@@ -12130,8 +12116,7 @@ void count_choice(PyObject* key) {
     }
     if (PyErr_Occurred()) throw py::error_already_set();
     if (!exact) {
-        py::object fn = attr(avoid::host().ai_native, h.s_count);
-        call_fn(fn.ptr(), {h.s_kind, key});
+        call_fn(h.count_fn, {h.s_kind, key});
         return;
     }
     // Every object written below is an exact int or dict: no Python runs.
@@ -13006,7 +12991,7 @@ TvKind tv_decide(PyTypeObject* t) {
     // Our decision, not the SDK body's call (B11): "engine".
     const nativectx::Scope scope(nativectx::kEngine);
     py::object is_stock = py::reinterpret_borrow<py::object>(
-        startfire::global(h.ai_native_d, h.s_is_stock_sdk_function).p);
+        pyhelp::global(h.ai_native_d, h.s_is_stock_sdk_function).p);
     return truth(call_fn(is_stock.ptr(), {fn, h.s_tv_qualname}).ptr()) ? TvKind::Stub
                                                                          : TvKind::Call;
 }
@@ -13053,9 +13038,9 @@ TvKind tv_kind(PyObject* self) {
 std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
     startfire::Host& sh = startfire::host();
     {
-        pyhelp::Ref walking = startfire::global(sh.sd_d, sh.s_walking_probes);
+        pyhelp::Ref walking = pyhelp::global(sh.sd_d, sh.s_walking_probes);
         if (walking.p != Py_False) return std::nullopt;
-        pyhelp::Ref enabled = startfire::global(sh.nc_d, sh.s_enabled);
+        pyhelp::Ref enabled = pyhelp::global(sh.nc_d, sh.s_enabled);
         if (enabled.p != Py_True) return std::nullopt;
     }
     const std::int64_t a = startfire::row_of(sh, ship, cb::Kind::Object);
@@ -13063,7 +13048,7 @@ std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
     const std::int64_t b = startfire::row_of(sh, target, cb::Kind::Object);
     if (b < 0) return std::nullopt;
     {
-        pyhelp::Ref audit = startfire::global(sh.nc_d, sh.s_audit);
+        pyhelp::Ref audit = pyhelp::global(sh.nc_d, sh.s_audit);
         if (audit.p != Py_False) return std::nullopt;
     }
     const startfire::DetectClocks clocks = startfire::detect_clocks(sh);
@@ -13072,15 +13057,16 @@ std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
         return answer;
     }
     startfire::bump(sh, sh.s_fallbacks);
-    pyhelp::Ref fn = startfire::global(sh.sd_d, sh.s_py_can_detect);
-    return truth(startfire::call(fn.p, {ship, target}).p);
+    pyhelp::Ref fn = pyhelp::global(sh.sd_d, sh.s_py_can_detect);
+    return truth(pyhelp::call(fn.p, {ship, target}).p);
 }
 
 // Our gate, statement for statement (ai_sensor_gate.py:208):
 //   code_ai = getattr(self, "pCodeAI", None)
 //   ship = code_ai.GetShip() if code_ai is not None else None
 //   self.bTargetVisible = 1 if (ship is None or can_detect(ship, pTarget)) else 0
-// GetShip is the `_ship` slot getter for an ArtificialIntelligence (P6), a
+// GetShip is the `_ship` slot getter for an ArtificialIntelligence (a type
+// test, not an override check: programme spec §3.2), a
 // call for any other object. When can_detect is not native for the pair
 // (no rows, the mirror off, a probe walk, the audit), the gate's own
 // can_detect is called (counted target_visible_python, B13): every read
@@ -13088,7 +13074,7 @@ std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
 void gate_body(PyObject* self, PyObject* target) {
     auto& h = host();
     PyObject* raw = nullptr;
-    const int found = startfire::lookup_attr(self, h.s_pCodeAI, &raw);
+    const int found = pyhelp::lookup_attr(self, h.s_pCodeAI, &raw);
     if (found < 0) throw py::error_already_set();
     py::object code_ai = found == 1 ? py::reinterpret_steal<py::object>(raw) : py::none();
     py::object ship = py::none();
@@ -13105,7 +13091,7 @@ void gate_body(PyObject* self, PyObject* target) {
             firefb::count(firefb::Native::target_visible_native);
         } else {
             firefb::count(firefb::Key::target_visible_python);
-            pyhelp::Ref fn = startfire::global(h.gate_d, h.s_can_detect);
+            pyhelp::Ref fn = pyhelp::global(h.gate_d, h.s_can_detect);
             visible = truth(call_fn(fn.p, {ship.ptr(), target}).ptr());
         }
     }
@@ -13126,7 +13112,7 @@ void target_visible(const Ctx& c, PyObject* target) {
         case TvKind::Gate:
             break;
     }
-    // Our body (B11), the Python can_detect it may call included (PF7).
+    // Our body (spec B11), the Python can_detect it may call included.
     const nativectx::Scope scope(nativectx::kEngine);
     try {
         gate_body(c.self, target);
@@ -13655,11 +13641,8 @@ struct Names {
 
 Names* g_names = nullptr;
 
-PyObject* intern(const char* s) {
-    PyObject* o = PyUnicode_InternFromString(s);
-    if (o == nullptr) throw py::error_already_set();
-    return o;
-}
+using pyhelp::intern;
+using pyhelp::truth;
 
 PyObject* attr_of(PyObject* module, const char* name) {
     PyObject* o = PyObject_GetAttrString(module, name);
@@ -13740,12 +13723,6 @@ py::object getattr(PyObject* o, PyObject* name) {
     PyObject* v = PyObject_GetAttr(o, name);
     if (v == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<py::object>(v);
-}
-
-bool truth(PyObject* o) {
-    const int t = PyObject_IsTrue(o);
-    if (t < 0) throw py::error_already_set();
-    return t == 1;
 }
 
 // ai_native.note("fire", path[, reason]): in place while ai_native._counts
@@ -13953,7 +13930,7 @@ PyObject* vectorcall(PyObject* callable, PyObject* const* args, std::size_t narg
                      PyObject* kwnames) {
     auto* fu = reinterpret_cast<FireUpdate*>(callable);
     const nativectx::Scope scope(nativectx::kEngine);
-    return k1session::boundary(
+    return pyhelp::boundary(
         [&]() -> PyObject* { return run(fu, args, PyVectorcall_NARGS(nargsf), kwnames).release().ptr(); });
 }
 
@@ -14023,7 +14000,7 @@ PyObject* make_fn(PyObject*, PyObject* base) {
         return nullptr;
     }
     if (!ready()) return nullptr;
-    return k1session::boundary([&]() -> PyObject* {
+    return pyhelp::boundary([&]() -> PyObject* {
         names();  // the modules and names, before the first call
         auto* fu = PyObject_GC_New(FireUpdate, &FireUpdateType);
         if (fu == nullptr) throw py::error_already_set();
@@ -14058,7 +14035,7 @@ PyMethodDef rng_draws_def = {
 }  // namespace fireupd
 }  // namespace
 
-// ── subsystems_hidden native (Stage 5b, spec B9; plan Task 6, P1) ───────────
+// ── subsystems_hidden native (Stage 5b, spec B9 and its §7.2 amendment) ─────
 // combat_subsystems_hidden(obj) answers sensor_media.subsystems_hidden(obj)
 // (the frozen copy is tests/helpers/fire_glue_oracle.py) for the AI's
 // target-subsystem sync, in its order:
@@ -14067,7 +14044,7 @@ PyMethodDef rng_draws_def = {
 //   2. far_tier.field_strength_at: the double port (combat field_strength.h)
 //      over far_tier's tiles and belt as far_tier last PUSHED them (every
 //      writer pushes: _push_sources, reset, _fill_belt), the viewed set and
-//      the target's set read in place (P1), each set's frame from its
+//      the target's set read in place (spec §7.2, "B9 amended"), each set's frame from its
 //      mirror row (`profile` identity is the frame key, `anchor` its anchor);
 //   3. `>= field_unknown_threshold` (a pushed Global);
 //   4. sensor_detection.concealment_at: the kernel's; any exception is
@@ -14093,7 +14070,8 @@ PyMethodDef rng_draws_def = {
 // the last four answer the field step with far_tier.field_strength_at.
 // A belt-cache MISS Python would fill is filled by far_tier._fill_belt (one
 // Python call, which pushes) at the point Python fills: counted
-// hidden_belt_fill (combat_field_counts), a cache fill, not a fallback (PF12).
+// hidden_belt_fill (combat_field_counts), a cache fill, not a fallback (spec
+// §7.2, "B9 amended").
 // Where the Python raises inside field_strength_at (FieldRaises), the
 // exception is built as CPython builds it and handed to far_tier._swallow,
 // then 0.0, as its `except` does.
@@ -14111,8 +14089,9 @@ using pyhelp::own;
 using pyhelp::Ref;
 using pyhelp::truth;
 
-using k1session::call;
-using k1session::global;
+using pyhelp::boundary;
+using pyhelp::call;
+using pyhelp::global;
 using startfire::need;
 
 struct Host {
@@ -14230,8 +14209,7 @@ PyObject* item(PyObject* d, PyObject* name) {
 // (startfire's reader). It reads only an exact instance dict, in place
 // (k0_dict_of): an object whose dict is not an exact one reads -1 here, which
 // every caller takes as "no row" and answers with its counted fallback
-// (hidden_target_row, hidden_frame_row; B13), never a guess (Task 7
-// review, k4).
+// (hidden_target_row, hidden_frame_row; spec B13), never a guess.
 std::int64_t row_of(PyObject* obj, cb::Kind kind) {
     return startfire::row_of(startfire::host(), obj, kind);
 }
@@ -14671,8 +14649,7 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
             // The Python reads `_tiles` again after this block, and the fill
             // ran Python: the tiles checked above must still be the live,
             // pushed ones (`tiles` is a view of the pushed parse). far_tier's
-            // _fill_belt pushes only the belt, so this holds in stock play
-            // (Task 6 review, j8).
+            // _fill_belt pushes only the belt, so this holds in stock play.
             if (glob(h.ft_d, h.s_tiles) != live || (live == h.UNSET) != st.tiles_unset ||
                 (live != h.UNSET && (!st.tiles.matches(live) || !st.tiles.ok)))
                 return Key::hidden_source_stale;
@@ -14696,8 +14673,7 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
             // CURRENT Profile row. A replaced row (a new map object,
             // resolve.reset_cache) is pushed again to every set that named
             // the old one (native_combat._profile_handle), so a set of the
-            // view's system never reads -1 or a stale row here (Task 7
-            // review, k1).
+            // view's system never reads -1 or a stale row here.
             if (row->profile == -1) {
                 *out = 0.0;
                 return std::nullopt;
@@ -14706,7 +14682,7 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
             // checked before the compare, so it is never read as another
             // frame. (Not reachable through the mirror today: freeing a
             // Profile row sets the sets naming it to -1, and combat_set_frame
-            // refuses a dead handle. Task 6 review, j1.)
+            // refuses a dead handle.)
             if (m.profile(row->profile) == nullptr) return Key::hidden_frame_row;
             if (row->profile != frame->profile) {
                 *out = 0.0;
@@ -14852,19 +14828,6 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
 
 // ── Bindings ────────────────────────────────────────────────────────────────
 
-template <class F>
-PyObject* boundary(F&& f) {
-    try {
-        return f();
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return nullptr;
-    } catch (...) {
-        py::detail::try_translate_exceptions();
-        return nullptr;
-    }
-}
-
 PyObject* push_tiles_fn(PyObject*, PyObject* tiles) {
     return boundary([&]() -> PyObject* {
         State& st = state();
@@ -14914,30 +14877,27 @@ PyObject* reset_counts_fn(PyObject*, PyObject*) {
     Py_RETURN_NONE;
 }
 
+// The parsed sources as Python data (the test dump); nullptr with the error
+// set on any failure (every allocation checked).
 PyObject* sources_dump(const Sources& s) {
-    PyObject* out = PyList_New(0);
-    if (out == nullptr) return nullptr;
-    for (const cb::FieldSource& f : s.parsed) {
-        PyObject* table = PyList_New(0);
-        for (const auto& r : f.table) {
-            PyObject* row = Py_BuildValue("(dd)", r[0], r[1]);
-            PyList_Append(table, row);
-            Py_DECREF(row);
+    return boundary([&]() -> PyObject* {
+        Ref out = own(PyList_New(0));
+        for (const cb::FieldSource& f : s.parsed) {
+            Ref table = own(PyList_New(0));
+            for (const auto& r : f.table) {
+                Ref row = own(Py_BuildValue("(dd)", r[0], r[1]));
+                if (PyList_Append(table.p, row.p) < 0) throw py::error_already_set();
+            }
+            Ref d = own(Py_BuildValue(
+                "{s:O,s:(ddd),s:d,s:d,s:(ddd),s:d,s:d,s:d,s:O}", "sphere",
+                f.sphere ? Py_True : Py_False, "centre", f.cx, f.cy, f.cz, "radius", f.radius,
+                "edge_frac", f.edge_frac, "normal", f.nx, f.ny, f.nz, "outer_fade_gu",
+                f.outer_fade_gu, "scale_height_frac", f.scale_height_frac, "scale_height_min_gu",
+                f.scale_height_min_gu, "table", table.p));
+            if (PyList_Append(out.p, d.p) < 0) throw py::error_already_set();
         }
-        PyObject* d = Py_BuildValue(
-            "{s:O,s:(ddd),s:d,s:d,s:(ddd),s:d,s:d,s:d,s:N}", "sphere",
-            f.sphere ? Py_True : Py_False, "centre", f.cx, f.cy, f.cz, "radius", f.radius,
-            "edge_frac", f.edge_frac, "normal", f.nx, f.ny, f.nz, "outer_fade_gu",
-            f.outer_fade_gu, "scale_height_frac", f.scale_height_frac, "scale_height_min_gu",
-            f.scale_height_min_gu, "table", table);
-        if (d == nullptr || PyList_Append(out, d) < 0) {
-            Py_XDECREF(d);
-            Py_DECREF(out);
-            return nullptr;
-        }
-        Py_DECREF(d);
-    }
-    return out;
+        return out.release();
+    });
 }
 
 PyObject* dump_fn(PyObject*, PyObject*) {
@@ -14994,7 +14954,8 @@ PyMethodDef clear_def = {"combat_field_clear", &clear_fn, METH_NOARGS,
 PyMethodDef counts_def = {
     "combat_field_counts", &counts_fn, METH_NOARGS,
     "combat_field_counts() -> {\"hidden_belt_fill\": n}: belt-cache fills the native "
-    "subsystems_hidden made (one far_tier._fill_belt call each; not a fallback, PF12)."};
+    "subsystems_hidden made (one far_tier._fill_belt call each; not a fallback: spec "
+    "§7.2, B9 amended)."};
 PyMethodDef reset_counts_def = {"combat_field_reset_counts", &reset_counts_fn, METH_NOARGS,
                                 "combat_field_reset_counts(): zero combat_field_counts()."};
 PyMethodDef dump_def = {
@@ -15026,12 +14987,12 @@ PyMethodDef field_native_def = {
 //     kept for direct callers;
 //   * pCodeAI -> ship: `_ship` (the slot getter's read) for an
 //     engine.appc.ai.ArtificialIntelligence; any other object has GetShip()
-//     called (plan P6: a type test, not an override check);
+//     called (a type test, not an override check: programme spec §3.2);
 //   * App.TGObject_GetTGObjectPtr(id): engine.core.ids' get_object_by_id
 //     on `_registry` / `_weak_registry` read in place, a dead weak entry
 //     popped (B4);
 //   * App.ShipSubsystem_Cast: isinstance(obj, ShipSubsystem) (App.py:600);
-//   * for a ShipClass ship (P6): GetTarget as its slot getter reads it
+//   * for a ShipClass ship (a type test, as above): GetTarget as its slot getter reads it
 //     (`_target`), GetTargetSubsystem as `_target_subsystem`, and
 //     SetTargetSubsystem as NativeRefField's main-thread store (B5:
 //     __dict__, then the row; else `setattr`, so the descriptor runs);
@@ -15074,7 +15035,7 @@ struct Host {
     PyObject* descr = nullptr;   // held; nullptr: not stock
 };
 
-PyObject* intern(const char* s) { return startfire::need(PyUnicode_InternFromString(s)); }
+using pyhelp::intern;
 
 Host& host() {
     static Host* h = [] {
@@ -15134,7 +15095,7 @@ bool is_a(PyObject* o, PyObject* cls) {
 // attribute (AttributeError); any other error raises.
 bool lookup(PyObject* o, PyObject* name, Ref& out) {
     PyObject* r = nullptr;
-    const int found = k1session::lookup_attr(o, name, &r);   // the shared one
+    const int found = pyhelp::lookup_attr(o, name, &r);
     if (found < 0) throw py::error_already_set();
     out = Ref(r);
     return found == 1;
@@ -15162,11 +15123,11 @@ Ref get(PyObject* mapping, PyObject* key) {
 Ref object_by_id(PyObject* obj_id) {
     Host& h = host();
     {
-        Ref reg = k1session::global(h.ids_d, h.s_registry);
+        Ref reg = pyhelp::global(h.ids_d, h.s_registry);
         Ref obj = get(reg.p, obj_id);
         if (obj.p != Py_None) return obj;
     }
-    Ref weak = k1session::global(h.ids_d, h.s_weak_registry);
+    Ref weak = pyhelp::global(h.ids_d, h.s_weak_registry);
     Ref ref = get(weak.p, obj_id);
     if (ref.p == Py_None) return ref;
     // ref(): a plain weakref read here, anything else called.
@@ -15317,7 +15278,7 @@ void set_target_subsystem(PyObject* ship, PyObject* value) {
     std::int64_t ref = -1;   // REF_NONE, the handle `_ref(None)` pushes
     if (native) {
         // `if _enabled:`; `h = obj.__dict__.get("_nslot")`; `if h is not None:`
-        Ref en = owned::global(oh.nc_d, oh.s_enabled);
+        Ref en = pyhelp::global(oh.nc_d, oh.s_enabled);
         PyObject* slot = PyDict_GetItemWithError(d.p, oh.s_nslot);
         if (slot == nullptr && PyErr_Occurred()) throw py::error_already_set();
         if (en.p == Py_False || (en.p == Py_True && (slot == nullptr || slot == Py_None))) {
