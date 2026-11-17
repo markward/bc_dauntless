@@ -415,11 +415,15 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
 // ── The AI node getters (Stage 5a Task 2) ─────────────────────────────────
 // ArtificialIntelligence.IsInterruptable / HasFocus / IsPaused, each exactly
 // its deleted body `1 if self.<attr> else 0` (oracle_app_getters.py
-// NODE_GETTERS): one generic attribute read (PyObject_GetAttr, so a property,
-// a class attribute or __getattr__ answers as Python's LOAD_ATTR would), one
-// truth test, an int. Errors propagate. No override is looked for (the Appc
-// contract; spec 2026-11-16-native-app-stage5a-walk-glue-design.md R4). Our
-// design.
+// NODE_GETTERS): one attribute read, one truth test, an int. Errors
+// propagate. No override is looked for (the Appc contract; spec
+// 2026-11-16-native-app-stage5a-walk-glue-design.md R4). Our design.
+// `_interruptable` and `_paused` are plain attributes: a generic read
+// (PyObject_GetAttr, so a property, a class attribute or __getattr__ answers
+// as Python's LOAD_ATTR would). `_has_focus` is an owned scalar since Stage
+// 5c Task 2 (the node's AiNode row owns it): read as is_dead reads `_dead`
+// (owned_truth: the row with no Python run where that is provably the
+// descriptor's answer, else PyObject_GetAttr).
 
 namespace {
 
@@ -433,8 +437,9 @@ PyObject* truth_of_attr(PyObject* self, PyObject*& name, const char* attr) {
 }
 
 PyObject* g_n_interruptable = nullptr;  // "_interruptable"
-PyObject* g_n_has_focus = nullptr;      // "_has_focus"
 PyObject* g_n_paused = nullptr;         // "_paused"
+FieldRef g_has_focus{"engine.appc.ai", "ArtificialIntelligence", "_has_focus",
+                     FieldKind::kScalar};
 
 }  // namespace
 
@@ -443,7 +448,8 @@ PyObject* ai_is_interruptable(PyObject* self, PyObject*) {
 }
 
 PyObject* ai_has_focus(PyObject* self, PyObject*) {
-    return truth_of_attr(self, g_n_has_focus, "_has_focus");
+    const int t = owned_truth(g_has_focus, self);
+    return t < 0 ? nullptr : PyLong_FromLong(t);
 }
 
 PyObject* ai_is_paused(PyObject* self, PyObject*) {

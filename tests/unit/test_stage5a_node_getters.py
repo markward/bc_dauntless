@@ -34,6 +34,19 @@ from tests.unit.test_stage4a_getter_differential import (
 _PAIRS = [("IsInterruptable", "_interruptable"), ("HasFocus", "_has_focus"),
           ("IsPaused", "_paused")]
 _US_ACTIVE = ArtificialIntelligence.US_ACTIVE
+# Owned by the node's mirror row since native App layer Stage 5c Task 2 (the
+# row is the only copy: written and read as an attribute, never through
+# __dict__; plan P9). `_interruptable` and `_paused` stay plain attributes.
+_OWNED = {"_has_focus"}
+
+
+def _write(node, attr, value):
+    """`value` stored as the getter's body will read it: the attribute for
+    an owned field (into the row), the instance dict otherwise."""
+    if attr in _OWNED:
+        setattr(node, attr, value)
+    else:
+        node.__dict__[attr] = value
 
 
 def _node():
@@ -107,7 +120,7 @@ class _Truth:
                                    _Truth(False)])
 def test_each_matches_the_frozen_body(method, attr, value):
     node = _node()
-    node.__dict__[attr] = value
+    _write(node, attr, value)
     got = getattr(node, method)()
     assert got == oracle.NODE_GETTERS[method](node) and type(got) is int
     _assert_same(node, method)
@@ -115,6 +128,14 @@ def test_each_matches_the_frozen_body(method, attr, value):
 
 @pytest.mark.parametrize("method,attr", _PAIRS)
 def test_a_missing_attribute_raises_like_the_body(method, attr):
+    if attr in _OWNED:
+        # An owned field is never missing while its row lives: only a node
+        # with no row and no value (no __init__ run) lacks it, and its
+        # descriptor raises AttributeError naming it.
+        node = ArtificialIntelligence.__new__(ArtificialIntelligence)
+        py = _assert_same(node, method)
+        assert py[:3] == ("raise", AttributeError, attr), py
+        return
     node = _node()
     del node.__dict__[attr]
     py = _assert_same(node, method)
@@ -131,7 +152,14 @@ class _BadBool:
 @pytest.mark.parametrize("method,attr", _PAIRS)
 def test_a_raising_truth_test_propagates(method, attr):
     node = _node()
-    node.__dict__[attr] = _BadBool()
+    if attr in _OWNED:
+        # The owned field's write takes the truth (its row holds 0 / 1), so
+        # the error is raised there and nothing is stored.
+        with pytest.raises(ZeroDivisionError, match="bad truth"):
+            _write(node, attr, _BadBool())
+        assert _assert_same(node, method) == ("value", int, 0)
+        return
+    _write(node, attr, _BadBool())
     py = _assert_same(node, method)
     assert py[:3] == ("raise", ZeroDivisionError, "bad truth"), py
 
@@ -139,6 +167,17 @@ def test_a_raising_truth_test_propagates(method, attr):
 @pytest.mark.parametrize("method,attr", _PAIRS)
 def test_a_class_attribute_and_a_property_are_read_as_python_reads_them(
         method, attr):
+    if attr in _OWNED:
+        # A subclass may not shadow an owned field: it raises at
+        # construction (native_combat.register; pre-flight PF2), so the
+        # getter is never asked to read one.
+        for shadow in (property(lambda self: "yes", lambda self, v: None), 0):
+            Shadowing = type("Shadowing", (ArtificialIntelligence,),
+                             {attr: shadow})
+            with pytest.raises(TypeError, match=attr):
+                Shadowing(None, "s")
+        return
+
     class WithProperty(ArtificialIntelligence):
         pass
     setattr(WithProperty, attr,
@@ -264,9 +303,11 @@ def test_a_missing_interruptable_escapes_the_walk():
 class _Foreign:
     """A contained object that is not an ArtificialIntelligence (a test
     double): it has no `_interruptable`; its own IsInterruptable is called
-    (5a plan ruling P2)."""
+    (5a plan ruling P2). It has the `_has_focus` every node has, which the
+    walk reads as an attribute since Stage 5c (spec R16)."""
     def __init__(self, interruptable):
         self._status = _US_ACTIVE
+        self._has_focus = False
         self.asked = 0
         self.ticks = 0
         self._interruptable_answer = interruptable

@@ -54,7 +54,7 @@ def test_got_focus_latch_not_set_when_ticked_before_script_module_lands():
     assert ai._script_instance is None
 
     tick_ai(ai, 0.0)  # ticked with no script instance yet
-    assert ai.__dict__.get("_got_focus_called", False) is False, (
+    assert ai._got_focus_called is False, (
         "must not latch GotFocus-fired when there was no instance to fire it on"
     )
 

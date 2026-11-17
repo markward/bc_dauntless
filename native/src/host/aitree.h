@@ -75,6 +75,9 @@
 //   aitree_bind_row(handle, obj)          THE ROW TABLE's entry (below)
 //   aitree_object_of(handle) -> object    its live object (below)
 //   aitree_rows_clear()                   every entry dropped (forget_rows)
+//   aitree_owned_counts() -> tuple        (row reads, row writes, descriptor
+//                                         reads, descriptor writes) of the
+//                                         owned node scalars (below; tests)
 //
 // THE ROWS (native App layer Stage 5c Task 1; spec R1, R3, R4; plan P4,
 // P5, P13; our design). Every ArtificialIntelligence node and TGCondition
@@ -89,12 +92,35 @@
 // reference), filled at registration and read only by bridge code (later
 // tasks); a stale or unknown handle is a ValueError, a live row whose
 // object is gone a RuntimeError (a row waits for the drain after its object
-// dies). P13: each entry into the walk (`aitree_tick_all`, `aitree_tick`,
-// `aitree_run`, `aitree_refresh_conditional`, `aitree_eval_conditional`)
-// first makes the mirror live (native_combat._require_live, called only
-// when `native_combat._enabled` is not exactly True), so the walk never
-// reads a row that was never pushed. Nothing reads the rows yet: the walk
-// itself is unchanged.
+// dies). An entry whose object died stays in the table (a dead weak
+// reference) until its index is bound again or the table is cleared, so the
+// table's size is bounded by the peak row count, not by the rows alive now
+// (Task 1 review g3). P13: each entry into the walk (`aitree_tick_all`,
+// `aitree_tick`, `aitree_run`, `aitree_refresh_conditional`,
+// `aitree_eval_conditional`) first makes the mirror live
+// (native_combat._require_live, called only when `native_combat._enabled`
+// is not exactly True), so the walk never reads a row that was never
+// pushed.
+//
+// THE OWNED NODE SCALARS (Stage 5c Task 2; spec §1 row 1, R2, R9, R16;
+// plan P9, P17; pre-flight PF2, PF8; our design). `_status`, `_has_focus`,
+// `_got_focus_called`, `_next_update_time`, `_is_active_in_tree`,
+// PreprocessingAI's `_last_preprocess_status` and SequenceAI's
+// `_current_index` / `_loops_remaining` are owned by the node's row
+// (native_combat.OwnedScalar; `_last_preprocess_status` is a
+// PreprocessStatusField, which stores only an int 0-4: any other value is
+// the first PS_* it `==`, else PS_INVALID, counted). Every walk read and
+// write of them goes by the node's handle (`__dict__["_nslot"]`, then the
+// row; aitree.cc owned_get / owned_set), where that is provably the
+// descriptor's answer with no Python run (the mirror live, a str-keyed
+// built dict, the owner class's own descriptor on the type, an exact-int
+// `_nslot`; for a write the main thread and a value the row holds as
+// given); anything else (a row-less test double, a stale handle, the
+// mirror off, a value the row cannot hold exactly) is the descriptor
+// through PyObject_GetAttr / SetAttr, which validates, coerces or raises
+// its own error. `ArtificialIntelligence.HasFocus` reads `_has_focus` as
+// IsDead reads `_dead` (getters_rows.cc owned_truth). The oracle's and
+// the harness's reads of these are attribute reads (R16, risk 1).
 //
 // S4, THE WALK (native App layer Stage 5a Task 6a; spec R1, R8, R9; our
 // design, the SDK references neither ai_driver nor these names). ai_driver's
@@ -174,11 +200,12 @@
 // class taken once and held) is not called: the walk runs the stock body,
 // `if [not] self._is_active_in_tree: return`, the store of True / False,
 // then `self._on_activated()` / `self._on_deactivated()`, on an edge only.
-// The attribute goes through Python's own lookup, store and truth test (a
-// descriptor or a non-bool value runs exactly as in the body), the hook
-// through Python's own method lookup (a subclass's hook is called;
-// ConditionalAI's is the condition SetActive / Activate calls). Any other
-// node (a test double) has its SetActive() / SetInactive() called (spec R1).
+// The flag is owned by the node's row since Stage 5c Task 2 (THE OWNED NODE
+// SCALARS above: read and stored by handle, a bool; a subclass that shadows
+// it raises at construction, pre-flight PF2), the hook goes through
+// Python's own method lookup (a subclass's hook is called; ConditionalAI's
+// is the condition SetActive / Activate calls). Any other node (a test
+// double) has its SetActive() / SetInactive() called (spec R1).
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
 // handler to the Python `_timed_dispatch`: a foreign type's handler, or for
@@ -321,6 +348,14 @@
 //    or profiler (sys.settrace / setprofile, cProfile) does not see it, and
 //    it cannot raise RecursionError at the recursion limit. The oracle
 //    still calls all three.
+//  - The owned node scalars (Stage 5c Task 2) are read and written by
+//    handle with no attribute lookup. A subclass property or class
+//    attribute of one of those names is refused at construction
+//    (pre-flight PF2), so the walk never honours one; a `__dict__` write of
+//    one never reaches the row, so neither walker sees it; and the row holds
+//    only its type, so a custom truth object or an int subclass stored there
+//    is not kept (its truth or int value is, read at the write by the
+//    descriptor on both walkers alike; P9, P17).
 //  - The walk's builtins (`id`, `len`, `isinstance`, `type`, `range`,
 //    `float`, `sum`, `getattr`, `callable`, TypeError/ValueError in the arity
 //    probe's except) likewise, and so is the `(TypeError, ValueError)` tuple.

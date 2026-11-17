@@ -28,6 +28,19 @@ def test_serialize_plain_ai_leaf():
     assert d["next_update_time"] == 12.5
 
 
+def test_cadence_diagnostics_read_the_owned_due_time():
+    """`_next_update_time` lives in the node's mirror row since native App
+    layer Stage 5c (nothing in __dict__): the cadence diagnostics read it as
+    an attribute, so a non-leaf node shows them too."""
+    pre = ai_mod.PreprocessingAI_Create(None, "Pre")
+    pre._next_update_time = 12.5
+    assert "_next_update_time" not in pre.__dict__
+    now = float(App.g_kUtopiaModule.GetGameTime())
+    d = serialize_ai_tree(pre)
+    assert d["next_update_time"] == 12.5
+    assert d["due_in"] == 12.5 - now and d["overdue"] is (12.5 <= now)
+
+
 def test_serialize_status_mapping():
     leaf = ai_mod.PlainAI_Create(None, "L")
     leaf._status = ai_mod.ArtificialIntelligence.US_DONE

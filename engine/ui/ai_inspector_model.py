@@ -149,7 +149,9 @@ def serialize_ai_tree(ai) -> dict:
     #
     # Both present as "the tree looks fine but nothing is happening", which is
     # unfalsifiable without these numbers.
-    nut = ai.__dict__.get("_next_update_time")
+    # An attribute read: since native App layer Stage 5c the node's mirror
+    # row owns it (nothing in __dict__ while the row lives).
+    nut = getattr(ai, "_next_update_time", None)
     if isinstance(nut, (int, float)):
         out["next_update_time"] = float(nut)
         try:

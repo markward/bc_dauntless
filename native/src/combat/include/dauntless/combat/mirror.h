@@ -455,6 +455,18 @@ enum class Field : int32_t {
     // once-per-type rule). AI mirror keys are prefixed `ain_` (node) and
     // `cond_` (condition): one field name maps to one kind.
     ain_kind, ain_isa,
+    // Native App layer Stage 5c Task 2 (spec §1 row 1, R2; our design): the
+    // node scheduling scalars the walk writes, OWNED by the row (the
+    // descriptors in engine/appc/ai.py are native_combat.OwnedScalar, so
+    // while the row lives it is the only copy): `_status` (int),
+    // `_has_focus` (bool), `_got_focus_called` (bool), `_next_update_time`
+    // (double), `_is_active_in_tree` (bool), PreprocessingAI's
+    // `_last_preprocess_status` (an int 0-4, PreprocessStatusField, plan
+    // P17), SequenceAI's `_current_index` and `_loops_remaining` (int). A
+    // bool is 0 / 1.
+    ain_status, ain_has_focus, ain_got_focus_called, ain_next_update_time,
+    ain_is_active_in_tree, ain_last_preprocess_status, ain_current_index,
+    ain_loops_remaining,
     kCount
 };
 
@@ -815,6 +827,13 @@ struct AmmoRow {
 // (Field comment above). Later tasks add the scheduling state.
 struct AiNodeRow {
     int64_t ain_kind = 0, ain_isa = 0;
+    // The owned scheduling scalars (Task 2; the Field comment above). Every
+    // constructor writes them through its descriptors, so the defaults are
+    // read only by an instance whose __init__ never ran (cls.__new__).
+    int64_t ain_status = 0, ain_has_focus = 0, ain_got_focus_called = 0;
+    double ain_next_update_time = 0.0;
+    int64_t ain_is_active_in_tree = 0, ain_last_preprocess_status = 0;
+    int64_t ain_current_index = 0, ain_loops_remaining = 1;
 };
 
 // A TGCondition's row. No field yet: later tasks add its status.

@@ -284,6 +284,14 @@ constexpr FieldInfo kInfo[] = {
     {"warp_hold_stock", Kind::Object, FieldType::I},
     {"ain_kind", Kind::AiNode, FieldType::I},
     {"ain_isa", Kind::AiNode, FieldType::I},
+    {"ain_status", Kind::AiNode, FieldType::I},
+    {"ain_has_focus", Kind::AiNode, FieldType::I},
+    {"ain_got_focus_called", Kind::AiNode, FieldType::I},
+    {"ain_next_update_time", Kind::AiNode, FieldType::F},
+    {"ain_is_active_in_tree", Kind::AiNode, FieldType::I},
+    {"ain_last_preprocess_status", Kind::AiNode, FieldType::I},
+    {"ain_current_index", Kind::AiNode, FieldType::I},
+    {"ain_loops_remaining", Kind::AiNode, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -814,8 +822,19 @@ int64_t* iptr(AiNodeRow& r, Field f) {
     switch (f) {
         case Field::ain_kind: return &r.ain_kind;
         case Field::ain_isa: return &r.ain_isa;
+        case Field::ain_status: return &r.ain_status;
+        case Field::ain_has_focus: return &r.ain_has_focus;
+        case Field::ain_got_focus_called: return &r.ain_got_focus_called;
+        case Field::ain_is_active_in_tree: return &r.ain_is_active_in_tree;
+        case Field::ain_last_preprocess_status: return &r.ain_last_preprocess_status;
+        case Field::ain_current_index: return &r.ain_current_index;
+        case Field::ain_loops_remaining: return &r.ain_loops_remaining;
         default: return nullptr;
     }
+}
+
+double* fptr(AiNodeRow& r, Field f) {
+    return f == Field::ain_next_update_time ? &r.ain_next_update_time : nullptr;
 }
 
 int64_t* iptr(SetRow& r, Field f) {

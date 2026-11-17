@@ -122,7 +122,7 @@ def test_a_detached_tree_holds_no_focus_and_dispatched_lost_focus():
     assert leaf.lost == 1, "LostFocus must be dispatched on detach"
     assert leaf_ai.HasFocus() == 0
     assert root.HasFocus() == 0
-    assert leaf_ai.__dict__.get("_got_focus_called", False) is False, (
+    assert leaf_ai._got_focus_called is False, (
         "the GotFocus latch must be cleared, else GotFocus can never re-fire")
     assert list(getattr(root, "_focused_preprocessors", [])) == []
     assert list(getattr(root, "_active_nodes", [])) == []

@@ -433,6 +433,7 @@ def reset() -> None:
     _profiles.clear()
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
+    _ai_row_counts["last_status_coerced"] = 0
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
     _forget_part_caches()
@@ -1130,6 +1131,66 @@ class OwnedScalar(OwnedField):
         if self._type is int:
             value = int(value)
         self._store(obj, value)
+
+
+#: The AI node table's counts (native App layer Stage 5c): how many
+#: `_last_preprocess_status` writes PreprocessStatusField coerced.
+_ai_row_counts = {"last_status_coerced": 0}
+
+
+def ai_row_counts() -> dict:
+    """The AI node table's counts (Stage 5c Task 2): `last_status_coerced`,
+    the `_last_preprocess_status` writes that stored a value other than the
+    one given (PreprocessStatusField, plan P17). A fresh dict."""
+    return dict(_ai_row_counts)
+
+
+class PreprocessStatusField(OwnedScalar):
+    """PreprocessingAI._last_preprocess_status, owned by the node's AiNode
+    row (native App layer Stage 5c Task 2; spec R9, plan P17, pre-flight
+    PF8; our design). The oracle stores the preprocessor's raw result, which
+    the int64 row cannot always hold, so the write maps it: an exact int
+    (`int`, not `bool`) that is one of PS_NORMAL..PS_INVALID (0-4) is stored
+    as given; any other value (an int outside 0-4 such as 7 or 2**70, a
+    bool, a float, a string, None) is stored as the first PS_* constant it
+    `==`, else PS_INVALID, counted (`ai_row_counts()["last_status_coerced"]`)
+    and logged once. An `==` that raises counts as unequal. The walk's
+    decision is unchanged: every value outside 0-4 took the "not NORMAL ->
+    DONE" arm already, and both walkers write through this descriptor, so
+    they store the same int. The write never raises."""
+
+    #: PreprocessingAI.PS_NORMAL..PS_INVALID, in order (engine/appc/ai.py;
+    #: pinned by tests/unit/test_ai_node_owned_fields.py).
+    _PS = (0, 1, 2, 3, 4)
+
+    def __init__(self, key=None) -> None:
+        super().__init__(int, key)
+
+    def _validate(self, value) -> None:
+        return None                 # every value maps (__set__)
+
+    def __set__(self, obj, value) -> None:
+        if type(value) is not int or not 0 <= value <= 4:
+            value = self._coerce(value)
+        self._store(obj, value)
+
+    def _coerce(self, value) -> int:
+        stored = self._PS[-1]
+        for ps in self._PS:
+            try:
+                equal = value == ps
+                if equal:
+                    stored = ps
+                    break
+            except Exception:       # noqa: BLE001 - an `==` that raises is unequal
+                continue
+        _ai_row_counts["last_status_coerced"] += 1
+        _log_once(("last_status_coerced", self._name),
+                  lambda: "%s: a value the row cannot hold as given (%s) "
+                          "is stored as %d (ai_row_counts "
+                          "last_status_coerced)"
+                          % (self._name, type(value).__name__, stored))
+        return stored
 
 
 def _push_owned_queued(obj, arg) -> None:

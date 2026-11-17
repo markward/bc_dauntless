@@ -1786,8 +1786,10 @@ _PS_VALUES = (0, 1, 2, 3, 4, None, 7, -1, 1.0, True, "x")
 
 def _ps_scene(mp):
     """Every PS_* value (and some that are none of them) from a preprocessor,
-    in the due arm and, from `_last_preprocess_status`, the not-due arm: the
-    stored value is the raw result (not int()'d), PS_NORMAL replaces None."""
+    in the due arm and, from `_last_preprocess_status`, the not-due arm:
+    PS_NORMAL replaces None, and the stored value is an exact int 0-4 (the
+    row owns it since Stage 5c: plan P17, any other result is stored as the
+    PS_* it equals, else PS_INVALID, which gives the same decision)."""
     owner = awd.current()
     ships = []
     for k, value in enumerate(_PS_VALUES):
@@ -1803,11 +1805,16 @@ def _ps_scene(mp):
 
 
 def test_ps_status_mapping_in_both_arms():
+    from engine.appc import native_combat
+    before = native_combat.ai_row_counts()["last_status_coerced"]
     rec = awd.run_walk_diff(_ps_scene, 90)
     seen = set(_states(rec, "_last_preprocess_status"))
-    for v in (("int", 1), ("int", 2), ("int", 3), ("int", 7), ("f", "0x1.0000000000000p+0")):
-        assert v in seen, (v, seen)
-    assert True in seen and "x" in seen, seen
+    # Only exact ints 0-4 are ever stored (P17): 7, -1, 1.0, True and "x"
+    # were stored as the PS_* they equal, else PS_INVALID ...
+    assert seen - {awd._ABSENT} == {("int", k) for k in range(5)}, seen
+    # ... and each was counted, on both sides (at least once per side).
+    coerced = native_combat.ai_row_counts()["last_status_coerced"] - before
+    assert coerced >= 2 * 5, coerced
     assert _count(rec, "ship.ClearAI") == 0
 
 
@@ -1988,10 +1995,13 @@ class _StampPre(Pre):
 
 def _walk_lifetime_scene(mp):
     """The walk's frame locals are released where Python releases them:
-    _tick_plain's `status` and `next_update`, _tick_preprocessing's `nxt`,
-    _dispatch_priority_child's `had_focus` (a probe written over the child's
-    `_has_focus` before the tick) and _tick_sequence's `idx` (a probe
-    written over `_current_index`)."""
+    _tick_plain's `status` and `next_update`, _tick_preprocessing's `nxt`.
+    And two probes written over owned fields before each tick, a `had_focus`
+    probe over the preprocessor's `_has_focus` and an `idx` probe over the
+    sequence's `_current_index`: since Stage 5c the rows own those fields
+    and store an int (plan P9), so no walk local can hold the probe (the
+    `had_focus` / `idx` locals read the row) and it is released at its
+    write."""
     drv = _driver()
     owner = awd.current()
     s = _ship("L")
@@ -2009,10 +2019,9 @@ def _walk_lifetime_scene(mp):
     _install(s, root)
 
     def step(i):
-        # The walk overwrites a preprocessor's `_has_focus` with True, so
-        # this probe is then held only by _dispatch_priority_child's
-        # `had_focus` local, released when that function returns. The scene
-        # keeps no reference to either probe.
+        # Each row stores the probe's value (0) and nothing keeps the probe:
+        # the scene keeps no reference to either, so each is released at
+        # its write, before the walk.
         pre._has_focus = _probe(_Status(0), owner, "had_focus %d" % i)
         seq._current_index = _probe(_Status(0), owner, "idx %d" % i)
         drv.tick_all_ai((i + 1) / 60.0)
@@ -2030,12 +2039,18 @@ def test_walk_locals_are_released_where_python_releases_them():
     tags += [m[0].split()[0] for m in _marks(rec, "del stamp")]
     for kind in ("plain", "pre", "had_focus", "idx"):
         assert kind in tags, (kind, tags)
-    # had_focus outlives the preprocessor's own subtree: released after the
-    # leaf's Update of that tick, not when the walk overwrote `_has_focus`.
-    tick0 = rec.ticks[0][0]
-    upd = next(k for k, e in enumerate(tick0)
-               if e[:2] == ("call", "script.Update"))
-    assert tick0.index(("mark", "del status", "had_focus 0")) > upd, tick0
+    # The rows hold ints, so the had_focus and idx probes are released AT
+    # their writes: before that tick's first script call, on both sides
+    # (the logs are compared call for call).
+    scripted = 0
+    for t, (log, _snap) in enumerate(rec.ticks):
+        first = next((k for k, e in enumerate(log)
+                      if e[0] == "call" and e[1].startswith("script.")),
+                     len(log))
+        scripted += first < len(log)
+        for tag in ("had_focus %d" % t, "idx %d" % t):
+            assert log.index(("mark", "del status", tag)) < first, (t, log)
+    assert scripted >= 6, scripted
 
 
 # ── a driver function patched (Review Focus 5), one at a time ────────────────
@@ -2255,7 +2270,7 @@ def _handover_scene(latch=False):
         if latch:
             def got_focus():
                 awd.mark(owner, "APre GotFocus")
-                a_leaf.__dict__["_got_focus_called"] = True
+                a_leaf._got_focus_called = True
             a._preprocessing_instance.GotFocus = got_focus
             a_leaf._script_instance.GotFocus = lambda: awd.mark(
                 owner, "ALeaf GotFocus")
@@ -2314,49 +2329,27 @@ def test_stock_node_activation_tests_with_no_edge_are_counted_natively():
     assert rec.native_entries["activation_skips"] > 50, rec.native_entries
 
 
-class _Truth:
-    """An `_is_active_in_tree` value whose truth test marks."""
-
-    def __init__(self, owner, value, tag):
-        self.owner, self.value, self.tag = owner, value, tag
-
-    def __bool__(self):
-        awd.mark(self.owner, "truth", self.tag, self.value)
-        return self.value
-
-
 def _patched_activation_scene(mp):
-    """The native activation edge reads and writes `_is_active_in_tree`
-    exactly as the stock body does (the harness wraps no node's SetActive /
-    SetInactive; the native side never calls them, Stage 5a Task 6c): a data
-    descriptor for `_is_active_in_tree` (its getter on every edge test, its
-    setter on every edge), and a non-bool value whose truth test runs Python
-    (SetActive with a truthy one, SetInactive with a falsy one)."""
+    """The native activation edge reads and writes `_is_active_in_tree` as
+    the stock body does (the harness wraps no node's SetActive /
+    SetInactive; the native side never calls them, Stage 5a Task 6c). Since
+    Stage 5c the node's row owns the flag (a subclass may not shadow it,
+    pre-flight PF2, and the row holds a bool, plan P9), so what both sides
+    must agree on is the row, compared in the snapshot every tick: a
+    sequence moving along (Plain, Truthy) and a gate (`cond`) that closes
+    and reopens over Falsy, so edges happen both ways; the flag is also
+    written from outside the walk (Truthy's True at tick 5, Falsy's False at
+    tick 12, as its gate closes), which the edge tests then read."""
     owner = awd.current()
-    ai = _ai()
-
-    class Described(ai.PlainAI):
-        @property
-        def _is_active_in_tree(self):
-            awd.mark(owner, "descriptor read", self.GetName())
-            return self.__dict__.get("_described", False)
-
-        @_is_active_in_tree.setter
-        def _is_active_in_tree(self, v):
-            awd.mark(owner, "descriptor write", self.GetName(), v)
-            self.__dict__["_described"] = v
-
     s = _ship("P")
     steps = (US_ACTIVE, US_DONE)            # so the sequence moves along
     plain = _sleaf(s, "Plain", steps, owner=owner, interval=0.03)
-    desc = Described(s, "Desc")
-    desc._script_instance = ScriptedLeaf(desc, steps, owner, interval=0.04)
     truthy = _sleaf(s, "Truthy", steps, owner=owner, interval=0.02)
     falsy = _sleaf(_ship("G0"), "Falsy", owner=owner, interval=0.02)
     cond = _cond(1)
     seq = _ai().SequenceAI_Create(s, "Seq")
     seq.SetLoopCount(-1)
-    for n in (plain, desc, truthy):
+    for n in (plain, truthy):
         seq.AddAI(n)
     _install(s, _plist(s, "PRoot", (1, seq)))
     g = _ship("G")
@@ -2365,25 +2358,44 @@ def _patched_activation_scene(mp):
         g, "GFallback", owner=owner, interval=0.03))))
 
     def falsy_leaves():
-        falsy.__dict__["_is_active_in_tree"] = _Truth(owner, False, "falsy")
+        falsy._is_active_in_tree = False
         cond.SetStatus(0)
 
+    def truthy_set():
+        truthy._is_active_in_tree = True
+
     actions = {
-        5: lambda: truthy.__dict__.__setitem__(
-            "_is_active_in_tree", _Truth(owner, True, "truthy")),
+        5: truthy_set,
         12: falsy_leaves,
         20: lambda: cond.SetStatus(1),
     }
     return _scene_of(mp, [s, g], actions)
 
 
+def _activation_edges(rec, ship_name):
+    """{"on": n, "off": n}: how often a node of ship `ship_name` turned its
+    `_is_active_in_tree` on / off from one tick's snapshot to the next."""
+    key = repr(("obj", "ShipClass", ship_name))
+    edges = {"on": 0, "off": 0}
+    last = {}
+    for _log, snap in rec.ticks:
+        for nid, st in snap["ships"][key]["nodes"].items():
+            v = st["_is_active_in_tree"]
+            if nid in last and last[nid] != v:
+                edges["on" if v is True else "off"] += 1
+            last[nid] = v
+    return edges
+
+
 def test_the_activation_edge_reads_and_writes_like_the_stock_body():
     rec = awd.run_walk_diff(_patched_activation_scene, 90)
-    assert len(_marks(rec, "descriptor read")) >= 10
-    writes = _marks(rec, "descriptor write")
-    assert ("Desc", True) in writes and ("Desc", False) in writes, writes
-    assert ("truthy", True) in _marks(rec, "truth")
-    assert ("falsy", False) in _marks(rec, "truth")
+    p = _activation_edges(rec, "P")
+    assert p["on"] >= 10 and p["off"] >= 10, p     # the sequence moves along
+    g = _activation_edges(rec, "G")
+    assert g["off"] >= 2 and g["on"] >= 2, g       # the gate closes, reopens
+    calls = rec.calls()
+    assert calls["cond.SetInactive"] >= 1 and calls["cond.SetActive"] >= 2, \
+        calls
     assert rec.native_entries["activation_skips"] > 0, rec.native_entries
 
 

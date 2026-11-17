@@ -170,6 +170,7 @@ struct Names {
     PyObject* exit;                  // "__exit__"
     PyObject* app;                   // "App"
     PyObject* ps_done;               // "PS_DONE"
+    PyObject* nslot;                 // "_nslot"
     PyObject* whole_slice;          // slice(None, None) (`x[:]`)
     PyObject* inf;                  // float("inf")
     PyObject* zero;                 // 0
@@ -294,6 +295,7 @@ const Names* names() {
         {&n->exit, "__exit__"},
         {&n->app, "App"},
         {&n->ps_done, "PS_DONE"},
+        {&n->nslot, "_nslot"},
     };
     for (const S& s : strs) {
         *s.slot = PyUnicode_InternFromString(s.text);
@@ -407,6 +409,240 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
     }
     PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
     return nullptr;
+}
+
+// ── The owned node scalars (native App layer Stage 5c Task 2) ─────────────
+// `_status`, `_has_focus`, `_got_focus_called`, `_next_update_time`,
+// `_is_active_in_tree`, PreprocessingAI's `_last_preprocess_status` and
+// SequenceAI's `_current_index` / `_loops_remaining` are OWNED by the node's
+// AiNode row (native_combat.OwnedScalar / PreprocessStatusField declared on
+// the engine.appc.ai classes; spec §1 row 1, R2; our design). Every walk
+// read and write of them goes by the node's handle: `__dict__["_nslot"]`,
+// then the mirror's get_i / get_f / set_i / set_f (spec risk 6: one dict
+// read per access until the walk core holds handles, Task 5).
+//
+// The row access is taken only where it is provably what the descriptor
+// would do, with no Python run (the getters_owned owned-read precedent):
+// `native_combat._enabled` is exactly True; the node's instance dict is
+// built and holds only exact-str keys; its type resolves __getattribute__
+// to object's and the name to EXACTLY the descriptor its owner class
+// declares (per type version); `_nslot` is an exact int within int64; and,
+// for a write, this is the main thread and the value is one the row holds
+// as given (an exact float for the due time, True / False for a bool, an
+// exact int within int64 for an int, an exact int 0-4 for
+// `_last_preprocess_status`). Anything else -- a stale handle, a row-less
+// node (a duck-typed test double; a node after forget_rows), the mirror
+// off, a value the row cannot hold exactly -- is PyObject_GetAttr /
+// PyObject_SetAttr, so the descriptor answers, validates, coerces (P17) or
+// raises its own error. A subclass that shadows one of these names raises
+// at construction (pre-flight PF2), so the type test only guards what that
+// rule does not see (a __getattribute__ override). Counted
+// (`aitree_owned_counts`).
+
+// native_combat, imported once and held for good (borrowed by callers), or
+// nullptr with the import's error (tried again next time). Test-only
+// staleness (our design): a test that deletes engine.appc.native_combat from
+// sys.modules and imports it again leaves this the OLD module, whose
+// `_enabled` / `_require_live` the walk then reads; the engine never
+// re-imports it.
+PyObject* combat_module() {
+    static PyObject* mod = nullptr;
+    if (mod == nullptr) mod = PyImport_ImportModule("engine.appc.native_combat");
+    return mod;
+}
+
+// `native_combat._enabled` is exactly True: 1; any other value, or none:
+// 0; -1 with an error. No Python runs once the module is imported.
+int mirror_live(const Names* n) {
+    PyObject* mod = combat_module();
+    if (mod == nullptr) return -1;
+    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), n->enabled);
+    if (v == Py_True) return 1;
+    if (v == nullptr && PyErr_Occurred()) return -1;
+    return 0;
+}
+
+enum OwnedType { kOwnedInt, kOwnedFloat, kOwnedBool, kOwnedStatus };
+
+struct OwnedSlot {
+    const char* owner;           // the engine.appc.ai class declaring it
+    PyObject* Names::*name;
+    dauntless::combat::Field fid;
+    OwnedType type;
+    PyObject* descr = nullptr;   // the owner's descriptor (strong), resolved once
+    method_getters::detail::TypeVerdicts verdicts{};
+};
+
+OwnedSlot g_owned[] = {
+    {"ArtificialIntelligence", &Names::status, dauntless::combat::Field::ain_status,
+     kOwnedInt},
+    {"ArtificialIntelligence", &Names::has_focus, dauntless::combat::Field::ain_has_focus,
+     kOwnedBool},
+    {"ArtificialIntelligence", &Names::got_focus_called,
+     dauntless::combat::Field::ain_got_focus_called, kOwnedBool},
+    {"ArtificialIntelligence", &Names::next_update_time,
+     dauntless::combat::Field::ain_next_update_time, kOwnedFloat},
+    {"ArtificialIntelligence", &Names::is_active_in_tree,
+     dauntless::combat::Field::ain_is_active_in_tree, kOwnedBool},
+    {"PreprocessingAI", &Names::last_preprocess_status,
+     dauntless::combat::Field::ain_last_preprocess_status, kOwnedStatus},
+    {"SequenceAI", &Names::current_index, dauntless::combat::Field::ain_current_index,
+     kOwnedInt},
+    {"SequenceAI", &Names::loops_remaining, dauntless::combat::Field::ain_loops_remaining,
+     kOwnedInt},
+};
+
+// Row reads and writes, and the reads and writes left to the descriptor.
+unsigned long long g_owned_counts[4] = {0, 0, 0, 0};
+
+// The owned slot named `name` (an interned Names entry), or nullptr.
+OwnedSlot* owned_slot(const Names* n, PyObject* name) {
+    for (OwnedSlot& s : g_owned)
+        if (n->*s.name == name) return &s;
+    return nullptr;
+}
+
+// The owner class's descriptor for `s`, held for good. 0, or -1 with an
+// error (tried again next time).
+int resolve_owned(OwnedSlot& s, const Names* n) {
+    if (s.descr != nullptr) return 0;
+    Ref mod(PyImport_ImportModule("engine.appc.ai"));
+    if (!mod) return -1;
+    Ref cls(PyObject_GetAttrString(mod.get(), s.owner));
+    if (!cls) return -1;
+    if (!PyType_Check(cls.get())) {
+        PyErr_Format(PyExc_SystemError, "aitree: engine.appc.ai.%s is not a type", s.owner);
+        return -1;
+    }
+    PyObject* d = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(cls.get()), n->*s.name);
+    if (d == nullptr) {
+        PyErr_Format(PyExc_SystemError, "aitree: engine.appc.ai.%s has no %U", s.owner,
+                     n->*s.name);
+        return -1;
+    }
+    if (s.descr == nullptr) s.descr = Py_NewRef(d);  // the imports may have run Python
+    return 0;
+}
+
+// Does the row access apply to `node` (the conditions above, the main
+// thread aside)? 1 with *h, 0 the descriptor decides, -1 with an error.
+// Everything that can run Python (the imports) is done before the instance
+// dict is borrowed.
+int owned_fast(OwnedSlot& s, const Names* n, PyObject* node, long long* h) {
+#if defined(Py_GIL_DISABLED)
+    // Platform: the verdict cache is unlocked (as getters_owned's).
+    (void)s;
+    (void)n;
+    (void)node;
+    (void)h;
+    return 0;
+#else
+    namespace mg = method_getters::detail;
+    if (resolve_owned(s, n) < 0) return -1;
+    const int live = mirror_live(n);
+    if (live <= 0) return live;
+    PyObject* d = k1_built_dict(node);
+    if (d == nullptr || !mg::str_keys_only(d)) return 0;
+    PyObject* const name = n->*s.name;
+    PyObject* const descr = s.descr;
+    const bool ok = s.verdicts.get(Py_TYPE(node), [name, descr](PyTypeObject* t) {
+        return _PyType_Lookup(t, mg::getattribute_name()) == mg::object_getattribute() &&
+               _PyType_Lookup(t, name) == descr;
+    });
+    if (!ok) return 0;
+    PyObject* v = PyDict_GetItemWithError(d, n->nslot);  // str keys: no Python runs
+    if (v == nullptr) return PyErr_Occurred() ? -1 : 0;
+    if (!PyLong_CheckExact(v)) return 0;
+    int overflow = 0;
+    *h = PyLong_AsLongLongAndOverflow(v, &overflow);
+    if (overflow != 0) return 0;
+    if (*h == -1 && PyErr_Occurred()) return -1;
+    return 1;
+#endif
+}
+
+// `node.<name>` for an owned node scalar: the row's value as the
+// descriptor returns it (an int, a float, a bool), or PyObject_GetAttr.
+// Any other name is PyObject_GetAttr. Owned.
+PyObject* owned_get(PyObject* node, PyObject* name) {
+    namespace cb = dauntless::combat;
+    const Names* n = names();
+    if (n == nullptr) return nullptr;
+    OwnedSlot* s = owned_slot(n, name);
+    if (s == nullptr) return PyObject_GetAttr(node, name);
+    long long h = 0;
+    const int fast = owned_fast(*s, n, node, &h);
+    if (fast < 0) return nullptr;
+    if (fast) {
+        try {
+            PyObject* r;
+            if (s->type == kOwnedFloat) {
+                r = PyFloat_FromDouble(cb::mirror().get_f(h, s->fid));
+            } else {
+                const std::int64_t v = cb::mirror().get_i(h, s->fid);
+                r = s->type == kOwnedBool ? PyBool_FromLong(v != 0) : PyLong_FromLongLong(v);
+            }
+            ++g_owned_counts[0];
+            return r;
+        } catch (const std::exception&) {
+            // A stale handle: the descriptor's own read decides.
+        }
+    }
+    ++g_owned_counts[2];
+    return PyObject_GetAttr(node, name);
+}
+
+// `node.<name> = value` for an owned node scalar: into the row when it
+// holds `value` as given, else PyObject_SetAttr (the descriptor validates,
+// coerces or raises). Any other name is PyObject_SetAttr. 0 / -1.
+int owned_set(PyObject* node, PyObject* name, PyObject* value) {
+    namespace cb = dauntless::combat;
+    const Names* n = names();
+    if (n == nullptr) return -1;
+    OwnedSlot* s = owned_slot(n, name);
+    if (s == nullptr) return PyObject_SetAttr(node, name, value);
+    long long h = 0;
+    const int fast = owned_fast(*s, n, node, &h);
+    if (fast < 0) return -1;
+    if (fast && _PyOS_IsMainThread()) {
+        bool held = false;
+        double f = 0.0;
+        std::int64_t i = 0;
+        if (s->type == kOwnedFloat) {
+            held = PyFloat_CheckExact(value);
+            if (held) f = PyFloat_AS_DOUBLE(value);
+        } else if (s->type == kOwnedBool) {
+            held = value == Py_True || value == Py_False;
+            i = value == Py_True ? 1 : 0;
+        } else if (PyLong_CheckExact(value)) {
+            int overflow = 0;
+            i = PyLong_AsLongLongAndOverflow(value, &overflow);
+            if (i == -1 && PyErr_Occurred()) return -1;
+            held = overflow == 0 && (s->type == kOwnedInt || (i >= 0 && i <= 4));
+        }
+        if (held) {
+            try {
+                if (s->type == kOwnedFloat) cb::mirror().set_f(h, s->fid, f);
+                else cb::mirror().set_i(h, s->fid, i);
+                ++g_owned_counts[1];
+                return 0;
+            } catch (const std::exception&) {
+                // A stale handle: the descriptor raises its own error.
+            }
+        }
+    }
+    ++g_owned_counts[3];
+    return PyObject_SetAttr(node, name, value);
+}
+
+// `getattr(node, name, dflt)` for an owned node scalar (owned_get; an
+// AttributeError is the default, as getattr's). Owned.
+PyObject* owned_get_or(PyObject* node, PyObject* name, PyObject* dflt) {
+    PyObject* r = owned_get(node, name);
+    if (r != nullptr) return r;
+    if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return nullptr;
+    PyErr_Clear();
+    return Py_NewRef(dflt);
 }
 
 // `game_time + max_sleep * _TICK_SECONDS`, `_TICK_SECONDS` read from the
@@ -1195,13 +1431,13 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
             Ref value(eval_conditional_call(Ctx{g, n}, ai, f.eval_fn.get(), f.args.get(),
                                             /*count_entry=*/false));
             if (!value) return nullptr;
-            if (PyObject_SetAttr(ai, n->status, value.get()) < 0) return nullptr;
+            if (owned_set(ai, n->status, value.get()) < 0) return nullptr;
         }
         // if (ai._status == US_ACTIVE and ai._contained_ai is not None
         //         and ai._contained_ai._status == US_DONE):
         //     ai._status = US_DONE
         {
-            Ref st(PyObject_GetAttr(ai, n->status));
+            Ref st(owned_get(ai, n->status));
             if (!st) return nullptr;
             Ref active(load_global(g, n->us_active));
             if (!active) return nullptr;
@@ -1219,7 +1455,7 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
                     {
                         Ref ca(PyObject_GetAttr(ai, n->contained_ai));
                         if (!ca) return nullptr;
-                        cst = Ref(PyObject_GetAttr(ca.get(), n->status));
+                        cst = Ref(owned_get(ca.get(), n->status));
                         if (!cst) return nullptr;
                     }
                     Ref done(load_global(g, n->us_done));
@@ -1229,7 +1465,7 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
                     if (is_done) {
                         Ref d(load_global(g, n->us_done));
                         if (!d) return nullptr;
-                        if (PyObject_SetAttr(ai, n->status, d.get()) < 0) return nullptr;
+                        if (owned_set(ai, n->status, d.get()) < 0) return nullptr;
                     }
                 }
             }
@@ -1254,7 +1490,7 @@ PyObject* refresh_impl(PyObject* ai, PyObject* g) {
     if (any < 0) return nullptr;
     Ref value(load_global(g, any ? n->us_active : n->us_dormant));
     if (!value) return nullptr;
-    if (PyObject_SetAttr(ai, n->status, value.get()) < 0) return nullptr;
+    if (owned_set(ai, n->status, value.get()) < 0) return nullptr;
     value = Ref();
     f.release();
     Py_RETURN_NONE;
@@ -1448,7 +1684,7 @@ PyObject* py_float(PyObject* x) {
 // `obj.attr OP <global>` jumped on: the attribute, the global, COMPARE_OP
 // (operands released before the truth test). 1, 0, or -1.
 int attr_cmp_global(const Ctx& c, PyObject* obj, PyObject* attr, PyObject* gname, int op) {
-    Ref a(PyObject_GetAttr(obj, attr));
+    Ref a(owned_get(obj, attr));  // an owned node scalar by handle (Stage 5c)
     if (!a) return -1;
     Ref b(load_global(c.g, gname));
     if (!b) return -1;
@@ -1466,7 +1702,7 @@ int local_cmp_global(const Ctx& c, PyObject* local, PyObject* gname, int op) {
 int set_attr_global(const Ctx& c, PyObject* obj, PyObject* attr, PyObject* gname) {
     Ref v(load_global(c.g, gname));
     if (!v) return -1;
-    return PyObject_SetAttr(obj, attr, v.get());
+    return owned_set(obj, attr, v.get());  // an owned node scalar by handle (Stage 5c)
 }
 
 // `<walk-state list>.append(item)` (an exact list: no Python runs).
@@ -1566,7 +1802,7 @@ int tick_attr_stmt(const Ctx& c, PyObject* obj, PyObject* attr, PyObject* gt) {
 // `_note_due(obj._next_update_time)` as a statement: the attribute, then the
 // native body (note_due_value), with no lookup of the module global. 0 / -1.
 int note_due_attr_stmt(const Ctx& c, PyObject* obj) {
-    Ref when(PyObject_GetAttr(obj, c.n->next_update_time));
+    Ref when(owned_get(obj, c.n->next_update_time));
     if (!when) return -1;
     return note_due_value(when.get());
 }
@@ -1691,9 +1927,9 @@ PyObject* queue_got_focus_impl(const Ctx& c, PyObject* node) {
         }
         ~Frame() { release(); }
     } f;
-    // if node.__dict__.get("_got_focus_called", False): return
+    // if node._got_focus_called: return
     {
-        Ref v(obj_dict_get(node, n->got_focus_called, Py_False, n));
+        Ref v(owned_get(node, n->got_focus_called));
         if (!v) return nullptr;
         const int t = PyObject_IsTrue(v.get());
         if (t < 0) return nullptr;
@@ -1798,9 +2034,9 @@ PyObject* retain_subtree_focus_impl(const Ctx& c, PyObject* ai) {
             f.stack.pop_back();
             f.nn = std::move(top);
         }
-        // if n.__dict__.get("_has_focus"): _reached_this_tick.append(n)
+        // if n._has_focus: _reached_this_tick.append(n)
         {
-            Ref v(obj_dict_get(f.nn.get(), n->has_focus, nullptr, n));
+            Ref v(owned_get(f.nn.get(), n->has_focus));
             if (!v) return nullptr;
             const int t = PyObject_IsTrue(v.get());
             if (t < 0) return nullptr;
@@ -1957,9 +2193,9 @@ PyObject* dispatch_lost_focus_impl(const Ctx& c, PyObject* node) {
         if (!r) return nullptr;
     }
     // node._has_focus = False
-    if (PyObject_SetAttr(node, n->has_focus, Py_False) < 0) return nullptr;
-    // node.__dict__["_got_focus_called"] = False
-    if (own_dict_set(node, n->got_focus_called, Py_False, n) < 0) return nullptr;
+    if (owned_set(node, n->has_focus, Py_False) < 0) return nullptr;
+    // node._got_focus_called = False
+    if (owned_set(node, n->got_focus_called, Py_False) < 0) return nullptr;
     f.release();
     Py_RETURN_NONE;
 }
@@ -2081,9 +2317,9 @@ PyObject* flush_pending_impl(const Ctx& c) {
         item = Ref();
         f.node = std::move(a);
         f.inst = std::move(b);
-        // if node.__dict__.get("_got_focus_called", False): continue
+        // if node._got_focus_called: continue
         {
-            Ref v(obj_dict_get(f.node.get(), n->got_focus_called, Py_False, n));
+            Ref v(owned_get(f.node.get(), n->got_focus_called));
             if (!v) return nullptr;
             const int t = PyObject_IsTrue(v.get());
             if (t < 0) return nullptr;
@@ -2100,8 +2336,8 @@ PyObject* flush_pending_impl(const Ctx& c) {
             Ref r(run_script_step(c, f.node.get(), f.got.get()));
             if (!r) return nullptr;
         }
-        // node.__dict__["_got_focus_called"] = True
-        if (own_dict_set(f.node.get(), n->got_focus_called, Py_True, n) < 0) return nullptr;
+        // node._got_focus_called = True
+        if (owned_set(f.node.get(), n->got_focus_called, Py_True) < 0) return nullptr;
     }
     it = Ref();
     f.release();
@@ -2134,7 +2370,7 @@ int activation_stmt(const Ctx& c, PyObject* node, bool activate) {
     // its truth test, as POP_JUMP_IF_* does)
     int active;
     {
-        Ref v(PyObject_GetAttr(node, n->is_active_in_tree));
+        Ref v(owned_get(node, n->is_active_in_tree));
         if (!v) return -1;
         active = PyObject_IsTrue(v.get());
     }
@@ -2144,7 +2380,7 @@ int activation_stmt(const Ctx& c, PyObject* node, bool activate) {
         return 0;
     }
     // self._is_active_in_tree = True / False
-    if (PyObject_SetAttr(node, n->is_active_in_tree, activate ? Py_True : Py_False) < 0)
+    if (owned_set(node, n->is_active_in_tree, activate ? Py_True : Py_False) < 0)
         return -1;
     // self._on_activated() / self._on_deactivated()
     Ref r(PyObject_CallMethodNoArgs(node, activate ? n->on_activated : n->on_deactivated));
@@ -2238,7 +2474,7 @@ int flush_stmt(const Ctx& c) {
 // `return ai._status`, the frame released after the value is loaded.
 template <typename F>
 PyObject* return_status(PyObject* ai, const Names* n, F& frame) {
-    Ref r(PyObject_GetAttr(ai, n->status));
+    Ref r(owned_get(ai, n->status));
     if (!r) return nullptr;
     frame.release();
     return r.steal();
@@ -2267,7 +2503,7 @@ PyObject* plain_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         if (ne) return return_status(ai, n, f);
     }
     // ai._has_focus = True
-    if (PyObject_SetAttr(ai, n->has_focus, Py_True) < 0) return nullptr;
+    if (owned_set(ai, n->has_focus, Py_True) < 0) return nullptr;
     // _reached_this_tick.append(ai)
     if (ws_append(&WalkState::reached, ai) < 0) return nullptr;
     // _queue_got_focus(ai)
@@ -2276,7 +2512,7 @@ PyObject* plain_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     //     _note_due(ai._next_update_time)
     //     return ai._status
     {
-        Ref due(PyObject_GetAttr(ai, n->next_update_time));
+        Ref due(owned_get(ai, n->next_update_time));
         if (!due) return nullptr;
         const int lt = compare_owned(Ref(Py_NewRef(gt)), std::move(due), Py_LT);
         if (lt < 0) return nullptr;
@@ -2326,7 +2562,7 @@ PyObject* plain_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     {
         Ref v(PyNumber_Long(f.status.get()));
         if (!v) return nullptr;
-        if (PyObject_SetAttr(ai, n->status, v.get()) < 0) return nullptr;
+        if (owned_set(ai, n->status, v.get()) < 0) return nullptr;
     }
     // next_update_fn = getattr(inst, "GetNextUpdateTime", None)
     {
@@ -2352,7 +2588,7 @@ PyObject* plain_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     {
         Ref v(add_obj(gt, f.interval.get()));
         if (!v) return nullptr;
-        if (PyObject_SetAttr(ai, n->next_update_time, v.get()) < 0) return nullptr;
+        if (owned_set(ai, n->next_update_time, v.get()) < 0) return nullptr;
     }
     // _note_due(ai._next_update_time)
     if (note_due_attr_stmt(c, ai) < 0) return nullptr;
@@ -2402,10 +2638,10 @@ PyObject* dispatch_priority_child_impl(const Ctx& c, PyObject* child, PyObject* 
     f.pending_n = Ref(ws_len(&WalkState::pending));
     if (!f.pending_n) return nullptr;
     // had_focus = child._has_focus
-    f.had_focus = Ref(PyObject_GetAttr(child, n->has_focus));
+    f.had_focus = Ref(owned_get(child, n->has_focus));
     if (!f.had_focus) return nullptr;
-    // had_got = child.__dict__.get("_got_focus_called", False)
-    f.had_got = Ref(obj_dict_get(child, n->got_focus_called, Py_False, n));
+    // had_got = child._got_focus_called
+    f.had_got = Ref(owned_get(child, n->got_focus_called));
     if (!f.had_got) return nullptr;
     // tick_ai(child, game_time)
     if (tick_stmt(c, child, gt) < 0) return nullptr;
@@ -2451,9 +2687,9 @@ PyObject* dispatch_priority_child_impl(const Ctx& c, PyObject* child, PyObject* 
             node = Ref();
         }
         // child._has_focus = had_focus
-        if (PyObject_SetAttr(child, n->has_focus, f.had_focus.get()) < 0) return nullptr;
-        // child.__dict__["_got_focus_called"] = had_got
-        if (own_dict_set(child, n->got_focus_called, f.had_got.get(), n) < 0) return nullptr;
+        if (owned_set(child, n->has_focus, f.had_focus.get()) < 0) return nullptr;
+        // child._got_focus_called = had_got
+        if (owned_set(child, n->got_focus_called, f.had_got.get()) < 0) return nullptr;
     }
     // return child._status
     return return_status(child, n, f);
@@ -2476,7 +2712,7 @@ int isinstance_global(const Ctx& c, PyObject* obj, PyObject* gname) {
 // the body (`_note_due(when); return True`) inline, with no lookup of either
 // module global (Stage 5a Task 6a, spec R8 class i). 1, or -1.
 int note_due_ret_test(const Ctx& c, PyObject* child) {
-    Ref when(PyObject_GetAttr(child, c.n->next_update_time));
+    Ref when(owned_get(child, c.n->next_update_time));
     if (!when) return -1;
     if (note_due_value(when.get()) < 0) return -1;
     return 1;
@@ -2505,7 +2741,7 @@ PyObject* priority_list_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // A `return` inside the loop: the value is loaded, then the iterator
     // popped, then the frame cleared.
     auto return_in_loop = [&](Ref& iter) -> PyObject* {
-        Ref r(PyObject_GetAttr(ai, n->status));
+        Ref r(owned_get(ai, n->status));
         if (!r) return nullptr;
         iter = Ref();
         f.release();
@@ -2555,7 +2791,7 @@ PyObject* priority_list_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
                     if (probe < 0) return nullptr;
                 }
                 if (probe) {
-                    Ref due(PyObject_GetAttr(f.child.get(), n->next_update_time));
+                    Ref due(owned_get(f.child.get(), n->next_update_time));
                     if (!due) return nullptr;
                     probe = compare_owned(Ref(Py_NewRef(gt)), std::move(due), Py_GE);
                     if (probe < 0) return nullptr;
@@ -2652,7 +2888,7 @@ PyObject* wrap_or_finish(const Ctx& c, PyObject* ai, PyObject* i) {
     } f;
     // remaining = int(getattr(ai, "_loops_remaining", 1))
     {
-        Ref v(getattr_or(ai, n->loops_remaining, n->one));
+        Ref v(owned_get_or(ai, n->loops_remaining, n->one));
         if (!v) return nullptr;
         Ref as_int(PyNumber_Long(v.get()));
         if (!as_int) return nullptr;
@@ -2670,7 +2906,7 @@ PyObject* wrap_or_finish(const Ctx& c, PyObject* ai, PyObject* i) {
             Ref v(PyNumber_InPlaceSubtract(f.remaining.get(), n->one));
             if (!v) return nullptr;
             f.remaining = std::move(v);
-            if (PyObject_SetAttr(ai, n->loops_remaining, f.remaining.get()) < 0) return nullptr;
+            if (owned_set(ai, n->loops_remaining, f.remaining.get()) < 0) return nullptr;
         }
     }
     // if remaining == 0:
@@ -2682,7 +2918,7 @@ PyObject* wrap_or_finish(const Ctx& c, PyObject* ai, PyObject* i) {
                                       Py_EQ);
         if (eq0 < 0) return nullptr;
         if (eq0) {
-            if (PyObject_SetAttr(ai, n->current_index, i) < 0) return nullptr;
+            if (owned_set(ai, n->current_index, i) < 0) return nullptr;
             if (set_attr_global(c, ai, n->status, n->us_done) < 0) return nullptr;
             f.release();
             Py_RETURN_NONE;
@@ -2752,7 +2988,7 @@ PyObject* sequence_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         count = k;
     }
     // idx = getattr(ai, "_current_index", 0)
-    f.idx = Ref(getattr_or(ai, n->current_index, n->zero));
+    f.idx = Ref(owned_get_or(ai, n->current_index, n->zero));
     if (!f.idx) return nullptr;
     // `idx >= n` (jumped on)
     auto past_end = [&]() -> int {
@@ -2774,7 +3010,7 @@ PyObject* sequence_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     };
     // ai._current_index = idx; ai._status = US_ACTIVE; return ai._status
     auto hold = [&]() -> PyObject* {
-        if (PyObject_SetAttr(ai, n->current_index, f.idx.get()) < 0) return nullptr;
+        if (owned_set(ai, n->current_index, f.idx.get()) < 0) return nullptr;
         if (set_attr_global(c, ai, n->status, n->us_active) < 0) return nullptr;
         return return_status(ai, n, f);
     };
@@ -2865,12 +3101,12 @@ PyObject* sequence_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         return hold();
     }
     // ai._current_index = 0
-    if (PyObject_SetAttr(ai, n->current_index, n->zero) < 0) return nullptr;
+    if (owned_set(ai, n->current_index, n->zero) < 0) return nullptr;
     // ai._status = US_ACTIVE if int(getattr(ai, "_loops_remaining", 1)) != 0 else US_DONE
     {
         int more;
         {
-            Ref v(getattr_or(ai, n->loops_remaining, n->one));
+            Ref v(owned_get_or(ai, n->loops_remaining, n->one));
             if (!v) return nullptr;
             Ref as_int(PyNumber_Long(v.get()));
             if (!as_int) return nullptr;
@@ -2911,7 +3147,7 @@ PyObject* random_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // if child is None or child._status in (US_DONE, US_DORMANT):
     int redraw = f.child.get() == Py_None;
     if (!redraw) {
-        Ref st(PyObject_GetAttr(f.child.get(), n->status));
+        Ref st(owned_get(f.child.get(), n->status));
         if (!st) return nullptr;
         Ref pair;
         {
@@ -2990,7 +3226,7 @@ int fold_contained_done(const Ctx& c, PyObject* ai) {
     {
         Ref ca(PyObject_GetAttr(ai, n->contained_ai));
         if (!ca) return -1;
-        st = Ref(PyObject_GetAttr(ca.get(), n->status));
+        st = Ref(owned_get(ca.get(), n->status));
         if (!st) return -1;
     }
     Ref done(load_global(c.g, n->us_done));
@@ -3025,7 +3261,7 @@ PyObject* conditional_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         {
             Ref v(eval_conditional_call(c, ai, f.eval_fn.get(), f.args.get()));
             if (!v) return nullptr;
-            if (PyObject_SetAttr(ai, n->status, v.get()) < 0) return nullptr;
+            if (owned_set(ai, n->status, v.get()) < 0) return nullptr;
         }
         // if ai._status == US_ACTIVE and ai._contained_ai is not None:
         //     tick_ai(ai._contained_ai, game_time)
@@ -3553,7 +3789,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         }
     }
     // ai._has_focus = True
-    if (PyObject_SetAttr(ai, n->has_focus, Py_True) < 0) return nullptr;
+    if (owned_set(ai, n->has_focus, Py_True) < 0) return nullptr;
     // _reached_this_tick.append(ai)
     if (ws_append(&WalkState::reached, ai) < 0) return nullptr;
     // _queue_got_focus(ai)
@@ -3644,7 +3880,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // if game_time >= ai._next_update_time:
     int due;
     {
-        Ref when(PyObject_GetAttr(ai, n->next_update_time));
+        Ref when(owned_get(ai, n->next_update_time));
         if (!when) return nullptr;
         due = compare_owned(Ref(Py_NewRef(gt)), std::move(when), Py_GE);
         if (due < 0) return nullptr;
@@ -3714,7 +3950,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
             f.result = std::move(v);
         }
         // ai._last_preprocess_status = result
-        if (PyObject_SetAttr(ai, n->last_preprocess_status, f.result.get()) < 0) return nullptr;
+        if (owned_set(ai, n->last_preprocess_status, f.result.get()) < 0) return nullptr;
         // _sync_fire_script_target_subsystem(inst)
         // Stage 5a Task 3: the callee's first two statements decided here
         // (`hasattr(inst, "lWeapons")`, then `"idTargetedSubsystem" in
@@ -3781,7 +4017,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         {
             Ref v(add_obj(gt, f.interval.get()));
             if (!v) return nullptr;
-            if (PyObject_SetAttr(ai, n->next_update_time, v.get()) < 0) return nullptr;
+            if (owned_set(ai, n->next_update_time, v.get()) < 0) return nullptr;
         }
         // _note_due(ai._next_update_time)
         if (note_due_attr_stmt(c, ai) < 0) return nullptr;
@@ -3793,7 +4029,7 @@ PyObject* preprocessing_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
         // _note_due(ai._next_update_time)
         if (note_due_attr_stmt(c, ai) < 0) return nullptr;
         // last = ai._last_preprocess_status
-        f.last = Ref(PyObject_GetAttr(ai, n->last_preprocess_status));
+        f.last = Ref(owned_get(ai, n->last_preprocess_status));
         if (!f.last) return nullptr;
         // the PS_* mapping on `last`
         const int mapped = map_ps(c, ai, f.last.get());
@@ -4039,23 +4275,15 @@ void rows_clear() {
 // (native_combat._require_live), so the walk never reads a row that was
 // never pushed. `native_combat.__dict__["_enabled"]` is read with no Python
 // run; `_require_live()` is called only when it is not exactly True (the
-// getters_owned `enabled_exact` precedent). 0, or -1 with an error.
+// getters_owned `enabled_exact` precedent). The module is combat_module()'s,
+// held for good (its test-only staleness is documented there; Task 1
+// review g2). 0, or -1 with an error.
 int require_live() {
-    static PyObject* mod = nullptr;   // held for good
-    static PyObject* enabled = nullptr;
-    if (mod == nullptr) {
-        PyObject* m = PyImport_ImportModule("engine.appc.native_combat");
-        if (m == nullptr) return -1;
-        mod = m;
-    }
-    if (enabled == nullptr) {
-        enabled = PyUnicode_InternFromString("_enabled");
-        if (enabled == nullptr) return -1;
-    }
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), enabled);
-    if (v == Py_True) return 0;
-    if (v == nullptr && PyErr_Occurred()) return -1;
-    Ref r(PyObject_CallMethod(mod, "_require_live", nullptr));
+    const Names* n = names();
+    if (n == nullptr) return -1;
+    const int live = mirror_live(n);
+    if (live != 0) return live > 0 ? 0 : -1;
+    Ref r(PyObject_CallMethod(combat_module(), "_require_live", nullptr));
     return r ? 0 : -1;
 }
 
@@ -4623,10 +4851,12 @@ PyObject* bind_row(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                          "aitree: %lld is not a live AiNode or Condition row", h);
             return nullptr;
         }
-        PyObject* ref = PyWeakref_NewRef(args[1], nullptr);
-        if (ref == nullptr) return nullptr;
+        // Grown BEFORE the weak reference is made: a bad_alloc here
+        // (guarded's MemoryError) then leaks nothing (Task 1 review g1).
         const auto index = static_cast<std::size_t>(h & kRowIndexMask);
         if (table->size() <= index) table->resize(index + 1);
+        PyObject* ref = PyWeakref_NewRef(args[1], nullptr);
+        if (ref == nullptr) return nullptr;
         RowEntry& e = (*table)[index];
         PyObject* old = e.ref;
         e.handle = h;
@@ -4676,6 +4906,19 @@ PyObject* rows_clear_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     }
     rows_clear();
     Py_RETURN_NONE;
+}
+
+// aitree_owned_counts() -> (row reads, row writes, reads left to the
+// descriptor, writes left to the descriptor) of the walk's owned node
+// scalars, in this process (Stage 5c Task 2; test-only, no answer depends
+// on them).
+PyObject* owned_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
+    if (nargs != 0) {
+        PyErr_SetString(PyExc_TypeError, "aitree_owned_counts()");
+        return nullptr;
+    }
+    return Py_BuildValue("(KKKK)", g_owned_counts[0], g_owned_counts[1], g_owned_counts[2],
+                         g_owned_counts[3]);
 }
 
 PyMethodDef kDefs[] = {
@@ -4729,6 +4972,9 @@ PyMethodDef kDefs[] = {
     {"aitree_object_of", fast<object_of>(), METH_FASTCALL,
      "aitree_object_of(handle) -> the live object of an AiNode / Condition "
      "row; ValueError stale or unknown, RuntimeError object gone"},
+    {"aitree_owned_counts", fast<owned_counts>(), METH_FASTCALL,
+     "aitree_owned_counts() -> (row reads, row writes, descriptor reads, "
+     "descriptor writes) of the walk's owned node scalars (Stage 5c)."},
     {"aitree_rows_clear", fast<rows_clear_py>(), METH_FASTCALL,
      "aitree_rows_clear(): drop every handle -> object entry "
      "(native_combat.forget_rows)"},

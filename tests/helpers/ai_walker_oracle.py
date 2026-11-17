@@ -326,7 +326,7 @@ def _retain_subtree_focus(ai) -> None:
     stack = [node]
     while stack:
         n = stack.pop()
-        if n.__dict__.get("_has_focus"):
+        if n._has_focus:
             _reached_this_tick.append(n)
         child = n.__dict__.get("_contained_ai")
         if child is not None:
@@ -386,7 +386,7 @@ def _dispatch_lost_focus(node) -> None:
     if callable(lost):
         _run_script_step(node, lost)
     node._has_focus = False
-    node.__dict__["_got_focus_called"] = False
+    node._got_focus_called = False
 
 
 def _queue_got_focus(node) -> None:
@@ -405,7 +405,7 @@ def _queue_got_focus(node) -> None:
     it, and the real script's GotFocus would never run once its module landed
     (tests/unit/test_ai_driver_leaf_focus.py).
     """
-    if node.__dict__.get("_got_focus_called", False):
+    if node._got_focus_called:
         return
     inst = _focus_instance_of(node)
     if inst is None:
@@ -457,12 +457,12 @@ def _flush_pending_got_focus() -> None:
     pending = list(_pending_got_focus)
     del _pending_got_focus[:]
     for node, inst in pending:
-        if node.__dict__.get("_got_focus_called", False):
+        if node._got_focus_called:
             continue
         got = getattr(inst, "GotFocus", None)
         if callable(got):
             _run_script_step(node, got)
-        node.__dict__["_got_focus_called"] = True
+        node._got_focus_called = True
 
 
 def _tick_plain(ai: PlainAI, game_time: float) -> int:
@@ -541,7 +541,7 @@ def _dispatch_priority_child(child, game_time: float) -> int:
     # and raise the alert level on every probe.
     pending_n = len(_pending_got_focus)
     had_focus = child._has_focus
-    had_got = child.__dict__.get("_got_focus_called", False)
+    had_got = child._got_focus_called
     tick_ai(child, game_time)
     if child._status != US_ACTIVE:
         del _reached_this_tick[focus_n:]
@@ -550,7 +550,7 @@ def _dispatch_priority_child(child, game_time: float) -> int:
         _reached_this_tick_all_ids.clear()
         _reached_this_tick_all_ids.update(id(n) for n in _reached_this_tick_all)
         child._has_focus = had_focus
-        child.__dict__["_got_focus_called"] = had_got
+        child._got_focus_called = had_got
     return child._status
 
 

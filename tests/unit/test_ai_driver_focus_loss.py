@@ -67,7 +67,7 @@ def test_lost_focus_when_node_drops_off_active_path():
     tick_ai(pl, 1.0)                     # a drops -> a.LostFocus; b focused
     assert ia.lost == 1
     assert a._has_focus is False
-    assert a.__dict__.get("_got_focus_called") is False
+    assert a._got_focus_called is False
 
 
 def test_regaining_focus_refires_got_focus():
@@ -102,7 +102,7 @@ def test_no_lost_focus_method_is_noop_but_resets_flags():
     ia.result = PS_SKIP_DORMANT
     tick_ai(pl, 1.0)                     # a drops; no LostFocus method -> no error
     assert a._has_focus is False
-    assert a.__dict__.get("_got_focus_called") is False
+    assert a._got_focus_called is False
 
 
 def test_two_ships_focus_isolated():

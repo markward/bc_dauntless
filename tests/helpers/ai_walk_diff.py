@@ -550,7 +550,12 @@ class _Recorder:
             if ai is not None:
                 for node in self.nodes(ai):
                     d = node.__dict__
-                    state = {f: _norm(d.get(f, _ABSENT))
+                    # Through the attribute, not the dict: since Stage 5c
+                    # the walk's scheduling scalars live in the node's mirror
+                    # row (owned descriptors), so a dict read would see
+                    # `_ABSENT` on both sides and agree vacuously (spec risk
+                    # 1; tests/unit/test_ai_node_owned_fields.py pins it).
+                    state = {f: _norm(getattr(node, f, _ABSENT))
                              for f in self._NODE_FIELDS}
                     cache = d.get("_evalfn_cache")
                     state["_evalfn_cache"] = _ABSENT if cache is None else (
@@ -563,6 +568,15 @@ class _Recorder:
         return {"ships": ships,
                 "focus_depth": _focus_depth(self.native),
                 "errors": sorted(ai_driver._reported_script_errors)}
+
+
+def recorder_for(scene, native=False):
+    """A :class:`_Recorder` over a built `scene` (a :class:`Scene`), outside
+    any side: for a test of the harness itself (its snapshot reads, Stage 5c
+    risk 1). Nothing is instrumented."""
+    rec = _Recorder(None, scene)
+    rec.native = bool(native)
+    return rec
 
 
 def _pack(snap):

@@ -464,6 +464,24 @@ class ArtificialIntelligence:
     # ALSO ABSENT, both harmless: the parent-node ID at +0x08 (set by the
     # parent's AddAI, 0 for a root — we hold parent links directly), and
     # LogAITree, a debug dump with zero SDK call sites.
+
+    # ── Owned scheduling scalars (native App layer Stage 5c Task 2) ─────────
+    # The walk writes these, so the node's AiNode mirror row OWNS them (spec
+    # 2026-11-16-native-app-stage5c-node-table-design.md §1, R2; our design):
+    # while the row lives it is the only copy, nothing is in __dict__, and a
+    # value C++ writes is what Python reads. A subclass that redefines one as
+    # its own attribute raises TypeError at construction (native_combat
+    # .register's hidden-field rule; pre-flight PF2): the walk never honours
+    # a shadow. Read and write them as attributes, never through __dict__.
+    _status = native_combat.OwnedScalar(int, key="ain_status")
+    _has_focus = native_combat.OwnedScalar(bool, key="ain_has_focus")
+    _got_focus_called = native_combat.OwnedScalar(
+        bool, key="ain_got_focus_called")
+    _next_update_time = native_combat.OwnedScalar(
+        float, key="ain_next_update_time")
+    _is_active_in_tree = native_combat.OwnedScalar(
+        bool, key="ain_is_active_in_tree")
+
     def __init__(self, pShip=None, name: str = ""):
         # The node's mirror row first (Stage 5c, spec R3): it lives exactly
         # as long as this object.
@@ -473,6 +491,10 @@ class ArtificialIntelligence:
         self._interruptable = True
         self._paused = False
         self._has_focus = False
+        # Whether this node's GotFocus has run since it gained focus (the
+        # walk's latch; Stage 5c: initialised here, where the oracle read an
+        # absent key as False).
+        self._got_focus_called = False
         self._status = self.US_ACTIVE
         # External-function registry (SDK RegisterExternalFunction): every
         # Appc AI exposes this surface so preprocessors like FireScript can
@@ -862,9 +884,18 @@ def PriorityListAI_Create(pShip=None, name: str = "") -> PriorityListAI:
 class SequenceAI(ArtificialIntelligence):
     LOOP_INFINITE = -1
 
+    # Owned by the node's row (Stage 5c Task 2; ArtificialIntelligence's
+    # owned scalars above).
+    _current_index = native_combat.OwnedScalar(int, key="ain_current_index")
+    _loops_remaining = native_combat.OwnedScalar(
+        int, key="ain_loops_remaining")
+
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
         self._ais: list = []
+        # The child the walk resumes at (Stage 5c: initialised here, where
+        # the walk read an absent attribute as 0).
+        self._current_index = 0
         self._loop_count: int = 1
         # Passes remaining. -1 = forever (ai-architecture.md sec.2: the C++ node
         # keeps the remaining-loop count at +0x34 and decrements it on wrap).
@@ -968,6 +999,11 @@ class PreprocessingAI(ArtificialIntelligence):
     FDS_NORMAL = 0
     FDS_TRUE = 1
     FDS_FALSE = 2
+
+    # Owned by the node's row, and stores only an int 0-4 (Stage 5c Task 2;
+    # spec R9, plan P17): native_combat.PreprocessStatusField.
+    _last_preprocess_status = native_combat.PreprocessStatusField(
+        key="ain_last_preprocess_status")
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)

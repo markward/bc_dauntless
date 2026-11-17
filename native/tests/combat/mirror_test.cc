@@ -1199,6 +1199,32 @@ TEST(Mirror, AiNodeAndConditionRowsRegisterFreeAndClear) {
     EXPECT_EQ(f.m.condition(c), nullptr);
 }
 
+// Stage 5c Task 2: an AiNode row owns the walk's scheduling scalars; each
+// reads back what was written, the due time as a double, and none of them
+// is on a Condition row.
+TEST(Mirror, AiNodeOwnsTheSchedulingScalars) {
+    Fixture f;
+    const int64_t n = f.m.register_row(Kind::AiNode);
+    const int64_t c = f.m.register_row(Kind::Condition);
+    EXPECT_EQ(f.m.get_i(n, Field::ain_loops_remaining), 1);  // the default
+    const Field ints[] = {Field::ain_status, Field::ain_has_focus,
+                          Field::ain_got_focus_called, Field::ain_is_active_in_tree,
+                          Field::ain_last_preprocess_status, Field::ain_current_index,
+                          Field::ain_loops_remaining};
+    // Every field written first, then every one read: each has its own slot.
+    int64_t v = 2;
+    for (Field fld : ints) {
+        f.m.set_i(n, fld, v++);
+        EXPECT_THROW(f.m.set_i(c, fld, v), std::invalid_argument);
+    }
+    v = 2;
+    for (Field fld : ints) EXPECT_EQ(f.m.get_i(n, fld), v++);
+    f.m.set_f(n, Field::ain_next_update_time, 1.5);
+    EXPECT_EQ(f.m.get_f(n, Field::ain_next_update_time), 1.5);
+    EXPECT_EQ(f.m.ai_node(n)->ain_next_update_time, 1.5);
+    EXPECT_THROW(f.m.set_i(n, Field::ain_next_update_time, 1), std::invalid_argument);
+}
+
 // A handle's kind is 3 bits (bit 63 is the sign; plan P4): Condition, 7, is
 // the last kind that fits, and its handles are still positive.
 TEST(Mirror, ConditionIsTheLastKindThatFits) {

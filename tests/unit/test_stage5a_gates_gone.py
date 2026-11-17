@@ -16,6 +16,8 @@ of this.
   in a condition list or a foreign node type, still has its own
   ``GetStatus`` / ``SetActive`` / ``SetInactive`` called.
 """
+import pytest
+
 import _dauntless_host as _h
 
 from engine.appc import ai_driver
@@ -282,26 +284,26 @@ def test_a_foreign_non_ai_node_has_its_set_active_called(monkeypatch):
     assert other.calls == ["SetActive"]
 
 
-def test_is_active_in_tree_goes_through_a_data_descriptor():
-    """``_is_active_in_tree`` as a property: the native edge reads it with
-    the getter (each reconciliation) and stores it with the setter (each
-    edge), as the Python body's attribute access does."""
-    log = []
+def test_a_subclass_shadowing_is_active_in_tree_raises_at_construction():
+    """``_is_active_in_tree`` is owned by the node's mirror row since native
+    App layer Stage 5c Task 2 (the native edge reads and writes the row). A
+    subclass that redefines it as a property is refused when it is built
+    (native_combat.register; pre-flight PF2), so the walk is never asked to
+    honour one; the row is what the edge reads and writes."""
 
     class Described(PlainAI):
         @property
         def _is_active_in_tree(self):
-            v = self.__dict__.get("_described", False)
-            log.append(("get", v))
-            return v
+            return False
 
         @_is_active_in_tree.setter
         def _is_active_in_tree(self, v):
-            log.append(("set", v))
-            self.__dict__["_described"] = v
+            pass
 
-    node = _leaf(Described, "desc")
-    log.clear()                     # the constructor's own store
+    with pytest.raises(TypeError, match="_is_active_in_tree"):
+        _leaf(Described, "desc")
+    node = _leaf(PlainAI, "plain")
+    assert node._is_active_in_tree is False
     ai_driver.tick_ai(node, 0.0)
-    ai_driver.tick_ai(node, 1.0)
-    assert log == [("get", False), ("set", True), ("get", True)]
+    assert node._is_active_in_tree is True
+    assert "_is_active_in_tree" not in node.__dict__
