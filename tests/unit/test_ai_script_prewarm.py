@@ -137,3 +137,22 @@ def test_prewarm_covers_stock_combat_compounds(clean_ai_modules):
         App.g_kSetManager._sets.update(prev_sets)
     late = _sdk_loaded() - warmed
     assert late <= EXCLUDED, sorted(late - EXCLUDED)
+
+
+def test_prewarm_skips_a_name_a_mod_overrides(clean_ai_modules, tmp_path):
+    """A mod's own AI.PlainAI.Stay allocates an event type at module level:
+    the boot prewarm must not import it (the exclusion rule only knows the
+    stock files); every other listed name still prewarms."""
+    from engine import host_loop, mods
+    mod = tmp_path / "M" / "Scripts" / "AI" / "PlainAI" / "Stay.py"
+    mod.parent.mkdir(parents=True)
+    mod.write_text("import App\nET_X = App.UtopiaModule_GetNextEventType()\n")
+    mods.configure(mods.build_index(tmp_path))
+    try:
+        before = App._next_event_type_id
+        host_loop._prewarm_sdk_modules()
+        assert App._next_event_type_id == before
+        assert "AI.PlainAI.Stay" not in sys.modules
+        assert "AI.Compound.FedAttack" in sys.modules
+    finally:
+        mods.configure(None)

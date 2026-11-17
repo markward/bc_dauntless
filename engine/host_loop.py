@@ -4343,8 +4343,10 @@ _tooltip_dispatch_state = {"last": -1e9}
 # AI.Compound.FollowThroughWarp, AI.Compound.Parts.WarpBeforeDeath).
 # reset_sdk_globals resets App._next_event_type_id to 1200 at mission start,
 # so a number taken at boot would be handed out again to the next allocator.
-# tests/unit/test_ai_script_prewarm.py pins the rule. Campaign-only compounds
-# and mod scripts still import lazily.
+# tests/unit/test_ai_script_prewarm.py pins the rule. The exclusion covers the
+# STOCK files only, so a name a mod overrides (or Dauntless claims) is not
+# prewarmed: the loader's own resolution must land on the stock file. It then
+# imports lazily, as before, as do campaign-only compounds.
 _PREWARM_SDK_MODULES = (
     "Effects",
     "AI.Preprocessors",
@@ -4397,8 +4399,14 @@ def _prewarm_sdk_modules() -> None:
     """Import _PREWARM_SDK_MODULES at boot, after _setup_sdk. Best effort:
     a module that fails here still imports on first use, as before."""
     import importlib
+    import importlib.util
+    from engine import stock_scripts
     for name in _PREWARM_SDK_MODULES:
         try:
+            spec = importlib.util.find_spec(name)
+            if spec is None or not spec.origin or not stock_scripts.owns(
+                    spec.origin):
+                continue    # a mod override: its imports stay lazy
             importlib.import_module(name)
         except Exception as _e:  # noqa: BLE001 - never block boot
             dev_mode.log_swallowed("prewarm SDK module %s" % name, _e)

@@ -14,9 +14,17 @@ import pytest
 
 def test_boot_prewarm_imports_effects(monkeypatch):
     from engine import host_loop
+    from tests.unit.test_ai_script_prewarm import clean_ai_modules
     monkeypatch.delitem(sys.modules, "Effects", raising=False)
-    host_loop._prewarm_sdk_modules()
-    assert "Effects" in sys.modules
+    # The prewarm also imports the stock AI scripts; evict what it imported
+    # so the suite's lazy-import state is as before.
+    gen = clean_ai_modules.__wrapped__()
+    next(gen)
+    try:
+        host_loop._prewarm_sdk_modules()
+        assert "Effects" in sys.modules
+    finally:
+        gen.close()
 
 
 def test_boot_prewarm_failure_never_propagates(monkeypatch):
