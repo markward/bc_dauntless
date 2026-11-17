@@ -352,9 +352,10 @@ phases 0-5a took about three days).
 6. **Long tail.** Sensors and contacts, warp, cameras and the rest move only
    when a profile shows them.
    **6a (2026-11-17, `ws/native-app-stage6a-ai-dips`):** the profile (SIG-242,
-   SIG-243) showed every frame dip at 128 ships in `gl.ai`, from three causes:
-   first-time SDK AI-script imports (fixed: boot prewarm), AI row
-   registration (fixed: `available()` memo and per-class caches), and gen-2
+   SIG-243) showed most frame dips at 128 ships in `gl.ai`, from three causes:
+   first-time SDK AI-script imports (built: boot prewarm), AI row
+   registration (built: `available()` memo and per-class caches; exit checks
+   owed: golden A/B, Release re-capture, live), and gen-2
    GC over the post-load heap. The GC fix needs replaced AI trees to stop
    being cyclic garbage first (spec
    `2026-11-17-native-app-stage6a-ai-dips-design.md` §6); a later slice.

@@ -1,6 +1,6 @@
 # Native App layer Stage 6a — the AI-tick dips at 128 ships
 
-**Status:** design, 2026-11-17. Programme item 6 ("the long tail, only when a
+**Status:** built 2026-11-17 (3.1, 3.2; 3.3 dropped, §6); exit checks owed: golden A/B, Release re-capture, Mark's live check. Programme item 6 ("the long tail, only when a
 profile shows it"), first slice. Branch `ws/native-app-stage6a-ai-dips` off
 `release/0.4` `625411ced`. Mark approved the three fixes below (2026-11-17,
 "Yes, all three").
@@ -9,8 +9,9 @@ profile shows it"), first slice. Branch `ws/native-app-stage6a-ai-dips` off
 
 Mark saw ~30 fps with dips at 128+ ships. The steady 30 fps was the Debug
 build: in Release the CPU frame is ≈ 7.1 ms (SIG-242). The dips are real in
-Release: 8 frames of 25-121 ms in 3,000, **every one in `gl.ai`** (SIG-243,
-C-624). A raw stack sampler with GC timing (C-626) splits them into three
+Release: 8 frames of 25-121 ms in 3,000, **`gl.ai` the largest row in 6 of
+them** (SIG-243, C-624; of the other two, one splits with `sim.render_xforms`
+and one is most likely a GC pass landing in the contacts panel). A raw stack sampler with GC timing (C-626) splits them into three
 causes, all in our code or our policy:
 
 1. **First-time SDK AI-script imports** inside BuilderAI activation (the
