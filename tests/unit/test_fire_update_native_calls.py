@@ -347,8 +347,12 @@ def test_the_stub_decision_reads_engine(memos, one_fire):
     seen = []
 
     def prof(frame, event, arg):
+        # The stub decision only: the class's stock rule (preprocessor_is_
+        # stock's _verdict_pp, asked by the C Update since Task 5, under
+        # "engine" too) asks the same function per FireScript method.
         if event == "call" and \
-                frame.f_code.co_name == "is_stock_sdk_function":
+                frame.f_code.co_name == "is_stock_sdk_function" and \
+                frame.f_back.f_code.co_name != "_verdict_pp":
             seen.append(_h.native_context())
     _h.ai_memo_force_off(memos == "off")
     try:
@@ -363,8 +367,7 @@ def test_the_stub_decision_reads_engine(memos, one_fire):
     finally:
         _h.ai_memo_force_off(False)
     assert ai_native.stats()["fire"]["native"] == 3
-    # None: the Python stock rule before the native Update (Task 5's).
-    assert set(seen) <= {None, "engine"}, seen
+    assert set(seen) <= {"engine"}, seen
     if memos == "off":
         assert seen.count("engine") == 3, seen
     else:
@@ -401,8 +404,8 @@ def test_update_enters_no_engine_frame_on_a_stock_fight(seed, variant):
     stays Python (B10). ai_native is ours: never entered under "stand-in"
     (B11 would file it as the SDK's) -- the stub decision on a memo miss,
     every call with the memos off (the `stub_memos_off` variant: the gate
-    not installed), reads "engine"; the wrapper's stock rule before the
-    native Update reads None (Task 5's)."""
+    not installed), reads "engine", as does the stock rule the C Update
+    asks on a memo miss (Task 5)."""
     bad = []
 
     def prof(frame, event, arg):

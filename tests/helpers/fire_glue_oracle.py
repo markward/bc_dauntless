@@ -491,7 +491,10 @@ KEYS = tuple(e.key for e in ENTRIES)
 
 #: Keys whose live Python body a port has replaced (by C, or by a thin call
 #: into C): compare_with_live skips them; their text here stays as frozen.
-PORTED = frozenset()
+#: Task 5: FireScript's Update is the host's C callable (host_bindings.cc,
+#: namespace fireupd); ``_fire_update`` is deleted, and the closure other
+#: wrapper classes keep lost its dead ``run_update`` branch.
+PORTED = frozenset({FIRE_UPDATE_KEY, UPDATE_KEY})
 
 _BY_KEY = {e.key: e for e in ENTRIES}
 

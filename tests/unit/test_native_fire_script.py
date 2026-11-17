@@ -1095,12 +1095,16 @@ def test_an_instance_attribute_shadowing_a_method_runs_the_sdk_update():
 
 def test_the_wrapper_keeps_the_sdk_signature_and_the_native_entry_mark():
     """The driver's arity probe still sees (self, dEndTime); the override is
-    marked so the stock gate checks the SDK base's Update instead."""
+    marked so the stock gate checks the SDK base's Update instead. It is the
+    host's C callable (Stage 5b B6, host_bindings.cc namespace fireupd)."""
     import inspect
     scene = _Scene("A", dict(ours="Galaxy", target="Galaxy", range=1e20,
                              weapons=("GetPhaserSystem",)))
     upd = type(scene.inst).Update
+    assert type(upd).__name__ == "FireUpdate"
     assert list(inspect.signature(upd).parameters) == ["self", "dEndTime"]
+    assert list(inspect.signature(scene.inst.Update).parameters) == \
+        ["dEndTime"]
     assert getattr(upd, "_dauntless_native_entry", False) is True
     # AvoidObstacles' wrapper is not marked: only FireScript is native here.
     avoid = ai_optimized._non_lethal_class(pp.AvoidObstacles)

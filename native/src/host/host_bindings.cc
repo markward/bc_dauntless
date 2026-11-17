@@ -12352,6 +12352,16 @@ bool plain_rating_store(PyObject* d) {
     return true;
 }
 
+// The subsystem-choice draws this body made (GetRandomNumber returned), for
+// the A/B helper (tests/helpers/native_ai_ab.py; Stage 5b B12): the SDK's
+// draws are counted there by their ChooseTargetSubsystem frame, which the
+// native body has none of. Monotonic, never reset (combat_ai_fire_rng_draws;
+// our design, a test aid).
+std::uint64_t& rng_draws() {
+    static std::uint64_t n = 0;
+    return n;
+}
+
 // The ChooseSubsystemTargets branch: the subsystem it picks (or None).
 py::object choose_by_rating(const Ctx& c, PyObject* ours, PyObject* ship_target) {
     auto& h = host();
@@ -12452,6 +12462,7 @@ py::object choose_by_rating(const Ctx& c, PyObject* ours, PyObject* ship_target)
                 py::object draw = attr(wrapper.ptr(), h.s_GetRandomNumber);
                 py::object n = own(PyLong_FromSsize_t(PyList_GET_SIZE(need.ptr())));
                 py::object index = own(PyObject_CallOneArg(draw.ptr(), n.ptr()));
+                ++rng_draws();
                 // lTargetSubsystems.append( lNeedUpdates[iIndex] )
                 py::object pick = own(PyObject_GetItem(need.ptr(), index.ptr()));
                 append(chosen_list.ptr(), pick.ptr());
@@ -13479,6 +13490,451 @@ PyMethodDef kDefs[] = {
 };
 
 }  // namespace surfacememo
+}  // namespace
+
+// ── FireScript's Update as a C callable (Stage 5b Task 5, spec B6) ──────────
+// _dauntless_host.make_fire_update(base) is the `Update` the engine's
+// FireScript class (ai_optimized._non_lethal_class(FireScript),
+// "FireScript_NonLethal") holds. It is the deleted Python wrapper and its
+// _fire_update (ai_optimized.py, frozen in tests/helpers/fire_glue_oracle.py)
+// statement for statement:
+//   1. the call shape: one argument after self, or exactly dEndTime=; any
+//      other runs base.Update(self, *args, **kwargs) (its TypeError), noted
+//      ("fire", "python", "no_mirror");
+//   2. ai_native._force_python, read in place (TEST-ONLY): set, the call is
+//      not stock;
+//   3. the stock verdict: stockmemo's answer, else the Python
+//      ai_native.preprocessor_is_stock(self, "FireScript", _FIRE_METHODS),
+//      which decides and remembers [SDK-forced: the rule stays written once,
+//      in Python; only where it is asked from moved];
+//   4. stock: the module surface, surfacememo's answer keyed by `base`, else
+//      the Python ai_optimized._fire_surface_globals(base);
+//   5. not stock (or no surface): noted "not_stock", base.Update;
+//   6. stock: noted "native", fire::update;
+//   7. a result == App.PreprocessingAI.PS_DONE (App read from ai_optimized's
+//      globals at call time) becomes PS_NORMAL (the divergence the wrapper's
+//      docstring describes). An exception propagates unchanged, unmapped.
+// The counters are written into ai_native._counts["fire"] in place while
+// every entry they touch is an exact int (in exact dicts); otherwise
+// ai_native.note is called, as the Python did. Every name the Python read
+// at call time (ai_native's and ai_optimized's) is read at call time here.
+// The object binds like a function (tp_descr_get, Py_TPFLAGS_METHOD_
+// DESCRIPTOR) and has a __dict__, so functools.update_wrapper stores the SDK
+// Update's metadata and __wrapped__: inspect.signature(inst.Update) is
+// (dEndTime), which the walk's arity probe reads (ai_driver; 5a aitree.cc
+// arity_try). It runs under the native context "engine" (B11): ours, the
+// stock rule and the surface included; fire::update pushes "stand-in" under
+// it. Our design, except where marked.
+namespace {
+namespace fireupd {
+
+struct FireUpdate {
+    PyObject_HEAD
+    PyObject* base;         // the SDK FireScript class
+    PyObject* dict;         // __dict__
+    vectorcallfunc vectorcall;
+};
+
+struct Names {
+    PyObject *Update, *self, *dEndTime, *FireScript, *qualname, *App, *PreprocessingAI;
+    PyObject *PS_DONE, *PS_NORMAL, *FIRE_METHODS, *force_python, *counts, *fire, *native;
+    PyObject *python, *reasons, *not_stock, *no_mirror, *note, *preprocessor_is_stock;
+    PyObject *fire_surface_globals, *one;
+    PyObject *ao, *an;      // the modules ai_optimized, ai_native
+    PyObject* miss;         // surfacememo's miss sentinel
+};
+
+Names* g_names = nullptr;
+
+PyObject* intern(const char* s) {
+    PyObject* o = PyUnicode_InternFromString(s);
+    if (o == nullptr) throw py::error_already_set();
+    return o;
+}
+
+Names& names() {
+    if (g_names != nullptr) return *g_names;
+    auto* n = new Names();
+    n->Update = intern("Update");
+    n->self = intern("self");
+    n->dEndTime = intern("dEndTime");
+    n->FireScript = intern("FireScript");
+    n->qualname = intern("__qualname__");
+    n->App = intern("App");
+    n->PreprocessingAI = intern("PreprocessingAI");
+    n->PS_DONE = intern("PS_DONE");
+    n->PS_NORMAL = intern("PS_NORMAL");
+    n->FIRE_METHODS = intern("_FIRE_METHODS");
+    n->force_python = intern("_force_python");
+    n->counts = intern("_counts");
+    n->fire = intern("fire");
+    n->native = intern("native");
+    n->python = intern("python");
+    n->reasons = intern("reasons");
+    n->not_stock = intern("not_stock");
+    n->no_mirror = intern("no_mirror");
+    n->note = intern("note");
+    n->preprocessor_is_stock = intern("preprocessor_is_stock");
+    n->fire_surface_globals = intern("_fire_surface_globals");
+    n->one = PyLong_FromLong(1);
+    if (n->one == nullptr) throw py::error_already_set();
+    n->ao = PyImport_ImportModule("engine.appc.ai_optimized");
+    if (n->ao == nullptr) throw py::error_already_set();
+    n->an = PyImport_ImportModule("engine.appc.ai_native");
+    if (n->an == nullptr) throw py::error_already_set();
+    n->miss = PyObject_CallNoArgs(reinterpret_cast<PyObject*>(&PyBaseObject_Type));
+    if (n->miss == nullptr) throw py::error_already_set();
+    g_names = n;
+    return *n;
+}
+
+// A module attribute, as `module.name` reads it (a new reference).
+py::object mod_attr(PyObject* module, PyObject* name) {
+    PyObject* v = PyObject_GetAttr(module, name);
+    if (v == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(v);
+}
+
+// A global of ai_optimized, as its code's LOAD_GLOBAL reads it (the module
+// dict, then the builtins; a new reference).
+py::object ao_global(const Names& n, PyObject* name) {
+    PyObject* g = PyModule_GetDict(n.ao);
+    PyObject* v = PyDict_GetItemWithError(g, name);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        v = PyDict_GetItemWithError(PyEval_GetBuiltins(), name);
+        if (v == nullptr) {
+            if (!PyErr_Occurred()) PyErr_Format(PyExc_NameError, "name '%U' is not defined", name);
+            throw py::error_already_set();
+        }
+    }
+    return py::reinterpret_borrow<py::object>(v);
+}
+
+py::object getattr(PyObject* o, PyObject* name) {
+    PyObject* v = PyObject_GetAttr(o, name);
+    if (v == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(v);
+}
+
+bool truth(PyObject* o) {
+    const int t = PyObject_IsTrue(o);
+    if (t < 0) throw py::error_already_set();
+    return t == 1;
+}
+
+// ai_native.note("fire", path[, reason]): in place while ai_native._counts
+// ["fire"] and the entries it touches are exact (dicts, ints), as note's
+// body writes them (`c[path] += 1`, then `r[reason] = r.get(reason, 0) + 1`);
+// otherwise the Python note.
+void note(const Names& n, PyObject* path, PyObject* reason) {
+    PyObject* counts = PyDict_GetItemWithError(PyModule_GetDict(n.an), n.counts);
+    if (counts == nullptr && PyErr_Occurred()) throw py::error_already_set();
+    PyObject* c = nullptr;
+    PyObject* v = nullptr;
+    PyObject* r = nullptr;
+    PyObject* rv = nullptr;
+    bool exact = counts != nullptr && PyDict_CheckExact(counts);
+    if (exact) {
+        c = PyDict_GetItemWithError(counts, n.fire);
+        exact = c != nullptr && PyDict_CheckExact(c);
+    }
+    if (exact) {
+        v = PyDict_GetItemWithError(c, path);
+        exact = v != nullptr && PyLong_CheckExact(v);
+    }
+    if (exact && reason != nullptr) {
+        r = PyDict_GetItemWithError(c, n.reasons);
+        exact = r != nullptr && PyDict_CheckExact(r);
+        if (exact) {
+            rv = PyDict_GetItemWithError(r, reason);
+            exact = rv == nullptr ? !PyErr_Occurred() : PyLong_CheckExact(rv) != 0;
+        }
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+    if (!exact) {
+        py::object fn = mod_attr(n.an, n.note);
+        PyObject* res = reason != nullptr
+                            ? PyObject_CallFunctionObjArgs(fn.ptr(), n.fire, path, reason, nullptr)
+                            : PyObject_CallFunctionObjArgs(fn.ptr(), n.fire, path, nullptr);
+        if (res == nullptr) throw py::error_already_set();
+        Py_DECREF(res);
+        return;
+    }
+    // Every object written below is an exact int or dict: no Python runs.
+    py::object c_hold = py::reinterpret_borrow<py::object>(c);
+    {
+        py::object up = py::reinterpret_steal<py::object>(PyNumber_Add(v, n.one));
+        if (!up || PyDict_SetItem(c, path, up.ptr()) < 0) throw py::error_already_set();
+    }
+    if (reason != nullptr) {
+        py::object r_hold = py::reinterpret_borrow<py::object>(r);
+        py::object up = py::reinterpret_steal<py::object>(
+            rv == nullptr ? Py_NewRef(n.one) : PyNumber_Add(rv, n.one));
+        if (!up || PyDict_SetItem(r, reason, up.ptr()) < 0) throw py::error_already_set();
+    }
+}
+
+// base.Update(self, *args, **kwargs): `base.Update` looked up now (a patch
+// is seen), called with the caller's arguments, self first.
+py::object call_base(const FireUpdate* fu, const Names& n, PyObject* inst,
+                     PyObject* const* rest, Py_ssize_t nrest, PyObject* const* kwvals,
+                     PyObject* kwnames) {
+    py::object fn = getattr(fu->base, n.Update);
+    const Py_ssize_t nkw = kwnames == nullptr ? 0 : PyTuple_GET_SIZE(kwnames);
+    std::vector<PyObject*> argv;
+    argv.reserve(static_cast<std::size_t>(1 + nrest + nkw));
+    argv.push_back(inst);
+    for (Py_ssize_t i = 0; i < nrest; ++i) argv.push_back(rest[i]);
+    for (Py_ssize_t i = 0; i < nkw; ++i) argv.push_back(kwvals[i]);
+    PyObject* res = PyObject_Vectorcall(fn.ptr(), argv.data(),
+                                        static_cast<std::size_t>(1 + nrest), kwnames);
+    if (res == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(res);
+}
+
+// The wrapper's qualified name, for the binding's own TypeErrors (what
+// CPython's message names: the function's __qualname__, which
+// functools.update_wrapper set).
+PyObject* qualname_of(const FireUpdate* fu, const Names& n) {
+    PyObject* q = fu->dict == nullptr ? nullptr : PyDict_GetItemWithError(fu->dict, n.qualname);
+    if (q != nullptr && PyUnicode_Check(q)) return q;
+    PyErr_Clear();
+    return n.Update;
+}
+
+py::object run(FireUpdate* fu, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    const Names& n = names();
+    // def Update(self, *args, **kwargs): self from the first positional or
+    // the keyword `self`.
+    PyObject* inst = nargs > 0 ? args[0] : nullptr;
+    const Py_ssize_t nkw_all = kwnames == nullptr ? 0 : PyTuple_GET_SIZE(kwnames);
+    Py_ssize_t self_kw = -1;
+    for (Py_ssize_t i = 0; i < nkw_all; ++i) {
+        const int eq = PyObject_RichCompareBool(PyTuple_GET_ITEM(kwnames, i), n.self, Py_EQ);
+        if (eq < 0) throw py::error_already_set();
+        if (!eq) continue;
+        if (inst != nullptr) {
+            PyErr_Format(PyExc_TypeError, "%U() got multiple values for argument 'self'",
+                         qualname_of(fu, n));
+            throw py::error_already_set();
+        }
+        self_kw = i;
+        inst = args[nargs + i];
+    }
+    if (inst == nullptr) {
+        PyErr_Format(PyExc_TypeError, "%U() missing 1 required positional argument: 'self'",
+                     qualname_of(fu, n));
+        throw py::error_already_set();
+    }
+    const Py_ssize_t first = self_kw < 0 ? 1 : 0;
+    PyObject* const* rest = args + first;
+    const Py_ssize_t nrest = nargs - first;
+    // **kwargs: every keyword but `self`.
+    py::object kw_hold;
+    PyObject* kwn = kwnames;
+    std::vector<PyObject*> kwv(args + nargs, args + nargs + nkw_all);
+    if (self_kw >= 0) {
+        kw_hold = py::reinterpret_steal<py::object>(PyTuple_New(nkw_all - 1));
+        if (!kw_hold) throw py::error_already_set();
+        for (Py_ssize_t i = 0, j = 0; i < nkw_all; ++i) {
+            if (i == self_kw) continue;
+            PyTuple_SET_ITEM(kw_hold.ptr(), j++, Py_NewRef(PyTuple_GET_ITEM(kwnames, i)));
+        }
+        kwv.erase(kwv.begin() + self_kw);
+        kwn = PyTuple_GET_SIZE(kw_hold.ptr()) == 0 ? nullptr : kw_hold.ptr();
+    }
+    const Py_ssize_t nkw = kwn == nullptr ? 0 : PyTuple_GET_SIZE(kwn);
+    // Held for the call: a callback may drop the caller's last reference.
+    py::object hold_inst = py::reinterpret_borrow<py::object>(inst);
+
+    py::object result;
+    bool shape = nrest == 1 && nkw == 0;
+    if (!shape && nrest == 0 && nkw == 1) {
+        const int eq = PyObject_RichCompareBool(PyTuple_GET_ITEM(kwn, 0), n.dEndTime, Py_EQ);
+        if (eq < 0) throw py::error_already_set();
+        shape = eq == 1;
+    }
+    if (!shape) {
+        note(n, n.python, n.no_mirror);
+        result = call_base(fu, n, inst, rest, nrest, kwv.data(), kwn);
+    } else {
+        py::object sdk_globals = py::none();
+        bool stock = false;
+        // `if _force_python:` (ai_native's global, read in place).
+        py::object force;
+        if (PyObject* f = PyDict_GetItemWithError(PyModule_GetDict(n.an), n.force_python)) {
+            force = py::reinterpret_borrow<py::object>(f);
+        } else {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            force = mod_attr(n.an, n.force_python);
+        }
+        if (!truth(force.ptr())) {
+            py::object methods = ao_global(n, n.FIRE_METHODS);
+            PyObject* check_args[3] = {inst, n.FireScript, methods.ptr()};
+            py::object known = py::reinterpret_steal<py::object>(
+                stockmemo::check(nullptr, check_args, 3));
+            if (!known) throw py::error_already_set();
+            if (known.ptr() == Py_None) {
+                py::object fn = mod_attr(n.an, n.preprocessor_is_stock);
+                PyObject* call_args[3] = {inst, n.FireScript, methods.ptr()};
+                known = py::reinterpret_steal<py::object>(
+                    PyObject_Vectorcall(fn.ptr(), call_args, 3, nullptr));
+                if (!known) throw py::error_already_set();
+            }
+            stock = truth(known.ptr());
+        }
+        if (stock) {
+            PyObject* get_args[2] = {fu->base, n.miss};
+            py::object hit = py::reinterpret_steal<py::object>(
+                surfacememo::get(nullptr, get_args, 2));
+            if (!hit) throw py::error_already_set();
+            if (hit.ptr() != n.miss) {
+                sdk_globals = std::move(hit);
+            } else {
+                py::object fn = ao_global(n, n.fire_surface_globals);
+                PyObject* res = PyObject_CallOneArg(fn.ptr(), fu->base);
+                if (res == nullptr) throw py::error_already_set();
+                sdk_globals = py::reinterpret_steal<py::object>(res);
+            }
+        }
+        if (sdk_globals.is_none()) {
+            note(n, n.python, n.not_stock);
+            result = call_base(fu, n, inst, rest, nrest, kwv.data(), kwn);
+        } else {
+            note(n, n.native, nullptr);
+            if (!PyDict_Check(sdk_globals.ptr())) {
+                PyErr_SetString(PyExc_TypeError,
+                                "FireScript's native Update: the SDK globals are not a dict");
+                throw py::error_already_set();
+            }
+            result = fire::update(inst, sdk_globals.ptr());
+        }
+    }
+    // if result == App.PreprocessingAI.PS_DONE: return App.PreprocessingAI.PS_NORMAL
+    {
+        py::object app = ao_global(n, n.App);
+        py::object pp = getattr(app.ptr(), n.PreprocessingAI);
+        py::object done = getattr(pp.ptr(), n.PS_DONE);
+        py::object eq = py::reinterpret_steal<py::object>(
+            PyObject_RichCompare(result.ptr(), done.ptr(), Py_EQ));
+        if (!eq) throw py::error_already_set();
+        if (truth(eq.ptr())) {
+            py::object app2 = ao_global(n, n.App);
+            py::object pp2 = getattr(app2.ptr(), n.PreprocessingAI);
+            return getattr(pp2.ptr(), n.PS_NORMAL);
+        }
+    }
+    return result;
+}
+
+PyObject* vectorcall(PyObject* callable, PyObject* const* args, std::size_t nargsf,
+                     PyObject* kwnames) {
+    auto* fu = reinterpret_cast<FireUpdate*>(callable);
+    const nativectx::Scope scope(nativectx::kEngine);
+    return k1session::boundary(
+        [&]() -> PyObject* { return run(fu, args, PyVectorcall_NARGS(nargsf), kwnames).release().ptr(); });
+}
+
+// Bound like a function: an instance gets a method, the class (or None)
+// the object itself.
+PyObject* descr_get(PyObject* self, PyObject* obj, PyObject*) {
+    if (obj == nullptr || obj == Py_None) return Py_NewRef(self);
+    return PyMethod_New(self, obj);
+}
+
+int traverse(PyObject* self, visitproc visit, void* arg) {
+    auto* fu = reinterpret_cast<FireUpdate*>(self);
+    Py_VISIT(fu->base);
+    Py_VISIT(fu->dict);
+    return 0;
+}
+
+int clear(PyObject* self) {
+    auto* fu = reinterpret_cast<FireUpdate*>(self);
+    Py_CLEAR(fu->base);
+    Py_CLEAR(fu->dict);
+    return 0;
+}
+
+void dealloc(PyObject* self) {
+    PyObject_GC_UnTrack(self);
+    clear(self);
+    PyObject_GC_Del(self);
+}
+
+PyGetSetDef getset[] = {
+    {"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, nullptr, nullptr},
+    {nullptr, nullptr, nullptr, nullptr, nullptr},
+};
+
+// A static type, filled in by ready() (PyType_Ready sets its metatype).
+PyTypeObject FireUpdateType{};
+
+bool ready() {
+    static bool done = false;
+    if (done) return true;
+    PyTypeObject& t = FireUpdateType;
+    Py_SET_REFCNT(reinterpret_cast<PyObject*>(&t), 1);  // PyVarObject_HEAD_INIT's
+    t.tp_name = "_dauntless_host.FireUpdate";
+    t.tp_basicsize = sizeof(FireUpdate);
+    t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_HAVE_VECTORCALL |
+                 Py_TPFLAGS_METHOD_DESCRIPTOR;
+    t.tp_doc = "FireScript's Update for the engine's FireScript class (host_bindings.cc, "
+               "namespace fireupd; frozen in tests/helpers/fire_glue_oracle.py).";
+    t.tp_vectorcall_offset = offsetof(FireUpdate, vectorcall);
+    t.tp_call = PyVectorcall_Call;
+    t.tp_descr_get = descr_get;
+    t.tp_dictoffset = offsetof(FireUpdate, dict);
+    t.tp_getset = getset;
+    t.tp_traverse = traverse;
+    t.tp_clear = clear;
+    t.tp_dealloc = dealloc;
+    if (PyType_Ready(&t) < 0) return false;
+    done = true;
+    return true;
+}
+
+// make_fire_update(base) -> FireUpdate.
+PyObject* make_fn(PyObject*, PyObject* base) {
+    if (!PyType_Check(base)) {
+        PyErr_SetString(PyExc_TypeError, "make_fire_update(base): base must be a class");
+        return nullptr;
+    }
+    if (!ready()) return nullptr;
+    return k1session::boundary([&]() -> PyObject* {
+        names();  // the modules and names, before the first call
+        auto* fu = PyObject_GC_New(FireUpdate, &FireUpdateType);
+        if (fu == nullptr) throw py::error_already_set();
+        fu->base = Py_NewRef(base);
+        fu->dict = PyDict_New();
+        fu->vectorcall = vectorcall;
+        if (fu->dict == nullptr) {
+            Py_DECREF(fu->base);
+            fu->base = nullptr;
+            PyObject_GC_Del(fu);
+            throw py::error_already_set();
+        }
+        PyObject_GC_Track(reinterpret_cast<PyObject*>(fu));
+        return reinterpret_cast<PyObject*>(fu);
+    });
+}
+
+PyObject* rng_draws_fn(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(fire::rng_draws());
+}
+
+PyMethodDef make_def = {
+    "make_fire_update", &make_fn, METH_O,
+    "make_fire_update(base): FireScript's Update for the engine's FireScript class "
+    "(base: the SDK FireScript), a C callable bound like a function; the caller adds "
+    "functools.update_wrapper(..., base.Update)'s metadata to its __dict__."};
+PyMethodDef rng_draws_def = {
+    "combat_ai_fire_rng_draws", &rng_draws_fn, METH_NOARGS,
+    "combat_ai_fire_rng_draws(): the subsystem-choice RNG draws the native FireScript "
+    "Update made since the module loaded (monotonic; the A/B helper's native count)."};
+
+}  // namespace fireupd
 }  // namespace
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -19314,7 +19770,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                              &k1session::run_def, &k1session::entry_def,
                              &nativectx::native_context_def, &startfire::install_def,
                              &startfire::test_kind_of_def, &firefb::counts_def,
-                             &firefb::reset_def})
+                             &firefb::reset_def, &fireupd::make_def, &fireupd::rng_draws_def})
         m.add_object(def->ml_name,
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          def, nullptr, m.attr("__name__").ptr())));

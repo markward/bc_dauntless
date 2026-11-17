@@ -304,6 +304,9 @@ _REQUIRED_BINDINGS = (
     # StartFiring as one C body (Stage 5b Task 3): the descriptors'
     # installer and the fire path's fallback counters (B13).
     "install_start_firing", "fire_fallback_counts", "fire_fallback_reset",
+    # FireScript's Update as a C callable (Stage 5b Task 5) and its native
+    # subsystem-choice RNG draw count (B12).
+    "make_fire_update", "combat_ai_fire_rng_draws",
 )
 
 
