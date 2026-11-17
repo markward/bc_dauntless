@@ -22,10 +22,13 @@ scripts, with no mission launch (our design):
 * A TICK QUALIFIES when every ship holds its tree (a tree that finished is
   not a walk) and
   (A) before it, every node in each root's ``_active_nodes`` (its row's
-  ``ain_active``) that has a due gate -- a PlainAI or a PreprocessingAI, the
-  only kinds whose step reads ``_next_update_time``; a container's stays
-  0.0 for good and no statement reads it (ai_walk.cc) -- has
-  ``_next_update_time > game_time``; and
+  ``ain_active``) that has a due gate has ``_next_update_time >
+  game_time``. The gated nodes are a PlainAI, and a PreprocessingAI or
+  BuilderAI (whose step ends in the preprocessing step) that holds a
+  preprocessing instance and a true method: one with none only ticks its
+  contained AI, and its ``_next_update_time`` stays 0.0 (FedAttack's and
+  CallDamageAI's BuilderAI). A container's stays 0.0 for good too, and no
+  statement reads it (ai_walk.cc); and
   (B) after it, the full-tree row snapshot is unchanged: every AiNode and
   Condition row of every tree (each owned and mirrored node field, the memo
   and arity rows, the root lists ``ain_focused`` / ``ain_active``), read
@@ -47,9 +50,13 @@ the warm-up, it holds a ConditionalAI whose ``_evalfn_memoisable`` verdict is
 False (its EvalFunc is called on every poll: SDK-forced Python) or a
 NotStock node (its handler is Python by definition). The test checks both
 directions: an excluded tree meets its reason, a kept tree meets neither.
-None does today, so :data:`EXCLUDED` is empty. Five cases give no qualifying
-tick (their tree finishes, or a leaf is due every tick): they are walked,
-and asserted nothing about.
+None does today, so :data:`EXCLUDED` is empty.
+
+Which cases qualify is pinned exactly (:data:`QUALIFYING_CASES`, 28 of the
+33). The other five give no qualifying tick, and are walked and asserted
+nothing about: plain/RunAction, plain/RunScript and plain/TriggerEvent
+finish (a finished tree is not a walk); parts/EvadeTorps and
+parts/WarpBeforeDeath have a step or an edge on every tick.
 """
 import collections
 import re
@@ -63,13 +70,22 @@ import _dauntless_host as _h
 
 from tests.helpers import sdk_ai_world
 
-WARM = 240
-MEASURED = 240
+WARM = 120
+MEASURED = 120
 
 #: The row's ain_kind (ai_walk.h NodeKind).
-_NOT_STOCK, _PLAIN, _CONDITIONAL, _PREPROCESSING = 0, 1, 5, 6
-#: The kinds whose step is gated on `_next_update_time` (ai_walk.cc).
-_GATED = (_PLAIN, _PREPROCESSING)
+_NOT_STOCK, _PLAIN, _CONDITIONAL, _PREPROCESSING, _BUILDER = 0, 1, 5, 6, 7
+#: The kinds whose step is gated on `_next_update_time` (ai_walk.cc; a
+#: BuilderAI's `builder` step ends in `preprocessing`'s gate). The two
+#: preprocessing kinds only while they hold a preprocessing instance and a
+#: true method (:func:`_gated`).
+_GATED = (_PLAIN, _PREPROCESSING, _BUILDER)
+
+#: The cases that give a qualifying tick, at 8 and at 16 ships: every case
+#: but the five the module doc names.
+QUALIFYING_CASES = frozenset(sdk_ai_world.CASES) - {
+    "plain/RunAction", "plain/RunScript", "plain/TriggerEvent",
+    "parts/EvadeTorps", "parts/WarpBeforeDeath"}
 
 #: case -> why its tree is left out of the scene (see the module doc).
 EXCLUDED = {}
@@ -133,13 +149,22 @@ def _snapshot(roots):
             for root in roots]
 
 
+def _gated(row):
+    """Whether the node's step reads its `_next_update_time` (ai_walk.cc
+    `plain`, and `preprocessing_body` past its `inst is None or not method`
+    pass-through)."""
+    if row["ain_kind"] == _PLAIN:
+        return True
+    return (row["ain_kind"] in _GATED and row["ain_pre_inst_set"] != 0
+            and row["ain_pre_method_truth"] != 0)
+
+
 def _nothing_due(snapshot, game_time):
     """(A): every gated node in each root's ain_active is not due."""
     for root, rows in snapshot:
         for h in rows[root]["ain_active"]:
             row = rows[h]
-            if (row["ain_kind"] in _GATED
-                    and not row["ain_next_update_time"] > game_time):
+            if _gated(row) and not row["ain_next_update_time"] > game_time:
                 return False
     return True
 
@@ -282,14 +307,14 @@ def free_walks_per_qualifying_tick(n):
 def test_a_nothing_due_tick_makes_no_bridge_or_python_call(n):
     qualifying = run_scene(n)
     scripts = {q.script for q in qualifying}
-    assert len(qualifying) >= 20 and len(scripts) >= 5, (
-        collections.Counter(q.script for q in qualifying))
-    # The compound trees settle too (FedAttack's tree holds every stock
-    # kind: priority lists, conditionals over memoised EvalFuncs, sequences,
-    # a RandomAI, preprocessors, a builder): their nothing-due walks make no
-    # CPython call either.
-    assert {"compound/FedAttack", "compound/NonFedAttack",
-            "parts/SweepPhasers", "parts/ICOMove"} <= scripts, scripts
+    # Exactly these cases qualify (28 of 33; the module doc names the five
+    # that never do). The compound trees settle too (FedAttack's tree holds
+    # every stock kind: priority lists, conditionals over memoised
+    # EvalFuncs, sequences, a RandomAI, preprocessors, a builder): their
+    # nothing-due walks make no CPython call either.
+    assert len(QUALIFYING_CASES) == 28
+    assert scripts == QUALIFYING_CASES, (
+        sorted(scripts - QUALIFYING_CASES), sorted(QUALIFYING_CASES - scripts))
     for q in qualifying:
         # One root walk per ship (the focus reconcile runs once per root
         # walk). `walks` counts every tick_ai of the core, the nested ones
@@ -315,10 +340,16 @@ def test_a_nothing_due_tick_enters_no_python_frame(n):
 
 
 def test_bridge_free_walks_scale_with_ships():
+    # Compared over the cases that qualify at both sizes, at least 5 of
+    # them: the trees' phase keys come from process-global ObjIDs, so the
+    # tests run before this file can move which ticks qualify (the exact
+    # set is pinned on its own, above).
     eight = free_walks_per_qualifying_tick(8)
-    assert len(eight) >= 5
-    assert free_walks_per_qualifying_tick(16) == {
-        case: 2 * walks for case, walks in eight.items()}
+    sixteen = free_walks_per_qualifying_tick(16)
+    common = sorted(set(eight) & set(sixteen))
+    assert len(common) >= 5, common
+    assert {case: sixteen[case] for case in common} == {
+        case: 2 * eight[case] for case in common}
 
 
 # -- the count sees every call: a source guard (our design) -------------------

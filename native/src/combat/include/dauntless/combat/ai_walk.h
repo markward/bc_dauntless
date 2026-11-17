@@ -155,14 +155,25 @@
 //    released, through `unpin`, at the statement where Python released it:
 //    a frame's exit, a loop's end, the next root walk's start, a rollback's
 //    `del l[n:]`, or `release_walk_state`. A walk that never entered the
-//    bridge pinned nothing and releases nothing. The ship (an Object row)
-//    is not pinned: the host has no handle -> object table for Object rows,
-//    and a ship's own finaliser is a row free deferred to the drain (an
+//    bridge pinned nothing and releases nothing. So a due leaf under a
+//    wrapper (a PreprocessingAI over it) is its step op (P11: the due step
+//    is ONE op) plus the wrapper's exit `unpin` of its `contained`, which
+//    the step pinned: a permanent P3 release, not a transitional op. The
+//    ship (an Object row) is not pinned: the host has no handle -> object
+//    table for Object rows, and a ship's own finaliser is a row free
+//    deferred to the drain (an
 //    accepted divergence, aitree.h). Python's `_ooa_cache[0]` kept the ship
 //    until the NEXT root walk's start (or release_root_scratch); natively a
 //    node's `_ship` keeps it while the walk state holds the node, so the
 //    window is a ship whose root was not pushed (out of action: dispatch
 //    returns before the reached-all push), freed when its tree goes.
+//  - THE EXIT CRITERION (Stage 5c; our design, the threading
+//    precondition): a walk in which nothing is due and no focus or
+//    activation edge happens makes no op, so the host makes no CPython call
+//    for it (`bridge_free_walks`; the host's `python_calls`). Pinned on the
+//    stock SDK trees by tests/unit/test_ai_walk_nothing_due_no_python.py and
+//    by the gtest AiWalk.ASettledForestOfEveryKindWalksTickAfterTickWithNoOp.
+//    The core does not release the GIL; the host holds it for the whole walk.
 //  - Errors: an op returns -1 with a Python error pending; the core unwinds
 //    at that statement (frames release their pins on the way out). The
 //    core's own errors (a stale node handle) also return -1, with `error()`

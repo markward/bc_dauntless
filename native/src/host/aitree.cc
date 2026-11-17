@@ -75,7 +75,8 @@ private:
 // that enters no Python therefore reads 0 here
 // (aitree_bridge_counts()["python_calls"]; process lifetime). The exit pin's
 // source guard (tests/unit/test_ai_walk_nothing_due_no_python.py) fails on
-// a call site here that is not wrapped.
+// a call site here that is not wrapped. Not counted: the PyImport_* calls
+// (one-shot caches filled on first use, and count_no_row's log-once import).
 unsigned long long g_python_calls = 0;
 
 // `result` of a call into Python, counted (THE PYTHON CALL COUNT).

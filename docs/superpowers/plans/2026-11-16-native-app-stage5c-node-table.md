@@ -102,7 +102,7 @@ Each ruling is our design unless marked.
   - An owned bool row cannot hold a custom truth object, and a `__dict__` write never reaches an owned row.
   - Task 2 rewrites every test that stores a probe object in, or writes `__dict__` for, an owned field. The list is in Task 2 **Files**.
 - **P10. `ShipClass._ai` pushes two fields.** Its `has_ai` is also read by the defensive-cloak step (`_STOCK_DEFENSIVE_SHIP`, `defensive_cloak.cc`). The new `AiRootField` pushes `ai_root` and `has_ai` in one write.
-- **P11. A due step is one bridge op.**
+- **P11. A due step is one bridge op** (the STEP op; corrected after Task 6). A due leaf under a wrapper (a PreprocessingAI over it) also makes the wrapper's exit `unpin` of its `contained`, which the step op pinned: a permanent P3 release, not P21's transitional op. So a settled walk makes no `unpin` (Task 8 on), and a due step makes its step op plus those P3 unpins.
   - A due PlainAI step runs in the bridge as `aitree.cc` runs it today: `GetScriptInstance`, `Update`, `int(status)`, `GetNextUpdateTime`, the reschedule.
   - A due PreprocessingAI step is 5a's due arm, also in the bridge: the script call under the script-step policy, the ManagePower and phased kinds, `aitree_set_phase_key_fn`, the FireScript sync gate and call, `GetNextUpdateTime`, the reschedule, `_note_due`.
   - The core does the not-due arms, the PS mapping and everything around them. 5a Tasks 3-5 and 5b's call sites stay where they are.
@@ -121,7 +121,8 @@ Each ruling is our design unless marked.
   - The roster's switch to `ai_root` moves from spec Task 3 to Task 8, together with R10/R11, because it needs P6's spy and the held slots. Task 3 only pushes `ai_root`.
 - **P17. R9 lives in the descriptor** (PF8).
   - `PreprocessStatusField` stores an exact int (a Python `int`, not `bool`) that is one of `PS_NORMAL..PS_INVALID` (0-4) as is.
-  - Any other value is stored as the first `PS_*` constant it `==`, else `PS_INVALID`. That covers an int outside 0-4 (`7`, `2**70`), a bool, a float, a string and `None`.
+  - Any other value is mapped by R9 LITERALLY, in the live arm's order (corrected after Task 2; the earlier "the first `PS_*` constant it `==`" wording was wrong): `PS_SKIP_ACTIVE` if it `==` 1, elif `PS_SKIP_DORMANT` if it `==` 2, elif `PS_NORMAL` if `not (value != PS_NORMAL)`, elif `PS_DONE` if it `==` 3, else `PS_INVALID`. That covers an int outside 0-4 (`7`, `2**70`), a bool, a float, a string and `None`.
+  - A comparison (or its truth test) that raises raises at the store, as the live arm's comparison raised; nothing is stored or counted.
   - Each coercion counts `last_status_coerced` and logs once.
   - The US decision is unchanged: every value outside 0-4 already took the "not NORMAL → DONE" arm.
   - Both walkers write through the descriptor, so they store the same int.
@@ -359,7 +360,7 @@ def test_the_harness_snapshot_sees_a_row_change():                       # risk 
 - [ ] **Step 2: Run, expect FAIL.** `uv run pytest tests/unit/test_ai_node_owned_fields.py -p no:cacheprovider`
 
 - [ ] **Step 3: Implement** as listed.
-  - `PreprocessStatusField._validate` never raises; `__set__` maps the value per P17.
+  - `PreprocessStatusField._validate` never raises; `__set__` maps the value per P17 (a raising comparison propagates from the mapping).
   - The other int fields keep `OwnedScalar(int)`'s validation. The oracle writes through the same descriptors, so any error is the same on both sides.
 
 - [ ] **Step 4: Harness, oracle, readers and rewritten tests (R16, PF2; same commit)**, as listed in **Files**.

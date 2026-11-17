@@ -4,7 +4,10 @@
 off `project/native-app-layer`. Written 2026-11-11. Stage 3 (3a-3e) is closed
 pending Mark's live checks. Stage 4 (4a-4d) is built, with its exit check,
 not merged, not live-checked; next are the full gate, the re-measure and
-Mark's live test at the tip (updated 2026-11-16, item 4).
+Mark's live test at the tip (updated 2026-11-16, item 4). Stage 5 (5a-5c)
+is built on `ws/native-app-stage5-ai-glue`, not merged, not live-checked;
+its launch batch, interpreter runs and re-measure are owed (updated
+2026-11-17, item 5).
 
 ## 1. Why
 
@@ -320,9 +323,32 @@ phases 0-5a took about three days).
    from rows, TargetVisible, the K1 session, `subsystems_hidden` and the
    target-subsystem sync in C; spec `2026-11-16-native-app-stage5b-fire-
    design.md` §7) is built; both are merged on `ws/native-app-stage5-ai-glue`
-   with exception (b) gone from the Stage 4 exit test. Not merged to the
-   release line, not live-checked; the launch batch is owed. **5c** (the AI
-   node table) is in progress.
+   with exception (b) gone from the Stage 4 exit test. **5c** (the AI node
+   table; spec `2026-11-16-native-app-stage5c-node-table-design.md` §7) is
+   built on the same branch: every node's and condition's walk state lives
+   in an `AiNode` / `Condition` row (owned where the walk writes, mirrored
+   where Python writes), and the walk runs in a Python-free core
+   (`native/src/combat/src/ai_walk.cc`, no Python include path) behind a
+   bridge in `aitree.cc`. Stage 5 = 5a / 5b / 5c built on
+   `ws/native-app-stage5-ai-glue`; not merged to the release line, not
+   live-checked. **Owed:** the one launch batch (5a §6.4, 5b §7.4, 5c §7.4),
+   the 3.12 and 3.13 interpreter runs (5b §7.4), the Release census and
+   sampler re-measure against SIG-238, and Mark's live checks.
+   **Threading (5c's exit, our design):** a walk in which nothing is due
+   and no focus or activation edge happens now makes no CPython call
+   (pinned by `tests/unit/test_ai_walk_nothing_due_no_python.py` on the
+   stock SDK trees), so it no longer NEEDS the GIL; 5c does not release it.
+   What still needs it (5c spec §4, SDK-forced unless marked): due steps
+   (a PlainAI `Update`, a preprocessor call and its arity probe miss,
+   `GetNextUpdateTime`, our wrappers' arms and the FireScript chain, the
+   first SelectTarget init: ours), focus and activation edges, an EvalFunc
+   on a memo miss, RandomAI's draw, BuilderAI activation, foreign-kind
+   handlers (ours and tests'), a root ending US_DONE, script errors, and
+   lifetime work (keep rewrites and pins); per tick, `tick_all_ai`'s frame
+   and the roster prologue's global reads. In combat a steering leaf is due
+   on most walks, so only cap and polling walks are Python-free end to end;
+   a threaded walk also needs the kernels' stage barrier (SDK Python writes
+   the mirrored fields on the main thread).
 6. **Long tail.** Sensors and contacts, warp, cameras and the rest move only
    when a profile shows them.
 7. **"No mirrors"** (a future project, named by Mark 2026-11-16: "we need to
@@ -332,7 +358,17 @@ phases 0-5a took about three days).
    ~94 remaining NativeField-family fields (Python-owned, mirrored into the
    rows) to C++-owned, and move set membership into C++ (a read-only `_objects`
    view per the 4d recon §A design; until then the SetIndex mirrors
-   `_objects`).
+   `_objects`). Stage 5c added to that list (5c spec §1, R2): the mirrored
+   AI fields `_ship`, `_interruptable`, `_contained_ai`, `_current_child`,
+   `_ais`, SequenceAI `_skip_dormant`, `_preprocessing_instance`,
+   `_preprocessing_method`, `_evaluation_function`, ConditionalAI
+   `_conditions`, BuilderAI `_activated` / `_activation_failed`,
+   `TGCondition._status` and `ShipClass._ai` (`ai_root` + `has_ai`). Its
+   row-owned fields still hold Python objects in `__dict__` keeps: the
+   memo views `_evalfn_cache` and `_preprocess_arity_cache` (written and
+   read through their descriptors, the function or instance in
+   `<name>_keep`) and the root lists `_focused_preprocessors` /
+   `_active_nodes` (a keep tuple each).
 
 Upper bound (derived from SIG-230): stages 1-3 could take about 2 ms off each
 128-ship tick and about 2.5 ms off each frame; stages 4-5 are not yet sized.

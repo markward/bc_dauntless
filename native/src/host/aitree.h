@@ -679,6 +679,12 @@
 //      `_refresh_conditional_status` / `_eval_conditional` on an object
 //      with no AiNode row raise R3's TypeError (P7), where Python ran on
 //      any object.
+//  - The node's kind (Stage 5c Task 1, plan P5): the row's `ain_kind` /
+//    `ain_isa` are decided once, from the type, at registration (and the
+//    pre-configure resync), so a `__class__` reassignment after that is not
+//    seen by the walk (5a's once-per-type rule; no engine code reassigns a
+//    node's class, and the SDK's only `__class__` writes are in its App.py,
+//    which the shim replaces).
 //  - The native memos (Stage 5c Task 4; spec R8, plan P14): a memo key or
 //    status that is not an exact int within int64 stores no entry (before,
 //    bool / float / str / None keys were memoised, a NaN hitting only as
