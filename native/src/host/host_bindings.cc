@@ -6901,13 +6901,16 @@ struct Lazy {
         }
     }
 
-    // next() with no reference kept (NonRockShips::next_handle, Stage 5c
-    // Task 8): 1 a member yielded (`last` records it), 0 the end (the set
-    // order released), -1 the registry raised (the error set). A member
-    // that left every set is looked up in the registry, as next() does, to
-    // pass over a collected one; the reference found is dropped at once (the
-    // object has one of its own, so this releases nothing).
-    int next_handle(std::int64_t* handle) {
+    // next() by handle (NonRockShips::next_handle, Stage 5c Task 8): 1 a
+    // member yielded (`last` records it), 0 the end (the set order
+    // released), -1 the registry raised (the error set). A member a set
+    // holds is yielded with no reference taken (*owned nullptr). One that
+    // left every set is looked up in the registry, as next() does, and the
+    // NEW reference found is handed back in *owned: nothing but a cycle may
+    // hold it any more, and the registry's own Python (or the walk's) can
+    // run a collection before its walk would fetch it (fix round 1).
+    int next_handle(std::int64_t* handle, PyObject** owned) {
+        *owned = nullptr;
         for (;;) {
             while (at < members.size()) {
                 Member& mb = members[at++];
@@ -6923,7 +6926,7 @@ struct Lazy {
                         if (PyErr_Occurred()) return -1;
                         continue;
                     }
-                    Py_DECREF(o);
+                    *owned = o;
                 }
                 last = mb;
                 last_valid = true;
@@ -6981,12 +6984,13 @@ PyObject* NonRockShips::next(std::int64_t* handle) {
     return impl_->lazy.next(handle);
 }
 
-bool NonRockShips::next_handle(std::int64_t* handle) {
+bool NonRockShips::next_handle(std::int64_t* handle, PyObject** owned) {
+    *owned = nullptr;
     if (!impl_->started) {
         impl_->started = true;
         if (impl_->lazy.begin(roster::Kind::NonRockShips) < 0) return false;
     }
-    return impl_->lazy.next_handle(handle) > 0;
+    return impl_->lazy.next_handle(handle, owned) > 0;
 }
 
 PyObject* NonRockShips::object() { return impl_->lazy.object(); }

@@ -885,7 +885,8 @@ struct Frame {
 // ship or its root while it reads their rows (the defensive, row, sleep
 // and `ai_root` reads) and while that ship's walk makes no bridge op. The
 // first bridge op of a ship's walk (its pin step, pin_held) fills the
-// frame's `ship` slot (the roster's object(): the set index's member, else
+// frame's `ship` slot (a ship that left every set is held from its yield
+// instead: fix round 1) (the roster's object(): the set index's member, else
 // the registry's) and its `ai` slot (THE ROW TABLE's object of the root),
 // which then hold them as the oracle's locals did, until the oracle's
 // rebinding: `ship` at the next ship yielded, `ai` at the next ship that
@@ -4047,7 +4048,8 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
         SlotsScope scope(&slots);
         for (;;) {
             std::int64_t handle = -1;  // the ship's row, from the set index
-            if (!roster.next_handle(&handle)) {
+            PyObject* owned = nullptr;  // a member found in the registry
+            if (!roster.next_handle(&handle, &owned)) {
                 slots.ship_due = false;
                 if (PyErr_Occurred()) return nullptr;
                 // A row-less ship that left every set mid-walk was passed
@@ -4056,17 +4058,27 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
                     return nullptr;
                 break;
             }
-            // `ship` rebound: the new one is the slot's to fill, the previous
-            // one (held only if its walk used Python) released here
-            slots.ship_due = true;
-            f.ship = Ref();
+            // `ship` rebound, the previous one (held only if its walk used
+            // Python) released here. A ship a set holds is the slot's to
+            // fill at its walk's first op; one that left every set is held
+            // from the yield, as the oracle's generator list held it (only a
+            // cycle may keep it now: a collection must not take it before
+            // its walk; fix round 1).
+            if (owned != nullptr) {
+                slots.ship_due = false;
+                f.ship = Ref(owned);
+                ++g_held_ships;
+            } else {
+                slots.ship_due = true;
+                f.ship = Ref();
+            }
             // if defensive_cloak.is_defensive(ship): continue  (the row)
             if (is_defensive(handle)) continue;
             // No live row: refused, not walked (Stage 3e Task 6; our design),
             // the log naming its type.
             const cb::ObjectRow* row = handle >= 0 ? cb::mirror().object(handle) : nullptr;
             if (row == nullptr) {
-                Ref o(roster.object());
+                Ref o(f.ship ? Py_NewRef(f.ship.get()) : roster.object());
                 if (!o && PyErr_Occurred()) return nullptr;
                 if (count_no_row(1, o ? Py_TYPE(o.get())->tp_name : "ship") < 0) return nullptr;
                 continue;
@@ -4081,12 +4093,16 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
             // ai = ship.GetAI() if hasattr(ship, "GetAI") else None: the row's
             // ai_root (R11). The rebinding releases the last walked ship's AI
             // here, as Python's.
+            // (-2: `get_ai` rebinds `ai` to GetAI's answer, the previous
+            // root released after the call returns, STORE_FAST's order; a
+            // raising GetAI leaves it to the frame's release.)
             slots.ai_due = false;
-            f.ai = Ref();
             std::int64_t root = cb::mirror().get_ref(handle, cb::Field::ai_root);
             if (root == cb::kRefUnrepresentable) {
                 aw::note_op(aw::Op::GetAI);
                 if (b.get_ai(handle, &root) < 0) return nullptr;
+            } else {
+                f.ai = Ref();
             }
             // if ai is not None:
             if (root == -1) continue;

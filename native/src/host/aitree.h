@@ -391,9 +391,13 @@
 // locals are filled only by the first bridge op of that ship's walk (or a
 // roster op), from the roster's object() and THE ROW TABLE, and released
 // where the oracle rebinds them: `ship` at the next ship yielded, `ai` at
-// the next ship that reaches the GetAI statement. A ship whose walk makes
-// no bridge op is never referenced, and its path makes no CPython call
-// (`aitree_bridge_counts()["held_ships"]` counts the fills).
+// the next ship that reaches the GetAI statement (after GetAI returns, for
+// the `get_ai` op). A ship a set holds whose walk makes no bridge op is
+// never referenced, and its path makes no CPython call; a ship that left
+// every set since its set was reached is found in the registry and held
+// from its yield (fix round 1: only a cycle may keep it, and a collection
+// before its walk's first op would take it). `aitree_bridge_counts()
+// ["held_ships"]` counts the fills.
 //
 // THE ACTIVATION EDGE (Stage 5a Task 6c; since Stage 5c Task 5 in the core,
 // from the row; spec §2 item 6, R1; our design). `node.SetActive()` /
@@ -532,11 +536,13 @@
 //    hiding ships from their rows' def_hiding (Stage 4d Task 3), and the AI
 //    from the ship's `ai_root` row; only an AI with no AiNode row (-2) is
 //    asked of GetAI (`get_ai`). So a patched or wrapped
-//    iter_non_rock_ships / is_defensive, a non-ShipClass object, or an
-//    overridden GetAI (on the class or the instance), is not seen (the Appc
-//    contract); the oracle still calls all three. The roster's
-//    still-installed check after a tree ends US_DONE still calls GetAI, as
-//    the oracle does.
+//    iter_non_rock_ships / is_defensive, or a non-ShipClass object, is not
+//    seen, and neither is an overridden GetAI (on the class or the
+//    instance) where the roster reads `ai_root` -- every ship whose slot
+//    holds None or a node with a row (the Appc contract); the oracle still
+//    calls all three. GetAI IS looked up and called, as the oracle does,
+//    by the `get_ai` op (a slot holding an AI with no row) and by the
+//    `root_done` op's still-installed check after a tree ends US_DONE.
 //  - The roster's globals (Stage 5c Task 8, spec R15): `_TICK_SECONDS` (and
 //    with it the cap) is read once per roster run, in its prologue, as
 //    `AI_MAX_SLEEP_TICKS` and `_AI_BREAKDOWN` are; the oracle reads
@@ -547,12 +553,16 @@
 //    converted once (an int is exact below 2**53), and `status ==
 //    US_DONE` reads the core's constant, not the module global (pinned
 //    equal, R15).
-//  - The roster's held slots (Stage 5c Task 8, spec R11): a ship whose walk
-//    makes no bridge op is never referenced by the roster (the oracle's
-//    `ship` / `ai` locals held it and its root from the yield / GetAI
-//    statement on); no Python runs while it is not, so only a C-level
-//    count could tell. A ship whose walk does use Python is fetched at that
-//    walk's first op (the set index's member, else the registry's).
+//  - The roster's held slots (Stage 5c Task 8, spec R11): a ship a set
+//    holds whose walk makes no bridge op is never referenced by the roster
+//    (the oracle's `ship` / `ai` locals held it and its root from the
+//    yield / GetAI statement on); no Python runs while it is not, so only a
+//    C-level count could tell. Such a ship whose walk does use Python is
+//    fetched from the set index at that walk's first op. A ship that left
+//    every set since its set was reached is found in the registry and held
+//    from its yield (fix round 1: only a cycle may keep it, and a
+//    collection before its walk would take it, where the oracle's
+//    generator list held it).
 //  - Likewise `tuple`, `int`, `any`, `all`, `type` and `Exception` in S2:
 //    the builtins' own operations (PySequence_Tuple, PyNumber_Long, ...),
 //    never a module-level shadow.

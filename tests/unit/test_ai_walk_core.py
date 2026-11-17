@@ -27,6 +27,9 @@ calls GetShip; the bridge counts its ops. The gtest suite `AiWalk`
 (native/tests/combat/ai_walk_test.cc) pins the core itself with a fake
 bridge. Our design throughout: the SDK sees none of it.
 """
+import gc
+import weakref
+
 import pytest
 
 import _dauntless_host as _h
@@ -688,3 +691,215 @@ def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(1.0)             # both due: both walks use Python
     assert _delta(d0).get("held_ships", -1) == 2
+
+
+class _CollectingRegistry(weakref.WeakValueDictionary):
+    """native_combat._registry for one test: the second lookup of `key`
+    runs a full collection first (a collection the registry's own Python
+    could trigger by allocating, made certain)."""
+
+    def __init__(self, other, key):
+        super().__init__(other)
+        self.key = key
+        self.calls = 0
+
+    def get(self, key, default=None):
+        if key == self.key:
+            self.calls += 1
+            if self.calls == 2:
+                gc.collect()
+        return super().get(key, default)
+
+
+@pytest.mark.parametrize("roster", ["native", "oracle"])
+def test_a_ship_out_of_every_set_is_held_from_its_yield(monkeypatch, roster):
+    """Task 8 review (fix round 1): B is removed from every set by A's
+    script, earlier in
+    the same run, and is then only cyclic garbage (ship._ai -> root -> the
+    ship, as an AI's `_ship` holds it). The oracle's generator list holds it, so it is
+    walked; the native roster finds it through the weak registry and keeps
+    that reference from the yield (the held `ship` slot), so a collection
+    at its walk's first op cannot take it: it is walked too, with no
+    SystemError."""
+    from engine.appc.ships import ShipClass
+    from tests.helpers.ai_rows import roster_sets
+    if roster == "oracle":
+        from tests.helpers import ai_walker_oracle as oracle
+        oracle.install(monkeypatch)
+    monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", 0)
+    made = {}
+
+    def drop_b():
+        # Out of every set (RemoveObjectFromSet keeps its AI, where
+        # DeleteObjectFromSet's ET_DELETE_OBJECT_PUBLIC clears it) and out
+        # of the engine's strong registries, so only its cycle holds it.
+        from engine.appc import ship_lifecycle
+        from engine.core import ids
+        b = made["S"].GetObject("B")
+        made["S"].RemoveObjectFromSet("B")
+        ids.unregister(b.GetObjID())
+        ship_lifecycle._live.discard(b)
+    scripts = {}
+    ships = []
+    for name in ("A", "B"):
+        s = ShipClass()
+        s.SetName(name)
+        leaf = PlainAI(None, name + "L")
+        leaf.owner = s                         # the cycle: s._ai -> leaf -> s
+        scripts[name] = leaf._script_instance = _Runs(
+            then=drop_b if name == "A" else None)
+        s.SetAI(leaf)
+        ships.append(s)
+    made.update(roster_sets(monkeypatch, [("S", ships)]))
+    b_ref = weakref.ref(ships[1])
+    reg = _CollectingRegistry(native_combat._registry,
+                              ships[1].__dict__["_nslot"])
+    monkeypatch.setattr(native_combat, "_registry", reg)
+    del ships, s, leaf
+    ai_driver.tick_all_ai(0.0)
+    assert scripts["A"].runs == 1
+    assert scripts["B"].runs == 1             # walked, as the oracle walks it
+    if roster == "native":
+        assert reg.calls == 1                 # looked up once, at the yield
+    else:
+        ai_driver.release_root_scratch()      # the native roster's return
+    gc.collect()
+    assert b_ref() is None                    # released when the run ended
+
+
+class _LoggedRoot(ArtificialIntelligence):
+    """A NotStock root that logs its own release."""
+
+    def __init__(self, log):
+        super().__init__()
+        self.log = log
+
+    def __del__(self):
+        self.log.append("del root")
+
+
+def test_get_ai_rebinds_the_roster_ai_after_its_call(monkeypatch):
+    """Task 8 fix round 1: at an AI with no AiNode row (-2) the roster's
+    `ai = ship.GetAI()` is the `get_ai` op, and the previous ship's root,
+    held by the frame's `ai` slot, is released after GetAI returns
+    (STORE_FAST stores, then releases), not before the call."""
+    from engine.appc.ships import ShipClass
+    from tests.helpers.ai_rows import roster_sets
+    monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", 0)
+    log = []
+    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _LoggedRoot,
+                        lambda ai, t: US_DONE)
+    a = ShipClass()
+    a.SetName("A")
+    a.SetAI(_LoggedRoot(log))
+    real_clear = a.ClearAI
+
+    def clear_ai(*args):
+        real_clear(*args)                   # the roster's US_DONE tail
+        _h.aitree_release_walk_state()      # the walk state lets it go too
+    a.ClearAI = clear_ai
+    b = ShipClass()
+    b.SetName("B")
+    b._ai = _Duck()                         # ai_root -2
+    b.GetAI = lambda: log.append("B.GetAI")  # answers None: no walk
+    roster_sets(monkeypatch, [("S", [a, b])])
+    d0 = _h.aitree_bridge_counts()
+    ai_driver.tick_all_ai(0.0)
+    assert _delta(d0)["get_ai"] == 1
+    assert log == ["B.GetAI", "del root"]
+
+
+# ── Task 7 review o4 / o6, behaviourally (Task 8 fix round 1) ───────────────
+
+class _OldInst:
+    """A preprocessor that, at its step, installs a successor (so the
+    visit's `inst` local is its last holder) and, when released, takes the
+    PlainAI `victim` out of the tree (its list's last reference to it)."""
+
+    def __init__(self, node, plist, victim):
+        self.node = node
+        self.plist = plist
+        self.victim = victim
+
+    def Update(self, *_a):
+        succ = _Every(100.0, PreprocessingAI.PS_NORMAL)
+        self.node._preprocessing_instance = succ
+        self.node._preprocess_arity_cache = (succ, "Update", 0)
+        return PreprocessingAI.PS_NORMAL
+
+    def GetNextUpdateTime(self):
+        return 100.0
+
+    def __del__(self):
+        self.plist.RemoveAI(self.victim)
+        self.victim = None
+
+
+def test_the_unpin_op_pins_what_the_walk_holds_first():
+    """o4: the release at a PreprocessingAI visit's exit (the `unpin` op,
+    the visit's locals) can run a finaliser; what the walk holds unpinned
+    then -- here the reached list's newest entry, a leaf walked with no op
+    -- is pinned by that op's pin step BEFORE the release, as Python's
+    `_reached_this_tick` list holds it. The finaliser drops the leaf's last
+    other reference; the leaf stays alive for the root end, whose keep then
+    holds it, as the oracle's list would."""
+    leaf = PlainAI(None, "victim")
+    leaf._script_instance = _Every(100.0, US_ACTIVE)
+    leaf._got_focus_called = True          # settled: its walk makes no op
+    leaf._next_update_time = 100.0
+    plist = PriorityListAI(None, "list")
+    plist.AddAI(leaf, 0)
+    pre = PreprocessingAI(None, "pre")
+    pre.SetContainedAI(plist)
+    pre.SetPreprocessingMethod(_OldInst(pre, plist, leaf), "Update")
+    pre._got_focus_called = True           # no GotFocus queue holds the inst
+    r = weakref.ref(leaf)
+    del leaf
+    tick_ai(pre, 0.0)                      # no error: the leaf was pinned
+    assert pre._focused_preprocessors == [pre, r()]
+    assert r() in pre.__dict__["_focused_preprocessors_keep"]
+    _h.aitree_release_walk_state()
+    tick_ai(pre, 1.0)                      # the leaf left the path
+    gc.collect()
+    assert r() is None
+
+
+class _DelFloat(float):
+    """A non-exact condition status that logs its own release."""
+    log: list = []
+
+    def __del__(self):
+        _DelFloat.log.append("del status")
+
+
+class _FreshStatus(TGCondition):
+    """`_status` read through Python (the `condition_status` op, P14)
+    answers a fresh _DelFloat, kept by the bridge as the EvalFunc's first
+    argument; the read also runs `then` once."""
+
+    def __getattribute__(self, name):
+        if name == "_status":
+            then = object.__getattribute__(self, "__dict__").pop("then", None)
+            if then is not None:
+                then()
+            return _DelFloat(2.0)
+        return object.__getattribute__(self, name)
+
+
+def test_a_core_failure_drops_the_kept_condition_statuses(monkeypatch):
+    """o6: a status `condition_status` kept for an EvalFunc call the core
+    then never makes (its own error: here the node's handle went stale
+    under the read, a test's forget_row) is released when the core fails,
+    not held until some later evaluation."""
+    from tests.helpers.rowless import forget_row
+    monkeypatch.setattr(_DelFloat, "log", [])
+    c1 = _FreshStatus()
+    c1._status = 2.0                       # non-exact: read through Python
+    c2 = TGCondition()
+    c2._status = 1
+    ai = _conditional([c1, c2], _Counted())
+    c1.__dict__["then"] = lambda: forget_row(c2)
+    with pytest.raises(RuntimeError, match="stale"):
+        ai_driver._refresh_conditional_status(ai)
+    assert _DelFloat.log == ["del status"]
+    assert ai._evaluation_function.args == []
