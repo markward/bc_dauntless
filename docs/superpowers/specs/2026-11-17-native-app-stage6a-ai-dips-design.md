@@ -113,7 +113,9 @@ non-launch test that builds one stock `FedAttack` tree through
 change; plus the existing node-row, mirror-push, builder-activation, SDK
 differential and `_h`-swap tests.
 
-### 3.3 Refreeze after an automatic full pass (cause 3; our design on a platform mechanism)
+### 3.3 Refreeze after an automatic full pass (cause 3; our design on a platform mechanism) — DROPPED from 6a
+
+> **Outcome (2026-11-17):** the precondition below FAILED, so this section was not built. Mark: drop cause 3 from 6a; breaking the cycles is a later slice with its own A/B. See §6.
 
 **Precondition (a gate, checked first):** a stock AI tree that is replaced
 (`SetAI` / `ClearAI`) must be freed by **reference counting alone**. SDK
@@ -164,3 +166,14 @@ first imported in one mission keeps its numbers while the next mission's
 start resets the counter to 1200 (`host_loop.py:4446`). 3.1 does not make
 this worse (it excludes the allocating modules). A fix is a separate
 decision.
+
+## 6. Outcome
+
+- **3.1 built** (`631dc5ffc`, `a5279f928`): 43 stock modules prewarmed (≈ 290 ms at boot, behind the notice); five excluded as event-type allocators or importers of one at module level (`AI.PlainAI.Warp`, `Conditions.ConditionPulseReady`, `AI.PlainAI.FollowThroughWarp`, `AI.Compound.FollowThroughWarp`, `AI.Compound.Parts.WarpBeforeDeath`). They still import lazily, so a fight that reaches them pays a small one-time import.
+- **3.3 not built: replaced AI trees are cyclic garbage.** A probe (one ship, stock `FedAttack`, 30 ticks, `gc.disable()`, then `SetAI` or `ClearAI`) found 230 of the tree's 231 objects alive under reference counting alone. 222-224 of them died after one `gc.collect()`. The cycles:
+  - `ConditionScript._instance` → the SDK condition instance → `pCodeCondition` → the same `ConditionScript` (all 67 conditions);
+  - `PlainAI._script_instance` → the SDK script → `pCodeAI` → the node;
+  - `PreprocessingAI._preprocessing_instance` → `pCodeAI` → the node.
+
+  The script half of each cycle is SDK-forced; our half, the strong engine-side link, is our design. So today a replaced tree's SDK `__del__` teardown (ProximityChecks, shield watchers) runs at the next gen-2 pass. A refreeze would hold it until mission teardown. Making the engine-side links weak would free a replaced tree at once. That moves `__del__` earlier, a timing change that needs its own A/B, and is the prerequisite for any later refreeze.
+- **Found, not fixed:** a replaced tree's `ConditionIncomingTorps` instances stay reachable through the SDK module global `g_dInternalInstances` until teardown, whatever the GC policy.
