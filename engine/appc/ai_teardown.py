@@ -130,13 +130,25 @@ def release_tree(root, spare=None) -> None:
             # (a mission's ConditionEventCreator, a TGConditionAction,
             # another ship's tree, a ConditionalAI `spare` reaches) is not
             # this release's to delete.
-            live = getattr(cond, "_live_handlers", None)
-            if live is not None and any(id(h) not in in_tree for h in live()):
+            if _watched_outside(cond, in_tree):
                 continue
             owners.append(inst)
             cd["_instance"] = None
     _release_event_creator_children(owners, in_tree)
     silence(owners)
+
+
+def _watched_outside(cond, *released) -> bool:
+    """Whether a live handler of `cond` is in none of the `released` id
+    collections. A condition with no handler list (no _live_handlers; every
+    TGCondition has one) counts as watched: release_tree cannot see who
+    watches it, and keeping it only leaves it to the cyclic GC, as before
+    the release existed, where releasing it could silence a watcher that is
+    still alive (our design)."""
+    live = getattr(cond, "_live_handlers", None)
+    if live is None:
+        return True
+    return any(all(id(h) not in ids for ids in released) for h in live())
 
 
 def _event_creators_of(inst) -> list:
@@ -169,12 +181,12 @@ def _release_event_creator_children(owners, in_tree) -> None:
     creators too).
 
     Our design; BC's handling of these children is unknown (no evidence
-    either way). The rule is release_tree's: a child any live handler other
-    than a released instance's creator or a released node still watches (a
-    mission's ConditionEventCreator, another ship's tree) is kept. Only
-    released owners are scanned, so what the graft guard (`spare`) keeps
-    keeps its children too. A creator held somewhere besides its released
-    owner is not detected."""
+    either way). The rule is release_tree's (_watched_outside): a child any
+    live handler other than a released instance's creator or a released node
+    still watches (a mission's ConditionEventCreator, another ship's tree)
+    is kept. Only released owners are scanned, so what the graft guard
+    (`spare`) keeps keeps its children too. A creator held somewhere besides
+    its released owner is not detected."""
     creators = {}
     scanned = 0
     while scanned < len(owners):
@@ -190,10 +202,7 @@ def _release_event_creator_children(owners, in_tree) -> None:
                 inst = cd.get("_instance") if cd is not None else None
                 if inst is None:
                     continue
-                live = getattr(cond, "_live_handlers", None)
-                if live is None or any(
-                        id(h) not in creators and id(h) not in in_tree
-                        for h in live()):
+                if _watched_outside(cond, in_tree, creators):
                     continue
                 owners.append(inst)
                 cd["_instance"] = None

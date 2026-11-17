@@ -343,3 +343,136 @@ def test_condition_ship_disabled_releases_its_four_children(unraisable):
     finally:
         gc.enable()
     assert unraisable == []
+
+
+# ── ChainFollowThroughWarp: creators held in a list ──────────────────────────
+
+def test_chain_follow_through_warp_releases_its_listed_creators_children(
+        unraisable):
+    """ChooseFollowTarget (the PreprocessingAI's instance) keeps one
+    ConditionEventCreator per ship ahead of it in a LIST,
+    lConditionEventCreators, each over a ConditionExists and a
+    ConditionSystemDisabled (SDK AI/Compound/ChainFollowThroughWarp.py:30-61;
+    E8M1's Friendly*AI use it). They go with the tree."""
+    import AI.Compound.ChainFollowThroughWarp as chain
+    ships, target = sdk_ai_world.world(n_ships=2)
+    a, b = ships
+    before = _snapshot()
+    tree = chain.CreateAI(b, [a.GetName(), b.GetName()])
+    b.SetAI(tree)
+    census = _census(before)
+    (chooser,) = [r() for l, r in census if l ==
+                  "AI.Compound.ChainFollowThroughWarp.ChooseFollowTarget"]
+    (creator,) = chooser.lConditionEventCreators
+    children = sorted((c.GetClassName(), weakref.ref(c._instance))
+                      for c in creator.GetConditions())
+    assert [n for n, _r in children] == ["ConditionExists",
+                                         "ConditionSystemDisabled"]
+    del chooser, creator
+    gc.collect()
+    gc.disable()
+    try:
+        del tree
+        b.ClearAI()
+        _release_walk_state()
+        assert [n for n, r in children if r() is not None] == []
+        assert _alive(census) == [SUBSYSTEM_INFO]
+    finally:
+        gc.enable()
+    assert unraisable == []
+
+
+# ── synthetic conditions: the recursion and the no-handler-list case ────────
+
+class _Made:
+    """A condition script instance that makes a child condition of its own
+    and watches it through a ConditionEventCreator, as CCSB does."""
+
+    def __init__(self, code, child=None):
+        self.pCodeCondition = code
+        self.pCreator = App.ConditionEventCreator()
+        if child is not None:
+            self.pCreator.AddCondition(child)
+
+
+def _script(child=None):
+    from engine.appc import ai
+    cond = ai.ConditionScript_Create("", "")
+    cond._instance = _Made(cond, child)
+    return cond
+
+
+def test_a_childs_own_creators_are_released_too(unraisable):
+    """top -> its creator -> child -> the child's creator -> grandchild: the
+    grandchild goes as well (no stock tree is this deep)."""
+    from engine.appc import ai
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    grand = _script()
+    grand_inst = weakref.ref(grand._instance)
+    child = _script(grand)
+    top = _script(child)
+    node = ai.ConditionalAI_Create(ship, "Nested")
+    node.AddCondition(top)
+    node.SetContainedAI(_stay(ship))
+    ship.SetAI(node)
+    del node, top, child
+    gc.collect()
+    gc.disable()
+    try:
+        ship.ClearAI()
+        _release_walk_state()
+        assert grand._instance is None
+        assert grand_inst() is None
+    finally:
+        gc.enable()
+    assert unraisable == []
+
+
+class _Untracked:
+    """A condition with an instance but no handler list (no
+    _live_handlers): release_tree cannot tell who watches it."""
+
+    def __init__(self):
+        self._instance = _Made(self)
+
+    def AddHandler(self, handler):
+        pass
+
+    def RemoveHandler(self, handler):
+        pass
+
+    def SetActive(self, *args):
+        pass
+
+    def GetStatus(self):
+        return 0
+
+
+@pytest.mark.parametrize("where", ["a node's condition", "a child"])
+def test_a_condition_with_no_handler_list_is_kept(where, unraisable):
+    """Both rules keep a condition whose watchers they cannot see: keeping
+    only defers it to the cyclic GC, releasing could silence a live one."""
+    from engine.appc import ai
+    ships, target = sdk_ai_world.world(n_ships=1)
+    ship = ships[0]
+    odd = _Untracked()
+    node = ai.ConditionalAI_Create(ship, "Odd")
+    if where == "a node's condition":
+        node.AddCondition(odd)
+    else:
+        top = _script(odd)
+        node.AddCondition(top)
+        del top
+    node.SetContainedAI(_stay(ship))
+    ship.SetAI(node)
+    del node
+    gc.collect()
+    gc.disable()
+    try:
+        ship.ClearAI()
+        _release_walk_state()
+        assert odd._instance is not None
+    finally:
+        gc.enable()
+    assert unraisable == []
