@@ -50,7 +50,7 @@
 
 ### Task 5: Tests, oracles, docs
 
-Sweep the reset-and-stay-off fixture files (recon `reset_scan.tsv`) with focused non-launch runs; retire oracles 7a would otherwise force porting (spec §2.7: record vectors, show they catch the same mutations, delete); update the `native_combat` module docstring, CLAUDE.md's Native combat / Native ship motion / Passive subsystem state rows (drop the removed switches `DAUNTLESS_NATIVE_COMBAT`, `DAUNTLESS_NATIVE_MOTION`, `DAUNTLESS_PASSIVE_STATE`, `passive_state.py` and the deleted audit test; keep within each row's budget), 3e spec §6 status, programme spec item 7.
+Sweep the reset-and-stay-off fixture files (recon `reset_scan.tsv`) with focused non-launch runs; retire oracles 7a would otherwise force porting (spec §2.7: record vectors, show they catch the same mutations, delete); update the `native_combat` module docstring, CLAUDE.md's rows that describe pre-configure / go-live / resync behaviour (Owned fields, Native combat mirror, Native AI tree engine — update for 7a's changes only; release/0.4's CLAUDE.md is otherwise current: the removed switches are already gone from it, and `main`'s mentions are correct for `main`; keep within each row's 1200-char budget), 3e spec §6 status, programme spec item 7.
 - [ ] Implement → focused runs + tree guards → commit.
 
 ### Task 6: Cleanup (independent; may run in parallel with Task 1)
