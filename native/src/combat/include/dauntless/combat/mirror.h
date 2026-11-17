@@ -515,8 +515,9 @@ enum class Field : int32_t {
     cond_status, cond_status_exact,
     // Object (spec R11, plan P10): ShipClass `_ai` as the root node's
     // AiNode handle (-1 None, -2 an AI with no AiNode row), pushed in the
-    // same write as has_ai (native_combat.AiRootField). The roster still
-    // reads has_ai (Task 8 moves it to ai_root).
+    // same write as has_ai (native_combat.AiRootField). The AI roster reads
+    // ai_root since Task 8 (spec R11); has_ai stays for the defensive-cloak
+    // step.
     ai_root,
     // AiNode, Stage 5c Task 4 (spec R8, R14; our design): native only, the
     // row the only copy. The EvalFunc memo (ConditionalAI `_evalfn_cache`,
@@ -537,6 +538,16 @@ enum class Field : int32_t {
     ain_memo_set, ain_memo_fn_addr, ain_memo_key, ain_memo_status,
     ain_arity_set, ain_arity_inst_addr, ain_arity_method_id, ain_arity,
     ain_select_latched,
+    // AiNode, Stage 5c Task 8 (spec R10, plan P20; our design): a ROOT's
+    // `_focused_preprocessors` (ain_focused) and `_active_nodes`
+    // (ain_active) as AiNode handles in list order, OWNED by the row
+    // (native_combat.RootNodeList): the walk's root end reads and writes
+    // them, and Python reads a fresh list. ain_focused_set / ain_active_set
+    // are 0 while the attribute was never set (a read raises AttributeError,
+    // so `getattr(root, name, ())` is ()), 1 once written. The members
+    // other than the root itself are held strongly by the instance's
+    // `<name>_keep` tuple (P20: a root lists itself in `_active_nodes`).
+    ain_focused, ain_focused_set, ain_active, ain_active_set,
     kCount
 };
 
@@ -923,6 +934,9 @@ struct AiNodeRow {
     int64_t ain_arity_set = 0, ain_arity_inst_addr = 0,
             ain_arity_method_id = -1, ain_arity = 0;
     int64_t ain_select_latched = 0;
+    // A root's lists (Task 8; the Field comment above).
+    std::vector<int64_t> ain_focused, ain_active;
+    int64_t ain_focused_set = 0, ain_active_set = 0;
 };
 
 // A TGCondition's row (the Field comment above).

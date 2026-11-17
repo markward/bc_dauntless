@@ -1324,6 +1324,30 @@ TEST(Mirror, AiNodeHoldsItsMemosAndTheLatch) {
     EXPECT_EQ(r->ain_select_latched, 28);
 }
 
+// Stage 5c Task 8 (spec R10): a root's two lists are AiNode handle lists
+// with a set flag each (0 until first written).
+TEST(Mirror, AiNodeHoldsARootsLists) {
+    Fixture f;
+    const int64_t n = f.m.register_row(Kind::AiNode);
+    const int64_t child = f.m.register_row(Kind::AiNode);
+    const int64_t c = f.m.register_row(Kind::Condition);
+    const AiNodeRow* r = f.m.ai_node(n);
+    EXPECT_EQ(r->ain_focused_set, 0);
+    EXPECT_EQ(r->ain_active_set, 0);
+    EXPECT_TRUE(r->ain_focused.empty() && r->ain_active.empty());
+    f.m.set_ids(n, Field::ain_focused, {child});
+    f.m.set_i(n, Field::ain_focused_set, 1);
+    f.m.set_ids(n, Field::ain_active, {n, child});
+    f.m.set_i(n, Field::ain_active_set, 1);
+    r = f.m.ai_node(n);
+    EXPECT_EQ(r->ain_focused, std::vector<int64_t>{child});
+    EXPECT_EQ(r->ain_active, (std::vector<int64_t>{n, child}));
+    EXPECT_EQ(f.m.get_i(n, Field::ain_active_set), 1);
+    // Members are AiNode handles only.
+    EXPECT_THROW(f.m.set_ids(n, Field::ain_active, {c}), std::invalid_argument);
+    EXPECT_THROW(f.m.set_ids(c, Field::ain_focused, {child}), std::invalid_argument);
+}
+
 // A handle's kind is 3 bits (bit 63 is the sign; plan P4): Condition, 7, is
 // the last kind that fits, and its handles are still positive.
 TEST(Mirror, ConditionIsTheLastKindThatFits) {

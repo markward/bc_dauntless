@@ -1,4 +1,4 @@
-// The AI walk's core (native App layer Stage 5c Tasks 5-7) -- see ai_walk.h.
+// The AI walk's core (native App layer Stage 5c Tasks 5-8) -- see ai_walk.h.
 //
 // THE REFERENCE is the frozen oracle, tests/helpers/ai_walker_oracle.py:
 // `_tick_ai_python`, `_dispatch_ai`, `_reconcile_focus`,
@@ -96,7 +96,8 @@ State& st() {
     return s;
 }
 
-void note_op(Op op) {
+// One op counted (the public note_op, declared in ai_walk.h, is this).
+void count_op(Op op) {
     State& s = st();
     ++s.counts.ops[static_cast<size_t>(op)];
     ++s.total_ops;
@@ -300,22 +301,50 @@ int dispatch(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
     return kind_body(m, b, node, kind, gt, status);
 }
 
+// R10 (Task 8): `getattr(root_ai, <name>, ())` read from the root's row
+// (an unset list reads empty), each member held by this frame as the fresh
+// list's iteration holds it. -1 for a stale root.
+int load_root_list(const Mirror& m, int64_t root, RootList which) {
+    const AiNodeRow* r = m.ai_node(root);
+    if (r == nullptr) return fail("aitree: the AI walk's root end reached a stale AiNode handle");
+    const bool focused = which == RootList::Focused;
+    if ((focused ? r->ain_focused_set : r->ain_active_set) == 0) return 0;
+    for (int64_t h : focused ? r->ain_focused : r->ain_active) hold(h);
+    return 0;
+}
+
+// R10 (Task 8): `root_ai.<name> = list(reached)`. The row as it is NOW (a
+// LostFocus or activation hook may have rewritten it) against `reached`:
+// set and equal, nothing is written and nothing asked; else the row takes
+// the list and `store_root_keep` replaces the keep (P20). Our design: the
+// list only changes on an arrival or a departure, both edges.
+int store_root_list(Mirror& m, Bridge& b, int64_t root, RootList which,
+                    const std::vector<int64_t>& reached) {
+    const AiNodeRow* r = m.ai_node(root);
+    if (r == nullptr) return fail("aitree: the AI walk's root end reached a stale AiNode handle");
+    const bool focused = which == RootList::Focused;
+    if ((focused ? r->ain_focused_set : r->ain_active_set) != 0 &&
+        (focused ? r->ain_focused : r->ain_active) == reached)
+        return 0;
+    try {
+        m.set_ids(root, focused ? Field::ain_focused : Field::ain_active, reached);
+        m.set_i(root, focused ? Field::ain_focused_set : Field::ain_active_set, 1);
+    } catch (const std::exception&) {
+        return fail("aitree: the AI walk could not store a root list");
+    }
+    note_op(Op::StoreRootKeep);
+    return b.store_root_keep(root, which);
+}
+
 // `_reconcile_focus(root_ai, _reached_this_tick)`'s body.
-int reconcile_focus(Bridge& b, int64_t root) {
+int reconcile_focus(Mirror& m, Bridge& b, int64_t root) {
     State& s = st();
     ++s.counts.reconcile[0];
     HList* reached = s.reached;  // the argument, bound as the statement starts
     use(reached);
     const size_t base = s.frames.size();
     // for node in getattr(root_ai, "_focused_preprocessors", ()):
-    int r;
-    {
-        std::vector<int64_t> prev;
-        note_op(Op::RootList);
-        r = b.root_list(root, RootList::Focused, /*store=*/false, &prev);
-        if (r == 0)
-            for (int64_t h : prev) hold(h);
-    }
+    int r = load_root_list(m, root, RootList::Focused);
     const size_t n = s.frames.size() - base;
     //     if id(node) not in reached_ids: _dispatch_lost_focus(node)
     for (size_t i = 0; r == 0 && i < n; ++i) {
@@ -327,10 +356,7 @@ int reconcile_focus(Bridge& b, int64_t root) {
     }
     if (r == 0 && n > 0) r = end_loop(b, base, !contains(reached->v, s.frames.back().h));
     // root_ai._focused_preprocessors = list(reached)
-    if (r == 0) {
-        note_op(Op::RootList);
-        r = b.root_list(root, RootList::Focused, /*store=*/true, &reached->v);
-    }
+    if (r == 0) r = store_root_list(m, b, root, RootList::Focused, reached->v);
     // return: the locals go in co_varnames order (root_ai, reached,
     // reached_ids, node): `reached`, then the loop variable
     const int r2 = unuse(b, reached);
@@ -367,15 +393,8 @@ int reconcile_active(Mirror& m, Bridge& b, int64_t root) {
     HList* reached = s.all;  // the argument, bound as the statement starts
     use(reached);
     const size_t base = s.frames.size();
-    int r;
     // for node in getattr(root_ai, "_active_nodes", ()):
-    {
-        std::vector<int64_t> prev;
-        note_op(Op::RootList);
-        r = b.root_list(root, RootList::Active, /*store=*/false, &prev);
-        if (r == 0)
-            for (int64_t h : prev) hold(h);
-    }
+    int r = load_root_list(m, root, RootList::Active);
     const size_t n = s.frames.size() - base;
     //     if id(node) not in reached_ids: node.SetInactive()
     for (size_t i = 0; r == 0 && i < n; ++i) {
@@ -390,10 +409,7 @@ int reconcile_active(Mirror& m, Bridge& b, int64_t root) {
         if (r == 0) r = activation(m, b, reached->v[i], /*activate=*/true);
     }
     // root_ai._active_nodes = list(reached)
-    if (r == 0) {
-        note_op(Op::RootList);
-        r = b.root_list(root, RootList::Active, /*store=*/true, &reached->v);
-    }
+    if (r == 0) r = store_root_list(m, b, root, RootList::Active, reached->v);
     // return: `reached`, then the loop variable (co_varnames order)
     const int r2 = unuse(b, reached);
     const int r1 = release_frames(b, base, /*last_first=*/false);
@@ -1149,7 +1165,7 @@ int priority_list_body(Mirror& m, Bridge& b, int64_t node, double gt, size_t bas
         if (c == nullptr) return fail(kStale);
         // if child._status == US_DONE: continue
         if (c->ain_status == kUsDone) continue;
-        int64_t st = 0;
+        int64_t child_status = 0;
         if (c->ain_status == kUsDormant) {
             // if not (isinstance(child, PreprocessingAI)
             //         and _note_due_ret(child._next_update_time)
@@ -1161,16 +1177,17 @@ int priority_list_body(Mirror& m, Bridge& b, int64_t node, double gt, size_t bas
             // if _dispatch_priority_child(child, game_time) == US_ACTIVE:
             //     ai._status = US_ACTIVE; return ai._status
             // continue
-            if (dispatch_priority_child(m, b, child, gt, &st) < 0) return -1;
-            if (st != kUsActive) continue;
+            if (dispatch_priority_child(m, b, child, gt, &child_status) < 0) return -1;
+            if (child_status != kUsActive) continue;
             if (set_row(m, node, Field::ain_status, kUsActive) < 0) return -1;
             return status_of(m, node, status);
         }
         // if _dispatch_priority_child(child, game_time) == US_ACTIVE:
         //     ai._status = US_ACTIVE
         // return ai._status        (one child per tick)
-        if (dispatch_priority_child(m, b, child, gt, &st) < 0) return -1;
-        if (st == kUsActive && set_row(m, node, Field::ain_status, kUsActive) < 0) return -1;
+        if (dispatch_priority_child(m, b, child, gt, &child_status) < 0) return -1;
+        if (child_status == kUsActive && set_row(m, node, Field::ain_status, kUsActive) < 0)
+            return -1;
         return status_of(m, node, status);
     }
     // The loop's end: its iterator, and the list with it, released (FOR_ITER
@@ -1444,7 +1461,7 @@ int kind_body(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int6
 
 const char* const kOpNames[] = {
     "foreign", "timed", "lost_focus", "flush_got_focus", "pending_truncate",
-    "activation_hook", "root_list", "observe_root", "unpin",
+    "activation_hook", "observe_root", "unpin",
     "queue_got_focus", "plain_step", "preprocess_step",
     "select_target_init", "arity_probe", "activate_builder",
     "eval_conditional", "condition_status", "random_draw", "child_entry",
@@ -1564,7 +1581,7 @@ int tick_body(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
     }
     // if is_root and ai is not None: the root end
     if (r == 0 && is_root && node != -1) {
-        r = reconcile_focus(b, node);
+        r = reconcile_focus(m, b, node);
         if (r == 0) {
             // _flush_pending_got_focus(): `if not _pending_got_focus:
             // return` read in C (P2)
@@ -1651,6 +1668,8 @@ void mark_captured() {
 size_t captured_visits() { return st().captured; }
 
 const Counts& counts() { return st().counts; }
+
+void note_op(Op op) { count_op(op); }
 
 const char* error() { return st().error; }
 

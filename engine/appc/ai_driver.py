@@ -691,9 +691,10 @@ def _note_due_ret(when: float) -> bool:
     """_note_due in expression position; always True so it can be AND-ed into
     an existing condition without changing it.
 
-    The native walk runs this body itself (aitree.cc `note_due_ret_test`),
-    with no lookup of this name or of _note_due (Stage 5a Task 6a, spec R8
-    class i). It stays defined, by name, as the frozen oracle's callee and
+    The native walk runs this body itself (the walk core's priority-list
+    body, native/src/combat/src/ai_walk.cc, since Stage 5c Task 7), with no
+    lookup of this name or of _note_due (Stage 5a Task 6a, spec R8 class
+    i). It stays defined, by name, as the frozen oracle's callee and
     for the scheduler-invariant scans (spec R7)."""
     _note_due(when)
     return True

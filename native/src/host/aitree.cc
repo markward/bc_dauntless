@@ -75,7 +75,6 @@ struct Names {
     PyObject* done_fired;           // "_done_event_fired"
     PyObject* max_sleep;            // "AI_MAX_SLEEP_TICKS"
     PyObject* tick_seconds;         // "_TICK_SECONDS"
-    PyObject* us_done;              // "US_DONE"
     PyObject* fire_ai_done;         // "fire_ai_done"
     PyObject* ai_breakdown;         // "_AI_BREAKDOWN"
     PyObject* ai_ticks;             // "_AI_TICKS"
@@ -150,8 +149,8 @@ struct Names {
     PyObject* tick_conditional;      // "_tick_conditional"
     PyObject* tick_builder;          // "_tick_builder"
     // S3, the root-end reconciliation.
-    PyObject* focused_preprocessors; // "_focused_preprocessors"
-    PyObject* active_nodes;          // "_active_nodes"
+    PyObject* focused_keep;          // "_focused_preprocessors_keep"
+    PyObject* active_keep;           // "_active_nodes_keep"
     PyObject* lost_focus;            // "LostFocus"
     PyObject* got_focus;             // "GotFocus"
     PyObject* set_active;            // "SetActive"
@@ -202,7 +201,6 @@ const Names* names() {
         {&n->done_fired, "_done_event_fired"},
         {&n->max_sleep, "AI_MAX_SLEEP_TICKS"},
         {&n->tick_seconds, "_TICK_SECONDS"},
-        {&n->us_done, "US_DONE"},
         {&n->fire_ai_done, "fire_ai_done"},
         {&n->ai_breakdown, "_AI_BREAKDOWN"},
         {&n->ai_ticks, "_AI_TICKS"},
@@ -274,8 +272,8 @@ const Names* names() {
         {&n->tick_random, "_tick_random"},
         {&n->tick_conditional, "_tick_conditional"},
         {&n->tick_builder, "_tick_builder"},
-        {&n->focused_preprocessors, "_focused_preprocessors"},
-        {&n->active_nodes, "_active_nodes"},
+        {&n->focused_keep, "_focused_preprocessors_keep"},
+        {&n->active_keep, "_active_nodes_keep"},
         {&n->lost_focus, "LostFocus"},
         {&n->got_focus, "GotFocus"},
         {&n->set_active, "SetActive"},
@@ -823,11 +821,6 @@ PyObject* cap_of(PyObject* game_time, PyObject* max_sleep, PyObject* globals) {
 unsigned long long g_no_row = 0;
 bool g_no_row_logged = false;
 
-// The ship's live Object row, or -1 (no handle, or one whose row is gone):
-// the roster refuses a -1 ship, counted (g_no_row) and logged once through
-// native_combat._log_once. `h` is the handle the roster yielded with the
-// ship (the set index's, Stage 3e Task 7: no dict read). Returns -2 with a
-// Python error set when the log call raised.
 // Count `n` refused row-less ships (g_no_row) and log once, naming the
 // type `what`. -1 with a Python error set when the log call raised, else 0.
 int count_no_row(unsigned long long n, const char* what) {
@@ -851,92 +844,72 @@ int count_no_row(unsigned long long n, const char* what) {
     return r ? 0 : -1;
 }
 
-std::int64_t admitted_row(PyObject* ship, std::int64_t h) {
-    if (h >= 0 && dauntless::combat::mirror().object(h) != nullptr) return h;
-    if (count_no_row(1, Py_TYPE(ship)->tp_name) < 0) return -2;
-    return -1;
-}
-
-// The ship's due stamp (row `h`, the live Object row admitted_row just
-// found) as a Python float, or None when it has none (NaN, or the row is
-// gone since: a stale handle reads as no stamp), owned.
-PyObject* walk_due_of(std::int64_t h) {
-    double v;
-    try {
-        v = dauntless::combat::mirror().get_f(
-            h, dauntless::combat::Field::ai_next_walk_due);
-    } catch (const std::invalid_argument&) {
-        Py_RETURN_NONE;
-    }
-    if (std::isnan(v)) Py_RETURN_NONE;
-    return PyFloat_FromDouble(v);
-}
-
-// Store `v` (a number) as the ship's due stamp, in its row as it is now:
-// the set index's handle for it, re-read here since the tree just walked
-// is Python (a test's forget_rows inside it leaves the ship with no row,
-// which stores nothing), or `found` (the handle the roster yielded) when no
-// set holds the ship any more (Stage 3e Task 7: no dict read). Returns
-// false with a Python error set when `v` is no number.
-bool set_walk_due(PyObject* ship, PyObject* v, std::int64_t found) {
-    const double d = PyFloat_AsDouble(v);
-    if (d == -1.0 && PyErr_Occurred()) return false;
-    const std::int64_t h = native_roster::current_handle(ship, found);
-    if (h < 0) return true;
-    try {
-        dauntless::combat::mirror().set_f(
-            h, dauntless::combat::Field::ai_next_walk_due, d);
-    } catch (const std::invalid_argument&) {
-    }
-    return true;
-}
-
 // Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; our
 // design): a ship the defensive-cloak controller hides is its row's
 // def_hiding (combat defensive_cloak.h), read by the roster's handle with no
-// Python call. A ship with no live row is not hiding (it is then refused by
-// admitted_row, counted).
+// Python call. A ship with no live row is not hiding (it is then refused,
+// counted).
 bool is_defensive(std::int64_t handle) {
     return dauntless::combat::defensive_cloak::hiding(
         dauntless::combat::mirror(), handle);
 }
 
-// The ship's has_ai row flag (ShipClass._ai is not None, pushed by every
-// write of the slot) for row `h`, the live Object row admitted_row found:
-// 1 or 0, or -1 when that row is gone since (only a test's forget_rows
-// inside a Python compare can do that), whose AI the roster then asks
-// Python for.
-int has_ai(std::int64_t h) {
-    try {
-        return dauntless::combat::mirror().get_i(
-                   h, dauntless::combat::Field::has_ai) != 0;
-    } catch (const std::invalid_argument&) {
-        return -1;
-    }
-}
-
-// The Python roster's frame locals, in its co_varnames order (game_time, the
-// parameter, is borrowed; still_installed is a bool and never held), less
-// the two imported names (iter_non_rock_ships, defensive_cloak) the native
-// roster no longer uses. Each keeps its object until the statement that
-// rebinds that name, as a Python local does: rebinding is a move-assign,
-// which stores the new object and THEN releases the old one (STORE_FAST's
-// order), so a finaliser (SDK conditions tear down in __del__) runs at the
-// same point. At a normal return they are released in index order, as
-// _PyFrame_Clear does.
+// The Python roster's frame locals that hold objects, in its co_varnames
+// order (game_time, the parameter, is borrowed; `due` and `status` are C
+// values since Stage 5c Task 8, P12; still_installed is a bool and never
+// held), less the two imported names (iter_non_rock_ships, defensive_cloak)
+// the native roster no longer uses. Each keeps its object until the
+// statement that rebinds that name, as a Python local does: rebinding is a
+// move-assign, which stores the new object and THEN releases the old one
+// (STORE_FAST's order), so a finaliser (SDK conditions tear down in
+// __del__) runs at the same point. At a normal return they are released in
+// index order, as _PyFrame_Clear does. Since Stage 5c Task 8 (spec R11)
+// `ship` and `ai` are HELD SLOTS: filled only when that ship's walk enters
+// the bridge (THE ROSTER'S HELD SLOTS below), released where the oracle
+// rebinds them.
 struct Frame {
-    Ref max_sleep, ship, due, ai, status, get_ai, clear;
+    Ref max_sleep, ship, ai, get_ai, clear;
 
     void release() {
         max_sleep = Ref();
         ship = Ref();
-        due = Ref();
         ai = Ref();
-        status = Ref();
         get_ai = Ref();
         clear = Ref();
     }
     ~Frame() { release(); }
+};
+
+// THE ROSTER'S HELD SLOTS (native App layer Stage 5c Task 8; spec R11, plan
+// PF6; our design). The roster walks by handle: it takes no reference to a
+// ship or its root while it reads their rows (the defensive, row, sleep
+// and `ai_root` reads) and while that ship's walk makes no bridge op. The
+// first bridge op of a ship's walk (its pin step, pin_held) fills the
+// frame's `ship` slot (the roster's object(): the set index's member, else
+// the registry's) and its `ai` slot (THE ROW TABLE's object of the root),
+// which then hold them as the oracle's locals did, until the oracle's
+// rebinding: `ship` at the next ship yielded, `ai` at the next ship that
+// reaches the GetAI statement. The roster's own ops (`get_ai`,
+// `root_done`) fill them the same way. `g_slots` is the running roster's
+// (a roster run inside another saves and restores it).
+struct RosterSlots {
+    native_roster::NonRockShips* roster = nullptr;
+    Frame* f = nullptr;
+    std::int64_t root = -1;   // the ship's root (AiNode), once at GetAI
+    bool ship_due = false;    // the ship not yet in f->ship
+    bool ai_due = false;      // the root not yet in f->ai
+};
+RosterSlots* g_slots = nullptr;
+// Ship-slot fills since the process started (aitree_bridge_counts
+// "held_ships"; tests): a walk that made no bridge op adds none.
+unsigned long long g_held_ships = 0;
+
+struct SlotsScope {
+    RosterSlots* prev;
+    explicit SlotsScope(RosterSlots* s) : prev(g_slots) { g_slots = s; }
+    ~SlotsScope() { g_slots = prev; }
+    SlotsScope(const SlotsScope&) = delete;
+    SlotsScope& operator=(const SlotsScope&) = delete;
 };
 
 // Stage 3c Task 10 (our design): the native roster reads the set order the
@@ -977,209 +950,8 @@ int manager_sync() {
     return r ? 0 : -1;
 }
 
-// The roster: the oracle's `_tick_all_ai_python`, statement for statement,
-// except where it reads Python to decide a skip (Stage 3c Task 10, spec 5.2;
-// our design). The ships come from the native set index in
-// iter_non_rock_ships' order, its lazy per-set snapshot included
-// (native_roster.h); `defensive_cloak.is_defensive(ship)` is the row's
-// def_hiding (Stage 4d Task 3); a ship whose row says it has no AI is
-// skipped as `ai = None` would
-// skip it, with no GetAI call (an overridden GetAI is ignored: the Appc
-// contract). So in the roster a skipped ship -- a rock, a hiding one, an
-// asleep one, one with no AI -- costs no Python call; only an awake ship
-// with an AI crosses into Python. A ship with no live row is refused
-// (admitted_row; the no_row count; Stage 3e Task 6): not walked.
-PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
-    const Names* n = names();
-    if (n == nullptr) return nullptr;
-    if (manager_sync() < 0) return nullptr;
-    ++g_roster_runs;
-    Frame f;
-    // if _AI_BREAKDOWN is not None: _AI_TICKS[0] += 1
-    // R15: this read is the roster run's; every root walk below gets it
-    // (the oracle reads it again at each dispatch; diagnostic only).
-    int breakdown = 0;
-    {
-        Ref bd(load_global(g, n->ai_breakdown));
-        if (!bd) return nullptr;
-        breakdown = bd.get() != Py_None ? 1 : 0;
-        if (bd.get() != Py_None) {
-            Ref ticks(load_global(g, n->ai_ticks));
-            if (!ticks) return nullptr;
-            Ref v(PyObject_GetItem(ticks.get(), n->zero));
-            if (!v) return nullptr;
-            Ref v2(PyNumber_InPlaceAdd(v.get(), n->one));
-            if (!v2) return nullptr;
-            if (PyObject_SetItem(ticks.get(), n->zero, v2.get()) < 0) return nullptr;
-        }
-    }
-    // max_sleep = AI_MAX_SLEEP_TICKS
-    f.max_sleep = Ref(load_global(g, n->max_sleep));
-    if (!f.max_sleep) return nullptr;
-    // for ship in iter_non_rock_ships():   (the native set index; the
-    // cursor holds the set order and the reached set's members, owned, as
-    // the generator's frames held their lists)
-    native_roster::NonRockShips roster;
-    for (;;) {
-        std::int64_t handle = -1;  // the ship's row, from the set index
-        {
-            PyObject* next = roster.next(&handle);
-            if (next == nullptr) {
-                if (PyErr_Occurred()) return nullptr;
-                // A row-less ship that left every set mid-walk was passed
-                // over with no object to name: counted as a refused one
-                // (no is_defensive test: there is no object to ask).
-                if (count_no_row(roster.passed_row_less(),
-                                 "ship that left every set") < 0)
-                    return nullptr;
-                break;
-            }
-            f.ship = Ref(next);  // the previous ship released here
-        }
-        // if defensive_cloak.is_defensive(ship): continue  (the row)
-        if (is_defensive(handle)) continue;
-        // No live row: refused, not walked (Stage 3e Task 6; our design).
-        const std::int64_t row = admitted_row(f.ship.get(), handle);
-        if (row == -2) return nullptr;
-        if (row < 0) continue;
-        // if max_sleep:
-        //     due = ship._ai_next_walk_due (the row; None when unset)
-        //     if due is not None and (
-        //             game_time < due <= game_time + max_sleep * _TICK_SECONDS):
-        //         continue
-        {
-            const int ms = PyObject_IsTrue(f.max_sleep.get());
-            if (ms < 0) return nullptr;
-            if (ms) {
-                {
-                    Ref d(walk_due_of(row));
-                    if (!d) return nullptr;
-                    f.due = std::move(d);
-                }
-                if (f.due.get() != Py_None) {
-                    const int lt = compare(game_time, f.due.get(), Py_LT);
-                    if (lt < 0) return nullptr;
-                    if (lt) {
-                        Ref cap(cap_of(game_time, f.max_sleep.get(), g));
-                        if (!cap) return nullptr;
-                        const int le = compare(f.due.get(), cap.get(), Py_LE);
-                        if (le < 0) return nullptr;
-                        if (le) continue;
-                    }
-                }
-            }
-        }
-        // ai = ship.GetAI() if hasattr(ship, "GetAI") else None
-        // A row saying "no AI" is that None, with no Python call (the
-        // rebinding still releases the last ship's AI here, as Python's).
-        if (has_ai(row) == 0) {
-            f.ai = Ref(Py_NewRef(Py_None));
-            continue;
-        }
-        {
-            PyObject* probe = nullptr;
-            const int has = lookup_attr(f.ship.get(), n->get_ai, &probe);
-            if (has < 0) return nullptr;
-            Py_XDECREF(probe);
-            Ref value;
-            if (has) {
-                value = Ref(PyObject_CallMethodNoArgs(f.ship.get(), n->get_ai));
-                if (!value) return nullptr;
-            } else {
-                value = Ref(Py_NewRef(Py_None));
-            }
-            f.ai = std::move(value);
-        }
-        // if ai is not None:
-        if (f.ai.get() == Py_None) continue;
-        // _walk_min_due[0] = float("inf"); status = tick_ai(ai, game_time)
-        // (the native walk, with no lookup of the module global: Stage 5a
-        // Task 6a, spec R8 class i)
-        aw::min_due_reset();
-        {
-            Ref value(tick_impl(Ctx{g, n}, f.ai.get(), game_time, breakdown));
-            if (!value) return nullptr;
-            f.status = std::move(value);
-        }
-        // if max_sleep:
-        //     ship._ai_next_walk_due = min(
-        //         _walk_min_due[0], game_time + max_sleep * _TICK_SECONDS)
-        {
-            const int ms = PyObject_IsTrue(f.max_sleep.get());
-            if (ms < 0) return nullptr;
-            if (ms) {
-                Ref v;
-                {
-                    // min's arguments are released when the call returns,
-                    // before `ship.__dict__` is read.
-                    Ref cur(PyFloat_FromDouble(aw::min_due()));  // P12: a double
-                    if (!cur) return nullptr;
-                    Ref cap(cap_of(game_time, f.max_sleep.get(), g));
-                    if (!cap) return nullptr;
-                    // min(a, b): b only when `b < a` (builtin min's own test).
-                    const int lt = compare(cap.get(), cur.get(), Py_LT);
-                    if (lt < 0) return nullptr;
-                    v = Ref(Py_NewRef(lt ? cap.get() : cur.get()));
-                }
-                if (!set_walk_due(f.ship.get(), v.get(), handle)) return nullptr;
-            }
-        }
-        // if status == US_DONE and not getattr(ai, "_done_event_fired", False):
-        {
-            Ref us_done(load_global(g, n->us_done));
-            if (!us_done) return nullptr;
-            const int eq = compare(f.status.get(), us_done.get(), Py_EQ);
-            if (eq < 0) return nullptr;
-            if (!eq) continue;
-            Ref fired(getattr_or(f.ai.get(), n->done_fired, Py_False));
-            if (!fired) return nullptr;
-            const int t = PyObject_IsTrue(fired.get());
-            if (t < 0) return nullptr;
-            if (t) continue;
-        }
-        // ai._done_event_fired = True
-        if (PyObject_SetAttr(f.ai.get(), n->done_fired, Py_True) < 0) return nullptr;
-        // get_ai = getattr(ship, "GetAI", None)
-        // still_installed = (get_ai() is ai) if callable(get_ai) else True
-        // if not still_installed: continue
-        {
-            Ref value(getattr_or(f.ship.get(), n->get_ai, Py_None));
-            if (!value) return nullptr;
-            f.get_ai = std::move(value);
-        }
-        if (PyCallable_Check(f.get_ai.get())) {
-            bool still_installed;
-            {
-                Ref now(PyObject_CallNoArgs(f.get_ai.get()));
-                if (!now) return nullptr;
-                still_installed = now.get() == f.ai.get();
-            }  // IS_OP drops the call's result before the jump
-            if (!still_installed) continue;
-        }
-        // clear = getattr(ship, "ClearAI", None)
-        // if callable(clear): clear()  else: fire_ai_done(ship, ai)
-        {
-            Ref value(getattr_or(f.ship.get(), n->clear_ai, Py_None));
-            if (!value) return nullptr;
-            f.clear = std::move(value);
-        }
-        if (PyCallable_Check(f.clear.get())) {
-            Ref r(PyObject_CallNoArgs(f.clear.get()));
-            if (!r) return nullptr;
-        } else {
-            Ref fn(load_global(g, n->fire_ai_done));
-            if (!fn) return nullptr;
-            PyObject* a[2] = {f.ship.get(), f.ai.get()};
-            Ref r(PyObject_Vectorcall(fn.get(), a, 2, nullptr));
-            if (!r) return nullptr;
-        }
-    }
-    // The cursor's exhaustion released the last set's members, then the set
-    // order (the generators' lists, as FOR_ITER's exhaustion drops them); the
-    // return then clears the frame's locals in index order.
-    f.release();
-    Py_RETURN_NONE;
-}
+// The roster: the oracle's `_tick_all_ai_python`, defined after THE BRIDGE.
+PyObject* tick_all_impl(PyObject* game_time, PyObject* g);
 
 // ── S2: the condition evaluation ────────────────────────────────────────────
 // THE REFERENCE is the oracle's (tests/helpers/ai_walker_oracle.py)
@@ -1614,7 +1386,36 @@ void release_pin(const aw::PinRef& p) {
     Py_DECREF(o);
 }
 
+// THE ROSTER'S HELD SLOTS' fill (R11): the running roster's current ship
+// and root into its frame's `ship` / `ai` slots, the first time a bridge op
+// runs for that ship's walk (no Python ran since the roster read them by
+// handle, so both are alive). 0 / -1.
+int fill_slots() {
+    RosterSlots* s = g_slots;
+    if (s == nullptr) return 0;
+    if (s->ship_due) {
+        PyObject* o = s->roster->object();
+        if (o == nullptr) {
+            if (!PyErr_Occurred())
+                PyErr_SetString(PyExc_SystemError,
+                                "aitree: the roster's ship is gone before its walk's first op");
+            return -1;
+        }
+        s->ship_due = false;
+        s->f->ship = Ref(o);  // empty since the yield
+        ++g_held_ships;
+    }
+    if (s->ai_due) {
+        PyObject* o = live_object(s->root);
+        if (o == nullptr) return -1;
+        s->ai_due = false;
+        s->f->ai = Ref(o);  // empty since the GetAI statement
+    }
+    return 0;
+}
+
 int pin_held() {
+    if (fill_slots() < 0) return -1;
     static std::vector<aw::PinRef> want;  // no Python runs while it is used
     want.clear();
     aw::unpinned(&want);
@@ -1863,8 +1664,7 @@ public:
     std::size_t pending_len() const override;
     int pending_truncate(std::size_t n) override;
     int activation_hook(std::int64_t node, bool activated) override;
-    int root_list(std::int64_t root, aw::RootList which, bool store,
-                  std::vector<std::int64_t>* handles) override;
+    int store_root_keep(std::int64_t root, aw::RootList which) override;
     int observe_root(std::int64_t node) override;
     int unpin(std::span<const aw::PinRef> items, std::int64_t visit) override;
     bool breakdown() const override { return breakdown_; }
@@ -1884,6 +1684,8 @@ public:
     int random_draw(std::int64_t node, std::int64_t* child) override;
     int child_entry(std::int64_t node, std::int64_t list_id, std::int64_t index,
                     std::int64_t* child, bool* end) override;
+    int get_ai(std::int64_t ship, std::int64_t* root) override;
+    int root_done(std::int64_t ship, std::int64_t root) override;
 
 private:
     const Ctx& c_;
@@ -3580,46 +3382,39 @@ int HostBridge::activation_hook(std::int64_t node, bool activated) {
     return r ? 0 : -1;
 }
 
-int HostBridge::root_list(std::int64_t root, aw::RootList which, bool store,
-                          std::vector<std::int64_t>* handles) {
+// R10, P20 (Task 8): the root's `<name>_keep` replaced by a tuple of its
+// row list's members, the root itself left out (a root lists itself in
+// `_active_nodes`: the self-reference would hand its death to the cyclic
+// collector), as native_combat.RootNodeList's write does. The instance dict
+// is written directly (the row is already written; the descriptor would
+// write it again): replacing the old tuple releases the departed members
+// here, at the store statement.
+int HostBridge::store_root_keep(std::int64_t root, aw::RootList which) {
     OpScope op;
     if (pin_held() < 0) return -1;
-    const Names* n = c_.n;
-    PyObject* name = which == aw::RootList::Focused ? n->focused_preprocessors : n->active_nodes;
     Ref ai(live_object(root));
     if (!ai) return -1;
-    if (store) {
-        // root_ai.<name> = list(reached)   (the objects taken before any
-        // Python runs)
-        const std::vector<std::int64_t> hs(*handles);
-        Ref l(PyList_New(static_cast<Py_ssize_t>(hs.size())));
-        if (!l) return -1;
-        for (std::size_t i = 0; i < hs.size(); ++i) {
-            PyObject* o = live_object(hs[i]);
-            if (o == nullptr) return -1;
-            PyList_SET_ITEM(l.get(), static_cast<Py_ssize_t>(i), o);
-        }
-        return PyObject_SetAttr(ai.get(), name, l.get());
+    const dauntless::combat::AiNodeRow* r = dauntless::combat::mirror().ai_node(root);
+    if (r == nullptr) {
+        PyErr_SetString(PyExc_SystemError, "aitree: a root list's row is gone at its keep");
+        return -1;
     }
-    // getattr(root_ai, <name>, ()), each member by its handle (R3)
-    Ref empty(PyTuple_New(0));
-    if (!empty) return -1;
-    Ref seq(getattr_or(ai.get(), name, empty.get()));
-    if (!seq) return -1;
-    Ref it(PyObject_GetIter(seq.get()));
-    if (!it) return -1;
-    handles->clear();
-    for (;;) {
-        Ref x(PyIter_Next(it.get()));
-        if (!x) {
-            if (PyErr_Occurred()) return -1;
-            break;
-        }
-        std::int64_t h = -1;
-        if (handle_of(x.get(), &h) < 0) return -1;
-        handles->push_back(h);
+    const bool focused = which == aw::RootList::Focused;
+    const std::vector<std::int64_t>& hs = focused ? r->ain_focused : r->ain_active;
+    Py_ssize_t count = 0;
+    for (const std::int64_t h : hs) count += h != root;
+    Ref keep(PyTuple_New(count));
+    if (!keep) return -1;
+    Py_ssize_t i = 0;
+    for (const std::int64_t h : hs) {  // live_object runs no Python
+        if (h == root) continue;
+        PyObject* o = live_object(h);
+        if (o == nullptr) return -1;
+        PyTuple_SET_ITEM(keep.get(), i++, o);
     }
-    return 0;
+    Ref d(PyObject_GenericGetDict(ai.get(), nullptr));
+    if (!d) return -1;
+    return PyDict_SetItem(d.get(), focused ? c_.n->focused_keep : c_.n->active_keep, keep.get());
 }
 
 int HostBridge::observe_root(std::int64_t node) {
@@ -3633,9 +3428,16 @@ int HostBridge::observe_root(std::int64_t node) {
     return r ? 0 : -1;
 }
 
+// The pin step first (Task 7 review o4; every op's contract): what the core
+// still holds unpinned -- a loop's list, the retain finds, a frame's later
+// locals -- is pinned before a release below can run a finaliser. The items
+// are released even when the pin step failed (its error kept, theirs
+// chained), so no pin leaks.
 int HostBridge::unpin(std::span<const aw::PinRef> items, std::int64_t visit) {
     OpScope op;
-    return release_frame(visit, items);
+    const int p = pin_held();
+    const int r = release_frame(visit, items);
+    return (p < 0 || r < 0) ? -1 : 0;
 }
 
 // ── Task 6: the leaf kinds' ops (plan P11). Each starts with the pin step
@@ -4009,16 +3811,146 @@ int HostBridge::child_entry(std::int64_t node, std::int64_t list_id, std::int64_
     return handle_of(c.get(), child);
 }
 
+// ── Task 8: the roster's ops (spec R11; our design). Each starts with the
+// pin step, which fills the roster's held slots (THE ROSTER'S HELD SLOTS),
+// then makes the oracle roster's Python calls for that statement. ──
+
+// The slots of the roster running now, with its ship filled; nullptr with
+// SystemError outside a roster.
+RosterSlots* roster_slots() {
+    RosterSlots* s = g_slots;
+    if (s == nullptr || !s->f->ship) {
+        PyErr_SetString(PyExc_SystemError, "aitree: a roster op outside the roster");
+        return nullptr;
+    }
+    return s;
+}
+
+int HostBridge::get_ai(std::int64_t, std::int64_t* root) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    RosterSlots* s = roster_slots();
+    if (s == nullptr) return -1;
+    Frame& f = *s->f;
+    // ai = ship.GetAI() if hasattr(ship, "GetAI") else None
+    {
+        PyObject* probe = nullptr;
+        const int has = lookup_attr(f.ship.get(), c_.n->get_ai, &probe);
+        if (has < 0) return -1;
+        Py_XDECREF(probe);
+        Ref value;
+        if (has) {
+            value = Ref(PyObject_CallMethodNoArgs(f.ship.get(), c_.n->get_ai));
+            if (!value) return -1;
+        } else {
+            value = Ref(Py_NewRef(Py_None));
+        }
+        f.ai = std::move(value);
+    }
+    if (f.ai.get() == Py_None) {
+        *root = -1;
+        return 0;
+    }
+    // The walk's handle for it (R3: TypeError naming a row-less one's type)
+    return handle_of(f.ai.get(), root);
+}
+
+int HostBridge::root_done(std::int64_t, std::int64_t) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    RosterSlots* s = roster_slots();
+    if (s == nullptr) return -1;
+    Frame& f = *s->f;
+    const Names* n = c_.n;
+    // if status == US_DONE (the roster's test, in C) and not getattr(ai,
+    //         "_done_event_fired", False):
+    {
+        Ref fired(getattr_or(f.ai.get(), n->done_fired, Py_False));
+        if (!fired) return -1;
+        const int t = PyObject_IsTrue(fired.get());
+        if (t < 0) return -1;
+        if (t) return 0;
+    }
+    // ai._done_event_fired = True
+    if (PyObject_SetAttr(f.ai.get(), n->done_fired, Py_True) < 0) return -1;
+    // get_ai = getattr(ship, "GetAI", None)
+    // still_installed = (get_ai() is ai) if callable(get_ai) else True
+    // if not still_installed: continue
+    {
+        Ref value(getattr_or(f.ship.get(), n->get_ai, Py_None));
+        if (!value) return -1;
+        f.get_ai = std::move(value);
+    }
+    if (PyCallable_Check(f.get_ai.get())) {
+        bool still_installed;
+        {
+            Ref now(PyObject_CallNoArgs(f.get_ai.get()));
+            if (!now) return -1;
+            still_installed = now.get() == f.ai.get();
+        }  // IS_OP drops the call's result before the jump
+        if (!still_installed) return 0;
+    }
+    // clear = getattr(ship, "ClearAI", None)
+    // if callable(clear): clear()  else: fire_ai_done(ship, ai)
+    {
+        Ref value(getattr_or(f.ship.get(), n->clear_ai, Py_None));
+        if (!value) return -1;
+        f.clear = std::move(value);
+    }
+    if (PyCallable_Check(f.clear.get())) {
+        Ref r(PyObject_CallNoArgs(f.clear.get()));
+        return r ? 0 : -1;
+    }
+    Ref fn(load_global(c_.g, n->fire_ai_done));
+    if (!fn) return -1;
+    PyObject* a[2] = {f.ship.get(), f.ai.get()};
+    Ref r(PyObject_Vectorcall(fn.get(), a, 2, nullptr));
+    return r ? 0 : -1;
+}
+
 // One host entry into the core (`body`, given the bridge and the game time
 // as a double): Python would raise RecursionError on a cyclic tree;
 // Py_EnterRecursiveCall keeps the C stack from overflowing on one through
 // host entries (one level per entry, not Python's) and the core's own
 // depth limit through core-to-core recursion (kDepthError, raised here as
 // RecursionError). A walk nested inside a bridge op returns to
-// Python-running code: what it left in the walk state is pinned (P3).
-// `breakdown`: the roster's read of `_AI_BREAKDOWN` (0 / 1, R15), or -1 to
-// read it here. `gt` nullptr: an entry with no game time (the condition
-// refresh). Owned status (an int), or nullptr with an error.
+// Python-running code: what it left in the walk state is pinned (P3). A
+// walk the core cut short drops the statuses `condition_status` kept for
+// an evaluation it never reached (Task 7 review o6). 0, or -1 with an
+// error.
+template <typename F>
+int enter_core(HostBridge& b, double g, std::int64_t* status, F&& body) {
+    if (Py_EnterRecursiveCall(" in the AI tree walk")) return -1;
+    int r;
+    try {
+        r = body(b, g, status);
+    } catch (const std::bad_alloc&) {
+        trim_visits();
+        PyErr_NoMemory();
+        r = -1;
+    }
+    Py_LeaveRecursiveCall();
+    if (r < 0) {
+        PyObject *et, *ev, *etb;
+        PyErr_Fetch(&et, &ev, &etb);
+        clear_eval_args();
+        PyErr_Restore(et, ev, etb);
+        if (!PyErr_Occurred()) {
+            const char* e = aw::error();
+            PyErr_SetString(std::strcmp(e, aw::kDepthError) == 0 ? PyExc_RecursionError
+                                                                  : PyExc_RuntimeError,
+                            e);
+        }
+        return -1;
+    }
+    if (g_op_depth > 0 && pin_held() < 0) return -1;
+    return 0;
+}
+
+// enter_core with a bridge of its own: `breakdown` the roster's read of
+// `_AI_BREAKDOWN` (0 / 1, R15), or -1 to read it here. `gt` nullptr: an
+// entry with no game time (the condition refresh). Owned status (an int),
+// or nullptr with an error.
 template <typename F>
 PyObject* run_core(const Ctx& c, PyObject* gt, int breakdown, F&& body) {
     // P12: the game time as a double for the core (an int is exact below
@@ -4030,27 +3962,8 @@ PyObject* run_core(const Ctx& c, PyObject* gt, int breakdown, F&& body) {
     }
     HostBridge b(c, gt);
     if (b.init(breakdown) < 0) return nullptr;
-    if (Py_EnterRecursiveCall(" in the AI tree walk")) return nullptr;
     std::int64_t status = 0;
-    int r;
-    try {
-        r = body(b, g, &status);
-    } catch (const std::bad_alloc&) {
-        trim_visits();
-        PyErr_NoMemory();
-        r = -1;
-    }
-    Py_LeaveRecursiveCall();
-    if (r < 0) {
-        if (!PyErr_Occurred()) {
-            const char* e = aw::error();
-            PyErr_SetString(std::strcmp(e, aw::kDepthError) == 0 ? PyExc_RecursionError
-                                                                  : PyExc_RuntimeError,
-                            e);
-        }
-        return nullptr;
-    }
-    if (g_op_depth > 0 && pin_held() < 0) return nullptr;
+    if (enter_core(b, g, &status, std::forward<F>(body)) < 0) return nullptr;
     return PyLong_FromLongLong(status);
 }
 
@@ -4063,6 +3976,158 @@ PyObject* tick_impl(const Ctx& c, PyObject* ai, PyObject* gt, int breakdown) {
     return run_core(c, gt, breakdown, [&](HostBridge& b, double g, std::int64_t* status) {
         return aw::tick(dauntless::combat::mirror(), b, h, g, status);
     });
+}
+
+// The roster: the oracle's `_tick_all_ai_python`, statement for statement,
+// except where it reads Python to decide a skip (Stage 3c Task 10, spec 5.2;
+// Stage 5c Task 8, spec R11, R15; our design). The ships come from the
+// native set index in iter_non_rock_ships' order, its lazy per-set snapshot
+// included (native_roster.h), BY HANDLE (no reference taken);
+// `defensive_cloak.is_defensive(ship)` is the row's def_hiding (Stage 4d
+// Task 3); `ai = ship.GetAI()` is the row's `ai_root` (R11: -1 None, the
+// ship skipped; -2, an AI with no AiNode row, asks GetAI through the
+// `get_ai` op; an overridden GetAI is not seen: the Appc contract); the
+// sleep test and the stamp are doubles (P12) against the cap the prologue
+// computed once (R15: AI_MAX_SLEEP_TICKS, _TICK_SECONDS and _AI_BREAKDOWN
+// are read once per run); `status == US_DONE` is the walk's int against the
+// core's constant, and the tail is the `root_done` op. The frame's `ship` /
+// `ai` are held slots (THE ROSTER'S HELD SLOTS): a ship whose walk makes no
+// bridge op is never referenced, and its path makes no CPython call. A ship
+// with no live row is refused (the no_row count; Stage 3e Task 6): not
+// walked.
+PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
+    namespace cb = dauntless::combat;
+    const Names* n = names();
+    if (n == nullptr) return nullptr;
+    if (manager_sync() < 0) return nullptr;
+    ++g_roster_runs;
+    Frame f;
+    // ── the prologue (R15) ──
+    // if _AI_BREAKDOWN is not None: _AI_TICKS[0] += 1
+    int breakdown = 0;
+    {
+        Ref bd(load_global(g, n->ai_breakdown));
+        if (!bd) return nullptr;
+        breakdown = bd.get() != Py_None ? 1 : 0;
+        if (bd.get() != Py_None) {
+            Ref ticks(load_global(g, n->ai_ticks));
+            if (!ticks) return nullptr;
+            Ref v(PyObject_GetItem(ticks.get(), n->zero));
+            if (!v) return nullptr;
+            Ref v2(PyNumber_InPlaceAdd(v.get(), n->one));
+            if (!v2) return nullptr;
+            if (PyObject_SetItem(ticks.get(), n->zero, v2.get()) < 0) return nullptr;
+        }
+    }
+    // max_sleep = AI_MAX_SLEEP_TICKS; its truth, and the cap
+    // `game_time + max_sleep * _TICK_SECONDS`, once (R15), as doubles (P12)
+    f.max_sleep = Ref(load_global(g, n->max_sleep));
+    if (!f.max_sleep) return nullptr;
+    const int ms = PyObject_IsTrue(f.max_sleep.get());
+    if (ms < 0) return nullptr;
+    const double gt = PyFloat_AsDouble(game_time);
+    if (gt == -1.0 && PyErr_Occurred()) return nullptr;
+    double cap = 0.0;
+    if (ms) {
+        Ref c(cap_of(game_time, f.max_sleep.get(), g));
+        if (!c) return nullptr;
+        cap = PyFloat_AsDouble(c.get());
+        if (cap == -1.0 && PyErr_Occurred()) return nullptr;
+    }
+    const Ctx ctx{g, n};
+    HostBridge b(ctx, game_time);
+    if (b.init(breakdown) < 0) return nullptr;
+    // for ship in iter_non_rock_ships():   (the native set index; the cursor
+    // holds the set order, as the generator's frames held their lists)
+    native_roster::NonRockShips roster;
+    RosterSlots slots;
+    slots.roster = &roster;
+    slots.f = &f;
+    {
+        SlotsScope scope(&slots);
+        for (;;) {
+            std::int64_t handle = -1;  // the ship's row, from the set index
+            if (!roster.next_handle(&handle)) {
+                slots.ship_due = false;
+                if (PyErr_Occurred()) return nullptr;
+                // A row-less ship that left every set mid-walk was passed
+                // over with no object to name: counted as a refused one.
+                if (count_no_row(roster.passed_row_less(), "ship that left every set") < 0)
+                    return nullptr;
+                break;
+            }
+            // `ship` rebound: the new one is the slot's to fill, the previous
+            // one (held only if its walk used Python) released here
+            slots.ship_due = true;
+            f.ship = Ref();
+            // if defensive_cloak.is_defensive(ship): continue  (the row)
+            if (is_defensive(handle)) continue;
+            // No live row: refused, not walked (Stage 3e Task 6; our design),
+            // the log naming its type.
+            const cb::ObjectRow* row = handle >= 0 ? cb::mirror().object(handle) : nullptr;
+            if (row == nullptr) {
+                Ref o(roster.object());
+                if (!o && PyErr_Occurred()) return nullptr;
+                if (count_no_row(1, o ? Py_TYPE(o.get())->tp_name : "ship") < 0) return nullptr;
+                continue;
+            }
+            // if max_sleep:
+            //     due = ship._ai_next_walk_due (the row; NaN reads None)
+            //     if due is not None and game_time < due <= <cap>: continue
+            if (ms) {
+                const double due = row->ai_next_walk_due;
+                if (!std::isnan(due) && gt < due && due <= cap) continue;
+            }
+            // ai = ship.GetAI() if hasattr(ship, "GetAI") else None: the row's
+            // ai_root (R11). The rebinding releases the last walked ship's AI
+            // here, as Python's.
+            slots.ai_due = false;
+            f.ai = Ref();
+            std::int64_t root = cb::mirror().get_ref(handle, cb::Field::ai_root);
+            if (root == cb::kRefUnrepresentable) {
+                aw::note_op(aw::Op::GetAI);
+                if (b.get_ai(handle, &root) < 0) return nullptr;
+            }
+            // if ai is not None:
+            if (root == -1) continue;
+            slots.root = root;
+            slots.ai_due = !f.ai;
+            // _walk_min_due[0] = float("inf"); status = tick_ai(ai, game_time)
+            aw::min_due_reset();
+            std::int64_t status = 0;
+            if (enter_core(b, gt, &status, [&](HostBridge& hb, double t, std::int64_t* st) {
+                    return aw::tick(cb::mirror(), hb, root, t, st);
+                }) < 0)
+                return nullptr;
+            // if max_sleep and "_nslot" in ship.__dict__:
+            //     ship._ai_next_walk_due = min(_walk_min_due[0], <cap>)
+            // (P12: doubles; min(a, b) is b only when b < a). The row as it
+            // is now: re-read through the set index when the walk ran Python
+            // (the ship is then held; a test's forget_rows inside it leaves
+            // no row, which stores nothing), else the yielded handle.
+            if (ms) {
+                const double cur = aw::min_due();
+                const double v = cap < cur ? cap : cur;
+                const std::int64_t h =
+                    f.ship ? native_roster::current_handle(f.ship.get(), handle) : handle;
+                if (h >= 0) {
+                    try {
+                        cb::mirror().set_f(h, cb::Field::ai_next_walk_due, v);
+                    } catch (const std::invalid_argument&) {
+                    }
+                }
+            }
+            // if status == US_DONE and ...: the tail (`root_done`)
+            if (status != aw::kUsDone) continue;
+            aw::note_op(aw::Op::RootDone);
+            if (b.root_done(handle, root) < 0) return nullptr;
+        }
+    }
+    // The cursor's exhaustion released the last set's members, then the set
+    // order (the generators' lists, as FOR_ITER's exhaustion drops them); the
+    // return then clears the frame's locals in index order.
+    f.release();
+    Py_RETURN_NONE;
 }
 
 // A stock kind's handler called by name (aitree_run: ai_driver's `_tick_*`
@@ -4517,6 +4582,8 @@ PyObject* bridge_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (!put("walks", k.walks) || !put("bridge_free_walks", k.bridge_free_walks)) return nullptr;
     for (std::size_t i = 0; i < static_cast<std::size_t>(aw::Op::kCount); ++i)
         if (!put(aw::op_name(static_cast<aw::Op>(i)), k.ops[i])) return nullptr;
+    // The roster's ship-slot fills (THE ROSTER'S HELD SLOTS, Task 8).
+    if (!put("held_ships", g_held_ships)) return nullptr;
     return d.steal();
 }
 

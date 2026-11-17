@@ -2979,12 +2979,86 @@ class ArityCacheField(_OwnedMemo):
         return (held, _method_names[vals[1]], vals[2])
 
 
+class RootNodeList(_OwnedAggregate):
+    """A root AI node's `_focused_preprocessors` / `_active_nodes` (Stage 5c
+    Task 8, spec R10, plan P20; our design): the node handles in list order
+    (`ain_focused` / `ain_active`, Ids) and a set flag, OWNED by the row,
+    which the walk's root end reads and writes in C.
+
+    Read: a fresh `list` of the members (through `aitree_object_of`); a
+    list never set raises AttributeError, so `getattr(root, name, ())` is
+    () as for a missing attribute. Write: any iterable of row-holding AI
+    nodes (anything else raises TypeError at the assignment, nothing
+    written; spec R3); the row takes their handles and the set flag, and
+    `__dict__["<name>_keep"]` is replaced, at the write, by a tuple of the
+    members with the root itself left out (P20: a root lists itself in
+    `_active_nodes`, and that self-reference would leave its death to the
+    cyclic collector). The keep holds the members strongly, as the list
+    did, so a member leaves when the next write drops it. The walk
+    rewrites the row and the keep (aitree.cc store_root_keep, by the same
+    rule) only when the list changed, so a settled walk writes nothing.
+    With no row (or the mirror off) the list sits in __dict__ as written;
+    forget_rows hands it back as a list; a pickle carries the list."""
+
+    def __init__(self, ids_key: str, set_key: str) -> None:
+        super().__init__(list, key=ids_key)
+        self._set_key = set_key
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._keep = name + "_keep"
+
+    def _validate(self, value):
+        try:
+            values = list(value)
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
+        for v in values:
+            if _node_handle(v, "AiNode") is None:
+                raise TypeError(
+                    "%s cannot hold a %s, which has no AiNode row (every "
+                    "member must be an engine.appc.ai.ArtificialIntelligence;"
+                    " spec R3)" % (self._name, type(v).__name__))
+        return values
+
+    def _write(self, obj, h, values) -> None:
+        _h.combat_set_ids(h, _fid(self._key),
+                          [_node_handle(v, "AiNode") for v in values])
+        _h.combat_set_i(h, _fid(self._set_key), 1)
+        obj.__dict__[self._keep] = tuple(v for v in values if v is not obj)
+
+    def _read_view(self, h):
+        if _h.combat_get_scalar(h, _fid(self._set_key),
+                                _push_code("PUSH_INT")) == 0:
+            raise AttributeError(self._name)
+        ids = _h.combat_get_ids(h, _fid(self._key))
+        try:
+            return [_h.aitree_object_of(t) for t in ids]
+        except ValueError as e:
+            # A member's row is gone while the keep should hold it: not a
+            # stale holder (whose ValueError __get__ reads as "no row").
+            raise RuntimeError("%s: %s" % (self._name, e)) from None
+
+    def _read(self, h):
+        return self._read_view(h)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            try:
+                d[self._name] = self._read_view(h)
+            except AttributeError:
+                pass                # never set: nothing to hand back
+        d.pop(self._keep, None)     # __dict__[name] holds them from here
+
+
 class AiRootField(NativeRefField):
     """ShipClass `_ai` (Stage 5c Task 3, spec R11, plan P10): one write
     pushes the root's AiNode handle (`ai_root`: -1 None, -2 an AI with no
-    AiNode row) and `has_ai` (``0 if value is None else 1``), which the AI
-    roster and the defensive-cloak step read (Stage 3c Task 10, Stage 4d
-    Task 3). Every value is representable."""
+    AiNode row), which the AI roster reads (Stage 5c Task 8: -2 asks GetAI
+    through the bridge), and `has_ai` (``0 if value is None else 1``),
+    which the defensive-cloak step reads (Stage 4d Task 3). Every value is
+    representable."""
 
     def __init__(self) -> None:
         super().__init__("AiNode", key="ai_root")

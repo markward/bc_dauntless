@@ -487,6 +487,16 @@ class ArtificialIntelligence:
         float, key="ain_next_update_time")
     _is_active_in_tree = native_combat.OwnedScalar(
         bool, key="ain_is_active_in_tree")
+    # A ROOT's focus and activation lists (Stage 5c Task 8, spec R10, plan
+    # P20; our design): owned by the row too, which the walk's root end
+    # reads and writes in C. A read is a fresh list (AttributeError while
+    # never set); a write stores the members' handles and keeps them alive
+    # in `<name>_keep` (the root itself left out); a member with no AiNode
+    # row is refused at the write (TypeError).
+    _focused_preprocessors = native_combat.RootNodeList(
+        "ain_focused", "ain_focused_set")
+    _active_nodes = native_combat.RootNodeList(
+        "ain_active", "ain_active_set")
 
     # ── Mirrored links and flags (native App layer Stage 5c Task 3) ─────────
     # Fields only Python writes but the walk reads are MIRRORED into the

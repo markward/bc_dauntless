@@ -1,14 +1,20 @@
 """The AI walk's core: the skeleton (native App layer Stage 5c Task 5), the
-leaf kinds (Task 6) and the containers (Task 7). Spec
+leaf kinds (Task 6), the containers (Task 7), and the root lists and roster
+by handle (Task 8). Spec
 docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design.md
-R3, R5, R6, R12, R15; plan rulings P1-P3, P6-P8, P11, P12, P19, P21;
-pre-flight PF1, PF4. Task 6: PlainAI, PreprocessingAI and BuilderAI walk in
-the core, so a settled tree with nothing due makes no bridge op but P21's
-root-list ones (and the root start's release of what those pinned), and a
-due step is one op (P11). Task 7: PriorityListAI, SequenceAI, RandomAI and
-ConditionalAI walk in the core too (a memo hit, a condition read from its
-row and the child lists make no op), a condition with no exact int status
-is read through the bridge (P14), and one with no row raises (P7).
+R3, R5, R6, R10-R12, R15; plan rulings P1-P3, P6-P8, P11, P12, P19, P20;
+pre-flight PF1, PF4, PF6. Task 6: PlainAI, PreprocessingAI and BuilderAI
+walk in the core, and a due step is one op (P11). Task 7:
+PriorityListAI, SequenceAI, RandomAI and ConditionalAI walk in the core too
+(a memo hit, a condition read from its row and the child lists make no
+op), a condition with no exact int status is read through the bridge
+(P14), and one with no row raises (P7). Task 8: the root's
+`_focused_preprocessors` / `_active_nodes` live in its row with a keep
+tuple (R10; the root left out of its own keep, P20), so a settled tree
+with nothing due makes no bridge op at all; the roster reads each ship's
+`ai_root` (R11: GetAI only for an AI with no row, `get_ai`), reads its
+globals once (R15), sends the US_DONE tail to `root_done`, and takes no
+ship reference for a walk that made no op.
 
 The walk's dispatch and root end run in a Python-free core
 (native/src/combat/src/ai_walk.cc) that holds AI rows by handle; every arm
@@ -175,17 +181,19 @@ def test_a_foreign_result_that_is_no_exact_int_raises(monkeypatch):  # P19
 def test_the_bridge_counts_its_ops():
     names = {"walks", "bridge_free_walks", "foreign", "timed",
              "lost_focus", "flush_got_focus", "pending_truncate",
-             "activation_hook", "root_list", "observe_root", "unpin",
+             "activation_hook", "observe_root", "unpin",
              "eval_conditional", "condition_status", "random_draw",
-             "child_entry"}
+             "child_entry", "store_root_keep", "get_ai", "root_done",
+             "held_ships"}
     before = _h.aitree_bridge_counts()
     assert names <= set(before)
     assert "run_kind" not in before        # Task 7: the transitional op is gone
+    assert "root_list" not in before       # Task 8: P21's op is gone
     tick_ai(_CountingNode(), 0.0)
     after = _h.aitree_bridge_counts()
     delta = {k: after[k] - before[k] for k in after}
     assert delta["walks"] == 1 and delta["foreign"] == 1
-    assert delta["root_list"] == 4         # P21: two loads, two stores
+    assert delta["store_root_keep"] == 2   # R10: both lists set the first time
     assert delta["bridge_free_walks"] == 0
 
 
@@ -197,19 +205,14 @@ def test_the_min_due_slot_is_a_double():                              # P12
     ai_driver._walk_min_due_reset()
 
 
-# ── Task 6: the leaf kinds in the core (plan P7, P11, P21) ──────────────────
+# ── Task 6: the leaf kinds in the core (plan P7, P11) ───────────────────────
 
 PS_NORMAL = PreprocessingAI.PS_NORMAL
-#: The walk counters, not ops.
+#: The walk counters, not ops. Since Task 8 (P21's root-list op gone) a
+#: settled walk makes no op at all, `unpin` included (Task 6 review o1);
+#: `unpin` is THE PINS' permanent release op (P3), counted exactly where a
+#: due step's walk makes one.
 _COUNTERS = ("walks", "bridge_free_walks")
-#: P21's root-list op (transitional: Task 8 deletes it).
-_P21 = ("root_list",)
-#: Every op a settled walk may still make before Task 8 (plan P11 ruling):
-#: P21's root-list op, and `unpin`, justified as the root start's release of
-#: the walk-state pins those root-list ops took the walk before (THE PINS,
-#: ai_walk.h; Task 8 then asserts `unpin == 0` on a settled walk). A due
-#: step's own count is pinned exactly where it is asserted.
-_TRANSITIONAL = _COUNTERS + _P21 + ("unpin",)
 
 
 class _Every:
@@ -251,9 +254,9 @@ def test_a_settled_leaf_tree_walk_is_bridge_free():
     d0 = _h.aitree_bridge_counts()
     tick_ai(pre, 0.035)                    # nothing due at 0.035
     d = _delta(d0)
-    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} == {}
-    assert d["walks"] == 2 and d["root_list"] == 4
-    assert d["unpin"] <= 2                 # the root start's two lists only
+    assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
+    assert d["walks"] == d["bridge_free_walks"] == 2
+    assert d["unpin"] == 0
 
 
 def test_a_due_plain_step_is_one_bridge_op():                         # P11
@@ -262,8 +265,11 @@ def test_a_due_plain_step_is_one_bridge_op():                         # P11
     d0 = _h.aitree_bridge_counts()
     tick_ai(leaf, 1.0)
     d = _delta(d0)
-    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} \
-        == {"plain_step": 1}
+    # The step, and the root start's release (THE PINS, P3) of the two
+    # walk-state lists the previous walk's ops pinned (a direct tick_ai
+    # keeps its walk state until the next root walk).
+    assert {k: v for k, v in d.items() if k not in _COUNTERS and v} \
+        == {"plain_step": 1, "unpin": 2}
 
 
 def test_a_due_preprocessing_step_is_one_bridge_op():                 # P11
@@ -273,8 +279,10 @@ def test_a_due_preprocessing_step_is_one_bridge_op():                 # P11
     d0 = _h.aitree_bridge_counts()
     tick_ai(pre, 1.0)
     d = _delta(d0)
-    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} \
-        == {"preprocess_step": 1}
+    # The step, the root start's release of the previous walk's two pinned
+    # lists, and the visit's exit (its locals record, THE VISIT LOCALS).
+    assert {k: v for k, v in d.items() if k not in _COUNTERS and v} \
+        == {"preprocess_step": 1, "unpin": 3}
     assert pre._preprocessing_instance.runs == 2
 
 
@@ -293,10 +301,11 @@ def test_a_not_due_skip_active_keeps_the_focused_childs_focus_with_no_op():
     assert pre._preprocessing_instance.runs == 2
     assert leaf._script_instance.runs == 1
     assert pre._focused_preprocessors == [pre, leaf]
+    _h.aitree_release_walk_state()         # the due walk's pins go now
     d0 = _h.aitree_bridge_counts()
     tick_ai(pre, 1.5)                      # not due: the stored answer
     d = _delta(d0)
-    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} == {}
+    assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
     assert leaf._script_instance.runs == 1
     assert pre._focused_preprocessors == [pre, leaf] and leaf._has_focus
 
@@ -382,7 +391,7 @@ class _Plain(PlainAI):
 
 def test_a_settled_container_tree_walk_is_bridge_free():
     """PriorityList > Conditional (memoised EvalFunc) > Sequence > Plain:
-    once settled, a walk with nothing due makes no op but P21's (Task 7:
+    once settled, a walk with nothing due makes no op (Task 7:
     the containers, the condition reads and the memo hit are the core's)."""
     leaf = PlainAI(None, "leaf")
     leaf._script_instance = _Every(1.0, US_ACTIVE)
@@ -402,8 +411,8 @@ def test_a_settled_container_tree_walk_is_bridge_free():
     d0 = _h.aitree_bridge_counts()
     tick_ai(root, 0.5)
     d = _delta(d0)
-    assert {k: v for k, v in d.items() if k not in _TRANSITIONAL and v} == {}
-    assert d["walks"] == 4 and d["root_list"] == 4
+    assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
+    assert d["walks"] == d["bridge_free_walks"] == 4
     assert root._focused_preprocessors == [leaf]
     assert root._active_nodes == [root, gate, seq, leaf]
 
@@ -465,3 +474,217 @@ def test_the_breakdown_is_read_once_per_roster_run(monkeypatch):
     assert timed == []                     # B's walk used the run's read
     ai_driver.tick_all_ai(1.0)
     assert timed == [a_root, b_root]       # the next run read it on
+
+
+# ── Task 8: the root lists in rows (R10, P20); the roster by handle (R11,
+# R15) ─────────────────────────────────────────────────────────────────────
+
+class _Runs:
+    """A leaf script due every `interval` game seconds, counting its runs
+    and running `then` (once per run) when given."""
+
+    def __init__(self, interval=1.0, then=None):
+        self.interval = interval
+        self.then = then
+        self.runs = 0
+
+    def Update(self):
+        self.runs += 1
+        if self.then is not None:
+            self.then()
+        return US_ACTIVE
+
+    def GetNextUpdateTime(self):
+        return self.interval
+
+
+def _rostered(monkeypatch, *names, sleep=0, then=None, interval=1.0):
+    """A ShipClass per name, each with a PlainAI root running a `_Runs`
+    script (due every `interval`), the whole roster (one set). `sleep`:
+    AI_MAX_SLEEP_TICKS."""
+    from engine.appc.ships import ShipClass
+    from tests.helpers.ai_rows import roster_sets
+    monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", sleep)
+    ships = []
+    for name in names:
+        leaf = PlainAI(None, name + "L")
+        leaf._script_instance = _Runs(interval,
+                                      then.get(name) if then else None)
+        s = ShipClass()
+        s.SetName(name)
+        s.SetAI(leaf)
+        ships.append(s)
+    roster_sets(monkeypatch, [("S", ships)])
+    return ships
+
+
+def _runs(ship):
+    return ship.__dict__["_ai"]._script_instance.runs
+
+
+def _row(node):
+    return _h.combat_dump(node.__dict__["_nslot"])
+
+
+def test_root_lists_read_back_as_fresh_lists_and_deactivate_resets_them():
+    """R10: the lists live in the root's row (ain_focused / ain_active);
+    a read is a fresh list of the members; ships' teardown writes []."""
+    from engine.appc.ships import ShipClass
+    root = _leaf()
+    with pytest.raises(AttributeError):
+        root._active_nodes                 # unset: the oracle's default holds
+    assert getattr(root, "_focused_preprocessors", ()) == ()
+    tick_ai(root, 0.0)
+    a = root._active_nodes
+    b = root._active_nodes
+    assert a == b == [root] and a is not b and type(a) is list
+    assert root._focused_preprocessors == [root]
+    row = _row(root)
+    assert row["ain_active"] == [root.__dict__["_nslot"]]
+    assert row["ain_active_set"] == 1 and row["ain_focused_set"] == 1
+    assert "_active_nodes" not in root.__dict__     # the row is the only copy
+    ShipClass._deactivate_ai_tree(root)
+    assert root._active_nodes == [] and root._focused_preprocessors == []
+
+
+def test_a_root_list_member_with_no_row_raises_at_the_write():
+    root = _leaf()
+    with pytest.raises(TypeError, match="_Duck"):
+        root._active_nodes = [_Duck()]
+    with pytest.raises(AttributeError):
+        root._active_nodes                 # nothing was written
+
+
+def test_the_keep_holds_departed_members_until_the_rewrite():
+    """The keep tuple holds the members strongly, as the list did: a member
+    detached from the tree lives until the next walk's root end rewrites
+    the list (R10: the rewrite is the store statement)."""
+    import gc
+    import weakref
+    leaf = _leaf()
+    root = PriorityListAI(None, "root")
+    root.AddAI(leaf, 0)
+    tick_ai(root, 0.0)
+    _h.aitree_release_walk_state()         # the walk state holds it no more
+    r = weakref.ref(leaf)
+    root.RemoveAI(leaf)
+    del leaf
+    gc.collect()
+    assert r() is not None                 # held by the keep
+    tick_ai(root, 1.0)
+    gc.collect()
+    assert r() is None                     # the rewrite released it
+
+
+def test_a_root_is_not_in_its_own_keep():                              # P20
+    root = _leaf()
+    tick_ai(root, 0.0)
+    assert root._active_nodes == [root]
+    assert root.__dict__.get("_active_nodes_keep") == ()
+    assert root.__dict__.get("_focused_preprocessors_keep") == ()
+
+
+def test_an_unchanged_root_list_asks_for_no_keep():                    # R10
+    leaf = _leaf()
+    root = PriorityListAI(None, "root")
+    root.AddAI(leaf, 0)
+    d0 = _h.aitree_bridge_counts()
+    tick_ai(root, 0.0)
+    assert _delta(d0)["store_root_keep"] == 2      # both lists, first set
+    keep = root.__dict__["_active_nodes_keep"]
+    assert keep == (leaf,)
+    d0 = _h.aitree_bridge_counts()
+    tick_ai(root, 0.5)
+    assert _delta(d0)["store_root_keep"] == 0
+    assert root.__dict__["_active_nodes_keep"] is keep
+
+
+def test_the_roster_reads_ai_root_and_never_calls_get_ai(monkeypatch):
+    """R11: the roster reads the ship's `ai_root` row; GetAI is never
+    called (an override of it is not seen: the Appc contract)."""
+    from engine.appc.ships import ShipClass
+    (ship,) = _rostered(monkeypatch, "A")
+
+    def _no(*_a):
+        raise AssertionError("the roster called GetAI")
+    monkeypatch.setattr(ShipClass, "GetAI", _no)
+    ai_driver.tick_all_ai(0.0)
+    assert _runs(ship) == 1
+
+
+def test_a_non_node_ai_slot_asks_get_ai_then_raises_on_walk(monkeypatch):
+    """R11 -2 (an AI with no AiNode row): the roster asks GetAI through the
+    bridge (`get_ai`), then the walk raises R3's TypeError (P7)."""
+    (ship,) = _rostered(monkeypatch, "A")
+    ship._ai = _Duck()
+    assert _row(ship)["ai_root"] == -2
+    d0 = _h.aitree_bridge_counts()
+    with pytest.raises(TypeError, match="_Duck"):
+        ai_driver.tick_all_ai(0.0)
+    assert _delta(d0)["get_ai"] == 1
+
+
+def test_a_done_root_goes_to_the_root_done_op(monkeypatch):
+    """The oracle's US_DONE tail is one op (`root_done`): the flag, the
+    still-installed check, ClearAI."""
+    (ship,) = _rostered(monkeypatch, "A")
+    root = ship.__dict__["_ai"]
+    root._status = ai_driver.US_DONE
+    d0 = _h.aitree_bridge_counts()
+    ai_driver.tick_all_ai(0.0)
+    assert _delta(d0)["root_done"] == 1
+    assert root._done_event_fired is True and ship.GetAI() is None
+
+
+def test_the_spy_still_sees_each_walk_once(monkeypatch):
+    """P6: the native roster calls no GetAI, so the roster-walk spy
+    (tests/helpers/ai_walk_spy.py) hears the walk observer instead."""
+    from tests.helpers import ai_walk_spy
+    (ship,) = _rostered(monkeypatch, "A")
+    seen = []
+    ai_walk_spy.watch_roster_walks(monkeypatch, [ship], seen.append)
+    ai_driver.tick_all_ai(0.0)
+    ai_driver.tick_all_ai(1 / 60)
+    assert seen == [ship, ship]
+
+
+def test_prologue_globals_are_read_once_per_roster(monkeypatch):
+    """R15: `_TICK_SECONDS` (with AI_MAX_SLEEP_TICKS and _AI_BREAKDOWN) is
+    read once, in the roster's prologue: A's script changing it mid-run is
+    not seen by B's stamp in that run, and is from the next run on."""
+    monkeypatch.setattr(ai_driver, "_TICK_SECONDS", 1 / 60)
+
+    def bump():
+        ai_driver._TICK_SECONDS = 1.0
+    a, b = _rostered(monkeypatch, "A", "B", sleep=4, then={"A": bump},
+                     interval=100.0)
+    ai_driver.tick_all_ai(0.0)             # A's step bumps it mid-run
+    assert _runs(a) == _runs(b) == 1
+    assert a._ai_next_walk_due == pytest.approx(4 / 60)    # the cap wins
+    assert b._ai_next_walk_due == pytest.approx(4 / 60)    # the run's read
+    ai_driver.tick_all_ai(1.0)             # past both stamps: walked
+    assert _runs(a) == _runs(b) == 1       # nothing due
+    assert a._ai_next_walk_due == pytest.approx(5.0)       # 1.0 + 4 * 1.0
+    assert b._ai_next_walk_due == pytest.approx(5.0)
+
+
+def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):
+    """R11: a ship whose walk makes no bridge op is never referenced by the
+    roster (`held_ships`, the roster's ship-slot fills), and the settled
+    tick makes no op at all (Task 6 review o1: no `unpin` either)."""
+    import sys
+    ships = _rostered(monkeypatch, "A", "B")
+    ai_driver.tick_all_ai(0.0)             # the due steps, the edges
+    d0 = _h.aitree_bridge_counts()
+    ai_driver.tick_all_ai(1 / 60)          # nothing due: settled
+    d = _delta(d0)
+    assert [_runs(s) for s in ships] == [1, 1]
+    assert {k: v for k, v in d.items() if k not in _COUNTERS and v} == {}
+    assert d["walks"] == d["bridge_free_walks"] == 2
+    assert d.get("held_ships", -1) == 0
+    n = [sys.getrefcount(s) for s in ships]
+    ai_driver.tick_all_ai(2 / 60)
+    assert [sys.getrefcount(s) for s in ships] == n
+    d0 = _h.aitree_bridge_counts()
+    ai_driver.tick_all_ai(1.0)             # both due: both walks use Python
+    assert _delta(d0).get("held_ships", -1) == 2

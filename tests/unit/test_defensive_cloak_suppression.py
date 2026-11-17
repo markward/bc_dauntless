@@ -26,7 +26,7 @@ def test_defensive_ship_sdk_ai_is_suppressed(monkeypatch):
     ship.SetAI(ai)
 
     # The roster's walks of this ship, seen where the roster makes them
-    # (tests/helpers/ai_walk_spy.py: its GetAI call before each root walk).
+    # (tests/helpers/ai_walk_spy.py: each root walk's dispatch).
     seen = []
     ai_walk_spy.watch_roster_walks(monkeypatch, [ship], seen.append)
 

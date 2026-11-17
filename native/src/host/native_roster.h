@@ -20,13 +20,16 @@
 //    the generator's isinstance tests were (the motion cursor reads a set's
 //    rows when it reaches the set; the AI walk runs Python between every two
 //    ships, so this one does not).
-//  - a yielded ship is OWNED (a new reference, taken in next(): the roster
-//    calls Python for it); no other member is (Stage 3e Task 7, spec
-//    2026-11-14-native-app-stage3e-close section 5.4; our design). A member
-//    that left every set since its set was reached is found through
-//    native_combat._registry by its handle; one collected meanwhile is
-//    passed over (its AI needs Python; the ruling), as is a row-less one
-//    (the registry never had it; counted: passed_row_less).
+//  - a ship yielded by next() is OWNED (a new reference); no other member
+//    is (Stage 3e Task 7, spec 2026-11-14-native-app-stage3e-close section
+//    5.4; our design). Since Stage 5c Task 8 (spec R11, plan PF6) the AI
+//    roster walks by HANDLE: next_handle() yields the ship's handle with no
+//    reference taken, and object() fetches the ship it last yielded, only
+//    when that ship's walk enters the bridge (the roster's held slots,
+//    aitree.cc). A member that left every set since its set was reached is
+//    found through native_combat._registry by its handle; one collected
+//    meanwhile is passed over (its AI needs Python; the ruling), as is a
+//    row-less one (the registry never had it; counted: passed_row_less).
 // The AI walk runs arbitrary SDK Python between two next() calls; no key is
 // trusted across one without the index record's serial.
 #pragma once
@@ -51,6 +54,19 @@ public:
     // call's set-manager sync, or finding a member that left every set,
     // raised (the error set). Throws std::bad_alloc only.
     PyObject* next(std::int64_t* handle);
+
+    // As next(), but no reference is taken (Stage 5c Task 8, R11): true
+    // with the ship's handle in `*handle` (-1 for a row-less ship); false
+    // once no set is left (no error set) or on an error (set). A member that
+    // left every set since its set was reached is looked up in the registry
+    // (a Python call) to pass a collected one over, and not kept.
+    bool next_handle(std::int64_t* handle);
+
+    // The ship next_handle() last yielded, a NEW reference: the set index's
+    // member while its record is the one the snapshot saw (no Python call),
+    // else the registry's by handle. nullptr with no error when it is gone
+    // (collected, or row-less and out of every set), or with the error set.
+    PyObject* object();
 
     // Members passed over because they left every set since their set was
     // reached and had no handle (a row-less ship: the registry never had

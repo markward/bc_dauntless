@@ -323,6 +323,10 @@ constexpr FieldInfo kInfo[] = {
     {"ain_arity_method_id", Kind::AiNode, FieldType::I},
     {"ain_arity", Kind::AiNode, FieldType::I},
     {"ain_select_latched", Kind::AiNode, FieldType::I},
+    {"ain_focused", Kind::AiNode, FieldType::Ids},
+    {"ain_focused_set", Kind::AiNode, FieldType::I},
+    {"ain_active", Kind::AiNode, FieldType::Ids},
+    {"ain_active_set", Kind::AiNode, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -890,6 +894,8 @@ int64_t* iptr(AiNodeRow& r, Field f) {
         case Field::ain_arity_method_id: return &r.ain_arity_method_id;
         case Field::ain_arity: return &r.ain_arity;
         case Field::ain_select_latched: return &r.ain_select_latched;
+        case Field::ain_focused_set: return &r.ain_focused_set;
+        case Field::ain_active_set: return &r.ain_active_set;
         default: return nullptr;
     }
 }
@@ -913,6 +919,8 @@ std::vector<int64_t>* idptr(AiNodeRow& r, Field f) {
         case Field::ain_ais_priority: return &r.ain_ais_priority;
         case Field::ain_conditions: return &r.ain_conditions;
         case Field::ain_memo_key: return &r.ain_memo_key;
+        case Field::ain_focused: return &r.ain_focused;
+        case Field::ain_active: return &r.ain_active;
         default: return nullptr;
     }
 }
@@ -1325,7 +1333,8 @@ void Mirror::set_ids(int64_t h, Field f, const std::vector<int64_t>& ids) {
             if (v[i] != kRefUnrepresentable && v[i] != -1 &&
                 (v[i] < 0 || static_cast<Kind>((v[i] >> 60) & 7) != Kind::Ammo))
                 bad("list entry is not an Ammo handle", f);
-    } else if (f == Field::ain_ais) {
+    } else if (f == Field::ain_ais || f == Field::ain_focused ||
+               f == Field::ain_active) {
         entries_are(Kind::AiNode);
     } else if (f == Field::ain_conditions) {
         entries_are(Kind::Condition);

@@ -219,7 +219,10 @@ def test_every_due_time_gate_in_the_driver_records_its_due_time():
 
 _AITREE_CC = (pathlib.Path(__file__).resolve().parents[2]
               / "native" / "src" / "host" / "aitree.cc")
-_NOTE_DUE_CALLS = ("note_due_attr_stmt(", "note_due_value(", "note_due_ret_test(")
+# The host's note-due helpers (the core's `_note_due_ret` twin lives in
+# native/src/combat/src/ai_walk.cc since Stage 5c Task 7: its gates compare
+# C doubles, which this Py_LT/LE/GT/GE scan does not look at).
+_NOTE_DUE_CALLS = ("note_due_attr_stmt(", "note_due_value(")
 _COMPARE_OPS = ("Py_LT", "Py_LE", "Py_GT", "Py_GE")
 
 

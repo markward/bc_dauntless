@@ -68,8 +68,9 @@
 //                                         miss, non-DamageableObject and
 //                                         row-less ships included)
 //   aitree_bridge_counts() -> dict        the walk core's walks, its
-//                                         bridge-free walks and each bridge
-//                                         op's count (Stage 5c; tests)
+//                                         bridge-free walks, each bridge
+//                                         op's count and the roster's
+//                                         `held_ships` (Stage 5c; tests)
 //   aitree_set_walk_observer(fn_or_None)  the TEST-ONLY walk observer
 //                                         (Stage 5c P6; below)
 //   aitree_constants() -> dict            the core's US_* / PS_* /
@@ -147,11 +148,26 @@
 // (presence, id()), TGCondition `_status` (with an exact-int flag) and
 // ShipClass `_ai` (ai_root with has_ai) -- are MIRRORED into the rows: the
 // __dict__ stays the truth and every write pushes (the descriptors; an
-// in-place list edit in ai.py calls push_field). Since Task 5 the walk
-// core reads `_ship` (ain_ship) from the row, as it reads the row's kind;
-// the per-kind handlers still read the rest through Python (Tasks 6-8 move
-// them into the core, by handle). A write the walk makes (RandomAI
-// `_current_child`) is PyObject_SetAttr, so it pushes.
+// in-place list edit in ai.py calls push_field). The walk core reads them
+// from the rows (Task 5 `_ship`, Task 6 the leaf kinds' fields, Task 7 the
+// containers'), and the roster reads `ai_root` (Task 8). A write the walk
+// makes (RandomAI `_current_child`) is PyObject_SetAttr, so it pushes.
+//
+// THE ROOT LISTS (Stage 5c Task 8; spec R10, plan P20; our design). A
+// root's `_focused_preprocessors` / `_active_nodes` are OWNED by its row
+// (ain_focused / ain_active, AiNode handles, with a set flag;
+// native_combat.RootNodeList): a read is a fresh list (AttributeError while
+// never set, so the oracle's `getattr(root, name, ())` default holds), a
+// write takes row-holding nodes only (TypeError otherwise) and replaces
+// `<name>_keep` in the instance dict with a tuple of the members, the root
+// itself left out (P20: a root lists itself in `_active_nodes`). The walk's
+// root end reads the row and, when the reached list differs from the row
+// as it is at the store (or the list was never set), writes the row and
+// asks the `store_root_keep` op, which replaces the keep by the same rule
+// (the old tuple released there, at the store statement). An unchanged
+// list writes and asks nothing, so a settled walk makes no op.
+// `ships._deactivate_ai_tree` writes [] through the descriptor; the AI
+// inspector and the oracle read and write through it (R16).
 //
 // THE NATIVE MEMOS AND THE SELECTTARGET LATCH (Stage 5c Task 4; spec R8,
 // R14; plan P14; pre-flight PF3, PF10; our design). The EvalFunc memo
@@ -216,10 +232,12 @@
 // held: a NotStock node's `_DISPATCH_BY_TYPE` handler (`foreign`), the breakdown's
 // `_timed_dispatch` (`timed`), LostFocus (`lost_focus`), the GotFocus flush
 // (`flush_got_focus`), `_on_activated` / `_on_deactivated`
-// (`activation_hook`), the root's `_focused_preprocessors` /
-// `_active_nodes` read and write (`root_list`, P21: transitional until Task
-// 8), the pending list's truncation, the TEST-ONLY observer and the pin
-// release. A node reached by the walk is fetched by its handle through THE
+// (`activation_hook`), the root list's keep (`store_root_keep`, Task 8; P21's
+// transitional `root_list` op is gone), the pending list's truncation, the
+// TEST-ONLY observer and the pin release (`unpin`, which takes the pin step
+// first, as every op does: Task 7 review o4). The roster's own arms are two
+// more (Task 8): `get_ai` and `root_done` (THE ROSTER BY HANDLE below). A
+// node reached by the walk is fetched by its handle through THE
 // ROW TABLE; an object reached with no AiNode row (a duck-typed double, a
 // node after forget_rows) raises TypeError naming its type (spec R3, P7).
 //
@@ -349,11 +367,33 @@
 // GotFocus in arrival (`_pending_got_focus`) order (the flush op only when
 // the pending list is non-empty), SetInactive in the previous
 // `_active_nodes` order, SetActive in reached order. The `{id(n) for n in
-// reached}` sets are membership tests by handle. The root's lists are read
-// as handles and written as Python lists (`list(reached)`) through the
-// `root_list` op (P21) until Task 8; `ships._deactivate_ai_tree` resets
-// them and the AI inspector reads them. Every LostFocus / GotFocus is
-// called as a script step (below).
+// reached}` sets are membership tests by handle. The root's lists are its
+// row's (THE ROOT LISTS above); `ships._deactivate_ai_tree` resets them and
+// the AI inspector reads them, both through the descriptor. Every
+// LostFocus / GotFocus is called as a script step (below).
+//
+// THE ROSTER BY HANDLE (Stage 5c Task 8; spec R11, R15, plan P10, P12,
+// PF6; our design). `aitree_tick_all` reads its globals once, in its
+// prologue (`_AI_BREAKDOWN` and `_AI_TICKS`, `AI_MAX_SLEEP_TICKS` and its
+// truth, `_TICK_SECONDS` into the cap `game_time + max_sleep *
+// _TICK_SECONDS`, the game time as a double), then walks the native set
+// index BY HANDLE (native_roster.h next_handle: no reference taken). Per
+// ship, from rows only: the defensive skip, the live-row refusal, the
+// sleep test (`game_time < due <= cap` as doubles), and `ai =
+// ship.GetAI()` as the row's `ai_root` (P10; -1 None, skipped; -2, an AI
+// with no AiNode row, asks GetAI through the `get_ai` op, whose answer
+// raises R3's TypeError naming its type). The root walk is the core's,
+// with the roster's own bridge; the stamp `min(_walk_min_due, cap)` is a
+// double into the row; `status == US_DONE` is the walk's int against the
+// core's constant (R15), and the oracle's tail (`_done_event_fired`, the
+// still-installed GetAI check, ClearAI or `fire_ai_done`) is the
+// `root_done` op. THE ROSTER'S HELD SLOTS: the frame's `ship` and `ai`
+// locals are filled only by the first bridge op of that ship's walk (or a
+// roster op), from the roster's object() and THE ROW TABLE, and released
+// where the oracle rebinds them: `ship` at the next ship yielded, `ai` at
+// the next ship that reaches the GetAI statement. A ship whose walk makes
+// no bridge op is never referenced, and its path makes no CPython call
+// (`aitree_bridge_counts()["held_ships"]` counts the fills).
 //
 // THE ACTIVATION EDGE (Stage 5a Task 6c; since Stage 5c Task 5 in the core,
 // from the row; spec §2 item 6, R1; our design). `node.SetActive()` /
@@ -465,7 +505,9 @@
 // throughout; nothing borrowed is held across a Python call.
 //
 // FRAME-LOCAL LIFETIMES (a standing rule for every native walker function):
-// each Python local (ship, due, ai, status, get_ai, clear) is an owned slot
+// each Python local (the roster's max_sleep, ship, ai, get_ai, clear; its
+// `due` and `status` are C values since Stage 5c Task 8, and `ship` / `ai`
+// held slots, THE ROSTER BY HANDLE) is an owned slot
 // at function scope that keeps its object until the statement rebinding that
 // name, the new object stored before the old one is released (STORE_FAST's
 // order); the iterator drops at loop exhaustion and the locals in
@@ -484,15 +526,33 @@
 //    one of those names in ai_driver is ignored natively (Python would call
 //    the shadow). Nothing defines one.
 //  - The roster (native App layer Stage 3c Task 10, spec 2026-11-14 5.2;
-//    our design) imports nothing and calls neither iter_non_rock_ships nor
-//    defensive_cloak.is_defensive: the ships come from the native set index
-//    (native_roster.h), the hiding ships from their rows' def_hiding
-//    (Stage 4d Task 3), and a ship whose row's has_ai is 0 is skipped
-//    as `ai = None` would skip it, with no GetAI call. So a patched or
-//    wrapped iter_non_rock_ships / is_defensive, a non-ShipClass object, or
-//    an overridden GetAI answering an AI for a ship with an empty slot, is
-//    not seen (the Appc contract); the oracle still calls all three. A ship
-//    with an AI (or with no row) still has its GetAI called, as before.
+//    Stage 5c Task 8, spec R11; our design) imports nothing and calls
+//    neither iter_non_rock_ships nor defensive_cloak.is_defensive, nor
+//    GetAI: the ships come from the native set index (native_roster.h), the
+//    hiding ships from their rows' def_hiding (Stage 4d Task 3), and the AI
+//    from the ship's `ai_root` row; only an AI with no AiNode row (-2) is
+//    asked of GetAI (`get_ai`). So a patched or wrapped
+//    iter_non_rock_ships / is_defensive, a non-ShipClass object, or an
+//    overridden GetAI (on the class or the instance), is not seen (the Appc
+//    contract); the oracle still calls all three. The roster's
+//    still-installed check after a tree ends US_DONE still calls GetAI, as
+//    the oracle does.
+//  - The roster's globals (Stage 5c Task 8, spec R15): `_TICK_SECONDS` (and
+//    with it the cap) is read once per roster run, in its prologue, as
+//    `AI_MAX_SLEEP_TICKS` and `_AI_BREAKDOWN` are; the oracle reads
+//    `_TICK_SECONDS` at each ship's sleep test and stamp. A script changing
+//    it mid-run is seen from the next run on, by every ship of that run,
+//    the walked ship's own stamp included. The sleep test and the stamp are
+//    double arithmetic (P12): a game time or cap that is no float is
+//    converted once (an int is exact below 2**53), and `status ==
+//    US_DONE` reads the core's constant, not the module global (pinned
+//    equal, R15).
+//  - The roster's held slots (Stage 5c Task 8, spec R11): a ship whose walk
+//    makes no bridge op is never referenced by the roster (the oracle's
+//    `ship` / `ai` locals held it and its root from the yield / GetAI
+//    statement on); no Python runs while it is not, so only a C-level
+//    count could tell. A ship whose walk does use Python is fetched at that
+//    walk's first op (the set index's member, else the registry's).
 //  - Likewise `tuple`, `int`, `any`, `all`, `type` and `Exception` in S2:
 //    the builtins' own operations (PySequence_Tuple, PyNumber_Long, ...),
 //    never a module-level shadow.
@@ -528,11 +588,10 @@
 //    * the game time must convert to a float at each host entry (P12; an
 //      int is exact below 2**53), and the min-due slot is a double, so an
 //      int due time reads back as a float;
-//    * the root's `_focused_preprocessors` / `_active_nodes` are read once,
-//      as handles, at the reconciler's statement (P21): an in-place edit of
-//      that list by a LostFocus / SetInactive hook during the loop is not
-//      seen (Python's iterator would see it); a rebinding is not seen by
-//      either;
+//    * (gone, Task 8) the root's `_focused_preprocessors` / `_active_nodes`
+//      are read once, at the reconciler's statement, from the row: both
+//      walkers iterate a fresh list (the descriptor's read), so a hook's
+//      write during the loop is seen by neither;
 //    * the ship is not pinned (an Object row has no handle -> object table
 //      here): Python's `_ooa_cache[0]` kept the walk's last ship until the
 //      NEXT root walk's start (or release_root_scratch). Natively a node's
@@ -543,8 +602,14 @@
 //      row free deferred to the drain);
 //    * a walk that made no bridge op pinned nothing: a node held only by
 //      the walk state after such a walk is not kept alive until the next
-//      root walk (Python's lists would keep it). Until Task 8 every root
-//      walk makes ops (`root_list`, P21).
+//      root walk (Python's lists would keep it). Since Task 8 a settled
+//      walk makes no op (the root lists are rows), so this is live.
+//  - The root lists (Stage 5c Task 8, spec R10, P20): a member with no
+//    AiNode row is refused at the write (TypeError), where Python stored
+//    anything and its root end raised at the read; the keep leaves the
+//    root itself out, so a root's own list no longer keeps it alive (both
+//    walkers write through the descriptor, so they agree); an unchanged
+//    list is not rewritten, so the keep is not a new (equal) tuple.
 //  - The owned node scalars (Stage 5c Task 2) are read and written by
 //    handle with no attribute lookup. A subclass property or class
 //    attribute of one of those names is refused at construction
@@ -579,9 +644,11 @@
 //      row's range is Python's subscript (`child_entry`); a negative index
 //      reads from the end, as Python's;
 //    * the frame's `eval_fn` local is not held across the contained AI's
-//      tick: a script rebinding the EvalFunc mid-walk releases the old
-//      function at the rebinding, not at the frame's return (a function's
-//      own release runs no finaliser), and `args` holds no Python object
+//      tick: a script rebinding the EvalFunc mid-walk drops the frame's
+//      hold at the rebinding, not at the frame's return; the old function
+//      is still held by the node's `_evalfn_memoisable` verdict (and the
+//      memo's keep) until the node's next evaluation, so its release is not
+//      observable there (Task 7 review o3), and `args` holds no Python object
 //      but the statuses the bridge read for non-exact conditions, released
 //      when the EvalFunc returns rather than at the frame's return (the
 //      `c*` status probes that pinned it are gone, PF1);

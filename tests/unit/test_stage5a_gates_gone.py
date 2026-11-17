@@ -270,11 +270,14 @@ def test_a_rowless_reached_node_raises_type_error(monkeypatch):
     with pytest.raises(TypeError, match="_Foreign"):
         ai_driver.tick_ai(node, 0.0)
     assert node.calls == []
-    # In a root's previous active list (read by the root end) too.
+    # A root's list (read by the root end) refuses one at the write since
+    # Stage 5c Task 8 (R10: the list is AiNode handles in the root's row),
+    # so the root end never meets one.
     root = _leaf(name="root")
-    root._active_nodes = [node]
     with pytest.raises(TypeError, match="_Foreign"):
-        ai_driver.tick_ai(root, 1.0)
+        root._active_nodes = [node]
+    assert ai_driver.tick_ai(root, 1.0) == US_ACTIVE
+    assert root._active_nodes == [root]
     assert node.calls == []
 
 

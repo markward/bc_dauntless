@@ -1,10 +1,12 @@
 // The AI walk's core (native App layer Stage 5c, spec
 // docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design.md
-// R5, R6, R12, R15; plan docs/superpowers/plans/2026-11-16-native-app-stage5c-
-// node-table.md P1-P3, P6-P8, P11, P12, P14, P19, P21). Task 5: the
-// skeleton; Task 6: the leaf kinds (PlainAI, PreprocessingAI, BuilderAI);
-// Task 7: the containers (PriorityListAI, SequenceAI, RandomAI,
-// ConditionalAI) and the condition evaluation (R7, R8).
+// R5, R6, R10-R12, R15; plan docs/superpowers/plans/2026-11-16-native-app-
+// stage5c-node-table.md P1-P3, P6-P8, P11, P12, P14, P19, P20). Task 5:
+// the skeleton; Task 6: the leaf kinds (PlainAI, PreprocessingAI,
+// BuilderAI); Task 7: the containers (PriorityListAI, SequenceAI, RandomAI,
+// ConditionalAI) and the condition evaluation (R7, R8); Task 8: the root's
+// lists in its row (R10) and the roster's ops (R11). P21's transitional
+// `root_list` op is gone.
 //
 // This library has NO Python include path (native/src/combat/CMakeLists.txt):
 // a Python call here does not compile. The core holds AI rows by HANDLE only
@@ -118,14 +120,19 @@
 //    `_dispatch_ai` calls `ai.GetShip()`: at every dispatch of a node (the
 //    test harness's walk marker is the ROOT's GetShip; it filters).
 //  - The root end: the focus reconcile reads the root's previous focus list
-//    through `root_list(Focused, load)` (P21, gone in Task 8), sends each
-//    departure to `lost_focus`, and stores the reached list through
-//    `root_list(Focused, store)`; `flush_got_focus` only when the bridge's
-//    pending list is non-empty (P2: its length is a C count, no Python);
-//    the activation reconcile reads `root_list(Active, load)`, tests and
+//    from its row (`ain_focused`, R10; unset reads empty, the oracle's
+//    `getattr(root_ai, name, ())`), sends each departure to `lost_focus`,
+//    and stores the reached list into the row; `flush_got_focus` only when
+//    the bridge's pending list is non-empty (P2: its length is a C count,
+//    no Python); the activation reconcile reads `ain_active`, tests and
 //    stores each node's `ain_is_active_in_tree` row (a departure clears it,
 //    a reached node sets it) and calls `activation_hook` on an EDGE only,
-//    then `root_list(Active, store)`. Each reconciler's `reached` argument is
+//    then stores the reached-all list. A store compares the row as it is
+//    then (a hook may have rewritten it) with the list: unchanged (and
+//    set), it writes nothing and asks nothing; else it writes the row and
+//    asks `store_root_keep` (R10: an arrival or a departure is an edge,
+//    which calls Python anyway, so a settled walk allocates nothing and
+//    makes no op). Each reconciler's `reached` argument is
 //    the walk-state list as its statement starts: a root walk nested in the
 //    root end (a hook calling tick_ai) replaces the walk state, so the
 //    outer root's LATER statements read the inner walk's lists, while a
@@ -187,7 +194,7 @@ enum class NodeKind : int64_t {
 enum class RootList : int { Focused = 0, Active = 1 };
 enum class Op : int {
     Foreign, Timed, LostFocus, FlushGotFocus, PendingTruncate,
-    ActivationHook, RootList, ObserveRoot, Unpin,
+    ActivationHook, ObserveRoot, Unpin,
     /* Task 6 */ QueueGotFocus, PlainStep, PreprocessStep,
     SelectTargetInit, ArityProbe, ActivateBuilder,
     /* Task 7 */ EvalConditional, ConditionStatus, RandomDraw, ChildEntry,
@@ -231,17 +238,21 @@ public:
     virtual size_t pending_len() const = 0;          // P2: no Python
     virtual int pending_truncate(size_t n) = 0;      // PF4: del _pending_got_focus[n:]
     virtual int activation_hook(int64_t node, bool activated) = 0;  // _on_(de)activated
-    // P21 (gone in Task 8): load = getattr(root, name, ()) into *handles
-    // (each a node's handle; a row-less member raises R3's TypeError);
-    // store = setattr(root, name, list(handles)).
-    virtual int root_list(int64_t root, RootList which, bool store,
-                          std::vector<int64_t>* handles) = 0;
+    // R10 (Task 8): the root's row list `which` (ain_focused / ain_active)
+    // was just rewritten by the core -- its content or order changed, or it
+    // was never set: `<name>_keep` in the root's instance dict replaced by a
+    // tuple of the row's members, the root itself left out (P20). The old
+    // tuple is released here, at the store statement, as the descriptor's
+    // write releases it.
+    virtual int store_root_keep(int64_t root, RootList which) = 0;
     virtual int observe_root(int64_t node) = 0;      // TEST-ONLY observer (P6)
     // P3: release one pin of each item, in span order. `visit` (a node, or
     // -1): first release that node's visit record, the top one (THE VISIT
     // LOCALS) -- its locals before `contained` in co_varnames order, then
     // the items, then its remaining locals; a top record of another node is
-    // SystemError (-1). Else 0.
+    // SystemError (-1). Else 0. Like every op it first takes the pin step
+    // (Task 7 review o4), so what the core holds unpinned (a loop's list,
+    // the retain finds) is pinned before a release can run a finaliser.
     virtual int unpin(std::span<const PinRef> items, int64_t visit) = 0;
     virtual bool breakdown() const = 0;              // `_AI_BREAKDOWN is not None` (R15)
     virtual bool observing() const = 0;              // the observer is set (P6)
@@ -313,6 +324,18 @@ public:
     // `ai._ais[index]` (IndexError past the end, a negative index from it).
     virtual int child_entry(int64_t node, int64_t list_id, int64_t index, int64_t* child,
                             bool* end) = 0;
+
+    // ── Task 8: the roster's ops (R11; made by the host's roster in
+    // aitree.cc, counted through note_op). `ship` is the roster's ship (an
+    // Object handle). ──
+    // `ai_root` is -2 (an AI with no AiNode row): `ai = ship.GetAI() if
+    // hasattr(ship, "GetAI") else None`; *root -1 for None, else the AI's
+    // handle (R3's TypeError naming a row-less one's type, P7).
+    virtual int get_ai(int64_t ship, int64_t* root) = 0;
+    // The oracle's US_DONE tail for root `root`: `if not getattr(ai,
+    // "_done_event_fired", False)`, the flag, the still-installed check
+    // through the ship's GetAI, then ClearAI (else `fire_ai_done`).
+    virtual int root_done(int64_t ship, int64_t root) = 0;
 };
 
 struct Counts {
@@ -376,6 +399,9 @@ void mark_captured();
 size_t captured_visits();
 
 const Counts& counts();
+// One op counted (aitree_bridge_counts): the core counts its own; the
+// host's roster counts `get_ai` and `root_done` (Task 8).
+void note_op(Op op);
 // The core's own error (a -1 with no Python error pending), or "".
 const char* error();
 

@@ -862,27 +862,41 @@ def test_scheduler_min_keeps_the_noted_due_on_a_tie():
     assert stamp["walk_due"] == ("f", (1.0).hex()), stamp["walk_due"]
 
 
+class _GateRoot(_ai().ArtificialIntelligence):
+    """A foreign root (NotStock, dispatched through `_DISPATCH_BY_TYPE`;
+    Stage 5c P7) over a real tree, which its handler walks (a nested
+    tick_ai) unless the scene raises first. Its `_contained_ai` is a plain
+    attribute (no base-class descriptor), so the harness instruments the
+    tree under it."""
+
+    def __init__(self, contained):
+        super().__init__()
+        self._contained_ai = contained
+
+
 def _roster_escape_scene(mp):
-    """Exceptions escaping the roster itself: GetAI raising for the second
-    ship, a ClearAI raising after US_DONE. Each skips the stamp (where
-    reached) and every later ship for that tick. (The roster calls no Python
-    is_defensive since Stage 3c Task 10, so nothing there can raise.)"""
+    """Exceptions escaping the roster itself: B's root walk raising (its
+    foreign handler, once), a ClearAI raising after US_DONE. Each skips the
+    stamp (where reached) and every later ship for that tick. (The roster
+    calls no Python is_defensive since Stage 3c Task 10, and no GetAI since
+    Stage 5c Task 8 -- it reads `ai_root` -- so neither can raise there; the
+    first raise was GetAI's before Task 8.)"""
+    drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
-    for s in (a, b, c):
+    for s in (a, c):
         _install(s, _plist(s, s.GetName() + "Root",
                            (1, _leaf(s, s.GetName() + "L", interval=0.0))))
     clock = {"i": 0}
-    real_get = b.GetAI
     raised = []
 
-    def get_ai():
-        # Once: the roster's call (the harness's own reads come before the
-        # tick's clock moves, or after the raise).
+    def handler(ai, game_time):
         if clock["i"] == 6 and not raised:
             raised.append(1)
-            raise _Boom("GetAI")
-        return real_get()
-    b.GetAI = get_ai
+            raise _Boom("walk")
+        return drv.tick_ai(ai._contained_ai, game_time)
+    mp.setitem(drv._DISPATCH_BY_TYPE, _GateRoot, handler)
+    _install(b, _GateRoot(_plist(b, "BRoot",
+                                 (1, _leaf(b, "BL", interval=0.0)))))
     seq = _ai().SequenceAI_Create(a, "AOnce")
     seq.SetLoopCount(1)
     seq.AddAI(_leaf(a, "AFinal", done_after=1))
@@ -905,7 +919,7 @@ def _roster_escape_scene(mp):
 def test_scheduler_exceptions_escaping_the_roster():
     rec = awd.run_walk_diff(_roster_escape_scene, 14)
     escaped = [e[2] for e in rec.log() if e[0] == "escaped"]
-    assert escaped == ["GetAI", "ClearAI"], escaped
+    assert escaped == ["walk", "ClearAI"], escaped
     c_walked = awd.walked_ticks(rec, "C")
     assert 6 not in c_walked and 9 not in c_walked
     assert 3 in c_walked and 7 in c_walked
@@ -916,8 +930,9 @@ def test_scheduler_exceptions_escaping_the_roster():
 # The roster is read from the native set index, and the rock, defensive-cloak,
 # no-AI and sleep skips are decided in C++: in the roster, a skipped ship
 # costs no Python call. The tick's only Python is ai_driver's forwarder (the
-# set-manager check is native too); an awake ship with an AI then crosses
-# into Python (GetAI, the walk).
+# set-manager check is native too); an awake ship with an AI crosses into
+# Python only where its walk has a Python arm (Stage 5c Task 8: the roster
+# reads `ai_root`, no GetAI).
 
 _FORWARDER_CALLS = {"tick_all_ai"}
 
@@ -1099,8 +1114,8 @@ def test_a_replaced_set_manager_is_seen_by_the_ai_roster(monkeypatch):
 # A finaliser (SDK conditions tear down in __del__) runs at that point, so
 # the native roster must release at the same points. These probes record
 # their own __del__ into the call log, and hold no reference cycle (an AI
-# root lists itself in _active_nodes, which would leave its death to the
-# cyclic collector).
+# root lists itself in _active_nodes, but its row holds the handle and the
+# keep tuple leaves the root out: Stage 5c P20).
 
 class _Status(int):
     """A tick status that records its own release."""
@@ -1119,9 +1134,10 @@ class _Stamp(float):
 class _ProbeRoot(_ai().ArtificialIntelligence):
     """A cycle-free foreign root: an ArtificialIntelligence of no stock kind
     (NotStock, dispatched through `_DISPATCH_BY_TYPE`; Stage 5c P7: every
-    node the walk reaches has a row). The driver's writes of `_active_nodes`
-    and the harness's instrumenting wrappers are dropped, so only the
-    roster's local, the ship and the driver's per-root scratch hold it."""
+    node the walk reaches has a row). The harness's instrumenting wrappers
+    are dropped; its root lists live in its row, the keep leaving the root
+    itself out (Stage 5c P20), so only the roster's local, the ship and the
+    driver's per-root scratch hold it."""
 
     def __init__(self, ident, name, script):
         super().__init__()
@@ -1131,7 +1147,7 @@ class _ProbeRoot(_ai().ArtificialIntelligence):
         object.__setattr__(self, "_owner", awd.current())
 
     def __setattr__(self, k, v):
-        if k == "_active_nodes" or callable(v):
+        if callable(v):
             return
         object.__setattr__(self, k, v)
 
@@ -1217,14 +1233,16 @@ def _root_lifetime_scene(mp):
     type whose _DISPATCH_BY_TYPE handler ends them at once (Stage 5a Task
     6a: neither roster looks tick_ai up, so the roots are walked). A: its
     root ends and is ClearAI'd. B: its root ends after installing a
-    successor (the not-still-installed path); its GetAI marks itself, so the
-    release of A's root is pinned from below too. C: a real tree after both.
+    successor (the not-still-installed path). C: a real tree after both.
     A root walk keeps the root in the walk state (`_reached_this_tick_all`)
     until the next root walk rebinds it, which would mask the roster's `ai`
     local release, so A's ClearAI (the roster calls it at depth 0, between
     root walks) also drops the walk state (`awd.release_walk_state`, the
     side's own: Stage 5a Task 6b). A's root is then held only by the
-    roster's `ai` local, which lets it go at B's GetAI."""
+    roster's `ai` local, which lets it go at B's GetAI statement (the
+    oracle's call; natively the `ai_root` read, Stage 5c Task 8: the native
+    roster calls no GetAI, so a GetAI wrapper marking the point would log on
+    the oracle side alone)."""
     drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     made = {"n": 0}
@@ -1242,12 +1260,6 @@ def _root_lifetime_scene(mp):
     a.SetAI(_ProbeRoot(9_200_001, "PA", None))
     b.SetAI(_ProbeRoot(9_200_002, "PB0", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
-    real_get = b.GetAI
-
-    def get_ai():
-        awd.mark(owner, "B.GetAI")
-        return real_get()
-    b.GetAI = get_ai
     return _scene_of(mp, [a, b, c])
 
 
@@ -1256,16 +1268,15 @@ def test_roster_releases_a_cleared_or_replaced_root_where_python_does():
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
     # A's ClearAI dropped the walk state (it held A's root), so Python's
-    # `ai` local alone lets the root go, at B's GetAI: after B's GetAI (so
-    # after A's ClearAI returned), before B's root is walked.
+    # `ai` local alone lets the root go, at B's GetAI statement: after A's
+    # ClearAI returned, before B's root is walked.
     assert ("mark", "release", True) in tick0, tick0
     a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
                            None))
-    b_get = tick0.index(("mark", "B.GetAI"))
     b_walk = tick0.index(("mark", "walk", "PB0"))
     b_set = next(k for k, e in enumerate(tick0)
                  if e[:3] == ("call", "ship.SetAI", ("tuple", "ship", "B")))
-    assert a_clear < b_get < del_pa < b_walk < b_set, tick0
+    assert a_clear < del_pa < b_walk < b_set, tick0
     marks = [e[1:] for e in rec.log() if e[0] == "mark"]
     assert ("del root", "PB0") in marks, marks
 
@@ -1275,13 +1286,16 @@ def _ai_less_lifetime_scene(mp):
     root (a foreign type whose _DISPATCH_BY_TYPE handler ends it at once:
     Stage 5a Task 6a, neither roster looks tick_ai up) ends and is
     ClearAI'd. B: no AI at all (the player's case), skipped by the native
-    roster from its has_ai row flag with no GetAI call (Stage 3c Task 10).
-    C: a real tree whose GetAI marks itself. A's root walk left the root
-    in the walk state (`_reached_this_tick_all`), which would hold it until
-    C's root walk, so A's ClearAI also drops the walk state (as in
+    roster from its `ai_root` row with no GetAI call (Stage 3c Task 10;
+    Stage 5c Task 8). C: a real tree. A's root walk left the root in the
+    walk state (`_reached_this_tick_all`), which would hold it until C's
+    root walk, so A's ClearAI also drops the walk state (as in
     `_root_lifetime_scene`). The roster's `ai` local alone then lets A's
     root go at B (Python rebinds it to B's GetAI(), None; the native skip
-    rebinds it too): before C's GetAI."""
+    rebinds it too): before C's root walk. (Before Stage 5c Task 8 C's GetAI
+    marked itself, pinning the release before C's GetAI call; the native
+    roster calls none now, and nothing either roster logs lies between B's
+    statement and C's walk.)"""
     drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     owner = awd.current()
@@ -1292,12 +1306,6 @@ def _ai_less_lifetime_scene(mp):
     mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
     a.SetAI(_ProbeRoot(9_300_001, "PA", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
-    real_get = c.GetAI
-
-    def get_ai():
-        awd.mark(owner, "C.GetAI")
-        return real_get()
-    c.GetAI = get_ai
     return _scene_of(mp, [a, b, c])
 
 
@@ -1305,12 +1313,12 @@ def test_roster_releases_the_ai_local_at_an_ai_less_ship():
     rec = awd.run_walk_diff(_ai_less_lifetime_scene, 2)
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
-    c_get = tick0.index(("mark", "C.GetAI"))
+    c_walk = next(k for k, e in enumerate(tick0) if awd.is_walk_of(e, "C"))
     a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
                            None))
     # The roster's `ai` local, rebound at the AI-less B (the docstring).
     assert ("mark", "release", True) in tick0, tick0
-    assert a_clear < del_pa < c_get, tick0
+    assert a_clear < del_pa < c_walk, tick0
 
 
 # ── a finaliser run mid-walk (Stage 5c Task 5; spec R6, Review Focus 2) ─────

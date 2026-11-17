@@ -45,11 +45,11 @@ constexpr NodeKind kBody = NodeKind::NotStock;
 struct Rec {
     Op op;
     int64_t h = -1;
-    // RootList: which*2+store; hook: activated; PreprocessStep: the arity;
+    // StoreRootKeep: which; hook: activated; PreprocessStep: the arity;
     // Unpin: the visit records released (0 / 1); BadRef: the Field;
     // ChildEntry: the list id; ConditionStatus: the argument index.
     int64_t arg = 0;
-    std::vector<int64_t> hs{};       // Unpin / RootList store: the handles
+    std::vector<int64_t> hs{};       // Unpin: the handles; StoreRootKeep: the keep
     std::vector<int64_t> lists{};    // Unpin: the list ids released
     int64_t index = 0;               // ChildEntry: the index
 };
@@ -62,7 +62,6 @@ struct FakeBridge : Bridge {
     std::vector<int64_t> pin_calls;    // every handle ever pinned, in order
     std::vector<int64_t> visits;       // captured visit records (their nodes)
     std::vector<int64_t> captures;     // every visit ever captured, in order
-    std::map<int64_t, std::vector<int64_t>> focused, active;
     size_t pending = 0;
     std::vector<int64_t> queued;       // the nodes behind `pending`
     bool bd = false, obs = false;
@@ -162,17 +161,14 @@ struct FakeBridge : Bridge {
         log.push_back({Op::ActivationHook, node, activated ? 1 : 0});
         return on_hook ? on_hook(node, activated) : 0;
     }
-    int root_list(int64_t root, RootList which, bool store,
-                  std::vector<int64_t>* handles) override {
+    // The keep the host would build: the row's members, the root left out
+    // (P20).
+    int store_root_keep(int64_t root, RootList which) override {
         pin_step();
-        auto& ls = which == RootList::Focused ? focused : active;
-        Rec r{Op::RootList, root, static_cast<int64_t>(which) * 2 + (store ? 1 : 0)};
-        if (store) {
-            ls[root] = *handles;
-            r.hs = *handles;
-        } else {
-            *handles = ls[root];
-        }
+        Rec r{Op::StoreRootKeep, root, static_cast<int64_t>(which)};
+        const AiNodeRow* row = m.ai_node(root);
+        for (int64_t h : which == RootList::Focused ? row->ain_focused : row->ain_active)
+            if (h != root) r.hs.push_back(h);
         log.push_back(r);
         return 0;
     }
@@ -182,6 +178,7 @@ struct FakeBridge : Bridge {
         return 0;
     }
     int unpin(std::span<const PinRef> items, int64_t visit) override {
+        pin_step();  // every op's pin step first, as the host's (Task 7 review o4)
         Rec r{Op::Unpin, -1, visit != -1 ? 1 : 0};
         if (visit != -1) {
             EXPECT_FALSE(visits.empty()) << "released a visit that was not captured";
@@ -332,6 +329,19 @@ struct FakeBridge : Bridge {
         *child = l[static_cast<size_t>(index)];
         return 0;
     }
+    // ── Task 8: the roster's ops (the host's roster makes them; never the
+    // core) ──
+    int get_ai(int64_t ship, int64_t* root) override {
+        pin_step();
+        log.push_back({Op::GetAI, ship});
+        *root = -1;
+        return 0;
+    }
+    int root_done(int64_t ship, int64_t) override {
+        pin_step();
+        log.push_back({Op::RootDone, ship});
+        return 0;
+    }
     bool breakdown() const override { return bd; }
     bool observing() const override { return obs; }
 
@@ -342,14 +352,14 @@ struct FakeBridge : Bridge {
             if (log[i].op != except) out.push_back(log[i].op);
         return out;
     }
-    // The ops from `from`, less every RootList (P21, gone in Task 8) and the
-    // Unpins the walk's root start makes (the release of the walk-state
-    // pins the previous walk's RootList ops took).
+    // The ops from `from`, less the StoreRootKeeps (R10: a list's first
+    // store, or a change) and the Unpins the walk's root start makes (the
+    // release of the walk-state pins the previous walk's ops took).
     std::vector<Op> walk_ops(size_t from) const {
         std::vector<Op> out;
         bool started = false;
         for (size_t i = from; i < log.size(); ++i) {
-            if (log[i].op == Op::RootList) continue;
+            if (log[i].op == Op::StoreRootKeep) continue;
             if (!started && log[i].op == Op::Unpin) continue;
             started = true;
             out.push_back(log[i].op);
@@ -532,6 +542,19 @@ struct AiWalk : ::testing::Test {
         return false;
     }
     int64_t status(int64_t n) const { return m.get_i(n, Field::ain_status); }
+    // A root's lists, as its row holds them (R10, Task 8).
+    std::vector<int64_t> focused(int64_t root) const { return m.get_ids(root, Field::ain_focused); }
+    std::vector<int64_t> active(int64_t root) const { return m.get_ids(root, Field::ain_active); }
+    // `root_ai.<name> = list(...)` written straight into the row (a test's
+    // previous walk).
+    void set_focused(int64_t root, std::vector<int64_t> v) {
+        m.set_ids(root, Field::ain_focused, v);
+        m.set_i(root, Field::ain_focused_set, 1);
+    }
+    void set_active(int64_t root, std::vector<int64_t> v) {
+        m.set_ids(root, Field::ain_active, v);
+        m.set_i(root, Field::ain_active_set, 1);
+    }
 };
 
 std::vector<int64_t> sorted(std::vector<int64_t> v) {
@@ -544,8 +567,9 @@ TEST_F(AiWalk, DyingShipEndsTheNodeWithNoBridgeCall) {
     m.set_i(s, Field::_dying, 1);
     const int64_t n = node(kBody, s);
     EXPECT_EQ(walk(n), kUsDone);
-    // P21: the root end's transitional RootList ops are the only ones.
-    EXPECT_TRUE(b.ops(0, Op::RootList).empty());
+    // R10: the root end's first stores of its (empty) lists are the only ops.
+    EXPECT_TRUE(b.ops(0, Op::StoreRootKeep).empty());
+    EXPECT_EQ(b.count(Op::StoreRootKeep), 2u);
     EXPECT_FALSE(ran(n));
 }
 
@@ -605,7 +629,7 @@ TEST_F(AiWalk, ReachedAllIsDeduplicatedByHandle) {
     ticks(parent, {child, child});
     walk(parent);
     EXPECT_EQ(b.count(Op::Foreign), 3u);  // the child ran twice
-    EXPECT_EQ(b.active[parent], (std::vector<int64_t>{parent, child}));
+    EXPECT_EQ(active(parent), (std::vector<int64_t>{parent, child}));
 }
 
 TEST_F(AiWalk, NotStockGoesToForeign) {
@@ -615,7 +639,7 @@ TEST_F(AiWalk, NotStockGoesToForeign) {
         return 0;
     };
     EXPECT_EQ(walk(n), 7);
-    const std::vector<Op> ops = b.ops(0, Op::RootList);
+    const std::vector<Op> ops = b.ops(0, Op::StoreRootKeep);
     ASSERT_EQ(ops, (std::vector<Op>{Op::Foreign, Op::ActivationHook}));
     EXPECT_EQ(b.log[0].op, Op::Foreign);
     EXPECT_EQ(b.log[0].h, n);
@@ -657,9 +681,81 @@ TEST_F(AiWalk, RootEndWithNoChangeMakesNoBridgeCall) {
     size_t end_from = start;
     for (size_t i = start; i < b.log.size(); ++i)
         if (b.log[i].op == Op::Foreign) end_from = i + 1;
-    for (Op op : {Op::LostFocus, Op::FlushGotFocus, Op::ActivationHook, Op::Unpin})
+    for (Op op : {Op::LostFocus, Op::FlushGotFocus, Op::ActivationHook, Op::Unpin,
+                  Op::StoreRootKeep})
         EXPECT_EQ(b.count(op, end_from), 0u) << "op " << op_name(op);
-    EXPECT_EQ(b.ops(end_from, Op::RootList), std::vector<Op>{});
+    EXPECT_EQ(b.ops(end_from), std::vector<Op>{});
+}
+
+// R10 (Task 8): an unchanged root list writes nothing and asks nothing.
+TEST_F(AiWalk, UnchangedRootListsAskForNoKeep) {
+    const int64_t root = node(kBody);
+    const int64_t leaf = idle();
+    ticks(root, {leaf});
+    walk(root);
+    EXPECT_EQ(b.count(Op::StoreRootKeep), 2u);  // both lists, first stored
+    const std::vector<int64_t> f0 = focused(root), a0 = active(root);
+    const size_t start = b.log.size();
+    walk(root);
+    EXPECT_EQ(b.count(Op::StoreRootKeep, start), 0u);
+    EXPECT_EQ(focused(root), f0);
+    EXPECT_EQ(active(root), a0);
+    // A list never set reads as empty and is stored on the first walk, even
+    // when the walk reaches no focus node: unset differs from empty.
+    const int64_t bare_root = node(kBody);
+    const size_t start2 = b.log.size();
+    walk(bare_root);
+    EXPECT_EQ(m.get_i(bare_root, Field::ain_focused_set), 1);
+    EXPECT_EQ(b.count(Op::StoreRootKeep, start2), 2u);
+}
+
+// R10: a new member is an edge; the keep is rewritten once per list that
+// changed, with the root left out (P20).
+TEST_F(AiWalk, AnArrivalRewritesTheKeepOnce) {
+    const int64_t a = idle();
+    const int64_t root = plist({a});
+    walk(root);
+    const int64_t c = idle();
+    append(root, c);
+    m.set_i(a, Field::ain_status, kUsDone);  // the list moves on to `c`
+    const size_t start = b.log.size();
+    walk(root);
+    std::vector<Rec> keeps;
+    for (size_t i = start; i < b.log.size(); ++i)
+        if (b.log[i].op == Op::StoreRootKeep) keeps.push_back(b.log[i]);
+    ASSERT_EQ(keeps.size(), 2u);
+    EXPECT_EQ(keeps[0].arg, static_cast<int64_t>(RootList::Focused));
+    EXPECT_EQ(keeps[0].hs, std::vector<int64_t>{c});
+    EXPECT_EQ(keeps[1].arg, static_cast<int64_t>(RootList::Active));
+    EXPECT_EQ(keeps[1].hs, std::vector<int64_t>{c});  // the root left out
+    EXPECT_EQ(focused(root), std::vector<int64_t>{c});
+    EXPECT_EQ(active(root), (std::vector<int64_t>{root, c}));
+}
+
+// R10: the store compares the row as it is THEN (a hook may have written
+// the list through its descriptor, which rewrote the keep itself), not the
+// list the loop loaded.
+TEST_F(AiWalk, AStoreComparesTheRowAsAHookLeftIt) {
+    const int64_t root = node(kBody);
+    const int64_t leaf = idle();
+    ticks(root, {leaf});
+    walk(root);
+    // A departed node's deactivation hook writes exactly the reached list.
+    const int64_t gone = node(kBody);
+    m.set_i(gone, Field::ain_is_active_in_tree, 1);
+    set_active(root, {root, leaf, gone});
+    b.on_hook = [this, root, leaf](int64_t h, bool activated) {
+        if (!activated) {
+            EXPECT_EQ(active(root), (std::vector<int64_t>{root, leaf, h}));
+            set_active(root, {root, leaf});
+        }
+        return 0;
+    };
+    const size_t start = b.log.size();
+    walk(root);
+    EXPECT_EQ(b.count(Op::ActivationHook, start), 1u);
+    EXPECT_EQ(b.count(Op::StoreRootKeep, start), 0u);  // equal by then
+    EXPECT_EQ(active(root), (std::vector<int64_t>{root, leaf}));
 }
 
 TEST_F(AiWalk, LostFocusThenFlushThenActivationInPythonsOrder) {
@@ -691,8 +787,8 @@ TEST_F(AiWalk, LostFocusThenFlushThenActivationInPythonsOrder) {
     EXPECT_EQ(edges[3].op, Op::ActivationHook);
     EXPECT_EQ(edges[3].h, c);
     EXPECT_EQ(edges[3].arg, 1);
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{c});
-    EXPECT_EQ(b.active[root], (std::vector<int64_t>{root, c}));
+    EXPECT_EQ(focused(root), std::vector<int64_t>{c});
+    EXPECT_EQ(active(root), (std::vector<int64_t>{root, c}));
     EXPECT_EQ(m.get_i(a, Field::ain_is_active_in_tree), 0);
     EXPECT_EQ(m.get_i(c, Field::ain_is_active_in_tree), 1);
 }
@@ -767,7 +863,7 @@ TEST_F(AiWalk, NodeCreatedInsideABridgeCallIsWalked) {
     };
     EXPECT_EQ(walk(root), kUsActive);
     EXPECT_TRUE(ran(made));
-    EXPECT_EQ(b.active[root], (std::vector<int64_t>{root, made}));
+    EXPECT_EQ(active(root), (std::vector<int64_t>{root, made}));
     EXPECT_EQ(m.get_i(root, Field::ain_is_active_in_tree), 1);
 }
 
@@ -792,8 +888,8 @@ TEST_F(AiWalk, NestedRootAdoptsTheInnerState) {
     };
     walk(outer);
     EXPECT_TRUE(once);
-    EXPECT_EQ(b.active[inner], std::vector<int64_t>{inner});
-    EXPECT_EQ(b.active[outer], std::vector<int64_t>{inner});
+    EXPECT_EQ(active(inner), std::vector<int64_t>{inner});
+    EXPECT_EQ(active(outer), std::vector<int64_t>{inner});
     EXPECT_EQ(m.get_i(outer, Field::ain_is_active_in_tree), 0);
 }
 
@@ -813,8 +909,8 @@ TEST_F(AiWalk, NestedRootFromAnActivationHookKeepsTheOuterLocal) {
     };
     walk(outer);
     EXPECT_TRUE(once);
-    EXPECT_EQ(b.active[inner], std::vector<int64_t>{inner});
-    EXPECT_EQ(b.active[outer], std::vector<int64_t>{outer});
+    EXPECT_EQ(active(inner), std::vector<int64_t>{inner});
+    EXPECT_EQ(active(outer), std::vector<int64_t>{outer});
     // Held now: only the inner walk's reached-all list (the outer's, retired,
     // went with the reconciler).
     EXPECT_EQ(b.pinned, std::vector<int64_t>{inner});
@@ -846,8 +942,8 @@ TEST_F(AiWalk, ARejectedChildsCutPinsAreReleasedLastFirst) {
     ASSERT_GE(cuts.size(), 2u);
     EXPECT_EQ(cuts[0], (std::vector<int64_t>{z, y}));
     EXPECT_EQ(cuts[1], (std::vector<int64_t>{z, y, x}));
-    EXPECT_EQ(b.active[root], std::vector<int64_t>{root});
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{});
+    EXPECT_EQ(active(root), std::vector<int64_t>{root});
+    EXPECT_EQ(focused(root), std::vector<int64_t>{});
 }
 
 TEST_F(AiWalk, ANoneNodeIsDoneAndResetsAtTheRoot) {
@@ -932,23 +1028,22 @@ TEST_F(AiWalk, AStaleNodeHandleIsTheCoresOwnError) {
 TEST_F(AiWalk, NothingDueLeafTreeMakesNoBridgeCall) {
     // Preprocessing over Plain, both rescheduled 1.0 ahead by the first
     // walk (whose GotFocus flush sets both latches): at 0.5 nothing is due,
-    // so the walk makes no op but P21's RootList (and the root start's
-    // release of the pins those took the walk before).
+    // so the walk makes no op at all (Task 8: the root lists are rows; the
+    // first walk's pins are released first, as the roster's end does).
     const int64_t leaf = plain();
     const int64_t root = pre(leaf);
     walk(root, 0.0);
     ASSERT_EQ(b.count(Op::PreprocessStep), 1u);
     ASSERT_EQ(b.count(Op::PlainStep), 1u);
+    ASSERT_GE(release_walk_state(b), 0);
     const size_t start = b.log.size();
     const size_t caps = b.captures.size();
     const Counts c0 = counts();
     EXPECT_EQ(walk(root, 0.5), kUsActive);
-    EXPECT_EQ(b.walk_ops(start), std::vector<Op>{});
-    for (size_t i = 0; i < static_cast<size_t>(Op::kCount); ++i) {
-        const Op op = static_cast<Op>(i);
-        if (op == Op::RootList || op == Op::Unpin) continue;
-        EXPECT_EQ(counts().ops[i], c0.ops[i]) << op_name(op);
-    }
+    EXPECT_EQ(b.ops(start), std::vector<Op>{});
+    for (size_t i = 0; i < static_cast<size_t>(Op::kCount); ++i)
+        EXPECT_EQ(counts().ops[i], c0.ops[i]) << op_name(static_cast<Op>(i));
+    EXPECT_EQ(counts().bridge_free_walks - c0.bridge_free_walks, 2u);
     // The not-due arms noted both due times.
     min_due_reset();
     walk(root, 0.5);
@@ -960,13 +1055,13 @@ TEST_F(AiWalk, DueLeafIsExactlyOneBridgeCall) {
     const int64_t leaf = plain();
     m.set_i(leaf, Field::ain_got_focus_called, 1);
     m.set_i(leaf, Field::ain_is_active_in_tree, 1);
-    b.focused[leaf] = {leaf};
-    b.active[leaf] = {leaf};
+    set_focused(leaf, {leaf});
+    set_active(leaf, {leaf});
     EXPECT_EQ(walk(leaf, 2.0), kUsActive);
-    EXPECT_EQ(b.ops(0, Op::RootList), std::vector<Op>{Op::PlainStep});
+    EXPECT_EQ(b.ops(0), std::vector<Op>{Op::PlainStep});  // no keep: unchanged
     EXPECT_EQ(m.get_f(leaf, Field::ain_next_update_time), 3.0);
     EXPECT_EQ(m.get_i(leaf, Field::ain_has_focus), 1);
-    EXPECT_EQ(b.focused[leaf], std::vector<int64_t>{leaf});
+    EXPECT_EQ(focused(leaf), std::vector<int64_t>{leaf});
 }
 
 TEST_F(AiWalk, NotDuePlainNotesItsDueTimeAndReturnsItsStatus) {
@@ -1086,19 +1181,19 @@ TEST_F(AiWalk, SkipActiveRetainsTheSubtreesFocus) {
     const int64_t leaf = plain();
     const int64_t root = pre(leaf);
     walk(root, 0.0);
-    EXPECT_EQ(b.focused[root], (std::vector<int64_t>{root, leaf}));
+    EXPECT_EQ(focused(root), (std::vector<int64_t>{root, leaf}));
     b.ps[root] = kPsSkipActive;
     const size_t start = b.log.size();
     EXPECT_EQ(walk(root, 1.0), kUsActive);
     EXPECT_EQ(b.count(Op::PlainStep, start), 0u);      // the child did not run
     EXPECT_EQ(b.count(Op::LostFocus, start), 0u);      // ... nor lose focus
-    EXPECT_EQ(b.focused[root], (std::vector<int64_t>{root, leaf}));
-    EXPECT_EQ(b.active[root], std::vector<int64_t>{root});  // activation: reached only
+    EXPECT_EQ(focused(root), (std::vector<int64_t>{root, leaf}));
+    EXPECT_EQ(active(root), std::vector<int64_t>{root});  // activation: reached only
     // The not-due arm reproduces it from the stored status.
     const size_t again = b.log.size();
     walk(root, 1.5);
     EXPECT_EQ(b.count(Op::PreprocessStep, again), 0u);
-    EXPECT_EQ(b.focused[root], (std::vector<int64_t>{root, leaf}));
+    EXPECT_EQ(focused(root), (std::vector<int64_t>{root, leaf}));
 }
 
 TEST_F(AiWalk, SkipDormantAndDoneEndTheVisit) {
@@ -1107,7 +1202,7 @@ TEST_F(AiWalk, SkipDormantAndDoneEndTheVisit) {
     b.ps[root] = kPsSkipDormant;
     EXPECT_EQ(walk(root, 0.0), kUsDormant);
     EXPECT_EQ(b.count(Op::PlainStep), 0u);
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{root});
+    EXPECT_EQ(focused(root), std::vector<int64_t>{root});
     EXPECT_EQ(walk(root, 0.5), kUsDormant);  // not due: the stored status
     b.ps[root] = kPsInvalid;
     EXPECT_EQ(walk(root, 1.0), kUsDone);
@@ -1127,7 +1222,7 @@ TEST_F(AiWalk, BuilderActivatesOnceThenRunsAsPreprocessing) {
     const int64_t root = pre(-1, NodeKind::Builder);
     walk(root, 0.0);
     std::vector<Op> leaf_ops;
-    for (Op op : b.ops(0, Op::RootList))
+    for (Op op : b.ops(0))
         if (op == Op::ActivateBuilder || op == Op::PreprocessStep) leaf_ops.push_back(op);
     EXPECT_EQ(leaf_ops, (std::vector<Op>{Op::ActivateBuilder, Op::PreprocessStep}));
     const size_t start = b.log.size();
@@ -1153,7 +1248,7 @@ TEST_F(AiWalk, ABarePreprocessorWalksItsChild) {
     m.set_i(root, Field::ain_status, kUsDormant);
     EXPECT_EQ(walk(root, 0.0), kUsDormant);  // `return ai._status`, unchanged
     EXPECT_EQ(b.count(Op::PlainStep), 1u);
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{leaf});  // the bare node takes none
+    EXPECT_EQ(focused(root), std::vector<int64_t>{leaf});  // the bare node takes none
 }
 
 TEST_F(AiWalk, ARowlessContainedRaisesThroughTheBridge) {
@@ -1204,7 +1299,7 @@ TEST_F(AiWalk, AMalformedSubtreeIsRetainedThroughTheBridge) {
     b.ps[root] = kPsSkipActive;
     walk(root, 0.0);
     EXPECT_EQ(b.count(Op::RetainSubtreeFocus), 1u);
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{root});
+    EXPECT_EQ(focused(root), std::vector<int64_t>{root});
     // Well formed: the core follows the rows, in the oracle's stack order.
     const int64_t x = plain(), y = plain();
     m.set_i(x, Field::ain_has_focus, 1);
@@ -1213,7 +1308,7 @@ TEST_F(AiWalk, AMalformedSubtreeIsRetainedThroughTheBridge) {
     m.set_i(list, Field::ain_ais_shape_ok, 1);
     walk(root, 2.0);
     EXPECT_EQ(b.count(Op::RetainSubtreeFocus), 1u);
-    EXPECT_EQ(b.focused[root], (std::vector<int64_t>{root, list, y, x}));
+    EXPECT_EQ(focused(root), (std::vector<int64_t>{root, list, y, x}));
 }
 
 TEST_F(AiWalk, AContainedCycleFailsAtTheDepthLimit) {
@@ -1230,9 +1325,8 @@ TEST_F(AiWalk, AContainedCycleFailsAtTheDepthLimit) {
 
 TEST_F(AiWalk, NothingDueContainerTreeMakesNoBridgeCall) {
     // PriorityList > Conditional (a memo hit) > Sequence > Plain, the leaf
-    // not due: after the first walk (its activation edges), a walk makes
-    // no op but P21's RootList (and the root start's release of the pins
-    // those took).
+    // not due: after the first walk (its activation edges, its pins
+    // released as the roster's end does), a walk makes no op at all.
     const int64_t leaf = idle();
     const int64_t s = seq({leaf});
     const int64_t c1 = condition(1);
@@ -1241,17 +1335,15 @@ TEST_F(AiWalk, NothingDueContainerTreeMakesNoBridgeCall) {
     const int64_t root = plist({g});
     EXPECT_EQ(walk(root, 0.0), kUsActive);
     ASSERT_EQ(b.count(Op::EvalConditional), 0u);
+    ASSERT_GE(release_walk_state(b), 0);
     const size_t start = b.log.size();
     const Counts c0 = counts();
     EXPECT_EQ(walk(root, 0.5), kUsActive);
-    EXPECT_EQ(b.walk_ops(start), std::vector<Op>{});
-    for (size_t i = 0; i < static_cast<size_t>(Op::kCount); ++i) {
-        const Op op = static_cast<Op>(i);
-        if (op == Op::RootList || op == Op::Unpin) continue;
-        EXPECT_EQ(counts().ops[i], c0.ops[i]) << op_name(op);
-    }
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{leaf});
-    EXPECT_EQ(b.active[root], (std::vector<int64_t>{root, g, s, leaf}));
+    EXPECT_EQ(b.ops(start), std::vector<Op>{});
+    for (size_t i = 0; i < static_cast<size_t>(Op::kCount); ++i)
+        EXPECT_EQ(counts().ops[i], c0.ops[i]) << op_name(static_cast<Op>(i));
+    EXPECT_EQ(focused(root), std::vector<int64_t>{leaf});
+    EXPECT_EQ(active(root), (std::vector<int64_t>{root, g, s, leaf}));
     EXPECT_GT(counts().kind_runs[static_cast<size_t>(NodeKind::Conditional)], 0u);
 }
 
@@ -1293,8 +1385,8 @@ TEST_F(AiWalk, RejectedProbeRollsBackFocusAndPending) {
     EXPECT_EQ(m.get_i(p, Field::ain_has_focus), 0);
     EXPECT_EQ(m.get_i(p, Field::ain_got_focus_called), 0);
     EXPECT_EQ(status(p), kUsDormant);
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{other});
-    EXPECT_EQ(b.active[root], (std::vector<int64_t>{root, other}));
+    EXPECT_EQ(focused(root), std::vector<int64_t>{other});
+    EXPECT_EQ(active(root), (std::vector<int64_t>{root, other}));
 }
 
 TEST_F(AiWalk, SequenceWrapsAndRearmsOnAForeverLoop) {
@@ -1370,7 +1462,7 @@ TEST_F(AiWalk, InPlaceAppendInsideALoopIsSeen) {
     walk(root, 0.0);
     EXPECT_EQ(b.count(Op::ChildEntry), 0u);
     EXPECT_EQ(m.get_i(added, Field::ain_has_focus), 1);
-    EXPECT_EQ(b.focused[root], std::vector<int64_t>{added});
+    EXPECT_EQ(focused(root), std::vector<int64_t>{added});
 }
 
 TEST_F(AiWalk, RebindingInsideALoopContinuesOverTheOldList) {

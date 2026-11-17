@@ -17,7 +17,8 @@ native/src/host/aitree.cc:
   ``test_a_nested_root_walk_from_the_root_end``).
 
 The finaliser probes are a foreign node type (dispatched through
-``_DISPATCH_BY_TYPE``) whose root lists are not stored, so nothing but the
+``_DISPATCH_BY_TYPE``); a root's own lists hold no reference to it (its row
+holds its handle, its keep leaves it out: Stage 5c P20), so nothing but the
 walk state and the caller's locals holds one after its walk.
 """
 import pytest
@@ -32,19 +33,13 @@ from tests.helpers.ai_rows import roster_sets
 US_ACTIVE = ai_driver.US_ACTIVE
 
 
-def _discard(self, value):
-    pass
-
-
 class _Probe(ArtificialIntelligence):
     """A foreign node (an ArtificialIntelligence of no stock kind, NotStock;
     Stage 5c P7): its handler records the finaliser log at each dispatch and
     runs `then`; its `__del__` appends its name to the log. The root-end
-    reconcilers store `_focused_preprocessors` / `_active_nodes` on the root
-    (until Stage 5c Task 8 by setattr, plan P21): here they are discarded,
-    so the root does not hold itself."""
-    _focused_preprocessors = property(lambda self: [], _discard)
-    _active_nodes = property(lambda self: [], _discard)
+    reconcilers store `_focused_preprocessors` / `_active_nodes` in the
+    root's row (Stage 5c Task 8, R10), whose keep tuple leaves the root
+    itself out (P20), so a root does not hold itself."""
 
     def __init__(self, name, log, then=None):
         super().__init__()

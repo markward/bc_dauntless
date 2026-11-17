@@ -551,14 +551,16 @@ class _Recorder:
         "_untried", "_last_script_error", "_activated", "_activation_failed",
         "_activation_error", "_contained_ai", "_ais", "_focused_preprocessors",
         "_active_nodes", "_done_event_fired")
-    # The fields a node's mirror row OWNS (Stage 5c Task 2): read through
-    # the attribute. Every other field is read from the __dict__, which is
-    # its truth (a mirrored one too, Task 3), so a missing key reads
-    # `_ABSENT` rather than a class attribute or descriptor.
+    # The fields a node's mirror row OWNS (Stage 5c Task 2; a root's lists
+    # since Task 8, R10): read through the attribute (an unset list raises
+    # AttributeError: `_ABSENT`). Every other field is read from the
+    # __dict__, which is its truth (a mirrored one too, Task 3), so a
+    # missing key reads `_ABSENT` rather than a class attribute or
+    # descriptor.
     _OWNED_NODE_FIELDS = frozenset((
         "_status", "_has_focus", "_got_focus_called", "_next_update_time",
         "_last_preprocess_status", "_is_active_in_tree", "_current_index",
-        "_loops_remaining"))
+        "_loops_remaining", "_focused_preprocessors", "_active_nodes"))
 
     def snapshot(self):
         from engine.appc import ai_driver

@@ -6833,6 +6833,8 @@ struct Lazy {
     std::vector<Member> members;            // the reached set's snapshot (plain)
     std::size_t at = 0;                     // the next member to test
     std::uint64_t row_less_passed = 0;      // passed_row_less()
+    Member last;                            // what next_handle last yielded
+    bool last_valid = false;
 
     // The registered set manager first, as Cursor::begin (final review
     // M-3: every roster entry point syncs, so no caller can forget it),
@@ -6851,6 +6853,7 @@ struct Lazy {
     void release_all() {
         members.clear();
         at = 0;
+        last_valid = false;
         std::vector<py::object> s = std::move(sets);
         sets.clear();
         next_set = 0;
@@ -6897,6 +6900,53 @@ struct Lazy {
             snapshot(si::key_of(sets[next_set++]), members);
         }
     }
+
+    // next() with no reference kept (NonRockShips::next_handle, Stage 5c
+    // Task 8): 1 a member yielded (`last` records it), 0 the end (the set
+    // order released), -1 the registry raised (the error set). A member
+    // that left every set is looked up in the registry, as next() does, to
+    // pass over a collected one; the reference found is dropped at once (the
+    // object has one of its own, so this releases nothing).
+    int next_handle(std::int64_t* handle) {
+        for (;;) {
+            while (at < members.size()) {
+                Member& mb = members[at++];
+                const bool held = refresh(mb);
+                if (!admits_flags(kind, mb)) continue;
+                if (!held) {
+                    if (mb.handle < 0) {
+                        ++row_less_passed;
+                        continue;
+                    }
+                    PyObject* o = registered(mb.handle);
+                    if (o == nullptr) {
+                        if (PyErr_Occurred()) return -1;
+                        continue;
+                    }
+                    Py_DECREF(o);
+                }
+                last = mb;
+                last_valid = true;
+                *handle = mb.handle;
+                return 1;
+            }
+            if (next_set >= sets.size()) {
+                release_all();
+                return 0;
+            }
+            at = 0;
+            snapshot(si::key_of(sets[next_set++]), members);
+        }
+    }
+
+    // The member next_handle last yielded, a NEW reference (see
+    // NonRockShips::object).
+    PyObject* object() {
+        if (!last_valid) return nullptr;
+        if (refresh(last)) return Py_NewRef(si::member(last.key));
+        if (last.handle < 0) return nullptr;
+        return registered(last.handle);
+    }
 };
 
 }  // namespace roster
@@ -6930,6 +6980,16 @@ PyObject* NonRockShips::next(std::int64_t* handle) {
     }
     return impl_->lazy.next(handle);
 }
+
+bool NonRockShips::next_handle(std::int64_t* handle) {
+    if (!impl_->started) {
+        impl_->started = true;
+        if (impl_->lazy.begin(roster::Kind::NonRockShips) < 0) return false;
+    }
+    return impl_->lazy.next_handle(handle) > 0;
+}
+
+PyObject* NonRockShips::object() { return impl_->lazy.object(); }
 
 std::uint64_t NonRockShips::passed_row_less() const {
     return impl_->lazy.row_less_passed;

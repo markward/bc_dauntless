@@ -202,9 +202,10 @@ def _trace(name, ai, monkeypatch):
     real_all = ai_driver.tick_all_ai
 
     def walk_spy(sh):
-        # A root walk of `sh`'s tree, seen where the roster makes it (its
-        # GetAI call, tests/helpers/ai_walk_spy.py; Stage 5a Task 6a: the
-        # roster no longer looks tick_ai up).
+        # A root walk of `sh`'s tree, seen where the roster makes it (the
+        # root's dispatch, tests/helpers/ai_walk_spy.py; Stage 5a Task 6a:
+        # the roster no longer looks tick_ai up; Stage 5c Task 8: nor calls
+        # GetAI).
         if walk["roster"]:
             ai_seen[0] += 1
             try:
@@ -339,7 +340,8 @@ def test_the_ai_roster_holds_only_the_ship_it_ticks(monkeypatch):
     during = []
 
     def spy(ship):
-        # At the roster's GetAI call before the ship's walk
+        # As the roster walks the ship (its root's dispatch, heard by the walk
+        # observer since Stage 5c Task 8)
         # (tests/helpers/ai_walk_spy.py).
         during.append((ship.GetName(), measure(ship)))
 
@@ -550,7 +552,8 @@ def test_a_ship_collected_mid_ai_walk_is_not_ticked(monkeypatch):
     ticked = []
 
     def spy(ship):
-        # At the roster's GetAI call before the ship's walk
+        # As the roster walks the ship (its root's dispatch, heard by the walk
+        # observer since Stage 5c Task 8)
         # (tests/helpers/ai_walk_spy.py; it holds the ship weakly).
         ticked.append(ship.GetName())
         if ship is a:
@@ -580,7 +583,8 @@ def test_a_rowless_ship_leaving_every_set_mid_ai_walk_is_counted(monkeypatch):
     ticked = []
 
     def spy(ship):
-        # At the roster's GetAI call before the ship's walk
+        # As the roster walks the ship (its root's dispatch, heard by the walk
+        # observer since Stage 5c Task 8)
         # (tests/helpers/ai_walk_spy.py).
         ticked.append(ship.GetName())
         if ship is a:
@@ -615,7 +619,8 @@ def test_a_stranger_at_a_collected_ships_address_is_not_ticked_in_its_place(
     made = []
 
     def spy(ship):
-        # At the roster's GetAI call before the ship's walk
+        # As the roster walks the ship (its root's dispatch, heard by the walk
+        # observer since Stage 5c Task 8)
         # (tests/helpers/ai_walk_spy.py; it holds the ship weakly).
         ticked.append(ship.GetName())
         if ship is a and not made:
