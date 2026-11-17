@@ -111,6 +111,7 @@ _registry: "weakref.WeakValueDictionary[int, object]" = weakref.WeakValueDiction
 _field_ids: dict = {}
 _kind_ids: dict = {}
 _class_fields: dict = {}
+_class_owned: dict = {}
 _class_hidden: dict = {}
 
 #: NativeField type for a flag the reader tests with ``is True`` (identity,
@@ -336,10 +337,34 @@ def missing_bindings() -> list:
     return [name for name in _REQUIRED_BINDINGS if not hasattr(_h, name)]
 
 
+# available()'s last verdict (Stage 6a Task 2; our design): [the _h object
+# judged, its __dict__, that dict's length then, the verdict]. The answer is a
+# function of _h's attributes alone, which an imported extension module never
+# changes. A test may swap nc._h for a NEW object (a wrapper, None): judged
+# afresh. One may also delete a binding from the module itself, in place
+# (tests/unit/test_native_fast_push.py's stale .so): the dict's length moves,
+# so it is judged afresh too. An object with no __dict__ is never memoised.
+# Holding the object keeps its id from being recycled (as _self_check_key).
+_available_verdict: list = [None, None, -1, False]
+
+
 def available() -> bool:
-    """The bindings are built and current (missing_bindings is empty)."""
+    """The bindings are built and current (missing_bindings is empty).
+    Decided once per `_h` object while its attributes stay as they were."""
     h = _h
-    return h is not None and all(hasattr(h, n) for n in _REQUIRED_BINDINGS)
+    if h is None:
+        return False
+    memo = _available_verdict
+    d = getattr(h, "__dict__", None)
+    if memo[0] is h and memo[1] is d and d is not None \
+            and len(d) == memo[2]:
+        return memo[3]
+    verdict = all(hasattr(h, n) for n in _REQUIRED_BINDINGS)
+    if type(d) is dict:
+        memo[:] = [h, d, len(d), verdict]
+    else:
+        memo[:] = [None, None, -1, False]
+    return verdict
 
 
 def configure(environ: Mapping[str, str] = os.environ) -> None:
@@ -467,6 +492,7 @@ def reset() -> None:
     # defined would otherwise outlive the test (and every later
     # __subclasses__() walk would see it).
     _class_fields.clear()
+    _class_owned.clear()
     _class_hidden.clear()
     _repair_bay_by_type.clear()
     _power_kind_by_type.clear()
@@ -774,6 +800,21 @@ def _kind(name: str) -> int:
         _kind_ids.update(_h.combat_kinds())
         k = _kind_ids[name]
     return k
+
+
+# The AiNode and Condition kind ids, resolved once (Stage 6a Task 2; our
+# design): a kind's id is the build's, fixed for the process (_kind_ids is
+# never cleared). _flags and _push_extras test these first, so an AI row
+# skips the Object-side kinds' lookups.
+_ai_row_kinds: list = []
+
+
+def _ai_kinds() -> list:
+    """[AiNode kind id, Condition kind id]."""
+    kinds = _ai_row_kinds
+    if not kinds:
+        kinds[:] = (_kind("AiNode"), _kind("Condition"))
+    return kinds
 
 
 #: A ref field's value for a non-None referent the mirror cannot name (an
@@ -1247,9 +1288,13 @@ def _push_owned_queued(obj, arg) -> None:
 
 
 def _owned_fields_of(cls) -> tuple:
-    """(attribute name, OwnedField) for every owned field of cls."""
-    return tuple((n, f) for n, f in _fields_of(cls)
-                 if isinstance(f, OwnedField))
+    """(attribute name, OwnedField) for every owned field of cls. Computed
+    once per class, cleared with _fields_of's cache."""
+    owned = _class_owned.get(cls)
+    if owned is None:
+        owned = _class_owned[cls] = tuple(
+            (n, f) for n, f in _fields_of(cls) if isinstance(f, OwnedField))
+    return owned
 
 
 def hand_back_owned(obj) -> None:
@@ -4497,6 +4542,7 @@ def forget_rows() -> None:
     # does, so a test's class is collectable after the per-test reset (our
     # design; tests/unit/test_ai_scheduler_invariants.py pins the release).
     _class_fields.clear()
+    _class_owned.clear()
 
 
 # ── Deferred frees and off-main pushes (spec 2026-11-03-kernels-off-the-lock
@@ -4876,6 +4922,16 @@ def _posed_flag(ship) -> int:
 
 def _flags(obj, h) -> dict:
     k = h >> _KIND_SHIFT
+    ai_node, condition = _ai_kinds()
+    if k == ai_node:
+        # The walk's handler kind and the stock classes the type subclasses
+        # (Stage 5c P5; our design), per type as the class is when its row
+        # registers: a `__class__` reassignment later is not seen.
+        cls = type(obj)
+        return {"ain_kind": _h.aitree_kind_of(cls),
+                "ain_isa": _ain_isa(cls)}
+    if k == condition:
+        return {}
     if k == _kind("Object"):
         from engine.appc.nebula import MetaNebula
         from engine.appc.objects import DamageableObject
@@ -4930,13 +4986,6 @@ def _flags(obj, h) -> dict:
                 "def_sub_roles": _defensive_roles(type(obj)),
                 # The native warp-state step's bodies (R5, per type).
                 "warp_in_kind": _warp_in_kind(type(obj))}
-    if k == _kind("AiNode"):
-        # The walk's handler kind and the stock classes the type subclasses
-        # (Stage 5c P5; our design), per type as the class is when its row
-        # registers: a `__class__` reassignment later is not seen.
-        cls = type(obj)
-        return {"ain_kind": _h.aitree_kind_of(cls),
-                "ain_isa": _ain_isa(cls)}
     return {}
 
 
@@ -6064,6 +6113,9 @@ def _push_extras(obj, h) -> None:
     for name, v in flags.items():
         _call(obj, _h.combat_set_i, h, _fid(name), v)
     k = h >> _KIND_SHIFT
+    ai_node, condition = _ai_kinds()
+    if k == ai_node or k == condition:
+        return      # an AI row has no extras past its flags
     if k == _kind("Object"):
         if flags.get("is_ship_class") and "_nslot" in obj.__dict__:
             _push_pose_table(obj, h, flags["has_posed_parts"])

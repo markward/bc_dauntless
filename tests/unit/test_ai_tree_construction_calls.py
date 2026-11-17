@@ -3,8 +3,8 @@ Stage 6a Task 2; spec
 docs/superpowers/specs/2026-11-17-native-app-stage6a-ai-dips-design.md
 §3.2).
 
-Stage 6a makes AI row registration cheaper (``available()`` memoised on the
-identity of ``_h``, ``_owned_fields_of`` cached per class, AiNode and
+Stage 6a makes AI row registration cheaper (``available()`` memoised per
+``_h`` object while its attributes stay as they were, ``_owned_fields_of`` cached per class, AiNode and
 Condition rows tested first in ``_flags`` / ``_push_extras``) and must not
 change a single host call. This pins them: one stock ``AI.Compound.FedAttack``
 tree built through ``sdk_ai_world`` and its BuilderAI activation run, with
@@ -23,7 +23,10 @@ import collections
 import gc
 import hashlib
 
+import pytest
+
 from engine.appc import ai_driver
+from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
 from tests.helpers import sdk_ai_world
 
@@ -143,6 +146,109 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
+
+
+# ── what the cheaper registration may cache (spec §3.2 items 1-2) ────────────
+
+class _FakeHost:
+    """A host module: every required binding but `missing`, each attribute
+    read counted."""
+
+    def __init__(self, missing=()):
+        self._missing = frozenset(missing)
+        self.reads = 0
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        self.reads += 1
+        if name in self._missing or name not in nc._REQUIRED_BINDINGS:
+            raise AttributeError(name)
+        return lambda *args: None
+
+
+def test_available_is_decided_once_per_host_object(monkeypatch):
+    fake = _FakeHost()
+    monkeypatch.setattr(nc, "_h", fake)
+    assert nc.available() is True
+    assert fake.reads == len(nc._REQUIRED_BINDINGS)
+    fake.reads = 0
+    for _ in range(3):
+        assert nc.available() is True
+    assert fake.reads == 0          # the verdict, without probing again
+
+
+def test_available_decides_again_for_another_host_object(monkeypatch):
+    monkeypatch.setattr(nc, "_h", _FakeHost())
+    assert nc.available() is True
+    lacking = _FakeHost(missing=(nc._REQUIRED_BINDINGS[7],))
+    monkeypatch.setattr(nc, "_h", lacking)
+    assert nc.available() is False
+    assert lacking.reads > 0
+    monkeypatch.setattr(nc, "_h", None)
+    assert nc.available() is False
+    monkeypatch.setattr(nc, "_h", lacking)
+    assert nc.available() is False
+    monkeypatch.setattr(nc, "_h", _FakeHost())
+    assert nc.available() is True
+
+
+def test_available_sees_a_binding_deleted_from_the_same_host(monkeypatch):
+    """tests/unit/test_native_fast_push.py deletes a binding from the real
+    module in place (a stale .so): the same object, judged again."""
+    import types
+    host = types.SimpleNamespace(
+        **{name: (lambda *args: None) for name in nc._REQUIRED_BINDINGS})
+    monkeypatch.setattr(nc, "_h", host)
+    assert nc.available() is True
+    gone = nc._REQUIRED_BINDINGS[11]
+    kept = getattr(host, gone)
+    delattr(host, gone)
+    assert nc.available() is False
+    setattr(host, gone, kept)
+    assert nc.available() is True
+
+
+def test_owned_fields_of_is_computed_once_per_class():
+    first = nc._owned_fields_of(PlainAI)
+    assert first                    # PlainAI has owned fields
+    assert all(isinstance(f, nc.OwnedField) for _n, f in first)
+    assert nc._owned_fields_of(PlainAI) is first
+
+
+def test_reset_lets_go_of_a_class_the_owned_cache_saw():
+    import weakref
+
+    class _Node(PlainAI):
+        pass
+
+    nc._owned_fields_of(_Node)
+    ref = weakref.ref(_Node)
+    del _Node
+    nc.reset()
+    gc.collect()
+    assert ref() is None
+
+
+# ── AI rows skip the other kinds' extras (spec §3.2 item 3) ────────────────
+
+@pytest.mark.parametrize("cls, kind", [(PlainAI, "AiNode"),
+                                       (TGCondition, "Condition")])
+def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
+    """An AiNode or Condition row's flags and extras are decided by its own
+    kind first: no lookup of the five Object-side kinds per row."""
+    assert nc._enabled
+    cls()                           # every id this needs resolved already
+    seen = []
+    real = nc._kind
+
+    def spy(name):
+        seen.append(name)
+        return real(name)
+    monkeypatch.setattr(nc, "_kind", spy)
+    obj = cls()
+    assert "_nslot" in obj.__dict__
+    assert seen == [kind]           # register's own combat_register
 
 
 EXPECTED_COUNTS = {
