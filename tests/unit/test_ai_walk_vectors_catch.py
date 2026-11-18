@@ -197,3 +197,185 @@ def test_the_snapshot_reads_the_stage7c_fields_through_the_attribute(
     assert state["_ship"] == awv._norm(probe)
     assert state["_ais"] == awv._norm(probe)
     assert state["_interruptable"] is True
+
+
+# ── a vector: record, load, check ────────────────────────────────────────────
+
+def test_a_vector_round_trips_and_checks_its_own_run(tmp_path):
+    vector = awv.record("group/case", _small_scene, 6, root=tmp_path)
+    assert (tmp_path / "group" / "case.json.gz").is_file()
+    assert awv.load("group/case", root=tmp_path) == vector
+    rec = awv.check("group/case", _small_scene, 6, root=tmp_path)
+    assert rec.native_entries["native"] == 6
+    assert vector["entries"] == {"native": 6, "walked": True,
+                                 "conditional": True}
+
+
+def test_check_names_the_tick_and_the_first_difference(tmp_path):
+    vector = awv.record("g/c", _small_scene, 6, root=tmp_path)
+    awv.write("g/c", awv.perturb(vector, "node_status"), root=tmp_path)
+    with pytest.raises(AssertionError) as err:
+        awv.check("g/c", _small_scene, 6, root=tmp_path)
+    assert "g/c" in str(err.value) and "tick 0" in str(err.value)
+    assert "_status" in str(err.value), err.value
+
+
+def test_a_missing_vector_fails_naming_the_case(tmp_path):
+    with pytest.raises(AssertionError, match="no vector for case g/none"):
+        awv.check("g/none", _small_scene, 2, root=tmp_path)
+
+
+def test_a_value_vector_round_trips(tmp_path):
+    awv.write("g/v", awv.value_vector((3, [1, (2, None)])), root=tmp_path)
+    awv.check_value("g/v", (3, [1, (2, None)]), root=tmp_path)
+    with pytest.raises(AssertionError, match="g/v"):
+        awv.check_value("g/v", (3, [1, (2, 0)]), root=tmp_path)
+
+
+@pytest.mark.parametrize("nodeid,case", [
+    ("tests/unit/test_ai_walk_differential.py::test_x[2-0] (call)",
+     "test_ai_walk_vectors/test_x[2-0]"),
+    ("tests/unit/test_ai_walk_vectors.py::test_x[2-0] (call)",
+     "test_ai_walk_vectors/test_x[2-0]"),
+    ("tests/unit/test_ai_sdk_scripts_differential.py::"
+     "test_sdk_script_walks_identically[compound/FedAttack] (call)",
+     "test_ai_sdk_scripts_vectors/"
+     "test_sdk_script_walks_identically[compound%2FFedAttack]"),
+    ("tests/unit/test_ai_walk_differential.py::test_k1_gameloop_ai_trees "
+     "(call)", "test_ai_walk_vectors_launch/test_k1_gameloop_ai_trees"),
+    ("tests/unit/test_ai_walk_vectors_launch.py::test_sdk_dumb_fire_trees "
+     "(call)", "test_ai_walk_vectors_launch/test_sdk_dumb_fire_trees"),
+    ("tests/unit/test_stage5a_preprocessor_kinds_vectors.py::"
+     "test_both_kinds_walk_identically[plain] (call)",
+     "test_stage5a_preprocessor_kinds/test_both_kinds_walk_identically[plain]"),
+    ("tests/unit/test_ai_node_memos_vectors.py::"
+     "test_both_walkers_keep_the_same_entries (call)",
+     "test_ai_node_memos/test_both_walkers_keep_the_same_entries"),
+])
+def test_a_case_is_named_alike_where_recorded_and_where_checked(nodeid,
+                                                                  case):
+    assert awv.case_base(nodeid) == case
+
+
+# ── the vectors catch what the oracle caught (spec §10.3 step 4a) ───────────
+#
+# `check` is a native run, then `verify` against the vector. The replay
+# tests (tests/unit/test_ai_walk_vectors.py and its siblings) prove each
+# case's native run equals its vector, so here the vector itself stands in
+# for the run: a perturbed vector must fail `verify` against it, exactly as
+# `check` would fail on it.
+
+_VECTORS = []
+
+
+def _all_vectors():
+    """Every recorded vector, loaded once for this module."""
+    if not _VECTORS:
+        _VECTORS.append(awv.all_vectors())
+    return _VECTORS[0]
+
+
+def _walk_vectors():
+    return [(c, v) for c, v in _all_vectors() if "ticks" in v]
+
+
+def _as_run(vector):
+    """The run `check` makes, which equals the vector."""
+    return vector["ticks"], dict(awv.entries_for(vector))
+
+
+@pytest.mark.parametrize("how", awv.PERTURBATIONS)
+def test_every_recorded_vector_fails_when_perturbed(how):
+    vectors = _walk_vectors()
+    assert vectors, "no recorded vectors (tools/record_ai_walk_vectors.py)"
+    missed, not_applicable = [], []
+    for case, vector in vectors:
+        try:
+            bad = awv.perturb(vector, how)
+        except awv.NotApplicable:
+            not_applicable.append(case)
+            continue
+        ticks, entries = _as_run(vector)
+        if awv.verify(bad, ticks, entries) is None:
+            missed.append(case)
+    assert not missed, "%s not caught: %s" % (how, missed)
+    # A perturbation with no place in a vector is allowed only for the one
+    # checked reason: a tree that ends on its first tick (the roster clears
+    # it) leaves no node in any snapshot, so it has no node status; its
+    # statuses are in the call log, which the other perturbations cover.
+    unexplained = [c for c in not_applicable
+                   if not (how == "node_status" and _no_node_ever(c))]
+    assert not unexplained, "%s has no place in: %s" % (how, unexplained)
+
+
+def _no_node_ever(case):
+    vector = dict(_all_vectors())[case]
+    return not any(row["nodes"] for _log, snap in vector["ticks"]
+                   for row in snap["ships"].values())
+
+
+def test_every_recorded_value_vector_fails_when_perturbed(tmp_path):
+    values = [(c, v) for c, v in _all_vectors() if "value" in v]
+    assert values, "no recorded value vectors"
+    for case, vector in values:
+        awv.write("g/v", awv.perturb_value(vector), root=tmp_path)
+        with pytest.raises(AssertionError, match="g/v"):
+            awv.check_value("g/v", vector["value"], root=tmp_path)
+
+
+def test_the_perturbations_are_six():
+    assert awv.PERTURBATIONS == ("drop_call", "swap_calls", "node_status",
+                                 "float_ulp", "drop_tick", "walk_due")
+
+
+def _one_vector(tmp_path):
+    return awv.record("g/c", _small_scene, 6, root=tmp_path)
+
+
+# The former test_harness_catches_* intents (test_ai_walk_differential.py).
+
+def test_catches_a_node_status_mutated(tmp_path):
+    vector = _one_vector(tmp_path)
+    ticks, entries = _as_run(vector)
+    msg = awv.verify(awv.perturb(vector, "node_status"), ticks, entries)
+    assert msg is not None and "_status" in msg, msg
+
+
+def test_catches_an_extra_call(tmp_path):
+    vector = _one_vector(tmp_path)
+    ticks, entries = _as_run(vector)
+    msg = awv.verify(awv.perturb(vector, "drop_call"), ticks, entries)
+    assert msg is not None and "call log" in msg, msg
+
+
+def test_catches_a_wrong_sleep_stamp(tmp_path):
+    vector = _one_vector(tmp_path)
+    ticks, entries = _as_run(vector)
+    msg = awv.verify(awv.perturb(vector, "walk_due"), ticks, entries)
+    assert msg is not None and "walk_due" in msg, msg
+
+
+def test_catches_a_run_that_never_enters_the_native_walker(tmp_path):
+    vector = _one_vector(tmp_path)
+    ticks, entries = _as_run(vector)
+    entries.update(native=0, native_roster=0)
+    msg = awv.verify(vector, ticks, entries)
+    assert msg is not None and "never entered the native walker" in msg
+
+
+def test_catches_an_entry_that_never_starts_the_native_roster(tmp_path):
+    vector = _one_vector(tmp_path)
+    ticks, entries = _as_run(vector)
+    entries["native_roster"] -= 1
+    msg = awv.verify(vector, ticks, entries)
+    assert msg is not None and "native roster never ran" in msg, msg
+
+
+def test_catches_a_run_that_never_ran_the_native_walk_or_conditions(
+        tmp_path):
+    vector = _one_vector(tmp_path)
+    ticks, entries = _as_run(vector)
+    msg = awv.verify(vector, ticks, dict(entries, native_walk=0))
+    assert msg is not None and "never ran the native walk" in msg, msg
+    msg = awv.verify(vector, ticks, dict(entries, native_s2=0))
+    assert msg is not None and "native condition evaluation" in msg, msg

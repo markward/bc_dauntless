@@ -41,6 +41,7 @@ from engine.appc.ai import (ConditionalAI, PreprocessingAI,
 from engine.appc.ai_driver import US_ACTIVE, US_DORMANT
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_walker_oracle as oracle
 
 
@@ -185,25 +186,30 @@ def test_native_misses_write_the_rows_without_the_descriptors():
     assert "engine.appc.native_combat" not in mods, mods
 
 
+def _memo_entries_run():
+    """The EvalFunc memo's entries over a status sequence: (EvalFunc calls,
+    each refresh's memo key and result)."""
+    f = _Counted()
+    t, u = _cond(1), _cond(2)
+    c = _conditional([t, u], f)
+    views = []
+    for status in (1, 0, True, 0, 5):
+        t._status = status
+        _refresh(c)
+        views.append(getattr(c, "_evalfn_cache", None))
+    return f.calls, [None if v is None else v[1:] for v in views]
+
+
 def test_both_walkers_keep_the_same_entries(monkeypatch):
     """The native walk writes the row in C; the oracle through the views:
     the same sequence leaves the same entries."""
-    def run():
-        f = _Counted()
-        t, u = _cond(1), _cond(2)
-        c = _conditional([t, u], f)
-        views = []
-        for status in (1, 0, True, 0, 5):
-            t._status = status
-            _refresh(c)
-            views.append(getattr(c, "_evalfn_cache", None))
-        return f.calls, [None if v is None else v[1:] for v in views]
-    native = run()
+    native = _memo_entries_run()
     with monkeypatch.context() as mp:
         oracle.install(mp)
-        python = run()
+        python = _memo_entries_run()
     assert native == python
     assert native[1][2] is None and native[1][3] == ((0, 2), US_ACTIVE)
+    awv.recorded_value(native)        # a recording run: the vector (7c T1)
 
 
 def test_a_new_evalfunc_misses(walker):
@@ -648,6 +654,7 @@ def test_a_script_instance_asks_python_every_visit_in_both_walkers(
     assert len(py_calls) == 5
     assert len(calls) == len(py_calls) and statuses == py_statuses
     assert read(pre, "ain_select_latched") == 0
+    awv.recorded_value((len(calls), statuses))      # recording run (7c T1)
 
 
 def test_a_stock_select_target_gets_the_class_flag_and_latches(monkeypatch):

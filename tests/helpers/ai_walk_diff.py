@@ -143,7 +143,7 @@ users); this module keeps the oracle arm, :func:`run_walk_diff` and
 from tests.helpers import ai_walk_vectors as _awv
 from tests.helpers import ai_walker_oracle as oracle
 from tests.helpers.ai_walk_vectors import (  # noqa: F401 -- re-exported
-    _ABSENT, _EvalWrap, _HOOKS, _NODE_METHODS, _Recorder, _Ticks, _bases,
+    _ABSENT, ai_id, _EvalWrap, _HOOKS, _NODE_METHODS, _Recorder, _Ticks, _bases,
     _focus_depth, _fresh_state, _native_conditional_counts,
     _native_reconcile_counts, _native_roster_count, _native_walk_counts,
     _norm, _pack, _unpack, Record, Scene, current, glue_gate, is_native,
@@ -299,4 +299,7 @@ def run_walk_diff(scene, ticks, warm_ticks=0, aba=False):
         py2 = run_side(scene, ticks, native=False, bases=bases)
         diff = first_difference(py2, nat)
         assert diff is None, "second Python run vs native: " + diff
+    # A recording run (tools/record_ai_walk_vectors.py) writes the native
+    # record of the walk the oracle just agreed with as the case's vector.
+    _awv.recorded(nat)
     return py

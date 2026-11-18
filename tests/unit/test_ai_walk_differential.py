@@ -1172,7 +1172,7 @@ def _lifetime_scene(mp):
 
     def b_script(root, n):
         if n == 2:
-            b.SetAI(_ProbeRoot(9_100_003, "PB2", b_script))
+            b.SetAI(_ProbeRoot(awd.ai_id(9_100_003), "PB2", b_script))
         return US_ACTIVE
 
     calls = {}
@@ -1181,8 +1181,8 @@ def _lifetime_scene(mp):
         calls[ai._id] = calls.get(ai._id, 0) + 1
         return ai._script(ai, calls[ai._id])
     mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
-    a.SetAI(_ProbeRoot(9_100_001, "PA", a_script))
-    b.SetAI(_ProbeRoot(9_100_002, "PB", b_script))
+    a.SetAI(_ProbeRoot(awd.ai_id(9_100_001), "PA", a_script))
+    b.SetAI(_ProbeRoot(awd.ai_id(9_100_002), "PB", b_script))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
 
     def stamp(ship, i):
@@ -1253,12 +1253,12 @@ def _root_lifetime_scene(mp):
         awd.mark(owner, "walk", ai._name)
         if ai._name.startswith("PB"):
             made["n"] += 1
-            b.SetAI(_ProbeRoot(9_200_010 + made["n"], "PB%d" % made["n"],
-                               None))
+            b.SetAI(_ProbeRoot(awd.ai_id(9_200_010 + made["n"]),
+                               "PB%d" % made["n"], None))
         return US_DONE
     mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
-    a.SetAI(_ProbeRoot(9_200_001, "PA", None))
-    b.SetAI(_ProbeRoot(9_200_002, "PB0", None))
+    a.SetAI(_ProbeRoot(awd.ai_id(9_200_001), "PA", None))
+    b.SetAI(_ProbeRoot(awd.ai_id(9_200_002), "PB0", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
     return _scene_of(mp, [a, b, c])
 
@@ -1304,7 +1304,7 @@ def _ai_less_lifetime_scene(mp):
     def handler(ai, game_time):
         return US_DONE
     mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
-    a.SetAI(_ProbeRoot(9_300_001, "PA", None))
+    a.SetAI(_ProbeRoot(awd.ai_id(9_300_001), "PA", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
     return _scene_of(mp, [a, b, c])
 

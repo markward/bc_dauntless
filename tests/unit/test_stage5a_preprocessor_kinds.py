@@ -516,6 +516,11 @@ def _kinds_scene(profile=False, shadow=False):
         from engine.appc.ai_driver import tick_all_ai
         from engine.appc.subsystems import HullSubsystem
         from tests.helpers import ai_walk_diff as awd
+        from tests.helpers import k1_fight
+        # The avoidance phase hashes the ship's process-wide ObjID: keyed on
+        # the name instead, as the k1 fights do, so the walk is the same in
+        # every process (its recorded vector, Stage 7c Task 1).
+        k1_fight._deterministic_loop(mp)
         if profile:
             mp.setattr(frame_profiler, "_frame_calls", {})
             mp.setattr(frame_profiler, "_frame_acc", {})

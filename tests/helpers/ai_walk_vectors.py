@@ -102,6 +102,13 @@ def node_key(node):
     return node.GetID() - _BASES[0]
 
 
+def ai_id(offset):
+    """An AI id a scene fixes for a node it builds itself, as an `offset`
+    from the side's AI base, so the node's key (:func:`node_key`) is the
+    same in every process."""
+    return _BASES[0] + offset
+
+
 def _cond_key(cond):
     return cond.GetObjID() - _BASES[1]
 
@@ -985,3 +992,418 @@ def run_side(scene, ticks, native, bases=None, arm=None):
             _BASES[:] = outer_bases
         return Record(out, entries)
 
+
+
+# ── the vectors (Stage 7c Task 1, spec §10.2) ───────────────────────────────
+#
+# One file per case, ``tests/fixtures/ai_walk_vectors/<group>/<name>.json.gz``:
+# per tick the normalised call log and the snapshot, plus the native-entry
+# invariants. Op counts are not stored: Stage 7c removes bridge ops.
+
+FORMAT = 1
+
+#: Where a case is recorded (the module a differential test runs in) -> its
+#: group (the module its vector check runs in), and back: a vector's name is
+#: the same whether it was recorded or is checked.
+_GROUPS = {
+    "test_ai_walk_differential": "test_ai_walk_vectors",
+    "test_ai_sdk_scripts_differential": "test_ai_sdk_scripts_vectors",
+    "test_stage5a_preprocessor_kinds_vectors":
+        "test_stage5a_preprocessor_kinds",
+    "test_ai_node_memos_vectors": "test_ai_node_memos",
+}
+#: The launch cases (they boot the k1 fight): their own group.
+_LAUNCH_TESTS = frozenset(("test_k1_gameloop_ai_trees",
+                           "test_sdk_dumb_fire_trees"))
+LAUNCH_GROUP = "test_ai_walk_vectors_launch"
+
+#: The environment variable naming the directory a recording run writes
+#: into (``tools/record_ai_walk_vectors.py``); unset, nothing is written.
+RECORD_ENV = "DAUNTLESS_AI_WALK_VECTORS_RECORD"
+
+
+def vector_root():
+    """``tests/fixtures/ai_walk_vectors`` in this checkout."""
+    from pathlib import Path
+    return Path(__file__).resolve().parents[1] / "fixtures" / "ai_walk_vectors"
+
+
+def case_base(nodeid=None):
+    """The case a pytest test's vector is named by: ``<group>/<test name>``
+    (the name URL-quoted, so a parameter's ``/`` stays one file). `nodeid`
+    defaults to the running test (``PYTEST_CURRENT_TEST``)."""
+    import os
+    from urllib.parse import quote
+    if nodeid is None:
+        nodeid = os.environ["PYTEST_CURRENT_TEST"]
+    if nodeid.endswith(")") and " (" in nodeid:
+        nodeid = nodeid.rsplit(" (", 1)[0]
+    path, name = nodeid.split("::", 1)
+    stem = path.rsplit("/", 1)[-1]
+    if stem.endswith(".py"):
+        stem = stem[:-3]
+    group = _GROUPS.get(stem, stem)
+    if name.split("[", 1)[0] in _LAUNCH_TESTS:
+        group = LAUNCH_GROUP
+    return group + "/" + quote(name, safe="[]-_.,=+")
+
+
+#: The running test's node id and how many cases it has named so far.
+_CASE_COUNTER = {"nodeid": None, "n": 0}
+
+
+def next_case():
+    """The running test's next case name: its :func:`case_base`, then
+    ``#1``, ``#2``, ... for a second, third, ... walk in the same test."""
+    import os
+    nodeid = os.environ["PYTEST_CURRENT_TEST"]
+    if _CASE_COUNTER["nodeid"] != nodeid:
+        _CASE_COUNTER.update(nodeid=nodeid, n=0)
+    n = _CASE_COUNTER["n"]
+    _CASE_COUNTER["n"] = n + 1
+    base = case_base(nodeid)
+    return base if n == 0 else "%s#%d" % (base, n)
+
+
+def case_path(case, root=None):
+    group, name = case.split("/", 1)
+    return (root or vector_root()) / group / (name + ".json.gz")
+
+
+def canon(value):
+    """`value` as it reads back from a vector: through JSON (tuples become
+    lists, int keys strings)."""
+    import json
+    return json.loads(json.dumps(value))
+
+
+def _ticks_of(rec):
+    return canon([[log, snap] for log, snap in rec.ticks])
+
+
+def vector_of(rec):
+    """A native :class:`Record` as a vector: its ticks, canonical, and the
+    entry invariants ``check`` holds a run to."""
+    e = rec.entries
+    return {"format": FORMAT, "ticks": _ticks_of(rec),
+            "entries": {"native": e["native"],
+                        "walked": e["native_walk"] > 0,
+                        "conditional": e["native_s2"] > 0}}
+
+
+def value_vector(value):
+    """A vector of a plain value (a walker-vs-walker comparison that pinned
+    no concrete value: tests/unit/test_ai_node_memos.py)."""
+    return {"format": FORMAT, "value": canon(value)}
+
+
+def write(case, vector, root=None):
+    import gzip
+    import json
+    path = case_path(case, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(vector, sort_keys=True, separators=(",", ":"))
+    tmp = path.with_name(path.name + ".tmp")
+    with gzip.GzipFile(tmp, "wb", mtime=0) as f:
+        f.write(data.encode())
+    tmp.replace(path)
+
+
+def load(case, root=None):
+    import gzip
+    import json
+    path = case_path(case, root)
+    if not path.is_file():
+        raise AssertionError(
+            "no vector for case %s (%s); record it with "
+            "tools/record_ai_walk_vectors.py" % (case, path))
+    with gzip.open(path, "rb") as f:
+        return json.loads(f.read().decode())
+
+
+def all_vectors(root=None):
+    """``[(case, vector), ...]`` of every vector on disk, sorted."""
+    from urllib.parse import unquote  # noqa: F401 -- names stay quoted
+    root = root or vector_root()
+    out = []
+    for path in sorted(root.glob("*/*.json.gz")):
+        case = path.parent.name + "/" + path.name[:-len(".json.gz")]
+        out.append((case, load(case, root)))
+    return out
+
+
+def entries_for(vector):
+    """The entry counts of a run that matches `vector`'s invariants
+    exactly (the perturbation tests' stand-in for a run)."""
+    e = vector["entries"]
+    n = e["native"]
+    return {"native": n, "native_roster": n,
+            "native_walk": 1 if e["walked"] else 0,
+            "native_s2": 1 if e["conditional"] else 0,
+            "native_reconcile": (1, 0, 0) if e["walked"] else (0, 0, 0)}
+
+
+def _first_path(a, b, path=""):
+    """The first place two canonical values differ, as ``(path, a, b)``,
+    or None."""
+    if type(a) is not type(b):
+        return path, a, b
+    if isinstance(a, dict):
+        for k in sorted(set(a) | set(b)):
+            if k not in a or k not in b:
+                return "%s/%s" % (path, k), a.get(k, "<missing>"), b.get(
+                    k, "<missing>")
+            d = _first_path(a[k], b[k], "%s/%s" % (path, k))
+            if d is not None:
+                return d
+        return None
+    if isinstance(a, list):
+        for k, (x, y) in enumerate(zip(a, b)):
+            d = _first_path(x, y, "%s[%d]" % (path, k))
+            if d is not None:
+                return d
+        if len(a) != len(b):
+            return "%s (length)" % path, len(a), len(b)
+        return None
+    return None if a == b else (path, a, b)
+
+
+def verify(vector, ticks, entries):
+    """None, or a message naming the tick and the first difference between
+    `vector` and a run (its canonical `ticks` and its `entries`), or the
+    entry invariant the run broke."""
+    if entries["native"] < 1:
+        return "the run never entered the native walker: %r" % (entries,)
+    if entries["native_roster"] != entries["native"]:
+        return ("the native roster never ran (or not on every native "
+                "entry): %r" % (entries,))
+    want = vector["entries"]
+    if entries["native"] != want["native"]:
+        return ("the run entered the native walker %d times, the vector %d"
+                % (entries["native"], want["native"]))
+    if want["walked"] and not entries["native_walk"]:
+        return "the run never ran the native walk: %r" % (entries,)
+    if want["conditional"] and not entries["native_s2"]:
+        return ("the run never ran the native condition evaluation: %r"
+                % (entries,))
+    if entries["native_walk"] and not any(entries["native_reconcile"]):
+        return ("the run never ran the native reconciliation: %r"
+                % (entries,))
+    expect = vector["ticks"]
+    if len(expect) != len(ticks):
+        return "tick counts differ: vector %d, run %d" % (len(expect),
+                                                          len(ticks))
+    for t, ((vlog, vsnap), (rlog, rsnap)) in enumerate(zip(expect, ticks)):
+        if vlog != rlog:
+            for k, (a, b) in enumerate(zip(vlog, rlog)):
+                if a != b:
+                    return ("tick %d: call log differs at entry %d:\n"
+                            "  vector: %r\n  run:    %r" % (t, k, a, b))
+            longer = vlog if len(vlog) > len(rlog) else rlog
+            return ("tick %d: call log lengths differ (vector %d, run %d); "
+                    "extra %r" % (t, len(vlog), len(rlog),
+                                  longer[min(len(vlog), len(rlog))]))
+        if vsnap != rsnap:
+            where, a, b = _first_path(vsnap, rsnap) or ("?", vsnap, rsnap)
+            return ("tick %d: snapshot differs at %s:\n  vector: %r\n"
+                    "  run:    %r" % (t, where, a, b))
+    return None
+
+
+def check(case, scene, ticks, warm_ticks=0, root=None):
+    """Run `scene` natively and hold it to the vector of `case`: raise
+    AssertionError naming the case, the tick and the first difference.
+    Returns the run's :class:`Record` (``native_entries`` and
+    ``native_record`` on it, as ``run_walk_diff``'s), so a test's own
+    assertions on the scene still run."""
+    vector = load(case, root)
+    if warm_ticks:
+        # A discarded first run: the first load of a heavy scene touches
+        # process-lifetime caches (run_walk_diff's warm-up).
+        run_side(scene, warm_ticks, native=True)
+    rec = run_side(scene, ticks, native=True)
+    rec.native_entries = rec.entries
+    rec.native_record = rec
+    msg = verify(vector, _ticks_of(rec), rec.entries)
+    assert msg is None, "case %s: %s" % (case, msg)
+    return rec
+
+
+def check_value(case, value, root=None):
+    """Hold a plain `value` to the value vector of `case`."""
+    want = load(case, root)["value"]
+    got = canon(value)
+    if got != want:
+        where, a, b = _first_path(want, got) or ("?", want, got)
+        raise AssertionError("case %s: value differs at %s: vector %r, run "
+                             "%r" % (case, where, a, b))
+
+
+def record(case, scene, ticks, warm_ticks=0, root=None):
+    """Record `scene`'s native run as the vector of `case` (the tool only;
+    a re-record moves a vector, BLOCKED without a ruling naming the case).
+    Returns the vector."""
+    if warm_ticks:
+        run_side(scene, warm_ticks, native=True)
+    vector = vector_of(run_side(scene, ticks, native=True))
+    write(case, vector, root)
+    return vector
+
+
+def recording_root():
+    """The directory a recording run writes into, or None (not recording)."""
+    import os
+    from pathlib import Path
+    where = os.environ.get(RECORD_ENV)
+    return Path(where) if where else None
+
+
+def recorded(rec):
+    """In a recording run, write the native `rec` of a walk the oracle has
+    just agreed with as the running test's next case. Else nothing."""
+    root = recording_root()
+    if root is not None:
+        write(next_case(), vector_of(rec), root)
+
+
+def recorded_value(value):
+    """In a recording run, write `value` (both walkers agreed on it) as the
+    running test's next case. Else nothing."""
+    root = recording_root()
+    if root is not None:
+        write(next_case(), value_vector(value), root)
+
+
+def replay(mp, harness):
+    """For a vector test module's autouse fixture: route `harness`'s
+    ``run_walk_diff`` (a differential test re-exported into the module) to
+    :func:`check` of the running test's next case."""
+    def run(scene, ticks, warm_ticks=0, aba=False):
+        return check(next_case(), scene, ticks, warm_ticks)
+    mp.setattr(harness, "run_walk_diff", run)
+
+
+# ── perturbations (spec §10.3 step 4a) ──────────────────────────────────────
+
+PERTURBATIONS = ("drop_call", "swap_calls", "node_status", "float_ulp",
+                 "drop_tick", "walk_due")
+
+
+class NotApplicable(Exception):
+    """The vector has no place for this perturbation."""
+
+
+def _nodes(snap):
+    for sname in sorted(snap["ships"]):
+        row = snap["ships"][sname]
+        for nid in sorted(row["nodes"], key=int):
+            yield row["nodes"][nid]
+
+
+def _is_hex_float(v):
+    return isinstance(v, list) and len(v) == 2 and v[0] == "f"
+
+
+def _find_float(value):
+    """The first ``["f", hex]`` inside `value`, as the list to edit."""
+    if _is_hex_float(value):
+        return value
+    if isinstance(value, dict):
+        for k in sorted(value):
+            found = _find_float(value[k])
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for x in value:
+            found = _find_float(x)
+            if found is not None:
+                return found
+    return None
+
+
+def perturb(vector, how):
+    """A copy of a walk `vector` changed in one place (`how`, one of
+    :data:`PERTURBATIONS`); only the changed tick is copied. Raises
+    :class:`NotApplicable` when the vector has no such place."""
+    import copy
+    import math
+    ticks = vector["ticks"]
+
+    def changed(t):
+        out = dict(vector)
+        out["ticks"] = list(ticks)
+        out["ticks"][t] = copy.deepcopy(ticks[t])
+        return out, out["ticks"][t]
+
+    if how == "drop_call":
+        for t, (log, _snap) in enumerate(ticks):
+            for k, e in enumerate(log):
+                if e[0] == "call":
+                    out, (log2, _s) = changed(t)
+                    del log2[k]
+                    return out
+    elif how == "swap_calls":
+        for t, (log, _snap) in enumerate(ticks):
+            for k in range(len(log) - 1):
+                if log[k] != log[k + 1]:
+                    out, (log2, _s) = changed(t)
+                    log2[k], log2[k + 1] = log2[k + 1], log2[k]
+                    return out
+    elif how == "node_status":
+        for t, (_log, snap) in enumerate(ticks):
+            for st in _nodes(snap):
+                s = st.get("_status")
+                if isinstance(s, list) and s[0] == "int":
+                    out, (_l, snap2) = changed(t)
+                    for st2 in _nodes(snap2):
+                        if st2.get("_status") == s:
+                            st2["_status"] = ["int", s[1] + 1]
+                            return out
+    elif how == "float_ulp":
+        for t, (_log, snap) in enumerate(ticks):
+            if _find_float(snap) is not None:
+                out, (_l, snap2) = changed(t)
+                f = _find_float(snap2)
+                f[1] = math.nextafter(float.fromhex(f[1]), math.inf).hex()
+                return out
+    elif how == "drop_tick":
+        if ticks:
+            out = dict(vector)
+            out["ticks"] = list(ticks)
+            del out["ticks"][len(ticks) // 2]
+            return out
+    elif how == "walk_due":
+        for t, (_log, snap) in enumerate(ticks):
+            for sname in sorted(snap["ships"]):
+                if _is_hex_float(snap["ships"][sname]["walk_due"]):
+                    out, (_l, snap2) = changed(t)
+                    due = snap2["ships"][sname]["walk_due"]
+                    due[1] = (float.fromhex(due[1]) + 1 / 120.0).hex()
+                    return out
+    else:
+        raise ValueError("unknown perturbation %r" % (how,))
+    raise NotApplicable(how)
+
+
+def perturb_value(vector):
+    """A copy of a value `vector` with its first scalar leaf changed."""
+    import copy
+    out = copy.deepcopy(vector)
+
+    def bump(v):
+        if isinstance(v, list):
+            for k, x in enumerate(v):
+                if isinstance(x, (list, dict)):
+                    if bump(x):
+                        return True
+                else:
+                    v[k] = ["changed", x]
+                    return True
+        elif isinstance(v, dict):
+            for k in sorted(v):
+                if bump(v[k]):
+                    return True
+        return False
+    if not bump(out["value"]):
+        out["value"] = ["changed", out["value"]]
+    return out
