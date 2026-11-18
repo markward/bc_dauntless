@@ -63,8 +63,8 @@ ALLOWED = {
     ("host_bindings.cc", "_target"): (
         3, "not an owned field's instance-dict key: namespace owned's and "
            "startfire's `_target` attribute of a DESCRIPTOR (its referent "
-           "kind), and startfire's ShipClass._target (a mirrored TruthField, "
-           "7c), read by attribute"),
+           "kind), and startfire's ShipClass._target (an OwnedTargetRef "
+           "since 7c), read by attribute (the C get)"),
     ("host_bindings.cc", "_last_seen_target_pos"): (
         1, "the K3 guide result's field names, written back through the "
            "torpedo's descriptors"),
@@ -101,6 +101,14 @@ ALLOWED = {
     ("host_bindings.cc", "_parent_subsystem"): (
         1, "startfire's parent_subsystem: attr() (PyObject_GetAttr), the "
            "OwnedRef's C get runs"),
+    # Stage 7c Task 2 (the control inputs).
+    ("getters_rows.cc", "_insystem_warp_transit"): (
+        1, _KEY + " (kPresence: the row's presence beside the keep)"),
+    ("host_bindings.cc", "_target_subsystem"): (
+        1, "firesync: the stock-OwnedRef check (its `_name` / `_key`), "
+           "the read by attribute (the OwnedRef's C get), and the store "
+           "through owned::ref_store (the row, the name popped, the keep) "
+           "else setattr: never an instance-dict key"),
 }
 
 

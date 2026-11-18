@@ -226,17 +226,19 @@ def _native(ships, player=None, dt=DT, begin=0, resume=False):
 _OWNED = ("_current_speed", "_current_angular_velocity", "_velocity",
           "_drift_velocity", "_motion_vel", "_acceleration",
           "_target_angular_velocity_setpoint",
-          "_target_angular_velocity_fraction", "_turn_goal_owns_setpoint")
+          "_target_angular_velocity_fraction", "_turn_goal_owns_setpoint",
+          "_speed_setpoint", "_turn_goal", "_stationary",
+          "_insystem_warp_transit")
 
 
 def _assert_mirror(ship):
-    """The row owns what the kernel writes (no copy in __dict__), and the
-    pushed turn goal spec is the goal's encoding."""
+    """The row owns what the kernel reads and writes (no copy in
+    __dict__), and the row's turn goal spec is the goal's encoding (owned
+    since Stage 7c: nc._goal_row of the goal read back)."""
     assert [n for n in _OWNED if n in ship.__dict__] == []
     row = _h.combat_dump(_slot(ship))
     goal = [_hx(v) for v in row["_turn_goal"]]
-    assert goal == [_hx(v) for v in vars(ShipClass)["_turn_goal"]._encode(
-        ship._turn_goal)]
+    assert goal == [_hx(v) for v in nc._goal_row(ship._turn_goal)]
 
 
 def _differential(ships, ticks=1, player=None, dt=DT, begin=0, resume=False,
@@ -500,25 +502,6 @@ def test_patched_steering_is_ignored(monkeypatch):
     finally:
         App.g_kSetManager._sets.clear()
         App.g_kSetManager._sets.update(saved)
-
-
-def test_unrepresentable_goal_is_refused():
-    """A goal that owns the setpoint and that the mirror cannot represent
-    is a refusal (TurnGoal), with nothing written. One that does not own it
-    is not steered by either side: the kernel flies the row."""
-    ship, _ies = _ship()
-    ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.1))
-    ship._turn_goal = [("loc", "not a point"), None]
-    assert _h.combat_dump(_slot(ship))["_turn_goal"] == [0.0]
-    assert ship._turn_goal_owns_setpoint is False
-    _differential([ship], ticks=2)
-    ship._turn_goal_owns_setpoint = True
-    before = _state(ship)
-    row = _row_dump(ship)
-    assert _native([ship]) == (nm.DONE, 1, [(0, "TurnGoal")])
-    assert _state(ship) == before
-    assert _row_dump(ship) == row
 
 
 def test_a_turn_goal_without_a_setpoint_is_flown():
@@ -844,8 +827,10 @@ def test_handles_out_of_range_begin_raises():
 def test_constants():
     assert (nm.DONE, nm.WARP_ROW) == (0, 1)
     assert not hasattr(nm, "PYTHON_ROW")        # Stage 3e Task 6
+    # TurnGoal is gone since Stage 7c (no row holds a goal the kernel
+    # cannot steer; spec 2026-11-18 stage 7c §10.4).
     assert nm.REASONS == ("None", "NoRow", "DroppedRef", "Unrepresentable",
-                          "FallBack", "BadTransform", "TurnGoal")
+                          "FallBack", "BadTransform")
 
 
 def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():

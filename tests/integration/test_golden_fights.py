@@ -59,13 +59,12 @@ def _invariants(name):
 
 
 def _no_turn_goal_hand_backs():
-    """Kernel M steers every stored turn goal itself: none was refused (PR
-    #14 finish, Task 2; a refusal since Stage 3c). Vacuous for posed_fight:
-    PosedFight resets native_combat (and with it these counters) as it
-    builds the scene and its ticks never run the motion stage, so its counts
-    read zero; the real guards are motion_branches and k1_gameloop_ai."""
+    """Kernel M steers every stored turn goal itself (PR #14 finish, Task 2;
+    a refusal from Stage 3c). Since Stage 7c Task 2 no row can hold a goal
+    it cannot steer (native_combat.OwnedTurnGoal refuses one at the setter),
+    so the turn_goal refusal reason is gone: this checks it stays gone."""
     refused = native_motion.counts()["motion_refusals"]
-    assert refused["turn_goal"] == 0, refused
+    assert "turn_goal" not in refused, refused
 
 
 def _no_subsystem_skips():

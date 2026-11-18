@@ -28,7 +28,7 @@ FieldRef g_velocity{"engine.appc.objects", "PhysicsObjectClass", "_velocity",
 FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
                         FieldKind::kOptTuple};
 FieldRef g_transit{"engine.appc.ships", "ShipClass", "_insystem_warp_transit",
-                   FieldKind::kDict};
+                   FieldKind::kPresence};
 FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
 FieldRef g_cloaking_subsystem{"engine.appc.ships", "ShipClass", "_cloaking_subsystem",
                               FieldKind::kDict};
@@ -223,12 +223,12 @@ PyObject* instance_dict_of(PyObject* self) {
 
 // ShipClass.IsDoingInSystemWarp: `if self._insystem_warp_transit is not
 // None: return 1; return 1 if self.__dict__.get("_doing_in_system_warp",
-// False) else 0`.
+// False) else 0`. The flight is an OwnedKeptPresence since Stage 7c Task 2:
+// its `is not None` is the row's presence (owned_presence, the
+// g_has_focus pattern), no Python run.
 PyObject* is_doing_in_system_warp(PyObject* self, PyObject*) {
-    PyObject* t = dict_field(g_transit, self);
-    if (t == nullptr) return nullptr;
-    const bool transit = t != Py_None;
-    Py_DECREF(t);
+    const int transit = owned_presence(g_transit, self);
+    if (transit < 0) return nullptr;
     if (transit) return PyLong_FromLong(1);
     static PyObject* key_slot = nullptr;
     static PyObject* get_slot = nullptr;

@@ -327,6 +327,7 @@ constexpr FieldInfo kInfo[] = {
     {"ain_focused_set", Kind::AiNode, FieldType::I},
     {"ain_active", Kind::AiNode, FieldType::Ids},
     {"ain_active_set", Kind::AiNode, FieldType::I},
+    {"ship_target", Kind::Object, FieldType::Ref},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -447,6 +448,7 @@ Kind ref_target_kind(Field f) {
         case Field::_held_target:
         case Field::_placement:
         case Field::ain_ship:
+        case Field::ship_target:
         case Field::_target: return Kind::Object;
         case Field::ain_contained:
         case Field::ain_current_child:
@@ -605,6 +607,7 @@ int64_t* rptr(ObjectRow& r, Field f) {
         case Field::_power_subsystem: return &r._power_subsystem;
         case Field::_repair_subsystem: return &r._repair_subsystem;
         case Field::ai_root: return &r.ai_root;
+        case Field::ship_target: return &r.ship_target;
         default: return nullptr;
     }
 }

@@ -425,6 +425,9 @@ def _ref_keys(obj) -> dict:
         for k, v in vars(klass).items():
             if isinstance(v, _REF_DESCRIPTORS):
                 names[k] = v._target
+                # The row field, where the descriptor's key differs from
+                # its name (ShipClass._target is `ship_target`, Stage 7c).
+                names[getattr(v, "_dump_key", k)] = v._target
     return {k: nc._kind(t) for k, t in names.items()}
 
 

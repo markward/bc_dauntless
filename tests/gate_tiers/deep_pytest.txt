@@ -1178,7 +1178,6 @@ tests/unit/test_native_k3_refusals.py::test_torpedo_homes_on_a_target_in_another
 tests/unit/test_native_k4_eligibility.py
 tests/unit/test_native_motion_differential.py
 tests/unit/test_native_motion_driver.py::test_audit_clean_with_native_motion
-tests/unit/test_native_motion_driver.py::test_odd_values_are_refused
 tests/unit/test_native_motion_driver.py::test_overrides_and_patches_are_not_called
 tests/unit/test_native_motion_kernel.py::test_a_loc_goal_is_steered_natively
 tests/unit/test_native_motion_kernel.py::test_angular_caps

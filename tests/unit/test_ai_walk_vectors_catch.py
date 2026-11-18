@@ -417,10 +417,21 @@ def test_a_kept_object_swapped_for_an_equal_one_is_seen(monkeypatch):
 def test_the_int_fields_keep_their_raw_type(monkeypatch):
     ship = _ship("I")
     ship.SetAI(ai.PlainAI_Create(ship, "P"))
+    # Owned since Stage 7c Task 2 (an OwnedScalar(int)): True is stored, and
+    # read, as int(True), so the recorded engine writes (SetStationary's
+    # int()) read as they always did.
     ship._stationary = True
     fields = _snapshot_of(ship, monkeypatch)["fields"]
-    assert fields["_stationary"] is True              # not 1: a bool shows
+    assert fields["_stationary"] == ("int", 1) == awv._norm(1)
     assert fields["_alert_level"] == awv._norm(ship._alert_level)
+
+    # The recorder keeps a read's raw type: a bool read still shows as a
+    # bool (the descriptor swapped for a plain class attribute True, for
+    # this snapshot only).
+    with monkeypatch.context() as mp:
+        mp.setattr(ShipClass, "_stationary", True)
+        fields = _snapshot_of(ship, mp)["fields"]
+    assert fields["_stationary"] is True              # not 1: a bool shows
 
 
 def test_the_absent_sentinel_is_not_a_string():

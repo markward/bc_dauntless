@@ -168,8 +168,9 @@ def _row_getters() -> tuple:
     """The row and dict getters (Stage 4b Task 3): each reads mirrored
     fields exactly as their descriptors do (the C++-owned `_velocity`,
     `_acceleration` and `_cloak_state` from the mirror row while it owns
-    them, else the instance dict; the dict-backed `_radius`, `_scale`,
-    `_insystem_warp_transit` and `_cloaking_subsystem` from the dict) and
+    them, else the instance dict; the dict-backed `_radius`, `_scale` and
+    `_cloaking_subsystem` from the dict; `_insystem_warp_transit`'s
+    presence from the row since Stage 7c, the flight being kept) and
     computes what the deleted Python body computed."""
     obj = ("engine.appc.objects", "ObjectClass")
     phys = ("engine.appc.objects", "PhysicsObjectClass")

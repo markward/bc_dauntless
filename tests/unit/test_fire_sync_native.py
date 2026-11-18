@@ -17,8 +17,8 @@ The C body reads, as the Python did: the FireScript markers; ``pCodeAI``'s
 and the 12 ``GetSubsystems`` slots for a ``ShipClass`` (any other ship has
 its methods called); the ``_parent_ship`` / ``_parent_subsystem`` climb;
 ``subsystems_hidden`` natively (Task 6); and writes ``_target_subsystem``
-only on change, as the NativeRefField's main-thread store (``__dict__`` and
-the row, B5).
+only on change, as the OwnedRef's main-thread store (Stage 7c Task 2:
+owned::ref_store -- the row, the name popped, the keep; B5 before it).
 
 A TEST of our design throughout; the frozen Python body is the reference.
 """
@@ -36,7 +36,7 @@ from engine.appc import native_combat as nc
 from engine.appc.subsystems import CloakingSubsystem
 from engine.core import ids
 from engine.rocks import density, far_tier
-from tests.helpers import fire_diff, fire_glue_oracle
+from tests.helpers import fire_diff, fire_glue_oracle, rowless
 from tests.helpers.attr_view import AttrView
 
 _h = importlib.import_module("_dauntless_host")
@@ -206,10 +206,10 @@ def _scene_setup(scene, w, mp):
     elif scene == "no_change":
         _lock(w.galaxy, shield)
         inst.idTargetedSubsystem = shield.GetObjID()
-        # The row told something else than __dict__: a write would put the
-        # shield back into it, so the row shows whether one was made.
-        _h.combat_set_ref(w.galaxy.__dict__["_nslot"],
-                          nc._fid("_target_subsystem"), nc.REF_NONE)
+        # The row is the only copy since Stage 7c, so a write is told by the
+        # keep: a write stores the shield there, so the marker stays only
+        # while none is made.
+        w.galaxy.__dict__["_target_subsystem_keep"] = _NO_WRITE
     elif scene == "not_a_firescript":
         _lock(w.galaxy, shield)
         inst = _NotFireScript(w.node, None)
@@ -230,12 +230,17 @@ def _build(scene):
     return build
 
 
+#: The no_change scene's keep marker (a write replaces it).
+_NO_WRITE = object()
+
+
 def _sync_act(w, mp):
     ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
     d = AttrView(w.galaxy)
     sub_id = getattr(w.sync_inst, "idTargetedSubsystem", None)
     return (d.get("_target_subsystem"), _row_target_subsystem(w.galaxy),
-            sub_id in ids._weak_registry)
+            sub_id in ids._weak_registry,
+            w.galaxy.__dict__.get("_target_subsystem_keep") is _NO_WRITE)
 
 
 def _both(build, act, mutations=None):
@@ -270,8 +275,10 @@ def test_sync_effects_match_the_oracle(scene):
         assert lock[0] == "sub" and lock[1] == ship, lock
         assert (lock[2] == "ShieldSubsystem") == (want == "shield"), lock
     if scene == "no_change":
-        # No write: the row keeps what the scene put there.
-        assert engine["outcome"][1][1] == ("int", nc.REF_NONE)
+        # No write: the keep still holds the scene's marker.
+        assert engine["outcome"][1][3] == ("bool", True)
+    else:
+        assert engine["outcome"][1][3] == ("bool", False)
 
 
 def test_the_dead_weak_entry_is_popped_like_python():
@@ -449,6 +456,128 @@ def test_sync_enters_no_python_frame_on_a_stock_ship():
     assert contexts == [("NoneType", None)]       # popped on return
     assert nc.counts()["fire_fallbacks"] == dict.fromkeys(
         nc.counts()["fire_fallbacks"], 0)
+
+
+# ── The store: owned::ref_store (Stage 7c Task 2, spec §7) ─────────────────
+
+def _scene(mp):
+    """The "chosen" scene, on the engine side only: (world, shield)."""
+    w = fire_diff.World(mp)
+    w.sync_inst = _scene_setup("chosen", w, mp)
+    return w, _shield(w.vorcha)
+
+
+def _ship_row_ref(ship):
+    return _h.combat_dump(ship.__dict__["_nslot"])["_target_subsystem"]
+
+
+def test_the_c_store_writes_the_row_pops_the_name_and_keeps(monkeypatch):
+    """OwnedRef._write's order, in C: the row names the lock, no
+    `__dict__["_target_subsystem"]`, the lock in the keep; a clear (the
+    target cloaked) writes -1 and pops the keep. No Python frame."""
+    w, shield = _scene(monkeypatch)
+    try:
+        g = w.galaxy
+        seen = []
+
+        def prof(frame, event, arg):
+            if event == "call":
+                seen.append(frame.f_code.co_name)
+        sys.setprofile(prof)
+        try:
+            ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
+        finally:
+            sys.setprofile(None)
+        assert seen == []
+        assert _ship_row_ref(g) == shield.__dict__["_nslot"]
+        assert "_target_subsystem" not in g.__dict__  # owned-guard: the C store pops it
+        assert g.__dict__["_target_subsystem_keep"] is shield
+        assert g.GetTargetSubsystem() is shield
+        _cloak(w.vorcha)
+        ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
+        assert _ship_row_ref(g) == nc.REF_NONE
+        assert "_target_subsystem_keep" not in g.__dict__
+        assert g.GetTargetSubsystem() is None
+    finally:
+        w.close()
+
+
+class _SpyRef(nc.OwnedRef):
+    """An OwnedRef subclass: not the stock descriptor (exact type)."""
+
+    calls = []
+
+    def __set__(self, obj, value):
+        type(self).calls.append(value)
+        super().__set__(obj, value)
+
+
+def test_a_descriptor_that_is_not_exactly_the_stock_owned_ref_runs(
+        monkeypatch):
+    """The C store runs only under the stock OwnedRef (exact type): a
+    subclass on ShipClass is called (setattr), and the store is the C one
+    again once it is put back."""
+    from engine.appc.ships import ShipClass
+    w, shield = _scene(monkeypatch)
+    try:
+        stock = vars(ShipClass)["_target_subsystem"]
+        spy = _SpyRef("Subsystem")
+        spy.__set_name__(ShipClass, "_target_subsystem")
+        del _SpyRef.calls[:]
+        with monkeypatch.context() as mp:
+            mp.setattr(ShipClass, "_target_subsystem", spy)
+            ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
+            assert _SpyRef.calls == [shield]
+            assert w.galaxy.GetTargetSubsystem() is shield
+        assert vars(ShipClass)["_target_subsystem"] is stock
+        _cloak(w.vorcha)
+        ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
+        assert _SpyRef.calls == [shield]            # C again: not called
+        assert w.galaxy.GetTargetSubsystem() is None
+    finally:
+        w.close()
+
+
+def test_an_unnameable_lock_is_the_descriptors_keep(monkeypatch):
+    """A lock with no row is -2: the C store leaves it to the descriptor,
+    which writes -2 and keeps the lock (it reads back as itself)."""
+    w, shield = _scene(monkeypatch)
+    try:
+        monkeypatch.setattr(nc, "_is_property", lambda v: False)
+        rowless.forget_row(shield)
+        ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
+        g = w.galaxy
+        assert _ship_row_ref(g) == nc.REF_UNREPRESENTABLE
+        assert g.__dict__["_target_subsystem_keep"] is shield
+        assert g.GetTargetSubsystem() is shield
+        assert "_target_subsystem" not in g.__dict__  # owned-guard: the keep holds it
+    finally:
+        w.close()
+
+
+def test_an_off_main_sync_is_queued_by_the_descriptor(monkeypatch):
+    """Off the main thread the C store stands aside: the descriptor queues
+    the write, which the row holds after the drain."""
+    import threading
+    w, shield = _scene(monkeypatch)
+    try:
+        err = []
+
+        def run():
+            try:
+                ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
+            except BaseException as e:  # noqa: BLE001 - reported below
+                err.append(e)
+        th = threading.Thread(target=run)
+        th.start()
+        th.join()
+        assert not err, err
+        assert _ship_row_ref(w.galaxy) == nc.REF_NONE      # queued
+        nc.drain()
+        assert _ship_row_ref(w.galaxy) == shield.__dict__["_nslot"]
+        assert w.galaxy.GetTargetSubsystem() is shield
+    finally:
+        w.close()
 
 
 def test_the_sync_pushes_the_engine_context():

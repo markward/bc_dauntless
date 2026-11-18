@@ -330,7 +330,7 @@ class _Tally:
             self.bump("manual_on")
         else:
             self.bump("manual_off")
-            lock = ship.__dict__.get("_target_subsystem")
+            lock = getattr(ship, "_target_subsystem", None)
             if lock is not None and lock.GetParentShip() is not target:
                 self.bump("lock_other_ship")
         if bank._arc_width_lo > bank._arc_width_hi:

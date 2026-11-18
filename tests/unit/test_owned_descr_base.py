@@ -136,7 +136,7 @@ def _slow_calls(fn):
 #: The engine kinds whose read is the C base's (rule 4 held for each).
 C_KINDS = (nc.OwnedField, nc.OwnedScalar, nc.PreprocessStatusField,
            nc.OwnedClassDefault, nc.OwnedPoint, nc.TurnGoalSetpoint,
-           nc.OwnedRef, nc.OwnedMountRef)
+           nc.OwnedRef, nc.OwnedMountRef, nc.OwnedTargetRef)
 #: Kinds that keep a Python `__get__` of their own (the C base serves none
 #: of their reads).
 PY_KINDS = (nc._OwnedAggregate, nc.OwnedFloatList, nc.OwnedRampField,
@@ -145,7 +145,8 @@ PY_KINDS = (nc._OwnedAggregate, nc.OwnedFloatList, nc.OwnedRampField,
             nc.AngularSpaceField, nc.EvalMemoField, nc.ArityCacheField,
             nc.RootNodeList, nc.OwnedPoseMap, nc.EngageStateField,
             nc.OwnedVecTuple, nc.OwnedIds, nc.OwnedSlotMap, nc.OwnedHullBox,
-            nc.OwnedSpheres)
+            nc.OwnedSpheres, nc.OwnedSpeedSetpoint, nc.OwnedTurnGoal,
+            nc.OwnedKept, nc.OwnedKeptPresence)
 
 
 def test_the_served_kinds_take_the_c_base():

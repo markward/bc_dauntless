@@ -11,7 +11,8 @@ the explicit list of every one still declared in `engine.appc`, as
 owned kind must leave the list in the same commit (each 7b task deletes its
 rows); a new mirrored field fails here until it is listed, which is the
 point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2; 7b's
-exit is 34 (7c's 26 and the 8 of spec §9). Boots nothing."""
+exit is 34 (7c's 26 and the 8 of spec §9); 7c Task 2 removes its 9 control
+inputs (34 -> 25 at 7b's exit). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -60,12 +61,9 @@ LEDGER = frozenset([
     "projectiles Torpedo._target_ship TorpedoField",
     "projectiles Torpedo._ttl TorpedoField",
     "ships ShipClass._ai AiRootField",
-    "ships ShipClass._alert_level NativeField",
     "ships ShipClass._cloaking_subsystem NativeMountRefField",
     "ships ShipClass._hull NativeMountRefField",
     "ships ShipClass._impulse_engine_subsystem NativeMountRefField",
-    "ships ShipClass._insystem_warp_transit PresenceField",
-    "ships ShipClass._manual_target_offset NativeField",
     "ships ShipClass._phaser_system NativeMountRefField",
     "ships ShipClass._power_subsystem NativeMountRefField",
     "ships ShipClass._powered_consumers NativeRefList",
@@ -74,14 +72,8 @@ LEDGER = frozenset([
     "ships ShipClass._sensor_subsystem NativeMountRefField",
     "ships ShipClass._shield_hull_box HullBoxField",
     "ships ShipClass._shield_subsystem NativeMountRefField",
-    "ships ShipClass._speed_setpoint SpeedSetpointField",
-    "ships ShipClass._stationary NativeField",
-    "ships ShipClass._target TruthField",
-    "ships ShipClass._target_subsystem NativeRefField",
     "ships ShipClass._torpedo_system NativeMountRefField",
     "ships ShipClass._tractor_beam_system NativeMountRefField",
-    "ships ShipClass._turn_goal TurnGoalField",
-    "ships ShipClass._use_target_offset NativeField",
     "ships ShipClass._warp_engine_subsystem WarpSlotField",
     "subsystems CloakingSubsystem.CLOAK_RESERVE_DRAIN_PER_SECOND NativeClassDefault",
     "subsystems CloakingSubsystem.POWER_MODE NativeClassDefault",

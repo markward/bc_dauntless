@@ -8612,6 +8612,57 @@ void add_target(PyObject* sys, PyObject* target) {
 }  // namespace owned
 }  // namespace
 
+// host_bindings.h: OwnedRef._write's main-thread store (Stage 7c §7). Throws
+// py::error_already_set for an error Python raised in a read it makes (the
+// holder's dict, the value's `__dict__`).
+namespace dauntless::host::owned {
+
+bool ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
+               dauntless::combat::Kind k, PyObject* value) {
+    namespace cb = dauntless::combat;
+    using pyhelp::Ref;
+    ::owned::Host& oh = ::owned::host();
+    PyTypeObject* t = Py_TYPE(obj);
+    if (t->tp_setattro != PyObject_GenericSetAttr) return false;
+    Ref name, keep;
+    if (!::owned::plain_attr(descr, oh.s__name, name) ||
+        !::owned::plain_attr(descr, oh.s__keep, keep) || !PyUnicode_CheckExact(name.p) ||
+        !PyUnicode_CheckExact(keep.p))
+        return false;
+    if (_PyType_Lookup(t, name.p) != descr) return false;
+    Ref d = ::owned::instance_dict(obj);
+    if (d.p == nullptr || !PyDict_CheckExact(d.p)) return false;
+    PyObject* slot = PyDict_GetItemWithError(d.p, oh.s_nslot);  // borrowed
+    if (slot == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return false;   // no row: the descriptor writes the dict
+    }
+    if (!PyLong_CheckExact(slot)) return false;
+    int overflow = 0;
+    const long long row = PyLong_AsLongLongAndOverflow(slot, &overflow);
+    if (overflow != 0 || (row == -1 && PyErr_Occurred())) {
+        PyErr_Clear();
+        return false;
+    }
+    if (!::owned::main_thread(oh)) return false;
+    std::int64_t ref = -1;  // REF_NONE, what `_handle(None)` pushes
+    if (value != Py_None) {
+        if (!::owned::handle_of_kind(oh, value, k, &ref)) return false;
+        if (ref == cb::kRefUnrepresentable) return false;  // -2: the descriptor keeps it
+    }
+    try {
+        cb::mirror().set_ref(row, f, ref);
+    } catch (const std::exception&) {
+        return false;   // refused (a stale handle): the descriptor raises it
+    }
+    ::owned::dict_pop(d.p, name.p);
+    if (value == Py_None) ::owned::dict_pop(d.p, keep.p);
+    else ::owned::dict_set(d.p, keep.p, value);   // liveness
+    return true;
+}
+
+}  // namespace dauntless::host::owned
+
 // ── Row tokens and the pending-free list (Stage 7e Task 2; spec
 // docs/superpowers/specs/2026-11-18-native-app-stage7e-row-tokens-design.md
 // §2.1, §2.3) ───────────────────────────────────────────────────────────────
@@ -15247,8 +15298,9 @@ PyMethodDef field_native_def = {
 //   * App.ShipSubsystem_Cast: isinstance(obj, ShipSubsystem) (App.py:600);
 //   * for a ShipClass ship (a type test, as above): GetTarget as its slot getter reads it
 //     (`_target`), GetTargetSubsystem as `_target_subsystem`, and
-//     SetTargetSubsystem as NativeRefField's main-thread store (B5:
-//     __dict__, then the row; else `setattr`, so the descriptor runs);
+//     SetTargetSubsystem as OwnedRef's main-thread store (Stage 7c:
+//     owned::ref_store -- the row, the name popped, the keep; else
+//     `setattr`, so the descriptor runs);
 //     any other ship has its methods called;
 //   * _subsystem_belongs_to: ShipSubsystem.GetParentShip / _climb_to_ship's
 //     `_parent_ship` / `_parent_subsystem` climb (a node that is not a
@@ -15274,16 +15326,18 @@ using pyhelp::truth;
 
 struct Host {
     PyObject* ids_d;            // engine.core.ids' globals (the module is held)
-    PyObject *AI, *ShipClass, *ShipSubsystem, *NativeRefField;   // held
+    PyObject *AI, *ShipClass, *ShipSubsystem, *OwnedRef;   // held
     PyObject *s_lWeapons, *s_dict, *s_idTargetedSubsystem, *s_pCodeAI, *s_GetShip, *s_ship;
     PyObject *s_SetTargetSubsystem, *s_GetTargetSubsystem, *s_GetTarget, *s_target;
     PyObject *s_target_subsystem, *s_registry, *s_weak_registry, *s_get, *s_pop;
     PyObject *s_parent_ship, *s_parent_subsystem, *s_GetParentSubsystem, *s_climb_to_ship;
     PyObject *s_GetSubsystems, *s__name, *s__key, *s__target, *s__lazy, *s_Subsystem;
+    PyObject *s__keep, *s__part_key, *s_keep_value;
     PyObject* slots[12];
     // ShipClass's `_target_subsystem` descriptor, checked to be the stock
-    // NativeRefField (exact type, name, key, target kind, not lazy) once per
-    // ShipClass version tag (a class setattr anywhere in its MRO moves it).
+    // OwnedRef (exact type, name, key, target kind, keep, not lazy, no part
+    // key; Stage 7c Task 2) once per ShipClass version tag (a class setattr
+    // anywhere in its MRO moves it).
     unsigned int ship_tag = 0;
     PyObject* descr = nullptr;   // held; nullptr: not stock
 };
@@ -15302,7 +15356,7 @@ Host& host() {
         p->AI = cls("engine.appc.ai", "ArtificialIntelligence");
         p->ShipClass = cls("engine.appc.ships", "ShipClass");
         p->ShipSubsystem = cls("engine.appc.subsystems", "ShipSubsystem");
-        p->NativeRefField = cls("engine.appc.native_combat", "NativeRefField");
+        p->OwnedRef = cls("engine.appc.native_combat", "OwnedRef");
         p->s_lWeapons = intern("lWeapons");
         p->s_dict = intern("__dict__");
         p->s_idTargetedSubsystem = intern("idTargetedSubsystem");
@@ -15328,6 +15382,9 @@ Host& host() {
         p->s__target = intern("_target");
         p->s__lazy = intern("_lazy");
         p->s_Subsystem = intern("Subsystem");
+        p->s__keep = intern("_keep");
+        p->s__part_key = intern("_part_key");
+        p->s_keep_value = intern("_target_subsystem_keep");
         // ShipClass.GetSubsystems' slots, in its order (ships.py:1449-1462).
         const char* slots[12] = {
             "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
@@ -15495,17 +15552,21 @@ PyObject* stock_descr(Host& h, PyTypeObject* t) {
         h.ship_tag = tag;
         PyObject* d = PyDict_GetItemWithError(ship_cls->tp_dict, h.s_target_subsystem);
         if (d == nullptr && PyErr_Occurred()) throw py::error_already_set();
-        if (d != nullptr && reinterpret_cast<PyObject*>(Py_TYPE(d)) == h.NativeRefField) {
-            Ref keep = borrow(d);
-            Ref name, key, target, lazy;
+        if (d != nullptr && reinterpret_cast<PyObject*>(Py_TYPE(d)) == h.OwnedRef) {
+            Ref held = borrow(d);
+            Ref name, key, target, lazy, keep, part_key;
             if (owned::plain_attr(d, h.s__name, name) && owned::plain_attr(d, h.s__key, key) &&
                 owned::plain_attr(d, h.s__target, target) &&
-                owned::plain_attr(d, h.s__lazy, lazy) && PyUnicode_CheckExact(name.p) &&
+                owned::plain_attr(d, h.s__lazy, lazy) && owned::plain_attr(d, h.s__keep, keep) &&
+                owned::plain_attr(d, h.s__part_key, part_key) && PyUnicode_CheckExact(name.p) &&
                 PyUnicode_CheckExact(key.p) && PyUnicode_CheckExact(target.p) &&
+                PyUnicode_CheckExact(keep.p) &&
                 PyUnicode_Compare(name.p, h.s_target_subsystem) == 0 &&
                 PyUnicode_Compare(key.p, h.s_target_subsystem) == 0 &&
-                PyUnicode_Compare(target.p, h.s_Subsystem) == 0 && lazy.p == Py_False)
-                h.descr = keep.release();
+                PyUnicode_Compare(target.p, h.s_Subsystem) == 0 &&
+                PyUnicode_Compare(keep.p, h.s_keep_value) == 0 && lazy.p == Py_False &&
+                part_key.p == Py_False)
+                h.descr = held.release();
         }
     }
     if (h.descr == nullptr || _PyType_Lookup(t, h.s_target_subsystem) != h.descr) return nullptr;
@@ -15513,52 +15574,20 @@ PyObject* stock_descr(Host& h, PyTypeObject* t) {
 }
 
 // `ship._target_subsystem = value` for a ShipClass (SetTargetSubsystem's
-// body): NativeRefField.__set__'s main-thread store replicated where every
-// condition it tests holds and the value's handle is decided here;
-// otherwise `setattr`, so the descriptor itself runs (its queued push off
-// the main thread, its ValueError for a stale handle).
+// body): OwnedRef._write's main-thread store, replicated by the shared
+// owned::ref_store (Stage 7c Task 2, spec §7) where ShipClass's descriptor is
+// the stock OwnedRef and every condition it tests holds; otherwise `setattr`,
+// so the descriptor itself runs (a -2 referent's keep, its queued write off
+// the main thread, its ValueError for a stale handle, a row-less ship's
+// dict).
 void set_target_subsystem(PyObject* ship, PyObject* value) {
     Host& h = host();
-    owned::Host& oh = owned::host();
     PyTypeObject* t = Py_TYPE(ship);
-    bool native = t->tp_setattro == PyObject_GenericSetAttr && stock_descr(h, t) != nullptr;
-    Ref d;
-    if (native) {
-        d = owned::instance_dict(ship);
-        native = d.p != nullptr;
-    }
-    std::int64_t row = -1;
-    std::int64_t ref = -1;   // REF_NONE, the handle `_ref(None)` pushes
-    if (native) {
-        // `h = obj.__dict__.get("_nslot")`; `if h is not None:` (no mirror
-        // flag: an object has `_nslot` only while its row is pushed, Stage
-        // 7a D1)
-        PyObject* slot = PyDict_GetItemWithError(d.p, oh.s_nslot);
-        if (slot == nullptr && PyErr_Occurred()) throw py::error_already_set();
-        if (slot == nullptr || slot == Py_None) {
-            owned::dict_set(d.p, h.s_target_subsystem, value);   // no push
-            return;
-        }
-        native = PyLong_CheckExact(slot) && owned::main_thread(oh) &&
-                 (value == Py_None || owned::handle_of_kind(oh, value, cb::Kind::Subsystem, &ref));
-        if (native) {
-            int overflow = 0;
-            row = PyLong_AsLongLongAndOverflow(slot, &overflow);
-            if (overflow != 0 || (row == -1 && PyErr_Occurred())) {
-                PyErr_Clear();
-                native = false;
-            }
-        }
-    }
-    if (native) {
-        owned::dict_set(d.p, h.s_target_subsystem, value);
-        try {
-            cb::mirror().set_ref(row, cb::Field::_target_subsystem, ref);
-            return;
-        } catch (const std::exception&) {
-            // refused (a stale handle): the descriptor raises it below
-        }
-    }
+    PyObject* descr = stock_descr(h, t);
+    if (descr != nullptr &&
+        dauntless::host::owned::ref_store(ship, descr, cb::Field::_target_subsystem,
+                                          cb::Kind::Subsystem, value))
+        return;
     owned::setattr(ship, h.s_target_subsystem, value);
 }
 

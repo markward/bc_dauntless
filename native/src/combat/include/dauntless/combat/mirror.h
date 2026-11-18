@@ -217,12 +217,16 @@ enum class Field : int32_t {
     // <name>_state beside it (0 None or absent, 1 a TGPoint3, 2 anything
     // else: unrepresentable, kernel M refuses the row; an owned
     // point's setter never writes it), written by set_fv from 0, 3 or 4
-    // doubles; _speed_setpoint as a FloatList
-    // ([] None, [speed, dx, dy, dz, frame], or 6 zeros: unrepresentable);
+    // doubles; _speed_setpoint as a FloatList ([] None, or [speed, dx, dy,
+    // dz, frame]; owned since Stage 7c, its setter refuses anything else:
+    // native_combat.OwnedSpeedSetpoint);
     // _angular_space (row default 1, DIRECTION_WORLD_SPACE; owned since
     // Stage 4d Task 4, the exact int Python wrote, kernel M reading 0 as
     // MODEL and any other int as WORLD, Python's `== MODEL_SPACE`); _static,
-    // _stationary; _insystem_warp_transit (1 while a flight is set);
+    // _stationary (owned since Stage 7c, an int); _insystem_warp_transit
+    // (1 while a flight is set; owned since Stage 7c, the flight itself
+    // kept in the ship's `_insystem_warp_transit_keep`:
+    // native_combat.OwnedKeptPresence);
     // and _impulse_engine_subsystem. Subsystem:
     // PoweredSubsystem._power_percentage_wanted and ImpulseEngineSubsystem's
     // authored limits. (The motion class flags motion_stock,
@@ -324,16 +328,16 @@ enum class Field : int32_t {
     // unrepresentable); _target_angular_velocity_fraction, a point-or-none
     // with its _state as the others above (the keyboard turn fraction); and
     // _turn_goal, the stored turn goal's spec (ShipClass._turn_goal,
-    // native_combat.TurnGoalField), as a FloatList: [] None; [1, px, py, pz]
+    // native_combat.OwnedTurnGoal), as a FloatList: [] None; [1, px, py, pz]
     // a "loc" goal; [2, pf(3), pt(3), 0] a "dirs" goal, or [2, pf(3), pt(3),
-    // 1, sf(3), st(3)] with its secondaries; [0] unrepresentable (kernel M
-    // refuses an owning goal's row, Stage 3c). _acceleration, the
+    // 1, sf(3), st(3)] with its secondaries (Stage 7c: the setter refuses
+    // any other goal, so no row holds one). _acceleration, the
     // acceleration the law last commanded (ShipClass._acceleration,
     // GetAccelerationTG), as a FloatList ([] None, [ax, ay, az], or 4
     // zeros: unrepresentable); kernel M writes it only when its new value
     // differs bitwise. _motion_vel, _target_angular_velocity_fraction and
     // _acceleration are OWNED by the row since Stage 3c (the Python setters
-    // take only representable values); _turn_goal is pushed.
+    // take only representable values); _turn_goal since Stage 7c.
     _motion_vel, _target_angular_velocity_fraction,
     _target_angular_velocity_fraction_state, _turn_goal, _acceleration,
     // Stage 1 collisions (collision_frames.h). Object: ShipClass's
@@ -363,13 +367,13 @@ enum class Field : int32_t {
     // articulation.state_for it ports is deleted, frozen in
     // tests/helpers/oracle_articulation.py).
     // Object: has_target, ShipClass._target's
-    // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), pushed by
-    // a write of `_target` only when its truthiness changes
-    // (native_combat.TruthField keyed has_target; register and configure()
-    // push it unconditionally);
-    // alert_level, ShipClass._alert_level (the player rule), pushed by every
-    // write of `_alert_level`. Python stays the authority for both; an
-    // overridden GetTarget / GetAlertLevel is not read (the Appc contract).
+    // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), written
+    // with ship_target by every write of `_target` (Stage 7c:
+    // native_combat.OwnedTargetRef; Python computes the truth, a referent's
+    // `__bool__` included);
+    // alert_level, ShipClass._alert_level (the player rule), OWNED by the
+    // row since Stage 7c (an OwnedScalar(int)). An overridden GetTarget /
+    // GetAlertLevel is not read (the Appc contract).
     has_target, alert_level,
     // Stage 3e Task 3 (spec 2026-11-14 §2.4; our design). Property: one ok
     // flag per hardpoint value a mod script may set to something the row
@@ -551,6 +555,12 @@ enum class Field : int32_t {
     // other than the root itself are held strongly by the instance's
     // `<name>_keep` tuple (P20: a root lists itself in `_active_nodes`).
     ain_focused, ain_focused_set, ain_active, ain_active_set,
+    // Object, Stage 7c Task 2 (spec 2026-11-18-native-app-stage7c §6; our
+    // design): ShipClass `_target` as the referent's Object handle, OWNED
+    // by the row (native_combat.OwnedTargetRef): -1 None, -2 a referent the
+    // mirror cannot name (kept in the ship's `_target_keep`). The same
+    // write sets has_target, the referent's Python truth.
+    ship_target,
     kCount
 };
 
@@ -730,6 +740,7 @@ struct ObjectRow {
     int64_t _repair_subsystem = -1;
     // Articulation inputs (Stage 3c Task 11; Field comment above).
     int64_t has_target = 0, alert_level = 0;
+    int64_t ship_target = -1;  // Stage 7c Task 2 (Field comment above)
     // Not Fields (set by set_art_leaf / set_art_detached, shown by
     // combat_dump): the ship's hardpoint leaf as an interned leaf id
     // (Mirror::leaf_id; -1: not resolved -- ObjectClass._articulation_leaf is

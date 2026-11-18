@@ -42,8 +42,9 @@
 //      turn_goal_owns_setpoint: Python's former `goal[1] is setpoint`): a
 //      "loc" goal reads the position after this tick's translate, the
 //      rotation before this tick's spin; the new setpoint (kSteer) feeds
-//      the angular law uncapped, and the goal keeps owning it. An owning
-//      goal the mirror cannot represent ([0]) is a refusal (TurnGoal);
+//      the angular law uncapped, and the goal keeps owning it. (Since
+//      Stage 7c the row holds only goals the kernel steers: the setter
+//      refuses any other, so TurnGoal, the refusal of one, is gone);
 //   7. the acceleration is the law's own output (Mark 2026-11-06), not
 //      dv/dt: step_vector_velocity's (v - v0) / dt on the powered step,
 //      zero (_no_thrust) on every other exit but the setpoint-less player
@@ -54,7 +55,7 @@
 //
 // Each row is computed into locals and committed at its end. Anything the
 // kernel cannot answer as Python would -- an unrepresentable input (a
-// point-or-none state 2, a -2 ref, a 6-float setpoint), a Python exception
+// point-or-none state 2, a -2 ref), a Python exception
 // it would raise (math.cos of an infinity, a zero spin rate, the steering's
 // float division by zero or `x ** 2` overflow), a throw from a helper
 // (std::invalid_argument: Unrepresentable) -- is a REFUSAL (native App
@@ -88,7 +89,7 @@ enum class MotionStop : int32_t { Done = 0, WarpRow = 1 };
 // A refusal's reason (None: no refusal).
 enum class MotionReason : int32_t {
     None = 0, NoRow, DroppedRef, Unrepresentable, FallBack, BadTransform,
-    TurnGoal, kCount
+    kCount
 };
 enum MotionWhat : uint8_t {
     kSpeed = 1, kAngVel = 2, kVelocity = 4, kDriftSet = 8, kDriftClear = 16,

@@ -45,6 +45,12 @@ namespace dauntless::host::method_getters::detail {
 //   row handle where the fast replica applies (the child getters read the
 //   ids themselves and leave every case the descriptor's read decides --
 //   a -2 member, its side list, a tidy -- to the Python body).
+// * kPresence (Stage 7c Task 2): an OwnedKeptPresence (OwnedKept._get_slow),
+//   read as `is not None`: the row's presence int while the object keeps
+//   exactly what it implies (presence 1 with `<name>_keep` in the dict,
+//   presence 0 without); a stale handle falls through to the dict; every
+//   other case (the keep missing or left over: the descriptor raises or
+//   drops it) is the descriptor's own read.
 //
 // THE FAST PATH (our design) is taken only where it is provably the same
 // answer and runs no Python code at all: the receiver's type resolves
@@ -97,6 +103,7 @@ int resolve_field(FieldRef& f) {
     cb::Field fid{};
     ScalarType scalar = ScalarType::kFloat;
     bool optional = false;
+    PyObject* keep = nullptr;  // kPresence (strong)
     do {
         if (!PyType_Check(owner)) {
             PyErr_Format(PyExc_SystemError, "resolve_field: %s.%s is not a class", f.module,
@@ -126,11 +133,12 @@ int resolve_field(FieldRef& f) {
             ok = 0;
             break;
         }
-        const char* cls_name = f.kind == FieldKind::kScalar    ? "OwnedScalar"
-                               : f.kind == FieldKind::kPoint   ? "OwnedPoint"
-                               : f.kind == FieldKind::kRef     ? "OwnedRef"
-                               : f.kind == FieldKind::kRefList ? "OwnedRefList"
-                                                               : "OwnedOptTuple";
+        const char* cls_name = f.kind == FieldKind::kScalar     ? "OwnedScalar"
+                               : f.kind == FieldKind::kPoint    ? "OwnedPoint"
+                               : f.kind == FieldKind::kRef      ? "OwnedRef"
+                               : f.kind == FieldKind::kRefList  ? "OwnedRefList"
+                               : f.kind == FieldKind::kPresence ? "OwnedKeptPresence"
+                                                                : "OwnedOptTuple";
         PyObject* cls = attr_of(nc, cls_name);
         if (cls == nullptr) break;
         // Exactly that class: a subclass (TurnGoalSetpoint) may read
@@ -182,12 +190,24 @@ int resolve_field(FieldRef& f) {
             Py_DECREF(opt);
             if (t < 0) break;
             optional = t != 0;
+        } else if (f.kind == FieldKind::kPresence) {
+            // OwnedKept's `_keep` (an exact str), interned for the dict read.
+            PyObject* k = attr_of(descr, "_keep");
+            if (k == nullptr) break;
+            if (!PyUnicode_CheckExact(k)) {
+                Py_DECREF(k);
+                PyErr_Format(PyExc_SystemError, "resolve_field: %s: _keep is not a str", f.name);
+                break;
+            }
+            PyUnicode_InternInPlace(&k);
+            keep = k;
         }
         ok = 0;
     } while (false);
     Py_DECREF(nc);
     Py_DECREF(owner);
     if (ok < 0) {
+        Py_XDECREF(keep);
         Py_XDECREF(descr);
         Py_DECREF(name);
         return -1;
@@ -195,6 +215,7 @@ int resolve_field(FieldRef& f) {
     // The imports ran Python, which may have resolved `f` already: keep
     // that and let this one go.
     if (f.state != 0) {
+        Py_XDECREF(keep);
         Py_DECREF(descr);
         Py_DECREF(name);
         return 0;
@@ -204,6 +225,7 @@ int resolve_field(FieldRef& f) {
     f.fid = fid;
     f.scalar = scalar;
     f.optional = optional;
+    f.keep_str = keep;
     f.state = usable ? 1 : 2;
     return 0;
 }
@@ -526,6 +548,51 @@ PyObject* owned_ref_object(FieldRef& f, PyObject* self) {
     }
     if (dict_value(f, d, &obj) == 0) return obj;
     return ask_python(f, self, &obj) < 0 ? nullptr : obj;  // _off_row
+}
+
+int owned_presence(FieldRef& f, PyObject* self) {
+    PyObject* d;
+    int has = 0;
+    long long h = 0;
+    PyObject* obj = nullptr;
+    const int fast = owned_fast(f, self, &d, &has, &h);
+    if (fast < 0) return -1;
+    if (fast == 1) {
+        if (has) {
+            std::int64_t present = 0;
+            bool stale = false, ask = false;
+            try {
+                present = cb::mirror().get_i(h, f.fid);
+            } catch (const std::invalid_argument&) {
+                stale = true;  // the descriptor's ValueError: the dict copy
+            } catch (const std::exception&) {
+                ask = true;
+            }
+            if (!stale && !ask) {
+                // The keep must be what the presence implies, else the
+                // descriptor decides (raises, or drops a left-over keep).
+                PyObject* k = PyDict_GetItemWithError(d, f.keep_str);
+                if (k == nullptr && PyErr_Occurred()) return -1;
+                if ((k != nullptr) == (present != 0)) return present != 0 ? 1 : 0;
+                ask = true;
+            }
+            if (ask) {
+                if (ask_python(f, self, &obj) < 0) return -1;
+                const int r = obj != Py_None;
+                Py_DECREF(obj);
+                return r;
+            }
+        }
+        if (dict_value(f, d, &obj) == 0) {
+            const int r = obj != Py_None;
+            Py_DECREF(obj);
+            return r;
+        }
+    }
+    if (ask_python(f, self, &obj) < 0) return -1;  // _off_row; or generic
+    const int r = obj != Py_None;
+    Py_DECREF(obj);
+    return r;
 }
 
 PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self) {

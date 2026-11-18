@@ -489,7 +489,7 @@ def _motion_report(ship) -> Optional[dict]:
     out["speed_gups"] = round(math.sqrt(sum(c * c for c in v)), 3) if v else None
     # The commanded speed (absolute GU/s -- SetImpulse scales the SDK's
     # fraction by max speed) beside what the ship is actually doing.
-    sp = ship.__dict__.get("_speed_setpoint")
+    sp = getattr(ship, "_speed_setpoint", None)
     out["speed_setpoint_gups"] = (round(float(sp[0]), 3)
                                   if isinstance(sp, tuple) and sp
                                   and isinstance(sp[0], (int, float)) else None)
