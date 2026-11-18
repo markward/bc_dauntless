@@ -4,8 +4,8 @@ edited export against an unaltered one, write ONLY the diff as a mesh fix.
 Specs: docs/superpowers/specs/2026-10-09-bridge-shape-diff-design.md (§11 is
 the runbook), 2026-11-18-bridge-shape-diff-added-shapes-design.md (added shapes)
 
-    uv run python -m tools.bridge_shape_diff export --out <scratch dir>
-    uv run python -m tools.bridge_shape_diff diff <base.obj> <edit.obj> [--write]
+    uv run python -m tools.bridge_shape_diff export --out <scratch dir> [--nif <NIF path>]
+    uv run python -m tools.bridge_shape_diff diff <base.obj> <edit.obj> [--nif <NIF path>] [--write]
 
 OBJ files contain BC geometry: keep them OUT of the repo. Blender: import the
 OBJ into an EMPTY scene (delete Blender's default Cube/Camera/Light) with
@@ -274,9 +274,11 @@ def build_fix(rel: str, base_path: Path, edit_path: Path, partial: bool = False,
                   + ", ".join(f"{a}->{b}" for a, b in pairs))
         if e.get("duplicates"):
             dup = e["duplicates"]
-            print(f"warning: added {e['name']}: every triangle coincides with a stock triangle "
-                  f"(block{'s' if len(dup) != 1 else ''} {', '.join(map(str, dup))}); "
-                  "kept, as Blender shows it")
+            n = len(e["triangles"])
+            print(f"warning: added {e['name']}: "
+                  + ", ".join(f"{c}/{n} triangles coincide with block {b}"
+                              for b, c in dup.items())
+                  + " (still drawn, so they draw twice); kept, as Blender shows it")
     if partial:
         return fix, edits, skipped
     return fix, edits

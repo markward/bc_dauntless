@@ -321,7 +321,7 @@ def test_added_object_duplicating_a_stock_shape_is_flagged(tmp_path):
     dup = _tri([(0, 0, 0), (1, 0, 0), (1, 1, 0)])
     rec = match.diff_added(_added("b0003_x.001", 1, 3), dup, shapes, index,
                            _dirs(tmp_path, "wall.tga"))
-    assert rec["duplicates"] == [3]
+    assert rec["duplicates"] == {3: 1}
     off = _tri([(0, 0, 0), (1, 0, 0), (1, 1, 0.5)])
     rec = match.diff_added(_added("b0003_x.002", 1, 3), off, shapes, index,
                            _dirs(tmp_path, "wall.tga"))
@@ -332,7 +332,24 @@ def test_added_object_duplicating_a_stock_shape_is_flagged(tmp_path):
     assert "duplicates" not in rec
     rec = match.diff_added(_added("b0003_x.001", 1, 3), dup, shapes, index,
                            _dirs(tmp_path, "wall.tga"), gone={3: {1}})
-    assert rec["duplicates"] == [3]
+    assert rec["duplicates"] == {3: 1}
+
+
+def test_added_object_partly_duplicating_a_stock_shape_is_flagged_with_counts(tmp_path):
+    # b0292_Normal.001: most triangles redraw a still-drawn stock shape.
+    from tools.shape_diff import match
+    shapes = {3: _quad(3)}
+    index = match.NifIndex([shapes[3]])
+    uv = (0.1, 0.1)
+    mesh = _mesh([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (5, 5, 5), (6, 5, 5)],
+                 [[(0, uv), (1, uv), (2, uv)], [(0, uv), (2, uv), (3, uv)],
+                  [(1, uv), (4, uv), (5, uv)]])
+    rec = match.diff_added(_added("b0003_x.001", 1, 3), mesh, shapes, index,
+                           _dirs(tmp_path, "wall.tga"))
+    assert rec["duplicates"] == {3: 2}
+    rec = match.diff_added(_added("b0003_x.001", 1, 3), mesh, shapes, index,
+                           _dirs(tmp_path, "wall.tga"), gone={3: {1}})
+    assert rec["duplicates"] == {3: 1}
 
 
 def _two_shape_export(tmp_path):
@@ -643,8 +660,8 @@ def test_cli_reports_each_added_shape_and_warns_on_a_duplicate(monkeypatch, tmp_
                      [[(0, 0), (1, 1), (2, 2)]], "wall.tga")
     fix, edits = cli.build_fix(EBRIDGE, base, edit, verify=False)
     out = capsys.readouterr().out
-    assert (f"warning: added {s}.001: every triangle coincides with a stock triangle "
-            "(block 11); kept, as Blender shows it") in out
+    assert (f"warning: added {s}.001: 1/1 triangles coincide with block 11 (still "
+            "drawn, so they draw twice); kept, as Blender shows it") in out
     [rec] = edits
     assert cli._summary(rec) == (f"added {s}.001: copy of block 11, 3 vertices, 1 triangles, "
                                  "texture wall.tga")

@@ -1232,9 +1232,9 @@ def diff_added(obj: AddedObject, mesh, shapes_by_block: dict, index: NifIndex,
     UV0 by reference when any original carries it; n-gons ear-clipped,
     zero-area triangles as in a stock edit. Refuses a corner with no UV, no
     triangle with area, and an albedo that is missing, refused or not the
-    only one. "duplicates": the stock blocks whose still-drawn triangles
-    (not in `gone`, block -> removed triangle indices) every triangle
-    coincides with -- for a warning, never encoded."""
+    only one. "duplicates": {stock block: how many of this shape's triangles
+    coincide with one of its still-drawn triangles (not in `gone`, block ->
+    removed triangle indices)} -- for a warning, never encoded."""
     name = obj.name
     for f in mesh.faces:
         for k, uv in f:
@@ -1261,8 +1261,9 @@ def diff_added(obj: AddedObject, mesh, shapes_by_block: dict, index: NifIndex,
     flipbook = _flipbook(albedo, texture_dirs or (), flipbook_fps)
     if flipbook is not None:
         out["flipbook"] = flipbook
-    if all(dup_of):
-        out["duplicates"] = sorted(set().union(*dup_of))
+    counts = {b: sum(b in d for d in dup_of) for b in sorted(set().union(*dup_of))}
+    if counts:
+        out["duplicates"] = counts
     return out
 
 

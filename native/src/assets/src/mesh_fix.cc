@@ -934,6 +934,8 @@ std::string validate_added(const nif::File& file, const std::vector<AddedShape>&
             if (a.template_block != 0xFFFFFFFF) return prefix + "a plain shape names a template";
             if (file.blocks.empty() || !std::holds_alternative<nif::NiNode>(file.blocks[0]))
                 return prefix + "block 0 is not a NiNode";
+            if (std::get<nif::NiNode>(file.blocks[0]).av.scale == 0.0f)
+                return prefix + "root scale is 0";
             plan.parent_idx = 0;
             set_inverse_transform(std::get<nif::NiNode>(file.blocks[0]).av, &plan.shape.av);
         } else {

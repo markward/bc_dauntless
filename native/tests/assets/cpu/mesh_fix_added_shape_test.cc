@@ -374,3 +374,25 @@ TEST(MeshFixAddedShape, RefusesShapeEditNamingAnAddedBlock) {
     fix.shape_edits = {e};
     expect_refused(fix, "shape edit 0: block out of range");
 }
+
+TEST(MeshFixAddedShape, CopyDropsATemplateMultiTextureLink) {
+    auto f = make();
+    f.blocks.push_back(nif::NiMultiTextureProperty{});
+    f.block_ids.push_back(60);
+    std::get<nif::NiTriShape>(f.blocks[2]).av.property_links = {40, 60, 41};
+    ASSERT_EQ(assets::apply_mesh_fix(f, fix_of({copy_of(2, "Panel.001")})), "");
+    ASSERT_EQ(f.added_shape_blocks.size(), 1u);
+    EXPECT_EQ(shape(f, f.added_shape_blocks[0]).av.property_links,
+              (std::vector<std::uint32_t>{40, 41}));
+}
+
+TEST(MeshFixAddedShape, RefusesAPlainShapeWhenTheRootScaleIsZero) {
+    auto f = make();
+    std::get<nif::NiNode>(f.blocks[0]).av.scale = 0.0f;
+    const std::string err = assets::apply_mesh_fix(f, fix_of({plain("p")}));
+    EXPECT_NE(err.find("root scale is 0"), std::string::npos) << err;
+    EXPECT_EQ(f.blocks.size(), kN);
+    EXPECT_EQ(f.block_ids.size(), kN);
+    EXPECT_EQ(node(f, 0).child_links.size(), 1u);
+    EXPECT_TRUE(f.added_shape_blocks.empty());
+}
