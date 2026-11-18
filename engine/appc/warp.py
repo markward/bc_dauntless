@@ -1626,7 +1626,7 @@ def _region_menu_path(dest_module, course_menu):
         # STMenu stores children flat; TGPane stores (child, x, y) triples —
         # the Set Course subtree is menus, but it hangs off panes, so accept
         # both rather than depend on which one a caller hands us.
-        for entry in node.__dict__.get("_children", []):
+        for entry in node.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
             child = entry[0] if isinstance(entry, tuple) else entry
             found = _walk(child)
             if found:

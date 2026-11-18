@@ -514,14 +514,18 @@ def test_owned_ref_reads_the_registry_object():
 
 
 def test_unnameable_ref_survives_in_dict():
-    """Review Focus 2: a referent the mirror cannot name is kept in
-    __dict__ and read back as itself; the row holds -2."""
+    """Review Focus 2: a referent the mirror cannot name is kept (in
+    `<name>_keep` since Stage 7b) and read back as itself; the row holds
+    -2."""
     o, plain = _refs(), _Plain()
     fid = nc._fid("_target")
     o.t = plain
     assert o.t is plain
     assert _h.combat_get_ref(_row(o), fid) == -2
-    assert o.__dict__["t"] is plain     # owned-guard: the descriptor's copy
+    # Stage 7b Task 1 (spec 2026-11-18 §5.1): the keep holds it, never
+    # __dict__[name].
+    assert "t" not in o.__dict__
+    assert o.__dict__["t_keep"] is plain
     s = _object()
     o.t = s                              # nameable again: no dict copy
     assert o.t is s
@@ -771,13 +775,11 @@ def test_registered_weapon_dict_has_no_owned_keys():
         for obj in _weapon_objects(scene):
             d = obj.__dict__
             assert "_nslot" in d, type(obj).__name__
-            for name, field in nc._owned_fields_of(type(obj)):
-                if name in d:
-                    # Only an unnameable referent stays in __dict__ (§3.3).
-                    assert isinstance(field, nc.OwnedRef), (
-                        type(obj).__name__, name)
-                    assert _h.combat_get_ref(d["_nslot"], nc._fid(name)) \
-                        == nc.REF_UNREPRESENTABLE, (type(obj).__name__, name)
+            for name, _field in nc._owned_fields_of(type(obj)):
+                # No owned name is in __dict__ while the row lives, an
+                # unnameable referent's included: it sits in the keep
+                # (Stage 7b spec 2026-11-18 §5.1).
+                assert name not in d, (type(obj).__name__, name)
                 getattr(obj, name)          # reads back from the row
                 if name in _OWNED_WEAPON_NAMES:
                     seen.add(name)
@@ -905,7 +907,9 @@ def test_rowless_weapon_does_not_fire_until_its_row_returns():
         assert nc.counts()["k1_no_fire"].get("stale_row", 0) > before
         # Its row back: charged again.
         nc.register(bank, "Subsystem")
-        nc.push_field(system, "_children")
+        # Re-push the system's list whole (owned since Stage 7b): the bank
+        # read from its side list (-2) now has a handle.
+        system._children = list(system._children)
         system.StopFiring()
         host_loop._advance_weapons(ships, TICK_DELTA)
         assert bank.GetChargeLevel() > level

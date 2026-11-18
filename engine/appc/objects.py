@@ -1797,10 +1797,18 @@ def _release_attached_ids(objs) -> None:
     # tear down in __del__) register or unregister ids mid-copy, and the
     # snapshot raised "dictionary changed size during iteration". The copy
     # runs in C with no per-entry allocation, so no Python code runs in it.
+    from engine.appc.subsystems import ShipSubsystem
     for oid, o in ids._registry.copy().items():
         d = getattr(o, "__dict__", None)
-        if d is not None and (id(d.get("_parent_ship")) in gone
-                              or id(d.get("_anchor_obj")) in gone):
+        if d is None:
+            continue
+        # A subsystem's `_parent_ship` is row-owned (Stage 7b Task 2): not
+        # in the dict while the row lives, so read through the descriptor
+        # (None when never set). Anything else that names a ship there
+        # (ObjectEmitterProperty) keeps a plain attribute.
+        owner = (getattr(o, "_parent_ship", None)
+                 if isinstance(o, ShipSubsystem) else d.get("_parent_ship"))
+        if id(owner) in gone or id(d.get("_anchor_obj")) in gone:
             unregister(oid)
 
 

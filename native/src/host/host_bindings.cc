@@ -18,6 +18,7 @@
 #include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
+#include "owned_descr.h"
 
 #include <algorithm>
 #include <cstring>
@@ -8413,10 +8414,11 @@ void set_held_target(PyObject* sys, PyObject* value) {
         } catch (const std::exception&) {
         }
         if (stored) {
-            if (t == cb::kRefUnrepresentable) dict_set(hd.dict.p, h.names[kHeldTarget], value);
-            else dict_pop(hd.dict.p, h.names[kHeldTarget]);
+            // OwnedRef._write (Stage 7b: a -2 referent lives in the keep,
+            // never under the field's own name).
+            dict_pop(hd.dict.p, h.names[kHeldTarget]);
             if (value == Py_None) dict_pop(hd.dict.p, h.held_keep);
-            else dict_set(hd.dict.p, h.held_keep, value);   // liveness only
+            else dict_set(hd.dict.p, h.held_keep, value);   // liveness; the -2 read
             return;
         }
     }
@@ -8822,7 +8824,11 @@ void requeue(const py::list& tail) {
 // list) are per field read, so no pybind11 dispatch.
 namespace {
 PyObject* combat_row_object(PyObject*, PyObject* arg) {
-    const long long h = PyLong_AsLongLong(arg);
+    // An int outside int64 names no row: None, as `_registry.get` answered
+    // (review M6). A non-int is still a TypeError.
+    int overflow = 0;
+    const long long h = PyLong_AsLongLongAndOverflow(arg, &overflow);
+    if (overflow != 0) Py_RETURN_NONE;
     if (h == -1 && PyErr_Occurred()) return nullptr;
     PyObject* o = dauntless::host::rowobj::get(h);
     return o != nullptr ? o : Py_NewRef(Py_None);
@@ -22336,16 +22342,59 @@ PYBIND11_MODULE(_dauntless_host, m) {
             if (tt == nullptr) throw py::error_already_set();
             m.attr("RowToken") = py::handle(reinterpret_cast<PyObject*>(tt));
         }
+        // The C read of an owned field (Stage 7b Task 1; owned_descr.cc):
+        // native_combat.OwnedField's second base.
+        {
+            PyTypeObject* ot = dauntless::host::owned_descr::type();
+            if (ot == nullptr) throw py::error_already_set();
+            m.attr("OwnedDescr") = py::handle(reinterpret_cast<PyObject*>(ot));
+        }
+        m.def("owned_set_pending",
+              [](bool on, unsigned long main_ident) {
+                  dauntless::host::owned_descr::set_pending(on, main_ident);
+              },
+              py::arg("on"), py::arg("main_ident"),
+              "Stage 7b read-your-writes: an owned write is queued off the "
+              "main thread (native_combat._queue_owned) or the drain emptied "
+              "the queue; off `main_ident` the C reads then defer to Python.");
+        m.def("owned_pending",
+              []() { return dauntless::host::owned_descr::pending(); },
+              "Test-only: the read-your-writes flag.");
+        m.def("_descr_get_is_c",
+              [](py::handle t) {
+                  return PyType_Check(t.ptr()) != 0 &&
+                         dauntless::host::owned_descr::is_c_get(
+                             reinterpret_cast<PyTypeObject*>(t.ptr()));
+              },
+              py::arg("cls"),
+              "Test-only: is `cls`'s tp_descr_get OwnedDescr's C get?");
+        m.def("_bench_getattr",
+              [](py::handle obj, py::handle name, long long n) {
+                  PyObject* r = dauntless::host::owned_descr::bench_getattr(
+                      obj.ptr(), name.ptr(), n);
+                  if (r == nullptr) throw py::error_already_set();
+                  return py::reinterpret_steal<py::object>(r);
+              },
+              py::arg("obj"), py::arg("name"), py::arg("n"),
+              "Test-only (the Stage 7b Q5 microbenchmark): n "
+              "PyObject_GetAttr(obj, name) reads in a C loop; the elapsed "
+              "nanoseconds.");
         m.def("combat_row_token",
               [](std::int64_t h, std::int64_t xi, std::int64_t xg,
                  py::object obj) {
+                  const bool binds = !obj.is_none();
+                  // A handle that is no live row is refused BEFORE a token
+                  // exists (no free of it is ever recorded; review M2).
+                  if (binds && !cb::mirror().valid(h))
+                      throw std::invalid_argument(
+                          "combat_row_token: handle is not a live row");
                   PyObject* t = rowtok::make_token(h, xi, xg);
                   if (t == nullptr) throw py::error_already_set();
                   auto tok = py::reinterpret_steal<py::object>(t);
-                  // The token first: a bind that fails releases it, which
-                  // records the row's free (nothing leaks).
-                  if (!obj.is_none() && h >= 0 &&
-                      dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
+                  // The token first: a bind that fails (a MemoryError)
+                  // releases it, which records the row's free (nothing
+                  // leaks).
+                  if (binds && dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
                       throw py::error_already_set();
                   return tok;
               },
@@ -22353,9 +22402,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("xform_gen") = -1, py::arg("obj") = py::none(),
               "A RowToken freeing row `handle` (-1: none yet) and the "
               "transform slot (xform_index, xform_gen) (-1: none) when it "
-              "dies: recorded for native_combat.drain(). With `obj` (and a "
-              "handle), row `handle`'s entry in the row object table is "
-              "`obj` (combat_row_bind), in the same call.");
+              "dies: recorded for native_combat.drain(). With `obj`, row "
+              "`handle` (which must be a live row: ValueError) gets its entry "
+              "in the row object table (combat_row_bind), in the same call.");
         m.def("combat_row_bind",
               [](std::int64_t h, py::object obj) {
                   if (dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
@@ -22363,7 +22412,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"), py::arg("obj"),
               "Row `handle`'s entry in the row object table is a weak "
-              "reference to `obj` (no callback), replacing its index's.");
+              "reference to `obj` (no callback), replacing its index's. "
+              "ValueError unless `handle` is a live mirror row.");
         m.add_object("combat_row_object",
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          &g_row_object_def, nullptr,
@@ -22527,6 +22577,45 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"), py::arg("field"),
               "An id-list field as a tuple of ints.");
+        // Stage 7b Task 1 (spec 2026-11-18 §4): the reads the new owned
+        // kinds need. A stale handle raises ValueError, as every read.
+        m.def("combat_ids_contains",
+              [fld](std::int64_t h, int f, std::int64_t id) {
+                  const std::vector<std::int64_t> v =
+                      cb::mirror().get_ids(h, fld(f));
+                  return std::find(v.begin(), v.end(), id) != v.end();
+              },
+              py::arg("handle"), py::arg("field"), py::arg("id"),
+              "Is `id` in an id-list field (OwnedIds.contains: no tuple or "
+              "frozenset is built)?");
+        m.def("combat_get_vec",
+              [fld](std::int64_t h, int f) -> py::object {
+                  const std::vector<double> v = cb::mirror().get_fv(h, fld(f));
+                  if (v.empty()) return py::none();
+                  py::tuple t(v.size());
+                  for (size_t i = 0; i < v.size(); ++i)
+                      t[i] = py::float_(v[i]);
+                  return std::move(t);
+              },
+              py::arg("handle"), py::arg("field"),
+              "A Vec3 / Vec4 field (OwnedVecTuple, OwnedHullBox) as a tuple "
+              "of floats, or None when the row holds it unset.");
+        m.def("combat_get_spheres",
+              [](std::int64_t h) {
+                  const cb::ObjectRow* r = cb::mirror().object(h);
+                  if (r == nullptr)
+                      throw std::invalid_argument(
+                          "combat mirror: stale or non-Object handle");
+                  py::tuple t(r->spheres.size());
+                  for (size_t i = 0; i < r->spheres.size(); ++i) {
+                      const cb::Sphere& sp = r->spheres[i];
+                      t[i] = py::make_tuple(sp.x, sp.y, sp.z, sp.r);
+                  }
+                  return t;
+              },
+              py::arg("handle"),
+              "An Object row's spheres (OwnedSpheres) as a tuple of "
+              "(x, y, z, r) float tuples.");
         m.def("combat_set_id_lists",
               [fld](std::int64_t h, int f,
                     const std::vector<std::vector<std::int64_t>>& v) {

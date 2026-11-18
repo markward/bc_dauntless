@@ -160,7 +160,8 @@ def _fixed() -> tuple:
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
-        _computed_getters() + _event_bus() + _node_getters()
+        _computed_getters() + _event_bus() + _node_getters() + \
+        _child_getters()
 
 
 def _row_getters() -> tuple:
@@ -273,6 +274,37 @@ def _node_getters() -> tuple:
         node + ("IsPaused", "ArtificialIntelligence.IsPaused",
                 "1 if the node is paused (Pause / Unpause), else 0."),
     )
+
+
+def _child_getters() -> tuple:
+    """The child-subsystem getters (Stage 7b Task 2; spec
+    docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
+    §3.3): `_children` is row-owned (an OwnedRefList), so an int argument
+    is answered from the row's ids in C (the live members, in order); every
+    other call (a name, None, no argument, a keyword, a row-less or stale
+    object, a -2 member, a type whose `_children` is not the stock
+    descriptor) runs the Python body, subsystems._num_child_subsystems_body
+    / _child_subsystem_body, held at import (register_child_bodies)."""
+    sub = ("engine.appc.subsystems", "ShipSubsystem")
+    return (
+        sub + ("GetNumChildSubsystems", "ShipSubsystem.GetNumChildSubsystems",
+               "The number of child subsystems (a weapon system's banks or "
+               "tubes, an\nengine's pods). SDK consumers iterate them via "
+               "GetNumChildSubsystems +\nGetChildSubsystem(i) (E2M2 "
+               "PrepMarauder, E5M2 CreateGeronimo)."),
+        sub + ("GetChildSubsystem", "ShipSubsystem.GetChildSubsystem",
+               "GetChildSubsystem(arg=None): the child at index `arg` (an "
+               "int; None out\nof range), the first child named `arg` (a "
+               "str; None if none), else\nNone."),
+    )
+
+
+def register_child_bodies(num_body, child_body) -> None:
+    """Hold engine/appc/subsystems.py's GetNumChildSubsystems /
+    GetChildSubsystem bodies for the C getters' non-row calls (Stage 7b
+    Task 2; our design, as register_property_template): taken right after
+    the class body, so a later rebinding of the module names is not seen."""
+    _h.children_register(num_body, child_body)
 
 
 def _condition_getters() -> tuple:

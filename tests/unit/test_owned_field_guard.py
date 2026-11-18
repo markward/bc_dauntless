@@ -65,6 +65,19 @@ OWNED_NAMES = frozenset({
     # Stage 4d Task 5: a warp engine's state, transition, slide and
     # placement (subsystems.py WarpEngineSubsystem).
     "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
+    # Stage 7b Task 2: a subsystem's geometry, beam visuals and structure
+    # (B1 + B2; subsystems.py ShipSubsystem). `_radius` and `_children`
+    # collide with ObjectClass's mirrored `_radius` (7b Task 3) and UI
+    # widgets' `_children`: those lines carry escapes.
+    "_radius", "_parent_subsystem", "_parent_ship", "_property",
+    "_children", "_position", "_direction", "_up", "_right",
+    "_arc_width_lo", "_arc_width_hi", "_arc_height_lo", "_arc_height_hi",
+    "_arc_set", "_length", "_length_texture_tile_per_unit",
+    "_phaser_width", "_main_radius", "_core_scale", "_taper_radius",
+    "_taper_ratio", "_taper_min_length", "_taper_max_length",
+    "_perimeter_tile", "_texture_speed", "_num_sides",
+    "_outer_shell_color", "_inner_core_color", "_max_damage",
+    "_max_damage_distance", "_damage_radius_factor",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

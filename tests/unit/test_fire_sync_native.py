@@ -179,7 +179,7 @@ def _scene_setup(scene, w, mp):
     elif scene == "child_subsystem":
         # A phaser bank: its ship is found by the parent-subsystem climb.
         bank = w.vorcha.GetPhaserSystem().GetChildSubsystem(0)
-        assert bank.__dict__.get("_parent_ship") is None
+        assert bank._parent_ship is None
         inst.idTargetedSubsystem = bank.GetObjID()
     elif scene == "no_target":
         _lock(w.galaxy, shield)

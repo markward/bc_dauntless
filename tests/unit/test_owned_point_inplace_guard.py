@@ -38,6 +38,8 @@ OWNED_POINT_NAMES = frozenset({
     "_current_angular_velocity", "_velocity", "_drift_velocity",
     "_target_angular_velocity_setpoint", "_target_angular_velocity_fraction",
     "_angular_velocity",
+    # Stage 7b Task 2: a subsystem's mount point and axes (subsystems.py).
+    "_position", "_direction", "_up", "_right",
 })
 #: Every owned motion field (the points, plus the scalar, the two optional
 #: tuples and the turn goal's ownership bit).
@@ -144,15 +146,19 @@ def _alias_edits(fn):
 
 
 def test_owned_motion_names_match_the_code():
-    """The lists are the code's: every owned point of ShipClass (and the
-    torpedo's `_velocity`), and every owned motion field of ShipClass."""
+    """The lists are the code's: every owned point of ShipClass and
+    ShipSubsystem (Stage 7b Task 2), and the torpedo's `_velocity`, and
+    every owned motion field of ShipClass."""
     from engine.appc import native_combat
     from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ShipSubsystem
     owned = dict(native_combat._owned_fields_of(ShipClass))
-    points = {n for n, f in owned.items()
+    points = {n for cls in (ShipClass, ShipSubsystem)
+              for n, f in native_combat._owned_fields_of(cls)
               if isinstance(f, native_combat.OwnedPoint)}
     assert points == OWNED_POINT_NAMES
-    assert OWNED_MOTION_NAMES <= set(owned)
+    assert OWNED_MOTION_NAMES - set(owned) == {
+        "_position", "_direction", "_up", "_right"}     # ShipSubsystem's
 
 
 def test_no_dict_access_or_inplace_edit_of_an_owned_motion_field():

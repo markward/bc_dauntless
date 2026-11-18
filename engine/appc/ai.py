@@ -53,13 +53,16 @@ def _row_state(obj) -> dict:
     __dict__ without the row handle (`_nslot`, a live handle would be
     copied), the row token (native_combat.ROW_TOKEN, Stage 7e: the copy
     gets its own row, and a carried token would free the original's) or
-    the liveness keeps (`*_keep`), plus every value the row OWNS, read
-    through its descriptor (our design; spec R13). The engine never
-    pickles these (saves are JSON), but SDK script instances'
+    the liveness keeps (`*_keep`) or an owned ref list's side list of
+    unnameable members (`*_unnamed`, Stage 7b: set back as a plain
+    attribute it would be mis-drawn by the next read), plus every value the
+    row OWNS, read through its descriptor (our design; spec R13). The
+    engine never pickles these (saves are JSON), but SDK script instances'
     __getstate__ copy a __dict__ holding `pCodeAI`."""
     token = native_combat.ROW_TOKEN
     state = {k: v for k, v in obj.__dict__.items()
-             if k != "_nslot" and k != token and not k.endswith("_keep")}
+             if k != "_nslot" and k != token and not k.endswith("_keep")
+             and not k.endswith("_unnamed")}
     for name, _field in native_combat._owned_fields_of(type(obj)):
         try:
             state[name] = getattr(obj, name)

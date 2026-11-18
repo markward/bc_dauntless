@@ -40,6 +40,7 @@ sequence still matched the original recorded digest f52e00...dbee).
 import collections
 import gc
 import hashlib
+import re
 
 import pytest
 
@@ -127,6 +128,21 @@ def _normalise(calls):
     return out
 
 
+def _read_free(seq):
+    """`seq` without its combat_get_* reads, handles renumbered by first
+    appearance (a read may have named a handle first)."""
+    names = {}
+
+    def renum(x):
+        if isinstance(x, str) and re.fullmatch(r"h\d+", x):
+            return names.setdefault(x, "h%d" % len(names))
+        if isinstance(x, tuple):
+            return tuple(renum(y) for y in x)
+        return x
+    return [tuple(renum(x) for x in c) for c in seq
+            if not c[0].startswith("combat_get_")]
+
+
 def _row_calls(seq, token):
     """Every call made for row `token`: its registration and each call
     naming it as its first or second argument."""
@@ -190,6 +206,13 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
         assert _row_calls(seq, cond) == EXPECTED_CONDITION_CALLS
         digest = hashlib.sha256(repr(seq).encode()).hexdigest()
         assert digest == EXPECTED_SEQUENCE_SHA256
+        # The writes alone (Stage 7b review L4): the C get's reads are not
+        # seen by the recorder, so a later change that moved a write while
+        # also changing reads must still fail here.
+        writes = _read_free(seq)
+        assert len(writes) == EXPECTED_READ_FREE_CALLS
+        assert hashlib.sha256(repr(writes).encode()).hexdigest() \
+            == EXPECTED_READ_FREE_SHA256
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
@@ -366,7 +389,7 @@ EXPECTED_COUNTS = {
     'combat_set_i': 916,
     'combat_set_ref': 191,
     'combat_push_scalar': 611,
-    'combat_get_scalar': 74,
+    'combat_get_scalar': 2,
     'combat_set_f': 12,
     'combat_set_ids': 245,
     'combat_get_floats': 72,
@@ -398,7 +421,9 @@ EXPECTED_ROOT_CALLS = [
     ('combat_push_scalar', 'h0', 'ain_last_preprocess_status', 1, 0, None),
     ('combat_push_scalar', 'h0', 'ain_activated', 2, False, None),
     ('combat_push_scalar', 'h0', 'ain_activation_failed', 2, False, None),
-    ('combat_set_ref', 'h0', 'ain_contained', 'h175', None),
+    # h171 since Stage 7b (h175 before): four handles a combat_get_scalar
+    # read named first are named later, the reads being C's (below).
+    ('combat_set_ref', 'h0', 'ain_contained', 'h171', None),
     ('combat_push_scalar', 'h0', 'ain_activated', 2, True, None),
 ]
 
@@ -416,5 +441,22 @@ EXPECTED_CONDITION_CALLS = [
 # Stage 7e row-token and row-bind calls (checked above): the sequence
 # recorded before Stage 7e (2748 calls, f52e00...dbee) without its 164
 # aitree_bind_row calls, which Task 3 folded into the token call.
+#
+# Stage 7b Task 1 (the Q5 ruling: owned scalars, points and refs read
+# through the C base _dauntless_host.OwnedDescr) moved 72 of the 74
+# combat_get_scalar READS off `_h` (the recorder no longer sees them; the
+# C get makes the same mirror read). Proved before the re-pin: the old
+# Python reads restored (each kind's `__get__` set back to `_get_slow`)
+# reproduce 4a5e7e...6c50 exactly, and with every combat_get_* call
+# dropped and handles renumbered both sequences are the same 2438 calls
+# (ca9796fa9de72f12f4f8b57a2df7e4857f88e295c212e52275995ecbb9076b32):
+# no write, registration or push moved.
 EXPECTED_SEQUENCE_SHA256 = (
-    "4a5e7e8a0ca575c63ec0f261b9f9668bf975563673052bc865a23b15b20d6c50")
+    "cd56b3f5ac8184167aff538014033ea3620fe7ce95306bc9b5e379f2c82ddd7b")
+
+# The same sequence with every combat_get_* read dropped and handles
+# renumbered (_read_free): the writes, registrations and pushes alone,
+# identical before and after Stage 7b moved the reads into C.
+EXPECTED_READ_FREE_CALLS = 2438
+EXPECTED_READ_FREE_SHA256 = (
+    "ca9796fa9de72f12f4f8b57a2df7e4857f88e295c212e52275995ecbb9076b32")

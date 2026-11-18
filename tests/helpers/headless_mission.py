@@ -130,7 +130,7 @@ def first_offered_course(exclude_set=None):
         if mod and warp._set_name_from_module(mod) != exclude_set:
             return mod
         # __dict__ read: see warp.region_menu_for_destination.
-        for entry in node.__dict__.get("_children", []):
+        for entry in node.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
             child = entry[0] if isinstance(entry, tuple) else entry
             found = _walk(child)
             if found:

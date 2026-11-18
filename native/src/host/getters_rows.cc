@@ -3,6 +3,8 @@
 // method_getters.h. Split out of method_getters.cc (Stage 4d Task 6).
 #include "getters_internal.h"
 
+#include "combat_write_apply.h"  // rowobj: the child getters resolve handles
+
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -464,7 +466,8 @@ PyObject* ai_is_paused(PyObject* self, PyObject*) {
 // double op where both operands are floats, else the object protocol), and
 // min / max as the builtins fold them. `_condition`, `_max_condition` and
 // `_disabled_percentage` are OwnedScalar(float) (the owned-read family
-// above); `_property` is a PartKeyRefField (the dict is the truth).
+// above); `_property` is an OwnedRef (Stage 7b Task 2), read by the kRef
+// replica (owned_ref_object).
 //
 // The property's max. The body calls `prop.GetMaxCondition()`; for a stock
 // property that is TGModelProperty.__getattr__'s generated getter, whose
@@ -485,7 +488,11 @@ PyObject* ai_is_paused(PyObject* self, PyObject*) {
 
 namespace {
 
-FieldRef g_property{"engine.appc.subsystems", "ShipSubsystem", "_property", FieldKind::kDict};
+// `_property` is an OwnedRef (Stage 7b Task 2): the kRef replica, which reads
+// the row in C and a row-less object's dict in C too (the generic read would
+// run the descriptor's Python slow body there: the getters run no Python).
+FieldRef g_property{"engine.appc.subsystems", "ShipSubsystem", "_property",
+                    FieldKind::kRef};
 FieldRef g_max_condition{"engine.appc.subsystems", "ShipSubsystem", "_max_condition",
                          FieldKind::kScalar};
 FieldRef g_condition{"engine.appc.subsystems", "ShipSubsystem", "_condition",
@@ -840,7 +847,7 @@ int num_binop(const Num& a, const Num& b, bool divide, Num* out) {
 // for an exact float pm, as `float(pm)` returns it; the dict's
 // `_max_condition` as held) or the row's double. 0, or -1 with an error.
 int max_condition(PyObject* self, Num* out) {
-    PyObject* prop = dict_field(g_property, self);
+    PyObject* prop = owned_ref_object(g_property, self);
     if (prop == nullptr) return -1;
     if (prop != Py_None) {
         // try: pm = prop.GetMaxCondition() / except Exception: pm = None
@@ -991,6 +998,145 @@ PyObject* is_disabled(PyObject* self, PyObject*) {
     if (read_num(g_condition, self, &cond) < 0) return nullptr;
     const int dis = num_compare(cond, threshold, Py_LE);
     return dis < 0 ? nullptr : PyLong_FromLong(dis);
+}
+
+// ── The child getters (Stage 7b Task 2) ───────────────────────────────────
+// ShipSubsystem.GetNumChildSubsystems / GetChildSubsystem (spec 2026-11-18
+// §3.3; our design). `_children` is an OwnedRefList: its read is the row's
+// ids as objects, a handle's row object (a collected one left out), a -2
+// entry drawn from the `_children_unnamed` side list, and a tidy of the
+// side list and the keep (OwnedRefList.__get__). The C path answers only
+// where that read is provably the live members in row order and changes
+// nothing: the type reads `_children` with the stock descriptor (owned_fast:
+// object's __getattribute__, the descriptor's identity, a built str-keyed
+// dict, an exact-int `_nslot`), the row read succeeds, no entry is -2, the
+// dict holds no side list, and an empty row leaves no keep to tidy. Then
+// GetNumChildSubsystems is the count of live members and
+// GetChildSubsystem(i), for an exact int or a bool, the i-th live member
+// (None out of range, as the body's `0 <= arg < len(children)`). Every
+// other call -- a name, None, no argument, a keyword, any other type, a
+// row-less or stale object, anything the read would decide -- calls the
+// Python body subsystems.py registered (children_register), with the
+// call's own arguments: the reference, so the answer is the body's.
+
+namespace {
+
+FieldRef g_children{"engine.appc.subsystems", "ShipSubsystem", "_children",
+                    FieldKind::kRefList};
+
+struct ChildBodies {
+    PyObject* num = nullptr;    // subsystems._num_child_subsystems_body
+    PyObject* child = nullptr;  // subsystems._child_subsystem_body
+    PyObject* side = nullptr;   // "_children_unnamed" (interned)
+    PyObject* keep = nullptr;   // "_children_keep" (interned)
+};
+ChildBodies g_child_bodies;  // held for good once registered
+
+// The bodies, or nullptr with a SystemError (never registered: an import
+// order bug, since subsystems.py registers right after the class body).
+const ChildBodies* child_bodies() {
+    if (g_child_bodies.num == nullptr) {
+        PyErr_SetString(PyExc_SystemError,
+                        "child getters: subsystems.py has not registered the bodies");
+        return nullptr;
+    }
+    return &g_child_bodies;
+}
+
+// The live members' handles of `self`'s `_children` row in *ids: 1 when the
+// C path answers (see above), 0 when the body must, -1 with an error.
+int children_row(PyObject* self, const ChildBodies& b, std::vector<std::int64_t>* ids) {
+    PyObject* d = nullptr;
+    long long h = 0;
+    const int r = owned_ref_list_row(g_children, self, &d, &h);
+    if (r <= 0) return r;
+    try {
+        *ids = cb::mirror().get_ids(h, g_children.fid);
+    } catch (const std::exception&) {
+        return 0;  // a stale handle (the dict copy) or a mirror failure
+    }
+    for (const std::int64_t t : *ids)
+        if (t == cb::kRefUnrepresentable) return 0;  // drawn from the side list
+    // The dict is str-keyed only (owned_fast): these lookups run no Python.
+    if (PyDict_GetItemWithError(d, b.side) != nullptr) return 0;  // the read tidies it
+    if (PyErr_Occurred()) return -1;
+    if (ids->empty()) {
+        if (PyDict_GetItemWithError(d, b.keep) != nullptr) return 0;  // ditto
+        if (PyErr_Occurred()) return -1;
+    }
+    fast_hit(kFastChildrenRow);
+    return 1;
+}
+
+}  // namespace
+
+// children_register(num_body, child_body) -> None (subsystems.py, right
+// after the class body). A second registration replaces the first.
+PyObject* children_register(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !PyCallable_Check(args[0]) || !PyCallable_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError,
+                        "children_register(num_body, child_body): two callables");
+        return nullptr;
+    }
+    PyObject* side = PyUnicode_InternFromString("_children_unnamed");
+    PyObject* keep = side ? PyUnicode_InternFromString("_children_keep") : nullptr;
+    if (keep == nullptr) {
+        Py_XDECREF(side);
+        return nullptr;
+    }
+    ChildBodies old = g_child_bodies;
+    g_child_bodies = ChildBodies{Py_NewRef(args[0]), Py_NewRef(args[1]), side, keep};
+    Py_XDECREF(old.num);
+    Py_XDECREF(old.child);
+    Py_XDECREF(old.side);
+    Py_XDECREF(old.keep);
+    Py_RETURN_NONE;
+}
+
+// `return len(self._children)`.
+PyObject* get_num_child_subsystems(PyObject* self, PyObject*) {
+    const ChildBodies* b = child_bodies();
+    if (b == nullptr) return nullptr;
+    std::vector<std::int64_t> ids;
+    const int r = children_row(self, *b, &ids);
+    if (r < 0) return nullptr;
+    if (r == 0) return PyObject_CallOneArg(b->num, self);
+    Py_ssize_t n = 0;
+    for (const std::int64_t t : ids)
+        if (rowobj::borrowed(t) != nullptr) ++n;
+    return PyLong_FromSsize_t(n);
+}
+
+// GetChildSubsystem(arg=None).
+PyObject* get_child_subsystem(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                              PyObject* kwnames) {
+    const ChildBodies* b = child_bodies();
+    if (b == nullptr) return nullptr;
+    if (kwnames == nullptr && nargs == 1 &&
+        (PyLong_CheckExact(args[0]) || PyBool_Check(args[0]))) {
+        std::vector<std::int64_t> ids;
+        const int r = children_row(self, *b, &ids);
+        if (r < 0) return nullptr;
+        if (r == 1) {
+            int overflow = 0;
+            long long i = PyLong_AsLongLongAndOverflow(args[0], &overflow);
+            if (i == -1 && PyErr_Occurred()) return nullptr;
+            if (overflow != 0 || i < 0) Py_RETURN_NONE;  // out of range
+            for (const std::int64_t t : ids) {
+                PyObject* o = rowobj::borrowed(t);
+                if (o == nullptr) continue;  // collected: not a member
+                if (i == 0) return Py_NewRef(o);
+                --i;
+            }
+            Py_RETURN_NONE;
+        }
+    }
+    // The body, called as `body(self, *args, **kwargs)`.
+    const Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    std::vector<PyObject*> v(static_cast<std::size_t>(nargs + nkw + 1));
+    v[0] = self;
+    for (Py_ssize_t k = 0; k < nargs + nkw; ++k) v[static_cast<std::size_t>(k + 1)] = args[k];
+    return PyObject_Vectorcall(b->child, v.data(), static_cast<std::size_t>(nargs + 1), kwnames);
 }
 
 }  // namespace dauntless::host::method_getters::detail

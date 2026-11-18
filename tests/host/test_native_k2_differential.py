@@ -333,7 +333,7 @@ class _Tally:
             lock = ship.__dict__.get("_target_subsystem")
             if lock is not None and lock.GetParentShip() is not target:
                 self.bump("lock_other_ship")
-        if bank.__dict__["_arc_width_lo"] > bank.__dict__["_arc_width_hi"]:
+        if bank._arc_width_lo > bank._arc_width_hi:
             self.bump("reversed_arc")
         if (RIG_FROM <= self.scene.tick < RIG_TO
                 and ship.GetName() == RIG_SHIP
@@ -444,7 +444,7 @@ class _Scene:
             # are all idle is stopped with logged writes and no call (round
             # trips Task 3); its effect is in the per-tick record.
             if any(getattr(b, "_firing", None)
-                   for b in sys_.__dict__.get("_children", ())) \
+                   for b in getattr(sys_, "_children", ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.tick,
                                    self.label(sys_)))

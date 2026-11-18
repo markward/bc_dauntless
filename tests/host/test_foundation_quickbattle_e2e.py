@@ -145,7 +145,7 @@ def _all_button_labels(pane):
     stack = [pane]
     while stack:
         w = stack.pop()
-        for child in w.__dict__.get("_children") or []:
+        for child in w.__dict__.get("_children") or []:  # owned-guard: UI widget, not a subsystem
             if isinstance(child, tuple):
                 child = child[0]
             if isinstance(child, STButton):
