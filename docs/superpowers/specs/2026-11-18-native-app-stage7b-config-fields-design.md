@@ -798,7 +798,18 @@ pybind11's did.
 
 ### 11.5 Inputs for the threading stage (stage T)
 
-The off-main machinery is correct only **under the GIL**:
+The off-main machinery is correct only **under the GIL**, with one caveat
+that holds under the GIL too (final review L2):
+
+- **A multi-call row write can be seen torn at an eval breaker, GIL or
+  not.** The drain applies an `OwnedRefList` write as `combat_set_ids`,
+  then builds and stores the side list; `OwnedRampField` writes two lists,
+  `OwnedHullBox` three calls. A worker overlaying that field in the gap
+  hands back the new ids next to the old side list: a spurious
+  `owned_ref_counts()["ref_list_mismatch"]` and one log line, the replayed
+  entry then gives the right value. Reachable only by an off-main reader
+  racing a drain of the same field; stock never does. Stage T: make the
+  row write one call or count nothing on the shadow path.
 
 - The flags are plain globals: `_owned_pending`, C's `detail::g_pending`
   and `g_main_ident`. They need atomics: release after the append, acquire
@@ -807,11 +818,15 @@ The off-main machinery is correct only **under the GIL**:
   deque iterator raises.
 - The `_queued_view` shadow copies `obj.__dict__` while the drain's
   `_write` updates it.
-- Multi-call row writes can be seen torn (Task 2 re-review R6):
-  `OwnedRefList` (ids, then its side list), `OwnedRampField` and
+- Multi-call row writes can be seen torn (Task 2 re-review R6; see the
+  caveat above): `OwnedRefList`, `OwnedRampField`, `OwnedHullBox` and
   `_OwnedMemo`.
-- `getters_owned.cc owned_fast` and `owned_descr.cc descr_get` have no
-  `Py_GIL_DISABLED` branch for the flag. aitree's `owned_fast` has one.
+- Nothing to add for the C reads on a free-threaded build: `owned_descr.cc
+  row_read` and `getters_owned.cc fast_dict` already return to the Python
+  body under `Py_GIL_DISABLED`, so the flag needs no branch there. The
+  real item is the Python bodies' plain `_owned_pending` global (the
+  atomics item above). The Python and C flags are set in ONE binding call
+  (`owned_set_pending(on, ident, globals())`, final review N1).
 - An off-main owned write beats a later main-thread write (§8 item 7).
 - An off-main read of `_max_ready` sees the old-length slot lists: the
   resize is a drain side effect, not a queued write.
@@ -849,5 +864,6 @@ The off-main machinery is correct only **under the GIL**:
 - **Kept on purpose.** `NativeRefField` (ai.py,
   `ShipClass._target_subsystem`, `ObjectClass._containing_set`; §6.8:
   startfire type-checks it), `NativeRefList` (`ConditionalAI._conditions`)
-  and `NotifiedSetField` (its `_encode` is OwnedNotifiedSet's). All three
-  are 7c's or 7d's.
+  (7c's or 7d's). `NotifiedSetField` is gone: it had no field since 3a, and
+  its encoder is now the module function `_notify_ids`, used by
+  `OwnedNotifiedSet` (final review N3).

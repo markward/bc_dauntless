@@ -160,21 +160,35 @@ class _Held:
 _PROPERTY, _AMMO = 2, 5     # mirror.h Kind
 
 
+def _gen(h):
+    return (h >> 32) & 0xFFFFFFF
+
+
 def _rows_sharing_index_and_generation():
     """Two LIVE raw rows, a Property and an Ammo, whose handles differ only
-    in the kind bits: rows are made in both tables until a pair shares its
-    index and generation (fresh slots start at the same generation). The
-    rest are freed. Returns (property handle, ammo handle)."""
-    low = (1 << 60) - 1
+    in the kind bits. Returns (property handle, ammo handle).
+
+    Rows are made in both tables until a pair shares its INDEX; then the
+    row with the lower generation is freed and made again until the two
+    generations meet (a free pushes the index on the back of its table's
+    free list and the next make pops it, two generations on; a live row's
+    generation is always even). The rest are freed.
+
+    The generations are matched, never assumed: the mirror's tables keep
+    their slots and generations for the whole process, through
+    combat_clear too (the per-test reset; a handle from before a clear
+    must stay stale after it, mirror_test ClearInvalidatesAll), so after a
+    test that made many rows of one kind (a 208-ship scene: 7072 Property
+    slots, 208 Ammo) the two tables' fresh slots no longer line up."""
     made = {_PROPERTY: [], _AMMO: []}
     seen = {_PROPERTY: {}, _AMMO: {}}
     pair = None
-    for _ in range(4096):
+    for _ in range(1 << 16):
         for kind, other in ((_PROPERTY, _AMMO), (_AMMO, _PROPERTY)):
             h = _h.combat_register(kind)
             made[kind].append(h)
-            seen[kind][h & low] = h
-            o = seen[other].get(h & low)
+            seen[kind][h & _INDEX] = h
+            o = seen[other].get(h & _INDEX)
             if o is not None and pair is None:
                 pair = (h, o) if kind == _PROPERTY else (o, h)
         if pair is not None:
@@ -184,7 +198,19 @@ def _rows_sharing_index_and_generation():
         for h in hs:
             if h not in pair:
                 _h.combat_unregister(h)
-    return pair
+    hp, ha = pair
+    while _gen(hp) != _gen(ha):
+        kind, low_h = ((_PROPERTY, hp) if _gen(hp) < _gen(ha)
+                       else (_AMMO, ha))
+        _h.combat_unregister(low_h)
+        again = _h.combat_register(kind)
+        assert again & _INDEX == low_h & _INDEX
+        assert _gen(again) == _gen(low_h) + 2
+        if kind == _PROPERTY:
+            hp = again
+        else:
+            ha = again
+    return hp, ha
 
 
 def test_two_live_rows_of_different_kinds_at_one_index_each_find_their_own():

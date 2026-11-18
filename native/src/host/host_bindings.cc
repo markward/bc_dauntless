@@ -7602,10 +7602,13 @@ std::uint64_t g_row_radius_reads = 0;
 // descriptor reads the dict copy), a `_nslot` that is no exact int, a value
 // that is no exact float. The caller has checked that the instance's type
 // reads both names with those descriptors under object's __getattribute__.
-// No Python runs, nothing allocates.
+// A dict with a non-str key answers false too (str_keys_only: a lookup
+// then runs no Python). No Python runs, nothing allocates.
 bool row_radius_dict(PyObject* d, double& out) {
     auto& h = host();
-    if (!h.row_fields || dauntless::host::owned_descr::pending_off_main()) return false;
+    if (!h.row_fields || dauntless::host::owned_descr::pending_off_main() ||
+        !dauntless::host::owned_descr::dict_str_keys(d))
+        return false;
     double r, s;
     PyObject* hv = PyDict_GetItemWithError(d, h.s_nslot);
     if (hv != nullptr) {
@@ -22541,13 +22544,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
             m.attr("OwnedDescr") = py::handle(reinterpret_cast<PyObject*>(ot));
         }
         m.def("owned_set_pending",
-              [](bool on, unsigned long main_ident) {
-                  dauntless::host::owned_descr::set_pending(on, main_ident);
+              [](bool on, unsigned long main_ident, py::dict module_globals) {
+                  if (!dauntless::host::owned_descr::set_pending_both(
+                          on, main_ident, module_globals.ptr()))
+                      throw py::error_already_set();
               },
-              py::arg("on"), py::arg("main_ident"),
+              py::arg("on"), py::arg("main_ident"), py::arg("module_globals"),
               "Stage 7b read-your-writes: an owned write is queued off the "
               "main thread (native_combat._queue_owned) or the drain emptied "
-              "the queue; off `main_ident` the C reads then defer to Python.");
+              "the queue; off `main_ident` the C reads then defer to Python. Also "
+              "stores `module_globals['_owned_pending']` in the same call, so "
+              "the Python and C flags can never be split by a thread switch.");
         m.def("owned_pending",
               []() { return dauntless::host::owned_descr::pending(); },
               "Test-only: the read-your-writes flag.");

@@ -431,7 +431,7 @@ def test_num_sides_takes_an_integral_float_and_refuses_a_fraction(arena):
 
 @pytest.mark.parametrize("bad", [None, (1.0, 2.0, 3.0), (1.0, 2.0, 3.0, "x"),
                                  (1, 2, 3, 4, 5), "abcd"])
-def test_a_non_tuple_colour_is_unrepresentable(arena, bad):
+def test_a_non_tuple_colour_is_refused_and_counted(arena, bad):
     """The two colours are owned (Stage 7b, spec §5.2): a value that is not
     four numbers is refused and counted, and the row keeps its colour
     (before 7b it read as unset)."""

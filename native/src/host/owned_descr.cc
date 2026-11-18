@@ -108,12 +108,19 @@ void set_pending(bool on, unsigned long main_ident) {
 
 bool pending() { return detail::g_pending; }
 
+bool set_pending_both(bool on, unsigned long main_ident, PyObject* globals) {
+    set_pending(on, main_ident);
+    return PyDict_SetItemString(globals, "_owned_pending", on ? Py_True : Py_False) == 0;
+}
+
+bool dict_str_keys(PyObject* d) { return method_getters::detail::str_keys_only(d); }
+
 namespace {
 
 namespace cb = dauntless::combat;
 
 // The kinds a descriptor is armed for (`_c_kind`): 0 not yet asked; -1
-// never (every read is the slow body's); the rest replicated here.
+// never (every read is the slow body's); 1-14 replicated here (the enum).
 enum Kind : int {
     kUnarmed = 0,
     kNever = -1,
@@ -308,7 +315,7 @@ PyObject* aggregate_read(OwnedDescrObject* d, PyObject* dict, long long h) {
             if (mi.get_i(h, static_cast<cb::Field>(d->fid3)) == 0) return Py_NewRef(Py_None);
             const std::vector<double> c = mi.get_fv(h, field);
             const std::vector<double> hh = mi.get_fv(h, static_cast<cb::Field>(d->fid2));
-            if (c.empty() || hh.empty()) return nullptr;  // the slow body's None
+            if (c.empty() || hh.empty()) return nullptr;  // the slow body's (None, None)
             PyObject* a = floats_tuple(c);
             if (a == nullptr) return nullptr;
             PyObject* b = floats_tuple(hh);
@@ -536,7 +543,8 @@ PyMethodDef g_methods[] = {
 PyMemberDef g_members[] = {
     {"_c_kind", T_INT, offsetof(OwnedDescrObject, kind), READONLY,
      "The armed kind: 0 not yet, -1 never (slow), 1 scalar, 2 point, 3 ref, "
-     "4-6 the torpedo table's float, point, ref."},
+     "4-6 the torpedo table's float, point, ref, 7 float list, 8 ids, "
+     "9 vec, 10 ref list, 11 slot map, 12 spheres, 13 hull box, 14 ramp."},
     {"_c_fid", T_INT, offsetof(OwnedDescrObject, fid), READONLY, "The armed field id."},
     {"_c_sub", T_INT, offsetof(OwnedDescrObject, sub), READONLY,
      "The armed scalar type or point optionality."},
@@ -714,7 +722,8 @@ PyTypeObject* type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
         t.tp_doc =
             "The C read of an owned field (Stage 7b): tp_descr_get serves the "
-            "row path of an armed scalar, point or ref; every other read is "
+            "row path of an armed scalar, point, ref, torpedo-table field or "
+            "aggregate (kinds 1-14); every other read is "
             "`self._get_slow(obj, owner)`.";
         t.tp_new = PyType_GenericNew;
         t.tp_dealloc = descr_dealloc;

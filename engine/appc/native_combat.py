@@ -614,6 +614,7 @@ def reset() -> None:
     _failures.clear()
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
+    _owned_arm_failures["arm_refused"] = 0
     _ai_row_counts["last_status_coerced"] = 0
     _setter_refusals.clear()
     # The part-map generation is NOT reset: it is monotonic for the process,
@@ -1176,6 +1177,28 @@ _C_SCALARS = {"PUSH_FLOAT": 0, "PUSH_INT": 1, "PUSH_OPT_INT": 1,
 #: body's), a scalar, a point, a ref; and the torpedo table's (Stage 7b Task 5
 #: review M1: `_k3_row`, a TorpField id) float, point and ref.
 _C_NEVER, _C_SCALAR, _C_POINT, _C_REF = -1, 1, 2, 3
+
+# `_c_arm` refusals (a wrong extra-argument count or a field id out of range
+# on a mismatched build): the descriptor is armed "never" (the Python read,
+# slower, exact) instead of raising on every read (7b final review N5).
+_owned_arm_failures = {"arm_refused": 0}
+
+
+def owned_arm_failures() -> dict:
+    """{"arm_refused": n}: owned descriptors whose `_c_arm` was refused and
+    that read in Python instead (each logged once)."""
+    return dict(_owned_arm_failures)
+
+
+def _arm_checked(descr, kind, fid, sub, *extra) -> None:
+    try:
+        descr._c_arm(kind, fid, sub, *extra)
+    except ValueError as e:
+        _owned_arm_failures["arm_refused"] += 1
+        _log_once(("arm_refused", getattr(descr, "_name", None)),
+                  "an owned field (%s) could not arm its C read (%s): it "
+                  "reads in Python" % (getattr(descr, "_name", "?"), e))
+        descr._c_arm(_C_NEVER, 0, 0)
 _C_TORP_FLOAT, _C_TORP_POINT, _C_TORP_REF = 4, 5, 6
 #: The aggregates' (Stage 7b Task 6b, the controller's ruling): the row
 #: path builds the container in C (owned_descr.cc aggregate_read).
@@ -1205,12 +1228,15 @@ class OwnedField(NativeField, _h.OwnedDescr):
     path of a scalar (this class), a point (OwnedPoint) or a ref (OwnedRef)
     with the same mirror read the Python body makes, and calls `_get_slow`
     -- that body, the `__get__` before 7b and the reference every C replica
-    is checked against -- for every other case (owned_descr.cc). Which kind
-    a descriptor is read as is decided once, by `_arm` at its first
+    is checked against -- for every other case (owned_descr.cc). Task 6b
+    extended the C read to the torpedo table's fields and the aggregates
+    (float list, ids, vec, ref list, slot map, spheres, hull box, ramp:
+    kinds 4-14, each class setting `__get__ = _h.OwnedDescr.__get__`). Which
+    kind a descriptor is read as is decided once, by `_arm` at its first
     instance read: only a class whose read is exactly the replicated body
     is armed (`_c_shape`), any other "never". A subclass with a Python
-    `__get__` of its own keeps it (the C slot is then never called): the
-    aggregates, OwnedRefList, OwnedOptView, AngularSpaceField, the memos."""
+    `__get__` of its own keeps it (the C slot is then never called):
+    OwnedOptView, AngularSpaceField, the memos."""
 
     def _get_slow(self, obj, owner=None):
         """The read: the row, a stale handle's dict copy, the dict, or
@@ -1261,7 +1287,7 @@ class OwnedField(NativeField, _h.OwnedDescr):
                 extra = self._c_extra()
             except (KeyError, AttributeError):
                 kind, sub, fid, extra = _C_NEVER, 0, 0, ()
-        self._c_arm(kind, fid, sub, *extra)
+        _arm_checked(self, kind, fid, sub, *extra)
 
     def _c_extra(self) -> tuple:
         """The armed kind's extra `_c_arm` arguments: a ref list's side and
@@ -1806,9 +1832,19 @@ class OwnedRampField(_OwnedAggregate):
         _h.combat_set_floats(h, _fid("_ramp_set"), sets)
 
 
+def _notify_ids(value):
+    """subsystems._notify_key keys as the sorted Subsystem handles among
+    them: a key the mirror has no row for (the id() of a member without
+    one) is not kept."""
+    sub = _kind("Subsystem")
+    return sorted({k for k in value
+                   if type(k) is int and k >= 0
+                   and (k >> _KIND_SHIFT) == sub})
+
+
 class OwnedNotifiedSet(_OwnedAggregate):
     """RepairSubsystem._cannot_complete_notified, owned: reads a frozenset
-    of Subsystem handles (NotifiedSetField's encoding: a key the mirror has
+    of Subsystem handles (`_notify_ids`' encoding: a key the mirror has
     no row for is not kept, so forget_rows hands back the handles only). A
     write must be iterable: anything else raises TypeError at the setter
     (Stage 3e)."""
@@ -1840,7 +1876,7 @@ class OwnedNotifiedSet(_OwnedAggregate):
 
     def _write(self, obj, h, value) -> None:
         _h.combat_set_ids(h, _fid(self._key),
-                          NotifiedSetField._encode(None, value))
+                          _notify_ids(value))
 
 
 # What owned ref lists could not match (OwnedRefList._members): a row
@@ -2734,6 +2770,17 @@ class OwnedClassDefault(OwnedScalar):
         if obj is None:
             return self._absent
         return OwnedField._get_slow(self, obj, owner)
+
+    def _hand_back(self, obj, h) -> None:
+        """Only an actual instance override goes back to __dict__: a row
+        value equal to the class default stays a class read (7b final
+        review N6; an explicit override equal to the default is not told
+        from none, as the row holds one value)."""
+        d = obj.__dict__
+        if self._name not in d:
+            v = self._read(h)
+            if v != self._absent:
+                d[self._name] = v
 
     # The C base's read: an instance's row path in C; the class read and
     # every other case are _get_slow (its row path is OwnedField's).
@@ -3646,25 +3693,6 @@ class NativeRefList(NativeField):
             return self._encode(value) == mirrored
         except (TypeError, ValueError, OverflowError, AttributeError):
             return False
-
-
-class NotifiedSetField(NativeField):
-    """``RepairSubsystem._cannot_complete_notified``: a set of
-    subsystems._notify_key keys -- Subsystem handles, or the id() of a
-    member the mirror has no row for -- mirrored as the set of its
-    Subsystem handles (the native repair piece's own keys; an id() key is
-    none of its members). Its encoding is OwnedNotifiedSet's, which is what
-    the attribute is since Stage 3a: the row owns it and the native repair
-    piece writes it there."""
-
-    def __init__(self) -> None:
-        super().__init__(set)
-
-    def _encode(self, value):
-        sub = _kind("Subsystem")
-        return sorted({k for k in value
-                       if type(k) is int and k >= 0
-                       and (k >> _KIND_SHIFT) == sub})
 
 
 class TruthField(NativeField):
@@ -5894,9 +5922,9 @@ _owned_pending = False
 
 def _set_owned_pending(on: bool) -> None:
     """The read-your-writes flag, Python's and C's, set together."""
-    global _owned_pending
-    _owned_pending = on
-    _h.owned_set_pending(on, _MAIN_IDENT)
+    # ONE call writes C's flag and this module's `_owned_pending` global
+    # (7b final review N1): no eval breaker lies between the two stores.
+    _h.owned_set_pending(on, _MAIN_IDENT, globals())
 
 
 def _queue_owned(obj, fn, arg, label) -> None:
@@ -8386,7 +8414,7 @@ class _OwnedTorp(_h.OwnedDescr):
                 fid = self._f()
             except (KeyError, AttributeError):
                 kind, sub = _C_NEVER, 0
-        self._c_arm(kind, fid, sub)
+        _arm_checked(self, kind, fid, sub)
 
     def _get_slow(self, obj, owner=None):
         """The read: the row (or this thread's queued write), a stale
