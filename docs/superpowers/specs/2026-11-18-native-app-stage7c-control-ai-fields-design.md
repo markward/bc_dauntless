@@ -889,11 +889,13 @@ bases), and per module.
 
 **Sizes.** 103 vectors:
 
-| | Size |
-|---|---|
-| On disk (`.json.gz`) | 2,326,608 bytes (2.3 MB) |
-| Decompressed JSON | 119,727,818 bytes (120 MB) |
-| `tar -czf` of the directory | 1,054,380 bytes (1.05 MB) |
+| | First recording | After the review fixes |
+|---|---|---|
+| On disk (`.json.gz`) | 2,326,510 bytes | 2,428,830 bytes (+102,320, +4.4%) |
+| Decompressed JSON | 119,727,818 bytes | 124,548,398 bytes (+4.8 MB) |
+| `tar -czf` of the directory | 1,054,380 bytes | 1,065,111 bytes (+10,731) |
+
+Mark approved committing the vectors (2026-11-18).
 
 The largest vector is `test_awake_scene_walks_identically[FedAttack]` at
 724 KB. The vectors hold only normalised names, ids, statuses and float hex:
@@ -935,3 +937,63 @@ vectors fail when their value changes.
 **Pre-flight.** 7b is not built on this branch (Task 1 ran alongside it), so
 the read path, the kind names and the ledger count are still to be checked
 when 7b lands.
+
+**Review fixes (controller rulings, 2026-11-18).** All vectors were
+re-recorded under the live oracle afterwards, and it agreed on every case.
+- I1: the completeness test is split. "Every vector has a case" and "every
+  non-launch case has a vector" are green during 7c. The only expected red is
+  `test_the_two_launch_cases_have_vectors`, until the end-of-7c launch
+  recording.
+- I2: the `True` step is gone from
+  `test_ai_node_memos/test_both_walkers_keep_the_same_entries`'s recorded
+  sequence. That vector pinned P14's "a bool status writes no memo", which 7c
+  deletes by design (§9 trap 4, §11.1). **Task 3 adds a unit test pinning the
+  new behaviour: a bool status stores `int(True)`.**
+- m1: an object with no `GetName` is recorded as `("type", <class>, k)`, with
+  `k` its first-seen index in the side's run. That index is held by weak
+  reference, and a reused `id()` gets a new index. So a kept object swapped
+  for another of the same type now shows: `_preprocessing_instance`,
+  `_evaluation_function`, `_insystem_warp_transit` and every other such
+  entry.
+- m3: `_stationary` and `_alert_level` are recorded by their raw type, so an
+  int read turning into a bool shows. The condition status stays an int, as
+  §10.2 requires (7c stores `int(value)`).
+- m5: a vector is written only after the test's call has passed, including its
+  own assertions. The recording plugin (`-p tests.helpers.ai_walk_vectors`,
+  passed by the tool) holds the vectors until then. Recording without the
+  plugin raises.
+- m6: `test_ai_walk_vectors.py` lists its replayed tests by name. A
+  recorded vector whose test is not listed fails the completeness test.
+- Nits: the absent sentinel is the tuple `("<absent>",)`, not a str. Also
+  fixed: a dead import and the `_GROUPS` comment.
+- m4: kept as is. `test_ai_sdk_scripts_differential.py`'s
+  `mission.SetScript(...)` literal is recorded in CallDamageAI's vector, and
+  is now commented as such.
+- **Controller ruling:** the substitution for "AddAI inside `all_done`'s
+  generator" is accepted. Neither walker runs Python inside the generator.
+
+The M-table's vector side was re-run against the re-recorded vectors (the
+oracle side was not re-run). The oracle sets are the table's:
+
+| # | Vectors failing now | Superset of the oracle set |
+|---|---|---|
+| M1-M6 | the same as the table | yes |
+| M7 | 12 (8 before) | yes |
+| M8 | 6 (2 before) | yes |
+
+The identity tokens and the raw int types make the vectors stricter than the
+oracle's verdicts. The restored baseline is 0.
+
+**Close-out list (deferred by ruling):**
+- delete `ai_walker_oracle.py` and `ai_walk_diff.py`;
+- move the differential bodies into the vector modules;
+- fold the stage5a and memos vector modules into their sources;
+- convert the python-arm users, `ai_walk_spy`, the docstrings, the
+  `deep_pytest.txt` renames and the CLAUDE.md row;
+- m4: when `test_ai_sdk_scripts_differential.py` is renamed, keep the
+  recorded `mission.SetScript("tests.unit.test_ai_sdk_scripts_differential")`
+  literal, or CallDamageAI's vector moves;
+- m7: strip the oracle logic left in `ai_walk_vectors.py` (`run_side`'s `arm`
+  and the Python-side `counted_entry` / `release_root_scratch`, and
+  `_focus_depth` / `release_walk_state`'s Python branches);
+- `test_awake_scene_walks_identically`'s static Python-side `run_side`.
