@@ -5,8 +5,9 @@
 // Python-free core"). The behavioural authority is the frozen oracle,
 // tests/helpers/timer_oracle.py (TGTimer._advance and TGTimerManager.tick);
 // native/tests/host/timer_table_test.cc pins each ruled quirk here. The
-// bindings (Stage 8a.3) wrap this with the CPython side: the records in
-// TGTimer.__dict__, the strong TGTimer references, the AddEvent call.
+// bindings (Stage 8a.3, timer_bindings.{h,cc}) wrap this with the CPython
+// side: the records in TGTimer.__dict__, the strong TGTimer references, the
+// AddEvent call.
 //
 //   TimerState    one timer's numbers (TGTimer's _start, _delay, _duration,
 //                 _next_fire, _done), plain doubles: Python floats.
@@ -14,19 +15,47 @@
 //   OrderedIds<V> the manager's dict {obj_id: timer} with its insertion
 //                 order (T3): an overwrite keeps its slot, an erase then an
 //                 insert appends. Erase leaves a tombstone; tombstones are
-//                 compacted only OUTSIDE a walk (our design: a walk whose
-//                 handlers re-arm every timer stays O(n), and a slot index
-//                 never moves under the walk's owner).
+//                 compacted only OUTSIDE a walk (our design: a slot index
+//                 never moves under the walk's owner while the outermost
+//                 WalkGuard is held. Compaction itself is amortised O(1) per
+//                 erase anyway -- it runs only once tombstones outnumber the
+//                 live entries -- and the snapshot holds ids, not slots).
 //   walk()        steps a snapshot in order; a step's kAbort (a Python
 //                 exception) stops it, the rest unstepped (T9).
 //   step_timers() TGTimerManager.tick's loop body over a snapshot (T4, T5,
 //                 T9), with the Python parts as callbacks.
 //
 // OWNERSHIP. The table never touches Python: V is opaque (the binding's V
-// is a strong PyObject*). A value leaving the table is handed back (erase,
-// take_all) or to the release callback (step_timers), always AFTER the
-// table's own mutation is complete: a release may run Python (__del__ ->
-// DeleteTimer) and re-enter the table.
+// is a strong PyObject*). A value leaves the table in exactly these ways,
+// and the binding releases it only AFTER the table's own mutation is
+// complete, because a release may run Python (__del__ -> DeleteTimer /
+// AddTimer) and re-enter the table:
+//   erase / take_all   hand the value(s) back;
+//   step_timers        passes a finished timer's value to `release`;
+//   an OVERWRITE       insert_or_keep on a live id returns a slot that still
+//                      holds the OLD value: the binding stores the new one
+//                      first and releases the old one after. When the same
+//                      object is re-added (SDK ConditionTimer.Activate's
+//                      RemoveTimer + AddTimer, or a plain double add) the
+//                      new reference is taken (INCREF) BEFORE the old one is
+//                      dropped (DECREF), or the object could die in between.
+// snapshot() COPIES V: with a raw PyObject* the copies are BORROWED. The
+// binding takes a strong reference to every entry before any Python runs
+// and drops them all after the walk, on an abort too (spec T11: a timer
+// deleted mid-walk lives until the walk returns).
+//
+// VALIDITY. A slot index (insert_or_keep's return) stays valid until a
+// compaction or a take_all -- so, inside a walk, until a take_all. A
+// reference from at() or a pointer from find() is valid only until the next
+// insert that APPENDS (inside a walk too: push_back may reallocate), a
+// compaction or a take_all. Never hold one across anything that can run
+// Python: an INCREF/DECREF pair can re-enter through __del__.
+//
+// NOT HERE (the binding's, 8a.3; spec §2.2): T1 the SDK surface and its
+// float() coercion; T2 identity (compatible by construction: the ids are
+// object ids); T10 AddEvent looked up per fire (inside `deliver`, with the
+// event-None check); T11 the snapshot's strong references (above); T12 the
+// clock (`time += delta`, the settable `_time`): the caller advances it.
 //
 // Exact arithmetic: timer_table.cc is on DAUNTLESS_HOST_EXACT_FP_SOURCES.
 // The rules use only >=, +=, <= 0 and > 0 (no multiply, so nothing to
@@ -93,8 +122,13 @@ public:
         return slot;
     }
 
-    // The value at a slot insert_or_keep returned (valid until the next
-    // erase or insert outside a walk).
+    OrderedIds() = default;
+    OrderedIds(const OrderedIds&) = delete;  // owns its values once (V may own)
+    OrderedIds& operator=(const OrderedIds&) = delete;
+
+    // The value at a slot insert_or_keep returned. See VALIDITY above: the
+    // slot survives a walk (until a take_all); this reference only until
+    // the next appending insert, compaction or take_all.
     V& at(std::size_t slot) { return slots_[slot].value; }
 
     // `timers.pop(id, None)`: the value, or nullopt if the id is absent.
@@ -112,6 +146,7 @@ public:
         return out;
     }
 
+    // The live value for `id`, or nullptr. VALIDITY as at().
     V* find(std::int64_t id) {
         auto it = index_.find(id);
         return it == index_.end() ? nullptr : &slots_[it->second].value;
@@ -133,6 +168,19 @@ public:
         for (const Slot& s : slots_)
             if (s.live) out.push_back(Entry{s.id, s.value});
         return out;
+    }
+
+    // Calls f(const V&) -> int on every live value in insertion order,
+    // allocating nothing (tp_traverse; the live view's reads); stops at
+    // and returns the first nonzero result, else 0. `f` must not mutate
+    // the table.
+    template <class F>
+    int for_each_live(F&& f) const {
+        for (const Slot& s : slots_) {
+            if (!s.live) continue;
+            if (const int r = f(s.value)) return r;
+        }
+        return 0;
     }
 
     // `timers.clear()`: the table is empty when this returns; the values,
@@ -209,11 +257,17 @@ WalkResult walk(const Range& snap, StepFn&& step) {
 }
 
 // TGTimerManager.tick's walk over a snapshot taken at its start (the
-// caller advances the clock and takes the snapshot first). Per entry, at
-// its turn:
+// caller advances the clock and takes the snapshot first). `abs_time` is
+// the manager's clock, read at EACH timer's turn (the oracle advances each
+// with `self._time` read then, and a handler may write `_time`: T12). Per
+// entry, at its turn:
 //   state_of(e) -> TimerState*   the timer's record, looked up NOW, so an
 //                                earlier handler's writes are seen (T5);
-//                                nullptr aborts (today's AttributeError);
+//                                nullptr aborts (today's AttributeError):
+//                                the binding's state_of SETS the Python
+//                                exception before it returns nullptr, so
+//                                the tick never returns NULL without one
+//                                (a SystemError);
 //   advance; if it fired, deliver(e) -> Step   (the binding's AddEvent if
 //                                the event is not None); kAbort stops the
 //                                walk, the timer left as it is (T9: a
@@ -226,7 +280,7 @@ WalkResult walk(const Range& snap, StepFn&& step) {
 // the next tick; a re-armed one is stepped at its old position with its new
 // fields (T4) -- all because the snapshot is a copy.
 template <class V, class Range, class StateOf, class Deliver, class Release>
-WalkResult step_timers(OrderedIds<V>& table, const Range& snap, double abs_time,
+WalkResult step_timers(OrderedIds<V>& table, const Range& snap, const double& abs_time,
                        StateOf&& state_of, Deliver&& deliver, Release&& release) {
     typename OrderedIds<V>::WalkGuard guard(table);
     return walk(snap, [&](const auto& e) -> Step {

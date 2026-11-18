@@ -3,6 +3,7 @@
 #include "getters_internal.h"
 
 #include "event_bus.h"  // the instance handler chain (Stage 4d)
+#include "timer_bindings.h"  // the timers (Stage 8a)
 
 #include <array>
 #include <cstddef>
@@ -584,6 +585,19 @@ const Fixed kFixed[] = {
      fast<event_bus::remove_all_broadcast_handlers>(), METH_FASTCALL | METH_KEYWORDS},
     {"TGEventManager.RemoveBroadcastHandlersIf", fast<event_bus::remove_broadcast_handlers_if>(),
      METH_FASTCALL | METH_KEYWORDS},
+    // The timers (Stage 8a, timer_bindings.h): TGTimer's numbers in its
+    // record, the manager's table and its walk.
+    {"TGTimer.SetTimerStart", &timers::set_timer_start, METH_O},
+    {"TGTimer.GetTimerStart", &timers::get_timer_start, METH_NOARGS},
+    {"TGTimer.SetDelay", &timers::set_delay, METH_O},
+    {"TGTimer.GetDelay", &timers::get_delay, METH_NOARGS},
+    {"TGTimer.SetDuration", &timers::set_duration, METH_O},
+    {"TGTimer.GetDuration", &timers::get_duration, METH_NOARGS},
+    {"TGTimerManager.AddTimer", &timers::add_timer, METH_O},
+    {"TGTimerManager.RemoveTimer", &timers::remove_timer, METH_O},
+    {"TGTimerManager.DeleteTimer", &timers::delete_timer, METH_O},
+    {"TGTimerManager.tick", &timers::tick, METH_O},
+    {"TGTimerManager.get_time", &timers::get_time, METH_NOARGS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},

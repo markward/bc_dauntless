@@ -33,8 +33,23 @@ _SEED0 = int(os.environ.get("DAUNTLESS_TIMER_SEED0", "0"))
 _MODE_SEEDS = int(os.environ.get("DAUNTLESS_TIMER_MODE_SEEDS", "100"))
 
 #: Bodies a later 8a task has replaced with C++ (``"Class.attr"`` or a
-#: function name): no longer compared with the oracle's text. Empty today.
-PORTED: set = set()
+#: function name): no longer compared with the oracle's text.
+#:
+#: Task 8a.3: the numbers moved into a native record and the timers into a
+#: native table (native/src/host/timer_bindings.h), so the C method
+#: descriptors replaced the getters, setters, ``_advance`` and the
+#: manager's methods; both ``__init__`` bodies store the native objects; and
+#: ``_reset_timers`` deletes through ``DeleteTimer`` (``_timers`` is a read
+#: view whose one mutation is ``clear()``).
+PORTED: set = {
+    "TGTimer.__init__", "TGTimer.SetTimerStart", "TGTimer.GetTimerStart",
+    "TGTimer.SetDelay", "TGTimer.GetDelay", "TGTimer.SetDuration",
+    "TGTimer.GetDuration", "TGTimer._advance",
+    "TGTimerManager.__init__", "TGTimerManager.AddTimer",
+    "TGTimerManager.RemoveTimer", "TGTimerManager.DeleteTimer",
+    "TGTimerManager.tick",
+    "_reset_timers",
+}
 
 
 def _assert_same(a, b, what):

@@ -350,7 +350,10 @@ def test_game_time_is_the_bodys(monkeypatch):
     um = _utopia()
     body = oracle.game_time_body(App)
     monkeypatch.setattr(App.g_kTimerManager, "_time", 12.5)
-    assert um.GetGameTime() is body(um)
+    # == not `is`: since Stage 8a get_time is a fixed C getter over the
+    # timer table's double, a fresh float per call (the body's call is the
+    # same call, so the two cannot differ otherwise).
+    assert um.GetGameTime() == body(um)
     assert um.GetGameTime() == 12.5
 
 

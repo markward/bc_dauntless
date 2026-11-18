@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -497,4 +498,160 @@ TEST(TimerTableStep, TheRecordIsLookedUpAgainAfterTheDelivery) {  // T4
         [](int) {});
     EXPECT_TRUE(r.aborted);
     EXPECT_EQ(ids_of(t), (std::vector<std::int64_t>{20}));
+}
+
+// ------------------------------------------- compaction, re-entrancy (8a.3)
+//
+// 8a.2 review M3/M4/N1/N2: compaction waits for the OUTERMOST walk (the
+// slot indices the walk's owner holds stay put), a release or a delivery may
+// re-enter the table (DECREF -> __del__ -> DeleteTimer / AddTimer, or a
+// handler's _timers.clear()), and the live-entry visitor allocates nothing.
+
+static_assert(!std::is_copy_constructible_v<Table>, "N1: a table owns its values once");
+static_assert(!std::is_copy_assignable_v<Table>, "N1: a table owns its values once");
+
+TEST(TimerTableWalk, CompactionWaitsForTheOutermostGuard) {  // M3
+    Table t;
+    for (int i = 0; i < 40; ++i) put(t, i, i);
+    const std::size_t slots = t.slot_count();
+    {
+        Table::WalkGuard outer(t);
+        {
+            Table::WalkGuard inner(t);
+            for (int i = 0; i < 30; ++i) t.erase(i);  // 30 tombstones > 10 live
+            EXPECT_EQ(t.slot_count(), slots);       // deferred inside a walk
+        }
+        EXPECT_EQ(t.slot_count(), slots);  // the inner guard does not compact
+        put(t, 100, 100);                  // appends (a slot index survives)
+        EXPECT_EQ(t.slot_count(), slots + 1);
+    }
+    EXPECT_EQ(t.slot_count(), 11u);  // the outermost guard compacts
+    std::vector<std::int64_t> want;
+    for (int i = 30; i < 40; ++i) want.push_back(i);
+    want.push_back(100);
+    EXPECT_EQ(ids_of(t), want);
+    for (std::int64_t id : want) {  // the index was rewritten with the slots
+        ASSERT_NE(t.find(id), nullptr) << id;
+        EXPECT_EQ(*t.find(id), static_cast<int>(id));
+    }
+}
+
+TEST(TimerTableStep, AReleaseThatReEntersTheTableIsSafe) {  // M4
+    // A finished timer's release (the binding's DECREF) runs __del__, which
+    // deletes and adds other timers: the table is consistent throughout and
+    // the walk goes on over its snapshot.
+    Manager m;
+    for (int i = 1; i <= 40; ++i) {
+        m.records[i] = timer(0.0, i == 1 ? -1.0 : 1.0, -1.0);
+        m.add(i * 10, i);
+    }
+    std::vector<int> released;
+    std::size_t slots_in_release = 0;
+    WalkResult r = step_timers(
+        m.table, m.table.snapshot(), 0.0,
+        [&](const Entry& e) -> TimerState* { return &m.records[e.value]; },
+        [&](const Entry&) { return Step::kContinue; },
+        [&](int v) {
+            released.push_back(v);
+            for (int i = 2; i <= 35; ++i) m.table.erase(i * 10);  // DeleteTimer x34
+            put(m.table, 999, 999);                              // AddTimer
+            slots_in_release = m.table.slot_count();
+        });
+    EXPECT_FALSE(r.aborted);
+    EXPECT_EQ(r.stepped, 40u);
+    EXPECT_EQ(released, (std::vector<int>{1}));
+    EXPECT_EQ(slots_in_release, 41u);  // no compaction inside the walk
+    std::vector<std::int64_t> want{360, 370, 380, 390, 400, 999};
+    EXPECT_EQ(ids_of(m.table), want);
+    EXPECT_EQ(m.table.slot_count(), want.size());  // compacted at the end
+    for (std::int64_t id : want) ASSERT_NE(m.table.find(id), nullptr) << id;
+}
+
+TEST(TimerTableStep, ADeliveryThatReEntersTheTableIsSafe) {  // M4
+    // A handler erases most of the table (past the compaction threshold)
+    // and re-adds some: later entries are still stepped from the snapshot,
+    // a finished one's pop by id finds the live entry.
+    Manager m;
+    for (int i = 1; i <= 40; ++i) {
+        m.records[i] = timer(0.0, -1.0, -1.0);  // all one-shots, all due
+        m.add(i, i);
+    }
+    WalkResult r = m.tick(0.0, [&](const Entry& e) {
+        if (e.id == 1) {
+            for (int i = 2; i <= 40; ++i) m.table.erase(i);
+            put(m.table, 7, 7);  // re-added: popped by id on its own turn
+            put(m.table, 50, 50);
+        }
+        return Step::kContinue;
+    });
+    EXPECT_FALSE(r.aborted);
+    EXPECT_EQ(m.delivered.size(), 40u);  // the snapshot is walked whole
+    EXPECT_EQ(m.released, (std::vector<int>{1, 7}));
+    EXPECT_EQ(ids_of(m.table), (std::vector<std::int64_t>{50}));
+    EXPECT_EQ(m.table.slot_count(), 1u);
+    ASSERT_NE(m.table.find(50), nullptr);
+}
+
+TEST(TimerTableStep, TakeAllDuringAWalkEmptiesTheTableAndLaterPopsFindNothing) {  // M4
+    // _timers.clear() from a handler: the rest of the snapshot is still
+    // stepped (and fires), and the finished ones' pops by id find nothing.
+    Manager m;
+    for (int i = 1; i <= 3; ++i) {
+        m.records[i] = timer(0.0, -1.0, -1.0);
+        m.add(i * 10, i);
+    }
+    std::vector<int> taken;
+    WalkResult r = m.tick(0.0, [&](const Entry& e) {
+        if (e.id == 10) taken = m.table.take_all();
+        return Step::kContinue;
+    });
+    EXPECT_FALSE(r.aborted);
+    EXPECT_EQ(m.delivered, (std::vector<std::int64_t>{10, 20, 30}));
+    EXPECT_EQ(taken, (std::vector<int>{1, 2, 3}));
+    EXPECT_TRUE(m.released.empty());
+    EXPECT_EQ(m.table.size(), 0u);
+    put(m.table, 40, 4);
+    EXPECT_EQ(ids_of(m.table), (std::vector<std::int64_t>{40}));
+}
+
+TEST(TimerTableOrder, ForEachLiveVisitsLiveValuesInOrderAndStopsOnNonZero) {  // N2
+    Table t;
+    put(t, 10, 1);
+    put(t, 20, 2);
+    put(t, 30, 3);
+    t.erase(20);
+    std::vector<int> seen;
+    EXPECT_EQ(t.for_each_live([&](const int& v) {
+        seen.push_back(v);
+        return 0;
+    }), 0);
+    EXPECT_EQ(seen, (std::vector<int>{1, 3}));
+    seen.clear();
+    EXPECT_EQ(t.for_each_live([&](const int& v) {
+        seen.push_back(v);
+        return v == 1 ? 7 : 0;
+    }), 7);
+    EXPECT_EQ(seen, (std::vector<int>{1}));
+}
+
+TEST(TimerTableStep, TheClockIsReadAtEachTimersTurn) {  // T12 (8a.3)
+    // The oracle advances each timer with `self._time` read at its turn,
+    // and `_time` is settable, so a handler that writes the clock changes
+    // the due-ness of the timers after it in the same walk.
+    Table t;
+    put(t, 10, 1);
+    put(t, 20, 2);
+    std::map<int, TimerState> rec{{1, timer(0.0, -1.0, -1.0)}, {2, timer(5.0, -1.0, -1.0)}};
+    double clock = 1.0;
+    std::vector<std::int64_t> delivered;
+    step_timers(
+        t, t.snapshot(), clock,
+        [&](const Entry& e) -> TimerState* { return &rec[e.value]; },
+        [&](const Entry& e) {
+            delivered.push_back(e.id);
+            if (e.id == 10) clock = 6.0;  // mgr._time = 6.0 from the handler
+            return Step::kContinue;
+        },
+        [](int) {});
+    EXPECT_EQ(delivered, (std::vector<std::int64_t>{10, 20}));
 }

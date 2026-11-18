@@ -164,12 +164,13 @@ class _GCDeleter:
     """While armed, every cyclic-GC start deletes the next victim timer
     through `delete(obj_id)`, as the SDK's ConditionTimer.__del__ does
     (DeleteTimer) when the collector frees one mid-pass. The GC threshold
-    is 1, so a collection runs inside any walk of the timer dict that
-    allocates. `seq` orders deletions against `fire`s.
+    is 1, so a collection runs at any GC-tracked allocation. `seq` orders
+    deletions against `fire`s.
 
-    The walks only allocate GC-tracked objects (2-tuples of a dict's items)
-    once CPython's 2-tuple free list (at most 2000) is used up, so the
-    tests below hold more timers than that."""
+    The timer walk is C (Stage 8a): its snapshot allocates no Python object,
+    so the collections land in the deliveries (the tick test's AddEvent
+    allocates on purpose). _reset_timers' walk is Python: it holds more
+    timers than CPython's free lists cover, so its copies allocate."""
 
     def __init__(self, victims, delete):
         import gc
@@ -179,15 +180,11 @@ class _GCDeleter:
         self.victims = list(victims)
         self.deleted = {}            # obj_id -> seq of its deletion
         self.fired = {}              # obj_id -> seq of its first fire
-        self.reached = {}            # obj_id -> seq the walk advanced it
         self._delete = delete
         self.armed = False
 
     def fire(self, obj_id):
         self.fired.setdefault(obj_id, next(self.seq))
-
-    def reach(self, obj_id):
-        self.reached.setdefault(obj_id, next(self.seq))
 
     def __call__(self, phase, info):
         if phase == "start" and self.armed and self.victims:
@@ -208,15 +205,13 @@ class _GCDeleter:
         self._gc.callbacks.remove(self)
 
 
-_MANY = 2500     # past the 2-tuple free list (_GCDeleter)
+_MANY = 2500     # past CPython's free lists (_GCDeleter)
 
 
 def _due_timers(tm, n):
-    """`n` one-shot timers due on the next tick, each with its own event,
-    each telling `reach(obj_id)` when a walk advances it: {event id: timer
-    obj id} and the timer ids in insertion order."""
+    """`n` one-shot timers due on the next tick, each with its own event:
+    {event id: timer obj id} and the timer ids in insertion order."""
     by_event, ids = {}, []
-    reach = []
     for _ in range(n):
         ev = TGEvent_Create()
         ev.SetEventType(ET_TEST)
@@ -225,37 +220,42 @@ def _due_timers(tm, n):
         t.SetDelay(0.0)
         t.SetEvent(ev)
         tm.AddTimer(t)
-        obj_id = t.GetObjID()
-
-        def advance(abs_time, obj_id=obj_id, real=t._advance):
-            reach[0](obj_id)
-            real(abs_time)
-        t._advance = advance
-        by_event[id(ev)] = obj_id
-        ids.append(obj_id)
-    return by_event, ids, reach
+        by_event[id(ev)] = t.GetObjID()
+        ids.append(t.GetObjID())
+    return by_event, ids
 
 
 def test_a_timer_deleted_by_gc_mid_tick_does_not_break_the_tick():
     """SDK ConditionTimer.__del__ calls DeleteTimer, and cyclic GC can run
     it while TGTimerManager.tick walks its timers: copying them with
-    `list(self._timers.items())` raised "dictionary changed size during
-    iteration" and broke the tick. The snapshot is now taken with the
-    collector paused; the walk keeps today's semantics, so every timer in
-    the snapshot is stepped and fires, even one deleted mid-walk."""
+    `list(self._timers.items())` once raised "dictionary changed size during
+    iteration" and broke the tick. The walk steps a snapshot taken at its
+    start (Stage 8a: a C copy, during which no collection can run), so every
+    timer in it is stepped and fires, even one deleted mid-walk: each due
+    one-shot fires once, so a fire is the walk reaching it."""
     em, tm, _dest, _ev = _make_stack()
-    by_event, ids, reach = _due_timers(tm, _MANY)
+    by_event, ids = _due_timers(tm, _MANY)
     victims = ids[1::4]
     deleter = _GCDeleter(victims, tm.DeleteTimer)
-    reach.append(deleter.reach)
-    em.AddEvent = lambda ev: deleter.fire(by_event[id(ev)])
+
+    held = []
+
+    class _Cell:
+        pass
+
+    def add_event(ev):
+        deleter.fire(by_event[id(ev)])
+        # A GC-tracked allocation that is kept (no free list, and its count
+        # is not given back), so the threshold-1 collector runs here.
+        held.append(_Cell())
+
+    em.AddEvent = add_event
     with deleter:
         tm.tick(TICK)
     assert deleter.deleted, "no collection ran during the tick"
-    assert any(deleter.deleted[v] < deleter.reached.get(v, float("inf"))
+    assert any(deleter.deleted[v] < deleter.fired.get(v, float("inf"))
                for v in deleter.deleted), "no deletion ahead of the walk"
     for obj_id in ids:                    # the snapshot is walked whole
-        assert obj_id in deleter.reached, obj_id
         assert obj_id in deleter.fired, obj_id
     assert tm._timers == {}                             # one-shots: all gone
 

@@ -34,7 +34,10 @@ GETTERS = (
      "_cloaking_subsystem"),
     ("engine.appc.ships", "ShipClass", "GetTarget", "_target"),
     ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship"),
-    ("engine.appc.timers", "TGTimerManager", "get_time", "_time"),
+    # TGTimerManager.get_time left the slot getters in Stage 8a (Task 8a.3):
+    # it is a fixed C getter over the manager's native timer table now
+    # (engine/appc/c_getters.py _timers(); its oracle is
+    # tests/helpers/timer_oracle.py).
 )
 
 
@@ -80,10 +83,6 @@ def ShipClass_GetCloakingSubsystem(self):
 
 def ShipClass_GetTarget(self):                          return self._target
 def ArtificialIntelligence_GetShip(self):              return self._ship
-
-
-def TGTimerManager_get_time(self) -> float:
-    return self._time
 
 
 def body(class_name: str, method_name: str):

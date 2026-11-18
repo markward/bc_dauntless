@@ -19,6 +19,7 @@
 #include "instance_dict.h"
 #include "method_getters.h"
 #include "native_context.h"
+#include "timer_bindings.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22008,6 +22009,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── C method descriptors for the App getters (method_getters.h) ──────
     if (dauntless::host::method_getters::init_names() < 0) throw py::error_already_set();
     if (dauntless::host::event_bus::init_names() < 0) throw py::error_already_set();
+    // The timers (Stage 8a, timer_bindings.h): timer_record / timer_table.
+    if (dauntless::host::timers::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
