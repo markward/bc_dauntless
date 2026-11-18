@@ -404,9 +404,12 @@ class EventLog:
 
 # ── The effect snapshot ─────────────────────────────────────────────────────
 
-#: Row fields holding mirror handles (or lists of them) that no Python
-#: descriptor names, with the kind they refer to (the rest, and their
-#: kinds, are found from the descriptors' ``_target``).
+#: Row fields holding mirror handles (or lists of them), with the kind they
+#: refer to, for those no Python descriptor names (the rest, and their
+#: kinds, are found from the descriptors' ``_target``). `_containing_set`
+#: is named by a descriptor too since Stage 7d Task 5 (an OwnedRef("Set"):
+#: the same kind), as `_hull` is (NativeMountRefField); both are kept until
+#: NativeRefField goes (7c).
 _NATIVE_REF_KEYS = {
     "mount_order": "Subsystem", "_powered_consumers": "Subsystem",
     "_containing_set": "Set", "_hull": "Subsystem",

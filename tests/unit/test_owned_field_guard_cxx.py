@@ -98,6 +98,11 @@ ALLOWED = {
     ("host_bindings.cc", "_parent_ship"): (
         1, "startfire's climb_to_ship: attr() / lookup() (PyObject_GetAttr, "
            "lookup_attr), the OwnedRef's C get runs"),
+    # Stage 7d Task 5 (review I-1).
+    ("host_bindings.cc", "_containing_set"): (
+        1, "combat_k2_planets' fallback where cset::read (the row, the "
+           "keep) does not answer: PyObject_GetAttr, the OwnedRef's own "
+           "read runs; no instance-dict read"),
     ("host_bindings.cc", "_parent_subsystem"): (
         1, "startfire's parent_subsystem: attr() (PyObject_GetAttr), the "
            "OwnedRef's C get runs"),

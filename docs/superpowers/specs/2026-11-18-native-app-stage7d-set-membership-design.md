@@ -309,6 +309,16 @@ or a per-getter `kRef` replica), resolving through 7e's native weak table.
 - `combat_k2_planets` (~23550-23600);
 - `nc._k4_player_frame` (~9713, `player.__dict__.get("_containing_set")`).
 
+**Outcome (Task 5, review I-1):** the C++ readers share `cset::read`
+(host_bindings.cc), the descriptor's row path in C. Where it does not
+answer (a row-less object, a dict it cannot read in place -- every dict on
+CPython 3.15+ and free-threaded builds --, an owned write pending off the
+main thread, a row whose object entry is gone), `viewing_set_in_place` and
+`target_ok` take their counted Python fallbacks, and `combat_k2_planets`
+reads `PyObject_GetAttr(ship, "_containing_set")` (AttributeError: None):
+exact in every case. That one descriptor read is the only `_containing_set`
+literal left in `native/src/host`, listed in the C++ ratchet with its reason.
+
 **Not touched:**
 - `Torpedo` (its property shadows the field and pushes the K3 table's
   `cset`; Torpedo stays Object-row-less by `_hidden_fields`);
@@ -396,8 +406,8 @@ own `_objects` list, and the read-only `set_index.handles` / `entry_count`
    Today it only knows `_objects`.
 7. **C++ string readers.** hb reads `__dict__["_containing_set"]` in three
    places (§2.5). 7b's C++ owned-name ratchet
-   (`test_owned_field_guard_cxx.py`) lists them and must end empty for
-   `_containing_set`. hb ~14728 checks only that `_objects` is present,
+   (`test_owned_field_guard_cxx.py`) lists them and must end with no
+   `_containing_set` dict read (Outcome: one descriptor read, §2.5). hb ~14728 checks only that `_objects` is present,
    which stays correct.
 8. **The frozen `tests/helpers/oracle_k2_planets.py`** reads
    `d.get("_containing_set")` (~34). After §2.5 the dict has no such key. By

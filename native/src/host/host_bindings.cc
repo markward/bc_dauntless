@@ -24234,12 +24234,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         //    ["_nslot"] is exactly an int Set handle. The ship's set is
         //    read from its Object row, which owns it since Stage 7d Task 5
         //    (cset::read: the row's live set, or at -2 the keep, as the
-        //    descriptor reads it). A ship cset::read leaves (no Object row,
-        //    a stale one, a row whose set object is gone) contributes no set
-        //    [our design]: the walk read its dict, but every ship K2 steps
-        //    and the beam feed draws has a row (a row-less ship meets the
-        //    kernels' counted refusals), and these rows are read on the main
-        //    thread (k2_phasers drains first);
+        //    descriptor reads it); a ship cset::read leaves (no Object row,
+        //    a dict it cannot read in place, a pending off-main write, a row
+        //    whose object entry is gone) is read by PyObject_GetAttr, the
+        //    descriptor itself (AttributeError: None). Exact in every case;
         //  - rows: for each of those sets, its members from the set index
         //    (`_objects`' slot order, with multiplicity; snapshotted and
         //    owned when the walk reaches the set) whose Planet flag (a Sun
@@ -24291,12 +24289,34 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   py::object seq = py::reinterpret_steal<py::object>(
                       PySequence_Fast(ships.ptr(), "ships must be iterable"));
                   if (!seq) throw py::error_already_set();
-                  const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq.ptr());
-                  for (Py_ssize_t i = 0; i < n; ++i) {
-                      PyObject* ship = PySequence_Fast_GET_ITEM(seq.ptr(), i);
+                  static PyObject* s_cset = PyUnicode_InternFromString("_containing_set");
+                  if (s_cset == nullptr) throw py::error_already_set();
+                  // The size is read per step: the descriptor read below may
+                  // run Python, and a list is walked live, as the walk did.
+                  for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq.ptr()); ++i) {
+                      py::object ship = py::reinterpret_borrow<py::object>(
+                          PySequence_Fast_GET_ITEM(seq.ptr(), i));
                       PyObject* ps = nullptr;
                       std::int64_t prow = -1;
-                      if (cset::read(ship, &ps, &prow) != 1) continue;
+                      py::object read;  // the descriptor read's value, owned
+                      if (cset::read(ship.ptr(), &ps, &prow) != 1) {
+                          // Not answered from the row (a row-less object, a
+                          // dict cset::read cannot read in place, an owned
+                          // write pending off the main thread, a row whose
+                          // object entry is gone): the attribute itself, so
+                          // the OwnedRef descriptor (or a plain attribute)
+                          // answers. AttributeError reads None, as the
+                          // walk's dict .get did.
+                          PyObject* v = PyObject_GetAttr(ship.ptr(), s_cset);
+                          if (v == nullptr) {
+                              if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+                                  throw py::error_already_set();
+                              PyErr_Clear();
+                              continue;
+                          }
+                          read = py::reinterpret_steal<py::object>(v);
+                          ps = v;
+                      }
                       if (ps == Py_None) continue;
                       bool dup = false;
                       for (const py::object& o : seen)

@@ -238,3 +238,46 @@ def test_k2_step_sets_follow_the_row_and_the_keep():
     assert ship._containing_set is t
     sets, _rows = _h.combat_k2_planets([ship], {})
     assert sets == [(nc._slot_of(t), t)]
+
+
+def _k2_scene(tag):
+    s = _set("K2Fb" + tag)
+    ship = ShipClass_Create("Shooter" + tag)
+    s.AddObjectToSet(ship, "Shooter" + tag)
+    p = Planet()
+    p.SetRadius(4.0)
+    s.AddObjectToSet(p, "Rock" + tag)
+    return s, ship, p
+
+
+def test_k2_reads_the_descriptor_where_the_row_read_cannot_answer():
+    """Where cset::read does not answer (here: a ship dict of the general
+    kind, which a non-str key makes; on CPython 3.15+ and free-threaded
+    builds every dict), combat_k2_planets reads the descriptor
+    (PyObject_GetAttr): the ship's set is still a step set and its planet
+    still blocks."""
+    s, ship, p = _k2_scene("General")
+    ship.__dict__[1] = "a non-str key"     # the dict is general-kind for life
+    sets, rows = _h.combat_k2_planets([ship], {})
+    assert sets == [(nc._slot_of(s), s)]
+    assert [r[1] for r in rows] == [nc.slot(p)]
+
+
+def test_k2_reads_a_rowless_ships_set():
+    """A row-less ship (forget_rows) has its set in its dict: the
+    descriptor's read finds it, as the retired walk's dict read did."""
+    s, ship, p = _k2_scene("Rowless")
+    forget_row(ship)
+    assert nc.slot(ship) is None
+    sets, rows = _h.combat_k2_planets([ship], {})
+    assert sets == [(nc._slot_of(s), s)]
+    assert [r[1] for r in rows] == [nc.slot(p)]
+
+
+def test_k2_an_attribute_error_reads_none():
+    """An object with no `_containing_set` at all is in no set."""
+    class Bare:
+        pass
+    s, ship, _p = _k2_scene("Bare")
+    sets, _rows = _h.combat_k2_planets([Bare(), ship], {})
+    assert sets == [(nc._slot_of(s), s)]

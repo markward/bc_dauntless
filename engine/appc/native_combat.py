@@ -5056,7 +5056,9 @@ def _hidden_fields(cls) -> tuple:
     that is not a Native descriptor (Torpedo's ``_containing_set`` and
     ``_radius`` properties): writes to them never reach the row. Returns
     (refs, scalars): ``refs`` is ((name, NativeRefField), ...), ``scalars``
-    (name, ...). Either makes ``register`` give a Torpedo no row (its own
+    (name, ...) every other kind -- Torpedo's ``_containing_set`` is there
+    since it became an OwnedRef (Stage 7d Task 5), which is no
+    NativeRefField. Either makes ``register`` give a Torpedo no row (its own
     table mirrors it) and raise for any other class. Computed once per
     class."""
     plan = _class_hidden.get(cls)

@@ -307,7 +307,7 @@ _post_set_transition(torpedo, entered=False)   # PR:524: TGEvent ET_TORPEDO_EXIT
 | TransformStore pos / rot | cache, sphere, bubble, steer, ray sphere tier | double | store | native |
 | `_radius`, `_scale` | `world_radius`, `bubble_bound_radius`, `target_offset_world` | float | OBJ:87/88 NativeField | mirrored |
 | `_shield_hull_box` | `_hull_box_for` in bound and bubble | ((3),(3)) | HL `_cache_shield_hull_box` (realize) | mirrored (K2: center/half/`hull_box_set`) |
-| `_containing_set` | cache, frames | ref Set | OBJ:89 NativeRefField | mirrored |
+| `_containing_set` | cache, frames | ref Set | OBJ:~106 OwnedRef (Stage 7d Task 5) | native (row-owned) |
 | `_shield_subsystem` + shield row (`has_shields`, `_is_on`, condition) | `shields_block` | — | — | mirrored (K2) |
 | `_cloaking_subsystem` → `_cloak_state` | `shields_block` | — | — | mirrored |
 | `_velocity` | G3/G4 lead (`GetVelocityTG` on the TARGET) | VEC3 | OBJ:627 NativeField (`PhysicsObjectClass`) | mirrored (1b) |
