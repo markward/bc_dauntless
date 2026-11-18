@@ -21,6 +21,7 @@ import importlib
 import operator
 import os
 import pkgutil
+import struct
 import subprocess
 import sys
 import textwrap
@@ -107,11 +108,18 @@ def _outcome(call, obj):
 def _assert_same(c, py, where):
     """The C getter's outcome is the body's: the same object (`is`), or the
     same exception. A __getattr__ stub is a fresh object per call in BOTH,
-    so two stubs agree when their type and state do."""
+    so two stubs agree when their type and state do. So is a float a
+    C++-owned field hands back (Torpedo._damage since Stage 7b Task 5, an
+    OwnedTorpFloat over the torpedo's native table): two floats agree when
+    their bit patterns do (value, sign of zero and NaN payload alike); 8a
+    did the same for GetGameTime."""
     if c[0] == py[0] == "value":
         a, b = c[1], py[1]
         if isinstance(a, _STUB_TYPES) and type(a) is type(b):
             assert vars(a) == vars(b), where
+            return
+        if type(a) is float and type(b) is float:
+            assert struct.pack("<d", a) == struct.pack("<d", b), (where, a, b)
             return
         assert a is b, (where, a, b)
         return
@@ -236,8 +244,11 @@ def _scene_env(monkeypatch, tmp_path):
     nc.reset()
 
 
-#: Getters a scene leaves no live object for: the motion scene has no AI.
-_ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip")}}
+#: Getters a scene leaves no live object for: the motion scene has no AI
+#: and fires nothing, so no torpedo (golden_fight._motion_branches: "no
+#: weapon rows").
+_ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip"),
+                               ("engine.appc.projectiles", "GetDamage")}}
 
 
 @pytest.mark.parametrize("scene", _SCENES)
@@ -273,7 +284,11 @@ def test_stock_scene_objects_agree(scene, _scene_env):
     assert set(seen) == {(c, m) for c, m, _a, _b in getters
                          if (c.__module__, m) not in absent}, seen
     um = App.g_kUtopiaModule
-    assert type(um).GetGameTime(um) is oracle.game_time_body(App)(um)
+    # Since Stage 8a get_time is a fixed C getter over the timer table's
+    # double, a fresh float per call: _assert_same compares its bits.
+    _assert_same(_outcome(type(um).GetGameTime, um),
+                 _outcome(oracle.game_time_body(App), um),
+                 (scene, "GetGameTime"))
 
 
 # ── review focus 2-4 ────────────────────────────────────────────────────────
@@ -444,7 +459,11 @@ def test_every_entry_point_installs_the_getters(entry):
 # __getattr__ (TGObject's, the App.py shims'), which hands back a stub (the
 # two classes with no __getattr__ would raise and fail the import). The
 # probe records every such call, then checks _NULL_MENU's row holds its real
-# obj_id (it held the stub's 0 when the install ran at App's end).
+# obj_id (it held the stub's 0 when the install ran at App's end). Since
+# Stage 7a (D1, §2.2) an object built before the first configure() has no
+# row yet, only a pending entry: the harness configures, a bare `import App`
+# and the game's import do not, so there the probe asserts the menu is
+# pending, then configures to give it its row.
 _WINDOW_PROBE = """
     import sys
     NAMES = %r
@@ -462,25 +481,32 @@ _WINDOW_PROBE = """
     sys.setprofile(None)
     assert hits == [], hits
     import _dauntless_host as h
-    from engine.appc import characters
+    from engine.appc import characters, native_combat
     menu = characters._NULL_MENU
+    assert ("_nslot" in menu.__dict__) == %r, sorted(menu.__dict__)
+    if "_nslot" not in menu.__dict__:
+        ent = native_combat._pending_rows.get(id(menu))
+        assert ent is not None and ent[0]() is menu, ent
+        native_combat.configure()
     row = h.combat_dump(menu.__dict__["_nslot"])
     assert row["obj_id"] == menu.__dict__["_obj_id"], (row["obj_id"], menu.__dict__)
     print("OK window")
 """
 
+#: entry -> (its code, whether it has configured the mirror by its end).
 _WINDOW_ENTRIES = {
-    "bare": "import App",
-    "game": "import engine.host_loop",
+    "bare": ("import App", False),
+    "game": ("import engine.host_loop", False),
     "harness": ("from tools import mission_harness; "
-                "mission_harness.setup_sdk(); import App"),
+                "mission_harness.setup_sdk(); import App", True),
 }
 
 
 @pytest.mark.parametrize("entry", sorted(_WINDOW_ENTRIES))
 def test_no_getter_is_called_before_its_install(entry):
     names = sorted({m for _mod, _c, m, _a in oracle.GETTERS} | {"GetGameTime"})
-    code = textwrap.dedent(_WINDOW_PROBE) % (names, _WINDOW_ENTRIES[entry])
+    entry_code, configured = _WINDOW_ENTRIES[entry]
+    code = textwrap.dedent(_WINDOW_PROBE) % (names, entry_code, configured)
     root = os.path.dirname(os.path.abspath(App.__file__))
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
