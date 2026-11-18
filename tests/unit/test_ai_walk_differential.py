@@ -1476,6 +1476,382 @@ def test_a_script_editing_the_list_mid_loop_is_seen_as_python_sees_it():
     assert other not in updated(6)
 
 
+# ── R7: more mid-loop edits of a child list (Stage 7c Task 1, spec §5.5) ────
+#
+# Recorded under the live oracle before Stage 7c replaces the list object's
+# identity with a row version: every way a script can edit or rebind a child
+# list while a walk loop is reading it.
+
+#: Node keys by name, written by each side's build (``awd.node_key``).
+_R7 = {}
+
+
+def _who(name):
+    return ("int", _R7[name])
+
+
+def _r7(node):
+    _R7[node.GetName()] = awd.node_key(node)
+    return node
+
+
+def _updated(rec, tick):
+    return {e[2] for e in rec.ticks[tick][0]
+            if e[:2] == ("call", "script.Update")}
+
+
+def _ais_sizes(rec):
+    return [len(s) - 1 for s in _states(rec, "_ais") if s != awd._ABSENT]
+
+
+def _seq_remove_scene(mp):
+    """A Sequence child's script RemoveAIs, in place, first an EARLIER
+    member (the list shifts under the sequence's index) and later itself."""
+    s = _ship("SR")
+    seq = _r7(_ai().SequenceAI_Create(s, "Seq"))
+    seq.SetLoopCount(-1)
+    holder = {}
+
+    def remove(n):
+        if n == 1:
+            seq.RemoveAI(holder["a"])
+        if n == 2:
+            seq.RemoveAI(holder["b"])
+    holder["a"] = _r7(_leaf(s, "A", done_after=1))
+    holder["b"] = _r7(_leaf(s, "B", done_after=2, on_update=remove))
+    for child in (holder["a"], holder["b"], _r7(_leaf(s, "C", done_after=1)),
+                  _r7(_leaf(s, "D", done_after=1))):
+        seq.AddAI(child)
+    _install(s, seq)
+    return _scene_of(mp, [s])
+
+
+def test_r7_sequence_remove_ai_mid_loop():
+    _R7.clear()
+    rec = awd.run_walk_diff(_seq_remove_scene, 40)
+    sizes = _ais_sizes(rec)
+    assert sizes[0] == 4 and 2 in sizes, sizes
+    assert sizes[-1] == 2, sizes
+    assert any(_who("D") in _updated(rec, t) for t in range(20, 40))
+
+
+def _seq_remove_by_index_scene(mp):
+    """A Sequence scan's refresh calls an EvalFunc that RemoveAIByIndex-es a
+    member AFTER the gate, then one BEFORE it (the list shifts under the
+    scan), then an out-of-range index (a no-op)."""
+    s = _ship("SI")
+    seq = _r7(_ai().SequenceAI_Create(s, "Seq"))
+    seq.SetLoopCount(-1)
+    seq.SetSkipDormant(1)
+    holder = {"k": 0}
+
+    def eval_fn(bOn):
+        holder["k"] += 1
+        k = holder["k"]
+        if k == 2:
+            seq.RemoveAIByIndex(2)
+        if k == 4:
+            seq.RemoveAIByIndex(0)
+        if k == 6:
+            seq.RemoveAIByIndex(9)
+        return US_ACTIVE if k % 3 == 0 else US_DORMANT
+    gate = _r7(_ai().ConditionalAI_Create(s, "Gate"))
+    gate.AddCondition(_cond(1))
+    gate.SetEvaluationFunction(eval_fn)
+    gate.SetContainedAI(_r7(_leaf(s, "Gated", done_after=1)))
+    for child in (_r7(_leaf(s, "L1", done_after=1)), gate,
+                  _r7(_leaf(s, "L2", done_after=1)),
+                  _r7(_leaf(s, "L3", done_after=1))):
+        seq.AddAI(child)
+    _install(s, seq)
+    return _scene_of(mp, [s])
+
+
+def test_r7_remove_ai_by_index_mid_loop():
+    _R7.clear()
+    rec = awd.run_walk_diff(_seq_remove_by_index_scene, 40)
+    sizes = _ais_sizes(rec)
+    assert {4, 3, 2} <= set(sizes), sizes
+    assert _count(rec, "eval") >= 6, rec.calls()
+
+
+def _probe_root(s, name, probes, rest):
+    """A PriorityList whose first children are dormant, due preprocessor
+    probes (`probes`: (priority, name, on_update)), probed at ticks 0 and 5
+    (interval 0.075 s) and rejected (PS_SKIP_DORMANT), then `rest`."""
+    children = [(prio, _r7(_pre(s, pname, interval=0.075,
+                                result=PS_SKIP_DORMANT, on_update=hook)))
+                for prio, pname, hook in probes]
+    return _r7(_plist(s, name, *(children + list(rest))))
+
+
+def _remove_by_priority_scene(mp):
+    """A probe RemoveAIByPriority-s `Other` (priority 2): a REBIND, so the
+    loop goes on over the old list and still walks `Other` that tick."""
+    holder = {}
+
+    def remove(n):
+        if n == 2:
+            holder["root"].RemoveAIByPriority(2)
+    s = _ship("RP")
+    other = _r7(_leaf(s, "Other"))
+    holder["root"] = _probe_root(s, "Root", [(1, "Probe", remove)],
+                                 [(2, other), (5, _r7(_leaf(s, "Fallback")))])
+    del other
+    _install(s, holder["root"])
+    return _scene_of(mp, [s])
+
+
+def test_r7_remove_ai_by_priority_mid_loop():
+    _R7.clear()
+    rec = awd.run_walk_diff(_remove_by_priority_scene, 8)
+    assert _who("Other") in _updated(rec, 4)
+    assert _who("Other") in _updated(rec, 5)          # the old list
+    assert _who("Other") not in _updated(rec, 6)
+    assert _who("Fallback") in _updated(rec, 6)
+
+
+def _two_rebinds_scene(mp):
+    """Two REBINDS in one loop: a probe RemoveAIByPriority-s `Y` (list L0
+    becomes L1) and arms the gate behind it, whose EvalFunc (the loop's
+    refresh of that child) RemoveAIByPriority-s `Z` (L1 becomes L2). The
+    loop goes on over the ORIGINAL list L0, so `Y` is still walked that
+    tick (over L1 it would be `Z`, over L2 `F`)."""
+    holder = {"armed": False}
+
+    def remove_y(n):
+        if n == 2:
+            holder["armed"] = True
+            holder["root"].RemoveAIByPriority(5)
+
+    def eval_fn(bOn):
+        if holder["armed"]:
+            holder["armed"] = False
+            holder["root"].RemoveAIByPriority(6)
+        return US_DORMANT
+    s = _ship("TR")
+    gate = _r7(_ai().ConditionalAI_Create(s, "Gate"))
+    gate.AddCondition(_cond(1))
+    gate.SetEvaluationFunction(eval_fn)
+    gate.SetContainedAI(_r7(_leaf(s, "Hidden")))
+    holder["root"] = _probe_root(
+        s, "Root", [(1, "P1", remove_y)],
+        [(2, gate), (5, _r7(_leaf(s, "Y"))), (6, _r7(_leaf(s, "Z"))),
+         (7, _r7(_leaf(s, "F")))])
+    _install(s, holder["root"])
+    return _scene_of(mp, [s])
+
+
+def test_r7_two_rebinds_in_one_loop():
+    _R7.clear()
+    rec = awd.run_walk_diff(_two_rebinds_scene, 8)
+    assert _who("Y") in _updated(rec, 4)
+    assert _updated(rec, 5) & {_who("Y"), _who("Z"), _who("F")} == {
+        _who("Y")}                                    # the original list
+    assert _who("F") in _updated(rec, 6)
+    sizes = _ais_sizes(rec)
+    assert sizes[4] == 5 and sizes[5] == 3, sizes
+
+
+def _rebind_drop_scene(mp):
+    """A probe RemoveAIByPriority-s `Gated`, a ConditionalAI whose only
+    reference is the list and whose condition marks the log when it is
+    finalised (both refuse the harness's instance wrappers, which would make
+    each a reference cycle). The loop goes on over the old list, walks
+    `Gated`, and the old list's release drops it: the mark lands where
+    Python releases it."""
+    ai = _ai()
+    owner = awd.current()
+    holder = {}
+
+    def refuse_wrappers(self, k, v):
+        if callable(v) and not k.startswith("_"):
+            return
+        object.__setattr__(self, k, v)
+
+    class DroppedCond(ai.TGCondition):
+        __setattr__ = refuse_wrappers
+
+        def __del__(self):
+            awd.mark(owner, "cond del")
+
+    class Gated(ai.ConditionalAI):
+        __setattr__ = refuse_wrappers
+
+    def remove(n):
+        if n == 2:
+            holder["root"].RemoveAIByPriority(3)
+    s = _ship("RD")
+    cond = DroppedCond()
+    cond.SetStatus(1)
+    gated = _r7(Gated(s, "Gated"))
+    gated.AddCondition(cond)
+    gated.SetEvaluationFunction(lambda a: US_ACTIVE if a else US_DORMANT)
+    del cond
+    holder["root"] = _probe_root(
+        s, "Root", [(1, "Probe", remove)],
+        [(2, _r7(_leaf(s, "X", dormant=True))), (3, gated),
+         (4, _r7(_leaf(s, "F")))])
+    del gated
+    _install(s, holder["root"])
+    return _scene_of(mp, [s])
+
+
+def test_r7_a_rebind_drops_the_last_reference_to_a_member():
+    _R7.clear()
+    rec = awd.run_walk_diff(_rebind_drop_scene, 8)
+    t = next(k for k, (log, _snap) in enumerate(rec.ticks)
+             if ("mark", "cond del") in log)
+    assert t >= 5, t
+    log = rec.ticks[5][0]
+    probe = next(k for k, e in enumerate(log)
+                 if e[:2] == ("ret", "script.PreUpdate"))
+    evals = [k for k, e in enumerate(log) if e[:2] == ("call", "eval")]
+    assert any(k > probe for k in evals), log    # walked from the old list
+    assert _who("F") in _updated(rec, 6)
+
+
+def _random_add_scene(mp):
+    """A RandomAI's draw (``random.choice`` over ``_untried``) AddAIs a new
+    child while the draw is in progress: the draw sees it (AddAI appends to
+    the same ``_untried`` list the draw was handed)."""
+    import random as _random
+    s = _ship("RA")
+    rand = _r7(_ai().RandomAI_Create(s, "Rand"))
+    for name in ("R1", "R2"):
+        rand.AddAI(_r7(_leaf(s, name, done_after=1)))
+    orig = _random.choice
+    count = {"n": 0}
+
+    def choice(seq):
+        count["n"] += 1
+        if count["n"] in (3, 6):
+            rand.AddAI(_r7(_leaf(s, "New%d" % count["n"], done_after=1)))
+        return orig(seq)
+    mp.setattr(_random, "choice", choice)
+    _install(s, rand)
+    return _scene_of(mp, [s])
+
+
+def test_r7_random_add_ai_mid_draw():
+    _R7.clear()
+    rec = awd.run_walk_diff(_random_add_scene, 40)
+    assert _count(rec, "random.choice") >= 6, rec.calls()
+    assert {2, 3, 4} <= set(_ais_sizes(rec)), set(_ais_sizes(rec))
+    assert any(_who("New3") in _updated(rec, t) for t in range(40))
+
+
+def _all_done_scene(mp):
+    """The edits made just before a PriorityList's ``all(...)`` generator:
+    no Python code runs INSIDE the generator in either walker (it reads each
+    child's status), so the closest reachable edit is the last probe's,
+    after which the loop ends and the generator reads the list. Ship AE:
+    the probe AddAIs a DONE child in place ahead of itself (the generator
+    reads the edited list). Ship RE: the probe REBINDS the list without
+    itself, leaving only DONE children: the generator reads the NEW list,
+    so the root latches US_DONE (over the old list it would not)."""
+    holder = {}
+
+    def done_leaf(s, name):
+        leaf = _r7(_leaf(s, name))
+        leaf._status = US_DONE
+        return leaf
+
+    def add(n):
+        if n == 2:
+            holder["aroot"].AddAI(done_leaf(holder["a"], "AddedDone"), 3)
+
+    def rebind(n):
+        if n == 2:
+            holder["rroot"].RemoveAIByPriority(9)
+    a = _ship("AE")
+    holder["a"] = a
+    holder["aroot"] = _r7(_plist(
+        a, "ARoot", (1, done_leaf(a, "ADone")),
+        (9, _r7(_pre(a, "AProbe", interval=0.075, result=PS_SKIP_DORMANT,
+                     on_update=add)))))
+    _install(a, holder["aroot"])
+    r = _ship("RE")
+    holder["rroot"] = _r7(_plist(
+        r, "RRoot", (1, done_leaf(r, "RDone")),
+        (9, _r7(_pre(r, "RProbe", interval=0.075, result=PS_SKIP_DORMANT,
+                     on_update=rebind)))))
+    _install(r, holder["rroot"])
+    return _scene_of(mp, [a, r])
+
+
+def test_r7_edits_just_before_all_done():
+    _R7.clear()
+    rec = awd.run_walk_diff(_all_done_scene, 8)
+    snap = rec.ticks[5][1]
+    rows = {name: row for name, row in snap["ships"].items()}
+    (rrow,) = [row for name, row in rows.items() if "'RE'" in name]
+    (arow,) = [row for name, row in rows.items() if "'AE'" in name]
+    # RE: the generator read the rebound list, all DONE: the root latched
+    # US_DONE and the roster cleared the ship's AI (fire_ai_done).
+    assert rrow["ai"] is None and rec.ticks[4][1]["ships"][
+        repr(("obj", "ShipClass", "RE"))]["ai"] == ("ai", _R7["RRoot"])
+    assert any(e[:2] == ("call", "fire_ai_done") for e in rec.ticks[5][0])
+    # AE: the generator read the in-place edit and stopped at the probe.
+    aroot = arow["nodes"][_R7["ARoot"]]
+    assert aroot["_status"] != ("int", US_DONE)
+    assert len(aroot["_ais"]) - 1 == 3
+
+
+def _nested_diverged_scene(mp):
+    """While the outer loop has DIVERGED (P1 rebound the list without `X`
+    and armed the gate behind it), the gate's EvalFunc, reached on the old
+    list, starts a nested walk of the SAME root: it walks the NEW list (P1
+    probed again, the gate dormant, then `F`), and the outer loop then goes
+    on over the old list and walks `X`."""
+    drv = _driver()
+    clock = {"t": 1 / 60.0}
+    holder = {"armed": False}
+
+    def remove_x(n):
+        if n == 2:
+            holder["armed"] = True
+            holder["root"].RemoveAI(holder.pop("x"))
+
+    def eval_fn(bOn):
+        if holder["armed"]:
+            holder["armed"] = False
+            drv.tick_ai(holder["root"], clock["t"])
+        return US_DORMANT
+    s = _ship("ND")
+    gate = _r7(_ai().ConditionalAI_Create(s, "Gate"))
+    gate.AddCondition(_cond(1))
+    gate.SetEvaluationFunction(eval_fn)
+    gate.SetContainedAI(_r7(_leaf(s, "Hidden")))
+    holder["x"] = _r7(_leaf(s, "X"))
+    holder["root"] = _probe_root(
+        s, "Root", [(1, "P1", remove_x)],
+        [(2, gate), (3, holder["x"]), (5, _r7(_leaf(s, "F")))])
+    _install(s, holder["root"])
+
+    def step(i):
+        clock["t"] = (i + 1) / 60.0
+        drv.tick_all_ai(clock["t"])
+    return awd.synthetic_scene(mp, [s], step)
+
+
+def test_r7_a_nested_walk_over_the_same_list_while_diverged():
+    _R7.clear()
+    rec = awd.run_walk_diff(_nested_diverged_scene, 8)
+    log5 = rec.ticks[5][0]
+    walks = [k for k, e in enumerate(log5) if awd.is_walk_of(e, "ND")]
+    assert len(walks) >= 2, log5                    # the nested walk
+    assert _who("F") in _updated(rec, 5)            # the new list, nested
+    assert _who("X") in _updated(rec, 5)            # the old list, outer
+    nested_f = next(k for k, e in enumerate(log5)
+                    if e[:2] == ("call", "script.Update")
+                    and e[2] == _who("F"))
+    outer_x = next(k for k, e in enumerate(log5)
+                   if e[:2] == ("call", "script.Update")
+                   and e[2] == _who("X"))
+    assert nested_f < outer_x, log5
+    assert _who("X") not in _updated(rec, 6)
+
 # ── condition evaluation (S2) ────────────────────────────────────────────────
 #
 # The native side evaluates conditions natively from Task 3 on: the priority
