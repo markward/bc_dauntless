@@ -6,30 +6,40 @@ frozen bodies (tests/helpers/tick_queue_oracle.py) over plain doubles;
 ``LiveImpl`` runs whatever the engine runs today, through real ships, groups,
 creators and events. Two traces are compared with :func:`first_difference`.
 
-THE OPS (spec §4, 8d):
+THE OPS (spec §4, 8d; review fixes I1, I2, M1, L3):
 
 * ``("post", kind, label[, level])``: an alert-level post (``ET_SET_ALERT_
   LEVEL`` through ``AddEvent`` to a ship whose chain passes), a group change
   (``RemoveName`` of a name the group never held: measured on the original to
   post, objects.py RemoveName), a condition change
   (``ConditionEventCreator.ConditionChanged``; creator ``C3`` has no event);
+* ``("fresh", kind[, level])``: the same post on a NEW object (a ship, a
+  group, a creator and its event) the harness holds only WEAKLY, so the
+  queue is its only strong holder (the creator is dropped at once): its
+  liveness is traced after every op (I1);
 * ``("arm", target, actions)``: the NEXT delivery to `target` (a ship's
   ``SetAlertLevel``, a group's ``ET_OBJECT_GROUP_CHANGED``, a condition
-  event's ``AddEvent``) runs `actions`, one-shot, in order: more posts of
-  any kind, a ``boundary`` (a mid-tick condition drain from inside a
-  handler), and a ``raise`` of ``QueueRaise(Exception)`` or
+  event's ``AddEvent``) runs `actions`, one-shot, in order: any op below
+  but ``arm``, and a ``raise`` of ``QueueRaise(Exception)`` or
   ``QueueAbort(BaseException)``, which ends the action list;
 * ``("tick",)``: GameLoop.tick's three drains; ``("boundary",)``:
-  effect_queue.boundary; ``("swap_sdk",)`` / ``("swap_mission",)``: the two
-  mission-swap reset sites (the live side calls the real
-  ``host_loop.reset_sdk_globals`` / ``reset_mission_state``).
+  effect_queue.boundary; ``("scoped_boundary",)``: a boundary inside
+  ``effect_queue.scope()``, where ``deferring()`` is True (M1);
+  ``("swap_sdk",)`` / ``("swap_mission",)``: the two mission-swap reset
+  sites (the live side calls the real ``host_loop.reset_sdk_globals`` /
+  ``reset_mission_state``), also from inside a handler mid-drain (I2);
+  ``("swap_add_event",)``: replace ``App.g_kEventManager.AddEvent`` (tag
+  A <-> B), also mid-drain, so a drain that caches the bound method shows
+  (L3).
 
 THE TRACE, plain values, objects by label (``S0`` ships, ``G0`` groups,
-``C0`` creators, ``E0`` their events), never ``id()``:
+``C0`` creators, ``E0`` their events, ``F<n>.<kind>`` fresh objects), never
+``id()``:
 
 * ``("alert", ship, level, ship)`` per ``SetAlertLevel`` call;
-* ``("group", group, event type, destination)`` / ``("cond", event, event
-  type, destination)`` per ``AddEvent`` of a queued event;
+* ``("group" | "cond", label, event type, destination, source, payload,
+  AddEvent tag)`` per ``AddEvent`` of a queued event (payload: the int or
+  string of a TGIntEvent / TGStringEvent, else None);
 * ``("group_fail", description, event type, destination)`` per
   ``_log_broadcast_failure``; ``("cond_fail", context, exception type,
   message)`` per ``dev_mode.log_swallowed``;
@@ -38,19 +48,31 @@ THE TRACE, plain values, objects by label (``S0`` ships, ``G0`` groups,
 * ``("raised", op, exception type, message)`` when an op propagates a
   planted raise;
 * after EVERY op: ``("queues", alerts, groups, conditions)``, each queue's
-  contents in order.
+  contents in order, then ``("alive", fresh labels still alive)``;
+* at the end, after the queues are emptied and a ``gc.collect()``:
+  ``("alive_end", ...)``.
+
+LIFETIME (I1): automatic gc is OFF for a run, so liveness is decided by
+reference counts alone and is the same on every run; ``run(..., collect=
+True)`` (the named lifetime cases) also runs ``gc.collect()`` before each
+``alive`` row, as does the end of every run. A queue, a clear or a drain
+that keeps a reference it should drop keeps a fresh object alive, and the
+``alive`` rows differ.
 
 LIVE QUEUE ACCESS: the live lists are read only by :meth:`LiveImpl.snapshot`
-and the live drains named only by :meth:`LiveImpl.tick`; 8d's port changes
-those two (to ``_h.tickq_snapshot`` / ``_h.tickq_drain``) and nothing else.
+and :meth:`LiveImpl.clear_all`, and the live drains named only by
+:meth:`LiveImpl.tick`; 8d's port changes those (to ``_h.tickq_snapshot`` /
+``_h.tickq_clear`` / ``_h.tickq_drain``) and nothing else.
 """
 from __future__ import annotations
 
 import ast
+import gc
 import inspect
 import random
 import textwrap
 import types
+import weakref
 
 from tests.helpers import tick_queue_oracle as oracle
 
@@ -59,6 +81,15 @@ GROUPS = ("G0", "G1", "G2")          # G2 is an ObjectGroupWithInfo
 CREATORS = ("C0", "C1", "C2", "C3")  # C3 has no event (SetEvent never called)
 EVENTS = ("E0", "E1", "E2")          # Ci's event is Ei
 LEVELS = (0, 1, 2)                   # GREEN, YELLOW, RED
+
+#: The condition events' shapes: (kind, payload, destination, source).
+#: E0 a bare TGEvent, E1 a TGIntEvent with a destination and a source, E2
+#: a TGStringEvent with a source (L3: the whole identity is compared).
+EVENT_SHAPES = {
+    "E0": ("event", None, None, None),
+    "E1": ("int", 7, "S1", "G1"),
+    "E2": ("string", "e2", None, "S2"),
+}
 
 #: The labels a reaction can be armed on, per kind of delivery.
 TARGETS = SHIPS + GROUPS + EVENTS
@@ -73,6 +104,11 @@ class QueueAbort(BaseException):
     KeyboardInterrupt / SystemExit are)."""
 
 
+def kind_of_target(label):
+    return ("alert" if label in SHIPS
+            else "group" if label in GROUPS else "cond")
+
+
 # -- the op stream -------------------------------------------------------------
 
 def _gen_post(rng):
@@ -84,14 +120,32 @@ def _gen_post(rng):
     return ("post", "cond", rng.choice(CREATORS))
 
 
+def _gen_fresh(rng):
+    kind = rng.choice(("alert", "group", "cond"))
+    if kind == "alert":
+        return ("fresh", "alert", rng.choice(LEVELS))
+    return ("fresh", kind)
+
+
 def _gen_actions(rng, serial):
     actions = []
     for _ in range(rng.randint(1, 3)):
         r = rng.random()
-        if r < 0.7:
+        if r < 0.55:
             actions.append(_gen_post(rng))
-        elif r < 0.82:
+        elif r < 0.63:
+            actions.append(_gen_fresh(rng))
+        elif r < 0.73:
             actions.append(("boundary",))
+        elif r < 0.78:
+            actions.append(("scoped_boundary",))
+        elif r < 0.80:
+            # reset_sdk_globals is the dearest op (~1.5 ms live): rarer.
+            actions.append(("swap_sdk",))
+        elif r < 0.84:
+            actions.append(("swap_mission",))
+        elif r < 0.88:
+            actions.append(("swap_add_event",))
         else:
             serial[0] += 1
             actions.append(("raise", rng.choice(("exc", "base")), serial[0]))
@@ -105,15 +159,21 @@ def gen_ops(seed, n_ops=200):
     ops = []
     for _ in range(n_ops):
         r = rng.random()
-        if r < 0.42:
+        if r < 0.36:
             ops.append(_gen_post(rng))
-        elif r < 0.70:
+        elif r < 0.42:
+            ops.append(_gen_fresh(rng))
+        elif r < 0.68:
             ops.append(("arm", rng.choice(TARGETS), _gen_actions(rng, serial)))
-        elif r < 0.88:
+        elif r < 0.84:
             ops.append(("tick",))
-        elif r < 0.95:
+        elif r < 0.90:
             ops.append(("boundary",))
-        elif r < 0.975:
+        elif r < 0.93:
+            ops.append(("scoped_boundary",))
+        elif r < 0.95:
+            ops.append(("swap_add_event",))
+        elif r < 0.9625:
             ops.append(("swap_sdk",))
         else:
             ops.append(("swap_mission",))
@@ -123,13 +183,27 @@ def gen_ops(seed, n_ops=200):
 # -- the driver (shared by both implementations) -------------------------------
 
 class World:
-    """The trace and the armed reactions; both implementations call back
-    into it at each delivery."""
+    """The trace, the armed reactions and the fresh objects' weak refs;
+    both implementations call back into it at each delivery."""
 
     def __init__(self, impl):
         self.impl = impl
         self.trace = []
         self.reactions = {}
+        self.fresh = []          # (label, weakref), in creation order
+        self._n_fresh = 0
+
+    def fresh_label(self, kind):
+        label = "F%d.%s" % (self._n_fresh, kind)
+        self._n_fresh += 1
+        return label
+
+    def hold_weakly(self, label, obj):
+        self.fresh.append((label, weakref.ref(obj)))
+
+    def alive(self):
+        self.fresh = [(lab, w) for lab, w in self.fresh if w() is not None]
+        return tuple(lab for lab, _ in self.fresh)
 
     def delivered(self, row, target):
         self.trace.append(row)
@@ -139,46 +213,61 @@ class World:
         actions = pending.pop(0)
         self.trace.append(("react", target, actions))
         for act in actions:
-            self.do_action(act)
-
-    def do_action(self, act):
-        if act[0] == "post":
-            self.impl.post(*act[1:])
-        elif act[0] == "boundary":
-            self.impl.boundary()
-        elif act[0] == "raise":
-            cls = QueueRaise if act[1] == "exc" else QueueAbort
-            raise cls("planted %d" % act[2])
-        else:
-            raise AssertionError(act)
+            if act[0] == "raise":
+                cls = QueueRaise if act[1] == "exc" else QueueAbort
+                raise cls("planted %d" % act[2])
+            do_op(self.impl, act)
 
 
-def run(ops, impl):
-    """Drive `ops` through `impl` (already set up) and return the trace."""
+def do_op(impl, op):
+    name = op[0]
+    if name == "post":
+        impl.post(*op[1:])
+    elif name == "fresh":
+        impl.fresh(*op[1:])
+    elif name == "arm":
+        impl.world.reactions.setdefault(op[1], []).append(op[2])
+    elif name == "tick":
+        impl.tick()
+    elif name == "boundary":
+        impl.boundary()
+    elif name == "scoped_boundary":
+        impl.scoped_boundary()
+    elif name == "swap_sdk":
+        impl.swap_sdk()
+    elif name == "swap_mission":
+        impl.swap_mission()
+    elif name == "swap_add_event":
+        impl.swap_add_event()
+    else:
+        raise AssertionError(op)
+
+
+def run(ops, impl, collect=False):
+    """Drive `ops` through `impl` (already set up) and return the trace.
+    `collect`: a ``gc.collect()`` before every ``alive`` row."""
     world = World(impl)
     impl.world = world
     impl.clear_all()
-    for op in ops:
-        name = op[0]
-        try:
-            if name == "post":
-                impl.post(*op[1:])
-            elif name == "arm":
-                world.reactions.setdefault(op[1], []).append(op[2])
-            elif name == "tick":
-                impl.tick()
-            elif name == "boundary":
-                impl.boundary()
-            elif name == "swap_sdk":
-                impl.swap_sdk()
-            elif name == "swap_mission":
-                impl.swap_mission()
-            else:
-                raise AssertionError(op)
-        except (QueueRaise, QueueAbort) as e:
-            world.trace.append(("raised", name, type(e).__name__, str(e)))
-        world.trace.append(("queues",) + impl.snapshot())
-    impl.clear_all()
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for op in ops:
+            try:
+                do_op(impl, op)
+            except (QueueRaise, QueueAbort) as e:
+                world.trace.append(("raised", op[0], type(e).__name__, str(e)))
+            world.trace.append(("queues",) + impl.snapshot())
+            if collect:
+                gc.collect()
+            world.trace.append(("alive", world.alive()))
+        impl.clear_all()
+        if world.alive():
+            gc.collect()
+        world.trace.append(("alive_end", world.alive()))
+    finally:
+        if was_enabled:
+            gc.enable()
     impl.world = None
     return world.trace
 
@@ -203,45 +292,65 @@ def coverage(ops, trace):
     kind_of_raise = {}
     for row in trace:
         if row[0] == "react":       # a reaction that actually ran
-            kind = ("alert" if row[1] in SHIPS
-                    else "group" if row[1] in GROUPS else "cond")
+            kind = kind_of_target(row[1])
             for act in row[2]:
-                if act[0] == "post":
-                    seen.add("%s handler posts %s" % (kind, act[1]))
-                elif act[0] == "boundary":
-                    seen.add("%s handler runs boundary" % kind)
-                else:
+                if act[0] in ("post", "fresh"):
+                    seen.add("%s handler %ss %s" % (kind, act[0], act[1]))
+                elif act[0] == "raise":
                     kind_of_raise["planted %d" % act[2]] = kind
-    for row in trace:
-        if row[0] == "group_fail":
+                else:
+                    seen.add("%s handler runs %s" % (kind, act[0]))
+        elif row[0] == "group_fail":
             seen.add("group handler's QueueRaise logged")
         elif row[0] == "cond_fail":
             seen.add("cond handler's QueueRaise logged")
         elif row[0] == "raised":
             seen.add("%s handler's %s propagated out of %s"
                      % (kind_of_raise[row[3]], row[2], row[1]))
-    # Per op, against the queues as the op found them.
-    before = ("queues", (), (), ())
-    for op, q in zip(ops, [r for r in trace if r[0] == "queues"]):
-        if op[:2] == ("post", "group") and op[2] in before[2]:
+        elif row[0] in ("group", "cond") and row[6] == "B":
+            seen.add("%s delivered through a swapped AddEvent" % row[0])
+    # Per op: its rows, against the queues and liveness as it found them.
+    before_q = ("queues", (), (), ())
+    before_alive = ()
+    i = 0
+    for op in ops:
+        raised = False
+        while trace[i][0] != "queues":
+            raised = raised or trace[i][0] == "raised"
+            i += 1
+        q, alive = trace[i], trace[i + 1][1]
+        i += 2
+        if op[:2] == ("post", "group") and op[2] in before_q[2]:
             seen.add("duplicate group mark")
         if (op[:2] == ("post", "cond") and op[2] != "C3"
-                and "E" + op[2][1:] in before[3]):
+                and "E" + op[2][1:] in before_q[3]):
             seen.add("duplicate condition post")
-        if op[0].startswith("swap") and any(before[1:]):
+        if op[0].startswith("swap_") and op[0] != "swap_add_event" \
+                and any(before_q[1:]):
             seen.add("%s with something queued" % op[0])
-        if op[0] == "boundary" and before[1] and before[3]:
+        if op[0] == "boundary" and before_q[1] and before_q[3]:
             seen.add("boundary with alerts and conditions queued")
-        before = q
+        if op[0] == "scoped_boundary" and before_q[3]:
+            seen.add("scoped_boundary with conditions queued")
+        queued = {lab for lab, _ in q[1]} | set(q[2]) | set(q[3])
+        for lab in alive:
+            if lab in queued:
+                seen.add("fresh %s alive while queued" % lab.split(".")[1])
+        for lab in set(before_alive) - set(alive):
+            seen.add("fresh %s freed by %s%s" % (
+                lab.split(".")[1], "a raising " if raised else "", op[0]))
+        before_q, before_alive = q, alive
     return seen
 
 
 # -- the oracle implementation -------------------------------------------------
 
 class _Event:
-    def __init__(self):
+    def __init__(self, payload=None):
         self._type = None
         self._dest = None
+        self._source = None
+        self.payload = payload
 
     def SetEventType(self, t):
         self._type = t
@@ -254,6 +363,12 @@ class _Event:
 
     def GetDestination(self):
         return self._dest
+
+    def SetSource(self, s):
+        self._source = s
+
+    def GetSource(self):
+        return self._source
 
 
 class _Labelled:
@@ -278,23 +393,25 @@ class _Creator(_Labelled):
 
 
 class OracleImpl:
-    """The frozen bodies over plain doubles. `event_types`: the real
-    ``ET_OBJECT_GROUP_CHANGED`` and the three condition events' types, so
-    both sides trace the same numbers."""
+    """The frozen bodies over plain doubles. `et_group_changed` /
+    `cond_types`: the real ``ET_OBJECT_GROUP_CHANGED`` and the three
+    condition events' types, so both sides trace the same numbers."""
 
     def __init__(self, et_group_changed, cond_types):
         self.world = None
+        self.cond_types = cond_types
         self.ships = {}
         for s in SHIPS:
-            ship = _Ship(s)
-            ship.impl = self
-            self.ships[s] = ship
+            self.ships[s] = self._ship(s)
         self.groups = {g: (ObjectGroupWithInfo if g == "G2" else ObjectGroup)(g)
                        for g in GROUPS}
         self.events = {}
         for e, t in zip(EVENTS, cond_types):
-            evt = _Event()
+            _, payload, dest, source = EVENT_SHAPES[e]
+            evt = _Event(payload)
             evt.SetEventType(t)
+            evt.SetDestination(self._obj(dest))
+            evt.SetSource(self._obj(source))
             evt.label = e
             self.events[e] = evt
         self.creators = {}
@@ -305,19 +422,30 @@ class OracleImpl:
         impl = self
 
         class _Manager:
-            def AddEvent(self, evt):
-                impl._add_event(evt)
-
             def _log_broadcast_failure(self, desc, evt):
                 impl.world.trace.append(
                     ("group_fail", desc, evt.GetEventType(),
                      impl._label(evt.GetDestination())))
 
+        self._mgr = _Manager()
+        self._dispatch = {tag: self._make_dispatch(tag) for tag in "AB"}
+        self._tag = "A"
+        self._mgr.AddEvent = self._dispatch["A"]
         app = types.SimpleNamespace(
-            g_kEventManager=_Manager(), TGEvent_Create=_Event,
+            g_kEventManager=self._mgr, TGEvent_Create=_Event,
             ET_OBJECT_GROUP_CHANGED=et_group_changed)
         dev = types.SimpleNamespace(log_swallowed=self._log_swallowed)
         oracle.configure(app, dev)
+
+    def _ship(self, label):
+        ship = _Ship(label)
+        ship.impl = self
+        return ship
+
+    def _obj(self, label):
+        if label is None:
+            return None
+        return self.ships.get(label) or self.groups[label]
 
     def _label(self, obj):
         return None if obj is None else obj.label
@@ -326,15 +454,20 @@ class OracleImpl:
         self.world.trace.append(
             ("cond_fail", context, type(exc).__name__, str(exc)))
 
-    def _add_event(self, evt):
+    def _make_dispatch(self, tag):
+        def AddEvent(evt):
+            self._add_event(evt, tag)
+        return AddEvent
+
+    def _add_event(self, evt, tag):
         label = getattr(evt, "label", None)
-        if label is not None:
-            self.world.delivered(
-                ("cond", label, evt.GetEventType(),
-                 self._label(evt.GetDestination())), label)
-            return
-        dest = self._label(evt.GetDestination())
-        self.world.delivered(("group", dest, evt.GetEventType(), dest), dest)
+        kind = "cond"
+        if label is None:
+            kind, label = "group", self._label(evt.GetDestination())
+        self.world.delivered(
+            (kind, label, evt.GetEventType(),
+             self._label(evt.GetDestination()),
+             self._label(evt.GetSource()), evt.payload, tag), label)
 
     def post(self, kind, label, level=None):
         if kind == "alert":
@@ -344,17 +477,44 @@ class OracleImpl:
         else:
             oracle.condition_changed(self.creators[label])
 
+    def fresh(self, kind, level=None):
+        label = self.world.fresh_label(kind)
+        if kind == "alert":
+            ship = self._ship(label)
+            self.world.hold_weakly(label, ship)
+            oracle.post_alert(ship, level)
+        elif kind == "group":
+            group = ObjectGroup(label)
+            self.world.hold_weakly(label, group)
+            oracle.mark_changed_tail(group)
+        else:
+            evt = _Event(int(label[1:].split(".")[0]))
+            evt.SetEventType(self.cond_types[0])
+            evt.label = label
+            creator = _Creator(label)
+            creator._event = evt
+            self.world.hold_weakly(label, evt)
+            oracle.condition_changed(creator)
+
     def tick(self):
         oracle.drain_tick()
 
     def boundary(self):
         oracle.boundary()
 
+    def scoped_boundary(self):
+        with oracle.scope():
+            oracle.boundary()
+
     def swap_sdk(self):
         oracle.clear_at_reset_sdk_globals()
 
     def swap_mission(self):
         oracle.clear_at_reset_mission_state()
+
+    def swap_add_event(self):
+        self._tag = "B" if self._tag == "A" else "A"
+        self._mgr.AddEvent = self._dispatch[self._tag]
 
     def snapshot(self):
         return (tuple((s.label, lv) for s, lv in oracle._pending_alert_levels),
@@ -363,9 +523,8 @@ class OracleImpl:
 
     def clear_all(self):
         oracle.reset()
-
-    def close(self):
-        pass
+        self._tag = "A"
+        self._mgr.AddEvent = self._dispatch["A"]
 
 
 # -- the live implementation ---------------------------------------------------
@@ -379,41 +538,53 @@ class LiveImpl:
     TGEvent objects, the real drains and reset sites. AddEvent,
     ``_log_broadcast_failure`` and ``dev_mode.log_swallowed`` are wrapped
     (through `monkeypatch`) to trace; an ``ET_SET_ALERT_LEVEL`` post goes on
-    to the real AddEvent, so it reaches ShipClass.ProcessEvent's queue."""
+    to the real AddEvent, so it reaches ShipClass.ProcessEvent's queue.
+    Objects carry their label as ``_tq_label`` (never an id map: a fresh
+    object's id is reused once it is freed)."""
 
     def __init__(self, monkeypatch):
         import App
         from engine import dev_mode as _dev
         from engine.appc.ships import ShipClass
+        from engine.core import ids as _ids
         self.world = None
+        self._App = App
+        self._ids = _ids
         impl = self
-        self._labels = {}
 
         class _QShip(ShipClass):
             def SetAlertLevel(self, level):
-                lab = impl._labels[id(self)]
+                lab = self._tq_label
                 impl.world.delivered(("alert", lab, level, lab), lab)
 
+        self._ship_cls = _QShip
         self.ships = {}
         for s in SHIPS:
             ship = _QShip()
+            ship._tq_label = s
             self.ships[s] = ship
-            self._labels[id(ship)] = s
         self.groups = {}
         for g in GROUPS:
             grp = App.ObjectGroupWithInfo() if g == "G2" else App.ObjectGroup()
             grp.SetEventFlag(App.ObjectGroup.GROUP_CHANGED)
+            grp._tq_label = g
             self.groups[g] = grp
-            self._labels[id(grp)] = g
         self.cond_types = tuple(App.Mission_GetNextEventType() for _ in EVENTS)
         self.et_group_changed = App.ET_OBJECT_GROUP_CHANGED
         self._et_alert = App.ET_SET_ALERT_LEVEL
+        self._int_cls = type(App.TGIntEvent_Create())
+        self._str_cls = type(App.TGStringEvent_Create())
         self.events = {}
         for e, t in zip(EVENTS, self.cond_types):
-            evt = App.TGEvent_Create()
+            kind, payload, dest, source = EVENT_SHAPES[e]
+            evt = self._make_event(kind, payload)
             evt.SetEventType(t)
+            if dest is not None:
+                evt.SetDestination(self._obj(dest))
+            if source is not None:
+                evt.SetSource(self._obj(source))
+            evt._tq_label = e
             self.events[e] = evt
-            self._labels[id(evt)] = e
         self.creators = {}
         for c in CREATORS:
             cr = App.ConditionEventCreator()
@@ -421,16 +592,42 @@ class LiveImpl:
                 cr.SetEvent(self.events["E" + c[1:]])
             self.creators[c] = cr
         self._cond = App.TGCondition()
-        mgr = App.g_kEventManager
+        self._mgr = mgr = App.g_kEventManager
         self._real_add_event = mgr.AddEvent
-        monkeypatch.setattr(mgr, "AddEvent", self._add_event)
+        self._dispatch = {tag: self._make_dispatch(tag) for tag in "AB"}
+        self._tag = "A"
+        monkeypatch.setattr(mgr, "AddEvent", self._dispatch["A"])
         monkeypatch.setattr(mgr, "_log_broadcast_failure",
                             self._log_broadcast_failure)
         monkeypatch.setattr(_dev, "log_swallowed", self._log_swallowed)
-        self._App = App
 
-    def _label(self, obj):
-        return None if obj is None else self._labels[id(obj)]
+    def _make_event(self, kind, payload):
+        App = self._App
+        if kind == "int":
+            evt = App.TGIntEvent_Create()
+            evt.SetInt(payload)
+        elif kind == "string":
+            evt = App.TGStringEvent_Create()
+            evt.SetString(payload)
+        else:
+            evt = App.TGEvent_Create()
+        return evt
+
+    def _obj(self, label):
+        return self.ships.get(label) or self.groups[label]
+
+    @staticmethod
+    def _label(obj):
+        return None if obj is None else obj._tq_label
+
+    def _payload(self, evt):
+        """The int of a TGIntEvent, the string of a TGStringEvent, else
+        None (by class: the base TGEvent answers GetCString too)."""
+        if isinstance(evt, self._int_cls):
+            return evt.GetInt()
+        if isinstance(evt, self._str_cls):
+            return evt.GetCString()
+        return None
 
     def _log_broadcast_failure(self, desc, evt):
         self.world.trace.append(
@@ -441,38 +638,71 @@ class LiveImpl:
         self.world.trace.append(
             ("cond_fail", context, type(exc).__name__, str(exc)))
 
-    def _add_event(self, evt):
+    def _make_dispatch(self, tag):
+        def AddEvent(evt):
+            return self._add_event(evt, tag)
+        return AddEvent
+
+    def _add_event(self, evt, tag):
         et = evt.GetEventType()
         if et == self._et_alert:
             return self._real_add_event(evt)
-        label = self._labels.get(id(evt))
-        if label is not None and self.events.get(label) is evt:
-            self.world.delivered(
-                ("cond", label, et, self._label(evt.GetDestination())), label)
-            return
-        if et == self.et_group_changed:
-            dest = self._label(evt.GetDestination())
-            self.world.delivered(("group", dest, et, dest), dest)
-            return
-        # Anything else (an engine-internal post) goes on untouched.
-        return self._real_add_event(evt)
+        label = getattr(evt, "_tq_label", None)
+        kind = "cond"
+        if label is None and et == self.et_group_changed:
+            kind, label = "group", self._label(evt.GetDestination())
+        if label is None:
+            # Anything else (an engine-internal post) goes on untouched.
+            return self._real_add_event(evt)
+        self.world.delivered(
+            (kind, label, et, self._label(evt.GetDestination()),
+             self._label(evt.GetSource()), self._payload(evt), tag), label)
+
+    def _post_alert(self, ship, level):
+        App = self._App
+        evt = App.TGIntEvent_Create()
+        evt.SetDestination(ship)
+        evt.SetEventType(App.ET_SET_ALERT_LEVEL)
+        evt.SetInt(level)
+        App.g_kEventManager.AddEvent(evt)
 
     def post(self, kind, label, level=None):
-        App = self._App
         if kind == "alert":
-            evt = App.TGIntEvent_Create()
-            evt.SetDestination(self.ships[label])
-            evt.SetEventType(App.ET_SET_ALERT_LEVEL)
-            evt.SetInt(level)
-            App.g_kEventManager.AddEvent(evt)
+            self._post_alert(self.ships[label], level)
         elif kind == "group":
             self.groups[label].RemoveName(_ABSENT_NAME)
         else:
             self.creators[label].ConditionChanged(self._cond)
 
+    def fresh(self, kind, level=None):
+        App = self._App
+        label = self.world.fresh_label(kind)
+        if kind == "alert":
+            ship = self._ship_cls()
+            # Out of the strong id registry, as ObjectGroup / TGEvent hold
+            # themselves (engine/core/ids.py): the queue is its only holder.
+            self._ids.hold_weakly(ship)
+            ship._tq_label = label
+            self.world.hold_weakly(label, ship)
+            self._post_alert(ship, level)
+        elif kind == "group":
+            group = App.ObjectGroup()
+            group.SetEventFlag(App.ObjectGroup.GROUP_CHANGED)
+            group._tq_label = label
+            self.world.hold_weakly(label, group)
+            group.RemoveName(_ABSENT_NAME)
+        else:
+            evt = self._make_event("int", int(label[1:].split(".")[0]))
+            evt.SetEventType(self.cond_types[0])
+            evt._tq_label = label
+            creator = App.ConditionEventCreator()
+            creator.SetEvent(evt)
+            self.world.hold_weakly(label, evt)
+            creator.ConditionChanged(self._cond)
+
     def tick(self):
         # engine/core/loop.py:69-80's three drains, in its order (the
-        # differential's test file pins that order against loop.py).
+        # differential's test file pins that order and position in loop.py).
         from engine.appc.ships import apply_pending_alert_levels
         apply_pending_alert_levels()
         from engine.appc.objects import ObjectGroup
@@ -484,6 +714,11 @@ class LiveImpl:
         from engine.appc import effect_queue
         effect_queue.boundary()
 
+    def scoped_boundary(self):
+        from engine.appc import effect_queue
+        with effect_queue.scope():
+            effect_queue.boundary()
+
     def swap_sdk(self):
         from engine import host_loop
         host_loop.reset_sdk_globals()
@@ -491,6 +726,10 @@ class LiveImpl:
     def swap_mission(self):
         from engine import host_loop
         host_loop.reset_mission_state(None)
+
+    def swap_add_event(self):
+        self._tag = "B" if self._tag == "A" else "A"
+        self._mgr.AddEvent = self._dispatch[self._tag]
 
     def snapshot(self):
         from engine.appc import ai, ships
@@ -506,6 +745,8 @@ class LiveImpl:
         del ships._pending_alert_levels[:]
         ObjectGroup._changed = []
         del ai._pending_condition_events[:]
+        self._tag = "A"
+        self._mgr.AddEvent = self._dispatch["A"]
 
 
 # -- the drift check: oracle bodies vs the Python still in the engine ---------
@@ -547,6 +788,7 @@ def _live_pairs():
         ("deliver_condition_events", o.deliver_condition_events,
          ai.deliver_condition_events),
         ("effect_queue.boundary", o.boundary, effect_queue.boundary),
+        ("effect_queue.deferring", o.deferring, effect_queue.deferring),
     ]
     out = [(n, _strip(_fn_node(a)), _strip(_fn_node(b))) for n, a, b in pairs]
     # The tail: the oracle's whole body vs the live method's last statement.

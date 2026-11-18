@@ -23,6 +23,10 @@ The bodies, VERBATIM except as listed under DEPARTURES:
   SECOND drain point, which drains the condition events alone;
 - the drain order of ``GameLoop.tick`` (engine/core/loop.py:69-80) as
   :func:`drain_tick`;
+- ``effect_queue.deferring`` (effect_queue.py:413-427), the gate
+  ``boundary`` reads;
+- the per-test alert clear in tests/conftest.py (1169-1175) as
+  :func:`clear_at_conftest_reset`;
 - the mission-swap clears: ``host_loop.reset_sdk_globals``
   (engine/host_loop.py:4464-4465) as :func:`clear_at_reset_sdk_globals`,
   ``host_loop.reset_mission_state`` (host_loop.py:7804-7807) as
@@ -33,10 +37,12 @@ DEPARTURES (our design, to keep it importing no engine code):
 - The bodies' ``import App`` / ``from engine.appc.ai import ...`` lines are
   dropped; ``App``, ``dev_mode``, ``flush`` and ``deferring`` are this
   module's globals, which :func:`configure` binds to the harness's doubles.
-  ``flush`` and ``deferring`` stand for effect_queue's: the differential
-  never opens a combat scope or a native session, so the live
-  ``deferring()`` is False and the live ``flush()`` delivers an empty
-  combat queue (nothing SDK-visible).
+  ``deferring`` and its three globals are effect_queue's, verbatim
+  (effect_queue.py:413-427); ``scope`` is effect_queue's reduced (see its
+  docstring); ``flush`` stands for effect_queue's with an EMPTY combat queue
+  (the differential posts no combat effect, so the live flush delivers
+  nothing SDK-visible). The harness opens scopes (``scoped_boundary``),
+  never a native session.
 - :func:`post_alert` takes ``(ship, level)``: the live post is the chain-
   passed tail of ``ShipClass.ProcessEvent``, whose instance chain is the
   event bus's (Stage 4d's own oracle), not this queue's.
@@ -55,6 +61,8 @@ PORTED, the differential's test file fails on any drift between the two.
 # flake8: noqa
 from __future__ import annotations
 
+import contextlib
+
 # -- the doubles the bodies read (bound by configure) ------------------------
 
 #: Stands for the App module: ``g_kEventManager`` (``AddEvent``,
@@ -64,13 +72,41 @@ App = None
 dev_mode = None
 
 
-def flush() -> None:
-    """effect_queue.flush with an empty combat queue: delivers nothing."""
+# effect_queue.py:413-415, the deferral state deferring() reads (the
+# harness opens scopes; it never opens a native session).
+_depth = 0              # open scopes
+_sessions = 0           # open native-session deferrals (session())
+_draining = False       # a flush is delivering: producers act at once
 
 
 def deferring() -> bool:
-    """effect_queue.deferring with no scope and no session open."""
-    return False
+    """Whether a producer must append (post) rather than act: inside an
+    open native session (even mid-delivery), or the scope while it is not
+    draining."""
+    return _sessions > 0 or (_depth > 0 and not _draining)
+
+
+def flush() -> None:
+    """effect_queue.flush with an empty combat queue: no entry, so nothing
+    is delivered; ``_draining`` is True only inside it (effect_queue.py
+    flush), which nothing can observe with nothing to deliver."""
+
+
+@contextlib.contextmanager
+def scope():
+    """effect_queue.scope (effect_queue.py:430-455), REDUCED (our design):
+    open the deferral scope; the outermost exit flushes. Left out: the
+    frame-profiler row, the reset() epoch (the harness never resets
+    effect_queue inside a scope) and the exit-flush error notes (an empty
+    flush raises nothing)."""
+    global _depth
+    _depth += 1
+    try:
+        yield
+    finally:
+        _depth -= 1
+        if _depth == 0:
+            flush()
 
 
 def configure(app, dev_mode_ns) -> None:
@@ -82,7 +118,10 @@ def configure(app, dev_mode_ns) -> None:
 
 
 def reset() -> None:
-    """Empty the three lists (between seeds; not an engine site)."""
+    """Empty the three lists and close any scope (between seeds; not an
+    engine site)."""
+    global _depth
+    _depth = 0
     del _pending_alert_levels[:]
     ObjectGroup._changed = []
     del _pending_condition_events[:]
@@ -229,6 +268,13 @@ def drain_tick() -> None:
 def clear_at_reset_sdk_globals() -> None:
     """engine/host_loop.py:4463-4465 (reset_sdk_globals)."""
     # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships.
+    del _pending_alert_levels[:]
+
+
+def clear_at_conftest_reset() -> None:
+    """tests/conftest.py:1169-1175, the per-test autouse reset: the alerts
+    only (a THIRD clear site, test-only; 8d.2 must migrate it, and its
+    ``except Exception: pass`` would hide a deleted list)."""
     del _pending_alert_levels[:]
 
 

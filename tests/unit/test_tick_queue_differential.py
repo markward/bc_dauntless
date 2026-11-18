@@ -49,7 +49,7 @@ def test_oracle_bodies_match_the_python_still_in_the_engine():
     task deletes goes in oracle.PORTED, never edited here."""
     checked, mismatched = diff.compare_with_live()
     assert not mismatched, mismatched
-    assert checked == 6 - len(oracle.PORTED)
+    assert checked == 7 - len(oracle.PORTED)
 
 
 def test_oracle_imports_no_engine_code():
@@ -129,6 +129,27 @@ _REQUIRED = {
     "duplicate group mark", "duplicate condition post",
     "swap_sdk with something queued", "swap_mission with something queued",
     "boundary with alerts and conditions queued",
+    # Review fixes: I1 lifetime, I2 swaps mid-drain, M1 scoped boundary,
+    # L3 AddEvent replaced mid-drain.
+    "fresh alert alive while queued", "fresh group alive while queued",
+    "fresh cond alive while queued",
+    "fresh alert freed by tick", "fresh group freed by tick",
+    "fresh cond freed by tick", "fresh cond freed by boundary",
+    "fresh alert freed by swap_sdk", "fresh group freed by swap_mission",
+    "fresh cond freed by swap_mission",
+    "fresh alert freed by a raising tick",
+    "fresh group freed by a raising tick",
+    "alert handler freshs alert", "group handler freshs group",
+    "cond handler freshs cond",
+    "alert handler runs swap_sdk", "alert handler runs swap_mission",
+    "group handler runs swap_sdk", "group handler runs swap_mission",
+    "cond handler runs swap_sdk", "cond handler runs swap_mission",
+    "scoped_boundary with conditions queued",
+    "alert handler runs scoped_boundary", "group handler runs scoped_boundary",
+    "cond handler runs scoped_boundary",
+    "group handler runs swap_add_event", "cond handler runs swap_add_event",
+    "group delivered through a swapped AddEvent",
+    "cond delivered through a swapped AddEvent",
 }
 
 
@@ -179,6 +200,57 @@ _CASES = {
         ("arm", "G0", (("post", "cond", "C1"), ("boundary",),
                        ("post", "cond", "C2"))),
         ("tick",), ("tick",)],
+    # I1: a queued object is held by the queue alone, and freed by the
+    # drain, the swap or the raise that drops it (run with collect=True).
+    "lifetime_drains": [
+        ("fresh", "alert", 1), ("fresh", "group"), ("fresh", "cond"),
+        ("tick",), ("fresh", "cond"), ("boundary",)],
+    "lifetime_swaps": [
+        ("fresh", "alert", 2), ("fresh", "group"), ("fresh", "cond"),
+        ("swap_mission",), ("swap_sdk",)],
+    "lifetime_raised_drains": [
+        ("arm", "S0", (("raise", "exc", 1),)),
+        ("post", "alert", "S0", 1), ("fresh", "alert", 2),
+        ("fresh", "group"), ("tick",),
+        ("arm", "G0", (("raise", "base", 2),)),
+        ("post", "group", "G0"), ("fresh", "group"), ("fresh", "cond"),
+        ("tick",),
+        ("arm", "E0", (("raise", "base", 3),)),
+        ("post", "cond", "C0"), ("fresh", "cond"), ("tick",), ("tick",)],
+    # I2: a mission swap from inside each kind's handler, mid-drain: the
+    # alert and group batches are locals and run on; the condition drain
+    # pops the live list and stops.
+    "swap_in_alert_handler": [
+        ("arm", "S0", (("swap_sdk",), ("post", "alert", "S2", 0),
+                       ("swap_mission",))),
+        ("post", "alert", "S0", 1), ("post", "alert", "S1", 2),
+        ("post", "group", "G0"), ("post", "cond", "C0"), ("tick",),
+        ("tick",)],
+    "swap_in_group_handler": [
+        ("arm", "G0", (("swap_mission",), ("post", "group", "G2"),
+                       ("swap_sdk",))),
+        ("post", "alert", "S0", 1), ("post", "group", "G0"),
+        ("post", "group", "G1"), ("post", "cond", "C0"), ("tick",),
+        ("tick",)],
+    "swap_in_cond_handler": [
+        ("arm", "E0", (("swap_mission",), ("post", "cond", "C2"))),
+        ("post", "cond", "C0"), ("post", "cond", "C1"), ("tick",),
+        ("tick",)],
+    # M1: a boundary while deferring (inside effect_queue.scope()) drains
+    # nothing, at the top level and from a handler.
+    "scoped_boundary_defers": [
+        ("post", "cond", "C0"), ("scoped_boundary",), ("boundary",),
+        ("arm", "G0", (("post", "cond", "C1"), ("scoped_boundary",),
+                       ("post", "cond", "C2"))),
+        ("post", "group", "G0"), ("tick",)],
+    # L3: AddEvent replaced mid-drain is looked up again per event; and the
+    # whole event identity (type, destination, source, payload) arrives.
+    "add_event_replaced_mid_drain": [
+        ("arm", "G0", (("swap_add_event",),)),
+        ("arm", "E0", (("swap_add_event",),)),
+        ("post", "group", "G0"), ("post", "group", "G1"),
+        ("post", "cond", "C0"), ("post", "cond", "C1"),
+        ("post", "cond", "C2"), ("tick",)],
     # Q5: the two reset sites clear their own lists.
     "swaps": [
         ("post", "alert", "S0", 2), ("post", "group", "G0"),
@@ -193,8 +265,9 @@ _CASES = {
 def test_named_case_live_equals_oracle(impls, name):
     live, orc = impls
     ops = _CASES[name]
-    a = diff.run(ops, orc)
-    b = diff.run(ops, live)
+    collect = name.startswith("lifetime_")
+    a = diff.run(ops, orc, collect=collect)
+    b = diff.run(ops, live, collect=collect)
     _assert_same(a, b, name)
 
 
@@ -222,7 +295,7 @@ def test_named_cases_pin_the_rules(impls):
     assert rows(t, "alert", "group", "raised") == [
         ("alert", "S0", 1, "S0"),
         ("raised", "tick", "QueueRaise", "planted 1"),
-        ("group", "G0", et_g, "G0")]
+        ("group", "G0", et_g, "G0", None, None, "A")]
     assert queues(t)[4] == ((), ("G0",), ())
 
     # Q2: one event per group in first-mark order; G1's own marks wait.
@@ -234,11 +307,11 @@ def test_named_cases_pin_the_rules(impls):
     # tick, G2 is lost, the conditions wait for the next tick.
     t = diff.run(_CASES["group_raises"], orc)
     assert rows(t, "group", "group_fail", "raised", "cond") == [
-        ("group", "G0", et_g, "G0"),
+        ("group", "G0", et_g, "G0", None, None, "A"),
         ("group_fail", "ObjectGroup changed -> ObjectGroup", et_g, "G0"),
-        ("group", "G1", et_g, "G1"),
+        ("group", "G1", et_g, "G1", None, None, "A"),
         ("raised", "tick", "QueueAbort", "planted 2"),
-        ("cond", "E0", live.cond_types[0], None)]
+        ("cond", "E0", live.cond_types[0], None, None, None, "A")]
     assert queues(t)[6] == ((), (), ("E0",))
 
     # Q3: E1, queued by E0's handler, is delivered by the same tick.
@@ -272,3 +345,119 @@ def test_named_cases_pin_the_rules(impls):
     assert q[4] == ((), (), ())
     assert q[8] == ((), ("G1",), ("E1",))
     assert q[9] == ((), (), ())
+
+    def alive(t):
+        return [r[1] for r in t if r[0] == "alive"]
+
+    # I1: alive exactly while queued; the tick, the boundary and the swaps
+    # free what they drop.
+    t = diff.run(_CASES["lifetime_drains"], orc, collect=True)
+    assert alive(t) == [("F0.alert",), ("F0.alert", "F1.group"),
+                        ("F0.alert", "F1.group", "F2.cond"), (),
+                        ("F3.cond",), ()]
+    t = diff.run(_CASES["lifetime_swaps"], orc, collect=True)
+    assert alive(t)[3:] == [("F0.alert",), ()]
+    # A raising alert drain drops its batch (F0 freed) but the groups wait
+    # (F1 alive); a raising group drain drops its batch (F2, and F1 with
+    # it) while the conditions wait (F3); a raising condition drain leaves
+    # the rest queued (F4 alive until the next tick).
+    t = diff.run(_CASES["lifetime_raised_drains"], orc, collect=True)
+    a = alive(t)
+    assert a[4] == ("F1.group",)
+    assert a[9] == ("F3.cond",)
+    assert a[13] == ("F4.cond",)
+    assert a[14] == ()
+    assert t[-1] == ("alive_end", ())
+
+    # I2: alerts and groups run their batch on past a mid-drain swap (what
+    # the handler posts after it waits for the next tick); the condition
+    # drain stops at the swap.
+    t = diff.run(_CASES["swap_in_alert_handler"], orc)
+    assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
+        ("alert", "S0"), ("alert", "S1"), ("alert", "S2")]
+    t = diff.run(_CASES["swap_in_group_handler"], orc)
+    assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
+        ("alert", "S0"), ("group", "G0"), ("group", "G1"), ("group", "G2")]
+    t = diff.run(_CASES["swap_in_cond_handler"], orc)
+    assert [r[1] for r in rows(t, "cond")] == ["E0", "E2"]
+
+    # M1: inside the scope the boundary drains nothing, nor does the scope
+    # exit; the plain boundary does.
+    t = diff.run(_CASES["scoped_boundary_defers"], orc)
+    assert queues(t)[1] == ((), (), ("E0",))
+    assert queues(t)[2] == ((), (), ())
+    assert [r[1] for r in rows(t, "cond")] == ["E0", "E1", "E2"]
+    assert rows(t, "cond")[1:] == [r for r in rows(t, "cond")
+                                   if r[1] in ("E1", "E2")]
+
+    # L3: the event after the replacement goes through the new AddEvent,
+    # and each event arrives whole.
+    t = diff.run(_CASES["add_event_replaced_mid_drain"], orc)
+    ct = live.cond_types
+    assert rows(t, "group", "cond") == [
+        ("group", "G0", et_g, "G0", None, None, "A"),
+        ("group", "G1", et_g, "G1", None, None, "B"),
+        ("cond", "E0", ct[0], None, None, None, "B"),
+        ("cond", "E1", ct[1], "S1", "G1", 7, "A"),
+        ("cond", "E2", ct[2], None, "S2", "e2", "A")]
+
+
+# -- where GameLoop drains, and the third clear site (review I3, L2) -------
+
+def _top_level_index(body, pred):
+    """Indices of the top-level statements of `body` containing a node
+    for which pred(node) is true."""
+    return [i for i, stmt in enumerate(body)
+            if any(pred(n) for n in ast.walk(stmt))]
+
+
+def _is_call_to(name):
+    def pred(node):
+        if not isinstance(node, ast.Call):
+            return False
+        f = node.func
+        last = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+        return last == name
+    return pred
+
+
+def test_gameloop_tick_drains_after_the_ai_window_before_the_crew():
+    """Each drain is a bare top-level statement of GameLoop.tick (so
+    unconditional), called once in the whole body, after the statement
+    that runs tick_all_ai and before the character pump and the proximity
+    pass, in the order alerts, groups, conditions."""
+    from engine.core.loop import GameLoop
+    fn = ast.parse(textwrap.dedent(inspect.getsource(GameLoop.tick))).body[0]
+    body = fn.body
+    ai = _top_level_index(body, _is_call_to("tick_all_ai"))
+    chars = _top_level_index(body, _is_call_to("_pump_bridge_character_queues"))
+    prox = _top_level_index(body, _is_call_to("evaluate_proximity_checks"))
+    assert len(ai) == 1 and len(chars) == 1 and len(prox) == 1, (ai, chars,
+                                                                  prox)
+    at = []
+    for name in ("apply_pending_alert_levels", "deliver_changes",
+                 "deliver_condition_events"):
+        calls = [n for n in ast.walk(fn) if _is_call_to(name)(n)]
+        assert len(calls) == 1, (name, len(calls))
+        where = [i for i, stmt in enumerate(body)
+                 if isinstance(stmt, ast.Expr) and stmt.value is calls[0]]
+        assert len(where) == 1, "%s is not a bare top-level call" % name
+        at.append(where[0])
+    assert ai[0] < at[0] < at[1] < at[2] < chars[0] < prox[0], (
+        ai, at, chars, prox)
+
+
+def test_conftest_per_test_reset_clears_the_alerts():
+    """tests/conftest.py's autouse reset is a third alert-clear site
+    (oracle.clear_at_conftest_reset). Its ``except Exception: pass`` would
+    hide a deleted list, so the clear is pinned here; 8d.2 moves both to
+    the native queue's clear."""
+    import tests.conftest as conftest
+    fn = ast.parse(textwrap.dedent(inspect.getsource(
+        conftest._reset_leakable_engine_globals_body))).body[0]
+    clears = [n for n in ast.walk(fn)
+              if isinstance(n, ast.Delete)
+              and isinstance(n.targets[0], ast.Subscript)
+              and isinstance(n.targets[0].value, ast.Attribute)
+              and n.targets[0].value.attr == "_pending_alert_levels"]
+    assert len(clears) == 1
