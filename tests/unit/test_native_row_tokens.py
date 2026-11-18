@@ -261,6 +261,70 @@ def test_a_pile_of_token_frees_is_logged_once_at_the_drain(
     assert nc.pending_frees() == []
 
 
+def test_an_apply_that_raises_keeps_the_rest_of_the_batch_pending(
+        monkeypatch, no_auto_gc):
+    """drain() takes the whole native list at once. An entry whose apply
+    raises is consumed (as the old deque's popleft consumed it) and the
+    raise escapes, but every later entry of the batch stays pending, in
+    order, for the next drain: never lost."""
+    objs = [_make("Subsystem") for _ in range(5)]
+    hs = [o.__dict__["_nslot"] for o in objs]
+    for o in objs:
+        _forget_id(o)
+    del o
+    objs.clear()
+    batch = [e[0] for e in nc.pending_frees()]     # list.clear's order
+    assert sorted(batch) == sorted(hs)
+    real = nc._apply_free
+    calls = []
+
+    def apply_free(h, slot):
+        calls.append(h)
+        if len(calls) == 2:
+            raise RuntimeError("injected")
+        return real(h, slot)
+    monkeypatch.setattr(nc, "_apply_free", apply_free)
+    with pytest.raises(RuntimeError, match="injected"):
+        nc.drain()
+    monkeypatch.undo()
+    assert calls == batch[:2]
+    assert not nc._live(batch[0])
+    assert [e[0] for e in nc.pending_frees()] == batch[2:]
+    nc.drain()
+    assert not any(nc._live(h) for h in batch[2:])
+    assert nc.pending_frees() == []
+
+
+def test_a_second_object_init_keeps_the_live_row_and_slot():
+    """A second ObjectClass.__init__ on a live object (a mod class whose
+    bases both chain to it) keeps the object's token, transform slot and
+    row: none is freed while the object lives, and no slot leaks."""
+    from engine.appc.objects import ObjectClass
+    from engine.appc.transform_store import get_store
+    store = get_store()
+    obj = ObjectClass()
+    h, xform, tok = obj.__dict__["_nslot"], obj.__dict__["_xform"], \
+        _token(obj)
+    live = store.live_count()
+    first_id = obj.GetObjID()
+    ObjectClass.__init__(obj)
+    assert _token(obj) is tok
+    assert obj.__dict__["_nslot"] == h and tok.handle == h
+    assert obj.__dict__["_xform"] == xform and tok.xform == xform
+    assert not _pending(h)
+    nc.drain()
+    assert nc._live(h)
+    assert store.live_count() == live
+    from engine.core import ids
+    ids.unregister(first_id)        # the second init took a second id
+    _forget_id(obj)
+    del obj, tok
+    gc.collect()
+    nc.drain()
+    assert not nc._live(h)
+    assert store.live_count() == live - 1
+
+
 @pytest.fixture
 def no_auto_gc():
     was = gc.isenabled()

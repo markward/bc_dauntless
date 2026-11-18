@@ -8693,6 +8693,9 @@ struct PendingFree {
 
 struct State {
     std::vector<PendingFree> pending;
+    // An empty, reserved buffer the take swaps in, so a take never
+    // allocates (the drained batch's buffer becomes the next spare).
+    std::vector<PendingFree> spare;
     std::uint64_t recorded = 0;
     std::uint64_t recorded_off_main = 0;
     std::uint64_t lost = 0;
@@ -8703,6 +8706,7 @@ State& state() {
     static State* s = [] {
         auto* p = new State();
         p->pending.reserve(4096);
+        p->spare.reserve(4096);
         p->main_ident = PyThread_get_thread_ident();  // module init: main
         return p;
     }();
@@ -8808,29 +8812,48 @@ bool any_pending() { return !state().pending.empty(); }
 // The entries as (h, xi, xg) tuples; `take` empties the list. The entries
 // are moved (or copied) out BEFORE any Python object is made: building the
 // list allocates, a collection may run there, and a token it frees appends
-// to the live list, never to the one being read. A take that fails partway
-// puts its entries back in front, in order.
+// to the live list, never to the one being read. A take swaps the batch out
+// for the spare buffer, and the batch's buffer, emptied, becomes the next
+// spare: no allocation (an empty take -- every drain ends with one -- does
+// nothing). A take that fails partway puts its entries back in front, in
+// order.
 py::list entries(bool take) {
     State& s = state();
+    if (s.pending.empty()) return py::list();
     std::vector<PendingFree> out;
     if (take) {
         out.swap(s.pending);
-        try {
-            s.pending.reserve(out.capacity() < 4096 ? 4096 : out.capacity());
-        } catch (...) {
-            // Not reserved: a later record grows it (or counts it lost).
-        }
+        s.pending.swap(s.spare);
     } else {
         out = s.pending;
     }
     try {
         py::list l;
         for (const PendingFree& f : out) l.append(py::make_tuple(f.h, f.xi, f.xg));
+        if (take) {
+            out.clear();
+            s.spare.swap(out);
+        }
         return l;
     } catch (...) {
         if (take) s.pending.insert(s.pending.begin(), out.begin(), out.end());
         throw;
     }
+}
+
+// A taken batch's unapplied tail, back in front of the list in order
+// (native_combat.drain: an apply raised). GIL held.
+void requeue(const py::list& tail) {
+    std::vector<PendingFree> back;
+    back.reserve(tail.size());
+    for (py::handle e : tail) {
+        auto t = py::reinterpret_borrow<py::tuple>(e);
+        back.push_back(PendingFree{t[0].cast<std::int64_t>(),
+                                   t[1].cast<std::int64_t>(),
+                                   t[2].cast<std::int64_t>()});
+    }
+    State& s = state();
+    s.pending.insert(s.pending.begin(), back.begin(), back.end());
 }
 
 }  // namespace rowtok
@@ -22360,6 +22383,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_take_frees", [] { return rowtok::entries(true); },
               "The recorded frees as (handle, xform_index, xform_gen), -1 "
               "for none, in recorded order; the list is emptied.");
+        m.def("combat_requeue_frees",
+              [](const py::list& tail) { rowtok::requeue(tail); },
+              py::arg("entries"),
+              "Put taken (handle, xform_index, xform_gen) entries back in "
+              "front of the list, in order (a drain whose apply raised).");
         m.def("combat_pending_frees", [] { return rowtok::entries(false); },
               "The recorded frees, as combat_take_frees, left in place.");
         m.def("combat_pending_free_count",

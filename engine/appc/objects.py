@@ -123,7 +123,6 @@ class ObjectClass(TGEventHandlerObject):
         # Transform lives in the TransformStore, not on the instance. The
         # handle is (index, generation); the generation makes a stale handle
         # fail loudly instead of reading whatever object recycled the index.
-        self._xform = get_store().alloc()
         # The slot and the native combat mirror row (engine/appc/
         # native_combat.py) are freed by ONE row token in this __dict__
         # (native_combat.ROW_TOKEN; Stage 7e): made here with the slot,
@@ -133,10 +132,20 @@ class ObjectClass(TGEventHandlerObject):
         # (event handlers the event manager refers back to) -- the token's
         # native dealloc records both, as one entry, for native_combat's
         # next drain point (a kernel may be computing on them: spec
-        # 2026-11-03-kernels-off-the-lock, ruling R2). No Python runs there,
-        # and nothing at interpreter shutdown.
-        self.__dict__[native_combat.ROW_TOKEN] = \
-            native_combat.new_row_token(self._xform)
+        # 2026-11-03-kernels-off-the-lock, ruling R2). No Python runs there.
+        # At interpreter shutdown tokens still record, but nothing drains
+        # them: the process is ending.
+        #
+        # A SECOND __init__ on the same object (a mod class whose bases both
+        # chain here) keeps the object's token, slot and row (our design):
+        # replacing the token would free the live row and leak or strand a
+        # slot the row still names. Its position is not reset either.
+        d = self.__dict__
+        fresh = native_combat.ROW_TOKEN not in d or "_xform" not in d
+        if fresh:
+            self._xform = get_store().alloc()
+            d[native_combat.ROW_TOKEN] = \
+                native_combat.new_row_token(self._xform)
         try:
             native_combat.register(self, "Object")
         except BaseException:
@@ -144,8 +153,11 @@ class ObjectClass(TGEventHandlerObject):
             # the main thread) frees the slot, and the row if one was made
             # before the raise, now: the half-built object may stay
             # reachable (the id registry holds it), so its death may never
-            # come. Dropping the token records the free.
-            self.__dict__.pop(native_combat.ROW_TOKEN, None)
+            # come. Dropping the token records the free. Only a token made
+            # by THIS call: a second __init__'s raise leaves the first
+            # one's row alone.
+            if fresh:
+                d.pop(native_combat.ROW_TOKEN, None)
             raise
         self._containing_set = None
         # Set via SetDeleteMe(1); the host loop removes flagged objects from

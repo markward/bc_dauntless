@@ -76,6 +76,7 @@ from typing import Mapping
 from engine.appc import proximity_cache
 from engine.appc import effect_queue as _effect_queue
 from engine.appc.math import TGPoint3
+from engine.appc.transform_store import get_store as _get_store
 from engine.core import frame_profiler as _prof
 from engine.core import ids as _ids
 
@@ -4883,8 +4884,27 @@ def _free_entry(entry):
     h, xi, xg = entry
     if xi < 0:
         return (None if h < 0 else h), None
-    from engine.appc.transform_store import get_store
-    return (None if h < 0 else h), (get_store(), (xi, xg))
+    return (None if h < 0 else h), (_get_store(), (xi, xg))
+
+
+def _apply_batch(frees, rows: bool) -> None:
+    """Apply a batch combat_take_frees took, in order (`rows` False: the
+    transform slots only, _discard_pending_rows). An apply that raises
+    consumes its own entry (as the old deque's popleft did) and puts every
+    later one back in front of the native list, in order, before the raise
+    escapes: a taken batch is never lost."""
+    i = 0
+    try:
+        for i, entry in enumerate(frees):
+            if rows:
+                _apply_free(*_free_entry(entry))
+            else:
+                _apply_free(None, _free_entry(entry)[1])
+    except BaseException:
+        tail = frees[i + 1:]
+        if tail:
+            _h.combat_requeue_frees(tail)
+        raise
 
 
 def _apply_free(h, slot) -> None:
@@ -4930,8 +4950,7 @@ def drain(boundary: bool = False) -> None:
             break
         if len(frees) > PENDING_FREES_WARN:
             _warn_pending_frees(len(frees))
-        for entry in frees:
-            _apply_free(*_free_entry(entry))
+        _apply_batch(frees, True)
     for _ in range(len(pushes)):
         ref, fn, arg, label = pushes.popleft()
         obj = ref()
@@ -4956,8 +4975,7 @@ def _discard_pending_rows() -> None:
         frees = _h.combat_take_frees()
         if not frees:
             break
-        for entry in frees:
-            _apply_free(None, _free_entry(entry)[1])
+        _apply_batch(frees, False)
 
 
 def pending_frees() -> list:
