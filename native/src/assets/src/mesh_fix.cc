@@ -753,7 +753,9 @@ std::string validate_edit(const nif::File& file, const ShapeEdit& e,
     if (d->has_normals) return prefix + "shape has authored normals (unsupported)";
     if (!d->has_vertices || d->vertices.size() != d->num_vertices)
         return prefix + "shape vertex array inconsistent";
-    if (d->uv_sets.empty()) return prefix + "shape has no UV set";
+    // Moves and removals need no UV0 (a deleted UV-less shape, EBridge b0089).
+    if (d->uv_sets.empty() && !(e.uvs.empty() && e.add_vertices.empty()))
+        return prefix + "shape has no UV set";
     for (std::size_t k = 0; k < d->uv_sets.size(); ++k)
         if (d->uv_sets[k].size() != d->num_vertices)
             return prefix + "uv set " + std::to_string(k) + " size mismatch";
