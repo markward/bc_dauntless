@@ -172,6 +172,80 @@ std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
     return out;
 }
 
+std::optional<std::vector<AddedShape>> decode_added_shapes(std::string_view bytes,
+                                                           std::string* error) {
+    auto fail = [&](std::string msg) -> std::optional<std::vector<AddedShape>> {
+        if (error) *error = std::move(msg);
+        return std::nullopt;
+    };
+    if (bytes.size() < 4 || bytes.substr(0, 4) != "BSA1") return fail("added_shapes: bad magic");
+    PayloadReader r{bytes, 4};
+    bool bad_kind = false;
+    auto read_kind = [&](std::uint8_t max_kind) -> std::uint8_t {
+        const auto kind = r.get<std::uint8_t>();
+        if (r.ok && kind > max_kind) { bad_kind = true; r.ok = false; }
+        return kind;
+    };
+    auto read_ref = [&]() {
+        const auto block = r.get<std::uint32_t>();
+        const auto vertex = r.get<std::uint16_t>();
+        return ShapeEditRef{block, vertex};
+    };
+    auto read_pos = [&]() {
+        ShapeEditPos p;
+        const auto kind = read_kind(2);
+        if (!r.ok) return p;
+        if (kind == 0) {
+            for (auto& c : p.literal) c = r.get<float>();
+        } else {
+            p.ref = read_ref();
+            if (kind == 2) for (auto& c : p.delta) c = r.get<float>();
+        }
+        return p;
+    };
+    auto read_uv = [&]() {
+        ShapeEditUv u;
+        const auto kind = read_kind(1);
+        if (!r.ok) return u;
+        if (kind == 0) {
+            for (auto& c : u.literal) c = r.get<float>();
+        } else {
+            u.ref = read_ref();
+        }
+        return u;
+    };
+    const auto shape_count = r.get<std::uint16_t>();
+    std::vector<AddedShape> out;
+    for (std::uint16_t s = 0; s < shape_count && r.ok; ++s) {
+        AddedShape a;
+        a.kind = read_kind(1);
+        a.template_block = r.get<std::uint32_t>();
+        const auto name_len = r.get<std::uint16_t>();
+        if (r.ok && r.pos + name_len <= bytes.size()) {
+            a.name.assign(bytes.substr(r.pos, name_len));
+            r.pos += name_len;
+        } else {
+            r.ok = false;
+        }
+        const auto n_vert = r.get<std::uint16_t>();
+        const auto n_tri = r.get<std::uint16_t>();
+        for (int i = 0; i < n_vert && r.ok; ++i) {
+            AddedShapeVertex v;
+            v.pos = read_pos();
+            v.uv0 = read_uv();
+            a.vertices.push_back(v);
+        }
+        for (int i = 0; i < n_tri && r.ok; ++i)
+            a.triangles.push_back({r.get<std::uint16_t>(), r.get<std::uint16_t>(),
+                                   r.get<std::uint16_t>()});
+        out.push_back(std::move(a));
+    }
+    if (bad_kind) return fail("added_shapes: unknown shape/position/uv kind byte");
+    if (!r.ok) return fail("added_shapes: payload truncated");
+    if (r.pos != bytes.size()) return fail("added_shapes: trailing bytes after payload");
+    return out;
+}
+
 std::optional<std::vector<MeshFixSmoothing>> decode_smoothing(std::string_view bytes,
                                                               std::string* error) {
     auto fail = [&](std::string msg) -> std::optional<std::vector<MeshFixSmoothing>> {
@@ -215,9 +289,10 @@ std::optional<MeshFix> parse_mesh_fix(std::string_view text, std::string* error)
         const bool has_edits = j.contains("shape_edits");
         const bool has_textures = j.contains("textures");
         const bool has_smoothing = j.contains("smoothing");
-        if (!has_merges && !has_edits && !has_textures && !has_smoothing)
+        const bool has_added = j.contains("added_shapes");
+        if (!has_merges && !has_edits && !has_textures && !has_smoothing && !has_added)
             return fail("mesh fix has none of \"merges\", \"shape_edits\", \"textures\", "
-                        "\"smoothing\"");
+                        "\"smoothing\", \"added_shapes\"");
 
         if (has_merges) {
             for (const auto& jm : j.at("merges")) {
@@ -280,6 +355,15 @@ std::optional<MeshFix> parse_mesh_fix(std::string_view text, std::string* error)
             auto recs = decode_smoothing(*bytes, &err);
             if (!recs) return fail(err);
             fix.smoothing = std::move(*recs);
+        }
+
+        if (has_added) {
+            auto bytes = base64_decode(j.at("added_shapes").get<std::string>());
+            if (!bytes) return fail("added_shapes: invalid base64");
+            std::string err;
+            auto shapes = decode_added_shapes(*bytes, &err);
+            if (!shapes) return fail(err);
+            fix.added_shapes = std::move(*shapes);
         }
 
         return fix;

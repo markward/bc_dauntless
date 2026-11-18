@@ -256,6 +256,90 @@ TEST(MeshFixShapeEditParse, ShapeEditsOnlyFileParses) {
     EXPECT_EQ(fix->shape_edits.size(), 1u);
 }
 
+namespace {
+const char* kGoldenBsa1B64 =
+    "QlNBMQIAAQcAAAALAGIwMDA3X3guMDAxAwABAAEHAAAAAAAAAACAPgAAQD8CBwAAAAEAAAAAPwAAAAAAAAAAAQcAAAABAAEDAAAAAgABAwAAAAIAAAABAAIAAP////8DAG5ldwMAAQACAwAAAAAAAACAPwAAAEAAAEBAAAAAAAAAAAAAAQMAAAABAAAAAIA/AAAAAAEDAAAAAgAAAAAAAAAAgD8AAAEAAgA=";
+}  // namespace
+
+TEST(MeshFixParse, AddedShapesGoldenDecodes) {
+    auto bytes = *assets::base64_decode(kGoldenBsa1B64);
+    std::string err;
+    auto shapes = assets::decode_added_shapes(bytes, &err);
+    ASSERT_TRUE(shapes.has_value()) << err;
+    ASSERT_EQ(shapes->size(), 2u);
+
+    const auto& a = (*shapes)[0];
+    EXPECT_EQ(a.kind, 1);
+    EXPECT_EQ(a.template_block, 7u);
+    EXPECT_EQ(a.name, "b0007_x.001");
+    ASSERT_EQ(a.vertices.size(), 3u);
+    ASSERT_TRUE(a.vertices[0].pos.ref.has_value());
+    EXPECT_EQ(a.vertices[0].pos.ref->block, 7u);
+    EXPECT_EQ(a.vertices[0].pos.ref->vertex, 0);
+    EXPECT_FALSE(a.vertices[0].uv0.ref.has_value());
+    EXPECT_FLOAT_EQ(a.vertices[0].uv0.literal[0], 0.25f);
+    EXPECT_FLOAT_EQ(a.vertices[0].uv0.literal[1], 0.75f);
+    ASSERT_TRUE(a.vertices[1].pos.ref.has_value());
+    EXPECT_EQ(a.vertices[1].pos.ref->block, 7u);
+    EXPECT_EQ(a.vertices[1].pos.ref->vertex, 1);
+    EXPECT_FLOAT_EQ(a.vertices[1].pos.delta[0], 0.5f);
+    EXPECT_FLOAT_EQ(a.vertices[1].pos.delta[1], 0.0f);
+    ASSERT_TRUE(a.vertices[1].uv0.ref.has_value());
+    EXPECT_EQ(a.vertices[1].uv0.ref->block, 7u);
+    EXPECT_EQ(a.vertices[1].uv0.ref->vertex, 1);
+    ASSERT_TRUE(a.vertices[2].pos.ref.has_value());
+    EXPECT_EQ(a.vertices[2].pos.ref->block, 3u);
+    EXPECT_EQ(a.vertices[2].pos.ref->vertex, 2);
+    ASSERT_TRUE(a.vertices[2].uv0.ref.has_value());
+    EXPECT_EQ(a.vertices[2].uv0.ref->block, 3u);
+    ASSERT_EQ(a.triangles.size(), 1u);
+    EXPECT_EQ(a.triangles[0], (std::array<std::uint16_t, 3>{0, 1, 2}));
+
+    const auto& b = (*shapes)[1];
+    EXPECT_EQ(b.kind, 0);
+    EXPECT_EQ(b.template_block, 0xFFFFFFFFu);
+    EXPECT_EQ(b.name, "new");
+    ASSERT_EQ(b.vertices.size(), 3u);
+    ASSERT_TRUE(b.vertices[0].pos.ref.has_value());
+    EXPECT_EQ(b.vertices[0].pos.ref->block, 3u);
+    EXPECT_EQ(b.vertices[0].pos.ref->vertex, 0);
+    EXPECT_FLOAT_EQ(b.vertices[0].pos.delta[0], 1.0f);
+    EXPECT_FLOAT_EQ(b.vertices[0].pos.delta[1], 2.0f);
+    EXPECT_FLOAT_EQ(b.vertices[0].pos.delta[2], 3.0f);
+    EXPECT_FLOAT_EQ(b.vertices[0].uv0.literal[0], 0.0f);
+    EXPECT_FLOAT_EQ(b.vertices[1].uv0.literal[0], 1.0f);
+    EXPECT_FLOAT_EQ(b.vertices[1].uv0.literal[1], 0.0f);
+    EXPECT_FLOAT_EQ(b.vertices[2].uv0.literal[0], 0.0f);
+    EXPECT_FLOAT_EQ(b.vertices[2].uv0.literal[1], 1.0f);
+    ASSERT_EQ(b.triangles.size(), 1u);
+    EXPECT_EQ(b.triangles[0], (std::array<std::uint16_t, 3>{0, 1, 2}));
+}
+
+TEST(MeshFixParse, AddedShapesRefusals) {
+    const auto good = *assets::base64_decode(kGoldenBsa1B64);
+    auto refused = [](const std::string& b) {
+        std::string err;
+        EXPECT_FALSE(assets::decode_added_shapes(b, &err).has_value());
+        EXPECT_NE(err.find("added_shapes:"), std::string::npos) << err;
+    };
+    { auto b = good; b[0] = 'X'; refused(b); }
+    { auto b = good; b[6] = 2; refused(b); }       // shape 0 kind byte
+    { auto b = good; b[0x1c] = 3; refused(b); }    // shape 0 vertex 0 position kind
+    refused(good.substr(0, good.size() - 1));
+    refused(good + "x");
+}
+
+TEST(MeshFixParse, FileWithOnlyAddedShapesParses) {
+    std::string text = std::string(R"({"format":1,"added_shapes":")") + kGoldenBsa1B64 + "\"}";
+    std::string err;
+    auto fix = assets::parse_mesh_fix(text, &err);
+    ASSERT_TRUE(fix.has_value()) << err;
+    EXPECT_EQ(fix->added_shapes.size(), 2u);
+
+    EXPECT_FALSE(assets::parse_mesh_fix(R"({"format":1})", &err).has_value());
+    EXPECT_NE(err.find("\"added_shapes\""), std::string::npos) << err;
+}
+
 TEST(MeshFixShapeEditParse, RefusesFileWithNeitherOp) {
     std::string err;
     EXPECT_FALSE(assets::parse_mesh_fix(R"({"format":1})", &err).has_value());
