@@ -309,7 +309,7 @@ def test_a_memo_write_must_be_a_triple():
 
 
 def test_a_memo_written_before_configure_moves_into_the_row():
-    native_combat.reset()
+    native_combat._unconfigure()
     f = _Counted()
     c = ConditionalAI()
     c._evalfn_cache = (f, (3, 4), US_ACTIVE)

@@ -128,7 +128,7 @@ class _K3Kinds:
 def test_a_k3_build_with_asks_fails_the_self_check(monkeypatch):
     """A K3 kernel with any record kind but DONE is from before Stage 3b:
     configure raises naming it."""
-    nc.reset()
+    nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _K3Kinds(_h, {"DONE": 0, "ASK": 1}))
     with pytest.raises(RuntimeError, match="self-check.*K3"):
         nc.configure({})

@@ -5,8 +5,8 @@ force are native only, M4; every kernel is native since Stage 3b).
     from tests.helpers.native_on import native_combat_on  # noqa: F401
     pytestmark = pytest.mark.usefixtures("native_combat_on")
 
-Skips without the bindings. Objects made before the fixture runs (module
-level) are pushed by configure()'s resync.
+Skips without the bindings. reset() keeps the mirror live (Stage 7a), so
+this only clears the counts and caches and pushes the globals again.
 """
 import pytest
 

@@ -133,7 +133,7 @@ def test_get_critical_reads_an_int_as_before_3d(configured):
     owned bool (stock hardpoints only ever SetCritical(0) / (1)); a value
     above 1 reads 1 (the owned field holds a bool)."""
     if not configured:
-        nc.reset()
+        nc._unconfigure()
     sub = ShipSubsystem("Crit")
     assert nc._enabled is configured
     for v, want in ((0, 0), (1, 1), (True, 1), (2, 1), (0.0, 0)):
@@ -143,7 +143,10 @@ def test_get_critical_reads_an_int_as_before_3d(configured):
 
 
 def test_preconfigure_value_moves_into_row():
-    nc.reset()
+    """A subsystem built before the first configure() has no row (Stage
+    7a D1): its owned values sit in its dict until configure() gives it the
+    row and moves them in."""
+    nc._unconfigure()
     sub = ShipSubsystem("Early")
     sub._max_condition = 750.0
     sub._condition = 75.0                           # Task 2
@@ -152,7 +155,6 @@ def test_preconfigure_value_moves_into_row():
     assert sub.__dict__["_condition"] == 75.0       # owned-guard: no row
     assert sub.__dict__["_threshold_state"] == 1    # owned-guard: no row
     nc.configure({})
-    nc.register(sub, "Subsystem")
     assert "_max_condition" not in sub.__dict__     # owned-guard: dynamic
     assert "_condition" not in sub.__dict__         # owned-guard: dynamic
     assert "_threshold_state" not in sub.__dict__   # owned-guard: dynamic
@@ -359,16 +361,15 @@ def test_hand_back_restores_watcher_value():
 
 def test_preconfigure_watcher_value_moves_into_row():
     """A watcher adopted before the mirror is live keeps its value in its
-    dict; registering the subsystem moves it into the row."""
+    dict; configure() registering the subsystem moves it into the row."""
     from engine.appc import effect_queue as eq
     from engine.appc.float_range_watcher import FloatRangeWatcher
-    nc.reset()
+    nc._unconfigure()
     sub = ShipSubsystem("EarlyWatch")
     w = FloatRangeWatcher(0.625)
     sub._condition_watcher = w
     assert w.__dict__["_value"] == 0.625
     nc.configure({})
-    nc.register(sub, "Subsystem")
     assert "_value" not in w.__dict__
     assert _watch_row(sub, eq.WATCH_CONDITION) == (0, 0.625)
     assert w._value == 0.625

@@ -480,7 +480,7 @@ class _K2Kinds:
 def test_a_k2_build_with_asks_fails_the_self_check(monkeypatch):
     """A K2 kernel with any record kind but DONE is a stale build: configure
     raises naming it."""
-    nc.reset()
+    nc._unconfigure()
     stale = dict(_h.combat_k2_kinds(), ASK=5)
     monkeypatch.setattr(nc, "_h", _K2Kinds(_h, stale))
     with pytest.raises(RuntimeError, match="self-check.*K2"):

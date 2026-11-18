@@ -130,6 +130,7 @@ def test_a_call_while_the_context_is_in_use_counts_reentrant():
 
 
 def test_unconfigured_call_runs_python_uncounted():
+    nc._unconfigure()
     _ship_, sensor = _ship()
     assert not nc._enabled
     sensor.SetCondition(3.0)

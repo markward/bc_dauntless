@@ -339,7 +339,8 @@ def test_exception_mid_session_matches(where):
 def test_reset_mid_session_matches():
     """A native_combat.reset() run by the session body (its no-fire log
     line): the queue's session is closed already, so the session's end
-    delivers nothing, and the compute stack is empty."""
+    delivers nothing, and the compute stack is empty. The mirror stays live
+    (Stage 7a: reset() never turns it off)."""
     def act(w, mp):
         _failing_delivery(mp)
         mp.setattr(sys, "stderr", _RaisingStderr(nc.reset))
@@ -348,7 +349,7 @@ def test_reset_mid_session_matches():
     run = _pair(_world(), act)
     out, stack, enabled = _result(run)[0]
     assert out == (("str", "returned"),)
-    assert stack == [] and enabled == ("bool", False)
+    assert stack == [] and enabled == ("bool", True)
     # reset() closed the session: nothing it would deliver was delivered.
     assert run["effects"]["effect_queue"]["failed"] == 0
 

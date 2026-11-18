@@ -79,6 +79,8 @@ def _make_scene(native_on=True):
     if native_on:
         nc.configure({})
         assert nc._enabled
+    else:
+        nc._unconfigure()       # before the first configure(): no rows yet
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_part_slots")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -505,7 +507,11 @@ class _Recorder:
         return getattr(self._real, name)
 
 
-def test_switch_off_pushes_nothing(monkeypatch):
+def test_before_configure_pushes_nothing(monkeypatch):
+    """Ships built before the first configure() have no rows (Stage 7a
+    D1): no part-slot, mount-order, pose or severance write reaches the
+    mirror. The stale-ship sweep may still ask which ships are stale (a
+    read: none, with no row)."""
     bop, galaxy = _make_scene(native_on=False)
     try:
         extra = ss.ShipSubsystem("Extra")
@@ -534,7 +540,8 @@ def test_switch_off_pushes_nothing(monkeypatch):
         # collision step is the only path since stage 1 closed), so its
         # pushes are expected here; every other push must stay silent.
         assert [n for n in rec.names
-                if not n.startswith("combat_coll_")] == []
+                if not n.startswith("combat_coll_")
+                and n != "combat_part_stale_ships"] == []
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
 

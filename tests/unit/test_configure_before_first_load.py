@@ -224,7 +224,7 @@ def test_host_run_tears_down_when_sdk_setup_raises():
 def test_setup_sdk_leaves_the_mirror_live():
     """A harness or bake tool that calls only setup_sdk() loads its first
     mission with the mirror live (no GameLoop needed)."""
-    nc.reset()
+    nc._unconfigure()
     assert not nc._enabled
     mh.setup_sdk()
     assert nc._enabled

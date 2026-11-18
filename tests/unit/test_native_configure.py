@@ -8,7 +8,11 @@ App layer Stage 3b deleted: tests/unit/test_switch_deleted.py).
 * A stale build (a missing binding) or a failed self-check raises at
   ``configure()`` instead of quietly leaving native off (M10).
 * The per-test reset in tests/conftest.py leaves the mirror live (R1).
-* A fire-control call before configure() makes the mirror live itself.
+* Configure-first (Stage 7a): `reset()` keeps the mirror live, so a test of
+  configure()'s failures goes back to the unconfigured state with the
+  test-only `_unconfigure()` (every row forgotten first). The tests of a
+  fire-control call before configure() went with the pre-configure load
+  (spec 2026-11-17-native-app-stage7a-configure-first-design.md §2).
 
 No local reset fixture on purpose: the conftest test needs to see exactly
 what the autouse reset left.
@@ -45,7 +49,7 @@ class _Without:
 
 
 def test_missing_binding_raises_at_configure(monkeypatch):
-    nc.reset()
+    nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Without(_h, "combat_k1_begin_tractor"))
     assert not nc.available()
     with pytest.raises(RuntimeError,
@@ -76,7 +80,7 @@ def test_each_subsystem_stage_binding_is_required(monkeypatch, name):
     before the articulation step went native (Stage 3c Task 12) lacks its
     state bindings: configure() names the stale build instead of the first
     stage failing."""
-    nc.reset()
+    nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Without(_h, name))
     assert name in nc.missing_bindings()
     with pytest.raises(RuntimeError, match="stale build.*" + name):
@@ -94,7 +98,7 @@ def test_each_k1_binding_is_required(monkeypatch, name):
     """Final review I1: a .so from before fire control went native only
     lacks the SDK-route and walk-offset bindings; configure() names it
     instead of the first shot failing."""
-    nc.reset()
+    nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Without(_h, name))
     assert name in nc.missing_bindings()
     with pytest.raises(RuntimeError, match="stale build.*" + name):
@@ -119,19 +123,19 @@ def test_k1_record_shape_is_checked(monkeypatch):
     """Final review I1: a kernel with record kinds besides DONE (a build
     from before the Python copy was deleted: RUN_PYTHON, ASK, ...) fails
     the self-check, naming the kinds."""
-    nc.reset()
+    nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Kinds(_h, {"DONE": 0, "RUN_PYTHON": 1}))
     with pytest.raises(RuntimeError, match="self-check.*RUN_PYTHON"):
         nc.configure({})
     assert not nc._enabled
-    nc.reset()
+    nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Kinds(_h, {"DONE": 0}))
     nc.configure({})
     assert nc._enabled
 
 
 def test_failed_self_check_raises(monkeypatch):
-    nc.reset()
+    nc._unconfigure()
     real = math.dist
     monkeypatch.setattr(math, "dist",
                         lambda a, b: math.nextafter(real(a, b), math.inf))
@@ -201,75 +205,4 @@ def test_tractors_are_native(monkeypatch):
         assert logged["tractor_start"] == 1, logged
         assert logged["tractor_walk"] == 5, logged
     finally:
-        w.close()
-
-
-# ── Fix round 1, I1: native from before the GameLoop exists ─────────────────
-
-def test_fire_control_before_configure_takes_the_native_path(monkeypatch):
-    """The host loads the mission (whose Initialize, handlers or mod scripts
-    may fire) before it builds the GameLoop that calls configure(). A
-    fire-control call in that window is native: it makes the mirror live
-    itself."""
-    from tests.helpers.k0_fight import World
-    w = World(monkeypatch, False, "before_configure")    # nc.reset() only
-    try:
-        assert not nc._enabled
-        g, v = w.ships["Galaxy"], w.ships["Vorcha"]
-        tube = g.GetTorpedoSystem().GetWeapon(0)
-        assert tube.CanFire() in (0, 1)
-        assert nc._enabled, "CanFire ran before the mirror was live"
-        logged = nc.counts()["k1_logged"]
-        assert logged["sdk_can_fire"] == 1, logged
-        nc.reset()
-        # StartFiring is one C body (Stage 5b Task 3): its session is seen
-        # by the kernel's count, not through a patch of
-        # native_combat.k1_system (B3). With the mirror off the prescan
-        # falls back (counted), and the old body's session goes live.
-        assert not nc._enabled
-        g.GetPhaserSystem().StartFiring(v)
-        assert nc.counts()["k1_records"] == 1
-        assert nc.counts()["fire_fallbacks"]["prescan_disabled"] == 1
-        assert nc._enabled and nc.fire_control_native()
-    finally:
-        w.close()
-
-
-def test_torpedo_start_firing_before_configure_fires(monkeypatch):
-    """Final review I2: StartFiring is itself a fire-control entry. A
-    torpedo system's StartFiring(None) before configure() makes the mirror
-    live and launches -- not a session over unpushed rows that loses the
-    shot (k1_no_fire not_k1_system). No sensor query on the way to make the
-    mirror live by a side effect (the phaser case above has can_detect)."""
-    from tests.helpers.k0_fight import World
-    w = World(monkeypatch, False, "before_configure_torp")
-    try:
-        assert not nc._enabled
-        torps = w.ships["Galaxy"].GetTorpedoSystem()
-        torps.StartFiring(None)
-        assert nc._enabled, "StartFiring ran before the mirror was live"
-        counts = nc.counts()
-        assert not any(counts["k1_no_fire"].values()), counts["k1_no_fire"]
-        logged = counts["k1_logged"]
-        assert logged["dumb_launch"] + logged["tube_launch"] > 0, logged
-    finally:
-        w.close()
-
-
-def test_fire_control_before_configure_raises_without_the_module(
-        monkeypatch):
-    """The same window with a stale build: the first fire-control call
-    raises, naming the binding, instead of quietly running Python."""
-    from tests.helpers.k0_fight import World
-    w = World(monkeypatch, False, "before_configure_stale")
-    try:
-        tube = w.ships["Galaxy"].GetTorpedoSystem().GetWeapon(0)
-        monkeypatch.setattr(nc, "_h", _Without(_h, "combat_k1_begin_tractor"))
-        with pytest.raises(RuntimeError,
-                           match="stale build.*combat_k1_begin_tractor"):
-            tube.CanFire()
-        with pytest.raises(RuntimeError, match="stale build"):
-            nc.fire_control_native()
-    finally:
-        monkeypatch.setattr(nc, "_h", _h)
         w.close()

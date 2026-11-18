@@ -171,19 +171,15 @@ def test_a_row_flagged_unrepresentable_max_raises_as_float_does():
         assert s.IsDisabled() == 1  # 50 <= 0.5 x 100
 
 
-def test_a_max_written_while_the_mirror_was_off_is_the_bags():
-    """The Property row is not read: a SetMaxCondition while the mirror is
-    off never reaches it (push_property tests `_enabled`), so the row is
-    stale once the mirror is back on without a resync. The data bag is
-    what the body read."""
+def test_a_max_the_row_does_not_hold_is_the_bags():
+    """The Property row is not read: with the row made stale by hand (a
+    write the engine never makes: every SetMaxCondition pushes), the data
+    bag is what the body read."""
     p = _prop(300.0)
     s = _subsystem(ShipSubsystem, p, (100.0, 50.0, 0.5))
     h = p.__dict__["_nslot"]
-    nc._enabled = False
-    try:
-        p.SetMaxCondition(40.0)
-    finally:
-        nc._enabled = True
+    p.SetMaxCondition(40.0)
+    _h.combat_set_f(h, nc._fid("MaxCondition"), 300.0)
     assert float(_h.combat_dump(h)["MaxCondition"]) == 300.0   # stale row
     assert s.GetMaxCondition() == 40.0
     _assert_all(s, "stale row")

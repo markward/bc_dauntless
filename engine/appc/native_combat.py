@@ -28,11 +28,15 @@ mirrored instead by their own TABLE, kept in ``projectiles._active`` order
 Rows live exactly as long as their Python object: ``register`` in
 ``__init__``, unregistered by the object's ``weakref.finalize`` -- recorded
 there and freed at the next drain point (``drain``: no row is freed while a
-kernel computes). Objects are
-registered whenever the bindings are built, even before ``configure()``;
-nothing is PUSHED until it has run, and then it resyncs every row.
+kernel computes). An object has a row only while its row is pushed (native
+App layer Stage 7a, D1; our design): one registered before the first
+``configure()`` (``import App`` builds two; platform: configure() cannot
+run inside that import) gets none until configure() gives it one, handles
+first, then pushes, sets first. So no reader tests whether the mirror is
+live. ``reset()`` (tests) keeps it live.
 
-``configure()`` (called by ``GameLoop.__init__``) makes the mirror live and
+``configure()`` (``tools/mission_harness.setup_sdk``, before the first
+load; ``GameLoop.__init__`` again, idempotent) makes the mirror live and
 reads the audit (fire control native only, spec
 docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
 
@@ -105,8 +109,8 @@ _k2_steps = {"k2_present_python": 0, "k2_present_gone": 0}
 # The drain's native presentation constants as last sent
 # (combat_k2_present_constants): (intensity, default radius), None unsent.
 _k2_present_sent = [None]
-# handle -> object, for resync and the audit. Weak: the row's lifetime is the
-# object's, and its finalizer unregisters the row.
+# handle -> object, for the audit and forget_rows. Weak: the row's lifetime
+# is the object's, and its finalizer unregisters the row.
 _registry: "weakref.WeakValueDictionary[int, object]" = weakref.WeakValueDictionary()
 _field_ids: dict = {}
 _kind_ids: dict = {}
@@ -386,11 +390,16 @@ def configure(environ: Mapping[str, str] = os.environ) -> None:
     (module docstring). Raises RuntimeError when the bindings are missing or
     stale (naming every missing one) or the self-check fails (naming what
     differed): no kernel has another copy to fall back to (M2, M10). The
-    audit does not excuse it."""
+    audit does not excuse it.
+
+    Every call pushes the mirror's own state again (the globals, which carry
+    the player and the articulation override, every rig and the part
+    generation): a test's combat_clear empties them, and a repeat push of
+    what the mirror holds changes nothing (Stage 7a §2.3; our design)."""
     global _audit
     audit = environ.get("DAUNTLESS_NATIVE_AUDIT") == "1"
-    # The audit is on only once the mirror is live: auditing rows that were
-    # never pushed would record every field of every row, every tick.
+    # The audit is on only once every row is pushed: auditing rows that
+    # were never pushed would record every field of every row, every tick.
     _audit = False
     _go_live()
     _audit = audit
@@ -398,12 +407,12 @@ def configure(environ: Mapping[str, str] = os.environ) -> None:
 
 def _go_live() -> None:
     """The mirror live: every binding present, the self-check passed, every
-    registered row resynced. Raises RuntimeError otherwise (configure's
-    message). A no-op once live. Leaves the audit alone: configure()'s."""
+    object registered before it given its row (_register_pending), and the
+    mirror's own state pushed. Raises RuntimeError otherwise (configure's
+    message), changing nothing. Leaves the audit alone: configure()'s."""
     global _enabled
     missing = missing_bindings()
     if missing:
-        _disable("bindings missing")
         if _h is None:
             raise RuntimeError(
                 "native combat: the _dauntless_host module did not import; "
@@ -413,6 +422,7 @@ def _go_live() -> None:
             "native combat: stale build, missing bindings: %s; fire control "
             "is native only -- rebuild (cmake --build build -j)"
             % ", ".join(missing))
+    rows = ()
     if not _enabled:
         key = _self_check_key()
         if not _self_check_passed_for(key):
@@ -423,7 +433,11 @@ def _go_live() -> None:
                     "native only" % reason)
             _self_check_passed[:] = key
         _enabled = True
-        resync()
+        rows = _register_pending()
+    push_globals()
+    push_all_rigs()
+    _h.combat_set_part_gen(_part_gen)
+    _push_pending(rows)
 
 
 # The self-check's verdict for the exact objects it compared: the bindings
@@ -482,12 +496,30 @@ def audit_enabled() -> bool:
     return _audit
 
 
-def reset() -> None:
+def _unconfigure() -> None:
+    """Tests only: back to the state before the first configure(), so a test
+    can reach configure()'s failure paths and the deferred registration
+    (Stage 7a §2.3). Every row is forgotten first (forget_rows, then the
+    mirror cleared): an object has a row only while the mirror is live."""
     global _enabled, _audit
+    forget_rows()
+    if available():
+        _h.combat_clear()
+    _profiles.clear()           # their rows went with the clear
+    _profile_sets.clear()
+    _enabled = False
+    _audit = False
+
+
+def reset() -> None:
+    """Counts, caches and open kernel sessions cleared, for a test (nothing
+    in the engine calls it). The mirror stays live and every row with it
+    (Stage 7a §2.3): only `_unconfigure` (tests) goes back before
+    configure()."""
+    global _audit
     if hasattr(_h, "aitree_roster_no_row"):
         from engine.appc import ai_driver
         ai_driver.reset_roster_refusals()
-    _enabled = False
     _audit = False
     for k in _k1_no_fire_py:
         _k1_no_fire_py[k] = 0
@@ -584,8 +616,7 @@ def reset() -> None:
         for k in range(len(_COMPUTE_HOME)):
             _h.combat_compute_take(k)
     # Pending frees apply to the mirror they were recorded against, before
-    # a test's combat_clear rebuilds it; queued pushes go (the mirror is
-    # off now).
+    # a test's combat_clear rebuilds it; queued pushes apply too.
     drain()
     _k1_compute.clear()
     # Kernel M's driver (its switch, counts and class watch). Imported here,
@@ -724,8 +755,10 @@ def counts() -> dict:
 
 
 def _disable(reason: str) -> str:
-    global _enabled
-    _enabled = False
+    """A self-check failure's `reason`. The mirror is not touched: the
+    check runs only before the first configure() (or a test's direct call),
+    and a live mirror's rows stay live (Stage 7a §2.2: an object has a row
+    only while the mirror is live)."""
     return reason
 
 
@@ -733,9 +766,9 @@ def _self_check():
     """Compare the native primitives with THIS interpreter's Python on fixed
     seeded inputs. The native math.dist is CPython 3.11.15's, ported; another
     interpreter may round differently, and then native cannot run (configure
-    raises with this reason). Returns the reason, with the mirror left off,
-    or None. Inputs stay finite: a non-finite drift/freq/seed makes the
-    Python density raise where native returns NaN."""
+    raises with this reason). Returns the reason, or None; the mirror is
+    left as it was. Inputs stay finite: a non-finite drift/freq/seed makes
+    the Python density raise where native returns NaN."""
     if not available():
         return _disable("native combat bindings missing: %s"
                         % ", ".join(missing_bindings()))
@@ -943,15 +976,14 @@ class NativeField:
         if tr is not None and type(value) not in tr:
             self._validate(value)
         obj.__dict__[self._name] = value
-        if _enabled:
-            h = obj.__dict__.get("_nslot")
-            if h is not None:
-                if _get_ident() != _MAIN_IDENT:
-                    _queue_push(obj, _repush_native, self, self._name)
-                elif self._scalar is None:
-                    self._push(obj, h, value)
-                else:
-                    self._push_scalar(obj, h, value)
+        h = obj.__dict__.get("_nslot")
+        if h is not None:
+            if _get_ident() != _MAIN_IDENT:
+                _queue_push(obj, _repush_native, self, self._name)
+            elif self._scalar is None:
+                self._push(obj, h, value)
+            else:
+                self._push_scalar(obj, h, value)
 
     def _validate(self, value):
         """`value` if the row can hold it (by _encode's rules, int64 range
@@ -1070,14 +1102,13 @@ def _hexes(values) -> tuple:
 
 class OwnedField(NativeField):
     """A scalar the C++ mirror row OWNS (native App layer Stage 3a; our
-    design). While the object has a row and the mirror is enabled, the row is
+    design). While the object has a row, the row is
     the only copy: a read is combat_get_scalar, a write pushes and stores
     nothing in __dict__, so a value C++ writes (the native subsystem stage)
     is what Python sees. With no row it is a plain __dict__ attribute
-    (AttributeError if never set); with the mirror switched off while the
-    row lives, a write goes to the dict and a read is the dict's value, else
-    the row's (_off_row). `register` moves a value set earlier into the
-    row; `hand_back_owned` (forget_rows) moves it back out before the rows
+    (AttributeError if never set). An object has a row only while the
+    mirror is live (Stage 7a D1). `register` moves a value set earlier into
+    the row; `hand_back_owned` (forget_rows) moves it back out before the rows
     are cleared. Off the main thread a write is queued with its value (a
     main-thread read sees it after the next drain). A write is validated
     first, as NativeField's (Stage 3e): a value the row cannot hold raises
@@ -1089,17 +1120,16 @@ class OwnedField(NativeField):
         if obj is None:
             return self
         d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                fast = self._fast
-                if fast is None:
-                    fast = self._fast = (
-                        _fid(self._key), _push_code(self._scalar))
-                try:
-                    return _h.combat_get_scalar(h, fast[0], fast[1])
-                except ValueError:
-                    pass            # a stale handle: the dict copy, if any
+        h = d.get("_nslot")
+        if h is not None:
+            fast = self._fast
+            if fast is None:
+                fast = self._fast = (
+                    _fid(self._key), _push_code(self._scalar))
+            try:
+                return _h.combat_get_scalar(h, fast[0], fast[1])
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
         try:
             return d[self._name]
         except KeyError:
@@ -1112,10 +1142,10 @@ class OwnedField(NativeField):
         self._store(obj, value)
 
     def _store(self, obj, value) -> None:
-        """A validated value into the row, the queue, or (no row, or the
-        mirror off) the dict."""
+        """A validated value into the row, the queue, or (no row) the
+        dict."""
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is None:
             d[self._name] = value
         elif _get_ident() != _MAIN_IDENT:
@@ -1124,24 +1154,11 @@ class OwnedField(NativeField):
             self._push_scalar(obj, h, value)
 
     def _off_row(self, d):
-        """A read the dict cannot answer. With the mirror switched off (a
-        reset) while the object's row lives on, the row still holds the
-        value: it is the only copy until forget_rows hands it back
-        (Stage 3b; a value written while off is in the dict and wins). Our
-        design: reading the row beats losing the value, and matches the
-        rule that the row owns it while it lives. Otherwise AttributeError,
-        as a missing attribute."""
-        h = d.get("_nslot")
-        if h is not None and not _enabled:
-            try:
-                return self._row_value(d, h)
-            except ValueError:
-                pass                # stale: nothing to read
+        """A read neither the row nor the dict can answer (no row, or a
+        stale one, and never set): AttributeError, as a missing attribute.
+        An object has a row only while the mirror is live (Stage 7a D1), so
+        no row outlives a mirror switched off."""
         raise AttributeError(self._name) from None
-
-    def _row_value(self, d, h):
-        """What a read with the mirror on returns from row `h`."""
-        return self._read(h)
 
     def _read(self, h):
         """The field's value as the row holds it (ValueError: stale)."""
@@ -1152,8 +1169,8 @@ class OwnedField(NativeField):
 
     def _hand_back(self, obj, h) -> None:
         """hand_back_owned for this field: the row's value into __dict__. A
-        name already in the dict stays (the newer value: the mirror was off
-        when it was written). ValueError: a stale handle."""
+        name already in the dict stays (none is while the row lives:
+        registration moved it in, _release). ValueError: a stale handle."""
         d = obj.__dict__
         if self._name not in d:
             d[self._name] = self._read(h)
@@ -1295,7 +1312,7 @@ class PreprocessStatusField(OwnedScalar):
 def _push_owned_queued(obj, arg) -> None:
     field, value = arg
     h = obj.__dict__.get("_nslot")
-    if _enabled and h is not None:
+    if h is not None:
         field._push_scalar(obj, h, value)
     else:
         obj.__dict__[field._name] = value
@@ -1313,9 +1330,8 @@ def _owned_fields_of(cls) -> tuple:
 
 def hand_back_owned(obj) -> None:
     """Read every owned field of `obj` from its row into its __dict__, for a
-    row about to be freed or forgotten. A name already in the dict stays (it
-    is the newer value: the mirror was off when it was written). The
-    watchers the object adopted hand their `_value` back too."""
+    row about to be freed or forgotten. A name already in the dict stays.
+    The watchers the object adopted hand their `_value` back too."""
     d = obj.__dict__
     h = d.get("_nslot")
     if h is None:
@@ -1330,8 +1346,8 @@ def hand_back_owned(obj) -> None:
 
 class _OwnedAggregate(OwnedField):
     """An OwnedField that is a list or set (native App layer Stage 3a; our
-    design): the row is the only copy while it lives; with no row, or the
-    mirror off, it is a plain __dict__ attribute. A subclass supplies
+    design): the row is the only copy while it lives; with no row it is a
+    plain __dict__ attribute. A subclass supplies
     `_validate(value)` (Stage 3e: the value to store, or TypeError for one
     the row cannot hold, raised at the assignment with or without a row,
     before anything is written; the default takes every value), `_read(h)`
@@ -1343,13 +1359,12 @@ class _OwnedAggregate(OwnedField):
         if obj is None:
             return self
         d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                try:
-                    return self._read_view(h)
-                except ValueError:
-                    pass            # a stale handle: the dict copy, if any
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                return self._read_view(h)
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
         try:
             return d[self._name]
         except KeyError:
@@ -1370,9 +1385,6 @@ class _OwnedAggregate(OwnedField):
 
     def _read_view(self, h):
         return self._read(h)
-
-    def _row_value(self, d, h):
-        return self._read_view(h)
 
     def audit(self, value, row) -> bool:
         return True     # the row is the only copy: nothing to compare
@@ -1447,7 +1459,7 @@ class OwnedFloatList(_OwnedAggregate):
         except (TypeError, ValueError, OverflowError) as e:
             raise _cannot_hold(self, value, e) from None
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is not None:
             if _get_ident() != _MAIN_IDENT:
                 _queue_push(obj, _set_at_queued, (self, index, value),
@@ -1502,7 +1514,7 @@ class OwnedRampField(_OwnedAggregate):
         except (TypeError, ValueError, OverflowError) as e:
             raise _cannot_hold(self, value, e) from None
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is not None:
             if _get_ident() != _MAIN_IDENT:
                 _queue_push(obj, _set_at_queued, (self, index, value),
@@ -1648,29 +1660,20 @@ class OwnedRef(_OwnedRefKind):
         if obj is None:
             return self
         d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                try:
-                    t = _h.combat_get_ref(h, self._id())
-                except ValueError:
-                    t = REF_UNREPRESENTABLE  # stale: the dict copy, if any
-                if t >= 0:
-                    return _registry.get(t)
-                if t == REF_NONE:
-                    return None
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                t = _h.combat_get_ref(h, self._id())
+            except ValueError:
+                t = REF_UNREPRESENTABLE  # stale: the dict copy, if any
+            if t >= 0:
+                return _registry.get(t)
+            if t == REF_NONE:
+                return None
         try:
             return d[self._name]
         except KeyError:
             return self._off_row(d)
-
-    def _row_value(self, d, h):
-        t = _h.combat_get_ref(h, self._id())
-        if t >= 0:
-            return _registry.get(t)
-        if t == REF_NONE:
-            return None
-        raise ValueError("unnamed: the dict copy is missing")
 
     def _write(self, obj, h, value) -> None:
         t = REF_NONE if value is None else _handle_of(value, self._target)
@@ -1693,8 +1696,6 @@ class OwnedRef(_OwnedRefKind):
         d.pop(self._keep, None)     # __dict__[name] holds it from here
         if t == REF_UNREPRESENTABLE:
             return                  # the referent is in __dict__ already
-        if not _enabled and self._name in d:
-            return                  # written while the mirror was off
         d[self._name] = None if t == REF_NONE else _registry.get(t)
 
     def _release(self, obj, h) -> None:
@@ -1740,27 +1741,21 @@ class OwnedRefList(_OwnedRefKind):
         if obj is None:
             return self
         d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                try:
-                    ids = _h.combat_get_ids(h, self._id())
-                except ValueError:
-                    pass            # a stale handle: the dict copy, if any
-                else:
-                    if not ids or (self._side in d
-                                   and REF_UNREPRESENTABLE not in ids):
-                        self._tidy(d, ids)
-                    return self._members(ids, d.get(self._side, ()))
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                ids = _h.combat_get_ids(h, self._id())
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
+            else:
+                if not ids or (self._side in d
+                               and REF_UNREPRESENTABLE not in ids):
+                    self._tidy(d, ids)
+                return self._members(ids, d.get(self._side, ()))
         try:
             return d[self._name]
         except KeyError:
             return self._off_row(d)
-
-    def _row_value(self, d, h):
-        ids = _h.combat_get_ids(h, self._id())
-        self._tidy(d, ids)
-        return self._members(ids, d.get(self._side, ()))
 
     def _tidy(self, d, ids) -> None:
         """A kernel cleared the list (K1's and K2's StopFiring write an
@@ -1881,7 +1876,7 @@ class _OwnedValue(_OwnedAggregate):
     3c, spec section 4.1; our design): a value of the wrong shape raises
     TypeError at the assignment, with or without a row, and changes nothing
     (before Stage 3e the 3a/3b aggregates dropped the object instead). With
-    a row the row is the only copy; with none, or the mirror off, it is a
+    a row the row is the only copy; with none it is a
     plain `__dict__` attribute holding the normalised value. A subclass
     supplies `_validate(value)` (the normalised value, or TypeError),
     `_read(h)` and `_write(h, value)`."""
@@ -1892,7 +1887,7 @@ class _OwnedValue(_OwnedAggregate):
     def __set__(self, obj, value) -> None:
         value = self._validate(value)
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is None:
             d[self._name] = value
         elif _get_ident() != _MAIN_IDENT:
@@ -1947,7 +1942,7 @@ class OwnedPoint(_OwnedValue):
     def _off_row(self, d):
         if self._optional and "_nslot" not in d:
             return None             # never set, no row: unset reads None
-        return super()._off_row(d)
+        raise AttributeError(self._name) from None
 
     def _read(self, h):
         f = self._fast
@@ -2060,9 +2055,8 @@ class OwnedOptFloat(OwnedOptTuple):
     a plain attribute's; ``del`` writes None, then clears the flag;
     forget_rows hands back the float or None, or nothing for an absent one.
     A write takes None or a number (not a string or bytes), stored as a
-    float; anything else raises TypeError at the setter. With no row, or
-    the mirror off, it is a plain __dict__ attribute (a ``del`` while off
-    reaches only the dict)."""
+    float; anything else raises TypeError at the setter. With no row it is
+    a plain __dict__ attribute (a ``del`` reaches only the dict)."""
 
     def __init__(self, key=None) -> None:
         super().__init__(1, key)
@@ -2112,7 +2106,7 @@ class OwnedOptFloat(OwnedOptTuple):
 
     def __delete__(self, obj) -> None:
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is None:
             try:
                 del d[self._name]
@@ -2165,7 +2159,7 @@ class NativeRefField(NativeField):
         if value is None:
             return REF_NONE
         t = _slot_of(value)
-        if t is None and self._lazy and _enabled and _is_property(value):
+        if t is None and self._lazy and _is_property(value):
             register(value, "Property")
             t = _slot_of(value)
         if t is None or (t >> _KIND_SHIFT) != _kind(self._target):
@@ -2191,7 +2185,7 @@ def _handle_of(value, target: str) -> int:
 
 
 # Bumped by every push of a ShipSubsystem._children list (an assignment,
-# push_field after an in-place append, a registration or resync). Our design:
+# push_field after an in-place append, a registration). Our design:
 # native_render_feed's glow item re-checks a controller's region classes
 # when it moved since the controller's last check, because render_feed.cc
 # walks an aggregate's LIVE children with the stock IsDisabled/IsDestroyed
@@ -2324,13 +2318,12 @@ class NativeOptionalField(NativeField):
             del obj.__dict__[self._name]
         except KeyError:
             raise AttributeError(self._name) from None
-        if _enabled:
-            h = obj.__dict__.get("_nslot")
-            if h is not None:
-                if _get_ident() != _MAIN_IDENT:
-                    _queue_push(obj, _repush_absent, self, self._name)
-                else:
-                    self._push(obj, h, self._absent)
+        h = obj.__dict__.get("_nslot")
+        if h is not None:
+            if _get_ident() != _MAIN_IDENT:
+                _queue_push(obj, _repush_absent, self, self._name)
+            else:
+                self._push(obj, h, self._absent)
 
 
 class TruthField(NativeField):
@@ -2339,7 +2332,7 @@ class TruthField(NativeField):
     pushes ``1 if value else 0``, and only when that bit changes -- SetTarget
     runs on every AI walk with the same target. A write keeping the bit
     stores the value and pushes nothing (the row holds the bit of the value
-    it replaces). Register and resync push unconditionally (_push_all)."""
+    it replaces). Registration pushes unconditionally (_push_all)."""
 
     def __init__(self, key=None) -> None:
         super().__init__(bool, key)
@@ -2378,7 +2371,7 @@ class NativeClassDefault(NativeOptionalField):
 
 def _repush_absent(obj, field) -> None:
     h = obj.__dict__.get("_nslot")
-    if _enabled and h is not None and field._name not in obj.__dict__:
+    if h is not None and field._name not in obj.__dict__:
         field._push(obj, h, field._absent)
 
 
@@ -2514,8 +2507,8 @@ class AngularSpaceField(OwnedScalar):
     flag ``_angular_space_set`` 0. Any write sets the flag (mirror.cc
     set_i, so a native write is a write too); ``del`` writes 1 back, then
     clears it. forget_rows hands back the exact int, or nothing for an
-    absent one. With no row, or the mirror off, it is a plain __dict__
-    attribute (a ``del`` while off reaches only the dict)."""
+    absent one. With no row it is a plain __dict__ attribute (a ``del``
+    reaches only the dict)."""
 
     def __init__(self) -> None:
         super().__init__(int)
@@ -2534,13 +2527,12 @@ class AngularSpaceField(OwnedScalar):
         if obj is None:
             return self
         d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                try:
-                    return self._read(h)
-                except ValueError:
-                    pass            # a stale handle: the dict copy, if any
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                return self._read(h)
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
         try:
             return d[self._name]
         except KeyError:
@@ -2561,7 +2553,7 @@ class AngularSpaceField(OwnedScalar):
 
     def __delete__(self, obj) -> None:
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is None:
             try:
                 del d[self._name]
@@ -2582,7 +2574,7 @@ class AngularSpaceField(OwnedScalar):
 
 def _delete_owned_queued(obj, field) -> None:
     h = obj.__dict__.get("_nslot")
-    if _enabled and h is not None:
+    if h is not None:
         try:
             field._delete_row(obj, h)
         except AttributeError:
@@ -2667,13 +2659,12 @@ class _MirroredMulti(NativeField):
     def __set__(self, obj, value) -> None:
         vals = self._values(value)
         obj.__dict__[self._name] = value
-        if _enabled:
-            h = obj.__dict__.get("_nslot")
-            if h is not None:
-                if _get_ident() != _MAIN_IDENT:
-                    _queue_push(obj, _repush_native, self, self._name)
-                else:
-                    self._push_values(obj, h, vals)
+        h = obj.__dict__.get("_nslot")
+        if h is not None:
+            if _get_ident() != _MAIN_IDENT:
+                _queue_push(obj, _repush_native, self, self._name)
+            else:
+                self._push_values(obj, h, vals)
 
     def _push(self, obj, h, value) -> None:
         self._push_values(obj, h, self._values(value))
@@ -2889,9 +2880,9 @@ class _OwnedMemo(_OwnedAggregate):
     """What EvalMemoField and ArityCacheField share. A subclass names its
     row slots (`_set_key`, then `_slots`: ((key, how), ...), how "i" or
     "ids") and `_entry(value)`: (held object, slot values) or None for no
-    entry; `_view(held, row values)` builds the read. With no row (or the
-    mirror off) the value sits in __dict__ as written (an entry) or is
-    absent (no entry)."""
+    entry; `_view(held, row values)` builds the read. With no row the
+    value sits in __dict__ as written (an entry) or is absent (no
+    entry)."""
 
     _total = True
     _set_key = ""
@@ -2914,13 +2905,12 @@ class _OwnedMemo(_OwnedAggregate):
         if obj is None:
             return self
         d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                try:
-                    return self._row_value(d, h)
-                except ValueError:
-                    pass            # a stale handle: the dict copy, if any
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                return self._row_value(d, h)
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
         try:
             return d[self._name]
         except KeyError:
@@ -2928,7 +2918,7 @@ class _OwnedMemo(_OwnedAggregate):
 
     def _store(self, obj, value) -> None:
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is None:
             if self._entry(value) is None:
                 d.pop(self._name, None)
@@ -3056,7 +3046,7 @@ class RootNodeList(_OwnedAggregate):
     did, so a member leaves when the next write drops it. The walk
     rewrites the row and the keep (aitree.cc store_root_keep, by the same
     rule) only when the list changed, so a settled walk writes nothing.
-    With no row (or the mirror off) the list sits in __dict__ as written;
+    With no row the list sits in __dict__ as written;
     forget_rows hands it back as a list; a pickle carries the list."""
 
     def __init__(self, ids_key: str, set_key: str) -> None:
@@ -3207,15 +3197,14 @@ def push_watch_value(weapon, value) -> None:
     row's `_watch_value`, the old value of K0's WATCH entry (combat fire
     events Task 4), which OWNS the value while the row lives (Stage 3b,
     charge_watcher_row_value)."""
-    if _enabled:
-        h = weapon.__dict__.get("_nslot")
-        if h is not None:
-            if _off_main():     # the watcher's value at the drain
-                _queue_push(weapon, _push_watch_value_of_arg, None,
-                            "_watch_value")
-                return
-            _call(weapon, _h.combat_set_f, h, _fid("_watch_value"),
-                  float(value))
+    h = weapon.__dict__.get("_nslot")
+    if h is not None:
+        if _off_main():     # the watcher's value at the drain
+            _queue_push(weapon, _push_watch_value_of_arg, None,
+                        "_watch_value")
+            return
+        _call(weapon, _h.combat_set_f, h, _fid("_watch_value"),
+              float(value))
 
 
 def _push_watch_value_of_arg(weapon, _arg) -> None:
@@ -3238,8 +3227,8 @@ def _push_watch_value_of(weapon) -> None:
 # battery watchers): once the weapon's row holds `_watch_value`, the adopted
 # watcher keeps no `_value` of its own; FloatRangeWatcher._value reads and
 # writes the row (float_range_watcher._WatchedValue), so K0's watcher line,
-# a row write, is what Python reads. With no row, the mirror off or off the
-# main thread, the watcher keeps its own copy.
+# a row write, is what Python reads. With no row or off the main thread,
+# the watcher keeps its own copy.
 
 def _charge_row(w):
     """The live row handle of the weapon whose adopted charge watcher `w`
@@ -3270,8 +3259,8 @@ def charge_watcher_row_value(w):
 def set_charge_watcher_row_value(w, value) -> bool:
     """Write an adopted charge watcher's `_value` into its weapon's row:
     True when the row took it, False when the watcher keeps it in its own
-    dict (not adopted, mirror off, off the main thread, no row)."""
-    if not _enabled or _off_main():
+    dict (not adopted, off the main thread, no row)."""
+    if _off_main():
         return False
     h = _charge_row(w)
     if h is None:
@@ -3290,7 +3279,7 @@ def _own_charge_value(weapon, w) -> None:
     (_push_watch_value_of) owns it then (3a's rule, our design)."""
     if _off_main():
         return
-    if _enabled and "_nslot" in weapon.__dict__:
+    if "_nslot" in weapon.__dict__:
         wd = getattr(w, "__dict__", None)
         if wd is not None:
             wd.pop("_value", None)
@@ -3416,8 +3405,6 @@ def push_cond_watch(sub, which) -> None:
     own copy goes, and FloatRangeWatcher._value reads and writes the row
     (cond_watch_row_value), so the native chain's write is what Python
     reads, with no copy back."""
-    if not _enabled:
-        return
     h = sub.__dict__.get("_nslot")
     if h is None:
         return
@@ -3469,9 +3456,9 @@ def cond_watch_row_value(w) -> float:
 def set_cond_watch_row_value(w, value: float) -> bool:
     """Write an adopted condition watcher's `_value` into its subsystem's
     row: True when the row took it, False when the watcher keeps it in its
-    own dict (not adopted, mirror off, off the main thread, no row, a value
-    float() refuses)."""
-    if not _enabled or _off_main():
+    own dict (not adopted, off the main thread, no row, a value float()
+    refuses)."""
+    if _off_main():
         return False
     hv = _cond_row(w)
     if hv is None:
@@ -3498,14 +3485,13 @@ def _hand_back_cond_value(w) -> None:
 
 def push_cond_watch_value(sub, which, value) -> None:
     """An owned condition watcher committed `value` (_update_queued)."""
-    if _enabled:
-        h = sub.__dict__.get("_nslot")
-        if h is not None:
-            if _off_main():     # the watcher's state at the drain
-                _queue_push(sub, push_cond_watch, which, "cond_watch")
-                return
-            _call(sub, _h.combat_set_f, h,
-                  _fid(_COND_WATCH_SLOTS[which][2]), value)
+    h = sub.__dict__.get("_nslot")
+    if h is not None:
+        if _off_main():     # the watcher's state at the drain
+            _queue_push(sub, push_cond_watch, which, "cond_watch")
+            return
+        _call(sub, _h.combat_set_f, h,
+              _fid(_COND_WATCH_SLOTS[which][2]), value)
 
 
 class CondWatcherField:
@@ -3590,7 +3576,7 @@ class MountSlotField:
         d = obj.__dict__
         old = d.get(self._name)
         d[self._name] = value
-        if _enabled and old is not value:
+        if old is not value:
             push_mount_order(obj)
 
 
@@ -3601,7 +3587,7 @@ class NativeMountRefField(NativeRefField):
     def __set__(self, obj, value) -> None:
         old = obj.__dict__.get(self._name)
         NativeRefField.__set__(self, obj, value)
-        if _enabled and old is not value:
+        if old is not value:
             push_mount_order(obj)
 
 
@@ -3637,8 +3623,8 @@ class OwnedPoseMap(_OwnedAggregate):
     not a mapping of str names to 3x3 + 3 number poses (and, for
     transitions, a state of articulated_part.STATES and two numbers) raises
     TypeError and changes nothing; None is "absent". With no row (a row-less
-    ship: an articulation refusal since Stage 3e Task 6) or the mirror off,
-    it is a plain __dict__ attribute holding the normalised dict;
+    ship: an articulation refusal since Stage 3e Task 6) it is a plain
+    __dict__ attribute holding the normalised dict;
     registration moves it into the row, a row about to be freed hands it
     back (hand_back_owned).
     A poses write also re-derives the ship's has_posed_parts flag and pose
@@ -3682,19 +3668,14 @@ class OwnedPoseMap(_OwnedAggregate):
         if obj is None:
             return self
         d = obj.__dict__
-        if _enabled:
-            h = d.get("_nslot")
-            if h is not None:
-                try:
-                    v = self._read(h)
-                except ValueError:
-                    v = d.get(self._name)   # a stale handle: the dict copy
-            else:
-                v = d.get(self._name)
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                v = self._read(h)
+            except ValueError:
+                v = d.get(self._name)   # a stale handle: the dict copy
         else:
             v = d.get(self._name)
-            if v is None and d.get("_nslot") is not None:
-                return self._off_row(d)
         if v is None:
             raise AttributeError(self._name)
         return _MappingProxy(v)
@@ -3702,7 +3683,7 @@ class OwnedPoseMap(_OwnedAggregate):
     def __set__(self, obj, value) -> None:
         value = self._validate(value)
         d = obj.__dict__
-        h = d.get("_nslot") if _enabled else None
+        h = d.get("_nslot")
         if h is None:
             if value is None:
                 d.pop(self._name, None)
@@ -3810,7 +3791,7 @@ def art_poses(ship):
     common no-poses case); a row-less ship or a test double with a plain
     attribute reads its attribute."""
     d = getattr(ship, "__dict__", None)
-    if d is not None and _enabled:
+    if d is not None:
         h = d.get("_nslot")
         if h is not None and _owns_poses(type(ship)):
             try:
@@ -3824,7 +3805,7 @@ def art_transitions(ship):
     """`ship`'s in-flight transitions, {name: (pose0, state, u, duration)},
     or None: as art_poses."""
     d = getattr(ship, "__dict__", None)
-    if d is not None and _enabled:
+    if d is not None:
         h = d.get("_nslot")
         if h is not None and _owns_poses(type(ship)):
             try:
@@ -3866,10 +3847,9 @@ class HullBoxField(NativeField):
             del obj.__dict__[self._name]
         except KeyError:
             raise AttributeError(self._name) from None
-        if _enabled:
-            h = obj.__dict__.get("_nslot")
-            if h is not None:
-                self._push(obj, h, None)
+        h = obj.__dict__.get("_nslot")
+        if h is not None:
+            self._push(obj, h, None)
 
     @staticmethod
     def _parse(value):
@@ -4054,8 +4034,6 @@ def _owned_watch_state(sub, ws):
 def push_shield_watch(sub) -> None:
     """The generator's whole watcher state (_shield_watch_state): a watcher
     adopted or released, a check added or removed."""
-    if not _enabled:
-        return
     h = sub.__dict__.get("_nslot")
     if h is None:
         return
@@ -4080,8 +4058,6 @@ def _push_shield_watch_arg(sub, _arg) -> None:
 def push_shield_watch_values(sub) -> None:
     """An adopted watcher committed a value (FloatRangeWatcher._update):
     the seven values. Anything unexpected takes the whole push."""
-    if not _enabled:
-        return
     d = sub.__dict__
     h = d.get("_nslot")
     if h is None:
@@ -4132,9 +4108,9 @@ def watcher_row_value(w):
 def set_watcher_row_value(w, value: float) -> bool:
     """Write an adopted watcher's `_value` into its owner's row: True when
     the row took it, False when the watcher keeps it in its own dict (not
-    adopted, mirror off, off the main thread, no row, list not pushed)."""
+    adopted, off the main thread, no row, list not pushed)."""
     owner = w._watch_owner
-    if owner is None or not _enabled or _off_main():
+    if owner is None or _off_main():
         return False
     h = owner.__dict__.get("_nslot")
     if h is None:
@@ -4258,8 +4234,6 @@ def _power_watch_state(plant):
 def push_power_watch(plant) -> None:
     """The plant's whole battery-watcher state: a watcher adopted or
     released, a check added or removed, a value committed."""
-    if not _enabled:
-        return
     h = plant.__dict__.get("_nslot")
     if h is None:
         return
@@ -4315,7 +4289,7 @@ class PowerWatcherField(NativeField):
     def _adopt(self, obj, w) -> None:
         _adopt_one(obj, w, self._index)
 
-    def _push(self, obj, h, value) -> None:      # _push_all / resync
+    def _push(self, obj, h, value) -> None:      # _push_all
         self._adopt(obj, value)
         push_power_watch(obj)
 
@@ -4351,7 +4325,7 @@ class ShieldWatchersField(NativeField):
         _adopt_watchers(obj, value)
         push_shield_watch(obj)
 
-    def _push(self, obj, h, value) -> None:      # _push_all / resync
+    def _push(self, obj, h, value) -> None:      # _push_all
         _adopt_watchers(obj, value)
         push_shield_watch(obj)
 
@@ -4436,9 +4410,16 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     statement of its constructor) is also entered in the AI walk's handle
     -> object table (aitree_bind_row, spec R4); it takes none of the
     Object-only steps (the posed-part registration, K2's seen classes).
-    Always registers when the bindings are built; pushes only when enabled.
     `finalize=False` when the caller's own finalizer unregisters the row
     (ObjectClass frees its transform slot and its row in one finalizer).
+
+    Live mirror: the row is made and pushed at once. Before the first
+    configure() (`import App` builds two objects; a test's `_unconfigure`)
+    the object gets NO row: it is recorded, weakly (`_pending_rows`), and
+    configure() gives it one (_register_pending; D1, Stage 7a §2.2, our
+    design). So an object has `_nslot` only while its row is pushed, and
+    no reader needs to know whether the mirror is live. The class checks
+    below raise at registration either way.
 
     Off the main thread it raises RuntimeError and gives no row (Stage 3e
     spec §2.5; our design): mirror objects are built on the main thread.
@@ -4471,6 +4452,17 @@ def register(obj, kind: str, finalize: bool = True) -> None:
             "%s is not a ShipSubsystem: only a ShipSubsystem gets a "
             "Subsystem row (the native chain has no other class's rules)"
             % cls.__name__)
+    if not _enabled:
+        _defer(obj, kind)
+        return
+    _push_all(obj, _register_row(obj, kind, finalize))
+
+
+def _register_row(obj, kind: str, finalize: bool) -> int:
+    """`obj`'s row of `kind`, made and entered everywhere a handle is
+    looked up; nothing pushed. Returns the handle."""
+    d = obj.__dict__
+    cls = type(obj)
     if kind == "Object":
         xi, xg = d.get("_xform", (-1, -1))
         h = _h.combat_register(_kind(kind), xi, xg, obj.GetObjID(), id(obj))
@@ -4479,8 +4471,8 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     d["_nslot"] = h
     _registry[h] = obj
     # The native rosters read the handle from the set index (Stage 3e Task
-    # 7): a no-op unless obj joined a set before it had a row (stock never:
-    # ObjectClass registers in __init__; a re-registration after
+    # 7): a no-op unless obj joined a set before it had a row (a deferred
+    # registration, _register_pending; a re-registration after
     # forget_rows).
     _h.set_index_set_handle(obj, h)
     if kind == "AiNode" or kind == "Condition":
@@ -4494,8 +4486,60 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     if finalize:
         fin = weakref.finalize(obj, unregister_handle, h)
         fin.atexit = False
-    if _enabled:
-        _push_all(obj, h)
+    return h
+
+
+# Objects registered before the first configure() (D1, Stage 7a §2.2): id ->
+# (weakref to the object, its kind), in registration order. Weak: an object
+# collected before configure() gets no row. Emptied by configure() and by
+# forget_rows (every object row-less from there).
+_pending_rows: dict = {}
+
+
+def _defer(obj, kind: str) -> None:
+    key = id(obj)
+    ent = _pending_rows.get(key)
+    if ent is not None:
+        if ent[0]() is obj:
+            return
+        del _pending_rows[key]      # a dead object's id, reused: re-ordered
+
+    def gone(ref, key=key):
+        cur = _pending_rows.get(key)
+        if cur is not None and cur[0] is ref:
+            del _pending_rows[key]
+
+    _pending_rows[key] = (weakref.ref(obj, gone), kind)
+
+
+def _register_pending() -> list:
+    """configure(): a row for every object recorded before it, in
+    registration order, nothing pushed yet (every handle exists before any
+    push: a reference to an object recorded later resolves). Each row gets
+    its own finalizer, because ObjectClass's (made at construction, with no
+    row) frees none. Returns [(handle, object)] for _push_pending."""
+    pending = list(_pending_rows.values())
+    _pending_rows.clear()
+    rows = []
+    for ref, kind in pending:
+        obj = ref()
+        if obj is not None and "_nslot" not in obj.__dict__:
+            rows.append((_register_row(obj, kind, True), obj))
+    return rows
+
+
+def _push_pending(rows) -> None:
+    """Push the rows _register_pending made: Sets first, so their frames'
+    profile rows exist; then each ship's mount order."""
+    set_kind = _kind("Set")
+    rows = sorted(rows, key=lambda row: (row[0] >> _KIND_SHIFT) != set_kind)
+    for h, obj in rows:
+        if obj.__dict__.get("_nslot") == h:
+            _push_all(obj, h)
+    from engine.appc.ships import ShipClass
+    for h, obj in rows:
+        if obj.__dict__.get("_nslot") == h and isinstance(obj, ShipClass):
+            push_mount_order(obj)
 
 
 _torpedo_class = [None]
@@ -4530,6 +4574,7 @@ def forget_rows() -> None:
         obj.__dict__.pop("_nslot", None)
         obj.__dict__.pop("_native_pieces_state", None)
     _registry.clear()
+    _pending_rows.clear()           # row-less from here too
     _h.set_index_clear_handles()    # the rosters' handles (Stage 3e Task 7)
     _discard_pending_rows()
     _forget_part_caches()
@@ -4749,7 +4794,7 @@ def _repush_native(obj, field) -> None:
     now, by the field's own push."""
     d = obj.__dict__
     h = d.get("_nslot")
-    if not _enabled or h is None or field._name not in d:
+    if h is None or field._name not in d:
         return
     if field._scalar is None:
         field._push(obj, h, d[field._name])
@@ -5228,13 +5273,12 @@ def push_posed_parts(ship) -> None:
     both itself for the poses it moves (Stage 3c Task 12), so this serves
     only those Python writes. The flag reads only the current poses (never
     the rig)."""
-    if _enabled:
-        h = ship.__dict__.get("_nslot")
-        if h is not None:
-            flag = _posed_flag(ship)
-            _call(ship, _h.combat_set_i, h, _fid("has_posed_parts"), flag)
-            if "_nslot" in ship.__dict__:
-                _push_pose_table(ship, h, flag)
+    h = ship.__dict__.get("_nslot")
+    if h is not None:
+        flag = _posed_flag(ship)
+        _call(ship, _h.combat_set_i, h, _fid("has_posed_parts"), flag)
+        if "_nslot" in ship.__dict__:
+            _push_pose_table(ship, h, flag)
 
 
 # ── Posed parts: pose tables, part slots, mount order ────────────────────────
@@ -5320,8 +5364,8 @@ def part_gen() -> int:
 def bump_part_gen() -> None:
     """An input of the part-slot resolution changed: every slot resolved so
     far reads stale. Pushed at once (a kernel may run before the next step
-    boundary). Counted even while native is off -- nothing is pushed then,
-    and turning it on bumps again (resync)."""
+    boundary). Counted before the first configure() too -- nothing is
+    pushed then, and configure() pushes the generation."""
     global _part_gen, _part_epoch
     _part_gen += 1
     _part_epoch += 1
@@ -5450,7 +5494,7 @@ def _leaf_learned(obj) -> None:
     by the same push) and an emitter registration index at once. Waiting
     for the next step boundary's resolve_part_slots left a window in which
     a collision read the wrong part's pose (our design)."""
-    if not _enabled or _leaf_known(obj) is None:
+    if _leaf_known(obj) is None:
         return
     h = obj.__dict__.get("_nslot")
     if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
@@ -5466,7 +5510,7 @@ def _leaf_learned(obj) -> None:
 
 def _repush_leaf_table(obj, _arg) -> None:
     h = obj.__dict__.get("_nslot")
-    if _enabled and h is not None:
+    if h is not None:
         # A leaf may be learned mid-walk; an unencodable table stays as last
         # pushed (the slots stay stale, the kernels' fallback).
         _push_pose_table(obj, h, _posed_flag(obj))
@@ -5613,8 +5657,6 @@ def resolve_part_slots(ship) -> None:
     `posed_part_names` call (R11). Only for a ship whose leaf is already
     cached (R5); an unrigged ship has no names and pushes no slot. A table
     it cannot encode pushes nothing (`_push_pose_table`): no slot either."""
-    if not _enabled:
-        return
     h = ship.__dict__.get("_nslot")
     leaf = _leaf_known(ship)
     if h is None or leaf is None:
@@ -5674,8 +5716,6 @@ def resolve_stale_part_slots(ships) -> None:
     O(n^2) at worst, if EVERY resolution moved `_part_epoch`. Resolutions
     that move it are rare (a bump, a leaf learned), so fine today (final
     review m7)."""
-    if not _enabled:
-        return
     if _part_polled:
         _part_poll()
     if _part_swept == _part_gen and not _part_pending:
@@ -5733,8 +5773,6 @@ def push_mount_order(ship) -> None:
     the subsystem attached may have come from another ship, and its slot,
     resolved against THAT ship's leaf and names, must not read fresh here.
     Its slots are re-resolved at the next step boundary."""
-    if not _enabled:
-        return
     h = ship.__dict__.get("_nslot")
     if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
         return
@@ -5750,22 +5788,21 @@ def push_pulse_params(bank) -> None:
     weapon_subsystems (cleared with the projectile module cache), and the
     module itself, which a kernel SPAWN of the cannon's carries (launch
     deferral, Task 3)."""
-    if _enabled:
-        if _pulse_stale:
-            refresh_stale_pulse_params()
-        h = bank.__dict__.get("_nslot")
-        if h is None:
-            return
-        ok, speed, life = _pulse_params(bank)
-        # Set before module_ok, the state that lets the kernel launch.
-        from engine.appc import weapon_subsystems as ws
-        _h.combat_set_launch_module(
-            h, ws.pulse_module(ws.pulse_module_script(bank)) if ok else None)
-        _call(bank, _h.combat_set_i, h, _fid("module_ok"), ok)
-        if "_nslot" in bank.__dict__:
-            _call(bank, _h.combat_set_f, h, _fid("launch_speed"), speed)
-        if "_nslot" in bank.__dict__:
-            _call(bank, _h.combat_set_f, h, _fid("lifetime"), life)
+    if _pulse_stale:
+        refresh_stale_pulse_params()
+    h = bank.__dict__.get("_nslot")
+    if h is None:
+        return
+    ok, speed, life = _pulse_params(bank)
+    # Set before module_ok, the state that lets the kernel launch.
+    from engine.appc import weapon_subsystems as ws
+    _h.combat_set_launch_module(
+        h, ws.pulse_module(ws.pulse_module_script(bank)) if ok else None)
+    _call(bank, _h.combat_set_i, h, _fid("module_ok"), ok)
+    if "_nslot" in bank.__dict__:
+        _call(bank, _h.combat_set_f, h, _fid("launch_speed"), speed)
+    if "_nslot" in bank.__dict__:
+        _call(bank, _h.combat_set_f, h, _fid("lifetime"), life)
 
 
 def _pulse_params(bank) -> tuple:
@@ -5790,8 +5827,7 @@ def mark_pulse_stale() -> None:
     only, M8.3: the cache is out of date, the shot is not impossible: not a
     hand-back, not a no-fire)."""
     global _pulse_stale
-    if _enabled:
-        _pulse_stale = True
+    _pulse_stale = True
 
 
 # ── The per-type launch cache (launch deferral; P6 extended to tubes) ────────
@@ -5834,11 +5870,10 @@ def push_ammo_launch(ammo) -> None:
     # A type built mid-swap (_pulse_stale: the SDK tree half reloaded)
     # resolves its module now, memoizing a failed import earlier than its
     # first launch would; the next swap's reset clears it.
-    if _enabled:
-        if _pulse_stale:
-            refresh_stale_pulse_params()    # re-pushes every type, this one too
-        _cache_tube_launch(ammo.__dict__.get("_script"))
-        _push_ammo_row(ammo)
+    if _pulse_stale:
+        refresh_stale_pulse_params()    # re-pushes every type, this one too
+    _cache_tube_launch(ammo.__dict__.get("_script"))
+    _push_ammo_row(ammo)
 
 
 def _cache_tube_launch(script) -> None:
@@ -5847,7 +5882,7 @@ def _cache_tube_launch(script) -> None:
     photon, None when that fails too; it catches every import error itself,
     and tube_launch_params a raising GetLaunchSpeed, so loading never
     breaks). An uncached answer (that raise) is not stored, so the next
-    re-read tries again. Mirror live only."""
+    re-read tries again."""
     from engine.appc import weapon_subsystems as ws
     if script and script not in ws._tube_launch_cache:
         launch = ws.tube_launch_params(ws._resolve_projectile_module(script))
@@ -5858,18 +5893,17 @@ def _cache_tube_launch(script) -> None:
 @_main_or_queue("_push_ammo_row")
 def _push_ammo_row(ammo) -> None:
     """Push the ammo type's launch as cached now, resolving nothing."""
-    if _enabled:
-        h = ammo.__dict__.get("_nslot")
-        if h is None:
-            return
-        state, speed = _ammo_launch(ammo)
-        # The module a kernel SPAWN of this type carries (its fire-time
-        # module), set before the state that lets the kernel launch.
-        _h.combat_set_launch_module(h, _ammo_module(ammo, state))
-        _call(ammo, _h.combat_set_i, h, _fid("ammo_launch_state"), state)
-        if "_nslot" in ammo.__dict__:
-            _call(ammo, _h.combat_set_f, h, _fid("ammo_launch_speed"),
-                  float(speed))
+    h = ammo.__dict__.get("_nslot")
+    if h is None:
+        return
+    state, speed = _ammo_launch(ammo)
+    # The module a kernel SPAWN of this type carries (its fire-time
+    # module), set before the state that lets the kernel launch.
+    _h.combat_set_launch_module(h, _ammo_module(ammo, state))
+    _call(ammo, _h.combat_set_i, h, _fid("ammo_launch_state"), state)
+    if "_nslot" in ammo.__dict__:
+        _call(ammo, _h.combat_set_f, h, _fid("ammo_launch_speed"),
+              float(speed))
 
 
 def _slot0_launch(prop) -> tuple:
@@ -5897,28 +5931,26 @@ def push_slot0_launch(prop) -> None:
     """Push a torpedo system property's slot-0 launch (_slot0_launch), its
     script's launch cached first (_cache_tube_launch, as an ammo type's):
     at its row's creation, its SetTorpedoScript, a cache re-read."""
-    if _enabled:
-        scripts = prop.__dict__.get("_torpedo_scripts")
-        if isinstance(scripts, dict):
-            _cache_tube_launch(scripts.get(0))
-        _push_slot0_row(prop)
+    scripts = prop.__dict__.get("_torpedo_scripts")
+    if isinstance(scripts, dict):
+        _cache_tube_launch(scripts.get(0))
+    _push_slot0_row(prop)
 
 
 @_main_or_queue("_push_slot0_row")
 def _push_slot0_row(prop) -> None:
     """Push the property's slot-0 launch as cached now, resolving nothing."""
-    if _enabled:
-        h = prop.__dict__.get("_nslot")
-        if h is None or "_torpedo_scripts" not in prop.__dict__:
-            return
-        state, speed, mod = _slot0_launch(prop)
-        # The module a kernel SPAWN of this launch carries, set before the
-        # state that lets the kernel launch.
-        _h.combat_set_launch_module(h, mod)
-        _call(prop, _h.combat_set_i, h, _fid("slot0_launch_state"), state)
-        if "_nslot" in prop.__dict__:
-            _call(prop, _h.combat_set_f, h, _fid("slot0_launch_speed"),
-                  float(speed))
+    h = prop.__dict__.get("_nslot")
+    if h is None or "_torpedo_scripts" not in prop.__dict__:
+        return
+    state, speed, mod = _slot0_launch(prop)
+    # The module a kernel SPAWN of this launch carries, set before the
+    # state that lets the kernel launch.
+    _h.combat_set_launch_module(h, mod)
+    _call(prop, _h.combat_set_i, h, _fid("slot0_launch_state"), state)
+    if "_nslot" in prop.__dict__:
+        _call(prop, _h.combat_set_f, h, _fid("slot0_launch_speed"),
+              float(speed))
 
 
 def _refresh_stale_launches() -> None:
@@ -5973,7 +6005,7 @@ def _arriving_flag(ship) -> int:
 def push_arriving(ship) -> None:
     """The ship's warp-in slide began or ended
     (WarpEngineSubsystem._begin_dewarp_drive / _end_dewarp_drive)."""
-    if _enabled and ship is not None:
+    if ship is not None:
         h = ship.__dict__.get("_nslot")
         if h is not None and (h >> _KIND_SHIFT) == _kind("Object"):
             _call(ship, _h.combat_set_i, h, _fid("arriving"),
@@ -5990,17 +6022,16 @@ def refresh_stale_pulse_params() -> None:
 def refresh_pulse_params() -> None:
     """Every pulse bank, ammo type and torpedo property already built
     re-reads its module."""
-    if _enabled:
-        for h, obj in list(_registry.items()):
-            if obj.__dict__.get("_nslot") != h:
-                continue
-            k = h >> _KIND_SHIFT
-            if k == _kind("Subsystem") and _weapon_kind(obj) == 6:
-                push_pulse_params(obj)
-            elif k == _kind("Ammo"):
-                push_ammo_launch(obj)
-            elif k == _kind("Property"):
-                push_slot0_launch(obj)
+    for h, obj in list(_registry.items()):
+        if obj.__dict__.get("_nslot") != h:
+            continue
+        k = h >> _KIND_SHIFT
+        if k == _kind("Subsystem") and _weapon_kind(obj) == 6:
+            push_pulse_params(obj)
+        elif k == _kind("Ammo"):
+            push_ammo_launch(obj)
+        elif k == _kind("Property"):
+            push_slot0_launch(obj)
 
 
 #: The PowerProperty values PowerSubsystem._prop_f reads every tick (its
@@ -6161,9 +6192,9 @@ def _push_extras(obj, h) -> None:
 
 
 def _push_all(obj, h, owned: bool = True) -> None:
-    """Every mirrored field of `obj` into row `h`. `owned=False` (a resync
-    of a row that lives on) leaves the owned fields alone: the row is their
-    only copy (Stage 3a)."""
+    """Every mirrored field of `obj` into row `h`. `owned=False` (a
+    re-push of a row that lives on: native_subsystems' after a raise) leaves
+    the owned fields alone: the row is their only copy (Stage 3a)."""
     _push_extras(obj, h)
     d = obj.__dict__
     for name, field in _fields_of(type(obj)):
@@ -6172,7 +6203,7 @@ def _push_all(obj, h, owned: bool = True) -> None:
         if name in d:
             field._push(obj, h, d[name])
         elif isinstance(field, NativeOptionalField):
-            field._push(obj, h, field._absent)  # a resync: the absent value
+            field._push(obj, h, field._absent)  # the absent value
     if "_nslot" in d:
         for name, field in _owned_fields_of(type(obj)):
             field._release(obj, h)  # the row owns it now
@@ -6189,18 +6220,16 @@ def reclassify(ship) -> None:
     if cls not in _k2_seen_set:
         _k2_seen_set.add(cls)
         _k2_seen.append(cls)
-    if _enabled:
-        h = ship.__dict__.get("_nslot")
-        if h is not None:
-            _push_extras(ship, h)
+    h = ship.__dict__.get("_nslot")
+    if h is not None:
+        _push_extras(ship, h)
 
 
 @_main_or_queue("push_field")
 def push_field(obj, name: str) -> None:
     """A mirrored attribute was mutated IN PLACE (MetaNebula._spheres'
     ``append``): re-push its current value through its descriptor."""
-    if _enabled:
-        _repush_field(obj, name)
+    _repush_field(obj, name)
 
 
 def _push_ids_at_drain(obj, field: str, _ids) -> None:
@@ -6216,10 +6245,9 @@ def _push_ids_at_drain(obj, field: str, _ids) -> None:
 def push_ids(obj, field: str, ids) -> None:
     """An id list or set was mutated IN PLACE (``.add``, ``.append``,
     ``.clear``), which a descriptor cannot see: push the whole thing."""
-    if _enabled:
-        h = obj.__dict__.get("_nslot")
-        if h is not None:
-            _call(obj, _h.combat_set_ids, h, _fid(field), [int(i) for i in ids])
+    h = obj.__dict__.get("_nslot")
+    if h is not None:
+        _call(obj, _h.combat_set_ids, h, _fid(field), [int(i) for i in ids])
 
 
 @_main_or_queue("push_property")
@@ -6229,32 +6257,31 @@ def push_property(prop) -> None:
     repair values), SetGroups or SetFiringChainString. A value the row
     cannot hold is stored neutral with its ok flag 0 (_property_values), and
     the row is kept (Stage 3e): a stale handle raises ValueError (_call)."""
-    if _enabled:
-        h = prop.__dict__.get("_nslot")
-        if h is None:
-            return
-        vals = _property_values(prop)
-        # Each value, then its flag (main thread: no reader in between).
-        for name, setter in (("MaxCondition_set", _h.combat_set_i),
-                             ("MaxCondition", _h.combat_set_f),
-                             ("MaxCondition_ok", _h.combat_set_i),
-                             ("_groups", _h.combat_set_i),
-                             ("groups_ok", _h.combat_set_i),
-                             ("_firing_chains", _h.combat_set_id_lists),
-                             ("chains_ok", _h.combat_set_i)):
-            if "_nslot" in prop.__dict__:
-                _call(prop, setter, h, _fid(name), vals[name])
-        for name in POWER_PROPERTY_FIELDS:
-            if "_nslot" in prop.__dict__:
-                _call(prop, _h.combat_set_f, h, _fid(name), vals[name])
+    h = prop.__dict__.get("_nslot")
+    if h is None:
+        return
+    vals = _property_values(prop)
+    # Each value, then its flag (main thread: no reader in between).
+    for name, setter in (("MaxCondition_set", _h.combat_set_i),
+                         ("MaxCondition", _h.combat_set_f),
+                         ("MaxCondition_ok", _h.combat_set_i),
+                         ("_groups", _h.combat_set_i),
+                         ("groups_ok", _h.combat_set_i),
+                         ("_firing_chains", _h.combat_set_id_lists),
+                         ("chains_ok", _h.combat_set_i)):
         if "_nslot" in prop.__dict__:
-            _call(prop, _h.combat_set_i, h, _fid("power_props_ok"),
-                  vals["power_props_ok"])
-        for name, setter in (("MaxRepairPoints", _h.combat_set_f),
-                             ("NumRepairTeams", _h.combat_set_i),
-                             ("repair_props_ok", _h.combat_set_i)):
-            if "_nslot" in prop.__dict__:
-                _call(prop, setter, h, _fid(name), vals[name])
+            _call(prop, setter, h, _fid(name), vals[name])
+    for name in POWER_PROPERTY_FIELDS:
+        if "_nslot" in prop.__dict__:
+            _call(prop, _h.combat_set_f, h, _fid(name), vals[name])
+    if "_nslot" in prop.__dict__:
+        _call(prop, _h.combat_set_i, h, _fid("power_props_ok"),
+              vals["power_props_ok"])
+    for name, setter in (("MaxRepairPoints", _h.combat_set_f),
+                         ("NumRepairTeams", _h.combat_set_i),
+                         ("repair_props_ok", _h.combat_set_i)):
+        if "_nslot" in prop.__dict__:
+            _call(prop, setter, h, _fid(name), vals[name])
 
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────
@@ -6281,8 +6308,6 @@ def push_set_members(pSet) -> None:
     """Push the set's ordered ship and nebula lists, exactly
     contact_index.ships_in / nebulae_in. engine/appc/set_index.py calls this
     on any change to a set's contact view (`_push`)."""
-    if not _enabled:
-        return
     h = _slot_of(pSet)
     if h is None:
         return
@@ -6370,8 +6395,6 @@ def _new_profile_row(system: str, prof, replaced: bool) -> int:
 def push_set_frame(pSet) -> None:
     """Push the set's RESOLVED profile frame. Called whenever an input of
     frames.frame_of changes: SetClass.SetName and region_hooks.mark_mapped."""
-    if not _enabled:
-        return
     h = _slot_of(pSet)
     if h is None:
         return
@@ -6528,36 +6551,12 @@ def clear_field() -> None:
 @_main_or_queue("push_globals")
 def push_globals() -> None:
     """Push every dial, flag and constant. Called by each writer of a dial
-    (sensor_dials, dev_nebula_dials, sensor_occlusion) and by resync."""
+    (sensor_dials, dev_nebula_dials, sensor_occlusion) and by configure().
+    Nothing before the first configure(): `_globals()` cannot run inside
+    `import App` (platform: a circular import), and configure() pushes
+    them all."""
     if _enabled:
         _h.combat_set_globals(_globals())
-
-
-def resync() -> None:
-    """Push every registered row and the globals (the mirror just went
-    live). Sets go first, so their frames' profile rows exist; every object's
-    _containing_set is re-pushed with them, including objects whose set
-    registered after them."""
-    push_globals()
-    push_all_rigs()
-    # Slots resolved before the mirror went off are not trusted: the
-    # generation moves on (and is pushed), and every ship re-resolves.
-    _forget_part_caches()
-    bump_part_gen()
-    # Torpedoes in flight have no rows yet (no value is owned before go-
-    # live): K3 rebuilds the table first.
-    torpedo_table_clear()
-    rows = [(h, obj) for h, obj in list(_registry.items())
-            if obj.__dict__.get("_nslot") == h]
-    set_kind = _kind("Set")
-    rows.sort(key=lambda row: (row[0] >> _KIND_SHIFT) != set_kind)
-    for h, obj in rows:
-        if obj.__dict__.get("_nslot") == h:
-            _push_all(obj, h)
-    from engine.appc.ships import ShipClass
-    for h, obj in rows:
-        if obj.__dict__.get("_nslot") == h and isinstance(obj, ShipClass):
-            push_mount_order(obj)
 
 
 # ── Articulation's inputs, by value (native App layer Stage 3c, Task 11) ────
@@ -6707,8 +6706,6 @@ def push_art_leaf(obj) -> None:
     """`obj`'s hardpoint leaf (ObjectClass._articulation_leaf: None until
     resolved) into its Object row. A non-string leaf (a test double's) is
     pushed as not resolved."""
-    if not _enabled:
-        return
     h = obj.__dict__.get("_nslot")
     if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
         return
@@ -6730,8 +6727,6 @@ def push_art_detached(ship) -> None:
     """`ship`'s severed part names (part_severance: `_parts_detached`,
     None or a set of names) into its Object row: sever and reset_ship call
     this after each change."""
-    if not _enabled:
-        return
     h = ship.__dict__.get("_nslot")
     if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
         return
@@ -6786,11 +6781,15 @@ def art_after_step(ship, h, flipped: bool) -> None:
 # list mutation marks the table dirty (torpedo_table_mark_dirty). A dirty
 # table KEEPS its rows; torpedo_table_rebuild reorders them into list order
 # (combat_torp_reorder) before K3 or the feed reads it (native App layer
-# Stage 3c §3.2, our design). Only go-live, reset and forget_rows empty it
+# Stage 3c §3.2, our design). Only reset and forget_rows empty it
 # (torpedo_table_clear), handing the owned values back first.
 #
-# The table follows the MIRROR (`_enabled`): the render feed (torpedo_feed)
-# and K3 both read it.
+# The table follows the MIRROR: the render feed (torpedo_feed) and K3 both
+# read it. Its rows are made only while the mirror is live (torpedo_row_add
+# and torpedo_table_rebuild, the two that make them, wait for configure();
+# a torpedo launched before it gets its row at the first rebuild), so, as
+# an object's `_nslot` (Stage 7a D1), a torpedo has `_k3_row` only while
+# its row is pushed, and nothing that reads one tests the mirror.
 #
 # A torpedo's row handle is `_k3_row` in its __dict__. The row OWNS what the
 # kernel writes (`_age`, `_velocity`, `_last_seen_target_pos`,
@@ -7271,13 +7270,12 @@ class TorpedoField:
     def __set__(self, obj, value) -> None:
         d = obj.__dict__
         d[self._name] = value
-        if _enabled:
-            h = d.get("_k3_row")
-            if h is not None:
-                if _get_ident() != _MAIN_IDENT:     # Stage 3e §2.6
-                    _queue_push(obj, _repush_torp_field, self, self._name)
-                else:
-                    _torp_push(obj, h, self._name, value)
+        h = d.get("_k3_row")
+        if h is not None:
+            if _get_ident() != _MAIN_IDENT:     # Stage 3e §2.6
+                _queue_push(obj, _repush_torp_field, self, self._name)
+            else:
+                _torp_push(obj, h, self._name, value)
 
 
 def _repush_torp_field(t, field) -> None:
@@ -7286,7 +7284,7 @@ def _repush_torp_field(t, field) -> None:
     longer its own: nothing to push; a rebuild pushes every field)."""
     d = t.__dict__
     h = d.get("_k3_row")
-    if (_enabled and h is not None and _k3_rows.get(h) is t
+    if (h is not None and _k3_rows.get(h) is t
             and field._name in d):
         _torp_push(t, h, field._name, d[field._name])
 
@@ -7295,7 +7293,7 @@ def _push_torpedo_field_at_drain(t, name: str, _value) -> None:
     """push_torpedo_field queued off the main thread: the property's value
     AT THE DRAIN (_torp_value), into the row the torpedo has then."""
     h = t.__dict__.get("_k3_row")
-    if not _enabled or h is None or _k3_rows.get(h) is not t:
+    if h is None or _k3_rows.get(h) is not t:
         return
     value = _torp_value(t, name)
     if value is not _UNSET_FIELD:
@@ -7305,9 +7303,7 @@ def _push_torpedo_field_at_drain(t, name: str, _value) -> None:
 @_main_or_queue("push_torpedo_field", replay=_push_torpedo_field_at_drain)
 def push_torpedo_field(t, name: str, value) -> None:
     """A Torpedo property (`_source_ship`, `_containing_set`) was written:
-    push it if the torpedo has a row. Callers test `_enabled`
-    first (the table follows the mirror), so the mirror-off cost is that
-    read."""
+    push it if the torpedo has a row."""
     h = t.__dict__.get("_k3_row")
     if h is not None:
         _torp_push(t, h, name, value)
@@ -7463,8 +7459,6 @@ def torpedo_visual_changed(t) -> None:
         d["_vis_native"] = _torp_visual_record(t)
     except Exception:
         pass            # unreadable: no record; the push below clears the row's
-    if not _enabled:
-        return
     h = d.get("_k3_row")
     if h is not None and _k3_rows.get(h) is t and available():
         _torp_push_visual(t, h)
@@ -7484,7 +7478,9 @@ def _torp_table_dirty_at_drain(_t) -> None:
 def torpedo_row_add(t) -> None:
     """`_active.append(t)`: a row at the end, unless the table is dirty (the
     rebuild will include it) or `t` already has one (appended twice: the
-    list now holds it twice, so the table is rebuilt)."""
+    list now holds it twice, so the table is rebuilt). None before the
+    first configure(): the table's rows exist only while the mirror is
+    live."""
     if not _enabled or _k3_dirty:
         return
     h = t.__dict__.get("_k3_row")
@@ -7521,8 +7517,8 @@ def torpedo_table_mark_dirty() -> None:
 
 
 def torpedo_table_clear() -> None:
-    """Empty the table: the mirror went live (resync), was switched off
-    (reset) or is about to be cleared (forget_rows). Every row's owned
+    """Empty the table: a test's reset, or the mirror about to be
+    cleared (forget_rows). Every row's owned
     values are handed back first, while the rows are still readable, so a
     torpedo keeps them in its __dict__ (rows are made again by the next
     rebuild). Stage 3c §3.2; our design."""
@@ -7545,13 +7541,14 @@ def torpedo_table_rebuild(active, dedupe=False) -> int:
     list order: rows of torpedoes still in the list are KEPT (data
     untouched), torpedoes with no row get one (_torp_put), rows of
     torpedoes no longer in it are handed back and dropped, then one
-    combat_torp_reorder puts the rows in list order. A no-op with the
-    mirror off. A torpedo in the list TWICE (update_all advances it twice a
-    tick) leaves the table dirty, rows untouched: one row cannot stand for
-    it. `dedupe` (the render feed's and K3's, _k3_table_current): give each
-    torpedo one row, at its first place, and leave the table NOT dirty (K3
-    steps it once and refuses the repeated entry, `table`). Returns how
-    many entries of `active` were left out as repeats."""
+    combat_torp_reorder puts the rows in list order. A no-op before the
+    first configure() (rows only while the mirror is live). A torpedo in
+    the list TWICE (update_all advances it twice a tick) leaves the table
+    dirty, rows untouched: one row cannot stand for it. `dedupe` (the
+    render feed's and K3's, _k3_table_current): give each torpedo one row,
+    at its first place, and leave the table NOT dirty (K3 steps it once and
+    refuses the repeated entry, `table`). Returns how many entries of
+    `active` were left out as repeats."""
     global _k3_dirty
     if not _enabled:
         return 0
@@ -9683,7 +9680,7 @@ def k4_update(player, ships) -> None:
 # functions, constants and Torpedo / ship methods they call, computed from
 # the mirror. A module function, constant or class method patched since is
 # NOT obeyed (the Appc contract); a constant reaches the kernel when it is
-# pushed (push_globals, resync). The static guard that no ENGINE class
+# pushed (push_globals, configure). The static guard that no ENGINE class
 # overrides a stood-in method is tests/unit/test_native_k3_override_guard.py.
 
 # The key of the iids table the K3 kernel holds (it keeps its own, apart from
@@ -9746,8 +9743,6 @@ def _k3_table_current() -> None:
     row count is not the list's (a repeat or a non-Torpedo entry: each
     torpedo then gets one row, at its first place, and the kernel refuses
     the entries left over, `table`)."""
-    if not _enabled:
-        return
     proj = _k3_proj or sys.modules.get("engine.appc.projectiles")
     if proj is None:
         return

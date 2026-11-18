@@ -153,10 +153,10 @@ def test_forget_rows_hands_owned_values_back():
 
 
 def test_a_node_built_before_configure_moves_its_values_into_the_row():
-    native_combat.reset()
+    native_combat._unconfigure()
     s = SequenceAI()
     s._current_index = 2
-    assert s.__dict__["_current_index"] == 2      # no live mirror: the dict
+    assert s.__dict__["_current_index"] == 2      # no row yet: the dict
     native_combat.configure({})
     assert s._current_index == 2 and s._loops_remaining == 1
     assert "_current_index" not in s.__dict__

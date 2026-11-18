@@ -285,7 +285,7 @@ def test_rowless_planets_and_pre_configure():
     native, want = _both([other, ship], {})
     assert native == want and len(native[0]) == 1
     # Pre-configure: no rows at all, so no set is a step set.
-    nc.reset()
+    nc._unconfigure()
     native, want = _both([ship], {})
     assert native == want
 

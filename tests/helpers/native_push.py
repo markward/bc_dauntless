@@ -15,8 +15,8 @@ These set the value the way the engine's own writers do: store, then push.
                    750.0)
 
 monkeypatch's undo at teardown is not pushed; the next test's reset
-(tests/conftest.py: configure() resyncs the mirror) sends the restored
-values. A test that undoes mid-way (monkeypatch.context) calls
+(tests/conftest.py: configure() pushes the globals again) sends the
+restored values. A test that undoes mid-way (monkeypatch.context) calls
 ``native_combat.push_globals()`` after the block itself.
 """
 from engine.appc import native_combat

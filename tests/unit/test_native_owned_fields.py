@@ -95,10 +95,13 @@ def test_forget_rows_before_clear_keeps_values():
     assert o.x == 5.0
 
 
-def test_mirror_disabled_is_a_plain_attribute(monkeypatch):
+def test_before_configure_is_a_plain_attribute():
+    """Registered before the first configure(): no row yet (Stage 7a D1),
+    so the field is a plain attribute."""
+    nc._unconfigure()
     o = _Owned()
     nc.register(o, "Subsystem")
-    monkeypatch.setattr(nc, "_enabled", False)
+    assert "_nslot" not in o.__dict__
     o.x = 6.0
     assert o.__dict__["x"] == 6.0
     assert o.x == 6.0
@@ -708,15 +711,6 @@ def test_none_member_round_trips_in_a_ref_list():
     assert len(got) == 2 and got[0] is a and got[1] is None
 
 
-def test_mirror_off_ref_write_survives_hand_back(monkeypatch):
-    o, s, s2 = _refs(), _object(), _object()
-    o.t = s
-    monkeypatch.setattr(nc, "_enabled", False)
-    o.t = s2                        # mirror off: a plain __dict__ store
-    nc.forget_rows()
-    assert o.__dict__["t"] is s2
-
-
 # ── Stage 3b Task 8: the weapon fields are owned; no weapon write-back ─────
 # Every field K0, K1 and K2 write (re-derived from their write sites:
 # k0_charging.cc Field:: writes, k1_fire_control.cc / k2_beams.cc names),
@@ -986,24 +980,6 @@ def test_a_kernel_written_target_is_kept_alive():
         for bank in fired:
             assert bank._target is foe
             assert bank.__dict__.get("_target_keep") is foe
-
-
-def test_mirror_switched_off_reads_the_live_row(monkeypatch):
-    """A reset switches the mirror off while rows live on (a fire-control
-    call then makes it live again: test_native_configure): an owned value
-    is still read from its row, which is its only copy; a write while off
-    goes to the dict and wins."""
-    o = _Owned()
-    nc.register(o, "Subsystem")
-    o.x = 2.5
-    r = _refs()
-    a = _object()
-    r.t, r.tl = a, [a]
-    monkeypatch.setattr(nc, "_enabled", False)
-    assert o.x == 2.5
-    assert r.t is a and r.tl == (a,)
-    o.x = 3.0
-    assert o.x == 3.0 and o.__dict__["x"] == 3.0
 
 
 def test_charge_watcher_assigned_off_main_keeps_its_value(monkeypatch):

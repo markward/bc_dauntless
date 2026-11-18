@@ -197,7 +197,7 @@ class _K0Kinds:
 def test_a_k0_build_with_run_python_fails_the_self_check(monkeypatch):
     """A K0 kernel that still has RUN_PYTHON is a stale build: configure
     raises naming it, as K1's record-shape check does."""
-    nc.reset()
+    nc._unconfigure()
     stale = dict(_h.combat_k0_kinds(), RUN_PYTHON=99)
     monkeypatch.setattr(nc, "_h", _K0Kinds(_h, stale))
     with pytest.raises(RuntimeError, match="self-check.*RUN_PYTHON"):

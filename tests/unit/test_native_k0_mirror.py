@@ -247,17 +247,20 @@ def test_ship_property_copy_pushes():
 
 # ── Review Focus 5: the mirror made live after in-place writes ───────────────
 
-def test_resync_pushes_in_place_slot_lists(clock):
-    assert not nc._enabled
+def test_configure_pushes_in_place_slot_lists(clock):
+    """A tube built before the first configure() has no row (Stage 7a D1):
+    its slot lists are plain lists written in place, and configure() pushes
+    them as they stand."""
+    nc._unconfigure()
     tube = _tube(max_ready=3)
     clock(2.0)
-    tube.UnloadTorpedo()                        # in place, mirror off
+    tube.UnloadTorpedo()                        # in place, no row yet
     tube._reload_timers[1] = 0.0
     tube._reload_advanced_at[1] = -0.0          # sign must survive
     clock(5.0)
-    oracle_k0.update_reload(tube, 0.0)          # the reload step, mirror off
+    oracle_k0.update_reload(tube, 0.0)          # the reload step, no row
     tube._reload_delay = 17.5
-    nc.configure({})                            # -> resync
+    nc.configure({})                            # the row, pushed
     assert nc._enabled
     _assert_lists(tube)
     _assert_scalar(tube, "_reload_delay")
@@ -342,11 +345,10 @@ def test_watcher_without_owner_unchanged():
 
 
 def test_mirror_off_never_pushes(clock, monkeypatch):
-    """Before the mirror is live (reset(), no configure()) no K0 write
-    pushes. The "Fire" writer is left out: Fire is a fire-control call,
-    which makes the mirror live itself (fire control native only, I1;
-    test_native_configure.py::test_fire_control_before_configure_takes_the_
-    native_path)."""
+    """Before the first configure() (no rows yet, Stage 7a D1) no K0
+    write pushes. The "Fire" writer is left out: Fire is a fire-control call,
+    which makes the mirror live itself (fire control native only, I1)."""
+    nc._unconfigure()
     calls = []
 
     def _rec(name):

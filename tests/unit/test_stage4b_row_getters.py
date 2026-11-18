@@ -675,7 +675,8 @@ def test_owned_reads_with_a_stale_or_malformed_nslot():
 
 def test_a_non_bool_enabled_takes_pythons_read(monkeypatch):
     """`_enabled` set to a value that is not exactly True or False: the read
-    is Python's, its truth tested once."""
+    is Python's (the C getter's enabled_exact). Since Stage 7a Python's read
+    never tests the flag (a row decides), so its truth is never tested."""
     ShipProbe, SubProbe, _cloak = _probe_classes()
     s = SubProbe("A")
     s._condition = 0.5
@@ -687,7 +688,7 @@ def test_a_non_bool_enabled_takes_pythons_read(monkeypatch):
             return True
     monkeypatch.setattr(nc, "_enabled", Flag())
     assert s.probe_condition() == 0.5
-    assert len(calls) == 1
+    assert calls == []
 
 
 def test_a_huge_cloak_constant_never_equals_an_int64_state():

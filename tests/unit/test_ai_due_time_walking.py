@@ -246,20 +246,19 @@ def test_the_has_ai_row_flag_follows_every_ai_writer():
     assert _has_ai(rock) == 0
 
 
-def test_has_ai_is_pushed_when_the_mirror_goes_live(monkeypatch):
-    """A slot written while the mirror is off pushes nothing; going live
-    (native_combat._go_live -> resync -> _push_all) pushes every row's
-    has_ai from its __dict__, so the roster never skips a ship that got its
-    AI before go-live (nor walks one that lost it)."""
+def test_has_ai_is_pushed_when_the_mirror_goes_live():
+    """Ships built before the first configure() have no rows (Stage 7a
+    D1); configure() gives them rows and pushes has_ai from their
+    __dict__, so the roster never skips a ship that got its AI before it
+    (nor walks one that lost it)."""
     from engine.appc import native_combat
     from engine.appc.ai import PlainAI
     from engine.appc.ships import ShipClass
+    native_combat._unconfigure()
     got, lost = ShipClass(), ShipClass()
     lost.SetAI(PlainAI())
-    assert (_has_ai(got), _has_ai(lost)) == (0, 1)
-    monkeypatch.setattr(native_combat, "_enabled", False)
     got.SetAI(PlainAI())
     lost.ClearAI()
-    assert (_has_ai(got), _has_ai(lost)) == (0, 1)      # nothing pushed
-    native_combat._go_live()
+    assert "_nslot" not in got.__dict__ and "_nslot" not in lost.__dict__
+    native_combat.configure({})
     assert (_has_ai(got), _has_ai(lost)) == (1, 0)

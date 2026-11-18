@@ -422,12 +422,14 @@ def _normalised(world):
             for n, o in world.items()}
 
 
-def test_resync_matches_incremental():
+def test_deferred_registration_matches_incremental():
+    """A world built before the first configure() (rows deferred, Stage 7a
+    D1) holds, once configured, exactly what one built live holds."""
     from engine.appc import sensor_dials
-    assert not nc._enabled                            # the mirror is off
+    nc._unconfigure()                                 # before configure()
     off_world = _build_world("off")
-    sensor_dials._step("cloak_bubble_cap_gu", +1)     # a dial moved while off
-    nc.configure({})                                  # resync
+    sensor_dials._step("cloak_bubble_cap_gu", +1)     # a dial moved meanwhile
+    nc.configure({})                                  # rows made and pushed
     assert _dump(off_world["a"])["_containing_set"] == _slot(
         off_world["plain"])
     on_world = _build_world("on")

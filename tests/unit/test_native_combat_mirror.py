@@ -314,29 +314,6 @@ def test_stale_handle_after_clear_unregisters_silently():
     nc.drain()                                  # the drain swallows it
 
 
-def test_unconfigured_pushes_nothing_then_resync_catches_up():
-    """Before configure() (a fresh process; here, after reset()) objects
-    register but nothing is pushed; configure() resyncs every row, and
-    every write pushes from then on."""
-    from engine.appc.subsystems import SensorSubsystem
-    assert not nc._enabled                      # reset(): the mirror is off
-    sub = SensorSubsystem("Off")
-    assert "_nslot" in sub.__dict__             # registered even when off
-    sub.SetBaseSensorRange(777.25)
-    sub.SetCondition(0.5)
-    row = _dump(sub)
-    assert row["_base_sensor_range"] != 777.25
-    assert row["_condition"] != 0.5
-    nc.configure({})
-    assert nc.fire_control_native()
-    row = _dump(sub)
-    assert row["_base_sensor_range"] == 777.25
-    assert row["_condition"] == 0.5
-    assert row["power_kind"] == 0               # the class facts, too
-    sub.SetBaseSensorRange(555.5)               # live: pushed at once
-    assert _dump(sub)["_base_sensor_range"] == 555.5
-
-
 def test_configure_audit_values():
     """configure() makes the mirror live and reads only the audit (there
     is no switch since Stage 3b: tests/unit/test_switch_deleted.py)."""
@@ -350,6 +327,7 @@ def test_configure_audit_values():
 
 def test_game_loop_makes_the_mirror_live():
     from engine.core.loop import GameLoop
+    nc._unconfigure()
     assert not nc._enabled
     GameLoop()
     assert nc._enabled and nc.fire_control_native()
@@ -363,6 +341,7 @@ def test_self_check_names_the_mismatch(monkeypatch):
     real = math.dist
     monkeypatch.setattr(math, "dist",
                         lambda a, b: math.nextafter(real(a, b), math.inf))
+    nc._unconfigure()
     with pytest.raises(RuntimeError, match="dist3"):
         nc.configure({})
     assert not nc._enabled
@@ -377,6 +356,7 @@ def test_failed_self_check_leaves_the_audit_off(monkeypatch):
     real = math.dist
     monkeypatch.setattr(math, "dist",
                         lambda a, b: math.nextafter(real(a, b), math.inf))
+    nc._unconfigure()
     with pytest.raises(RuntimeError, match="self-check"):
         nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
     assert not nc._enabled
@@ -586,8 +566,9 @@ def test_hidden_ref_field_raises_at_registration():
 
 
 def test_hidden_ref_field_raises_while_unconfigured_too():
+    nc._unconfigure()
     with pytest.raises(TypeError):
-        _ref_hider()()                         # registered while off
+        _ref_hider()()                         # deferred: raises all the same
 
 
 def test_hidden_scalar_field_takes_no_row_for_a_torpedo_only():
@@ -619,18 +600,18 @@ def test_forget_rows_drops_every_stale_handle_at_once():
 
 def test_self_check_runs_once_per_set_of_compared_objects(monkeypatch):
     """The verdict is cached for the exact objects it compared: a repeat
-    configure after reset() (the per-test reset's) skips it, and swapping
-    one of them (math.dist here) runs it again."""
+    configure from the unconfigured state skips it, and swapping one of
+    them (math.dist here) runs it again."""
     nc.configure({})                      # passes, and caches the verdict
     ran = []
     real_check = nc._self_check
     monkeypatch.setattr(nc, "_self_check",
                         lambda: ran.append(1) or real_check())
-    nc.reset()
+    nc._unconfigure()
     nc.configure({})
     assert ran == []
     real = math.dist
     monkeypatch.setattr(math, "dist", lambda a, b: real(a, b))
-    nc.reset()
+    nc._unconfigure()
     nc.configure({})
     assert ran == [1]

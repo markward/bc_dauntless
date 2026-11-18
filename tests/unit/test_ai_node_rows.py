@@ -237,10 +237,12 @@ def test_rows_clear_empties_the_object_table():
 
 
 def test_a_node_built_before_configure_has_its_kind_after_it():   # PF5
-    native_combat.reset()
+    native_combat._unconfigure()
     n = SequenceAI()
     b = BuilderAI()
+    assert "_nslot" not in n.__dict__       # deferred (Stage 7a D1)
     native_combat.configure({})
+    assert _h.aitree_object_of(slot(n)) is n
     assert read(n, "ain_kind") == 3
     assert read(b, "ain_kind") == 7
     assert read(b, "ain_isa") == (1 << 5) | (1 << 6)
@@ -249,7 +251,7 @@ def test_a_node_built_before_configure_has_its_kind_after_it():   # PF5
 @pytest.mark.parametrize("entry", ["tick", "tick_all", "run", "refresh",
                                    "eval"])
 def test_every_walk_entry_makes_the_mirror_live(entry):          # P13 / PF7
-    native_combat.reset()
+    native_combat._unconfigure()
     assert native_combat._enabled is False
     call_entry(entry)
     assert native_combat._enabled is True

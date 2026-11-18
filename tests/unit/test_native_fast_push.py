@@ -274,17 +274,19 @@ def test_unencodable_raises_and_keeps_row():
     assert "_nslot" in s.__dict__
 
 
-def test_mirror_off_never_calls_binding(monkeypatch):
+def test_rowless_never_calls_binding(monkeypatch):
+    """An object with no row (Stage 7a: what an object built before the
+    first configure() is) writes its dict and nothing else."""
     calls = []
     monkeypatch.setattr(_h, "combat_push_scalar",
                         lambda *a: calls.append(a))
-    assert not nc._enabled
     p = Probe()
+    h = p.__dict__.pop("_nslot")
     for attr in _ATTRS:
         setattr(p, attr, 1)
     assert calls == []
     assert p.__dict__["_f"] == 1
-    assert _h.combat_dump(p.__dict__["_nslot"])["_condition"] == 0.125
+    assert _h.combat_dump(h)["_condition"] == 0.125
 
 
 def test_raw_entry_rejects_caller_bugs_with_system_error():
@@ -329,6 +331,7 @@ def test_stale_so_without_a_binding_is_unavailable(monkeypatch, name):
     unavailable, never an AttributeError later -- and configure() says so,
     naming the binding (fire control native only, M10)."""
     assert nc.available()
+    nc._unconfigure()
     monkeypatch.delattr(_h, name)
     assert not nc.available()
     with pytest.raises(RuntimeError, match=name):
