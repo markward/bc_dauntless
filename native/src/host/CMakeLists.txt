@@ -38,7 +38,8 @@ set(HOST_BINDINGS_SOURCES
 # ONE list: a host source that must be exact goes here, never into a
 # per-file set_source_files_properties (which would replace these flags).
 # tests/tools/test_exact_fp_sources.py fails if a getters_*.cc,
-# method_getters.cc, event_bus.cc or aitree.cc is missing from it.
+# method_getters.cc, event_bus.cc, aitree.cc or time_slice_table.cc is
+# missing from it.
 set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     aitree.cc
     method_getters.cc
@@ -48,6 +49,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     getters_relpos.cc
     getters_rosters.cc
     event_bus.cc
+    time_slice_table.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)
@@ -66,6 +68,7 @@ add_library(dauntless_host_core STATIC
     bridge_highlight.cc
     model_identity_maps.cc
     combat_effect_queue.cc
+    time_slice_table.cc
 )
 target_compile_features(dauntless_host_core PUBLIC cxx_std_20)
 target_include_directories(dauntless_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
