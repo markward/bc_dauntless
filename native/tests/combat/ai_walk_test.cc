@@ -1265,12 +1265,14 @@ TEST_F(AiWalk, VisitLocalsAreCapturedAtTheFirstOpAndReleasedAtTheExit) {
 }
 
 TEST_F(AiWalk, AMalformedSubtreeIsRetainedThroughTheBridge) {
-    // SKIP_ACTIVE over a list the row cannot follow (shape not ok): the
-    // whole retain is the bridge's, and the core pushes nothing itself.
+    // SKIP_ACTIVE over a list the row cannot follow (Stage 7c Task 3: a
+    // member with no AiNode row, -2; before, a shape flag): the whole
+    // retain is the bridge's, and the core pushes nothing itself.
     const int64_t list = node(NodeKind::PriorityList);
     m.set_i(list, Field::ain_isa, 1 << 1);
     m.set_i(list, Field::ain_interruptable, 1);  // no bypass
     m.set_i(list, Field::ain_has_focus, 1);
+    m.set_ai_children(list, {kRefUnrepresentable}, {0}, /*rebind=*/true);
     const int64_t root = pre(list);
     b.ps[root] = kPsSkipActive;
     walk(root, 0.0);

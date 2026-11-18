@@ -16,7 +16,8 @@ recorded on the code before the change (base db387fb59).
 Normalised so the record is a fact of the tree, not of the process: a row
 handle is ``h<n>`` by first appearance, a field id its field name, a kind id
 its kind name, an object its type name, an int that is an address (an
-``id()``) ``<addr>``, and ``combat_register``'s Object arguments past the
+``id()``) ``<addr>``, a method-name id its name (``method:<name>``), and
+``combat_register``'s Object arguments past the
 kind (transform slot, object id, address) are dropped. Our design: a test
 pin, not BC behaviour.
 
@@ -132,6 +133,13 @@ def _normalise(calls):
             norm[1] = fields[args[1]]
             if name == "combat_set_ref":
                 norm[2] = handle(args[2])
+            elif name == "combat_set_i" and \
+                    norm[1] == "ain_pre_method_id" and args[2] >= 0:
+                # An index into the process-wide, append-only method-name
+                # table: which id a name gets depends on what interned
+                # names earlier in the process, so the pin names it (as
+                # 7b's ab9ea724f).
+                norm[2] = "method:" + nc._method_names[args[2]]
             elif name == "combat_set_ids" and \
                     not norm[1].endswith("_priority"):
                 norm[2] = tuple(handle(x) for x in args[2])
@@ -440,7 +448,7 @@ EXPECTED_ROOT_CALLS = [
     # Stage 7c Task 3: OwnedKeptMethod's presence ("" is set, and falsy).
     ('combat_set_i', 'h0', 'ain_pre_method_set', 1, None),
     ('combat_set_i', 'h0', 'ain_pre_method_truth', 0, None),
-    ('combat_set_i', 'h0', 'ain_pre_method_id', 0, None),
+    ('combat_set_i', 'h0', 'ain_pre_method_id', 'method:', None),
     ('combat_set_i', 'h0', 'ain_pre_inst_set', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_inst_addr', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_inst_damage_event', 0, None),
@@ -485,9 +493,12 @@ EXPECTED_CONDITION_CALLS = [
 # Stage 7c Task 3 re-pinned it (2515 calls; before, cd56b3...dd7b): the AI
 # node fields became owned (the counts above say how the calls changed).
 # The root BuilderAI's and the first condition's own calls are pinned in
-# full above.
+# full above. Task 3 review I1: `ain_pre_method_id` indexes native_combat's
+# process-wide, append-only method-name table, so the pin names it
+# ("method:<name>", as 7b's ab9ea724f): the lone run and the run after
+# tests/integration/test_ai_driver_preprocess_arg.py give the same digests.
 EXPECTED_SEQUENCE_SHA256 = (
-    "94ef813558f5a3a42e0950361b3ca7b78b19d79567be41a26bb90f1cae052c53")
+    "63907098eec7b26a9b58c55b9d9dd39a2948a2e5a62956ad01e3b259395865ae")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
@@ -496,4 +507,4 @@ EXPECTED_SEQUENCE_SHA256 = (
 # combat_row_object is a read too since then.
 EXPECTED_READ_FREE_CALLS = 2186
 EXPECTED_READ_FREE_SHA256 = (
-    "ee4825cbacfedb8c38f4551c68314230fd42a55352317a4cb3b84649c5e79304")
+    "46fe0c37a67994ced87dbd704bf2ea78b6d35896e7f101588192cda27f518f85")

@@ -3168,16 +3168,32 @@ class OwnedKeptMethod(OwnedKept):
     def __init__(self) -> None:
         super().__init__(int, key="ain_pre_method_set")
 
-    def _validate(self, value):
-        bool(value)         # a raising truth test raises here (not counted)
-        return value
+    def __set__(self, obj, value) -> None:
+        # The truth test runs ONCE per write, at the assignment (Task 3
+        # review M3): a raise writes nothing. On the main thread with a row
+        # it is handed to the row write; row-less or off the main thread
+        # the value is stored or queued as OwnedField's, and a queued
+        # write's drain takes the truth there (_row_write).
+        truth = 1 if value else 0
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None and _get_ident() == _MAIN_IDENT:
+            self._row_write(h, value, truth)
+            d.pop(self._name, None)
+            if value is None:
+                d.pop(self._keep, None)
+            else:
+                d[self._keep] = value
+        else:
+            self._store(obj, value)
 
     def _present(self, h) -> bool:
         return _h.combat_get_scalar(h, self._id(),
                                     _push_code("PUSH_INT")) != 0
 
-    def _row_write(self, h, value) -> None:
-        truth = 1 if value else 0           # first: a raise writes nothing
+    def _row_write(self, h, value, truth=None) -> None:
+        if truth is None:
+            truth = 1 if value else 0       # first: a raise writes nothing
         _h.combat_set_i(h, self._id(), 0 if value is None else 1)
         _h.combat_set_i(h, _fid("ain_pre_method_truth"), truth)
         _h.combat_set_i(h, _fid("ain_pre_method_id"), _method_id(value))

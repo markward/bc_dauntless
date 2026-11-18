@@ -1740,6 +1740,10 @@ PyObject* kept_value(PyObject* o, std::int64_t h, dauntless::combat::Field prese
     return has ? r : Py_NewRef(Py_None);
 }
 
+// The row's `ain_isa` bit for PreprocessingAI (native_combat._ain_isa:
+// bit k-1 for handler kind k; PreprocessingAI is kind 6).
+constexpr std::int64_t kIsaPreprocessingNode = std::int64_t{1} << 5;
+
 // `o`'s AiNode handle from its `_nslot` (no Python runs), or -1.
 std::int64_t nslot_of(PyObject* o) {
     const Names* n = names();
@@ -2184,12 +2188,27 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
         return ret.steal();
     }
     // return getattr(node, "_preprocessing_instance", None)   (Stage 7c
-    // Task 3: an OwnedKeptInstance, read as its descriptor reads it --
-    // the row's ain_pre_inst_set, then the keep; a class that declares no
-    // such field reads None)
+    // Task 3: on a PreprocessingAI the field is an OwnedKeptInstance, read
+    // as its descriptor reads it -- the row's ain_pre_inst_set, then the
+    // keep. Any other node's class declares no such field, so the row has
+    // nothing to say: the attribute lookup answers, as Python's getattr
+    // does (a plain instance attribute of that name included; review M1).)
     f.d = Ref();
-    Ref ret(kept_value(node, nslot_of(node), dauntless::combat::Field::ain_pre_inst_set,
-                       n->preprocessing_instance, n->preprocessing_instance_keep));
+    Ref ret;
+    {
+        const std::int64_t h = nslot_of(node);
+        const dauntless::combat::AiNodeRow* r =
+            h >= 0 ? dauntless::combat::mirror().ai_node(h) : nullptr;
+        if (r != nullptr && (r->ain_isa & kIsaPreprocessingNode) != 0) {
+            ret = Ref(kept_value(node, h, dauntless::combat::Field::ain_pre_inst_set,
+                                 n->preprocessing_instance, n->preprocessing_instance_keep));
+        } else {
+            PyObject* v = nullptr;
+            const int has = lookup_attr(node, n->preprocessing_instance, &v);
+            if (has < 0) return nullptr;
+            ret = Ref(has ? v : Py_NewRef(Py_None));
+        }
+    }
     if (!ret) return nullptr;
     f.release();
     return ret.steal();

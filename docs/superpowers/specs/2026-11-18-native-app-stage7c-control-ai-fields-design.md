@@ -1196,3 +1196,24 @@ the expected red is only `test_the_two_launch_cases_have_vectors`. The
 wide sweep (379 non-launch files that import ai / ai_driver / aitree /
 native_combat or name a node class; `test_configure_before_first_load.py`
 left out for its `k1_fight` marker): all green after the fixes above.
+
+**Review fixes (task-3-review.md, controller rulings).**
+- I1: `test_ai_tree_construction_calls.py` names a method-name id
+  (`method:<name>`, as 7b's ab9ea724f) instead of pinning the index into
+  the process-wide `_method_ids` table; both digests re-pinned (63907098...
+  / 46fe0c37...), green alone and in both orders with
+  `tests/integration/test_ai_driver_preprocess_arg.py`.
+- M1: `focus_instance_of_impl` reads the kept field from the row only on a
+  node whose row says PreprocessingAI (`ain_isa` bit 5); any other node is
+  `getattr(node, "_preprocessing_instance", None)`, as the oracle (a plain
+  attribute included). Test: a PlainAI subclass carrying one gets its
+  LostFocus.
+- M2: unit tests for an edit then a rebind in ONE op with the loop open
+  (the stash holds the edited content: the added child is reached, the
+  oracle's blind spot) and a -2 member read from a stash (R3's TypeError).
+- M3: `OwnedKeptMethod` runs the truth test once per write (its own
+  `__set__` hands it to the row write); pinned, and a double test fails it.
+- N1: `combat_tests` / `host_tests` built; `ctest -R
+  "ai_walk|aitree|mirror|AiWalk|Mirror"`: 132 passed after
+  `AMalformedSubtreeIsRetainedThroughTheBridge` was moved from the deleted
+  shape flag to a -2 member.

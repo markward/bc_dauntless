@@ -599,3 +599,134 @@ def test_a_minus_two_pick_goes_through_the_descriptor():
     assert after["child_store_attr"] == before["child_store_attr"] + 1
     assert r._current_child is plain
     assert _dump(r)["ain_current_child"] == nc.REF_UNREPRESENTABLE
+
+
+# ── review fixes (Task 3 review M1, M2) ───────────────────────────────────
+
+class _Focus:
+    """Records its focus hooks."""
+
+    def __init__(self):
+        self.lost = 0
+
+    def LostFocus(self):
+        self.lost += 1
+
+
+class _PlainCarrier(PlainAI):
+    """A non-Preprocessing node carrying `_preprocessing_instance` as a
+    plain instance attribute (its class declares no such field)."""
+
+
+def test_a_plain_preprocessing_instance_attribute_is_the_focus_instance():
+    """Review M1: the focus instance is `getattr(node,
+    "_preprocessing_instance", None)` (the oracle's read). On a node whose
+    class does not declare the owned field the row has nothing to say, so
+    the attribute answers, as it does in Python."""
+    node, probe = _PlainCarrier(None, "carrier"), _Focus()
+    node.__dict__["_preprocessing_instance"] = probe  # owned-guard: a plain attribute (M1)
+    ai_driver._dispatch_lost_focus(node)
+    assert probe.lost == 1
+    pre, kept = PreprocessingAI(None, "pre"), _Focus()
+    pre._preprocessing_instance = kept      # the owned field: the keep
+    ai_driver._dispatch_lost_focus(pre)
+    assert kept.lost == 1
+
+
+class _Script:
+    """A leaf script whose Update runs `then` once and counts calls."""
+
+    def __init__(self, then=None):
+        self.then = then
+        self.calls = 0
+
+    def Update(self):
+        self.calls += 1
+        if self.then is not None:
+            then, self.then = self.then, None
+            then()
+        return US_ACTIVE
+
+    def GetNextUpdateTime(self):
+        return 0.0
+
+
+class _Then:
+    """An EvalFunc that runs `then` once (inside its eval_conditional op,
+    the priority loop open) and reads DORMANT, so the scan goes on."""
+
+    def __init__(self, then):
+        self.then = then
+
+    def __call__(self, *statuses):
+        if self.then is not None:
+            then, self.then = self.then, None
+            then()
+        return US_DORMANT
+
+
+def _gate(then):
+    g = ConditionalAI(None, "gate")
+    g.AddCondition(TGCondition())
+    g.SetEvaluationFunction(_Then(then))
+    return g
+
+
+def test_an_edit_then_a_rebind_in_one_op_keeps_the_edit_in_the_stash():
+    """Review M2 (the oracle's documented blind spot): inside ONE op, with
+    the priority loop open, an EvalFunc AddAIs a child (an EDIT: the list
+    the loop holds grows) then RemoveAIByPriority REBINDS. Python's
+    iterator goes on over the old list object, which holds the added
+    child, so the loop reaches it: the stash holds the edited content."""
+    root = PriorityListAI(None, "root")
+    added = _leaf(_Script())
+
+    def edit_then_rebind():
+        root.AddAI(added, 5)            # (1, gate), (2, gone), (5, added)
+        root.RemoveAIByPriority(2)      # a rebind: (1, gate), (5, added)
+    gone = PlainAI(None, "gone")
+    gone._status = US_DONE              # skipped by the loop
+    root.AddAI(_gate(edit_then_rebind), 1)
+    root.AddAI(gone, 2)
+    before = _h.aitree_list_counts()["stashed"]
+    ai_driver.tick_ai(root, 0.0)
+    assert _h.aitree_list_counts()["stashed"] == before + 1
+    assert added._script_instance.calls == 1      # reached from the stash
+    assert [p for p, _c in root._ais] == [1, 5]
+
+
+class _NoRow:
+    """A member with no AiNode row."""
+
+
+def test_a_minus_two_member_is_read_from_the_stash():
+    """Review M2: after a rebind the diverged loop reads the old list from
+    the stash; a member with no row there is the stashed side list's,
+    which R3's TypeError names (as Python's loop meets it)."""
+    root = PriorityListAI(None, "root")
+    root.AddAI(_gate(lambda: root.RemoveAIByPriority(2)), 1)
+    root.AddAI(_NoRow(), 2)
+    before = _h.aitree_list_counts()["stashed"]
+    with pytest.raises(TypeError, match="_NoRow"):
+        ai_driver.tick_ai(root, 0.0)
+    assert _h.aitree_list_counts()["stashed"] == before + 1
+
+
+class _CountedTruth:
+    """A method value that counts its truth tests."""
+
+    def __init__(self):
+        self.tests = 0
+
+    def __bool__(self):
+        self.tests += 1
+        return True
+
+
+def test_a_method_write_runs_its_truth_test_once():
+    """Review M3: as MethodNameField did, one truth test per write."""
+    pre, v = PreprocessingAI(), _CountedTruth()
+    pre._preprocessing_method = v
+    assert v.tests == 1
+    assert pre._preprocessing_method is v
+    assert _dump(pre)["ain_pre_method_truth"] == 1
