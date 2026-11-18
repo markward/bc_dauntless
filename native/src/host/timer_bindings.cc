@@ -61,6 +61,17 @@ int lookup_attr(PyObject* o, PyObject* name, PyObject** r) {
 #endif
 }
 
+// Every number a timer or a manager takes (the setters, `_time`, tick's
+// delta), one rule: a real number, i.e. PyFloat_AsDouble (__float__, else
+// __index__); anything else, a str or bytes included, raises TypeError (8a.3
+// review M2; timer_bindings.h). 0 with *out set, or -1 with the error.
+int as_number(PyObject* value, double* out) {
+    const double d = PyFloat_AsDouble(value);
+    if (d == -1.0 && PyErr_Occurred()) return -1;
+    *out = d;
+    return 0;
+}
+
 // ── TimerRecord ─────────────────────────────────────────────────────────────
 
 struct Record {
@@ -173,6 +184,24 @@ void drop_all(std::vector<Ids::Entry>& snap) {
     snap.clear();
 }
 
+// A walk's snapshot released in the order the frozen walk's locals go when
+// it returns (tests/helpers/timer_oracle.py TGTimerManager.tick): its
+// snapshot list last entry to first, except the last timer stepped, whose
+// loop variable outlives the list and goes last. `stepped` is the walk's
+// count (the aborting entry included). SDK-visible: a timer that dies here
+// runs its event's destination chain's finalisers, weakref callbacks and
+// __del__ (8a.3 review M1; pinned by test_timer_differential.py's
+// release-order tests, unsorted). A release may run Python; `snap` is this
+// walk's own.
+void release_walk_snapshot(std::vector<Ids::Entry>& snap, std::size_t stepped) {
+    const std::size_t last = stepped > 0 ? stepped - 1 : snap.size();
+    for (std::size_t i = snap.size(); i-- > 0;) {
+        if (i != last) Py_DECREF(snap[i].value);
+    }
+    if (last < snap.size()) Py_DECREF(snap[last].value);
+    snap.clear();
+}
+
 // Empty the table, then release the values in order (a release may re-enter
 // the table: __del__ -> DeleteTimer / AddTimer).
 void clear_table(Table* t) {
@@ -195,10 +224,15 @@ int table_clear(PyObject* o) {
 
 void table_dealloc(PyObject* o) {
     PyObject_GC_UnTrack(o);
+    // The container convention: a long chain of deallocs (a table whose
+    // timers' last references free other tables...) is deferred, not
+    // recursed into.
+    Py_TRASHCAN_BEGIN(o, table_dealloc)
     Table* t = as_table(o);
     clear_table(t);
     t->ids.~Ids();
     Py_TYPE(o)->tp_free(o);
+    Py_TRASHCAN_END
 }
 
 // The dict-key rule against int ids (timer_bindings.h): 1 with *id to
@@ -283,8 +317,28 @@ int view_contains(PyObject* o, PyObject* key) {
     return v != nullptr ? 1 : 0;
 }
 
-// [ids], [values] or [(id, value)], in order.
-enum class ListKind { kKeys, kValues, kItems };
+// [ids], in order. Only the ids are read: the snapshot's values (borrowed)
+// are never touched, so none is held. The ids are copied out before any
+// Python object is made (a collection may then change the table).
+PyObject* id_list(Table* t) {
+    const std::vector<Ids::Entry> ids = t->ids.snapshot();
+    PyObject* list = PyList_New(static_cast<Py_ssize_t>(ids.size()));
+    if (list == nullptr) return nullptr;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        PyObject* key = PyLong_FromLongLong(ids[i].id);
+        if (key == nullptr) {
+            Py_DECREF(list);
+            return nullptr;
+        }
+        PyList_SET_ITEM(list, static_cast<Py_ssize_t>(i), key);
+    }
+    return list;
+}
+
+// [values] or [(id, value)], in order. The values are held (strong_snapshot)
+// while the list is built: an allocation may collect, and a collection may
+// run Python that changes the table.
+enum class ListKind { kValues, kItems };
 
 PyObject* make_list(Table* t, ListKind kind) {
     std::vector<Ids::Entry> snap = strong_snapshot(t);
@@ -300,11 +354,9 @@ PyObject* make_list(Table* t, ListKind kind) {
             snap[i].value = nullptr;  // stolen by the list
         } else {
             PyObject* key = PyLong_FromLongLong(snap[i].id);
-            if (key != nullptr && kind == ListKind::kItems) {
+            if (key != nullptr) {
                 item = PyTuple_Pack(2, key, snap[i].value);
                 Py_DECREF(key);
-            } else {
-                item = key;
             }
         }
         if (item == nullptr) {
@@ -318,16 +370,17 @@ PyObject* make_list(Table* t, ListKind kind) {
     return list;
 }
 
-PyObject* view_keys(PyObject* o, PyObject*) { return make_list(as_table(o), ListKind::kKeys); }
+PyObject* view_keys(PyObject* o, PyObject*) { return id_list(as_table(o)); }
 PyObject* view_values(PyObject* o, PyObject*) {
     return make_list(as_table(o), ListKind::kValues);
 }
 PyObject* view_items(PyObject* o, PyObject*) { return make_list(as_table(o), ListKind::kItems); }
 
 // iter(_timers): over the ids as they are now (a dict would raise if it
-// changed size meanwhile; this iterates the ids it copied: our design).
+// changed size meanwhile; this iterates the ids it copied: our design, spec
+// §2.2).
 PyObject* view_iter(PyObject* o) {
-    PyObject* keys = make_list(as_table(o), ListKind::kKeys);
+    PyObject* keys = id_list(as_table(o));
     if (keys == nullptr) return nullptr;
     PyObject* it = PyObject_GetIter(keys);
     Py_DECREF(keys);
@@ -356,24 +409,20 @@ PyObject* view_refuse(PyObject*, PyObject* const*, Py_ssize_t) {
     return nullptr;
 }
 
+// `==` / `!=`: as the dict {id: timer} it views. The dict is built straight
+// from a held snapshot (a value's __eq__, run by the compare, then cannot
+// change what is being read).
 PyObject* view_richcompare(PyObject* o, PyObject* other, int op) {
     if (op != Py_EQ && op != Py_NE) Py_RETURN_NOTIMPLEMENTED;
-    PyObject* items = make_list(as_table(o), ListKind::kItems);
-    if (items == nullptr) return nullptr;
+    std::vector<Ids::Entry> snap = strong_snapshot(as_table(o));
     PyObject* d = PyDict_New();
-    if (d == nullptr) {
-        Py_DECREF(items);
-        return nullptr;
+    for (std::size_t i = 0; d != nullptr && i < snap.size(); ++i) {
+        PyObject* key = PyLong_FromLongLong(snap[i].id);
+        if (key == nullptr || PyDict_SetItem(d, key, snap[i].value) < 0) Py_CLEAR(d);
+        Py_XDECREF(key);
     }
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(items); ++i) {
-        PyObject* kv = PyList_GET_ITEM(items, i);
-        if (PyDict_SetItem(d, PyTuple_GET_ITEM(kv, 0), PyTuple_GET_ITEM(kv, 1)) < 0) {
-            Py_DECREF(d);
-            Py_DECREF(items);
-            return nullptr;
-        }
-    }
-    Py_DECREF(items);
+    drop_all(snap);
+    if (d == nullptr) return nullptr;
     PyObject* r = PyObject_RichCompare(d, other, op);
     Py_DECREF(d);
     return r;
@@ -396,8 +445,8 @@ int table_set_time(PyObject* o, PyObject* v, void*) {
         PyErr_SetString(PyExc_TypeError, "TimerTable.time cannot be deleted");
         return -1;
     }
-    const double d = PyFloat_AsDouble(v);
-    if (d == -1.0 && PyErr_Occurred()) return -1;
+    double d = 0.0;
+    if (as_number(v, &d) < 0) return -1;
     as_table(o)->time = d;
     return 0;
 }
@@ -488,15 +537,15 @@ template <Field F, bool kAlsoNextFire = false>
 PyObject* set_field(PyObject* self, PyObject* value) {
     PyObject* rec = record_of(self);
     if (rec == nullptr) return nullptr;
-    PyObject* f = PyNumber_Float(value);
-    if (f == nullptr) {
+    double d = 0.0;
+    // A coercion may run Python (__float__); the record is held meanwhile.
+    if (as_number(value, &d) < 0) {
         Py_DECREF(rec);
         return nullptr;
     }
     TimerState& s = reinterpret_cast<Record*>(rec)->s;
-    s.*F = PyFloat_AS_DOUBLE(f);
+    s.*F = d;
     if constexpr (kAlsoNextFire) s.next_fire = s.*F;
-    Py_DECREF(f);
     Py_DECREF(rec);
     Py_RETURN_NONE;
 }
@@ -642,8 +691,8 @@ PyObject* get_time(PyObject* self, PyObject*) {
 PyObject* tick(PyObject* self, PyObject* delta) {
     Table* t = table_of(self);  // held for the walk: its clock is read per turn
     if (t == nullptr) return nullptr;
-    const double d = PyFloat_AsDouble(delta);
-    if (d == -1.0 && PyErr_Occurred()) {
+    double d = 0.0;
+    if (as_number(delta, &d) < 0) {
         Py_DECREF(t);
         return nullptr;
     }
@@ -689,7 +738,9 @@ PyObject* tick(PyObject* self, PyObject* delta) {
         // A finished timer, popped by id (T4): the table's reference.
         [](PyObject* v) { Py_DECREF(v); });
     Py_XDECREF(held);
-    drop_all(snap);  // T11; on an abort too, at once (spec §3.1, platform)
+    // T11, in the oracle's order; on an abort too, at once (spec §3.1,
+    // platform: the oracle's go with the traceback, in the same order).
+    release_walk_snapshot(snap, r.stepped);
     Py_DECREF(t);
     if (r.aborted) return nullptr;
     Py_RETURN_NONE;

@@ -1,12 +1,18 @@
 """The Stage 4 exit check (native App layer programme item 4; spec
 2026-11-16-native-app-stage4d-main §2.7, §6): no per-tick or per-frame
 Python pass over ships remains on the sim path outside the allowed DRIVERS
-below. Two of those drivers still carry per-ship Python in steady state,
-and the exit holds with them as NAMED exceptions (final review I1, ruled
-2026-11-16; each reason in DRIVERS says which): (a) the SDK timer walk,
-(c) SDK-visible event deliveries. The third, (b) the AI tree's engine glue
-per AI ship, left with Stage 5 (5a: the walk's glue native; 5b: the fire
-path native); the AI walk's entry stays pinned flat in NATIVE_ENTRIES.
+below. One of those drivers still carries per-ship Python in steady state,
+and the exit holds with it as a NAMED exception (final review I1, ruled
+2026-11-16; each reason in DRIVERS says which): (c) SDK-visible event
+deliveries. The other two are closed: (b) the AI tree's engine glue per AI
+ship left with Stage 5 (5a: the walk's glue native; 5b: the fire path
+native), and the AI walk's entry stays pinned flat in NATIVE_ENTRIES; (a)
+the SDK timer walk left with Stage 8a (the walk is C:
+native/src/host/timer_bindings.h), and its due timers' deliveries, under
+the "delivery" native context, are (c)'s family (the ("<native>",
+"delivery") driver). TGTimerManager.tick has no Python body any more, so
+it is not in NATIVE_ENTRIES either: that table pins Python bodies the probe
+traces (Stage 8 spec §3.1).
 
 METHOD. A Python pass over ships is Python work whose size grows with the
 number of ships. So the same scene runs twice, through the host's own frame
@@ -24,8 +30,8 @@ took another branch more often is not: `_has_loop`).
 Each such line is attributed to the nearest DRIVER on its Python stack (the
 first match walking f_back):
 - an SDK frame (BC's scripts: the SDK drives it, not the engine's sim loop);
-- one of the DRIVERS below, each allowed with its reason (the two named
-  exceptions, per SDK process, a 1 Hz cadence);
+- one of the DRIVERS below, each allowed with its reason (the named
+  exception (c) and its delivery family, per SDK process, a 1 Hz cadence);
 - with neither on the stack, a frame entered while a native body that
   stands in for an SDK body is running (``_dauntless_host.native_context()``
   reads "stand-in": the C FireScript Update, the target rating, the avoid
@@ -116,13 +122,6 @@ DRIVERS = {
               "radiation zone RAD_ENV is the same 16 Hz per-ship stream "
               "(our design; not exercised by this scene). Not removable "
               "while the handlers are Python"),
-    ("engine/appc/timers.py", "TGTimerManager.tick"): (
-        True, "NAMED EXCEPTION (a), the SDK timer walk: walks EVERY SDK "
-              "timer (g_kTimerManager) in Python each tick, and the SDK's "
-              "AI conditions make about one timer per AI ship, so it grows "
-              "with the fleet. Timers were ruled out of Stage 4 (4a spec "
-              "section 6); the walk is our design (BC's timer manager is "
-              "C++). Follow-up: native timer walk (4d spec section 6)"),
     ("engine/appc/time_slice.py", "TimeSliceProcessManager.tick"): (
         True, "per SDK TimeSliceProcess (g_kAIManager), not per ship"),
     ("engine/appc/sensor_contacts.py", "_sweep"): (

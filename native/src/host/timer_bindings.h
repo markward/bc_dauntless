@@ -44,10 +44,15 @@ namespace dauntless::host::timers {
 int install(PyObject* module);
 
 // ── TGTimer (the record in self._trec) ──────────────────────────────────────
-// SetTimerStart(start) sets start and next_fire; the setters coerce with
-// float() (PyNumber_Float: a non-number raises TypeError there, where the
-// Python body stored it and the walk raised later; our design, spec §3.1).
-// The getters return floats.
+// SetTimerStart(start) sets start and next_fire. The getters return floats.
+//
+// NUMBERS. Every number in -- these setters, the `_time` setter
+// (TimerTable.time) and tick(delta) -- takes a REAL number, one rule
+// (PyFloat_AsDouble): an object with __float__ (float, Decimal, Fraction),
+// else __index__ (int, bool). Anything else raises TypeError at once -- a
+// str or bytes too, numeric or not: nothing is parsed. The Python bodies
+// stored any object and the walk raised later (our design, spec §3.1; the
+// SDK passes numbers only; 8a.3 review M2 made the three agree).
 PyObject* set_timer_start(PyObject* self, PyObject* value);  // METH_O
 PyObject* get_timer_start(PyObject* self, PyObject*);        // METH_NOARGS
 PyObject* set_delay(PyObject* self, PyObject* value);
@@ -65,7 +70,7 @@ PyObject* add_timer(PyObject* self, PyObject* timer);     // METH_O
 PyObject* remove_timer(PyObject* self, PyObject* timer);  // METH_O
 // DeleteTimer(key): `timers.pop(key, None)` (the key rules above).
 PyObject* delete_timer(PyObject* self, PyObject* key);    // METH_O
-// tick(delta): time += delta, then the walk over a snapshot taken at its
+// tick(delta): time += delta (NUMBERS above), then the walk over a snapshot taken at its
 // start (timer_table.h step_timers; T3-T9, T11): each due timer whose
 // `_event` is not None is delivered as
 // `self._event_manager.AddEvent(event)`, both looked up per fire (T10),

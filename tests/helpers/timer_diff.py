@@ -86,8 +86,9 @@ MODES (``run(..., mode=)``), both sides always under the same one:
   log-and-continue (stderr is captured); a ``BaseException`` still aborts
   the walk.
 
-``python -m tests.helpers.timer_diff --record PATH`` writes oracle traces as
-vectors (unused until Task 8a.4).
+``python -m tests.helpers.timer_diff --record PATH`` writes the oracle's
+traces as vectors (Task 8a.4: tests/fixtures/timer_vectors.json, the live
+engine's pin once the oracle retires at 8.end; :func:`record_vectors`).
 """
 from __future__ import annotations
 
@@ -969,23 +970,92 @@ def first_difference(a, b):
     return None
 
 
-def record(path, seeds, n_ops=DEFAULT_OPS):
-    """Write the oracle's traces for `seeds` to `path` as JSON vectors
-    (Task 8a.4 records and guards them; unused until then)."""
-    doc = {"n_ops": n_ops,
-           "seeds": {str(s): run(s, "oracle", n_ops) for s in seeds}}
+# -- recorded vectors (spec §4: oracle -> vectors; the oracle retires at 8.end)
+
+VECTORS_FORMAT = 1
+#: Ops per recorded vector: shorter than the fuzz's (a state row lists every
+#: live timer, so a trace grows faster than its op count), long enough for
+#: the situations _REQUIRED_REACH names to happen.
+VECTOR_N_OPS = 80
+#: Seeds a mode's coverage is measured over (the first `n`).
+VECTOR_SEED_LIMIT = 60
+#: Seeds recorded after a mode's coverage is complete (the first seeds after
+#: its last pick), so a stream with nothing new still has company.
+VECTOR_TAIL = 2
+
+
+def _listify(x):
+    """A trace's JSON shape (tuples become lists)."""
+    if isinstance(x, (tuple, list)):
+        return [_listify(i) for i in x]
+    return x
+
+
+def vector_seeds(mode, n_ops=VECTOR_N_OPS, limit=VECTOR_SEED_LIMIT,
+                 tail=VECTOR_TAIL):
+    """The seeds to record for `mode`: each, in order, whose oracle run
+    reaches a situation (a ``reach`` key: every op, every handler action,
+    every rule the fuzz counts) no earlier pick did, until every key the
+    first `limit` seeds reach is covered; then `tail` more. Deterministic."""
+    reaches = []
+    for seed in range(limit):
+        reach = {}
+        run(seed, "oracle", n_ops, reach=reach, mode=mode)
+        reaches.append(set(reach))
+    want = set().union(*reaches)
+    picked, seen = [], set()
+    for seed, got in enumerate(reaches):
+        if seen >= want:
+            break
+        if got - seen:
+            picked.append(seed)
+            seen |= got
+    last = picked[-1] if picked else -1
+    picked.extend(range(last + 1, last + 1 + tail))
+    return picked
+
+
+def record_vectors(n_ops=VECTOR_N_OPS):
+    """The vectors, recorded from the ORACLE side: [{mode, seed, trace}],
+    each mode's seeds by :func:`vector_seeds`."""
+    out = []
+    for mode in MODES:
+        for seed in vector_seeds(mode, n_ops):
+            out.append({"mode": mode, "seed": seed,
+                        "trace": _listify(run(seed, "oracle", n_ops,
+                                              mode=mode))})
+    return {"format": VECTORS_FORMAT, "n_ops": n_ops, "vectors": out}
+
+
+def dump_vectors(doc):
+    """The file's text: compact, keys sorted, so a recording is
+    byte-for-byte repeatable."""
+    text = json.dumps(doc, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False) + "\n"
+    assert json.loads(text) == doc, "a trace value does not survive JSON"
+    return text
+
+
+def replay_vector(vec, n_ops, impl="live"):
+    """Run a recorded vector's seed through `impl` (the live engine, once
+    the oracle is gone); (expected, actual) traces in their JSON shape."""
+    actual = run(vec["seed"], impl, n_ops, mode=vec["mode"])
+    return vec["trace"], _listify(actual)
+
+
+def record(path, n_ops=VECTOR_N_OPS):
+    """Write :func:`record_vectors` to `path` (tests/fixtures/
+    timer_vectors.json; test_timer_differential.py guards it)."""
     with open(path, "w") as f:
-        json.dump(doc, f, sort_keys=True, indent=0)
-        f.write("\n")
+        f.write(dump_vectors(record_vectors(n_ops)))
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--record", metavar="PATH", required=True)
-    p.add_argument("--seeds", type=int, default=200)
-    p.add_argument("--ops", type=int, default=DEFAULT_OPS)
+    p.add_argument("--ops", type=int, default=VECTOR_N_OPS)
     a = p.parse_args(argv)
-    record(a.record, range(a.seeds), a.ops)
+    record(a.record, a.ops)
     return 0
 
 

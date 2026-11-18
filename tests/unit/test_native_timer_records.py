@@ -68,6 +68,36 @@ def test_the_setters_coerce_with_float_and_the_getters_return_floats():
         t.SetTimerStart(None)
 
 
+def test_every_number_in_takes_a_real_number_and_nothing_else():
+    """One coercion for every number a timer or a manager takes (8a.3 review
+    M2): the setters, the ``_time`` setter and ``tick(delta)`` accept what
+    has ``__float__`` or ``__index__`` and raise TypeError for anything else
+    -- a str or bytes included, numeric or not (no parsing). Our design: the
+    SDK passes numbers only."""
+    import decimal
+    import fractions
+
+    class Indexed:
+        def __index__(self):
+            return 4
+
+    t = TGTimer_Create()
+    mgr = _manager()
+    takers = (t.SetTimerStart, t.SetDelay, t.SetDuration, mgr.tick,
+              lambda v: setattr(mgr, "_time", v))
+    for take in takers:
+        for bad in ("1.5", "abc", b"2", bytearray(b"2"), None, object(), []):
+            with pytest.raises(TypeError):
+                take(bad)
+        for good, want in ((decimal.Decimal("0.5"), 0.5),
+                           (fractions.Fraction(1, 4), 0.25),
+                           (Indexed(), 4.0), (True, 1.0)):
+            take(good)
+    assert (t.GetTimerStart(), t.GetDelay(), t.GetDuration()) == \
+        (1.0, 1.0, 1.0)
+    assert mgr.get_time() == 1.0                 # the last write: _time = True
+
+
 def test_the_sdk_methods_are_c_method_descriptors():
     for cls, names in ((TGTimer, ("SetTimerStart", "GetTimerStart",
                                   "SetDelay", "GetDelay", "SetDuration",

@@ -161,6 +161,21 @@ general event queue; `AddEvent` dispatches synchronously.
     delta fed in.
   - `_time` stays settable. Its writers are `host_loop.reset_sdk_globals`,
     `tools/mission_harness.py`, `tests/conftest.py` and tests.
+- **T11's order.** When a walk ends, its timers are released in the
+  order the Python walk's locals went: the snapshot last entry to first,
+  except the last timer stepped (its loop variable outlived the list),
+  which goes last. SDK-visible through the finalisers, weakref callbacks
+  and `__del__` of an event's destination chain dying with its timer, so
+  kept like for like (8a.4; `test_timer_differential.py`'s release-order
+  tests compare it unsorted, as the fuzz sorts a batch's `del` rows). On
+  an abort the order is the same, but at once, not with the traceback
+  (§3.1, platform).
+- **Iterating `_timers` (our design, 8a.3).** `_timers` is a live view of
+  the native table (§3.1). `iter(_timers)` walks a COPY of the ids taken
+  when the iteration starts: a timer added or removed meanwhile does not
+  disturb it, where a dict raised `RuntimeError` ("changed size during
+  iteration"). No caller depends on the raise: `_reset_timers` and the
+  differential copy the keys first anyway.
 
 ### 2.3 TimeSlice (8b)
 
@@ -313,10 +328,15 @@ in `TGTimer.__init__`. It holds `start`, `delay`, `duration`, `next_fire`
 **The SDK methods are C method descriptors.** They are fixed-function
 entries (`method_getters.cc` `kFixed`, `c_getters` table) over the record:
 - `SetTimerStart` sets `start` and `next_fire`.
-- The setters coerce with `float()` semantics (`PyNumber_Float`). A
-  non-number therefore raises `TypeError` at the setter; today it raised
-  later, at the walk (our design). Every SDK call passes a number (grep:
-  each `SetTimerStart` / `SetDelay` / `SetDuration` on a timer).
+- The setters take a **real number**, one rule shared with the `_time`
+  setter and `tick(delta)` (`PyFloat_AsDouble`: `__float__`, else
+  `__index__`; so a float, int, bool, `Decimal` or `Fraction`). Anything
+  else raises `TypeError` at once, a `str` or `bytes` included, numeric or
+  not: nothing is parsed. Today the setters stored any object and the walk
+  raised later (our design; 8a.4 made the three agree, 8a.3 review M2,
+  after 8a.3's `PyNumber_Float` setters parsed `"1.5"` and raised
+  `ValueError` for `"abc"`). Every SDK call passes a number (grep: each
+  `SetTimerStart` / `SetDelay` / `SetDuration` on a timer).
 - The getters return floats; today they returned whatever object was set.
   The SDK never calls `GetTimerStart`, `GetDelay` or `GetDuration` (grep:
   only `App.py`'s bindings), so this is SDK-invisible.

@@ -552,8 +552,9 @@ def _timers() -> tuple:
     proximity-design.md §3.1."""
     timer = ("engine.appc.timers", "TGTimer")
     mgr = ("engine.appc.timers", "TGTimerManager")
-    coerce = ("\n\nThe value is coerced with float(): a non-number raises "
-              "TypeError here.")
+    coerce = ("\n\nThe value must be a real number (a float, int, Decimal, "
+              "Fraction:\n__float__ or __index__); anything else, a str or "
+              "bytes included,\nraises TypeError here (nothing is parsed).")
     return (
         timer + ("SetTimerStart", "TGTimer.SetTimerStart",
                  "When the timer first fires, in the manager's clock (it also "
@@ -595,7 +596,7 @@ def _timers() -> tuple:
                "removed by an earlier handler this tick is still\nstepped; "
                "one added waits for the next tick. A handler's exception\n"
                "stops the walk and propagates (native/src/host/"
-               "timer_bindings.h)."),
+               "timer_bindings.h)." + coerce.replace("The value", "`delta`")),
         mgr + ("get_time", "TGTimerManager.get_time",
                "The manager's clock, in seconds (game time for "
                "g_kTimerManager)."),

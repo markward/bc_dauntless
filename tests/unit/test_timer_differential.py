@@ -208,11 +208,142 @@ def test_fuzz_reach_gc_auto():
     assert not short, short
 
 
-def test_record_writes_the_oracle_traces(tmp_path):
+# -- recorded vectors (spec §4) ---------------------------------------------
+#
+# tests/fixtures/timer_vectors.json is the ORACLE's trace over seeds chosen
+# by coverage (timer_diff.vector_seeds), in every mode, so the native timers
+# stay pinned once the oracle is retired (8.end). Re-record, from the
+# project root, with
+#
+#     uv run python -m tests.helpers.timer_diff --record \
+#         tests/fixtures/timer_vectors.json
+#
+# (or DAUNTLESS_TIMER_RECORD=1 on the drift test). Never hand-edit it.
+
+_VECTORS = (os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "fixtures", "timer_vectors.json"))
+
+
+def _vectors_text():
+    with open(_VECTORS) as f:
+        return f.read()
+
+
+def test_the_vector_file_is_what_the_oracle_records():
+    """The drift test: byte for byte a fresh recording from the oracle (so
+    it goes with the oracle at 8.end), and a recording is repeatable."""
+    fresh = diff.dump_vectors(diff.record_vectors())
+    if os.environ.get("DAUNTLESS_TIMER_RECORD") == "1":
+        with open(_VECTORS, "w") as f:
+            f.write(fresh)
+    assert _vectors_text() == fresh, (
+        "timer_vectors.json drifted from the oracle: re-record it (above)")
+    assert diff.dump_vectors(diff.record_vectors()) == fresh
+
+
+def test_the_vector_file_is_clean_and_covers_every_mode():
+    text = _vectors_text()
+    assert "/Users/" not in text and "0x" not in text   # no path, no address
+    doc = json.loads(text)
+    assert doc["format"] == diff.VECTORS_FORMAT
+    assert doc["n_ops"] == diff.VECTOR_N_OPS
+    assert {v["mode"] for v in doc["vectors"]} == set(diff.MODES)
+    reach = {}
+    for v in doc["vectors"]:
+        diff.run(v["seed"], "oracle", doc["n_ops"], reach=reach,
+                 mode=v["mode"])
+    for name in diff.OPS:
+        assert reach.get("op:" + name, 0) > 0, name
+    for name in diff.ACTIONS:
+        assert reach.get("act:" + name, 0) > 0, name
+
+
+def test_the_live_engine_replays_every_vector():
+    doc = json.loads(_vectors_text())
+    for v in doc["vectors"]:
+        expected, actual = diff.replay_vector(v, doc["n_ops"])
+        where = diff.first_difference(expected, actual)
+        assert where is None, "%s seed %d: %s" % (v["mode"], v["seed"], where)
+
+
+def test_record_writes_the_oracle_vectors(tmp_path):
     path = tmp_path / "vectors.json"
-    diff.record(str(path), range(2), n_ops=40)
+    assert diff.main(["--record", str(path), "--ops", "20"]) == 0
+    assert path.read_text() == diff.dump_vectors(diff.record_vectors(20))
     doc = json.loads(path.read_text())
-    assert doc["n_ops"] == 40
-    for seed in range(2):
-        want = json.loads(json.dumps(diff.run(seed, "oracle", 40)))
-        assert doc["seeds"][str(seed)] == want
+    v = doc["vectors"][0]
+    assert v["trace"] == json.loads(json.dumps(
+        diff.run(v["seed"], "oracle", 20, mode=v["mode"])))
+
+
+# -- the order a walk's timers are released in (8a.3 review M1) -------------
+#
+# timer_diff sorts the ``del`` rows of one batch (a collection's finaliser
+# order is the collector's), so the fuzz cannot see the ORDER in which a
+# walk releases its snapshot. It is SDK-visible all the same (an event's
+# destination chain dying with its timer: a finaliser, a weakref callback, a
+# ``__del__``), so it is pinned here, unsorted, against the oracle: the
+# frozen walk's locals go when it returns (its snapshot list releases its
+# entries last to first; the loop variable, the last timer stepped, outlives
+# it and goes last).
+
+def _release_order(impl, n, raise_at=None):
+    """`n` due one-shots held only by a fresh manager of `impl`, each with a
+    finaliser; one tick (whose ``raise_at``-th delivery raises). The order
+    their finalisers run in, once the tick (and any traceback) is gone."""
+    import weakref
+    create, manager_cls, _reset = diff._impl(impl)
+    mgr = manager_cls(diff._EventManager("G"))
+    order = []
+    fired = []
+
+    def add_event(ev):
+        fired.append(ev)
+        if len(fired) - 1 == raise_at:
+            raise diff.HandlerError("delivery %d" % raise_at)
+
+    mgr._event_manager.AddEvent = add_event
+    for i in range(n):
+        t = create()
+        t.SetTimerStart(0.0)
+        t.SetDelay(0.0)
+        t.SetEvent(i)
+        mgr.AddTimer(t)
+        weakref.finalize(t, order.append, i)
+        del t
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        try:
+            mgr.tick(1.0)
+        except diff.HandlerError:
+            pass
+        after = list(order)
+    finally:
+        if was:
+            gc.enable()
+    mgr._timers.clear()
+    return after, order
+
+
+@pytest.mark.parametrize("n", [1, 2, 5, 9])
+def test_a_walk_releases_its_timers_in_the_oracles_order(n):
+    """Every timer is a one-shot that finishes, so the walk's snapshot is
+    the last holder of each: live and oracle free them in the same order."""
+    live, _ = _release_order("live", n)
+    frozen, _ = _release_order("oracle", n)
+    # The rule, literally (it outlives the oracle): last to first, the last
+    # one stepped (n - 1) last of all.
+    assert frozen == list(range(n - 2, -1, -1)) + [n - 1], frozen
+    assert live == frozen, (live, frozen)
+
+
+@pytest.mark.parametrize("raise_at", [0, 2, 4])
+def test_an_aborted_walk_releases_its_timers_in_the_oracles_order(raise_at):
+    """A delivery raises: the walk stops (T9), the timers not yet stepped
+    stay in the table, the finished ones die. The oracle's go with its
+    traceback, ours at once (spec §3.1, platform); the ORDER is the same."""
+    live, live_all = _release_order("live", 6, raise_at)
+    frozen, frozen_all = _release_order("oracle", 6, raise_at)
+    assert live == frozen, (live, frozen)
+    assert live_all == frozen_all, (live_all, frozen_all)
