@@ -7563,10 +7563,9 @@ bool read_position(PyObject* o, double out[3]) {
 // `_velocity` is owned by the object's mirror row since Stage 3c (an
 // OwnedPoint, spec 2026-11-14 section 4.1; our design). It is read exactly
 // as the descriptor's __get__ reads it, with the C getters' owned-read
-// helper (method_getters::read_velocity_field; spec 4b §2.2):
-// `native_combat._enabled` first, then the row, the dict, the _off_row row
-// (the mirror off with a live row: a value written while off is in the dict
-// and wins), with no Python code run on the fast path. A read that raises
+// helper (method_getters::read_velocity_field; spec 4b §2.2): the row while
+// the object has one, else the dict (no mirror flag, Stage 7a D1), with no
+// Python code run on the fast path. A read that raises
 // (0 unset: AttributeError; 2 unrepresentable: TypeError) declines; a value
 // that is not a row's is read through its x / y / z attributes.
 bool read_velocity(PyObject* o, double out[3]) {
@@ -8668,7 +8667,8 @@ void add_target(PyObject* sys, PyObject* target) {
 // statement (frozen in tests/helpers/start_firing_oracle.py; the Python
 // names are one-statement forwarders to the bindings below). Python is
 // called only when there is work:
-//   * the entry: fire_control_native() unless `_enabled` is exactly True;
+//   * the entry: RuntimeError unless `_enabled` is exactly True (configured,
+//     Stage 7a: nothing makes the mirror live lazily any more);
 //     drain() only with a non-empty `_pending_frees` / `_pending_pushes`;
 //     _refresh_stale_launches() only when `_pulse_stale` is not exactly
 //     False or a `ws._pulse_modules[script]` is not `sys.modules`'s;
@@ -8759,7 +8759,7 @@ struct Host {
     PyObject* sm_d;     // engine.core.step_memo's
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
-    PyObject *s_enabled, *s_fire_control_native, *s_pending_frees;
+    PyObject *s_enabled, *s_pending_frees;
     PyObject *s_pending_pushes, *s_drain, *s_pulse_stale, *s_pulse_modules;
     PyObject *s_refresh_stale_launches, *s_part_polled, *s_part_swept;
     PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
@@ -8795,7 +8795,6 @@ Host& host() {
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
-        p->s_fire_control_native = intern("fire_control_native");
         p->s_pending_frees = intern("_pending_frees");
         p->s_pending_pushes = intern("_pending_pushes");
         p->s_drain = intern("drain");
@@ -8946,11 +8945,19 @@ bool subsystem_row(Host& h, PyObject* sys, std::int64_t* out) {
 
 // ── The entry (_k1_entry) ─────────────────────────────────────────────────
 
-// fire_control_native(): a no-op once live.
-void fire_control_native(Host& h) {
+// The mirror configured, or RuntimeError naming configure() (Stage 7a spec
+// §2.4; our design): configure() runs in setup_sdk, before the first load,
+// so a session before it is a bug, never a lazy go-live (the former
+// fire_control_native() call). `_enabled` is read with no Python run;
+// nothing but exactly True passes. The message is native_combat's
+// _require_live's.
+void require_configured(Host& h) {
     Ref en = global(h.nc_d, h.s_enabled);
     if (en.p == Py_True) return;
-    call_global(h.nc_d, h.s_fire_control_native, {});
+    PyErr_SetString(PyExc_RuntimeError,
+                    "native combat: configure() has not run (it runs in setup_sdk, "
+                    "before the first load); every native entry needs the mirror live");
+    throw py::error_already_set();
 }
 
 bool deque_nonempty(Host& h, PyObject* name) {
@@ -9093,7 +9100,7 @@ double drift_now(Host& h) {
 // slots need it.
 template <class ShipsOf>
 Clocks entry(Host& h, ShipsOf&& ships_of) {
-    fire_control_native(h);
+    require_configured(h);
     if (deque_nonempty(h, h.s_pending_frees) || deque_nonempty(h, h.s_pending_pushes))
         call_global(h.nc_d, h.s_drain, {});
     if (launches_stale(h)) call_global(h.nc_d, h.s_refresh_stale_launches, {});
@@ -9404,7 +9411,7 @@ void system(PyObject* sys, double dt) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
     firefb::count(firefb::Native::system_session);
-    fire_control_native(h);   // live before reading the row (a resync)
+    require_configured(h);
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
         call_global(h.nc_d, h.s_k1_no_fire, {h.why_no_row, h.msg_no_row});
@@ -9428,7 +9435,7 @@ void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
     owned::set_true(sys, owned::kFireHeld);
     owned::set_held_target(sys, target);
     owned::set_held_offset(sys, offset);
-    fire_control_native(h);   // the mirror live (or a loud failure)
+    require_configured(h);    // a loud failure before configure()
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
         call_global(h.nc_d, h.s_k1_no_fire, {h.why_tractor_row, h.msg_tractor_row});
@@ -11649,8 +11656,8 @@ Vec velocity(PyObject* o) {
 // its mirror row (native App layer Stage 3c, spec 2026-11-14 section 4.2; our
 // design), read exactly as its descriptor reads it, with the C getters'
 // owned-read helper (method_getters::read_acceleration_field; spec 4b §2.2):
-// `native_combat._enabled` first, then the row ([] is None), the dict, the
-// _off_row row. Any other object takes the attribute read (a physics object
+// the row ([] is None) while the ship has one, else the dict (no mirror
+// flag, Stage 7a D1). Any other object takes the attribute read (a physics object
 // that is not a ship reads PhysicsObjectClass's class attribute None).
 // False: not readable natively (the caller calls the Python getter, which
 // raises what the read raised or indexes an odd value itself).

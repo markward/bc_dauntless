@@ -455,11 +455,6 @@ PyObject* install_global_call(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // attribute, as the slot getters (no gate, no per-call check). Our design.
 
 // The test entries (prove the mechanism; tests/unit/test_c_getters.py).
-PyObject* test_combat_enabled(PyObject* /*self*/, PyObject* /*unused*/) {
-    const int on = combat_enabled();
-    return on < 0 ? nullptr : PyBool_FromLong(on);
-}
-
 PyObject* test_echo_arg(PyObject* self, PyObject* arg) {
     return PyTuple_Pack(2, self, arg);
 }
@@ -514,7 +509,6 @@ struct Fixed {
 };
 
 const Fixed kFixed[] = {
-    {"_test_combat_enabled", &test_combat_enabled, METH_NOARGS},
     {"_test_echo_arg", &test_echo_arg, METH_O},
     {"_test_shared_a", &test_shared, METH_NOARGS},
     {"_test_shared_b", &test_shared, METH_NOARGS},

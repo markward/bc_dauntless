@@ -381,7 +381,7 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     pin's ``python_calls == 0`` covers every one (plan PF10): each
     PyObject_Call* / PyObject_Vectorcall* site is wrapped in py_call()."""
     bare, total = _uncounted_calls(_AITREE_CC.read_text(encoding="utf-8"))
-    assert total >= 40, total               # the scan found the call sites
+    assert total >= 39, total               # the scan found the call sites
     assert bare == [], bare
     # The roster's registry lookup (host_bindings.cc `registered`) counts
     # its call too, before making it.

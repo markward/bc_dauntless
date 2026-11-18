@@ -68,11 +68,11 @@ private:
 // THE PYTHON CALL COUNT (native App layer Stage 5c Task 9, plan PF10; our
 // design, a test count: no answer depends on it). Every call this file makes
 // into a Python callable -- each PyObject_Call* / PyObject_Vectorcall* site,
-// inside a bridge op or not: `_require_live`, manager_sync's Python
-// fallback, the roster's prologue, the ops' bodies -- is wrapped in
-// py_call(), which counts it; the roster's registry lookup in
-// host_bindings.cc counts through note_python_call() (aitree.h). A tick
-// that enters no Python therefore reads 0 here
+// inside a bridge op or not: manager_sync's Python fallback, the roster's
+// prologue, the ops' bodies -- is wrapped in py_call(), which counts it;
+// the roster's registry lookup in host_bindings.cc counts through
+// note_python_call() (aitree.h). A tick that enters no Python therefore
+// reads 0 here
 // (aitree_bridge_counts()["python_calls"]; process lifetime). The exit pin's
 // source guard (tests/unit/test_ai_walk_nothing_due_no_python.py) fails on
 // a call site here that is not wrapped. Not counted: the PyImport_* calls
@@ -427,18 +427,17 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 //
 // The row access is taken only where it is provably what the descriptor
 // would do, with no Python run (the getters_owned owned-read precedent):
-// `native_combat._enabled` is exactly True; the node's instance dict is
-// built and holds only exact-str keys; its type resolves __getattribute__
-// to object's and the name to EXACTLY the descriptor its owner class
+// the node's instance dict is built and holds only exact-str keys; its
+// type resolves __getattribute__ to object's and the name to EXACTLY the descriptor its owner class
 // declares (per type version); `_nslot` is an exact int within int64; and,
 // for a write, this is the thread the descriptor calls main and the value
 // is one the row holds as given (an exact float for the due time, True /
 // False for a bool, an exact int within int64 for an int, an exact int 0-4
 // for `_last_preprocess_status`, which PreprocessStatusField's R9 order
 // also stores as given). Anything else -- a stale handle, a row-less
-// node (a duck-typed test double; a node after forget_rows), the mirror
-// off, a value the row cannot hold exactly, a thread on which the descriptor
-// would queue its push (on_descriptor_main_thread) -- is PyObject_GetAttr /
+// node (a duck-typed test double; a node after forget_rows, or built
+// before configure()), a value the row cannot hold exactly, a thread on
+// which the descriptor would queue its push (on_descriptor_main_thread) -- is PyObject_GetAttr /
 // PyObject_SetAttr, so the descriptor answers, validates, coerces (P17) or
 // raises its own error. A subclass that shadows one of these names raises
 // at construction (pre-flight PF2), so the type test only guards what that
@@ -449,8 +448,7 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // nullptr with the import's error (tried again next time). Test-only
 // staleness (our design): a test that deletes engine.appc.native_combat from
 // sys.modules and imports it again leaves this the OLD module, whose
-// `_enabled` / `_require_live` the walk then reads; the engine never
-// re-imports it.
+// `_MAIN_IDENT` the walk then reads; the engine never re-imports it.
 PyObject* combat_module() {
     static PyObject* mod = nullptr;
     if (mod == nullptr) mod = PyImport_ImportModule("engine.appc.native_combat");
@@ -485,17 +483,6 @@ int on_descriptor_main_thread() {
         return 0;
     }
     return PyThread_get_thread_ident() == ident ? 1 : 0;
-}
-
-// `native_combat._enabled` is exactly True: 1; any other value, or none:
-// 0; -1 with an error. No Python runs once the module is imported.
-int mirror_live(const Names* n) {
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), n->enabled);
-    if (v == Py_True) return 1;
-    if (v == nullptr && PyErr_Occurred()) return -1;
-    return 0;
 }
 
 enum OwnedType { kOwnedInt, kOwnedFloat, kOwnedBool, kOwnedStatus };
@@ -575,8 +562,6 @@ int owned_fast(OwnedSlot& s, const Names* n, PyObject* node, long long* h) {
 #else
     namespace mg = method_getters::detail;
     if (resolve_owned(s, n) < 0) return -1;
-    const int live = mirror_live(n);
-    if (live <= 0) return live;
     PyObject* d = k1_built_dict(node);
     if (d == nullptr || !mg::str_keys_only(d)) return 0;
     PyObject* const name = n->*s.name;
@@ -3339,23 +3324,6 @@ PyObject* live_object(std::int64_t h) {
     return Py_NewRef(o);
 }
 
-// P13 (plan, pre-flight PF7; spec R3; our design): an entry into the walk
-// makes the mirror live first, as a weapon kernel's does
-// (native_combat._require_live), so the walk never reads a row that was
-// never pushed. `native_combat.__dict__["_enabled"]` is read with no Python
-// run; `_require_live()` is called only when it is not exactly True (the
-// getters_owned `enabled_exact` precedent). The module is combat_module()'s,
-// held for good (its test-only staleness is documented there; Task 1
-// review g2). 0, or -1 with an error.
-int require_live() {
-    const Names* n = names();
-    if (n == nullptr) return -1;
-    const int live = mirror_live(n);
-    if (live != 0) return live > 0 ? 0 : -1;
-    Ref r(py_call(PyObject_CallMethod(combat_module(), "_require_live", nullptr)));
-    return r ? 0 : -1;
-}
-
 // The ai_driver global naming kind `kind`'s forwarder (`_tick_plain`, ...).
 PyObject* tick_name_of(const Names* n, int kind) {
     switch (kind) {
@@ -4364,7 +4332,6 @@ PyObject* tick(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick(ai, game_time, globals: dict)");
         return nullptr;
     }
-    if (require_live() < 0) return nullptr;  // P13
     try {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4436,7 +4403,6 @@ PyObject* refresh_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs
         PyErr_SetString(PyExc_TypeError, "aitree_refresh_conditional(ai, globals: dict)");
         return nullptr;
     }
-    if (require_live() < 0) return nullptr;  // P13
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4450,7 +4416,6 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                         "aitree_eval_conditional(ai, eval_fn, args, globals: dict)");
         return nullptr;
     }
-    if (require_live() < 0) return nullptr;  // P13
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4492,8 +4457,6 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick_all(game_time, globals: dict)");
         return nullptr;
     }
-    // P13: before the roster, which has touched no walk state yet.
-    if (require_live() < 0) return nullptr;
     PyObject* r;
     try {
         r = tick_all_impl(args[0], args[1]);
@@ -4648,7 +4611,6 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                      e->name, e->arity, nargs - 2);
         return nullptr;
     }
-    if (require_live() < 0) return nullptr;  // P13
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;

@@ -475,10 +475,10 @@ PyObject* ai_is_paused(PyObject* self, PyObject*) {
 // __getattr__ and _field_value (no class defines GetMaxCondition or `_data`;
 // object's __getattribute__), and the instance names neither method and
 // holds `_data` as an exact dict. Anything else is the Python call. The
-// mirror's Property row (MaxCondition / _set / _ok) is NOT read: it is
-// pushed only while the mirror is on (push_property), so a max written with
-// the mirror off leaves it stale once the mirror is back on, and the body
-// read the bag (test_stage4b_condition_getters.py pins that case).
+// mirror's Property row (MaxCondition / _set / _ok) is NOT read: the body
+// read the bag, and the row is only a copy pushed by push_property (a
+// property no holder has pushed has none; test_stage4b_condition_getters.py
+// pins that a row that disagrees with the bag is not what the getter reads).
 // `_hashable_key(())` is `()` (`hash(())` succeeds): the helper is the held
 // module global's behaviour, not looked up per call (the Appc contract, as
 // Task 3's held callees).

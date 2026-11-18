@@ -15,7 +15,7 @@ assignment.
 C getters (``c_getters._fixed()``); their bodies are frozen in
 tests/helpers/oracle_app_getters.py (``DEATH_GETTERS``) and the differential
 compares them in the four modes of spec §2.2 (configured; pre-configure;
-row-less; mirror off with a live row).
+row-less; deferred: built before configure(), then configured).
 """
 import math
 import operator
@@ -290,12 +290,10 @@ def test_every_mode_and_life_time(mode, life, monkeypatch):
         _assert_all(o, (mode, life, type(o).__name__))
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_every_inheriting_class_agrees_on_a_bare_instance(enabled, monkeypatch):
+def test_every_inheriting_class_agrees_on_a_bare_instance():
     """`cls.__new__(cls)`: no row, nothing in the dict: the descriptor's
     AttributeError (TGObject has no __getattr__ since Stage 4d)."""
     _import_engine()
-    monkeypatch.setattr(nc, "_enabled", enabled)
     n = 0
     for cls in _engine_classes(DamageableObject):
         o = cls.__new__(cls)
@@ -358,44 +356,39 @@ def test_a_deleted_threshold_is_a_name_error(monkeypatch):
 
 
 @pytest.mark.parametrize("dict_value", [True, False])
-@pytest.mark.parametrize("enabled", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value, enabled,
-                                               monkeypatch):
-    """A stale handle, the mirror on or off: the dict's value, else
-    AttributeError (with the mirror off `_off_row` finds no live row)."""
-    monkeypatch.setattr(nc, "_enabled", enabled)
+def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
+    """A stale handle: the dict's value, else AttributeError (`_off_row`)."""
     o = DamageableObject.__new__(DamageableObject)
     o.__dict__["_nslot"] = _stale_handle()
     if dict_value:
         o.__dict__.update(_dead=1, _dying=0, _life_time=3.5)
-    outs = _assert_all(o, (enabled, dict_value))
+    outs = _assert_all(o, dict_value)
     for got in outs:
         assert got[0] == ("value" if dict_value else "raise"), got
 
 
-def test_every_owned_kind_with_a_stale_nslot_and_the_mirror_off(monkeypatch):
-    """The owned-read family (Task 3's test entries) with a stale handle
-    while the mirror is off: `_off_row` finds no live row, so the dict's
-    value, else what the descriptor raises (or None, an optional point)."""
-    monkeypatch.setattr(nc, "_enabled", False)
+def test_every_owned_kind_with_a_stale_nslot():
+    """The owned-read family (Task 3's test entries) with a stale handle:
+    the dict's value, else what the descriptor raises (`_off_row`; or None,
+    an optional point)."""
     ShipProbe, SubProbe, _cloak = _probe_classes()
     s = ShipProbe.__new__(ShipProbe)
     s.__dict__["_nslot"] = _stale_handle()
     for e in ("drift", "ang", "acceleration"):
-        _same_read(s, e, "stale, off, empty")
+        _same_read(s, e, "stale, empty")
     s.__dict__["_drift_velocity"] = None  # owned-guard: fixture
     s.__dict__["_acceleration"] = (4.0, 5.0, 6.0)  # owned-guard: fixture
     for e in ("drift", "acceleration"):
-        _same_read(s, e, "stale, off, dict")
+        _same_read(s, e, "stale, dict")
     b = SubProbe.__new__(SubProbe)
     b.__dict__["_nslot"] = _stale_handle()
     for e in ("condition", "destroyed"):
-        assert _same_read(b, e, "stale, off, empty")[:2] == \
+        assert _same_read(b, e, "stale, empty")[:2] == \
             ("raise", AttributeError)
     b.__dict__["_condition"] = 7  # owned-guard: fixture
     b.__dict__["_destroyed"] = 0  # owned-guard: fixture
     for e in ("condition", "destroyed"):
-        assert _same_read(b, e, "stale, off, dict")[0] == "value"
+        assert _same_read(b, e, "stale, dict")[0] == "value"
 
 
 @pytest.mark.parametrize("nslot", ["7", 2 ** 70, -1, True, 1.5, None])

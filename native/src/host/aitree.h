@@ -100,8 +100,8 @@
 // the main thread that raises RuntimeError naming the class). An AiNode
 // row records its handler kind (`ain_kind`, kind_of's answer for its type)
 // and the stock classes the type subclasses (`ain_isa`), pushed at
-// registration and by the mirror's resync, so a node built before
-// configure() has them too. THE ROW TABLE maps a row's handle back to its
+// registration (a node built before configure() is registered, and pushed,
+// by configure(): Stage 7a D1). THE ROW TABLE maps a row's handle back to its
 // object: per kind, a vector indexed by row index of (handle, weak
 // reference), filled at registration and read only by bridge code (the
 // ops, the pins and the handle check of THE BRIDGE below, since Task 5); a
@@ -110,12 +110,12 @@
 // dies). An entry whose object died stays in the table (a dead weak
 // reference) until its index is bound again or the table is cleared, so the
 // table's size is bounded by the peak row count, not by the rows alive now
-// (Task 1 review g3). P13: each entry into the walk (`aitree_tick_all`,
-// `aitree_tick`, `aitree_run`, `aitree_refresh_conditional`,
-// `aitree_eval_conditional`) first makes the mirror live
-// (native_combat._require_live, called only when `native_combat._enabled`
-// is not exactly True), so the walk never reads a row that was never
-// pushed.
+// (Task 1 review g3). The walk's entries (`aitree_tick_all`, `aitree_tick`,
+// `aitree_run`, `aitree_refresh_conditional`, `aitree_eval_conditional`)
+// make nothing live (P13 retired by Stage 7a, spec §2.4; our design): a
+// node has a row only once configure() has pushed it, so before configure()
+// an entry given a node raises R3's TypeError (no AiNode row) and the
+// roster, which walks rows, has nothing to walk.
 //
 // THE OWNED NODE SCALARS (Stage 5c Task 2; spec §1 row 1, R2, R9, R16;
 // plan P9, P17; pre-flight PF2, PF8; our design). `_status`, `_has_focus`,
@@ -130,12 +130,11 @@
 // at the write). Every walk read and
 // write of them goes by the node's handle (`__dict__["_nslot"]`, then the
 // row; aitree.cc owned_get / owned_set), where that is provably the
-// descriptor's answer with no Python run (the mirror live, a str-keyed
-// built dict, the owner class's own descriptor on the type, an exact-int
+// descriptor's answer with no Python run (a str-keyed built dict, the owner class's own descriptor on the type, an exact-int
 // `_nslot`; for a write the descriptor's own main-thread test,
 // `get_ident() == native_combat._MAIN_IDENT`, and a value the row holds as
-// given); anything else (a row-less test double, a stale handle, the
-// mirror off, a value the row cannot hold exactly) is the descriptor
+// given); anything else (a row-less test double, a stale handle, a value
+// the row cannot hold exactly) is the descriptor
 // through PyObject_GetAttr / SetAttr, which validates, coerces or raises
 // its own error. `ArtificialIntelligence.HasFocus` reads `_has_focus` as
 // IsDead reads `_dead` (getters_rows.cc owned_truth). The oracle's and
@@ -303,7 +302,7 @@
 // around the core's `contained`. A visit in which no op ran has no record.
 //
 // Dispatch is by the row's kind (`ain_kind`, kind_of's answer for its type,
-// pushed at registration and by the resync; P5): BuilderAI,
+// pushed at registration; P5): BuilderAI,
 // PreprocessingAI, ConditionalAI, PriorityListAI, SequenceAI, RandomAI,
 // PlainAI in `_resolve_dispatch`'s order (`issubclass`), decided once per
 // type and cached by kind_of, the cache holding a strong reference to each
@@ -690,8 +689,9 @@
 //      with no AiNode row raise R3's TypeError (P7), where Python ran on
 //      any object.
 //  - The node's kind (Stage 5c Task 1, plan P5): the row's `ain_kind` /
-//    `ain_isa` are decided once, from the type, at registration (and the
-//    pre-configure resync), so a `__class__` reassignment after that is not
+//    `ain_isa` are decided once, from the type, at registration (for a node
+//    built before configure(), at configure()), so a `__class__`
+//    reassignment after that is not
 //    seen by the walk (5a's once-per-type rule; no engine code reassigns a
 //    node's class, and the SDK's only `__class__` writes are in its App.py,
 //    which the shim replaces).

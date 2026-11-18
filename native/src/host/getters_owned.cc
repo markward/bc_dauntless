@@ -1,6 +1,6 @@
-// native/src/host/getters_owned.cc -- native_combat._enabled and the owned
-// and dict field reads (Stage 4b Task 3); see method_getters.h. Split out of
-// method_getters.cc (Stage 4d Task 6).
+// native/src/host/getters_owned.cc -- the owned and dict field reads (Stage
+// 4b Task 3); see method_getters.h. Split out of method_getters.cc (Stage 4d
+// Task 6).
 #include "getters_internal.h"
 
 #include <array>
@@ -11,51 +11,6 @@
 #include <vector>
 
 namespace dauntless::host::method_getters::detail {
-
-// ── native_combat._enabled, shared (Stage 4b) ─────────────────────────────
-
-namespace {
-
-PyObject* g_enabled_name = nullptr;
-
-PyObject* enabled_name() { return interned(g_enabled_name, "_enabled"); }
-
-// native_combat's module dict, borrowed (an owned reference held for good,
-// taken by import on the first call), or nullptr with the import's error. A
-// monkeypatch or a module-level assignment writes this same dict, so a read
-// of it is always current (spec 4b §2.1: no C copy of the flag).
-PyObject* combat_module_dict() {
-    static PyObject* dict = nullptr;
-    if (dict == nullptr) {
-        PyObject* m = PyImport_ImportModule("engine.appc.native_combat");
-        if (m == nullptr) return nullptr;
-        if (dict == nullptr) dict = Py_NewRef(PyModule_GetDict(m));
-        Py_DECREF(m);
-    }
-    return dict;
-}
-
-// `_enabled` when it is exactly True or False: 1 / 0, with no Python run.
-// 2 for any other value, or none: the caller leaves the whole read to
-// Python, which tests its truth as `if _enabled:` does (so a value whose
-// __bool__ runs code is never evaluated twice). -1 with an error (the first
-// call's import failed). Our design: the fast owned-field replica below
-// runs no Python code at all, so the order of its reads is unobservable.
-int enabled_exact() {
-    PyObject* d = combat_module_dict();
-    if (d == nullptr) return -1;
-    PyObject* name = enabled_name();
-    if (name == nullptr) return -1;
-    // An interned exact str in a module dict: no Python runs.
-    PyObject* v = PyDict_GetItemWithError(d, name);
-    if (v == Py_True) return 1;
-    if (v == Py_False) return 0;
-    if (v == nullptr && PyErr_Occurred()) return -1;
-    return 2;
-}
-
-}  // namespace
-
 
 // ── Owned and dict field reads (Stage 4b Task 3; Tasks 4-5 reuse) ─────────
 // `self.<field>` for the engine's mirrored fields, read in C exactly as the
@@ -68,10 +23,11 @@ int enabled_exact() {
 // * kScalar / kPoint / kOptTuple: OwnedScalar, OwnedPoint, OwnedOptTuple,
 //   whose __get__ (native_combat.OwnedField.__get__ / _off_row,
 //   _OwnedAggregate.__get__, OwnedPoint._off_row / _read,
-//   OwnedOptTuple._read) is replicated in order: `_enabled` and `_nslot` in
-//   the dict -> the row (a stale handle, the mirror's ValueError, falls
-//   through) -> the dict -> `_off_row` (a live row with the mirror off is
-//   read) -> AttributeError(name), or None for an optional point never set.
+//   OwnedOptTuple._read) is replicated in order: `_nslot` in the dict -> the
+//   row (a stale handle, the mirror's ValueError, falls through) -> the dict
+//   -> `_off_row`: AttributeError(name), or None for an optional point never
+//   set. No mirror flag is read: an object has `_nslot` only while its row
+//   is pushed (Stage 7a D1, spec §2.2), so the descriptor tests none.
 // * kGetSet: a getset descriptor (an object's `__dict__`); only the class
 //   fact is used.
 //
@@ -81,8 +37,8 @@ int enabled_exact() {
 // descriptor resolved from its owner class (identity; decided per type
 // version, the 4a mechanism, never per call), the descriptor is of the kind
 // replicated (checked once, at resolve), the instance dict is built and
-// holds only exact-str keys, `_enabled` is exactly True or False, and
-// `_nslot` is absent or an exact int within int64. Anything else is
+// holds only exact-str keys, and `_nslot` is absent or an exact int within
+// int64. Anything else is
 // PyObject_GetAttr(self, name), which runs the descriptor itself. A type
 // whose MRO puts another object under the name (Torpedo's `_radius`
 // property, a test's shadowing class) therefore takes the generic read; an
@@ -286,16 +242,12 @@ int peek_nslot(PyObject* d, long long* h) {
     return 1;
 }
 
-// The instance's fast-path state for an owned read: the dict, `_enabled`
-// and `_nslot`. 1 fast (all set), 0 generic, -1 error. `_enabled` is
-// decided FIRST: its very first read imports native_combat, which runs
-// Python, and the instance dict is borrowed, so it is taken only after the
-// last point where Python can run (Stage 4b Task 4, a Task 3 review carry).
-int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* on, int* has, long long* h) {
+// The instance's fast-path state for an owned read: the dict and `_nslot`.
+// 1 fast (both set), 0 generic, -1 error. The instance dict is borrowed, so
+// it is taken only after the last point where Python can run (resolve_field's
+// imports; Stage 4b Task 4, a Task 3 review carry).
+int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* has, long long* h) {
     if (resolve_field(f) < 0) return -1;
-    *on = enabled_exact();
-    if (*on < 0) return -1;
-    if (*on == 2) return 0;
     *d = fast_dict(f, self);
     if (*d == nullptr) return 0;
     *has = peek_nslot(*d, h);
@@ -394,23 +346,18 @@ int row_result(RowRead r, PyObject** obj) {
 // row's value in *row, 0 *obj, -1 error.
 int owned_scalar(FieldRef& f, PyObject* self, RowScalar* row, PyObject** obj) {
     PyObject* d;
-    int on = 0, has = 0;
+    int has = 0;
     long long h = 0;
-    const int fast = owned_fast(f, self, &d, &on, &has, &h);
+    const int fast = owned_fast(f, self, &d, &has, &h);
     if (fast < 0) return -1;
     if (fast == 0) return ask_python(f, self, obj);
-    if (on && has) {
+    if (has) {
         const RowRead r = row_scalar(f, h, row);
         if (r == kRowOk) return 1;
         if (r == kRowAsk) return ask_python(f, self, obj);
     }
     if (dict_value(f, d, obj) == 0) return 0;
-    // _off_row: a live row with the mirror off still holds the value.
-    if (has && !on) {
-        const RowRead r = row_scalar(f, h, row);
-        if (r == kRowOk) return 1;
-    }
-    return ask_python(f, self, obj);  // AttributeError, then __getattr__
+    return ask_python(f, self, obj);  // _off_row: AttributeError, then __getattr__
 }
 
 // `self.<f>` for an OwnedPoint (_OwnedAggregate.__get__, OwnedPoint._off_row
@@ -418,12 +365,12 @@ int owned_scalar(FieldRef& f, PyObject* self, RowScalar* row, PyObject** obj) {
 // -1 error.
 int owned_point(FieldRef& f, PyObject* self, double xyz[3], PyObject** obj) {
     PyObject* d;
-    int on = 0, has = 0;
+    int has = 0;
     long long h = 0;
-    const int fast = owned_fast(f, self, &d, &on, &has, &h);
+    const int fast = owned_fast(f, self, &d, &has, &h);
     if (fast < 0) return -1;
     if (fast == 0) return ask_python(f, self, obj);
-    if (on && has) {
+    if (has) {
         const int r = row_result(row_point(f, h, xyz), obj);
         if (r == -1) return ask_python(f, self, obj);
         if (r != 2) return r;
@@ -433,10 +380,6 @@ int owned_point(FieldRef& f, PyObject* self, double xyz[3], PyObject** obj) {
         *obj = Py_NewRef(Py_None);
         return 0;
     }
-    if (has && !on) {
-        const int r = row_result(row_point(f, h, xyz), obj);
-        if (r == 0 || r == 1) return r;
-    }
     return ask_python(f, self, obj);
 }
 
@@ -445,21 +388,17 @@ int owned_point(FieldRef& f, PyObject* self, double xyz[3], PyObject** obj) {
 // tuple's items), 0 *obj (None, or the dict's value), -1 error.
 int owned_opt_tuple(FieldRef& f, PyObject* self, std::vector<double>* vals, PyObject** obj) {
     PyObject* d;
-    int on = 0, has = 0;
+    int has = 0;
     long long h = 0;
-    const int fast = owned_fast(f, self, &d, &on, &has, &h);
+    const int fast = owned_fast(f, self, &d, &has, &h);
     if (fast < 0) return -1;
     if (fast == 0) return ask_python(f, self, obj);
-    if (on && has) {
+    if (has) {
         const int r = row_result(row_floats(f, h, vals), obj);
         if (r == -1) return ask_python(f, self, obj);
         if (r != 2) return r;
     }
     if (dict_value(f, d, obj) == 0) return 0;
-    if (has && !on) {
-        const int r = row_result(row_floats(f, h, vals), obj);
-        if (r == 0 || r == 1) return r;
-    }
     return ask_python(f, self, obj);
 }
 
@@ -532,35 +471,3 @@ PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self) {
 }
 
 }  // namespace dauntless::host::method_getters::detail
-
-namespace dauntless::host::method_getters {
-
-using namespace detail;
-
-int combat_enabled() {
-    // native_combat's module dict, held for good (combat_module_dict): the
-    // read is always current; there is no C copy of the flag (spec 4b §2.1,
-    // our design).
-    PyObject* dict = combat_module_dict();
-    if (dict == nullptr) return -1;
-    PyObject* name = enabled_name();
-    if (name == nullptr) return -1;
-    // An exact, interned str looked up in a module dict: no Python runs
-    // (its keys are str).
-    PyObject* v = PyDict_GetItemWithError(dict, name);
-    if (v == Py_True) return 1;
-    if (v == Py_False) return 0;
-    if (v == nullptr) {
-        if (PyErr_Occurred()) return -1;
-        // `if _enabled:` with the global deleted (tests only).
-        raise_name_error(name);
-        return -1;
-    }
-    // Truthiness, as `if _enabled:`; held, since __bool__ may rebind it.
-    Py_INCREF(v);
-    const int r = PyObject_IsTrue(v);
-    Py_DECREF(v);
-    return r;
-}
-
-}  // namespace dauntless::host::method_getters

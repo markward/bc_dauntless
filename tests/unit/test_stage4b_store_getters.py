@@ -122,13 +122,14 @@ def test_every_engine_class_inherits_the_descriptor():
             assert getattr(cls, name) is installed
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_every_inheriting_class_agrees_with_the_body(enabled, monkeypatch):
+@pytest.mark.parametrize("configured", [True, False])
+def test_every_inheriting_class_agrees_with_the_body(configured):
     """A bare instance of each class, given a live slot: random poses with
-    the edge values; then the slot freed (stale); then no `_xform`. With the
-    mirror on and off (pre-configure): the store getters read no row."""
+    the edge values; then the slot freed (stale); then no `_xform`. Before
+    and after configure(): the store getters read no row."""
     _import_engine()
-    monkeypatch.setattr(native_combat, "_enabled", enabled)
+    if not configured:
+        native_combat._unconfigure()    # the autouse reset configures again
     rng = random.Random(11)
     checked = 0
     for cls in _engine_classes(ObjectClass):

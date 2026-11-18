@@ -5,8 +5,9 @@ Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 (the Condition row). The three are fixed-function C
 getters (``c_getters._fixed()``); their bodies are frozen in
 tests/helpers/oracle_app_getters.py (``CONDITION_GETTERS``) and the
-differential compares them in the four modes of spec §2.2 (configured;
-pre-configure; row-less; mirror off with a live row).
+differential compares them in the four modes of
+test_stage4b_row_getters (configured; pre-configure; row-less; deferred:
+built before configure(), then configured).
 
 GetMaxCondition asks the property ``prop.GetMaxCondition()`` exactly as the
 body did: any Exception from that call reads as no property max, and
@@ -140,7 +141,7 @@ def test_every_mode_and_property_max(mode, pm, monkeypatch):
         return out
     objs = _build(mode, monkeypatch, make)
     for o in objs:
-        if mode == "configured":
+        if mode in ("configured", "deferred"):
             assert "_condition" not in vars(o)  # owned-guard: the row owns it
         if mode in ("preconfigure", "rowless"):
             assert "_condition" in vars(o)  # owned-guard: the dict holds it
@@ -442,15 +443,12 @@ def test_python_operators_on_dict_held_values():
 
 # ── bare and stale instances ────────────────────────────────────────────────
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_every_inheriting_class_agrees_on_a_bare_instance(enabled,
-                                                          monkeypatch):
+def test_every_inheriting_class_agrees_on_a_bare_instance():
     """`cls.__new__(cls)`: no row and an empty dict. `_property` reads as
     its descriptor (a NativeField has no __get__), whose GetMaxCondition
     lookup raises AttributeError, caught: then `_max_condition`'s
     AttributeError."""
     _import_engine()
-    monkeypatch.setattr(nc, "_enabled", enabled)
     n = 0
     for cls in _engine_classes(ShipSubsystem):
         o = cls.__new__(cls)
@@ -464,17 +462,14 @@ def test_every_inheriting_class_agrees_on_a_bare_instance(enabled,
 
 
 @pytest.mark.parametrize("dict_value", [True, False])
-@pytest.mark.parametrize("enabled", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value, enabled,
-                                               monkeypatch):
-    monkeypatch.setattr(nc, "_enabled", enabled)
+def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
     o = ShipSubsystem.__new__(ShipSubsystem)
     o.__dict__["_nslot"] = _stale_handle()
     o.__dict__["_property"] = None
     if dict_value:
         o.__dict__.update(_max_condition=10.0, _condition=2.0,  # owned-guard: a stale-row fixture
                           _disabled_percentage=0.5)
-    for got in _assert_all(o, (enabled, dict_value)):
+    for got in _assert_all(o, dict_value):
         assert got[0] == ("value" if dict_value else "raise"), got
 
 

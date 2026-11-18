@@ -9,11 +9,12 @@ design.md §2.2-§2.3 and §3. ``ObjectClass.GetRadius``,
 Python bodies are deleted; the frozen copies live in
 tests/helpers/oracle_app_getters.py (``ROW_GETTERS``).
 
-The differential, in the four modes of spec §2.2: configured; pre-configure
-(``native_combat._enabled`` False while the objects are built, so they have
-rows of zeros and their owned values sit in ``__dict__``); row-less (the
-forget-row helper); the mirror switched off with a live row (the owned value
-only in the row). A result is compared by ``is`` for an object (an int stays
+The differential, in four modes: configured; pre-configure (built before
+the first configure(), so no row yet and their owned values sit in
+``__dict__``: Stage 7a D1); row-less (the forget-row helper); deferred (built
+before configure(), then configured: configure() gave them rows and moved
+the owned values into them). Since Stage 7a no mode switches the mirror off
+with a live row: that state no longer exists. A result is compared by ``is`` for an object (an int stays
 the dict's int) and by ``float.hex`` and bit pattern for a float or a point's
 slots; an error by type, message, cause, context type, suppression and the
 AttributeError ``name`` / ``obj`` that LOAD_ATTR attaches.
@@ -39,7 +40,7 @@ from tests.unit.test_stage4a_getter_differential import (
 
 _GETTERS = tuple(oracle.ROW_GETTERS)
 _NAN = float("nan")
-_MODES = ("configured", "preconfigure", "rowless", "mirror_off")
+_MODES = ("configured", "preconfigure", "rowless", "deferred")
 
 
 def _classes():
@@ -137,12 +138,10 @@ def test_every_engine_class_inherits_the_descriptor_but_the_known_overrides():
 
 # ── bare instances of every inheriting class ────────────────────────────────
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_every_inheriting_class_agrees_on_a_bare_instance(enabled, monkeypatch):
+def test_every_inheriting_class_agrees_on_a_bare_instance():
     """`cls.__new__(cls)`: no row, no field in the dict (a NativeField reads
     as its descriptor; an owned field raises AttributeError)."""
     _import_engine()
-    monkeypatch.setattr(nc, "_enabled", enabled)
     checked = 0
     for key in _GETTERS:
         owner = _classes()[key[0]]
@@ -160,16 +159,19 @@ def test_every_inheriting_class_agrees_on_a_bare_instance(enabled, monkeypatch):
 def _build(mode, monkeypatch, make):
     """`make()`'s objects, in `mode`. make() sets their state as the engine
     does (attribute writes)."""
-    if mode == "preconfigure":
-        monkeypatch.setattr(nc, "_enabled", False)
-        return make()
+    if mode in ("preconfigure", "deferred"):
+        nc._unconfigure()           # the autouse reset configures again
+        objs = make()
+        for o in objs:
+            assert "_nslot" not in o.__dict__     # deferred (Stage 7a D1)
+        if mode == "deferred":
+            nc.configure({})
+        return objs
     objs = make()
     if mode == "rowless":
         forget_row(*objs)
         for o in objs:
             assert "_nslot" not in o.__dict__
-    elif mode == "mirror_off":
-        monkeypatch.setattr(nc, "_enabled", False)
     return objs
 
 
@@ -188,7 +190,7 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
             o.SetVelocity(TGPoint3(*vel))
         return [p, s]
     for o in _build(mode, monkeypatch, make):
-        if mode == "configured":
+        if mode in ("configured", "deferred"):
             assert "_velocity" not in o.__dict__  # owned-guard: the row owns it
         if mode in ("preconfigure", "rowless"):
             assert "_velocity" in o.__dict__  # owned-guard: the dict holds it
@@ -197,8 +199,7 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
             assert out[1] == "point"
 
 
-@pytest.mark.parametrize("mode", ["configured", "mirror_off"])
-def test_a_never_set_velocity_row_reads_the_rows_zeros(mode, monkeypatch):
+def test_a_never_set_velocity_row_reads_the_rows_zeros():
     """`_velocity` is not a point-or-none field: a row always holds a point
     (zeros until written), so a row whose velocity was never set reads
     (0, 0, 0), and `_velocity_state` 2 is not read by it. The unset and
@@ -211,9 +212,9 @@ def test_a_never_set_velocity_row_reads_the_rows_zeros(mode, monkeypatch):
         p.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
         _h.combat_set_i(p.__dict__["_nslot"], nc._fid("_velocity_state"), 2)
         return [o, p]
-    for o in _build(mode, monkeypatch, make):
+    for o in make():
         for name in ("GetVelocityTG", "GetVelocity"):
-            out = _assert_same(o, ("PhysicsObjectClass", name), mode)
+            out = _assert_same(o, ("PhysicsObjectClass", name), "configured")
             assert out[1] == "point", out
 
 
@@ -630,8 +631,7 @@ def test_each_owned_kind_reads_as_its_descriptor(mode, monkeypatch):
     _same_read(objs[4], "cloak_state", mode)
 
 
-@pytest.mark.parametrize("mode", ["configured", "mirror_off"])
-def test_an_unset_and_a_state_2_row_point(mode, monkeypatch):
+def test_an_unset_and_a_state_2_row_point():
     """A point-or-none row: unset reads None (optional) or the descriptor's
     AttributeError (then __getattr__'s); state 2 reads its TypeError."""
     ShipProbe, _sub, _cloak = _probe_classes()
@@ -646,12 +646,12 @@ def test_an_unset_and_a_state_2_row_point(mode, monkeypatch):
             _h.combat_set_fv(t.__dict__["_nslot"], nc._fid(f),
                              [0.0, 0.0, 0.0, 0.0])
         return [s, t]
-    s, t = _build(mode, monkeypatch, make)
-    assert _same_read(s, "drift", mode) == ("value", "object", None)
-    assert _same_read(s, "ang", mode)[:3] == \
+    s, t = make()
+    assert _same_read(s, "drift", "row") == ("value", "object", None)
+    assert _same_read(s, "ang", "row")[:3] == \
         ("raise", AttributeError, "_current_angular_velocity")
     for e in ("drift", "ang"):
-        got = _same_read(t, e, mode)
+        got = _same_read(t, e, "row")
         assert got[:2] == ("raise", TypeError), got
 
 
@@ -673,22 +673,42 @@ def test_owned_reads_with_a_stale_or_malformed_nslot():
         _same_read(b, "condition", repr(nslot))
 
 
-def test_a_non_bool_enabled_takes_pythons_read(monkeypatch):
-    """`_enabled` set to a value that is not exactly True or False: the read
-    is Python's (the C getter's enabled_exact). Since Stage 7a Python's read
-    never tests the flag (a row decides), so its truth is never tested."""
-    ShipProbe, SubProbe, _cloak = _probe_classes()
-    s = SubProbe("A")
-    s._condition = 0.5
-    calls = []
+class _RaisingFlag:
+    def __bool__(self):
+        raise ZeroDivisionError("the flag's truth was tested")
 
-    class Flag:
-        def __bool__(self):
-            calls.append(1)
-            return True
-    monkeypatch.setattr(nc, "_enabled", Flag())
-    assert s.probe_condition() == 0.5
-    assert calls == []
+
+@pytest.mark.parametrize("flag", ["False", "raising", "deleted"])
+def test_the_owned_reads_never_read_the_mirror_flag(flag, monkeypatch):
+    """Stage 7a (spec §2.4; our design): an object has `_nslot` only while
+    its row is pushed (D1), so neither the descriptor nor its C replica
+    tests `native_combat._enabled`. Whatever it holds -- False, a value
+    whose truth raises, none at all -- a row-owning object reads its row in
+    C (a dict value beside the row, a fixture, never wins) and no Python
+    runs."""
+    ShipProbe, SubProbe, _cloak = _probe_classes()
+    s = ShipProbe()
+    s._drift_velocity = TGPoint3(1.0, -0.0, _NAN)
+    s._acceleration = (1.0, 2.0, 3.0)
+    b = SubProbe("A")
+    b._condition = 0.5
+    b.__dict__["_condition"] = 7  # owned-guard: a fixture beside the row
+    if flag == "False":
+        monkeypatch.setattr(nc, "_enabled", False)
+    elif flag == "raising":
+        monkeypatch.setattr(nc, "_enabled", _RaisingFlag())
+    else:
+        monkeypatch.delattr(nc, "_enabled")
+    got = _same_read(b, "condition", flag)
+    assert got[:3] == ("value", "float", float.hex(0.5)), got
+    for e in ("drift", "acceleration"):
+        _same_read(s, e, flag)
+
+    def calls():
+        b.probe_condition(), s.probe_drift(), s.probe_acceleration()
+    calls()
+    seen = [n for n in _python_calls(calls) if not n.endswith("<locals>.calls")]
+    assert seen == [], seen
 
 
 def test_a_huge_cloak_constant_never_equals_an_int64_state():

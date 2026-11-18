@@ -18,6 +18,7 @@ The engine side must also never enter the Python the C stands in for
 that a session ran and that it ran in C.
 """
 import ast
+import contextlib
 import inspect
 import io
 import sys
@@ -391,13 +392,28 @@ def test_no_row_system_is_a_logged_no_fire():
     assert text[1].count("no_fire no_row") == 1, text
 
 
-def test_first_call_before_configure_goes_live():
-    def act(w, mp):
-        nc._enabled = False
-        nc.k1_system(w.firer.GetPhaserSystem(), 0.0)
-        return nc._enabled
-    run = _pair(_world(), act)
-    assert _result(run)[0] == ("bool", True)
+@pytest.mark.parametrize("side", ["engine", "oracle"])
+def test_a_session_before_configure_raises(side):
+    """Stage 7a (spec §2.4; our design): configure() runs in setup_sdk,
+    before the first load, so the session no longer makes the mirror live
+    itself. Before configure() each of its three entries raises, naming
+    configure(), and the mirror stays unconfigured; the tractor's engage
+    intent is written first, as before."""
+    from tests.helpers import start_firing_oracle
+    nc._unconfigure()
+    phasers = ws.PhaserSystem("Phasers")
+    tractor = ws.TractorBeamSystem("Tractors")
+    target = object()
+    with contextlib.ExitStack() as stack:
+        if side == "oracle":
+            stack.enter_context(start_firing_oracle.installed())
+        for call in (lambda: nc.k1_system(phasers, 0.0),
+                     lambda: nc.k1_tractor_start(tractor, target, None),
+                     lambda: nc._k1_entry([])):
+            with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+                call()
+    assert nc._enabled is False
+    assert tractor._fire_held is True and tractor._held_target is target
 
 
 def test_tractor_start_writes_intent_before_the_session():
