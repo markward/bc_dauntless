@@ -1319,6 +1319,14 @@ class OwnedField(NativeField, _h.OwnedDescr):
         Registration's push (`_push`) makes none."""
         self._push_scalar(obj, h, value)
 
+    def _store_rowless(self, obj, value) -> None:
+        """A queued write applied to an object with no row (the drain item's
+        row-less branch, and the read-your-writes shadow's replay): the
+        plain dict store, plus any side effect the kind's own row-less
+        assignment makes (OwnedMaxReady's resize; Stage 7b Task 4 review
+        L2)."""
+        obj.__dict__[self._name] = value
+
     def _off_row(self, d):
         """A read neither the row nor the dict can answer (no row, or a
         stale one, and never set): AttributeError, as a missing attribute.
@@ -1530,7 +1538,7 @@ def _push_owned_queued(obj, arg) -> None:
     if h is not None:
         field._set_row(obj, h, value)
     else:
-        obj.__dict__[field._name] = value
+        field._store_rowless(obj, value)
 
 
 def _owned_fields_of(cls) -> tuple:
@@ -4719,6 +4727,12 @@ class OwnedMaxReady(OwnedScalar):
         if "_nslot" in obj.__dict__:
             super()._store(obj, value)  # the row, or queued: _set_row
             return
+        self._store_rowless(obj, value)
+
+    def _store_rowless(self, obj, value) -> None:
+        # Also a queued write whose object has no row at the drain (Task 4
+        # review L2): it resizes too. On the read-your-writes shadow there
+        # are no slot lists, so _resize does nothing.
         obj.__dict__[self._name] = value
         self._resize(obj, value)
 

@@ -492,7 +492,9 @@ but not run until the end of the stage.
    slot refuses -1 (the row's None), counted; no engine writer reaches it
    (slots are AddAmmoType's keys, never negative). `AddKnownObject` with an
    id the row cannot hold (not an int) raises instead of being swallowed
-   half-applied.
+   half-applied. `_max_shields` / `_charge_per_second` now take a tuple as
+   well as a list (OwnedFloatList; NativeFloatList refused one); no SDK
+   caller writes them directly.
 9. Task 5 (B7 + B8): a torpedo's config floats read as floats from the
    row (a row-less torpedo keeps what was written); a write the row cannot
    hold (a string, None, an int past a double) is refused and counted

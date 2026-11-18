@@ -374,6 +374,21 @@ def test_an_off_main_max_ready_resizes_to_the_written_length_at_the_drain():
     assert len(_floats(t, "_reload_advanced_at")) == 4
 
 
+def test_a_queued_max_ready_whose_row_went_before_the_drain_resizes():
+    """Task 4 review L2: the drain item's row-less branch (the object has
+    no row when its queued write is applied) stores through the field's
+    row-less store, so the resize still runs with the written value."""
+    t = TorpedoTube()
+    t._max_ready = 2
+    _off_main(lambda: setattr(t, "_max_ready", 5))
+    nc.hand_back_owned(t)           # the row's values into __dict__ ...
+    _h.combat_unregister(t.__dict__.pop("_nslot"))    # ... and no row
+    assert len(t._reload_timers) == 2
+    nc.drain()
+    assert t._max_ready == 5
+    assert len(t._reload_timers) == 5 and len(t._reload_advanced_at) == 5
+
+
 def test_a_rowless_tube_resizes_at_once():
     t = TorpedoTube()
     from tests.helpers.rowless import forget_row

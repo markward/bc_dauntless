@@ -10749,9 +10749,15 @@ struct TypeMemo {
 std::uint64_t g_memo_fast_hits = 0;
 
 void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
+    // The verdict first: it can throw (avoid's Host first-use init, the
+    // typefacts probe class), and a throw must leave the memo naming the
+    // type it last DECIDED, never this type with the previous verdict
+    // (Stage 7b Task 4 review N2; RadiusMemo's order). The memo is per
+    // call and a throw ends the call, so this is order only today.
+    const bool fast = avoid::type_reads_row_radius(t, tag);
     m.type = t;
     m.tag = tag;
-    m.fast = avoid::type_reads_row_radius(t, tag);
+    m.fast = fast;
 }
 
 // ObjectClass.GetRadius's body read from the Object row (or a row-less
