@@ -23,9 +23,10 @@ namespace dauntless::host::method_getters::detail {
 //   NativeMountRefField, PresenceField, ...): no __get__, the instance dict
 //   is the truth; a dict miss is the descriptor object itself (generic
 //   attribute lookup).
-// * kRef: OwnedRef (Stage 7b Task 1; built while the Q5 rule read B, kept
-//   under the A ruling as a kind available to the C getters: spec
-//   2026-11-18 §3.2 Outcome), its `_get_slow` replicated: `_nslot` ->
+// * kRef: OwnedRef, or OwnedMountRef which reads as it does (Stage 7b
+//   Task 1; built while the Q5 rule read B, kept under the A ruling as a
+//   kind available to the C getters: spec 2026-11-18 §3.2 Outcome), its
+//   `_get_slow` replicated: `_nslot` ->
 //   the row's ref -> a handle's object (THE ROW OBJECT TABLE, rowobj; None
 //   for a collected one) or None for -1; a -2 (the referent the row cannot
 //   name, held in `<name>_keep`) is the descriptor's own read
@@ -142,8 +143,19 @@ int resolve_field(FieldRef& f) {
         PyObject* cls = attr_of(nc, cls_name);
         if (cls == nullptr) break;
         // Exactly that class: a subclass (TurnGoalSetpoint) may read
-        // differently, so it is read by Python.
+        // differently, so it is read by Python. One subclass reads exactly
+        // as its base and is taken (Stage 7b Task 3): OwnedMountRef (a
+        // ship's slot), whose only difference is its write's side effects.
         usable = Py_TYPE(descr) == reinterpret_cast<PyTypeObject*>(cls);
+        if (!usable && f.kind == FieldKind::kRef) {
+            PyObject* mount = attr_of(nc, "OwnedMountRef");
+            if (mount == nullptr) {
+                Py_DECREF(cls);
+                break;
+            }
+            usable = Py_TYPE(descr) == reinterpret_cast<PyTypeObject*>(mount);
+            Py_DECREF(mount);
+        }
         Py_DECREF(cls);
         if (!usable) {
             ok = 0;

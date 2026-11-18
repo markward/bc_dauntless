@@ -352,33 +352,46 @@ def test_radius_in_every_mode(mode, monkeypatch):
         return out
     ints = 0
     for o in _build(mode, monkeypatch, make):
+        r = getattr(o, "_radius", None)
         out = _assert_same(o, ("ObjectClass", "GetRadius"),
-                           (mode, o.__dict__.get("_radius"),  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
-                            o.__dict__.get("_scale")))
-        r = o.__dict__.get("_radius")  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
+                           (mode, r, getattr(o, "_scale", None)))
         if out[1] == "object" and type(out[2]) is int and out[2] == r:
             assert out[2] is r
             ints += 1
-    assert ints >= 6
+    # `_radius` / `_scale` are owned since Stage 7b Task 3: a row reads its
+    # float (spec §8.1), so an int radius comes back as the dict's own int
+    # only on an object that never had a row (a forgotten row hands its
+    # float back).
+    if mode == "preconfigure":
+        assert ints >= 6
+    else:
+        assert ints == 0
 
 
-def test_an_int_radius_with_no_scale_is_the_dicts_own_int():
+def test_an_int_radius_with_no_scale_is_the_rows_float():
+    """Owned since Stage 7b Task 3: the row holds a double (spec §8.1); a
+    row-less object's dict keeps the int it was given."""
     o = ObjectClass()
     big = 10 ** 30
     o._radius, o._scale = big, 0.0
-    assert o.GetRadius() is big
+    assert type(o.GetRadius()) is float and o.GetRadius() == float(big)
     o._scale = 2.0
     assert o.GetRadius() == float(big) * 2.0
+    forget_row(o)
+    o._radius, o._scale = big, 0.0
+    assert o.GetRadius() is big
 
 
 @pytest.mark.parametrize("s", [10 ** 400, "2", None, [1], 2 ** 53 + 1])
 def test_a_scale_the_row_cannot_hold_is_the_bodys_arithmetic(s):
     """Dict values no setter accepts: the body's comparison, isfinite and
-    product run as Python runs them (TypeError, OverflowError)."""
+    product run as Python runs them (TypeError, OverflowError). Owned since
+    Stage 7b Task 3, so only a row-less object's dict can hold them."""
     o = ObjectClass()
-    o.__dict__["_scale"] = s
+    forget_row(o)
+    o.__dict__["_scale"] = s  # owned-guard: row-less, the dict is the truth
     for r in (2.0, 3):
-        o.__dict__["_radius"] = r  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
+        o.__dict__["_radius"] = r  # owned-guard: row-less, the dict is the truth
         _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
 
 
@@ -394,8 +407,9 @@ def test_a_numeric_subclass_runs_its_own_operators():
         def __mul__(self, other):
             return "mul"
     o = ObjectClass()
+    forget_row(o)       # owned (Stage 7b Task 3): only a dict keeps a subclass
     for r, s in ((2.0, F(3.0)), (R(2.0), 3.0), (2.0, F(-1.0))):
-        o.__dict__["_radius"], o.__dict__["_scale"] = r, s  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
+        o.__dict__["_radius"], o.__dict__["_scale"] = r, s  # owned-guard: row-less, the dict is the truth
         _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
 
 
@@ -424,8 +438,8 @@ def test_a_class_shadowing_radius_takes_the_generic_read():
         def _radius(self):
             return 9.0
     s = Shadow.__new__(Shadow)
-    s.__dict__["_radius"] = 1.0  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
-    s.__dict__["_scale"] = 2.0
+    s.__dict__["_radius"] = 1.0  # owned-guard: shadowed by the property
+    s.__dict__["_scale"] = 2.0  # owned-guard: no __init__, no row: the dict is the truth
     assert s.GetRadius() == 18.0
     _assert_same(s, ("ObjectClass", "GetRadius"), "shadow")
 

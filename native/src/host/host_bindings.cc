@@ -7425,6 +7425,12 @@ struct Host {
     PyObject *s_PhysicsObjectClass;
     PyObject *s_GetWorldLocation, *s_GetVelocityTG;
     PyObject *ai_native, *object_types, *objects;
+    // ObjectClass's own `_radius` / `_scale` descriptors (held), object's
+    // __getattribute__, and whether both descriptors are exactly the
+    // OwnedScalar the row read replicates (row_radius_dict; Stage 7b Task 3).
+    PyObject *s_nslot, *s_getattribute;
+    PyObject *radius_field, *scale_field, *object_getattribute;
+    bool row_fields = false;
 
     // The lDontAvoidTypes verdict per (type, tags), for one generation.
     struct Verdict {
@@ -7465,6 +7471,28 @@ Host& host() {
         if (p->object_types == nullptr) throw py::error_already_set();
         p->objects = PyImport_ImportModule("engine.appc.objects");
         if (p->objects == nullptr) throw py::error_already_set();
+        p->s_nslot = intern("_nslot");
+        p->s_getattribute = intern("__getattribute__");
+        p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
+        if (p->object_getattribute == nullptr)
+            throw std::logic_error("avoid: object has no __getattribute__");
+        Py_INCREF(p->object_getattribute);
+        PyObject* oc = PyObject_GetAttrString(p->objects, "ObjectClass");
+        if (oc == nullptr) throw py::error_already_set();
+        p->radius_field = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(oc), p->s_radius);
+        p->scale_field = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(oc), p->s_scale);
+        Py_DECREF(oc);
+        if (p->radius_field == nullptr || p->scale_field == nullptr)
+            throw std::logic_error("avoid: ObjectClass has no _radius / _scale field");
+        Py_INCREF(p->radius_field);
+        Py_INCREF(p->scale_field);
+        PyObject* nc = PyImport_ImportModule("engine.appc.native_combat");
+        PyObject* owned = nc ? PyObject_GetAttrString(nc, "OwnedScalar") : nullptr;
+        Py_XDECREF(nc);
+        if (owned == nullptr) throw py::error_already_set();
+        p->row_fields = Py_TYPE(p->radius_field) == reinterpret_cast<PyTypeObject*>(owned) &&
+                        Py_TYPE(p->scale_field) == reinterpret_cast<PyTypeObject*>(owned);
+        Py_DECREF(owned);
         return p;
     }();
     return *h;
@@ -7558,9 +7586,117 @@ bool read_velocity(PyObject* o, double out[3]) {
            float_attr(v, h.s_z, out[2]);
 }
 
+// How many radius reads row_radius_dict answered in C (the Object row, or a
+// row-less object's dict). TEST ONLY (_test_radius_row_reads).
+std::uint64_t g_row_radius_reads = 0;
+
+// ObjectClass.GetRadius's reads as ObjectClass's own `_radius` / `_scale`
+// descriptors make them, for an instance whose dict is `d` (OwnedScalar,
+// owned by the Object row since native App layer Stage 7b Task 3, spec
+// 2026-11-18 §3.3; our design): with `_nslot` an exact int, the row's two
+// doubles; with no `_nslot`, the dict's two values when both are exact
+// floats (a row-less object's). Then its body: `_radius * _scale` for a
+// positive finite scale, else `_radius`. False (no error set) wherever the
+// descriptor's own read must decide: an off-main read while owned writes
+// wait for the drain (read-your-writes, spec §5.4), a stale handle (the
+// descriptor reads the dict copy), a `_nslot` that is no exact int, a value
+// that is no exact float. The caller has checked that the instance's type
+// reads both names with those descriptors under object's __getattribute__.
+// No Python runs, nothing allocates.
+bool row_radius_dict(PyObject* d, double& out) {
+    auto& h = host();
+    if (!h.row_fields || dauntless::host::owned_descr::pending_off_main()) return false;
+    double r, s;
+    PyObject* hv = PyDict_GetItemWithError(d, h.s_nslot);
+    if (hv != nullptr) {
+        if (!PyLong_CheckExact(hv)) return false;
+        int overflow = 0;
+        const long long hh = PyLong_AsLongLongAndOverflow(hv, &overflow);
+        if (overflow != 0 || (hh == -1 && PyErr_Occurred())) {
+            PyErr_Clear();
+            return false;
+        }
+        try {
+            r = dauntless::combat::mirror().get_f(hh, dauntless::combat::Field::o_radius);
+            s = dauntless::combat::mirror().get_f(hh, dauntless::combat::Field::_scale);
+        } catch (const std::exception&) {
+            return false;  // stale: the descriptor reads the dict copy
+        }
+    } else {
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
+            return false;
+        }
+        PyObject* rv = PyDict_GetItemWithError(d, h.s_radius);
+        PyObject* sv = rv ? PyDict_GetItemWithError(d, h.s_scale) : nullptr;
+        if (rv == nullptr || sv == nullptr || !PyFloat_CheckExact(rv) ||
+            !PyFloat_CheckExact(sv)) {
+            PyErr_Clear();
+            return false;
+        }
+        r = PyFloat_AS_DOUBLE(rv);
+        s = PyFloat_AS_DOUBLE(sv);
+    }
+    ++g_row_radius_reads;
+    out = (s > 0.0 && std::isfinite(s)) ? r * s : r;
+    return true;
+}
+
+// The last type read_radius decided (per version tag): whether it reads
+// `_radius` / `_scale` with ObjectClass's own descriptors, with a plain
+// instance dict, under object's __getattribute__ (class-layout facts, never
+// a check of a Python override of GetRadius: the Appc contract).
+struct RadiusMemo {
+    PyTypeObject* type = nullptr;
+    unsigned int tag = 0;
+    bool fast = false;
+};
+RadiusMemo g_radius_memo;
+
+// `o`'s radius through row_radius_dict where its type reads the stock
+// descriptors; false (no error set) otherwise.
+bool row_radius(PyObject* o, double& out) {
+#if defined(Py_GIL_DISABLED)
+    // Platform: the memo is unlocked (as the C getters' verdict caches).
+    (void)o;
+    (void)out;
+    return false;
+#else
+    PyTypeObject* t = Py_TYPE(o);
+    const unsigned int tag = dauntless::host::type_tag(t);  // instance_dict.h
+    RadiusMemo& m = g_radius_memo;
+    if (t != m.type || tag != m.tag) {
+        auto& h = host();
+        // plain_dict's first use builds a probe class, which can run
+        // arbitrary code: hold `o` across it.
+        Py_INCREF(o);
+        bool fast;
+        try {
+            fast = tag != 0 && typefacts::plain_dict(t) &&
+                   _PyType_Lookup(t, h.s_getattribute) == h.object_getattribute &&
+                   _PyType_Lookup(t, h.s_radius) == h.radius_field &&
+                   _PyType_Lookup(t, h.s_scale) == h.scale_field;
+        } catch (...) {
+            Py_DECREF(o);
+            throw;
+        }
+        Py_DECREF(o);
+        m.type = t;
+        m.tag = tag;
+        m.fast = fast;
+    }
+    if (!m.fast) return false;
+    PyObject* d = k0_dict_of(o);
+    return d != nullptr && row_radius_dict(d, out);
+#endif
+}
+
 // ObjectClass.GetRadius: `_radius * _scale` for a positive finite scale,
-// else `_radius`. False (no error set) when not read here.
+// else `_radius`: the row read where the type reads the stock descriptors
+// (row_radius), else the two attributes as plain floats. False (no error
+// set) when not read here.
 bool read_radius(PyObject* o, double& out) {
+    if (row_radius(o, out)) return true;
     auto& h = host();
     double r, s;
     if (!float_attr(o, h.s_radius, r) || !float_attr(o, h.s_scale, s)) return false;
@@ -10527,11 +10663,12 @@ PyMethodDef test_kind_of_def = {
 // prox_near(cand, px, py, pz, r) is ProximityManager._near_objects_cached in
 // one call, the same objects in the same order as a _ProximityIteration:
 //   1. A radius per store-backed entry (`_size`): the engine's state
-//      GetRadius returns, the guarded `_radius * _scale` on plain floats --
-//      straight from the instance dict for a type the per-call TypeMemo
-//      found plain (fast_radius), else avoid::read_radius; planet._size(obj)
-//      is called only for an entry whose state is not read here (not a
-//      plain float, no such field). No GetRadius is checked for a Python
+//      GetRadius returns, the guarded `_radius * _scale` -- from the Object
+//      row through `_nslot` (owned since Stage 7b Task 3; a row-less
+//      object's dict floats) for a type the per-call TypeMemo found plain
+//      (fast_radius, avoid::row_radius_dict), else avoid::read_radius;
+//      planet._size(obj) is called only for an entry whose state is not
+//      read here (not a plain float, no such field). No GetRadius is checked for a Python
 //      override or patch (Stage 4b, spec 2026-11-15 §2.5; the Appc
 //      contract, our design); the one engine override, ProximityCheck's,
 //      never reaches a query (_build_cand skips checks). Read on every
@@ -10657,10 +10794,10 @@ bool truth_at(const py::object& list, Py_ssize_t i) {
 // base set or deleted). `fast`: its `__dict__` is the instance slot
 // (typefacts::plain_dict), `__getattribute__` is object's, and `_radius` /
 // `_scale` resolve to ObjectClass's own fields. Then `obj._radius` is the
-// instance dict's value whenever the field's type has no __get__
-// (NativeField has none: checked per read), and a missing value is left to
-// the generic read. Class-layout facts (our design), never a check of a
-// Python override of GetRadius.
+// Object row's value (avoid::row_radius_dict: the OwnedScalar's read, in C),
+// and anything that read leaves to the descriptor goes to the generic read.
+// Class-layout facts (our design), never a check of a Python override of
+// GetRadius.
 struct TypeMemo {
     const Host* host = &proxnear::host();
     PyTypeObject* type = nullptr;
@@ -10683,9 +10820,9 @@ void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
              _PyType_Lookup(t, h.s_scale) == h.scale_field;
 }
 
-// ObjectClass.GetRadius's body read straight from the instance dict: true
-// with `out` set, false (no error) when the generic path must decide. No
-// Python runs once the type is decided.
+// ObjectClass.GetRadius's body read from the Object row (or a row-less
+// object's dict): true with `out` set, false (no error) when the generic
+// path must decide. No Python runs once the type is decided.
 K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
     PyTypeObject* t = o->ob_type;
     const unsigned int tag = dauntless::host::type_tag(t);  // instance_dict.h
@@ -10704,26 +10841,8 @@ K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
     }
     if (!m.fast) return false;
     ++g_memo_fast_hits;
-    const Host& h = *m.host;
-    if (h.radius_field->ob_type->tp_descr_get != nullptr ||
-        h.scale_field->ob_type->tp_descr_get != nullptr)
-        return false;
     PyObject* d = k0_dict_of(o);
-    if (d == nullptr) return false;
-    PyObject* rv = PyDict_GetItemWithError(d, h.s_radius);
-    if (rv == nullptr || rv->ob_type != &PyFloat_Type) {
-        PyErr_Clear();
-        return false;
-    }
-    PyObject* sv = PyDict_GetItemWithError(d, h.s_scale);
-    if (sv == nullptr || sv->ob_type != &PyFloat_Type) {
-        PyErr_Clear();
-        return false;
-    }
-    const double r = reinterpret_cast<PyFloatObject*>(rv)->ob_fval;
-    const double s = reinterpret_cast<PyFloatObject*>(sv)->ob_fval;
-    out = (s > 0.0 && std::isfinite(s)) ? r * s : r;
-    return true;
+    return d != nullptr && avoid::row_radius_dict(d, out);
 }
 
 PyObject* call_planet(PyObject* name, PyObject* o) {
@@ -10916,6 +11035,16 @@ PyMethodDef prox_memo_hits_def = {
     "_test_prox_memo_hits", &prox_memo_hits_fn, METH_NOARGS,
     "_test_prox_memo_hits() -> int: TEST ONLY. How many radius reads "
     "prox_near's per-call TypeMemo served from its fast verdict."};
+
+PyObject* radius_row_reads_fn(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(avoid::g_row_radius_reads);
+}
+
+PyMethodDef radius_row_reads_def = {
+    "_test_radius_row_reads", &radius_row_reads_fn, METH_NOARGS,
+    "_test_radius_row_reads() -> int: TEST ONLY. How many radius reads "
+    "prox_near and the avoidance scan answered in C from the Object row "
+    "(or a row-less object's dict) (Stage 7b Task 3)."};
 
 }  // namespace proxnear
 }  // namespace
@@ -21527,6 +21656,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.add_object("_test_prox_memo_hits",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &proxnear::prox_memo_hits_def, nullptr, m.attr("__name__").ptr())));
+    m.add_object("_test_radius_row_reads",
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &proxnear::radius_row_reads_def, nullptr, m.attr("__name__").ptr())));
     m.add_object("point_copy",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &g_point_copy_def, nullptr,

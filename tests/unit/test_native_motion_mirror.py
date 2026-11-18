@@ -86,7 +86,6 @@ POINTS = ("_current_angular_velocity", "_drift_velocity",
 
 def _ship_expect(ship):
     """{dump key: expected} for every motion input of `ship`'s row."""
-    d = ship.__dict__
     out = {}
     for name in POINTS:
         vec, state = _point(getattr(ship, name, None))
@@ -97,11 +96,12 @@ def _ship_expect(ship):
     out["_speed_setpoint"] = _setpoint(ship._speed_setpoint)
     # Owned (Stage 4d Task 4): the exact int, the row's 1 while absent.
     out["_angular_space"] = int(getattr(ship, "_angular_space", 1))
-    out["_static"] = 1 if d["_static"] else 0
+    # Owned (Stage 7b Task 3 / 7c Task 2): read through the descriptors.
+    out["_static"] = 1 if ship._static else 0
     out["_stationary"] = int(ship._stationary)     # an int since 7c
     out["_insystem_warp_transit"] = (
         0 if ship._insystem_warp_transit is None else 1)
-    ies = d["_impulse_engine_subsystem"]
+    ies = ship._impulse_engine_subsystem
     out["_impulse_engine_subsystem"] = -1 if ies is None else _slot(ies)
     return out
 

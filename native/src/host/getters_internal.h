@@ -418,6 +418,9 @@ struct RowCallees {
 // again next time).
 const RowCallees* row_callees();
 PyObject* radius_of(PyObject* r, PyObject* s);
+// ObjectClass.GetRadius's reads and body: 1 with *d (both floats, in
+// doubles), 0 with *v a new reference, -1 with the error.
+int radius_reads(PyObject* self, double* d, PyObject** v);
 PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
                        const char* qualname, const char* who);
 PyObject* get_radius(PyObject* self, PyObject*);
