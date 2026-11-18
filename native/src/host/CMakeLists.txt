@@ -18,6 +18,7 @@ set(HOST_BINDINGS_SOURCES
     combat_write_apply.cc
     set_members.cc
     owned_descr.cc
+    tick_queues.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -36,6 +37,8 @@ set(HOST_BINDINGS_SOURCES
 #   time_slice_*.cc      the TimeSlice scheduler (Stage 8b): the core's
 #                        sums and compares, and the doubles its bindings
 #                        pass through
+#   tick_queues.cc       the per-tick deferred queues (Stage 8d; no float
+#                        arithmetic, built alike)
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -64,6 +67,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     timer_bindings.cc
     time_slice_table.cc
     time_slice_bindings.cc
+    tick_queues.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

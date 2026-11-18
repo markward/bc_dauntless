@@ -13,7 +13,8 @@ import App
 import pytest
 import Bridge.XOMenuHandlers  # noqa: F401 -- handler lookup reads sys.modules
 from engine.appc.sets import SetClass
-from engine.appc.ships import ShipClass, apply_pending_alert_levels
+import _dauntless_host as _h
+from engine.appc.ships import ShipClass
 from engine.core.game import Game, _set_current_game
 from engine.host_loop import _PlayerControl, _apply_alert_keys
 
@@ -212,7 +213,7 @@ def test_shift_plus_3_goes_through_the_xo_menu():
     reader.pressed_once.add(reader.keys.KEY_3)
 
     _apply_alert_keys(reader, player)
-    apply_pending_alert_levels()            # the next GameLoop tick
+    _h.tickq_drain()                        # the next GameLoop tick
 
     assert _XO_SAW == [App.CharacterClass.EST_ALERT_RED]
     assert player.GetAlertLevel() == ShipClass.RED_ALERT
@@ -227,7 +228,7 @@ def test_shift_plus_1_through_the_xo_menu_sets_green():
     reader.pressed_once.add(reader.keys.KEY_1)
 
     _apply_alert_keys(reader, player)
-    apply_pending_alert_levels()            # the next GameLoop tick
+    _h.tickq_drain()                        # the next GameLoop tick
 
     assert _XO_SAW == [App.CharacterClass.EST_ALERT_GREEN]
     assert player.GetAlertLevel() == ShipClass.GREEN_ALERT
