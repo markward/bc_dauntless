@@ -1080,3 +1080,119 @@ alias of `_speed_setpoint`, which the guard cannot see). The gtest
 blocks: not built here (the build rule names only dauntless and
 _dauntless_host).
 
+
+### Task 3 (`_ai` and the AI node fields; 2026-11-18)
+
+**Pre-flight against 7b + Task 2 as built.** The kinds reuse Task 2's
+`OwnedKept` base (`_present`, `_row_write`), OwnedRef's C read and
+`owned::ref_store`. Deltas from this spec's text:
+- `ain_ais_version` is given to every AiNode row at `register_row` (never
+  0), so a list pin (`PinRef.version != 0`) is never a node pin; the
+  counter is `Mirror::next_ais_version()` (process-wide, never reset).
+  `Mirror::set_ai_children(h, ids, prios, rebind)` is the one row write; it
+  returns the old version.
+- `ref_store` throws pybind's error, and aitree.cc has no pybind11: a
+  wrapper `owned::try_ref_store` (1 / 0 / -1 with the error restored).
+- The stock check for RandomAI's `_current_child` (Task 2 review m3) is
+  aitree.cc's `stock_child_descr`: exact `native_combat.OwnedRef`, `_name`
+  "_current_child", `_key` "ain_current_child", `_target` "AiNode", `_keep`
+  "_current_child_keep", `_lazy` and `_part_key` False, read from the
+  descriptor's own dict, cached per RandomAI version tag.
+- `random_draw`'s refill `list(ai._ais)` and `eval_conditional`'s
+  `ai._evaluation_function` read the row (and the keep) in C: the
+  OwnedChildList / OwnedKeptCallable reads are Python, and the pins
+  (`test_a_random_draw_enters_no_engine_python_frame`,
+  `test_native_misses_write_the_rows_without_the_descriptors`) forbid a
+  Python frame there.
+- P14 is deleted in full: the core's arms, `Op::ConditionStatus`, the
+  `Bridge::condition_status` op, `KeyBuf::exact`, and
+  `eval_conditional`'s `exact` span (every key is the rows' ints).
+- `AiChildList` and `ConditionStatusField` are deleted here (their row
+  fields are gone); the other old kinds wait for Task 4.
+- Row-less, `_ais` stores and hands back a tuple; `_conditions`
+  (OwnedRefList) hands back a list, so `AddCondition` writes
+  `tuple(self._conditions) + (cond,)`.
+- **The live oracle** (`ai_walker_oracle.py`, kept until the close-out)
+  read three of these fields from `__dict__` and iterated `ai._ais` as a
+  list; it would have disagreed with native on every preprocessor focus
+  and every mid-loop edit. It now reads them by attribute and iterates
+  `_live_children(ai)` (Python's list iterator over the owned `_ais`:
+  re-read while the row keeps the version, the last content read once a
+  rebind took a new one). Its one blind spot (an edit and a rebind inside
+  one step) is in its docstring; the vectors are the authority.
+
+**Built.** `ai.py`: the declarations (TGCondition `_status`
+OwnedScalar(int, "cond_status"); `_ship` OwnedRef; `_interruptable`,
+`_skip_dormant`, `_activated`, `_activation_failed` OwnedScalar(bool);
+`_ais` OwnedChildList; `_current_child`, `_contained_ai` OwnedRef;
+`_preprocessing_instance` / `_preprocessing_method` /
+`_evaluation_function` OwnedKeptInstance / OwnedKeptMethod /
+OwnedKeptCallable; `_conditions` OwnedRefList), the mutators (edits through
+`OwnedChildList.edit`, rebinds by assignment; the four `push_field` calls
+gone), `Reset`, `GetAllAIsInTree`. `ships.py`: `_ai` OwnedAiRoot. Readers:
+`ai_driver.py`, `ship_death.py`, `ai_teardown.py` (also its three
+`_preprocessing_instance` / `_conditions` dict reads, not in the brief),
+`ai_inspector_model.py`. C++: `mirror.{h,cc}` (`ain_ais_version`,
+`ain_pre_method_set`; `ain_ais_shape_ok`, `ain_ais_list_id`,
+`cond_status_exact` deleted); `ai_walk.{h,cc}` (the version in `Loop`,
+`hold_list`, `PinRef`; a -2 entry to `child_entry` in `loop_next` and
+`subscript`; `exact_list` and the shape arms gone); `aitree.{h,cc}`
+(`aitree_set_children` with the stash, `aitree_list_counts`, list pins by
+version with a `Stash`, `kept_value` for `capture_visits` /
+`focus_instance_of_impl` / `eval_conditional`, `method_is_current` on the
+keep, `retain_subtree_focus_impl` by attribute, `child_entry` on the
+stash or the attribute, `bad_ref`'s `_ais` arm and `condition_status`
+deleted, `current_child_set` through `try_ref_store`, the divergences
+block); `getters_rows.cc` (`IsInterruptable` through `owned_truth`).
+
+**Tests.** New `tests/unit/test_stage7c_ai_fields.py` (36): kinds, the
+dict invariant, the kept kinds' identity and presence, "" / None / a
+non-str method, the latch clear, tuples with -2 members, `GetAllAIsInTree`
+and the inspector over tuples, `Reset` reaching the preprocessor, a bool
+status storing `int(True)` (the Task 1 ruling I2), the root's `has_ai`,
+a pickle round trip, hand back and re-registration, the version, the
+stash (a rebind inside an op with a loop open stashes once and the
+member lives until the pin goes; none with no loop; a diverged loop reads
+the stash), and the draw's store (C for the stock descriptor, setattr for
+each of five non-stock attributes and for a -2 pick).
+`test_ai_node_mirror_pushes.py` rewritten as owned writes (46).
+`test_ai_tree_construction_calls.py` re-pinned (the counts and both
+digests; the root's and the first condition's own calls in full).
+P14's tests in `test_ai_node_memos.py`, `test_conditional_eval_memo.py`,
+`test_ai_walk_core.py` rewritten to the int status.
+
+**Not run (launch tier), checked:** `tests/host/test_wings_tree.py`
+(reads `root._ais` as pairs: a tuple serves), `test_stage3e_roster_handles.py`,
+`test_ai_freed_after_scene.py` (no dict access of a 7c name), and the
+other launch-list files (grep: none reads a 7c AI name from `__dict__`).
+gtest `ai_walk_test.cc` / `mirror_test.cc` edited (the fake bridge's lists
+by version, `set_ai_children`, P14's case replaced, three new cases) and
+NOT built (the build rule names only dauntless and _dauntless_host).
+
+**Found by the wide sweep (fixed here).**
+- `tests/conftest.py`'s per-test AI-ship scan read `__dict__.get("_ai")`
+  through `getattr(o, "__dict__", {})`, a guard blind spot: with `_ai`
+  owned it never saw a tree, so the reset stopped collecting
+  (`test_ai_tree_teardown_collect.py`). It now reads the attribute of a
+  ShipClass. Also `test_gc_refreeze_ai_trees.py`'s helper and the two
+  integration tree walkers (`test_dormant_priority_child_recovers.py`,
+  `test_fed_attack_survives_power_management.py`).
+- Two Task 2 regressions no earlier run covered:
+  `test_articulation_inputs_pushed.py` pinned TruthField's push only on a
+  truth change (gone by §6: every SetTarget now writes both row fields),
+  and `test_ai_driver_subsystem_target_sync.py`'s no-change pin poked the
+  row, which since Task 2 is the only copy (it now pokes the keep).
+
+**Proof the new pins catch their bug** (each `cp` backed up, mutated, run,
+restored by `cp`, `diff` identical, rebuilt): an edit written as a rebind
+and no latch clear (Python) failed the latch, version and edit tests and
+two vectors; no stash and a stock check ignoring `_lazy` (C++) failed both
+stash tests, the `_lazy` case and seven R7 vectors.
+
+**Runs.** The four vector modules, the catch tests, the stage5a and memo
+modules and the SDK-scripts differential: 311 passed; the live
+differential (`-k "not k1_gameloop and not sdk_dumb_fire"`): 72 passed;
+the expected red is only `test_the_two_launch_cases_have_vectors`. The
+wide sweep (379 non-launch files that import ai / ai_driver / aitree /
+native_combat or name a node class; `test_configure_before_first_load.py`
+left out for its `k1_fight` marker): all green after the fixes above.
