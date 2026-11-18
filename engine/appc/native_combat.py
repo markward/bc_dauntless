@@ -6442,24 +6442,14 @@ def _list_entry(obj) -> int:
     return t
 
 
-def _members(pSet) -> tuple:
-    from engine.appc import contact_index
-    return ([_list_entry(o) for o in contact_index.ships_in(pSet)],
-            [_list_entry(o) for o in contact_index.nebulae_in(pSet)])
-
-
 @_main_or_queue("push_set_members")
 def push_set_members(pSet) -> None:
-    """Push the set's ordered ship and nebula lists, exactly
-    contact_index.ships_in / nebulae_in. engine/appc/set_index.py calls this
-    on any change to a set's contact view (`_push`)."""
-    h = _slot_of(pSet)
-    if h is None:
-        return
-    ships, nebulae = _members(pSet)
-    _call(pSet, _h.combat_set_ids, h, _fid("ships"), ships)
-    if "_nslot" in pSet.__dict__:
-        _call(pSet, _h.combat_set_ids, h, _fid("nebulae"), nebulae)
+    """Write the set's ordered ship and nebula lists, exactly
+    contact_index.ships_in / nebulae_in as `_list_entry` ids, natively
+    (si::write_contacts, Stage 7d spec section 2.3). The membership doors
+    write them themselves on the main thread; this is a Set's registration
+    and the off-main replay (set_index._defer)."""
+    _h.set_index_write_contacts(pSet)
 
 
 _ZERO = (0.0, 0.0, 0.0)
@@ -8068,7 +8058,9 @@ def _audit_cond_watch(sub, row, name) -> None:
 
 
 def _audit_set(pSet, row, name) -> None:
-    ships, nebulae = _members(pSet)
+    from engine.appc import contact_index
+    ships = [_list_entry(o) for o in contact_index.ships_in(pSet)]
+    nebulae = [_list_entry(o) for o in contact_index.nebulae_in(pSet)]
     if row["ships"] != ships:
         _failures.append((name, "ships"))
     if row["nebulae"] != nebulae:

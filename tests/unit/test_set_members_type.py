@@ -467,3 +467,68 @@ def test_a_door_run_by_a_finaliser_inside_a_door_leaves_them_agreeing():
     assert _Reenters.ran == [True] * 9
     assert all("gc%d" % i in s._objects for i in range(5))
     assert _agree(s)
+
+
+# ── Task 2 review fixes (Stage 7d Task 3) ───────────────────────────────────
+
+def test_removing_an_absent_unencodable_name_is_a_silent_no_op():
+    """Review M1: a lone surrogate cannot be the index's text, but an
+    absent name is still a no-op (spec section 2.2), not a
+    UnicodeEncodeError."""
+    s = SetClass()
+    s.AddObjectToSet(types.SimpleNamespace(), "A")
+    absent = object()
+    assert _h.set_door_pop(s, "\ud800", absent) == (absent, 0)
+    assert s.RemoveObjectFromSet("\ud800") is None
+    assert s.DeleteObjectFromSet("\ud800") is None
+    assert list(s._objects) == ["A"] == list(s._non_torpedo)
+    assert set_index.entry_count(s) == 1
+
+
+class _Logged:
+    log = []
+
+    def __del__(self):
+        _Logged.log.append("previous freed")
+
+
+def test_an_overwritten_members_finaliser_runs_after_the_adds_broadcasts():
+    """Review M2: AddObjectToSet holds the overwritten member until it
+    returns, so its finaliser runs after publish_added, the subscribers and
+    ET_ENTERED_SET, as before the doors moved native."""
+    s = SetClass()
+    s.AddObjectToSet(_Logged(), "Slot")
+    _Logged.log = []
+    s.subscribe(lambda event, obj, ident: _Logged.log.append(event))
+    s.AddObjectToSet(types.SimpleNamespace(), "Slot")
+    assert _Logged.log == ["added", "previous freed"]
+
+
+class _RaisingHash(str):
+    armed = False
+
+    def __hash__(self):
+        if _RaisingHash.armed:
+            raise RuntimeError("armed")
+        return str.__hash__(self)
+
+
+def test_a_raise_in_the_non_torpedo_rebuild_leaves_no_entry_out_of_its_buckets():
+    """Review M3: a raise among the `_non_torpedo` writes, after the index
+    add and before the bucket reassessment, must not leave the new entry in
+    no bucket: the set's buckets are dropped and rebuilt on the next read."""
+    s = SetClass()
+    s.AddObjectToSet(types.SimpleNamespace(), _RaisingHash("A"))
+    s.AddObjectToSet(Torpedo(), "Slot")
+    ship = ShipClass_Create("M3")
+    assert s.GetClassObjectList(App.CT_SHIP) == []
+    _RaisingHash.armed = True
+    try:
+        # A non-torpedo over a torpedo: the rebuild re-inserts "A".
+        with pytest.raises(RuntimeError):
+            s.AddObjectToSet(ship, "Slot")
+    finally:
+        _RaisingHash.armed = False
+    assert s._objects["Slot"] is ship
+    assert s.GetClassObjectList(App.CT_SHIP) == [ship]
+    assert set_index.ships_in(s) == (ship,)

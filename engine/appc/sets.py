@@ -257,14 +257,18 @@ class SetClass(TGEventHandlerObject):
             obj.SetName(identifier)
         if hasattr(obj, "_containing_set"):
             obj._containing_set = self
-        # One native call writes `_objects`, `_non_torpedo` and the set index
-        # (Stage 7d spec section 2.2); then its follow-ups, in today's order:
-        # the contact view's push, then the proximity bump.
+        # One native call writes `_objects`, `_non_torpedo`, the set index
+        # and (when the contact view changed) the Set row (Stage 7d spec
+        # sections 2.2-2.3); then its follow-ups, in today's order: the
+        # contact view's (an off-main door's queued row push, the mark),
+        # then the proximity bump.
         set_index = _set_index or _load_set_index()
+        # Held to the end, as before the door moved native: an overwritten
+        # member is released after this add's broadcasts (Task 2 review M2).
+        previous = self._objects.get(identifier)  # noqa: F841
         flags = _h.set_door_add(self, identifier, obj,
                                 set_index.record_args(obj))
-        if flags & set_index.CONTACT:
-            set_index._push(self)
+        set_index._follow(self, flags)
         if flags & set_index.NT_CHANGED:
             # Only when `_non_torpedo` changed: torpedoes are not candidates,
             # and a sized one is covered by the projectiles `_radius` setter
@@ -326,8 +330,7 @@ class SetClass(TGEventHandlerObject):
         if obj is not None:
             # The entry leaves the contact view before the handlers; it stays
             # in `_objects` (and the class lists) until the pop below.
-            if _h.set_door_leaving(self, name) & set_index.CONTACT:
-                set_index._push(self)
+            set_index._follow(self, _h.set_door_leaving(self, name))
             self._fire("removed", obj, name)
             self._broadcast_set_transition(obj, entered=False)
             from engine.appc import sensor_contacts
@@ -352,8 +355,7 @@ class SetClass(TGEventHandlerObject):
             return None
         from engine.audio import hum_allocator
         hum_allocator.mark_dirty()  # flag write only: a removed ship stops humming
-        if flags & set_index.CONTACT:
-            set_index._push(self)
+        set_index._follow(self, flags)
         self._forget_in_proximity(removed)
         return removed
 
@@ -361,8 +363,7 @@ class SetClass(TGEventHandlerObject):
         set_index = _set_index or _load_set_index()
         obj = self._objects.get(name)
         if obj is not None:
-            if _h.set_door_leaving(self, name) & set_index.CONTACT:
-                set_index._push(self)
+            set_index._follow(self, _h.set_door_leaving(self, name))
             self._fire("removed", obj, name)
             self._broadcast_set_transition(obj, entered=False)
             from engine.appc import sensor_contacts

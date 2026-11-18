@@ -28,9 +28,12 @@ The view is observer-independent and keyed by the SetClass OBJECT, not its
 name: QuickBattle renames a set in place when reloading a region
 (QuickBattle.py:2678 appends "Dupe").
 
-Whenever a set's view changes, set_index calls
-native_combat.push_set_members(pSet): the native combat mirror holds each
-set's ship and nebula lists in exactly this order (occlusion iterates it).
+Whenever a set's view changes, the membership door (or hide) that changed
+it writes the set's ship and nebula ids into the native combat mirror
+itself (host_bindings.cc si::write_contacts; native App layer Stage 7d,
+spec 2026-11-18 section 2.3), in exactly this order (occlusion iterates
+it). Off the main thread it writes nothing and
+native_combat.push_set_members queues the write for the drain.
 
 This view's correctness rests on one fact: SetClass.AddObjectToSet /
 RemoveObjectFromSet / DeleteObjectFromSet (engine/appc/sets.py) are the ONLY

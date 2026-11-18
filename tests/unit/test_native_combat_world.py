@@ -444,8 +444,11 @@ def test_audit_flags_a_bypassed_set_write():
     pSet = _set("world_audit")
     ship = App.ShipClass_Create("Bypassed")
     import _dauntless_host as _h
-    from engine.appc import set_index
-    # The add door alone, without its follow-up push (sets.py's _push).
-    _h.set_door_add(pSet, "Bypassed", ship, set_index.record_args(ship))
+    pSet.AddObjectToSet(ship, "Bypassed")
+    nc.audit_mirror()
+    assert nc.audit_failures() == []
+    # The door writes the Set row itself (Stage 7d Task 3): a row written
+    # behind its back is what the audit must still see.
+    _h.combat_set_ids(_slot(pSet), nc._fid("ships"), [])
     nc.audit_mirror()
     assert ("SetClass", "ships") in nc.audit_failures()

@@ -84,9 +84,9 @@ def target_id(target) -> int:
 
 
 # The membership doors' flags (host_bindings.cc si::door_*; Stage 7d spec
-# section 2.2): `_non_torpedo` changed (proximity_cache.bump()); the contact
-# view changed (`_push`); an off-main door left the Set row to Python
-# (Stage 7d Task 3; not returned yet).
+# sections 2.2-2.3): `_non_torpedo` changed (proximity_cache.bump()); the
+# contact view changed (`_push`), the door having written the Set row's
+# ids itself; an off-main door left the Set row to Python (`_defer`).
 NT_CHANGED = 1
 CONTACT = 2
 DEFERRED = 4
@@ -119,12 +119,28 @@ def record_args(obj) -> tuple:
 
 
 def _push(pSet) -> None:
-    """The set's contact view changed: refresh the native combat mirror, and
-    mark the player's contact list for re-derivation (a flag only: this runs
-    inside the set door)."""
+    """The set's contact view changed (CONTACT): mark the player's contact
+    list for re-derivation (a flag only: this runs inside the set door). The
+    native combat mirror's Set row was written by the door itself, on the
+    main thread (si::write_contacts, Stage 7d spec section 2.3)."""
+    contact_refresh.mark_dirty("set")
+
+
+def _defer(pSet) -> None:
+    """An off-main door or hide wrote no Set row (DEFERRED):
+    native_combat.push_set_members queues it for the drain, which writes
+    the ids the set holds then."""
     from engine.appc import native_combat
     native_combat.push_set_members(pSet)
-    contact_refresh.mark_dirty("set")
+
+
+def _follow(pSet, flags: int) -> None:
+    """A door's or a hide's contact follow-ups, in today's order: the Set
+    row's queued push (only when DEFERRED), then the mark (CONTACT)."""
+    if flags & DEFERRED:
+        _defer(pSet)
+    if flags & CONTACT:
+        _push(pSet)
 
 
 def _handle(obj) -> int:
@@ -287,33 +303,34 @@ def hide_contacts(pSet) -> None:
     """Empty `pSet`'s contact view (ships_in, nebulae_in, sets_holding) while
     its class lists and counts stay equal to its `_objects`. A later add shows
     its member. This is what a mission swap and a carry-over mission change
-    do to a set that may still be alive."""
-    if _h.set_index_hide(pSet):
-        _push(pSet)
+    do to a set that may still be alive. The binding writes the Set row
+    of a changed view (on the main thread)."""
+    _follow(pSet, _h.set_index_hide(pSet))
 
 
 def hide_all_contacts() -> None:
     """hide_contacts for every set the index tracks."""
-    for pSet in _h.set_index_hide_all():
-        _push(pSet)
+    changed, flags = _h.set_index_hide_all()
+    for pSet in changed:
+        _follow(pSet, flags | CONTACT)
 
 
 def forget_set(pSet) -> None:
     """Forget `pSet` now. Explicit only: a set's death forgets it anyway, and
     forgetting a set that is still alive makes its lists diverge from its
-    `_objects`."""
-    changed = _h.set_index_hide(pSet)
+    `_objects`. Its Set row is written empty by the hide (a forgotten set's
+    view is empty too)."""
+    flags = _h.set_index_hide(pSet)
     _h.set_index_forget_set(pSet)
-    if changed:
-        _push(pSet)
+    _follow(pSet, flags)
 
 
 def reset() -> None:
     """Forget every set. Explicit only: a set's death forgets it anyway."""
-    changed = _h.set_index_hide_all()
+    changed, flags = _h.set_index_hide_all()
     _h.set_index_reset()
     for pSet in changed:
-        _push(pSet)
+        _follow(pSet, flags | CONTACT)
 
 
 def _configure():

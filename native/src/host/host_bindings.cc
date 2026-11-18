@@ -6494,12 +6494,112 @@ bool contact_nonempty(Host& h, Key set) {
 // dict they allocate keys tables, never a GC object, so no collection
 // starts (platform). Every reference a door drops (an overwritten value,
 // a popped value, `_non_torpedo`'s cleared items) is parked in a local and
-// released when the door returns. The one hook in between is a `str`
-// subclass identifier's __hash__ / __eq__, which runs exactly as today's
-// `_objects[ident] = obj` did, on the same key object.
+// released when the door returns. The hooks in between are a `str`
+// subclass key's __hash__ / __eq__: the identifier's, which runs exactly as
+// today's `_objects[ident] = obj` did, on the same key object, and, in the
+// add door's `_non_torpedo` rebuild (branch 2), every `_objects` key's
+// __hash__, re-hashed into the rebuilt dict as the old comprehension did. A
+// plain str runs no Python there, and neither do the engine's str
+// subclasses (`_TGString`, `Race`), which override neither. A raise among
+// the `_non_torpedo` writes drops the set's buckets (rebuilt on the next
+// read), so the new entry is never left in no bucket.
+//
+// The Set row's contact ids (spec section 2.3): a door whose contact view
+// changed writes them itself (write_contacts), on the main thread only; off
+// it (a finaliser on another thread) no mirror write is made, and the door
+// returns DEFERRED for Python's queued native_combat.push_set_members.
 constexpr int kNtChanged = 1;  // set_index.NT_CHANGED: proximity_cache.bump()
 constexpr int kContact = 2;    // set_index.CONTACT: the contact view changed
-// (set_index.DEFERRED, 4, is an off-main door's: Stage 7d Task 3.)
+constexpr int kDeferred = 4;   // set_index.DEFERRED: the Set row left to Python
+
+// native_combat's own main-thread test (`_get_ident() != _MAIN_IDENT`
+// queues): PyThread_get_thread_ident() against the module's `_MAIN_IDENT`,
+// read at each call (aitree's on_descriptor_main_thread; our design: the
+// same test, not an equivalent one). The module is imported once and held;
+// the import may run Python, so only where a door may. Throws with the
+// Python error on failure.
+bool on_main_thread() {
+    static PyObject* mod = nullptr;
+    static PyObject* name = PyUnicode_InternFromString("_MAIN_IDENT");
+    if (mod == nullptr) {
+        mod = PyImport_ImportModule("engine.appc.native_combat");
+        if (mod == nullptr) throw py::error_already_set();
+    }
+    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        throw std::logic_error("set index: engine.appc.native_combat has no _MAIN_IDENT");
+    }
+    if (!PyLong_CheckExact(v)) return false;  // the module's != then queues
+    const unsigned long ident = PyLong_AsUnsignedLong(v);
+    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
+        PyErr_Clear();  // out of range: never this thread
+        return false;
+    }
+    return PyThread_get_thread_ident() == ident;
+}
+
+void ensure_contact_buckets(Host& h, Key s);  // below
+
+// The Set row's `ships` / `nebulae` ids: the native twin of the deleted
+// native_combat._members + push_set_members (spec section 2.3). The row is
+// the set's `__dict__["_nslot"]` when that is an exact int naming a Set
+// row, else nothing is written (`_slot_of(pSet) is None`). Each id is the
+// member's RECORD handle (equal to its `_nslot` at every write: register
+// pushes it, forget_rows clears it), -2 for kNoHandle or a handle of
+// another kind (`_list_entry`'s rule). A stale Set handle raises the
+// mirror's ValueError, as combat_set_ids does. May run Python (the
+// `__dict__` read, a contact bucket rebuilt) before the core is read; none
+// after.
+void write_contacts(Host& h, py::handle set) {
+    namespace cb = dauntless::combat;
+    static PyObject* s_dict = PyUnicode_InternFromString("__dict__");
+    static PyObject* s_nslot = PyUnicode_InternFromString("_nslot");
+    py::object d = py::reinterpret_steal<py::object>(PyObject_GetAttr(set.ptr(), s_dict));
+    if (!d) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
+        PyErr_Clear();  // getattr(pSet, "__dict__", None)
+        return;
+    }
+    if (!PyDict_Check(d.ptr())) return;
+    PyObject* v = PyDict_GetItemWithError(d.ptr(), s_nslot);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return;
+    }
+    if (!PyLong_CheckExact(v)) return;
+    int overflow = 0;
+    const long long slot = PyLong_AsLongLongAndOverflow(v, &overflow);
+    if (overflow != 0 || slot < 0 ||
+        static_cast<cb::Kind>((slot >> 60) & 7) != cb::Kind::Set)
+        return;
+    const Key s = key_of(set);
+    if (h.ix.has_set(s)) ensure_contact_buckets(h, s);
+    // ── From here no Python runs: the core read, then the mirror writes.
+    auto ids = [&](PyObject* cls) {
+        std::vector<std::int64_t> out;
+        if (cls == nullptr) return out;
+        for (Key k : h.ix.distinct_live(s, reinterpret_cast<Key>(cls))) {
+            const auto r = h.ix.record(k);
+            const std::int64_t t = r ? r->handle : cb::kNoHandle;
+            out.push_back(t < 0 || static_cast<cb::Kind>((t >> 60) & 7) != cb::Kind::Object
+                              ? cb::kRefUnrepresentable
+                              : t);
+        }
+        return out;
+    };
+    const std::vector<std::int64_t> ships = ids(h.ship_cls), nebulae = ids(h.nebula_cls);
+    cb::mirror().set_ids(slot, cb::Field::ships, ships);
+    cb::mirror().set_ids(slot, cb::Field::nebulae, nebulae);
+}
+
+// A door's contact view changed: the Set row written now on the main
+// thread (0), or DEFERRED off it. Only once the dicts and the index agree.
+int write_or_defer(Host& h, py::handle set) {
+    if (!on_main_thread()) return kDeferred;
+    write_contacts(h, set);
+    return 0;
+}
 
 // The set's two member dicts, owned. Anything but a SetMembers (or a
 // subtype: tests) raises: a rebinding is loud, never a silent desync.
@@ -6642,51 +6742,63 @@ int door_add(py::handle set, py::handle ident_h, py::handle obj, py::handle rec_
              rec.is_planet, rec.is_sun, rec.delete_me, rec.is_torpedo);
     int flags = 0;
     PyObject* nt = m.non_torpedo.ptr();
-    if (rec.is_torpedo) {
-        // 1. A torpedo: `_non_torpedo.pop(ident, None) is not None`.
-        PyObject* v = dict_pop(nt, ident, Py_None);
-        dead.push_back(py::reinterpret_steal<py::object>(v));
-        if (v != Py_None) flags |= kNtChanged;
-    } else if (has_prev && prev_torpedo) {
-        // 2. A non-torpedo over a torpedo: the identifier kept its slot in
-        // `_objects` but is new to `_non_torpedo`, which would append it:
-        // rebuilt IN PLACE from `_objects` in slot order without torpedoes.
-        Py_ssize_t pos = 0;
-        PyObject *k = nullptr, *v = nullptr;
-        while (PyDict_Next(nt, &pos, &k, &v)) {
-            dead.push_back(py::reinterpret_borrow<py::object>(k));
-            dead.push_back(py::reinterpret_borrow<py::object>(v));
+    try {
+        if (rec.is_torpedo) {
+            // 1. A torpedo: `_non_torpedo.pop(ident, None) is not None`.
+            PyObject* v = dict_pop(nt, ident, Py_None);
+            dead.push_back(py::reinterpret_steal<py::object>(v));
+            if (v != Py_None) flags |= kNtChanged;
+        } else if (has_prev && prev_torpedo) {
+            // 2. A non-torpedo over a torpedo: the identifier kept its slot in
+            // `_objects` but is new to `_non_torpedo`, which would append it:
+            // rebuilt IN PLACE from `_objects` in slot order without torpedoes.
+            Py_ssize_t pos = 0;
+            PyObject *k = nullptr, *v = nullptr;
+            while (PyDict_Next(nt, &pos, &k, &v)) {
+                dead.push_back(py::reinterpret_borrow<py::object>(k));
+                dead.push_back(py::reinterpret_borrow<py::object>(v));
+            }
+            PyDict_Clear(nt);
+            std::vector<std::pair<py::object, py::object>> items;  // a snapshot:
+            items.reserve(static_cast<std::size_t>(PyDict_GET_SIZE(m.objects.ptr())));
+            pos = 0;  // a key hook below cannot change what is copied
+            while (PyDict_Next(m.objects.ptr(), &pos, &k, &v))
+                if (!h.ix.torpedo(key_of(v)))
+                    items.emplace_back(py::reinterpret_borrow<py::object>(k),
+                                       py::reinterpret_borrow<py::object>(v));
+            for (auto& [key, val] : items)
+                if (PyDict_SetItem(nt, key.ptr(), val.ptr()) < 0) throw py::error_already_set();
+            for (auto& kv : items) {
+                dead.push_back(std::move(kv.first));
+                dead.push_back(std::move(kv.second));
+            }
+            flags |= kNtChanged;
+        } else {
+            // 3. Otherwise: `_non_torpedo[ident] = obj` (an overwrite keeps its
+            // slot).
+            PyObject* v = PyDict_GetItemWithError(nt, ident);
+            if (v == nullptr && PyErr_Occurred()) throw py::error_already_set();
+            if (v != nullptr) dead.push_back(py::reinterpret_borrow<py::object>(v));
+            if (PyDict_SetItem(nt, ident, obj.ptr()) < 0) throw py::error_already_set();
+            flags |= kNtChanged;
         }
-        PyDict_Clear(nt);
-        std::vector<std::pair<py::object, py::object>> items;  // a snapshot:
-        items.reserve(static_cast<std::size_t>(PyDict_GET_SIZE(m.objects.ptr())));
-        pos = 0;  // a key hook below cannot change what is copied
-        while (PyDict_Next(m.objects.ptr(), &pos, &k, &v))
-            if (!h.ix.torpedo(key_of(v)))
-                items.emplace_back(py::reinterpret_borrow<py::object>(k),
-                                   py::reinterpret_borrow<py::object>(v));
-        for (auto& [key, val] : items)
-            if (PyDict_SetItem(nt, key.ptr(), val.ptr()) < 0) throw py::error_already_set();
-        for (auto& kv : items) {
-            dead.push_back(std::move(kv.first));
-            dead.push_back(std::move(kv.second));
-        }
-        flags |= kNtChanged;
-    } else {
-        // 3. Otherwise: `_non_torpedo[ident] = obj` (an overwrite keeps its
-        // slot).
-        PyObject* v = PyDict_GetItemWithError(nt, ident);
-        if (v == nullptr && PyErr_Occurred()) throw py::error_already_set();
-        if (v != nullptr) dead.push_back(py::reinterpret_borrow<py::object>(v));
-        if (PyDict_SetItem(nt, ident, obj.ptr()) < 0) throw py::error_already_set();
-        flags |= kNtChanged;
+    } catch (...) {
+        // The new entry is in no bucket yet (an overwrite took the slot out
+        // of all of them): every bucket goes, to be rebuilt on the next read
+        // (as reassess's own failure path relies on). `_non_torpedo` may be
+        // part-written (Task 2 review M3).
+        std::vector<py::object> gone;  // released here, before `dead`
+        for (Key cls : h.ix.bucket_classes(s)) drop_bucket(h, s, cls, gone);
+        throw;
     }
     // ── The dicts and the index core agree: Python may run from here.
     // An overwrite took the slot out of every bucket; a new entry is in
     // none yet.
     reassess(h, s, obj.ptr());
-    if ((rec.is_contact && !seen_new) || (seen_prev && !h.ix.visible(s, key_of(prev))))
+    if ((rec.is_contact && !seen_new) || (seen_prev && !h.ix.visible(s, key_of(prev)))) {
         flags |= kContact;
+        flags |= write_or_defer(h, set);
+    }
     return flags;
 }
 
@@ -6703,7 +6815,8 @@ int door_leaving(py::handle set, py::handle ident_h) {
     if (!o) return 0;
     const bool seen = contact(h, s, *o) && h.ix.visible(s, *o);
     h.ix.mark_leaving(s, id);
-    return seen && !h.ix.visible(s, *o) ? kContact : 0;
+    if (!seen || h.ix.visible(s, *o)) return 0;
+    return kContact | write_or_defer(h, set);
 }
 
 // A removal door's pop, after its handlers: `_non_torpedo.pop(name, None)`,
@@ -6726,9 +6839,22 @@ py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
         }
         return py::make_tuple(absent, 0);
     }
-    // The name's text, before any write (it may raise; an entry the add door
-    // made has encodable text, so a found name's never does).
-    const std::string id = ident_text(name);
+    // The name's text, before any write. An entry the add door made has
+    // encodable text, so a name that cannot be encoded (a lone surrogate)
+    // names no entry: absent, a silent no-op (spec section 2.2; Task 2
+    // review M1), unless a key's __eq__ claims it, which no write below may
+    // take on trust.
+    std::string id;
+    try {
+        id = ident_text(name);
+    } catch (py::error_already_set&) {
+        for (PyObject* d : {m.non_torpedo.ptr(), m.objects.ptr()}) {
+            int has = PyDict_Contains(d, name);
+            if (has < 0) throw py::error_already_set();
+            if (has) throw;
+        }
+        return py::make_tuple(absent, 0);
+    }
     if (h.ix.has_set(s)) ensure_contact_buckets(h, s);
     // ── The writes: no Python between them (but a str subclass key's hooks:
     // its __hash__ / __eq__, and the dealloc of a stored key whose last
@@ -6743,8 +6869,9 @@ py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
     const Key r = key_of(removed);
     const bool seen = contact(h, s, r) && h.ix.visible(s, r);
     h.ix.remove(s, id);
-    if (seen && !h.ix.visible(s, r)) flags |= kContact;
-    // ── The dicts and the index core agree: the tuple may collect.
+    // ── The dicts and the index core agree: the row write (and the tuple)
+    // may run Python.
+    if (seen && !h.ix.visible(s, r)) flags |= kContact | write_or_defer(h, set);
     return py::make_tuple(removed, flags);
 }
 }  // namespace si
@@ -22473,38 +22600,52 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("set"), py::arg("target_id"),
           "The entries' ships targeting `target_id`, in set order (duplicates kept).");
-    m.def("set_index_visible",
-          [](py::handle set, py::handle obj) {
-              return si::host().ix.visible(si::key_of(set), si::key_of(obj));
-          },
-          "Does obj have an entry in set that is not leaving?");
     m.def("set_index_hide",
           [](py::handle set) {
               auto& h = si::host();
               si::Key s = si::key_of(set);
               bool changed = si::contact_nonempty(h, s);
               h.ix.hide_contacts(s);
-              return changed;
+              return changed ? si::kContact | si::write_or_defer(h, set) : 0;
           },
           "Hide every entry of the set from the contact view (class lists and "
-          "counts untouched). True if the view was not already empty.");
+          "counts untouched). set_index.CONTACT if the view was not already "
+          "empty, its Set row then written (on the main thread) or "
+          "set_index.DEFERRED (off it); else 0.");
     m.def("set_index_hide_all",
           [] {
               auto& h = si::host();
               // Computed INSIDE produce: the output list must exist before
               // any set key is read (its allocation can collect and free
               // sets). produce runs exactly once, so each set hides once.
-              return si::objects([&] {
-                  std::vector<si::Key> changed;
+              py::list changed = si::objects([&] {
+                  std::vector<si::Key> out;
                   for (si::Key s : h.ix.sets()) {
-                      if (si::contact_nonempty(h, s)) changed.push_back(s);
+                      if (si::contact_nonempty(h, s)) out.push_back(s);
                       h.ix.hide_contacts(s);
                   }
-                  return changed;
+                  return out;
               });
+              // Every set hidden; the list owns each changed one while its
+              // row is written (which may run Python).
+              int flags = 0;
+              if (!si::on_main_thread()) {
+                  flags = si::kDeferred;
+              } else {
+                  for (py::handle set : changed) si::write_contacts(h, set);
+              }
+              return py::make_tuple(changed, flags);
           },
-          "Hide every tracked set's contact view; the sets whose view was not "
-          "already empty.");
+          "Hide every tracked set's contact view: (the sets whose view was not "
+          "already empty, flags). Their Set rows are written on the main "
+          "thread; off it flags is set_index.DEFERRED and none is written.");
+    m.def("set_index_write_contacts",
+          [](py::handle set) { si::write_contacts(si::host(), set); },
+          py::arg("set"),
+          "Write the set's Set row `ships` / `nebulae` ids from the index "
+          "(native_combat.push_set_members: a Set's registration and the "
+          "off-main replay). Nothing for a set with no Set row; a stale one "
+          "raises ValueError.");
     m.def("set_index_forget_set",
           [](py::handle set) {
               std::vector<py::object> dead;

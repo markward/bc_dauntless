@@ -167,9 +167,16 @@ today's door-time `isinstance(…, Torpedo)`.
 - `PyDict_SetItem` on an existing dict allocates only keys tables, which are
   not GC objects, so it starts no collection (platform).
 
-The one key-side hook is a `str` subclass identifier's `__hash__` / `__eq__`.
-It runs exactly as today's `_objects[ident] = obj` did, on the same key
-object.
+The key-side hooks are a `str` subclass key's `__hash__` / `__eq__`:
+- the identifier's, which runs exactly as today's `_objects[ident] = obj`
+  did, on the same key object;
+- in branch 2's rebuild, every `_objects` key's `__hash__`, re-hashed into
+  the rebuilt `_non_torpedo` as the old comprehension did.
+
+A plain `str` runs no Python there, and neither do the engine's `str`
+subclasses (`_TGString`, `Race`), which override neither. A raise among the
+`_non_torpedo` writes drops the set's buckets (rebuilt on the next read), so
+the new entry is never left in no bucket (Task 2 review M3).
 
 **`sets.py` doors after 7d:**
 
@@ -214,7 +221,9 @@ deleted audit checked: `register` pushes it (`set_index_set_handle`) and
 **Who calls it:**
 - the three doors;
 - `set_index_hide` / `hide_all`, which `contact_index.reset` /
-  `forget_set` and the mission swap use;
+  `forget_set` and the mission swap use. They return the doors' flags:
+  `set_index_hide` → `CONTACT` (with `DEFERRED` off main) or 0, and
+  `set_index_hide_all` → `(changed sets, flags)` (our design, Task 3);
 - `forget_set` / `reset`, which are test-only;
 - `set_index_write_contacts(set)`, the one binding left for
   `nc.push_set_members`.

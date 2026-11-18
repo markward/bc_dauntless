@@ -368,7 +368,7 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
             "nebulae": (lambda: _h.set_index_nebulae(keep), Nebula),
             "targeting": (lambda: _h.set_index_targeting(keep, 7), ShipClass),
             "sets_holding": (lambda: _h.set_index_sets_holding(ship), FakeSet),
-            "hide_all": (lambda: _h.set_index_hide_all(), FakeSet),
+            "hide_all": (lambda: _h.set_index_hide_all()[0], FakeSet),
             # The Stage 4c rosters walk the pushed set order.
             "roster_objects": (lambda: [o for o, _hd in
                                         _h.combat_roster_objects("ships")],
@@ -612,8 +612,13 @@ def test_a_set_deleted_by_a_mission_change_still_answers_like_its_dict():
 
 # ── Review Focus 5: one writer of SetClass._objects ──────────────────────────
 
+# `__init__` too: ``dict.__init__(s._objects, {...})`` runs dict's own
+# init, which merges in C past the read-only type (platform: a subtype's
+# tp_init is not consulted when dict's own descriptor is called), so only
+# this guard can refuse it. An alias (``d = s._objects; dict.pop(d, k)``)
+# is beyond any AST guard: that form stays uncatchable.
 _MUTATORS = {"pop", "clear", "update", "setdefault", "popitem",
-             "__setitem__", "__delitem__", "__ior__"}
+             "__setitem__", "__delitem__", "__ior__", "__init__"}
 # The member dicts: `_objects` and `_non_torpedo` (Stage 7d: both written
 # only by the native doors).
 _NAMES = {"_objects", "_non_torpedo"}
@@ -766,10 +771,12 @@ def test_the_writer_guard_catches_each_non_torpedo_and_unbound_form():
         "    dict.update(s._non_torpedo, {})\n"
         "    dict.clear(s._objects)\n"
         "    dict.__ior__(s._objects, {})\n"
+        "    dict.__init__(s._objects, {})\n"
+        "    s._non_torpedo.__init__(k=1)\n"
         "    dict.get(s._objects, k)\n"
         "    dict.pop(other, k)\n"
     )
-    assert _lines(src) == [(n, "item") for n in range(2, 14)]
+    assert _lines(src) == [(n, "item") for n in range(2, 16)]
 
 
 def test_the_writer_guard_catches_each_rebind():
@@ -843,16 +850,26 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     """The native combat mirror holds each set's ship and nebula lists. Which
     door pushes them, in which order, and what lists they carry, was recorded
     from contact_index's own buckets before they moved onto the set index;
-    the move must not change a single entry."""
+    the move must not change a single entry. Since Stage 7d Task 3 the door
+    writes the Set row itself and `set_index._push` (the contact mark) is
+    the follow-up at the same points: the spy sits there, and the row it
+    sees is the one the door wrote."""
     from engine.appc import native_combat
     from engine.appc.projectiles import Torpedo
     seen = []
-    real = native_combat.push_set_members
+    real = set_index._push
+
+    def ids(objs):
+        return [o.__dict__.get("_nslot", -2) for o in objs]
 
     def spy(pSet):
-        seen.append((pSet.GetName(),
-                     [o.GetName() for o in contact_index.ships_in(pSet)],
-                     [o.GetName() for o in contact_index.nebulae_in(pSet)]))
+        ships = contact_index.ships_in(pSet)
+        nebulae = contact_index.nebulae_in(pSet)
+        seen.append((pSet.GetName(), [o.GetName() for o in ships],
+                     [o.GetName() for o in nebulae]))
+        if "_nslot" in pSet.__dict__:
+            row = _h.combat_dump(pSet.__dict__["_nslot"])
+            assert (row["ships"], row["nebulae"]) == (ids(ships), ids(nebulae))
         return real(pSet)
 
     pSet = SetClass()
@@ -862,7 +879,9 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     neb = App.MetaNebula_Create(0.6, 0.35, 0.72, 145.0, 10.5, "i.tga", "e.tga")
     neb.SetName("Neb")
-    monkeypatch.setattr(native_combat, "push_set_members", spy)
+    monkeypatch.setattr(set_index, "_push", spy)
+    monkeypatch.setattr(native_combat, "push_set_members",
+                        lambda pSet: pytest.fail("a main-thread round trip"))
 
     pSet.AddObjectToSet(a, "A")
     seen.append("--nebula")
