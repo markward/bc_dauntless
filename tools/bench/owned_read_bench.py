@@ -31,6 +31,20 @@ bodies (tests/helpers/oracle_app_getters.py) over the Python-bodied reads
 (the t_p / t_ref_p torpedo). Prints spec §10's bound for each read: <= 2.5
 x d, and >= 3 x faster than the Python body.
 
+With --fields (Stage 7b Task 6b; spec §10, §11.3) it also reads REAL 7b
+field names on real engine objects (a ship, its hull, subsystems, a shield,
+a sensor, a torpedo system and tube, a repair bay, a weapon, a MetaNebula),
+one per kind, each from Python and from C against the same (d), plus its
+Python body (`_get_slow`, called from a Python loop: the read before the C
+base), and prints spec §10's bound for its kind:
+
+  scalar       <= 2.5 x d (py and C), >= 3x faster than its body
+  ref          <= 4 x d   (py and C), >= 3x faster than its body
+  point        <= 5 x d   from Python, >= 3x faster than its body
+  aggregate    <= 8 x d   from Python, >= 3x faster than its body
+
+`--fields a,b` reads only the fields whose attribute name is listed.
+
 Each is read N times (default 10**6), median of R runs (default 7), two
 ways: from Python bytecode (`o.f` in a loop) and from C (a PyObject_GetAttr
 loop, the test-only `_dauntless_host._bench_getattr`). The Python-loop
@@ -39,7 +53,7 @@ reading a local), printed so a net figure can be read off. Prints ns/read
 and the build type, then the §3.2 rule's verdict on the raw figures.
 
     uv run python tools/bench/owned_read_bench.py [--reads N] [--runs R]
-        [--torpedo]
+        [--torpedo] [--fields [NAME,...]]
 
 It runs on the build in build/ (never reconfigure it).
 """
@@ -255,12 +269,133 @@ def verdict(r: dict) -> list:
     ]
 
 
+#: Spec §10's bounds per kind: (x d from Python, x d from C or None).
+FIELD_BOUNDS = {"scalar": (2.5, 2.5), "ref": (4.0, 4.0), "point": (5.0, None),
+                "aggregate": (8.0, None)}
+
+
+def _field_kind(descr) -> str:
+    if isinstance(descr, (nc.OwnedPoint, nc.OwnedOffset)):
+        return "point"
+    if isinstance(descr, nc.OwnedRef):
+        return "ref"
+    if isinstance(descr, nc.OwnedScalar):
+        return "scalar"
+    return "aggregate"
+
+
+def _field_cases() -> list:
+    """(label, object, attribute) for one real 7b field per kind, on real
+    engine objects with values written the way the engine writes them."""
+    from engine.appc import subsystems as ss
+    from engine.appc import weapon_subsystems as ws
+    from engine.appc.math import TGPoint3
+    ship = App.ShipClass_Create("BenchFieldsShip")
+    hull = ss.ShipSubsystem("BenchHull")
+    kid = ss.ShipSubsystem("BenchKid")
+    shield = ss.ShieldSubsystem("BenchShield")
+    sensor = ss.SensorSubsystem("BenchSensor")
+    repair = ss.RepairSubsystem("BenchRepair")
+    tsys = ws.TorpedoSystem("BenchTorps")
+    tube = ws.TorpedoTube("BenchTube")
+    bank = ws.PhaserBank("BenchBank")
+    neb = App.MetaNebula_Create()
+    ship._radius = 2.0
+    ship._hull = hull
+    ship._shield_hull_box = ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
+    hull._position = TGPoint3(1.0, 2.0, 3.0)
+    hull._children = [kid]
+    hull._outer_shell_color = (1.0, 0.5, 0.25, 1.0)
+    kid._parent_subsystem = hull
+    shield._max_shields = [1.0] * 6
+    shield._ramp_fraction = [0.5] * 6
+    sensor._known_objects = {1, 2, 3}
+    sensor._probe_ids = [4, 5]
+    repair._queue = (kid,)
+    bank._target_offset = TGPoint3(0.0, 1.0, 0.0)
+    neb.SetupDamage(3, 4)
+    neb._spheres = [(0.0, 0.0, 0.0, 1.0)] * 4
+    neb._fbm = (1.0, 2.0, 3.0)
+    return [
+        ("ship._radius", ship, "_radius"),
+        ("ship._scale", ship, "_scale"),
+        ("subsystem._radius", hull, "_radius"),
+        ("shield._is_on", shield, "_is_on"),
+        ("shield.POWER_MODE", shield, "POWER_MODE"),
+        ("hull._position", hull, "_position"),
+        ("bank._target_offset", bank, "_target_offset"),
+        ("kid._parent_subsystem", kid, "_parent_subsystem"),
+        ("ship._hull", ship, "_hull"),
+        ("hull._children", hull, "_children"),
+        ("repair._queue", repair, "_queue"),
+        ("hull._outer_shell_color", hull, "_outer_shell_color"),
+        ("shield._max_shields", shield, "_max_shields"),
+        ("shield._ramp_fraction", shield, "_ramp_fraction"),
+        ("tube._reload_timers", tube, "_reload_timers"),
+        ("sensor._known_objects", sensor, "_known_objects"),
+        ("sensor._probe_ids", sensor, "_probe_ids"),
+        ("repair._cannot_complete_notified", repair,
+         "_cannot_complete_notified"),
+        ("tsys._ammo_by_slot", tsys, "_ammo_by_slot"),
+        ("ship._shield_hull_box", ship, "_shield_hull_box"),
+        ("nebula._damage", neb, "_damage"),
+        ("nebula._spheres", neb, "_spheres"),
+        ("nebula._fbm", neb, "_fbm"),
+    ]
+
+
+def _descriptor(obj, attr):
+    for klass in type(obj).__mro__:
+        if attr in vars(klass):
+            return klass, vars(klass)[attr]
+    raise AttributeError(attr)
+
+
+def measure_fields(n: int, runs: int, d: tuple, only=None) -> list:
+    """[(label, kind, py, C, body, verdicts)] for _field_cases(), the mirror
+    configured by measure(). `body` is the Python `_get_slow` from a Python
+    loop; `verdicts` [(text, held)] by FIELD_BOUNDS."""
+    d_py, d_c = d
+    out = []
+    for label, obj, attr in _field_cases():
+        if only and attr not in only:
+            continue
+        klass, descr = _descriptor(obj, attr)
+        kind = _field_kind(descr)
+        getattr(obj, attr)                  # arms the C read
+        run = _py_loop(attr)
+        run(obj, 1000)
+        py = _median_ns(lambda k, run=run: run(obj, k), n, runs)
+        c = statistics.median(_h._bench_getattr(obj, attr, n) / n
+                              for _ in range(runs))
+        ns = {"g": descr._get_slow, "cls": klass}
+        exec("def body(o, n):\n    for _ in range(n):\n        g(o, cls)\n",
+             ns)
+        body = ns["body"]
+        body(obj, 1000)
+        slow = _median_ns(lambda k, body=body: body(obj, k), n, runs)
+        bpy, bc = FIELD_BOUNDS[kind]
+        verdicts = [("<= %.1f x d from Python" % bpy, py <= bpy * d_py)]
+        if bc is not None:
+            verdicts.append(("<= %.1f x d from C" % bc, c <= bc * d_c))
+        # Against the slow body AS IT IS NOW (over the raw read bindings):
+        # stricter than the ruling's "today's Python __get__", which ran
+        # over pybind11 bindings (spec §11.3 records those figures).
+        verdicts.append((">= 3x faster than its body now (%.1f x)"
+                         % (slow / py), slow >= 3 * py))
+        out.append((label, kind, py, c, slow, verdicts))
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--reads", type=int, default=10 ** 6)
     ap.add_argument("--runs", type=int, default=7)
     ap.add_argument("--torpedo", action="store_true",
                     help="also the torpedo table's reads and getters")
+    ap.add_argument("--fields", nargs="?", const="", default=None,
+                    help="also real 7b field names per kind (optionally a "
+                         "comma list of attribute names)")
     a = ap.parse_args(argv)
     r = measure(a.reads, a.runs)
     print("build type: %s   python %s   reads %d x median of %d"
@@ -288,6 +423,20 @@ def main(argv=None) -> int:
                 k, py, py - loop, "%.1f" % c if c else "-"))
         for text, held in torpedo_verdict(t):
             print("%-62s %s" % (text, "yes" if held else "NO"))
+    if a.fields is not None:
+        only = {x for x in a.fields.split(",") if x}
+        d_py, d_c = r["d"]
+        print("real fields (spec §10 bounds per kind; d %.1f / %.1f):"
+              % (d_py, d_c))
+        print("%-34s %-9s %8s %8s %8s %7s %7s  %s" % (
+            "field", "kind", "py ns", "C ns", "body ns", "py/d", "C/d",
+            "held"))
+        for label, kind, py, c, slow, verdicts in measure_fields(
+                a.reads, a.runs, r["d"], only):
+            print("%-34s %-9s %8.1f %8.1f %8.1f %7.2f %7.2f  %s" % (
+                label, kind, py, c, slow, py / d_py, c / d_c,
+                "yes" if all(h for _, h in verdicts) else
+                "NO (" + "; ".join(t for t, h in verdicts if not h) + ")"))
     return 0
 
 

@@ -576,6 +576,21 @@ stock counters.
     scalar read does not: c_ref measured 30.1 / 8.4 = 3.6× (d) from C,
     t_ref_c 27.1 / 8.4 = 3.2×. **Every other kind keeps ≤ 2.5 × (d)** and
     ≥ 3× faster than (p). Results: §11.3.
+  - **Ruling (controller, 2026-11-18, after the Task 6 bench; our
+    design):**
+    - **A POINT read** (OwnedPoint, OwnedOffset) must allocate a fresh
+      TGPoint3 per read (programme §5.4), so it is exempt from 2.5 × (d):
+      ≥ 3× faster than (p) and ≤ **5 ×** (d) from Python. It measured 4.0×.
+    - **An AGGREGATE read** (a container kind: OwnedFloatList,
+      OwnedRampField, OwnedNotifiedSet, OwnedRefList, OwnedOptTuple,
+      OwnedVecTuple, OwnedIds, OwnedSlotMap, OwnedHullBox, OwnedSpheres)
+      must be ≤ **8 ×** (d) from Python and
+      ≥ 3× faster than today's Python `__get__`, and EXACT against
+      `_get_slow` in every state (row-less, -2 / keep, stale, off-main with
+      a write queued). Their ≈ 1.1-1.3 µs Python read over pybind11 was a
+      regression (hot: `_ammo_by_slot` ≈ 39 a tick, `_max_shields` ≈ 14).
+      Task 6b: the read bindings are raw C-API, and the kinds take the C
+      base, the container built in C (§11.3).
 - **End of stage 7 (Mark):**
   - a C-605-style census: converted names off the Python read list,
     `setter_refusals` 0;
@@ -610,7 +625,8 @@ Base `a2a6ca2d9` (the 7e tip). "Ledger" is the mirrored-field ledger
 | 3 | B3 + B4, ship mounts and object core (21 fields); a Task 2 regression fixed (an AI row's registration looked up the Subsystem kind) | `53c51935c`, `5ccbeeb1f`, `eb4de2006`, `14c20f18d` | 84 |
 | 4 | B5 + B6, power, sensor, impulse, shield, repair, cloak and weapon config (38 fields); two launch tests' `__dict__` reads fixed | `790f706d8`, `be1205d0a`, `b2af99af9`, `b552c64ea` | 46 |
 | 5 | B7 + B8, torpedo and MetaNebula config (12 fields); the order-dependent AI construction pin; torpedo reads in C | `ab9ea724f`, `75dd2635c`, `d43009942`, `9acbb816b` | 34 |
-| 6 | Close: dead code, nits, docs, the exit bench | `e5ab8ffdb`, `d186adfd9`, this docs commit | 34 |
+| 6 | Close: dead code, nits, docs, the exit bench | `e5ab8ffdb`, `d186adfd9`, `784dc8a7c` | 34 |
+| 6b | The aggregate reads in C (raw read bindings, the container kinds on the C base); the bench's `--fields`; the unused import | `79bfd117b`, this docs commit | 34 |
 
 104 fields converted (§2). The ledger lists **34** mirrored fields: 7c's 26
 (9 control inputs, `ShipClass._ai`, 16 AI-node fields) and the 8 of §9 (the
@@ -652,39 +668,106 @@ of 7, two runs. "py" includes the Python loop (≈ 11 ns).
 the (d) bound is not theirs: GetDamage() 36.6 is within 2.5 d anyway, and
 GetTargetID() 60.3 is a ref read plus a `GetObjID()` call.
 
-**The real names (measured, scratch, not a tool).** The bench reads
-test-only fields. A scratch run read real 7b names on real engine objects
-in the same bare process (3 × 10⁵ reads, median of 5, d = 17.2 / 8.9):
+**Before Task 6b (measured, a scratch script).** The bench read test-only
+fields, so a scratch run read real 7b names on real engine objects (3 ×
+10⁵ reads, median of 5, d = 17.2 / 8.9). Two kinds missed §10: OwnedPoint
+(4.0× / 6.4× d: a TGPoint3 per read) and the aggregates, 1128-1337 ns from
+Python (65-78× d: `_children` 1337, `_outer_shell_color` 1154, `_max_shields`
+1289, `_known_objects` 1180, `_ammo_by_slot` 1128, nebula `_damage` 1141).
+Their Python `__get__` called a pybind11 binding: `combat_get_ids` alone
+measured 911 ns a call, `combat_get_scalar` (a raw fast call) 40 ns. Ruled a
+regression (§10), fixed by Task 6b.
 
-| Field | Kind | py / C ns | × d (py / C) |
-|---|---|---|---|
-| ship `_radius`, `_scale`; subsystem `_radius`, `_is_on` | OwnedScalar | 27.8-30.4 / 17.6-21.0 | 1.6-1.8 / 2.0-2.4 |
-| `POWER_MODE` | OwnedClassDefault | 29.6 / 20.1 | 1.7 / 2.3 |
-| `_position` | OwnedPoint | 68.5 / 56.6 | 4.0 / 6.4 |
-| `_parent_subsystem`, ship `_hull` | OwnedRef, OwnedMountRef | 37.8-39.4 / 26.8-28.6 | 2.2-2.3 / 3.0-3.2 |
-| `_children`, `_outer_shell_color`, `_max_shields`, `_known_objects`, `_ammo_by_slot`, nebula `_damage` | the aggregates (a Python `__get__`) | 1128-1337 / 1102-1329 | 65-78 / 124-150 |
+**Task 6b, the fix (our design).**
 
-So two kinds miss §10's bound on this Debug build:
+- The read bindings `combat_get_floats`, `combat_get_ids`,
+  `combat_ids_contains`, `combat_get_vec` and `combat_get_spheres` are raw
+  C-API functions (owned_descr.cc, registered by `m.add_object` as
+  `combat_row_object` is).
+- The container kinds take the C base, armed by a `_c_shape` of their own
+  only while their read is exactly the replicated one:
+  - OwnedFloatList and OwnedOptTuple: a float tuple, or None;
+  - OwnedIds and OwnedNotifiedSet: a tuple or a frozenset;
+  - OwnedVecTuple: a float tuple;
+  - OwnedRefList (`_RepairQueueField` too): a tuple of row objects;
+  - OwnedSlotMap: a fresh dict;
+  - OwnedSpheres, OwnedHullBox and OwnedRampField;
+  - OwnedOffset, which reads as an optional point.
+- The C side builds the container on the row path and hands every other
+  case to `_get_slow`:
+  - row-less;
+  - a stale handle;
+  - a -2 member, or ammo the mirror cannot name;
+  - a side list or keep the slow body would tidy;
+  - off the main thread with a write queued;
+  - a non-str-keyed dict.
+- OwnedOptView keeps its own `__get__`, which calls this read.
+  OwnedOptFloat inherits the slot but is never armed: its `_read` is its
+  own.
+- The memos, the root list, the pose map, the engage state and
+  AngularSpaceField keep their Python read.
+- Exactness: `tests/unit/test_owned_aggregate_c_reads.py` compares the C
+  read with `_get_slow`:
+  - in value, type and member identity;
+  - in every state (row-less never set and set; the row never set, set,
+    and after a C++ write; -2 members; a freed member; stale;
+    off-main-pending; a non-str key);
+  - plus "the row path runs no Python" and "the bindings are raw".
 
-- **OwnedPoint** (4.0× / 6.4× d) builds a TGPoint3 per read, a Python
-  class (programme §5.4: points stay Python values). It is still ≥ 3×
-  faster than a Python body would be.
-- **The aggregates** (≈ 1.1-1.3 µs, against ≈ 115 ns for a scalar's
-  Python body) keep a Python `__get__` (§3.2 Outcome), and its binding
-  dominates. Measured: `combat_get_ids` alone costs 911 ns a call, and
-  `combat_get_scalar` 40 ns. Inferred, not measured: the first is a
-  pybind11 `m.def`, slow in Debug; the second is a plain fast call.
-  - §3.3 moved the hot readers off them: the child getters are C, and
-    `IsObjectKnown` and the ammo lookups read the row without building
-    the container.
-  - Each remaining read builds a container, as the Task 4 report listed:
-    `GetMaxShields`, `GetNumAmmoTypes` / `GetCurrentAmmoSlot`, and
-    `OwnedOptInt _selected_slot`.
-  - **The census and the Release `combat_stress` at the end of stage 7
-    decide whether this matters.** No tick-level cost has been measured.
+  Two C gates were mutation-checked and each failed a test: the ref
+  list's keep gate and the slot map's -2 gate.
 
-The bench has no `--fields` option yet. The plan's Final step 4 names one,
-so it is owed with that step.
+**The `--fields` bench, final (measured).**
+`owned_read_bench.py --torpedo --fields`: Debug, 10⁶ reads, median of 7,
+load ≈ 2.5. This run's d = 16.7 from Python, 6.8 from C; C's d was
+8.2-8.9 in the earlier runs. "Body" is the field's `_get_slow` from a
+Python loop as it is NOW, over the raw bindings. "Before" is the Python
+read before Task 6b.
+
+| Field | Kind | py / C ns | × d py / C | Body now | Before | §10 |
+|---|---|---|---|---|---|---|
+| ship `_radius` | scalar | 29.3 / 17.8 | 1.76 / 2.63 | 98.0 | (p 113.5) | py yes; C 2.63 > 2.5 (this run's d) |
+| ship `_scale` | scalar | 28.5 / 17.6 | 1.71 / 2.60 | 98.2 | | py yes; C as above |
+| subsystem `_radius` | scalar | 32.4 / 21.1 | 1.94 / 3.13 | 105.5 | | py yes; C as above |
+| shield `_is_on` | scalar | 31.0 / 19.3 | 1.86 / 2.86 | 107.2 | | py yes; C as above |
+| shield `POWER_MODE` | class default | 31.9 / 20.1 | 1.91 / 2.98 | 129.9 | | py yes; C as above |
+| hull `_position` | point | 68.0 / 57.0 | 4.08 / 8.44 | 239.0 | | yes (≤ 5 d py, 3.5× body) |
+| bank `_target_offset` | point (OwnedOffset) | 68.9 / 57.3 | 4.13 / 8.48 | 315.8 | | yes |
+| kid `_parent_subsystem` | ref | 41.0 / 29.2 | 2.45 / 4.33 | 156.5 | (p_ref 157) | py yes; C 4.33 > 4 (this run's d) |
+| ship `_hull` | mount ref | 40.0 / 28.5 | 2.40 / 4.22 | 156.2 | | py yes; C as above |
+| hull `_children` | ref list | 58.4 / 47.7 | 3.50 / 7.07 | 441.5 | 1337 | yes (23×) |
+| repair `_queue` | ref list | 55.0 / 43.9 | 3.29 / 6.51 | 437.2 | | yes |
+| hull `_outer_shell_color` | vec | 62.9 / 51.7 | 3.77 / 7.65 | 152.6 | 1154 | yes (18×; 2.4× body now) |
+| shield `_max_shields` | float list | 74.6 / 62.2 | 4.47 / 9.22 | 182.2 | 1289 | yes (17×; 2.4× body now) |
+| shield `_ramp_fraction` | ramp | 95.9 / 84.8 | 5.75 / 12.57 | 530.0 | | yes |
+| tube `_reload_timers` | float list | 33.5 / 22.1 | 2.01 / 3.28 | 136.5 | | yes |
+| sensor `_known_objects` | id set | 93.1 / 80.8 | 5.58 / 11.96 | 214.5 | 1180 | yes (13×; 2.3× body now) |
+| sensor `_probe_ids` | id list | 54.4 / 43.3 | 3.26 / 6.41 | 150.7 | | yes (2.8× body now) |
+| repair `_cannot_complete_notified` | id set | 54.5 / 43.5 | 3.26 / 6.44 | 166.3 | | yes |
+| torpedo system `_ammo_by_slot` | slot map | 34.6 / 23.3 | 2.07 / 3.46 | 286.9 | 1128 | yes (33×) |
+| ship `_shield_hull_box` | hull box | 112.0 / 101.5 | 6.72 / 15.03 | 345.2 | | yes |
+| nebula `_damage` | opt tuple | 53.3 / 43.3 | 3.19 / 6.41 | 136.4 | 1141 | yes (21×; 2.6× body now) |
+| nebula `_spheres` | spheres (4) | 109.1 / 99.4 | 6.54 / 14.73 | 187.2 | | yes (1.7× body now) |
+| nebula `_fbm` | vec | 57.6 / 46.8 | 3.45 / 6.93 | 142.7 | | yes (2.5× body now) |
+
+- **Aggregates: every field holds** ≤ 8 × d from Python (the highest is
+  the hull box, 6.72×).
+- **"≥ 3× faster than today's `__get__`".**
+  - Measured where a "Before" figure exists: 13-33×.
+  - Inferred for the other fields: every one of their old bodies made at
+    least one pybind11 read call (≈ 870 ns over a raw one, measured on
+    `combat_get_ids`), so the old cost was ≥ body now + 870 ns, and the
+    bound holds.
+  - Against the slow body as it is NOW (stricter: that body already uses
+    the raw bindings), seven aggregates read 1.7-2.8× faster, not 3×.
+    The tool prints those as "NO".
+- **Points hold** (4.1× d from Python).
+- **Scalars and refs hold from Python.** This run, from C, they read
+  2.6-3.1× / 4.2-4.3× of a low d (6.8, against 8.2-8.9 in the earlier
+  runs). Their C reads (17.6-21.1 / 28.5-29.2 ns) are unchanged from
+  those runs, which held (§11.3 table above). Task 6b changed neither
+  read. So this is the (d) baseline's noise on a shared Debug machine,
+  not a regression. A Release run should settle it.
 
 ### 11.4 Behaviour changes
 
@@ -707,6 +790,11 @@ Task 6 adds two, both on test-bug paths only:
 - an encoder `_Unrepresentable` in `_torp_push` is now a bug that escapes
   (the setters validate every value), where it used to set the row's
   "unrepresentable" bit. The kernel's rule for that bit stays.
+
+Task 6b adds one, for a caller's misuse only: the raw read bindings take
+positional arguments only (pybind11 also took `handle=`, `field=`; no
+caller passed them), and a wrong argument count raises TypeError, as
+pybind11's did.
 
 ### 11.5 Inputs for the threading stage (stage T)
 
@@ -737,7 +825,9 @@ The off-main machinery is correct only **under the GIL**:
   fixed (`test_native_off_lock_stress`,
   `test_native_combat_weapons_mirror`) and the one it edited
   (`test_native_motion_mirror`);
-- the bench over the real hot names, with `--fields` (§11.3);
+- the bench over the real hot names: done (Task 6b, §11.3); a Release
+  run is still owed, because this machine's Debug (d) baseline moved
+  6.8-8.9 ns from C between runs;
 - at the end of stage 7: the census, the Release perf at 128 ships, the
   merge gate and Mark's live check (§10).
 
@@ -750,8 +840,8 @@ The off-main machinery is correct only **under the GIL**:
 - **7c and the audit tests.** `test_native_combat_mirror`'s audit-bypass
   tests use the mirrored `ShipClass._stationary`. 7c converts it, so 7c
   must pick another stand-in (Task 4 review N4).
-- **Unused import.** `subsystems.py` still imports `NativeRefField`
-  (noqa).
+- **Unused import.** `subsystems.py`'s `NativeRefField` import:
+  removed in Task 6b.
 - **The torpedo "unrepresentable" bit stays native.** The binding
   `combat_torp_set_unrepresentable` and the kernel's rule for the bit are
   kept: `test_native_projectile_geometry` pins the rule, and Python no
