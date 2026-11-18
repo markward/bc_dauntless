@@ -2,23 +2,46 @@
 //
 // The proximity pass in C (native App layer Stage 8c; spec
 // docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-
-// proximity-design.md section 3.3). Task 8c.2: the EPOCH. Task 8c.3 adds
-// the pass loop itself here.
+// proximity-design.md section 3.3; our design): the EPOCH (Task 8c.2) and
+// the pass itself (Task 8c.3).
 //
-// The epoch says "the pair table may be stale" (our design). Every door
-// that can change which sets or which check lists the pass walks moves it:
+// The epoch says "the pair table may be stale". Every door that can change
+// which sets or which check lists the pass walks moves it:
 //   (i)   every `_SetDict` write, on any owner, and the `SetManager._sets`
 //         setter (engine/appc/sets.py);
 //   (ii)  any write of a set's `_proximity_manager`, GetProximityManager's
 //         lazy creation included (a property on SetClass);
 //   (iii) the check-list, radius, anchor and registration writes
 //         (engine/appc/planet.py, ai.py; through proximity_table.touch()).
-// The table records the epoch its build read AFTER creating any missing
-// manager (so the build's own creations do not invalidate it), and a pass
-// that finds the epoch moved mid-way finishes the old way.
+// A touch also drops the table C holds (so what it held dies at the door,
+// as the Python `_table` did).
 //
-// A manager swap (App.g_kSetManager replaced) is not a write: the pass
-// compares the set dict the table was built from instead.
+// THE PASS, `proximity_pass()` (bound as planet.evaluate_proximity_checks,
+// so engine/core/loop.py's call line is unchanged):
+//   1. reads App.g_kSetManager.__dict__["_set_dict"] (TypeError when there
+//      is none: not a SetManager);
+//   2. if C holds no table, or it was built at another epoch or from
+//      another set dict (a manager swap is not a write), calls the
+//      installed BUILD with that dict. The build (Python, rare:
+//      proximity_table._build_pass) creates any missing manager, reads the
+//      epoch only then, and hands C the table with
+//      `proximity_set_table(table, set_dict, epoch, anchors, objects, r2,
+//      want, n)`;
+//   3. runs proximity_pass_core.h's loop: the transform store reports the
+//      rows that could fire (TransformStore::proximity_report, through the
+//      buffer protocol, taken per report and released before any Python
+//      runs, so retrigger's in-place want patch is seen and nothing is
+//      locked), and each reported row k goes to the installed RUN(table, k)
+//      (Python `_run`, unchanged); an epoch move after a handler goes to
+//      FINISH(table, k) (Python `_finish_old_way`, unchanged).
+//   RUN and FINISH are called under the "delivery" native context
+//   (native_context.h): they deliver into SDK handlers.
+//
+// A quiet pass is one C call with no Python frame. `proximity_install`
+// registers the three callables (engine/appc/proximity_table.py's
+// install_pass, at import), and an optional OBSERVE(start, rows) after each
+// report: a test seam (tests/helpers/proximity_pass_diff.py logs the
+// mechanics through it), None in the engine.
 #pragma once
 
 #include <Python.h>
@@ -27,14 +50,16 @@
 
 namespace dauntless::host::proxpass {
 
-// The current epoch (for the C pass of 8c.3).
+// The current epoch.
 std::uint64_t epoch();
 
-// Move the epoch: the table, if any, is stale.
+// Move the epoch, and drop the table C holds: it is stale.
 void touch();
 
-// Adds `proximity_touch()` and `proximity_epoch()` to the module: 0, or -1
-// with a Python error.
+// Adds `proximity_touch`, `proximity_epoch`, `proximity_install`,
+// `proximity_installed`, `proximity_set_table`, `proximity_reusable_table`,
+// `proximity_pass` and `proximity_always_rows` to the module: 0, or -1 with
+// a Python error.
 int install(PyObject* module);
 
 }  // namespace dauntless::host::proxpass

@@ -50,7 +50,11 @@ FROZEN = ("_WANT_INSIDE", "_WANT_OUTSIDE", "_ALWAYS", "_NEVER",
 #: 8c.2: the epoch moved to C (``_h.proximity_epoch`` / ``proximity_touch``),
 #: so ``_epoch`` and ``touch`` went; the per-tick key went with it, and
 #: ``evaluate`` rebuilds on the epoch and the manager's set dict instead.
-PORTED = frozenset(("_epoch", "touch", "_key", "evaluate"))
+#: 8c.3: the pass loop is C (``_h.proximity_pass``,
+#: native/src/host/proximity_pass_core.h): ``evaluate`` is deleted, and
+#: ``_Table.report`` with it (C asks the transform store on the table's
+#: buffers itself), so ``_Table`` is ported too; its data is unchanged.
+PORTED = frozenset(("_epoch", "touch", "_key", "evaluate", "_Table"))
 
 
 # -- engine/appc/proximity_table.py:30-236, verbatim ----------------------

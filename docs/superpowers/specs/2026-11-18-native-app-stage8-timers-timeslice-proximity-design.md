@@ -878,3 +878,23 @@ Verified as the recon stated (code-read): `timers.py:9-125`,
 ## 11. Outcome
 
 (To be written at 8.end.)
+
+**8c amendment to §2.4 P5 (controller ruling on the 8c.2 review, L1;
+recorded at 8c.3).** P5's "exactly when today's `_key` or epoch would
+trigger a rebuild, no more and no less" overstates what live does. Live
+rebuilds **never less often, and more often only on a door that changed
+nothing the frozen key could see**, by design (§3.3):
+- a write on any owner (a non-current manager's `_SetDict`, a new
+  `SetManager()`);
+- a no-op write (`pop("absent", None)`, `m._sets = m._sets`);
+- a swap to a manager holding identical sets in the same order;
+- after a mid-pass set door, the rest of that pass runs the old way
+  (`_finish_old_way`) where the frozen pass carried on from its table.
+
+None of these moves an SDK-visible row: the differential compares live with
+`touching` (the frozen oracle whose set doors touch) row for row, and with
+the frozen oracle on the SDK rows (`tests/unit/
+test_proximity_pass_differential.py`). The one exception is designed: a raw
+`_proximity_manager` write mid-pass (no engine writer) now fires as the old
+pass did, where the frozen table missed it (`pm_raw_swap_with_check_mid_pass`,
+`frozen_stale`).

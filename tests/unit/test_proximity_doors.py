@@ -112,6 +112,19 @@ def test_get_proximity_manager_touches_when_it_creates_only():
     assert _h.proximity_epoch() == was + 1
 
 
+def test_the_lazy_creation_survives_interpreter_teardown(monkeypatch):
+    """8c.2 review L2: at interpreter teardown this module's globals are
+    cleared (``_h`` reads None) while a ConditionInRange.__del__ can still
+    reach RemoveAndDelete -> GetProximityManager's lazy creation (a door).
+    The door must not raise there (it would be "Exception ignored" noise);
+    no pass runs again, so there is nothing to touch."""
+    s = SetClass_Create()
+    monkeypatch.setattr(proximity_table, "_h", None)
+    pm = s.GetProximityManager()
+    assert pm is not None
+    proximity_table.touch()
+
+
 def test_a_raw_manager_write_on_a_set_is_a_door():
     """`pset._proximity_manager = other_pm` (no engine writer; tests) is the
     same property as the lazy creation, so it cannot skip the epoch. Writing

@@ -1,4 +1,4 @@
-"""The proximity pass differential (native App layer Stage 8, Tasks 8c.1-8c.2).
+"""The proximity pass differential (native App layer Stage 8, Tasks 8c.1-8c.3).
 
 `tests/helpers/proximity_pass_oracle.py` is the frozen proximity pass
 (engine/appc/proximity_table.py:30-236 and test_proximity_table.py's
@@ -20,6 +20,10 @@ ruling for 8c.2). Live is compared row for row with ``touching``, the frozen
 oracle whose set doors touch (8c.1 review M2), and on the SDK-visible rows
 with the frozen oracle itself; ``touching`` and the frozen oracle must agree
 on those rows too (touching changes no fire).
+
+From 8c.3 live's pass loop is C (``_h.proximity_pass``); the harness logs
+its mechanics through the callables it registers (``proximity_table.
+install_pass``) and asserts that the audit really checked the C-held table.
 
 Seed count: ``DAUNTLESS_PROXIMITY_PASS_SEEDS`` (default 600), first seed
 ``DAUNTLESS_PROXIMITY_PASS_SEED0`` (default 0), ops per seed
@@ -223,6 +227,12 @@ def test_seeded_fuzz_matches_the_oracle():
         assert a[-1] == diff.EMPTY_END, (seed, a[-1])
         assert f[-1] == diff.EMPTY_END, (seed, f[-1])
     assert stats.audit_failures == [], stats.audit_failures[:5]
+    # The audit really checked live's C-held table, before passes and from
+    # inside the C loop's run callable (8c.1 review M1): never a silent
+    # no-op.
+    assert stats.counts["audit:checked"] > 0
+    assert stats.counts["audit:checked_mid_pass"] > 0
+    assert stats.counts["audit:rows_checked"] > 0
     assert parted >= max(1, _SEEDS // 6), parted   # 255 of the 600
 
 
@@ -279,6 +289,9 @@ def test_gc_mode_fuzz_matches_the_oracle():
     missing = [k for k in diff.GC_COVERAGE_KEYS
                if stats.counts.get(k, 0) < 3]
     assert not missing, missing
+    assert stats.audit_failures == [], stats.audit_failures[:5]
+    assert stats.counts["audit:checked"] > 0
+    assert stats.counts["audit:checked_mid_pass"] > 0
 
 
 def test_gc_mode_trace_does_not_depend_on_when_collections_run():
@@ -314,6 +327,12 @@ def test_a_run_leaves_nothing_behind():
     assert oracle.touch.__module__ == oracle.__name__
     assert oracle._build.__module__ == oracle.__name__
     assert proximity_table._run.__module__ == "engine.appc.proximity_table"
+    # 8c.3: the C pass calls the module's own callables again, and no
+    # report observer (live's run re-registers wrapped ones).
+    import _dauntless_host as _h
+    assert _h.proximity_installed() == (
+        proximity_table._build_pass, proximity_table._run,
+        proximity_table._finish_old_way, None)
 
 
 # -- the key audit ----------------------------------------------------------------

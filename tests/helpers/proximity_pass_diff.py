@@ -39,7 +39,8 @@ by creation order: ``M0`` / ``M1`` managers, ``S0`` sets, ``B0`` bodies,
 * table mechanics, from the table impls only: ``("build", levels, rows)``
   for each ``_build`` (the sets with their check counts, and every row as
   (check, object or ``WHOLE``, explicit anchor, want byte)); ``("report",
-  start, rows)`` for each ``_Table.report``; ``("run", check, object)`` then
+  start, rows)`` for each report (the oracle's ``_Table.report``, live's C
+  pass through its observer); ``("run", check, object)`` then
   ``("ran", result)`` for each ``_run``; ``("finish", check, object)`` for
   each ``_finish_old_way``;
 * ``("AUDIT", where, kind)`` when the audit (below) fails;
@@ -92,13 +93,16 @@ oracle's by design. Live is compared row for row with ``touching``, and
 with the frozen oracle on :func:`sdk_view` only; ``touching`` and the frozen
 oracle agree on :func:`sdk_view` (touching on a set door changes no fire).
 
-WHAT 8c.3 CHANGES HERE. The table mechanics are logged by wrapping module
-attributes (``_build``, ``_run``, ``_finish_old_way``, ``_Table.report``):
-8c.3's C loop calls callbacks installed once, so it must log through them
-instead. Live's audit reads the table through
+8c.3: LIVE'S PASS IS C. The table mechanics are logged by wrapping module
+attributes (``_build``, ``_run``, ``_finish_old_way``; the oracle's
+``_Table.report``). Live's loop (``_h.proximity_pass``) calls the callables
+registered once (``proximity_table.install_pass``), so live re-registers
+them after wrapping, and logs each report through the pass's test-only
+observer (``install_pass(observe=...)``); its uninstall registers the real
+ones again. Live's audit reads C's held table through
 ``proximity_table.reusable_table()`` and the epoch through
-``proximity_table.epoch()`` (C's); the C-held table needs the same seam,
-and ``audit:checked`` must stay above zero for live (8c.1 review M1).
+``proximity_table.epoch()`` (both C's), and the fuzz asserts that the audit
+really checked (``audit:checked`` > 0; 8c.1 review M1).
 
 DETERMINISM (our design, so a difference is never harness noise): by
 default automatic gc is off for a run (``gc.collect`` happens only at the
@@ -238,7 +242,7 @@ class _TableImpl:
     def install(self):
         mod, w = self.mod, self.w
         real_build, real_run = mod._build, mod._run
-        real_finish, real_report = mod._finish_old_way, mod._Table.report
+        real_finish = mod._finish_old_way
         whole = mod._WHOLE_CHECK
 
         def obj_label(o):
@@ -259,12 +263,10 @@ class _TableImpl:
             w.stats.hit("build")
             return t
 
-        def report(t, start):
-            out = real_report(t, start)
+        def log_report(start, out):
             w.row(("report", start, tuple(out)))
             if start:
                 w.stats.hit("report:rerun")
-            return out
 
         def run(t, k):
             check, o = t.checks[k], t.objs[k]
@@ -291,8 +293,19 @@ class _TableImpl:
         self._patch(mod, "_build", build)
         self._patch(mod, "_run", run)
         self._patch(mod, "_finish_old_way", finish)
-        self._patch(mod._Table, "report", report)
+        self._hook_reports(log_report)
         mod.reset()
+
+    def _hook_reports(self, log):
+        """Log each report: here by wrapping the oracle's ``_Table.report``
+        (its pass is Python)."""
+        real_report = self.mod._Table.report
+
+        def report(t, start):
+            out = real_report(t, start)
+            log(start, out)
+            return out
+        self._patch(self.mod._Table, "report", report)
 
     def uninstall(self):
         while self._saved:
@@ -315,6 +328,18 @@ class _Live(_TableImpl):
     # the audit's "ids" kind (the frozen key changed with no touch) is a
     # missed door here too.
     covers = ("len", "ids", "rows")
+
+    def _hook_reports(self, log):
+        """8c.3: the pass loop is C (``_h.proximity_pass``) and calls the
+        callables registered once, so re-register them now that ``_run``
+        and ``_finish_old_way`` are wrapped (``_build`` is reached through
+        ``_build_pass`` -> ``_rebuild`` by name), with the reports logged
+        through the C pass's test-only observer (8c.1 review M1)."""
+        proximity_table.install_pass(observe=log)
+
+    def uninstall(self):
+        super().uninstall()
+        proximity_table.install_pass()
 
     def run_pass(self):
         planet.evaluate_proximity_checks()

@@ -185,11 +185,14 @@ DRIVERS[("engine/appc/weapon_subsystems.py",
          "TorpedoSystem._post_cant_fire")] = (True, _CANT_FIRE)
 
 # Stage 8 (8.0.1): the native delivery loops (a due timer or process into its
-# handlers) push the "delivery" native context; a frame entered under it with
-# no SDK or driver frame above is attributed here.
-_DELIVERY = ("a due timer or process delivered into its handlers: NAMED "
-             "EXCEPTION (c)'s family, one delivery per due timer or "
-             "process, into SDK-visible handlers (Stage 8; our design)")
+# handlers; 8c.3: a reported proximity row, or the old-way finish, into
+# ProximityCheck._evaluate_one / Evaluate and its event's handlers) push the
+# "delivery" native context; a frame entered under it with no SDK or driver
+# frame above is attributed here.
+_DELIVERY = ("a due timer or process delivered into its handlers, or a "
+             "reported proximity pair run (8c.3): NAMED EXCEPTION (c)'s "
+             "family, one delivery per due timer, process or reported "
+             "pair, into SDK-visible handlers (Stage 8; our design)")
 DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
 
 REMAINING = {

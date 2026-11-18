@@ -19,6 +19,8 @@ in Phase 2.  Hailable + atmosphere damage are real gameplay logic.
 
 from array import array
 
+import _dauntless_host as _h
+
 from engine.appc.objects import ObjectClass, PhysicsObjectClass
 from engine.appc import proximity_cache
 from engine.appc import proximity_table
@@ -820,18 +822,18 @@ def forget_deleted(obj) -> None:
         proximity_table.touch()
 
 
-def evaluate_proximity_checks() -> None:
-    """Walk every live ProximityManager and dispatch each ProximityCheck's
-    per-tick evaluation.  Called from GameLoop.tick between tick_all_ai and
-    tick_all_ship_motion so the SDK conditions see fresh transitions before
-    the motion integrator advances ships further.
-
-    The (check, anchor) tuple stores an explicit anchor when the call
-    site used AddProximityCheck(check, anchor); SDK condition flow
-    instead leaves anchor=None and relies on ObjectClass.AttachObject
-    having stored the anchor on the check itself.
-
-    That is: for every set, for every (check, anchor) its manager holds,
-    check.Evaluate(anchor). proximity_table runs exactly that from a cached
-    pair table, so only the pairs that could fire reach Python."""
-    proximity_table.evaluate()
+# Walk every live ProximityManager and dispatch each ProximityCheck's
+# per-tick evaluation. Called from GameLoop.tick (engine/core/loop.py), after
+# the AI and the queues, so the SDK conditions see fresh transitions.
+#
+# The (check, anchor) tuple stores an explicit anchor when the call site used
+# AddProximityCheck(check, anchor); SDK condition flow instead leaves
+# anchor=None and relies on ObjectClass.AttachObject having stored the anchor
+# on the check itself.
+#
+# That is: for every set, for every (check, anchor) its manager holds,
+# check.Evaluate(anchor). The pass is ONE C entry (native App layer Stage 8c,
+# native/src/host/proximity_pass.h) over proximity_table's cached pair
+# table, so only the pairs that could fire reach Python; bound here so
+# loop.py's call line is unchanged.
+evaluate_proximity_checks = _h.proximity_pass
