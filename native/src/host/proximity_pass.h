@@ -61,8 +61,9 @@ void touch();
 
 // Adds `proximity_touch`, `proximity_epoch`, `proximity_install`,
 // `proximity_installed`, `proximity_set_table`, `proximity_reusable_table`,
-// `proximity_pass` and `proximity_always_rows` to the module: 0, or -1 with
-// a Python error.
+// `proximity_pass` and `proximity_always_rows` to the module, and registers
+// an atexit hook that releases the held table and the installed callables
+// while the interpreter is still alive: 0, or -1 with a Python error.
 int install(PyObject* module);
 
 }  // namespace dauntless::host::proxpass

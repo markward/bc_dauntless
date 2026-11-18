@@ -320,3 +320,72 @@ def test_a_pass_run_from_inside_a_handler_is_safe(manager, monkeypatch):
     planet.evaluate_proximity_checks()
     assert got == [c1, c1, c2, c2]
     assert _h.native_context() is None
+
+
+# -- interpreter exit (8c.3 review L1) -------------------------------------------
+
+_EXIT_SCRIPT = r'''
+import gc
+import os
+
+import App
+from engine.appc import planet, proximity_table
+from engine.appc.ai import ProximityCheck_Create
+from engine.appc.math import TGPoint3
+from engine.appc.objects import ObjectClass
+from engine.appc.sets import SetClass_Create
+
+
+class Watched(ObjectClass):
+    """Far away, and answers GetWorldLocation itself (an _ALWAYS row)."""
+
+    def GetWorldLocation(self):
+        return TGPoint3(1000.0, 0.0, 0.0)
+
+    def __del__(self, _write=os.write):
+        _write(1, b"WATCHED_DEL\n")
+
+
+s = SetClass_Create()
+App.g_kSetManager.AddSet(s, "S")
+anchor = ObjectClass()
+s.AddObjectToSet(anchor, "A")
+c = ProximityCheck_Create(900)
+c.SetRadius(10.0)
+s.GetProximityManager().AddObject(c)
+anchor.AttachObject(c)
+w = Watched()
+c.AddObjectToCheckList(w, 0)
+planet.evaluate_proximity_checks()
+t = proximity_table.reusable_table()
+assert t is not None and w in t.objs
+# Behind every door (no touch): the table is now the only holder of w.
+c.__dict__["_check_objects"][:] = []
+del w, t
+gc.collect()
+os.write(1, b"BUILT\n")
+'''
+
+
+def test_the_held_table_is_released_at_interpreter_exit():
+    """8c.3 review L1: C holds the last table in a static. At interpreter
+    exit it is released while the interpreter is still alive (an atexit
+    hook), so what only the table holds dies there, `__del__` included, as
+    the 8c.2 module global `_table` did at module teardown."""
+    import os
+    import subprocess
+    import textwrap
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(root), str(root / "build" / "python")]
+        + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
+    r = subprocess.run([sys.executable, "-c", textwrap.dedent(_EXIT_SCRIPT)],
+                       cwd=root, env=env, capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0, r.stderr[-4000:]
+    lines = r.stdout.split()
+    assert "BUILT" in lines, (r.stdout, r.stderr[-4000:])
+    assert lines[lines.index("BUILT") + 1:] == ["WATCHED_DEL"], (
+        r.stdout, r.stderr[-4000:])

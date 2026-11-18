@@ -411,6 +411,23 @@ PyMethodDef kDefs[] = {
      "start (rows the store cannot test)."},
 };
 
+// At interpreter exit (an atexit hook, so the interpreter is still alive):
+// release the held table and the installed callables, so what only they
+// hold (the last table's sets, checks and watched objects) dies there,
+// `__del__` included, as the 8c.2 module global `_table` did at module
+// teardown (8c.3 review L1). A pass after it raises (no build installed).
+PyObject* release_at_exit_fn(PyObject*, PyObject*) {
+    release(g_held);
+    PyObject* slots[4] = {g_build, g_run, g_finish, g_observe};
+    g_build = g_run = g_finish = g_observe = nullptr;
+    for (PyObject* o : slots) Py_XDECREF(o);
+    Py_RETURN_NONE;
+}
+
+PyMethodDef kReleaseAtExit = {
+    "_proximity_release_at_exit", &release_at_exit_fn, METH_NOARGS,
+    "Release the proximity pass's held table and callables (atexit)."};
+
 }  // namespace
 
 std::uint64_t epoch() { return g_epoch; }
@@ -429,6 +446,16 @@ int install(PyObject* module) {
             return -1;
         }
     }
+    PyObject* at_exit = PyCFunction_NewEx(&kReleaseAtExit, nullptr, nullptr);
+    if (at_exit == nullptr) return -1;
+    PyObject* atexit = PyImport_ImportModule("atexit");
+    PyObject* r = atexit == nullptr
+                      ? nullptr
+                      : PyObject_CallMethod(atexit, "register", "O", at_exit);
+    Py_XDECREF(atexit);
+    Py_DECREF(at_exit);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
     return 0;
 }
 
