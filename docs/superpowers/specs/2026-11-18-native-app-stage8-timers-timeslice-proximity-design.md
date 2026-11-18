@@ -590,6 +590,28 @@ it returns without running any Python. Otherwise:
 They were GC roots before and are roots now, so nothing gains or loses
 collectability.
 
+**No native context (controller ruling, 8d.2 review I-1).** The drains push
+no native context. The Python drains they replace were never Stage 4 exit
+DRIVERS, so every engine frame under them was judged "plain" (a per-ship
+grower) unless a driver sat above; pushing `"delivery"` would have moved
+those frames into an allowance that may grow. `"delivery"` stays the timer
+and process walks' (8a, 8b). `tests/unit/test_native_tick_queues_quiet.py`
+pins that a drain's calls run with `native_context()` None.
+
+**Lifetime differences from the Python bodies (8d.2; our design, accepted,
+not SDK-observable):**
+- On a raise, the dropped alert or group batch, or the popped condition
+  event, is freed at once, not when the traceback dies.
+- A group's ET_OBJECT_GROUP_CHANGED event dies when `_post_changed`
+  returns, not when the drain returns.
+- The last condition event is released inside the loop, before the
+  emptiness re-check (Python kept it until the function returned). A
+  finaliser on it that posts a condition therefore has that condition
+  delivered in the same drain, where Python left it for the next one. Not
+  reachable today: a creator keeps its event, engine events have no
+  `__del__`, and the SDK's `__del__`s are on condition scripts, which are
+  never queued.
+
 ## 4. Oracles and differentials (freeze → record → retire)
 
 **Each sub-stage's Task 1 runs before any native code:**
@@ -696,6 +718,9 @@ replay the vectors.
 - **`_clear_except` on the timer table.** `_reset_timers` is rare and stays
   Python.
 - **P2 and D1 in Stage 8** (ruled).
+- **The `"delivery"` native context for the tick-queue drains** (8d.2
+  review I-1, ruled): it would widen the Stage 4 exit allowance to frames
+  that were "plain" before (§3.4).
 
 ## 6. Risks
 

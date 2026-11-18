@@ -14,8 +14,6 @@
 // (list_dealloc and list clear walk backwards).
 #include "tick_queues.h"
 
-#include "native_context.h"
-
 #include <deque>
 #include <utility>
 #include <vector>
@@ -69,8 +67,11 @@ void release_objects(std::vector<PyObject*>& batch) {
 }
 
 void release_one(PyObject* o) {
-    std::vector<PyObject*> one{o};
-    release_objects(one);
+    PyObject *et = nullptr, *ev = nullptr, *etb = nullptr;
+    const bool failed = PyErr_Occurred() != nullptr;
+    if (failed) PyErr_Fetch(&et, &ev, &etb);
+    Py_DECREF(o);
+    if (failed) PyErr_Restore(et, ev, etb);
 }
 
 // The raised exception, normalised, its traceback on it (what an `except`
@@ -124,11 +125,7 @@ int drain_alerts() {
     batch.swap(s.alerts);
     int rc = 0;
     for (auto& [ship, level] : batch) {
-        PyObject* r;
-        {
-            nativectx::Scope scope(nativectx::kDelivery);
-            r = PyObject_CallMethodOneArg(ship, g_set_alert_level, level);
-        }
+        PyObject* r = PyObject_CallMethodOneArg(ship, g_set_alert_level, level);
         if (r == nullptr) {
             rc = -1;
             break;
@@ -156,11 +153,7 @@ int drain_groups() {
     PyObject* body = Py_NewRef(s.post_group_body);
     int rc = 0;
     for (PyObject* group : batch) {
-        PyObject* r;
-        {
-            nativectx::Scope scope(nativectx::kDelivery);
-            r = PyObject_CallOneArg(body, group);
-        }
+        PyObject* r = PyObject_CallOneArg(body, group);
         if (r == nullptr) {
             rc = -1;
             break;
@@ -193,14 +186,11 @@ int drain_conditions() {
     while (!s.conditions.empty()) {
         PyObject* evt = s.conditions.front();  // the queue's reference, now ours
         s.conditions.pop_front();
-        PyObject* r;
-        {
-            nativectx::Scope scope(nativectx::kDelivery);
-            PyObject* mgr = PyObject_GetAttr(app, g_event_manager);
-            r = mgr == nullptr ? nullptr
-                               : PyObject_CallMethodOneArg(mgr, g_add_event, evt);
-            Py_XDECREF(mgr);
-        }
+        PyObject* mgr = PyObject_GetAttr(app, g_event_manager);
+        PyObject* r = mgr == nullptr
+                          ? nullptr
+                          : PyObject_CallMethodOneArg(mgr, g_add_event, evt);
+        Py_XDECREF(mgr);
         if (r == nullptr) {
             if (!PyErr_ExceptionMatches(PyExc_Exception)) {
                 release_one(evt);
@@ -208,10 +198,8 @@ int drain_conditions() {
                 break;
             }
             PyObject* exc = take_exception();
-            PyObject* lr = while_handling(exc, [&]() -> PyObject* {
-                nativectx::Scope scope(nativectx::kDelivery);
-                return PyObject_CallOneArg(log, exc);
-            });
+            PyObject* lr = while_handling(
+                exc, [&]() -> PyObject* { return PyObject_CallOneArg(log, exc); });
             release_one(exc);
             if (lr == nullptr) {
                 release_one(evt);
@@ -318,6 +306,21 @@ PyObject* clear(PyObject*, PyObject* arg) {
     Py_RETURN_NONE;
 }
 
+// A new list of `copy`'s objects, `copy` taken from a queue BEFORE any
+// Python allocation (the list's own included): a collection that runs a
+// finaliser that posts cannot then move what is being walked.
+PyObject* list_of(std::vector<PyObject*> copy) {
+    for (PyObject* o : copy) Py_INCREF(o);
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(copy.size()));
+    if (out == nullptr) {
+        release_objects(copy);
+        return nullptr;
+    }
+    Py_ssize_t i = 0;
+    for (PyObject* o : copy) PyList_SET_ITEM(out, i++, o);  // reference moves
+    return out;
+}
+
 PyObject* snapshot(PyObject*, PyObject* arg) {
     Kind kind;
     if (parse_kind(arg, &kind) < 0) return nullptr;
@@ -325,33 +328,34 @@ PyObject* snapshot(PyObject*, PyObject* arg) {
     PyObject* out = nullptr;
     switch (kind) {
         case Kind::kAlerts: {
-            out = PyList_New(static_cast<Py_ssize_t>(s.alerts.size()));
-            if (out == nullptr) return nullptr;
+            // The pairs copied (with references) before any Python
+            // allocation, as list_of does.
+            std::vector<std::pair<PyObject*, PyObject*>> copy(s.alerts);
+            for (auto& [ship, level] : copy) {
+                Py_INCREF(ship);
+                Py_INCREF(level);
+            }
+            out = PyList_New(static_cast<Py_ssize_t>(copy.size()));
             Py_ssize_t i = 0;
-            for (auto& [ship, level] : s.alerts) {
+            for (auto& [ship, level] : copy) {
+                if (out == nullptr) break;
                 PyObject* t = PyTuple_Pack(2, ship, level);
                 if (t == nullptr) {
-                    Py_DECREF(out);
-                    return nullptr;
+                    Py_CLEAR(out);
+                    break;
                 }
                 PyList_SET_ITEM(out, i++, t);
             }
+            release_alerts(copy);
             break;
         }
-        case Kind::kGroups: {
-            out = PyList_New(static_cast<Py_ssize_t>(s.groups.size()));
-            if (out == nullptr) return nullptr;
-            Py_ssize_t i = 0;
-            for (PyObject* g : s.groups) PyList_SET_ITEM(out, i++, Py_NewRef(g));
+        case Kind::kGroups:
+            out = list_of(std::vector<PyObject*>(s.groups));
             break;
-        }
-        case Kind::kConditions: {
-            out = PyList_New(static_cast<Py_ssize_t>(s.conditions.size()));
-            if (out == nullptr) return nullptr;
-            Py_ssize_t i = 0;
-            for (PyObject* e : s.conditions) PyList_SET_ITEM(out, i++, Py_NewRef(e));
+        case Kind::kConditions:
+            out = list_of(std::vector<PyObject*>(s.conditions.begin(),
+                                                 s.conditions.end()));
             break;
-        }
     }
     return out;
 }

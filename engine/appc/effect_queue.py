@@ -252,6 +252,10 @@ import contextlib
 import logging
 import sys
 
+# Optional for the damage queue (_PyQueue below), but boundary() requires it:
+# the condition events live in the native tick queues (Stage 8d), so without
+# the host module boundary() raises. The host module is required anyway
+# (ai.py, ships.py, objects.py and core/loop.py import it plainly).
 try:
     import _dauntless_host as _h
 except ImportError:

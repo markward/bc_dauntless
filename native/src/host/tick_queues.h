@@ -26,9 +26,11 @@
 // tickq_drain() drains alerts, groups, conditions (GameLoop.tick);
 // tickq_drain_conditions() the conditions alone (effect_queue.boundary,
 // Q4); tickq_clear(kind) is the reset sites' clear (Q5). With all three
-// empty a drain runs no Python. Every call into Python a drain makes runs
-// under the "delivery" native context (native_context.h), for the Stage 4
-// exit check's attribution.
+// empty a drain runs no Python. The drains push NO native context
+// (native_context.h; controller ruling, 8d.2 review I-1): the Python drains
+// they replace were never Stage 4 exit DRIVERS, so the frames they enter
+// stay attributed as before ("plain" unless a driver is above), and
+// "delivery" stays the timers' and processes' (8a, 8b).
 //
 // GC (our design): the lists hold strong references, as the module-level
 // Python lists they replace did; those were GC roots and so are these (a

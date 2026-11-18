@@ -3,9 +3,9 @@ spec 2026-11-18 §3.4): native/src/host/tick_queues.cc.
 
 The behaviour (drain orders, exception rules, lifetimes, clears) is the
 differential's (tests/unit/test_tick_queue_differential.py). Here: with all
-three queues empty a drain runs no Python at all; a delivery runs under the
-"delivery" native context; the snapshot and clear kinds; the post-side
-dedupe (groups by identity, conditions not at all)."""
+three queues empty a drain runs no Python at all; the drains push no native
+context; the snapshot and clear kinds; the post-side dedupe (groups by
+identity, conditions not at all)."""
 import sys
 
 import pytest
@@ -56,17 +56,42 @@ def test_a_queued_group_does_enter_python():
     assert _h.tickq_snapshot("groups") == []
 
 
-def test_a_delivery_runs_under_the_delivery_context():
+def test_the_drains_push_no_native_context():
+    """Controller ruling (8d.2 review I-1): the Python drains these replace
+    were never Stage 4 exit DRIVERS, so what they enter must stay attributed
+    as before; "delivery" is the timers' and processes' (8a, 8b) only."""
     seen = []
 
     class _Ship:
         def SetAlertLevel(self, level):
-            seen.append((level, _h.native_context()))
-    _h.tickq_post_alert(_Ship(), 2)
-    assert _h.native_context() is None
-    _h.tickq_drain()
-    assert seen == [(2, "delivery")]
-    assert _h.native_context() is None
+            seen.append(("alert", _h.native_context()))
+
+    class _Mgr:
+        def AddEvent(self, evt):
+            seen.append(("cond", _h.native_context()))
+            raise RuntimeError("logged")
+
+    from engine.appc import ai
+    from engine.appc.objects import ObjectGroup
+    logged = []
+    real_log = ai._log_condition_event_failure
+    _h.tickq_install(lambda g: seen.append(("group", _h.native_context())),
+                     lambda e: logged.append(_h.native_context()))
+    real_mgr = App.g_kEventManager
+    try:
+        App.g_kEventManager = _Mgr()
+        _h.tickq_post_alert(_Ship(), 2)
+        _h.tickq_post_group(App.ObjectGroup())
+        _h.tickq_post_condition(App.TGEvent_Create())
+        _h.tickq_drain()
+        _h.tickq_post_condition(App.TGEvent_Create())
+        _h.tickq_drain_conditions()
+    finally:
+        App.g_kEventManager = real_mgr
+        _h.tickq_install(ObjectGroup._post_changed, real_log)
+    assert seen == [("alert", None), ("group", None), ("cond", None),
+                    ("cond", None)]
+    assert logged == [None, None]
 
 
 def test_snapshot_is_a_copy_and_clear_is_per_kind():
