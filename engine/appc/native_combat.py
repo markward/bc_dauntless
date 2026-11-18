@@ -33,7 +33,8 @@ App layer Stage 7a, D1; our design): one registered before the first
 ``configure()`` (``import App`` builds two; platform: configure() cannot
 run inside that import) gets none until configure() gives it one, handles
 first, then pushes, sets first. So no reader tests whether the mirror is
-live. ``reset()`` (tests) keeps it live.
+live, in Python or C++. ``reset()`` (tests) keeps it live; only the
+test-only ``_unconfigure()`` goes back to the state before configure().
 
 ``configure()`` (``tools/mission_harness.setup_sdk``, before the first
 load; ``GameLoop.__init__`` again, idempotent) makes the mirror live and
@@ -46,7 +47,9 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   fire control (K1, the tractors with it; M9), K0, K2, K3 and its torpedo
   table, K4, native damage, the tick's effect scope and the dispatched
   sensor queries. A native entry called before it raises
-  (``_require_live``, Stage 7a): nothing makes the mirror live lazily.
+  (``_require_live``, Stage 7a; the C entries -- the K1 session, the AI
+  walk -- raise the same text, on the same ``_enabled is True`` test):
+  nothing makes the mirror live lazily.
 - There is no switch (native App layer Stage 3b, spec
   docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
   §4.5, Mark's ruling 1): the kernels have no Python copy in the engine

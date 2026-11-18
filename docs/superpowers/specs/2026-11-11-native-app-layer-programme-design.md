@@ -377,6 +377,21 @@ phases 0-5a took about three days).
    read through their descriptors, the function or instance in
    `<name>_keep`) and the root lists `_focused_preprocessors` /
    `_active_nodes` (a keep tuple each).
+   The 2026-11-17 inventory split this item into five stages. Each of 7b-7e
+   needs 7a first.
+   - **7a, configure before the first load: built (2026-11-18, `ws/native-app-stage7a-configure-first`).**
+     Spec `2026-11-17-native-app-stage7a-configure-first-design.md` (Outcome
+     §5). Mark ruled on 2026-11-17. `configure()` runs in `setup_sdk`. An
+     object built earlier gets its row when configure() runs (D1). `reset()`
+     keeps the mirror live. Every native entry raises before configure().
+     The pre-configure arms are gone, in Python and C++. The end-of-stage
+     launch batch, the first-load timing A/B and Mark's live boot checks are
+     owed.
+   - **Next, in this order: 7e → 7b / 7c → 7d.**
+     - 7e: row lifetime without `weakref.finalize`.
+     - 7b: the static config families become C++-owned.
+     - 7c: control inputs, the AI root and the AI node mirrors.
+     - 7d: set membership in C++, with `_objects` a read-only view.
 
 Upper bound (derived from SIG-230): stages 1-3 could take about 2 ms off each
 128-ship tick and about 2.5 ms off each frame; stages 4-5 are not yet sized.

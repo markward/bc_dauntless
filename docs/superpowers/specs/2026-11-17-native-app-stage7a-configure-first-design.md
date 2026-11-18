@@ -1,6 +1,8 @@
 # Native App layer Stage 7a — configure before the first load (retire pre-configure)
 
-**Status:** design, 2026-11-17. Branch `ws/native-app-stage7a-configure-first`
+**Status:** built, 2026-11-18 (Outcome: §5). The end-of-stage launch batch
+(§4), the first-load timing A/B and Mark's live boot checks are owed.
+Designed 2026-11-17. Branch `ws/native-app-stage7a-configure-first`
 off the Stage 6b tip `5522e542a`. Programme roadmap (2026-11-17 inventory,
 session scratchpad `s6/inventory/what-is-left.md`): 7a is the first of the
 "No mirrors" stages. **Mark's ruling 2026-11-17** (owed by the 3e spec §6):
@@ -102,3 +104,81 @@ stock counters 3c/3d/3e, `test_native_combat_scene_audit.py`,
 `test_host_frame_sim.py`, `test_native_ai_ab.py`, a first-load timing A/B,
 merge gate, and Mark's live check of a campaign boot (E1M1) and a Quick
 Battle boot.
+
+## 5. Outcome (2026-11-18)
+
+Built on `ws/native-app-stage7a-configure-first`, 6 tasks, each reviewed.
+The end-of-stage launch batch is owed (§4).
+
+**What changed.** Every item in §2 is done.
+
+- **Configure early.** `setup_sdk` calls `configure()`. If it raises, the
+  boot tears down. The golden and A/B helpers configure before they load.
+  Commits `cd60470d7` and `45635d92c`. The Task-1-alone golden A/B was
+  11/11 identical. The two posed host failures were the helpers counting
+  native damage at load time; `247346d80` fixed them.
+- **D1 and reset.** `register()` before the first configure defers the
+  object; `configure()` gives it a row, handles first, then pushes, sets
+  first. `reset()` keeps the mirror live, and `_unconfigure()` is test-only.
+  `resync` is deleted, and so is every descriptor `_enabled` arm. Going
+  live is all or nothing. Commits `53148e429` and `5629b47fb`.
+- **No lazy go-live.**
+  - `fire_control_native` is deleted.
+  - `_require_live()` raises "configure() has not run" and accepts only
+    `_enabled is True`.
+  - The four damage entries, the subsystem, nebula, radiation and motion
+    publish stages, and the SDK weapon routes all call it.
+  - The `_enabled` gates in the eight reader modules are gone, and so is
+    `native_render_feed._live()`.
+  - Commits `f800f31de` and `aeb430863`.
+- **C++ arms deleted.**
+  - The `getters_owned` replicas and `combat_enabled` are gone.
+  - aitree no longer has `mirror_live`. Its five walk entries raise the
+    shared message before configure (`require_configured`, the same
+    `is True` test).
+  - The K1 session calls `require_configured`.
+  - The redundant `_enabled` reads are gone: `native_store`, `read_list`,
+    the prescan (`prescan_disabled` with it), `gate_can_detect`,
+    `target_ok`, `concealed` and `parts_stale`. `set_target_subsystem` no
+    longer copies the deleted descriptor arm.
+  - The C++ still reads `_enabled` only in `require_configured` (K1
+    session and aitree). It also reads the frame profiler's own flag.
+  - Commits `913da4a6a` and `e7879f9da`.
+- **Cleanup (§2.6).**
+  - `PythonTransformStore` is deleted.
+  - The opt-in engine avoidance scan is deleted.
+  - `get_scan` has no Python-store branch.
+  - Commits `624374982` and `34de51701`.
+- **Tests and docs.** Commits `aa854f10a` and the docs commit.
+  - No test forces `_enabled` off while rows are live, except two
+    deliberate pins: the owned reads and the prescan never read the flag.
+  - `test_native_entries_require_configure.py` pins every entry,
+    including the SDK weapon routes. Its reader scan covers `engine/`,
+    `tools/` and `tests/helpers/`.
+
+**Oracles (§2.7): none retired.** No frozen oracle under `tests/helpers`
+was built on the pre-configure path. None reads `_enabled`, `resync`,
+`_go_live` or `fire_control_native`. None needs the mirror off.
+
+- `start_firing_oracle.py` is the only oracle that 7a touched. Its three
+  session bodies swapped one call: `fire_control_native()` became
+  `_require_live()`, the same check as the C session. That is the
+  precondition, not a port of the dict path.
+- `ai_walker_oracle.py` never modelled P13's go-live. The walk entries'
+  new raise before configure is outside what it compares.
+- `PythonTorpedoScan` (in `engine/`, not a helper) still runs over the
+  native store. It stays the conformance test's second backend, and its
+  retirement is a later stage.
+
+**Behaviour, our design.**
+- A walk entry before configure raises RuntimeError. Before, it raised
+  R3's TypeError on a row-less node, or walked nothing.
+- `native_motion.publish_stage` raises before configure.
+- A truthy `_enabled` that is not exactly True counts as unconfigured
+  everywhere.
+- None of these is reachable in production.
+
+**Owed.**
+- The launch batch (§4).
+- The first-load timing A/B.
+- Mark's live check of an E1M1 boot and a Quick Battle boot.

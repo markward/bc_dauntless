@@ -163,6 +163,13 @@ LEAVING entry is a member until the pop.
   and documented, not changed in 3e: moving `configure()` earlier changes
   the load path and needs a measurement and Mark's ruling. Cost if wrong: a
   later lifecycle change.
+  **Status (2026-11-18): retired by Stage 7a**
+  (`2026-11-17-native-app-stage7a-configure-first-design.md`). Mark ruled
+  on 2026-11-17 that `configure()` moves before the first load: it now
+  runs in `setup_sdk`. Every descriptor reads its row, and every native
+  entry raises before `configure()`. The render feed's `_live()` is
+  deleted. The first-load timing A/B and the launch batch are owed at the
+  end of 7a.
 - **`forget_rows`** (tests only) is the one remaining producer of a LOST
   row; after 3e a leaked object hits a counted refusal or raises, which is
   the right signal.
