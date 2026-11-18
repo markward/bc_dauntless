@@ -1217,3 +1217,171 @@ left out for its `k1_fight` marker): all green after the fixes above.
   "ai_walk|aitree|mirror|AiWalk|Mirror"`: 132 passed after
   `AMalformedSubtreeIsRetainedThroughTheBridge` was moved from the deleted
   shape flag to a -2 member.
+
+### Task 4 (close-out; 2026-11-18)
+
+**Commits.** `b0f2308ff` (A: the launch cases as per-tick digests),
+`cf264fe14` (B: the walker oracle retired), `eebf700b9` (C: the dead
+mirrored kinds deleted, `_turn_goal` in CONTAINER_NAMES) and the docs
+commit that adds this Outcome (D), on
+`ws/native-app-stage7c-control-ai-fields` after the 7b final merge
+`6e6c439c7`.
+
+**Rulings that bind this task.**
+- **Mark 2026-11-18: the two launch cases are stored as PER-TICK DIGESTS**
+  (full, the controller's recordings were 8.2 MB and 4.4 MB); the other 103
+  vectors stay full and were not touched.
+- Task 1: the oracle and the differential files were not deleted in Task 1;
+  their deletion and the users' conversion moved here (the close-out list).
+- Task 3: the walker-oracle adapter edit (attribute reads, version-aware
+  children) was ACCEPTED; the vectors are the binding contract and did not
+  move. The oracle's one blind spot (an edit and a rebind in one step) goes
+  with it; the unit tests of Task 3 review M2 cover that case natively.
+- From here on (spec §10.1): **a change that moves a recorded vector is
+  BLOCKED unless Mark rules it a behaviour change**, as with the goldens.
+
+**A. Digest vectors.** `ai_walk_vectors`: a digest vector is
+`{"format", "entries", "digests"}`, one sha256 per tick of the SAME
+canonical record a full vector holds (`[log, snapshot]` through `canon()`,
+then sorted-key compact JSON), with the same entry invariants.
+`DIGEST_GROUPS` names the launch group; `record()` / the recording plugin
+pick the form by case; `check()` verifies either. A digest mismatch names
+the first differing tick, the two digests and the ticks that agree, and
+shows the run's own record of that tick in full (truncated at 6,000
+characters): the digest cannot say what the vector held. A run's ticks are
+canonicalised one at a time (a launch fight's whole canonical record would
+be hundreds of MB). Every vector file is now written gzip with mtime 0 and
+NO file name in the header (it held the `.tmp` name before), so the same
+walk re-recorded is the same bytes; the committed full vectors were not
+rewritten.
+- Proof, kept as tests (`test_ai_walk_vectors_catch.py`): a digest is the
+  sha256 of the canonical tick; the file is deterministic (mtime 0, no
+  FNAME flag); a digest vector checks its own run; one planted mutation (a
+  ForceUpdate at tick 4) fails the full and the digest vector **at the same
+  tick**, and the digest message shows the planted call; each of the six
+  perturbations fails the digest form; the entry invariants hold.
+  Completeness: launch vectors are digests and no other is (proved red by
+  planting a full vector in the launch group).
+- Proof, one-off: all 101 non-launch walk vectors converted to digests in a
+  scratch root and replayed through a plugin pointing `vector_root` there:
+  103 passed. Under M8 (`_report_script_error` returns at once; `cp`
+  backup, restored, `diff` identical) the full and the digest replays fail
+  the **same 2 cases at the same ticks**:
+  `test_exceptions_escaping_the_walk_and_swallowed_ones` (tick 0) and
+  `test_the_preprocessor_arity_cache_paths` (tick 20).
+- Also fixed: `test_ai_walk_vectors_catch.py` held every loaded vector
+  (~120 MB of JSON objects) for the rest of the session, so every later
+  test's `gc.collect` walked them; a module-scoped fixture drops them when
+  the module ends.
+
+**B. The oracle retired (§10.1, §10.3 step 5, the Task 1 close-out list).**
+- Deleted: `tests/helpers/ai_walker_oracle.py`, `tests/helpers/ai_walk_diff.py`,
+  `tests/unit/test_ai_walk_differential.py` (its bodies moved),
+  `test_stage5a_preprocessor_kinds_vectors.py` and
+  `test_ai_node_memos_vectors.py` (folded into their sources).
+- `test_ai_walk_vectors.py` holds the differential's scene bodies; each
+  walks once natively through `ai_walk_vectors.walk_case` (checked, or
+  recorded in a recording run; `value_case` for a plain value). Gone with
+  the oracle: the 7 `test_harness_catches_*` tests (their intents are the
+  catch module's since Task 1; the two "a Python body run natively" ones
+  are pinned by `test_ai_no_python_walker.py`). The two k1 scenes are
+  `test_ai_walk_vectors_launch.py`. `test_ai_sdk_scripts_differential.py`
+  is `test_ai_sdk_scripts_vectors.py`; **m4**: the recorded
+  `mission.SetScript("tests.unit.test_ai_sdk_scripts_differential")`
+  literal is kept (CallDamageAI's vector holds it; `SetScript` only stores
+  the name), and the awake scenes' static comparison run is native.
+- **m7**: `run_side` is `run_scene`, with no Python arm, no python entry
+  counts, no Python branches in `_focus_depth` / `release_walk_state` and
+  no `is_native`; `recorder_for` takes no native flag; `case_base` names
+  the group by the module stem (`_GROUPS`, `_LAUNCH_TESTS` and `replay`
+  are gone: the modules that hold the cases carry the group names the
+  vectors were recorded under, so no vector was renamed).
+- Python-arm users converted, native only, their concrete assertions kept:
+  `test_ai_due_time_walking`, `test_ai_node_memos` (its two value cases
+  now `value_case`), `test_ai_scheduler_invariants` (its oracle-source
+  scan became `test_the_driver_holds_no_due_time_gate`; the aitree.cc and
+  walk-core scans stay), `test_conditional_eval_memo`,
+  `test_priority_list_refreshes_conditional`, `test_stage5a_walk_seams`,
+  `test_ai_walk_core`. `ai_walk_spy` lost its oracle-roster signal (its
+  `GetAI` wrapper is a pass-through token carrier). Users of the deleted
+  helper re-pointed: `test_ai_node_owned_fields`, `test_stage5a_glue_gates`,
+  `test_ai_node_mirror_pushes` (it imported `CASES` from the renamed file).
+- `tools/record_ai_walk_vectors.py` runs the vector modules; a recording is
+  the native walk as it is, with nothing to compare it to. **Dry run: all
+  103 committed vectors "same"** (the native recording through the new
+  path reproduces every vector's content).
+- Completeness: a case is a test whose body calls `walk_case` /
+  `value_case` (parsed), so the vector modules may hold other tests; a
+  helper calling one fails the test.
+- `deep_pytest.txt`: entries renamed in place (precedent `82f208580`), the
+  8 `harness_catches` entries dropped, kept in the generator's sorted order.
+- Docstrings and comments: `ai_driver`, `ai_rows`, `event_bus_oracle`,
+  `sdk_ai_world`, `test_ai_no_python_walker`, `aitree.{h,cc}`,
+  `ai_walk.{h,cc}`, `ai_walk_test.cc`, `test_presentation_rng_falsifier`
+  (a comment; launch tier, not run). No reference doc named the walker
+  oracle. CLAUDE.md's "Native AI tree engine" row still names the deleted
+  helpers and the old rule: the controller's.
+
+**The launch digests: not recorded here.** The controller records them
+(a launch): `uv run python tools/record_ai_walk_vectors.py --write --launch`.
+Since the oracle is gone, that records the native walk with no comparison.
+Both scenes agreed with the live oracle on the controller's run at the 7b
+final merge (`874271cb8` tip); Task 4 changed no walk code (C++ comments
+only), and the non-launch dry run shows a native recording reproduces the
+oracle-verified vectors exactly. Until then the only red is
+`test_the_two_launch_cases_have_vectors`.
+
+**C. Deleted (spec §12).** `TruthField`, `SpeedSetpointField`,
+`TurnGoalField`, `PresenceField`, `ScriptInstanceField`, `MethodNameField`,
+`CallableAddressField`, `AiRootField`, `_MirroredMulti`, `NativeRefList`
+and the `_NUMBERS` tuple only `SpeedSetpointField` read (`AiChildList`,
+`ConditionStatusField` and the row fields `ain_ais_shape_ok`,
+`ain_ais_list_id`, `cond_status_exact` went in Task 3). Users:
+`fire_diff._REF_DESCRIPTORS` loses `NativeRefList`; `test_owned_kinds_7b`'s
+push-refusal case loses its `NativeRefList` parameter (the code path is
+gone). C++ comments that named the deleted kinds now name their owners
+(`mirror.h` `has_ai`, `render_feed.cc`, `getters_owned.cc`,
+`method_getters.h`, `render_feed_test.cc`).
+- **Kept:** `NativeRefField` (with `_REF_DESCRIPTORS`' first entry,
+  `_hidden_fields`' refs branch and `_NATIVE_REF_KEYS`): `_containing_set`,
+  7d's, still uses it, so the 7d spec note's deletion waits for 7d.
+  `push_field` / `_repush_field`: still the documented path for a direct
+  `__dict__` write of a mirrored field, named by
+  `test_stage3e_offmain.py` on `_containing_set`. `NativeField` and
+  `_repush_native` (§12).
+- `_turn_goal` joined CONTAINER_NAMES (it reads a fresh `[spec, None]`
+  list, so an in-place edit would change a copy; proved red with a planted
+  `ship._turn_goal[1] = None` in `tests/helpers/`).
+- **The ledger is 8 mirrored rows** (`_containing_set`; the 6 watcher
+  adoption slots; `_articulation_leaf`). `audit_mirror`'s per-field loop
+  sees `_containing_set` and the watcher fields, whose own `audit`s defer
+  to their dedicated audits.
+
+**Behaviour changes.** None in the engine (Task 4 is tests, docs and dead
+code). In the tests: every walk test runs one native walk (no oracle
+side); the awake scenes' static comparison run is native.
+
+**Runs.** The four vector modules, the catch tests and every converted file:
+479 passed; the guards (`tests/docs`, path, install-write, gate tiers,
+ledger, owned-field guards, in-place guards, `test_native_configure`):
+green; `combat_tests` `AiWalk*` 64 and `render_feed*` 36 passed after the
+comment rebuild (`dauntless`, `_dauntless_host`, `combat_tests`,
+`host_tests`). The wide sweep (182 non-launch files that touch ai,
+ai_driver, native_combat, the walk helpers or the owned kinds, plus the
+guards, in three processes): 2,943 passed, 1 failed, the expected
+`test_the_two_launch_cases_have_vectors`.
+
+**Not run (launch tier):** `test_ai_walk_vectors_launch.py` (its digests
+are the controller's), `test_presentation_rng_falsifier.py`,
+`test_stage3e_roster_handles.py` (it uses `ai_walk_spy`'s unchanged API),
+`tests/integration/test_e1m2_intercept_planet_warp.py` (boots a mission
+headless; touches no changed code).
+
+**Parked findings.**
+- `ai_driver._note_due_ret` stays "for the scheduler-invariant scans", and
+  `_run_script_step` for Python callers; with the oracle gone neither has
+  an engine caller (both have test pins). A later cleanup may decide.
+- Found and fixed: the combined run of the catch module, the completeness
+  test and the four vector modules in one process took over five minutes
+  of CPU before it was stopped (each alone: 10-45 s). After the vector
+  cache fix above the same combined run takes 46 s.
