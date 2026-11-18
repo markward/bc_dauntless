@@ -1,7 +1,8 @@
 """Shape-geometry diff for BC set NIFs: export to OBJ for Blender, diff an
 edited export against an unaltered one, write ONLY the diff as a mesh fix.
 
-Spec: docs/superpowers/specs/2026-10-09-bridge-shape-diff-design.md
+Specs: docs/superpowers/specs/2026-10-09-bridge-shape-diff-design.md (§11 is
+the runbook), 2026-11-18-bridge-shape-diff-added-shapes-design.md (added shapes)
 
     uv run python -m tools.bridge_shape_diff export --out <scratch dir>
     uv run python -m tools.bridge_shape_diff diff <base.obj> <edit.obj> [--write]
@@ -9,16 +10,27 @@ Spec: docs/superpowers/specs/2026-10-09-bridge-shape-diff-design.md
 OBJ files contain BC geometry: keep them OUT of the repo. Blender: import the
 OBJ into an EMPTY scene (delete Blender's default Cube/Camera/Light) with
 default settings; export base.obj before editing and edit.obj after, both
-with default settings. Don't join, split or rename objects. Accepted:
-vertex MOVES, UV0 EDITS, deleted faces/vertices, NEW vertices, added faces
-(n-gons are ear-clipped), and a new ALBEDO texture per object (map_Kd; the
-.tga must be in the replacements overlay or stock texture dir; a map_Kd of
-`<stem>_0.tga` with `<stem>_1.tga`, ... beside it becomes a looping flipbook
-at `--flipbook-fps`, default 5). Corner normals (`vn`, Blender's default)
-carry each object's hard/soft edges into the fix. A value equal
-to an original's (a snapped vertex, a shared UV) is stored as a reference.
-`--exclude BLOCK` (repeatable) leaves a block out of the fix; `--delete BLOCK`
-(repeatable) removes every triangle of a shape whose object was deleted."""
+with default settings. Each edit object is classified by name against the
+base: an exact base name is that stock shape; `<base name>.NNN` (Blender's
+duplicate/separate) is an ADDED COPY of it (same parent node and render
+settings); any other name is an ADDED PLAIN shape (under the scene root).
+Joining, splitting and new objects are fine; renaming a stock object makes
+it missing. A base object missing from the edit is refused (the message
+names where its vertices went) unless passed to `--delete BLOCK`
+(repeatable), which removes every triangle of that shape. An object with
+no faces is skipped with a note. Accepted on stock shapes: vertex MOVES, UV0
+EDITS, deleted faces/vertices, NEW vertices, added faces (n-gons are
+ear-clipped); on every object, a new ALBEDO texture (map_Kd; one per
+object; an added object must have one, and its faces with no material take
+it; the .tga must be in the
+replacements overlay or stock texture dir; a map_Kd of `<stem>_0.tga` with
+`<stem>_1.tga`, ... beside it becomes a looping flipbook at
+`--flipbook-fps`, default 5). Corner normals (`vn`, Blender's default)
+carry each object's hard/soft edges into the fix. A value equal to an
+original's (a snapped vertex, a shared UV) is stored as a reference; an
+added shape's position is always a reference to the nearest original, plus
+an offset. `--exclude BLOCK` (repeatable) leaves a stock block out of the
+fix; `--partial` leaves out what can't be stored yet, and lists it."""
 import argparse
 import json
 import math
