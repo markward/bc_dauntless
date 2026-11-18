@@ -92,9 +92,12 @@ def test_owned_reads_take_the_replica(getter_id):
 
 
 def test_is_doing_in_system_warp_reads_both_dicts():
+    # `_insystem_warp_transit` is owned since Stage 7c Task 2: the kPresence
+    # replica (owned_fast), never the dict field.
     ship = _ship()
     out, sites = _sites(ship, "ShipClass.IsDoingInSystemWarp")
-    assert {"dict_field", "ship_dict"} <= sites
+    assert {"owned_fast", "ship_dict"} <= sites
+    assert "dict_field" not in sites
     assert out == ship.IsDoingInSystemWarp()
 
 
