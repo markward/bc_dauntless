@@ -775,13 +775,11 @@ def test_registered_weapon_dict_has_no_owned_keys():
         for obj in _weapon_objects(scene):
             d = obj.__dict__
             assert "_nslot" in d, type(obj).__name__
-            for name, field in nc._owned_fields_of(type(obj)):
-                if name in d:
-                    # Only an unnameable referent stays in __dict__ (§3.3).
-                    assert isinstance(field, nc.OwnedRef), (
-                        type(obj).__name__, name)
-                    assert _h.combat_get_ref(d["_nslot"], nc._fid(name)) \
-                        == nc.REF_UNREPRESENTABLE, (type(obj).__name__, name)
+            for name, _field in nc._owned_fields_of(type(obj)):
+                # No owned name is in __dict__ while the row lives, an
+                # unnameable referent's included: it sits in the keep
+                # (Stage 7b spec 2026-11-18 §5.1).
+                assert name not in d, (type(obj).__name__, name)
                 getattr(obj, name)          # reads back from the row
                 if name in _OWNED_WEAPON_NAMES:
                     seen.add(name)

@@ -6,11 +6,12 @@ trap §6.6; our design).
 test_owned_field_guard.py catches a Python `__dict__` read of an owned name,
 but not a C++ one: host code that interns "_x" and reads it from an instance
 dict sees a stale or missing value once "_x" is owned, silently. So every
-string literal in native/src/host/*.cc that IS an owned name
+string literal in native/src/host/*.cc and *.h that IS an owned name
 (test_owned_field_guard's OWNED_NAMES and _TORPEDO_OWNED, which Tasks 2-5
 grow) is listed here, per file and count, with the reason it is safe. A new
 one fails until it is read and listed: either it reads the row (or the
-descriptor), or it is the name of something else that collides.
+descriptor), or it is the name of something else that collides. Headers
+(native/src/host/*.h) are scanned too (review N2).
 
 Literals are found by a small C++ lexer: comments are skipped; ordinary,
 raw and character literals are told apart. Blind spots: a name built at run
@@ -121,7 +122,7 @@ def literals(src: str):
 def _found() -> Counter:
     names = OWNED_NAMES | _TORPEDO_OWNED
     got = Counter()
-    for path in sorted(HOST.glob("*.cc")):
+    for path in sorted([*HOST.glob("*.cc"), *HOST.glob("*.h")]):
         for _ln, text in literals(path.read_text(encoding="utf-8")):
             if text in names:
                 got[(path.name, text)] += 1

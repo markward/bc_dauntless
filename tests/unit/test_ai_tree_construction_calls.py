@@ -40,6 +40,7 @@ sequence still matched the original recorded digest f52e00...dbee).
 import collections
 import gc
 import hashlib
+import re
 
 import pytest
 
@@ -127,6 +128,21 @@ def _normalise(calls):
     return out
 
 
+def _read_free(seq):
+    """`seq` without its combat_get_* reads, handles renumbered by first
+    appearance (a read may have named a handle first)."""
+    names = {}
+
+    def renum(x):
+        if isinstance(x, str) and re.fullmatch(r"h\d+", x):
+            return names.setdefault(x, "h%d" % len(names))
+        if isinstance(x, tuple):
+            return tuple(renum(y) for y in x)
+        return x
+    return [tuple(renum(x) for x in c) for c in seq
+            if not c[0].startswith("combat_get_")]
+
+
 def _row_calls(seq, token):
     """Every call made for row `token`: its registration and each call
     naming it as its first or second argument."""
@@ -190,6 +206,13 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
         assert _row_calls(seq, cond) == EXPECTED_CONDITION_CALLS
         digest = hashlib.sha256(repr(seq).encode()).hexdigest()
         assert digest == EXPECTED_SEQUENCE_SHA256
+        # The writes alone (Stage 7b review L4): the C get's reads are not
+        # seen by the recorder, so a later change that moved a write while
+        # also changing reads must still fail here.
+        writes = _read_free(seq)
+        assert len(writes) == EXPECTED_READ_FREE_CALLS
+        assert hashlib.sha256(repr(writes).encode()).hexdigest() \
+            == EXPECTED_READ_FREE_SHA256
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
@@ -430,3 +453,10 @@ EXPECTED_CONDITION_CALLS = [
 # no write, registration or push moved.
 EXPECTED_SEQUENCE_SHA256 = (
     "cd56b3f5ac8184167aff538014033ea3620fe7ce95306bc9b5e379f2c82ddd7b")
+
+# The same sequence with every combat_get_* read dropped and handles
+# renumbered (_read_free): the writes, registrations and pushes alone,
+# identical before and after Stage 7b moved the reads into C.
+EXPECTED_READ_FREE_CALLS = 2438
+EXPECTED_READ_FREE_SHA256 = (
+    "ca9796fa9de72f12f4f8b57a2df7e4857f88e295c212e52275995ecbb9076b32")

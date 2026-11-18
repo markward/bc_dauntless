@@ -296,3 +296,37 @@ def test_bench_getattr_runs_a_c_loop():
     assert isinstance(ns, int) and ns >= 0
     with pytest.raises(AttributeError):
         _h._bench_getattr(_Fields(), "p", 1)
+
+
+def _owned_subclasses():
+    import importlib
+    import pkgutil
+    import engine.appc as appc
+    for m in pkgutil.iter_modules(appc.__path__):
+        importlib.import_module("engine.appc." + m.name)
+    seen, todo = [], [nc.OwnedField]
+    while todo:
+        cls = todo.pop()
+        if cls in seen:
+            continue
+        seen.append(cls)
+        todo.extend(cls.__subclasses__())
+    return [c for c in seen if c.__module__.startswith("engine.")]
+
+
+def test_every_own_slow_body_is_the_read():
+    """Review N1: `__get__ = _get_slow` binds the function at class
+    creation, so a class that defines its own `_get_slow` and does not
+    re-point `__get__` would silently keep its parent's read. Each such
+    class's `__get__` is its own `_get_slow`, or the C slot with a
+    `_c_shape` of its own that arms it only for that body."""
+    found = 0
+    for cls in _owned_subclasses():
+        if "_get_slow" not in vars(cls):
+            continue
+        found += 1
+        if _h._descr_get_is_c(cls):
+            assert "_c_shape" in vars(cls), cls.__qualname__
+        else:
+            assert cls.__get__ is cls._get_slow, cls.__qualname__
+    assert found >= 5       # OwnedField, the aggregates, OwnedRef, ...

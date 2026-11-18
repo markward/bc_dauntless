@@ -1,10 +1,11 @@
 """kRef: the C replica of an owned ref's read (native App layer Stage 7b
 Task 1, spec docs/superpowers/specs/2026-11-18-native-app-stage7b-config-
-fields-design.md §3.1 option B, the Q5 microbenchmark's choice; our design).
+fields-design.md §3.2 Outcome: built while the Q5 rule read B, kept under
+the A ruling as a kind available to the C getters; our design).
 
 native/src/host/getters_owned.cc's FieldKind::kRef replicates
-`OwnedRef._get_slow` for the C getters (Tasks 2-3 move `g_property`,
-`g_cloaking_subsystem` and the slot getters onto it): the row's handle ->
+`OwnedRef._get_slow` for a C getter that reads an owned ref field by its
+FieldRef (none of the engine's does yet): the row's handle ->
 its object through the row object table, -1 -> None, a -2 (the keep) and
 every case it does not replicate -> the descriptor's own read. Checked here
 through the test entry `_test_owned_held_target` (WeaponSystem's

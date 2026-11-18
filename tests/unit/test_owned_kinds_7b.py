@@ -201,6 +201,44 @@ def test_existing_validating_kinds_count_their_refusals():
     assert nc.setter_refusals() == {"s": 1, "p": 2, "tup": 1}
 
 
+def test_memo_and_root_list_refusals_are_counted():
+    """Review M1: the AI memo and root-list kinds raise through
+    `_cannot_hold` too."""
+    from engine.appc.ai import ConditionalAI, PlainAI
+    root, cond = PlainAI(), ConditionalAI()
+    _refused(root, "_active_nodes", [_Plain()])     # no AiNode row
+    _refused(cond, "_evalfn_cache", "not a 3-tuple")
+    assert nc.setter_refusals() == {"_active_nodes": 1, "_evalfn_cache": 1}
+
+
+class _Mirrored(ShipSubsystem):
+    m = nc.NativeField(float, key="_length")
+    fl = nc.NativeFloatList(key="_max_shields")
+    rl = nc.NativeRefList("Subsystem", key="_children")
+
+    def __init__(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("name, bad", [
+    ("m", "not a number"), ("fl", ["x"]), ("rl", 5)])
+def test_a_push_of_an_unchecked_value_raises_but_is_no_setter_refusal(
+        name, bad):
+    """Review M1: a registration's push of a value that reached the dict
+    without its setter raises the same TypeError, but no setter refused
+    it, so setter_refusals() stays empty."""
+    o = _Mirrored()
+    o.__dict__[name] = bad
+    with pytest.raises(TypeError, match="cannot hold"):
+        nc.register(o, "Subsystem")
+    assert nc.setter_refusals() == {}
+    # The setter's refusal of the same value IS counted.
+    r = _Mirrored()
+    with pytest.raises(TypeError):
+        setattr(r, name, bad)
+    assert nc.setter_refusals() == {name: 1}
+
+
 # ── OwnedVecTuple ─────────────────────────────────────────────────────────
 
 def test_vec_tuple_reads_a_float_tuple():

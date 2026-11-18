@@ -1000,12 +1000,17 @@ def setter_refusals() -> dict:
     return dict(_setter_refusals)
 
 
-def _cannot_hold(field, value, e) -> TypeError:
+def _cannot_hold(field, value, e, count: bool = True) -> TypeError:
     """The TypeError a mirrored setter raises for a value its row cannot
     hold (Stage 3e; our design): nothing has been written. Counted in
-    setter_refusals() under the field's name (Stage 7b)."""
+    setter_refusals() under the field's name (Stage 7b) -- unless `count`
+    is false: a PUSH that meets a value no setter checked (a registration's
+    or a re-push's value that reached the dict without its setter: an
+    in-place edit before push_field) raises the same error, but no setter
+    refused anything, so it is not a setter refusal."""
     name = getattr(field, "_name", "?")
-    _setter_refusals[name] = _setter_refusals.get(name, 0) + 1
+    if count:
+        _setter_refusals[name] = _setter_refusals.get(name, 0) + 1
     return TypeError("%s cannot hold %r: %s"
                      % (name, type(value).__name__, e))
 
@@ -1157,7 +1162,7 @@ class NativeField:
         except (TypeError, ValueError, OverflowError, AttributeError) as e:
             # The setter validated it: a value that reached the dict without
             # it (an in-place edit before push_field) raises, never drops.
-            raise _cannot_hold(self, value, e) from None
+            raise _cannot_hold(self, value, e, count=False) from None
         t = self._type
         if t is SPHERES:
             _call(obj, _h.combat_set_spheres, h, v)
@@ -2836,7 +2841,8 @@ class NativeRefList(NativeField):
         try:
             v = self._encode(value)
         except (TypeError, ValueError, OverflowError, AttributeError) as e:
-            raise _cannot_hold(self, value, e) from None
+            # A push of a value no setter checked: not a setter refusal.
+            raise _cannot_hold(self, value, e, count=False) from None
         _call(obj, _h.combat_set_ids, h, _fid(self._key), v)
 
     def _matches(self, value, mirrored) -> bool:
@@ -2893,7 +2899,8 @@ class NativeFloatList(NativeField):
         try:
             v = self._encode(value)
         except (TypeError, ValueError, OverflowError) as e:
-            raise _cannot_hold(self, value, e) from None
+            # A push of a value no setter checked: not a setter refusal.
+            raise _cannot_hold(self, value, e, count=False) from None
         _call(obj, _h.combat_set_floats, h, _fid(self._key), v)
 
     def _matches(self, value, mirrored) -> bool:
@@ -3509,8 +3516,7 @@ class _OwnedMemo(_OwnedAggregate):
 
     def _validate(self, value):
         if type(value) is not tuple or len(value) != 3:
-            raise TypeError("%s takes a 3-tuple, not %r"
-                            % (self._name, type(value).__name__))
+            raise _cannot_hold(self, value, "takes a 3-tuple")
         return value
 
     def __get__(self, obj, owner=None):
@@ -3676,10 +3682,10 @@ class RootNodeList(_OwnedAggregate):
             raise _cannot_hold(self, value, e) from None
         for v in values:
             if _node_handle(v, "AiNode") is None:
-                raise TypeError(
-                    "%s cannot hold a %s, which has no AiNode row (every "
-                    "member must be an engine.appc.ai.ArtificialIntelligence;"
-                    " spec R3)" % (self._name, type(v).__name__))
+                raise _cannot_hold(
+                    self, v, "a member with no AiNode row (every member "
+                    "must be an engine.appc.ai.ArtificialIntelligence; spec "
+                    "R3)")
         return values
 
     def _write(self, obj, h, values) -> None:
@@ -4251,7 +4257,7 @@ class OwnedPoseMap(_OwnedAggregate):
             return None
         try:
             items = list(value.items())
-        except AttributeError:
+        except (AttributeError, TypeError):
             raise _cannot_hold(self, value, "needs a mapping") from None
         out = {}
         try:

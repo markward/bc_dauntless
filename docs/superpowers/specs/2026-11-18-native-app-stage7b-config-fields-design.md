@@ -81,7 +81,7 @@ case calls the class's Python slow body. That covers row-less, stale,
 never-set, -2, and any shape the base does not serve. The slow body is
 today's `__get__`, renamed `_get_slow`. So exactness holds by construction:
 the C side makes the same mirror read that `combat_get_scalar` /
-`combat_get_ref` / `combat_get_offset` make, under the same read discipline
+`combat_get_ref` / `combat_get_point` make, under the same read discipline
 (copy it, never reinvent it), and the Python side is today's code.
 
 A subclass that defines its own Python `__get__` keeps it. That covers
@@ -188,11 +188,12 @@ OwnedScalar / OwnedRef on the base, p / p_ref their Python body set back as
   lookup and the new float. So the bound is out of reach for any C read
   that allocates its result, B's replicas included (inferred: they make the
   same reads).
-- The prototype stays, test and benchmark only: `owned_descr.cc`
-  (`_h.OwnedDescr`), `tests/helpers/owned_descr_proto.py`,
-  `tests/unit/test_owned_descr_base.py` (exactness against `_get_slow` and
-  the CPython slot-inheritance pin). No engine descriptor takes the base;
-  `OwnedField.__get__` is its Python body, named `_get_slow`.
+- Since the ruling the prototype is the engine's read: `owned_descr.cc`
+  (`_h.OwnedDescr`) is `OwnedField`'s second base, the eight kinds listed
+  above read through it, and `_get_slow` is each kind's Python body (the
+  slow path and the reference). The prototype helper module is deleted;
+  `tests/unit/test_owned_descr_base.py` pins which kinds take the base,
+  exactness against `_get_slow` and the CPython slot-inheritance rule.
 
 ### 3.3 Readers rewritten whatever the choice
 
@@ -306,8 +307,12 @@ its `push_field` / `push_ids` call goes:
 - `_ammo_by_slot[k] =` `weapon_subsystems.py:1824`;
 - `_spheres.append` `nebula.py:43`.
 
-A new guard (plan Task 1) fails on any in-place mutator call or subscript
-store through an owned container name in `engine/`.
+A new guard (plan Task 1, `test_owned_container_inplace_guard.py`) fails on
+any in-place mutator call or subscript store through an owned container
+name in `engine/appc/{subsystems,weapon_subsystems,ships,nebula,
+sensor_contacts,bridge_set}.py` and `tests/helpers/`. Its blind spots are
+stated there: every other file (these names collide with UI and speech
+classes), aliases, `getattr`, `setattr`.
 
 ## 6. Traps
 
@@ -429,6 +434,12 @@ but not run until the end of the stage.
 5. A default pickle of a ship or subsystem `__dict__` loses its config.
    That is no change: 3a-3e state was already lost there, and the engine
    pickles neither.
+6. An OwnedRef holding a -2 referent read through a STALE handle raises
+   AttributeError (Task 1): the referent now sits in `<name>_keep`, never
+   `__dict__[name]`, and the stale path reads only the dict copy. Before 7b
+   it returned the referent. A stale `_nslot` left in place happens only by
+   a test bug (a `combat_unregister` or clear without `forget_rows`), so
+   stock play is unchanged.
 
 Cost if wrong: an invisible mis-read shows up in the golden A/B and the
 stock counters.
@@ -456,8 +467,9 @@ stock counters.
   - a headless golden A/B against the 7e tip, expected zero diff;
   - 7b's own launch-tier tests (plan, Final);
   - the microbenchmark re-run over the real hot names
-    (`--fields _radius,_children,…`), with no read slower than (d) × the
-    §3.2 bound.
+    (`--fields _radius,_children,…`): no 7b field read from Python or C
+    slower than 2.5 × (d) on the bench (A measured ≈ 1.8-1.9×), and every
+    owned read at least 3× faster than today's Python `__get__` (p).
 - **End of stage 7 (Mark):**
   - a C-605-style census: converted names off the Python read list,
     `setter_refusals` 0;

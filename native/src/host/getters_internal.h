@@ -376,7 +376,8 @@ PyObject* owned_scalar_object(FieldRef& f, PyObject* self);
 PyObject* owned_point_object(FieldRef& f, PyObject* self);
 PyObject* float_tuple(const std::vector<double>& vals);
 PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self);
-// `self.<f>` for an OwnedRef (Stage 7b Task 1, option B's kRef): a new
+// `self.<f>` for an OwnedRef (Stage 7b Task 1's kRef, kept and available to
+// the C getters: spec 2026-11-18 §3.2 Outcome): a new
 // reference, or nullptr with an error.
 PyObject* owned_ref_object(FieldRef& f, PyObject* self);
 

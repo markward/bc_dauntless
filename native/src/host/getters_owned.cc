@@ -22,8 +22,9 @@ namespace dauntless::host::method_getters::detail {
 //   NativeMountRefField, PresenceField, ...): no __get__, the instance dict
 //   is the truth; a dict miss is the descriptor object itself (generic
 //   attribute lookup).
-// * kRef: OwnedRef (Stage 7b Task 1; spec 2026-11-18 §3.1 option B, the
-//   Q5 microbenchmark's choice), its `_get_slow` replicated: `_nslot` ->
+// * kRef: OwnedRef (Stage 7b Task 1; built while the Q5 rule read B, kept
+//   under the A ruling as a kind available to the C getters: spec
+//   2026-11-18 §3.2 Outcome), its `_get_slow` replicated: `_nslot` ->
 //   the row's ref -> a handle's object (THE ROW OBJECT TABLE, rowobj; None
 //   for a collected one) or None for -1; a -2 (the referent the row cannot
 //   name, held in `<name>_keep`) is the descriptor's own read
