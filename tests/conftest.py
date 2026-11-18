@@ -1075,6 +1075,12 @@ def _reset_leakable_engine_globals_body():
     # reset_mission_state (a mission swap keeps the player's levels).
     from engine.audio import volume as _volume
     _volume.reset()
+    # Frame profiler: a test that switches it on (the Developer Options
+    # Diagnostics toggle) and ends enabled would make every later test run
+    # under open_scope instrumentation. Python half only (native=False): the
+    # C++ timer is never touched here. A no-op when already off.
+    from engine.core import frame_profiler as _frame_profiler
+    _frame_profiler.set_enabled(False, native=False)
     from engine.wings import service as _wing_service
     _wing_service.reset_all()
     # Mission-scoped module state: the SAME list the game clears on a mission
