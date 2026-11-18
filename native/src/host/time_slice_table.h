@@ -38,7 +38,10 @@
 //      held until the tick ends, as time_slice.py's `due` list and `proc`
 //      local hold them (a process that ran stays alive, and live, for the
 //      rest of the tick), and given back as CPython frees those locals: in
-//      reverse order, then the last one reached (Task 8b.3).
+//      reverse order, then the last one reached (Task 8b.3). On a failed
+//      tick they are given back when tick returns; the Python body's went
+//      with its traceback, which the caller's `except` keeps alive
+//      (accepted platform difference, Task 8b.4: spec 3.2).
 //
 // RE-ENTRANCY. Hook callbacks may call back into the table (a dealloc's
 // __del__, a collection during a list build, an Update). Two rules keep
@@ -57,6 +60,13 @@
 // Python allocation (acquire, drop, state, release do not allocate there),
 // and the table itself allocates only C++ memory (the due list, the pending
 // list). visit_refs (the binding's tp_traverse) allocates nothing.
+//
+// OUT OF MEMORY. Those two vectors are the only thing in the table that can
+// throw (std::bad_alloc, from remove, clear, compact, visit_live and tick).
+// A method that throws leaves every entry handle owned (a tombstone queues
+// its handle before it nulls the slot) and every process handle given back;
+// the walk ends and the due list is released as on any other exit. The
+// binding turns it into MemoryError at every entry (Task 8b.4).
 #pragma once
 
 #include <cstddef>
@@ -149,7 +159,9 @@ public:
     // S12, Add's early return: st carries THIS table's mark at THIS epoch.
     bool marked(const ProcState& st) const;
     // Add's body: set st's mark to this table and epoch, append `ref` (now
-    // owned) at the end. The caller checks marked() first.
+    // owned) at the end. The caller checks marked() first. `ref` must not be
+    // null: null is the walk's tombstone, so a null entry would be erased
+    // unreleased by the next walk and skipped by every hook.
     void append(ProcState& st, void* ref);
     // S12/S13, Remove: drop the dead entries and every entry for `target`
     // (by handle identity), keeping the order of the rest; then clear st's

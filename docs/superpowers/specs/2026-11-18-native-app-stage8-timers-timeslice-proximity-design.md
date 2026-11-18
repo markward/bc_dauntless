@@ -471,17 +471,57 @@ the case of an object already being deallocated. The table also holds a
 3. `std::stable_sort` the due list by the int64 priority.
 4. For each due entry, under `"delivery"`, call
    `getattr(proc, "Update")(delay)`, with the delay read just before the
-   call. On an exception, release the rest and return NULL; the raiser is
-   not restamped.
+   call. On an exception, stop and return NULL; the raiser is not
+   restamped.
 5. Restamp, reading the delay after `Update`.
+6. Every due process is held until `tick` returns, as the Python body's
+   `due` list and `proc` local held them, and given back in the order
+   CPython frees those locals: the list in reverse, then the last one
+   reached (Task 8b.3, found by the differential).
 
 **Platform:**
 - On 3.11, the weakref is read with `PyWeakref_GetObject` plus an INCREF;
-  on 3.13 with `PyWeakref_GetRef`.
+  on 3.13 with `PyWeakref_GetRef`. The 3.13+ path compiles against the
+  3.13 and 3.14 headers but is never built or run here (the venv is 3.11).
 - Today `_live()` allocates lists, so a collection can run during
   compaction; the C compaction allocates nothing. That is nondeterministic
   either way. The differential runs with automatic gc off (the 4d
-  precedent).
+  precedent), and also in a gc mode built so collection timing cannot move
+  its trace (§4, "8b additions").
+- The core's vectors are the only C++ that can throw (`std::bad_alloc`).
+  Every manager method turns it into `MemoryError` and leaves every handle
+  owned or given back. This binary links ThorVG, whose global
+  `operator new` returns null instead of throwing, so the path is
+  unreachable here and untested by execution (Task 8b.4).
+
+**Accepted differences** (Tasks 8b.3 and 8b.4; none is reachable from the
+SDK or the engine, checked against both):
+- **A failed tick gives its due processes back when `tick` returns**
+  (platform). The Python body's locals lived on in its frame until the
+  traceback went, i.e. through the caller's `except` block. So inside that
+  block, a process that ran and lost its other references is already freed,
+  and a `count()` is one lower. GameLoop does not catch the exception, and
+  nothing reads a manager inside such a handler.
+- **`PythonMethodProcess.Update` reads `_instance` and `_method_name`
+  directly** (our design, this section's wording): an overridden
+  `_resolve_instance` is not called; `_method_name` is read once, where the
+  Python body read it twice; a weakref is recognised by
+  `PyWeakref_CheckRef`, not `isinstance` (which honours a `__class__`
+  override). The SDK's names are class methods on plain classes.
+- **`Remove` of an object with no record** (not a TimeSliceProcess) prunes
+  the dead entries and returns. The Python body then set `proc._manager =
+  None`: an AttributeError for an object that takes no attribute (an int),
+  an attribute written on one that does. Only `ai_teardown` calls `Remove`,
+  on live processes.
+- **`tick` converts both clocks up front**: Python accepted a `None` clock
+  that no process read. The engine passes floats (`engine/core/loop.py`).
+- **The `Set*` methods are `METH_O`**, so they take no keyword argument.
+  The SDK passes them positionally.
+- **A shallow `copy.copy` of a process shares its record.** Nothing copies
+  or pickles a process.
+- **A collection inside `Add`'s weakref allocation** whose `__del__`
+  clears the same manager: Python appended to the discarded list, C appends
+  to the cleared table.
 
 **The Python-free core.** `native/src/host/time_slice_table.{h,cc}`, plus
 gtests.

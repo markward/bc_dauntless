@@ -42,6 +42,19 @@
 // (time_slice_table.h, note 6 of the 8b.2 report): safe because nothing
 // there can start a collection.
 //
+// NO C++ EXCEPTION REACHES CPYTHON. The core's vectors can throw
+// std::bad_alloc (time_slice_table.h, "OUT OF MEMORY"); every manager method
+// (Add, Remove, clear, _live, count, tick) turns it into MemoryError, and
+// tp_clear swallows it (the entries stay owned and go with the table).
+// Platform: this binary links ThorVG, whose global operator new returns null
+// instead of throwing, so the catches are for a build without it.
+//
+// ACCEPTED DIFFERENCES from the oracle (none reachable from the SDK; spec
+// 3.2 lists them with their reasons): a failed tick gives its due processes
+// back at return, not with the traceback; PythonMethodProcess.Update reads
+// `_instance` and `_method_name` once each and never calls an overridden
+// `_resolve_instance`; Remove of an object with no record only prunes.
+//
 // Each method below is installed on its class as a C method descriptor
 // through method_getters.cc's fixed table (kFixed); the install table is
 // engine/appc/c_getters.py's _time_slice(). An ordinary class attribute (the

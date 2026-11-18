@@ -76,8 +76,12 @@ void ProcessTable::remove(ProcState& st, const void* target) {
             void* ref = entries_[i];
             if (ref == nullptr) continue;
             void* proc = hooks_.acquire(ref);
-            if (proc == nullptr || proc == target) tombstone(i);
+            const bool gone = proc == nullptr || proc == target;
+            // Given back first: a tombstone that throws (std::bad_alloc)
+            // then keeps no process handle. The drop never frees a process
+            // here (it was alive before the acquire and no Python ran).
             if (proc != nullptr) hooks_.drop(proc);
+            if (gone) tombstone(i);
         }
     }
     st.mgr_serial = 0;
@@ -99,12 +103,19 @@ namespace {
 
 // The tick's due list: every handle is held until the tick ends, whichever
 // way it leaves (S10, S11). time_slice.py's `due` list and its loop variable
-// `proc` hold every due process until tick returns (or, after a raise,
-// until its traceback goes), so one that ran and lost every other
-// reference stays alive -- and live in a _live() -- for the rest of the
-// tick. The handles are given back as CPython frees those locals: the list
-// in reverse order (list_dealloc), then the last process the loop reached
-// (`proc`: the last one run, or the raiser).
+// `proc` hold every due process until tick returns, so one that ran and lost
+// every other reference stays alive -- and live in a _live() -- for the rest
+// of the tick. The handles are given back in the order CPython frees those
+// locals: the list in reverse order (list_dealloc), then the last process
+// the loop reached (`proc`: the last one run, or the raiser).
+//
+// The TIMING differs on a failed tick (accepted platform difference, Task
+// 8b.4; spec 3.2): the handles are given back when tick returns, while the
+// Python body's locals lived on in its frame until the traceback went, i.e.
+// through the caller's `except` block (longer if the exception is stored).
+// So inside that block a process that ran and lost its other references is
+// already freed here, and a count() is one lower. GameLoop does not catch the
+// exception and nothing reads a manager inside such a handler.
 class DueList {
 public:
     explicit DueList(ProcessHooks& hooks) : hooks_(hooks) {}
@@ -154,7 +165,12 @@ bool ProcessTable::tick(double game_time, double real_time) {
                 continue;
             }
             if (due(t, st->next)) {         // S5; held strongly (S10)
-                list.due_.push_back(DueEntry{proc, st, st->priority, t});
+                try {
+                    list.due_.push_back(DueEntry{proc, st, st->priority, t});
+                } catch (...) {             // std::bad_alloc: keep no handle
+                    hooks_.drop(proc);
+                    throw;
+                }
             } else {
                 hooks_.drop(proc);
             }
@@ -175,8 +191,10 @@ bool ProcessTable::tick(double game_time, double real_time) {
 void ProcessTable::tombstone(std::size_t i) {
     void* ref = entries_[i];
     if (ref == nullptr) return;
-    entries_[i] = nullptr;
+    // Queued first, then the slot nulled: a push that throws
+    // (std::bad_alloc) leaves the entry where it was, still owned.
     pending_.push_back(ref);
+    entries_[i] = nullptr;
 }
 
 void ProcessTable::end_walk() {

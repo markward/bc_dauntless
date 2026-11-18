@@ -223,7 +223,13 @@ int table_traverse(PyObject* o, visitproc visit, void* arg) {
 // Never during a walk: every method holds the table while it runs.
 int table_clear(PyObject* o) {
     ProcessTable* t = reinterpret_cast<TableObj*>(o)->table;
-    if (t != nullptr && !t->walking()) t->clear();
+    if (t == nullptr || t->walking()) return 0;
+    try {
+        t->clear();
+    } catch (const std::bad_alloc&) {
+        // Out of memory: the entries stay owned (time_slice_table.h) and
+        // go with the table; a collection may not fail.
+    }
     return 0;
 }
 
@@ -453,10 +459,16 @@ PyObject* pmp_update(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
         if (truth < 0) return nullptr;
         Py_RETURN_NONE;
     }
+    // `inst` is held until the method returns, as the Python body's
+    // `instance` local: a callable not bound to the owner (a function in its
+    // instance dict, a staticmethod, a __getattr__ result) does not keep it
+    // alive itself (8b.3 review Minor 2).
     PyObject* fn = PyObject_GetAttr(inst, name);
     Py_DECREF(name);
-    Py_DECREF(inst);
-    if (fn == nullptr) return nullptr;
+    if (fn == nullptr) {
+        Py_DECREF(inst);
+        return nullptr;
+    }
     PyObject* res;
     if (dt[0] != nullptr) {
         res = PyObject_CallOneArg(fn, dt[0]);
@@ -466,6 +478,7 @@ PyObject* pmp_update(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
         Py_XDECREF(zero);
     }
     Py_DECREF(fn);
+    Py_DECREF(inst);
     if (res == nullptr) return nullptr;
     Py_DECREF(res);
     Py_RETURN_NONE;
@@ -532,17 +545,29 @@ PyObject* manager_remove(PyObject* self, PyObject* proc) {
     }
     ProcState none;
     Py_XINCREF(r);
-    t->table->remove(r != nullptr ? r->st : none, proc);
+    bool ok = true;
+    try {
+        t->table->remove(r != nullptr ? r->st : none, proc);
+    } catch (const std::bad_alloc&) {
+        ok = false;
+    }
     Py_XDECREF(r);
     Py_DECREF(t);
+    if (!ok) return PyErr_NoMemory();
     Py_RETURN_NONE;
 }
 
 PyObject* manager_clear(PyObject* self, PyObject*) {
     TableObj* t = table_of(self);
     if (t == nullptr) return nullptr;
-    t->table->clear();
+    bool ok = true;
+    try {
+        t->table->clear();
+    } catch (const std::bad_alloc&) {
+        ok = false;
+    }
     Py_DECREF(t);
+    if (!ok) return PyErr_NoMemory();
     Py_RETURN_NONE;
 }
 
@@ -555,8 +580,13 @@ PyObject* manager_live(PyObject* self, PyObject*) {
         Py_DECREF(t);
         return nullptr;
     }
-    const bool ok = t->table->visit_live(
-        [list](void* p) { return PyList_Append(list, static_cast<PyObject*>(p)) == 0; });
+    bool ok = false;
+    try {
+        ok = t->table->visit_live(
+            [list](void* p) { return PyList_Append(list, static_cast<PyObject*>(p)) == 0; });
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    }
     Py_DECREF(t);
     if (!ok) {
         Py_DECREF(list);
@@ -568,8 +598,15 @@ PyObject* manager_live(PyObject* self, PyObject*) {
 PyObject* manager_count(PyObject* self, PyObject*) {
     TableObj* t = table_of(self);
     if (t == nullptr) return nullptr;
-    const std::size_t n = t->table->compact();
+    std::size_t n = 0;
+    bool ok = true;
+    try {
+        n = t->table->compact();
+    } catch (const std::bad_alloc&) {
+        ok = false;
+    }
     Py_DECREF(t);
+    if (!ok) return PyErr_NoMemory();
     return PyLong_FromSize_t(n);
 }
 
@@ -590,10 +627,17 @@ PyObject* manager_tick(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     PyHooks& h = hooks();
     std::vector<PyObject*>* const outer = h.held;
     h.held = &held;
-    bool ok = t->table->tick(game_time, real_time);
+    bool ok = false;
+    bool oom = false;
+    try {
+        ok = t->table->tick(game_time, real_time);
+    } catch (const std::bad_alloc&) {
+        oom = true;   // the walk and the due list unwound (time_slice_table.h)
+    }
     h.held = outer;
     for (PyObject* r : held) Py_DECREF(r);   // records: no Python runs
     Py_DECREF(t);
+    if (oom) return PyErr_NoMemory();   // thrown while collecting: no Update ran
     if (!ok) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_RuntimeError, "TimeSliceProcessManager.tick failed");
