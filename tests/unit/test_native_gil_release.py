@@ -134,18 +134,29 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
                                 "combat_k2_next", "combat_k3_next",
                                 "combat_k3_apply_hits",
                                 "combat_motion_step", "combat_subsys_run"))
+        k1_before = nc.counts()["k1_records"]
         _h.combat_gil_probe_arm(True)
         for _ in range(240):
             fight.tick()
         _h.combat_gil_probe_arm(False)
         got = _h.combat_gil_probe_take()
-    print("GIL probe:", got, "binding calls:", spied)
-    # Every binding call made one compute call, and each ran released.
-    assert got["calls"] == [spied["combat_k0_next"], spied["combat_k1_next"],
+        k1_sessions = nc.counts()["k1_records"] - k1_before
+    print("GIL probe:", got, "binding calls:", spied,
+          "K1 sessions:", k1_sessions)
+    # Every binding call made one compute call, and each ran released. K1
+    # is not seen through its binding: since native App layer Stage 5b
+    # (Task 2) every K1 session runs in C through host_bindings.cc's shared
+    # k1_step(), so production never calls combat_k1_next. Each session's
+    # one compute returns one DONE record, so the kernel's session count
+    # (k1_records) is K1's call count (test_native_write_apply's
+    # test_kernel_records_carry_no_writes observes K1 the same way).
+    assert spied["combat_k1_next"] == 0, spied
+    assert got["calls"] == [spied["combat_k0_next"], k1_sessions,
                             spied["combat_k2_next"], spied["combat_k3_next"],
                             spied["combat_k3_apply_hits"],
                             spied["combat_motion_step"],
-                            spied["combat_subsys_run"]], (got, spied)
+                            spied["combat_subsys_run"]], (got, spied,
+                                                          k1_sessions)
     assert all(n > 0 for n in got["calls"]), got
     assert got["released"] == got["calls"], got
 

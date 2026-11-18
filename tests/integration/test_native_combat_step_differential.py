@@ -218,6 +218,11 @@ class _Scene:
                 t.GetContainingSet() is not None, _t(g("_is_disruptor")))
 
     def run(self, ticks_per_frame):
+        # The fight's damage only (Stage 7a: reset() keeps the mirror live,
+        # so the load's and realize's own condition writes count natively
+        # in both arms; the oracle arm's "native chain did nothing" is the
+        # fight's, as tests/helpers/k1_fight.py counts it).
+        self.dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         while self.tick < TICKS:
             self.ops(rng, rng.randint(0, 2))
@@ -279,11 +284,14 @@ def test_combat_step_matches_the_oracles(monkeypatch, ticks_per_frame):
     for name, env in ARMS:
         with monkeypatch.context() as mp:
             scopes[name] = effect_split.Scopes(mp)
-            runs[name] = _Scene(mp, env).run(ticks_per_frame)
+            scene = _Scene(mp, env)
+            runs[name] = scene.run(ticks_per_frame)
             if env is AUDIT:
                 failures = list(nc.audit_failures())
             counts[name] = nc.counts()
-            damage[name] = nc.damage_counts()
+            end = nc.damage_counts()
+            base = scene.dmg_base
+            damage[name] = {k: end[k] - base.get(k, 0) for k in end}
             effects[name] = effect_queue.counts()
     ref_log, ref_events, ref_queued = runs["oracle"]
     # Torpedoes flew, so the per-tick torpedo rows compared something.
