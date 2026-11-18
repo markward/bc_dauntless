@@ -423,13 +423,8 @@ TEST(MotionStep, VelocityVectorLaw) {
     const std::vector<double> mv = w.m.get_floats(a, Field::_motion_vel);
     ASSERT_EQ(mv.size(), 4u);
     EXPECT_EQ(mv[0], x.velocity[0]);
-    // A turn goal that owns the setpoint and that the mirror cannot
-    // represent is refused, nothing written.
-    w.m.set_floats(a, Field::_turn_goal, {0.0});
-    w.m.set_i(a, Field::turn_goal_owns_setpoint, 1);
-    const MotionResult g = w.step({a});
-    EXPECT_TRUE(refused_one(g, 0, MotionReason::TurnGoal));
-    EXPECT_TRUE(g.writes.empty());
+    // (A turn goal the mirror cannot represent was refused here until Stage
+    // 7c: its setter now refuses one, so no row holds it.)
 }
 
 // A stored TurnTowardLocation goal is steered natively (ShipClass.
@@ -536,8 +531,8 @@ TEST(MotionStep, AccelIsLawStepAndSkipsWhenUnchanged) {
 
 // A stored goal steers only while it OWNS the setpoint (the row bit, Python's
 // former `goal[1] is setpoint`): a goal whose setpoint was written by anyone
-// else flies that setpoint, capped, and is never refused even when the
-// mirror cannot represent it (Python would not steer it either).
+// else flies that setpoint, capped. (Since Stage 7c no row holds a goal the
+// kernel cannot steer: native_combat.OwnedTurnGoal refuses it.)
 TEST(MotionStep, GoalNotOwningTheSetpointIsNotSteered) {
     World w;
     const int64_t a = w.ship();
@@ -551,13 +546,6 @@ TEST(MotionStep, GoalNotOwningTheSetpointIsNotSteered) {
     EXPECT_EQ(w.m.object(a)->_target_angular_velocity_setpoint,
               (Vec3{0.0, 0.0, 0.1}));
     EXPECT_EQ(w.m.get_i(a, Field::turn_goal_owns_setpoint), 0);
-    w.m.set_floats(a, Field::_turn_goal, {0.0});  // unrepresentable
-    r = w.step({a});
-    EXPECT_EQ(r.stop, MotionStop::Done);
-    EXPECT_TRUE(r.refused.empty());
-    w.m.set_i(a, Field::turn_goal_owns_setpoint, 1);
-    r = w.step({a});
-    EXPECT_TRUE(refused_one(r, 0, MotionReason::TurnGoal));
 }
 
 // Untraced (the process), a commit still writes the row, and logs nothing.

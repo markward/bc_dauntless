@@ -274,8 +274,7 @@ def test_fire_no_script_bound_silent_no_op():
     _active.clear()
     tube, parent, _ = _galaxy_tube_with_photon_script()
     parent.GetProperty().SetTorpedoScript(0, "")
-    parent._ammo_by_slot.clear()
-    nc.push_field(parent, "_ammo_by_slot")
+    parent._ammo_by_slot = {}       # owned (Stage 7b): a whole write
     initial_ready = tube.GetNumReady()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         assert tube.Fire(target=None, offset=None) is False

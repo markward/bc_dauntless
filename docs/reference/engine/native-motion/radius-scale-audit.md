@@ -137,7 +137,7 @@ Every SDK `GetRadius()` call on an object wants the drawn size, which is what BC
 | `…/E2M6/E2M6.py:538` | ship | DRAWN | scale 1 |
 | `…/E5M4/E5M4.py:981` | player, into `IsLocationEmptyTG` | INERT | `SetClass.IsLocationEmptyTG` is a stub returning 1 (`engine/appc/sets.py:357-359`) |
 | `Tactical/LensFlares.py:79` | sun | NEUTRAL | scale 1 |
-| `AI/Preprocessors.py:1741, 1780, 1811, 1876` | AvoidObstacles ship / obstacles | INERT (replaced) | the engine's AvoidObstacles node overrides `TestCourseOverride` with `collision_avoidance.course_override_for` (`engine/appc/ai_optimized.py:262-269`), which already uses scaled `world_radius`. That these SDK lines run only under `TestCourseOverride` is **inferred** |
+| `AI/Preprocessors.py:1741, 1780, 1811, 1876` | AvoidObstacles ship / obstacles | INERT (replaced) | these SDK lines run under the SDK's own `TestCourseOverride` (the former `collision_avoidance.course_override_for` override was deleted); for a stock instance the obstacle scan inside it is native (`combat_ai_avoid_scan`, `engine/appc/ai_optimized.py:264-`), which reads the scaled `world_radius`. That these SDK lines run only under `TestCourseOverride` is **inferred** |
 | `AI/Compound/DockWithStarbase.py:47, 50` | docking player | DRAWN | **fixed**: gate and shrink now match BC (§2.1) |
 | `AI/Compound/DockWithStarbase.py:103` | object, into `IsLocationEmptyTG` | INERT | stub |
 | `AI/PlainAI/Intercept.py:157, 168, 180` | intercept target | DRAWN | **stand-off from a scaled target's drawn surface.** E1M2's intercept tutorial targets the scaled asteroid fragments (`E1M2.py:1815-1818`) |

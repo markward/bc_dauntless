@@ -7,7 +7,9 @@ not merged, not live-checked; next are the full gate, the re-measure and
 Mark's live test at the tip (updated 2026-11-16, item 4). Stage 5 (5a-5c)
 is built on `ws/native-app-stage5-ai-glue`, not merged, not live-checked;
 its launch batch, interpreter runs and re-measure are owed (updated
-2026-11-17, item 5).
+2026-11-17, item 5). Stage 8 (timers, TimeSlice, the proximity loop, the
+tick queues) is built and integrated with Stage 7 on `ws/native-app-stage78`,
+oracles retired, not merged, not live-checked (2026-11-18, item 8).
 
 ## 1. Why
 
@@ -123,6 +125,7 @@ phases 0-5a took about three days).
 | 4 | The `App` methods SDK scripts call | 11.7% of the main thread | 3 | 2-3 sessions |
 | 5 | AI glue | our share of `gl.ai` ≈ 7.5% (sampled) | 4; re-measure first | 2-4 sessions |
 | 6 | The long tail, only when a profile shows it | — | — | — |
+| 8 | Timers, TimeSlice, the proximity loop, the tick queues | Stage 4 exit exception (a) | 7 | ~1 session (built 2026-11-18) |
 
 1. **Collisions.** Entirely our code; no SDK code runs inside the loop. Its
    output already has native destinations (the damage path, the ordered
@@ -290,7 +293,10 @@ phases 0-5a took about three days).
    with the fleet. Timers were ruled out of Stage 4 (4a spec §6); the walk
    itself is our design (BC's timer manager is C++; the SDK only needs
    timers to fire on time). Named follow-up: **"native timer walk"** (4d
-   spec §6 Follow-ups).
+   spec §6 Follow-ups). **Closed by Stage 8** (item 8, 2026-11-18): the
+   timer walk (8a) and the TimeSlice walk (8b) are C and left `DRIVERS`;
+   their due timers' and processes' deliveries run under the `"delivery"`
+   native context, (c)'s family. The launched exit run is owed.
    (b) **the AI tree's engine glue per AI ship**, under the native walk
    (`tick_all_ai`): owned-field reads, `ids.implements`,
    `ai_driver._sync_fire_script_target_subsystem`,
@@ -312,8 +318,8 @@ phases 0-5a took about three days).
    same 16 Hz per-ship RAD_ENV stream (our design: radiation departs from
    BC). The exit scene has no radial profile, so the RAD_ENV path is not
    measured by the check.
-   Also allowed, and not per-ship-per-tick: per SDK TimeSliceProcess, and
-   the player's 1 Hz sensor sweep. **Next:** the full gate
+   Also allowed, and not per-ship-per-tick: per SDK TimeSliceProcess (a
+   `"delivery"` frame since Stage 8b), and the player's 1 Hz sensor sweep. **Next:** the full gate
    (`scripts/gate_full.sh`, Mark), the census and sampler re-measure
    (Release), Mark's live test at the tip; then item 5, and item 7.
 5. **AI glue.** The tree walk is already native; what is left is the Python
@@ -377,6 +383,33 @@ phases 0-5a took about three days).
    read through their descriptors, the function or instance in
    `<name>_keep`) and the root lists `_focused_preprocessors` /
    `_active_nodes` (a keep tuple each).
+   The 2026-11-17 inventory split this item into five stages. Each of 7b-7e
+   needs 7a first.
+   - **7a, configure before the first load: built (2026-11-18, `ws/native-app-stage7a-configure-first`).**
+     Spec `2026-11-17-native-app-stage7a-configure-first-design.md` (Outcome
+     §5). Mark ruled on 2026-11-17. `configure()` runs in `setup_sdk`. An
+     object built earlier gets its row when configure() runs (D1). `reset()`
+     keeps the mirror live. Every native entry raises before configure().
+     The pre-configure arms are gone, in Python and C++. The end-of-stage
+     launch batch, the first-load timing A/B and Mark's live boot checks are
+     owed.
+   - **Next, in this order: 7e → 7b / 7c → 7d.**
+     - 7e: row lifetime without `weakref.finalize`. **Built (2026-11-18, `ws/native-app-stage7e-row-tokens`)**: a native `RowToken` frees each row, one native table replaces `_registry` and aitree's row table; one tracked object a row, measured by the census test (was 4-5). Spec `2026-11-18-native-app-stage7e-row-tokens-design.md` (Outcome §6). The golden A/B, the launch batch and the GC census are owed at the end of 7e.
+     - 7b: the static config families become C++-owned. **Built (2026-11-18, `ws/native-app-stage7b-config-fields`)**: 104 load-time config fields are row-owned. Owned scalars, points and refs are read in C (`OwnedDescr`, the C read base; the torpedo table's too), off-main reads see their own queued writes, and the setters refuse a value the row cannot hold, counted (`setter_refusals`). The mirrored-field ledger is 34 (7c's 26 and 8 out of scope), and the descriptor classes left with no field are deleted. Spec `2026-11-18-native-app-stage7b-config-fields-design.md` (Outcome §11). Task 6b moved the container kinds' reads to C as well (≈ 1.1-1.3 µs → 35-112 ns on Debug), over raw C-API read bindings. The golden A/B and the launch tier are owed at the end of 7b.
+     - 7c: control inputs, the AI root and the AI node mirrors. **Built (2026-11-18, `ws/native-app-stage7c-control-ai-fields`)**: the ship's 9 control inputs, `ShipClass._ai` and the 16 AI node fields are row-owned (new kinds `OwnedSpeedSetpoint`, `OwnedTurnGoal`, the keep-backed `OwnedKept*`, `OwnedChildList` with a row version and the rebind stash, `OwnedAiRoot`). The mirrored-field ledger is 8 (`_containing_set`, 7d's; the 6 watcher slots; `_articulation_leaf`), and the mirrored kinds 7c left with no field are deleted. The frozen Python walker oracle is retired: the native walk is held to 105 recorded vectors (the two launch cases as per-tick digests, Mark 2026-11-18), and a change that moves one is BLOCKED unless Mark rules it a behaviour change. Spec `2026-11-18-native-app-stage7c-control-ai-fields-design.md` (Outcome). The golden A/B, the AI A/B, the launch-case digest recording and the launch tier are owed at the end of 7c.
+     - 7d: set membership in C++, with `_objects` a read-only view. **Built (2026-11-18, `ws/native-app-stage7d-set-membership`)**: design B (Mark's ruling; the 4d §A GC-tracked view rejected). Each membership door is one native call writing the read-only `_h.SetMembers` dicts (`_objects`, `_non_torpedo`), the SetIndex and, when the contact view changes, the Set row's contact ids (no `push_set_members` round trip, no audit: `DAUNTLESS_SET_INDEX_AUDIT` deleted); `GetObject` / `GetFirstObject` / `GetNextObject` are C fixed getters; `_containing_set` is C++-owned. The frozen door oracle was recorded to vectors and retired (spec `2026-11-18-native-app-stage7d-set-membership-design.md`, Outcome §10). The golden A/B and 7d's launch-tier tests are owed at the end of 7d; the perf capture, the merge gate and Mark's live check at the end of stage 7.
+
+8. **Timers, TimeSlice, the proximity loop and the tick queues** (spec
+   `2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md`).
+   **Built (2026-11-18), integrated with Stage 7 on `ws/native-app-stage78`**:
+   8.0 the `"delivery"` native context; 8a the timer records, tables and C
+   walk; 8b the C TimeSlice (`ProcessRecord` / `ProcessTable`); 8c the
+   proximity epoch in C and one C pass loop (P1; P2 deferred); 8d one
+   native queue for alert levels, group changes and condition events (D2;
+   D1, the native effect-queue drain, is Stage 10). Item 4's exception (a)
+   is closed. The four frozen oracles were recorded to vectors and retired
+   at 8.end (spec Outcome §11). Owed: the golden A/B, the launch tiers, a
+   Release perf capture at 128 ships and Mark's live checks.
 
 Upper bound (derived from SIG-230): stages 1-3 could take about 2 ms off each
 128-ship tick and about 2.5 ms off each frame; stages 4-5 are not yet sized.

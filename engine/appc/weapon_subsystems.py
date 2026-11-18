@@ -20,8 +20,8 @@ import _dauntless_host as _host_mod
 from engine.core import ids
 from engine.appc import effect_queue, native_combat
 from engine.appc.native_combat import (
-    NativeField, NativeSlotMap, OwnedFloatList, OwnedOffset, OwnedRef,
-    OwnedRefList, OwnedScalar)
+    OwnedClassDefault, OwnedFloatList, OwnedMaxReady, OwnedOffset, OwnedOptInt,
+    OwnedRef, OwnedRefList, OwnedScalar, OwnedSlotMap)
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import (
@@ -483,9 +483,10 @@ def tube_launch_params(mod) -> tuple:
 
 def pulse_module_script(bank) -> str:
     """The projectile script PulseWeapon.Fire would import for `bank`: its
-    property's GetModuleName(), or "" (Fire then refuses). Read from the
-    instance dict, so it is safe while the bank is still being constructed."""
-    prop = bank.__dict__.get("_property")
+    property's GetModuleName(), or "" (Fire then refuses). `_property` is
+    row-owned (Stage 7b): read by attribute, None when never set, so it is
+    safe while the bank is still being constructed."""
+    prop = getattr(bank, "_property", None)
     script = prop.GetModuleName() if (
         prop is not None and hasattr(prop, "GetModuleName")) else ""
     return script or ""
@@ -740,17 +741,17 @@ class _EnergyWeaponFireMixin:
     # row's value, a write pushes, and no copy is kept in __dict__.
     _charge_level = OwnedScalar(float)
     _firing = OwnedScalar(bool)
-    _max_charge = NativeField(float)
-    _min_firing_charge = NativeField(float)
+    _max_charge = OwnedScalar(float)
+    _min_firing_charge = OwnedScalar(float)
     _depleted = OwnedScalar(bool)
-    _normal_discharge_rate = NativeField(float)
-    _power_setting = NativeField(int)
+    _normal_discharge_rate = OwnedScalar(float)
+    _power_setting = OwnedScalar(int)
     # K2 reads the beam-on countdown (UpdateCharge counts it down every tick)
     # and the damage dwell.
     _beam_on_countdown = OwnedScalar(float)
     _dwell = OwnedScalar(float)
     # K0 (the charging kernel) reads the recharge rate.
-    _recharge_rate = NativeField(float)
+    _recharge_rate = OwnedScalar(float)
 
     # ── Weapon AI surface ────────────────────────────────────────────────────
     # BC's PhaserBank / PulseWeapon / TractorBeam ARE Weapons; ours derive from
@@ -1240,9 +1241,9 @@ class WeaponSystem(PoweredSubsystem):
     _force_update = OwnedScalar(bool)
     _last_weapon_idx = OwnedScalar(int)
     _last_group_fired = OwnedScalar(int)
-    _firing_chain_mode = NativeField(int)
+    _firing_chain_mode = OwnedScalar(int)
     _group_fire_mode = OwnedScalar(int)
-    _single_fire = NativeField(int)
+    _single_fire = OwnedScalar(int)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -1409,35 +1410,40 @@ class WeaponSystem(PoweredSubsystem):
     # constructed parent (condition == max_condition) still reports zero;
     # leaf emitters with damaged condition report the damage themselves.
 
+    # Each reads `_children` ONCE (Stage 7b, spec §3.3): it is row-owned, and
+    # every read builds a tuple.
     def IsDamaged(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter (no sub-hardpoints): use condition-based predicate.
             return ShipSubsystem.IsDamaged(self)
         if self._damaged:
             # Honour the explicit flag set by ShipSubsystem.SetDamaged.
             return 1
-        for c in self._children:
+        for c in children:
             if c.IsDamaged() or c.IsDestroyed():
                 return 1
         return 0
 
     def IsDisabled(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter: use condition-based predicate.
             return ShipSubsystem.IsDisabled(self)
-        for c in self._children:
+        for c in children:
             if not c.IsDisabled():
                 return 0
         return 1
 
     def IsDestroyed(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter: use condition-based predicate.
             return ShipSubsystem.IsDestroyed(self)
         if self._destroyed:
             # Honour the explicit flag set by ShipSubsystem.SetDestroyed.
             return 1
-        for c in self._children:
+        for c in children:
             if not c.IsDestroyed():
                 return 0
         return 1
@@ -1538,10 +1544,10 @@ class TorpedoAmmoType:
     """
     # Mirrored into the native combat row on every write (native_combat).
     # _max_torpedoes is AddAvailable's clamp (K1's native launch debits).
-    _unlimited = NativeField(bool)
+    _unlimited = OwnedScalar(bool)
     # Owned by the row (Stage 3b): K1's native launch debits it.
     _available = OwnedScalar(int)
-    _max_torpedoes = NativeField(int)
+    _max_torpedoes = OwnedScalar(int)
 
     def __init__(self, name: str, launch_speed: float = 0.0, power_cost: float = 0.0,
                  max_torpedoes=None, script=None):
@@ -1627,12 +1633,12 @@ class TorpedoAmmoType:
 
 
 class TorpedoSystem(WeaponSystem):
-    # Mirrored into the native combat row on every write (native_combat).
-    # _ammo_by_slot is mutated in place by AddAmmoType / RemoveAmmoType, which
-    # call native_combat.push_field.
+    # Owned by the row (Stage 7b). _ammo_by_slot reads a fresh dict:
+    # AddAmmoType / RemoveAmmoType assign the whole map; a slot lookup is
+    # OwnedSlotMap._lookup (no dict built).
     _last_system_fire_time = OwnedScalar(float)     # owned (Stage 3b): K1
-    _selected_slot = NativeField(native_combat.OPT_INT)
-    _ammo_by_slot = NativeSlotMap()
+    _selected_slot = OwnedOptInt()
+    _ammo_by_slot = OwnedSlotMap("Ammo")
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -1715,9 +1721,10 @@ class TorpedoSystem(WeaponSystem):
         within a single snapshot loop, so no interior gap survives for stock
         hulls and GetNumAmmoTypes()==len stays contiguous."""
         slot = int(slot)
-        if slot in self._ammo_by_slot:
-            del self._ammo_by_slot[slot]
-            native_combat.push_field(self, "_ammo_by_slot")   # in-place del
+        slots = self._ammo_by_slot
+        if slot in slots:
+            del slots[slot]                 # a fresh copy: written whole
+            self._ammo_by_slot = slots
             if self._selected_slot == slot:
                 self._selected_slot = None
 
@@ -1821,8 +1828,9 @@ class TorpedoSystem(WeaponSystem):
     def AddAmmoType(self, ammo_type) -> None:
         # Append into the next free slot.  This is the only writer of the
         # slot table (hardpoint setup); SetAmmoType merely selects a slot.
-        self._ammo_by_slot[len(self._ammo_by_slot)] = ammo_type
-        native_combat.push_field(self, "_ammo_by_slot")       # in-place store
+        slots = self._ammo_by_slot          # a fresh copy: written whole
+        slots[len(slots)] = ammo_type
+        self._ammo_by_slot = slots
 
     def SetAmmoType(self, ammo_index, delayed_reload=1) -> None:
         # SDK semantics: SELECT the ammo type at index `ammo_index` (0-based,
@@ -1884,7 +1892,7 @@ class TorpedoSystem(WeaponSystem):
                     tube.ReloadTorpedo()
 
     def GetAmmoType(self, slot: int):
-        return self._ammo_by_slot.get(int(slot))
+        return TorpedoSystem._ammo_by_slot._lookup(self, int(slot))
 
     def GetCurrentAmmoType(self):
         """SDK TorpedoRun.py:130 / StationaryAttack.py:78 — returns the
@@ -1894,19 +1902,21 @@ class TorpedoSystem(WeaponSystem):
         has chosen a populated slot; otherwise falls back to the lowest-numbered
         loaded slot (the historical default, preserved so pre-selection callers
         are byte-identical)."""
-        if not self._ammo_by_slot:
-            return None
-        return self._ammo_by_slot[self.GetCurrentAmmoSlot()]
+        # -1 (no ammo at all) is no slot: the lookup reads None.
+        return TorpedoSystem._ammo_by_slot._lookup(self,
+                                                   self.GetCurrentAmmoSlot())
 
     def GetCurrentAmmoSlot(self) -> int:
         """The effective ammo slot: the explicit selection when set and
         populated, else the lowest populated slot.  Returns -1 when no ammo
         is loaded at all."""
-        if not self._ammo_by_slot:
+        slots = self._ammo_by_slot          # read once: a fresh dict
+        if not slots:
             return -1
-        if self._selected_slot is not None and self._selected_slot in self._ammo_by_slot:
-            return self._selected_slot
-        return min(self._ammo_by_slot.keys())
+        selected = self._selected_slot
+        if selected is not None and selected in slots:
+            return selected
+        return min(slots.keys())
 
     def SetCurrentAmmoSlot(self, slot) -> None:
         """Select the given ammo slot.  Ignored silently when the slot is not
@@ -2138,9 +2148,9 @@ class PhaserSystem(_HeldFireWeaponSystem):
     PP_LOW = 0
     PP_MEDIUM = 1
     PP_HIGH = 2
-    # K0 reads it to index PHASER_DISCHARGE_BY_POWER_LEVEL: mirrored only
-    # while it is an index (native_combat.INDEX).
-    _power_level = NativeField(native_combat.INDEX)
+    # K0 reads it to index PHASER_DISCHARGE_BY_POWER_LEVEL: owned by the row
+    # as an int (Stage 7b; SetPowerLevel clamps an int()).
+    _power_level = OwnedScalar(int)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -2220,9 +2230,10 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
     # was right that it draws from Main, the RE doc's mode-1 (backup-first) row
     # is wrong-in-effect. The native pump branches on this flag (a steal, not a
     # conduit draw).
-    # Mirrored (the native power piece's direct steal, subsystem_step.h THE
-    # POWER PIECE): its own NativeClassDefault, never a plain attribute.
-    DRAWS_DIRECT_FROM_MAIN = native_combat.NativeClassDefault(bool, True)
+    # Owned by the row (the native power piece's direct steal,
+    # subsystem_step.h THE POWER PIECE): its own OwnedClassDefault, never a
+    # plain attribute.
+    DRAWS_DIRECT_FROM_MAIN = OwnedClassDefault(bool, True)
 
     # Tractor-beam mode constants from sdk/.../App.py:6774-6779.
     # SDK consumers: Preprocessors.py, AI/PlainAI/Warp.py, TowAway.py, etc.
@@ -2235,7 +2246,7 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
 
     # Mirrored: what the K1 tractor walk and the tractor force read and
     # write. The written ones are owned by the row (Stage 3b).
-    _mode = NativeField(int)
+    _mode = OwnedScalar(int)
     _was_firing = OwnedScalar(bool)
     _next_emitter_index = OwnedScalar(int)
     _engage_state = native_combat.EngageStateField()
@@ -2456,18 +2467,18 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     # UpdateCharge also counts the cooldown down and drives the charge
     # watcher every tick. Owned by the row (Stage 3b): K0 and K1 write it.
     _cooldown_remaining = OwnedScalar(float)
-    _cooldown_time = NativeField(float)
+    _cooldown_time = OwnedScalar(float)
     # The charge watcher's check count (K0 queues a WATCH entry only when
     # it has checks; WATCH_ALWAYS -1: an unowned watcher, the cannon is
     # refused). The watcher keeps it: every AddRangeCheck /
     # RemoveRangeCheck writes it back onto its owner (FloatRangeWatcher).
-    _watch_checks = NativeField(int)
+    _watch_checks = OwnedScalar(int)
     # Assigning a watcher (construction, or a later replacement) re-derives
     # _watch_checks from it (native_combat.ChargeWatcherField).
     _charge_watcher = native_combat.ChargeWatcherField()
-    # K1's native launch reads the cannon's DamageRadiusFactor override
-    # (written by ShipSubsystem's property copy), as a tube's.
-    _damage_radius_factor = NativeField(float)
+    # K1's native launch reads the cannon's DamageRadiusFactor override:
+    # ShipSubsystem's one owned `_damage_radius_factor` (Stage 7b, spec
+    # 2026-11-18 trap §6.1; the subclass copy only shadowed it).
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -2489,7 +2500,7 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     def SetProperty(self, prop) -> None:
         super().SetProperty(prop)
         # The projectile module is named by the property: resolve it for the
-        # native mirror now (no-op while the mirror is not live).
+        # native mirror now (no-op for a weapon with no row).
         native_combat.push_pulse_params(self)
 
     def GetMaxCharge(self) -> float:                return self._max_charge
@@ -2701,20 +2712,20 @@ class TorpedoTube(Weapon):
     # lists, which read a tuple; one slot is written with `_set_slot`
     # (OwnedFloatList.set_at).
     _num_ready = OwnedScalar(int)
-    # Its setter resizes both slot lists in the same main-thread block
-    # (_MaxReadyField), so no kernel meets lists of another length (spec
-    # §4.4: K0's `slot_heal` refusal stays 0).
-    _max_ready = native_combat.MaxReadyField()
+    # Its setter resizes both slot lists to the written value in the same
+    # main-thread block (OwnedMaxReady; an off-main write at the drain), so
+    # no kernel meets lists of another length (spec §4.4: K0's `slot_heal`
+    # refusal stays 0).
+    _max_ready = OwnedMaxReady()
     _last_fire_time = OwnedScalar(float)
-    _immediate_delay = NativeField(float)
-    _skew_fire = NativeField(bool)
+    _immediate_delay = OwnedScalar(float)
+    _skew_fire = OwnedScalar(bool)
     # K0 (the charging kernel) reads the reload delay and the per-slot lists.
-    _reload_delay = NativeField(float)
+    _reload_delay = OwnedScalar(float)
     _reload_timers = OwnedFloatList(resizable=True)
     _reload_advanced_at = OwnedFloatList(resizable=True)
-    # K1's native launch reads the launcher's DamageRadiusFactor override
-    # (written by ShipSubsystem's property copy).
-    _damage_radius_factor = NativeField(float)
+    # K1's native launch reads the launcher's DamageRadiusFactor override:
+    # ShipSubsystem's one owned `_damage_radius_factor` (Stage 7b trap §6.1).
 
     def __init__(self, name: str = ""):
         super().__init__(name)          # Weapon.__init__ seeds _firing/_target
@@ -2725,7 +2736,7 @@ class TorpedoTube(Weapon):
         self._last_fire_time: float = -1000.0
         self._immediate_delay: float = 0.0
         self._reload_delay: float = 0.0
-        # Before the slot lists: their resize waits for them (MaxReadyField).
+        # Before the slot lists: their resize waits for them (OwnedMaxReady).
         self._max_ready: int = 0
         # One slot per MaxReady. Value = ACCUMULATED reload progress in game-seconds
         # (BC's per-slot timer at TorpedoTube+0xAC, counting UP toward ReloadDelay);
@@ -2741,19 +2752,20 @@ class TorpedoTube(Weapon):
         # Skew-fire flag — persistent across firing, set by TorpedoSystem or mission.
         self._skew_fire: bool = False
 
-    def _resize_slots(self) -> None:
-        """(Re)build the per-slot reload arrays to MaxReady, all slots loaded.
-        Called by ships.py after the hardpoint property is copied in.
-        The progress array and its parallel last-advanced-at array are always
-        rebuilt together so they never desync in length."""
-        n = max(0, int(self._max_ready))
+    def _resize_slots(self, n=None) -> None:
+        """(Re)build the per-slot reload arrays to MaxReady (or `n`, the
+        value a `_max_ready` write carries: OwnedMaxReady), all slots
+        loaded. Called by ships.py after the hardpoint property is copied
+        in. The progress array and its parallel last-advanced-at array are
+        always rebuilt together so they never desync in length."""
+        n = max(0, int(self._max_ready if n is None else n))
         self._reload_timers = [_SLOT_LOADED] * n
         self._reload_advanced_at = [0.0] * n
 
     def _ensure_slots(self) -> None:
         """Self-heal: rebuild _reload_timers if it has desynced from
         _max_ready. A `_max_ready` write resizes both lists itself
-        (MaxReadyField), so this only meets a list some caller assigned at
+        (OwnedMaxReady), so this only meets a list some caller assigned at
         another length -- without it, a tube that fires would stamp NO slot
         and the reload step would find nothing cooling, bricking the tube
         forever with no exception raised.  Called at the top of every method

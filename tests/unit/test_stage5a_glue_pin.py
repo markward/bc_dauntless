@@ -70,6 +70,13 @@ ALLOWED = {
     # `native_combat._fid` (getters_owned.cc resolve_field; our design). A
     # test that runs first in its process sees those three calls on tick 0.
     ("engine.appc.native_combat", "_fid"): "once per process per row field",
+    # Stage 7c Task 3: the AI node fields the walk's C reads go through
+    # (`_ship`'s OwnedRef behind GetShip, `_interruptable`'s OwnedScalar
+    # behind IsInterruptable, ...) are owned descriptors whose C read
+    # (owned_descr.cc) arms itself at its first instance read, ONCE per
+    # descriptor per process (OwnedField._arm, Stage 7b Task 1).
+    ("engine.appc.native_combat", "OwnedField._arm"):
+        "once per process per owned descriptor",
     # The C FireScript Update (5b Task 5, host_bindings.cc fireupd): the
     # stock rule and the module surface are memoised on type version tags
     # (3.11, the stockmemo / surfacememo), so each is asked once per process
@@ -83,6 +90,7 @@ _SELECT = ("engine.appc.ai_driver", "_ensure_select_target_initialized")
 _BUILDER = ("engine.appc.ai_driver", "_activate_builder")
 _MEMO = ("engine.appc.ai_driver", "_memoisable_evalfunc")
 _FID = ("engine.appc.native_combat", "_fid")
+_ARM = ("engine.appc.native_combat", "OwnedField._arm")
 _ACTIVATED = ("engine.appc.ai", "ArtificialIntelligence._on_activated")
 _COND_ACTIVATED = ("engine.appc.ai", "ConditionalAI._on_activated")
 _MEMO_FILLS = frozenset({
@@ -99,7 +107,7 @@ _MEMOS_LIVE = bool(_dauntless_host.ai_memo_status()["enabled"])
 #: Asked at most once per process (the memo fills; see ALLOWED), so not in
 #: the exact per-ship counts: a test that runs first in its process sees
 #: them on its first FireScript step.
-_ONCE = frozenset({_FID}) | _MEMO_FILLS
+_ONCE = frozenset({_FID, _ARM}) | _MEMO_FILLS
 #: The SDK's FireScript steps in this scene, per ship: the one in range
 #: steps every 0.2 s (12 ticks), over the whole run and from SETTLED.
 FIRE_STEPS = 20
@@ -211,11 +219,13 @@ def _tree(root):
         if node is None:
             continue
         nodes.append(node)
-        inst = node.__dict__.get("_preprocessing_instance")
+        # Attribute reads: the AI node fields are owned since Stage 7c Task 3
+        # (only the classes that declare them answer, as the dict did).
+        inst = getattr(node, "_preprocessing_instance", None)
         if inst is not None:
             instances.append(inst)
-        stack.append(node.__dict__.get("_contained_ai"))
-        for child in node.__dict__.get("_ais", ()):
+        stack.append(getattr(node, "_contained_ai", None))
+        for child in getattr(node, "_ais", ()):
             stack.append(child[1] if isinstance(child, tuple) else child)
     return nodes, instances
 

@@ -7,7 +7,11 @@
 
 #include "combat_write_apply.h"
 
+#include "dauntless/combat/mirror.h"
+
+#include <algorithm>
 #include <initializer_list>
+#include <new>
 
 namespace dauntless::host {
 
@@ -49,7 +53,6 @@ struct Names {
     PyObject* dict;
     PyObject* get;
     PyObject* nslot;
-    PyObject* data;
     PyObject* minus_one;
 };
 
@@ -62,9 +65,8 @@ const Names* names() {
     t->dict = PyUnicode_InternFromString("__dict__");
     t->get = PyUnicode_InternFromString("get");
     t->nslot = PyUnicode_InternFromString("_nslot");
-    t->data = PyUnicode_InternFromString("data");
     t->minus_one = PyLong_FromLong(-1);
-    for (PyObject* o : {t->dict, t->get, t->nslot, t->data, t->minus_one}) {
+    for (PyObject* o : {t->dict, t->get, t->nslot, t->minus_one}) {
         if (o == nullptr) return nullptr;  // error set; retried next call
     }
     n = t;
@@ -81,62 +83,23 @@ Ctx unpack(PyObject* t) {
     return Ctx{PyTuple_GET_ITEM(t, 0), PyTuple_GET_ITEM(t, 1)};
 }
 
-// weakref.WeakValueDictionary (borrowed from the module, kept alive by it);
-// nullptr when it cannot be found (every registry then takes `.get`).
-PyTypeObject* weak_value_dict_type() {
-    static PyTypeObject* t = [] {
-        PyObject* mod = PyImport_ImportModule("weakref");
-        PyObject* type =
-            mod != nullptr ? PyObject_GetAttrString(mod, "WeakValueDictionary")
-                           : nullptr;
-        Py_XDECREF(mod);
-        if (type == nullptr || !PyType_Check(type)) {
-            PyErr_Clear();
-            Py_XDECREF(type);
-            return static_cast<PyTypeObject*>(nullptr);
-        }
-        return reinterpret_cast<PyTypeObject*>(type);  // kept: never freed
-    }();
-    return t;
-}
-
-// `registry.get(h)` (a new reference; nullptr with an error set). For an
-// exact WeakValueDictionary, its own lines in C -- `wr = self.data[h]`
-// (KeyError -> None), `o = wr()` (a dead KeyedRef -> None) -- with no
-// Python call. One difference no caller can see: `.get` first commits the
-// removals deferred while the dict is being iterated (dead refs whose keys
-// it drops); the C read finds those keys too and answers None for them,
-// as `.get` would. Anything else -- a plain dict, a subclass, a `data`
-// that is not a dict or an entry that is not a weakref -- is asked as the
-// reference asks it.
+// `registry.get(h)` (a new reference; nullptr with an error set). None is
+// THE ROW OBJECT TABLE (native_combat's context): read in C, no Python
+// call. A plain dict is read in C too; anything else is asked as the
+// reference asks it (a test's registry).
 PyObject* registry_get(PyObject* registry, PyObject* h) {
     const Names* n = names();
     if (n == nullptr) return nullptr;
+    if (registry == Py_None) {
+        const long long v = PyLong_AsLongLong(h);
+        if (v == -1 && PyErr_Occurred()) return nullptr;
+        PyObject* o = rowobj::get(v);
+        return o != nullptr ? o : Py_NewRef(Py_None);
+    }
     if (PyDict_CheckExact(registry)) {
         PyObject* r = PyDict_GetItemWithError(registry, h);
         if (r == nullptr && PyErr_Occurred()) return nullptr;
         return Py_NewRef(r != nullptr ? r : Py_None);
-    }
-    PyTypeObject* wvd = weak_value_dict_type();
-    if (wvd != nullptr && Py_TYPE(registry) == wvd) {
-        PyObject* data = PyObject_GetAttr(registry, n->data);  // self.data
-        if (data == nullptr) return nullptr;
-        if (PyDict_CheckExact(data)) {
-            PyObject* wr = PyDict_GetItemWithError(data, h);
-            if (wr == nullptr) {
-                Py_DECREF(data);
-                if (PyErr_Occurred()) return nullptr;
-                return Py_NewRef(Py_None);
-            }
-            if (PyWeakref_CheckRef(wr)) {
-                // Borrowed; Py_None when the referent is gone.
-                PyObject* o = PyWeakref_GetObject(wr);
-                Py_INCREF(o);
-                Py_DECREF(data);
-                return o;
-            }
-        }
-        Py_DECREF(data);
     }
     return PyObject_CallMethodOneArg(registry, n->get, h);
 }
@@ -212,12 +175,123 @@ PyObject* WriteApplier::live(std::int64_t h) {
                         "(combat_set_applier)");
         return nullptr;
     }
-    // Held for the resolution: Python run inside (a registry's `.get`) may
+    // Held for the resolution: Python run inside (a test registry's `.get`) may
     // install another context.
     Ref ctx(Py_NewRef(ctx_));
     Ref key(PyLong_FromLongLong(h));
     if (!key) return nullptr;
     return walk_live(unpack(ctx.get()), key.get());
 }
+
+// ── THE ROW OBJECT TABLE (combat_write_apply.h) ──────────────────────────
+
+namespace rowobj {
+
+Table& table() {
+    static Table* t = new Table;  // never destroyed (header)
+    return *t;
+}
+
+int bind(std::int64_t h, PyObject* obj) {
+    // Only a live mirror row (kind, index and generation): a made-up handle
+    // would answer lookups for a row that does not exist, and a bogus index
+    // would grow the vector toward 2^32 entries (review M2).
+    if (!dauntless::combat::mirror().valid(h)) {
+        PyErr_Format(PyExc_ValueError, "combat row table: %lld is not a live row",
+                     static_cast<long long>(h));
+        return -1;
+    }
+    // The weak reference FIRST: making it allocates, a collection may run
+    // there, and a finaliser may empty the table (combat_rows_clear, i.e.
+    // forget_rows). The vector is sized and indexed only after, with no
+    // Python in between (review M1: sized before, the index wrote through
+    // an emptied vector).
+    PyObject* ref = PyWeakref_NewRef(obj, nullptr);
+    if (ref == nullptr) return -1;
+    std::vector<Entry>& v = table().kinds[(h >> 60) & 7];
+    const auto i = static_cast<std::size_t>(h & kIndexMask);
+    try {
+        if (v.size() <= i) v.resize(i + 1);
+    } catch (const std::bad_alloc&) {
+        Py_DECREF(ref);  // callback-less: runs no Python
+        PyErr_NoMemory();
+        return -1;
+    }
+    Entry& e = v[i];
+    PyObject* old = e.ref;
+    e.handle = h;
+    e.seq = table().next_seq++;
+    e.ref = ref;
+    // Released after the store. A callback-less weakref's release runs no
+    // Python; one shared with another holder (CPython hands out an
+    // existing basic weakref) only drops a count.
+    Py_XDECREF(old);
+    return 0;
+}
+
+void forget(std::int64_t h) {
+    if (h < 0) return;
+    std::vector<Entry>& v = table().kinds[(h >> 60) & 7];
+    const auto i = static_cast<std::size_t>(h & kIndexMask);
+    if (i >= v.size() || v[i].handle != h) return;
+    PyObject* old = v[i].ref;
+    v[i] = Entry{};
+    Py_XDECREF(old);
+}
+
+void clear() {
+    for (std::vector<Entry>& v : table().kinds) {
+        if (v.empty()) continue;
+        std::vector<Entry> old;
+        old.swap(v);
+        for (Entry& e : old) Py_XDECREF(e.ref);
+    }
+}
+
+PyObject* live_list() {
+    // (seq, handle, object) collected first, BORROWED: nothing below the
+    // collection runs Python until the list is built, and a weakref's
+    // referent cannot die while no Python runs.
+    struct Row {
+        std::uint64_t seq;
+        std::int64_t handle;
+        PyObject* obj;
+    };
+    std::vector<Row> rows;
+    try {
+        for (const std::vector<Entry>& v : table().kinds) {
+            for (const Entry& e : v) {
+                if (e.ref == nullptr) continue;
+                PyObject* o = PyWeakref_GetObject(e.ref);
+                if (o == nullptr) return nullptr;
+                if (o == Py_None) continue;
+                rows.push_back(Row{e.seq, e.handle, o});
+            }
+        }
+        std::sort(rows.begin(), rows.end(),
+                  [](const Row& a, const Row& b) { return a.seq < b.seq; });
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    }
+    // Every object held before anything is allocated: an allocation below
+    // may collect, and a held object cannot be collected.
+    for (const Row& r : rows) Py_INCREF(r.obj);
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(rows.size()));
+    if (out != nullptr) {
+        for (std::size_t k = 0; k < rows.size(); ++k) {
+            PyObject* t = Py_BuildValue("(LO)", static_cast<long long>(rows[k].handle),
+                                        rows[k].obj);
+            if (t == nullptr) {
+                Py_CLEAR(out);
+                break;
+            }
+            PyList_SET_ITEM(out, static_cast<Py_ssize_t>(k), t);
+        }
+    }
+    for (const Row& r : rows) Py_DECREF(r.obj);
+    return out;
+}
+
+}  // namespace rowobj
 
 }  // namespace dauntless::host

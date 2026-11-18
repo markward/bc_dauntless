@@ -27,7 +27,6 @@ import pytest
 
 from engine.appc import ai_driver
 from tests.helpers import ai_walk_spy
-from tests.helpers import ai_walker_oracle as oracle
 from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai import (ArtificialIntelligence, PlainAI, PreprocessingAI,
                             PriorityListAI)
@@ -79,21 +78,18 @@ class _Preprocessor:
         return self._interval
 
 
-@pytest.fixture(params=["python", "native"])
-def drive(monkeypatch, request):
-    """Run one ship's real AI tree through the real tick_all_ai, under each
-    roster (phase 6 AI part 4: the native roster keeps every invariant)."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
+@pytest.fixture
+def drive(monkeypatch):
+    """Run one ship's real AI tree through the real tick_all_ai (the native
+    roster; phase 6 AI part 4: it keeps every invariant)."""
 
     def run(ai, ticks, max_sleep, start=0.0, on_walk=None):
         """`on_walk(game_time)`: called at each roster walk of the tree
-        (tests/helpers/ai_walk_spy.py, either roster)."""
+        (tests/helpers/ai_walk_spy.py)."""
         ship = _Ship(ai)
         ai._ship = ship
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
-        # The roster is the real sets (both rosters read them: the oracle
-        # through iter_non_rock_ships, the native one through the set index).
+        # The roster is the real sets (read through the set index).
         roster_sets(monkeypatch, [("S", [ship])])
         now = [start]
         if on_walk is not None:
@@ -172,22 +168,18 @@ def test_a_dormant_preprocessing_child_is_re_probed_as_promptly_asleep(drive):
         % (counts[1], counts[0]))
 
 
-def test_every_due_time_gate_in_the_driver_records_its_due_time():
+def test_the_driver_holds_no_due_time_gate():
     """Structural backstop for the invariant _note_due's comment claims.
 
-    The behavioural tests above cover the three gates that exist today. This one
-    covers the gate somebody adds next year: any comparison of `game_time`
-    against a `_next_update_time` must sit in a function that also records that
-    time, or its node can oversleep by up to AI_MAX_SLEEP_TICKS -- silently,
-    because oversleeping raises nothing and fails no assertion.
+    The behavioural tests above cover the gates that exist today. The walk
+    is C++ (held to its recorded vectors, tests/unit/test_ai_walk_vectors.py),
+    so its gates are scanned there (the two native twins below), and
+    ai_driver itself must hold none: a comparison of `game_time` against a
+    `_next_update_time` re-added in Python would be a second walker. (Until
+    Stage 7c Task 4 this also scanned the frozen Python walker, the walker
+    oracle, which is retired.)
     """
-    # The walker lives in C++ now (the differential harness holds it equal to
-    # the frozen Python reference), so the gates are looked for in the
-    # REFERENCE (tests/helpers/ai_walker_oracle.py), and ai_driver itself must
-    # hold none: a gate re-added there in Python would be a second walker.
-    oracle_src = pathlib.Path(oracle.__file__).read_text(encoding="utf-8")
     driver_src = pathlib.Path(ai_driver.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(oracle_src)
 
     def _mentions(node, names):
         return any(isinstance(n, ast.Name) and n.id in names
@@ -203,18 +195,9 @@ def test_every_due_time_gate_in_the_driver_records_its_due_time():
                 return True
         return False
 
-    gated = [fn.name for fn in ast.walk(tree)
-             if isinstance(fn, ast.FunctionDef) and _gates(fn)]
-    assert {"_tick_plain", "_tick_preprocessing"} <= set(gated), gated
     assert not [fn.name for fn in ast.walk(ast.parse(driver_src))
                 if isinstance(fn, ast.FunctionDef) and _gates(fn)], (
         "ai_driver gates on game_time again: the walk is native")
-    offenders = [fn.name for fn in ast.walk(tree)
-                 if isinstance(fn, ast.FunctionDef) and _gates(fn)
-                 and not _mentions(fn, {"_note_due", "_note_due_ret"})]
-    assert not offenders, (
-        "these functions gate on game_time vs _next_update_time without ever "
-        "calling _note_due, so their nodes can oversleep: %r" % (offenders,))
 
 
 _AITREE_CC = (pathlib.Path(__file__).resolve().parents[2]
@@ -274,7 +257,7 @@ def _unrecorded_due_gates(text):
 
 def test_every_due_time_gate_in_aitree_cc_records_its_due_time():
     """The native twin of the structural backstop above. The walk is C++, so
-    a gate added there is invisible to a scan of the frozen oracle: every
+    a gate added there is invisible to a scan of ai_driver: every
     function in native/src/host/aitree.cc that compares against
     `next_update_time` must also call one of the note-due helpers, or carry
     `// due-gate-exempt: <reason>`. (The leaf kinds' gates moved into the

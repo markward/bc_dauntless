@@ -219,17 +219,7 @@ def test_the_roster_spy_sees_each_roster_walk_once_and_no_script_getai(
     assert calls["script"] == 3
 
 
-# ── the roster-walk spy's contract, under both rosters ─────────────────
-
-@pytest.fixture(params=["native", "oracle"])
-def roster(request, monkeypatch):
-    """Which roster `ai_driver.tick_all_ai` runs: the native one, or the
-    frozen oracle's `_tick_all_ai_python` (oracle.install)."""
-    if request.param == "oracle":
-        from tests.helpers import ai_walker_oracle as oracle
-        oracle.install(monkeypatch)
-    return request.param
-
+# ── the roster-walk spy's contract ──────────────────────────────────────
 
 class _Probe(ArtificialIntelligence):
     """A foreign root (a NotStock ArtificialIntelligence; Stage 5c P7) whose
@@ -256,7 +246,7 @@ def _probe_handler(ai, game_time):
 
 
 def test_the_spy_does_not_report_the_post_walk_check_after_a_successor(
-        roster, monkeypatch):
+        monkeypatch):
     """A tree that ends US_DONE after installing a successor: the roster
     sets `_done_event_fired` on the WALKED root, then calls GetAI again
     (the still-installed check), which returns the successor (its flag still
@@ -279,9 +269,9 @@ def test_the_spy_does_not_report_the_post_walk_check_after_a_successor(
     assert walks == [ship, ship]
 
 
-def test_the_spy_does_not_report_an_ai_less_ship(roster, monkeypatch):
-    """An AI-less ship is never walked (the oracle's roster still calls its
-    GetAI, which answers None; the native roster skips it from its row)."""
+def test_the_spy_does_not_report_an_ai_less_ship(monkeypatch):
+    """An AI-less ship is never walked (the native roster skips it from its
+    row)."""
     a = _ship("A", _leaf(_Script()))
     from engine.appc.ships import ShipClass
     b = ShipClass()

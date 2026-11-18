@@ -151,7 +151,7 @@ def test_cosmetic_noise_never_changes_the_fight(monkeypatch):
     # g_dInternalInstances, keyed by ship names) survive into the next
     # world. Each arm must start after a world of the same length, or the
     # arms start with different leftovers (4d spec section 6 Follow-ups;
-    # test_ai_walk_differential.test_k1_gameloop_ai_trees, same fix).
+    # test_ai_walk_vectors_launch.test_k1_gameloop_ai_trees, same fix).
     _arm(monkeypatch)
     ref = _arm(monkeypatch)
     noisy = _arm(monkeypatch, noisy=True)

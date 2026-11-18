@@ -303,4 +303,4 @@ def test_a_subclass_shadowing_is_active_in_tree_raises_at_construction():
     assert node._is_active_in_tree is False
     ai_driver.tick_ai(node, 0.0)
     assert node._is_active_in_tree is True
-    assert "_is_active_in_tree" not in node.__dict__
+    assert "_is_active_in_tree" not in node.__dict__  # owned-guard: the owned invariant

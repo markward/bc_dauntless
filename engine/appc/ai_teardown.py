@@ -25,12 +25,13 @@ from __future__ import annotations
 def tear_down(ship) -> None:
     """Release `ship`'s AI tree (see the module docstring) and detach it. A
     no-op for a ship with no AI."""
-    root = ship.__dict__.get("_ai")
+    # The attribute, never __dict__: ShipClass._ai is owned by the row since
+    # Stage 7c Task 3 (its write also writes has_ai, which the AI roster
+    # reads).
+    root = getattr(ship, "_ai", None)
     if root is None:
         return
     release_tree(root)
-    # The attribute, not __dict__: ShipClass._ai pushes the row's has_ai
-    # (native App layer Stage 3c Task 10), which the AI roster reads.
     ship._ai = None
 
 
@@ -58,8 +59,10 @@ def _reachable(root) -> set:
         d = getattr(node, "__dict__", None)
         if d is None:
             continue
-        for key in ("_script_instance", "_preprocessing_instance"):
-            inst = d.get(key)
+        # `_script_instance` is a plain attribute; `_preprocessing_instance`
+        # is owned (Stage 7c Task 3): its attribute.
+        for inst in (d.get("_script_instance"),
+                     getattr(node, "_preprocessing_instance", None)):
             if inst is not None:
                 out.add(id(inst))
     return out
@@ -101,14 +104,18 @@ def release_tree(root, spare=None) -> None:
         if d is None:
             continue
         for key in ("_script_instance", "_preprocessing_instance"):
-            inst = d.get(key)
+            # `_script_instance` is a plain attribute; `_preprocessing_
+            # instance` is owned by the node's row (Stage 7c Task 3): read
+            # and written as the attribute, so the row drops it too.
+            if key == "_script_instance":
+                inst = d.get(key)
+            else:
+                inst = getattr(node, key, None)
             if inst is not None and id(inst) not in keep:
                 owners.append(inst)
                 if key == "_script_instance":
                     d[key] = None           # plain: no row field
                 else:
-                    # Mirrored into the node's row (Stage 5c Task 3): the
-                    # attribute, so the row drops it too.
                     setattr(node, key, None)
         for memo in _MEMOS:
             if (memo in d or memo + "_keep" in d) and \
@@ -116,7 +123,8 @@ def release_tree(root, spare=None) -> None:
                 # Through the descriptor: a value it stores no entry for
                 # clears the row's entry and pops the _keep.
                 setattr(node, memo, (None, None, 0))
-        for cond in list(d.get("_conditions", ())):
+        # `_conditions` is owned (Stage 7c Task 3): the attribute, a tuple.
+        for cond in list(getattr(node, "_conditions", ())):
             # BC's ConditionalAI destructor removes itself from each
             # condition (TGConditionHandler::RemoveCondition).
             remove = getattr(cond, "RemoveHandler", None)

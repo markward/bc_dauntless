@@ -22,7 +22,8 @@ docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md).
 
 WHEN (our design; Task 3 ruling A): each defining module calls
 `install(<Class>)` right after the class body (engine/core/ids.py,
-engine/appc/{events,objects,ships,subsystems,ai,timers}.py, App.py), so a getter exists
+engine/appc/{events,objects,ships,subsystems,ai,timers,time_slice}.py,
+App.py), so a getter exists
 from the moment its class does. Engine modules build objects at import
 (characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
 long before App.py finishes; a getter installed later would leave them an
@@ -99,8 +100,17 @@ def _table() -> tuple:
          "The ship's current target object, or None."),
         ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship",
          "The ship this AI node drives (the native AI tree calls it)."),
-        ("engine.appc.timers", "TGTimerManager", "get_time", "_time",
-         "The manager's clock, in seconds (game time for g_kTimerManager)."),
+        # TGTimerManager.get_time is a fixed getter since Stage 8a (_timers()).
+        # Stage 7b Task 5 review M1: the native weapon_too_dangerous loop
+        # calls it per torpedo; `_damage` is the torpedo row's (C read).
+        ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage",
+         "Payload damage. Read by `AI/Preprocessors.py:709` to total the\n"
+         "damage already inbound on a target before deciding to add to it.\n\n"
+         "Only reachable since torpedoes became set members (gaps #6/#7): "
+         "that\nloop starts from `GetClassObjectList(App.CT_TORPEDO)`, which "
+         "was\npermanently empty. Without this accessor the SDK would read a "
+         "truthy\n`_Stub` and `fIncomingDamage + _Stub` would raise inside a "
+         "preprocessor."),
     )
 
 
@@ -160,15 +170,63 @@ def _fixed() -> tuple:
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
-        _computed_getters() + _event_bus() + _node_getters()
+        _computed_getters() + _event_bus() + _node_getters() + _set_getters() + \
+        _child_getters() + _torpedo_getters() + _timers() + \
+        _time_slice()
+
+
+def _torpedo_getters() -> tuple:
+    """Torpedo.GetTargetID (native App layer Stage 7b Task 5 review M1): its
+    deleted body in C (method_getters.cc's getters_rows.cc
+    torpedo_get_target_id; frozen in tests/helpers/oracle_app_getters.py
+    TORPEDO_GETTERS): `self._target_ship` (the torpedo row's ref, a C
+    read), NULL_ID for None, else its GetObjID()."""
+    torp = ("engine.appc.projectiles", "Torpedo")
+    return (
+        torp + ("GetTargetID", "Torpedo.GetTargetID",
+                "Object id of the ship this torpedo is homing on, or "
+                "`NULL_ID`.\n\n`AI/Preprocessors.py:707` compares this "
+                "against its candidate target's\nid to decide which in-flight "
+                "torpedoes already threaten it. A\ndumbfire torpedo has no "
+                "target and answers NULL_ID (0), which matches\nno real "
+                "object -- so it correctly contributes nothing to the "
+                "estimate.\n\nWithout this, the comparison read a truthy "
+                "`_Stub`, `_Stub == id` was\nalways False, and the estimate "
+                "silently stayed 0.0 -- the failure being\ninvisible rather "
+                "than loud is exactly why it survived."),
+    )
+
+
+def _set_getters() -> tuple:
+    """SDK set iteration and lookup (native App layer Stage 7d Task 4;
+    native/src/host/set_iteration.h; spec
+    docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
+    section 2.4). A subclass's own method still wins (_NullSet.GetObject)."""
+    sets = ("engine.appc.sets", "SetClass")
+    return (
+        sets + ("GetObject", "SetClass.GetObject",
+                "The member under identifier `name`, or None: "
+                "`self._objects.get(name)`\n(198 SDK call sites)."),
+        sets + ("GetFirstObject", "SetClass.GetFirstObject",
+                "The first member in slot order, or None for an empty set."),
+        sets + ("GetNextObject", "SetClass.GetNextObject",
+                "The member after the FIRST entry whose object's GetObjID() "
+                "is `obj_id`,\nwrapping to the first; None for no match. "
+                "LEAVING entries count (a\nremoval handler walks the entry "
+                "being removed); an id-less member\nnever matches. With an "
+                "exact int this is the set index's by_id lookup\n(O(log n)); "
+                "any other argument runs SetClass._get_next_object_py,\nthe "
+                "Python body (MissionLib.HideCharacters' walk-until-wrap)."),
+    )
 
 
 def _row_getters() -> tuple:
     """The row and dict getters (Stage 4b Task 3): each reads mirrored
     fields exactly as their descriptors do (the C++-owned `_velocity`,
     `_acceleration` and `_cloak_state` from the mirror row while it owns
-    them, else the instance dict; the dict-backed `_radius`, `_scale`,
-    `_insystem_warp_transit` and `_cloaking_subsystem` from the dict) and
+    them, else the instance dict; the dict-backed `_radius`, `_scale` and
+    `_cloaking_subsystem` from the dict; `_insystem_warp_transit`'s
+    presence from the row since Stage 7c, the flight being kept) and
     computes what the deleted Python body computed."""
     obj = ("engine.appc.objects", "ObjectClass")
     phys = ("engine.appc.objects", "PhysicsObjectClass")
@@ -273,6 +331,37 @@ def _node_getters() -> tuple:
         node + ("IsPaused", "ArtificialIntelligence.IsPaused",
                 "1 if the node is paused (Pause / Unpause), else 0."),
     )
+
+
+def _child_getters() -> tuple:
+    """The child-subsystem getters (Stage 7b Task 2; spec
+    docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
+    §3.3): `_children` is row-owned (an OwnedRefList), so an int argument
+    is answered from the row's ids in C (the live members, in order); every
+    other call (a name, None, no argument, a keyword, a row-less or stale
+    object, a -2 member, a type whose `_children` is not the stock
+    descriptor) runs the Python body, subsystems._num_child_subsystems_body
+    / _child_subsystem_body, held at import (register_child_bodies)."""
+    sub = ("engine.appc.subsystems", "ShipSubsystem")
+    return (
+        sub + ("GetNumChildSubsystems", "ShipSubsystem.GetNumChildSubsystems",
+               "The number of child subsystems (a weapon system's banks or "
+               "tubes, an\nengine's pods). SDK consumers iterate them via "
+               "GetNumChildSubsystems +\nGetChildSubsystem(i) (E2M2 "
+               "PrepMarauder, E5M2 CreateGeronimo)."),
+        sub + ("GetChildSubsystem", "ShipSubsystem.GetChildSubsystem",
+               "GetChildSubsystem(arg=None): the child at index `arg` (an "
+               "int; None out\nof range), the first child named `arg` (a "
+               "str; None if none), else\nNone."),
+    )
+
+
+def register_child_bodies(num_body, child_body) -> None:
+    """Hold engine/appc/subsystems.py's GetNumChildSubsystems /
+    GetChildSubsystem bodies for the C getters' non-row calls (Stage 7b
+    Task 2; our design, as register_property_template): taken right after
+    the class body, so a later rebinding of the module names is not seen."""
+    _h.children_register(num_body, child_body)
 
 
 def _condition_getters() -> tuple:
@@ -463,6 +552,82 @@ def _event_bus() -> tuple:
     ) + _event_tables()
 
 
+def _time_slice() -> tuple:
+    """The TimeSlice scheduler's C methods (native App layer Stage 8, Task
+    8b.3; native/src/host/time_slice_bindings.h, over the Python-free core
+    time_slice_table.h). Not getters: the same descriptor binding, for
+    method bodies that are C. The frozen Python bodies they replaced (the
+    oracle, retired at Stage 8.end) live on as tests/fixtures/
+    time_slice_vectors.json.gz (spec
+    docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md
+    §2.3, §3.2). Each process field lives in the process's ProcessRecord
+    (`_process_record`); a process with none raises AttributeError."""
+    proc = ("engine.appc.time_slice", "TimeSliceProcess")
+    pmp = ("engine.appc.time_slice", "PythonMethodProcess")
+    mgr = ("engine.appc.time_slice", "TimeSliceProcessManager")
+    return (
+        proc + ("SetPriority", "TimeSliceProcess.SetPriority",
+                "Set the priority band: int(p) (lower runs first; NORMAL 2, "
+                "LOW 3). Past int64 raises OverflowError."),
+        proc + ("GetPriority", "TimeSliceProcess.GetPriority",
+                "The priority band, an int."),
+        proc + ("SetDelay", "TimeSliceProcess.SetDelay",
+                "Set the delay: float(d) seconds. A spent one-shot is not "
+                "re-armed\n(the next fire time is not touched)."),
+        proc + ("GetDelay", "TimeSliceProcess.GetDelay",
+                "The delay, a float in seconds."),
+        proc + ("SetDelayUsesGameTime", "TimeSliceProcess.SetDelayUsesGameTime",
+                "1 if int(v) else 0: run on the game clock (1) or the real "
+                "clock (0)."),
+        proc + ("GetDelayUsesGameTime", "TimeSliceProcess.GetDelayUsesGameTime",
+                "1: the game clock; 0: the real clock."),
+        proc + ("Update", "TimeSliceProcess.Update",
+                "Update(dTimeAvailable=0.0): the default, a no-op. "
+                "PythonMethodProcess and\nSDK subclasses override it; the "
+                "manager dispatches every due\nprocess as "
+                "proc.Update(proc._delay)."),
+        pmp + ("Update", "PythonMethodProcess.Update",
+               "Update(dTimeAvailable=0.0): getattr(instance, "
+               "method_name)(dTimeAvailable).\n\nThe instance is "
+               "`self._instance` (a weakref.ref is called; anything\nelse "
+               "is used as is); nothing happens when it is None or "
+               "`self._method_name`\nis empty. BC passes the process delay "
+               "as the time-available budget\n(HelmMenuHandlers."
+               "ProcessWrapper.ProcessFunc(self, dTimeAvailable))."),
+        mgr + ("Add", "TimeSliceProcessManager.Add",
+               "Register `proc` once. Constant time: the process's record "
+               "carries its\nmanager's mark (serial, epoch), so nothing "
+               "walks the table (SDK\nConditionIncomingTorps starts a "
+               "process per instance per torpedo\nlaunch). Dead entries go "
+               "at the next walk. A process with no record\nis a "
+               "TypeError."),
+        mgr + ("Remove", "TimeSliceProcessManager.Remove",
+               "Drop every entry for `proc` and every dead entry; clear "
+               "`proc`'s mark,\nwhichever manager set it. A process in the "
+               "running tick's due list\nstill runs."),
+        mgr + ("clear", "TimeSliceProcessManager.clear",
+               "Forget every process. One that outlives this can be added "
+               "again\n(its mark is from an older epoch); its next fire time "
+               "is kept."),
+        mgr + ("_live", "TimeSliceProcessManager._live",
+               "Drop the dead entries; a new list of the live processes, in "
+               "order.\nThe only way to read the queue."),
+        mgr + ("count", "TimeSliceProcessManager.count",
+               "How many live entries the table holds (dead ones dropped)."),
+        mgr + ("tick", "TimeSliceProcessManager.tick",
+               "tick(game_time, real_time): fire every due process in "
+               "priority order.\n\nBC's rule, measured on the original "
+               "(stbc-oracle sched probe): a\nprocess runs on the first "
+               "frame whose time since its last run EXCEEDS\nits delay "
+               "(by more than 1e-6), and its clock restarts at that run.\n"
+               "The first tick that sees a process only schedules it. Due "
+               "processes\nrun stable-sorted by priority; an Update that "
+               "raises stops the tick\n(it is not restamped). Each Update "
+               "runs under the \"delivery\" native\ncontext "
+               "(native/src/host/time_slice_bindings.h)."),
+    )
+
+
 def _event_tables() -> tuple:
     """The handler tables' public calls (Stage 4d Task 5, spec R1): the
     tables are C++'s (native/src/host/event_bus.h), and every engine site and
@@ -539,6 +704,69 @@ def _event_tables() -> tuple:
                "qualified_name) is\ntrue and every method handler for which "
                "methods(wrapper, method_name)\nis true, in place (a dispatch "
                "in progress keeps its snapshot)."),
+    )
+
+
+def _timers() -> tuple:
+    """The timers' C methods (native App layer Stage 8a; native/src/host/
+    timer_bindings.h): a TGTimer's numbers in the native record its
+    ``__init__`` stores as ``_trec``, and the manager's table
+    (``_timer_table``) with its walk. Not getters: the same descriptor
+    binding, for method bodies that are C (as _event_bus()). The frozen
+    Python bodies they replaced (the oracle, retired at Stage 8.end) live on
+    as tests/fixtures/timer_vectors.json.gz; spec
+    docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-
+    proximity-design.md §3.1."""
+    timer = ("engine.appc.timers", "TGTimer")
+    mgr = ("engine.appc.timers", "TGTimerManager")
+    coerce = ("\n\nThe value must be a real number (a float, int, Decimal, "
+              "Fraction:\n__float__ or __index__); anything else, a str or "
+              "bytes included,\nraises TypeError here (nothing is parsed).")
+    return (
+        timer + ("SetTimerStart", "TGTimer.SetTimerStart",
+                 "When the timer first fires, in the manager's clock (it also "
+                 "resets\nthe next fire to it; a finished timer stays "
+                 "finished)." + coerce),
+        timer + ("GetTimerStart", "TGTimer.GetTimerStart",
+                 "SetTimerStart's value, a float."),
+        timer + ("SetDelay", "TGTimer.SetDelay",
+                 "The period between fires; <= 0 makes it a one-shot. "
+                 "Several periods\nmissed in one tick give ONE fire." + coerce),
+        timer + ("GetDelay", "TGTimer.GetDelay", "SetDelay's value, a float."),
+        timer + ("SetDuration", "TGTimer.SetDuration",
+                 "The manager's ABSOLUTE time at which a repeating timer "
+                 "stops (not a\nlength from its start); <= 0: never." + coerce),
+        timer + ("GetDuration", "TGTimer.GetDuration",
+                 "SetDuration's value, a float."),
+        mgr + ("AddTimer", "TGTimerManager.AddTimer",
+               "Add `timer` (a TGTimer: TypeError otherwise) and return its "
+               "object id.\nConditions/ConditionAttacked.py:105 keys its "
+               "forgiveness timers on this\nreturn value and deletes them "
+               "through DeleteTimer(id); a None return\nsilently disabled "
+               "cancel. Re-adding a timer keeps its place in the\nwalk "
+               "order."),
+        mgr + ("RemoveTimer", "TGTimerManager.RemoveTimer",
+               "Remove a timer, given as the TGTimer or its GetObjID() int "
+               "(as real\nAppc's: Conditions/ConditionTimer.py:73, the only "
+               "SDK call site, passes\nthe int; engine callers pass the "
+               "object). Absent: nothing happens."),
+        mgr + ("DeleteTimer", "TGTimerManager.DeleteTimer",
+               "Remove the timer with object id `obj_id` (absent: nothing "
+               "happens).\nAn int, or a float equal to one, names an id; "
+               "None or any other\nhashable names none; an unhashable key "
+               "raises TypeError."),
+        mgr + ("tick", "TGTimerManager.tick",
+               "Advance the clock by `delta`, then step every timer the "
+               "manager held\nwhen the tick began, in insertion order: a "
+               "due timer posts its event\n(self._event_manager.AddEvent, "
+               "looked up per fire) and a finished one\nis removed. A timer "
+               "removed by an earlier handler this tick is still\nstepped; "
+               "one added waits for the next tick. A handler's exception\n"
+               "stops the walk and propagates (native/src/host/"
+               "timer_bindings.h)." + coerce.replace("The value", "`delta`")),
+        mgr + ("get_time", "TGTimerManager.get_time",
+               "The manager's clock, in seconds (game time for "
+               "g_kTimerManager)."),
     )
 
 

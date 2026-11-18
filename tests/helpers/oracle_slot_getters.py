@@ -34,7 +34,13 @@ GETTERS = (
      "_cloaking_subsystem"),
     ("engine.appc.ships", "ShipClass", "GetTarget", "_target"),
     ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship"),
-    ("engine.appc.timers", "TGTimerManager", "get_time", "_time"),
+    # Torpedo.GetDamage became a slot getter in Stage 7b Task 5 (review M1):
+    # engine/appc/c_getters.py appends it to _table() after GetShip.
+    ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage"),
+    # TGTimerManager.get_time left the slot getters in Stage 8a (Task 8a.3):
+    # it is a fixed C getter over the manager's native timer table now
+    # (engine/appc/c_getters.py _timers(); pinned by the recorded timer
+    # vectors since the timer oracle retired at Stage 8.end).
 )
 
 
@@ -82,8 +88,10 @@ def ShipClass_GetTarget(self):                          return self._target
 def ArtificialIntelligence_GetShip(self):              return self._ship
 
 
-def TGTimerManager_get_time(self) -> float:
-    return self._time
+# Stage 7b Task 5: Torpedo.GetDamage, verbatim (also frozen in
+# tests/helpers/oracle_app_getters.TORPEDO_GETTERS).
+def Torpedo_GetDamage(self) -> float:
+    return self._damage
 
 
 def body(class_name: str, method_name: str):

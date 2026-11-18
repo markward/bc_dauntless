@@ -855,19 +855,23 @@ def test_the_profile_rows_carry_the_radiation_column(monkeypatch):
 
 
 
-def test_reset_works_with_the_mirror_switched_off(monkeypatch):
-    """host_loop's mission load resets the driver before the mirror is
-    configured (reset_sdk_globals): reset() must not need it live, as
-    NebulaTracker.reset does not."""
+def test_reset_takes_no_native_entry(monkeypatch):
+    """reset() (reset_mission_state, which the per-test reset also runs)
+    calls no native entry, as NebulaTracker.reset does not: it works on an
+    unconfigured mirror, where the step and its readers raise (Stage 7a:
+    configure() runs before the first load, so only the test-only
+    `_unconfigure()` reaches that state, and the next test's reset must
+    get past it). Configured again, nothing is left over."""
     from engine.appc import native_combat
     pset, a, _d = _irradiated_ship(monkeypatch)
     d = RadiationDriver(profile.sample_for_object, rng=_AlwaysRoll(1))
     d.apply_chunk(a, 1.0, 1.0)
-    monkeypatch.setattr(native_combat, "_enabled", False)
+    native_combat._unconfigure()
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        d.active_outages()
     d.reset()
-    monkeypatch.setattr(native_combat, "_enabled", True)
+    native_combat.configure({})
     assert d.active_outages() == {}
-    assert not any(s._radiation_out for s in a.GetSubsystems())
 
 
 def test_the_native_event_rate_is_the_pythons():

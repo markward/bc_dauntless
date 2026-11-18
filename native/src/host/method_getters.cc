@@ -3,6 +3,9 @@
 #include "getters_internal.h"
 
 #include "event_bus.h"  // the instance handler chain (Stage 4d)
+#include "set_iteration.h"  // SetClass iteration and lookup (Stage 7d)
+#include "timer_bindings.h"  // the timers (Stage 8a)
+#include "time_slice_bindings.h"  // the TimeSlice scheduler (Stage 8b)
 
 #include <array>
 #include <cstddef>
@@ -455,11 +458,6 @@ PyObject* install_global_call(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // attribute, as the slot getters (no gate, no per-call check). Our design.
 
 // The test entries (prove the mechanism; tests/unit/test_c_getters.py).
-PyObject* test_combat_enabled(PyObject* /*self*/, PyObject* /*unused*/) {
-    const int on = combat_enabled();
-    return on < 0 ? nullptr : PyBool_FromLong(on);
-}
-
 PyObject* test_echo_arg(PyObject* self, PyObject* arg) {
     return PyTuple_Pack(2, self, arg);
 }
@@ -500,6 +498,12 @@ PyObject* test_owned_cloak_state(PyObject* self, PyObject*) {
 PyObject* test_owned_acceleration(PyObject* self, PyObject*) {
     return owned_opt_tuple_object(g_acceleration, self);
 }
+// kRef (Stage 7b Task 1; tests/unit/test_owned_ref_replica.py).
+FieldRef g_test_held_target{"engine.appc.weapon_subsystems", "WeaponSystem", "_held_target",
+                            FieldKind::kRef};
+PyObject* test_owned_held_target(PyObject* self, PyObject*) {
+    return owned_ref_object(g_test_held_target, self);
+}
 
 
 template <auto F>
@@ -514,7 +518,6 @@ struct Fixed {
 };
 
 const Fixed kFixed[] = {
-    {"_test_combat_enabled", &test_combat_enabled, METH_NOARGS},
     {"_test_echo_arg", &test_echo_arg, METH_O},
     {"_test_shared_a", &test_shared, METH_NOARGS},
     {"_test_shared_b", &test_shared, METH_NOARGS},
@@ -541,6 +544,8 @@ const Fixed kFixed[] = {
     {"DamageableObject.IsDead", &is_dead, METH_NOARGS},
     {"DamageableObject.IsDying", &is_dying, METH_NOARGS},
     {"DamageableObject.GetLifeTime", &get_life_time, METH_NOARGS},
+    // The torpedo getter (Stage 7b Task 5 review M1).
+    {"Torpedo.GetTargetID", &torpedo_get_target_id, METH_NOARGS},
     // The AI node getters (Stage 5a Task 2).
     {"ArtificialIntelligence.IsInterruptable", &ai_is_interruptable, METH_NOARGS},
     {"ArtificialIntelligence.HasFocus", &ai_has_focus, METH_NOARGS},
@@ -549,6 +554,10 @@ const Fixed kFixed[] = {
     {"ShipSubsystem.GetMaxCondition", &get_max_condition, METH_NOARGS},
     {"ShipSubsystem.GetConditionPercentage", &get_condition_percentage, METH_NOARGS},
     {"ShipSubsystem.IsDisabled", &is_disabled, METH_NOARGS},
+    // The child getters (Stage 7b Task 2).
+    {"ShipSubsystem.GetNumChildSubsystems", &get_num_child_subsystems, METH_NOARGS},
+    {"ShipSubsystem.GetChildSubsystem", fast<get_child_subsystem>(),
+     METH_FASTCALL | METH_KEYWORDS},
     // GetRelativePositionInfo (Task 6).
     {"ShipClass.GetRelativePositionInfo", &get_relative_position_info, METH_O},
     // The event bus (Stage 4d, event_bus.h): the instance handler chain.
@@ -590,6 +599,41 @@ const Fixed kFixed[] = {
      fast<event_bus::remove_all_broadcast_handlers>(), METH_FASTCALL | METH_KEYWORDS},
     {"TGEventManager.RemoveBroadcastHandlersIf", fast<event_bus::remove_broadcast_handlers_if>(),
      METH_FASTCALL | METH_KEYWORDS},
+    // SDK set iteration and lookup (Stage 7d Task 4, set_iteration.h).
+    {"SetClass.GetObject", &set_iteration::get_object, METH_O},
+    {"SetClass.GetFirstObject", &set_iteration::get_first_object, METH_NOARGS},
+    {"SetClass.GetNextObject", &set_iteration::get_next_object, METH_O},
+    // The timers (Stage 8a, timer_bindings.h): TGTimer's numbers in its
+    // record, the manager's table and its walk.
+    {"TGTimer.SetTimerStart", &timers::set_timer_start, METH_O},
+    {"TGTimer.GetTimerStart", &timers::get_timer_start, METH_NOARGS},
+    {"TGTimer.SetDelay", &timers::set_delay, METH_O},
+    {"TGTimer.GetDelay", &timers::get_delay, METH_NOARGS},
+    {"TGTimer.SetDuration", &timers::set_duration, METH_O},
+    {"TGTimer.GetDuration", &timers::get_duration, METH_NOARGS},
+    {"TGTimerManager.AddTimer", &timers::add_timer, METH_O},
+    {"TGTimerManager.RemoveTimer", &timers::remove_timer, METH_O},
+    {"TGTimerManager.DeleteTimer", &timers::delete_timer, METH_O},
+    {"TGTimerManager.tick", &timers::tick, METH_O},
+    {"TGTimerManager.get_time", &timers::get_time, METH_NOARGS},
+    // The TimeSlice scheduler (Stage 8b, time_slice_bindings.h).
+    {"TimeSliceProcess.SetPriority", &timeslice::set_priority, METH_O},
+    {"TimeSliceProcess.GetPriority", &timeslice::get_priority, METH_NOARGS},
+    {"TimeSliceProcess.SetDelay", &timeslice::set_delay, METH_O},
+    {"TimeSliceProcess.GetDelay", &timeslice::get_delay, METH_NOARGS},
+    {"TimeSliceProcess.SetDelayUsesGameTime", &timeslice::set_delay_uses_game_time, METH_O},
+    {"TimeSliceProcess.GetDelayUsesGameTime", &timeslice::get_delay_uses_game_time,
+     METH_NOARGS},
+    {"TimeSliceProcess.Update", fast<timeslice::process_update>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"PythonMethodProcess.Update", fast<timeslice::pmp_update>(), METH_FASTCALL | METH_KEYWORDS},
+    {"TimeSliceProcessManager.Add", &timeslice::manager_add, METH_O},
+    {"TimeSliceProcessManager.Remove", &timeslice::manager_remove, METH_O},
+    {"TimeSliceProcessManager.clear", &timeslice::manager_clear, METH_NOARGS},
+    {"TimeSliceProcessManager._live", &timeslice::manager_live, METH_NOARGS},
+    {"TimeSliceProcessManager.count", &timeslice::manager_count, METH_NOARGS},
+    {"TimeSliceProcessManager.tick", fast<timeslice::manager_tick>(),
+     METH_FASTCALL | METH_KEYWORDS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
@@ -597,6 +641,7 @@ const Fixed kFixed[] = {
     {"_test_owned_destroyed", &test_owned_destroyed, METH_NOARGS},
     {"_test_owned_cloak_state", &test_owned_cloak_state, METH_NOARGS},
     {"_test_owned_acceleration", &test_owned_acceleration, METH_NOARGS},
+    {"_test_owned_held_target", &test_owned_held_target, METH_NOARGS},
 };
 
 // install_fixed_getter(cls, method_name, getter_id, doc) -> None
@@ -661,6 +706,7 @@ const char* const kFastSiteNames[] = {
     "slot_dict",   "xform_dict",    "store_read",     "owned_fast",
     "dict_field",  "ship_dict",     "bag_read",       "own_body",
     "reaches_fixed", "point_doubles", "relpos_doubles", "hidden_body",
+    "children_row",
 };
 static_assert(sizeof(kFastSiteNames) / sizeof(kFastSiteNames[0]) == kFastSiteCount);
 
@@ -907,6 +953,10 @@ PyMethodDef kDefs[] = {
      "condition_register_property(cls): hold TGModelProperty's __getattr__ / "
      "_field_value for the condition getters' data-bag read "
      "(properties.py, after the class body)."},
+    {"children_register", fast<children_register>(), METH_FASTCALL,
+     "children_register(num_body, child_body): hold subsystems.py's "
+     "GetNumChildSubsystems / GetChildSubsystem bodies for the child "
+     "getters' non-row calls (subsystems.py, after the class body)."},
     {"relpos_register_vectors", fast<relpos_register_vectors>(), METH_FASTCALL,
      "relpos_register_vectors(point_cls, matrix_cls): hold TGPoint3 / "
      "TGMatrix3's members for GetRelativePositionInfo's fast path (math.py, "

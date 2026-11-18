@@ -19,7 +19,7 @@ from engine.appc.ai import PreprocessingAI_Create
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
-from tests.helpers import ai_walk_diff as awd
+from tests.helpers import ai_walk_vectors as awv
 
 
 @pytest.fixture(autouse=True)
@@ -152,12 +152,12 @@ def test_another_error_from_lweapons_escapes(monkeypatch):
 
 def test_glue_gate_answers_as_the_c_gate_does():
     inst = _Select()
-    assert awd.glue_gate("_ensure_select_target_initialized", (inst,))
+    assert awv.glue_gate("_ensure_select_target_initialized", (inst,))
     inst._dauntless_codeaiset_done = True
-    assert not awd.glue_gate("_ensure_select_target_initialized", (inst,))
-    assert not awd.glue_gate("_sync_fire_script_target_subsystem", (inst,))
+    assert not awv.glue_gate("_ensure_select_target_initialized", (inst,))
+    assert not awv.glue_gate("_sync_fire_script_target_subsystem", (inst,))
     f = _Fire()
-    assert not awd.glue_gate("_sync_fire_script_target_subsystem", (f,))
+    assert not awv.glue_gate("_sync_fire_script_target_subsystem", (f,))
     f.__dict__["idTargetedSubsystem"] = None
-    assert awd.glue_gate("_sync_fire_script_target_subsystem", (f,))
-    assert awd.glue_gate("fire_ai_done", (None,))
+    assert awv.glue_gate("_sync_fire_script_target_subsystem", (f,))
+    assert awv.glue_gate("fire_ai_done", (None,))

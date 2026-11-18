@@ -84,7 +84,7 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
     from engine.appc import native_combat as nc
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import TorpedoSystem
-    nc.fire_control_native()            # the mirror live
+    assert nc._enabled                  # the mirror live (conftest)
     ship = ShipClass()
     sys_ = TorpedoSystem("Torpedoes")
     sys_.SetParentShip(ship)

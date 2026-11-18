@@ -293,16 +293,6 @@ Vec3 turn_rotation(const Vec3& primary_from, const Vec3& primary_to,
     return av;
 }
 
-// The row's goal spec (native_combat.TurnGoalField) is one the kernel
-// steers: [1, p(3)], [2, pf(3), pt(3), 0] or [2, pf(3), pt(3), 1, sf(3),
-// st(3)].
-bool goal_representable(const std::vector<double>& g) {
-    if (g.size() == 4) return g[0] == 1.0;
-    if (g.size() == 8) return g[0] == 2.0 && g[7] == 0.0;
-    if (g.size() == 14) return g[0] == 2.0 && g[7] == 1.0;
-    return false;
-}
-
 // ShipClass._steer_turn_goal(dt, max_aa) for the goal spec `g`: the new
 // angular setpoint (body frame) in `out`, or false when the goal has no
 // vectors left (a "loc" point the ship sits on: Python writes nothing).
@@ -510,9 +500,9 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
         return p;
     }
 
+    // [] or [speed, dx, dy, dz, frame]: the row holds no other (Stage 7c,
+    // native_combat.OwnedSpeedSetpoint refuses it at the setter).
     const std::vector<double>& sp = o._speed_setpoint;
-    if (!(sp.empty() || sp.size() == 5))
-        refuse(MotionReason::Unrepresentable);
     const bool sp_none = sp.empty();
     const int64_t av_state = o._target_angular_velocity_setpoint_state;
     if (sp_none && av_state == 0) {
@@ -682,7 +672,9 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
     Vec3 av = o._target_angular_velocity_setpoint;
     int64_t frac_state = o._target_angular_velocity_fraction_state;
     if (steering) {
-        if (!goal_representable(goal)) refuse(MotionReason::TurnGoal);
+        // The goal spec is [1, p(3)], [2, pf(3), pt(3), 0] or [2, pf(3),
+        // pt(3), 1, sf(3), st(3)]: the row holds no other (Stage 7c,
+        // native_combat.OwnedTurnGoal refuses it at the setter).
         Vec3 sp;
         if (steer_turn_goal(goal, p.pos_set ? p.pos : pos, R,
                             o._current_angular_velocity, dt, max_ang_accel,

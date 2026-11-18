@@ -11,8 +11,8 @@
 // body (the host pins there too). Child lists (R7): the fake keeps every
 // list object by its id (`lists`), so a test can edit one in place or
 // rebind a node to another, and `child_entry` reads the list it is given.
-// The Python side, against the frozen oracle, is
-// tests/unit/test_ai_walk_differential.py.
+// The Python side is tests/unit/test_ai_walk_vectors.py (the walk held to
+// the vectors the frozen oracle agreed with; the oracle is retired).
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
@@ -47,10 +47,10 @@ struct Rec {
     int64_t h = -1;
     // StoreRootKeep: which; hook: activated; PreprocessStep: the arity;
     // Unpin: the visit records released (0 / 1); BadRef: the Field;
-    // ChildEntry: the list id; ConditionStatus: the argument index.
+    // ChildEntry: the list's version (Stage 7c Task 3).
     int64_t arg = 0;
     std::vector<int64_t> hs{};       // Unpin: the handles; StoreRootKeep: the keep
-    std::vector<int64_t> lists{};    // Unpin: the list ids released
+    std::vector<int64_t> lists{};    // Unpin: the list versions released
     int64_t index = 0;               // ChildEntry: the index
 };
 
@@ -58,7 +58,7 @@ struct FakeBridge : Bridge {
     Mirror& m;
     std::vector<Rec> log;
     std::vector<int64_t> pinned;       // a multiset: the nodes pinned now
-    std::vector<int64_t> pinned_lists; // a multiset: the list ids pinned now
+    std::vector<int64_t> pinned_lists; // a multiset: the list versions pinned now
     std::vector<int64_t> pin_calls;    // every handle ever pinned, in order
     std::vector<int64_t> visits;       // captured visit records (their nodes)
     std::vector<int64_t> captures;     // every visit ever captured, in order
@@ -80,15 +80,14 @@ struct FakeBridge : Bridge {
     std::map<int64_t, int> select_calls;
     int64_t probed_arity = 1;
     bool builder_fails = false;
-    // Task 7. The child list objects by id (R7): what child_entry reads.
+    // Task 7. A child list's content by version (R7; Stage 7c Task 3: the
+    // version is the row's `ain_ais_version`): what child_entry reads --
+    // for a version the row has left, what the host's STASH holds.
     std::map<int64_t, std::vector<int64_t>> lists;
     // An EvalFunc's answer per ConditionalAI (default kUsActive), and a hook
     // run inside the op (a script editing the tree mid-walk).
     std::map<int64_t, int64_t> eval_answer;
     std::map<int64_t, std::function<int()>> on_eval;
-    // A non-exact condition's Python value (condition_status), by handle.
-    std::map<int64_t, int64_t> cond_value;
-    std::map<size_t, int64_t> eval_args;  // condition_status's kept arguments
     std::vector<std::vector<int64_t>> evaluated;  // eval_conditional's args
     // random_draw's pick per RandomAI (default: the first child).
     std::map<int64_t, int64_t> draw;
@@ -99,8 +98,8 @@ struct FakeBridge : Bridge {
         std::vector<PinRef> v;
         unpinned(&v);
         for (const PinRef& p : v) {
-            if (p.list != 0) {
-                pinned_lists.push_back(p.list);
+            if (p.version != 0) {
+                pinned_lists.push_back(p.version);
                 continue;
             }
             pinned.push_back(p.h);
@@ -188,9 +187,9 @@ struct FakeBridge : Bridge {
             }
         }
         for (const PinRef& p : items) {
-            auto& from = p.list != 0 ? pinned_lists : pinned;
-            const int64_t key = p.list != 0 ? p.list : p.h;
-            (p.list != 0 ? r.lists : r.hs).push_back(key);
+            auto& from = p.version != 0 ? pinned_lists : pinned;
+            const int64_t key = p.version != 0 ? p.version : p.h;
+            (p.version != 0 ? r.lists : r.hs).push_back(key);
             auto it = std::find(from.begin(), from.end(), key);
             EXPECT_NE(it, from.end()) << "unpinned an item that was not pinned: " << key;
             if (it != from.end()) from.erase(it);
@@ -268,40 +267,20 @@ struct FakeBridge : Bridge {
     }
     // ── Task 7: the containers' ops ──
     int eval_conditional(int64_t node, std::span<const int64_t> statuses,
-                         std::span<const uint8_t> exact, int64_t* pre_fold) override {
+                         int64_t* pre_fold) override {
         pin_step();
         log.push_back({Op::EvalConditional, node});
-        std::vector<int64_t> args;
-        bool all_exact = true;
-        for (size_t i = 0; i < statuses.size(); ++i) {
-            all_exact = all_exact && exact[i] != 0;
-            args.push_back(exact[i] != 0 ? statuses[i] : eval_args[i]);
-        }
-        evaluated.push_back(args);
+        evaluated.emplace_back(statuses.begin(), statuses.end());
         auto hook = on_eval.find(node);
         if (hook != on_eval.end() && hook->second() < 0) return -1;
         auto it = eval_answer.find(node);
         *pre_fold = it != eval_answer.end() ? it->second : kUsActive;
-        // The miss body's memo write (memoisable, exact key).
-        if (all_exact) {
-            m.set_i(node, Field::ain_memo_fn_addr, m.get_i(node, Field::ain_eval_fn_addr));
-            m.set_ids(node, Field::ain_memo_key,
-                      std::vector<int64_t>(statuses.begin(), statuses.end()));
-            m.set_i(node, Field::ain_memo_status, *pre_fold);
-            m.set_i(node, Field::ain_memo_set, 1);
-        }
-        return 0;
-    }
-    int condition_status(int64_t cond, int64_t index, int64_t* status) override {
-        pin_step();
-        log.push_back({Op::ConditionStatus, cond, index});
-        const int64_t v = cond_value[cond];
-        if (index >= 0) {
-            eval_args[static_cast<size_t>(index)] = v;
-            *status = 0;
-        } else {
-            *status = v != 0 ? 1 : 0;
-        }
+        // The miss body's memo write (memoisable; every key is ints).
+        m.set_i(node, Field::ain_memo_fn_addr, m.get_i(node, Field::ain_eval_fn_addr));
+        m.set_ids(node, Field::ain_memo_key,
+                  std::vector<int64_t>(statuses.begin(), statuses.end()));
+        m.set_i(node, Field::ain_memo_status, *pre_fold);
+        m.set_i(node, Field::ain_memo_set, 1);
         return 0;
     }
     int random_draw(int64_t node, int64_t* child) override {
@@ -313,13 +292,13 @@ struct FakeBridge : Bridge {
         m.set_ref(node, Field::ain_current_child, *child);
         return 0;
     }
-    int child_entry(int64_t node, int64_t list_id, int64_t index, int64_t* child,
+    int child_entry(int64_t node, int64_t version, int64_t index, int64_t* child,
                     bool* end) override {
         pin_step();
-        Rec r{Op::ChildEntry, node, list_id};
+        Rec r{Op::ChildEntry, node, version};
         r.index = index;
         log.push_back(r);
-        const std::vector<int64_t>& l = lists[list_id];
+        const std::vector<int64_t>& l = lists[version];
         if (index < 0 || static_cast<size_t>(index) >= l.size()) {
             if (end == nullptr) return -1;  // the subscript's IndexError
             *end = true;
@@ -377,7 +356,6 @@ struct AiWalk : ::testing::Test {
     TransformStore store;
     Mirror m{store};
     FakeBridge b{m};
-    int64_t next_list_id = 0x5000;
 
     void SetUp() override {
         // The walk state is process-wide: start from none.
@@ -447,31 +425,29 @@ struct AiWalk : ::testing::Test {
         m.set_i(h, Field::ain_pre_inst_addr, 0);
         return h;
     }
-    // `node`'s `_ais` bound to a new list object holding `children` (a
-    // PriorityList's priorities 0, 1, ...). Returns the list's id.
-    int64_t bind_list(int64_t n, std::vector<int64_t> children) {
-        const int64_t id = next_list_id++;
-        b.lists[id] = children;
+    // A PriorityList's priorities 0, 1, ... for `n` children, else none.
+    std::vector<int64_t> prios_for(int64_t node, size_t n) {
         std::vector<int64_t> prios;
-        for (size_t i = 0; i < children.size(); ++i) prios.push_back(static_cast<int64_t>(i));
-        m.set_ids(n, Field::ain_ais, children);
-        m.set_ids(n, Field::ain_ais_priority,
-                  m.get_i(n, Field::ain_kind) == static_cast<int64_t>(NodeKind::PriorityList)
-                      ? prios
-                      : std::vector<int64_t>{});
-        m.set_i(n, Field::ain_ais_shape_ok, 1);
-        m.set_i(n, Field::ain_ais_list_id, id);
-        return id;
+        if (m.get_i(node, Field::ain_kind) == static_cast<int64_t>(NodeKind::PriorityList))
+            for (size_t i = 0; i < n; ++i) prios.push_back(static_cast<int64_t>(i));
+        return prios;
     }
-    // An in-place append to `node`'s current list (AddAI's push).
+    // `node`'s `_ais` REBOUND to `children` (Stage 7c Task 3: an
+    // assignment, a fresh version; aitree_set_children's row write).
+    // Returns the new version; its content is what child_entry reads.
+    int64_t bind_list(int64_t n, std::vector<int64_t> children) {
+        m.set_ai_children(n, children, prios_for(n, children.size()), /*rebind=*/true);
+        const int64_t v = m.get_i(n, Field::ain_ais_version);
+        b.lists[v] = children;
+        return v;
+    }
+    // An in-place append to `node`'s current list (AddAI: an EDIT, the
+    // version kept).
     void append(int64_t n, int64_t child) {
-        const int64_t id = m.get_i(n, Field::ain_ais_list_id);
-        b.lists[id].push_back(child);
-        std::vector<int64_t> v = b.lists[id];
-        m.set_ids(n, Field::ain_ais, v);
-        std::vector<int64_t> prios;
-        for (size_t i = 0; i < v.size(); ++i) prios.push_back(static_cast<int64_t>(i));
-        m.set_ids(n, Field::ain_ais_priority, prios);
+        const int64_t v = m.get_i(n, Field::ain_ais_version);
+        b.lists[v].push_back(child);
+        const std::vector<int64_t> c = b.lists[v];
+        m.set_ai_children(n, c, prios_for(n, c.size()), /*rebind=*/false);
     }
     int64_t plist(std::vector<int64_t> children) {
         const int64_t h = node(NodeKind::PriorityList);
@@ -491,11 +467,11 @@ struct AiWalk : ::testing::Test {
         bind_list(h, children);
         return h;
     }
-    // A TGCondition row, its status an exact int (P14).
+    // A TGCondition row and its (int) status (Stage 7c Task 3: the row
+    // owns it; P14's exact flag is gone).
     int64_t condition(int64_t status) {
         const int64_t h = m.register_row(Kind::Condition);
         m.set_i(h, Field::cond_status, status);
-        m.set_i(h, Field::cond_status_exact, 1);
         return h;
     }
     // A ConditionalAI over `contained` gated by `conds`, its EvalFunc at
@@ -1289,12 +1265,14 @@ TEST_F(AiWalk, VisitLocalsAreCapturedAtTheFirstOpAndReleasedAtTheExit) {
 }
 
 TEST_F(AiWalk, AMalformedSubtreeIsRetainedThroughTheBridge) {
-    // SKIP_ACTIVE over a list the row cannot follow (shape not ok): the
-    // whole retain is the bridge's, and the core pushes nothing itself.
+    // SKIP_ACTIVE over a list the row cannot follow (Stage 7c Task 3: a
+    // member with no AiNode row, -2; before, a shape flag): the whole
+    // retain is the bridge's, and the core pushes nothing itself.
     const int64_t list = node(NodeKind::PriorityList);
     m.set_i(list, Field::ain_isa, 1 << 1);
     m.set_i(list, Field::ain_interruptable, 1);  // no bypass
     m.set_i(list, Field::ain_has_focus, 1);
+    m.set_ai_children(list, {kRefUnrepresentable}, {0}, /*rebind=*/true);
     const int64_t root = pre(list);
     b.ps[root] = kPsSkipActive;
     walk(root, 0.0);
@@ -1304,8 +1282,7 @@ TEST_F(AiWalk, AMalformedSubtreeIsRetainedThroughTheBridge) {
     const int64_t x = plain(), y = plain();
     m.set_i(x, Field::ain_has_focus, 1);
     m.set_i(y, Field::ain_has_focus, 1);
-    m.set_ids(list, Field::ain_ais, {x, y});
-    m.set_i(list, Field::ain_ais_shape_ok, 1);
+    m.set_ai_children(list, {x, y}, {}, /*rebind=*/true);
     walk(root, 2.0);
     EXPECT_EQ(b.count(Op::RetainSubtreeFocus), 1u);
     EXPECT_EQ(focused(root), (std::vector<int64_t>{root, list, y, x}));
@@ -1474,7 +1451,7 @@ TEST_F(AiWalk, RebindingInsideALoopContinuesOverTheOldList) {
     const int64_t removed = idle();
     const int64_t fresh = idle();
     const int64_t root = plist({g, removed});
-    const int64_t old_id = m.get_i(root, Field::ain_ais_list_id);
+    const int64_t old_id = m.get_i(root, Field::ain_ais_version);
     b.on_eval[g] = [&]() {
         bind_list(root, {g, fresh});
         return 0;
@@ -1498,16 +1475,74 @@ TEST_F(AiWalk, RebindingInsideALoopContinuesOverTheOldList) {
     EXPECT_EQ(released, std::vector<int64_t>{old_id});
 }
 
-TEST_F(AiWalk, AMalformedListStepsThroughChildEntryFromItsStart) {
+TEST_F(AiWalk, AMinusTwoEntryStepsThroughChildEntryOnTheRowsVersion) {
+    // Stage 7c Task 3: a member with no AiNode row is -2 in the row; the
+    // loop's step at it is the bridge's read of the attribute, on the row's
+    // current version (not a divergence), and the next step is the row's.
     const int64_t a = idle();
-    const int64_t root = plist({a});
-    m.set_i(root, Field::ain_ais_shape_ok, 0);
+    const int64_t root = plist({kRefUnrepresentable, a});
+    const int64_t v = m.get_i(root, Field::ain_ais_version);
+    b.lists[v] = {a, a};  // what the attribute's tuple resolves the -2 to
     walk(root, 0.0);
-    std::vector<int64_t> idx;
+    std::vector<int64_t> idx, ver;
     for (const Rec& r : b.log)
-        if (r.op == Op::ChildEntry) idx.push_back(r.index);
+        if (r.op == Op::ChildEntry) {
+            idx.push_back(r.index);
+            ver.push_back(r.arg);
+        }
     EXPECT_EQ(idx, std::vector<int64_t>{0});  // `a` is active: one child per tick
+    EXPECT_EQ(ver, std::vector<int64_t>{v});
     EXPECT_EQ(m.get_i(a, Field::ain_has_focus), 1);
+}
+
+TEST_F(AiWalk, ARebindTakesAFreshVersionAndAnEditKeepsIt) {
+    // Stage 7c Task 3 (spec §5.2): the mirror's set_ai_children; versions
+    // are never 0 and never reused.
+    const int64_t p = node(NodeKind::PriorityList);
+    const int64_t s = node(NodeKind::Sequence);
+    const int64_t v0 = m.get_i(p, Field::ain_ais_version);
+    EXPECT_NE(v0, 0);
+    EXPECT_NE(m.get_i(s, Field::ain_ais_version), v0);
+    const int64_t a = idle();
+    EXPECT_EQ(m.set_ai_children(p, {a}, {3}, /*rebind=*/false), v0);
+    EXPECT_EQ(m.get_i(p, Field::ain_ais_version), v0);
+    EXPECT_EQ(m.get_ids(p, Field::ain_ais_priority), std::vector<int64_t>{3});
+    EXPECT_EQ(m.set_ai_children(p, {}, {}, /*rebind=*/true), v0);
+    const int64_t v1 = m.get_i(p, Field::ain_ais_version);
+    EXPECT_NE(v1, v0);
+    EXPECT_NE(v1, 0);
+    // A priority per entry, or none; an entry that is no AiNode handle.
+    EXPECT_THROW(m.set_ai_children(p, {a}, {1, 2}, true), std::invalid_argument);
+    EXPECT_THROW(m.set_ai_children(p, {ship()}, {}, true), std::invalid_argument);
+    EXPECT_EQ(m.get_i(p, Field::ain_ais_version), v1);  // nothing written
+}
+
+TEST_F(AiWalk, SetChildrenRebindInsideALoopDivergesOntoTheOldContent) {
+    // Stage 7c Task 3 (spec §5.3-5.4): a rebind made INSIDE an op (the
+    // EvalFunc) while the priority loop is open takes the row to a fresh
+    // version; the loop has diverged and reads the old version's content
+    // (the host's stash) through child_entry; an edit made by the same op
+    // to the NEW list is not seen by the loop.
+    const int64_t g = gated(-1, {condition(1)});
+    b.eval_answer[g] = kUsDormant;
+    const int64_t kept = idle();
+    const int64_t fresh = idle();
+    const int64_t root = plist({g, kept});
+    const int64_t old_v = m.get_i(root, Field::ain_ais_version);
+    b.on_eval[g] = [&]() {
+        m.set_ai_children(root, {g}, {0}, /*rebind=*/true);
+        b.lists[m.get_i(root, Field::ain_ais_version)] = {g};
+        append(root, fresh);  // an edit of the new list
+        return 0;
+    };
+    walk(root, 0.0);
+    std::vector<int64_t> vers;
+    for (const Rec& r : b.log)
+        if (r.op == Op::ChildEntry) vers.push_back(r.arg);
+    EXPECT_EQ(vers, std::vector<int64_t>{old_v});
+    EXPECT_EQ(m.get_i(kept, Field::ain_has_focus), 1);
+    EXPECT_EQ(m.get_i(fresh, Field::ain_has_focus), 0);
+    EXPECT_NE(m.get_i(root, Field::ain_ais_version), old_v);
 }
 
 TEST_F(AiWalk, MemoHitNoCall) {
@@ -1559,30 +1594,21 @@ TEST_F(AiWalk, NoEvalFuncIsAnyNonZeroCondition) {
     EXPECT_EQ(walk(empty, 0.0), kUsDormant);
 }
 
-TEST_F(AiWalk, ANonExactConditionStatusIsReadThroughTheBridge) {
-    // P14: a condition whose row holds no exact int is read by the op: kept
-    // as the EvalFunc's argument at its index (the memo is not consulted:
-    // its hit test is Python's ==), or tested `!= 0` for `any`.
-    const int64_t c = condition(0);
-    m.set_i(c, Field::cond_status_exact, 0);
-    b.cond_value[c] = 5;
+TEST_F(AiWalk, EveryConditionStatusIsTheRowsInt) {
+    // Stage 7c Task 3: P14 is gone -- the walk reads every status from its
+    // Condition row (TGCondition `_status` is OwnedScalar(int)) and asks no
+    // op for it; the memo's hit is tested on the row.
+    const int64_t c = condition(5);
     const int64_t exact = condition(1);
     const int64_t g = gated(idle(), {exact, c});
     memo(g, {1, 0}, kUsDormant);
     EXPECT_EQ(walk(g, 0.0), kUsActive);
-    ASSERT_EQ(b.count(Op::ConditionStatus), 1u);
-    for (const Rec& r : b.log)
-        if (r.op == Op::ConditionStatus) {
-            EXPECT_EQ(r.h, c);
-            EXPECT_EQ(r.arg, 1);
-        }
+    EXPECT_EQ(b.count(Op::EvalConditional), 1u);
     EXPECT_EQ(b.evaluated.back(), (std::vector<int64_t>{1, 5}));
+    walk(g, 1.0);  // the miss wrote {1, 5}: a hit
+    EXPECT_EQ(b.count(Op::EvalConditional), 1u);
     const int64_t any = gated(idle(), {c}, 0);
     EXPECT_EQ(walk(any, 0.0), kUsActive);
-    EXPECT_EQ(b.count(Op::ConditionStatus), 2u);
-    for (const Rec& r : b.log)
-        if (r.op == Op::ConditionStatus && r.h == c && r.arg == -1) return;
-    ADD_FAILURE() << "any's read was not asked with index -1";
 }
 
 TEST_F(AiWalk, ARowlessConditionRaisesThroughTheBridge) {

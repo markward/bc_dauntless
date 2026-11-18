@@ -195,10 +195,9 @@ def _k1_entry(ships) -> tuple:
     launch cache re-pushed (M8.3: a mission swap's reset, a re-imported
     cannon module), and every part slot the walk reads fresh (a step
     boundary: hits, deaths and damage may have bumped the generation; a
-    resolution that raised is retried, M8.4). Returns the clocks. The
-    mirror is made live first (fire_control_native: a call before
-    configure(), or a loud failure)."""
-    fire_control_native()
+    resolution that raised is retried, M8.4). Returns the clocks. A call
+    before configure() fails loudly (_require_live; Stage 7a)."""
+    _require_live()
     drain()
     _refresh_stale_launches()
     resolve_stale_part_slots(ships)
@@ -209,7 +208,7 @@ def k1_system(system, dt) -> None:
     """WeaponSystem.StartFiring's immediate update (dt 0) as one native
     session. A system with no Subsystem row does not fire (k1_no_fire
     no_row, logged once)."""
-    fire_control_native()       # live before reading the row (a resync)
+    _require_live()             # configured (Stage 7a), or a loud failure
     h = system.__dict__.get("_nslot")
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
         _k1_no_fire("no_row", "a weapon system with no mirror row")
@@ -236,7 +235,7 @@ def k1_tractor_start(system, target, offset) -> None:
     system._fire_held = True
     system._held_target = target
     system._held_offset = offset
-    fire_control_native()       # the mirror live (or a loud failure)
+    _require_live()             # configured (Stage 7a), or a loud failure
     h = system.__dict__.get("_nslot")
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
         _k1_no_fire("tractor_row", "a tractor system with no mirror row "

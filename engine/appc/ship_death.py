@@ -218,9 +218,9 @@ def _mark_dead(ship) -> None:
     gate beats on it. A ship that died did not finish its orders."""
     if hasattr(ship, "SetDead"):
         ship.SetDead()
-    # ship.__dict__.get, not getattr: only the ship's own _ai counts (before
-    # Stage 4d a catch-all stub could masquerade as one).
-    ai = ship.__dict__.get("_ai")
+    # The attribute: owned since Stage 7c Task 3 (ShipClass's own slot;
+    # since Stage 4d no catch-all stub can masquerade as one).
+    ai = getattr(ship, "_ai", None)
     if ai is not None:
         try:
             ship._deactivate_ai_tree(ai)
@@ -238,7 +238,7 @@ def _mark_dead(ship) -> None:
     # Any in-system warp dies with the ship -- through _end_in_system_warp so
     # a player dash still runs its drop-out (ruling R10). Outside the AI
     # branch: a dashing player has no AI.
-    if ship.__dict__.get("_insystem_warp_transit") is not None:
+    if getattr(ship, "_insystem_warp_transit", None) is not None:
         ship._end_in_system_warp("aborted")
     _broadcast_destroyed(ship)
 

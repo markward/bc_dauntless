@@ -11,10 +11,11 @@ Python override of an Appc method on a ship or subsystem class was never
 seen by it, and the native path that ignores such overrides is the
 faithful one; nothing in our own Python layer is a surface to protect.
 Every ship with a mirror row runs natively. The per-ship Python bodies are
-used only while the mirror is not live (native combat off, or stale
-bindings: every ship), for the dev forced glow preview and the SPV's
-previewed player, the bindings' own fallbacks, and the routine transients
-(note_path's `quiet`).
+used only for the dev forced glow preview and the SPV's previewed player,
+the bindings' own fallbacks, and the routine transients (note_path's
+`quiet`). Whether the mirror is live is never asked (native App layer Stage
+7a): configure() runs before the first load and requires every render-feed
+binding, and an object has a row only once it is pushed.
 
 ROW-LESS SHIPS ARE REFUSED (native App layer Stage 3e Task 6, spec §4; our
 design). A ship with no mirror row (only a test's forget_rows or an
@@ -150,13 +151,6 @@ def reset_counts(keep_paths: bool = False) -> None:
 # change needs no reset: note_path only counts it (spec §6 call 8).
 
 
-def _live() -> bool:
-    """The mirror is live (native_combat._enabled: every row pushed) and
-    the bindings are current."""
-    return (native_combat._enabled and native_combat._h is not None
-            and hasattr(native_combat._h, "render_feed_cloak"))
-
-
 def _split_rowed(pairs, item, force_python=()):
     """`pairs` [(ship, iid)] -> (rowed [(ship, iid, handle)], python
     [(ship, iid)], refused {iid}), each list in `pairs` order. Iids in
@@ -183,10 +177,6 @@ def cloak(pairs, player):
     {iid: (frac, pushed)} for every natively answered ship whose cloak is
     engaged (frac > 0), and `python` the [(ship, iid)] the caller must run
     the Python body for."""
-    if not _live():
-        for ship, _iid in pairs:
-            note_path(ship, "cloak", False)
-        return {}, list(pairs)
     rowed, python, _refused = _split_rowed(pairs, "cloak")
     ph = native_combat.slot(player) if player is not None else None
     # The binding is keyed by row position, never by iid: production iids
@@ -221,7 +211,7 @@ def running_levels(pending, cloak_fracs, now, force_python=()):
     fractions) or the dev-only forced glow preview is on (OUR design: that
     preview is subsystem_glow.glow_state's, read in Python)."""
     from engine import dev_light_preview
-    if (cloak_fracs is None or not _live()
+    if (cloak_fracs is None
             or dev_light_preview.forced_glow_state() is not None):
         for ship, _iid, _ph in pending:
             note_path(ship, "running_lights", False)
@@ -294,7 +284,7 @@ def ships(pairs, player_iid, player_interpolated, hd_boost, model_scale,
     §6 call 10), and `force_python` iids (the SPV's previewed player)."""
     from engine import dev_light_preview
     rowed = []
-    if not _live() or dev_light_preview.forced_glow_state() is not None:
+    if dev_light_preview.forced_glow_state() is not None:
         python = list(pairs)
     else:
         rowed, python, _refused = _split_rowed(pairs, "ships", force_python)
@@ -341,7 +331,7 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
     costs one repeated push). `force_python` is the sync's. A row-less
     player answers True with nothing pushed: ships() refuses it (ROW-LESS
     SHIPS ARE REFUSED, counted there)."""
-    if not _live() or iid in force_python:
+    if iid in force_python:
         return False
     h = native_combat.slot(player)
     if h is None:
@@ -486,7 +476,7 @@ def glow(pairs, controllers, player, now, player_throttle, player_warp,
         return []
     from engine import dev_light_preview
     rowed = []
-    if not _live() or dev_light_preview.forced_glow_state() is not None:
+    if dev_light_preview.forced_glow_state() is not None:
         python = todo
     else:
         rowed, python = _glow_split(todo, force_python)
@@ -842,7 +832,7 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
     view = -1
     transient = set()
     refused = set()
-    if _live() and dev_light_preview.forced_glow_state() is None:
+    if dev_light_preview.forced_glow_state() is None:
         ok, view = _view_handle()
         if ok:
             rowed = _emit_split(pairs, ship_emitters, transient, refused)

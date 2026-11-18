@@ -95,10 +95,13 @@ def test_forget_rows_before_clear_keeps_values():
     assert o.x == 5.0
 
 
-def test_mirror_disabled_is_a_plain_attribute(monkeypatch):
+def test_before_configure_is_a_plain_attribute():
+    """Registered before the first configure(): no row yet (Stage 7a D1),
+    so the field is a plain attribute."""
+    nc._unconfigure()
     o = _Owned()
     nc.register(o, "Subsystem")
-    monkeypatch.setattr(nc, "_enabled", False)
+    assert "_nslot" not in o.__dict__
     o.x = 6.0
     assert o.__dict__["x"] == 6.0
     assert o.x == 6.0
@@ -511,14 +514,18 @@ def test_owned_ref_reads_the_registry_object():
 
 
 def test_unnameable_ref_survives_in_dict():
-    """Review Focus 2: a referent the mirror cannot name is kept in
-    __dict__ and read back as itself; the row holds -2."""
+    """Review Focus 2: a referent the mirror cannot name is kept (in
+    `<name>_keep` since Stage 7b) and read back as itself; the row holds
+    -2."""
     o, plain = _refs(), _Plain()
     fid = nc._fid("_target")
     o.t = plain
     assert o.t is plain
     assert _h.combat_get_ref(_row(o), fid) == -2
-    assert o.__dict__["t"] is plain     # owned-guard: the descriptor's copy
+    # Stage 7b Task 1 (spec 2026-11-18 §5.1): the keep holds it, never
+    # __dict__[name].
+    assert "t" not in o.__dict__
+    assert o.__dict__["t_keep"] is plain
     s = _object()
     o.t = s                              # nameable again: no dict copy
     assert o.t is s
@@ -708,15 +715,6 @@ def test_none_member_round_trips_in_a_ref_list():
     assert len(got) == 2 and got[0] is a and got[1] is None
 
 
-def test_mirror_off_ref_write_survives_hand_back(monkeypatch):
-    o, s, s2 = _refs(), _object(), _object()
-    o.t = s
-    monkeypatch.setattr(nc, "_enabled", False)
-    o.t = s2                        # mirror off: a plain __dict__ store
-    nc.forget_rows()
-    assert o.__dict__["t"] is s2
-
-
 # ── Stage 3b Task 8: the weapon fields are owned; no weapon write-back ─────
 # Every field K0, K1 and K2 write (re-derived from their write sites:
 # k0_charging.cc Field:: writes, k1_fire_control.cc / k2_beams.cc names),
@@ -777,13 +775,11 @@ def test_registered_weapon_dict_has_no_owned_keys():
         for obj in _weapon_objects(scene):
             d = obj.__dict__
             assert "_nslot" in d, type(obj).__name__
-            for name, field in nc._owned_fields_of(type(obj)):
-                if name in d:
-                    # Only an unnameable referent stays in __dict__ (§3.3).
-                    assert isinstance(field, nc.OwnedRef), (
-                        type(obj).__name__, name)
-                    assert _h.combat_get_ref(d["_nslot"], nc._fid(name)) \
-                        == nc.REF_UNREPRESENTABLE, (type(obj).__name__, name)
+            for name, _field in nc._owned_fields_of(type(obj)):
+                # No owned name is in __dict__ while the row lives, an
+                # unnameable referent's included: it sits in the keep
+                # (Stage 7b spec 2026-11-18 §5.1).
+                assert name not in d, (type(obj).__name__, name)
                 getattr(obj, name)          # reads back from the row
                 if name in _OWNED_WEAPON_NAMES:
                     seen.add(name)
@@ -911,7 +907,9 @@ def test_rowless_weapon_does_not_fire_until_its_row_returns():
         assert nc.counts()["k1_no_fire"].get("stale_row", 0) > before
         # Its row back: charged again.
         nc.register(bank, "Subsystem")
-        nc.push_field(system, "_children")
+        # Re-push the system's list whole (owned since Stage 7b): the bank
+        # read from its side list (-2) now has a handle.
+        system._children = list(system._children)
         system.StopFiring()
         host_loop._advance_weapons(ships, TICK_DELTA)
         assert bank.GetChargeLevel() > level
@@ -986,24 +984,6 @@ def test_a_kernel_written_target_is_kept_alive():
         for bank in fired:
             assert bank._target is foe
             assert bank.__dict__.get("_target_keep") is foe
-
-
-def test_mirror_switched_off_reads_the_live_row(monkeypatch):
-    """A reset switches the mirror off while rows live on (a fire-control
-    call then makes it live again: test_native_configure): an owned value
-    is still read from its row, which is its only copy; a write while off
-    goes to the dict and wins."""
-    o = _Owned()
-    nc.register(o, "Subsystem")
-    o.x = 2.5
-    r = _refs()
-    a = _object()
-    r.t, r.tl = a, [a]
-    monkeypatch.setattr(nc, "_enabled", False)
-    assert o.x == 2.5
-    assert r.t is a and r.tl == (a,)
-    o.x = 3.0
-    assert o.x == 3.0 and o.__dict__["x"] == 3.0
 
 
 def test_charge_watcher_assigned_off_main_keeps_its_value(monkeypatch):

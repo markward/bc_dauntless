@@ -279,6 +279,11 @@ class _Scene:
                                                   host_loop.BC_MODEL_SCALE))
 
     def run(self, ticks_per_frame, ticks=TICKS):
+        # The fight's damage only (Stage 7a: reset() keeps the mirror live,
+        # so the load's and realize's own condition writes count natively
+        # in both arms; the oracle arm's "native chain did nothing" is the
+        # fight's, as tests/helpers/k1_fight.py counts it).
+        dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         beat_rng = random.Random(SEED + 1)
         instances = self.session.ship_instances
@@ -316,7 +321,8 @@ class _Scene:
             self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
-        self.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         return self
 
 

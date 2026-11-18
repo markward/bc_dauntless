@@ -15,7 +15,7 @@ assignment.
 C getters (``c_getters._fixed()``); their bodies are frozen in
 tests/helpers/oracle_app_getters.py (``DEATH_GETTERS``) and the differential
 compares them in the four modes of spec §2.2 (configured; pre-configure;
-row-less; mirror off with a live row).
+row-less; deferred: built before configure(), then configured).
 """
 import math
 import operator
@@ -204,28 +204,25 @@ def test_fire_gates_ship_dead_sees_each_write():
         App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
-@pytest.mark.parametrize("before", ["preconfigure", "mirror_off"])
-def test_going_live_pushes_values_written_while_off(before, monkeypatch):
-    """Final review (Task 4 deferred): a value written while the mirror is
-    off sits in the dict; going live (native_combat._go_live -> resync)
-    pushes it into the row, which then owns it (the dict loses it), and the
-    C getters and the C++ readers return it. `_dead` feeds fire_gates'
-    ship_dead, `_dying` / `_life_time` the render feed."""
-    if before == "preconfigure":
-        monkeypatch.setattr(nc, "_enabled", False)
+def test_configure_pushes_values_written_before_it():
+    """Final review (Task 4 deferred): a value written before the first
+    configure() sits in the dict (no row yet, Stage 7a D1); configure()
+    gives the ship its row and pushes it there, which then owns it (the
+    dict loses it), and the C getters and the C++ readers return it.
+    `_dead` feeds fire_gates' ship_dead, `_dying` / `_life_time` the render
+    feed."""
+    nc._unconfigure()
     dead, dying, alive = _ship(), _ship(), _ship()
     for s in (dead, dying, alive):
-        assert "_nslot" in vars(s)
-    if before == "mirror_off":
-        monkeypatch.setattr(nc, "_enabled", False)
+        assert "_nslot" not in vars(s)
     dead._dead = True
     dying.SetDying(1)
     dying.SetLifeTime(4.25)
     alive.SetLifeTime(_NAN)
     for s, f in ((dead, "_dead"), (dying, "_dying"), (dying, "_life_time"),
                  (alive, "_life_time")):
-        assert f in vars(s), (s, f)  # owned-guard: written while off, in the dict
-    nc._go_live()
+        assert f in vars(s), (s, f)  # owned-guard: no row yet, in the dict
+    nc.configure({})
     assert nc._enabled is True
     for s in (dead, dying, alive):
         for f in _FIELDS:
@@ -239,7 +236,7 @@ def test_going_live_pushes_values_written_while_off(before, monkeypatch):
     assert (dying.IsDead(), dying.IsDying(), dying.GetLifeTime()) == (0, 1, 4.25)
     assert alive.IsDead() == 0 and math.isnan(alive.GetLifeTime())
     for s in (dead, dying, alive):
-        _assert_all(s, ("went live", before))
+        _assert_all(s, "configured")
 
 
 def test_the_render_feed_sees_each_dying_write():
@@ -293,12 +290,10 @@ def test_every_mode_and_life_time(mode, life, monkeypatch):
         _assert_all(o, (mode, life, type(o).__name__))
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_every_inheriting_class_agrees_on_a_bare_instance(enabled, monkeypatch):
+def test_every_inheriting_class_agrees_on_a_bare_instance():
     """`cls.__new__(cls)`: no row, nothing in the dict: the descriptor's
     AttributeError (TGObject has no __getattr__ since Stage 4d)."""
     _import_engine()
-    monkeypatch.setattr(nc, "_enabled", enabled)
     n = 0
     for cls in _engine_classes(DamageableObject):
         o = cls.__new__(cls)
@@ -361,44 +356,39 @@ def test_a_deleted_threshold_is_a_name_error(monkeypatch):
 
 
 @pytest.mark.parametrize("dict_value", [True, False])
-@pytest.mark.parametrize("enabled", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value, enabled,
-                                               monkeypatch):
-    """A stale handle, the mirror on or off: the dict's value, else
-    AttributeError (with the mirror off `_off_row` finds no live row)."""
-    monkeypatch.setattr(nc, "_enabled", enabled)
+def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
+    """A stale handle: the dict's value, else AttributeError (`_off_row`)."""
     o = DamageableObject.__new__(DamageableObject)
     o.__dict__["_nslot"] = _stale_handle()
     if dict_value:
         o.__dict__.update(_dead=1, _dying=0, _life_time=3.5)
-    outs = _assert_all(o, (enabled, dict_value))
+    outs = _assert_all(o, dict_value)
     for got in outs:
         assert got[0] == ("value" if dict_value else "raise"), got
 
 
-def test_every_owned_kind_with_a_stale_nslot_and_the_mirror_off(monkeypatch):
-    """The owned-read family (Task 3's test entries) with a stale handle
-    while the mirror is off: `_off_row` finds no live row, so the dict's
-    value, else what the descriptor raises (or None, an optional point)."""
-    monkeypatch.setattr(nc, "_enabled", False)
+def test_every_owned_kind_with_a_stale_nslot():
+    """The owned-read family (Task 3's test entries) with a stale handle:
+    the dict's value, else what the descriptor raises (`_off_row`; or None,
+    an optional point)."""
     ShipProbe, SubProbe, _cloak = _probe_classes()
     s = ShipProbe.__new__(ShipProbe)
     s.__dict__["_nslot"] = _stale_handle()
     for e in ("drift", "ang", "acceleration"):
-        _same_read(s, e, "stale, off, empty")
+        _same_read(s, e, "stale, empty")
     s.__dict__["_drift_velocity"] = None  # owned-guard: fixture
     s.__dict__["_acceleration"] = (4.0, 5.0, 6.0)  # owned-guard: fixture
     for e in ("drift", "acceleration"):
-        _same_read(s, e, "stale, off, dict")
+        _same_read(s, e, "stale, dict")
     b = SubProbe.__new__(SubProbe)
     b.__dict__["_nslot"] = _stale_handle()
     for e in ("condition", "destroyed"):
-        assert _same_read(b, e, "stale, off, empty")[:2] == \
+        assert _same_read(b, e, "stale, empty")[:2] == \
             ("raise", AttributeError)
     b.__dict__["_condition"] = 7  # owned-guard: fixture
     b.__dict__["_destroyed"] = 0  # owned-guard: fixture
     for e in ("condition", "destroyed"):
-        assert _same_read(b, e, "stale, off, dict")[0] == "value"
+        assert _same_read(b, e, "stale, dict")[0] == "value"
 
 
 @pytest.mark.parametrize("nslot", ["7", 2 ** 70, -1, True, 1.5, None])

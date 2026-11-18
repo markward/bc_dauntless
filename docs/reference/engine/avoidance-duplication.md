@@ -1,5 +1,7 @@
 # Collision avoidance runs twice
 
+> **Superseded 2026-11-17 (Stage 7a):** the engine-side replacement scan described below (`_replace_avoid_obstacles`, `course_override_for`) was removed. The registry's `AvoidObstacles` entry is the non-lethal wrapper with the SDK scan (native for a stock node). Read the rest as history.
+
 ## The finding
 
 Two independent avoidance controllers steer the same ship in a real SDK mission:

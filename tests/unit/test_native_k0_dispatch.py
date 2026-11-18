@@ -404,8 +404,9 @@ def test_none_child_is_skipped(monkeypatch):
 
     def setup(w):
         phasers = w.ships["Galaxy"].GetPhaserSystem()
-        phasers._children.insert(1, None)
-        nc.push_field(phasers, "_children")
+        kids = list(phasers._children)  # owned (Stage 7b): a whole write
+        kids.insert(1, None)
+        phasers._children = kids
         w.weapons("Galaxy", PHASER)[0]._charge_level = 0.5
 
     _ref, _nat, counts = run_both(monkeypatch.context, lambda w, t: None, 5,
@@ -662,7 +663,7 @@ def test_counts_keys_and_reset(monkeypatch):
     assert not any(c["k0_entries"].values())
 
 
-# ── Mirror: an INDEX push the row cannot hold (Task 3 review, Minor 1) ──────
+# ── Mirror: a power level the row cannot hold (Task 3 review, Minor 1) ────
 
 def test_index_beyond_int64_raises_and_keeps_the_row():
     """Stage 3e: refused at the setter, nothing changed (before it the row

@@ -1,8 +1,8 @@
 """Native App layer Stage 3d Task 4 (spec 2026-11-14 §3.4, §4.4; our
 design): a non-kernel damage call the native chain refuses keeps its Python
 body and is counted by reason in native_combat.damage_python_calls(); a
-call made before the mirror is configured runs the Python body and is not
-counted; SetMaxCondition gains a native one-call path."""
+call made before configure() raises (Stage 7a); SetMaxCondition gains a
+native one-call path."""
 import pytest
 
 try:
@@ -129,12 +129,18 @@ def test_a_call_while_the_context_is_in_use_counts_reentrant():
     assert nc.damage_python_calls() == _moved("reentrant")
 
 
-def test_unconfigured_call_runs_python_uncounted():
-    _ship_, sensor = _ship()
+def test_unconfigured_call_raises_with_no_python_body():
+    """Stage 7a (spec §2.4): configure() runs before the first load, so a
+    damage call before it raises; no Python body stands in."""
+    nc._unconfigure()
+    sensor = SensorSubsystem("Sensors")
+    before = (sensor.GetCondition(), sensor.GetMaxCondition())
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        sensor.SetMaxCondition(50.0)
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        sensor.SetCondition(3.0)
+    assert (sensor.GetCondition(), sensor.GetMaxCondition()) == before
     assert not nc._enabled
-    sensor.SetCondition(3.0)
-    assert sensor.GetCondition() == 3.0
-    sensor.SetMaxCondition(50.0)
     assert nc.damage_python_calls() == REASONS
 
 

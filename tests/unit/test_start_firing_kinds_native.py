@@ -41,7 +41,7 @@ _KINDS = {
 
 #: Every fallback counter, always present (zeros included).
 _FALLBACK_KEYS = frozenset({
-    "prescan_disabled", "prescan_pending", "prescan_system_row",
+    "prescan_pending", "prescan_system_row",
     "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
     "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
     "target_visible_python", "hidden_target_row", "hidden_frame_row",
@@ -280,15 +280,21 @@ def test_a_pending_row_free_takes_no_fallback(kind):
     assert _gates_called(seen) == [], seen.frames
 
 
-def test_the_prescan_also_falls_back_with_the_mirror_off():
-    """`_enabled` not exactly True: counted prescan_disabled."""
+def test_the_prescan_never_reads_the_mirror_flag():
+    """Stage 7a (D1; Task 5): an object has `_nslot` only while its row is
+    pushed, so the prescan asks the rows, never `_enabled` (its
+    prescan_disabled key is gone; a row-less system is rowless_system's
+    prescan_system_row). A flag that is not True with the rows live -- a
+    state only a test makes -- changes nothing: the rows answer and
+    nothing is counted."""
     seen = _Seen()
 
-    def off(w, mp):
-        mp.setattr(nc, "_enabled", False)
-    _pair(_build("phaser", off), lambda s: _act("phaser", seen=s), seen)
-    assert seen.counts["prescan_disabled"] == 1, seen.counts
-    assert sum(seen.counts.values()) == 1, seen.counts
+    def flag_off(w, mp):
+        mp.setattr(nc, "_enabled", None)
+    fire_diff.run("engine", _build("phaser", flag_off),
+                  _act("phaser", seen=seen))
+    assert not any(seen.counts.values()), seen.counts
+    assert _gates_called(seen) == [], seen.frames
 
 
 @pytest.mark.parametrize("kind", sorted(_KINDS))

@@ -186,9 +186,12 @@ def test_row_less_storage_is_a_plain_attribute():
         o.mv = (1.0,)
 
 
-def test_mirror_disabled_is_a_plain_attribute(monkeypatch):
+def test_before_configure_is_a_plain_attribute():
+    """An object registered before the first configure() has no row yet
+    (Stage 7a D1): the field is a plain attribute."""
+    nc._unconfigure()
     o = _obj()
-    monkeypatch.setattr(nc, "_enabled", False)
+    assert "_nslot" not in o.__dict__
     o.ang = TGPoint3(6.0, 6.0, 6.0)
     assert o.__dict__["ang"].x == 6.0
     assert o.ang.x == 6.0

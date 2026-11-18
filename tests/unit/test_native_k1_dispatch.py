@@ -1553,6 +1553,11 @@ def test_a_launcher_freed_before_the_boundary_still_spawns(monkeypatch):
                         torps = w.ships["Galaxy"].GetTorpedoSystem()
                         for tube in _weapons(torps):
                             freed.append(tube)
+                            # Its owned values back first (forget_rows'
+                            # rule): since Stage 7b its `_parent_ship` too
+                            # is row-owned, and the AMMO_CONSUMED delivery
+                            # climbs to the ship through it.
+                            nc.hand_back_owned(tube)
                             nc.unregister_handle(tube.__dict__.pop("_nslot"))
                 if freed:
                     break

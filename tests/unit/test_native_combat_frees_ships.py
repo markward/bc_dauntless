@@ -64,7 +64,7 @@ def _clean():
 
 def _collect():
     gc.collect()
-    nc.drain()          # the finalizers' pending row frees (tick boundary)
+    nc.drain()          # the row tokens' pending row frees (tick boundary)
     gc.collect()
 
 
@@ -164,7 +164,7 @@ def test_a_ship_the_test_still_holds_stays_alive_and_readable(monkeypatch):
     before = (_xyz(before[0]), before[1], _xyz(before[2]), before[3])
     _drop_scene()
     assert "Vorcha" in _alive(refs)
-    assert nc._registry.get(h) is vorcha
+    assert nc.row_object(h) is vorcha
     assert vorcha.__dict__["_nslot"] == h
     after = (_xyz(vorcha.GetWorldLocation()), vorcha.GetHull().GetCondition(),
              _xyz(vorcha.GetVelocityTG()), vorcha.GetName())

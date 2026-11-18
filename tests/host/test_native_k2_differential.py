@@ -275,9 +275,8 @@ class _Tally:
         """The damage pulses the kernel applied in its walk since the last
         record (native damage Task 4: no CONTACT record), each tallied as a
         pulse of its bank, target and ship."""
-        reg = nc._registry
         for bh, th, bubble, tier in _h.combat_k2_last_hits():
-            bank, target = reg.get(bh), reg.get(th)
+            bank, target = nc.row_object(bh), nc.row_object(th)
             self.bump("native_pulse")
             self.bump("tier:" + tier)
             if bubble:
@@ -300,8 +299,7 @@ class _Tally:
         what its bank, target and ship say (the capture has no trace tier or
         bubble)."""
         bh, th = item[0], item[1]
-        reg = nc._registry
-        bank, target = reg.get(bh), reg.get(th)
+        bank, target = nc.row_object(bh), nc.row_object(th)
         self.bump("native_contact")
         self.bump("shields:True")
         self.objects(bh, bank, target, bank.GetParentShip(), 0.0)
@@ -311,8 +309,8 @@ class _Tally:
         `flush_dwell` (a CONTACT record's, or a drained rest's)."""
         (bh, th, sh, _yh, _e, _tp, _dist, _aim, _impact, normal, tier,
          bubble, shields, flush) = c
-        reg = nc._registry
-        bank, target, ship = reg.get(bh), reg.get(th), reg.get(sh)
+        bank, target = nc.row_object(bh), nc.row_object(th)
+        ship = nc.row_object(sh)
         self.bump("tier:" + tier)
         if bubble is not None:
             self.bump("bubble")
@@ -332,10 +330,10 @@ class _Tally:
             self.bump("manual_on")
         else:
             self.bump("manual_off")
-            lock = ship.__dict__.get("_target_subsystem")
+            lock = getattr(ship, "_target_subsystem", None)
             if lock is not None and lock.GetParentShip() is not target:
                 self.bump("lock_other_ship")
-        if bank.__dict__["_arc_width_lo"] > bank.__dict__["_arc_width_hi"]:
+        if bank._arc_width_lo > bank._arc_width_hi:
             self.bump("reversed_arc")
         if (RIG_FROM <= self.scene.tick < RIG_TO
                 and ship.GetName() == RIG_SHIP
@@ -446,7 +444,7 @@ class _Scene:
             # are all idle is stopped with logged writes and no call (round
             # trips Task 3); its effect is in the per-tick record.
             if any(getattr(b, "_firing", None)
-                   for b in sys_.__dict__.get("_children", ())) \
+                   for b in getattr(sys_, "_children", ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.tick,
                                    self.label(sys_)))
@@ -862,6 +860,11 @@ class _Scene:
                                                   host_loop.BC_MODEL_SCALE))
 
     def run(self, ops, ticks_per_frame, ticks=TICKS, before_tick=None):
+        # The fight's damage only (Stage 7a: reset() keeps the mirror live,
+        # so the load's and realize's own condition writes count natively
+        # in both arms; the oracle arm's "native chain did nothing" is the
+        # fight's, as tests/helpers/k1_fight.py counts it).
+        dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         instances = self.session.ship_instances
         # About one op every six ticks, at any tpf.
@@ -904,7 +907,8 @@ class _Scene:
             self.audit = list(nc.audit_failures())
             assert not _h.combat_k2_open()
         self.counts = nc.counts()
-        self.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         self.effects = effect_queue.counts()
         return self
 

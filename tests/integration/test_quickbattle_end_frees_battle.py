@@ -79,7 +79,7 @@ def test_a_second_battle_starts_from_what_the_first_left(world):
         _fight(3.0)
         _end(hl, QB)
         return (len(ids._registry), _registered_proximity_checks(),
-                len(native_combat._registry))
+                len(native_combat.row_objects()))
 
     first = battle()
     second = battle()

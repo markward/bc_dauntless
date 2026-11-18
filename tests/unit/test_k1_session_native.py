@@ -18,6 +18,7 @@ The engine side must also never enter the Python the C stands in for
 that a session ran and that it ran in C.
 """
 import ast
+import contextlib
 import inspect
 import io
 import sys
@@ -156,7 +157,7 @@ def test_pending_push_and_free_are_drained_first():
         nc._queue_push(owner, push, "queued", "test")
         nc.defer_free()                         # a free naming nothing
         w.firer.GetPhaserSystem().StartFiring(w.target)
-        return seen, len(nc._pending_frees), len(nc._pending_pushes)
+        return seen, len(nc.pending_frees()), len(nc._pending_pushes)
     run = _pair(_world(), act)
     # Drained at the entry, before the session opened anything.
     assert _result(run)[0] == ([(("str", "queued"), ("int", 0), ("int", 0),
@@ -339,7 +340,8 @@ def test_exception_mid_session_matches(where):
 def test_reset_mid_session_matches():
     """A native_combat.reset() run by the session body (its no-fire log
     line): the queue's session is closed already, so the session's end
-    delivers nothing, and the compute stack is empty."""
+    delivers nothing, and the compute stack is empty. The mirror stays live
+    (Stage 7a: reset() never turns it off)."""
     def act(w, mp):
         _failing_delivery(mp)
         mp.setattr(sys, "stderr", _RaisingStderr(nc.reset))
@@ -348,7 +350,7 @@ def test_reset_mid_session_matches():
     run = _pair(_world(), act)
     out, stack, enabled = _result(run)[0]
     assert out == (("str", "returned"),)
-    assert stack == [] and enabled == ("bool", False)
+    assert stack == [] and enabled == ("bool", True)
     # reset() closed the session: nothing it would deliver was delivered.
     assert run["effects"]["effect_queue"]["failed"] == 0
 
@@ -380,6 +382,7 @@ def test_no_row_system_is_a_logged_no_fire():
         err = io.StringIO()
         mp.setattr(sys, "stderr", err)
         loose = ws.PhaserSystem("Loose")
+        nc.hand_back_owned(loose)       # its owned values into its dict
         mp.delitem(loose.__dict__, "_nslot")
         nc.k1_system(loose, 0.0)
         nc.k1_system(loose, 0.0)
@@ -390,13 +393,52 @@ def test_no_row_system_is_a_logged_no_fire():
     assert text[1].count("no_fire no_row") == 1, text
 
 
-def test_first_call_before_configure_goes_live():
-    def act(w, mp):
-        nc._enabled = False
-        nc.k1_system(w.firer.GetPhaserSystem(), 0.0)
-        return nc._enabled
-    run = _pair(_world(), act)
-    assert _result(run)[0] == ("bool", True)
+@pytest.mark.parametrize("side", ["engine", "oracle"])
+def test_a_session_before_configure_raises(side):
+    """Stage 7a (spec §2.4; our design): configure() runs in setup_sdk,
+    before the first load, so the session no longer makes the mirror live
+    itself. Before configure() each of its three entries raises, naming
+    configure(), and the mirror stays unconfigured; the tractor's engage
+    intent is written first, as before."""
+    from tests.helpers import start_firing_oracle
+    nc._unconfigure()
+    phasers = ws.PhaserSystem("Phasers")
+    tractor = ws.TractorBeamSystem("Tractors")
+    target = object()
+    with contextlib.ExitStack() as stack:
+        if side == "oracle":
+            stack.enter_context(start_firing_oracle.installed())
+        for call in (lambda: nc.k1_system(phasers, 0.0),
+                     lambda: nc.k1_tractor_start(tractor, target, None),
+                     lambda: nc._k1_entry([])):
+            with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+                call()
+    assert nc._enabled is False
+    assert tractor._fire_held is True and tractor._held_target is target
+
+
+class _TruthyFlag:
+    """Truthy, but not True: not a configured mirror on either side."""
+
+    def __bool__(self):
+        return True
+
+
+@pytest.mark.parametrize("side", ["engine", "oracle"])
+def test_a_truthy_flag_that_is_not_true_is_not_configured(side, monkeypatch):
+    """Both sides test the flag the same way (Stage 7a Task 5, review L1):
+    the C session's require_configured accepts only `is True`, and so does
+    the oracle's `_require_live`, so a truthy non-True flag raises on both
+    instead of running the session on one side only."""
+    from tests.helpers import start_firing_oracle
+    nc._unconfigure()
+    phasers = ws.PhaserSystem("Phasers")
+    monkeypatch.setattr(nc, "_enabled", _TruthyFlag())
+    with contextlib.ExitStack() as stack:
+        if side == "oracle":
+            stack.enter_context(start_firing_oracle.installed())
+        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+            nc.k1_system(phasers, 0.0)
 
 
 def test_tractor_start_writes_intent_before_the_session():
@@ -411,20 +453,27 @@ def test_tractor_start_writes_intent_before_the_session():
         nc._queue_push(owner, push, None, "test")
         nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
         nc.k1_tractor_start(tractor, w.target, None)
-        # A row-less tractor: its intent's first write (_add_target reads
-        # the owned _target_list) raises, before any session.
+        # A row-less tractor (its owned values handed back to its dict, the
+        # one way an engine object is row-less: forget_rows' hand-back):
+        # its intent is written to the dict, then it engages nothing,
+        # counted k1_no_fire tractor_row.
         loose = ws.TractorBeamSystem("Loose")
+        nc.hand_back_owned(loose)       # its owned values into its dict
         mp.delitem(loose.__dict__, "_nslot")
+        no_row = nc.counts()["k1_no_fire"]["tractor_row"]
         raised = _raised(
             lambda: nc.k1_tractor_start(loose, w.target, (1, 2, 3)))
-        return seen, list(tractor._target_list), tractor._held_offset, raised
+        intent = (loose._fire_held, loose._held_target is w.target,
+                  nc.counts()["k1_no_fire"]["tractor_row"] - no_row)
+        return (seen, list(tractor._target_list), tractor._held_offset,
+                raised, intent)
     run = _pair(_world(tractor_on=True), act)
-    seen, targets, offset, raised = _result(run)[0]
+    seen, targets, offset, raised, intent = _result(run)[0]
     assert seen == [(("bool", True), "Vorcha", ("pt", 1.0, 2.0, 3.0),
                      ("int", 0))]
     assert targets == ["Vorcha"] and offset == ("NoneType", None)
-    assert raised[:3] == (("str", "raised"), ("str", "AttributeError"),
-                          ("str", "_target_list")), raised
+    assert raised == (("str", "returned"),), raised
+    assert intent == (("bool", True), ("bool", True), ("int", 1)), intent
 
 
 def test_a_failing_clock_falls_back_to_the_python_clock():

@@ -49,15 +49,21 @@ def clean_ai_modules():
             parents[(parent, leaf)] = getattr(pm, leaf)
     counter = App._next_event_type_id
     # Building trees from the re-imported modules makes ai_optimized cache a
-    # non-lethal subclass per NEW SDK class and publish it as a module global
-    # (FireScript_NonLethal, for pickle). Restore both, or the global keeps
-    # naming a subclass of the evicted module's class while the restored
-    # module's class maps to the old one (gate 2026-11-17: class identity and
-    # pickle failures in later tests).
+    # subclass per NEW SDK class and publish it as a module global, for
+    # pickle: FireScript_NonLethal, PhasedAvoidObstacles,
+    # SelectTarget_Native. Restore every such cache and the whole module
+    # namespace, or a global keeps naming a subclass of the evicted module's
+    # class while the restored module's class maps to the old one (gate
+    # 2026-11-17: class identity and pickle failures in later tests; then
+    # test_native_target_rating's SelectTarget_Native, when a test before
+    # this one had already bound a stock SelectTarget). Every module-level
+    # ``*_CLASSES`` dict, found by name rather than listed, so a new cache
+    # is covered the day it is added.
     from engine.appc import ai_optimized
-    nl_cache = dict(ai_optimized._NON_LETHAL_CLASSES)
-    nl_globals = {k: v for k, v in vars(ai_optimized).items()
-                  if k.endswith("_NonLethal")}
+    caches = [v for k, v in vars(ai_optimized).items()
+              if k.endswith("_CLASSES") and isinstance(v, dict)]
+    before_caches = [dict(c) for c in caches]
+    before_globals = dict(vars(ai_optimized))
     for name in saved:
         del sys.modules[name]
     try:
@@ -69,13 +75,13 @@ def clean_ai_modules():
         for (parent, leaf), obj in parents.items():
             setattr(sys.modules[parent], leaf, obj)
         App._next_event_type_id = counter
-        ai_optimized._NON_LETHAL_CLASSES.clear()
-        ai_optimized._NON_LETHAL_CLASSES.update(nl_cache)
-        for k in [k for k in vars(ai_optimized) if k.endswith("_NonLethal")]:
-            if k not in nl_globals:
-                delattr(ai_optimized, k)
-        for k, v in nl_globals.items():
-            setattr(ai_optimized, k, v)
+        for cache, snapshot in zip(caches, before_caches):
+            cache.clear()
+            cache.update(snapshot)
+        g = vars(ai_optimized)
+        for k in [k for k in g if k not in before_globals]:
+            del g[k]
+        g.update(before_globals)
 
 
 def test_prewarm_does_not_allocate_event_types(clean_ai_modules):

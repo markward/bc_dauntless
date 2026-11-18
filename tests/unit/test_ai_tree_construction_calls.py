@@ -16,13 +16,32 @@ recorded on the code before the change (base db387fb59).
 Normalised so the record is a fact of the tree, not of the process: a row
 handle is ``h<n>`` by first appearance, a field id its field name, a kind id
 its kind name, an object its type name, an int that is an address (an
-``id()``) ``<addr>``, and ``combat_register``'s Object arguments past the
+``id()``) ``<addr>``, a method-name id its name (``method:<name>``), and
+``combat_register``'s Object arguments past the
 kind (transform slot, object id, address) are dropped. Our design: a test
 pin, not BC behaviour.
+
+Stage 7e Task 2 added ONE call per row, its token (which replaced its
+``weakref.finalize``): ``combat_row_token(h)`` right after its
+``combat_register``, or for an ObjectClass ``combat_row_token(-1, slot)``
+right before it (made at construction; registration sets the handle into
+it, no call). Its transform-slot arguments are dropped, as
+``combat_register``'s are.
+
+Stage 7e Task 3 merged the row -> object entries into ONE native table:
+the token call makes the row's entry too (``combat_row_token(h, -1, -1,
+obj)``), so an AI row's ``aitree_bind_row`` is gone, and an ObjectClass
+row (whose token already exists) makes its entry with ONE
+``combat_row_bind(h, obj)`` right after its ``combat_register``. The pin
+checks exactly those, and that the sequence WITHOUT the token and bind
+calls is the one recorded before Task 3 WITHOUT its ``aitree_bind_row``
+calls (that digest was computed from the Task 2 code, 2cf0533de, whose
+sequence still matched the original recorded digest f52e00...dbee).
 """
 import collections
 import gc
 import hashlib
+import re
 
 import pytest
 
@@ -82,19 +101,44 @@ def _normalise(calls):
         if name == "combat_register":
             out.append((name, kinds[args[0]], handle(result)))
             continue
+        if name == "combat_row_token":
+            out.append((name, handle(args[0]), value(result)))
+            continue
+        if name == "combat_row_bind":
+            out.append((name, handle(args[0]), value(args[1]),
+                        value(result)))
+            continue
+        if name == "combat_row_object":
+            # Stage 7c Task 3: an owned child list's Python read resolves
+            # its members' handles (a read, as combat_get_*).
+            out.append((name, handle(args[0]), value(result)))
+            continue
+        if name == "aitree_set_children":
+            # Stage 7c Task 3: a container node's owned `_ais` in one write
+            # (h, ids, prios, rebind, old keep, old side list).
+            out.append((name, handle(args[0]),
+                        tuple(handle(x) for x in args[1]),
+                        value(args[2]), args[3], value(args[4]),
+                        value(args[5]), value(result)))
+            continue
         norm = [value(a) for a in args]
         if name == "set_index_set_handle":
             norm[1] = handle(args[1])
         elif name == "aitree_kind_of":
             pass
-        elif name in ("aitree_bind_row", "combat_set_art_leaf",
-                      "combat_set_art_detached"):
+        elif name in ("combat_set_art_leaf", "combat_set_art_detached"):
             norm[0] = handle(args[0])
         elif name.startswith(_FIELD_CALLS):
             norm[0] = handle(args[0])
             norm[1] = fields[args[1]]
             if name == "combat_set_ref":
                 norm[2] = handle(args[2])
+            elif name == "combat_set_i" and \
+                    norm[1] == "ain_pre_method_id" and args[2] >= 0:
+                # An index into the process-wide, append-only method-name
+                # table: which id a name gets depends on what interned
+                # names earlier in the process, so the pin names it.
+                norm[2] = "method:" + nc._method_names[args[2]]
             elif name == "combat_set_ids" and \
                     not norm[1].endswith("_priority"):
                 norm[2] = tuple(handle(x) for x in args[2])
@@ -102,6 +146,22 @@ def _normalise(calls):
             raise AssertionError("unclassified host call %s" % name)
         out.append((name,) + tuple(norm) + (value(result),))
     return out
+
+
+def _read_free(seq):
+    """`seq` without its combat_get_* reads, handles renumbered by first
+    appearance (a read may have named a handle first)."""
+    names = {}
+
+    def renum(x):
+        if isinstance(x, str) and re.fullmatch(r"h\d+", x):
+            return names.setdefault(x, "h%d" % len(names))
+        if isinstance(x, tuple):
+            return tuple(renum(y) for y in x)
+        return x
+    return [tuple(renum(x) for x in c) for c in seq
+            if not c[0].startswith("combat_get_")
+            and c[0] != "combat_row_object"]
 
 
 def _row_calls(seq, token):
@@ -139,7 +199,26 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
     builder, seq = _build_fed_attack(monkeypatch)
     try:
         counts = dict(collections.Counter(c[0] for c in seq))
-        assert counts == EXPECTED_COUNTS
+        objects = sum(1 for c in seq if c[:2] == ("combat_register", "Object"))
+        assert objects > 0
+        assert counts == dict(EXPECTED_COUNTS,
+                              combat_row_token=EXPECTED_COUNTS[
+                                  "combat_register"],
+                              combat_row_bind=objects)
+        # Stage 7e: each row's token, made at once, naming its handle and
+        # making its row object entry (an Object's: just before, handle -1;
+        # its entry bound just after); no other call moved.
+        for i, c in enumerate(seq):
+            if c[0] != "combat_register":
+                continue
+            if c[1] == "Object":
+                assert seq[i - 1] == ("combat_row_token", -1, "RowToken")
+                assert seq[i + 1][:2] == ("combat_row_bind", c[-1])
+                assert seq[i + 1][3] is None
+            else:
+                assert seq[i + 1] == ("combat_row_token", c[-1], "RowToken")
+        seq = [c for c in seq
+               if c[0] not in ("combat_row_token", "combat_row_bind")]
         root = seq[0][-1]
         assert seq[0][:2] == ("combat_register", "AiNode")
         assert _row_calls(seq, root) == EXPECTED_ROOT_CALLS
@@ -148,6 +227,13 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
         assert _row_calls(seq, cond) == EXPECTED_CONDITION_CALLS
         digest = hashlib.sha256(repr(seq).encode()).hexdigest()
         assert digest == EXPECTED_SEQUENCE_SHA256
+        # The writes alone (Stage 7b review L4): the C get's reads are not
+        # seen by the recorder, so a later change that moved a write while
+        # also changing reads must still fail here.
+        writes = _read_free(seq)
+        assert len(writes) == EXPECTED_READ_FREE_CALLS
+        assert hashlib.sha256(repr(writes).encode()).hexdigest() \
+            == EXPECTED_READ_FREE_SHA256
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
@@ -317,17 +403,33 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
     assert seen == [kind]           # register's own combat_register
 
 
+# Stage 7c Task 3 (the AI node fields became row-OWNED; spec
+# 2026-11-18-native-app-stage7c §5, §9 trap 4): a container node's `_ais`
+# is one `aitree_set_children` write (71; before, a combat_set_ids pair and
+# a shape / list-id combat_set_i pair per push), a TGCondition's `_status`
+# is an OwnedScalar(int) push (combat_push_scalar; P14's exact flag and its
+# combat_set_i are gone), the flags are OwnedScalar(bool) pushes, and an
+# owned list's Python read resolves its members (combat_get_ids,
+# combat_row_object: reads, dropped by _read_free).
+# The merge of the 7b final tip (Tasks 4-6b): 7b Task 6b made the owned
+# container reads C (owned_descr.cc aggregate_read), so a ConditionalAI's
+# `_conditions` (an OwnedRefList) is read without the recorder seeing it:
+# combat_get_ids 147 -> 81 (only ain_ais / ain_ais_priority, the
+# OwnedChildList's Python read, are left) and combat_row_object 106 -> 57.
+# Reads only: every other count, and the read-free sequence, unchanged.
 EXPECTED_COUNTS = {
     'combat_register': 169,
     'set_index_set_handle': 169,
-    'aitree_bind_row': 164,
     'aitree_kind_of': 97,
-    'combat_set_i': 916,
+    'combat_set_i': 499,
     'combat_set_ref': 191,
-    'combat_push_scalar': 611,
-    'combat_get_scalar': 74,
+    'combat_push_scalar': 847,
     'combat_set_f': 12,
-    'combat_set_ids': 245,
+    'combat_get_scalar': 4,
+    'combat_set_ids': 103,
+    'combat_get_ids': 81,
+    'combat_row_object': 57,
+    'aitree_set_children': 71,
     'combat_get_floats': 72,
     'combat_set_floats': 18,
     'combat_set_art_leaf': 5,
@@ -338,7 +440,6 @@ EXPECTED_COUNTS = {
 EXPECTED_ROOT_CALLS = [
     ('combat_register', 'AiNode', 'h0'),
     ('set_index_set_handle', 'BuilderAI', 'h0', None),
-    ('aitree_bind_row', 'h0', 'BuilderAI', None),
     ('combat_set_i', 'h0', 'ain_kind', 7, None),
     ('combat_set_i', 'h0', 'ain_isa', 96, None),
     ('combat_set_ref', 'h0', 'ain_ship', 'h1', None),
@@ -349,8 +450,10 @@ EXPECTED_ROOT_CALLS = [
     ('combat_push_scalar', 'h0', 'ain_next_update_time', 0, 0.0, None),
     ('combat_push_scalar', 'h0', 'ain_is_active_in_tree', 2, False, None),
     ('combat_set_ref', 'h0', 'ain_contained', -1, None),
+    # Stage 7c Task 3: OwnedKeptMethod's presence ("" is set, and falsy).
+    ('combat_set_i', 'h0', 'ain_pre_method_set', 1, None),
     ('combat_set_i', 'h0', 'ain_pre_method_truth', 0, None),
-    ('combat_set_i', 'h0', 'ain_pre_method_id', 0, None),
+    ('combat_set_i', 'h0', 'ain_pre_method_id', 'method:', None),
     ('combat_set_i', 'h0', 'ain_pre_inst_set', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_inst_addr', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_inst_damage_event', 0, None),
@@ -358,7 +461,9 @@ EXPECTED_ROOT_CALLS = [
     ('combat_push_scalar', 'h0', 'ain_last_preprocess_status', 1, 0, None),
     ('combat_push_scalar', 'h0', 'ain_activated', 2, False, None),
     ('combat_push_scalar', 'h0', 'ain_activation_failed', 2, False, None),
-    ('combat_set_ref', 'h0', 'ain_contained', 'h175', None),
+    # h171 since Stage 7b (h175 before): four handles a combat_get_scalar
+    # read named first are named later, the reads being C's (below).
+    ('combat_set_ref', 'h0', 'ain_contained', 'h171', None),
     ('combat_push_scalar', 'h0', 'ain_activated', 2, True, None),
 ]
 
@@ -366,13 +471,58 @@ EXPECTED_ROOT_CALLS = [
 EXPECTED_CONDITION_CALLS = [
     ('combat_register', 'Condition', 'h3'),
     ('set_index_set_handle', 'ConditionScript', 'h3', None),
-    ('aitree_bind_row', 'h3', 'ConditionScript', None),
-    ('combat_set_i', 'h3', 'cond_status', 0, None),
-    ('combat_set_i', 'h3', 'cond_status_exact', 1, None),
-    ('combat_set_i', 'h3', 'cond_status', 0, None),
-    ('combat_set_i', 'h3', 'cond_status_exact', 1, None),
+    # Stage 7c Task 3: OwnedScalar(int) pushes (P14's exact flag gone).
+    ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
+    ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
+    # 7c Task 3 also pinned the owned `_conditions` reads naming it here
+    # (AddCondition's whole write reads the tuple first: two
+    # combat_row_object calls); since the merge of the 7b final tip that
+    # read is OwnedRefList's C read (Task 6b), which the recorder never sees.
 ]
 
-# The whole normalised sequence, in call order (2748 calls).
+# The whole normalised sequence, in call order (2584 calls), without the
+# Stage 7e row-token and row-bind calls (checked above): the sequence
+# recorded before Stage 7e (2748 calls, f52e00...dbee) without its 164
+# aitree_bind_row calls, which Task 3 folded into the token call.
+#
+# Stage 7b Task 1 (the Q5 ruling: owned scalars, points and refs read
+# through the C base _dauntless_host.OwnedDescr) moved 72 of the 74
+# combat_get_scalar READS off `_h` (the recorder no longer sees them; the
+# C get makes the same mirror read). Proved before the re-pin: the old
+# Python reads restored (each kind's `__get__` set back to `_get_slow`)
+# reproduce 4a5e7e...6c50 exactly, and with every combat_get_* call
+# dropped and handles renumbered both sequences are the same 2438 calls
+# (ca9796fa9de72f12f4f8b57a2df7e4857f88e295c212e52275995ecbb9076b32):
+# no write, registration or push moved.
+#
+# Stage 7b Task 5 (Task 4 review L1): `ain_pre_method_id` is an index into
+# native_combat's process-wide, append-only method-name table, so its value
+# depended on what interned names earlier in the process (after
+# tests/integration/test_ai_driver_preprocess_arg.py, "Update" was 2, not
+# 1). The pin now names it ("method:<name>"). Proved before the re-pin: the
+# 13 named writes mapped back to the ids of a lone run ("" -> 0,
+# "Update" -> 1) reproduce cd56b3...ddd7b and ca9796...6b32 exactly, and
+# the lone run and the run after test_ai_driver_preprocess_arg give the
+# same digests.
+#
+# Stage 7c Task 3 re-pinned it (before, cd56b3...dd7b): the AI node fields
+# became owned (the counts above say how the calls changed). The root
+# BuilderAI's and the first condition's own calls are pinned in full above.
+#
+# Re-pinned again by the merge of the 7b final tip (Tasks 4-6b) into 7c
+# (2400 calls; 7c alone 639070...65ae, 7b alone 224ff0...66f7): only the
+# reads 7b Task 6b moved into C left it (the counts above); the read-free
+# sequence below is 7c's, call for call. The lone run and the run after
+# tests/integration/test_ai_driver_preprocess_arg.py give the same digests.
 EXPECTED_SEQUENCE_SHA256 = (
-    "f52e0044bea7af7a78ab817a61b179e399e147f726a0037b80504d178127dbee")
+    "39a381e3d2ef7cff1201008684b5fbd5dd78e162abb0c43f42d6553a6e3b4e15")
+
+# The same sequence with every combat_get_* read dropped and handles
+# renumbered (_read_free): the writes, registrations and pushes alone,
+# identical before and after Stage 7b moved the reads into C.
+# Re-pinned by Stage 7c Task 3 (2186 calls; before, 2438, ca9796...6b32):
+# combat_row_object is a read too since then. Unchanged by the merge of
+# the 7b final tip (7b alone, 777c9d...f19c).
+EXPECTED_READ_FREE_CALLS = 2186
+EXPECTED_READ_FREE_SHA256 = (
+    "46fe0c37a67994ced87dbd704bf2ea78b6d35896e7f101588192cda27f518f85")

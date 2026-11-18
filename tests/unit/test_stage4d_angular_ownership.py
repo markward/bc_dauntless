@@ -183,21 +183,17 @@ def test_forget_rows_hands_the_row_values_back_exactly():
     assert _xyz(c._angular_velocity) == (0.0, 0.0, 0.0)
 
 
-@pytest.mark.parametrize("before", ["preconfigure", "mirror_off"])
-def test_going_live_pushes_values_written_while_off(before, monkeypatch):
-    """Written while the mirror is off: the dict holds them; going live
-    (native_combat._go_live -> resync) pushes them into the row, which then
-    owns them; an absent space stays absent."""
-    if before == "preconfigure":
-        monkeypatch.setattr(nc, "_enabled", False)
+def test_configure_pushes_values_written_before_it():
+    """Written before the first configure() (no rows yet, Stage 7a D1):
+    the dict holds them; configure() gives the ships their rows and pushes
+    them there, which then own them; an absent space stays absent."""
+    nc._unconfigure()
     a, b = _ship("A"), _ship("B")
-    if before == "mirror_off":
-        monkeypatch.setattr(nc, "_enabled", False)
     a.SetAngularVelocity(TGPoint3(0.0, 0.75, 0.0), MODEL)
     b._angular_velocity = None
-    assert "_angular_space" in vars(a)  # owned-guard: written while off
-    assert "_angular_velocity" in vars(b)  # owned-guard: written while off
-    nc._go_live()
+    assert "_angular_space" in vars(a)  # owned-guard: no row yet
+    assert "_angular_velocity" in vars(b)  # owned-guard: no row yet
+    nc.configure({})
     assert nc._enabled is True
     for s in (a, b):
         for f in _FIELDS:

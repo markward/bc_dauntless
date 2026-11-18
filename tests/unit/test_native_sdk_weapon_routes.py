@@ -209,8 +209,7 @@ def test_tube_without_ammo_type_fires_slot0_script(tmp_path, monkeypatch):
     def script(w, t):
         torps = w.ships["Galaxy"].GetTorpedoSystem()
         if t == 0:
-            torps._ammo_by_slot.clear()
-            nc.push_field(torps, "_ammo_by_slot")
+            torps._ammo_by_slot = {}    # owned (Stage 7b): a whole write
             torps.GetProperty().SetTorpedoScript(0, name)
             assert torps.GetCurrentAmmoType() is None
         k1._tube_volley(w, t)

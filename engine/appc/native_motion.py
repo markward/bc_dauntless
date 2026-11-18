@@ -46,11 +46,11 @@ differentials install.
   The walk holds no Python object (Stage 3e Task 7, spec 2026-11-14-
   native-app-stage3e-close section 5; our design): its members are the set
   index's keys, handles and flags, and a stop or a refusal comes back as a
-  handle, resolved here through the weak ``native_combat._registry``. A
-  ship collected mid-walk (only a warp row's Python can drop its last
-  reference) is still stepped natively, its row living until the drain;
-  only its warp step is skipped that tick (the ruling), counted
-  ``collected_skips``.
+  handle, resolved here through the weak row object table
+  (``native_combat.row_object``). A ship collected mid-walk (only a warp
+  row's Python can drop its last reference) is still stepped natively,
+  its row living until the drain; only its warp step is skipped that tick
+  (the ruling), counted ``collected_skips``.
   The player's handle is read before every call. After a warp row's
   Python ran, the native walk re-reads the rest of the set from that
   set's snapshot (class, handle), so a handler inside a warp row's Python
@@ -60,9 +60,9 @@ differentials install.
 
 * REFUSALS (section 4.3, our design). A row the kernel cannot answer as
   Python would (Unrepresentable, FallBack -- where Python would raise --,
-  BadTransform, TurnGoal) or has no row for (NoRow, DroppedRef: Stage 3e
-  Task 6) is passed over with nothing of it written: the
-  ship does not move this tick. Counted ``motion_refusals`` by reason and
+  BadTransform; TurnGoal until Stage 7c) or has no row for (NoRow,
+  DroppedRef: Stage 3e Task 6) is passed over with nothing of it written:
+  the ship does not move this tick. Counted ``motion_refusals`` by reason and
   logged once per reason; the walk goes on natively.
 
 * No override gate (the Appc contract, Mark 2026-11-13): a Python subclass,
@@ -91,12 +91,11 @@ DONE, WARP_ROW = 0, 1
 
 # A refusal's reason, by its int (motion_step.h MotionReason; 0 is None).
 REASONS = ("None", "NoRow", "DroppedRef", "Unrepresentable", "FallBack",
-           "BadTransform", "TurnGoal")
+           "BadTransform")
 #: A refusal's counter key, by its reason.
 _REFUSAL_KEYS = {"NoRow": "no_row", "DroppedRef": "dropped_ref",
                  "Unrepresentable": "unrepresentable",
-                 "FallBack": "fall_back", "BadTransform": "bad_transform",
-                 "TurnGoal": "turn_goal"}
+                 "FallBack": "fall_back", "BadTransform": "bad_transform"}
 
 # The compute timer's kernel index (host_bindings.cc compute_kernel).
 _KERNEL_M = 5
@@ -182,10 +181,12 @@ def close_published() -> None:
 
 def publish_stage() -> None:
     """The end of ``ship_motion.tick_all_ship_motion`` (the oracle's stage
-    too), whenever the mirror is live: publish the native roster's ships
-    (no Python roster; native App layer Stage 3c, Task 7)."""
-    if not native_combat._enabled or _h is None:
+    too): publish the native roster's ships (no Python roster; native App
+    layer Stage 3c, Task 7). Raises before configure(), as the other
+    native stages do (native_combat._require_live; Stage 7a)."""
+    if _h is None:
         return
+    native_combat._require_live()
     publish(None)
 
 
@@ -197,7 +198,8 @@ def counts() -> dict:
     ``motion_refusals`` ({"no_row" (a row-less ship or rock) |
     "dropped_ref" (an impulse engine, pod or pod Property with no row, or
     an unkeepable pod MaxCondition) | "unrepresentable" | "fall_back" |
-    "bad_transform" | "turn_goal": rows refused, held still}) and
+    "bad_transform": rows refused, held still; Stage 7c deleted
+    "turn_goal": no row holds a goal the kernel cannot steer}) and
     ``warp_refusals`` (the warp-state step's: {"no_row" | "dropped_ref" |
     "bad_transform" | "not_stock" | "unrepresentable": ships or warp
     engines refused, their slide and transition waiting}), every key
@@ -209,10 +211,11 @@ def counts() -> dict:
 
 
 def _ship_of(handle):
-    """The object under a roster handle, from the weak
-    ``native_combat._registry`` (the native roster holds no Python object:
-    Stage 3e Task 7); None for -1 or an object collected mid-walk."""
-    return native_combat._registry.get(handle) if handle >= 0 else None
+    """The object under a roster handle, from the weak row object table
+    (``native_combat.row_object``; the native roster holds no Python
+    object: Stage 3e Task 7); None for -1 or an object collected
+    mid-walk."""
+    return native_combat.row_object(handle) if handle >= 0 else None
 
 
 def _refused(refused) -> None:
@@ -357,7 +360,7 @@ def warp_refused(refused) -> None:
     for handle, why, not_stock in refused:
         _warp_refusals[why] += 1
         if why == "not_stock":
-            obj = native_combat._registry.get(not_stock)
+            obj = native_combat.row_object(not_stock)
             name = type(obj).__name__ if obj is not None else "?"
             native_combat._log_once(
                 ("warp-refusal", why, name),

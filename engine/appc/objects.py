@@ -83,15 +83,6 @@ class _ObjectNodeRef(_NodeStub):
         return "<_ObjectNodeRef %r>" % (owner.GetName() if owner else None)
 
 
-def _release_transform_slot(store, handle, nslot=None) -> None:
-    """Free an object's transform slot and its native combat mirror row.
-    Registered via weakref.finalize, so it runs on collection even when the
-    object is part of a cycle. Both are RECORDED, as one entry, and freed
-    at native_combat's next drain point (a kernel may be computing on them:
-    spec 2026-11-03-kernels-off-the-lock, ruling R2). Never raises."""
-    native_combat.defer_free(nslot, store, handle)
-
-
 _ISTYPEOF_CACHE: dict = {}
 
 
@@ -104,11 +95,19 @@ _is_type_of = getattr(_host_mod, "is_type_of", _is_type_of_stale)
 
 
 class ObjectClass(TGEventHandlerObject):
-    # Mirrored into the native combat row on every write (native_combat).
-    _radius = native_combat.NativeField(float)
-    _scale = native_combat.NativeField(float)
-    _hidden = native_combat.NativeField(bool)
-    _containing_set = native_combat.NativeRefField("Set")
+    # OWNED by the C++ mirror row (native App layer Stage 7b Task 3, spec
+    # 2026-11-18 §4; our design): the row is the only copy; a read is the
+    # row's float / bool (an int radius reads a float), a value the row
+    # cannot hold (a numeric string) raises TypeError at the assignment,
+    # counted (native_combat.setter_refusals). The setters coerce as before.
+    _radius = native_combat.OwnedScalar(float)
+    _scale = native_combat.OwnedScalar(float)
+    _hidden = native_combat.OwnedScalar(bool)
+    # OWNED by the row (native App layer Stage 7d Task 5; spec 2026-11-18-
+    # native-app-stage7d-set-membership-design.md section 2.5): the Set's
+    # handle, -1 for None, -2 for a referent the mirror cannot name (read
+    # back from `_containing_set_keep`). The set doors write it.
+    _containing_set = native_combat.OwnedRef("Set")
     # The hardpoint leaf (ShipClass sets it; articulation.leaf_for caches
     # it): a write marks the row for the part-slot resolution (native_combat
     # THE PENDING SET). Absent until written.
@@ -132,30 +131,42 @@ class ObjectClass(TGEventHandlerObject):
         # Transform lives in the TransformStore, not on the instance. The
         # handle is (index, generation); the generation makes a stale handle
         # fail loudly instead of reading whatever object recycled the index.
-        _store = get_store()
-        self._xform = _store.alloc()
-        # The native combat mirror row (engine/appc/native_combat.py). Freed
-        # by the same finalizer as the transform slot. A register that
-        # raises (a class hiding a mirrored field; off the main thread)
-        # frees the slot it was given, and the row if one was made before
-        # the raise: no finalizer exists yet to do it.
+        # The slot and the native combat mirror row (engine/appc/
+        # native_combat.py) are freed by ONE row token in this __dict__
+        # (native_combat.ROW_TOKEN; Stage 7e): made here with the slot,
+        # handle -1; the row's registration (now, or at configure() for an
+        # object built before it) sets its handle. When the __dict__ dies --
+        # by refcount or by a collection of the cycles these objects sit in
+        # (event handlers the event manager refers back to) -- the token's
+        # native dealloc records both, as one entry, for native_combat's
+        # next drain point (a kernel may be computing on them: spec
+        # 2026-11-03-kernels-off-the-lock, ruling R2). No Python runs there.
+        # At interpreter shutdown tokens still record, but nothing drains
+        # them: the process is ending.
+        #
+        # A SECOND __init__ on the same object (a mod class whose bases both
+        # chain here) keeps the object's token, slot and row (our design):
+        # replacing the token would free the live row and leak or strand a
+        # slot the row still names. Its position is not reset either.
+        d = self.__dict__
+        fresh = native_combat.ROW_TOKEN not in d or "_xform" not in d
+        if fresh:
+            self._xform = get_store().alloc()
+            d[native_combat.ROW_TOKEN] = \
+                native_combat.new_row_token(self._xform)
         try:
-            native_combat.register(self, "Object", finalize=False)
+            native_combat.register(self, "Object")
         except BaseException:
-            _release_transform_slot(_store, self._xform,
-                                    self.__dict__.get("_nslot"))
+            # A register that raises (a class hiding a mirrored field; off
+            # the main thread) frees the slot, and the row if one was made
+            # before the raise, now: the half-built object may stay
+            # reachable (the id registry holds it), so its death may never
+            # come. Dropping the token records the free. Only a token made
+            # by THIS call: a second __init__'s raise leaves the first
+            # one's row alone.
+            if fresh:
+                d.pop(native_combat.ROW_TOKEN, None)
             raise
-        # weakref.finalize, NOT __del__: ObjectClass instances sit in
-        # reference cycles (they are event handlers and the event manager
-        # holds refs back), and __del__ on a cycle member is unreliable.
-        self._xform_finalizer = weakref.finalize(
-            self, _release_transform_slot, _store, self._xform,
-            self.__dict__.get("_nslot"))
-        # Not atexit: at interpreter shutdown every still-live object's slot
-        # would otherwise be freed one call at a time into the native
-        # extension, in the least predictable part of teardown, for no
-        # benefit -- the process is going away and the store dies with it.
-        self._xform_finalizer.atexit = False
         self._containing_set = None
         # Set via SetDeleteMe(1); the host loop removes flagged objects from
         # their set each tick (BC's engine deletes delete-me-flagged objects).
@@ -653,8 +664,9 @@ class PhysicsObjectClass(ObjectClass):
     # is owned by its row (ShipClass._acceleration); any other physics
     # object never has one, and reads this class default.
     _acceleration = None
-    # GetMass: the native tractor force's input (tractor_force.h).
-    _mass = native_combat.NativeField(float)
+    # GetMass: the native tractor force's input (tractor_force.h). Owned
+    # by the row (Stage 7b Task 3), as SetStatic's flag below.
+    _mass = native_combat.OwnedScalar(float)
     # The native motion kernel's inputs (native motion phase 2): the
     # scripted spin a drifter flies (rebound by SetAngularVelocity), the
     # frame it was set in (absent until then: the row's default is
@@ -666,7 +678,7 @@ class PhysicsObjectClass(ObjectClass):
     # frame is an owned int that keeps its absent state (AngularSpaceField).
     _angular_velocity = native_combat.OwnedPoint(optional=True)
     _angular_space = native_combat.AngularSpaceField()
-    _static = native_combat.NativeField(bool)
+    _static = native_combat.OwnedScalar(bool)
 
     def __init__(self):
         super().__init__()
@@ -956,11 +968,11 @@ class DamageableObject(PhysicsObjectClass):
     _dead = native_combat.OwnedScalar(bool)
     _life_time = native_combat.OwnedScalar(float)
 
-    # The death splash (SetSplashDamage), mirrored with the hit's other
-    # inputs (native damage Task 4); ship_death reads it at delivery, in
-    # Python.
-    _splash_damage = native_combat.NativeField(float)
-    _splash_damage_radius = native_combat.NativeField(float)
+    # The death splash (SetSplashDamage), with the hit's other inputs
+    # (native damage Task 4); ship_death reads it at delivery, in Python.
+    # Owned by the row (Stage 7b Task 3).
+    _splash_damage = native_combat.OwnedScalar(float)
+    _splash_damage_radius = native_combat.OwnedScalar(float)
 
     def __init__(self):
         super().__init__()
@@ -1293,8 +1305,10 @@ class ObjectGroup(TGEventHandlerObject):
         self._mark_changed(None, set().union(*old.values()) if old else None)
 
     # ── ET_OBJECT_GROUP_CHANGED ──────────────────────────────────────────────
-    # Groups changed since the last tick boundary, in first-change order.
-    _changed: "list" = []
+    # Groups changed since the last tick boundary are queued, once each in
+    # first-change order, in the native tick queues
+    # (native/src/host/tick_queues.cc, Stage 8d); GameLoop.tick's drain
+    # posts each through _post_changed.
 
     def _mark_changed(self, name, flags=None) -> None:
         """Queue this group's ET_OBJECT_GROUP_CHANGED for the tick boundary
@@ -1313,29 +1327,26 @@ class ObjectGroup(TGEventHandlerObject):
             flags = self._event_flags.get(name, ()) if name is not None else ()
         if self.GROUP_CHANGED not in flags and self.GROUP_CHANGED not in self._default_flags:
             return
-        if not any(g is self for g in ObjectGroup._changed):
-            ObjectGroup._changed.append(self)
+        _host_mod.tickq_post_group(self)
 
-    @classmethod
-    def deliver_changes(cls) -> None:
-        """Post one ET_OBJECT_GROUP_CHANGED per group changed since the last
-        call (GameLoop.tick, after the AI window, where BC drained its event
-        queue). Destination = the group, as broadcast_membership. A handler's
-        own edits queue for the next boundary. Each post is isolated: a
-        handler failure must not stop the next group's event."""
-        if not cls._changed:
-            return
-        groups, cls._changed = cls._changed, []
+    @staticmethod
+    def _post_changed(group) -> None:
+        """Post one changed group's ET_OBJECT_GROUP_CHANGED: the per-group
+        body of the native drain (tick_queues.cc), which calls it for each
+        group changed since the last drain (GameLoop.tick, after the AI
+        window, where BC drained its event queue). Destination = the group,
+        as broadcast_membership. A handler's own edits queue for the next
+        drain. Each post is isolated: a handler failure must not stop the
+        next group's event."""
         import App
-        for group in groups:
-            evt = App.TGEvent_Create()
-            evt.SetEventType(App.ET_OBJECT_GROUP_CHANGED)
-            evt.SetDestination(group)
-            try:
-                App.g_kEventManager.AddEvent(evt)
-            except Exception:
-                App.g_kEventManager._log_broadcast_failure(
-                    "ObjectGroup changed -> %s" % type(group).__name__, evt)
+        evt = App.TGEvent_Create()
+        evt.SetEventType(App.ET_OBJECT_GROUP_CHANGED)
+        evt.SetDestination(group)
+        try:
+            App.g_kEventManager.AddEvent(evt)
+        except Exception:
+            App.g_kEventManager._log_broadcast_failure(
+                "ObjectGroup changed -> %s" % type(group).__name__, evt)
 
     def IsNameInGroup(self, name: str) -> int:
         return 1 if name in self._names else 0
@@ -1794,10 +1805,18 @@ def _release_attached_ids(objs) -> None:
     # tear down in __del__) register or unregister ids mid-copy, and the
     # snapshot raised "dictionary changed size during iteration". The copy
     # runs in C with no per-entry allocation, so no Python code runs in it.
+    from engine.appc.subsystems import ShipSubsystem
     for oid, o in ids._registry.copy().items():
         d = getattr(o, "__dict__", None)
-        if d is not None and (id(d.get("_parent_ship")) in gone
-                              or id(d.get("_anchor_obj")) in gone):
+        if d is None:
+            continue
+        # A subsystem's `_parent_ship` is row-owned (Stage 7b Task 2): not
+        # in the dict while the row lives, so read through the descriptor
+        # (None when never set). Anything else that names a ship there
+        # (ObjectEmitterProperty) keeps a plain attribute.
+        owner = (getattr(o, "_parent_ship", None)
+                 if isinstance(o, ShipSubsystem) else d.get("_parent_ship"))
+        if id(owner) in gone or id(d.get("_anchor_obj")) in gone:
             unregister(oid)
 
 

@@ -129,7 +129,6 @@ FIVE_B_NAMES = frozenset({
     (_NC, "_run_k1"),
     (_NC, "_k1_clocks"),
     (_NC, "now"),
-    (_NC, "fire_control_native"),
     (_NC, "drain"),
     (_NC, "_refresh_stale_launches"),
     (_NC, "resolve_stale_part_slots"),
@@ -222,7 +221,7 @@ if not _MEMOS_LIVE:
 #: TargetVisible gate's and subsystems_hidden's. ``hidden_belt_fill``
 #: (combat_field_counts) is a cache fill, not a fallback (PF12), so not here.
 B13_COUNTERS = frozenset({
-    "prescan_disabled", "prescan_pending", "prescan_system_row",
+    "prescan_pending", "prescan_system_row",
     "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
     "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
     "session_target_list", "target_visible_python",
@@ -360,7 +359,7 @@ def _retire():
         gc.collect()
     # Conditions that outlive the collection give their reference back now,
     # while the shared entry exists, and are told their finaliser has
-    # nothing left to do (as tests/unit/test_ai_sdk_scripts_differential.py's
+    # nothing left to do (as tests/unit/test_ai_sdk_scripts_vectors.py's
     # _retire_previous_side).
     mod = sys.modules.get("Conditions.ConditionIncomingTorps")
     if mod is not None:

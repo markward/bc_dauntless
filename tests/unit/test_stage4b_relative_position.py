@@ -39,7 +39,7 @@ _NAME = "GetRelativePositionInfo"
 _ID = "ShipClass.GetRelativePositionInfo"
 _BODY = oracle.ShipClass_GetRelativePositionInfo
 _NAN = float("nan")
-_MODES = ("configured", "preconfigure", "rowless", "mirror_off")
+_MODES = ("configured", "preconfigure", "rowless", "deferred")
 _EDGES = (0.0, -0.0, _NAN, -_NAN, math.inf, -math.inf, 5e-324, -5e-324,
           2.2250738585072014e-308, 1.7976931348623157e308, 1e-9, -1e-9,
           5e-10, 1e300, -1e6)
@@ -146,16 +146,19 @@ def _pose(ship, pos, rot=None):
 
 
 def _build(mode, monkeypatch, make):
-    if mode == "preconfigure":
-        monkeypatch.setattr(nc, "_enabled", False)
-        return make()
+    if mode in ("preconfigure", "deferred"):
+        nc._unconfigure()           # the autouse reset configures again
+        objs = make()
+        for o in objs:
+            assert "_nslot" not in o.__dict__     # deferred (Stage 7a D1)
+        if mode == "deferred":
+            nc.configure({})
+        return objs
     objs = make()
     if mode == "rowless":
         forget_row(*objs)
         for o in objs:
             assert "_nslot" not in o.__dict__
-    elif mode == "mirror_off":
-        monkeypatch.setattr(nc, "_enabled", False)
     return objs
 
 

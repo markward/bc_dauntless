@@ -199,7 +199,11 @@ def _pair_scene():
     return pSet, ships, check
 
 
-def test_a_quiet_tick_makes_one_store_call_and_reads_no_location(world, monkeypatch):
+def test_a_quiet_tick_reads_no_location_and_asks_the_store_from_c(world, monkeypatch):
+    """Native App layer Stage 8c (8c.3): the pass is one C entry that asks
+    the transform store itself, so neither the Python store wrapper's
+    proximity_report nor a location read is called on a quiet tick
+    (test_native_proximity_pass_quiet.py pins that no Python runs at all)."""
     _pSet, ships, check = _pair_scene()
     for k in range(3):
         check(ships[k], ships[k + 1], 10.0)
@@ -215,7 +219,7 @@ def test_a_quiet_tick_makes_one_store_call_and_reads_no_location(world, monkeypa
     planet.evaluate_proximity_checks()
     assert world == []
     assert reads == []
-    assert len(reports) == 2
+    assert reports == []
 
 
 def test_a_handler_moving_a_later_ship_inside_fires_it_in_the_same_pass(world, monkeypatch):

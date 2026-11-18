@@ -53,9 +53,16 @@ CASES = [
     ("float-object", lambda: ShipSubsystem("V"), "_radius", 1.5, object()),
     ("int", _ship, "_alert_level", 1, "x"),
     ("int64", _ship, "_alert_level", 1, 2 ** 63),
-    ("bool", _ship, "_stationary", True, _NoTruth()),
+    ("bool", _ship, "_use_target_offset", True, _NoTruth()),
+    ("int-stationary", _ship, "_stationary", 1, 1.5),
     ("opt-int", lambda: TorpedoSystem("V"), "_selected_slot", 1, "x"),
     ("truth", _ship, "_target", None, _NoTruth()),
+    # Stage 7c Task 2: the speed setpoint and the turn goal are owned and
+    # refuse what the row cannot hold (before, total encoders: [0]*6 / [0]).
+    ("speed-setpoint", _ship, "_speed_setpoint",
+     (1.0, TGPoint3(0.0, 1.0, 0.0), 0), "x"),
+    ("turn-goal", _ship, "_turn_goal",
+     [("loc", TGPoint3(1.0, 2.0, 3.0)), None], "x"),
     # Encoded NativeFields.
     ("index", lambda: PhaserSystem("V"), "_power_level", 1, 1.5),
     ("index-int64", lambda: PhaserSystem("V"), "_power_level", 1, 2 ** 63),
@@ -76,13 +83,14 @@ CASES = [
      [1, 2]),
     ("slot-map-bad-slot", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
      {"x": None}),
-    # Float lists: exactly a list of numbers.
-    ("float-list-tuple", lambda: ShieldSubsystem("V"), "_charge_per_second",
-     [1.0] * 6, (1.0,) * 6),
+    # Float lists: a list or tuple of numbers (owned since Stage 7b, so a
+    # read is a tuple and a tuple writes back; anything else is refused).
+    ("float-list-set", lambda: ShieldSubsystem("V"), "_charge_per_second",
+     [1.0] * 6, {1.0}),
     ("float-list-str", lambda: ShieldSubsystem("V"), "_charge_per_second",
      [1.0] * 6, ["x"] * 6),
-    ("has-shields-tuple", lambda: ShieldSubsystem("V"), "_max_shields",
-     [1.0] * 6, (1.0,) * 6),
+    ("has-shields-set", lambda: ShieldSubsystem("V"), "_max_shields",
+     [1.0] * 6, {1.0}),
     # Each _OwnedAggregate subclass.
     ("owned-float-list", lambda: ShieldSubsystem("V"), "_current_shields",
      [1.0] * 6, ["x"] * 6),
@@ -248,18 +256,17 @@ def test_set_at_without_a_row_stores_what_the_row_would_hold():
 @pytest.mark.parametrize("factory,name,value", [
     (lambda: WeaponSystem("V"), "_target", 5),
     (lambda: WeaponSystem("V"), "_target_offset", "x"),
-    (_ship, "_speed_setpoint", "x"),
-    (_ship, "_turn_goal", "x"),
-    (_ship, "_shield_hull_box", "x"),
     (_ship, "_target_subsystem", 5),
     (lambda: ShipSubsystem("V"), "_parent_ship", 5),
-], ids=["owned-ref", "owned-offset", "speed-setpoint", "turn-goal",
-        "hull-box", "ref", "parent-ref"])
+], ids=["owned-ref", "owned-offset", "ref", "parent-ref"])
 def test_total_encoders_accept_every_value(factory, name, value, row):
     """Descriptors whose encoding is total (an unnameable referent is -2, a
-    non-point offset is unset, a malformed goal or box is unrepresentable)
-    have no bad value: the write keeps the row (our design: their readers
-    already handle every value)."""
+    non-point offset is unset) have no bad value: the write keeps the row
+    (our design: their readers already handle every value). The hull box
+    left this list in Stage 7b Task 3: it is owned and refuses a malformed
+    box, counted (spec 2026-11-18 §5.2; test_stage7b_ship_object_fields).
+    The speed setpoint and the turn goal left it in Stage 7c (owned: they
+    refuse, CASES)."""
     obj = factory()
     _maybe_forget(row)
     h = obj.__dict__.get("_nslot")

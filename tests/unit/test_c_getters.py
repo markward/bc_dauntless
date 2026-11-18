@@ -698,9 +698,8 @@ def test_a_failed_install_does_not_free_a_reentrant_install():
 # `_dauntless_host.install_fixed_getter(cls, method, getter_id, doc)` puts on
 # `cls` a method_descriptor bound to one C function from method_getters.cc's
 # fixed table (spec 2026-11-15-native-app-stage4b-store-getters-design.md
-# §2.1). The table's test entries prove the mechanism: "_test_combat_enabled"
-# (METH_NOARGS) answers native_combat._enabled as combat_enabled() reads it,
-# "_test_echo_arg" (METH_O) answers (self, arg).
+# §2.1). The table's test entries prove the mechanism: "_test_shared_a"
+# (METH_NOARGS) answers self, "_test_echo_arg" (METH_O) answers (self, arg).
 
 def _fixed_class(monkeypatch, name, entries):
     """A test-local class the FIXED table names [(method, getter_id)]."""
@@ -713,15 +712,15 @@ def _fixed_class(monkeypatch, name, entries):
 def test_a_fixed_getter_is_a_real_method_descriptor():
     class C:
         pass
-    _h.install_fixed_getter(C, "M", "_test_combat_enabled", "Is it on.")
+    _h.install_fixed_getter(C, "M", "_test_shared_a", "Returns self.")
     d = C.__dict__["M"]
     assert type(d).__name__ == "method_descriptor"
-    assert d.__doc__ == "Is it on."
+    assert d.__doc__ == "Returns self."
     assert C.M.__name__ == "M"
     assert C.M.__qualname__.endswith("C.M")
     with pytest.raises(TypeError):
         C().M(1)
-    assert _h.method_getter_target(d) == (C, "M", "fixed:_test_combat_enabled")
+    assert _h.method_getter_target(d) == (C, "M", "fixed:_test_shared_a")
 
 
 def test_a_meth_o_fixed_getter_takes_one_argument():
@@ -747,10 +746,10 @@ def test_an_unknown_getter_id_raises_and_installs_nothing():
 
 @pytest.mark.parametrize("args", [
     (),
-    (object(), "M", "_test_combat_enabled", ""),
-    (int, 1, "_test_combat_enabled", ""),
+    (object(), "M", "_test_shared_a", ""),
+    (int, 1, "_test_shared_a", ""),
     (int, "M", 1, ""),
-    (int, "M", "_test_combat_enabled", None),
+    (int, "M", "_test_shared_a", None),
 ])
 def test_install_fixed_getter_bad_arguments_raise_type_error(args):
     with pytest.raises(TypeError):
@@ -758,41 +757,13 @@ def test_install_fixed_getter_bad_arguments_raise_type_error(args):
     assert "M" not in vars(int)
 
 
-def test_combat_enabled_reads_native_combat_enabled_at_call_time(monkeypatch):
-    from engine.appc import native_combat
-
-    class C:
-        pass
-    _h.install_fixed_getter(C, "M", "_test_combat_enabled", "")
-    o = C()
-    monkeypatch.setattr(native_combat, "_enabled", False)
-    assert o.M() is False
-    monkeypatch.setattr(native_combat, "_enabled", True)
-    assert o.M() is True
-    # Truthiness, as `if _enabled:` (never a value the engine writes).
-    monkeypatch.setattr(native_combat, "_enabled", 0)
-    assert o.M() is False
-    monkeypatch.setattr(native_combat, "_enabled", [1])
-    assert o.M() is True
-
-    class Raises:
-        def __bool__(self):
-            raise ZeroDivisionError("truth")
-    monkeypatch.setattr(native_combat, "_enabled", Raises())
-    with pytest.raises(ZeroDivisionError, match="truth"):
-        o.M()
-    monkeypatch.delattr(native_combat, "_enabled")
-    with pytest.raises(NameError, match="name '_enabled' is not defined"):
-        o.M()
-
-
 def test_install_all_checks_a_fixed_getter_and_records_it(monkeypatch):
     C = _fixed_class(monkeypatch, "_ProbeFixed",
-                     [("M", "_test_combat_enabled"), ("N", "_test_echo_arg")])
+                     [("M", "_test_shared_a"), ("N", "_test_echo_arg")])
     c_getters.install(C)
     c_getters.install_all()
     assert c_getters.INSTALLED == (
-        (C, "M", "fixed:_test_combat_enabled"),
+        (C, "M", "fixed:_test_shared_a"),
         (C, "N", "fixed:_test_echo_arg"))
     assert C().N(5)[1] == 5
 
@@ -818,7 +789,7 @@ def test_two_ids_sharing_one_c_function_are_told_apart(monkeypatch):
 
 def test_install_all_raises_for_a_fixed_row_that_is_a_python_function(monkeypatch):
     C = _fixed_class(monkeypatch, "_ProbeFixedPy",
-                     [("M", "_test_combat_enabled")])
+                     [("M", "_test_shared_a")])
     C.M = lambda self: True
     with pytest.raises(RuntimeError, match=r"_ProbeFixedPy.M \(function\)"):
         c_getters.install_all()
@@ -827,25 +798,25 @@ def test_install_all_raises_for_a_fixed_row_that_is_a_python_function(monkeypatc
 
 def test_install_all_raises_for_a_fixed_row_bound_to_another_function(monkeypatch):
     C = _fixed_class(monkeypatch, "_ProbeFixedOther",
-                     [("M", "_test_combat_enabled")])
+                     [("M", "_test_shared_a")])
     _h.install_fixed_getter(C, "M", "_test_echo_arg", "")
     with pytest.raises(RuntimeError,
                        match=r"_ProbeFixedOther.M \(reads fixed:_test_echo_arg\)"):
         c_getters.install_all()
     # A slot getter reading an attribute of the id's name is not it either.
-    _h.install_slot_getter(C, "M", "_test_combat_enabled", "")
+    _h.install_slot_getter(C, "M", "_test_shared_a", "")
     with pytest.raises(RuntimeError,
-                       match=r"_ProbeFixedOther.M \(reads _test_combat_enabled\)"):
+                       match=r"_ProbeFixedOther.M \(reads _test_shared_a\)"):
         c_getters.install_all()
 
 
 def test_install_all_raises_for_a_fixed_getter_installed_for_another_class(monkeypatch):
     C = _fixed_class(monkeypatch, "_ProbeFixedCopied",
-                     [("M", "_test_combat_enabled")])
+                     [("M", "_test_shared_a")])
 
     class Other:
         pass
-    _h.install_fixed_getter(Other, "M", "_test_combat_enabled", "")
+    _h.install_fixed_getter(Other, "M", "_test_shared_a", "")
     C.M = vars(Other)["M"]
     with pytest.raises(RuntimeError,
                        match=r"_ProbeFixedCopied.M \(installed as "):

@@ -304,8 +304,7 @@ def _first_difference(a, b):
 
 
 def test_native_equals_python_on_random_scripted_ships():
-    totals = {"native_calls": 0, "motion_warp_rows": 0, "turn_goal": 0,
-              "steered": 0}
+    totals = {"native_calls": 0, "motion_warp_rows": 0, "steered": 0}
     for seed in SEEDS:
         native, counts = _run(seed, False)
         python, p_counts = _run(seed, True)
@@ -318,15 +317,14 @@ def test_native_equals_python_on_random_scripted_ships():
         assert nc.audit_failures() == [], seed
         totals["native_calls"] += counts["native_calls"]
         totals["motion_warp_rows"] += counts["motion_warp_rows"]
-        totals["turn_goal"] += counts["motion_refusals"]["turn_goal"]
         # Ship-ticks a turn goal owned the setpoint at the end of.
         totals["steered"] += sum(1 for tick in native for r in tick
                                  if r[0] == "law" and r[-1])
     print("differential:", len(SEEDS), "seeds x", TICKS, "ticks x", SHIPS,
           "ships;", totals)
-    # Kernel M steered the turn goals itself: none was refused, and
-    # plenty were steered.
-    assert totals["turn_goal"] == 0
+    # Kernel M steered the turn goals itself: none was refused (no refusal
+    # of any reason, above; the turn_goal reason is gone since Stage 7c),
+    # and plenty were steered.
     assert totals["steered"] > 0
 
 

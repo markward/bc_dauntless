@@ -8,8 +8,9 @@ hit's object is no ShipClass (is_ship_class 0) or an input cannot be named
 natively; then the reference runs, and a fallback
 leaves nothing changed. An instance attribute shadowing a method the chain
 stands in for is not obeyed, on a hit or (Stage 3d §4.3, the Appc
-contract; it used to hand back) a condition write or DamageSystem. With the switch off nothing native
-runs. The bit-exact comparison is
+contract; it used to hand back) a condition write or DamageSystem. Before
+configure() every entry raises and nothing native runs (Stage 7a; there is
+no switch). The bit-exact comparison is
 tests/integration/test_native_damage_differential.py.
 """
 import pytest
@@ -71,13 +72,20 @@ def _hit(ship, damage=50.0):
                      bypass_shields=True)
 
 
-def test_off_nothing_native_runs():
+def test_unconfigured_nothing_native_runs():
+    """Before configure() (here the test-only _unconfigure) every entry
+    raises and nothing native runs: there is no switch-off Python body
+    (Stage 7a §2.4), and reset() keeps the mirror live (§2.3)."""
     ship = _ship()
-    _hit(ship)
-    ship.GetSensorSubsystem().SetCondition(10.0)
-    ship.DamageSystem(ship.GetHull(), 5.0)
+    nc._unconfigure()
+    for call in (lambda: _hit(ship),
+                 lambda: ship.GetSensorSubsystem().SetCondition(10.0),
+                 lambda: ship.DamageSystem(ship.GetHull(), 5.0)):
+        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+            call()
     assert nc.damage_counts() == dict.fromkeys(nc.damage_counts(), 0)
-    assert ship.GetHull().GetCondition() == 445.0
+    assert ship.GetHull().GetCondition() == 500.0
+    assert ship.GetSensorSubsystem().GetCondition() == 100.0
 
 
 def test_on_every_entry_point_runs_native():
@@ -416,8 +424,10 @@ def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
     nc.configure({})
-    sensor.__dict__["_position"] = "not a point"   # GetPosition() raises
     forget_row(sensor)
+    # Row-less (forget_row): the dict is the store, and only a value that
+    # bypassed the setter can be one.
+    sensor.__dict__["_position"] = "not a point"   # owned-guard: row-less; GetPosition() raises
     if python:          # the reference: the Python damage path
         from tests.helpers.k1_fight import refuse_native_damage
         refuse_native_damage(monkeypatch)

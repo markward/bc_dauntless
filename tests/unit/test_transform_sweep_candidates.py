@@ -15,7 +15,6 @@ from array import array
 
 import pytest
 
-from engine.appc.transform_store import PythonTransformStore
 
 try:
     import _dauntless_host as _h
@@ -30,16 +29,13 @@ def _native():
     return NativeTransformStore(_h)
 
 
-BACKENDS = [
-    pytest.param(PythonTransformStore, id="python"),
-    pytest.param(_native, id="native", marks=pytest.mark.skipif(
-        not _HAS_NATIVE, reason="native transform_sweep_candidates not built")),
-]
+pytestmark = pytest.mark.skipif(
+    not _HAS_NATIVE, reason="native transform_sweep_candidates not built")
 
 
-@pytest.fixture(params=BACKENDS)
-def store(request):
-    return request.param()
+@pytest.fixture
+def store():
+    return _native()
 
 
 def _pack(torps, ships):

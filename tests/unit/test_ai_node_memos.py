@@ -11,8 +11,7 @@ address-equal plus key-equal with no Python run. `_evalfn_cache` and
 `_preprocess_arity_cache` are views of the row: a read returns
 `(fn, key tuple, status)` / `(inst, method str, arity)` or raises
 AttributeError; a write takes the whole tuple, and a key that is not all
-exact ints within int64 stores no entry (P14). Both walkers write through
-the views, so they agree.
+exact ints within int64 stores no entry (P14).
 
 The SelectTarget gate (R14) reads the instance's class flag
 (`ain_pre_inst_damage_event`): 0, the type answers DamageEvent with nothing
@@ -21,7 +20,12 @@ DamageEvent as a plain function, the gate runs until the init sentinel reads
 true and then latches (`ain_select_latched`) until the instance is replaced;
 2, the type's attributes come from a `__getattr__` / `__getattribute__`
 override (the engine's `_AIScriptInstance`), so the walk asks Python every
-visit, as the oracle does (Task 3 review i1).
+visit, as the retired walker oracle did (Task 3 review i1).
+
+Two walker-vs-walker comparisons that pinned no concrete value are held to
+the value both walkers agreed on when it was recorded (native App layer
+Stage 7c, spec §10.3 step 3;
+``tests/fixtures/ai_walk_vectors/test_ai_node_memos/``).
 """
 import gc
 import inspect
@@ -41,7 +45,7 @@ from engine.appc.ai import (ConditionalAI, PreprocessingAI,
 from engine.appc.ai_driver import US_ACTIVE, US_DORMANT
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
-from tests.helpers import ai_walker_oracle as oracle
+from tests.helpers import ai_walk_vectors as awv
 
 
 def slot(o) -> int:
@@ -61,15 +65,6 @@ def _isolate():
     App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
-@pytest.fixture(params=["python", "native"])
-def walker(request, monkeypatch):
-    """The frozen Python walker (tests/helpers/ai_walker_oracle.py,
-    installed over ai_driver) or the native one (aitree.cc)."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
-    return request.param
-
-
 # ── the EvalFunc memo (R8) ───────────────────────────────────────────────────
 
 class _Counted:
@@ -80,6 +75,7 @@ class _Counted:
     def __init__(self, answer=US_ACTIVE):
         self.calls = 0
         self.answer = answer
+        self.args = []
 
     @staticmethod
     def _pure(*statuses):
@@ -95,6 +91,7 @@ class _Counted:
 
     def __call__(self, *statuses):
         self.calls += 1
+        self.args.append(statuses)
         return self.answer
 
 
@@ -120,7 +117,7 @@ def test_the_counted_evalfunc_is_memoisable():
     assert ai_driver._memoisable_evalfunc(_Counted())
 
 
-def test_a_memo_hit_calls_the_evalfunc_once(walker):
+def test_a_memo_hit_calls_the_evalfunc_once():
     f = _Counted()
     c = _conditional([_cond(1)], f)
     for _ in range(5):
@@ -185,28 +182,33 @@ def test_native_misses_write_the_rows_without_the_descriptors():
     assert "engine.appc.native_combat" not in mods, mods
 
 
-def test_both_walkers_keep_the_same_entries(monkeypatch):
-    """The native walk writes the row in C; the oracle through the views:
-    the same sequence leaves the same entries."""
-    def run():
-        f = _Counted()
-        t, u = _cond(1), _cond(2)
-        c = _conditional([t, u], f)
-        views = []
-        for status in (1, 0, True, 0, 5):
-            t._status = status
-            _refresh(c)
-            views.append(getattr(c, "_evalfn_cache", None))
-        return f.calls, [None if v is None else v[1:] for v in views]
-    native = run()
-    with monkeypatch.context() as mp:
-        oracle.install(mp)
-        python = run()
-    assert native == python
-    assert native[1][2] is None and native[1][3] == ((0, 2), US_ACTIVE)
+def _memo_entries_run():
+    """The EvalFunc memo's entries over a status sequence: (EvalFunc calls,
+    each refresh's memo key and result). Exact ints only: a bool status
+    (P14's no-entry today) becomes ``int(True)`` in Stage 7c by design
+    (spec §9 trap 4, §11.1), so it stays out of this recorded sequence; its
+    behaviour is pinned by unit tests (test_a_non_int_key_stores_no_entry,
+    and Stage 7c Task 3's)."""
+    f = _Counted()
+    t, u = _cond(1), _cond(2)
+    c = _conditional([t, u], f)
+    views = []
+    for status in (1, 0, 0, 5):
+        t._status = status
+        _refresh(c)
+        views.append(getattr(c, "_evalfn_cache", None))
+    return f.calls, [None if v is None else v[1:] for v in views]
 
 
-def test_a_new_evalfunc_misses(walker):
+def test_both_walkers_keep_the_same_entries():
+    """The native walk writes the row in C: the sequence leaves the entries
+    the oracle's views left (its recorded value vector, Stage 7c)."""
+    native = _memo_entries_run()
+    assert native[1][1] == native[1][2] == ((0, 2), US_ACTIVE)
+    awv.value_case(native)
+
+
+def test_a_new_evalfunc_misses():
     f, g = _Counted(), _Counted(US_DORMANT)
     c = _conditional([_cond(1)], f)
     _refresh(c)
@@ -218,7 +220,7 @@ def test_a_new_evalfunc_misses(walker):
     assert c._status == US_DORMANT
 
 
-def test_a_changed_status_misses(walker):
+def test_a_changed_status_misses():
     f = _Counted()
     t = _cond(1)
     c = _conditional([t], f)
@@ -230,7 +232,7 @@ def test_a_changed_status_misses(walker):
     assert c._evalfn_cache[1] == (0,)
 
 
-def test_the_view_reads_back_fn_key_status(walker):
+def test_the_view_reads_back_fn_key_status():
     f = _Counted()
     c = _conditional([_cond(1), _cond(-7)], f)
     with pytest.raises(AttributeError):
@@ -243,31 +245,47 @@ def test_the_view_reads_back_fn_key_status(walker):
     assert read(c, "ain_memo_fn_addr") == id(f)
     assert read(c, "ain_memo_key") == [1, -7]
     assert read(c, "ain_memo_status") == US_ACTIVE
-    assert "_evalfn_cache" not in c.__dict__            # the row owns it
+    assert "_evalfn_cache" not in c.__dict__            # owned-guard: the row owns it
     assert c.__dict__["_evalfn_cache_keep"] is f
 
 
-@pytest.mark.parametrize("value", [True, 1.5, 2 ** 70])
-def test_a_non_int_key_stores_no_entry(walker, value):                # P14
+def test_a_bool_status_is_its_int_in_the_key():
+    """Stage 7c Task 3 (spec §9 trap 4, §11.1; the Task 1 ruling I2): a
+    condition's `_status` is OwnedScalar(int), so a bool stores int(True)
+    and the key holds the int: P14's "a bool status writes no memo" is
+    gone by design. The status reads 1 and the entry is kept."""
     f = _Counted()
     t = _cond(0)
     c = _conditional([t], f)
     _refresh(c)
+    t._status = True
+    assert t._status == 1 and type(t._status) is int
+    _refresh(c)
+    assert f.calls == 2 and f.args[-1] == (1,)
+    assert type(f.args[-1][0]) is int
+    assert c._evalfn_cache[1] == (1,)
     assert read(c, "ain_memo_set") == 1
-    t._status = value
     _refresh(c)
-    assert f.calls == 2
-    # The write of an entry whose key the row cannot hold leaves no entry:
-    # the previous one is gone too, as the dict write replaced it.
-    with pytest.raises(AttributeError):
-        c._evalfn_cache
-    assert read(c, "ain_memo_set") == 0
-    assert "_evalfn_cache_keep" not in c.__dict__
-    _refresh(c)
-    assert f.calls == 3
+    assert f.calls == 2                         # a hit on (1,)
 
 
-def test_a_status_the_row_cannot_hold_stores_no_entry(walker):
+@pytest.mark.parametrize("value", [1.5, 2 ** 70])
+def test_a_status_the_row_cannot_hold_is_refused(value):
+    """A status int() would lose (a fraction, past int64) is refused at the
+    write (TypeError, counted), so no key can hold it: the memo is
+    untouched."""
+    f = _Counted()
+    t = _cond(0)
+    c = _conditional([t], f)
+    _refresh(c)
+    with pytest.raises(TypeError):
+        t._status = value
+    assert t._status == 0
+    _refresh(c)
+    assert f.calls == 1 and c._evalfn_cache[1] == (0,)
+
+
+def test_a_status_the_row_cannot_hold_stores_no_entry():
     # _eval_conditional itself: the refresh would then refuse the status
     # as `_status` (an owned int64), after the memo write.
     f = _Counted(2 ** 70)
@@ -280,7 +298,7 @@ def test_a_status_the_row_cannot_hold_stores_no_entry(walker):
     assert read(c, "ain_memo_set") == 0
 
 
-def test_the_memo_keeps_its_function_alive(walker):
+def test_the_memo_keeps_its_function_alive():
     f, other = _Counted(), _Counted(US_DORMANT)
     c = _conditional([_cond(1)], f)
     _refresh(c)
@@ -309,13 +327,13 @@ def test_a_memo_write_must_be_a_triple():
 
 
 def test_a_memo_written_before_configure_moves_into_the_row():
-    native_combat.reset()
+    native_combat._unconfigure()
     f = _Counted()
     c = ConditionalAI()
     c._evalfn_cache = (f, (3, 4), US_ACTIVE)
-    assert c.__dict__["_evalfn_cache"] == (f, (3, 4), US_ACTIVE)
+    assert c.__dict__["_evalfn_cache"] == (f, (3, 4), US_ACTIVE)  # owned-guard: row-less: the dict
     native_combat.configure({})
-    assert "_evalfn_cache" not in c.__dict__
+    assert "_evalfn_cache" not in c.__dict__  # owned-guard: the owned invariant
     assert read(c, "ain_memo_key") == [3, 4]
     assert c._evalfn_cache == (f, (3, 4), US_ACTIVE)
     assert c.__dict__["_evalfn_cache_keep"] is f
@@ -326,7 +344,7 @@ def test_forget_rows_hands_the_memo_back():
     c = ConditionalAI()
     c._evalfn_cache = (f, (1,), US_DORMANT)
     native_combat.forget_rows()
-    assert c.__dict__["_evalfn_cache"] == (f, (1,), US_DORMANT)
+    assert c.__dict__["_evalfn_cache"] == (f, (1,), US_DORMANT)  # owned-guard: row-less: the dict
     assert "_evalfn_cache_keep" not in c.__dict__
     assert c._evalfn_cache[0] is f
 
@@ -380,7 +398,7 @@ def _bare_pre(inst=None, method="Update"):
     return pre
 
 
-def test_arity_hit_after_one_probe(walker, monkeypatch):
+def test_arity_hit_after_one_probe(monkeypatch):
     pre = _bare_pre()
     seen = _counting_signature(monkeypatch)
     for t in range(5):
@@ -393,10 +411,10 @@ def test_arity_hit_after_one_probe(walker, monkeypatch):
     assert read(pre, "ain_arity_inst_addr") == id(pre._preprocessing_instance)
     assert read(pre, "ain_arity_method_id") == read(pre, "ain_pre_method_id")
     assert read(pre, "ain_arity") == 1
-    assert "_preprocess_arity_cache" not in pre.__dict__
+    assert "_preprocess_arity_cache" not in pre.__dict__  # owned-guard: the owned invariant
 
 
-def test_arity_misses_on_a_new_instance_or_method(walker, monkeypatch):
+def test_arity_misses_on_a_new_instance_or_method(monkeypatch):
     pre = _bare_pre()
     seen = _counting_signature(monkeypatch)
     ai_driver.tick_ai(pre, 0.0)
@@ -431,14 +449,13 @@ class _RebindProbe:
         return 0
 
 
-def test_a_method_rebound_mid_visit_misses_the_arity_cache(walker,
-                                                           monkeypatch):
+def test_a_method_rebound_mid_visit_misses_the_arity_cache(monkeypatch):
     """The visit's `method` is read before the SelectTarget gate, and the
     gate runs Python (the init) that may rebind `_preprocessing_method`.
     The arity test compares the cache with the LOCAL method, as the oracle
-    does, never with the mirrored one: here the cache holds "Other" (arity
+    did, never with the mirrored one: here the cache holds "Other" (arity
     0), the visit's method is "Update", and the init rebinds the node back
-    to "Other" mid-visit. Both walkers miss, probe Update and call it with
+    to "Other" mid-visit. The walk misses, probes Update and calls it with
     its deadline (fix round 1 of Task 4, review Important)."""
     pre = PreprocessingAI()
     inst = _RebindProbe()
@@ -457,7 +474,7 @@ def test_a_method_rebound_mid_visit_misses_the_arity_cache(walker,
     assert inst.seen == [("Other",), ("Update", 2.0)]
 
 
-def test_the_arity_cache_keeps_its_instance_alive(walker):
+def test_the_arity_cache_keeps_its_instance_alive():
     pre = _bare_pre()
     ai_driver.tick_ai(pre, 0.0)
     r = weakref.ref(pre._preprocessing_instance)
@@ -491,7 +508,7 @@ def test_forget_rows_hands_the_arity_cache_back():
     inst = _Inst()
     pre._preprocess_arity_cache = (inst, "Update", 1)
     native_combat.forget_rows()
-    assert pre.__dict__["_preprocess_arity_cache"] == (inst, "Update", 1)
+    assert pre.__dict__["_preprocess_arity_cache"] == (inst, "Update", 1)  # owned-guard: row-less: the dict
     assert "_preprocess_arity_cache_keep" not in pre.__dict__
 
 
@@ -639,15 +656,13 @@ def _script_instance_run(monkeypatch, n):
 
 def test_a_script_instance_asks_python_every_visit_in_both_walkers(
         monkeypatch):                                         # review i1
-    with monkeypatch.context() as mp:
-        oracle.install(mp)
-        _pre, py_calls, py_statuses = _script_instance_run(mp, 5)
-    App.g_kSetManager._sets.clear()
+    """The walk asks Python every visit, as the oracle did: the calls and
+    the statuses are held to the value both walkers agreed on (Stage 7c)."""
     pre, calls, statuses = _script_instance_run(monkeypatch, 5)
     assert read(pre, "ain_pre_inst_damage_event") == 2
-    assert len(py_calls) == 5
-    assert len(calls) == len(py_calls) and statuses == py_statuses
+    assert len(calls) == 5
     assert read(pre, "ain_select_latched") == 0
+    awv.value_case((len(calls), statuses))
 
 
 def test_a_stock_select_target_gets_the_class_flag_and_latches(monkeypatch):

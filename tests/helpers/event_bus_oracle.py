@@ -21,7 +21,8 @@ bus), ``TGEventHandlerObject_Cast`` (a cast), and ``_HandlerList`` (a data
 type: the tables hold the real one; a copy below is installed only if events
 no longer defines it).
 
-EVOLUTION RULE (as tests/helpers/ai_walker_oracle.py): a change to the bus's
+EVOLUTION RULE (as the AI walker oracle's was, until Stage 7c retired it for
+recorded vectors): a change to the bus's
 BEHAVIOUR changes this oracle in the same commit. A PORT never edits an oracle
 body: when a Stage 4d task replaces a body with C, or turns it into a thin
 call into C, it adds the body's ``"Owner.attr"`` to :data:`PORTED` (so

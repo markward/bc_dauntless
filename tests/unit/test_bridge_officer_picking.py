@@ -8,6 +8,7 @@ import types
 
 import pytest
 
+from engine.appc.sets import SetManager
 from engine.ui import bridge_officer_picking as bop
 from engine.ui import crew_menu_hotkeys
 
@@ -48,6 +49,15 @@ class _FakeCamera:
                 bop.math.radians(60.0))
 
 
+class _SetManager(SetManager):
+    """A SetManager (the proximity pass reads its _set_dict; spec risk 5)
+    whose GetSet is the test's."""
+
+    def __init__(self, get_set):
+        super().__init__()
+        self.GetSet = get_set
+
+
 def _install_fake_app(monkeypatch, officers):
     """officers: char_name -> _FakeOfficer (or absent => GetObject returns None).
     TGL GetString is identity (label == key)."""
@@ -58,8 +68,8 @@ def _install_fake_app(monkeypatch, officers):
             return key
 
     app = types.ModuleType("App")
-    app.g_kSetManager = types.SimpleNamespace(
-        GetSet=lambda name: bridge if name == "bridge" else None)
+    app.g_kSetManager = _SetManager(
+        lambda name: bridge if name == "bridge" else None)
     app.g_kLocalizationManager = types.SimpleNamespace(
         Load=lambda path: _DB(), Unload=lambda db: None)
     app.CharacterClass_GetObject = lambda b, name: officers.get(name)
@@ -145,7 +155,7 @@ def test_no_guest_aboard_leaves_picking_to_the_stations(monkeypatch):
 
 def test_no_bridge_set_returns_none(monkeypatch):
     app = types.ModuleType("App")
-    app.g_kSetManager = types.SimpleNamespace(GetSet=lambda name: None)
+    app.g_kSetManager = _SetManager(lambda name: None)
     monkeypatch.setitem(sys.modules, "App", app)
     r = _FakeRenderer({7: (0.0, 5.0, 0.0)})
     assert bop.pick(_FakeHost(), r, _FakeCamera()) is None

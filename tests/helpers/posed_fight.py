@@ -241,6 +241,8 @@ class PosedFight:
         seed_every_rng(0)
         headless_mission.clear_in_flight()
         isolate_fight_audio(mp)
+        # Live before the load, as production (setup_sdk, Stage 7a).
+        nc.configure(env)
         headless_mission.load("engine.dev_missions.combat_stress")
         host_loop._reset_sensor_state()
         self.player = App.Game_GetCurrentPlayer()
@@ -280,11 +282,9 @@ class PosedFight:
         swing.SetTarget(self.foe(face_rng, swing))
         # The frozen rule, as the scene's recorded rows below use: a golden
         # scene (tools/golden_ab.py compares it with the base) stays as it
-        # was. The native row cannot be read here: nc.reset() above left the
-        # mirror off, so this SetTarget's has_target push is dropped
-        # (NativeField.__set__ pushes only while the mirror is live); the
-        # resync at nc.configure below pushes it. The native check follows
-        # that configure.
+        # was. The native row is checked after the setup below (the mirror
+        # is live from the configure above, so this SetTarget already
+        # pushed has_target).
         assert oracle_articulation.state_for(swing) == "red"
         # A Galaxy whose phaser banks ride parts forced by name (the SPV's
         # force_state_poses + SetPhysicalParent; module docstring): K2
@@ -337,11 +337,10 @@ class PosedFight:
         if setup is not None:
             setup(self, mp)
         step_memo.forget()
-        nc.configure(env)
         assert nc._enabled
-        # The native rule's NPC input for the swinging Bird of Prey, now the
-        # configure's resync has pushed it: it has a target (red). A read,
-        # in both arms; no row records it.
+        # The native rule's NPC input for the swinging Bird of Prey, pushed
+        # by its SetTarget above: it has a target (red). A read, in both
+        # arms; no row records it.
         assert _h.combat_dump(swing.__dict__["_nslot"])["has_target"] == 1
         if env is ORACLE:
             install_oracles(mp)
@@ -823,6 +822,12 @@ class PosedFight:
         instances = (None if self.session is None
                      else self.session.ship_instances)
         p_op = 0.08 * ticks_per_frame
+        # The fight's damage only: since Stage 7a the mirror is live through
+        # the load (configure before the load, as production), so the load's
+        # and the realize's own condition writes count natively in both
+        # arms. The oracle arm's claim ("the native chain did nothing") is
+        # about the fight, after install_oracles.
+        dmg_base = nc.damage_counts()
         while self.tick < ticks:
             if rng.random() < p_op:
                 self.op(rng)
@@ -859,7 +864,8 @@ class PosedFight:
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k2_open()
         self.counts = nc.counts()
-        self.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         return self
 
 

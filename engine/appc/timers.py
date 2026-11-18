@@ -1,48 +1,44 @@
-import gc
+import _dauntless_host as _h
 
 from engine.appc import c_getters as _c_getters
 from engine.core.ids import TGObject
 from engine.core.ids import hold_weakly as _hold_weakly
 from engine.appc.events import TGEvent, TGEventManager
 
+# Native App layer Stage 8a (spec docs/superpowers/specs/2026-11-18-native-
+# app-stage8-timers-timeslice-proximity-design.md §3.1): a timer's numbers
+# are a native record and a manager's timers a native table, stepped by a C
+# walk (native/src/host/timer_bindings.h). The SDK methods are C method
+# descriptors (engine/appc/c_getters.py, _timers()); the frozen Python
+# bodies they replaced (the oracle, retired at Stage 8.end) live on as
+# recorded vectors (tests/fixtures/timer_vectors.json.gz), which
+# tests/unit/test_timer_differential.py replays.
+
+
+def _record_field(name: str, doc: str) -> property:
+    return property(lambda self: getattr(self._trec, name), doc=doc)
+
 
 class TGTimer(TGObject):
     def __init__(self):
         super().__init__()
         # Held weakly, like TGEvent: a pending timer is kept alive by its
-        # manager's _timers dict, which also drops it once it has fired, so
-        # a fired timer nothing else holds is freed and leaves the registry.
-        # Held strongly, every timer ever fired (ConditionTimer, sequence
-        # step timers, HelmMenuHandlers.ShipIdentified) stayed registered for
-        # the session. Nothing in the SDK looks a timer up by id: DeleteTimer
-        # and RemoveTimer work on the manager's dict.
+        # manager's table, which also drops it once it has fired, so a fired
+        # timer nothing else holds is freed and leaves the registry. Held
+        # strongly, every timer ever fired (ConditionTimer, sequence step
+        # timers, HelmMenuHandlers.ShipIdentified) stayed registered for the
+        # session. Nothing in the SDK looks a timer up by id: DeleteTimer and
+        # RemoveTimer work on the manager's table.
         _hold_weakly(self)
-        self._start: float = 0.0
-        self._delay: float = -1.0
-        self._duration: float = -1.0
+        # The numbers (start, delay, duration, next fire, done): a non-GC
+        # native record. The event is NOT in it: a plain attribute, so the
+        # collector sees the cycle timer -> event -> destination wrapper ->
+        # SDK condition -> pTimer (our design).
+        self._trec = _h.timer_record()
         self._event: TGEvent | None = None
-        self._next_fire: float = 0.0
-        self._done: bool = False
-        self._fire_pending: bool = False
 
-    def SetTimerStart(self, start: float) -> None:
-        self._start = start
-        self._next_fire = start
-
-    def GetTimerStart(self) -> float:
-        return self._start
-
-    def SetDelay(self, delay: float) -> None:
-        self._delay = delay
-
-    def GetDelay(self) -> float:
-        return self._delay
-
-    def SetDuration(self, duration: float) -> None:
-        self._duration = duration
-
-    def GetDuration(self) -> float:
-        return self._duration
+    # SetTimerStart / GetTimerStart / SetDelay / GetDelay / SetDuration /
+    # GetDuration are C method descriptors: engine/appc/c_getters.py.
 
     def SetEvent(self, event: TGEvent) -> None:
         self._event = event
@@ -50,19 +46,20 @@ class TGTimer(TGObject):
     def GetEvent(self) -> TGEvent | None:
         return self._event
 
-    def _advance(self, abs_time: float) -> None:
-        """Fire if abs_time has reached or passed _next_fire."""
-        if self._done:
-            return
-        while abs_time >= self._next_fire:
-            self._fire_pending = True
-            if self._delay <= 0:
-                self._done = True
-                return
-            self._next_fire += self._delay
-        # _duration > 0: stop when total manager time reaches the duration limit
-        if self._duration > 0 and abs_time >= self._duration:
-            self._done = True
+    # Tests only: the record's numbers (no engine code reads them).
+    _start = _record_field("start", "SetTimerStart's value (tests only).")
+    _delay = _record_field("delay", "SetDelay's value (tests only).")
+    _duration = _record_field("duration", "SetDuration's value (tests only).")
+    _next_fire = _record_field("next_fire", "When it next fires (tests only).")
+    _done = _record_field("done", "Finished; sticky (tests only).")
+
+    def __reduce_ex__(self, protocol):
+        # A shallow copy would share one native record between two timers;
+        # nothing in production pickles a timer (save_load.py is JSON). Its
+        # pickling comes with the save system (spec §2 rulings).
+        raise TypeError(
+            "a TGTimer cannot be copied or pickled: its numbers are a native "
+            "record (the save system will add TGTimer pickling)")
 
 
 def TGTimer_Create() -> TGTimer:
@@ -72,54 +69,33 @@ def TGTimer_Create() -> TGTimer:
 class TGTimerManager:
     def __init__(self, event_manager: TGEventManager):
         self._event_manager = event_manager
-        self._timers: dict[int, TGTimer] = {}
-        self._time: float = 0.0
+        # The timers {obj_id: TGTimer} in insertion order, and the clock:
+        # native, GC-tracked (it traverses the timers it holds).
+        self._timer_table = _h.timer_table()
 
-    # get_time is a C method descriptor: engine/appc/c_getters.py.
+    # AddTimer / RemoveTimer / DeleteTimer / tick / get_time are C method
+    # descriptors: engine/appc/c_getters.py.
 
-    def AddTimer(self, timer: TGTimer) -> int:
-        """Returns the timer's object id. Conditions/ConditionAttacked.py:105
-        keys its forgiveness timers on this return value and deletes them
-        through DeleteTimer(id); a None return silently disabled cancel."""
-        timer._fire_pending = False
-        self._timers[timer.GetObjID()] = timer
-        return timer.GetObjID()
+    @property
+    def _timers(self):
+        """A live read view of the timers: len, iteration over the ids,
+        ``[]``, ``get``, ``keys`` / ``values`` / ``items`` (lists), ``in``
+        and ``==``. ``clear()`` empties the table; any other mutation raises
+        TypeError (AddTimer / RemoveTimer / DeleteTimer change it)."""
+        return self._timer_table
 
-    def RemoveTimer(self, timer: "TGTimer | int") -> None:
-        # Real Appc's RemoveTimer accepts either a TGTimer object or its
-        # GetObjID() int. Conditions/ConditionTimer.py:73 -- the only SDK call
-        # site -- passes the int; internal engine callers pass the object.
-        obj_id = timer if isinstance(timer, int) else timer.GetObjID()
-        self._timers.pop(obj_id, None)
+    @property
+    def _time(self) -> float:
+        """The clock, in seconds (settable: mission resets write it)."""
+        return self._timer_table.time
 
-    def DeleteTimer(self, obj_id: int) -> None:
-        self._timers.pop(obj_id, None)
+    @_time.setter
+    def _time(self, value) -> None:
+        self._timer_table.time = value
 
-    def tick(self, delta: float) -> None:
-        self._time += delta
-        # SDK ConditionTimer.__del__ calls DeleteTimer, and cyclic GC can
-        # run it in the middle of list(items()), which builds a 2-tuple per
-        # timer ("dictionary changed size during iteration"; dict.copy()
-        # races the same way on CPython 3.11). So the snapshot is taken with
-        # the collector paused (platform). The walk itself is today's: every
-        # timer in the snapshot is stepped, including one an earlier timer's
-        # handler deleted this tick (SDK-visible order; like for like).
-        timers = self._timers
-        was = gc.isenabled()
-        gc.disable()
-        try:
-            snapshot = list(timers.items())
-        finally:
-            if was:
-                gc.enable()
-        for obj_id, timer in snapshot:
-            timer._fire_pending = False
-            timer._advance(self._time)
-            if timer._fire_pending and timer._event is not None:
-                self._event_manager.AddEvent(timer._event)
-            if timer._done:
-                self._timers.pop(obj_id, None)
 
+# The table's methods for TGTimer, from the moment the class exists.
+_c_getters.install(TGTimer)
 
 # The table's getters for TGTimerManager, from the moment the class exists (Stage 4a).
 _c_getters.install(TGTimerManager)

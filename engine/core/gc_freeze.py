@@ -63,12 +63,17 @@ sweep and before ``sim.reconcile``, so ``session.ship_instances`` and
 tree leaves as a cycle. A replaced AI tree itself is released by refcount at
 ``SetAI``/``ClearAI`` (ai_teardown), so a refreeze does not pin it. What is
 held is bounded: the load-time heap plus what was alive at each of at most
-``REFREEZE_CAP`` refreezes. Held objects' ``weakref.finalize`` callbacks
-(native-mirror frees) fire at the thaw. What relies on mid-mission cyclic
-collection: the transform-slot and native-row finalizers (objects.py,
-native_combat.py) and the hum finalizer (hum_allocator.py, now also covered
-by dirty marks). Before the load freeze those frees waited for a gen-2 pass
-(30-80 s); for held objects they now wait for the next teardown.
+``REFREEZE_CAP`` refreezes. Held objects' row tokens (native-mirror frees; Stage 7e: native, untracked,
+no ``weakref.finalize``) record their free when the object's ``__dict__``
+dies, which a held cycle delays to the thaw. What relies on mid-mission
+cyclic collection: that death of the cycles ships, handlers and AI trees sit
+in (the token then records the transform-slot and native-row free in one
+native entry, freed at the next drain) and the hum finalizer
+(hum_allocator.py, now also covered by dirty marks). Before the load freeze
+those frees waited for a gen-2 pass (30-80 s); for held objects they now
+wait for the next teardown. A refreeze holds the tokens of what it pins and
+nothing else of the rows' bookkeeping: a row costs one tracked object (its
+table weakref) beyond the object.
 
 Armed only by ``engine.host_loop.run()`` outside pytest: the suite never runs
 frozen (docs/reference/architecture/test-suite-memory.md).

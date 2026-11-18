@@ -22,7 +22,7 @@ from engine.appc import projectiles, torpedo_scan
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
-from engine.appc.transform_store import PythonTransformStore, get_store
+from engine.appc.transform_store import NativeTransformStore
 
 try:
     import _dauntless_host as _h
@@ -35,19 +35,19 @@ SET = 7
 
 
 def _python_scan():
-    store = PythonTransformStore()
+    store = NativeTransformStore(_h)
     return torpedo_scan.PythonTorpedoScan(store), store
 
 
 def _native_scan():
-    from engine.appc.transform_store import NativeTransformStore
     scan = torpedo_scan.NativeTorpedoScan(_h)
     scan.clear()
     return scan, NativeTransformStore(_h)
 
 
 BACKENDS = [
-    pytest.param(_python_scan, id="python"),
+    pytest.param(_python_scan, id="python", marks=pytest.mark.skipif(
+        not _HAS_NATIVE, reason="native transform store not built")),
     pytest.param(_native_scan, id="native", marks=pytest.mark.skipif(
         not _HAS_NATIVE, reason="native torpedo_scan bindings not built")),
 ]
@@ -304,10 +304,7 @@ def test_the_backend_follows_the_transform_store():
     # Rows hold transform handles, so the table must index the same store
     # every ObjectClass allocates from.
     scan = torpedo_scan.get_scan()
-    if isinstance(get_store(), PythonTransformStore):
-        assert isinstance(scan, torpedo_scan.PythonTorpedoScan)
-    else:
-        assert isinstance(scan, torpedo_scan.NativeTorpedoScan)
+    assert isinstance(scan, torpedo_scan.NativeTorpedoScan)
 
 
 def test_scan_table_does_no_import_per_call():

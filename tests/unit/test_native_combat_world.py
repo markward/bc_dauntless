@@ -387,13 +387,18 @@ def _build_world(tag):
 
 def _normalised(world):
     world = dict(world)
+    from engine.appc.ships import ShipClass
     for n, o in list(world.items()):          # the ships' own subsystems
+        if not isinstance(o, ShipClass):
+            continue
         for field in ("_sensor_subsystem", "_cloaking_subsystem", "_hull",
                       "_shield_subsystem", *_SYSTEM_FIELDS,
-                      # unmirrored slots, named in mount_order
+                      # the other slots, named in mount_order
                       "_impulse_engine_subsystem", "_warp_engine_subsystem",
                       "_power_subsystem", "_repair_subsystem"):
-            sub = o.__dict__.get(field)
+            # Through the descriptor: the slots are owned by the ship's row
+            # since Stage 7b Task 3, never in its __dict__.
+            sub = getattr(o, field)
             if sub is not None:
                 world[n + field] = sub
     names = {_slot(o): n for n, o in world.items()}
@@ -422,12 +427,14 @@ def _normalised(world):
             for n, o in world.items()}
 
 
-def test_resync_matches_incremental():
+def test_deferred_registration_matches_incremental():
+    """A world built before the first configure() (rows deferred, Stage 7a
+    D1) holds, once configured, exactly what one built live holds."""
     from engine.appc import sensor_dials
-    assert not nc._enabled                            # the mirror is off
+    nc._unconfigure()                                 # before configure()
     off_world = _build_world("off")
-    sensor_dials._step("cloak_bubble_cap_gu", +1)     # a dial moved while off
-    nc.configure({})                                  # resync
+    sensor_dials._step("cloak_bubble_cap_gu", +1)     # a dial moved meanwhile
+    nc.configure({})                                  # rows made and pushed
     assert _dump(off_world["a"])["_containing_set"] == _slot(
         off_world["plain"])
     on_world = _build_world("on")
@@ -442,6 +449,11 @@ def test_audit_flags_a_bypassed_set_write():
     pSet = _set("world_audit")
     ship = App.ShipClass_Create("Bypassed")
     import _dauntless_host as _h
-    _h.set_index_add(pSet, "Bypassed", ship, True, -1, ship.GetObjID())  # no push
+    pSet.AddObjectToSet(ship, "Bypassed")
+    nc.audit_mirror()
+    assert nc.audit_failures() == []
+    # The door writes the Set row itself (Stage 7d Task 3): a row written
+    # behind its back is what the audit must still see.
+    _h.combat_set_ids(_slot(pSet), nc._fid("ships"), [])
     nc.audit_mirror()
     assert ("SetClass", "ships") in nc.audit_failures()

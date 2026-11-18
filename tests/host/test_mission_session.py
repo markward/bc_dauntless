@@ -24,8 +24,10 @@ def test_reset_sdk_globals_clears_state():
     from engine.appc.placement import _waypoint_registry
     from engine.host_loop import reset_sdk_globals
 
-    App.g_kTimerManager._timers["x"] = object()
-    App.g_kRealtimeTimerManager._timers["y"] = object()
+    # The managers' _timers are read views of native tables (Stage 8a):
+    # a timer goes in through AddTimer.
+    App.g_kTimerManager.AddTimer(App.TGTimer_Create())
+    App.g_kRealtimeTimerManager.AddTimer(App.TGTimer_Create())
     # An int type: a non-int key would be recorded as an undefined type.
     App.g_kEventManager.AddBroadcastPythonFuncHandler(987654, object(), "m.f")
     # A real set: DeleteAllSets releases each deleted set's objects.

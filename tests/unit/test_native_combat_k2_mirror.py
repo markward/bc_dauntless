@@ -130,7 +130,9 @@ def test_k2_fields_write_through(arena):
     galaxy.SetShieldSubsystem(shields)
     assert _dump(galaxy)["_shield_subsystem"] == _slot(shields)
 
-    # Hull box: exactly ((3),(3)) is set; anything else reads unset.
+    # Hull box (owned since Stage 7b Task 3, spec 2026-11-18 §5.2, §8.4):
+    # exactly ((3),(3)) is set and None unsets; anything else is refused,
+    # counted, and the row keeps what it held.
     from engine import host_loop
     assert _dump(galaxy)["hull_box_set"] == 0
     host_loop._cache_shield_hull_box(galaxy, (0.5, -1.0, 0.25), (3.0, 7.0, 1.5))
@@ -139,11 +141,16 @@ def test_k2_fields_write_through(arena):
     assert d["hull_box_set"] == 1
     assert _vec(d["_shield_hull_box_center"]) == _hex(*c)
     assert _vec(d["_shield_hull_box_half"]) == _hex(*hh)
-    for bad in (None, ((1.0, 2.0), (3.0, 4.0, 5.0)), (1.0, 2.0),
+    for bad in (((1.0, 2.0), (3.0, 4.0, 5.0)), (1.0, 2.0),
                 ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)),
                 ((1.0, "x", 3.0), (4.0, 5.0, 6.0))):
-        galaxy._shield_hull_box = bad
-        assert _dump(galaxy)["hull_box_set"] == 0, bad
+        n = nc.setter_refusals().get("_shield_hull_box", 0)
+        with pytest.raises(TypeError):
+            galaxy._shield_hull_box = bad
+        assert nc.setter_refusals().get("_shield_hull_box", 0) == n + 1, bad
+        assert _dump(galaxy)["hull_box_set"] == 1, bad
+    galaxy._shield_hull_box = None
+    assert _dump(galaxy)["hull_box_set"] == 0
     galaxy._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
     assert _dump(galaxy)["hull_box_set"] == 1
 
@@ -407,24 +414,37 @@ def test_a_value_written_after_set_property_reaches_the_mirror(arena):
     assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(0.1, 0.2, 0.3, 0.4)
 
 
-def test_num_sides_float_truncates_like_python_int(arena):
+def test_num_sides_takes_an_integral_float_and_refuses_a_fraction(arena):
+    """`_num_sides` is an owned int (Stage 7b): an integral float is stored
+    as its int, a fraction refused and counted (before 7b the mirror
+    truncated it). SetProperty's copy int()s first, so it never refuses."""
     galaxy, _bop = arena
     bank = _first_bank(galaxy)
-    bank._num_sides = 6.7
-    assert _dump(bank)["_num_sides"] == int(bank.GetNumSides() or 6) == 6
+    bank._num_sides = 7.0
+    assert _dump(bank)["_num_sides"] == bank.GetNumSides() == 7
+    before = nc.setter_refusals().get("_num_sides", 0)
+    with pytest.raises(TypeError):
+        bank._num_sides = 6.7
+    assert nc.setter_refusals().get("_num_sides", 0) == before + 1
+    assert _dump(bank)["_num_sides"] == bank.GetNumSides() == 7
 
 
 @pytest.mark.parametrize("bad", [None, (1.0, 2.0, 3.0), (1.0, 2.0, 3.0, "x"),
                                  (1, 2, 3, 4, 5), "abcd"])
-def test_a_non_tuple_colour_is_unrepresentable(arena, bad):
+def test_a_non_tuple_colour_is_refused_and_counted(arena, bad):
+    """The two colours are owned (Stage 7b, spec §5.2): a value that is not
+    four numbers is refused and counted, and the row keeps its colour
+    (before 7b it read as unset)."""
     galaxy, _bop = arena
     bank = _first_bank(galaxy)
-    bank._outer_shell_color = bad
-    bank._inner_core_color = bad
-    d = _dump(bank)
-    assert d["_outer_shell_color"] is None
-    assert d["_inner_core_color"] is None
-    assert d["_length"].hex() == bank._length.hex()      # row not dropped
+    for name in ("_outer_shell_color", "_inner_core_color"):
+        was = _dump(bank)[name]
+        before = nc.setter_refusals().get(name, 0)
+        with pytest.raises(TypeError):
+            setattr(bank, name, bad)
+        assert nc.setter_refusals().get(name, 0) == before + 1
+        assert _hex(*_dump(bank)[name]) == _hex(*was)
+    assert _dump(bank)["_length"].hex() == bank._length.hex()
     bank._outer_shell_color = (0.5, 0.5, 0.5, 1.0)
     assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(0.5, 0.5, 0.5, 1.0)
 

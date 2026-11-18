@@ -486,7 +486,7 @@ def test_beam_scene_matches_the_golden(beam_scene):
                         bank._target in bs.ship_instances:
                     seen["shields_up_hit" if combat.shields_block(bank._target)
                          else "shields_down_hit"] += 1
-            lock = ship.__dict__.get("_target_subsystem")
+            lock = getattr(ship, "_target_subsystem", None)
             if (POSE_FROM <= scene.tick < POSE_TO and lock is not None
                     and lock.GetParentShip() is scene.ship(POSED)):
                 seen["posed_lock"] += 1

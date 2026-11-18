@@ -77,8 +77,14 @@ def _lists():
 
 
 def _assert_kept(obj, h):
+    """Python dropped nothing: the object keeps its handle and its row
+    token still names it. The row object table follows the MIRROR (Stage
+    7e Task 3): a live row finds the object, a row freed behind the
+    object's back names nothing (until then the Python `_registry` kept
+    its entry either way)."""
     assert obj.__dict__["_nslot"] == h      # no drop
-    assert nc._registry.get(h) is obj
+    assert obj.__dict__[nc.ROW_TOKEN].handle == h
+    assert nc.row_object(h) is (obj if nc._live(h) else None)
 
 
 # ── A stale handle raises (spec §2.2) ────────────────────────────────────────
@@ -100,11 +106,14 @@ def test_stale_owned_scalar_raises_and_keeps_the_handle():
 
 
 def test_stale_call_site_raises_and_keeps_the_handle():
-    """`_call`, the funnel of 58 pushes: push_ids here."""
+    """`_call`, the funnel of the module-level pushes: push_cond_watch here
+    (push_ids, this test's site until Stage 7b, is deleted: its containers
+    are owned)."""
+    from engine.appc import effect_queue
     sub = _sensors()
     h = _stale(sub)
     with pytest.raises(ValueError):
-        nc.push_ids(sub, "_known_objects", [1, 2])
+        nc.push_cond_watch(sub, effect_queue.WATCH_CONDITION)
     _assert_kept(sub, h)
 
 
@@ -203,12 +212,12 @@ def _on_thread(fn):
 
 def test_register_off_the_main_thread_raises_and_gives_no_row():
     o = _Bare()
-    before = dict(nc._registry)
+    before = nc.row_objects()
     out = _on_thread(lambda: nc.register(o, "Subsystem"))
     assert isinstance(out.get("error"), RuntimeError), out
     assert "main thread" in str(out["error"])
     assert "_nslot" not in o.__dict__
-    assert nc._registry == before
+    assert nc.row_objects() == before
     nc.register(o, "Subsystem")             # the main thread still can
     assert "_nslot" in o.__dict__
 
@@ -250,8 +259,11 @@ def _seq(calls):
 
 # The bindings that write native state (the rest -- dumps, gets, the
 # drain's session checks -- only read, and reads are not this file's topic).
+# set_index_write_contacts: the Set row's ids, written natively (Stage 7d
+# Task 3; push_set_members' only binding call).
 _WRITE_PREFIXES = ("combat_set", "combat_push", "combat_register",
-                   "combat_unregister", "combat_coll_set", "combat_torp_set")
+                   "combat_unregister", "combat_coll_set", "combat_torp_set",
+                   "set_index_write_contacts")
 
 
 def _writes(calls):
@@ -284,9 +296,15 @@ _PUSHES = [
     ("push_set_members", lambda s: (s[3],)),
     ("push_set_frame", lambda s: (s[3],)),
     ("push_property", lambda s: (s[2],)),
-    # Its own container: the drain pushes what the object holds then.
-    ("push_ids", lambda s: (s[1], "_known_objects", s[1]._known_objects)),
-    ("push_field", lambda s: (s[1], "_radius")),
+    # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
+    # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
+    # push_field is not listed since Stage 7 (7c + 7d integrated): no
+    # mirrored NativeField is left for it to re-push (the ledger,
+    # test_mirrored_field_ledger.py, holds only the watcher slots and the
+    # articulation leaf, which push through their own calls), so on the
+    # main thread it writes nothing. The fields it last named are owned:
+    # the subsystem `_radius` (7b Task 2), `_target_subsystem` (7c Task 2),
+    # `_containing_set` (7d Task 5).
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
     ("push_pulse_params", lambda s: (s[1],)),
@@ -357,19 +375,6 @@ def test_the_gil_release_checklist_names_no_unqueued_push():
     assert "[ ] register" not in block
 
 
-def test_a_queued_push_ids_pushes_the_ids_held_at_the_drain():
-    """Review I1: sensor_contacts' clear pushes `()`; a main-thread
-    AddKnownObject before the drain must not be undone by it."""
-    sub = _sensors("Ids")
-    other = App.ShipClass_Create("Known")
-    out = _on_thread(lambda: nc.push_ids(sub, "_known_objects", ()))
-    assert "error" not in out, out
-    sub.AddKnownObject(other)
-    nc.drain()
-    row = _h.combat_dump(_slot(sub))["_known_objects"]
-    assert sorted(row) == sorted(sub._known_objects) != []
-
-
 # ── The torpedo table's writers (review I2) ──────────────────────────────────
 
 _TSET = "stage3e_offmain_torps"
@@ -415,8 +420,13 @@ def _thread_writes(rec):
     return [c for c in _writes(rec.calls) if c[0] != _MAIN]
 
 
-def test_a_queued_torpedo_field_pushes_the_value_held_at_the_drain(
+def test_a_queued_torpedo_field_pushes_the_value_it_carries_at_the_drain(
         torps, monkeypatch):
+    """`_damage` is owned by the torpedo row since Stage 7b Task 5: an
+    off-main write is queued WITH its value, so a later main-thread write
+    is overwritten by it at the drain (the owned rule, spec 2026-11-18 §8
+    item 7; the mirrored TorpedoField re-pushed what the torpedo held at
+    the drain, 7.0)."""
     projectiles, src = torps
     t = _torpedo(projectiles, src)
     rec = _recording(monkeypatch)
@@ -424,9 +434,10 @@ def test_a_queued_torpedo_field_pushes_the_value_held_at_the_drain(
     assert "error" not in out, out
     assert _thread_writes(rec) == []
     t._damage = 7.0                         # main thread, before the drain
+    assert _torp_row(t)["damage"] == 7.0
     nc.drain()
     assert _thread_writes(rec) == []
-    assert _torp_row(t)["damage"] == 7.0
+    assert _torp_row(t)["damage"] == 5.0
 
 
 def test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain(

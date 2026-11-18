@@ -1229,7 +1229,7 @@ def ships_in_transit() -> set:
     out = set()
     for o in ids._registry.copy().values():
         if isinstance(o, WarpSequence) and o.__dict__.get("_playing") is True:
-            out.add(id(o.__dict__.get("_ship")))
+            out.add(id(o.__dict__.get("_ship")))  # owned-guard: WarpSequence's
     return out
 
 
@@ -1626,7 +1626,7 @@ def _region_menu_path(dest_module, course_menu):
         # STMenu stores children flat; TGPane stores (child, x, y) triples —
         # the Set Course subtree is menus, but it hangs off panes, so accept
         # both rather than depend on which one a caller hands us.
-        for entry in node.__dict__.get("_children", []):
+        for entry in node.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
             child = entry[0] if isinstance(entry, tuple) else entry
             found = _walk(child)
             if found:

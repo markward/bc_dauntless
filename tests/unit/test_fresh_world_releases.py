@@ -88,7 +88,7 @@ def test_a_fresh_world_forgets_the_mission_scoped_state(fresh):
     """What a swap forgets (host_loop.reset_mission_state) is forgotten:
     here a condition event the old world queued for the next tick
     boundary, which must not be posted into the new one."""
-    from engine.appc import ai
-    ai._pending_condition_events.append(("stale", "old world"))
+    import _dauntless_host as _h
+    _h.tickq_post_condition(("stale", "old world"))
     fresh()
-    assert list(ai._pending_condition_events) == []
+    assert _h.tickq_snapshot("conditions") == []

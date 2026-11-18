@@ -5,8 +5,10 @@ R1, R3, R4, R13; plan rulings P4, P5, P13; pre-flight rulings PF5, PF7).
 Nothing moves yet: every node and condition registers a row of its own kind
 as the first statement of its constructor, the row records the node's
 handler kind and stock-class bits (P5), and a host-side table maps a row's
-handle back to its live object (R4). The walk's five entries make the mirror
-live (P13).
+handle back to its live object (R4). Since Stage 7a the walk's five entries
+no longer make the mirror live (P13 retired): before configure() each
+raises the native entries' shared "configure() has not run" error, before
+it walks or writes anything.
 
 Helpers shared with Tasks 2-8: slot(o) is the row handle, read(o, key) a
 field of its row, ids(o, key) an Ids field of it, live(h) whether a handle
@@ -77,14 +79,14 @@ def slot_of_freed_node() -> int:
 
 
 def call_entry(entry) -> None:
-    """Call one of the walk's five entries with the mirror off."""
+    """Call one of the walk's five entries."""
     g = ai_driver.__dict__
     if entry == "tick":
         _h.aitree_tick(PlainAI(), 0.0, g)
     elif entry == "tick_all":
         _h.aitree_tick_all(0.0, g)
-    elif entry == "run":
-        _h.aitree_run("_dispatch_lost_focus", g, PlainAI())
+    elif entry == "run_tick":
+        _h.aitree_run("_tick_plain", g, PlainAI(), 0.0)
     elif entry == "refresh":
         _h.aitree_refresh_conditional(ConditionalAI(), g)
     elif entry == "eval":
@@ -150,8 +152,9 @@ def test_conditions_have_a_condition_row():
         h = slot(c)
         assert h >> 60 == native_combat._kind("Condition")
         assert _h.aitree_object_of(h) is c
-        # Its fields are a condition's own (Task 3: the status, P14).
-        assert _h.combat_dump(h) == {"cond_status": 0, "cond_status_exact": 1}
+        # Its fields are a condition's own (Task 3: the status; Stage 7c
+        # Task 3 deleted P14's exact flag: the row OWNS an int status).
+        assert _h.combat_dump(h) == {"cond_status": 0}
 
 
 def test_the_kinds_are_named_in_order():
@@ -195,19 +198,21 @@ def test_a_freed_slot_is_reused_with_a_new_generation():
 
 
 def test_object_of_raises_for_a_handle_of_another_kind():
+    """Stage 7e Task 3: the AI walk shares THE ROW OBJECT TABLE with every
+    kind, so a Subsystem row IS in it; aitree_object_of still refuses its
+    handle (the AI-kind check, not a missing entry)."""
     from engine.appc.subsystems import ShipSubsystem
     sub = ShipSubsystem("probe")
+    assert _h.combat_row_object(slot(sub)) is sub
     with pytest.raises(ValueError):
         _h.aitree_object_of(slot(sub))
-    with pytest.raises(ValueError):
-        _h.aitree_bind_row(slot(sub), sub)
 
 
 def test_a_live_row_whose_object_is_gone_raises_runtime_error():
     n = PlainAI()
     h = slot(n)
     del n
-    gc.collect()                # the finaliser recorded the free; no drain
+    gc.collect()                # the row token recorded the free; no drain
     with pytest.raises(RuntimeError,
                        match="aitree: row %d is live but its object is gone"
                        % h):
@@ -228,31 +233,82 @@ def test_forget_rows_drops_every_ai_row_and_the_object_table():
 
 
 def test_rows_clear_empties_the_object_table():
+    """The AI table is THE ROW OBJECT TABLE (Stage 7e Task 3): its own bind
+    and clear bindings are gone; combat_rows_clear (forget_rows) empties
+    the one table."""
+    assert not hasattr(_h, "aitree_bind_row")
+    assert not hasattr(_h, "aitree_rows_clear")
     n = PlainAI()
     h = slot(n)
-    _h.aitree_rows_clear()
+    _h.combat_rows_clear()
     assert live(h)              # the row is the mirror's: still live
+    assert _h.combat_row_object(h) is None
     with pytest.raises(ValueError):
         _h.aitree_object_of(h)
 
 
 def test_a_node_built_before_configure_has_its_kind_after_it():   # PF5
-    native_combat.reset()
+    native_combat._unconfigure()
     n = SequenceAI()
     b = BuilderAI()
+    assert "_nslot" not in n.__dict__       # deferred (Stage 7a D1)
     native_combat.configure({})
+    assert _h.aitree_object_of(slot(n)) is n
     assert read(n, "ain_kind") == 3
     assert read(b, "ain_kind") == 7
     assert read(b, "ain_isa") == (1 << 5) | (1 << 6)
 
 
-@pytest.mark.parametrize("entry", ["tick", "tick_all", "run", "refresh",
-                                   "eval"])
-def test_every_walk_entry_makes_the_mirror_live(entry):          # P13 / PF7
-    native_combat.reset()
+NOT_CONFIGURED = r"configure\(\) has not run"
+
+
+def call_lost_focus() -> None:
+    n = PlainAI()
+    n._has_focus = True
+    _h.aitree_run("_dispatch_lost_focus", ai_driver.__dict__, n)
+
+
+ENTRIES = ["tick", "tick_all", "run_tick", "refresh", "eval", "lost_focus"]
+
+
+def _call(entry) -> None:
+    if entry == "lost_focus":
+        call_lost_focus()
+    else:
+        call_entry(entry)
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_a_walk_entry_before_configure_raises_naming_configure(entry):
+    """Stage 7a (spec §2.4; our design; Task 5, review L3): the walk entries
+    make nothing live. Before configure() each raises the native entries'
+    shared RuntimeError naming configure() (aitree require_configured, the
+    text of native_combat._require_live), before it walks anything or
+    writes a latch, and the mirror stays unconfigured."""
+    native_combat._unconfigure()
+    walks = _h.aitree_walk_counts()[0]
+    with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
+        _call(entry)
+    assert _h.aitree_walk_counts()[0] == walks
     assert native_combat._enabled is False
-    call_entry(entry)
-    assert native_combat._enabled is True
+
+
+class _TruthyFlag:
+    """A `_enabled` that is truthy but not exactly True."""
+
+    def __bool__(self):
+        return True
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_a_truthy_flag_that_is_not_true_is_not_configured(entry,
+                                                          monkeypatch):
+    """The walk tests the flag as the K1 session and _require_live do:
+    only exactly True is configured."""
+    native_combat._unconfigure()
+    monkeypatch.setattr(native_combat, "_enabled", _TruthyFlag())
+    with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
+        _call(entry)
 
 
 def test_a_node_built_off_the_main_thread_raises():              # Review Focus 3

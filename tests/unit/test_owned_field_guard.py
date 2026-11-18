@@ -65,10 +65,80 @@ OWNED_NAMES = frozenset({
     # Stage 4d Task 5: a warp engine's state, transition, slide and
     # placement (subsystems.py WarpEngineSubsystem).
     "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
+    # Stage 7b Task 2: a subsystem's geometry, beam visuals and structure
+    # (B1 + B2; subsystems.py ShipSubsystem). `_radius` is ObjectClass's
+    # too (owned since 7b Task 3); `_children` collides with UI widgets'
+    # `_children`: those lines carry escapes.
+    "_radius", "_parent_subsystem", "_parent_ship", "_property",
+    "_children", "_position", "_direction", "_up", "_right",
+    "_arc_width_lo", "_arc_width_hi", "_arc_height_lo", "_arc_height_hi",
+    "_arc_set", "_length", "_length_texture_tile_per_unit",
+    "_phaser_width", "_main_radius", "_core_scale", "_taper_radius",
+    "_taper_ratio", "_taper_min_length", "_taper_max_length",
+    "_perimeter_tile", "_texture_speed", "_num_sides",
+    "_outer_shell_color", "_inner_core_color", "_max_damage",
+    "_max_damage_distance", "_damage_radius_factor",
+    # Stage 7b Task 3: a ship's mounts (B3; ships.py ShipClass) and an
+    # object's core (B4; objects.py). `_radius` is listed above; `_hidden`,
+    # `_scale`, `_mass` and `_static` collide with UI and character fields:
+    # those lines carry escapes.
+    "_sensor_subsystem", "_cloaking_subsystem", "_hull", "_phaser_system",
+    "_pulse_weapon_system", "_tractor_beam_system", "_torpedo_system",
+    "_impulse_engine_subsystem", "_warp_engine_subsystem",
+    "_power_subsystem", "_powered_consumers", "_repair_subsystem",
+    "_shield_subsystem", "_shield_hull_box",
+    "_scale", "_hidden", "_mass", "_static", "_splash_damage",
+    "_splash_damage_radius",
+    # Stage 7b Task 4: the power, sensor, impulse, shield, repair and cloak
+    # config (B5; subsystems.py) and the weapon config (B6;
+    # weapon_subsystems.py). `_queue`, `_mode` and `_max_angular_accel`
+    # collide (crew speech, cameras, the Torpedo's own): those lines carry
+    # escapes.
+    "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
+    "_is_on", "_normal_power", "_power_percentage_wanted",
+    "_base_sensor_range", "_probe_ids", "_known_objects", "_max_speed",
+    "_max_accel", "_max_angular_velocity", "_max_angular_accel",
+    "_max_shields", "_charge_per_second", "_queue", "_transition_duration",
+    "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
+    "_power_setting", "_recharge_rate", "_firing_chain_mode", "_single_fire",
+    "_unlimited", "_max_torpedoes", "_selected_slot", "_ammo_by_slot",
+    "_power_level", "_mode", "_cooldown_time", "_watch_checks", "_max_ready",
+    "_immediate_delay", "_skew_fire", "_reload_delay",
+    # Stage 7b Task 5: the torpedo's config, owned by its table row (B7;
+    # projectiles.py; `_max_angular_accel`, `_target_offset` and
+    # `_damage_radius_factor` are listed above), and MetaNebula's (B8;
+    # nebula.py). `_damage` is both a torpedo's and a nebula's; `_seed`
+    # collides with particle and thunder seeds (attribute reads only).
+    "_ttl", "_guidance_lifetime", "_guidance_initial", "_target_ship",
+    "_damage", "_spheres", "_fbm", "_seed",
+    # Stage 7d Task 5: an object's containing set (objects.py ObjectClass).
+    # DebrisChunk's plain `_containing_set` (no ObjectClass) carries escapes.
+    "_containing_set",
+    # Stage 7c Task 2: a ship's control inputs (ships.py ShipClass).
+    # `_target` is listed above (the weapons').
+    "_alert_level", "_insystem_warp_transit", "_manual_target_offset",
+    "_speed_setpoint", "_stationary", "_target_subsystem", "_turn_goal",
+    "_use_target_offset",
+    # Stage 7c Task 3: the AI tree (ai.py; ShipClass `_ai`), with Stage 5c's
+    # owned node scalars, lists and memos, which were never listed (spec
+    # §9 trap 2). `_ship`, `_status`, `_conditions`, `_name`-like
+    # collisions (WarpSequence / STSubsystemMenu `_ship`, actions.py and
+    # ConditionEventCreator `_conditions`, UI `_status`) carry escapes.
+    "_ai", "_ship", "_interruptable", "_ais", "_skip_dormant",
+    "_current_child", "_contained_ai", "_preprocessing_instance",
+    "_preprocessing_method", "_evaluation_function", "_conditions",
+    "_activated", "_activation_failed", "_status", "_has_focus",
+    "_got_focus_called", "_next_update_time", "_is_active_in_tree",
+    "_focused_preprocessors", "_active_nodes", "_current_index",
+    "_loops_remaining", "_last_preprocess_status",
+    "_preprocess_arity_cache", "_evalfn_cache",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",
     "_mount_key",
+    # Stage 7b Task 5: the config (B7).
+    "_ttl", "_guidance_lifetime", "_guidance_initial", "_max_angular_accel",
+    "_target_ship", "_target_offset", "_damage", "_damage_radius_factor",
 })
 
 
@@ -106,12 +176,14 @@ def violations(source: str):
 
 def test_owned_name_list_matches_the_code():
     """Every owned field of every class in the modules that declare them:
-    the subsystems (3a), the weapons (3b), the ships and objects (3c) and
-    the torpedoes' row-owned descriptors (3c)."""
-    from engine.appc import (native_combat, objects, projectiles, ships,
-                             subsystems, weapon_subsystems)
+    the subsystems (3a), the weapons (3b), the ships and objects (3c), the
+    nebulae (7b), the AI tree (7c) and the torpedoes' row-owned descriptors
+    (3c, 7b)."""
+    from engine.appc import (ai, native_combat, nebula, objects, projectiles,
+                             ships, subsystems, weapon_subsystems)
     derived = set()
-    for module in (subsystems, weapon_subsystems, ships, objects):
+    for module in (subsystems, weapon_subsystems, ships, objects, nebula,
+                   ai):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             derived.update(n for n, _f in native_combat._owned_fields_of(cls)
                            if n != "_value")

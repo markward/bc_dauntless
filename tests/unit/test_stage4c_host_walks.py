@@ -52,7 +52,7 @@ def scene():
         mgr._rendered_set_name = saved_rendered
 
 
-class _CountingDict(dict):
+class _CountingDict(_h.SetMembers):
     """A set's ``_objects`` with every whole-dict read counted (the doors'
     single-key reads and writes are not walks)."""
 
@@ -77,8 +77,10 @@ class _CountingDict(dict):
 
 def _counted(pSet):
     """Swap `pSet._objects` for a counting copy (same slots, same order:
-    the index still mirrors it)."""
-    pSet._objects = _CountingDict(pSet._objects)
+    the index still mirrors it). A `SetMembers` subclass made by the
+    test-only `_h._set_members_copy`: the doors accept a subtype, and refuse
+    a plain dict (Stage 7d spec section 6.3)."""
+    pSet._objects = _h._set_members_copy(pSet._objects, _CountingDict)
     return pSet
 
 

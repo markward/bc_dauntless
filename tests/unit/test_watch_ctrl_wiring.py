@@ -70,7 +70,9 @@ def test_watch_first_engagement_reaches_camera_engage(monkeypatch):
         def GetCamera(self, name):
             return cam if name == "maincamera" else None
 
-    class _SM:
+    from engine.appc.sets import SetManager
+
+    class _SM(SetManager):      # a SetManager: the proximity pass reads its _set_dict
         def GetSet(self, name):
             return _Bridge() if name == "bridge" else None
 

@@ -251,6 +251,9 @@ def _child_setup():
     if _h is None or not hasattr(_h, "combat_k1_next"):
         pytest.skip("native K1 bindings not built")
     nc.reset()
+    # Live again at once, as production is from setup_sdk on (Stage 7a):
+    # a scene that builds its world before its GameLoop builds it live.
+    nc.configure()
     from engine.appc import ai_native
     ai_native._force_python = os.environ.get(PYTHON_ENV) == "1"
     ai_native.reset_stats()

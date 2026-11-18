@@ -10,8 +10,8 @@
 // method_descriptor (PyDescr_NewMethod, METH_NOARGS) named `method_name`.
 // `obj.method_name()` takes CPython's method-descriptor call path: no Python
 // frame for the method itself, no bound-method object. (The read it makes
-// may still run Python: a Python data descriptor of that name, such as
-// GetTarget's TruthField.__get__, a property or __getattr__ runs as it
+// may still run Python: a Python data descriptor of that name with a
+// Python __get__, a property or __getattr__ runs as it
 // would under the Python body.) Its result is EXACTLY
 // PyObject_GetAttr(obj, attr_name), the Python body `return self.<attr>`:
 // instance dict, the type's descriptors, __getattribute__ and __getattr__,
@@ -89,15 +89,6 @@ namespace dauntless::host::method_getters {
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();
 
-// native_combat._enabled as `if _enabled:` reads it: 1 true, 0 false, -1
-// with a Python error set. One exact-str lookup in native_combat's module
-// dict, held from the first call (imported then); no Python runs unless the
-// value is not exactly True/False (then its truthiness, as Python's) or the
-// first call imports. Never a C copy of the flag (spec 4b §2.1): a
-// monkeypatch steers it. Every owned-field read in a C getter tests it
-// first, as the descriptors' __get__ does (pre-configure mode stays).
-int combat_enabled();
-
 // Intern the names the getters read inside type verdicts (which cannot
 // report an error) and look up object.__getattribute__: 0, or -1 with a
 // Python error. host_bindings.cc calls it at module init, before adding
@@ -106,11 +97,11 @@ int init_names();
 
 // `self._velocity` (PhysicsObjectClass's OwnedPoint) and `self._acceleration`
 // (ShipClass's OwnedOptTuple), read exactly as the field's descriptor reads
-// it: the owned-read helpers the C getters use (spec 4b §2.2), so
-// `native_combat._enabled` is tested first and, with the mirror off and a
-// live row, a value written while off (in the dict) wins over the row. For
-// the native AI readers in host_bindings.cc (avoid::read_velocity,
-// fire::read_acceleration). 1: the row's value (three doubles in xyz; the
+// it: the owned-read helpers the C getters use (spec 4b §2.2): the row while
+// the object has one, else the dict (no mirror flag: an object has `_nslot`
+// only while its row is pushed, Stage 7a D1). For the native AI readers in
+// host_bindings.cc (avoid::read_velocity, fire::read_acceleration). 1: the
+// row's value (three doubles in xyz; the
 // tuple's floats in *vals, non-empty); 0: the value the read gave, a new
 // reference in *obj (None, the dict's value, or what PyObject_GetAttr
 // returned where the fast replica does not apply); -1 with a Python error
@@ -126,8 +117,8 @@ int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject*
 int radius_positive(PyObject* obj);
 
 // THE BLOCKER's per-planet reads (Stage 4c Task 4; combat_k2_planets in
-// host_bindings.cc), each exactly the frozen walk's
-// (tests/helpers/oracle_k2_planets._k2_planet_rows), in its order:
+// host_bindings.cc), each exactly the walk's (_k2_planet_rows, recorded as
+// tests/fixtures/k2_planets_vectors.json), in its order:
 //   k2_planet_contained   `frames.containing_set(obj) is pset`: 1 / 0 / -1
 //   k2_planet_location    `c = obj.GetWorldLocation()`, then c.x, c.y, c.z
 //                         as new references in xyz[]: 0 / -1

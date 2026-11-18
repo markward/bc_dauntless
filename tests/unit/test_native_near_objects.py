@@ -228,7 +228,9 @@ class _Scene:
             o = rng.choice(self.objs)
             if isinstance(o, ObjectClass) and not isinstance(o, ProximityCheck):
                 if rng.random() < 0.2:
-                    o.__dict__["_radius"] = rng.choice([3, -2])   # an int
+                    # An int through the descriptor: the owned row reads a
+                    # float (Stage 7b Task 3), a row-less dict the int.
+                    o._radius = rng.choice([3, -2])
                 else:
                     o.SetRadius(rng.choice([0.0, 0.0, 2.5, -1.0]))
         elif op == 10 and self.objs:                     # move
@@ -532,3 +534,85 @@ def test_a_patched_getradius_is_not_called_for_a_stock_ship(monkeypatch):
                            planet._radius_participates.__code__)
     assert list(got) == want
     assert calls[0] == 0 and sized == []
+
+
+@pytest.mark.parametrize("scale", [0.0, -2.0, float("nan"), float("inf"),
+                                   1.0, 3.0])
+def test_the_row_read_radius_equals_get_radius(scale):
+    """`_radius` / `_scale` are owned by the Object row (Stage 7b Task 3):
+    fast_radius reads the row's two doubles through `_nslot` (counted by
+    the test hook), and the radius it sizes by is GetRadius's, for every
+    scale its guard tells apart."""
+    pSet = App.SetClass_Create()
+    a = App.ShipClass_Create()
+    pSet.AddObjectToSet(a, "A")
+    a.SetTranslateXYZ(0.0, 0.0, 0.0)
+    a.SetRadius(2.0)
+    a.SetScale(scale)
+    assert "_nslot" in a.__dict__ and "_radius" not in a.__dict__  # owned-guard: the row owns it
+    want = a.GetRadius()
+    assert want == (2.0 * scale if scale > 0.0 and math.isfinite(scale)
+                    else 2.0)
+    pm = pSet.GetProximityManager()
+    pm.GetNearObjects(_origin(), 1.0)          # build the cache
+    point = TGPoint3(want + 1.0, 0.0, 0.0)
+    before = _h._test_radius_row_reads()
+    assert list(pm.GetNearObjects(point, 1.0 + 1e-9)) == [a]
+    assert _h._test_radius_row_reads() > before
+    before = _h._test_radius_row_reads()
+    assert list(pm.GetNearObjects(point, 1.0 - 1e-6)) == []
+    assert _h._test_radius_row_reads() > before
+
+
+def test_a_radius_descriptor_replaced_between_the_hosts_first_uses():
+    """Task 3 review L1: prox_near's "the type is fast" and the row read
+    must come from ONE captured descriptor check. Here the avoidance
+    reader's host is built first (it captures ObjectClass's OwnedScalar),
+    ObjectClass._radius is then replaced by another descriptor, and only
+    then is prox_near's host built. The near query must size the ship by
+    what its `_radius` reads now (7.0), never the row value the replaced
+    descriptor no longer reads (2.0). A fresh interpreter: each host is
+    built once per process."""
+    import os
+    import subprocess
+    import textwrap
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(root), os.path.dirname(_h.__file__)]
+        + [x for x in env.get("PYTHONPATH", "").split(os.pathsep) if x])
+    code = textwrap.dedent("""
+        import App
+        import _dauntless_host as _h
+        from engine.appc import native_combat as nc
+        from engine.appc.math import TGPoint3
+        from engine.appc.objects import ObjectClass
+        nc.configure({})
+        pSet = App.SetClass_Create()
+        a = App.ShipClass_Create()
+        pSet.AddObjectToSet(a, "A")
+        a.SetTranslateXYZ(0.0, 0.0, 0.0)
+        a.SetRadius(2.0)
+        assert _h._test_read_radius(a) == 2.0       # avoid's host: built
+
+        class Seven:
+            def __get__(self, obj, owner=None):
+                return self if obj is None else 7.0
+
+            def __set__(self, obj, value):
+                pass
+        ObjectClass._radius = Seven()
+        assert a.GetRadius() == 7.0
+        pm = pSet.GetProximityManager()
+        point = TGPoint3(5.0, 0.0, 0.0)
+        first = list(pm.GetNearObjects(point, 1.0))   # prox_near's host
+        got = list(pm.GetNearObjects(point, 1.0))
+        assert first == got == [a], (first, got)
+        print("OK")
+    """)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and r.stdout.strip().endswith("OK"), (
+        "rc=%d\nstdout:\n%s\nstderr:\n%s"
+        % (r.returncode, r.stdout, r.stderr[-4000:]))

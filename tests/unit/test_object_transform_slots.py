@@ -88,8 +88,8 @@ def test_direction_helpers_read_columns():
 
 
 def _collect():
-    """Collect, then apply the frees the finalizers recorded: a slot is
-    freed at native_combat's next drain point, not inside the finalizer
+    """Collect, then apply the frees the row tokens recorded: a slot is
+    freed at native_combat's next drain point, not where the token dies
     (spec 2026-11-03-kernels-off-the-lock, ruling R2)."""
     gc.collect()
     native_combat.drain()
@@ -101,7 +101,7 @@ def test_slot_is_released_after_unregister_and_collection():
     engine/core/ids._registry holds every TGObject strongly for the whole
     process (nothing calls unregister() for most objects in production —
     see ids.py's own comments and tests/conftest.py's per-test
-    _ids._registry.clear()), so weakref.finalize cannot fire, and the slot
+    _ids._registry.clear()), so its row token cannot die, and the slot
     cannot be released, until that strong reference is gone. This test
     manually calls ids.unregister() first to drop it — mirroring the
     established convention in
@@ -137,10 +137,10 @@ def test_slot_released_even_in_a_reference_cycle_after_unregister_and_collection
     test's docstring for why ids.unregister() is called first.
 
     ObjectClass instances sit in cycles (they are event handlers and the
-    event manager holds refs back), which is why release uses
-    weakref.finalize rather than __del__: once the registry's strong
-    reference is also gone, the finalizer still fires for a cyclic object,
-    where a bare __del__ would not be guaranteed to."""
+    event manager holds refs back): once the registry's strong reference is
+    also gone, the collection that frees the cycle frees the object's
+    __dict__ and with it the row token, which records the slot's free
+    (Stage 7e)."""
     from engine.core.ids import unregister
     store = get_store()
     _collect()  # flush any backlog from a prior test; see the sibling test

@@ -4,7 +4,8 @@ Task 8).
 Mark's rule (2026-11-07): ported code keeps no permanent Python copy in the
 engine. The walker lives in native/src/host/aitree.cc; the Python statement-
 for-statement reference it was proven against is a frozen TEST ORACLE
-(tests/helpers/ai_walker_oracle.py). What remains in ai_driver under the old
+(tests/helpers/ai_walker_oracle.py until Stage 7c Task 4 retired it; the
+walk is held to recorded vectors since). What remains in ai_driver under the old
 walker names are one-statement forwarders into the native binding, kept only
 where a Python caller outside the walk uses the name (native App layer Stage
 5a Task 6a, spec §2 item 6): the walk itself runs their bodies with no

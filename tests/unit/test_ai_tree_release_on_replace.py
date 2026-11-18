@@ -114,7 +114,7 @@ def _tracked(before):
             add("node %s %s" % (type(o).__name__, o.GetName()), o)
             add("script of %s" % o.GetName(), d.get("_script_instance"))
             add("preprocessor of %s" % o.GetName(),
-                d.get("_preprocessing_instance"))
+                getattr(o, "_preprocessing_instance", None))   # owned (7c)
         elif isinstance(o, ai.ConditionScript):
             add("condition %s" % o.GetClassName(), o)
             add("instance %s" % o.GetClassName(), o._instance)
@@ -189,7 +189,7 @@ def test_clear_ai_0_keeps_the_old_tree_whole_and_reinstallable(unraisable):
         assert [l for l, r in tracked if r() is None] == []
         assert _torps_entries() == {TORPS_KEY: 2}
         for node in tree.GetAllAIsInTree():
-            for cond in node.__dict__.get("_conditions", ()):
+            for cond in getattr(node, "_conditions", ()):    # owned (7c)
                 assert cond._instance is not None, cond.GetClassName()
     finally:
         gc.enable()
@@ -213,7 +213,7 @@ def test_set_ai_to_the_current_tree_releases_nothing():
     assert [l for l, r in tracked if r() is None] == []
     assert _torps_entries() == {TORPS_KEY: 2}
     for node in tree.GetAllAIsInTree():
-        for cond in node.__dict__.get("_conditions", ()):
+        for cond in getattr(node, "_conditions", ()):        # owned (7c)
             assert cond._instance is not None, cond.GetClassName()
 
 
@@ -480,11 +480,15 @@ def _reachable_objects(root):
     for node in root.GetAllAIsInTree():
         d = node.__dict__
         out.append(("node " + node.GetName(), weakref.ref(node)))
-        for key in ("_script_instance", "_preprocessing_instance"):
-            if d.get(key) is not None:
+        # `_preprocessing_instance` and `_conditions` are owned since Stage
+        # 7c Task 3: their attributes (`_script_instance` is plain).
+        for key, inst in (("_script_instance", d.get("_script_instance")),
+                          ("_preprocessing_instance",
+                           getattr(node, "_preprocessing_instance", None))):
+            if inst is not None:
                 out.append((key + " of " + node.GetName(),
-                            weakref.ref(d[key])))
-        for cond in d.get("_conditions", ()):
+                            weakref.ref(inst)))
+        for cond in getattr(node, "_conditions", ()):
             out.append(("condition " + cond.GetClassName(),
                         weakref.ref(cond)))
             if cond._instance is not None:
@@ -523,7 +527,7 @@ def test_set_ai_to_a_wrapper_around_the_old_tree_keeps_it_running(
 
 def _torps_conditions(root):
     return [c for n in root.GetAllAIsInTree()
-            for c in n.__dict__.get("_conditions", ())
+            for c in getattr(n, "_conditions", ())      # owned (7c)
             if c.GetClassName() == "ConditionIncomingTorps"]
 
 

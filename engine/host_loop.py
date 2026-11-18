@@ -4414,7 +4414,11 @@ def _prewarm_sdk_modules() -> None:
 
 
 def _setup_sdk() -> None:
-    """Install SDK finder + AST transforms so SDK script imports work."""
+    """Install SDK finder + AST transforms so SDK script imports work.
+
+    setup_sdk() also makes the native combat mirror live (Stage 7a), so the
+    boot runs Foundation plugins, the prewarm and the first mission load
+    configured; GameLoop's later configure() is a no-op."""
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
     from tools import mission_harness
@@ -4456,9 +4460,9 @@ def reset_sdk_globals() -> None:
     # conditions register handlers on g_kEventManager during mission init.
     App.g_kEventManager.RemoveAllBroadcastHandlers()
     register_input_handlers(App.g_kEventManager)
-    # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships.
-    from engine.appc import ships as _ships
-    del _ships._pending_alert_levels[:]
+    # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships
+    # (the native tick queues, Stage 8d).
+    _native_host.tickq_clear("alerts")
     # Reset the TopWindow shim so cutscene/fade/view/input flags don't
     # bleed across missions or in-process swaps. See
     # docs/superpowers/specs/2026-06-03-top-window-shim-design.md.
@@ -4616,8 +4620,9 @@ def _reset_timers(keep=None) -> None:
             continue
         # The keys copied (no allocation while it walks), and a timer gone
         # before it is reached skipped: a timer cyclic GC deletes mid-walk
-        # (SDK ConditionTimer.__del__ -> DeleteTimer) must not break the walk
-        # (TGTimerManager.tick).
+        # (SDK ConditionTimer.__del__ -> DeleteTimer) must not break the walk.
+        # `_timers` is a read view of the manager's native table (Stage 8a):
+        # a timer leaves it through DeleteTimer.
         timers = mgr._timers
         for obj_id in list(timers):
             timer = timers.get(obj_id)
@@ -4626,7 +4631,7 @@ def _reset_timers(keep=None) -> None:
             ev = timer.GetEvent()
             dest = ev.GetDestination() if ev is not None else None
             if dest is None or id(dest) not in keep:
-                timers.pop(obj_id, None)
+                mgr.DeleteTimer(obj_id)
     # Deferred-completion timers just died with the managers above; drop the
     # matching skip-candidate registry so Backspace can't "skip" stale actions
     # from the prior mission.
@@ -4677,7 +4682,7 @@ def _stop_orphaned_actions(keep=None) -> None:
             # Its ship is no longer flying the flythrough: drop it from the
             # registry the host's animator sync would only clear once every
             # warp (the player's carried one included) had ended.
-            ship = action.__dict__.get("_ship")
+            ship = action.__dict__.get("_ship")  # owned-guard: WarpSequence's
             if ship is not None and warp_state.is_flythrough(ship):
                 warp_state.end_flythrough(ship)
         if isinstance(action, TGSequence):
@@ -5214,6 +5219,15 @@ _system_nebula_pushed_for = None  # str | None | _SYSTEM_NEBULA_UNKNOWN
 _system_nebula_pushed_veil = None  # float | None
 _hull_discharge = None  # HullDischargeDriver | None
 _nebula_wake = None     # NebulaWakeTracker | None
+
+
+def _nebula_clump_rate(neb) -> float:
+    """The hull-discharge rate input of nebula `neb`: its hull damage
+    (GetDamage()[0]), or 0.0 for a nebula whose damage is None (MetaNebula
+    `_damage` accepts None since Stage 7b Task 5; the native tracker refuses
+    such a nebula, counted, so it does no damage; review L1)."""
+    damage = neb.GetDamage()
+    return 0.0 if damage is None else damage[0]
 
 
 def _dim_suns(suns, streak):
@@ -7794,13 +7808,11 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import mission_goals as _mission_goals
     _mission_goals.reset()
     # Group changes and condition events queued for the next tick boundary
-    # (ObjectGroup.deliver_changes, ai.deliver_condition_events): an edit or
-    # a condition flip in the old mission's last tick must not be posted
-    # into the new mission, nor keep the old groups and events alive.
-    from engine.appc.objects import ObjectGroup as _ObjectGroup
-    _ObjectGroup._changed = []
-    from engine.appc import ai as _ai_queue
-    _ai_queue._pending_condition_events.clear()
+    # (the native tick queues, Stage 8d): an edit or a condition flip in the
+    # old mission's last tick must not be posted into the new mission, nor
+    # keep the old groups and events alive.
+    _native_host.tickq_clear("groups")
+    _native_host.tickq_clear("conditions")
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked
@@ -11464,7 +11476,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                         for obj in pset.GetClassObjectList(App.CT_NEBULA):
                             neb = App.MetaNebula_Cast(obj)
                             if neb is not None and neb.IsObjectInNebula(player):
-                                clump_rate = neb.GetDamage()[0]
+                                clump_rate = _nebula_clump_rate(neb)
                                 break
                 sparking, dmg_rate = _profile_fx.discharge_inputs(
                     in_neb, clump_rate, _prof_sample, _warping)
@@ -11915,7 +11927,17 @@ def run(mission_name: Optional[str] = None,
     r.set_asset_overrides(
         _mods.renderer_overrides_with_replacements(_mods.current()))
 
-    _setup_sdk()
+    # setup_sdk() makes the native combat mirror live (Stage 7a), so a stale
+    # build or a failed self-check raises HERE, ahead of the try/finally
+    # below that tears down every later exit. Like the unresolved-paths exit
+    # above, CEF and the GL window come down explicitly (no audio yet: its
+    # backend starts just below), then the same error propagates unchanged.
+    try:
+        _setup_sdk()
+    except BaseException:
+        r.cef_shutdown()
+        r.shutdown()
+        raise
 
     # The audio backend must be live BEFORE Foundation plugins run: an
     # Autoload SoundDef goes TGSoundManager.LoadSound -> _audio.load_sound,

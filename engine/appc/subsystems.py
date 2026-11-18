@@ -26,7 +26,6 @@ from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
 from engine.appc import death_check as _death_check
 from engine.appc import effect_queue as _effect_queue
-from engine.appc.native_combat import NativeField, NativeRefField
 
 
 def subsystem_world_position(sub, ship=None):
@@ -360,50 +359,61 @@ class ShipSubsystem(TGEventHandlerObject):
     # Read with `is True` by _is_offline, so the row holds identity with
     # True: a truthy non-True write (1) still reads as not out (IS_TRUE).
     _radiation_out = native_combat.OwnedScalar(native_combat.IS_TRUE)
-    _radius = NativeField(float, key="Subsystem._radius")
-    _parent_subsystem = NativeRefField("Subsystem")
-    _parent_ship = NativeRefField("Object")
+    # Geometry, beam visuals and structure (B1 + B2) are row-OWNED too
+    # (native App layer Stage 7b Task 2, spec 2026-11-18 §4; our design):
+    # the row is the only copy, read in C (OwnedDescr) on the row path. A
+    # point reads a fresh TGPoint3, `_children` a tuple, a colour a float
+    # tuple; a value the row cannot hold raises TypeError at the setter,
+    # counted (setter_refusals). Every engine writer is total (§5.3: the
+    # copies below float() / int() / TGPoint3(); the colour gate in
+    # SetProperty catches a malformed mod colour).
+    _radius = native_combat.OwnedScalar(float, key="Subsystem._radius")
+    _parent_subsystem = native_combat.OwnedRef("Subsystem")
+    _parent_ship = native_combat.OwnedRef("Object")
     # Properties are shared templates with no hook at construction: a
-    # property gets its row the first time a subsystem references it.
-    # A write bumps the part-map generation too: physical_parents.property_of
-    # reads it (native_combat.PartKeyRefField).
-    _property = native_combat.PartKeyRefField("Property", lazy=True)
+    # property gets its row the first time a subsystem references it
+    # (lazy). A write bumps the part-map generation too:
+    # physical_parents.property_of reads it (part_key).
+    _property = native_combat.OwnedRef("Property", lazy=True, part_key=True)
     # Weapon-fire inputs (phase 1b): the ordered children (a weapon system's
-    # banks / tubes), the mount geometry and the firing arc.
-    _children = native_combat.NativeRefList("Subsystem")
+    # banks / tubes), the mount geometry and the firing arc. `_children`
+    # reads a tuple: AddChildSubsystem writes a whole list.
+    _children = native_combat.OwnedRefList("Subsystem")
     # The mount point part_for_mount keys on: a write bumps the part-map
-    # generation (native_combat.PartKeyField).
-    _position = native_combat.PartKeyField(native_combat.VEC3)
-    _direction = NativeField(native_combat.VEC3)
-    _up = NativeField(native_combat.VEC3)
-    _right = NativeField(native_combat.VEC3)
-    _arc_width_lo = NativeField(float)
-    _arc_width_hi = NativeField(float)
-    _arc_height_lo = NativeField(float)
-    _arc_height_hi = NativeField(float)
-    _arc_set = NativeField(bool)
+    # generation (part_key).
+    _position = native_combat.OwnedPoint(part_key=True)
+    _direction = native_combat.OwnedPoint()
+    _up = native_combat.OwnedPoint()
+    _right = native_combat.OwnedPoint()
+    _arc_width_lo = native_combat.OwnedScalar(float)
+    _arc_width_hi = native_combat.OwnedScalar(float)
+    _arc_height_lo = native_combat.OwnedScalar(float)
+    _arc_height_hi = native_combat.OwnedScalar(float)
+    _arc_set = native_combat.OwnedScalar(bool)
     # Phaser-strip length (K2 reads it for the emitter position).
-    _length = NativeField(float)
+    _length = native_combat.OwnedScalar(float)
     # A beam emitter's visuals, copied from its property: what the native
     # beam feed reads (phase 6 follow-up 1). Only the two colours it uses.
-    _length_texture_tile_per_unit = NativeField(float)
-    _phaser_width = NativeField(float)
-    _main_radius = NativeField(float)
-    _core_scale = NativeField(float)
-    _taper_radius = NativeField(float)
-    _taper_ratio = NativeField(float)
-    _taper_min_length = NativeField(float)
-    _taper_max_length = NativeField(float)
-    _perimeter_tile = NativeField(float)
-    _texture_speed = NativeField(float)
-    _num_sides = NativeField(int)
-    _outer_shell_color = NativeField(native_combat.RGBA)
-    _inner_core_color = NativeField(native_combat.RGBA)
+    _length_texture_tile_per_unit = native_combat.OwnedScalar(float)
+    _phaser_width = native_combat.OwnedScalar(float)
+    _main_radius = native_combat.OwnedScalar(float)
+    _core_scale = native_combat.OwnedScalar(float)
+    _taper_radius = native_combat.OwnedScalar(float)
+    _taper_ratio = native_combat.OwnedScalar(float)
+    _taper_min_length = native_combat.OwnedScalar(float)
+    _taper_max_length = native_combat.OwnedScalar(float)
+    _perimeter_tile = native_combat.OwnedScalar(float)
+    _texture_speed = native_combat.OwnedScalar(float)
+    _num_sides = native_combat.OwnedScalar(int)
+    _outer_shell_color = native_combat.OwnedVecTuple(4)
+    _inner_core_color = native_combat.OwnedVecTuple(4)
     # A phaser bank's pulse damage and R_hit (K2 applies the pulse in the
-    # walk: native damage Task 4), copied from its property.
-    _max_damage = NativeField(float)
-    _max_damage_distance = NativeField(float)
-    _damage_radius_factor = NativeField(float)
+    # walk: native damage Task 4), copied from its property. ONE
+    # `_damage_radius_factor` for every subsystem (spec trap §6.1): K1's
+    # native launch reads a pulse cannon's and a tube's override from it.
+    _max_damage = native_combat.OwnedScalar(float)
+    _max_damage_distance = native_combat.OwnedScalar(float)
+    _damage_radius_factor = native_combat.OwnedScalar(float)
     # In its bay's repair queue (RepairSubsystem._queue keeps it, ruling I3):
     # a write below max emits REPAIR_ADD only when this is False.
     # Native damage (Task 3) reads these through the mirror too: the
@@ -659,7 +669,15 @@ class ShipSubsystem(TGEventHandlerObject):
             if hasattr(prop, getter):
                 v = getattr(prop, getter)()
                 if isinstance(v, tuple) and len(v) == 4:
-                    setattr(self, attr, v)
+                    # The two owned colours refuse a 4-tuple that is not
+                    # four numbers (a mod's malformed colour): the default
+                    # stays, the refusal counted (setter_refusals; Stage 7b
+                    # spec §5.3, our design). Before 7b the row read it as
+                    # unset and the beam feed drew a default.
+                    try:
+                        setattr(self, attr, v)
+                    except TypeError:
+                        pass
         if hasattr(prop, "GetTextureName"):
             v = prop.GetTextureName()
             if isinstance(v, str):
@@ -790,9 +808,6 @@ class ShipSubsystem(TGEventHandlerObject):
 
     def GetParentSubsystem(self):
         return self._parent_subsystem
-
-    def GetChildSubsystem(self):
-        return self._child_subsystem
 
     def GetCondition(self) -> float:
         return self._condition
@@ -963,28 +978,34 @@ class ShipSubsystem(TGEventHandlerObject):
     def SetRadius(self, value: float) -> None:
         self._radius = float(value)
 
+    # Each point is read ONCE (Stage 7b): an owned point read builds a fresh
+    # TGPoint3, and a row-less one is the stored object, so the copy stays.
     def GetPositionTG(self) -> TGPoint3:
-        return TGPoint3(self._position.x, self._position.y, self._position.z)
+        p = self._position
+        return TGPoint3(p.x, p.y, p.z)
 
     def GetPosition(self) -> TGPoint3:
         return self.GetPositionTG()
 
     def GetDirection(self) -> TGPoint3:
-        return TGPoint3(self._direction.x, self._direction.y, self._direction.z)
+        d = self._direction
+        return TGPoint3(d.x, d.y, d.z)
 
     def SetDirection(self, v) -> None:
         if isinstance(v, TGPoint3):
             self._direction = TGPoint3(v.x, v.y, v.z)
 
     def GetRight(self) -> TGPoint3:
-        return TGPoint3(self._right.x, self._right.y, self._right.z)
+        r = self._right
+        return TGPoint3(r.x, r.y, r.z)
 
     def SetRight(self, v) -> None:
         if isinstance(v, TGPoint3):
             self._right = TGPoint3(v.x, v.y, v.z)
 
     def GetUp(self) -> TGPoint3:
-        return TGPoint3(self._up.x, self._up.y, self._up.z)
+        u = self._up
+        return TGPoint3(u.x, u.y, u.z)
 
     def SetUp(self, v) -> None:
         if isinstance(v, TGPoint3):
@@ -1133,9 +1154,11 @@ class ShipSubsystem(TGEventHandlerObject):
             return center
 
         # Body-frame basis rotated into world space.
-        world_forward = TGPoint3(self._direction.x, self._direction.y, self._direction.z)
+        # Each owned point read once (Stage 7b): the read is a fresh copy.
+        fwd_body, up_body = self._direction, self._up
+        world_forward = TGPoint3(fwd_body.x, fwd_body.y, fwd_body.z)
         world_forward.MultMatrixLeft(rot)
-        world_up = TGPoint3(self._up.x, self._up.y, self._up.z)
+        world_up = TGPoint3(up_body.x, up_body.y, up_body.z)
         world_up.MultMatrixLeft(rot)
         # Right = forward × up. Under the right-handed convention (post
         # 2026-06-18 un-mirror) this is R·(forward×up) = R·GetCol(0) = true
@@ -1250,27 +1273,17 @@ class ShipSubsystem(TGEventHandlerObject):
     # WeaponSystemProperty; SetupProperties Pass 4 materialises live children
     # from those property templates.
 
-    def GetNumChildSubsystems(self) -> int:
-        return len(self._children)
-
-    def GetChildSubsystem(self, arg=None):
-        if arg is None:
-            return None
-        if isinstance(arg, int):
-            if 0 <= arg < len(self._children):
-                return self._children[arg]
-            return None
-        if isinstance(arg, str):
-            for c in self._children:
-                if c.GetName() == arg:
-                    return c
-            return None
-        return None
+    # GetNumChildSubsystems / GetChildSubsystem are C fixed getters
+    # (c_getters._fixed(); Stage 7b Task 2, spec 2026-11-18 §3.3): an int
+    # argument is answered in C from the row's ids; every other call runs
+    # the module bodies `_num_child_subsystems_body` /
+    # `_child_subsystem_body` below the class, which are their reference.
 
     def AddChildSubsystem(self, sub: "ShipSubsystem") -> None:
         sub._parent_subsystem = self
-        self._children.append(sub)
-        native_combat.push_field(self, "_children")   # an in-place append
+        # A whole write (Stage 7b, spec §5.4): `_children` reads a tuple
+        # (a list while row-less).
+        self._children = list(self._children) + [sub]
         # A system not yet attached has no ship; attaching it pushes the
         # order then.
         ship = self._climb_to_ship()
@@ -1368,7 +1381,35 @@ class ShipSubsystem(TGEventHandlerObject):
         return 1.0
 
 
+def _num_child_subsystems_body(self) -> int:
+    """ShipSubsystem.GetNumChildSubsystems's body: what the C getter runs
+    for every call it does not answer from the row (its reference)."""
+    return len(self._children)
+
+
+def _child_subsystem_body(self, arg=None):
+    """ShipSubsystem.GetChildSubsystem's body (the C getter's reference and
+    its path for every argument but an int it answers from the row): the
+    child at index `arg`, the first child named `arg`, or None. `_children`
+    is read once."""
+    if arg is None:
+        return None
+    if isinstance(arg, int):
+        children = self._children
+        if 0 <= arg < len(children):
+            return children[arg]
+        return None
+    if isinstance(arg, str):
+        for c in self._children:
+            if c.GetName() == arg:
+                return c
+        return None
+    return None
+
+
 _c_getters.install(ShipSubsystem)
+_c_getters.register_child_bodies(_num_child_subsystems_body,
+                                 _child_subsystem_body)
 
 
 # BC draw modes (ship-subsystems.md:164-189).  Per-class assignment below.
@@ -1395,24 +1436,24 @@ PSM_DIRECT_MAIN = 3
 class PoweredSubsystem(ShipSubsystem):
     """Powered subsystem — consumes power, has a target power level."""
 
-    # Class constants an instance may override, mirrored for the native
-    # power piece (subsystem_step.h THE POWER PIECE; NativeClassDefault: a
-    # subclass with its own value declares its own, never a plain attribute).
-    POWER_MODE = native_combat.NativeClassDefault(native_combat.INDEX,
-                                                  PSM_MAIN_FIRST)
+    # Class constants an instance may override, owned by the row for the
+    # native power piece (subsystem_step.h THE POWER PIECE; Stage 7b:
+    # OwnedClassDefault, the class read is the constant; a subclass with its
+    # own value declares its own, never a plain attribute).
+    POWER_MODE = native_combat.OwnedClassDefault(int, PSM_MAIN_FIRST)
     # q10 (tools/probes/results/q10_battery_drain.txt): a subsystem whose draw
     # is a DIRECT main-battery steal — bypasses the conduit budget and is NOT
     # scaled by _power_percentage_wanted. Only TractorBeamSystem sets this True;
     # every conduit-routed consumer leaves it False and draws by POWER_MODE.
-    DRAWS_DIRECT_FROM_MAIN = native_combat.NativeClassDefault(bool, False)
+    DRAWS_DIRECT_FROM_MAIN = native_combat.OwnedClassDefault(bool, False)
 
-    # Mirrored: the native power piece reads and writes them (subsystem_
-    # step.h THE POWER PIECE); K0's holding tractor reads _normal_power and
-    # _efficiency (its starvation stop); the motion kernel reads the slider
-    # (impulse_output_fraction).
-    _is_on = native_combat.NativeField(bool)
-    _normal_power = native_combat.NativeField(float)
-    _power_percentage_wanted = native_combat.NativeField(float)
+    # Owned by the row (Stage 7b): the native power piece reads them
+    # (subsystem_step.h THE POWER PIECE); K0's holding tractor reads
+    # _normal_power and _efficiency (its starvation stop); the motion kernel
+    # reads the slider (impulse_output_fraction).
+    _is_on = native_combat.OwnedScalar(bool)
+    _normal_power = native_combat.OwnedScalar(float)
+    _power_percentage_wanted = native_combat.OwnedScalar(float)
     # Owned by the C++ row (native App layer Stage 3a; our design): the
     # power piece writes them and Python reads them back from the row.
     _power_wanted = native_combat.OwnedScalar(float)
@@ -1541,13 +1582,12 @@ class HullSubsystem(ShipSubsystem):
 
 
 class SensorSubsystem(PoweredSubsystem):
-    # Mirrored into the native combat row on every write (native_combat).
-    # The two id containers are also mutated IN PLACE: every such site calls
-    # native_combat.push_ids (AddProbe, Add/RemoveKnownObject,
-    # sensor_contacts.on_exited_set's clear).
-    _base_sensor_range = NativeField(float)
-    _probe_ids = NativeField(list)
-    _known_objects = NativeField(set)
+    # Owned by the row (Stage 7b). The two id containers read a tuple and a
+    # frozenset: every writer assigns the whole value (AddProbe, probes()'s
+    # prune, Add/RemoveKnownObject, sensor_contacts.on_exited_set's clear).
+    _base_sensor_range = native_combat.OwnedScalar(float)
+    _probe_ids = native_combat.OwnedIds(list)
+    _known_objects = native_combat.OwnedIds(set)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -1566,11 +1606,11 @@ class SensorSubsystem(PoweredSubsystem):
         # +0xAC..+0xBC probe list, which holds OBJECT IDS, not pointers
         # (sensor-subsystem.md; 2026-10-07-sensor-probes-design.md).
         self._num_probes: int = 0
-        self._probe_ids: list = []
+        self._probe_ids = ()
         # Objects whose existence is known to the sensor system.
         # Populated by the game loop / radar sweep logic.  Default is
         # empty (nothing known), matching the initial unscanned state.
-        self._known_objects: set = set()
+        self._known_objects = frozenset()
 
     def GetBaseSensorRange(self) -> float:           return self._base_sensor_range
     def SetBaseSensorRange(self, v) -> None:         self._base_sensor_range = float(v)
@@ -1582,8 +1622,7 @@ class SensorSubsystem(PoweredSubsystem):
 
     def AddProbe(self, obj_id) -> None:
         """BC AddProbe (@0x00567010): remember a launched probe by object ID."""
-        self._probe_ids.append(int(obj_id))
-        native_combat.push_ids(self, "_probe_ids", self._probe_ids)
+        self._probe_ids = tuple(self._probe_ids) + (int(obj_id),)
 
     def probes(self) -> list:
         """The live probes, in launch order. An ID that no longer resolves
@@ -1591,16 +1630,19 @@ class SensorSubsystem(PoweredSubsystem):
         probes while walking the list. Fast-exits on an empty list -- this is
         now a per-frame hot path (sensor_detection._live_probes) and the
         common case is zero probes."""
-        if not self._probe_ids:
+        ids = self._probe_ids
+        if not ids:
             return []
         from engine.core.ids import get_object_by_id
         live, keep = [], []
-        for oid in self._probe_ids:
+        for oid in ids:
             obj = get_object_by_id(oid)
             if obj is not None:
                 live.append(obj)
                 keep.append(oid)
-        self._probe_ids = keep
+        # A write only when a probe died: this runs every frame.
+        if len(keep) != len(ids):
+            self._probe_ids = keep
         return live
 
     def GetIdentificationTime(self) -> float:
@@ -1616,25 +1658,35 @@ class SensorSubsystem(PoweredSubsystem):
         before showing a target panel — unknown contacts render no data.
         """
         try:
-            return 1 if obj.GetObjID() in self._known_objects else 0
+            oid = obj.GetObjID()
+        except Exception:
+            return 0
+        try:
+            return 1 if SensorSubsystem._known_objects.contains(self, oid) \
+                else 0
         except Exception:
             return 0
 
     def AddKnownObject(self, obj) -> None:
         """Register *obj* as a known sensor contact."""
         try:
-            self._known_objects.add(obj.GetObjID())
-            native_combat.push_ids(self, "_known_objects", self._known_objects)
+            oid = obj.GetObjID()
         except Exception as _e:
             dev_mode.log_swallowed("AddKnownObject", _e)
+            return
+        # The write outside the swallow: a refused id raises (spec §6.4).
+        if not SensorSubsystem._known_objects.contains(self, oid):
+            self._known_objects = self._known_objects | {oid}
 
     def RemoveKnownObject(self, obj) -> None:
         """Remove *obj* from known contacts."""
         try:
-            self._known_objects.discard(obj.GetObjID())
-            native_combat.push_ids(self, "_known_objects", self._known_objects)
+            oid = obj.GetObjID()
         except Exception as _e:
             dev_mode.log_swallowed("RemoveKnownObject", _e)
+            return
+        if SensorSubsystem._known_objects.contains(self, oid):
+            self._known_objects = self._known_objects - {oid}
 
     def ScanAllObjects(self):
         """Active area scan (Science menu "Scan Area").
@@ -1777,15 +1829,13 @@ class ImpulseEngineSubsystem(PoweredSubsystem):
     """Live impulse-engine state.  Speed/accel limits come from the
     matching ImpulseEngineProperty template via ShipClass.SetupProperties()."""
 
-    # The authored limits, mirrored for the motion kernel (native motion
-    # phase 2): always rebound by the setters below, never mutated. KNOWN,
-    # NOT GUARDED: the mirror float()s them, so a string written straight
-    # into one mirrors as a number where Python would raise; no engine
-    # writer does this (the setters store floats).
-    _max_speed = NativeField(float)
-    _max_accel = NativeField(float)
-    _max_angular_velocity = NativeField(float)
-    _max_angular_accel = NativeField(float)
+    # The authored limits, owned by the row (Stage 7b) for the motion
+    # kernel (native motion phase 2): written by the setters below, which
+    # store float()s.
+    _max_speed = native_combat.OwnedScalar(float)
+    _max_accel = native_combat.OwnedScalar(float)
+    _max_angular_velocity = native_combat.OwnedScalar(float)
+    _max_angular_accel = native_combat.OwnedScalar(float)
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -2170,23 +2220,23 @@ class ShieldSubsystem(PoweredSubsystem):
     NUM_SHIELDS    = 6
 
     # The mirror derives has_shields (HasShields' expression) from every
-    # push of _max_shields; SetMaxShields (the one in-place writer of it)
-    # pushes the list itself (Stage 3e: no Python call). The face charges
-    # and the ramp are OWNED by the C++ row (native App layer Stage 3a; our
-    # design): the native shield piece and the native hit write the row,
-    # Python reads a tuple back, and a Python writer of one face uses
-    # `set_at` (SetMaxShields, SetCurrentShields, ApplyDamage), which pushes
-    # before anything the writer then posts (damage-map-refresh §6).
-    _max_shields = native_combat.NativeFloatList()
+    # write of _max_shields, a face's included. The face limits (Stage 7b),
+    # the face charges and the ramp are OWNED by the C++ row (native App
+    # layer Stage 3a; our design): the native shield piece and the native
+    # hit write the row, Python reads a tuple back, and a Python writer of
+    # one face uses `set_at` (SetMaxShields, SetCurrentShields, ApplyDamage),
+    # which pushes before anything the writer then posts
+    # (damage-map-refresh §6).
+    _max_shields = native_combat.OwnedFloatList()
     _current_shields = native_combat.OwnedFloatList()
     _ramp_fraction = native_combat.OwnedRampField()
-    # Mirrored for the native shield piece (phase 6 A1, Task 3;
+    # For the native shield piece (phase 6 A1, Task 3;
     # native/src/combat/include/dauntless/combat/subsystem_step.h THE SHIELD
-    # PIECE): the regen rates (SetShieldChargePerSecond writes in place and
-    # pushes), the cadence carry (owned, Stage 3a), and the seven watchers
-    # (adopted, so each value and check they take reaches the row; their
-    # values live in the row).
-    _charge_per_second = native_combat.NativeFloatList()
+    # PIECE): the regen rates (owned, Stage 7b: SetShieldChargePerSecond
+    # writes one face with `set_at`), the cadence carry (owned, Stage 3a),
+    # and the seven watchers (adopted, so each value and check they take
+    # reaches the row; their values live in the row).
+    _charge_per_second = native_combat.OwnedFloatList()
     _charge_accum = native_combat.OwnedScalar(float)
     _shield_watchers = native_combat.ShieldWatchersField()
 
@@ -2269,9 +2319,8 @@ class ShieldSubsystem(PoweredSubsystem):
         v = float(value)
         if self._current_shields[f] == 0.0:
             ShieldSubsystem._current_shields.set_at(self, f, v)
-        self._max_shields[f] = v
-        # In place: no descriptor sees it. The row re-derives has_shields.
-        native_combat.push_field(self, "_max_shields")
+        # One face; the row re-derives has_shields.
+        ShieldSubsystem._max_shields.set_at(self, f, v)
 
     def GetCurrentShields(self, face: int) -> float:
         return self._current_shields[int(face)]
@@ -2404,8 +2453,8 @@ class ShieldSubsystem(PoweredSubsystem):
         return self._charge_per_second[int(face)]
 
     def SetShieldChargePerSecond(self, face: int, value: float) -> None:
-        self._charge_per_second[int(face)] = float(value)
-        native_combat.push_field(self, "_charge_per_second")   # in place
+        ShieldSubsystem._charge_per_second.set_at(self, int(face),
+                                                  float(value))
 
     # ── The per-tick regen is NATIVE ONLY (phase 6 Task 8) ──────────────
     # native/src/combat/include/dauntless/combat/subsystem_step.h THE SHIELD
@@ -2742,114 +2791,33 @@ class PowerSubsystem(ShipSubsystem):
 
 
 
-class _RepairQueue(list):
-    """A repair bay's queue: a list that keeps each subsystem's
-    ``_in_repair_queue`` true exactly while it is a member (ruling I3), on
-    every mutation -- the bay's own (add, completion, the priority toggle)
-    and a caller's (``repair_ship_fully``'s ``clear``, a test's). A plain
-    list member that is not a subsystem is carried unmarked.
+class _RepairQueueField(native_combat.OwnedRefList):
+    """A repair bay's queue (``RepairSubsystem._queue``), owned by the row
+    (Stage 7b Task 4; our design): an ordered list of subsystems that reads
+    a TUPLE, so every writer assigns the whole queue -- the bay's own (add,
+    completion, the priority toggle) and a caller's (``repair_ship_fully``'s
+    clear, a test's). Each write also keeps every subsystem's
+    ``_in_repair_queue`` true exactly while it is a member (ruling I3; the
+    list subclass that did this before 7b went with the in-place edits):
+    the members that left are unmarked, the ones that arrived marked. A
+    member that is not a subsystem is carried unmarked. Off the main thread
+    the old queue is read through the read-your-writes overlay and the
+    marks are queued with the write. Registration's push and forget_rows'
+    hand back mark nothing (the marks already agree)."""
 
-    Its owning bay (``_owner``, set by RepairSubsystem) mirrors the queue's
-    order and membership (the native repair piece walks it,
-    subsystem_step.h THE REPAIR PIECE): every mutation below pushes the
-    bay's ``_queue`` again. A queue rebound with some other list is pushed
-    by the bay's descriptor, but its own in-place edits are not."""
-
-    def __init__(self, owner=None):
-        super().__init__()
-        self._owner = owner
-
-    def _pushed(self) -> None:
-        owner = self.__dict__.get("_owner")
-        if owner is not None:
-            native_combat.push_field(owner, "_queue")
-
-    def append(self, sub):
-        list.append(self, sub)
-        _mark_queued(sub, True)
-        self._pushed()
-
-    def insert(self, index, sub):
-        list.insert(self, index, sub)
-        _mark_queued(sub, True)
-        self._pushed()
-
-    def extend(self, subs):
-        subs = list(subs)
-        list.extend(self, subs)
-        for sub in subs:
-            _mark_queued(sub, True)
-        self._pushed()
-
-    def __iadd__(self, subs):
-        self.extend(subs)
-        return self
-
-    # The in-place reorderings: membership is unchanged (sort, reverse) or
-    # only repeated / emptied (*=), but the mirrored ORDER moves.
-    def sort(self, *args, **kwargs):
+    def __set__(self, obj, value) -> None:
+        new = list(self._validate(value))
         try:
-            list.sort(self, *args, **kwargs)
-        finally:
-            self._pushed()
-
-    def reverse(self):
-        list.reverse(self)
-        self._pushed()
-
-    def __imul__(self, n):
-        gone = list(self)
-        list.__imul__(self, n)
-        self._unmark(gone)
-        self._pushed()
-        return self
-
-    def clear(self):
-        gone = list(self)
-        list.clear(self)
-        self._unmark(gone)
-        self._pushed()
-
-    def pop(self, index=-1):
-        sub = list.pop(self, index)
-        self._unmark((sub,))
-        self._pushed()
-        return sub
-
-    def remove(self, sub):
-        list.remove(self, sub)
-        self._unmark((sub,))
-        self._pushed()
-
-    def __delitem__(self, index):
-        gone = self[index] if isinstance(index, slice) else (self[index],)
-        list.__delitem__(self, index)
-        self._unmark(gone)
-        self._pushed()
-
-    def __setitem__(self, index, value):
-        if isinstance(index, slice):
-            gone, value = self[index], list(value)
-            new = value
-        else:
-            gone, new = (self[index],), (value,)
-        list.__setitem__(self, index, value)
-        self._unmark(gone)
-        for sub in new:
-            _mark_queued(sub, True)
-        self._pushed()
-
-    def discard(self, sub):
-        """Remove `sub` by identity, if queued."""
-        for i, s in enumerate(self):
-            if s is sub:
-                del self[i]
-                return
-
-    def _unmark(self, gone):
-        for sub in gone:
-            if not any(s is sub for s in self):
+            old = self.__get__(obj)
+        except AttributeError:
+            old = ()                    # construction: never written yet
+        self._store(obj, new)
+        for sub in old:
+            if not any(s is sub for s in new):
                 _mark_queued(sub, False)
+        for sub in new:
+            if not any(s is sub for s in old):
+                _mark_queued(sub, True)
 
 
 def _mark_queued(sub, queued: bool) -> None:
@@ -2881,12 +2849,12 @@ class RepairSubsystem(PoweredSubsystem):
     "being repaired".
     """
 
-    # Mirrored for the native repair piece (subsystem_step.h THE REPAIR
-    # PIECE): the queue's order and membership (pushed by _RepairQueue on
-    # every change). The notified set is owned by the C++ row (native App
-    # layer Stage 3a; our design): the native piece writes it, Python reads
-    # a frozenset of handles back.
-    _queue = native_combat.NativeRefList("Subsystem")
+    # Owned by the row for the native repair piece (subsystem_step.h THE
+    # REPAIR PIECE): the queue's order and membership (Stage 7b; every
+    # writer assigns the whole queue, _RepairQueueField). The notified set
+    # is owned by the C++ row (native App layer Stage 3a; our design): the
+    # native piece writes it, Python reads a frozenset of handles back.
+    _queue = _RepairQueueField("Subsystem")
     _cannot_complete_notified = native_combat.OwnedNotifiedSet()
 
     def __init__(self, name: str = ""):
@@ -2894,10 +2862,11 @@ class RepairSubsystem(PoweredSubsystem):
         # RE layout: +0x9C (isOn) inits to 1 — the bay ticks and draws
         # power without ever being switched on.
         self._is_on = True
-        # Ordered repair queue (head = active). A list of subsystem refs that
-        # keeps each member's _in_repair_queue (_RepairQueue); identity
-        # comparisons throughout (TGObject __eq__ is not trusted).
-        self._queue: list = _RepairQueue(self)
+        # Ordered repair queue (head = active): subsystem refs, read as a
+        # tuple; each write keeps every member's _in_repair_queue
+        # (_RepairQueueField); identity comparisons throughout (TGObject
+        # __eq__ is not trusted).
+        self._queue = ()
         # _notify_key(sub) of each member already notified
         # ET_REPAIR_CANNOT_BE_COMPLETED (destroyed-while-queued fires once,
         # not per tick): its mirror handle.
@@ -2941,14 +2910,15 @@ class RepairSubsystem(PoweredSubsystem):
             return 0
         if not hasattr(sub, "GetCondition"):
             return 0
-        if any(s is sub for s in self._queue):
+        queue = tuple(self._queue)    # a list row-less
+        if any(s is sub for s in queue):
             return 0
         cond = sub.GetCondition()
         if cond <= 0.0:
             return 0
         if cond >= sub.GetMaxCondition():
             return 0
-        self._queue.append(sub)
+        self._queue = queue + (sub,)
         self._fire_repair_event("ET_ADD_TO_REPAIR_LIST", sub, dest=self)
         return 1
 
@@ -3004,15 +2974,22 @@ class RepairSubsystem(PoweredSubsystem):
         """Stock's binary toggle (FUN_00565B50), NOT move-up-one: an entry
         within the first NumRepairTeams nodes (actively repaired) demotes
         to tail; a waiting entry promotes to head; unqueued is a no-op."""
-        idx = next((i for i, s in enumerate(self._queue) if s is sub), None)
+        queue = tuple(self._queue)    # a list row-less
+        idx = next((i for i, s in enumerate(queue) if s is sub), None)
         if idx is None:
             return
         active = self.IsBeingRepaired(sub)
-        del self._queue[idx]
-        if active:
-            self._queue.append(sub)
-        else:
-            self._queue.insert(0, sub)
+        rest = queue[:idx] + queue[idx + 1:]
+        self._queue = rest + (sub,) if active else (sub,) + rest
+
+    def _discard(self, sub) -> None:
+        """Remove `sub` from the queue by identity, if queued (the native
+        piece's REPAIR_DONE delivery)."""
+        queue = tuple(self._queue)    # a list row-less
+        for i, s in enumerate(queue):
+            if s is sub:
+                self._queue = queue[:i] + queue[i + 1:]
+                return
 
 
 # Default cloak/decloak transition length in seconds.  W5.T2 will overwrite
@@ -3070,13 +3047,12 @@ class CloakingSubsystem(PoweredSubsystem):
     # and its transition clock, and Python reads them back from the row.
     _cloak_state = native_combat.OwnedScalar(int)
     _transition_elapsed = native_combat.OwnedScalar(float)
-    _transition_duration = NativeField(float)
+    _transition_duration = native_combat.OwnedScalar(float)
 
     # Cloak runs off the backup grid only — it is locked off the main conduit
     # so cloaking never starves the ship's other systems of main-battery power
     # (docs/reference/gameplay/ship-subsystems.md:185).
-    POWER_MODE = native_combat.NativeClassDefault(native_combat.INDEX,
-                                                  PSM_BACKUP_ONLY)
+    POWER_MODE = native_combat.OwnedClassDefault(int, PSM_BACKUP_ONLY)
 
     # Power starvation: the cloak runs off the BACKUP battery; when that reserve
     # is exhausted the device can no longer hold the cloak (ship-subsystems.md:
@@ -3094,7 +3070,7 @@ class CloakingSubsystem(PoweredSubsystem):
     # edit). Biased to the crossover: a healthy reactor out-refills this and
     # sustains cloak; a damaged one falls behind and the reserve empties, tripping
     # the MIN_RESERVE_TO_HOLD_CLOAK guard. Mark tunes by eye.
-    CLOAK_RESERVE_DRAIN_PER_SECOND = native_combat.NativeClassDefault(
+    CLOAK_RESERVE_DRAIN_PER_SECOND = native_combat.OwnedClassDefault(
         float, 1000.0)
     # The native power piece's reserve snapshot (THE POWER PIECE), owned by
     # the C++ row (Stage 3a).
@@ -3496,7 +3472,7 @@ def repair_ship_fully(ship) -> None:
             dev_mode.log_swallowed("repair_ship_fully", _e)
     bay = getattr(ship, "GetRepairSubsystem", lambda: None)()
     if bay is not None and hasattr(bay, "_queue"):
-        bay._queue.clear()
+        bay._queue = ()
 
 
 # ── Weapon subsystem hierarchy (split out into engine.appc.weapon_subsystems) ──

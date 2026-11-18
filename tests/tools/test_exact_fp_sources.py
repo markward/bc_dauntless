@@ -24,8 +24,13 @@ CMAKE = HOST / "CMakeLists.txt"
 LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 
 # The host sources that must be on the list (our design, spec 4d R8): the
-# getters, wherever they are split, and the two other exact-arithmetic files.
-_MUST = re.compile(r"^(getters_.*|method_getters|event_bus|aitree)\.cc$")
+# getters, wherever they are split, and the other exact-arithmetic files
+# (timer_table.cc: Stage 8 spec §3.1, the timer walk's += and >=;
+# timer_bindings.cc: the clock's += delta, Task 8a.3; the TimeSlice table's
+# due / restamp sums: Stage 8 Task 8b.2).
+_MUST = re.compile(
+    r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
+    r"|time_slice_table|time_slice_bindings)\.cc$")
 
 
 def _code(text):

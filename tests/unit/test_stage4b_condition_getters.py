@@ -5,8 +5,9 @@ Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 (the Condition row). The three are fixed-function C
 getters (``c_getters._fixed()``); their bodies are frozen in
 tests/helpers/oracle_app_getters.py (``CONDITION_GETTERS``) and the
-differential compares them in the four modes of spec §2.2 (configured;
-pre-configure; row-less; mirror off with a live row).
+differential compares them in the four modes of
+test_stage4b_row_getters (configured; pre-configure; row-less; deferred:
+built before configure(), then configured).
 
 GetMaxCondition asks the property ``prop.GetMaxCondition()`` exactly as the
 body did: any Exception from that call reads as no property max, and
@@ -140,7 +141,7 @@ def test_every_mode_and_property_max(mode, pm, monkeypatch):
         return out
     objs = _build(mode, monkeypatch, make)
     for o in objs:
-        if mode == "configured":
+        if mode in ("configured", "deferred"):
             assert "_condition" not in vars(o)  # owned-guard: the row owns it
         if mode in ("preconfigure", "rowless"):
             assert "_condition" in vars(o)  # owned-guard: the dict holds it
@@ -171,19 +172,15 @@ def test_a_row_flagged_unrepresentable_max_raises_as_float_does():
         assert s.IsDisabled() == 1  # 50 <= 0.5 x 100
 
 
-def test_a_max_written_while_the_mirror_was_off_is_the_bags():
-    """The Property row is not read: a SetMaxCondition while the mirror is
-    off never reaches it (push_property tests `_enabled`), so the row is
-    stale once the mirror is back on without a resync. The data bag is
-    what the body read."""
+def test_a_max_the_row_does_not_hold_is_the_bags():
+    """The Property row is not read: with the row made stale by hand (a
+    write the engine never makes: every SetMaxCondition pushes), the data
+    bag is what the body read."""
     p = _prop(300.0)
     s = _subsystem(ShipSubsystem, p, (100.0, 50.0, 0.5))
     h = p.__dict__["_nslot"]
-    nc._enabled = False
-    try:
-        p.SetMaxCondition(40.0)
-    finally:
-        nc._enabled = True
+    p.SetMaxCondition(40.0)
+    _h.combat_set_f(h, nc._fid("MaxCondition"), 300.0)
     assert float(_h.combat_dump(h)["MaxCondition"]) == 300.0   # stale row
     assert s.GetMaxCondition() == 40.0
     _assert_all(s, "stale row")
@@ -228,14 +225,14 @@ def test_a_fake_property_is_called(mode, fn, monkeypatch):
     def make():
         return [_subsystem(ShipSubsystem, None, st) for st in _SUB_STATES[:6]]
     for o in _build(mode, monkeypatch, make):
-        o.__dict__["_property"] = _fake(fn)  # a fake template, not mirrored
+        o._property = _fake(fn)  # a fake template: -2, kept
         _assert_all(o, (mode, fn))
 
 
 def test_a_base_exception_from_the_property_propagates():
     """`except Exception` does not catch a BaseException-only type."""
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s.__dict__["_property"] = _fake(_raise(_Halt("stop")))
+    s._property = _fake(_raise(_Halt("stop")))
     for fn in (oracle.ShipSubsystem_GetMaxCondition,
                oracle.ShipSubsystem_GetConditionPercentage,
                ShipSubsystem.GetMaxCondition,
@@ -248,7 +245,7 @@ def test_a_base_exception_from_the_property_propagates():
 
 def test_the_exception_is_cleared_after_it_is_caught():
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s.__dict__["_property"] = _fake(_raise(KeyError("k")))
+    s._property = _fake(_raise(KeyError("k")))
     assert s.GetMaxCondition() == 100.0
     import sys
     assert sys.exc_info() == (None, None, None)
@@ -351,7 +348,7 @@ def test_float_runs_python_where_the_body_ran_it():
                    ShipSubsystem.GetMaxCondition):
             calls.clear()
             s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-            s.__dict__["_property"] = _fake(lambda: F(v))
+            s._property = _fake(lambda: F(v))
             r = fn(s)
             assert len(calls) == n, (fn, v, calls)
             assert float.hex(r) == float.hex(v if n == 2 else 100.0)
@@ -361,7 +358,7 @@ def test_an_exact_float_max_is_returned_as_is():
     """`float(pm)` of an exact float is pm itself: the same object."""
     pm = 1234.5
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s.__dict__["_property"] = _fake(lambda: pm)
+    s._property = _fake(lambda: pm)
     assert oracle.ShipSubsystem_GetMaxCondition(s) is pm
     assert s.GetMaxCondition() is pm
 
@@ -446,15 +443,12 @@ def test_python_operators_on_dict_held_values():
 
 # ── bare and stale instances ────────────────────────────────────────────────
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_every_inheriting_class_agrees_on_a_bare_instance(enabled,
-                                                          monkeypatch):
+def test_every_inheriting_class_agrees_on_a_bare_instance():
     """`cls.__new__(cls)`: no row and an empty dict. `_property` reads as
     its descriptor (a NativeField has no __get__), whose GetMaxCondition
     lookup raises AttributeError, caught: then `_max_condition`'s
     AttributeError."""
     _import_engine()
-    monkeypatch.setattr(nc, "_enabled", enabled)
     n = 0
     for cls in _engine_classes(ShipSubsystem):
         o = cls.__new__(cls)
@@ -468,17 +462,14 @@ def test_every_inheriting_class_agrees_on_a_bare_instance(enabled,
 
 
 @pytest.mark.parametrize("dict_value", [True, False])
-@pytest.mark.parametrize("enabled", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value, enabled,
-                                               monkeypatch):
-    monkeypatch.setattr(nc, "_enabled", enabled)
+def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
     o = ShipSubsystem.__new__(ShipSubsystem)
     o.__dict__["_nslot"] = _stale_handle()
-    o.__dict__["_property"] = None
+    o.__dict__["_property"] = None  # owned-guard: a stale-row fixture
     if dict_value:
         o.__dict__.update(_max_condition=10.0, _condition=2.0,  # owned-guard: a stale-row fixture
                           _disabled_percentage=0.5)
-    for got in _assert_all(o, (enabled, dict_value)):
+    for got in _assert_all(o, dict_value):
         assert got[0] == ("value" if dict_value else "raise"), got
 
 

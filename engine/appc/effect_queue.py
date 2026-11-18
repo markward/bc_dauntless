@@ -252,6 +252,10 @@ import contextlib
 import logging
 import sys
 
+# Optional for the damage queue (_PyQueue below), but boundary() requires it:
+# the condition events live in the native tick queues (Stage 8d), so without
+# the host module boundary() raises. The host module is required anyway
+# (ai.py, ships.py, objects.py and core/loop.py import it plainly).
 try:
     import _dauntless_host as _h
 except ImportError:
@@ -540,8 +544,7 @@ def boundary() -> None:
     so the handler reads the status the boundary left."""
     if not deferring():
         flush()
-        from engine.appc.ai import deliver_condition_events
-        deliver_condition_events()
+        _h.tickq_drain_conditions()
 
 
 def emit(kind: int, *operands) -> None:
@@ -743,7 +746,7 @@ def _resolve(kind, ops):
                     layout[i] == "H":
                 v = None
             else:
-                o = native_combat._registry.get(v)
+                o = native_combat.row_object(v)
                 if o is None or o.__dict__.get("_nslot") != v:
                     return None
                 v = o
@@ -879,7 +882,7 @@ def _repair_cannot(bay, member):
 
 
 def _repair_done(bay, item):
-    bay._queue.discard(item)
+    bay._discard(item)
     bay._fire_repair_event("ET_REPAIR_COMPLETED", item)
 
 

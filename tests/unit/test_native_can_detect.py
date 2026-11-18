@@ -112,7 +112,7 @@ def _both(scenario, envs=(PY, ON)):
 def _latch(observer, target) -> bool:
     """The pair's latch from its owner (ruling R7): the Python's in the PY
     arm (the pair row-less to the dispatchers), else native."""
-    if _ARM[0] is not PY and nc.fire_control_native():
+    if _ARM[0] is not PY:
         return _h.combat_latched(nc.slot(observer), nc.slot(target))
     targets = sd._broken.get(observer)
     return targets is not None and target in targets

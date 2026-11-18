@@ -2,14 +2,14 @@
 §5, our design): the native rosters carry C++ handles, not Python objects.
 
 The set index records each member's mirror handle (`si::ObjInfo.handle`):
-pushed at the door (`set_index.on_added` passes `_nslot`), by
+pushed at the door (`set_index.record_args` reads `_nslot`), by
 `native_combat.register` (`set_index_set_handle`) and cleared by
 `forget_rows` (`set_index_clear_handles`). A roster member is plain data
 (key, handle, ship and rock flags) with NO reference held: the motion, rock
 drift, tractor and publish walks touch no Python object; a motion stop
-hands Python a handle, which it resolves through the weak
-`native_combat._registry`. The AI roster owns a reference only to the ship
-it admits, taken in next().
+hands Python a handle, which it resolves through the weak row object
+table (`native_combat.row_object`). The AI roster owns a reference only to
+the ship it admits, taken in next().
 
 Ruling (binding): a ship collected mid-walk is still stepped natively (its
 row lives until the next drain); only its Python hand-off (a warp row's
@@ -42,6 +42,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import ai_driver, ship_motion, warp_flight  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
+from engine.appc import set_index  # noqa: E402
 from engine.appc.ai import PlainAI  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.objects import PhysicsObjectClass  # noqa: E402
@@ -191,7 +192,7 @@ def _trace(name, ai, monkeypatch):
         out = real_ms(player, dt, mode)
         stop, ship, refused, calls = out
         if isinstance(ship, int):
-            ship = nc._registry.get(ship) if ship >= 0 else None
+            ship = nc.row_object(ship) if ship >= 0 else None
         ticks.append(["seg", mode, stop, None if ship is None else canon(ship),
                       calls, len(refused)])
         return out
@@ -440,22 +441,23 @@ def test_clear_handles_binding_sets_every_handle_to_minus_one():
     assert _h.set_index_handles(pSet) == [h]
 
 
-def test_the_audit_checks_each_handle_against_nslot(monkeypatch):
-    """DAUNTLESS_SET_INDEX_AUDIT=1: GetClassObjectList asserts the index's
-    handle of every member equals its _nslot."""
+def test_each_index_handle_is_its_members_nslot():
+    """The index's handle of every member equals its _nslot, in `_objects`
+    order (the deleted set index audit's handle check, asserted
+    directly: Stage 7d spec 2026-11-18 section 6.3)."""
     pSet = _set("S")
     a = _ship("A", pSet, (0.0, 0.0, 0.0))
     _ship("B", pSet, (1.0, 0.0, 0.0))
-    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
-    assert len(pSet.GetClassObjectList(App.CT_SHIP)) == 2
+    want = [set_index._handle(o) for o in pSet._objects.values()]
+    assert set_index.handles(pSet) == want
+    assert -1 not in want
     h = _nslot(a)
     _h.set_index_set_handle(a, h + 1)
     try:
-        with pytest.raises(AssertionError, match="set index drift.*handle"):
-            pSet.GetClassObjectList(App.CT_SHIP)
+        assert set_index.handles(pSet) != want
     finally:
         _h.set_index_set_handle(a, h)
-    assert len(pSet.GetClassObjectList(App.CT_SHIP)) == 2
+    assert set_index.handles(pSet) == want
 
 
 # ── A mid-walk stop: the rescan and a collected ship ────────────────────────

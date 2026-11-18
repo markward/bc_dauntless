@@ -442,39 +442,6 @@ def test_the_scan_reads_velocity_from_the_row_not_through_python():
     assert reads == []
 
 
-def test_the_scan_with_the_mirror_off_reads_velocity_as_python_does(
-        monkeypatch):
-    """Final fix wave (spec 2026-11-15 §2.2's owned-read rule, a pre-4b
-    gap): with the mirror switched off while the rows live, a velocity
-    written while off sits in the dict and is what `_velocity`'s descriptor
-    reads; the scan decides on those values, not on the rows' older ones."""
-    from engine.appc import native_combat as nc
-    rng = random.Random(20261115)
-    ship = _ship(1.0)
-    others = []
-    for _ in range(24):
-        o = _ship(rng.uniform(0.5, 2.0))
-        _place(o, rng, 12)
-        others.append(o)
-    pool = [ship] + others
-    for o in pool:
-        assert "_nslot" in o.__dict__
-        o.SetVelocity(TGPoint3(*(rng.uniform(-6.0, 6.0) for _ in range(3))))
-    inst = _inst(ship)
-    psr = ship.GetRadius() * inst.fPersonalSpace
-    monkeypatch.setattr(nc, "_enabled", False)
-    for o in pool:   # written while off: into the dict, the rows unchanged
-        o.SetVelocity(TGPoint3(*(rng.uniform(-6.0, 6.0) for _ in range(3))))
-        assert "_velocity" in o.__dict__  # owned-guard: written while off, in the dict
-    want = _sdk_loop(inst, ship, psr, _ProximityIteration(pool))
-    monkeypatch.setattr(nc, "_enabled", True)
-    rows = _sdk_loop(inst, ship, psr, _ProximityIteration(pool))
-    monkeypatch.setattr(nc, "_enabled", False)
-    assert rows != want     # the rows and the dicts disagree on this scene
-    got = _h.combat_ai_avoid_scan(inst, ship, psr, _ProximityIteration(pool))
-    assert [id(o) for o in got] == [id(o) for o in want]
-
-
 # ── Stage 4b Task 7: no reader contracts ────────────────────────────────────
 #
 # The scan no longer asks whether an object's class resolves the App methods
@@ -539,3 +506,73 @@ def test_a_patched_shipclass_reader_is_not_seen(name, monkeypatch):
     assert _sdk_loop(inst, ship, psr, _ProximityIteration([other])) != []
     assert _h.combat_ai_avoid_scan(inst, ship, psr,
                                    _ProximityIteration([other])) == []
+
+
+# ── The scan's radius read: the Object row (Stage 7b Task 3; Task 4 pins it,
+# the Task 3 review's L3) ─────────────────────────────────────────────────
+
+def test_the_scan_reads_a_rowed_ships_radius_from_the_row():
+    """combat_ai_avoid_scan sizes a rowed ship from its Object row (avoid::
+    row_radius_dict, counted by the test hook), not through Python."""
+    ship = _ship(1.0)
+    inst = _inst(ship)
+    others = [_ship(0.5) for _ in range(3)]
+    for i, o in enumerate(others):
+        o.SetTranslateXYZ(4.0 * (i + 1), 0.0, 0.0)
+        assert "_nslot" in o.__dict__
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    before = _h._test_radius_row_reads()
+    got = _h.combat_ai_avoid_scan(inst, ship, psr,
+                                  _ProximityIteration(others))
+    assert _h._test_radius_row_reads() - before == len(others)
+    assert got == _sdk_loop(inst, ship, psr, _ProximityIteration(others))
+
+
+@pytest.mark.parametrize("radius, scale", [
+    (0.1, 3.0), (0.7, 1.1), (1.0 / 3.0, 0.3), (0.1, 0.0), (0.1, -2.0),
+    (0.1, float("nan")), (0.1, float("inf")), (2.0, 1.0)])
+def test_the_scan_radius_is_get_radius_bit_for_bit(radius, scale):
+    """The scan's radius read (avoid::read_radius: its type memo, then the
+    row) equals GetRadius to the bit, for values no float sum represents
+    exactly and every scale its guard tells apart: no tolerance. The
+    independent oracle is GetRadius' PYTHON arithmetic (the frozen
+    oracle_app_getters body over the fields as read), since GetRadius
+    itself is a C getter (Stage 7b Task 4 review N1)."""
+    from tests.helpers.oracle_app_getters import ObjectClass_GetRadius
+    a = _ship(radius)
+    a.SetScale(scale)
+    want = ObjectClass_GetRadius(a)
+    assert want.hex() == a.GetRadius().hex()
+    before = _h._test_radius_row_reads()
+    got = _h._test_read_radius(a)
+    assert _h._test_radius_row_reads() == before + 1     # the row path
+    assert type(got) is float and got.hex() == want.hex(), (got, want)
+
+
+def test_the_scan_radius_memo_re_decides_when_the_type_changes():
+    """The memo is per type and version tag: a ship of another class, and
+    a class attribute patched in and out, are each re-decided -- a shadowed
+    `_radius` is read through Python (no row read), the stock one from the
+    row again -- and every answer is GetRadius' to the bit."""
+
+    class _Shadowing(ShipClass):
+        pass
+
+    plain, odd = _ship(0.1), _Shadowing()
+    odd.SetRadius(0.7)
+    odd.SetScale(3.0)
+    for obj in (plain, odd, plain, odd):        # alternate: re-decide
+        before = _h._test_radius_row_reads()
+        assert _h._test_read_radius(obj).hex() == obj.GetRadius().hex()
+        assert _h._test_radius_row_reads() == before + 1
+    _Shadowing._radius = property(lambda self: 0.3)     # the tag moves
+    try:
+        before = _h._test_radius_row_reads()
+        got = _h._test_read_radius(odd)
+        assert _h._test_radius_row_reads() == before     # generic read
+        assert got.hex() == (0.3 * 3.0).hex() == odd.GetRadius().hex()
+    finally:
+        del _Shadowing._radius
+    before = _h._test_radius_row_reads()
+    assert _h._test_read_radius(odd).hex() == odd.GetRadius().hex()
+    assert _h._test_radius_row_reads() == before + 1     # the row again

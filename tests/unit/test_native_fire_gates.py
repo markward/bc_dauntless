@@ -506,8 +506,7 @@ def test_tube_with_no_ammo_types_is_not_gated(world):
     tube = w.tubes[0]
     parent = tube._parent_subsystem
     saved = dict(parent._ammo_by_slot)
-    parent._ammo_by_slot.clear()
-    nc.push_field(parent, "_ammo_by_slot")
+    parent._ammo_by_slot = {}           # owned (Stage 7b): a whole write
     try:
         parent.TurnOn()
         w.galaxy._dead = False
@@ -518,8 +517,7 @@ def test_tube_with_no_ammo_types_is_not_gated(world):
         _same(w, tube, 5.0, "no ammo")
         assert tuple(_native(tube, 5.0)) == (True, False)
     finally:
-        parent._ammo_by_slot.update(saved)
-        nc.push_field(parent, "_ammo_by_slot")
+        parent._ammo_by_slot = saved
 
 
 def test_tube_with_a_none_ammo_slot_is_not_gated(world):
@@ -531,9 +529,7 @@ def test_tube_with_a_none_ammo_slot_is_not_gated(world):
     tube = w.tubes[0]
     parent = tube._parent_subsystem
     saved = dict(parent._ammo_by_slot)
-    parent._ammo_by_slot.clear()
-    parent._ammo_by_slot[0] = None
-    nc.push_field(parent, "_ammo_by_slot")
+    parent._ammo_by_slot = {0: None}    # owned (Stage 7b): a whole write
     try:
         assert _h.combat_dump(_slot(parent))["_ammo_by_slot"] == [0, -1]
         parent.TurnOn()
@@ -547,9 +543,7 @@ def test_tube_with_a_none_ammo_slot_is_not_gated(world):
         nc.audit_mirror()
         assert nc.audit_failures() == []
     finally:
-        parent._ammo_by_slot.clear()
-        parent._ammo_by_slot.update(saved)
-        nc.push_field(parent, "_ammo_by_slot")
+        parent._ammo_by_slot = saved
 
 
 def test_tube_random_states_match(world):

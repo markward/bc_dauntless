@@ -34,7 +34,7 @@ def test_cadence_diagnostics_read_the_owned_due_time():
     an attribute, so a non-leaf node shows them too."""
     pre = ai_mod.PreprocessingAI_Create(None, "Pre")
     pre._next_update_time = 12.5
-    assert "_next_update_time" not in pre.__dict__
+    assert "_next_update_time" not in pre.__dict__  # owned-guard: the owned invariant
     now = float(App.g_kUtopiaModule.GetGameTime())
     d = serialize_ai_tree(pre)
     assert d["next_update_time"] == 12.5

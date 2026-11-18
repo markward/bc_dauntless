@@ -17,8 +17,8 @@ with the same seeds:
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
   cyclic "pushers" whose __del__ writes a live ship's `_radius` / `_scale`
-  back to itself: an idempotent NativeField push from whichever thread
-  collects it. The switch interval is shortened so the thread takes the GIL
+  back to itself: an idempotent write (owned by the Object row since
+  Stage 7b) from whichever thread collects it. The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
   holds the tick's first compute call until the thread has stepped: it
   provably runs Python while a kernel computes with the GIL released.
@@ -30,9 +30,9 @@ Compared:
   weapon events, every apply_hit in order and the presentation per tick;
 - the pushes the churn's pushers made OFF the main thread are exactly the
   ones the drains applied for them, by label, in order and in the tick they
-  were made (Task 2 queues them and re-pushes the value at the drain, so the
-  labels, not values, are the queue's evidence). A pusher collected on the
-  main thread pushed directly, as today, and is not queued.
+  were made (an off-main owned write is queued and applied at the drain,
+  so the labels, not values, are the queue's evidence). A pusher collected
+  on the main thread writes the row directly and is not queued.
 
 The pushers are idempotent, so the state comparison alone could not see a
 race on them. The RATE WRITES can (final review I1): every RATE_EVERY ticks
@@ -134,7 +134,10 @@ class _Node:
 
 class _Pusher:
     """Cyclic garbage whose __del__ writes a live ship's field back to
-    itself: an idempotent NativeField push, from the collecting thread."""
+    itself: an idempotent write, from the collecting thread. `_radius` /
+    `_scale` are owned by the Object row since Stage 7b Task 3: the value
+    is read through the descriptor (off the main thread, read-your-writes),
+    and the write is an owned one, queued off the main thread."""
 
     def __init__(self, churn, field):
         self.churn = churn
@@ -143,7 +146,7 @@ class _Pusher:
 
     def __del__(self):
         c, ship = self.churn, self.churn.ship
-        setattr(ship, self.field, ship.__dict__[self.field])
+        setattr(ship, self.field, getattr(ship, self.field))
         c.issued.append((c.tick, self.field,
                          threading.get_ident() != _MAIN))
 
@@ -165,6 +168,7 @@ class _Churn(threading.Thread):
         # step, which is what lets the held call compute.
         self.rate_tick = False
         self.rate_write = None          # (bank, new rate)
+        self.rate_seen = None           # the writer's own read after it
         self.k0_entered = threading.Event()
         self.rate_written = threading.Event()
 
@@ -201,6 +205,9 @@ class _Churn(threading.Thread):
             assert self.k0_entered.wait(WAIT_S), "K0 never started"
             bank, rate = self.rate_write
             bank._recharge_rate = rate          # off the main thread
+            # Owned since Stage 7b: this thread reads its own queued write
+            # (read-your-writes, spec 2026-11-18 §5.4).
+            self.rate_seen = bank._recharge_rate
             self.rate_written.set()
         i = 0
         while i < MAX_BATCH and not self.halt.is_set():
@@ -250,27 +257,26 @@ def _arm(monkeypatch, churn):
         for s in scene.ships:
             s.SetRadius(RADIUS)
         target = scene.player
-        # The drains' applications of a queued NativeField push on the
-        # pushers' ship, in order (native_combat._repush_native, which only
-        # a drain calls).
+        # The drains' applications of a queued owned write on the pushers'
+        # ship, in order. `_radius` / `_scale` are owned since Stage 7b, so
+        # an off-main write is queued as native_combat._push_owned_queued
+        # (looked up when queued: the spy is what the entry holds) and
+        # applied by the drain on the main thread. The read-your-writes
+        # overlay replays the same entry onto a row-less shadow, never the
+        # ship, so only the drain's application is recorded.
         scene.drained = []
-        repush = nc._repush_native
+        push_owned = nc._push_owned_queued
 
-        def repush_spy(obj, field, _orig=repush):
-            if obj is target:
-                scene.drained.append((scene.tick, field._name))
-            return _orig(obj, field)
-        mp.setattr(nc, "_repush_native", repush_spy)
-        # Frees recorded off the main thread (the fight's own finalizers,
-        # run by a collection the churn thread made).
-        scene.off_main_frees = 0
-        defer = nc.defer_free
-
-        def defer_spy(*a, _orig=defer, **kw):
-            if threading.get_ident() != _MAIN:
-                scene.off_main_frees += 1
-            return _orig(*a, **kw)
-        mp.setattr(nc, "defer_free", defer_spy)
+        def push_owned_spy(obj, arg, _orig=push_owned):
+            if obj is target and threading.get_ident() == _MAIN:
+                scene.drained.append((scene.tick, arg[0]._name))
+            return _orig(obj, arg)
+        mp.setattr(nc, "_push_owned_queued", push_owned_spy)
+        # Frees recorded off the main thread (the fight's own row tokens,
+        # freed by a collection the churn thread made): the native record's
+        # own off-main count (Stage 7e: a token's dealloc runs no Python, so
+        # there is nothing to spy on), read as a delta after the run.
+        off_main_base = _h.combat_row_free_counts()["recorded_off_main"]
         # Where frees are APPLIED: only a drain, on the main thread.
         scene.applied_frees = {True: 0, False: 0}     # off main -> count
         apply_free = nc._apply_free
@@ -315,14 +321,19 @@ def _arm(monkeypatch, churn):
             bank, rate, old = due
             h = bank.__dict__["_nslot"]
             mirror_before = _h.combat_dump(h)["_recharge_rate"]
-            python_before = bank.__dict__["_recharge_rate"]
+            # Owned since Stage 7b: the main thread reads the row until the
+            # drain; the writing thread reads its own write.
+            main_before = bank._recharge_rate
+            python_before = (main_before if worker is None
+                             else worker.rate_seen)
             _orig(*a, **kw)
             if worker is None:
                 bank._recharge_rate = rate      # the main thread, at the drain
             scene.rate_checks.append((
                 scene.tick, scene.label(bank), old.hex(), rate.hex(),
                 mirror_before.hex(), python_before.hex(),
-                _h.combat_dump(h)["_recharge_rate"].hex()))
+                _h.combat_dump(h)["_recharge_rate"].hex(),
+                main_before.hex()))
             scene.rate_due = None
         mp.setattr(nc, "drain", drain_spy)
 
@@ -344,6 +355,7 @@ def _arm(monkeypatch, churn):
                     worker.tick = scene.tick
                     worker.rate_tick = scene.rate_tick
                     worker.rate_write = None
+                    worker.rate_seen = None
                     worker.k0_entered.clear()
                     worker.rate_written.clear()
                     worker.halt.clear()
@@ -396,6 +408,8 @@ def _arm(monkeypatch, churn):
             if gc_was_enabled:
                 gc.enable()
         scene.seconds = time.perf_counter() - t0
+        scene.off_main_frees = (
+            _h.combat_row_free_counts()["recorded_off_main"] - off_main_base)
         nc.audit_mirror()
         scene.audit = list(nc.audit_failures())
         assert _h.combat_k1_depth() == 0
@@ -438,15 +452,17 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     # (written before the step that released the held call), reaching the
     # mirror only at the drain -- the reference's main-thread write point,
     # so the fights above matched. The mirror held the old rate until that
-    # drain and the new one after it; Python held the new one throughout.
+    # drain and the new one after it, and so did the main thread's read (the
+    # row owns it, Stage 7b); the writing thread read the new one at once
+    # (read-your-writes).
     assert st.rate_late == 0
     assert len(st.rate_checks) >= TICKS // RATE_EVERY - 2, st.rate_checks
     assert [r[:4] for r in ref.rate_checks] == \
         [r[:4] for r in st.rate_checks]
-    for _t, _bank, old, rate, mirror, python, after in ref.rate_checks:
-        assert (mirror, python, after) == (old, old, rate)
-    for _t, _bank, old, rate, mirror, python, after in st.rate_checks:
-        assert (mirror, python, after) == (old, rate, rate)
+    for _t, _bank, old, rate, mirror, python, after, main in ref.rate_checks:
+        assert (mirror, main, python, after) == (old, old, old, rate)
+    for _t, _bank, old, rate, mirror, python, after, main in st.rate_checks:
+        assert (mirror, main, python, after) == (old, old, rate, rate)
     # The fight ran natively, every kernel, and K3's hits landed natively.
     for key in ("k1_records", "k2_native_pulses", "k3_native_hits"):
         assert st.counts[key] > 0, (key, st.counts)
@@ -472,8 +488,9 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     # thread: the queue took every one of those, and the drains applied
     # exactly them, in order, in the tick they were made.
     assert c.deleted > 0 and c.finalized > 0
-    # Real rows were freed by finalizers the churn thread ran: recorded
-    # there, applied at a drain on the main thread, never where recorded.
+    # Real rows were freed by row tokens the churn thread's collections
+    # freed: recorded there, applied at a drain on the main thread, never
+    # where recorded.
     assert st.off_main_frees > 0
     assert st.applied_frees[False] > 0
     assert st.applied_frees[True] == 0, st.applied_frees

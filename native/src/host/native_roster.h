@@ -27,10 +27,10 @@
 //    no reference taken, and object() fetches the ship it last yielded,
 //    only when that ship's walk enters the bridge (the roster's held slots,
 //    aitree.cc). A member that left every set since its set was reached is
-//    found through native_combat._registry by its handle and yielded OWNED
+//    found through the row object table (combat_write_apply.h) by its handle and yielded OWNED
 //    (nothing but a cycle may hold it: Task 8 fix round 1); one collected
 //    meanwhile is passed over (its AI needs Python; the ruling), as is a
-//    row-less one (the registry never had it; counted: passed_row_less).
+//    row-less one (the table never had it; counted: passed_row_less).
 // The AI walk runs arbitrary SDK Python between two next() calls; no key is
 // trusted across one without the index record's serial.
 #pragma once

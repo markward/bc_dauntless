@@ -14,7 +14,9 @@ def test_station_name_for_matches_by_identity(monkeypatch):
     bridge = _FakeBridge({"Helm": helm, "Tactical": tac, "XO": None,
                           "Science": None, "Engineer": None})
 
-    class _SM:
+    from engine.appc.sets import SetManager
+
+    class _SM(SetManager):      # a SetManager: the proximity pass reads its _set_dict
         def GetSet(self, n): return bridge if n == "bridge" else None
 
     import App

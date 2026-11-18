@@ -54,7 +54,7 @@ def test_switch_env_is_ignored():
     assert nc.counts()["k0_records"]["DONE"] == before + 1
     assert not hasattr(nc, "_switch")
     assert not hasattr(nc, "enabled")
-    assert nc.fire_control_native() is True
+    assert not hasattr(nc, "fire_control_native")
 
 
 def test_passive_modules_are_gone():

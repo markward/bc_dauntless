@@ -69,7 +69,7 @@ def test_a_stage_without_the_live_mirror_raises():
     """The stage needs the mirror (A2): a stage asked for before
     native_combat.configure() made it live raises, naming it."""
     from engine.core import loop as game_loop
-    nc.reset()
+    nc._unconfigure()
     try:
         with pytest.raises(RuntimeError, match="mirror"):
             game_loop._update_ship_subsystems()

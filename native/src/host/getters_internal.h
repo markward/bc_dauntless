@@ -59,6 +59,7 @@ enum FastSite : int {
     kFastPointDoubles,   // a stock TGPoint3's coordinates read as doubles
     kFastRelposDoubles,  // GetRelativePositionInfo's all-doubles branch
     kFastHiddenBody,     // IsHidden's `return self._hidden` read inline
+    kFastChildrenRow,    // a child getter answered from the `_children` row
     kFastSiteCount
 };
 extern std::uint64_t g_fast_hits[kFastSiteCount];  // method_getters.cc
@@ -340,7 +341,11 @@ PyObject* store_column(PyObject* self, PyObject*);
 
 namespace cb = dauntless::combat;
 
-enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet };
+// kRefList (Stage 7b Task 2): an OwnedRefList (owned_fast's dict and
+// `_nslot`; the child getters read its row). kPresence (Stage 7c Task 2): an
+// OwnedKeptPresence (owned_presence: the row's presence int beside the
+// `<name>_keep` the object is kept in).
+enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef, kRefList, kPresence };
 enum class ScalarType { kFloat, kInt, kBool };  // combat_get_scalar's result type
 
 struct FieldRef {
@@ -352,9 +357,10 @@ struct FieldRef {
     int state = 0;                  // 0 unresolved, 1 fast-capable, 2 always generic
     PyObject* name_str = nullptr;   // interned (strong)
     PyObject* descr = nullptr;      // what the owner's MRO resolves the name to (strong)
-    cb::Field fid{};                // kScalar / kPoint / kOptTuple
+    cb::Field fid{};                // kScalar / kPoint / kOptTuple / kRef / kPresence
     ScalarType scalar = ScalarType::kFloat;  // kScalar
     bool optional = false;          // kPoint
+    PyObject* keep_str = nullptr;   // kPresence: "<name>_keep", interned (strong)
     Verdicts verdicts{};
 };
 
@@ -371,11 +377,22 @@ int owned_scalar(FieldRef& f, PyObject* self, RowScalar* row, PyObject** obj);
 int owned_point(FieldRef& f, PyObject* self, double xyz[3], PyObject** obj);
 int owned_opt_tuple(FieldRef& f, PyObject* self, std::vector<double>* vals, PyObject** obj);
 PyObject* dict_field(FieldRef& f, PyObject* self);
+// owned_fast for an OwnedRefList `f`: 1 with the instance dict (*d,
+// borrowed) and the row handle in *h when the fast replica applies and the
+// object has a row; 0 the descriptor's own read decides; -1 an error.
+int owned_ref_list_row(FieldRef& f, PyObject* self, PyObject** d, long long* h);
 PyObject* scalar_object(const RowScalar& r);
 PyObject* owned_scalar_object(FieldRef& f, PyObject* self);
 PyObject* owned_point_object(FieldRef& f, PyObject* self);
 PyObject* float_tuple(const std::vector<double>& vals);
 PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self);
+// `self.<f>` for an OwnedRef (Stage 7b Task 1's kRef, kept and available to
+// the C getters: spec 2026-11-18 §3.2 Outcome): a new
+// reference, or nullptr with an error.
+PyObject* owned_ref_object(FieldRef& f, PyObject* self);
+// `self.<f> is not None` for an OwnedKeptPresence (Stage 7c Task 2): 1 / 0,
+// or -1 with an error.
+int owned_presence(FieldRef& f, PyObject* self);
 
 // ── The row, death and condition getters (getters_rows.cc) ─────────────────
 
@@ -401,6 +418,9 @@ struct RowCallees {
 // again next time).
 const RowCallees* row_callees();
 PyObject* radius_of(PyObject* r, PyObject* s);
+// ObjectClass.GetRadius's reads and body: 1 with *d (both floats, in
+// doubles), 0 with *v a new reference, -1 with the error.
+int radius_reads(PyObject* self, double* d, PyObject** v);
 PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
                        const char* qualname, const char* who);
 PyObject* get_radius(PyObject* self, PyObject*);
@@ -414,6 +434,8 @@ PyObject* cloak_is_cloaked(PyObject* self, PyObject*);
 PyObject* is_dead(PyObject* self, PyObject*);
 PyObject* is_dying(PyObject* self, PyObject*);
 PyObject* get_life_time(PyObject* self, PyObject*);
+// Torpedo.GetTargetID (Stage 7b Task 5 review M1).
+PyObject* torpedo_get_target_id(PyObject* self, PyObject*);
 // The AI node getters (Stage 5a Task 2): `1 if self.<attr> else 0`.
 PyObject* ai_is_interruptable(PyObject* self, PyObject*);
 PyObject* ai_has_focus(PyObject* self, PyObject*);
@@ -422,6 +444,13 @@ PyObject* condition_register_property(PyObject*, PyObject* cls);
 PyObject* get_max_condition(PyObject* self, PyObject*);
 PyObject* get_condition_percentage(PyObject* self, PyObject*);
 PyObject* is_disabled(PyObject* self, PyObject*);
+// The child getters (Stage 7b Task 2): GetNumChildSubsystems /
+// GetChildSubsystem over the `_children` row, the registered Python bodies
+// for every other call.
+PyObject* children_register(PyObject*, PyObject* const* args, Py_ssize_t nargs);
+PyObject* get_num_child_subsystems(PyObject* self, PyObject*);
+PyObject* get_child_subsystem(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                              PyObject* kwnames);
 
 // ── GetRelativePositionInfo (getters_relpos.cc) ────────────────────────────
 

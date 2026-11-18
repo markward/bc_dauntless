@@ -41,7 +41,7 @@ def _helm_menu():
 
 
 def _heading_entry(menu):
-    for child in menu.__dict__.get("_children", []):
+    for child in menu.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
         if (hasattr(child, "GetLabel")
                 and child.GetLabel() == dash_helm.WARP_ON_HEADING_LABEL):
             return child
@@ -175,7 +175,7 @@ def _events_of(w, *types_):
 
 def test_the_helm_gains_warp_on_heading_right_after_warp(world):
     w = world
-    kids = w.helm.__dict__["_children"]
+    kids = w.helm.__dict__["_children"]  # owned-guard: UI widget, not a subsystem
     assert w.entry is not None
     assert kids.index(w.entry) == kids.index(w.button) + 1
     assert w.entry.IsEnabled()
@@ -244,7 +244,7 @@ def _set_course_entry(w):
         label = str(db.GetString("Set Course"))
     finally:
         App.g_kLocalizationManager.Unload(db)
-    return next(c for c in w.helm.__dict__["_children"]
+    return next(c for c in w.helm.__dict__["_children"]  # owned-guard: UI widget, not a subsystem
                 if hasattr(c, "GetLabel") and c.GetLabel() == label)
 
 

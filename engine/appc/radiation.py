@@ -126,11 +126,7 @@ def reset_module() -> None:
 
 def _native():
     from engine.appc import native_combat
-    if _h is None or not native_combat._enabled:
-        raise RuntimeError(
-            "radiation driver: the native mirror is not live "
-            "(native_combat.configure() first); the radiation step is "
-            "native only")
+    native_combat._require_live()     # configure() checked the module too
     return _h
 
 
@@ -151,7 +147,7 @@ def _log_once(why, name=None) -> None:
 def _log_not_stock(handle) -> None:
     """The NOT_STOCK line, once per class, naming it."""
     from engine.appc import native_combat
-    obj = native_combat._registry.get(handle)
+    obj = native_combat.row_object(handle)
     _log_once("not_stock", type(obj).__name__ if obj is not None else "?")
 
 
@@ -180,9 +176,10 @@ class RadiationDriver:
 
     def reset(self) -> None:
         """Every accumulator dropped and every outage ended (its subsystem
-        back online), in start order. Callable with the mirror switched off
-        (a mission load resets before configure), as NebulaTracker.reset:
-        the native state is the mirror's, live rows only."""
+        back online), in start order. Takes no native entry, as
+        NebulaTracker.reset: callable on an unconfigured mirror (the
+        test-only `_unconfigure()`; the next test's reset runs it), the
+        native state being the mirror's, live rows only."""
         if _h is not None:
             _h.combat_radiation_reset()
 
@@ -191,7 +188,7 @@ class RadiationDriver:
         from engine.appc import native_combat
         out = {}
         for h, secs in _native().combat_radiation_outages():
-            sub = native_combat._registry.get(h)
+            sub = native_combat.row_object(h)
             if sub is not None and _slot(sub) == h:
                 out[id(sub)] = secs
         return out
@@ -201,7 +198,7 @@ class RadiationDriver:
         from engine.appc import native_combat
         out = {}
         for h, acc in _native().combat_radiation_accumulators():
-            ship = native_combat._registry.get(h)
+            ship = native_combat.row_object(h)
             if ship is not None and _slot(ship) == h:
                 out[id(ship)] = acc
         return out

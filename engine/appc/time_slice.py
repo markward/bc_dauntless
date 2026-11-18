@@ -20,11 +20,34 @@ dropping the last Python reference unregisters the process. A
 PythonMethodProcess also stops when its owner goes: it holds its instance
 weakly, so the SDK's owner <-> process cycle (Bridge/PowerDisplay.py:73-98)
 ends the moment the owner is dropped, as in BC (Python 1.5, no cyclic gc).
+
+Native App layer Stage 8, Task 8b.3 (spec
+docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md
+§3.2): the scheduler is C. A process's fields (priority, delay, clock flag,
+next fire time, the manager's dedupe mark) live in its ProcessRecord
+(``_process_record``), the manager's registration list in its ProcessTable
+(``_process_table``), and the methods are C method descriptors
+(engine/appc/c_getters.py ``_time_slice()``, native/src/host/
+time_slice_bindings.h). The frozen Python bodies it replaced (the oracle,
+retired at Stage 8.end) live on as recorded vectors
+(tests/fixtures/time_slice_vectors.json.gz), which
+tests/unit/test_time_slice_vectors.py replays against the C scheduler.
 """
 import weakref
 
-# A frame within this of a process's delay is ON the delay, not past it.
-_EXCEED = 1e-6
+import _dauntless_host as _h
+
+from engine.appc import c_getters
+
+
+def _record(proc):
+    """``proc``'s ProcessRecord (the read-only ``_process_record``)."""
+    try:
+        return proc.__dict__["_process_record"]
+    except KeyError:
+        raise AttributeError(
+            "%r object has no attribute '_process_record'"
+            % type(proc).__name__) from None
 
 
 class TimeSliceProcess:
@@ -35,46 +58,33 @@ class TimeSliceProcess:
     NUM_PRIORITIES = 4
 
     def __init__(self, manager=None):
-        self._priority: int = TimeSliceProcess.NORMAL
-        self._delay: float = 0.0
-        self._delay_uses_game_time: int = 1
-        # None = "not yet scheduled". The manager computes the first fire
-        # time on the first tick that sees this process, because the SDK
-        # calls SetDelay AFTER construction (Conditions/ConditionFacingToward.py:118).
-        self._next_fire = None
-        self._manager = None            # (manager, epoch) once registered
+        # The record: priority NORMAL, delay 0.0, the game clock, and "not
+        # yet scheduled" -- the manager computes the first fire time on the
+        # first tick that sees this process, because the SDK calls SetDelay
+        # AFTER construction (Conditions/ConditionFacingToward.py:118).
+        # Written through __dict__ (the attribute is read-only), which also
+        # builds the instance dict the C tick reads without building it.
+        self.__dict__["_process_record"] = _h.time_slice_record()
         # Real Appc's C++ ctor registers the process with the scheduler; SDK
         # scripts never call Add() themselves. The manager holds a weak ref, so
         # dropping the last Python reference (the SDK's way of stopping a
         # process: `self.pTimerProcess = None`) unregisters it.
         (manager if manager is not None else g_kAIManager).Add(self)
 
-    def SetPriority(self, p) -> None:
-        self._priority = int(p)
+    # Read-only: a tick in progress points into the record (time_slice_
+    # bindings.h, "THE RECORD CONTRACT").
+    _process_record = property(_record, doc="The process's ProcessRecord.")
+    # The record's fields, for tests (the methods are the API).
+    _priority = property(lambda self: _record(self).priority)
+    _delay = property(lambda self: _record(self).delay)
+    _delay_uses_game_time = property(lambda self: _record(self).uses_game_time)
+    _next_fire = property(
+        lambda self: _record(self).next_fire,
+        doc="None until the first tick that sees the process; inf once a "
+            "one-shot has run.")
 
-    def GetPriority(self) -> int:
-        return self._priority
 
-    def SetDelay(self, d) -> None:
-        self._delay = float(d)
-
-    def GetDelay(self) -> float:
-        return self._delay
-
-    def SetDelayUsesGameTime(self, v) -> None:
-        self._delay_uses_game_time = 1 if int(v) else 0
-
-    def GetDelayUsesGameTime(self) -> int:
-        return self._delay_uses_game_time
-
-    def Update(self, dTimeAvailable: float = 0.0) -> None:
-        """Default Update — overridden by PythonMethodProcess.
-
-        Signature must match PythonMethodProcess.Update: the manager
-        dispatches every registered process (base class included, since
-        construction now self-registers) as proc.Update(proc._delay).
-        """
-        pass
+c_getters.install(TimeSliceProcess)
 
 
 class PythonMethodProcess(TimeSliceProcess):
@@ -123,16 +133,8 @@ class PythonMethodProcess(TimeSliceProcess):
             # 1-arg form: SetFunction("MethodName") after SetInstance()
             self._method_name = str(instance_or_name)
 
-    def Update(self, dTimeAvailable: float = 0.0) -> None:
-        instance = self._resolve_instance()
-        if instance is None or not self._method_name:
-            return
-        # BC passes the process delay as the time-available budget.  The
-        # original Appc.dll uses the configured delay as the representative
-        # slice length (HelmMenuHandlers.ProcessWrapper.ProcessFunc confirms
-        # the signature: def ProcessFunc(self, dTimeAvailable)).  We mirror
-        # that here so SDK callbacks receive a meaningful float, not zero.
-        getattr(instance, self._method_name)(dTimeAvailable)
+
+c_getters.install(PythonMethodProcess)
 
 
 class TimeSliceProcessManager:
@@ -148,76 +150,16 @@ class TimeSliceProcessManager:
     Conditions/ConditionFacingToward.py:100). A strong list would keep every
     condition's process firing forever. A PythonMethodProcess likewise stops
     when its owner is dropped (it holds the instance weakly).
+
+    The registration list is the C ProcessTable ``_process_table`` (one
+    weakref per entry, visible to the cyclic GC); Add, Remove, clear,
+    _live, count and tick are its C methods.
     """
     def __init__(self):
-        self._procs: list = []          # list[weakref.ref[TimeSliceProcess]]
-        self._epoch: int = 0            # bumped by clear(); see Add
+        self._process_table = _h.time_slice_table()
 
-    def _live(self) -> list:
-        """Deref, dropping dead entries. The only way to read the queue."""
-        live = []
-        keep = []
-        for ref in self._procs:
-            proc = ref()
-            if proc is not None:
-                live.append(proc)
-                keep.append(ref)
-        self._procs = keep
-        return live
 
-    def count(self) -> int:
-        return len(self._live())
-
-    def Add(self, proc: TimeSliceProcess) -> None:
-        """Register `proc` once. Constant time: the process remembers its
-        manager, so nothing walks the queue (SDK ConditionIncomingTorps
-        starts a timer per instance per torpedo launch, and a walk per start
-        cost the square of the queue). Dead entries go at the next tick."""
-        mark = (self, self._epoch)
-        if getattr(proc, "_manager", None) == mark:
-            return
-        proc._manager = mark
-        self._procs.append(weakref.ref(proc))
-
-    def clear(self) -> None:
-        """Forget every process. One that outlives this can be added again
-        (its mark is from an older epoch)."""
-        self._procs = []
-        self._epoch += 1
-
-    def Remove(self, proc: TimeSliceProcess) -> None:
-        self._procs = [r for r in self._procs if r() is not None and r() is not proc]
-        proc._manager = None
-
-    def tick(self, game_time: float, real_time: float) -> None:
-        """Fire every due process in priority order."""
-        due = []
-        for proc in self._live():
-            t = game_time if proc._delay_uses_game_time else real_time
-            if proc._next_fire is None:
-                # First tick that sees this process: SetDelay has run by now.
-                proc._next_fire = t + proc._delay
-                continue
-            # BC's rule, measured on the original (stbc-oracle sched probe,
-            # native Windows, HelmMenuHandlers.CollisionAlertCheck's 5 s
-            # process): a process runs on the first frame whose time since its
-            # last run EXCEEDS its delay -- a frame landing exactly on it does
-            # not count -- and its clock restarts at that run. At exact 60 Hz
-            # (lockstep 1 and 2) every gap was 301 frames (5.0167 s, n=25);
-            # in real time 5.000-5.012 s, never under 5. _EXCEED absorbs the
-            # float sum of 1/60 ticks landing a hair over the delay.
-            if t > proc._next_fire + _EXCEED:
-                due.append((proc._priority, proc, t))
-        due.sort(key=lambda entry: entry[0])
-        for _prio, proc, t in due:
-            proc.Update(proc._delay)
-            if proc._delay > 0:
-                # Restamp from this run, not the grid (the measured 301-frame
-                # gaps never catch up).
-                proc._next_fire = t + proc._delay
-            else:
-                # One-shot: never fires again unless SetDelay re-arms it.
-                proc._next_fire = float("inf")
+c_getters.install(TimeSliceProcessManager)
 
 
 # Module-level scheduler instance — App.py re-exports as g_kAIManager.

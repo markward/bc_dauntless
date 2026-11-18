@@ -84,8 +84,8 @@ The swap teardown resets about 30 registries. The per-test reset in
 After it, 9 ships survive the k0 file instead of 90: the last test's own,
 held by the current set manager, which the conftest leaves alone on purpose.
 
-A side effect, also fixed: now that ships die, their `weakref.finalize`
-callbacks queue native-mirror frees at whatever moment the cyclic GC
+A side effect, also fixed: now that ships die, their row tokens (then
+`weakref.finalize` callbacks) record native-mirror frees at whatever moment the cyclic GC
 chooses, sometimes inside a later test.
 `test_native_k3_dispatch::test_switch_off_unchanged_calls` assumed that queue
 was empty (true only while nothing died). It now drains first and holds the
@@ -172,7 +172,7 @@ whether refreezes fire.
 
 In the game, an object alive at the last freeze (the load's or a refreeze)
 that turns into cyclic garbage mid-mission is not collected while frozen: it
-is reclaimed (and its `weakref.finalize` native-mirror free queued) at the
+is reclaimed (and its row token's native-mirror free recorded; Stage 7e, before it a `weakref.finalize`) at the
 next teardown's thaw. With refreezes that includes ships born after the load
 that die later, as load-time ships already were, and a ship swept in the
 frame of a refreeze: the refreeze runs after the SetDeleteMe sweep and before

@@ -19,9 +19,10 @@ Review Focus:
      surface is ignored: the kernel reads the engine's own state;
   3. an ET_IN_SYSTEM_WARP handler inside a warp row deletes a later ship,
      retargets one, or changes the player: later rows see it;
-  4. odd values (a string speed, frame "0", an int speed, an angular space
-     of 0.5 or "0") are refused, counted, and leave the ship still; so is
-     a row-less ship (Stage 3e Task 6); the audit stays clean.
+  4. odd values (an angular space of 0.5 or "0"; since Stage 7c a string
+     or int speed and a frame "0" too) are refused at the setter, counted;
+     a row-less ship (Stage 3e Task 6) is refused and holds still; the
+     audit stays clean.
 """
 import pathlib
 
@@ -531,46 +532,11 @@ def _odd_scene(write):
     return build
 
 
-_ODD = {
-    "frame_string_0": lambda s: setattr(
-        s, "_speed_setpoint", (3.0, TGPoint3(0.2, 1.0, -0.1), "0")),
-    "speed_int": lambda s: setattr(
-        s, "_speed_setpoint", (3, TGPoint3(0.2, 1.0, -0.1), MODEL)),
-    "speed_int_on_a_bare_ship": None,
-    "speed_bool": lambda s: setattr(
-        s, "_speed_setpoint", (True, TGPoint3(0.2, 1.0, -0.1), MODEL)),
-}
-
-
-@pytest.mark.parametrize("case", sorted(_ODD))
-def test_odd_values_are_refused(case):
-    """Review Focus 4: values the mirror cannot represent as Python would
-    read them (a speed that is not a float, a frame that is not an int) are
-    refused: the odd ship holds still, counted
-    motion_refusals["unrepresentable"] each tick, and its neighbours fly as
-    the oracle flies them."""
-    write = _ODD[case]
-    if case == "speed_int_on_a_bare_ship":
-        def build():
-            pSet = _set("S")
-            ship = _ship("Odd", pSet, (0.0, 0.01, 0.0), engine=False)
-            ship._speed_setpoint = (3, TGPoint3(0.0, 1.0, 0.0), MODEL)
-            return [ship]
-        odd = 0
-    else:
-        build = _odd_scene(write)
-        odd = 1
-    native, counts = _run(build, 5, False)
-    python, _p = _run(build, 5, True)
-    assert _refusals(counts) == {"unrepresentable": 5}, counts
-    assert _no_row(counts) == NO_ROW, counts
-    App.g_kSetManager._sets.clear()
-    first = [_state(s) for s in build()]
-    for t in range(5):
-        assert native[t][odd] == first[odd], t     # held still
-        for i in range(len(native[t])):
-            if i != odd:
-                assert native[t][i] == python[t][i], (t, i)
+# The `_ODD` cases (a str frame, an int or bool speed, an int speed on a bare
+# ship) and test_odd_values_are_refused are gone since Stage 7c Task 2 (spec
+# 2026-11-18 stage 7c §10.4): the speed setpoint is owned and its setter
+# refuses those values, so no row can hold one for kernel M to refuse. They
+# moved to setter-refusal tests in tests/unit/test_stage7c_control_fields.py.
 
 
 @pytest.mark.parametrize("value", [0.5, "0", None, 2 ** 70])
@@ -602,9 +568,10 @@ def test_an_odd_angular_space_raises_at_the_setter(value):
 def test_odd_value_encodings():
     """What the mirror holds: `_angular_space` is the exact int written
     (owned since Stage 4d Task 4; a bool or an integral float as its int),
-    anything else raising TypeError at the setter with the row unchanged; a
-    speed setpoint whose speed is not a float or whose frame is not a
-    number is unrepresentable (six zeros). The audit agrees with each."""
+    anything else raising TypeError at the setter with the row unchanged.
+    (The speed setpoint half is gone since Stage 7c Task 2: its setter
+    refuses an odd value, tests/unit/test_stage7c_control_fields.py.) The
+    audit agrees."""
     pSet = _set("S")
     ship = _ship("Enc", pSet, (0.0, 0.0, 0.0))
 
@@ -621,32 +588,8 @@ def test_odd_value_encodings():
         with pytest.raises(TypeError):
             ship._angular_space = value
         assert dump()["_angular_space"] == 7, value
-    d = TGPoint3(0.0, 1.0, 0.0)
-    for sp, ok in (((1.5, d, 0), True), ((1.5, d, 1.0), True),
-                   ((1.5, d, True), True), ((float("nan"), d, 0), True),
-                   ((1, d, 0), False), ((True, d, 0), False),
-                   (("1.5", d, 0), False), ((1.5, d, "0"), False),
-                   ((1.5, d, None), False)):
-        ship._speed_setpoint = sp
-        got = dump()["_speed_setpoint"]
-        assert (len(got) == 5) is ok, sp
     nc.audit_mirror()
     assert nc.audit_failures() == []
-
-
-def test_a_string_speed_is_refused():
-    """A string speed: Python raised in the ramp; kernel M refuses the row
-    instead (spec section 8 item 1's rule for a row Python would raise on):
-    the odd ship holds still, the rows before and after it move."""
-    ships = _odd_scene(lambda s: setattr(
-        s, "_speed_setpoint", ("3", TGPoint3(0.0, 1.0, 0.0), MODEL)))()
-    nm.reset()
-    before = [_state(s) for s in ships]
-    ship_motion.tick_all_ship_motion(DT)
-    after = [_state(s) for s in ships]
-    assert after[0] != before[0] and after[2] != before[2]
-    assert after[1] == before[1]
-    assert _refusals(nm.counts()) == {"unrepresentable": 1}
 
 
 def test_nan_speed_flies_natively_with_pythons_bits():
@@ -894,16 +837,20 @@ def test_stage_rows_split_the_driver_cost():
 
 def test_a_refusal_says_so_once(capsys):
     """The first refusal of a reason logs once; later ones stay quiet and
-    are counted."""
-    _odd_scene(_ODD["frame_string_0"])()
+    are counted. (A reason that can still happen since Stage 7c Task 2:
+    DroppedRef, the impulse engine row-less via forget_rows; the str frame
+    it used is refused at the setter now.)"""
+    def odd(ship):
+        forget_row(ship.GetImpulseEngineSubsystem())
+    _odd_scene(odd)()
     nm.reset()
-    nc._logged_once.discard(("motion-refusal", "unrepresentable"))
+    nc._logged_once.discard(("motion-refusal", "dropped_ref"))
     capsys.readouterr()
     for _ in range(3):
         ship_motion.tick_all_ship_motion(DT)
     err = capsys.readouterr().err
-    assert err.count("kernel M: refused 'Odd' (Unrepresentable)") == 1, err
-    assert _refusals(nm.counts()) == {"unrepresentable": 3}
+    assert err.count("kernel M: refused 'Odd' (DroppedRef)") == 1, err
+    assert _refusals(nm.counts()) == {"dropped_ref": 3}
 
 
 # ── No switch; refusals; row-less rows (Stage 3c, Task 6) ────────────────────
@@ -1097,7 +1044,7 @@ def test_row_less_ship_mid_set():
     def spy(player, dt, mode):
         out = real(player, dt, mode)
         stop, handle, _refused, calls = out     # a handle (Stage 3e Task 7)
-        ship = nc._registry.get(handle) if handle >= 0 else None
+        ship = nc.row_object(handle) if handle >= 0 else None
         seen.append((mode, stop, None if ship is None else ship.GetName(),
                      calls))
         return out

@@ -5,8 +5,8 @@
 0.25` -- so an evading ship re-decides at 4 Hz instead of every tick. Same for
 `_phase_factor`, which breaks the lock-step herd on the first reschedule.
 
-Both were only ever applied in `_replace_avoid_obstacles`, i.e. to the ENGINE
-scan, which is off by default. So on the path everything actually runs, an
+Both were once applied only in the opt-in ENGINE scan (since removed). So on
+the path everything actually runs, an
 evading ship re-scanned every single tick and every ship scanned on the same
 tick as its neighbours. CLAUDE.md's "an evading ship re-decides avoidance at
 4 Hz" described a configuration nobody was running.
@@ -42,8 +42,7 @@ def _isolate_dynamic_classes():
     passes alone and fails in suite order.
     """
     caches = (ai_optimized._NON_LETHAL_CLASSES,
-              ai_optimized._PHASED_AVOIDANCE_CLASSES,
-              ai_optimized._ENGINE_AVOIDANCE_CLASSES)
+              ai_optimized._PHASED_AVOIDANCE_CLASSES)
     before_caches = [dict(c) for c in caches]
     before_globals = dict(vars(ai_optimized))
     yield

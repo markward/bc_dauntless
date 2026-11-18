@@ -503,9 +503,7 @@ def on_exited_set(pSet, obj) -> None:
         reset()
         unknown_labels.reset()
         if sensors is not None:
-            sensors._known_objects.clear()
-            from engine.appc import native_combat
-            native_combat.push_ids(sensors, "_known_objects", ())
+            sensors._known_objects = ()     # owned by the row: a whole write
         return
     if sensors is not None:
         sensors.RemoveKnownObject(obj)

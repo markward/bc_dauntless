@@ -3,11 +3,12 @@
 `native_combat._drop` is gone (Stage 3e spec §4): in the engine nothing can
 take one object's row away. The one way left to a row-less object is a
 test's: `forget_rows()` before a `combat_clear()` (the conftest's wipe).
-`forget_row(*objs)` does exactly that wipe, then gives every OTHER object
-that had a row a fresh one and makes the mirror live again (resync pushes
-them all, sets first), so only `objs` are left without a row. Their owned
-values were handed back to their `__dict__` (hand_back_owned). Counters
-are kept.
+`forget_row(*objs)` does exactly that wipe (`native_combat._unconfigure`),
+registers every OTHER object that had a row again -- deferred, as an object
+built before the first configure is -- and configures, which gives each its
+fresh row and pushes them all, handles first and sets first (Stage 7a D1),
+so only `objs` are left without a row. Their owned values were handed back
+to their `__dict__` (hand_back_owned). Counters are kept.
 
 Since Stage 3e Task 6 a row-less object meets a counted refusal in every
 stage (motion, drift, articulation, AI, collisions, damage, the render
@@ -30,9 +31,8 @@ more than their handles):
   `skipped_gone`), its object or not. A batch already taken (a delivery in
   progress: the call made from inside a handler) is resolved at take, so
   its later entries are still delivered as their objects.
-* The mirror must be live (asserted): the call ends by making it live
-  (`_go_live()`), which would hide a test that meant to run with the mirror
-  off.
+* The mirror must be live (asserted): the call ends by configuring it
+  (`_go_live()`, the audit kept as it was).
 * A Property referenced by a kept subsystem registers lazily at its
   holder's push, so it gets a row again even when listed in `objs`; block
   that in the test (e.g. a monkeypatch of `native_combat._is_property`).
@@ -44,8 +44,8 @@ from engine.appc import native_combat as nc
 
 def forget_row(*objs, pending_ok: bool = False) -> None:
     assert nc._enabled, (
-        "forget_row: the mirror is not live; it makes it live at the end "
-        "(native_combat.configure() first)")
+        "forget_row: configure() has not run; it re-registers every object "
+        "and configures again at the end (native_combat.configure() first)")
     nc.drain()
     assert pending_ok or _h.combat_effect_size() == 0, (
         "forget_row: %d native effect-queue entries wait; their handles "
@@ -56,18 +56,14 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
         nc._kind("Object")              # fills the kind table
     names = {v: k for k, v in nc._kind_ids.items()}
     keep = [(names[h >> nc._KIND_SHIFT], o)
-            for h, o in list(nc._registry.items())
+            for h, o in nc.row_objects()
             if o.__dict__.get("_nslot") == h
             and not any(o is x for x in objs)]
     audit = nc._audit
-    nc.forget_rows()
-    _h.combat_clear()
-    nc._profiles.clear()                # their rows went with the clear
-    # Registered with the mirror off, then made live: resync pushes every
-    # row once all have handles (a ref pushed before its referent had a
-    # row would read -2).
-    nc._enabled = False
-    nc._audit = False
+    nc._unconfigure()
+    # Registered unconfigured (deferred), then configured: every kept object
+    # gets its handle before any row is pushed (a ref pushed before its
+    # referent had a row would read -2).
     for kind, o in keep:
         nc.register(o, kind)
     nc._go_live()

@@ -1031,8 +1031,12 @@ def _reset_leakable_engine_globals():
     """
     import _dauntless_host
     from engine.core import ids as _ids_scan
+    from engine.appc.ships import ShipClass as _ShipClass
+    # A ship's `_ai` by attribute: the row owns it since Stage 7c Task 3 (a
+    # `__dict__` read would see nothing); only ShipClass (rocks included)
+    # declares it.
     had_ai_ship = any(
-        getattr(o, "__dict__", {}).get("_ai") is not None
+        isinstance(o, _ShipClass) and getattr(o, "_ai", None) is not None
         for o in list(_ids_scan._registry.values()))
     dropped = _dauntless_host.aitree_release_walk_state()
     rosters = _dauntless_host.aitree_roster_count()
@@ -1075,6 +1079,12 @@ def _reset_leakable_engine_globals_body():
     # reset_mission_state (a mission swap keeps the player's levels).
     from engine.audio import volume as _volume
     _volume.reset()
+    # Frame profiler: a test that switches it on (the Developer Options
+    # Diagnostics toggle) and ends enabled would make every later test run
+    # under open_scope instrumentation. Python half only (native=False): the
+    # C++ timer is never touched here. A no-op when already off.
+    from engine.core import frame_profiler as _frame_profiler
+    _frame_profiler.set_enabled(False, native=False)
     from engine.wings import service as _wing_service
     _wing_service.reset_all()
     # Mission-scoped module state: the SAME list the game clears on a mission
@@ -1095,7 +1105,7 @@ def _reset_leakable_engine_globals_body():
     _ml = sys.modules.get("MissionLib")
     if _ml is not None and isinstance(getattr(_ml, "g_dConditionEventTriggers", None), dict):
         _ml.g_dConditionEventTriggers.clear()
-    # Native combat mirror: reset (mirror off), and every C++ row dropped
+    # Native combat mirror: reset, and every C++ row dropped
     # (process-lifetime state). Objects a previous test left alive would keep
     # a stale handle; forget_rows() drops them all at once (one at a time is
     # a quadratic re-push cascade that hung the gate for over an hour).
@@ -1160,13 +1170,11 @@ def _reset_leakable_engine_globals_body():
         _ship_catalog.reset_session()
     except Exception:
         pass
-    # Queued ET_SET_ALERT_LEVEL levels (engine/appc/ships.py): a test that
-    # posts without ticking would land its level on a later test's ship.
-    try:
-        from engine.appc import ships as _ships
-        del _ships._pending_alert_levels[:]
-    except Exception:
-        pass
+    # Queued ET_SET_ALERT_LEVEL levels (the native tick queues, Stage 8d): a
+    # test that posts without ticking would land its level on a later test's
+    # ship. No try: a missing binding must fail, not hide.
+    import _dauntless_host as _tickq_host
+    _tickq_host.tickq_clear("alerts")
     # Attach queue (engine/appc/attach_templates.py): a test that queues
     # without draining would attach its template to a later test's ship, and
     # the per-leaf attach record decides which SPV lights are renameable.
@@ -2212,7 +2220,7 @@ def _reset_leakable_engine_globals_body():
     # C++ `dauntless::transform_store()` singleton and every slot it holds
     # survive the process regardless, so the reset bought nothing. On the
     # Python backend it was actively harmful: `ObjectClass.__init__`
-    # (engine/appc/objects.py) captures `_store` once for its finalizer while
+    # (engine/appc/objects.py) captured `_store` once for its finalizer (pre-Stage 7e; now a RowToken + drain) while
     # every accessor calls `get_store()` fresh, so any object that outlived a
     # reset would raise StaleHandleError the next time it was read. The real
     # fix is the rule the conformance suite already states and follows:

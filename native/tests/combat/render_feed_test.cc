@@ -603,7 +603,8 @@ TEST(render_feed, GlowCommandedImpulseFrac) {
                                         std::nullopt),
                  UnnamedRef);
     g.w.m.set_ref(g.ship, Field::_impulse_engine_subsystem, g.ies);
-    // SpeedSetpointField's unrepresentable encoding.
+    // An unrepresentable row (the deleted SpeedSetpointField's encoding;
+    // OwnedSpeedSetpoint refuses such a value at its setter, Stage 7c).
     g.w.m.set_floats(g.ship, Field::_speed_setpoint,
                      {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
     EXPECT_THROW(commanded_impulse_frac(g.w.m, *g.w.m.object(g.ship),

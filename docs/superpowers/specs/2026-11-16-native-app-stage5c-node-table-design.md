@@ -129,7 +129,7 @@ Built 2026-11-16/17 on `ws/native-app-stage5-ai-glue` (plan `docs/superpowers/pl
 - A NotStock handler (and `_timed_dispatch`) must return an exact int within int64 (P19); the game time must convert to a float (P12).
 - The kind is decided once per type at registration (P5): a later `__class__` reassignment is not seen.
 - Owned scalars hold only their type; a shadowing property is refused at construction; a `__dict__` write never reaches the row (P9); a raising PS comparison raises at the store, before the FireScript sync and `GetNextUpdateTime` (R9 as corrected).
-- Mirrored fields: a `__dict__` write never reaches the row, `del` is refused, a raising truth or encoding raises at the assignment.
+- Mirrored fields: a `__dict__` write never reaches the row, `del` is refused, a raising truth or encoding raises at the assignment. *(Superseded by Stage 7c, spec `2026-11-18-native-app-stage7c-control-ai-fields-design.md` §11 item 4: the node fields are row-owned, so this entry, the "not an exact list" TypeError and P14's bridge read are gone; 7c adds the `Sequence.RemoveAI` release order.)*
 - Containers: a child list that is not an exact list raises our TypeError; the frame's `eval_fn` / `args` are released earlier than the frame's return; the memo is never asked through a `__getattribute__`; a non-exact condition status goes through the bridge (P14); `_refresh_conditional_status` on a non-conditional row returns.
 - Memos: a key or status that is not an exact int within int64 stores no entry (R8, P14); the SelectTarget gate is decided from the instance's class and latched (R14).
 - Root lists: the keep leaves the root out (P20); an unchanged list is not rewritten.

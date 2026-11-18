@@ -312,7 +312,7 @@ def test_a_row_dropped_after_the_walk_loses_a_later_ships_push(
     its __dict__ (as every owned field is). Its own render push that tick
     is lost: the stage's native roster holds no Python object (Stage 3e
     Task 8), and the handle the walk ran it under no longer finds it in
-    native_combat._registry (the ruling for a ship collected mid-walk:
+    the row object table (the ruling for a ship collected mid-walk:
     only its Python hand-off is lost; forget_rows is tests only)."""
     from engine.appc import pose_sink
     pset = App.g_kSetManager.GetSet("art_state")

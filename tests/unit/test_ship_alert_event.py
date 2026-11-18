@@ -18,9 +18,8 @@ scripts play the klaxon themselves (XOMenuHandlers, MissionLib.RedAlert).
 import App
 import Bridge.BridgeUtils as BridgeUtils
 import Bridge.XOMenuHandlers  # noqa: F401 -- handler lookup reads sys.modules
-from engine.appc.ships import (
-    ShipClass, ShipClass_Create, apply_pending_alert_levels,
-)
+import _dauntless_host as _h
+from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.sets import SetClass
 from engine.core.game import Game, _set_current_game
 from engine.core.loop import GameLoop
@@ -76,7 +75,7 @@ def test_event_sent_to_a_ship_sets_its_alert_level():
     ship.SetAlertLevel(ShipClass.GREEN_ALERT)
 
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.RED_ALERT))
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert ship.GetAlertLevel() == ShipClass.RED_ALERT
 
@@ -106,7 +105,7 @@ def test_queued_levels_apply_in_posting_order():
 
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.RED_ALERT))
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.YELLOW_ALERT))
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert ship.GetAlertLevel() == ShipClass.YELLOW_ALERT
 
@@ -118,7 +117,7 @@ def test_event_applies_the_alert_power_policy():
     ship.SetAlertLevel = calls.append
 
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.YELLOW_ALERT))
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert calls == [ShipClass.YELLOW_ALERT]
 
@@ -127,7 +126,7 @@ def test_xo_red_alert_button_puts_the_player_on_red_alert():
     player = _green_player()
 
     _xo_red_alert_button().SendActivationEvent()
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert player.GetAlertLevel() == ShipClass.RED_ALERT
 
@@ -147,7 +146,7 @@ def test_a_script_handler_that_stops_the_chain_cancels_the_change():
                                          __name__ + "._stop_chain")
 
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.RED_ALERT))
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert ship.GetAlertLevel() == ShipClass.GREEN_ALERT
 
@@ -159,7 +158,7 @@ def test_a_script_handler_that_passes_the_chain_lets_the_change_through():
                                          __name__ + "._pass_chain")
 
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.RED_ALERT))
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert ship.GetAlertLevel() == ShipClass.RED_ALERT
 
@@ -173,7 +172,7 @@ def test_other_events_to_a_ship_leave_the_alert_alone():
     evt.SetInt(ShipClass.RED_ALERT)
 
     App.g_kEventManager.AddEvent(evt)
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert ship.GetAlertLevel() == ShipClass.GREEN_ALERT
 
@@ -187,7 +186,7 @@ def test_one_xo_click_plays_the_klaxon_exactly_once(monkeypatch):
     _green_player()
 
     _xo_red_alert_button().SendActivationEvent()
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert played == ["RedAlertSound"]
 
@@ -211,7 +210,7 @@ def test_missionlib_red_alert_from_green_says_shields_up(monkeypatch):
     assert not player.GetShields().IsOn()
 
     MissionLib.RedAlert()
-    apply_pending_alert_levels()
+    _h.tickq_drain()
 
     assert lines == ["RedAlert"]
     assert player.GetAlertLevel() == ShipClass.RED_ALERT

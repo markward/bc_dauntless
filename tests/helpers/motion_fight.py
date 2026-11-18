@@ -96,7 +96,7 @@ def _setpoint(sp):
 
 
 def _flight(ship):
-    flight = ship.__dict__.get("_insystem_warp_transit")
+    flight = getattr(ship, "_insystem_warp_transit", None)
     if flight is None:
         return None
     target = flight.target
@@ -122,7 +122,7 @@ def _motion_row(ship):
             None if speed is None else _f(speed),
             _vec(a.get("_current_angular_velocity")),
             _vec(a.get("_drift_velocity")),
-            _setpoint(d.get("_speed_setpoint")),
+            _setpoint(a.get("_speed_setpoint")),     # owned since 7c
             _vec(a.get("_target_angular_velocity_setpoint")),
             _vec(a.get("_angular_velocity")),
             None if space is None else int(space),
@@ -192,6 +192,9 @@ def _build(mp, env, ships):
     _seed_every_rng(0)
     headless_mission.clear_in_flight()
     isolate_fight_audio(mp)
+    # Live before the load, as production (setup_sdk, Stage 7a); the env
+    # above is set first, as production reads it at boot.
+    nc.configure()
     headless_mission.load("engine.dev_missions.combat_stress")
     host_loop._reset_sensor_state()
     step_memo.forget()
@@ -388,10 +391,10 @@ def run(mp, env, ticks):
                      + motion_rows(ships) + golden_fight._stage_rows(ships))
         # ── the scene's own evidence
         seen["anchor"].add(_pos(cast["Anchor"]))
-        w = cast["Warper"].__dict__.get("_insystem_warp_transit")
+        w = getattr(cast["Warper"], "_insystem_warp_transit", None)
         seen["warper_flight"].append(w is not None)
         b = cast["WarperBoP"]
-        bf = b.__dict__.get("_insystem_warp_transit")
+        bf = getattr(b, "_insystem_warp_transit", None)
         if bf is not None and bf._parts_hold > 0.0:
             seen["bop_hold"] += 1
             if _pos(b) != last.get("bop"):

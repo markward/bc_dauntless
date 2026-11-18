@@ -191,6 +191,9 @@ class _Scene:
         # Hit sounds draw on the SDK RNG: decided by the fight, never by
         # wall-clock speed or the fight before (tests/helpers/fight_audio).
         isolate_fight_audio(mp)
+        # Live before the load, as production (setup_sdk, Stage 7a): every
+        # object the load builds has its row pushed as it is made.
+        nc.configure(env)
         headless_mission.load("engine.dev_missions.combat_stress")
         host_loop._reset_sensor_state()
         self.player = App.Game_GetCurrentPlayer()
@@ -202,9 +205,7 @@ class _Scene:
         for ship in self.ships:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
-        nc.configure(env)
         assert nc._enabled
-        assert nc.fire_control_native()
         self.native = env is ON
         self.oracle = env is ORACLE
         if self.oracle:
@@ -544,6 +545,10 @@ class _Scene:
         then each tick whole -- its subsystem update, then its weapons,
         combat and boundary. Off: the batched order (every tick's subsystem
         update, then the between-batch ops, then every combat tick)."""
+        # The fight's damage only (Stage 7a: the mirror is live through the
+        # load, so the load's own condition writes count natively in both
+        # arms; the oracle arm's "native chain did nothing" is the fight's).
+        dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
 
         def tick_scope():
@@ -602,7 +607,8 @@ class _Scene:
             self.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
         self.counts = nc.counts()
-        self.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         self.effects = effect_queue.counts()
         return self
 
@@ -878,6 +884,7 @@ def _loop_arm(monkeypatch, env, ticks=LOOP_TICKS):
     astern."""
     with monkeypatch.context() as mp:
         scene, loop = _loop_setup(mp, env)
+        dmg_base = nc.damage_counts()       # the fight's damage only (Stage 7a)
         while scene.tick < ticks:
             scene.tick += 1
             loop.tick()
@@ -898,7 +905,8 @@ def _loop_arm(monkeypatch, env, ticks=LOOP_TICKS):
         else:
             scene.audit = []
         scene.counts = nc.counts()
-        scene.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        scene.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         scene.effects = effect_queue.counts()
         return scene
 

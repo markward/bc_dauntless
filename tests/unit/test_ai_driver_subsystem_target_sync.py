@@ -163,11 +163,13 @@ def test_driver_calls_sync_after_update():
 
 
 def test_sync_only_writes_on_change():
-    """Counted on the firing ship's Object row (the sync is C, Stage 5b
-    Task 7: it writes `_target_subsystem` as its descriptor stores it, never
-    through a patchable SetTargetSubsystem). Between the calls the row is
-    told something other than `__dict__`: only a write would put the
-    shield back into it."""
+    """Seen on the firing ship's `_target_subsystem_keep` (the sync is C,
+    Stage 5b Task 7: it writes `_target_subsystem` as its descriptor
+    stores it, never through a patchable SetTargetSubsystem; since Stage 7c
+    Task 2 the row OWNS the field and the store is owned::ref_store, whose
+    every write sets the keep). Between the calls the keep is told
+    something else (it is read only at a -2 entry, so the field still reads
+    the shield): only a write would put the shield back into it."""
     ours, target, shield = _ship_with_target_and_subsystem()
     inst = _FireScriptLike(shield.GetObjID())
     _wire(inst, ours)
@@ -180,9 +182,10 @@ def test_sync_only_writes_on_change():
     assert row() == nc.REF_NONE
     _sync_fire_script_target_subsystem(inst)   # first: writes
     assert row() == shield.__dict__["_nslot"]
-    _h.combat_set_ref(h, nc._fid("_target_subsystem"), nc.REF_NONE)
+    marker = object()
+    ours.__dict__["_target_subsystem_keep"] = marker
     _sync_fire_script_target_subsystem(inst)   # second: no change
-    assert row() == nc.REF_NONE
+    assert ours.__dict__["_target_subsystem_keep"] is marker
     assert ours.GetTargetSubsystem() is shield
 
 
