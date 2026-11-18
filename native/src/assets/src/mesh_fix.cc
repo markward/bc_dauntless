@@ -78,6 +78,51 @@ struct PayloadReader {
         return v;
     }
 };
+
+/// BSD2 position/UV0 encoding over a PayloadReader, shared by the shape-edit
+/// and added-shape decoders. Without `kinds` (BSD1) every value is a literal
+/// with no kind byte. Kind byte: 0 = literal, 1 = reference (u32 block, u16
+/// vertex), 2 = reference + 3 x f32 target-local delta (positions only).
+struct VertexAttrReader {
+    PayloadReader& r;
+    bool kinds = true;
+    bool bad_kind = false;
+
+    std::uint8_t kind(std::uint8_t max_kind) {
+        if (!kinds) return 0;
+        const auto k = r.get<std::uint8_t>();
+        if (r.ok && k > max_kind) { bad_kind = true; r.ok = false; }
+        return k;
+    }
+    ShapeEditRef ref() {
+        const auto block = r.get<std::uint32_t>();
+        const auto vertex = r.get<std::uint16_t>();
+        return ShapeEditRef{block, vertex};
+    }
+    ShapeEditPos pos() {
+        ShapeEditPos p;
+        const auto k = kind(2);
+        if (!r.ok) return p;
+        if (k == 0) {
+            for (auto& c : p.literal) c = r.get<float>();
+        } else {
+            p.ref = ref();
+            if (k == 2) for (auto& c : p.delta) c = r.get<float>();
+        }
+        return p;
+    }
+    ShapeEditUv uv() {
+        ShapeEditUv u;
+        const auto k = kind(1);
+        if (!r.ok) return u;
+        if (k == 0) {
+            for (auto& c : u.literal) c = r.get<float>();
+        } else {
+            u.ref = ref();
+        }
+        return u;
+    }
+};
 }  // namespace
 
 std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
@@ -91,43 +136,9 @@ std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
     if (magic != "BSD1" && magic != "BSD2") return fail("shape_edits: bad magic");
     const bool v2 = magic == "BSD2";
     PayloadReader r{bytes, 4};
-    bool bad_kind = false;
-    // BSD2 kind byte: 0 = literal, 1 = reference (u32 block, u16 vertex),
-    // 2 = reference + 3 x f32 target-local delta (positions only).
-    auto read_kind = [&](std::uint8_t max_kind) -> std::uint8_t {
-        if (!v2) return 0;
-        const auto kind = r.get<std::uint8_t>();
-        if (r.ok && kind > max_kind) { bad_kind = true; r.ok = false; }
-        return kind;
-    };
-    auto read_ref = [&]() {
-        const auto block = r.get<std::uint32_t>();
-        const auto vertex = r.get<std::uint16_t>();
-        return ShapeEditRef{block, vertex};
-    };
-    auto read_pos = [&]() {
-        ShapeEditPos p;
-        const auto kind = read_kind(2);
-        if (!r.ok) return p;
-        if (kind == 0) {
-            for (auto& c : p.literal) c = r.get<float>();
-        } else {
-            p.ref = read_ref();
-            if (kind == 2) for (auto& c : p.delta) c = r.get<float>();
-        }
-        return p;
-    };
-    auto read_uv = [&]() {
-        ShapeEditUv u;
-        const auto kind = read_kind(1);
-        if (!r.ok) return u;
-        if (kind == 0) {
-            for (auto& c : u.literal) c = r.get<float>();
-        } else {
-            u.ref = read_ref();
-        }
-        return u;
-    };
+    VertexAttrReader attrs{r, v2};
+    auto read_pos = [&]() { return attrs.pos(); };
+    auto read_uv = [&]() { return attrs.uv(); };
     const auto shape_count = r.get<std::uint16_t>();
     std::vector<ShapeEdit> out;
     for (std::uint16_t s = 0; s < shape_count && r.ok; ++s) {
@@ -166,7 +177,7 @@ std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
                                        r.get<std::uint16_t>()});
         out.push_back(std::move(e));
     }
-    if (bad_kind) return fail("shape_edits: unknown position/uv kind byte");
+    if (attrs.bad_kind) return fail("shape_edits: unknown position/uv kind byte");
     if (!r.ok) return fail("shape_edits: payload truncated");
     if (r.pos != bytes.size()) return fail("shape_edits: trailing bytes after payload");
     return out;
@@ -180,45 +191,12 @@ std::optional<std::vector<AddedShape>> decode_added_shapes(std::string_view byte
     };
     if (bytes.size() < 4 || bytes.substr(0, 4) != "BSA1") return fail("added_shapes: bad magic");
     PayloadReader r{bytes, 4};
-    bool bad_kind = false;
-    auto read_kind = [&](std::uint8_t max_kind) -> std::uint8_t {
-        const auto kind = r.get<std::uint8_t>();
-        if (r.ok && kind > max_kind) { bad_kind = true; r.ok = false; }
-        return kind;
-    };
-    auto read_ref = [&]() {
-        const auto block = r.get<std::uint32_t>();
-        const auto vertex = r.get<std::uint16_t>();
-        return ShapeEditRef{block, vertex};
-    };
-    auto read_pos = [&]() {
-        ShapeEditPos p;
-        const auto kind = read_kind(2);
-        if (!r.ok) return p;
-        if (kind == 0) {
-            for (auto& c : p.literal) c = r.get<float>();
-        } else {
-            p.ref = read_ref();
-            if (kind == 2) for (auto& c : p.delta) c = r.get<float>();
-        }
-        return p;
-    };
-    auto read_uv = [&]() {
-        ShapeEditUv u;
-        const auto kind = read_kind(1);
-        if (!r.ok) return u;
-        if (kind == 0) {
-            for (auto& c : u.literal) c = r.get<float>();
-        } else {
-            u.ref = read_ref();
-        }
-        return u;
-    };
+    VertexAttrReader attrs{r};
     const auto shape_count = r.get<std::uint16_t>();
     std::vector<AddedShape> out;
     for (std::uint16_t s = 0; s < shape_count && r.ok; ++s) {
         AddedShape a;
-        a.kind = read_kind(1);
+        a.kind = attrs.kind(1);
         a.template_block = r.get<std::uint32_t>();
         const auto name_len = r.get<std::uint16_t>();
         if (r.ok && r.pos + name_len <= bytes.size()) {
@@ -229,18 +207,18 @@ std::optional<std::vector<AddedShape>> decode_added_shapes(std::string_view byte
         }
         const auto n_vert = r.get<std::uint16_t>();
         const auto n_tri = r.get<std::uint16_t>();
-        for (int i = 0; i < n_vert && r.ok; ++i) {
+        for (std::uint16_t i = 0; i < n_vert && r.ok; ++i) {
             AddedShapeVertex v;
-            v.pos = read_pos();
-            v.uv0 = read_uv();
+            v.pos = attrs.pos();
+            v.uv0 = attrs.uv();
             a.vertices.push_back(v);
         }
-        for (int i = 0; i < n_tri && r.ok; ++i)
+        for (std::uint16_t i = 0; i < n_tri && r.ok; ++i)
             a.triangles.push_back({r.get<std::uint16_t>(), r.get<std::uint16_t>(),
                                    r.get<std::uint16_t>()});
         out.push_back(std::move(a));
     }
-    if (bad_kind) return fail("added_shapes: unknown shape/position/uv kind byte");
+    if (attrs.bad_kind) return fail("added_shapes: unknown shape/position/uv kind byte");
     if (!r.ok) return fail("added_shapes: payload truncated");
     if (r.pos != bytes.size()) return fail("added_shapes: trailing bytes after payload");
     return out;
