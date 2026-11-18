@@ -286,7 +286,9 @@ _PI_FORMS = (
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_rows_equal_the_recorded_walk(seed):
+def test_rows_equal_the_frozen_walk(seed):
+    """The frozen walk as recorded (the name is kept: the gate's generated
+    tier lists name it)."""
     ships, pi, planets = _world(seed)
     for form, make in _PI_FORMS:
         _check("world%d/%s" % (seed, form), ships, make(pi))

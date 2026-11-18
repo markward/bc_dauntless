@@ -295,9 +295,10 @@ _PUSHES = [
     ("push_property", lambda s: (s[2],)),
     # Its own container: the drain pushes what the object holds then.
     ("push_ids", lambda s: (s[1], "_known_objects", s[1]._known_objects)),
-    # A field mirrored through 7b and 7c (spec 2026-11-18 §9; the subsystem
-    # `_radius` it named is owned since 7b Task 2, so push_field skips it).
-    ("push_field", lambda s: (s[0], "_containing_set")),
+    # A field mirrored through 7d (7c's `_target_subsystem`; the subsystem
+    # `_radius` it named is owned since 7b Task 2 and `_containing_set`
+    # since 7d Task 5, so push_field skips them).
+    ("push_field", lambda s: (s[0], "_target_subsystem")),
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
     ("push_pulse_params", lambda s: (s[1],)),

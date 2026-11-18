@@ -88,7 +88,7 @@ def _real_containing(obj):
     """`_containing_set` as the doors wrote it. A _NamedStub answers any
     attribute, so only its own __dict__ counts."""
     if _is_stub(obj) or isinstance(obj, _Bare):
-        return obj.__dict__.get("_containing_set", ABSENT)
+        return obj.__dict__.get("_containing_set", ABSENT)  # owned-guard: a stub's plain attribute
     return getattr(obj, "_containing_set", ABSENT)
 
 

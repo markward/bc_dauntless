@@ -99,7 +99,11 @@ class ObjectClass(TGEventHandlerObject):
     _radius = native_combat.NativeField(float)
     _scale = native_combat.NativeField(float)
     _hidden = native_combat.NativeField(bool)
-    _containing_set = native_combat.NativeRefField("Set")
+    # OWNED by the row (native App layer Stage 7d Task 5; spec 2026-11-18-
+    # native-app-stage7d-set-membership-design.md section 2.5): the Set's
+    # handle, -1 for None, -2 for a referent the mirror cannot name (read
+    # back from `_containing_set_keep`). The set doors write it.
+    _containing_set = native_combat.OwnedRef("Set")
     # The hardpoint leaf (ShipClass sets it; articulation.leaf_for caches
     # it): a write marks the row for the part-slot resolution (native_combat
     # THE PENDING SET). Absent until written.

@@ -45,7 +45,6 @@ LEDGER = frozenset([
     "objects DamageableObject._splash_damage NativeField",
     "objects DamageableObject._splash_damage_radius NativeField",
     "objects ObjectClass._articulation_leaf PartLeafField",
-    "objects ObjectClass._containing_set NativeRefField",
     "objects ObjectClass._hidden NativeField",
     "objects ObjectClass._radius NativeField",
     "objects ObjectClass._scale NativeField",

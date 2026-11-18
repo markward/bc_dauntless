@@ -349,8 +349,15 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         planet.__dict__.update(_radius=3.0, _scale=1.0, _hidden=False,
                                _containing_set=pkeep)
         _h.set_door_add(pkeep, "planet", planet, rec(planet=True))
+        # The step's ship: its containing set is read from its Object row,
+        # which owns it (Stage 7d Task 5). A -2 there reads the keep, as
+        # ObjectClass's OwnedRef does (pkeep's handle names no live row).
+        from engine.appc import native_combat as nc
         carrier = FakeSet()
-        carrier._containing_set = pkeep
+        ch = _h.combat_register(nc._kind("Object"), py_id=id(carrier))
+        _h.combat_set_ref(ch, nc._fid("_containing_set"),
+                          nc.REF_UNREPRESENTABLE)
+        carrier.__dict__.update(_nslot=ch, _containing_set_keep=pkeep)
 
         def k2_planets():
             sets, rows = _h.combat_k2_planets([carrier], None)
@@ -1122,7 +1129,7 @@ def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
 #                   GetRadius() > 0 filter (the radius is read per row by
 #                   the consumer, Task 3) and without the debris-chunk tail
 #   planets         the K2 planet walk's class filter (isinstance Planet,
-#                   a Sun included; tests/helpers/oracle_k2_planets)
+#                   a Sun included; tests/fixtures/k2_planets_vectors.json)
 #   planets_no_sun  isinstance Planet and not Sun
 #   delete_me       host_loop._process_object_deletions' selection
 #                   (``obj.__dict__.get("_delete_me", False)``), member order

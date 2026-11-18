@@ -21,6 +21,7 @@
 #include "set_members.h"
 #include "set_iteration.h"
 #include "owned_descr.h"
+#include "getters_internal.h"  // str_keys_only (cset::read)
 
 #include <algorithm>
 #include <cstring>
@@ -14774,6 +14775,86 @@ PyMethodDef rng_draws_def = {
 }  // namespace fireupd
 }  // namespace
 
+// ── An object's containing set, from its Object row (Stage 7d Task 5) ──────
+// ObjectClass._containing_set is an OwnedRef("Set") (native App layer Stage
+// 7d Task 5, spec 2026-11-18-native-app-stage7d-set-membership-design.md
+// §2.5; our design): while the object has a row, the row holds the only
+// copy -- the Set's handle, -1 for None, -2 for a referent the mirror cannot
+// name, read back from the NON-owned `_containing_set_keep` -- and the
+// instance dict has no copy. cset::read is the descriptor's ROW path
+// (OwnedRef._get_slow; owned_descr.cc's kRef), with no Python: the row's
+// handle through Mirror::get_ref (a freed row reads -1), its live object
+// through THE ROW OBJECT TABLE (Stage 7e), a -2 through the keep. Every case
+// that path does not answer -- no built exact dict holding only str keys, no
+// exact-int Object `_nslot`, a stale handle, a live handle whose object is
+// gone, a -2 with no keep, an owned write queued off the main thread
+// (read-your-writes, Stage 7b §5.4: the Python body overlays it) -- is 0,
+// and each caller says what it does then. No class is checked: a class that
+// hides the field gets no Object row (native_combat._hidden_fields; Torpedo
+// is row-less by design), so an object with one reads it through ObjectClass's
+// own descriptor.
+namespace {
+namespace cset {
+
+namespace cb = dauntless::combat;
+
+// The keep's key, interned (a name of the descriptor's, not an owned field).
+PyObject* keep_name() {
+    static PyObject* n = PyUnicode_InternFromString("_containing_set_keep");
+    return n;
+}
+
+// 1: *out is what `obj._containing_set` reads, BORROWED (Py_None, the row's
+// live set, or at -2 the keep, which `obj`'s dict holds), and *row the row's
+// handle (-1 for None, kRefUnrepresentable at -2, else that live Set row).
+// 0: not answered here (above). Never leaves an error set.
+int read(PyObject* obj, PyObject** out, std::int64_t* row) {
+    if (dauntless::host::owned_descr::pending_off_main()) return 0;
+    PyObject* d = dauntless::host::k1_built_dict(obj);
+    if (d == nullptr || !dauntless::host::method_getters::detail::str_keys_only(d)) return 0;
+    PyObject* hs = PyDict_GetItemWithError(d, dauntless::host::nslot_name());
+    if (hs == nullptr || !PyLong_CheckExact(hs)) {
+        PyErr_Clear();  // str keys only: a miss raises nothing (kept safe)
+        return 0;
+    }
+    int overflow = 0;
+    const long long h = PyLong_AsLongLongAndOverflow(hs, &overflow);
+    if (overflow != 0 || h < 0 ||
+        (h >> 60) != static_cast<long long>(cb::Kind::Object)) {
+        PyErr_Clear();
+        return 0;
+    }
+    std::int64_t t = -1;
+    try {
+        t = cb::mirror().get_ref(h, cb::Field::_containing_set);
+    } catch (const std::exception&) {
+        return 0;  // a stale handle: the descriptor reads the dict copy
+    }
+    if (t >= 0) {
+        PyObject* s = dauntless::host::rowobj::borrowed(t);
+        if (s == nullptr) return 0;  // the row outlived its object
+        *out = s;
+        *row = t;
+        return 1;
+    }
+    if (t == -1) {
+        *out = Py_None;
+        *row = -1;
+        return 1;
+    }
+    PyObject* keep = keep_name() ? PyDict_GetItemWithError(d, keep_name()) : nullptr;
+    if (keep == nullptr) {
+        PyErr_Clear();
+        return 0;
+    }
+    *out = keep;
+    *row = cb::kRefUnrepresentable;
+    return 1;
+}
+
+}  // namespace cset
+}  // namespace
+
 // ── subsystems_hidden native (Stage 5b, spec B9 and its §7.2 amendment) ─────
 // combat_subsystems_hidden(obj) answers sensor_media.subsystems_hidden(obj)
 // (the frozen copy is tests/helpers/fire_glue_oracle.py) for the AI's
@@ -14842,7 +14923,7 @@ struct Host {
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
     PyObject *s_field_strength_at, *s_swallow, *s_log_swallowed, *s_current_game;
     PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
-    PyObject *s_background_model, *s_player, *s_containing_set, *s_mapped, *s_objects;
+    PyObject *s_background_model, *s_player, *s_mapped, *s_objects;
     PyObject *s_shape, *s_sphere, *s_centre_gu, *s_normal, *s_table;
     PyObject *s_outer_fade_gu, *s_scale_height_frac, *s_scale_height_min_gu;
     PyObject *s_sphere_radius_gu, *s_sphere_edge_frac, *s_ctx_field, *s_ctx_conceal;
@@ -14894,7 +14975,6 @@ Host& host() {
         p->s_bridge = intern("bridge");
         p->s_background_model = intern("_background_model");
         p->s_player = intern("_player");
-        p->s_containing_set = intern("_containing_set");
         p->s_mapped = intern("_system_map_applied");   // region_hooks._FLAG_ATTR
         p->s_objects = intern("_objects");
         p->s_shape = intern("shape");
@@ -15183,12 +15263,12 @@ PyObject* viewing_set_in_place(Host& h) {
     if (player == nullptr) return nullptr;
     if (player == Py_None) return Py_None;
     // player.GetContainingSet(): ObjectClass's getter reads the
-    // `_containing_set` slot, the instance dict's value.
+    // `_containing_set` slot, an OwnedRef its Object row owns (Stage 7d
+    // Task 5): cset::read, else the fallback (a row-less player).
     if (!is_sub(player, h.ObjectClass)) return nullptr;
-    Ref pd = dict_of(player);
-    if (pd.p == nullptr) return nullptr;
-    PyObject* s = item(pd.p, h.s_containing_set);
-    if (s == nullptr) return nullptr;
+    PyObject* s = nullptr;
+    std::int64_t srow = -1;
+    if (cset::read(player, &s, &srow) != 1) return nullptr;
     if (s == Py_None) return Py_None;
     // `pSet is not None and hasattr(pSet, "_objects")`
     if (!is_sub(s, h.SetClass)) return nullptr;
@@ -15313,7 +15393,7 @@ std::variant<const std::vector<cb::FieldSource>*, Key> belt_for(Host& h, std::in
 // What the target is, read once: its Object row and its containing set.
 struct Target {
     std::int64_t row = -1;
-    PyObject* pset = Py_None;   // borrowed: the target's `_containing_set`
+    PyObject* pset = Py_None;   // borrowed: what its containing set reads
     std::int64_t pset_row = -1;
 };
 
@@ -15327,14 +15407,16 @@ bool target_ok(Host& h, PyObject* obj, Target* t) {
     const cb::Mirror& m = cb::mirror();
     const cb::ObjectRow* o = t->row < 0 ? nullptr : m.object(t->row);
     if (o == nullptr || !startfire::xform_ok(m, *o)) return false;
-    Ref d = dict_of(obj);
-    if (d.p == nullptr) return false;
-    PyObject* s = item(d.p, h.s_containing_set);
-    if (s == nullptr) return false;
+    // Its containing set, from the row that owns it (Stage 7d Task 5): None,
+    // or a live Set row and its object; a -2 (a set the mirror cannot name)
+    // and every case cset::read leaves are the fallback.
+    PyObject* s = nullptr;
+    std::int64_t srow = -1;
+    if (cset::read(obj, &s, &srow) != 1) return false;
     t->pset = s;
-    if (s == Py_None) return o->_containing_set == -1;
-    t->pset_row = row_of(s, cb::Kind::Set);
-    return t->pset_row >= 0 && m.set(t->pset_row) != nullptr && o->_containing_set == t->pset_row;
+    if (s == Py_None) return true;
+    t->pset_row = srow;
+    return srow >= 0 && m.set(srow) != nullptr;
 }
 
 // ── field_strength_at ───────────────────────────────────────────────────────
@@ -24142,13 +24224,22 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "-- the Collidables roster with GetRadius() > 0.0, in "
               "iter_collidables' order; `refused` the row-less ones.");
         // THE BLOCKER's planets (Stage 4c Task 4, spec 2026-11-15-native-
-        // app-stage4c-rosters-design.md section 2.4; the frozen walk is
-        // tests/helpers/oracle_k2_planets: _k2_step_sets, _k2_planet_rows):
+        // app-stage4c-rosters-design.md section 2.4; the walk it replaced,
+        // _k2_step_sets / _k2_planet_rows, is recorded as vectors in
+        // tests/fixtures/k2_planets_vectors.json, Stage 7d Task 5):
         // (sets, rows), the walk's exactly, for K2's per-step context and
         // the beam feed (native_combat._K2PhaserContext, beam_feed):
-        //  - sets: [(Set handle, set)] -- each ship's __dict__
-        //    ["_containing_set"] (not None), once, in first-seen order, kept
-        //    when its __dict__["_nslot"] is exactly an int Set handle;
+        //  - sets: [(Set handle, set)] -- each ship's containing set (not
+        //    None), once, in first-seen order, kept when its __dict__
+        //    ["_nslot"] is exactly an int Set handle. The ship's set is
+        //    read from its Object row, which owns it since Stage 7d Task 5
+        //    (cset::read: the row's live set, or at -2 the keep, as the
+        //    descriptor reads it). A ship cset::read leaves (no Object row,
+        //    a stale one, a row whose set object is gone) contributes no set
+        //    [our design]: the walk read its dict, but every ship K2 steps
+        //    and the beam feed draws has a row (a row-less ship meets the
+        //    kernels' counted refusals), and these rows are read on the main
+        //    thread (k2_phasers drains first);
         //  - rows: for each of those sets, its members from the set index
         //    (`_objects`' slot order, with multiplicity; snapshotted and
         //    owned when the walk reaches the set) whose Planet flag (a Sun
@@ -24174,11 +24265,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   namespace mg = dauntless::host::method_getters;
                   const long long set_kind = static_cast<long long>(cb::Kind::Set);
                   const long long obj_kind = static_cast<long long>(cb::Kind::Object);
-                  static PyObject* s_cset =
-                      PyUnicode_InternFromString("_containing_set");
                   PyObject* nslot = dauntless::host::nslot_name();
-                  if (s_cset == nullptr || nslot == nullptr)
-                      throw py::error_already_set();
+                  if (nslot == nullptr) throw py::error_already_set();
                   // `_slot_of(o)` kept when `type(h) is int and (h >> 60)
                   // == kind`: borrowed, or nullptr (none; no error set).
                   auto kind_handle = [nslot](PyObject* o, long long kind) -> PyObject* {
@@ -24206,13 +24294,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq.ptr());
                   for (Py_ssize_t i = 0; i < n; ++i) {
                       PyObject* ship = PySequence_Fast_GET_ITEM(seq.ptr(), i);
-                      PyObject* d = dauntless::host::k2_dict_of(ship);
-                      if (d == nullptr) continue;
-                      PyObject* ps = PyDict_GetItemWithError(d, s_cset);
-                      if (ps == nullptr) {
-                          if (PyErr_Occurred()) throw py::error_already_set();
-                          continue;
-                      }
+                      PyObject* ps = nullptr;
+                      std::int64_t prow = -1;
+                      if (cset::read(ship, &ps, &prow) != 1) continue;
                       if (ps == Py_None) continue;
                       bool dup = false;
                       for (const py::object& o : seen)
@@ -26010,7 +26094,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // [(roster index, why)] for the bodies it could not take (the
         // session is then over); next returns each stop as a dict, None
         // when the walk is done. A roster entry's set is read here from its
-        // row: the object's _containing_set (a NativeRefField, what
+        // row: the object's _containing_set (an OwnedRef since Stage 7d, what
         // GetContainingSet returns), the chunk's pushed set.
         m.def("combat_coll_begin",
               [](const std::vector<int>& kinds,

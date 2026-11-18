@@ -86,8 +86,8 @@ int radius_positive_of(PyObject* self) {
 
 // ── K2's planet rows (Stage 4c Task 4) ─────────────────────────────────────
 // The per-planet reads of THE BLOCKER's planet rows (spec 2026-11-15-
-// native-app-stage4c-rosters-design.md section 2.4, R1, R6; the frozen walk
-// is tests/helpers/oracle_k2_planets._k2_planet_rows), for
+// native-app-stage4c-rosters-design.md section 2.4, R1, R6; the walk's
+// recorded vectors are tests/fixtures/k2_planets_vectors.json), for
 // host_bindings.cc's combat_k2_planets, each exactly the walk's:
 //   frames.containing_set(obj) is pset   (k2_planet_contained)
 //   c = obj.GetWorldLocation(); c.x, c.y, c.z   (k2_planet_location)

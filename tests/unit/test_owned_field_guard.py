@@ -78,6 +78,9 @@ OWNED_NAMES = frozenset({
     "_perimeter_tile", "_texture_speed", "_num_sides",
     "_outer_shell_color", "_inner_core_color", "_max_damage",
     "_max_damage_distance", "_damage_radius_factor",
+    # Stage 7d Task 5: an object's containing set (objects.py ObjectClass).
+    # DebrisChunk's plain `_containing_set` (no ObjectClass) carries escapes.
+    "_containing_set",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

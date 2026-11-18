@@ -9782,7 +9782,8 @@ class _K2PhaserContext(_K2Context):
         if self.stale:
             self.stale = False
             # The step's sets and their planet rows, read natively (Stage 4c
-            # Task 4; the frozen walk is tests/helpers/oracle_k2_planets).
+            # Task 4; the walk's recorded vectors are tests/fixtures/
+            # k2_planets_vectors.json).
             self.sets, d["planets"] = _h.combat_k2_planets(
                 self.ships, self.planet_instances)
         offsets = {REF_NONE: None}
@@ -9795,12 +9796,14 @@ class _K2PhaserContext(_K2Context):
 # _dauntless_host.combat_k2_planets(ships, planet_instances) -> (sets, rows)
 # (native App layer Stage 4c Task 4, spec 2026-11-15-native-app-stage4c-
 # rosters-design.md section 2.4): the step's sets -- every set a ship of the
-# step is in (`_containing_set`), once, in first-seen order, Set-rowed only
+# step is in (`_containing_set`, from its Object row), once, in first-seen
+# order, Set-rowed only
 # -- and, for each, its Planets (a Sun included) in the set's object order,
 # each only when its containing set IS that set, as (set handle, Object
 # handle or -1, cx, cy, cz, collisions.world_radius(planet),
 # planet_instances.get(planet), bool(planet.IsHidden())). The Python walk it
-# replaced is frozen in tests/helpers/oracle_k2_planets.py.
+# replaced was frozen as an oracle, then recorded as vectors and retired
+# (Stage 7d Task 5): tests/fixtures/k2_planets_vectors.json.
 
 
 def _k2_points(emitter_xyz, target_xyz, impact_xyz, normal_xyz, tier,
@@ -10478,8 +10481,10 @@ def _k4_weight(w):
 
 def _k4_player_frame(st, player) -> bool:
     """A player outside ships_list may sit in a set the scan never met: add
-    its frame to this step's table (False if frame_of raised)."""
-    h = _slot_of(player.__dict__.get("_containing_set"))
+    its frame to this step's table (False if frame_of raised). Its set is
+    read through the descriptor: the row's handle (C-owned since Stage 7d
+    Task 5), a -2 from the keep, a row-less object's dict."""
+    h = _slot_of(getattr(player, "_containing_set", None))
     if h is None or h in st.sets or (h >> _KIND_SHIFT) != _kind("Set"):
         return True
     try:
