@@ -15,6 +15,9 @@ the oracle was retired at 7c's close) on the run the controller made under
 the standing consent.
 """
 import gc
+import sys
+
+import pytest
 
 from tests.helpers import ai_walk_vectors as awv
 
@@ -26,6 +29,64 @@ except ImportError:
 # A stale or missing build fails the collection loudly.
 assert _h is not None and hasattr(_h, "aitree_roster_count") and hasattr(
     _h, "combat_k1_next"), "stale build: rebuild build/ (cmake --build build -j)"
+
+
+def _release_inherited_incoming_torps():
+    """Release every ConditionIncomingTorpsInternal an earlier test left in
+    the SDK's module-level ``g_dInternalInstances``, the way BC deleting
+    their ConditionScripts would: each code condition drops its SDK
+    wrapper, whose own ``__del__`` (RemoveReference) takes its key out of
+    the table. Raises if a key survives (a wrapper held somewhere else).
+
+    WHY. The vectors were recorded with this file alone in a fresh process
+    (tools/record_ai_walk_vectors.py --launch), where the table starts
+    empty. A key the table already holds when the k1 fight builds is reused
+    instead of built (SDK-forced: ConditionIncomingTorps.GetInternalInstance),
+    so the run allocates fewer object ids and its condition offsets shift
+    from tick 0 (not a base the canonicaliser can offset: the shift is in
+    the middle of the run). A key normally goes when its fight's world is
+    deleted (the next load's world delete tears the AI trees down,
+    engine.appc.ai_teardown), so a lone earlier fight leaves nothing. It
+    survives when a test drops that world without deleting it
+    (``App.g_kSetManager._sets.clear()``; e.g. tests/integration/
+    test_science_scan_unknown_labels.py's fixture after
+    test_presentation_rng_falsifier.py's fight): the ships are gone from
+    every set, no delete ever tears their trees down, and the table roots
+    the Internal -> code condition -> SDK wrapper cycle for the rest of the
+    process."""
+    mod = sys.modules.get("Conditions.ConditionIncomingTorps")
+    table = getattr(mod, "g_dInternalInstances", None)
+    if not table:
+        return
+    _drop_wrappers(table)       # its locals (the wrappers) die at return
+    gc.collect()
+    assert not table, ("ConditionIncomingTorps internals an earlier test "
+                       "left could not be released: %r" % sorted(table, key=repr))
+
+
+def _drop_wrappers(table):
+    from engine.appc import ai_teardown
+    owners = []
+    for _refs, internal in list(table.values()):
+        owners.append(internal)
+        for cond in list(internal.lCodeConditions):
+            cd = getattr(cond, "__dict__", None)
+            inst = cd.get("_instance") if cd is not None else None
+            if inst is not None:
+                owners.append(inst)
+                cd["_instance"] = None
+    # Their event handlers and processes stop first (as release_tree's).
+    ai_teardown.silence(owners)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_inherited_incoming_torps():
+    """The file starts from the table its vectors were recorded with (an
+    empty one; see _release_inherited_incoming_torps). Module scope: the
+    dumb-fire case's vector was recorded after the k1 case in the same
+    process, so what the k1 case leaves is kept."""
+    _release_inherited_incoming_torps()
+    yield
 
 
 def _k1_scene(dumb_fire=False):
