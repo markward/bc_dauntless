@@ -2749,6 +2749,9 @@ static py::object nif_shapes_impl(const std::string& nif_abs_path,
         py::dict d;
         d["block"] = static_cast<int>(i);
         d["name"] = shape->av.obj.name;
+        d["added"] = std::binary_search(f.added_shape_blocks.begin(),
+                                        f.added_shape_blocks.end(),
+                                        static_cast<std::uint32_t>(i));
 
         std::vector<std::string> textures;
         for (std::uint32_t link : shape->av.property_links) {
@@ -2858,6 +2861,13 @@ static py::object nif_shapes_impl(const std::string& nif_abs_path,
         out.append(d);
     }
     return out;
+}
+
+// Block count of the unmodified file (an added shape k lands at N+2k, N+2k+1).
+py::object nif_block_count_impl(const std::string& nif_abs_path) {
+    nif::File f;
+    if (!load_nif_with_fix(nif_abs_path, std::nullopt, &f)) return py::none();
+    return py::int_(f.blocks.size());
 }
 
 // ── Minor rocks: Python <-> renderer::minors conversions ───────────────────
@@ -3760,7 +3770,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "data frame -> model), parent node name, data_block, per-vertex "
           "colors (or []), UV set 1 (or []). With fix_json (a mesh-fix file's "
           "text), the fix is parsed and applied in memory first, exactly as the "
-          "loader does; a parse failure or refusal raises RuntimeError.");
+          "loader does; a parse failure or refusal raises RuntimeError. Each dict "
+          "also has added (bool): True for a shape the fix appended.");
+
+    m.def("nif_block_count", &nif_block_count_impl, py::arg("abs_path"),
+          "Block count of a NIF as parsed, before any mesh fix (an added shape "
+          "k becomes blocks N+2k and N+2k+1). None if the file is missing or "
+          "fails to parse.");
 
     // A VALUE (index, generation): equal and hashed by value in C slots
     // (instance_id_type.h).
@@ -8282,6 +8298,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   d["mesh"] = static_cast<int>(i);
                   d["block"] = mesh.source_block();
                   d["name"] = py::bytes(mesh.shape_name());
+                  d["added"] = mesh.added();
                   d["node_chain"] = std::move(chain_b);
                   d["textures"] = std::move(textures);
                   d["material"] = mi;
@@ -8301,9 +8318,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               return out;
           },
           py::arg("instance_id"),
-          "{source, content_hash, meshes:[{mesh, block, name, node_chain, "
+          "{source, content_hash, meshes:[{mesh, block, name, added, node_chain, "
           "textures, material, maps}]} for an instance's model, or None for a "
-          "stale id. name / node_chain / textures are BYTES (decode with "
+          "stale id. added is True for a mesh built from a shape a mesh fix "
+          "appended. name / node_chain / textures are BYTES (decode with "
           "errors='replace'; host_io.model_identity does). maps is "
           "{roughness, metalness, normal, emissive}: whether the mesh's material has "
           "that texture stage populated (spec 2026-10-09-bridge-pbr).");
